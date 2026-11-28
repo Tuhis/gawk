@@ -1,7 +1,9 @@
 # R89 — Cameras in a room: a call with faces
 
 **Status**: designed 2026-11-27 with the owner on a design canvas, and
-the open decisions answered by the owner the same day (§2). Not started.
+the open decisions answered by the owner the same day (§2). Revised
+2026-11-29: cameras are a per-room choice made when the room is created,
+off by default, as voice is (OD21, OD22, D25). Not started.
 **CM0, the measurement spike, gates everything else**: the numbers in
 D5, D8 and D10 are proposals until it has run (§9.1).
 
@@ -18,7 +20,9 @@ in them are placeholders.
 **Scope**: the web app's room view (`gawk-app/src/features/room`), a
 camera publish path in `gawk-app`, the room control protocol
 (`gawk-server/wire/room.go` and its two mirrors), the relay's room
-registry (`gawk-server/internal/roomsrv`) and its options, a ticket
+registry (`gawk-server/internal/roomsrv`) and its options, the room's
+camera setting (`/room/new`, the public `gawk-server/rooms` package and
+the `Room` CRD, the rooms file, the `gawk-admin` room form), a ticket
 check on `/publish` and `/subscribe` for camera broadcasts, and the
 screening path (`gawk-server/screening`, `gawk-sampler`, `gawk-admin`).
 No change to the media wire, the hub, the Mumble bridge, the desktop
@@ -56,6 +60,8 @@ camera", the capture and encode profile, and the room view.
 | Camera video and voice stay inside the lip-sync window D10 sets | CM0 measurement; CM9 repeat on the reference deployment |
 | A room at the camera cap on the weakest device CM0 tests keeps every stream at its frame rate | CM0 measurement |
 | Nothing changes when cameras are off on the relay: no capability, no UI, no new relay behaviour, the room records byte-identical | CM2 off-path test (the docs/44 RM2 shape); CM5 component test |
+| The creator of a dynamic room chooses whether it has cameras, with a checkbox that starts unchecked every time; a room created without them, on a relay with cameras on, is the room of the row above | CM2 tests (`/room/new` with and without `cameras=1`); CM5 component test; CM8 e2e with one room of each kind |
+| A room's camera setting survives a home move, and a relay with cameras off ignores the request | CM2 home-move test (the setting is restored from the CR); CM2 off-path test |
 | A client that does not ask for the camera capability (desktop broadcaster, iOS app, an older web app) sees the room exactly as today | CM1 vectors; CM2 test with a capability-less session beside a camera |
 | After a room-session reconnect or a home move, a camera that was on comes back by itself as a new broadcast | CM3 component test; CM2 home-move test |
 | A gawk ban or kill, a room removal, or the participant leaving ends their camera at once, and a killed camera does not come back in that room session | CM2 tests; CM8 e2e |
@@ -67,7 +73,7 @@ camera", the capture and encode profile, and the room view.
 
 ---
 
-## 2. Owner decisions (2026-11-27)
+## 2. Owner decisions (2026-11-27, OD21 and OD22 on 2026-11-29)
 
 | # | Question | Decision |
 |---|---|---|
@@ -91,6 +97,8 @@ camera", the capture and encode profile, and the room view.
 | OD18 | Which screening mode do cameras run in before calibration? | **The same mode and thresholds as streams**, from the first day (D23). False flags on faces are expected until CM7 tunes them. |
 | OD19 | Does the speaker's bubble grow? | **In Focus only** (D16). |
 | OD20 | Do events and announcements fire for cameras? | **Events yes, marked as cameras.** "Started streaming" announcements ignore cameras by default (D12). |
+| OD21 | Does every room on a camera-enabled relay have cameras? | **No. Cameras are chosen when the room is created, as voice is, and the default is off** (D25). The first draft made every room on such a relay camera-capable. |
+| OD22 | Is the per-room setting for dynamic rooms only? | **No, static rooms too**, set where a static room's voice is set (D25). |
 
 The rest of §3 is this design's proposal, written as decisions so the
 owner pass can revise them in place. What is still open is in §10.
@@ -103,13 +111,13 @@ owner pass can revise them in place. What is still open is in §10.
 |---|---|---|
 | D1 | **A camera is an ordinary broadcast**, published from the browser over `CONNECT /publish` and watched over `/subscribe`. The hub, the keyframe cache, the cascade and the media wire do not change. | The property that kept R42 bounded (docs/44 D1). A camera joins instantly for the same reason a stream does: the cached keyframe. |
 | D2 | **A camera is not an attachment.** It lives in a separate **camera roster**, as the voice roster does (docs/80 D15): an entry is a participant ID, the camera's broadcast ID and flags. `RoomState` and `RoomAttachment` stay byte-identical. | `-max-room-broadcasts` defaults to 4, and "N streaming", the What to show list, the number keys and Focus all iterate attachments. Six cameras as attachments would fill the cap and all four of those. `RoomAttachment` also has no owner field, and its flags are masked, so a new bit would fail older parsers. |
-| D3 | **A new room capability, `RoomCapCamera` (0x04).** The camera roster and the stream-owner list (D4) go only to participants that set it in `wantCaps`. A relay without `-room-cameras` never advertises it. **The bit is new to every shipped parser, so two rules carry the compatibility.** (a) The relay sets 0x04 in a participant's `RoomState.caps` only if that participant set it in `wantCaps`; `caps` is built per participant for this bit, not per room. (b) A relay older than this milestone closes the control session on a hello with the bit ("malformed RoomHello"). The web app then retries the hello once without the bit and treats that relay as having no cameras for the life of the page. | This is not the R79 pattern: voice's 0x02 was reserved in the mask before R79 shipped (docs/44 §4.11), and nothing reserves 0x04. All three parsers (Go, TS, Rust and so iOS) reject an unknown bit in both `wantCaps` and `caps`, so without (a) every shipped client fails on a camera-enabled relay, and without (b) the new app cannot join a room on an older or third-party relay (R37). The retry costs one refused connect per page on such a relay. |
+| D3 | **A new room capability, `RoomCapCamera` (0x04).** The camera roster and the stream-owner list (D4) go only to participants that set it in `wantCaps`. A relay without `-room-cameras` never advertises it, and a relay with it advertises it only in a room that has cameras (D25). **The bit is new to every shipped parser, so two rules carry the compatibility.** (a) The relay sets 0x04 in a participant's `RoomState.caps` only if the room has cameras and that participant set it in `wantCaps`; `caps` is built per participant for this bit, not per room. (b) A relay older than this milestone closes the control session on a hello with the bit ("malformed RoomHello"). The web app then retries the hello once without the bit and treats that relay as having no cameras for the life of the page. | This is not the R79 pattern: voice's 0x02 was reserved in the mask before R79 shipped (docs/44 §4.11), and nothing reserves 0x04. All three parsers (Go, TS, Rust and so iOS) reject an unknown bit in both `wantCaps` and `caps`, so without (a) every shipped client fails on a camera-enabled relay, and without (b) the new app cannot join a room on an older or third-party relay (R37). The retry costs one refused connect per page on such a relay. |
 | D4 | **The relay tells camera-capable clients who owns each stream.** The camera roster record carries a second list: attachment broadcast ID → participant ID. | The registry already tracks `ownerPID` per attachment (`roomsrv/registry.go`), but the wire never exposed it. The layout needs it to put a streamer's face on their own stream. |
 | D5 | **Camera encode profile: 1280×720, 30 fps, about 1.2 Mbit/s** (OD3; CM0 confirms the bitrate), through the existing codec negotiation. Never the stream ladder (`ladder.ts`, tuned for 1080p60). A camera that delivers less than 720p is sent at what it delivers. | In a call with no stream, two people are two tiles of about 600 px each, and on a high-DPI screen 360p is visibly soft there. Per-viewer adaptation is a standing non-goal (ROADMAP R4), so every viewer receives every visible camera at this one rate: 8 cameras are about 10 Mbit/s of faces per viewer. That is the cost of this decision, and CM0 measures whether a phone can carry it (§9.1). |
 | D6 | **A camera is room-scoped.** It ends when its owner turns it off (close code 4014, R78: at once), leaves the room, is removed, or the room ends, and in the relay-side cases this row and §5.2 list (a dropped control session, an expired publisher grace, a home move, an operator kill, a ticket never attached or superseded). Nothing the owner does outside the room ends it (OD10): leaving voice does not, and a tab in the background keeps sending. OD10's "it stays on until I turn it off" is kept by the app, which starts the camera again, as a new broadcast, after a control reconnect or a home move; a backgrounded phone tab that lost its room session is that case. **It ends with its owner's control session, whatever ended that** (a leave, a network drop, a reload): the relay gives a reconnected room session a new participant ID and cannot tell a leave from a drop, so there is no grace on the control session. After a reconnect the app starts a new camera if it was on. **A dropped publisher session, with the control session still up, keeps the camera in the roster, marked not live, for a short grace (proposal: 10 s).** Inside it the owner asks for a new ticket (`CameraStart`) and publishes a new broadcast, and its `CameraAttach` replaces their entry: viewers see the face pause and resume on a new ID. **A camera never reconnects on its resume token.** The resume-token reclaim (`/publish/<id>`) is not changed for cameras, so it still needs `-publish-secret` where one is set, which a camera owner does not hold (D7). A resume token never expires and is not bound to a room, so a secret-free camera reclaim would let anyone who once had a camera, a removed participant included, bring it back outside any roster. | The opposite of a stream, which outlives its room (docs/44 D1). A camera with no room is a face broadcasting to nobody who asked for it. |
 | D7 | **The camera publish is authorised by a ticket from the room's home pod**, not by `-publish-secret`. `CameraStart` on the control session is answered with a short-lived, single-use, HMAC-signed ticket (the docs/80 D7 shape: room, participant, nonce, home epoch, 30 s expiry). The browser dials `CONNECT /publish?camera=<ticket>`. **Single use is enforced at publish**: after checking the signature and expiry, the pod has the home pod consume the nonce before it mints a broadcast ID, and refuses the publish if the nonce was already used or the home pod cannot be reached. A camera broadcast that is not attached to the roster within the ticket's lifetime is ended by the pod that holds it. | A participant who is only watching holds no publish secret, and must not be given one. The ticket also tells the relay at publish time that this broadcast is a camera, which is what lets it apply D8's caps and D12's label before the first frame. |
-| D8 | **Caps, all through `registryOptions`**: `-room-cameras` (default **off**), `-max-room-cameras` (proposal: 8 per room), `-camera-max-bandwidth` (proposal: 2 Mbit/s per camera, enforced at ingest; headroom over D5's rate). Flags, `GAWK_*` envs and Helm values. A camera counts toward `-max-broadcasts` and its viewers toward the subscriber caps, as any broadcast. | The R2 invariant. Default-off keeps every deployment byte-identical until the operator opts in. The per-room cap is the receive-side budget: each visible camera is one WebTransport session and one `VideoDecoder` in every viewer. |
-| D9 | **Camera does not require voice.** Any participant who may send a camera (D24) may turn it on, in voice or not. The speaking ring needs voice (D16). | A group on another voice tool still benefits. It also keeps the two features independently deployable: cameras need no bridge. |
+| D8 | **Caps, all through `registryOptions`**: `-room-cameras` (default **off**), `-max-room-cameras` (proposal: 8 per room), `-camera-max-bandwidth` (proposal: 2 Mbit/s per camera, enforced at ingest; headroom over D5's rate). Flags, `GAWK_*` envs and Helm values. A camera counts toward `-max-broadcasts` and its viewers toward the subscriber caps, as any broadcast. | The R2 invariant. Default-off keeps every deployment byte-identical until the operator opts in. The flag does not give any room cameras: it allows a room to be created with them (D25). The per-room cap is the receive-side budget: each visible camera is one WebTransport session and one `VideoDecoder` in every viewer. |
+| D9 | **Camera does not require voice.** In a room with cameras (D25), any participant who may send a camera (D24) may turn it on, in voice or not. A room can be created with voice, with cameras, with both or with neither. The speaking ring needs voice (D16). | A group on another voice tool still benefits. It also keeps the two features independently deployable: cameras need no bridge. |
 | D10 | **Lip sync is measured, not designed in.** Voice travels browser → bridge → Mumble on its own clock; camera video travels through the relay. v1 aligns nothing. CM0 measures the skew with the shipping stacks. Target: audio leads video by no more than 90 ms and lags by no more than 185 ms (ITU-R BT.1359's acceptability thresholds, to be confirmed against the source in CM0). If the measurement fails the target, the camera path is made faster where it can be (§9.1). If that is not enough, the feature ships with the measured skew stated, or the owner calls a no-go on it (OD17). Delaying voice is not an option, not even as a switch. | Voice's target is 100 ms mouth-to-ear (docs/80 OD31). Delaying it to match video spends conversational latency on a cosmetic. The owner's standing rule is that latency claims are measured before they go into a doc as facts. |
 | D11 | **Cameras play at the live edge always**, whatever the room's playback preset. No deep buffer, no DVR catch-up, no striping. | A face two seconds behind the voice is worse than a face that drops frames. Presets are for streams. |
 | D12 | **The relay labels a camera broadcast as one** (`kind: camera`) in `/statusz`, metrics, the `/internal/admin/*` responses and the events' `data`. A camera's start and stop are events like any broadcast's (OD20). A consumer that announces streams, such as the Discord announcer, ignores cameras unless configured otherwise. | Operators and event consumers must be able to tell a face from a game stream: a "started streaming" announcement for every camera toggle is noise, and a moderator looking at a flag needs to know what they are about to see. |
@@ -117,7 +125,7 @@ owner pass can revise them in place. What is still open is in §10.
 | D14 | **Who gets a face**: everyone in voice (bridged gawk users and native Mumble users) and everyone with a camera on. With a camera: live video. Without: their initial. A native Mumble user never has a camera and carries the existing `Mumble` tag. People who are only watching stay in the People panel. | The stage shows the people who are present in the call. Twenty silent watchers as bubbles would bury them. |
 | D15 | **A face appears once.** A streamer's face rides on their own stream (tile, thumbnail, or, for the focused stream, the left column with a screen icon). Everyone else on the stage (D14) is in the left column. In Grid and Fit a viewer can dock the streamers' faces into the left column instead (OD4), remembered per device. | Canvas C2 and C4. Two bubbles for one person reads as two people. The dock option is for a game whose HUD sits under the face. |
 | D16 | **Speaking is shown from the existing local detection** (docs/80 D16): a green ring on the bubble, a green outline on a tile. In Focus the speaker's bubble is enlarged; in Grid and Fit nobody grows. Only people in voice see it. | No new signal on the wire. In Focus there is one place to look, so enlarging is useful; with no focus it would make the layout jump. |
-| D17 | **The call bar**: Microphone (with its settings caret), Camera (with a settings caret), Share screen, Deafen, centred in the footer. It replaces the voice dock's position, in camera-capable rooms only (OD16): a room without the capability keeps today's dock exactly. Not in voice, the microphone and deafen buttons are one **Join voice** button. | One place for "what am I sending". The dock sits bottom-left today and has no room for two more controls beside the layout segment. |
+| D17 | **The call bar**: Microphone (with its settings caret), Camera (with a settings caret), Share screen, Deafen, centred in the footer. It replaces the voice dock's position, in camera-capable rooms only (OD16): a room without the capability, which since D25 includes a room created without cameras on a camera-enabled relay, keeps today's dock exactly. Not in voice, the microphone and deafen buttons are one **Join voice** button. | One place for "what am I sending". The dock sits bottom-left today and has no room for two more controls beside the layout segment. |
 | D18 | **Share screen is today's Start streaming here.** Same flow, same attach, a shorter label in the bar. | No second way to start a stream. |
 | D19 | **The first join card gains a camera preview** with microphone and camera toggles, above the existing talk-mode choice, and one new sentence: "Your camera is seen only by people in this gawk room." The camera toggle is off the first time and afterwards starts as it was at the last join on this device (OD15). | People check how they look before they are seen. The sentence is needed because the card already says the voice channel is shared with people outside gawk, and that is not true of the camera. |
 | D20 | **A camera is subscribed only while its face is on screen**, and every camera session closes under What to show → None and when the tab is hidden. | The R86 rule (docs/90 D3) applied to faces: hiding is unsubscribing. |
@@ -125,6 +133,7 @@ owner pass can revise them in place. What is still open is in §10.
 | D22 | **Watching a camera requires a view ticket** (OD6). A camera-capable participant asks the room for one (`CameraWatch`) and gets a short-lived, HMAC-signed ticket naming the room, the participant and the home epoch (proposal: 60 s, reusable inside that time, renewed by the client as it runs out). The browser dials `/subscribe/<id>?camera=<ticket>`. A pod serving a camera broadcast refuses a viewer whose ticket is missing, expired or for another room. The ticket is checked when the session opens. **When a participant is removed or banned, the relay closes every camera session opened with their tickets, on every pod** (OD11): a camera viewer session records the participant from its ticket for this. **The same instruction revokes their tickets**: every pod refuses a view ticket naming that participant until the longest-lived ticket they could hold has expired, so a session reopened after the close is refused too. The deny-list is keyed by room, home epoch and participant ID, because a new home starts its participant IDs from 1 again. A participant who rejoins gets a new participant ID, and so is not affected. | A face is more sensitive than a game, and a camera's ID reaches every participant. Without the ticket, anyone who was once in the room could keep opening `#/view/<id>`. A room-scoped ticket, not one per camera, keeps a face appearing on screen from costing a control round trip. |
 | D23 | **Cameras are screened from day one** (OD8). `gawk-sampler` samples a camera's cached keyframe as it does any broadcast's. Cameras run in the same mode and with the same thresholds as streams from the first day (OD18). The screening route tells the sampler the broadcast's kind, so a flag in `gawk-admin` says it is a camera and CM7 can report camera flags apart from stream flags. | One mode is one thing for an operator to reason about. The sampler's model was calibrated on game streams, so false flags on faces are expected at first; the kind on every flag is what lets CM7 measure that and decide whether cameras need thresholds of their own. The sampler's prohibitions hold unchanged: no frame bytes written, logged, posted or exposed. |
 | D24 | **A camera needs the room's attach grant** (proposal; §10 OD-B). `CameraStart` is refused with `Forbidden` for a participant without `AttachOK`, and the app shows them no Camera button. That is: no cameras on a PoP's party wall, where nobody holds the grant, and in a room with an attach secret only those who joined with it. In a dynamic room and in a room without an attach secret every participant has the grant, so nothing changes there. | A camera is content sent into the room, published without `-publish-secret` (D7). The attach grant is the room's existing answer to "who may put content here"; letting a camera through without it would give a code-only joiner of a secret-gated room a way to broadcast into it that the operator closed on purpose. |
+| D25 | **Cameras are a setting of the room, off by default, chosen when the room is created** (OD21, OD22). A room has cameras only if the relay runs with `-room-cameras` and the room was created with them. **A dynamic room**: the creator ticks a checkbox beside the voice one, and the app sends `CONNECT /room/new?cameras=1`, the shape of `?voice=1` (docs/80 §11.1 C3). The checkbox starts unchecked every time and is not remembered. A relay without `-room-cameras` ignores the request and mints the room without cameras. The setting is fixed for the room's life. The creator learns the outcome from `caps` in the first `RoomState`. In cluster mode the setting is written to the room's CR at the reservation (`spec.cameras: true`; the field name is fixed in CM2), and the next home restores it from there, as it restores voice. **A static room** (OD22): the same field in the CR and in a `-rooms-file` entry, a switch on the `gawk-admin` room form, and a `cameras` field in the `rooms-manager` create body, which is who can enable voice today (docs/80 D14). An operator can change it on a static room; participants then see it at their next join. **No cap on the number of camera rooms**: unlike a voice room, a camera room holds nothing while no camera is on, and `-max-room-cameras` and `-max-broadcasts` bound the cameras themselves. | The owner's decision: a group that wants to watch a stream together should not get camera controls and a join-card preview because the operator allowed cameras somewhere on the relay. Voice already works this way, so the creator meets one pattern twice. A query parameter, not a hello bit, for the reason docs/80 C3 gives: the room is minted before the upgrade, and `wantCaps` means "send me camera events", so one bit cannot also mean "create the room with cameras". The CR field is needed because a home move would otherwise turn a camera room into a plain one. `spec.cameras` and not `integrations`: that block is for Mumble only (docs/80 OD4). |
 
 ---
 
@@ -142,6 +151,19 @@ owner pass can revise them in place. What is still open is in §10.
   each attachment (set at attach, adopted on re-attach). D4 exposes it.
 - **Attach proof**: a `RoomCommand` Attach carries the broadcast's
   16-byte resume token (docs/44 D9). `CameraAttach` uses the same proof.
+- **Create options**: a dynamic room's voice is asked for with
+  `?voice=1` on `/room/new` (`internal/transport/room.go`), carried in
+  `roomsrv.MintRequest.Voice`, and in cluster mode written to the CR's
+  `spec.integrations.mumble` at the reservation so `AdoptDynamic`
+  restores it on the next home. The web app's checkbox is in
+  `features/broadcaster/BroadcasterScreen.tsx` ("With voice chat, if
+  the server has it"), unchecked by default and not persisted. The
+  desktop engine also mints rooms (`crates/engine/src/room.rs`) and
+  sends no `voice=1`. D25 follows this path for cameras.
+- **Room spec**: `gawk-server/rooms/rooms.go` (`RoomSpec`), a public
+  package that `gawk-admin` imports; a semantic change needs a
+  `gawk-admin` commit in the same PR. `gawk-admin/internal/api/rooms.go`
+  already sets a room's Mumble mapping.
 - **Caps**: `-max-room-broadcasts` defaults to 4 and
   `-max-room-participants` to 50 (`internal/config/config.go`);
   `-voice-max-users-per-room` to 25.
@@ -186,8 +208,8 @@ across the three copies. Exact layouts and numbers are fixed in CM1.
 
 | Addition | Direction | Carries |
 |---|---|---|
-| `RoomCapCamera = 0x04` | both | The capability bit in `wantCaps`, and in `caps` only toward a participant that asked for it (D3). The masks in all three parsers widen to accept it. |
-| `RoomCommandCameraStart = 0x60` | client → relay | Nothing. Asks for a publish ticket. Supersedes the caller's own outstanding ticket, if any. Rejected with `Unsupported` (cameras off), `Forbidden` (no attach grant, D24, or the caller's camera was ended by an operator in this session), `Limit` (`-max-room-cameras`), `Unavailable`. |
+| `RoomCapCamera = 0x04` | both | The capability bit in `wantCaps`, and in `caps` only in a room with cameras (D25) and toward a participant that asked for it (D3). The masks in all three parsers widen to accept it. |
+| `RoomCommandCameraStart = 0x60` | client → relay | Nothing. Asks for a publish ticket. Supersedes the caller's own outstanding ticket, if any. Rejected with `Unsupported` (cameras off on the relay, or a room created without them, D25), `Forbidden` (no attach grant, D24, or the caller's camera was ended by an operator in this session), `Limit` (`-max-room-cameras`), `Unavailable`. |
 | `RoomEventCameraTicket = 0x60` | relay → one participant | The ticket (D7). Out of sequence, as `VoiceTicket` is. |
 | `RoomCommandCameraAttach = 0x61` | client → relay | The minted broadcast ID, its resume token as proof, and the publish ticket's nonce, which ties the broadcast to the `CameraStart` that allowed it. |
 | `RoomCommandCameraStop = 0x62` | client → relay | Nothing. Removes the caller's camera from the roster. |
@@ -198,12 +220,22 @@ across the three copies. Exact layouts and numbers are fixed in CM1.
 A full roster (8 cameras, 4 stream owners, six-character IDs) is well
 under 200 bytes, far inside `MaxRoomRecordSize`.
 
+The room's camera setting adds nothing to the wire: it is a query
+parameter on `/room/new` (D25) and reaches clients as the `caps` bit.
+
 The Rust mirror carries the vectors and needs no runtime use. Because
 `gawk-ios` uses the desktop workspace's `wire` crate by path, the PR
 that changes it needs a commit touching `gawk-ios/` (`CONTRIBUTING.md`).
 
 ### 5.2 Relay
 
+0. `CONNECT /room/new?cameras=1` (D25): with `-room-cameras` on, the
+   room is minted with cameras, and in cluster mode the CR written at
+   the reservation says so. With it off the parameter is ignored. A
+   room without cameras, on any relay, takes none of the steps below:
+   its participants get no 0x04 in `caps` and no camera roster, and
+   `CameraStart` and `CameraWatch` are answered `Unsupported`. A static
+   room takes the setting from its CR or rooms-file entry.
 1. `CameraStart`: the home pod checks the capability, the
    participant's attach grant (D24), that the participant's camera was not ended by an operator (step
    7) and the per-room cap, then mints the ticket. A participant
@@ -298,8 +330,9 @@ has moved, so a client that does not restart cannot keep an unlisted
 camera running. How a pod learns of a home move is not checked yet
 (§4).
 
-Cameras never appear in the `Room` CR. They are as dynamic as
-participants (docs/44 D5).
+A camera never appears in the `Room` CR. Cameras are as dynamic as
+participants (docs/44 D5). The CR carries only the room's setting
+(D25), which is what a new home reads to know the room has cameras.
 
 ### 5.3 Publishing from the browser
 
@@ -378,6 +411,11 @@ the canvas before CM6 builds it (§10).
 
 ### 5.6 Controls
 
+- **Creating a room** (D25): a second checkbox under "With voice chat,
+  if the server has it" on the broadcaster's room hand-off: "With
+  cameras, if the server has them". Unchecked every time. The app
+  cannot know before the mint whether the relay has cameras, as with
+  voice, so the label says so.
 - **Call bar** (D17). Camera on is a filled button, the same treatment
   as the checked layout segment. The Camera caret opens a popover with
   the camera to use and a "Mirror my view" switch. Voice has no
@@ -400,7 +438,8 @@ Every new string goes into `roomCopy.ts` or `voiceCopy.ts` with a test,
 as the existing ones do. New labels in this design: `Camera`,
 `Turn camera on` / `Turn camera off`, `Camera settings`, `Share screen`,
 `Mirror my view`, `Hide camera for you`, `Move faces to the side`,
-`Put faces on streams`, `Switch camera` (phones: front and back), and the
+`Put faces on streams`, `Switch camera` (phones: front and back),
+`With cameras, if the server has them` (D25), and the
 join card's camera sentence. Everything else on the canvas is an existing label.
 
 ---
@@ -460,6 +499,12 @@ join card's camera sentence. Everything else on the canvas is an existing label.
 - **Recording.**
 - **Room chat.** Still reserved (docs/44 §4.11).
 - **Cameras in a plain broadcast** outside a room.
+- **Turning cameras on or off in a dynamic room after it was created**
+  (D25). The setting is fixed at creation, as voice is; a group that
+  wants cameras makes a new room.
+- **Creating a camera room from the desktop broadcasters or the iOS
+  app.** They mint rooms without the parameter, as they do without
+  `voice=1` today, so a room made there has no cameras.
 - **Aligning voice and video clocks** (D10), unless CM0 forces it.
 
 ---
@@ -492,20 +537,20 @@ join card's camera sentence. Everything else on the canvas is an existing label.
 |---|---|---|
 | **CM0** | Measurement spike, before any design is final (§9.1) | Every row of §9.1 has a number or a "could not measure, because"; D5, D8 and D10 are revised in place from them; a go/no-go for the milestone is written into §11 |
 | **CM1** | Wire: `RoomCapCamera`, the 0x60–0x63 commands, the 0x60–0x62 events, in Go, TS and Rust | Golden vectors byte-identical across the three copies; a parser without the kinds skips them; fuzz and round-trip tests as for the voice records; the `gawk-ios` commit; a test that the parsers shipped before this chunk reject 0x04 in `wantCaps` and in `caps` (pinning what D3's two rules exist for), and that the widened ones accept it |
-| **CM2** | Relay: publish and view tickets, `/publish?camera=`, `/subscribe/<id>?camera=`, the camera roster and stream owners, room-scoped lifecycle, `kind: camera` labelling, the three options through `registryOptions` + envs + Helm. Starts by reading `internal/transport` and the edge pull path (§4) | Unit tests per command and reject reason; a replayed or expired publish ticket is refused at `/publish` (the nonce is consumed on the home pod; a second publish with it on another pod is refused, and so is any publish while the home pod is unreachable); a camera publish never attached is ended at the ticket's expiry; on a relay with `-publish-secret` set, a `/publish/<id>` reclaim of a camera's ID without the secret is refused, while it is live, after 4014, after a removal and after the grace; a camera whose publisher drops stays in the roster not live for the grace, a new `CameraStart` and `CameraAttach` inside it replace the entry and end the old broadcast, and without one the entry is removed after it; a camera held by another pod is ended with 4014, not 4006, and no ban record is written; `CameraStart` without the attach grant is `Forbidden`, on a party wall and in a secret-gated room; an outstanding ticket counts toward `-max-room-cameras`; a participant that did not ask for the capability gets `caps` without 0x04 in a room where another participant has a camera; a camera `/subscribe` with no view ticket, an expired one or another room's is refused on the origin and on an edge, and a stream's `/subscribe` is unchanged; a removal, a ban and a leave each close that participant's open camera viewer sessions on the origin and on an edge, and a session reopened afterwards with their still-unexpired ticket is refused on both; a camera dies at once when its owner's control session ends for any reason (a leave, a drop, a reload), on 4014, a removal, a ban or a room end, and when the publisher grace expires; in a room at the cap, a camera whose publisher dropped re-tickets and re-attaches; a second `CameraStart` inside the grace supersedes an outstanding ticket whose publish failed, and the unattached broadcast is ended; after a home move the old camera broadcast is ended and a new start succeeds; an operator kill of a camera on a non-home pod removes its roster entry at once, and a `CameraStart` from the same participant afterwards is `Forbidden`; a `CameraStart` while the relay still holds the caller's old publisher as live succeeds and its attach replaces the entry; a superseding `CameraStart` in a room at the cap succeeds, and a late `CameraAttach` with the superseded nonce is refused; a deny-list entry from an old home epoch does not refuse a participant who got the same ID from the new home; a non-home pod proxies; the off-path test (cameras off: byte-identical records, `Unsupported`); the carry-all options test; the no-recording source walk |
+| **CM2** | Relay: publish and view tickets, `/publish?camera=`, `/subscribe/<id>?camera=`, the camera roster and stream owners, room-scoped lifecycle, `kind: camera` labelling, the three options through `registryOptions` + envs + Helm; the room's camera setting (D25): `?cameras=1` on `/room/new`, the `RoomSpec` field with the CRD schema and the `gawk-admin` commit the `rooms` package requires, the rooms-file entry, the restore on adoption. Starts by reading `internal/transport` and the edge pull path (§4) | Unit tests per command and reject reason; a replayed or expired publish ticket is refused at `/publish` (the nonce is consumed on the home pod; a second publish with it on another pod is refused, and so is any publish while the home pod is unreachable); a camera publish never attached is ended at the ticket's expiry; on a relay with `-publish-secret` set, a `/publish/<id>` reclaim of a camera's ID without the secret is refused, while it is live, after 4014, after a removal and after the grace; a camera whose publisher drops stays in the roster not live for the grace, a new `CameraStart` and `CameraAttach` inside it replace the entry and end the old broadcast, and without one the entry is removed after it; a camera held by another pod is ended with 4014, not 4006, and no ban record is written; `CameraStart` without the attach grant is `Forbidden`, on a party wall and in a secret-gated room; an outstanding ticket counts toward `-max-room-cameras`; a participant that did not ask for the capability gets `caps` without 0x04 in a room where another participant has a camera; a camera `/subscribe` with no view ticket, an expired one or another room's is refused on the origin and on an edge, and a stream's `/subscribe` is unchanged; a removal, a ban and a leave each close that participant's open camera viewer sessions on the origin and on an edge, and a session reopened afterwards with their still-unexpired ticket is refused on both; a camera dies at once when its owner's control session ends for any reason (a leave, a drop, a reload), on 4014, a removal, a ban or a room end, and when the publisher grace expires; in a room at the cap, a camera whose publisher dropped re-tickets and re-attaches; a second `CameraStart` inside the grace supersedes an outstanding ticket whose publish failed, and the unattached broadcast is ended; after a home move the old camera broadcast is ended and a new start succeeds; an operator kill of a camera on a non-home pod removes its roster entry at once, and a `CameraStart` from the same participant afterwards is `Forbidden`; a `CameraStart` while the relay still holds the caller's old publisher as live succeeds and its attach replaces the entry; a superseding `CameraStart` in a room at the cap succeeds, and a late `CameraAttach` with the superseded nonce is refused; a deny-list entry from an old home epoch does not refuse a participant who got the same ID from the new home; a non-home pod proxies; the off-path test (cameras off: byte-identical records, `Unsupported`); with cameras on, a room minted without `cameras=1` passes the same off-path test, and one minted with it advertises 0x04; with cameras off, `cameras=1` is ignored and the room is minted; a camera room keeps its setting after a home move, and a plain room stays plain; a static room takes the setting from its CR and from the rooms file; the carry-all options test; the no-recording source walk |
 | **CM3** | App publish: the hello with the camera bit and the one retry without it against a relay that refuses it (D3), camera capture, the camera profile, the second pipeline, toggle, reconnect, device choice | Unit tests for the profile and the encoder configured from the first frame; a hello refused as malformed is retried once without the camera bit, the room then has no camera UI, and a second refusal is not retried; toggle off sends 4014 and `CameraStop`; a dropped publish asks for a new ticket and attaches a new broadcast inside the grace, and never dials `/publish/<id>`; after a control reconnect or a home move a camera that was on is started again as a new camera; after the publisher's moderation notice the app does not re-ticket and shows the camera as ended; permission denied and no device each render their line |
 | **CM4** | App watch: the face player, the view ticket and its renewal, subscribe-while-visible, live edge only | Component tests with the fake viewer sessions: a face that leaves the screen closes its session, None closes all, a camera change re-dials no stream, a face mounting after the ticket expired gets a fresh one first; a face whose session closes with 4014 while the roster already names a new ID for the same participant re-dials the new ID and never renders as camera off; after a control reconnect the app drops its view ticket and gets a new one before re-dialling any face |
-| **CM5** | Room view: the layout model (§5.5), docking, the call bar, the join card preview, speaking rings, overflow, idle, dragging, the new copy | Component tests for each row of §5.5's table and each rule under it; the "appears once" test; every new string in a copy module with a test; no camera UI when the room lacks the capability; no Camera button for a participant without the attach grant (D24) |
+| **CM5** | Room view: the layout model (§5.5), docking, the call bar, the join card preview, speaking rings, overflow, idle, dragging, the new copy | Component tests for each row of §5.5's table and each rule under it; the "appears once" test; every new string in a copy module with a test; no camera UI when the room lacks the capability, including a room created without cameras on a relay that has them; the create checkbox is unchecked by default and sends `cameras=1` only when ticked; no Camera button for a participant without the attach grant (D24) |
 | **CM6** | Phone layout and phone camera (OD9): one of the three canvas boards (§10), then built; front and back camera; the visible-face limit if CM0 calls for one (OD12) | The owner picks a board; component tests at phone width; the footer and the call bar fit on screen with the thumb bar's 44 px targets; switching front and back swaps the track inside the one publisher session (the encoder is reconfigured from the first frame of the new track), so the broadcast ID and the roster entry do not change |
-| **CM7** | Moderation and policy (D23): the kind on the screening route (`gawk-server/screening`, with the `gawk-admin` and `gawk-sampler` commits it requires), calibration on faces, the admin portal's label, the events' `data` field (with the `gawk-admin` commit the `events` package requires), the terms text | A camera is sampled and its flag is distinguishable from a stream's in the portal, in an event and in `/statusz`; cameras run in the stream mode, with a test; the false-flag rate on faces at the stream thresholds, and whether cameras need their own, are recorded in §11; the announcer ignores a camera's events by default, with a test; the terms revision, saying cameras are screened, is merged |
-| **CM8** | e2e: a rooms step with Chrome's fake camera device, single-pod and `e2e-cluster` | Two browsers in a room: camera on is seen by the other, camera off removes it, the owner leaving ends the broadcast (`/statusz`), a stream beside it never re-dials; a ban, an operator kill and a room removal each end the camera. In `e2e-cluster`, with the viewer on an edge pod: a `/subscribe` to the camera with no view ticket is refused; a removed viewer whose client ignores the removal has its camera session closed, and its next dial with the old ticket is refused |
+| **CM7** | Moderation and policy (D23): the kind on the screening route (`gawk-server/screening`, with the `gawk-admin` and `gawk-sampler` commits it requires), calibration on faces, the admin portal's label and its room form's Cameras switch (D25), the `rooms-manager` create body's `cameras` field, the events' `data` field (with the `gawk-admin` commit the `events` package requires), the terms text | A camera is sampled and its flag is distinguishable from a stream's in the portal, in an event and in `/statusz`; cameras run in the stream mode, with a test; the false-flag rate on faces at the stream thresholds, and whether cameras need their own, are recorded in §11; the announcer ignores a camera's events by default, with a test; a static room created or edited in the portal, and one created by the bot, carries the setting in its CR, with tests; the terms revision, saying cameras are screened, is merged |
+| **CM8** | e2e: a rooms step with Chrome's fake camera device, single-pod and `e2e-cluster` | A room created with the checkbox unticked shows no Camera button and no call bar. Two browsers in a room created with it ticked: camera on is seen by the other, camera off removes it, the owner leaving ends the broadcast (`/statusz`), a stream beside it never re-dials; a ban, an operator kill and a room removal each end the camera. In `e2e-cluster`, with the viewer on an edge pod: a `/subscribe` to the camera with no view ticket is refused; a removed viewer whose client ignores the removal has its camera session closed, and its next dial with the old ticket is refused |
 | **CM9** | Owner pass on the reference deployment | Every milestone criterion marked "owner pass" checked on a laptop and a phone; the lip-sync and load measurements repeated; results in §11 |
 
 Order: CM0, then CM1 → CM2, with CM3 and CM4 against CM2's relay, then
 CM5. CM6 and CM7 can run beside CM5, and both are part of the first
 release (OD8, OD9): no relay runs with cameras on before the sampler
 knows a camera from a stream. Cameras stay default-off after it, as
-every optional feature does.
+every optional feature does, on the relay and in each room (D25).
 
 ### 9.1 CM0: what is measured
 
@@ -530,7 +575,7 @@ bridge), not a lab model.
 ## 10. Open decisions for the owner
 
 Two rounds of questions were answered on 2026-11-27 and are OD3–OD20
-in §2. Two remain.
+in §2, and OD21 and OD22 followed on 2026-11-29. Two remain.
 
 | # | Question | State |
 |---|---|---|
