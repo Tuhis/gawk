@@ -38,6 +38,24 @@ pub fn broadcaster_stopped_delay_ms() -> u64 {
     BROADCASTER_STOPPED_RETRY_MS + h.finish() % (BROADCASTER_STOPPED_JITTER_MS + 1)
 }
 
+/// The SPA's `SHORT_SESSION_MS` (docs/24 finding 20): a connected session
+/// that dies abruptly within this long has not proved the path works.
+/// Consecutive young deaths climb [`short_session_delay_ms`]'s ladder rather
+/// than redialling at 250 ms forever, and never spend the give-up budget,
+/// since each of those dials connected.
+pub const SHORT_SESSION_MS: u64 = 60_000;
+
+/// The SPA's `shortSessionRetryMs`: the wait after the `deaths`-th
+/// consecutive young abrupt death (1-based). 250 ms, then 1, 2, 4, 8 s,
+/// capped at 15 s.
+pub fn short_session_delay_ms(deaths: u32) -> u64 {
+    if deaths <= 1 {
+        return ABRUPT_DROP_RETRY_DELAY_MS;
+    }
+    let exp = (deaths - 2).min(4);
+    (1000u64 << exp).min(15_000)
+}
+
 /// The delay before reconnect attempt `attempt` (1-based) after a session
 /// ended with `close_code` (`None`: an abrupt drop). 1, 2, 4, 8 s, then
 /// 15 s; the first attempt after a drain (4002) is immediate and after an
@@ -68,6 +86,15 @@ pub fn reconnect_delay_ms(attempt: u32, close_code: Option<u32>) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn young_deaths_climb_their_own_ladder() {
+        let ladder: Vec<u64> = (1..=8).map(short_session_delay_ms).collect();
+        assert_eq!(
+            ladder,
+            [250, 1000, 2000, 4000, 8000, 15_000, 15_000, 15_000]
+        );
+    }
 
     #[test]
     fn climbs_the_ladder_and_caps_at_15s() {

@@ -31,6 +31,8 @@ import {
   isCapacityRefusal,
   isTerminalViewerClose,
   reconnectDelayMs,
+  shortSessionRetryMs,
+  SHORT_SESSION_MS,
   type ReconnectInfo,
 } from './reconnect';
 
@@ -152,6 +154,13 @@ export class ViewerSession {
   private waitingForRestart = false;
   // The waiting redials' jitter source; injectable so tests are exact.
   private random: () => number;
+  // The clock session lifetimes are measured on; injectable for tests.
+  private now: () => number;
+  // When the current pipeline connected, or null while none is connected.
+  private connectedAt: number | null = null;
+  // Consecutive connected sessions that died young and abruptly (see
+  // SHORT_SESSION_MS); one that held resets it.
+  private youngDeaths = 0;
 
   constructor(
     serverUrl: string,
@@ -160,6 +169,7 @@ export class ViewerSession {
     callbacks: ViewerSessionCallbacks,
     createPipeline: PipelineFactory = defaultFactory,
     random: () => number = Math.random,
+    now: () => number = () => performance.now(),
   ) {
     this.serverUrl = serverUrl;
     this.broadcastId = broadcastId;
@@ -167,6 +177,7 @@ export class ViewerSession {
     this.cb = callbacks;
     this.createPipeline = createPipeline;
     this.random = random;
+    this.now = now;
   }
 
   // Rejects on first-connect failure (fatal by policy); nothing is retried
@@ -183,7 +194,10 @@ export class ViewerSession {
     } finally {
       this.starting = null;
     }
-    if (!this.stopped) this.cb.onConnected();
+    if (!this.stopped) {
+      this.connectedAt = this.now();
+      this.cb.onConnected();
+    }
   }
 
   // Idempotent; cancels a pending backoff timer or tears down the live
@@ -255,6 +269,15 @@ export class ViewerSession {
 
   private handlePipelineEnded(): void {
     this.pipeline = null;
+    const lived = this.connectedAt === null ? null : this.now() - this.connectedAt;
+    this.connectedAt = null;
+    // Only an abrupt death counts: a coded close is the relay's own word (a
+    // drain, an eviction) and keeps its policy.
+    if (lived !== null && lived < SHORT_SESSION_MS && this.lastCloseCode === null) {
+      this.youngDeaths++;
+    } else {
+      this.youngDeaths = 0;
+    }
     if (this.stopped) {
       this.cb.onEnded(this.endReason());
       return;
@@ -316,7 +339,10 @@ export class ViewerSession {
     // attempt === 1 here always means a *connected* session just died (a
     // failed reconnect dial re-schedules at attempt 2+), so the close-code
     // fast paths (4002 ⇒ 0 ms, abrupt ⇒ 250 ms) never apply to dial failures.
-    const delayMs = reconnectDelayMs(this.attempt, this.lastCloseCode);
+    const delayMs =
+      this.attempt === 1 && this.youngDeaths > 0
+        ? shortSessionRetryMs(this.youngDeaths)
+        : reconnectDelayMs(this.attempt, this.lastCloseCode);
     log.info(`Viewer reconnect attempt ${this.attempt}/${RECONNECT_MAX_ATTEMPTS} in ${delayMs}ms (${this.lastReason})`);
     this.cb.onReconnecting({
       attempt: this.attempt,
@@ -367,6 +393,7 @@ export class ViewerSession {
     if (this.stopped) return; // stop() raced the connect and owns teardown
     this.attempt = 0;
     this.waitingForRestart = false;
+    this.connectedAt = this.now();
     this.cb.onConnected();
   }
 }

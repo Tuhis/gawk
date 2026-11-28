@@ -17,6 +17,7 @@ import {
 import {
   BROADCASTER_STOPPED_RETRY_MS,
   FULL_RETRY_MS,
+  SHORT_SESSION_MS,
   POP_UPLINK_FULL_RETRY_MS,
   isBroadcasterStopped,
   isCapacityRefusal,
@@ -137,6 +138,7 @@ function makeHarness(startResults: StartResult[] = [], random: () => number = ()
       return p;
     },
     random,
+    () => Date.now(),
   );
   return { session, pipelines, events, endReasons, cb };
 }
@@ -331,11 +333,67 @@ describe('ViewerSession', () => {
     await session.start();
     pipelines[0].crash('drop 1');
     await vi.advanceTimersByTimeAsync(1000);
+    // The reconnected session holds long enough to prove itself.
+    await vi.advanceTimersByTimeAsync(SHORT_SESSION_MS);
 
     pipelines[1].crash('drop 2');
     // A fresh drop after a successful reconnect starts over at attempt 1
     // (abrupt drop ⇒ the fast 250ms first retry again).
     expect(events.at(-1)).toBe(`reconnecting:1:${ABRUPT_DROP_RETRY_DELAY_MS}`);
+  });
+
+  // 8bac8416ded2: a Reliable viewer's edge kept shedding its keyframe GOPs,
+  // so every session connected, died ~8 s later to the keyframe watchdog
+  // (no close code), and redialled in 250 ms — forever, because connecting
+  // reset the ladder. Sessions that die young now climb the ladder across
+  // reconnects instead, and never spend the give-up budget: the viewer keeps
+  // trying, ever more gently, and recovers by itself when the edge does.
+  it('backs off across sessions that keep dying soon after connecting, and never gives up', async () => {
+    const { session, pipelines, events } = makeHarness();
+    await session.start();
+    const delays: number[] = [];
+    for (let i = 0; i < RECONNECT_MAX_ATTEMPTS + 3; i++) {
+      await vi.advanceTimersByTimeAsync(8000);
+      pipelines[i].crash('no keyframe for 8000ms while frames are still arriving (stream path stalled); reconnecting');
+      const last = events.at(-1)!;
+      expect(last).toMatch(/^reconnecting:1:/);
+      const delay = Number(last.split(':')[2]);
+      delays.push(delay);
+      await vi.advanceTimersByTimeAsync(delay);
+      expect(events.at(-1)).toBe('connected');
+    }
+    expect(delays.slice(0, 7)).toEqual([ABRUPT_DROP_RETRY_DELAY_MS, 1000, 2000, 4000, 8000, 15_000, 15_000]);
+    expect(events.some((e) => e.startsWith('error:'))).toBe(false);
+  });
+
+  // One session that held resets it: the next abrupt drop is an ordinary one
+  // again, fast retry and all.
+  it('a session that held clears the short-session ladder', async () => {
+    const { session, pipelines, events } = makeHarness();
+    await session.start();
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(8000);
+      pipelines[i].crash('stalled');
+      await vi.advanceTimersByTimeAsync(Number(events.at(-1)!.split(':')[2]));
+    }
+    await vi.advanceTimersByTimeAsync(SHORT_SESSION_MS);
+    pipelines[3].crash('pod died');
+    expect(events.at(-1)).toBe(`reconnecting:1:${ABRUPT_DROP_RETRY_DELAY_MS}`);
+  });
+
+  // A coded close is the relay's own word, not the loop: a drain still
+  // reconnects at once even right after young deaths.
+  it('a 4002 drain keeps its immediate retry after short sessions', async () => {
+    const { session, pipelines, events } = makeHarness();
+    await session.start();
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(8000);
+      pipelines[i].crash('stalled');
+      await vi.advanceTimersByTimeAsync(Number(events.at(-1)!.split(':')[2]));
+    }
+    await vi.advanceTimersByTimeAsync(2000);
+    pipelines[3].crash('draining', CLOSE_CODE_SERVER_DRAINING);
+    expect(events.at(-1)).toBe('reconnecting:1:0');
   });
 
   it('backs off exponentially across consecutive failed attempts', async () => {

@@ -509,39 +509,40 @@ alerting; see the gotchas in [`docs/gotchas.md`](docs/gotchas.md).)
 a gawk defect — Chromium removed the API entirely; see the gotcha in
 `docs/13-observability.md` D7 and [`docs/gotchas.md`](docs/gotchas.md).)
 
-## Reliable viewer: the keyframe watchdog reconnects forever into the same failure
+## Reliable viewer: an edge's carrier overflow freezes it, and nothing on the relay evicts it
 
 - **Found**: 2026-11-28, from telemetry of broadcast `8bac8416ded2`. One
   Chrome 156 / Linux viewer in *Reliable* delivery reconnected about every
-  10 s from 17:52 to 17:55:40 UTC. The new reconnect-loop view (#868) shows
-  it as a 15-session loop.
-- **What**: every session died the same way, about 8 s in, to the viewer's
-  stream-path watchdog (`checkKeyframeStall`, `gawk-app/src/transport/viewer.ts`):
-  "no keyframe for 8000ms while frames are still arriving (stream path
-  stalled); reconnecting". The relay side was the cause. The viewer's edge
-  pod (an edge on kube2) overflowed that subscriber's carrier queue, so it
-  shed whole GOPs, keyframes included. The broadcaster, the origin→edge link
-  and the other viewer were healthy.
-- **Why it never stops**: the watchdog fails with a plain `Error` and no
-  close code. `ViewerSession` treats that as an abrupt drop: attempt 1,
-  `ABRUPT_DROP_RETRY_DELAY_MS` (250 ms). Each redial *connects*, which
-  resets `attempt` to 0 (`gawk-app/src/transport/viewer-session.ts`). So
-  the exponential backoff never grows, and the `RECONNECT_MAX_ATTEMPTS`
-  budget of 10 is never used up. The new session asks for the same
-  delivery mode from the same congested edge and fails the same way 8 s
-  later.
-- **Impact**: the viewer sees about 8 s of frozen video, a blip, and the
-  same again, indefinitely. Each reconnect also adds load to the edge pod
-  that was already falling behind.
-- **Fix would start**: test-first in `viewer-session.test.ts`. A pipeline
-  that connects and then fails to the keyframe watchdog, again and again,
-  must not redial at 250 ms forever. Options:
-  - count watchdog failures that come soon after connecting as one run, so
-    the backoff and budget apply across them;
-  - after N of them, fall back away from *Reliable* (*Datagrams*, or *DVR*
-    where the relay offers it), and tell the viewer why;
-  - both.
+  10 s from 17:52 to 17:55:40 UTC. The telemetry service's reconnect-loop
+  view (#868) shows it as a 15-session loop.
+- **What**: the viewer's edge pod (an edge on kube2) overflowed that
+  subscriber's carrier queue and shed whole GOPs, keyframes included. Each
+  session received its primed keyframe and then nothing usable: about 8 s
+  later the viewer's stream-path watchdog (`checkKeyframeStall`,
+  `gawk-app/src/transport/viewer.ts`) ended it with "no keyframe for 8000ms
+  while frames are still arriving (stream path stalled); reconnecting". The
+  broadcaster, the origin→edge link and the other viewer were healthy.
+- **Fixed part**: the client used to redial every 250 ms forever, because a
+  redial that connects reset the attempt counter. Since 2026-11-28 sessions
+  that die young climb their own backoff ladder, on the web and the iOS
+  native viewer (`docs/24` finding 20). The viewer now keeps retrying more
+  slowly instead of hammering the edge.
+- **Still open**: the viewer still freezes, and still sees about 8 s of
+  frozen video per attempt, for as long as the edge sheds. The relay has no
+  remedy for this case: the `KEYFRAME_STALL_MS` comment
+  (`gawk-app/src/transport/viewer.ts`) calls the watchdog a backstop that a
+  healthy fleet never fires, because the relay evicts first. But
+  `hub.KeyframeSlowEvictThreshold` counts keyframe *writes that stall*, not
+  GOPs shed on carrier overflow, so it never fires here.
+- **Fix would start**:
+  - on the relay, decide what a Reliable subscriber whose carrier keeps
+    overflowing should get: an eviction with a code the client can act on,
+    a smaller queue unit than a whole GOP, or keyframes exempt from shedding;
+  - on the client, whether repeated watchdog deaths should fall back away
+    from *Reliable* (*Datagrams*, or *DVR* where the relay offers it).
+    Nothing yet shows *Datagrams* would have helped while the edge was
+    shedding keyframe GOPs, so measure it first.
 
-  Which fallback is right is a design call for `docs/24`/`docs/26`. The
-  relay can also be checked for whether shedding a Reliable subscriber's
-  keyframe GOP is the right overflow policy at all.
+  Both are design calls for `docs/24`/`docs/26`. The edge pod's own load at
+  the time is the first thing to check: why it fell behind for one
+  subscriber and not the other.

@@ -113,6 +113,24 @@ export function broadcasterStoppedRetryMs(random: () => number = Math.random): n
 // entire rollout blip budget on its own.
 export const ABRUPT_DROP_RETRY_DELAY_MS = 250;
 
+// A session that dies within SHORT_SESSION_MS of connecting, abruptly (no
+// close code), has not proved the path works. 8bac8416ded2: a Reliable
+// viewer's edge kept shedding its keyframe GOPs, so each session connected,
+// died ~8 s later to the keyframe watchdog and redialled in 250 ms, forever,
+// because connecting reset the ladder. Consecutive young deaths therefore
+// climb a ladder of their own: the first keeps the fast retry (a rollout
+// blip), then 1 s, 2 s, 4 s, 8 s, capped at 15 s. They never spend the
+// give-up budget, which is for dials that fail: these connect, so the viewer
+// keeps trying and recovers by itself once the path does. 60 s matches the
+// telemetry service's reconnect-loop bound (rules.ReconnectLoopMaxSessionMs).
+export const SHORT_SESSION_MS = 60_000;
+
+// The retry after the `deaths`-th consecutive young abrupt death (1-based).
+export function shortSessionRetryMs(deaths: number): number {
+  if (deaths <= 1) return ABRUPT_DROP_RETRY_DELAY_MS;
+  return Math.min(1000 * 2 ** (deaths - 2), 15_000);
+}
+
 // 1s, 2s, 4s, 8s, then capped at 15s — ~100s total before giving up,
 // comfortably covering a relay restart.
 //
