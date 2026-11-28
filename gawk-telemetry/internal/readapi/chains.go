@@ -213,17 +213,29 @@ func loopsOn(r rollup.Row) bool {
 }
 
 // reasonNumbers and reasonAttempt normalize a reconnect detail so the same
-// watchdog firing at 8007 ms and 8012 ms counts as one reason.
+// watchdog firing at 8007 ms and 8012 ms counts as one reason. The web viewer
+// writes "attempt N: reason", or "attempt N close C: reason" when the
+// transport closed with a code; the attempt goes, the close code stays.
 var (
-	reasonAttempt = regexp.MustCompile(`^attempt \d+:\s*`)
+	reasonAttempt = regexp.MustCompile(`^attempt \d+(?: close (\d+))?:\s*`)
 	reasonNumbers = regexp.MustCompile(`\d+`)
 )
 
 // reconnectReason reduces a stored reconnect event's detail to its cause.
 func reconnectReason(detail string) string {
-	d := strings.TrimSpace(reasonAttempt.ReplaceAllString(detail, ""))
-	d = strings.TrimSuffix(d, "; reconnecting")
-	return reasonNumbers.ReplaceAllString(d, "N")
+	d := strings.TrimSpace(detail)
+	code := ""
+	if m := reasonAttempt.FindStringSubmatch(d); m != nil {
+		code = m[1]
+		d = d[len(m[0]):]
+	}
+	d = strings.TrimSuffix(strings.TrimSpace(d), "; reconnecting")
+	d = reasonNumbers.ReplaceAllString(d, "N")
+	if code != "" {
+		// Collapsed AFTER the digits: a 4002 drain and a 4003 refusal differ.
+		d = "close " + code + ": " + d
+	}
+	return d
 }
 
 // dominantReason is the most common reason, ties broken by first seen.

@@ -158,3 +158,19 @@ func TestReconnectReasonNormalizesTheWatchdogsNumbers(t *testing.T) {
 		t.Errorf("dominant = %q ×%d, want the watchdog ×2", r, n)
 	}
 }
+
+// The web viewer writes "attempt N close C: reason" when the transport closed
+// with a code. The attempt number goes; the close code stays literal, so a
+// 4002 drain and a 4003 refusal are different reasons.
+func TestReconnectReasonKeepsTheCloseCode(t *testing.T) {
+	a := reconnectReason("attempt 2 close 4002: relay draining; reconnecting")
+	if want := "close 4002: relay draining"; a != want {
+		t.Errorf("reason = %q, want %q", a, want)
+	}
+	if b := reconnectReason("attempt 5 close 4003: relay draining"); b == a {
+		t.Errorf("4002 and 4003 collapsed to one reason %q", b)
+	}
+	if c := reconnectReason("attempt 7 close 4002: stalled for 812ms"); c != "close 4002: stalled for Nms" {
+		t.Errorf("reason = %q, want the code literal and the other numbers collapsed", c)
+	}
+}
