@@ -160,8 +160,9 @@ func chainLane(c chain, segs []Lane) Lane {
 	out := last // identity, cadence, clock and PoP of the latest session
 	out.Points, out.Dips, out.Events, out.Hidden, out.Legs = nil, nil, nil, nil, nil
 	out.StartedAtMs = segs[0].StartedAtMs
-	out.Severity = rules.SeverityUnknown
-	out.Verdict = ""
+	// Seeded from the first segment, not unknown: unknown ranks above ok, so a
+	// chain of healthy sessions would never leave it.
+	out.Severity, out.Verdict = segs[0].Severity, segs[0].Verdict
 	out.Chain = "linked"
 	if c.inferred {
 		out.Chain = "inferred"

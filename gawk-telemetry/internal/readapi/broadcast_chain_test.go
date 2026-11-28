@@ -9,6 +9,7 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/ingest"
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/live"
+	"github.com/Tuhis/gawk/gawk-telemetry/internal/rollup"
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/rules"
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/store"
 )
@@ -289,5 +290,19 @@ func TestALiveRowCarriesItsRoomKey(t *testing.T) {
 	rows := api.liveRowsFor(bkey)
 	if len(rows) != 1 || rows[0].RoomKey != "0a1b2c3d4e5f" {
 		t.Fatalf("live rows = %+v, want roomKey 0a1b2c3d4e5f", rows)
+	}
+}
+
+// A viewer that reconnected once (a pod drain, say) with both sessions healthy
+// is a healthy participant: the fold must not start from unknown, which ranks
+// above ok and so would never be replaced.
+func TestAHealthyChainFoldsToOK(t *testing.T) {
+	c := chain{rows: []rollup.Row{viewerRow("a", 0, 100, 1), viewerRow("b", 103, 400, 0)}}
+	segs := []Lane{
+		{Kind: "viewer", SessionID: "a", Severity: rules.SeverityOK, Verdict: "healthy", StartedAtMs: 0, EndedAtMs: 100_000},
+		{Kind: "viewer", SessionID: "b", Severity: rules.SeverityOK, Verdict: "healthy", StartedAtMs: 103_000, EndedAtMs: 400_000},
+	}
+	if l := chainLane(c, segs); l.Severity != rules.SeverityOK || l.Verdict != "healthy" {
+		t.Errorf("lane severity %q verdict %q, want ok / healthy", l.Severity, l.Verdict)
 	}
 }
