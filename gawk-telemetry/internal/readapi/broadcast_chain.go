@@ -83,7 +83,6 @@ const seedMinIntervalMs = 1_000
 
 // summarizeSubscribers folds the relay's subscriberDetails for the given
 // sessions. obs must be oldest first, as broadcastRelay returns them.
-
 func summarizeSubscribers(obs []relayObservation, ids map[string]int64, fromMs, toMs int64) subscriberSummary {
 	type pt struct {
 		atMs    int64
@@ -102,8 +101,6 @@ func summarizeSubscribers(obs []relayObservation, ids map[string]int64, fromMs, 
 		inWindow := (fromMs <= 0 || o.AtMs >= fromMs) && (toMs <= 0 || o.AtMs <= toMs)
 		for _, d := range o.Broadcast.SubscriberDetails {
 			start, mine := ids[d.SessionID]
-			// Only a session's first pod is seeded: a later pod's counters
-			// began when the session reached it, not at its start.
 			if d.SessionID == "" || !mine || !relayscrape.IsAudience(d.Internal, d.StripeLeg) {
 				continue
 			}
@@ -131,7 +128,9 @@ func summarizeSubscribers(obs []relayObservation, ids map[string]int64, fromMs, 
 				// whole story of a ten-second session, never draws.
 				// The start is the client's clock and the scrape the
 				// service's, so a gap shorter than seedMinIntervalMs is
-				// skew, not a rate; it would read as a spike.
+				// skew, not a rate; it would read as a spike. Only a
+				// session's first pod is seeded: a later pod's counters began
+				// when the session reached it, not at its start.
 				if !seeded[d.SessionID] && start > 0 && o.AtMs-start >= seedMinIntervalMs && (fromMs <= 0 || start >= fromMs) {
 					s.pts = append(s.pts, pt{atMs: start})
 				}

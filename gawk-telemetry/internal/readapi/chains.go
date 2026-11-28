@@ -198,6 +198,11 @@ func (l loop) lastLooping() int {
 // endMs is where the loop ends: where its last reconnect landed, or, with no
 // landing, where its last looping session ended. Never the landing session's
 // own end, which may be an hour of healthy playback later.
+//
+// The two cases read different clocks on purpose: a start is the client's
+// stamp, an end is when the service received the last batch. With no
+// landing the span therefore carries the client's skew, as a lane's span
+// already does; on loop-length spans that is noise, not a bug to align.
 func (l loop) endMs(rows []rollup.Row) int64 {
 	if l.landed {
 		return rows[l.to].StartedAt
