@@ -864,13 +864,12 @@ func (a *API) setReconnectLoopFacts(f *rules.Facts, rows []rollup.Row, relayLine
 		f.SetClient("reconnectLoopSpanMs", 0)
 		return
 	}
-	first, last := best[0], best[len(best)-1]
-	end := last.EndedAt
-	if end <= 0 {
-		end = last.StartedAt
-	}
+	// The loop ends where its last reconnect landed: the landing session is
+	// counted (it is the loop's outcome) but its own lifetime, which may be an
+	// hour of healthy playback, is not the loop's span.
+	first, landing := best[0], best[len(best)-1]
 	f.SetClient("reconnectLoopSessions", float64(len(best)))
-	f.SetClient("reconnectLoopSpanMs", float64(end-first.StartedAt))
+	f.SetClient("reconnectLoopSpanMs", float64(landing.StartedAt-first.StartedAt))
 	f.SetClient("reconnectLoopViewers", float64(looping))
 
 	var reasons []string
@@ -892,9 +891,10 @@ func (a *API) setReconnectLoopFacts(f *rules.Facts, rows []rollup.Row, relayLine
 		}
 	}
 	sort.SliceStable(obs, func(i, j int) bool { return obs[i].AtMs < obs[j].AtMs })
-	ids := map[string]bool{}
-	for _, r := range best {
-		ids[r.SessionID] = true
+	// The looping sessions only: the landing session's drops are its own.
+	ids := map[string]int64{}
+	for _, r := range best[:len(best)-1] {
+		ids[r.SessionID] = r.StartedAt
 	}
 	if sum := summarizeSubscribers(obs, ids, 0, 0); sum.seen {
 		f.SetRelay("reconnectLoopGopsShed", sum.lane.GopsShed)

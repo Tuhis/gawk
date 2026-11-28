@@ -128,6 +128,12 @@ func TestALinkedReconnectLoopIsOneLane(t *testing.T) {
 	if l.Loop == nil || l.Loop.Sessions != 6 || l.Loop.Reason != want || l.Loop.ReasonCount != 5 {
 		t.Fatalf("loop = %+v, want 6 sessions, the watchdog ×5", l.Loop)
 	}
+	// The loop ends where its last reconnect landed, not where the session
+	// that finally held ended: that one is healthy for its whole 90 s.
+	if l.Loop.FromMs != l.Segments[0].StartedAtMs || l.Loop.ToMs != l.Segments[5].StartedAtMs {
+		t.Errorf("loop band %d..%d, want %d..%d (first start to the landing session's start)",
+			l.Loop.FromMs, l.Loop.ToMs, l.Segments[0].StartedAtMs, l.Segments[5].StartedAtMs)
+	}
 	if l.Severity != "bad" || !strings.HasPrefix(l.Verdict, "reconnect loop: 6 sessions") {
 		t.Errorf("lane %s %q, want bad and the loop as its verdict", l.Severity, l.Verdict)
 	}
@@ -169,8 +175,15 @@ func TestTheBroadcastVerdictNamesTheReconnectLoop(t *testing.T) {
 		for _, e := range fd.Evidence {
 			ev[e.Signal], texts[e.Signal] = e.Value, e.Text
 		}
-		if ev["reconnectLoopSessions"] != 6 || ev["reconnectLoopGopsShed"] != 12 {
-			t.Errorf("evidence = %+v, want 6 sessions and 12 GOPs shed", fd.Evidence)
+		// Five looping sessions shed 2 GOPs each; the landing session's own
+		// drops are its own, not the loop's.
+		if ev["reconnectLoopSessions"] != 6 || ev["reconnectLoopGopsShed"] != 10 {
+			t.Errorf("evidence = %+v, want 6 sessions and 10 GOPs shed", fd.Evidence)
+		}
+		// Five sessions of 7 s plus five 2.6 s gaps: the span stops at the
+		// landing session's start, not after its healthy 90 s.
+		if want := float64(5*7000 + 5*2600); ev["reconnectLoopSpanMs"] != want {
+			t.Errorf("span = %v ms, want %v", ev["reconnectLoopSpanMs"], want)
 		}
 		if !strings.Contains(texts["reconnectLoopReason"], "stream path stalled") || texts["reconnectLoopPods"] != "pod-e (edge)" {
 			t.Errorf("evidence texts = %+v, want the watchdog and the edge pod", texts)
@@ -304,5 +317,85 @@ func TestAHealthyChainFoldsToOK(t *testing.T) {
 	}
 	if l := chainLane(c, segs); l.Severity != rules.SeverityOK || l.Verdict != "healthy" {
 		t.Errorf("lane severity %q verdict %q, want ok / healthy", l.Severity, l.Verdict)
+	}
+}
+
+// The relay's counters are per relay session and start at zero, so the drops
+// before a session's first scrape — where the initial backlog is shed — are a
+// rate from the session's start, not lost because no earlier scrape exists.
+func TestTheRelaySubLaneDrawsDropsBeforeTheFirstScrape(t *testing.T) {
+	const sid = "c00000000000000000000009"
+	obs := []relayObservation{{
+		AtMs: 15_000, Pod: "pod-e", Role: "edge", BroadcastKey: bkey,
+		Broadcast: &relayBroadcast{SubscriberDetails: []relaySubscriber{{SessionID: sid, CarrierRecordsDropped: 500}}},
+	}}
+	sum := summarizeSubscribers(obs, map[string]int64{sid: 10_000}, 0, 0)
+	if len(sum.lane.Points) != 1 || sum.lane.Points[0].AtMs != 15_000 || sum.lane.Points[0].Value != 100 {
+		t.Fatalf("points = %+v, want one point at 15 s: 500 drops over 5 s = 100/s", sum.lane.Points)
+	}
+}
+
+// Over the cap the order is broadcaster, then live, then looping, then worst,
+// then newest: a live viewer is what someone watching now needs, and a loop is
+// the incident the cap must not hide behind healthy history. Each tier is
+// pinned by filling the cap with it and checking the next tier is the one cut.
+func TestTheLaneCapPrefersLiveThenLoopsThenWorst(t *testing.T) {
+	type tier func(id string, i int) chain
+	one := func(r rollup.Row) chain { return chain{rows: []rollup.Row{r}} }
+	tiers := []struct {
+		name string
+		mk   tier
+	}{
+		{"live", func(id string, i int) chain { return one(viewerRow(id, float64(i), 0, 0)) }},
+		{"loop", func(id string, i int) chain {
+			var rs []rollup.Row
+			for k := 0; k < 3; k++ {
+				rs = append(rs, viewerRow(fmt.Sprintf("%s-%d", id, k), float64(1+i*100+k*10), float64(1+i*100+k*10+7), 1))
+			}
+			return chain{rows: rs}
+		}},
+		{"worst", func(id string, i int) chain {
+			r := viewerRow(id, float64(i), float64(i+5), 0)
+			r.Stalls, r.Samples = 3, 10
+			return one(r)
+		}},
+		{"newest", func(id string, i int) chain {
+			r := viewerRow(id, 5000+float64(i), 5100+float64(i), 0)
+			r.Samples = 10
+			return one(r)
+		}},
+		{"older", func(id string, i int) chain {
+			r := viewerRow(id, float64(i), float64(i+5), 0)
+			r.Samples = 10
+			return one(r)
+		}},
+	}
+	bc := viewerRow("bc", 0, 0, 0)
+	bc.Role = "broadcaster"
+	for ti := 0; ti+1 < len(tiers); ti++ {
+		hi, lo := tiers[ti], tiers[ti+1]
+		cs := []chain{one(bc)}
+		live := map[string]bool{}
+		for i := 0; i < MaxLanes-1; i++ {
+			c := hi.mk(fmt.Sprintf("%s%02d", hi.name, i), i)
+			cs = append(cs, c)
+			if hi.name == "live" {
+				live[c.first().SessionID] = true
+			}
+		}
+		victim := lo.mk(lo.name+"-victim", 50)
+		cs = append(cs, victim)
+		kept, omitted := pickChains(cs, live)
+		if omitted != 1 {
+			t.Fatalf("%s over %s: omitted %d, want 1", hi.name, lo.name, omitted)
+		}
+		for _, c := range kept {
+			if c.first().SessionID == victim.first().SessionID {
+				t.Errorf("%s over %s: the %s chain survived a cap full of %s ones", hi.name, lo.name, lo.name, hi.name)
+			}
+		}
+		if kept[0].first().SessionID != "bc" {
+			t.Errorf("%s over %s: the broadcaster was not kept first", hi.name, lo.name)
+		}
 	}
 }

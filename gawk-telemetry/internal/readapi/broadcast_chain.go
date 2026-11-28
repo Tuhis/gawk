@@ -79,7 +79,7 @@ type subscriberSummary struct {
 
 // summarizeSubscribers folds the relay's subscriberDetails for the given
 // sessions. obs must be oldest first, as broadcastRelay returns them.
-func summarizeSubscribers(obs []relayObservation, ids map[string]bool, fromMs, toMs int64) subscriberSummary {
+func summarizeSubscribers(obs []relayObservation, ids map[string]int64, fromMs, toMs int64) subscriberSummary {
 	type pt struct {
 		atMs    int64
 		dropped uint64
@@ -95,7 +95,8 @@ func summarizeSubscribers(obs []relayObservation, ids map[string]bool, fromMs, t
 	for _, o := range obs {
 		inWindow := (fromMs <= 0 || o.AtMs >= fromMs) && (toMs <= 0 || o.AtMs <= toMs)
 		for _, d := range o.Broadcast.SubscriberDetails {
-			if d.SessionID == "" || !ids[d.SessionID] || !relayscrape.IsAudience(d.Internal, d.StripeLeg) {
+			start, mine := ids[d.SessionID]
+			if d.SessionID == "" || !mine || !relayscrape.IsAudience(d.Internal, d.StripeLeg) {
 				continue
 			}
 			out.seen = true
@@ -116,6 +117,13 @@ func summarizeSubscribers(obs []relayObservation, ids map[string]bool, fromMs, t
 				s = &series{}
 				byKey[k] = s
 				order = append(order, k)
+				// The relay session's counters start at zero with it, so the
+				// first scrape's drops are a rate from the session's start:
+				// without this seed the initial backlog shed, which is the
+				// whole story of a ten-second session, never draws.
+				if start > 0 && start < o.AtMs && (fromMs <= 0 || start >= fromMs) {
+					s.pts = append(s.pts, pt{atMs: start})
+				}
 			}
 			total := d.Dropped + d.CarrierRecordsDropped
 			s.dropped, s.kf, s.overflow = total, d.KeyframesDropped, d.CarrierQueueOverflow
@@ -212,7 +220,7 @@ func chainLane(c chain, segs []Lane) Lane {
 		out.Note = "worst of every few samples, so a dip cannot be downsampled away"
 	}
 	if l, ok := longestLoop(c.rows); ok {
-		ll := &LaneLoop{FromMs: segs[l.from].StartedAtMs, ToMs: segs[l.to].EndedAtMs, Sessions: l.sessions()}
+		ll := &LaneLoop{FromMs: segs[l.from].StartedAtMs, ToMs: segs[l.to].StartedAtMs, Sessions: l.sessions()}
 		var reasons []string
 		for i := l.from; i < l.to; i++ {
 			reasons = append(reasons, out.Segments[i].EndReason)
@@ -323,14 +331,14 @@ func pickChains(cs []chain, live map[string]bool) (kept []chain, omitted int) {
 	return kept, len(cs) - len(kept)
 }
 
-// laneSessionIDs is every session a lane draws.
-func laneSessionIDs(l Lane) map[string]bool {
-	ids := map[string]bool{}
+// laneSessionIDs is every session a lane draws, with its start (ms).
+func laneSessionIDs(l Lane) map[string]int64 {
+	ids := map[string]int64{}
 	if l.SessionID != "" {
-		ids[l.SessionID] = true
+		ids[l.SessionID] = l.StartedAtMs
 	}
 	for _, s := range l.Segments {
-		ids[s.SessionID] = true
+		ids[s.SessionID] = s.StartedAtMs
 	}
 	return ids
 }

@@ -1684,7 +1684,12 @@ sessions afterwards, though.
   native ones send no chain ID. For those, a session is chained to the one
   before it when it starts within 10 s of that one's end (2 s of overlap
   tolerated), from the same client class (role, browser, OS, version, room,
-  issuer), and only when the pairing is unambiguous on both sides. A web
+  issuer), and only when the pairing is unambiguous on both sides. A viewer
+  link also needs the earlier session to have ended by reconnecting: every
+  web reconnect logs that event on the session it ends, and the native iOS
+  viewer sends no viewer telemetry, so a viewer that ended without one left,
+  and a same-class viewer arriving seconds later is somebody else.
+  Broadcasters resume without that event and keep the gap rule alone. A web
   viewer's reconnect measured 2.5–2.9 s end to start. A lane built this way
   says `inferred`.
 - **A lane is a participant.** `GET /v1/broadcasts/{key}` returns one lane
@@ -1697,17 +1702,23 @@ sessions afterwards, though.
   `rules.ReconnectLoopMinSessions` (3) or more consecutive sessions, each
   ending in the client's own reconnect within
   `rules.ReconnectLoopMaxSessionMs` (60 s), counting the session the last
-  reconnect landed in. The lane carries it as `loop` and draws it as a band.
+  reconnect landed in. The loop ends where that last reconnect landed (the
+  landing session's start), not when the landing session ended, which may be
+  an hour of healthy playback later. The lane carries it as `loop` and draws
+  it as a band.
   The stored broadcast verdict gains `viewer-reconnect-loop` (scope
   broadcast), with the loop's length, span, dominant reason and, from the
-  relay, the GOPs shed, keyframes dropped and pods for that viewer. When the
+  relay, the GOPs shed, keyframes dropped and pods for that viewer's looping
+  sessions (the landing session's drops are its own). When the
   relay shed GOPs, the action is to change delivery (Datagrams or DVR, or a
   lower rung), because reconnecting cannot help. It is stored-only (the live
   projection holds no chain), and it reads `passed` when nobody loops.
 - **The relay's side sits under the viewer.** Each viewer lane gets a
   `relay` sub-lane: what the relay dropped for that viewer per second
   (`dropped + carrierRecordsDropped`), across every pod and role it was
-  served on (edges included), with the totals.
+  served on (edges included), with the totals. A relay session's counters
+  start at zero with it, so the first scrape's drops are drawn as a rate from
+  the session's start.
 - **The cap keeps what matters.** Over `MaxLanes`, broadcasters are always
   kept, then live participants, looping ones, the worst, and the most
   recent, all still drawn in join order. The old cut by join time hid
@@ -1721,12 +1732,12 @@ sessions afterwards, though.
 | The chain ID is on the meta line only, lands on the rollup row and is read back from disk; an unchained session mentions none | `sessions.TestChainIDIsStoredOnTheMetaLineAndOnTheRollup`, `sessions.TestUnchainedSessionMentionsNoChainID` |
 | The live row carries it | `live.TestLiveSessionCarriesTheClientsChainID` |
 | One collector stamps one chain ID across reconnects, a fresh one per collector, and a new one for a new broadcast | gawk-app `telemetry.test.ts` "chain ID" |
-| Linked chains are exact and role-scoped; inferred chains need the reconnect gap, the same client and no rival; a long gap is a new participant | `readapi.TestLinkedChainIsExactAndNeverMixedWithInference`, `TestChainIDIsScopedToItsRole`, `TestInferredChainFoldsAReconnectLoopIntoOneParticipant`, `TestAmbiguousPairingsAreNotChained`, `TestALongGapIsANewParticipant` |
-| The loop is the run of short reconnect-ended sessions plus where the last reconnect landed; one reconnect is not a loop; reasons normalize | `readapi.TestLongestLoopFindsTheRunOfFutileReconnects`, `TestTwoReconnectsAreNotALoop`, `TestReconnectReasonNormalizesTheWatchdogsNumbers` |
-| A looping viewer is one lane: segments with end reasons and pods, the loop, a bad verdict, and the relay sub-lane's totals | `readapi.TestALinkedReconnectLoopIsOneLane` |
-| The stored broadcast verdict names the loop, with relay evidence and the change-delivery action, from an inferred chain too; it passes when nobody loops | `readapi.TestTheBroadcastVerdictNamesTheReconnectLoop`, `TestTheLoopRulePassesWhenNobodyLoops`, `rules.TestReconnectLoopAdviceFollowsTheRelaysEvidence` |
+| Linked chains are exact and role-scoped; inferred chains need the reconnect gap, the same client and no rival, and for a viewer a reconnect that ended the earlier session; a long gap is a new participant | `readapi.TestLinkedChainIsExactAndNeverMixedWithInference`, `TestChainIDIsScopedToItsRole`, `TestInferredChainFoldsAReconnectLoopIntoOneParticipant`, `TestAmbiguousPairingsAreNotChained`, `TestALongGapIsANewParticipant`, `TestAViewerWhoLeftIsNotChainedToTheNextArrival` |
+| The loop is the run of short reconnect-ended sessions plus where the last reconnect landed; one reconnect is not a loop; reasons normalize, keeping a close code | `readapi.TestLongestLoopFindsTheRunOfFutileReconnects`, `TestTwoReconnectsAreNotALoop`, `TestReconnectReasonNormalizesTheWatchdogsNumbers`, `TestReconnectReasonKeepsTheCloseCode` |
+| A looping viewer is one lane: segments with end reasons and pods, the loop ending at the landing session's start, a bad verdict, and the relay sub-lane's totals; an all-healthy chain folds to ok; the sub-lane draws drops before the first scrape; a live row carries its room | `readapi.TestALinkedReconnectLoopIsOneLane`, `TestAHealthyChainFoldsToOK`, `TestTheRelaySubLaneDrawsDropsBeforeTheFirstScrape`, `TestALiveRowCarriesItsRoomKey` |
+| The stored broadcast verdict names the loop, with relay evidence and the change-delivery action, from an inferred chain too; its span stops where the loop landed; it passes when nobody loops | `readapi.TestTheBroadcastVerdictNamesTheReconnectLoop`, `TestTheLoopRulePassesWhenNobodyLoops`, `rules.TestReconnectLoopAdviceFollowsTheRelaysEvidence` |
 | Every new fact name is produced by the stored broadcast verdict | `readapi.TestStoredBroadcastEmitsItsShareOfTheInventory`, `rules.TestEveryRuleRequirementIsProducible` |
-| Over the cap the broadcaster and the newest participants survive and lanes stay in join order | `readapi.TestOverTheLaneCapTheNewestParticipantsAreKept` |
+| Over the cap the broadcaster and the newest participants survive and lanes stay in join order; the tiers rank broadcaster, live, looping, worst, newest | `readapi.TestOverTheLaneCapTheNewestParticipantsAreKept`, `TestTheLaneCapPrefersLiveThenLoopsThenWorst` |
 | The page draws one participant: session count, loop tag, header session count, relay sub-lane; lines break at session boundaries | ui `BroadcastView.test.tsx`, `lib/chains.test.ts` |
 | `chainId` is an additive stored field | `storedshape` golden (`rollups.chainId`, `sessions.chainId`) |
 
