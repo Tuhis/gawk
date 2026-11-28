@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.66.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.65.0...gawk-app/v0.66.0) (2026-11-28)
+
+
+### Features
+
+* **app:** play room voice through a packet buffer that conceals late and lost packets ([#869](https://github.com/Tuhis/gawk/issues/869)) ([5923b8f](https://github.com/Tuhis/gawk/commit/5923b8f51da7a155e13d9f81fd42b97d7889b22b))
+* **telemetry:** draw a viewer's reconnects as one participant ([#868](https://github.com/Tuhis/gawk/issues/868)) ([8bba2ac](https://github.com/Tuhis/gawk/commit/8bba2acc206d6939abfc06d4675a2b8c0665c088))
+
 ## [0.65.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.64.2...gawk-app/v0.65.0) (2026-11-28)
 
 
