@@ -256,3 +256,83 @@ func TestAnEmptyRoomsReaderRoleGrantsNothing(t *testing.T) {
 		t.Fatalf("GET /rooms with the role unconfigured = %d, want 403", status)
 	}
 }
+
+// homeUnreachable separates "the home pod answered and the room is not in
+// its answer" (a voice-only room, docs/80 D12: genuinely not live) from "no
+// answer from the home pod" — which `live: false` + `homeHolder` alone cannot
+// (production, 2026-11-28: the Mumisija bot read every empty voice room as
+// "Status unavailable"). Checked on both the detail and the list row.
+func TestRoomsHomeUnreachableSaysWhetherTheHomePodAnswered(t *testing.T) {
+	answered := relayscan.Pod{Name: "gawk-server-0", Reachable: true}
+	cases := []struct {
+		name    string
+		holder  string
+		snap    relayscan.Snapshot
+		scanErr error
+		want    *bool // nil: absent
+	}{
+		{name: "holder answered without the room", holder: "gawk-server-0",
+			snap: relayscan.Snapshot{Pods: []relayscan.Pod{answered}}, want: ptr(false)},
+		{name: "holder unreachable", holder: "gawk-server-0",
+			snap: relayscan.Snapshot{Pods: []relayscan.Pod{{Name: "gawk-server-0", Err: "dial tcp: refused"}}}, want: ptr(true)},
+		{name: "holder rooms scrape failed", holder: "gawk-server-0",
+			snap: relayscan.Snapshot{Pods: []relayscan.Pod{{Name: "gawk-server-0", Reachable: true, RoomsErr: "/internal/admin/rooms returned 500"}}}, want: ptr(true)},
+		{name: "enumeration failed", holder: "gawk-server-0",
+			scanErr: errors.New("resolve: no such host"), want: ptr(true)},
+		{name: "holder not among the scanned pods", holder: "gawk-server-0",
+			snap: relayscan.Snapshot{Pods: []relayscan.Pod{{Name: "gawk-server-1", Reachable: true}}}, want: ptr(true)},
+		{name: "no holder", holder: "",
+			snap: relayscan.Snapshot{Pods: []relayscan.Pod{answered}}, want: nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			obj := dynamicRoomObject("r7k3mx", "9c1d2e3f4a5b", tc.holder, 0)
+			if tc.holder == "" {
+				obj.Room.Status.Lease = nil
+			}
+			h := newHarnessWithoutPostgres(t, withRooms(newFakeRooms(obj), &memoryRecorder{}))
+			h.fleet.set(tc.snap)
+			if tc.scanErr != nil {
+				h.fleet.mu.Lock()
+				h.fleet.err = tc.scanErr
+				h.fleet.mu.Unlock()
+			}
+			type row struct {
+				Live            bool   `json:"live"`
+				HomeHolder      string `json:"homeHolder"`
+				HomeUnreachable *bool  `json:"homeUnreachable"`
+			}
+			var detail row
+			h.decode(http.MethodGet, "/api/v1/rooms/r7k3mx", nil, http.StatusOK, &detail)
+			var list struct {
+				Rooms []row `json:"rooms"`
+			}
+			h.decode(http.MethodGet, "/api/v1/rooms", nil, http.StatusOK, &list)
+			if len(list.Rooms) != 1 {
+				t.Fatalf("list = %+v", list.Rooms)
+			}
+			for where, got := range map[string]row{"detail": detail, "list": list.Rooms[0]} {
+				if got.Live || got.HomeHolder != tc.holder {
+					t.Fatalf("%s: row = %+v", where, got)
+				}
+				switch {
+				case tc.want == nil && got.HomeUnreachable != nil:
+					t.Fatalf("%s: homeUnreachable = %v, want absent", where, *got.HomeUnreachable)
+				case tc.want != nil && *tc.want && (got.HomeUnreachable == nil || !*got.HomeUnreachable):
+					t.Fatalf("%s: homeUnreachable = %v, want true", where, got.HomeUnreachable)
+				case tc.want != nil && !*tc.want && got.HomeUnreachable != nil && *got.HomeUnreachable:
+					t.Fatalf("%s: homeUnreachable = true, want false/absent", where)
+				}
+			}
+		})
+	}
+
+	// A row rendered from the scan is live: the field is absent.
+	h := staticRoomWithLiveHome(t)
+	_, raw := h.raw(http.MethodGet, "/api/v1/rooms/tuhisroom", nil)
+	if strings.Contains(raw, `"homeUnreachable"`) {
+		t.Fatalf("a live row carries homeUnreachable: %s", raw)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

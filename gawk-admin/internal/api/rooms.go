@@ -100,7 +100,9 @@ type roomJSON struct {
 	MaxBroadcasts int    `json:"maxBroadcasts,omitempty"`
 	// Live is true when a reachable relay pod is home for the room, which is
 	// what makes the roster and the attachment state below known (R49,
-	// docs/50 D3). False means "unknown", not "empty".
+	// docs/50 D3). False means "unknown", not "empty" — unless
+	// HomeUnreachable is absent on a homed row: the holder answered and the
+	// room is not live.
 	Live bool `json:"live"`
 	// Links carries the join link, omitted without -app-base-url.
 	Links *roomLinksJSON `json:"links,omitempty"`
@@ -114,6 +116,13 @@ type roomJSON struct {
 	// HomeHolder is the pod holding the room's lease; empty when no pod has
 	// homed the room yet (a static room nobody has joined).
 	HomeHolder string `json:"homeHolder,omitempty"`
+	// HomeUnreachable is true when the room has a HomeHolder but gawk-admin
+	// has no answer from that pod about its rooms (enumeration failed, the
+	// pod was not scanned or not reachable, or its rooms scrape failed).
+	// Absent with Live false and a HomeHolder, the holder answered and the
+	// room is genuinely not live — a voice-only room (docs/80 D12). Absent
+	// without a HomeHolder and on live rows (docs/50 D3).
+	HomeUnreachable bool `json:"homeUnreachable,omitempty"`
 	// Key is the fleet's HMAC'd handle (status.key) — the one form the
 	// portal's `?key=` filter and a webhook agree on. Empty until homed.
 	Key        string `json:"key,omitempty"`
@@ -258,12 +267,7 @@ func (a *API) handleGetRoom(w http.ResponseWriter, r *http.Request) {
 			mine = append(mine, obj)
 		}
 	}
-	live := a.liveRooms(r.Context())
-	for code := range live {
-		if code != name {
-			delete(live, code)
-		}
-	}
+	live := a.liveRooms(r.Context()).only(name)
 	rows := a.mergeRooms(mine, live, true)
 	if len(rows) == 0 {
 		writeError(w, http.StatusNotFound, CodeNotFound, "no such room")
@@ -415,12 +419,7 @@ func (a *API) handleSetRoomVoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.log.Info("room voice set", "actor", id.Actor(), "roomKey", after.Room.Status.Key, "voice", req.Mumble != nil)
-	live := a.liveRooms(r.Context())
-	for code := range live {
-		if code != name {
-			delete(live, code)
-		}
-	}
+	live := a.liveRooms(r.Context()).only(name)
 	rows := a.mergeRooms([]kube.RoomObject{after}, live, false)
 	writeJSON(w, http.StatusOK, rows[0])
 }

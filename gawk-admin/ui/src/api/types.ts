@@ -102,6 +102,8 @@ export interface Room {
   attachments?: RoomAttachment[];
   participants?: RoomParticipant[];
   homeHolder?: string;
+  /** The lease holder gave no answer about its rooms; `live: false` is unknown, not empty. */
+  homeUnreachable?: boolean;
   key?: string;
   createdAt?: string;
   emptySince?: string;

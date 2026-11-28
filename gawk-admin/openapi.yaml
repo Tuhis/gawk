@@ -3105,7 +3105,10 @@ components:
           description: Per-room override. Absent or `0` means the fleet default.
         live:
           type: boolean
-          description: Whether a reachable relay pod is home for the room. When `false`, who is in the room is unknown.
+          description: >-
+            Whether a reachable relay pod is home for the room. When `false`, who is in the room is not
+            in this response: read `homeUnreachable` to tell a room that is not live from one whose home
+            pod could not be asked.
         links: { $ref: '#/components/schemas/RoomLinks' }
         counts: { $ref: '#/components/schemas/RoomCounts' }
         attachments:
@@ -3119,6 +3122,15 @@ components:
         homeHolder:
           type: string
           description: The pod holding the room's lease. Empty until a pod has homed it.
+        homeUnreachable:
+          type: boolean
+          description: >-
+            `true` when the room has a `homeHolder` but `gawk-admin` has no answer from that pod about
+            its rooms: the relay fleet could not be enumerated, the pod was not among the scanned pods
+            or not reachable, or its rooms scrape failed. Absent when the holder answered: with `live`
+            `false` the room is then genuinely not live (a voice-only room, for example), not unknown.
+            Absent without a `homeHolder` and on live rows. Added after the first release of this
+            route; an older `gawk-admin` never sends it.
         key:
           type: string
           description: The HMAC'd handle of the room, safe to forward. Empty until homed.
