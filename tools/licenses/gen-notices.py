@@ -465,6 +465,13 @@ VENDORED_APP = [
         spdx="BSD-3-Clause",
         files=["gawk-app/rnnoise/COPYING"],
     ),
+    # R90 (docs/94 D15): the decoder the voice playout worklet runs.
+    dict(
+        name="libopus",
+        version="1.5.2",
+        spdx="BSD-3-Clause",
+        files=["gawk-app/opus/COPYING"],
+    ),
 ]
 
 
@@ -663,10 +670,11 @@ COMPONENTS = {
             "The viewer/broadcaster SPA. Only packages that reach the browser are\n"
             "listed: the build toolchain (Vite, TypeScript, oxlint, lightningcss)\n"
             "runs on the build machine and ships nothing into the bundle. RNNoise\n"
-            "is compiled from source to WebAssembly in `gawk-app/rnnoise/` and\n"
-            "served beside the bundle for room voice."
+            "and libopus's decoder are compiled from source to WebAssembly in\n"
+            "`gawk-app/rnnoise/` and `gawk-app/opus/` and served beside the bundle\n"
+            "for room voice."
         ),
-        sources="`package-lock.json` entries without `dev: true`, plus `gawk-app/rnnoise/`.",
+        sources="`package-lock.json` entries without `dev: true`, plus `gawk-app/rnnoise/` and `gawk-app/opus/`.",
         collect=lambda: sorted(collect_npm("gawk-app") + vendored_app(), key=lambda p: p.name.lower()),
     ),
     "telemetry": dict(

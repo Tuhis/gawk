@@ -536,6 +536,10 @@ Not done: Mumble also conceals a miss with Opus PLC and fades in and out
 around it. WebCodecs has no PLC call, so an underrun here is still a hard
 cut to silence.
 
+*2026-11-28:* done in R90 ([docs/94](94-voice-playout.md)): voice now
+plays through a packet buffer that decodes with libopus at playout and
+conceals. The path this section describes is its fallback.
+
 | Goal | Verified by |
 |---|---|
 | A bursty speaker gets a cushion that covers their lateness | `voicePlayback.test.ts` `ArrivalJitter` and "cushion per speaker" |

@@ -267,21 +267,21 @@ describe('audio worklet resampler', () => {
   // they are stubbed as globals rather than passed in: the processor reads the
   // context's rate to know how fast to consume source samples, and a test that
   // wants a report drives currentTime past the 4 Hz threshold.
-  function instantiate(contextRate = SAMPLE_RATE) {
+  function instantiate(contextRate = SAMPLE_RATE, processorOptions?: { declick?: boolean }) {
     vi.stubGlobal('sampleRate', contextRate);
     vi.stubGlobal('currentTime', 0);
     class FakeAudioWorkletProcessor {
       port = { onmessage: null as ((e: { data: unknown }) => void) | null, postMessage: vi.fn() };
     }
-    let Processor: (new () => WorkletProcessor) | null = null;
-    const register = (_name: string, cls: new () => WorkletProcessor) => {
+    let Processor: (new (o?: unknown) => WorkletProcessor) | null = null;
+    const register = (_name: string, cls: new (o?: unknown) => WorkletProcessor) => {
       Processor = cls;
     };
     new Function('AudioWorkletProcessor', 'registerProcessor', PROCESSOR_SOURCE)(
       FakeAudioWorkletProcessor,
       register,
     );
-    return new Processor!();
+    return new Processor!(processorOptions ? { processorOptions } : undefined);
   }
 
   // Drives one quantum with the clock past the report threshold and returns the
@@ -335,6 +335,53 @@ describe('audio worklet resampler', () => {
     }
     return out;
   }
+
+  // docs/94 D14: room voice has no concealment on this path, so running dry
+  // mid-word was a cut to silence and back, a click at each edge.
+  describe('declick (room voice)', () => {
+    const constant = (p: WorkletProcessor, frames: number) =>
+      p.port.onmessage!({
+        data: {
+          type: 'chunk',
+          channels: [new Float32Array(frames).fill(0.5), new Float32Array(frames).fill(0.5)],
+          frameCount: frames,
+          sampleRate: SAMPLE_RATE,
+          timestampUs: 0,
+        },
+      });
+    const maxStep = (x: number[]) => x.reduce((m, v, i) => (i ? Math.max(m, Math.abs(v - x[i - 1]!)) : 0), 0);
+
+    it('fades out into a dry queue and back in when audio returns', () => {
+      const p = instantiate(SAMPLE_RATE, { declick: true });
+      constant(p, 960);
+      const out = drain(p, 10);
+      constant(p, 960);
+      out.push(...drain(p, 10));
+      // Full level in the middle of each chunk, silence between, and no
+      // step bigger than the 3 ms ramp's.
+      expect(out[400]).toBeCloseTo(0.5, 5);
+      expect(out[1100]).toBe(0);
+      expect(out[1280 + 600]).toBeCloseTo(0.5, 5);
+      expect(maxStep(out)).toBeLessThan(0.5 / 100);
+    });
+
+    it('leaves a queue that never runs dry untouched', () => {
+      const p = instantiate(SAMPLE_RATE, { declick: true });
+      feed(p, 0, 960, 0);
+      feed(p, 960, 960, 20_000);
+      const out = drain(p, 7);
+      // Past the ramp in from the start.
+      for (let i = 144; i < out.length; i++) expect(out[i]).toBeCloseTo(i / 100_000, 6);
+    });
+
+    it('is off for a stream: the cut stays a cut', () => {
+      const p = instantiate();
+      constant(p, 960);
+      const out = drain(p, 10);
+      expect(out[959]).toBeCloseTo(0.5, 5);
+      expect(out[960]).toBe(0);
+    });
+  });
 
   it('reproduces the source exactly at 1x', () => {
     const p = instantiate();

@@ -19,9 +19,16 @@ import { timeOriginMs } from '../../transport/time-sync';
 // AudioJitterBuffer before anything reaches here; the worklet owns only the
 // drain and the underrun signal, and reports both back on its port.
 export const PROCESSOR_SOURCE = `
+// Output frames a declick ramp takes: 3 ms at 48 kHz.
+const DECLICK = 144;
 class GawkAudioProcessor extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
+    // Room voice (docs/94 D14): fade over DECLICK frames into a queue that
+    // is running dry and back in when audio returns, so a dropout is not
+    // also two clicks. Off for a stream, whose gain never leaves 1.
+    this.declick = !!(options && options.processorOptions && options.processorOptions.declick);
+    this.gain = this.declick ? 0 : 1;
     this.queue = [];
     // Fractional read position into queue[0], in *source* frames.
     this.offset = 0;
@@ -121,10 +128,21 @@ class GawkAudioProcessor extends AudioWorkletProcessor {
         // Underrun: silence for the rest of the quantum (drops over stalls).
         for (let c = 0; c < output.length; c++) output[c].fill(0, i);
         this.underruns++;
+        if (this.declick) this.gain = 0;
         break;
       }
+      let g = 1;
+      if (this.declick) {
+        // Down toward 0 over the last DECLICK frames of the last chunk, up
+        // toward 1 otherwise, never faster than one ramp's step.
+        const left = this.queue.length === 1 ? (head.frameCount - this.offset) * (this.contextRate / head.sampleRate) : DECLICK;
+        const want = left < DECLICK ? Math.max(0, left / DECLICK) : 1;
+        g = this.gain;
+        g = want > g ? Math.min(want, g + 1 / DECLICK) : Math.max(want, g - 1 / DECLICK);
+        this.gain = g;
+      }
       for (let c = 0; c < output.length; c++) {
-        output[c][i] = this.sampleAt(head, c, this.offset);
+        output[c][i] = this.sampleAt(head, c, this.offset) * g;
       }
       if (head.timestampUs != null) {
         this.playheadUs = head.timestampUs + (this.offset / head.sampleRate) * 1e6;
@@ -260,15 +278,18 @@ export class AudioSink {
   // The highest gain setVolume accepts: 1 for a stream, 2 for a room voice
   // speaker (R81, a quiet Mumble user boosted behind the voice bus's limiter).
   private readonly maxVolume: number;
+  // Fade around a dry queue in the worklet (room voice, docs/94 D14).
+  private readonly declick: boolean;
 
   constructor(
     callbacks: AudioSinkCallbacks = {},
     profile?: AudioBufferProfile | (() => AudioBufferProfile),
-    opts: { now?: () => number; output?: AudioOutput; maxVolume?: number } = {},
+    opts: { now?: () => number; output?: AudioOutput; maxVolume?: number; declick?: boolean } = {},
   ) {
     this.cb = callbacks;
     this.output = opts.output ?? null;
     this.maxVolume = opts.maxVolume ?? 1;
+    this.declick = opts.declick ?? false;
     const now = opts.now ?? (() => performance.now());
     this.now = now;
     this.buffer = new AudioJitterBuffer((chunk) => this.forward(chunk), profile, {
@@ -462,7 +483,10 @@ export class AudioSink {
     // dispose() already closed the context if it was ours; a second close()
     // rejects.
     if (this.disposed) return;
-    const node = new AudioWorkletNode(ctx, 'gawk-audio', { outputChannelCount: [2] });
+    const node = new AudioWorkletNode(ctx, 'gawk-audio', {
+      outputChannelCount: [2],
+      processorOptions: { declick: this.declick },
+    });
     node.port.onmessage = (e: MessageEvent) => {
       const msg = e.data as {
         type: string;
@@ -575,8 +599,9 @@ export class AudioSink {
 
   // A new talk spurt (room voice): re-anchor the timeline, keep the queue.
   // The worklet is not told: the end of the last spurt is still playing.
-  reanchor(): void {
-    this.buffer.reanchor();
+  // pauseMs: the sender's pause, when known (AudioJitterBuffer.reanchor).
+  reanchor(pauseMs?: number): void {
+    this.buffer.reanchor(pauseMs);
   }
 
   // Broadcaster restart / viewer reconnect: drop everything and re-anchor.

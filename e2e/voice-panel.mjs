@@ -8,7 +8,8 @@
 // with VoiceState and loops every VoiceFrame back as another speaker's).
 // The microphone is Chromium's fake device, so the production capture path
 // (getUserMedia → MediaStreamTrackProcessor → AudioEncoder) really runs, and
-// the looped frames really go through AudioDecoder and the room's mixer.
+// the looped frames really go through the playout worklet's libopus (R90,
+// docs/94) and the room's mixer.
 //
 // It finds the invite chip, opens the voice panel from the header's Voice
 // button (R81, docs/82), clicks Join voice, waits for the panel to say it is

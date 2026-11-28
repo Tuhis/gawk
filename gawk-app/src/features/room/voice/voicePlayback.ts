@@ -1,3 +1,9 @@
+// Room voice playback through WebCodecs. Since R90 (docs/94) this is the
+// fallback: voice plays through the playout worklet (voicePlayoutEngine.ts,
+// voicePlayout.ts), which buffers packets and decodes them with libopus at
+// playout so it can conceal, and this path takes over only if that cannot
+// start (docs/94 D13). What follows describes this path.
+//
 // Room voice playback (R79, docs/80 D22, OD26): the browser mixes. One Opus
 // AudioDecoder and one jitter buffer + worklet sink (the viewer's AudioSink,
 // on the room's shared AudioContext through the voice bus) per speaker
@@ -31,7 +37,8 @@
 // we, with its sin(i·π/2N) window.
 //
 // The cushion is per speaker, sized by how late that speaker's packets run
-// against their own seq clock (ArrivalJitter). A web speaker's 10 ms packets
+// against their own seq clock (ArrivalJitter), with VOICE_JITTER_HEADROOM
+// over it (docs/94 D14). A web speaker's 10 ms packets
 // arrive within ~15 ms of it and keep the 40–60 ms floor; a native Linux
 // client measured on the production server sent its packets in clumps up to
 // 126 ms late, which ran a fixed 60 ms cushion dry — a pop every ~2 s, for
@@ -58,7 +65,18 @@ export const MAX_VOICE_SPEAKERS = 8;
 // end-flagged terminator is a datagram too, and can be lost).
 export const SPURT_GAP_MS = 200;
 // Voice is not lip-synced to anything: the shallow live-edge envelope.
-export const VOICE_AUDIO_PROFILE: AudioBufferProfile = { minMs: 40, maxMs: 150, seedMs: 60 };
+// The ceiling is a bursty speaker's: one measured on the reference server ran
+// up to 161 ms late, and with VOICE_JITTER_HEADROOM that is past 150.
+export const VOICE_AUDIO_PROFILE: AudioBufferProfile = { minMs: 40, maxMs: 300, seedMs: 60 };
+// The cushion over a speaker's measured lateness (docs/94 D14, §9.3). At 1×
+// it only just covered the worst so far, so every new worst ran it dry:
+// four dropouts in 102 s of one speaker's speech, one at 1.5×.
+export const VOICE_JITTER_HEADROOM = 1.5;
+// A pause longer than this is not passed to the sink: no queue lasts it.
+export const MAX_KEPT_PAUSE_MS = 400;
+// How far a new spurt's arrival may be from where its seq says it should be
+// for the seq to be believed as the sender's clock through the pause.
+const SEQ_PAUSE_TOLERANCE_MS = 250;
 const SWEEP_INTERVAL_MS = 1000;
 // How often a speaker's jitter reaches their sink between re-anchors: the
 // buffer slews toward it anyway, so 100 frames/s of updates buy nothing.
@@ -81,7 +99,8 @@ export interface SpeakerDecoder {
 export interface SpeakerSink {
   push(chunk: AudioChunk): void;
   // A new spurt: forget the timeline, keep the queue (AudioSink.reanchor).
-  reanchor(): void;
+  // pauseMs is the sender's pause before it, when it is known and short.
+  reanchor(pauseMs?: number): void;
   setVolume(volume: number): void;
   // The adaptive cushion (AudioJitterBuffer.updateTarget): jitter in ms.
   updateTarget(jitterMs: number | null, nowMs: number): void;
@@ -178,6 +197,9 @@ interface Speaker {
   ended: boolean;
   jitter: ArrivalJitter;
   lastTargetAtMs: number;
+  // The last audio frame's seq and arrival, for the pause before a spurt.
+  lastSeq: number | null;
+  lastAudioAtMs: number;
 }
 
 export function voicePlaybackSupported(): boolean {
@@ -294,7 +316,7 @@ export function realPlaybackDeps(output: () => AudioOutput | null): VoicePlaybac
     createSink: () => {
       const out = output();
       if (!out) return null;
-      const sink = new AudioSink({}, VOICE_AUDIO_PROFILE, { output: out, maxVolume: MAX_SPEAKER_VOLUME });
+      const sink = new AudioSink({}, VOICE_AUDIO_PROFILE, { output: out, maxVolume: MAX_SPEAKER_VOLUME, declick: true });
       void sink.start(VOICE_SAMPLE_RATE).catch(() => {
         // logged by the sink; this speaker is silent, the rest play
       });
@@ -304,10 +326,36 @@ export function realPlaybackDeps(output: () => AudioOutput | null): VoicePlaybac
   };
 }
 
+// The sender's pause before a spurt that starts with `seq` at `now`: from the
+// seq when it counted through the pause (a gawk web speaker's does), from the
+// arrivals when it restarted (a Mumble client's, at every transmission).
+// Undefined for a pause too long to matter to a queue. Frames are taken as
+// one seq unit long, which is 10 ms out for a 20 ms sender.
+function pauseBefore(sp: Speaker, seq: number, now: number): number | undefined {
+  const sinceMs = now - sp.lastAudioAtMs;
+  const bySeqMs = sp.lastSeq === null ? null : ((seq - sp.lastSeq) * VOICE_SEQ_UNIT_US) / 1000;
+  const frameMs = VOICE_SEQ_UNIT_US / 1000;
+  const pauseMs =
+    bySeqMs !== null && bySeqMs > 0 && Math.abs(bySeqMs - sinceMs) < SEQ_PAUSE_TOLERANCE_MS
+      ? bySeqMs - frameMs
+      : Math.max(0, sinceMs - frameMs);
+  return pauseMs <= MAX_KEPT_PAUSE_MS ? pauseMs : undefined;
+}
+
 function newSpeaker(session: number, now: number, jitter: ArrivalJitter): Speaker {
   // lastTargetAtMs < 0: no frame yet, so the first one starts a spurt
   // without a re-anchor (the sink is fresh).
-  return { session, decoder: null, sink: null, lastFrameAtMs: now, ended: false, jitter, lastTargetAtMs: -1 };
+  return {
+    session,
+    decoder: null,
+    sink: null,
+    lastFrameAtMs: now,
+    ended: false,
+    jitter,
+    lastTargetAtMs: -1,
+    lastSeq: null,
+    lastAudioAtMs: now,
+  };
 }
 
 export class VoicePlayback implements VoicePlaybackLike {
@@ -375,16 +423,19 @@ export class VoicePlayback implements VoicePlaybackLike {
       // Re-anchor at the boundary in the decoder's output, not here: the
       // last transmission's final chunks are still to come out of it.
       const sink = sp.sink;
-      sp.decoder?.restart(() => sink?.reanchor());
+      const pauseMs = pauseBefore(sp, header.seq, now);
+      sp.decoder?.restart(() => sink?.reanchor(pauseMs));
     }
     // Before the spurt's first chunks: they are held against this speaker's
     // cushion, not a stale one.
     if (newSpurt || now - sp.lastTargetAtMs >= TARGET_UPDATE_INTERVAL_MS) {
-      sp.sink?.updateTarget(sp.jitter.jitterMs(now), now);
+      sp.sink?.updateTarget(sp.jitter.jitterMs(now) * VOICE_JITTER_HEADROOM, now);
       sp.lastTargetAtMs = now;
     }
     sp.ended = header.end;
     sp.lastFrameAtMs = now;
+    sp.lastSeq = header.seq;
+    sp.lastAudioAtMs = now;
     if (!sp.decoder) return;
     try {
       sp.decoder.decode(payload, header.seq * VOICE_SEQ_UNIT_US, { first: newSpurt, last: header.end });

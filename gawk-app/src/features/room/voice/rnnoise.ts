@@ -6,6 +6,7 @@
 // (voiceFraming.ts).
 
 import rnnoiseUrl from '../../../../rnnoise/rnnoise.wasm?url';
+import { compileWasm } from './wasmModule';
 
 export const RNNOISE_URL: string = rnnoiseUrl;
 
@@ -25,26 +26,8 @@ export function wasmSimdSupported(): boolean {
   }
 }
 
-// Fetches and compiles the module. Streaming where the server says
-// application/wasm (nginx and Vite both do), else from the bytes. Rejects
-// with a short reason the Audio section can show.
-export async function compileRnnoise(
-  url: string = RNNOISE_URL,
-  fetchFn: typeof fetch = (...a) => fetch(...a),
-): Promise<WebAssembly.Module> {
-  let res: Response;
-  try {
-    res = await fetchFn(url);
-  } catch {
-    throw new Error('the download failed');
-  }
-  if (!res.ok) throw new Error(`the download failed (HTTP ${res.status})`);
-  try {
-    const streaming =
-      typeof WebAssembly.compileStreaming === 'function' &&
-      (res.headers.get('content-type') ?? '').startsWith('application/wasm');
-    return streaming ? await WebAssembly.compileStreaming(res) : await WebAssembly.compile(await res.arrayBuffer());
-  } catch (e) {
-    throw new Error(`it could not be compiled (${e instanceof Error ? e.message : String(e)})`);
-  }
+// Fetches and compiles the module (wasmModule.ts). Rejects with a short
+// reason the Audio section can show.
+export function compileRnnoise(url: string = RNNOISE_URL, fetchFn?: typeof fetch): Promise<WebAssembly.Module> {
+  return compileWasm(url, fetchFn);
 }
