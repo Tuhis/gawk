@@ -550,6 +550,15 @@ class GawkVoicePlayout extends AudioWorkletProcessor {
       sp.pauseFrom = first;
     }
     for (;;) {
+      // A packet's place comes from its seq and its length from its TOC, and
+      // a sender need not make them agree: one that landed inside the span
+      // of a packet just decoded is behind the decode point now. It is late
+      // like any other, and nothing below may see it, or the timeline would
+      // run backwards.
+      for (let e = sp.earliest(); e >= 0 && e < sp.decPos; e = sp.earliest()) {
+        sp.take(e);
+        sp.st.late++;
+      }
       if (sp.mode === PAUSE) {
         const q = sp.earliest();
         if (q < 0) return false;

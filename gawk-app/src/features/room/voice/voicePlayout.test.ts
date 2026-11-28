@@ -390,6 +390,39 @@ describe('the playout worklet', () => {
     expect(st.decodedMs).toBe(PLAYOUT.MAX_BUFFER_MS);
   });
 
+  // Review of #869: a packet's place comes from its seq and its length from
+  // its TOC, and nothing says they agree. A packet that lands inside the span
+  // of one still buffered was left behind the decode point, the loss branch
+  // then saw a negative gap, and the timeline ran backwards.
+  it('survives a sender whose seq counts less than its packets hold', () => {
+    const tone = tonePackets();
+    // 20 ms packets (two of the fixture's frames, Opus code 2), seq + 1 each.
+    const twenty = (i: number) => {
+      const a = tone[2 * i];
+      const b = tone[2 * i + 1];
+      return Uint8Array.from([(a[0] & 0xfc) | 2, a.length - 1, ...a.subarray(1), ...b.subarray(1)]);
+    };
+    const run = runPlayout();
+    const out: Float32Array[] = [];
+    for (let i = 0; i < 100; i++) {
+      run.packet(1, i, twenty(i));
+      out.push(run.render(20));
+    }
+    out.push(run.render(300));
+    const st = run.stats(1)!;
+    expect(run.alive()).toBe(true);
+    expect(run.events.some((e) => e.t === 'error')).toBe(false);
+    // Every counter still counts up, and what overlapped is late, not played.
+    expect(st.lostMs).toBeGreaterThanOrEqual(0);
+    expect(st.latePackets).toBeGreaterThan(0);
+    expect(st.decodedMs).toBeGreaterThan(500);
+    expect(st.decodedMs).toBeLessThanOrEqual(2000);
+    expect(st.bufferedMs).toBeGreaterThanOrEqual(0);
+    const all = Float32Array.from(out.flatMap((c) => Array.from(c)));
+    expect(all.every((v) => Number.isFinite(v))).toBe(true);
+    expect(Math.max(...all.map(Math.abs))).toBeGreaterThan(0.05);
+  });
+
   it('closes on command', () => {
     const run = runPlayout();
     run.packet(1, 0, tonePackets()[0]);
