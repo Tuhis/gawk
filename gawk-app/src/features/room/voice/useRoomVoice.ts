@@ -15,6 +15,7 @@ import type { RoomCommands, RoomVoiceEvents } from '../useRoomSession';
 import { VoiceController, type RoomVoiceReadiness, type VoiceMeter } from './voiceController';
 import { VoiceCapture } from './voiceCapture';
 import { VoicePlayback, realPlaybackDeps } from './voicePlayback';
+import { VoicePlayout, realPlayoutDeps } from './voicePlayoutEngine';
 import { VoiceSession } from './voiceSession';
 import { useVoiceStore } from './voiceStore';
 import {
@@ -115,12 +116,20 @@ export function useRoomVoice({
           const context = mixerRef.current?.context() ?? null;
           return context ? { context } : null;
         },
-        createPlayback: (cb) =>
-          new VoicePlayback(realPlaybackDeps(() => mixerRef.current?.voiceOutput() ?? null), cb, (session) => {
+        // The playout worklet (docs/94), with the WebCodecs path behind it.
+        createPlayback: (cb) => {
+          const output = () => mixerRef.current?.voiceOutput() ?? null;
+          const volumeFor = (session: number) => {
             const name = speakerName(session);
             if (name === null) return 1;
             return mutedRef.current.has(name) ? 0 : loadSpeakerVolume(name);
-          }),
+          };
+          return new VoicePlayout(
+            realPlayoutDeps(output, (fcb) => new VoicePlayback(realPlaybackDeps(output), fcb, volumeFor)),
+            cb,
+            volumeFor,
+          );
+        },
         setVoiceMuted: (muted) => mixerRef.current?.setVoiceMuted(muted),
         now: () => performance.now(),
         onChange: (st) => useVoiceStore.getState().set(st),
