@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.22.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.21.0...gawk-telemetry/v1.22.0) (2026-11-28)
+
+
+### Features
+
+* **telemetry:** draw a viewer's reconnects as one participant ([#868](https://github.com/Tuhis/gawk/issues/868)) ([8bba2ac](https://github.com/Tuhis/gawk/commit/8bba2acc206d6939abfc06d4675a2b8c0665c088))
+
 ## [1.21.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.20.0...gawk-telemetry/v1.21.0) (2026-11-28)
 
 
