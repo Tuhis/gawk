@@ -165,8 +165,11 @@ kept 30 days; **rollups are permanent**. Ten viewers × 2 h/day ≈ 5 MB/day.
 
 No IP addresses (the rate limiter uses one and never persists it), no full
 user-agent strings (reduced on the device to `"Chrome 152"` /
-`"Windows"`), no cross-session or cross-broadcast identity, no
-fingerprinting, and never any media. The client never reports the raw
+`"Windows"`), no cross-broadcast identity, no persisted client ID, no
+fingerprinting, and never any media. The one link between sessions is the
+**chain ID**: a random handle one screen keeps in memory for one broadcast,
+so its reconnects can be drawn as one participant. A reload, a new tab or
+another broadcast is a new chain. The client never reports the raw
 joinable broadcast ID — only the obfuscated key the relay handed it, which
 the session token's HMAC binds.
 
@@ -186,6 +189,22 @@ rows, a `room=` filter on `/v1/history/sessions` and
 `POST /v1/resolve {"room": "<code>"}` to turn a code into its key (501
 without a stats key, like the broadcast form). `/v1/sessions` and
 `/v1/broadcasts` — the MCP defaults — do not change.
+
+## Reconnect chains
+
+A reconnect is a new relay session and so a new telemetry session. The
+broadcast timeline draws a **participant** per lane, not a session. The web
+client stamps a random `chainId` on every session one screen opens for one
+broadcast. For clients that send none, a session is chained to one that
+ended within 10 s before it from the same client class, but only when that
+pairing is unambiguous (and, for a viewer, the earlier session ended by
+reconnecting), and the lane says `inferred`. A lane's `segments` are
+its sessions, each with the reason its reconnect gave and the relay pod that
+served it. A run of short sessions ended by reconnecting is a `loop`, which
+the stored broadcast verdict reports as `viewer-reconnect-loop`, citing the
+GOPs the relay shed for that viewer when it did. Each viewer lane also
+carries the relay's drops for it (`relay`), across every pod and role it was
+served on. Design and acceptance criteria: `docs/33` §4.18.
 
 ## Build & test
 

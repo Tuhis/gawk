@@ -100,6 +100,9 @@ type SessionView struct {
 	// RoomKey (R42, RM8) is the HMAC'd room the client said it was in, or
 	// empty. A hint the client stated, not a relay-verified fact.
 	RoomKey string `json:"roomKey,omitempty"`
+	// ChainID is the client's reconnect-chain handle, or empty: every
+	// session one screen opened carries the same one. A hint, like RoomKey.
+	ChainID string `json:"chainId,omitempty"`
 	// Issuer is the issuer key of the PoP that served the session (docs/78
 	// D3, from its token or from the PoP's observations), empty for home's.
 	Issuer string `json:"issuer,omitempty"`
@@ -346,6 +349,9 @@ func (p *Projection) ObserveClient(a ingest.Accepted, browser, os, appVersion st
 	// key that first arrives on a later batch still attaches (R42, RM8).
 	if s.view.RoomKey == "" && a.RoomKey != "" {
 		s.view.RoomKey = a.RoomKey
+	}
+	if s.view.ChainID == "" && a.ChainID != "" {
+		s.view.ChainID = a.ChainID
 	}
 	if a.Issuer != "" {
 		s.view.Issuer = a.Issuer

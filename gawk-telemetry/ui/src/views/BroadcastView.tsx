@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { fetchBroadcast, fetchBroadcastDiagnose } from '../api/client.ts';
-import type { BroadcastDetail, Lane, LegLane, Report, Severity } from '../api/types.ts';
+import type { BroadcastDetail, Lane, LegLane, Report, Severity, SubscriberLane } from '../api/types.ts';
 import { lastValue, niceMax, readoutValue, stepOf, useStack, valueAt, type Stack } from '../charts/stack.ts';
 import { usePalette } from '../charts/palette.ts';
 import { StackChart } from '../charts/StackChart.tsx';
@@ -11,6 +11,7 @@ import { AnnotationPanel } from '../components/Annotations.tsx';
 import { CoverageNote, DesktopOnly } from '../components/Chrome.tsx';
 import { ReportPanel } from '../components/Findings.tsx';
 import { SeverityBadge } from '../components/SeverityBadge.tsx';
+import { modeSequence, segmentAt, sessionGaps, withSessionBreaks } from '../lib/chains.ts';
 import { clockTime, compactTime, dur, shortId } from '../lib/format.ts';
 import { rank } from '../lib/severity.ts';
 import { useAnnotations } from '../lib/useAnnotations.ts';
@@ -39,6 +40,12 @@ import view from './view.module.css';
 // written inside a lane; an event is a tick on its floor and its name is in
 // the rail. A striped viewer's legs hang under it as sub-lanes (TU5), and a
 // viewer served by a PoP says so (TU6).
+//
+// A lane is a PARTICIPANT, not a session: a viewer's reconnects are one lane,
+// its sessions breaks in the line with the gap between them shaded, a
+// reconnect loop banded, and the relay's drops for that viewer hung under it
+// — so one person reconnecting forty times reads as one person, and the cause
+// sits beside the symptom.
 
 const REFRESH_MS = 5000;
 
@@ -153,8 +160,12 @@ function BroadcastPage({
   const relayMarks = useMemo(() => [...rehomeMarks, ...noteMarks], [rehomeMarks, noteMarks]);
 
   const worst = detail.lanes.reduce<Severity>((acc, l) => (rank(l.severity) > rank(acc) ? l.severity : acc), 'unknown');
-  const viewers = detail.lanes.filter((l) => l.kind === 'viewer').length;
+  const viewerLanes = detail.lanes.filter((l) => l.kind === 'viewer');
+  const viewers = viewerLanes.length;
+  const viewerSessions = viewerLanes.reduce((n, l) => n + (l.sessions ?? 1), 0);
   const anyLegs = detail.lanes.some((l) => l.legs?.length);
+  const anyLoop = detail.lanes.some((l) => l.loop);
+  const anyRelay = detail.lanes.some((l) => l.relay);
 
   return (
     <div className={view.page}>
@@ -177,6 +188,7 @@ function BroadcastPage({
         <span className={view.subtitle}>
           {clockTime(detail.fromMs)} → {detail.live ? 'now' : clockTime(detail.toMs)} · {dur(detail.toMs - detail.fromMs)} ·{' '}
           {viewers} viewer{viewers === 1 ? '' : 's'}
+          {viewerSessions > viewers ? ` (${viewerSessions} sessions)` : ''}
         </span>
         <span className={view.spacer} />
         <button
@@ -205,7 +217,7 @@ function BroadcastPage({
           <h2 className={view.panelT}>Every participant on one axis</h2>
           <span className={view.note}>one crosshair, one zoom · each lane at its own source’s cadence</span>
           <span className={view.spacer} />
-          <Legend legs={anyLegs} />
+          <Legend legs={anyLegs} loop={anyLoop} relay={anyRelay} />
         </div>
 
         {detail.lanesOmitted ? (
@@ -262,7 +274,7 @@ function BroadcastPage({
   );
 }
 
-function Legend({ legs }: { legs: boolean }) {
+function Legend({ legs, loop, relay }: { legs: boolean; loop: boolean; relay: boolean }) {
   return (
     <div className={view.legend} aria-label="Legend">
       <span>
@@ -289,10 +301,22 @@ function Legend({ legs }: { legs: boolean }) {
         <i className={styles.legNote} />
         note
       </span>
+      {loop && (
+        <span>
+          <i className={styles.legLoop} />
+          reconnect loop
+        </span>
+      )}
       {legs && (
         <span>
           <i style={{ background: 'var(--s5)' }} />
           stripe leg
+        </span>
+      )}
+      {relay && (
+        <span>
+          <i style={{ background: 'var(--s3)' }} />
+          relay drops
         </span>
       )}
     </div>
@@ -326,16 +350,31 @@ function LaneRows({
   marks: StackMark[];
 }) {
   const { fromMs, toMs } = detail;
-  const data = useMemo<Pt[]>(() => (lane.points ?? []).map((p) => [p.atMs, p.value]), [lane.points]);
+  const data = useMemo<Pt[]>(
+    () => withSessionBreaks((lane.points ?? []).map((p) => [p.atMs, p.value]), lane.segments),
+    [lane.points, lane.segments],
+  );
 
   const bands = useMemo<StackBand[]>(() => {
     const out: StackBand[] = [];
+    // The loop first, so the gaps and dips inside it draw over it.
+    if (lane.loop) {
+      out.push({
+        fromMs: lane.loop.fromMs,
+        toMs: lane.loop.toMs || toMs,
+        kind: 'loop',
+        label: `reconnect loop · ${lane.loop.sessions} sessions`,
+      });
+    }
     // The SPAN, drawn as the region outside which this participant did not
     // exist. A viewer who joined late must read as "was not here", never as a
     // gap in a line.
     if (lane.startedAtMs > fromMs) out.push({ fromMs, toMs: lane.startedAtMs, kind: 'veil', label: 'not joined' });
     if (lane.endedAtMs && lane.endedAtMs < toMs) out.push({ fromMs: lane.endedAtMs, toMs, kind: 'veil', label: 'left' });
     for (const h of lane.hidden ?? []) out.push({ fromMs: h.fromMs, toMs: h.toMs, kind: 'veil', label: 'tab hidden' });
+    for (const g of sessionGaps(lane.segments)) {
+      out.push({ fromMs: g.fromMs, toMs: g.toMs, kind: 'veil', label: g.reason ? `reconnecting: ${g.reason}` : 'between sessions' });
+    }
     for (const d of lane.dips ?? []) out.push({ fromMs: d.fromMs, toMs: d.toMs, kind: 'dip', label: 'dip' });
     return out;
   }, [lane, fromMs, toMs]);
@@ -352,6 +391,7 @@ function LaneRows({
   const value = t === null ? lastValue(data) : valueAt(data, t, maxAge);
   const near = t === null ? undefined : nearestEvent(lane, t, Math.max(lane.cadenceMs, 2000));
   const at = t === null ? undefined : whereIs(lane, bands, t);
+  const seg = t === null ? undefined : segmentAt(lane, t);
 
   const tags: Array<{ text: string; title?: string; accent?: boolean }> = [];
   const client = [lane.browser, lane.os].filter(Boolean).join(' / ');
@@ -362,7 +402,34 @@ function LaneRows({
       title: 'The playback preset this viewer chose (last value in the session). Custom: the settings match no preset.',
     });
   }
-  if (lane.deliveryMode) tags.push({ text: lane.deliveryMode });
+  const modes = modeSequence(lane.segments);
+  if (modes.length > 1) {
+    tags.push({
+      text: `${modes[modes.length - 1]} · ${modes.length - 1} earlier`,
+      title: `Delivery over this participant’s sessions: ${modes.join(' → ')}`,
+    });
+  } else if (lane.deliveryMode) {
+    tags.push({ text: lane.deliveryMode });
+  }
+  if (lane.sessions && lane.sessions > 1) {
+    tags.push({
+      text: `${lane.sessions} sessions`,
+      accent: true,
+      title:
+        lane.chain === 'inferred'
+          ? 'Joined by an unambiguous end-to-start gap: this client sends no chain ID, so this is an inference, not its word.'
+          : 'One client screen’s sessions, joined by its chain ID. Every reconnect starts a new session.',
+    });
+  }
+  if (lane.loop) {
+    tags.push({
+      text: `reconnect loop ×${lane.loop.sessions}`,
+      accent: true,
+      title: lane.loop.reason
+        ? `${lane.loop.reasonCount ?? 0} of its reconnects: ${lane.loop.reason}`
+        : 'Short sessions, each ended by reconnecting, back to back.',
+    });
+  }
   if (lane.appVersion) tags.push({ text: lane.appVersion });
   if (lane.pop) {
     tags.push({
@@ -403,7 +470,15 @@ function LaneRows({
             <SeverityBadge severity={lane.severity} />
             <span className={styles.kind}>{lane.kind}</span>
             {lane.sessionId ? (
-              <a className={styles.id} href={href('session', lane.sessionId)} title={lane.sessionId}>
+              <a
+                className={styles.id}
+                href={href('session', lane.sessionId)}
+                title={
+                  lane.segments?.length
+                    ? `latest of ${lane.segments.length} sessions: ${lane.segments.map((sg) => sg.sessionId).join(', ')}`
+                    : lane.sessionId
+                }
+              >
                 {shortId(lane.sessionId)}
               </a>
             ) : null}
@@ -448,8 +523,16 @@ function LaneRows({
           ) : at ? (
             <span className={styles.evt}>{at}</span>
           ) : null}
+          {seg ? (
+            <span className={styles.u} title={seg.verdict ? `${seg.sessionId}: ${seg.verdict}` : seg.sessionId}>
+              {shortId(seg.sessionId, 6)}
+              {seg.deliveryMode ? ` · ${seg.deliveryMode}` : ''}
+              {seg.relayPod ? ` · ${seg.relayPod}${seg.relayRole === 'edge' ? ' (edge)' : ''}` : ''}
+            </span>
+          ) : null}
         </div>
       </div>
+      {lane.relay ? <SubscriberRow relay={lane.relay} fromMs={fromMs} toMs={toMs} group={group} stack={stack} marks={marks} /> : null}
       {(lane.legs ?? []).map((leg, i) => (
         <LegRow key={`${leg.member}-${leg.pod}-${i}`} leg={leg} fromMs={fromMs} toMs={toMs} group={group} stack={stack} marks={marks} />
       ))}
@@ -525,6 +608,73 @@ function LegRow({
   );
 }
 
+/**
+ * The relay's side of one viewer: what it dropped for them, per second, on
+ * every pod that served them — the half of a stall the client cannot see.
+ */
+function SubscriberRow({
+  relay,
+  fromMs,
+  toMs,
+  group,
+  stack,
+  marks,
+}: {
+  relay: SubscriberLane;
+  fromMs: number;
+  toMs: number;
+  group: string;
+  stack: Stack;
+  marks: StackMark[];
+}) {
+  const data = useMemo<Pt[]>(() => (relay.points ?? []).map((p) => [p.atMs, p.value]), [relay.points]);
+  const t = stack.cursorMs;
+  const value = t === null ? lastValue(data) : valueAt(data, t, Math.max(15_000, stepOf(data) * 1.5));
+  const p = usePalette();
+  const series = useMemo(() => [{ key: 'relay', label: 'relay drops', data, color: p.series[2] }], [data, p]);
+  const noteMarks = useMemo(() => marks.filter((m) => m.kind === 'note'), [marks]);
+  const pods = relay.pods ?? [];
+  const totals = [
+    relay.gopsShed ? `${relay.gopsShed.toLocaleString()} GOPs shed` : '',
+    relay.keyframesDropped ? `${relay.keyframesDropped.toLocaleString()} keyframes dropped` : '',
+    relay.peakQueueDepth ? `queue peak ${relay.peakQueueDepth.toLocaleString()}` : '',
+  ].filter(Boolean);
+  return (
+    <div className={`${styles.lrow} ${styles.sub}`}>
+      <div className={styles.lab}>
+        <span className={styles.legName}>
+          <span className={styles.legLine} aria-hidden />
+          relay → viewer
+        </span>
+        <span className={styles.legPod} title={pods.join(', ')}>
+          {pods.length > 1 ? `${pods.length} pods` : pods[0] ?? ''}
+        </span>
+      </div>
+      <StackChart
+        series={series}
+        marks={noteMarks}
+        fromMs={fromMs}
+        toMs={toMs}
+        height={34}
+        group={group}
+        onInit={stack.register}
+        zoom={stack.zoomOf}
+        quiet
+        empty={data.length === 0 ? 'the relay dropped nothing it recorded for this viewer' : undefined}
+        ariaLabel="what the relay dropped for this viewer"
+      />
+      <div className={styles.ro}>
+        <span className={styles.vSub}>{readoutValue(value)}</span>
+        <span className={styles.u} title={totals.join(' · ')}>
+          {relay.unit}
+          {totals.length ? ` · ${totals[0]}` : ''}
+        </span>
+        {totals.length > 1 ? <span className={styles.u}>{totals.slice(1).join(' · ')}</span> : null}
+      </div>
+    </div>
+  );
+}
+
 /** The stored event nearest the crosshair, within one cadence — named in the rail. */
 function nearestEvent(lane: Lane, t: number, within: number) {
   let best: { kind: string; detail?: string; d: number } | undefined;
@@ -537,6 +687,9 @@ function nearestEvent(lane: Lane, t: number, within: number) {
 
 /** Which band the crosshair sits in, so a veiled stretch says why it is empty. */
 function whereIs(lane: Lane, bands: StackBand[], t: number): string | undefined {
+  // The most specific band wins: a gap or a dip inside a loop names itself,
+  // and the loop is the fallback.
+  for (const b of bands) if (b.kind !== 'loop' && t >= b.fromMs && t <= b.toMs) return b.label;
   for (const b of bands) if (t >= b.fromMs && t <= b.toMs) return b.label;
   if (t < lane.startedAtMs) return 'not joined';
   return undefined;

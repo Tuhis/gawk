@@ -308,6 +308,22 @@ func TestEveryPlaybookRowFiresAndDoesNot(t *testing.T) {
 			},
 		},
 		{
+			id: "viewer-reconnect-loop",
+			fires: func() *Facts {
+				f := bcastFacts()
+				f.SetClient("reconnectLoopSessions", 14)
+				f.SetClient("reconnectLoopSpanMs", 189_000)
+				return f
+			},
+			quiet: func() *Facts {
+				// Two sessions is one reconnect that helped.
+				f := bcastFacts()
+				f.SetClient("reconnectLoopSessions", 2)
+				f.SetClient("reconnectLoopSpanMs", 20_000)
+				return f
+			},
+		},
+		{
 			id: "viewer-count-gap",
 			fires: func() *Facts {
 				f := bcastFacts()
@@ -794,5 +810,53 @@ func TestAPopLegsLossIsNeverTheBroadcastersUplink(t *testing.T) {
 		if findingByID(rep, "pop-uplink-leg") == nil {
 			t.Errorf("%s: pop-uplink-leg did not fire", name)
 		}
+	}
+}
+
+// The loop's own evidence decides its advice: a relay that shed whole GOPs
+// for the looping viewer means its reliable path cannot carry the stream, and
+// the finding says to change delivery rather than wait for a reconnect —
+// anchored on the relay, so at relay-grade confidence. Without relay figures
+// it stays client testimony, capped like every client-only finding.
+func TestReconnectLoopAdviceFollowsTheRelaysEvidence(t *testing.T) {
+	find := func(f *Facts) *Finding {
+		for _, fd := range Evaluate(f, Playbook()).Findings {
+			if fd.ID == "viewer-reconnect-loop" {
+				return &fd
+			}
+		}
+		return nil
+	}
+	f := bcastFacts()
+	f.SetClient("reconnectLoopSessions", 14)
+	f.SetClient("reconnectLoopSpanMs", 189_000)
+	f.SetText("reconnectLoopReason", "no keyframe for Nms while frames are still arriving (stream path stalled)")
+	f.SetClient("reconnectLoopReasonCount", 13)
+	bare := find(f)
+	if bare == nil {
+		t.Fatal("loop did not fire")
+	}
+	if bare.Confidence > clientOnlyConfidenceCap {
+		t.Errorf("client-only loop confidence = %v, want capped at %v", bare.Confidence, clientOnlyConfidenceCap)
+	}
+
+	f.SetRelay("reconnectLoopGopsShed", 39)
+	f.SetRelay("reconnectLoopKeyframesDropped", 120)
+	f.SetText("reconnectLoopPods", "10-11-2-116 (edge)")
+	shed := find(f)
+	if shed == nil || shed.Confidence < 0.9 {
+		t.Fatalf("relay-anchored loop = %+v, want confidence 0.9", shed)
+	}
+	if !strings.Contains(shed.Action, "Datagrams or DVR") {
+		t.Errorf("action = %q, want the change-delivery advice", shed.Action)
+	}
+	var sawReason bool
+	for _, e := range shed.Evidence {
+		if e.Signal == "reconnectLoopReason" && strings.Contains(e.Text, "stream path stalled") {
+			sawReason = true
+		}
+	}
+	if !sawReason {
+		t.Errorf("evidence %+v does not name the reconnect reason", shed.Evidence)
 	}
 }

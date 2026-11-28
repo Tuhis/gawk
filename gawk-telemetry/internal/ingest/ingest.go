@@ -51,7 +51,14 @@ type Batch struct {
 	// RoomKey is R42's optional room handle (docs/44 §4.10, RM8): the relay's
 	// HMAC'd room code, the same 6-byte shape as BroadcastKey, sent only by a
 	// session that started inside a room. Absent or empty means "no room".
-	RoomKey     string  `json:"roomKey"`
+	RoomKey string `json:"roomKey"`
+	// ChainID is the client's optional reconnect-chain handle: ChainIDSize
+	// random bytes in hex, minted once per screen (a viewer page, a
+	// broadcaster page) and repeated on every session that screen opens. A
+	// reconnect is a new relay session with a new token, so without it one
+	// viewer's reconnect loop reads as a crowd of short-lived viewers.
+	// Absent or empty means "unchained".
+	ChainID     string  `json:"chainId"`
 	Seq         *int    `json:"seq"`
 	Final       *bool   `json:"final"`
 	App         AppInfo `json:"app"`
@@ -74,6 +81,10 @@ type Batch struct {
 	Truncated bool `json:"truncated"`
 }
 
+// ChainIDSize is the byte length of a client's chain ID: random, minted on
+// the device, never derived from anything about the user or the device.
+const ChainIDSize = 6
+
 // AppInfo identifies the producing client. `Version` IS the schema version
 // (D15) — no separate field, because every sample is already attributable to
 // the exact release that produced it. `Browser` is a client CLASS
@@ -95,6 +106,9 @@ type Accepted struct {
 	// RoomKey is empty for a session outside any room. When set it is 12 hex
 	// chars; see Validate for why it is shape-checked but not authenticated.
 	RoomKey string
+	// ChainID is empty for an unchained session, else 12 hex chars. Like
+	// RoomKey it is shape-checked but not authenticated: a grouping hint.
+	ChainID string
 	// Issuer is the hex issuer key of the PoP that served this session
 	// (docs/78 D3), read from the verified token — authentic, unlike
 	// RoomKey — and empty for a session the home fleet served itself.
@@ -339,6 +353,15 @@ func (h *Handler) Validate(body []byte) (Accepted, int, error) {
 			return Accepted{}, http.StatusBadRequest, errors.New("invalid roomKey")
 		}
 	}
+	if b.ChainID != "" {
+		// Not covered by the token either, and for the same reason: it
+		// names a client screen, which outlives any one token. A hint the
+		// dashboard groups lanes by, never an identity anything relies on.
+		chainID, err := hex.DecodeString(b.ChainID)
+		if err != nil || len(chainID) != ChainIDSize {
+			return Accepted{}, http.StatusBadRequest, errors.New("invalid chainId")
+		}
+	}
 	token, err := hex.DecodeString(b.Token)
 	if err != nil || len(token) != wire.TelemetrySessionTokenSize {
 		return Accepted{}, http.StatusUnauthorized, errors.New("invalid token encoding")
@@ -406,6 +429,7 @@ func (h *Handler) Validate(body []byte) (Accepted, int, error) {
 		Issuer:       issuer,
 		BroadcastKey: b.BroadcastKey,
 		RoomKey:      b.RoomKey,
+		ChainID:      b.ChainID,
 		Role:         b.Role,
 		Seq:          *b.Seq,
 		Final:        *b.Final,

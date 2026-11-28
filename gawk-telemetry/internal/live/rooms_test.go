@@ -35,3 +35,23 @@ func TestLiveSessionCarriesTheClientsRoomKey(t *testing.T) {
 		t.Errorf("late-keyed session = %+v, want roomKey ffffffffffff", s)
 	}
 }
+
+// The live projection carries the client's chain ID, so the broadcast
+// timeline can fold a live reconnect loop into one lane while it is still
+// happening; an unchained session says nothing at all.
+func TestLiveSessionCarriesTheClientsChainID(t *testing.T) {
+	p, _ := newProj()
+	chained := batch("0a0000000000000000000001", "viewer", healthyViewer())
+	chained.ChainID = "9f8e7d6c5b4a"
+	p.ObserveClient(chained, "Chrome 152", "Windows", "0.33.2")
+	p.ObserveClient(batch("0a0000000000000000000002", "viewer", healthyViewer()), "Chrome 152", "Windows", "0.33.2")
+
+	snap := p.Snapshot()
+	if s := findSession(snap, "0a0000000000000000000001"); s == nil || s.ChainID != "9f8e7d6c5b4a" {
+		t.Errorf("chained session = %+v, want chainId 9f8e7d6c5b4a", s)
+	}
+	b, _ := json.Marshal(findSession(snap, "0a0000000000000000000002"))
+	if strings.Contains(string(b), "chainId") {
+		t.Errorf("unchained session mentions chainId: %s", b)
+	}
+}

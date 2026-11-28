@@ -206,6 +206,19 @@ var ProducibleFacts = map[string]string{
 	"text.interpolation":     readapi,
 	"text.presentation":      readapi,
 	"text.avMaster":          readapi,
+
+	// --- broadcast scope, stored only ----------------------------------------
+	// The reconnect loop (viewer-reconnect-loop) needs every session of a
+	// participant at once, which only the stored broadcast verdict assembles:
+	// the live projection holds one session per row and no chain across them.
+	"client.reconnectLoopSessions":        storedBroadcast,
+	"client.reconnectLoopSpanMs":          storedBroadcast,
+	"client.reconnectLoopViewers":         storedBroadcast,
+	"client.reconnectLoopReasonCount":     storedBroadcast,
+	"text.reconnectLoopReason":            storedBroadcast,
+	"text.reconnectLoopPods":              storedBroadcast,
+	"relay.reconnectLoopGopsShed":         storedBroadcast,
+	"relay.reconnectLoopKeyframesDropped": storedBroadcast,
 }
 
 // The three producer tags. `both` is the common case: the same signal is read
@@ -225,6 +238,10 @@ const (
 	// the live row does not carry, so the live projection cannot produce them
 	// and must not be asserted to.
 	readapi = "readapi"
+	// storedBroadcast is the read API's broadcast-scope verdict
+	// (DiagnoseBroadcast): facts about a whole broadcast's participants that
+	// no single session, stored or live, can produce.
+	storedBroadcast = "readapi-broadcast"
 )
 
 // ProducedBy returns the names one producer is expected to emit.

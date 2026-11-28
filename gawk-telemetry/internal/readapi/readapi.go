@@ -907,6 +907,14 @@ type relaySubscriber struct {
 	StripeN      int    `json:"stripeN"`
 	StripeMember int    `json:"stripeMember"`
 	StripeOwner  string `json:"stripeOwner"`
+	// What the relay did for this subscriber, cumulative per relay session:
+	// the broadcast timeline's per-viewer relay sub-lane and the stored
+	// reconnect-loop finding read them.
+	QueueDepth            int    `json:"queueDepth"`
+	KeyframesDropped      uint64 `json:"keyframesDropped"`
+	CarrierQueueOverflow  uint64 `json:"carrierQueueOverflow"`
+	CarrierRecordsDropped uint64 `json:"carrierRecordsDropped"`
+	Reliable              bool   `json:"reliable"`
 }
 
 // setAudienceFacts publishes the subscriber counts of one stored broadcast

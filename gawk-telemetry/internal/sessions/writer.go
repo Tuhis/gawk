@@ -55,6 +55,11 @@ type Record struct {
 	Issuer string `json:"issuer,omitempty"`
 
 	// Meta lines only.
+	//
+	// ChainID is the client's reconnect-chain handle (ingest.Batch.ChainID):
+	// one fact about the session, so it rides the meta line alone rather than
+	// repeating on every sample. Omitted for an unchained session.
+	ChainID     string          `json:"chainId,omitempty"`
 	App         *ingest.AppInfo `json:"app,omitempty"`
 	StartedAtMs int64           `json:"startedAtMs,omitempty"`
 
@@ -76,7 +81,9 @@ type Live struct {
 	// RoomKey is the HMAC'd room this session reported, or empty (R42, RM8).
 	RoomKey string
 	// Issuer is the serving PoP's issuer key, or empty (docs/78 D3).
-	Issuer       string
+	Issuer string
+	// ChainID is the client's reconnect-chain handle, or empty.
+	ChainID      string
 	Role         string
 	App          ingest.AppInfo
 	StartedAtMs  int64
@@ -186,6 +193,7 @@ func (w *Writer) Accept(a ingest.Accepted) error {
 			},
 			RoomKey:     a.RoomKey,
 			Issuer:      a.Issuer,
+			ChainID:     a.ChainID,
 			Role:        a.Role,
 			App:         a.App,
 			StartedAtMs: a.StartedAtMs,
@@ -198,6 +206,9 @@ func (w *Writer) Accept(a ingest.Accepted) error {
 	// flush) still attaches; a session never leaves a room by omitting it.
 	if s.RoomKey == "" && a.RoomKey != "" {
 		s.RoomKey = a.RoomKey
+	}
+	if s.ChainID == "" && a.ChainID != "" {
+		s.ChainID = a.ChainID
 	}
 	// Ingest is at-least-once: a POST the service processed but whose response
 	// was lost is retried by both collectors, and appending it again would
@@ -248,6 +259,7 @@ func (w *Writer) Accept(a ingest.Accepted) error {
 			RoomKey:      snapshot.RoomKey,
 			Issuer:       snapshot.Issuer,
 			Role:         a.Role,
+			ChainID:      snapshot.ChainID,
 			App:          &app,
 			StartedAtMs:  a.StartedAtMs,
 			ReceivedAtMs: recvMs,

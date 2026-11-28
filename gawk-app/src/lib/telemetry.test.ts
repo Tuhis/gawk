@@ -705,3 +705,58 @@ describe('TelemetryCollector — room key (R42)', () => {
     expect('roomKey' in h.batches()[1]).toBe(false);
   });
 });
+
+// A reconnect is a new relay session with a new token, so without a shared
+// handle one viewer's reconnect loop reads on the dashboard as a crowd. The
+// collector — one per screen — mints a random chain ID once and stamps it on
+// every session it reports. It is random, held in memory only, and dies with
+// the screen: nothing about the user or device goes into it, and a new page
+// is a new chain.
+describe('TelemetryCollector — chain ID', () => {
+  const NEXT_HELLO: TelemetryHelloMessage = {
+    ...HELLO,
+    token: '00012345ffeeddccbbaa99887766554433221100a1a2a3a4',
+  };
+
+  it('stamps one chain ID on every batch of every session the screen opens', () => {
+    const h = harness();
+    h.begin();
+    h.collector.event('reconnect', 'attempt 1: no keyframe');
+    h.begin(NEXT_HELLO); // the reconnect: closes the first session, opens the next
+    h.collector.event('x');
+    h.collector.flush();
+    const batches = h.batches();
+    expect(new Set(batches.map((b) => b.token)).size).toBe(2);
+    const ids = new Set(batches.map((b) => b.chainId));
+    expect(ids.size).toBe(1);
+    expect([...ids][0]).toMatch(/^[0-9a-f]{12}$/);
+  });
+
+  // D8: no correlation across broadcasts. A screen that moves on to another
+  // broadcast without remounting starts a new chain, so the handle can link
+  // one broadcast's reconnects and nothing wider.
+  it('starts a new chain when the broadcast changes', () => {
+    const h = harness();
+    h.begin();
+    h.collector.flush(true);
+    h.begin({ ...NEXT_HELLO, broadcastKey: 'ffeeddccbbaa' });
+    h.collector.flush(true);
+    // begin() closes the first session with a final flush of its own, so the
+    // new broadcast's batch is the last one, not the second.
+    const all = h.batches();
+    const [first, second] = [all[0], all[all.length - 1]];
+    expect(second.broadcastKey).toBe('ffeeddccbbaa');
+    expect(second.chainId).toMatch(/^[0-9a-f]{12}$/);
+    expect(second.chainId).not.toBe(first.chainId);
+  });
+
+  it('is a fresh random value per collector', () => {
+    const a = harness();
+    const b = harness();
+    a.begin();
+    b.begin();
+    a.collector.flush(true);
+    b.collector.flush(true);
+    expect(a.batches()[0].chainId).not.toBe(b.batches()[0].chainId);
+  });
+});

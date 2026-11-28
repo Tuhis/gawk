@@ -380,6 +380,58 @@ export interface Lane {
   /** R36 item 5 (TU6): the PoP that served this viewer, when not home. */
   issuer?: string;
   pop?: string;
+  /**
+   * A lane is one PARTICIPANT: every session one client screen opened (a
+   * reconnect is a new session). These are set only when there are several;
+   * then `sessionId` and the identity fields are the latest session's.
+   * `chain` says how the sessions were joined: the client's chain ID
+   * ("linked") or an unambiguous end-to-start gap ("inferred").
+   */
+  chain?: 'linked' | 'inferred';
+  sessions?: number;
+  segments?: LaneSegment[];
+  /** The lane's longest reconnect loop. */
+  loop?: LaneLoop;
+  /** What the relay dropped for this viewer, from its own counters. */
+  relay?: SubscriberLane;
+}
+
+/** One session of a multi-session lane, in the order it ran. */
+export interface LaneSegment {
+  sessionId: string;
+  startedAtMs: number;
+  endedAtMs?: number;
+  deliveryMode?: string;
+  severity: Severity;
+  verdict?: string;
+  relayPod?: string;
+  relayRole?: string;
+  /** The reconnect that ended it, its numbers reduced to N. */
+  endReason?: string;
+}
+
+export interface LaneLoop {
+  fromMs: number;
+  /** 0 while the loop's last session is still live. */
+  toMs: number;
+  sessions: number;
+  reason?: string;
+  reasonCount?: number;
+}
+
+/** The relay's side of a viewer lane, across every pod it was served on. */
+export interface SubscriberLane {
+  /** Drops per second (datagrams + abandoned carrier records); a counter reset is a break. */
+  points?: LanePoint[];
+  unit: string;
+  downsampled?: boolean;
+  /** "pod (role)", first-seen order. */
+  pods?: string[];
+  dropped: number;
+  keyframesDropped: number;
+  /** Whole GOPs given up for a reliable viewer (carrierQueueOverflow). */
+  gopsShed: number;
+  peakQueueDepth: number;
 }
 
 /** One stripe leg of a viewer lane (TU5). */

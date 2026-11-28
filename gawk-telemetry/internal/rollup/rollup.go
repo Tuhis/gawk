@@ -51,6 +51,12 @@ type Row struct {
 	// Additive per rule 1: absent on every pre-R42 row and on every session
 	// outside a room, and a reader must treat both the same.
 	RoomKey string `json:"roomKey,omitempty"`
+	// ChainID is the client's reconnect-chain handle: every session one
+	// viewer or broadcaster screen opened carries the same one, so the
+	// broadcast timeline draws a reconnect loop as one participant. A hint
+	// the client stated, not an identity; absent on every older row and on
+	// every unchained client, and a reader must treat both the same.
+	ChainID string `json:"chainId,omitempty"`
 	// Issuer (R77, docs/78 D3) is the hex issuer key of the PoP that served
 	// the session, authenticated by its token; absent for a session the home
 	// fleet served. The PoP's name comes from home's PoP observations
@@ -347,6 +353,7 @@ type Input struct {
 	SessionID    string
 	BroadcastKey string
 	RoomKey      string
+	ChainID      string
 	Issuer       string
 	Role         string
 	AppVersion   string
@@ -384,6 +391,7 @@ func Compute(in Input) Row {
 		SessionID:       in.SessionID,
 		BroadcastKey:    in.BroadcastKey,
 		RoomKey:         in.RoomKey,
+		ChainID:         in.ChainID,
 		Issuer:          in.Issuer,
 		Role:            in.Role,
 		AppVersion:      in.AppVersion,
