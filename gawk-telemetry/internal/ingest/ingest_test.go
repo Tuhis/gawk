@@ -136,6 +136,32 @@ func TestIngestCarriesAnOptionalRoomKey(t *testing.T) {
 	}
 }
 
+// The chain ID is OPTIONAL envelope, like the room key: a random handle the
+// client mints once per screen and repeats on every session that screen opens,
+// so a reconnect loop reads as one participant instead of a crowd. Absent and
+// empty both mean "unchained"; present, it is carried through verbatim.
+func TestIngestCarriesAnOptionalChainID(t *testing.T) {
+	h := newHandler(t, &recordingSink{})
+	for name, override := range map[string]any{"absent": nil, "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			a, status, err := h.Validate(body(t, map[string]any{"chainId": override}))
+			if err != nil {
+				t.Fatalf("Validate: %v (status %d)", err, status)
+			}
+			if a.ChainID != "" {
+				t.Errorf("chainId = %q, want empty", a.ChainID)
+			}
+		})
+	}
+	a, status, err := h.Validate(body(t, map[string]any{"chainId": "9f8e7d6c5b4a"}))
+	if err != nil {
+		t.Fatalf("Validate: %v (status %d)", err, status)
+	}
+	if a.ChainID != "9f8e7d6c5b4a" {
+		t.Errorf("chainId = %q, want 9f8e7d6c5b4a", a.ChainID)
+	}
+}
+
 // The iOS app (R65, docs/67 D23) reports as `gawk-ios` from both sides: the
 // engine as a broadcaster, the viewer core in the SPA's viewer shape. The
 // client class is free-form data, not an allowlist, so both are accepted and
@@ -256,6 +282,12 @@ func TestIngestRejectsEnvelopeViolations(t *testing.T) {
 		{"short roomKey", body(t, map[string]any{"roomKey": "0a1b2c"}), http.StatusBadRequest},
 		{"raw room code in the roomKey field", body(t, map[string]any{"roomKey": "K7XQ2M"}), http.StatusBadRequest},
 		{"roomKey not a string", body(t, map[string]any{"roomKey": 12}), http.StatusBadRequest},
+		// The chain ID has the same 6-byte hex shape: anything else is not
+		// one this service minted the rule for, and free text in an envelope
+		// field is how an identifier the client should not send gets stored.
+		{"bad chainId hex", body(t, map[string]any{"chainId": "zzzzzzzzzzzz"}), http.StatusBadRequest},
+		{"short chainId", body(t, map[string]any{"chainId": "0a1b2c"}), http.StatusBadRequest},
+		{"chainId not a string", body(t, map[string]any{"chainId": 12}), http.StatusBadRequest},
 		{"bad token hex", body(t, map[string]any{"token": "nothex"}), http.StatusUnauthorized},
 		{"short token", body(t, map[string]any{"token": viewerTok[:10]}), http.StatusUnauthorized},
 		{"token from another fleet", body(t, map[string]any{

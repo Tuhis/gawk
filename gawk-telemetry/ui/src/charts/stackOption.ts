@@ -20,8 +20,12 @@ export interface StackSeries {
 export interface StackBand {
   fromMs: number;
   toMs: number;
-  /** veil: not joined, left, tab hidden. dip: a collapse. */
-  kind: 'veil' | 'dip';
+  /**
+   * veil: not joined, left, tab hidden, reconnecting. dip: a collapse.
+   * loop: a reconnect loop — the span one participant spent reconnecting into
+   * the same failure, drawn under its dips.
+   */
+  kind: 'veil' | 'dip' | 'loop';
   label: string;
 }
 
@@ -53,6 +57,12 @@ export interface StackOptionInput {
 
 export const Y_GUTTER = 40;
 
+function bandColor(p: Palette, kind: StackBand['kind'], veil: unknown): unknown {
+  if (kind === 'dip') return p.badBg;
+  if (kind === 'loop') return p.warnBg;
+  return veil;
+}
+
 export function buildStackOption(
   p: Palette,
   o: StackOptionInput,
@@ -69,7 +79,7 @@ export function buildStackOption(
         label: { show: false },
         itemStyle: { opacity: 1 },
         data: o.bands.map((b) => [
-          { xAxis: b.fromMs, name: b.label, itemStyle: { color: b.kind === 'dip' ? p.badBg : veil } },
+          { xAxis: b.fromMs, name: b.label, itemStyle: { color: bandColor(p, b.kind, veil) } },
           { xAxis: b.toMs },
         ]),
       }

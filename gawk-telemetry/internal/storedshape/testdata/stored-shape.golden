@@ -116,6 +116,7 @@ relay.subscriber.striped boolean
 rollups.appVersion string
 rollups.broadcastKey string
 rollups.browser string
+rollups.chainId string
 rollups.closeCodes array
 rollups.closeCodes[] string
 rollups.config map
@@ -212,6 +213,7 @@ sessions.app.os string
 sessions.app.surface string
 sessions.app.version string
 sessions.broadcastKey string
+sessions.chainId string
 sessions.detail string
 sessions.event string
 sessions.issuer string

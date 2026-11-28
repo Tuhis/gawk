@@ -137,6 +137,7 @@ func Playbook() []Rule {
 		resilientUndersupply(),
 		perConnectionCeiling(),
 		carrierQueueOverflow(),
+		viewerReconnectLoop(),
 		viewerCountGap(),
 		dvrRingOutlived(),
 		audioOverflowLatch(),
@@ -1469,6 +1470,82 @@ func carrierQueueOverflow() Rule {
 					{Signal: "carrierQueueOverflow", Value: overflow, From: FromRelay},
 				},
 			}
+		},
+	}
+}
+
+// ReconnectLoopMinSessions is how many consecutive short sessions — every one
+// but the last ended by the client's own reconnect — make a reconnect loop.
+// Three is two reconnects that did not help, which one transient (a re-home,
+// a bad second) does not produce. The read API's loop detector compares
+// against this same constant, so the catalogue shows what a verdict used.
+const ReconnectLoopMinSessions = 3
+
+// ReconnectLoopMaxSessionMs is how long a session in a loop may last. A
+// session that held longer than this was a recovery, not part of a loop.
+const ReconnectLoopMaxSessionMs = 60_000
+
+// A viewer reconnecting over and over, each new session re-joining straight
+// into whatever ended the last one. The client's watchdogs are right to give
+// up on a stalled session; what they cannot see is that the next session
+// will stall the same way, because the cause — the path to that viewer, or
+// the viewer itself — survives the reconnect. On the timeline this was a
+// crowd of short-lived "viewers" (8bac8416ded2, 2026-11-28: one Chrome
+// viewer, 18 sessions in three and a half minutes, each killed by the
+// stream-path watchdog while the relay shed whole GOPs for it).
+func viewerReconnectLoop() Rule {
+	return Rule{
+		ID:       "viewer-reconnect-loop",
+		Scope:    "broadcast",
+		Requires: []string{"client.reconnectLoopSessions", "client.reconnectLoopSpanMs"},
+		Verdict:  "A viewer is stuck in a reconnect loop — each reconnect re-joins straight into the failure that ended the last",
+		Action: "Open the broadcast timeline: the looping viewer is one lane, each reconnect marked with its reason, " +
+			"and the relay's drops for that viewer under it. Reconnecting cannot fix a cause that survives it.",
+		Why: "One participant, many short sessions, each ended by the client's own reconnect. One reconnect is " +
+			"the mechanism working; a run of them means the cause outlives the session — the viewer's path or " +
+			"device, not the transport session that was torn down. Sessions are joined into participants by the " +
+			"client's chain ID, or, for clients that send none, by an unambiguous end-to-start gap.",
+		Thresholds: []Threshold{
+			{Name: "ReconnectLoopMinSessions", Value: ReconnectLoopMinSessions, Unit: "sessions", Note: "consecutive short sessions ended by reconnecting, counting the one the last reconnect landed in"},
+			{Name: "ReconnectLoopMaxSessionMs", Value: ReconnectLoopMaxSessionMs, Unit: "ms", Note: "a session longer than this ends a loop: it held"},
+		},
+		Eval: func(f *Facts) *Finding {
+			sessions, _ := f.Client("reconnectLoopSessions")
+			if sessions < ReconnectLoopMinSessions {
+				return nil
+			}
+			span, _ := f.Client("reconnectLoopSpanMs")
+			ev := []Evidence{
+				{Signal: "reconnectLoopSessions", Value: sessions, Unit: "sessions", From: FromClient, Comparison: "in one participant, back to back"},
+				{Signal: "reconnectLoopSpanMs", Value: span, Unit: "ms", From: FromClient},
+			}
+			if n, ok := f.Client("reconnectLoopViewers"); ok && n > 1 {
+				ev = append(ev, Evidence{Signal: "reconnectLoopViewers", Value: n, From: FromClient, Comparison: "viewers looping; the longest loop is cited"})
+			}
+			if reason, ok := f.Text("reconnectLoopReason"); ok && reason != "" {
+				count, _ := f.Client("reconnectLoopReasonCount")
+				ev = append(ev, Evidence{Signal: "reconnectLoopReason", Value: count, Text: reason, From: FromClient, Comparison: "reconnects giving this reason"})
+			}
+			conf := 0.7
+			action := ""
+			shed, haveShed := f.Relay("reconnectLoopGopsShed")
+			if haveShed {
+				ev = append(ev, Evidence{Signal: "reconnectLoopGopsShed", Value: shed, From: FromRelay, Comparison: "whole GOPs the relay shed for this viewer (carrier queue overflow)"})
+				if kf, ok := f.Relay("reconnectLoopKeyframesDropped"); ok {
+					ev = append(ev, Evidence{Signal: "reconnectLoopKeyframesDropped", Value: kf, From: FromRelay})
+				}
+				if pods, ok := f.Text("reconnectLoopPods"); ok && pods != "" {
+					ev = append(ev, Evidence{Signal: "reconnectLoopPods", Text: pods, From: FromRelay, Comparison: "the relay pods the loop's sessions landed on"})
+				}
+				conf = 0.8
+				if shed > 0 {
+					conf = 0.9
+					action = "The relay shed whole GOPs for this viewer: its reliable path cannot carry the stream, so " +
+						"every reconnect re-joins into the same backlog. Datagrams or DVR delivery, or a lower ladder " +
+						"rung, will hold where reconnecting will not. Open the broadcast timeline for the viewer's lane."
+				}
+			}
+			return &Finding{Severity: SeverityBad, Confidence: conf, Evidence: ev, Action: action}
 		},
 	}
 }

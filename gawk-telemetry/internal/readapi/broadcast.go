@@ -121,6 +121,25 @@ type Lane struct {
 	// LegsOmitted is how many leg sessions did not fit under MaxLegsPerLane
 	// (the oldest go first). Stated, never silent, like LanesOmitted.
 	LegsOmitted int `json:"legsOmitted,omitempty"`
+
+	// --- a participant, not a session (chains.go) ---------------------------
+	//
+	// A lane is one PARTICIPANT: every session one client screen opened. A
+	// single-session lane carries none of these and reads as before. When
+	// there are several, SessionID and the identity fields are the latest
+	// session's, the span and series run across all of them, and Segments
+	// says which session drew which stretch.
+
+	// Chain is "linked" when the client's chain ID joined the sessions and
+	// "inferred" when an unambiguous end-to-start gap did.
+	Chain    string        `json:"chain,omitempty"`
+	Sessions int           `json:"sessions,omitempty"`
+	Segments []LaneSegment `json:"segments,omitempty"`
+	// Loop is the lane's longest reconnect loop, when it has one.
+	Loop *LaneLoop `json:"loop,omitempty"`
+	// Relay is what the relay dropped for this viewer, from its own
+	// per-subscriber counters — the other half of a stall the client saw.
+	Relay *SubscriberLane `json:"relay,omitempty"`
 }
 
 // MaxLegsPerLane bounds the leg sessions one viewer lane carries. A viewer
@@ -251,21 +270,23 @@ func (a *API) GetBroadcast(key string, q BroadcastQuery) (*BroadcastDetail, erro
 		}
 	}
 
-	// Broadcaster first, then viewers by join time: the top lane is the one
-	// every other lane depends on, so it reads top-down as causality.
-	sort.SliceStable(mine, func(i, j int) bool {
-		if (mine[i].Role == "broadcaster") != (mine[j].Role == "broadcaster") {
-			return mine[i].Role == "broadcaster"
-		}
-		return mine[i].StartedAt < mine[j].StartedAt
-	})
-	if len(mine) > MaxLanes {
-		out.LanesOmitted = len(mine) - MaxLanes
-		mine = mine[:MaxLanes]
+	// One lane per PARTICIPANT, not per session: a viewer's reconnects are
+	// one lane (chains.go). Broadcaster first, then by join time: the top
+	// lane is the one every other lane depends on, so it reads top-down as
+	// causality.
+	live := map[string]bool{}
+	for _, lr := range liveRows {
+		live[lr.SessionID] = true
 	}
+	chains, omitted := pickChains(buildChains(mine), live)
+	out.LanesOmitted = omitted
 
-	for _, r := range mine {
-		lane := a.sessionLane(r, q, cov.RawFromMs)
+	for _, c := range chains {
+		segs := make([]Lane, len(c.rows))
+		for i, r := range c.rows {
+			segs[i] = a.sessionLane(r, q, cov.RawFromMs)
+		}
+		lane := chainLane(c, segs)
 		out.Lanes = append(out.Lanes, lane)
 		if lane.StartedAtMs > 0 && (out.FromMs == 0 || lane.StartedAtMs < out.FromMs) {
 			out.FromMs = lane.StartedAtMs
@@ -284,6 +305,7 @@ func (a *API) GetBroadcast(key string, q BroadcastQuery) (*BroadcastDetail, erro
 		}
 	}
 	attachLegs(out.Lanes, obs, q.FromMs, q.ToMs)
+	attachSubscriberLanes(out.Lanes, obs, q.FromMs, q.ToMs)
 	relay, rehomes := a.relayLane(obs, out.FromMs, out.ToMs)
 	if relay != nil {
 		out.Lanes = append(out.Lanes, *relay)
@@ -405,8 +427,15 @@ func attachLegs(lanes []Lane, obs []relayObservation, fromMs, toMs int64) {
 	}
 	for i := range lanes {
 		lane := &lanes[i]
-		mine := bySession[lane.SessionID]
-		if lane.Kind != "viewer" || lane.SessionID == "" || len(mine) == 0 {
+		if lane.Kind != "viewer" || lane.SessionID == "" {
+			continue
+		}
+		// Every session of the participant owns its legs.
+		var mine []*legSeries
+		for id := range laneSessionIDs(*lane) {
+			mine = append(mine, bySession[id]...)
+		}
+		if len(mine) == 0 {
 			continue
 		}
 		// The newest leg sessions are the ones worth keeping under the cap.
@@ -671,7 +700,7 @@ func (a *API) liveRowsFor(key string) []rollup.Row {
 				cfg["pop"] = s.Pop
 			}
 			out = append(out, rollup.Row{
-				SessionID: s.SessionID, BroadcastKey: key, Role: s.Role,
+				SessionID: s.SessionID, BroadcastKey: key, Role: s.Role, ChainID: s.ChainID,
 				Browser: s.Browser, OS: s.OS, AppVersion: s.AppVersion,
 				StartedAt: s.StartedAtMs, Config: cfg, Issuer: s.Issuer,
 			})
@@ -724,11 +753,28 @@ func itoa(n int) string {
 // that, using the same rule set, so a live broadcast verdict and a stored one
 // come out of one engine (docs/33 §8's standing risk, and its mitigation).
 func (a *API) DiagnoseBroadcast(key string, since time.Time) (*rules.Report, error) {
+	f, err := a.broadcastFacts(key, since)
+	if err != nil {
+		return nil, err
+	}
+	rep := rules.Evaluate(f, a.rs)
+	rep.Subject = key
+	if a.dashboard != "" {
+		rep.DashboardURL = a.dashboard + "#/broadcast/" + key
+	}
+	return &rep, nil
+}
+
+// broadcastFacts assembles DiagnoseBroadcast's facts: the broadcaster's
+// session, the worst viewer, the relay's broadcast-level anchors and the
+// longest reconnect loop among the viewers.
+func (a *API) broadcastFacts(key string, since time.Time) (*rules.Facts, error) {
 	rows, err := a.rollups(since)
 	if err != nil {
 		return nil, err
 	}
 	f := rules.NewFacts(key, "broadcast", "")
+	var mine []rollup.Row
 	var viewers, dropping int
 	var worstFps float64 = -1
 	var relayLines [][]byte
@@ -737,6 +783,7 @@ func (a *API) DiagnoseBroadcast(key string, since time.Time) (*rules.Report, err
 		if r.BroadcastKey != key {
 			continue
 		}
+		mine = append(mine, r)
 		if r.StartedAt > 0 {
 			date := time.UnixMilli(r.StartedAt).UTC().Format(store.DateLayout)
 			if !seenDate[date] {
@@ -778,16 +825,102 @@ func (a *API) DiagnoseBroadcast(key string, since time.Time) (*rules.Report, err
 		f.SetClient("receivedFps", worstFps)
 	}
 	setBroadcastRelayFacts(f, relayLines, key)
+	a.setReconnectLoopFacts(f, mine, relayLines, key)
 	if dropping > 0 && viewers > 1 {
 		f.Caveats = append(f.Caveats,
-			fmt.Sprintf("%d of %d viewers on this broadcast were degraded or worse", dropping, viewers))
+			fmt.Sprintf("%d of %d viewer sessions on this broadcast were degraded or worse", dropping, viewers))
 	}
-	rep := rules.Evaluate(f, a.rs)
-	rep.Subject = key
-	if a.dashboard != "" {
-		rep.DashboardURL = a.dashboard + "#/broadcast/" + key
+	return f, nil
+}
+
+// setReconnectLoopFacts publishes the longest reconnect loop among the
+// broadcast's viewers (rules.viewerReconnectLoop). The loop's two numbers are
+// always set — zero when nobody looped — so "no loop" is a passed check, not
+// an unavailable one. The reason and the relay's side are set when there is
+// a loop to describe and something recorded them.
+func (a *API) setReconnectLoopFacts(f *rules.Facts, rows []rollup.Row, relayLines [][]byte, key string) {
+	var viewers []rollup.Row
+	for _, r := range rows {
+		if r.Role == "viewer" {
+			viewers = append(viewers, r)
+		}
 	}
-	return &rep, nil
+	var best []rollup.Row
+	looping := 0
+	for _, c := range buildChains(viewers) {
+		l, ok := longestLoop(c.rows)
+		if !ok {
+			continue
+		}
+		looping++
+		run := c.rows[l.from : l.to+1]
+		// The longest loop is cited; among equals the latest, nearest now.
+		if len(run) > len(best) || (len(run) == len(best) && run[0].StartedAt > best[0].StartedAt) {
+			best = run
+		}
+	}
+	if len(best) == 0 {
+		f.SetClient("reconnectLoopSessions", 0)
+		f.SetClient("reconnectLoopSpanMs", 0)
+		return
+	}
+	first, last := best[0], best[len(best)-1]
+	end := last.EndedAt
+	if end <= 0 {
+		end = last.StartedAt
+	}
+	f.SetClient("reconnectLoopSessions", float64(len(best)))
+	f.SetClient("reconnectLoopSpanMs", float64(end-first.StartedAt))
+	f.SetClient("reconnectLoopViewers", float64(looping))
+
+	var reasons []string
+	for _, r := range best[:len(best)-1] {
+		reasons = append(reasons, a.lastStoredReconnectReason(r.SessionID))
+	}
+	if reason, n := dominantReason(reasons); reason != "" {
+		f.SetText("reconnectLoopReason", reason)
+		f.SetClient("reconnectLoopReasonCount", float64(n))
+	}
+
+	// Every pod and role: the loop may well be on an edge, which the
+	// broadcast-level anchors above deliberately skip.
+	var obs []relayObservation
+	for _, ln := range relayLines {
+		var o relayObservation
+		if json.Unmarshal(ln, &o) == nil && o.BroadcastKey == key && o.Broadcast != nil {
+			obs = append(obs, o)
+		}
+	}
+	sort.SliceStable(obs, func(i, j int) bool { return obs[i].AtMs < obs[j].AtMs })
+	ids := map[string]bool{}
+	for _, r := range best {
+		ids[r.SessionID] = true
+	}
+	if sum := summarizeSubscribers(obs, ids, 0, 0); sum.seen {
+		f.SetRelay("reconnectLoopGopsShed", sum.lane.GopsShed)
+		f.SetRelay("reconnectLoopKeyframesDropped", sum.lane.KeyframesDropped)
+		f.SetText("reconnectLoopPods", podsText(sum.lane.Pods))
+	}
+}
+
+// lastStoredReconnectReason is the cause of the last reconnect a stored
+// session logged, or "" when its raw file is gone or it logged none.
+func (a *API) lastStoredReconnectReason(sessionID string) string {
+	ref, err := a.store.FindSession(sessionID)
+	if err != nil {
+		return ""
+	}
+	lines, err := a.store.ReadSession(ref)
+	if err != nil {
+		return ""
+	}
+	evs := sessions.ParseTimeline(sessions.Live{Ref: ref}, lines).Events
+	for i := len(evs) - 1; i >= 0; i-- {
+		if evs[i].Kind == "reconnect" {
+			return reconnectReason(evs[i].Detail)
+		}
+	}
+	return ""
 }
 
 // ingressWindowMs is the trailing window a stored broadcast verdict reads leg

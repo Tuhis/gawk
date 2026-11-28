@@ -285,7 +285,7 @@ place it could leak:
 | Full `navigator.userAgent` | Reduced **client-side** to browser family + major version + OS family (`"Chrome 152"` / `"Windows"`). The raw string never leaves the device |
 | Source IP in the service, its logs, or the ingress access log | The service never reads, stores or logs the source IP; the chart's nginx annotations disable access logging on the telemetry path. Rate limiting uses the IP **without persisting it** — the same posture as R2's limiter |
 | Fingerprintable extras (screen geometry, device memory, exact codec support matrices) | Not collected. The stats objects are pipeline metrics; anything identifying is an addition, not a subtraction, and must be argued for |
-| Broadcast/session correlation across time | Session tokens are per-session and per-broadcast; there is no viewer identity, no cookie, no persisted client ID |
+| Broadcast/session correlation across time | Session tokens are per-session and per-broadcast; there is no viewer identity, no cookie, no persisted client ID. *Amended 2026-11-28 (§4.18):* a session may carry a **chain ID**, a random handle held in memory by one screen for one broadcast, which links that screen's reconnects to each other and nothing wider — a reload, a new tab or another broadcast is a new chain |
 
 R23's terms are updated (TM2): the existing text already reserves broad
 monitor/analyze rights, and its factual "as currently operated, no persistent
@@ -1650,6 +1650,85 @@ minutes of ingest 503s and no relay scraping** on that one boot.
 | `/healthz` answers 200 and everything else 503 with `Retry-After` until the real handler is installed | `main.TestStartGateServesHealthzUntilOpened`; the production-sized measurement above |
 | Flag, env and default; startup wiring runs before the store and logs one summary line; disabled touches nothing | `main.TestRepairHistoryFlag`, `main.TestRepairHistoryRunsOnceBeforeTheStore`, `helm template` with `config.repairHistory` default and `false` |
 | `repairs` is an additive stored field | `storedshape` golden (`rollups.repairs`) |
+
+### 4.18 One participant, many sessions (2026-11-28)
+
+**What went wrong.** On broadcast `8bac8416ded2` one Chrome viewer in
+Reliable delivery reconnected eighteen times in three and a half minutes:
+each session's stream-path watchdog fired after 8 s without a keyframe while
+the edge relay serving it shed whole GOPs (carrier queue overflow), and each
+reconnect re-joined into the same backlog. The broadcast timeline drew that
+as eighteen viewers. Its 24-lane cap kept the first 24 sessions by join time,
+so most of the loop, and the session that finally held, were listed only as
+"14 further participants". The stored broadcast verdict said `healthy` with a
+caveat that "32 of 34 viewers" were degraded, and named no cause.
+
+The cause was structural. A reconnect is a new relay session with a new token
+(§4.2), so it is a new stored session. That stays correct for the store: two
+transport sessions' samples must never merge into one row. Nothing linked the
+sessions afterwards, though.
+
+**Decisions.**
+
+- **The client states the chain.** The web collector mints a random 6-byte
+  **chain ID** per screen and stamps it on every batch of every session that
+  screen opens (`chainId` on the envelope, 12 hex characters). A new
+  broadcast in the same screen mints a new one, so it never links two
+  broadcasts. It is memory-only and random, so a reload is a new chain. It
+  passes D8 for the same reason a sessionId does: it names sessions and
+  identifies nobody. Ingest shape-checks it like `roomKey`, and like
+  `roomKey` the token does not cover it, so it is a grouping hint and not an
+  identity. It is stored on the session's **meta line** and on the rollup row
+  (additive, `storedshape` golden), and on the live row.
+- **The read API infers chains it was not told.** Older clients and the
+  native ones send no chain ID. For those, a session is chained to the one
+  before it when it starts within 10 s of that one's end (2 s of overlap
+  tolerated), from the same client class (role, browser, OS, version, room,
+  issuer), and only when the pairing is unambiguous on both sides. A web
+  viewer's reconnect measured 2.5–2.9 s end to start. A lane built this way
+  says `inferred`.
+- **A lane is a participant.** `GET /v1/broadcasts/{key}` returns one lane
+  per chain. Its `segments` are the sessions in order, each with its delivery
+  mode, relay pod and `endReason` (the reconnect that ended it, numbers
+  reduced to N). Its series run across all of them, with a break at each
+  boundary and the gap shaded. `sessions` and `chain` say how many sessions
+  there were and how they were joined. A single-session lane is unchanged.
+- **A reconnect loop is named.** A loop is a run of
+  `rules.ReconnectLoopMinSessions` (3) or more consecutive sessions, each
+  ending in the client's own reconnect within
+  `rules.ReconnectLoopMaxSessionMs` (60 s), counting the session the last
+  reconnect landed in. The lane carries it as `loop` and draws it as a band.
+  The stored broadcast verdict gains `viewer-reconnect-loop` (scope
+  broadcast), with the loop's length, span, dominant reason and, from the
+  relay, the GOPs shed, keyframes dropped and pods for that viewer. When the
+  relay shed GOPs, the action is to change delivery (Datagrams or DVR, or a
+  lower rung), because reconnecting cannot help. It is stored-only (the live
+  projection holds no chain), and it reads `passed` when nobody loops.
+- **The relay's side sits under the viewer.** Each viewer lane gets a
+  `relay` sub-lane: what the relay dropped for that viewer per second
+  (`dropped + carrierRecordsDropped`), across every pod and role it was
+  served on (edges included), with the totals.
+- **The cap keeps what matters.** Over `MaxLanes`, broadcasters are always
+  kept, then live participants, looping ones, the worst, and the most
+  recent, all still drawn in join order. The old cut by join time hid
+  exactly the end of a broadcast.
+
+**Acceptance criteria.**
+
+| Criterion | Verified by |
+|---|---|
+| Ingest carries an optional `chainId`; absent and empty mean unchained; a malformed one is a 400 | `ingest.TestIngestCarriesAnOptionalChainID`, `ingest.TestIngestRejectsEnvelopeViolations` (chainId rows) |
+| The chain ID is on the meta line only, lands on the rollup row and is read back from disk; an unchained session mentions none | `sessions.TestChainIDIsStoredOnTheMetaLineAndOnTheRollup`, `sessions.TestUnchainedSessionMentionsNoChainID` |
+| The live row carries it | `live.TestLiveSessionCarriesTheClientsChainID` |
+| One collector stamps one chain ID across reconnects, a fresh one per collector, and a new one for a new broadcast | gawk-app `telemetry.test.ts` "chain ID" |
+| Linked chains are exact and role-scoped; inferred chains need the reconnect gap, the same client and no rival; a long gap is a new participant | `readapi.TestLinkedChainIsExactAndNeverMixedWithInference`, `TestChainIDIsScopedToItsRole`, `TestInferredChainFoldsAReconnectLoopIntoOneParticipant`, `TestAmbiguousPairingsAreNotChained`, `TestALongGapIsANewParticipant` |
+| The loop is the run of short reconnect-ended sessions plus where the last reconnect landed; one reconnect is not a loop; reasons normalize | `readapi.TestLongestLoopFindsTheRunOfFutileReconnects`, `TestTwoReconnectsAreNotALoop`, `TestReconnectReasonNormalizesTheWatchdogsNumbers` |
+| A looping viewer is one lane: segments with end reasons and pods, the loop, a bad verdict, and the relay sub-lane's totals | `readapi.TestALinkedReconnectLoopIsOneLane` |
+| The stored broadcast verdict names the loop, with relay evidence and the change-delivery action, from an inferred chain too; it passes when nobody loops | `readapi.TestTheBroadcastVerdictNamesTheReconnectLoop`, `TestTheLoopRulePassesWhenNobodyLoops`, `rules.TestReconnectLoopAdviceFollowsTheRelaysEvidence` |
+| Every new fact name is produced by the stored broadcast verdict | `readapi.TestStoredBroadcastEmitsItsShareOfTheInventory`, `rules.TestEveryRuleRequirementIsProducible` |
+| Over the cap the broadcaster and the newest participants survive and lanes stay in join order | `readapi.TestOverTheLaneCapTheNewestParticipantsAreKept` |
+| The page draws one participant: session count, loop tag, header session count, relay sub-lane; lines break at session boundaries | ui `BroadcastView.test.tsx`, `lib/chains.test.ts` |
+| `chainId` is an additive stored field | `storedshape` golden (`rollups.chainId`, `sessions.chainId`) |
 
 ## 4.10 Dip episodes (D16)
 
