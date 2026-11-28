@@ -44,6 +44,7 @@ import { resolvedUrlIsDefault, selectCertHashList, useTransportStore } from '../
 import { useTelemetryCollector } from '../../lib/useTelemetry';
 import { leaveUnreachableLocalRelay, noteLocalRelay, willFollowOffers } from '../pop/switch';
 import { readVisibility } from '../../lib/visibility';
+import { resolvePreset } from './playbackPresets';
 import { log } from '../../lib/logger';
 import { readStored, writeStored } from '../../lib/storage';
 
@@ -265,6 +266,20 @@ export function useViewerConnection(
   // for the mode.
   const deliveryModeRef = useRef(deliveryMode);
   deliveryModeRef.current = deliveryMode;
+  // The playback preset the viewer CHOSE, stamped on every telemetry sample.
+  // The pipeline only reports what it observes (`deliveryMode: 'datagrams'`,
+  // the effective `playoutMode`), which cannot tell Lowest latency from a
+  // Custom state, or say that Most stable was asked for when a relay declined
+  // the ring. 'custom' is a configuration that matches no preset.
+  const playbackPresetRef = useRef('balanced');
+  playbackPresetRef.current =
+    resolvePreset({
+      delivery: deliveryMode,
+      playout: playoutMode,
+      parity: parityLevel ?? 'auto',
+      striping: stripeMode,
+      interpolation,
+    }) ?? 'custom';
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
   // An override, not a preference — the sink is muted while either
@@ -582,7 +597,7 @@ export function useViewerConnection(
         // pipeline runs in a worker and `document` does not exist there. A
         // hidden tab stops firing rAF, so renderedFps falls to 0 while decode
         // carries on — and only the document can say which of those happened.
-        next = { ...next, ...readVisibility() };
+        next = { ...next, ...readVisibility(), playbackPreset: playbackPresetRef.current };
         setStats(next);
         telemetry.sample(next);
         break;

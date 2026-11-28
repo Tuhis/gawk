@@ -280,7 +280,7 @@ var broadcasterCounters = []string{
 
 // Config fields describe what a session WAS, as opposed to how it went.
 var viewerConfig = []string{
-	"deliveryMode", "playoutMode", "interpolation", "presentation",
+	"deliveryMode", "playoutMode", "playbackPreset", "interpolation", "presentation",
 	"renderer", "pipelineContext", "transport", "audioState", "avMaster",
 }
 

@@ -301,6 +301,16 @@ function Legend({ legs }: { legs: boolean }) {
 
 type Pt = [number, number | null];
 
+// The viewer's own preset labels (gawk-app playbackPresets.ts), so the tag
+// reads as the viewer saw the pill. An unknown id shows as sent.
+const PRESET_LABELS: Record<string, string> = {
+  lowest: 'Lowest latency',
+  balanced: 'Balanced',
+  smoother: 'Smoother',
+  stable: 'Most stable',
+  custom: 'Custom',
+};
+
 /** A lane and, under it, its stripe legs. */
 function LaneRows({
   lane,
@@ -346,6 +356,12 @@ function LaneRows({
   const tags: Array<{ text: string; title?: string; accent?: boolean }> = [];
   const client = [lane.browser, lane.os].filter(Boolean).join(' / ');
   if (client) tags.push({ text: client });
+  if (lane.playbackPreset) {
+    tags.push({
+      text: PRESET_LABELS[lane.playbackPreset] ?? lane.playbackPreset,
+      title: 'The playback preset this viewer chose (last value in the session). Custom: the settings match no preset.',
+    });
+  }
   if (lane.deliveryMode) tags.push({ text: lane.deliveryMode });
   if (lane.appVersion) tags.push({ text: lane.appVersion });
   if (lane.pop) {

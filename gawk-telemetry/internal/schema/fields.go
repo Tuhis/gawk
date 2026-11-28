@@ -116,7 +116,10 @@ var ViewerFields = map[string]Kind{
 
 	// R19/R21 delivery.
 	"deliveryMode": KindString,
-	"dvrBufferMs":  KindNumber,
+	// The playback preset the viewer CHOSE (lowest | balanced | smoother |
+	// stable | custom) — a choice, where deliveryMode is an observation.
+	"playbackPreset": KindString,
+	"dvrBufferMs":    KindNumber,
 	// R87 striped deep-buffer delivery (docs/91 §8 SG3): the stripe width
 	// including the primary (1 when a deep-buffer session is unstriped,
 	// absent outside deep mode) and each connection's cumulative video

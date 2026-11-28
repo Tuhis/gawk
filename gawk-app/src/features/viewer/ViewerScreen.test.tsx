@@ -1530,3 +1530,39 @@ describe('ViewerScreen and local relays (R74)', () => {
     expect((last.opts as { followOffers?: boolean }).followOffers).toBeFalsy();
   });
 });
+
+// The pipeline reports what engaged (`deliveryMode: 'datagrams'`, the
+// effective playout mode), which reads the same for Lowest latency and
+// Balanced. Telemetry needs the CHOICE too, so every sample carries the
+// preset the settings resolve to — 'custom' when they match none.
+describe('ViewerScreen telemetry playback preset', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  const sampledPreset = async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    render(<ViewerScreen broadcastId="AB2CD3" />);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+    act(() => sessions[0].cbs.onStats({ interpolation: null }));
+    fireEvent.contextMenu(screen.getByText('connecting').closest('div')!.parentElement!);
+    fireEvent.click(screen.getByText('Stats'));
+    fireEvent.click(screen.getByText('Copy diagnostics'));
+    const blob = JSON.parse((writeText.mock.calls[0] as unknown as [string])[0]);
+    return blob.samples[0].stats.playbackPreset;
+  };
+
+  it('stamps the default preset on a clean install', async () => {
+    expect(await sampledPreset()).toBe('balanced');
+  });
+
+  it('stamps the stored preset', async () => {
+    localStorage.setItem('gawk:playout-mode', 'off');
+    expect(await sampledPreset()).toBe('lowest');
+  });
+
+  it('says custom when the settings match no preset', async () => {
+    localStorage.setItem('gawk:stripe-mode', 'off');
+    expect(await sampledPreset()).toBe('custom');
+  });
+});

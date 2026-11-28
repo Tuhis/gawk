@@ -170,6 +170,7 @@ var ProducibleFacts = map[string]string{
 	// --- text ----------------------------------------------------------------
 	"text.deliveryMode":    both,
 	"text.playoutMode":     both,
+	"text.playbackPreset":  both,
 	"text.renderer":        both,
 	"text.pipelineContext": both,
 	"text.transport":       both,

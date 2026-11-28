@@ -72,6 +72,9 @@ type Lane struct {
 	OS           string `json:"os,omitempty"`
 	AppVersion   string `json:"appVersion,omitempty"`
 	DeliveryMode string `json:"deliveryMode,omitempty"`
+	// PlaybackPreset is the preset the viewer chose (lowest | balanced |
+	// smoother | stable | custom); absent for older clients and non-viewers.
+	PlaybackPreset string `json:"playbackPreset,omitempty"`
 	// Issuer and Pop say a PoP served this session (R36 TU6): the PoP's
 	// issuer key and the display name home's operator gave it (docs/78). The
 	// timeline reads the home fleet's relay records only (D8), so such a
@@ -475,8 +478,9 @@ func (a *API) sessionLane(r rollup.Row, q BroadcastQuery, rawFromMs int64) Lane 
 	lane := Lane{
 		Kind: r.Role, SessionID: r.SessionID,
 		Browser: r.Browser, OS: r.OS, AppVersion: r.AppVersion,
-		DeliveryMode: r.Config["deliveryMode"],
-		Issuer:       r.Issuer, Pop: r.Config["pop"],
+		DeliveryMode:   r.Config["deliveryMode"],
+		PlaybackPreset: r.Config["playbackPreset"],
+		Issuer:         r.Issuer, Pop: r.Config["pop"],
 		Severity:    severityOfRow(r),
 		StartedAtMs: r.StartedAt, EndedAtMs: r.EndedAt,
 		Primary: primary, Unit: "fps",

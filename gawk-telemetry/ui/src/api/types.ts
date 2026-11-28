@@ -348,6 +348,11 @@ export interface Lane {
   os?: string;
   appVersion?: string;
   deliveryMode?: string;
+  /**
+   * The playback preset the viewer chose (lowest | balanced | smoother |
+   * stable | custom), last value in the session. Absent for older clients.
+   */
+  playbackPreset?: string;
   severity: Severity;
   verdict?: string;
   startedAtMs: number;

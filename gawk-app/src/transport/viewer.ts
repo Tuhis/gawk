@@ -482,6 +482,13 @@ export interface ViewerStats extends ReassemblerStats {
   documentHidden?: boolean;
   documentHiddenMs?: number;
 
+  // The playback preset the viewer chose ('lowest' | 'balanced' | 'smoother'
+  // | 'stable'), or 'custom' when the settings match none. A choice, not an
+  // observation — `deliveryMode` and `playoutMode` above say what actually
+  // engaged. Attached on the main thread by the viewer connection, which is
+  // where the settings live.
+  playbackPreset?: string;
+
   // The audio jitter-buffer's own counters. Like
   // featureGates/presentationSurface the pipeline never sets these — the
   // AudioSink lives on the main thread, so the viewer connection merges them in
