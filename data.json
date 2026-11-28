@@ -18,10 +18,10 @@
     },
     "gawk-app": {
       "component": "gawk-app",
-      "covered": 13297,
+      "covered": 13299,
       "label": "app",
       "pct": 88.4,
-      "total": 15047,
+      "total": 15049,
       "unit": "lines"
     },
     "gawk-broadcast-desktop": {
@@ -66,10 +66,10 @@
     },
     "gawk-telemetry-ui": {
       "component": "gawk-telemetry-ui",
-      "covered": 1317,
+      "covered": 1320,
       "label": "telemetry-ui",
-      "pct": 54.7,
-      "total": 2406,
+      "pct": 54.8,
+      "total": 2409,
       "unit": "lines"
     },
     "gawk-whip-gateway": {
