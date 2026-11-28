@@ -177,9 +177,33 @@ func sortByStart(rs []rollup.Row) {
 // loop is the longest reconnect loop in one chain, as indices into its rows.
 type loop struct {
 	from, to int // inclusive
+	// landed is true when rows[to] is the session the last reconnect landed
+	// in rather than a looping session itself: the chain ran on past the
+	// loop. A loop at the chain's end (the viewer gave up mid-redial, or the
+	// session that held is not stored yet) has no landing.
+	landed bool
 }
 
 func (l loop) sessions() int { return l.to - l.from + 1 }
+
+// lastLooping is the index of the loop's last session that ended by
+// reconnecting.
+func (l loop) lastLooping() int {
+	if l.landed {
+		return l.to - 1
+	}
+	return l.to
+}
+
+// endMs is where the loop ends: where its last reconnect landed, or, with no
+// landing, where its last looping session ended. Never the landing session's
+// own end, which may be an hour of healthy playback later.
+func (l loop) endMs(rows []rollup.Row) int64 {
+	if l.landed {
+		return rows[l.to].StartedAt
+	}
+	return rows[l.to].EndedAt
+}
 
 // longestLoop finds the longest run of short sessions each ended by a
 // reconnect, plus the session that followed the run's last reconnect (that
@@ -199,11 +223,10 @@ func longestLoop(rows []rollup.Row) (loop, bool) {
 		}
 		// rows[i..j] each ended by reconnecting; the one after j (when there
 		// is one) is where the last reconnect landed.
-		end := j
+		cand := loop{from: i, to: j}
 		if j+1 < len(rows) {
-			end = j + 1
+			cand.to, cand.landed = j+1, true
 		}
-		cand := loop{from: i, to: end}
 		if cand.sessions() >= rules.ReconnectLoopMinSessions && (!found || cand.sessions() > best.sessions()) {
 			best, found = cand, true
 		}

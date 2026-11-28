@@ -191,3 +191,17 @@ func TestAViewerWhoLeftIsNotChainedToTheNextArrival(t *testing.T) {
 		t.Errorf("broadcaster chains = %v, want one", chainIDs(cs))
 	}
 }
+
+// A loop that runs to the end of the chain has no landing session; longestLoop
+// says so, because where the loop ends depends on it.
+func TestALoopAtTheChainsEndHasNoLanding(t *testing.T) {
+	rows := []rollup.Row{viewerRow("a", 1, 8, 1), viewerRow("b", 11, 18, 1), viewerRow("c", 21, 28, 1)}
+	l, ok := longestLoop(rows)
+	if !ok || l.sessions() != 3 || l.landed {
+		t.Errorf("loop = %+v ok=%v, want 3 sessions, not landed", l, ok)
+	}
+	rows = append(rows, viewerRow("d", 31, 300, 0))
+	if l, ok = longestLoop(rows); !ok || !l.landed || rows[l.to].SessionID != "d" {
+		t.Errorf("loop = %+v ok=%v, want it to land in d", l, ok)
+	}
+}

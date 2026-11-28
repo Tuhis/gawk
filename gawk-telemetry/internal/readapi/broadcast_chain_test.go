@@ -52,15 +52,22 @@ func (f *fixture) relayLines(t *testing.T, pod string, lines ...map[string]any) 
 // relay (an edge) records the GOPs it shed for each of them.
 func (f *fixture) seedLoop(t *testing.T, chainID string) (ids []string) {
 	t.Helper()
+	return f.seedLoopShape(t, chainID, 6, true)
+}
+
+// seedLoopShape writes n viewer sessions; when held, the last one is the
+// 90 s session the loop landed in, otherwise every one is a looping session.
+func (f *fixture) seedLoopShape(t *testing.T, chainID string, n int, held bool) (ids []string) {
+	t.Helper()
 	base := f.now.Add(-10 * time.Minute)
 	f.seedAt(t, "b00000000000000000000001", "broadcaster", "gawk-broadcast-windows", "", base, f.now,
 		healthyBroadcasterStats(30), nil)
 	at := base.Add(time.Minute)
-	for i := 0; i < 6; i++ {
+	for i := 0; i < n; i++ {
 		sid := fmt.Sprintf("c0000000000000000000000%d", i)
 		ids = append(ids, sid)
 		dur, events := 7*time.Second, []ingest.Event{{TMs: 7000, Kind: "reconnect", Detail: stallReason}}
-		if i == 5 {
+		if held && i == n-1 {
 			dur, events = 90*time.Second, nil // the one that held
 		}
 		f.seedAt(t, sid, "viewer", "Chrome 156", chainID, at, at.Add(dur), healthyViewerStats(3), events)
@@ -397,5 +404,120 @@ func TestTheLaneCapPrefersLiveThenLoopsThenWorst(t *testing.T) {
 		if kept[0].first().SessionID != "bc" {
 			t.Errorf("%s over %s: the broadcaster was not kept first", hi.name, lo.name)
 		}
+	}
+}
+
+// loopEvidence runs the stored broadcast verdict and returns the loop
+// finding's evidence, or nil when the rule did not fire.
+func loopEvidence(t *testing.T, api *API, since time.Time) map[string]float64 {
+	t.Helper()
+	rep, err := api.DiagnoseBroadcast(bkey, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range rep.Findings {
+		if fd.ID == "viewer-reconnect-loop" {
+			ev := map[string]float64{}
+			for _, e := range fd.Evidence {
+				ev[e.Signal] = e.Value
+			}
+			return ev
+		}
+	}
+	return nil
+}
+
+// A loop with no session after it — the viewer gave up mid-redial, or the
+// session that held is still live and so not yet stored — ends where its last
+// looping session ended, and that session's drops are the loop's own.
+func TestALoopWithNoLandingEndsWithItsLastLoopingSession(t *testing.T) {
+	f := newFixture(t)
+	f.seedLoopShape(t, "9f8e7d6c5b4a", 5, false)
+
+	d, err := f.api.GetBroadcast(bkey, BroadcastQuery{Since: f.now.Add(-time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l *Lane
+	for i := range d.Lanes {
+		if d.Lanes[i].Kind == "viewer" {
+			l = &d.Lanes[i]
+		}
+	}
+	if l == nil || l.Loop == nil || l.Loop.Sessions != 5 {
+		t.Fatalf("lane = %+v, want a 5-session loop", l)
+	}
+	if l.Loop.ToMs != l.Segments[4].EndedAtMs {
+		t.Errorf("loop ends %d, want the last looping session's end %d", l.Loop.ToMs, l.Segments[4].EndedAtMs)
+	}
+	if l.Loop.ReasonCount != 5 {
+		t.Errorf("reason count = %d, want all 5 reconnects", l.Loop.ReasonCount)
+	}
+
+	ev := loopEvidence(t, f.api, f.now.Add(-time.Hour))
+	if ev == nil {
+		t.Fatal("no viewer-reconnect-loop finding")
+	}
+	if want := float64(5*7000 + 4*2600); ev["reconnectLoopSpanMs"] != want {
+		t.Errorf("span = %v, want %v (to the last looping session's end)", ev["reconnectLoopSpanMs"], want)
+	}
+	if ev["reconnectLoopGopsShed"] != 10 || ev["reconnectLoopReason"] != 5 {
+		t.Errorf("evidence = %+v, want all five sessions' 10 GOPs and 5 reasons", ev)
+	}
+}
+
+// The stored verdict sees the live session a loop landed in: two stored
+// looping sessions and a live landing are the same three-session loop the
+// timeline draws, not a pass.
+func TestTheStoredVerdictCountsALiveLandingSession(t *testing.T) {
+	f := newFixture(t)
+	f.seedLoopShape(t, "", 2, false)
+	// The second looping session ended at base+1m+7s+2.6s+7s; the live one
+	// starts 2.6 s later.
+	start := f.now.Add(-10*time.Minute + time.Minute + 2*7*time.Second + 2*2600*time.Millisecond)
+	proj := live.New(func() time.Time { return f.now })
+	proj.ObserveClient(ingest.Accepted{
+		SessionID: "c0000000000000000000000l", BroadcastKey: bkey, Role: "viewer",
+		App:         ingest.AppInfo{Version: "0.64.2", Surface: "viewer", Browser: "Chrome 156", OS: "Linux"},
+		StartedAtMs: start.UnixMilli(), ReceivedAt: f.now,
+		Samples: samplesOf(healthyViewerStats(3)),
+	}, "Chrome 156", "Linux", "0.64.2")
+	api, err := New(Options{Store: f.store, Live: proj, Now: func() time.Time { return f.now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := loopEvidence(t, api, f.now.Add(-time.Hour))
+	if ev == nil || ev["reconnectLoopSessions"] != 3 {
+		t.Fatalf("evidence = %+v, want a 3-session loop landing in the live session", ev)
+	}
+}
+
+// The seed interval mixes the client's start clock with the service's scrape
+// clock, so a start just before the first scrape is skew, not a rate: no seed
+// under seedMinIntervalMs, or 500 drops would read as 5000/s.
+func TestTheRelaySeedIgnoresAStartJustBeforeTheFirstScrape(t *testing.T) {
+	const sid = "c00000000000000000000009"
+	mk := func(at int64, dropped uint64) relayObservation {
+		return relayObservation{AtMs: at, Pod: "pod-e", Role: "edge", BroadcastKey: bkey,
+			Broadcast: &relayBroadcast{SubscriberDetails: []relaySubscriber{{SessionID: sid, CarrierRecordsDropped: dropped}}}}
+	}
+	sum := summarizeSubscribers([]relayObservation{mk(15_000, 500)}, map[string]int64{sid: 15_000 - 100}, 0, 0)
+	if len(sum.lane.Points) != 0 {
+		t.Errorf("points = %+v, want no seeded rate over 100 ms", sum.lane.Points)
+	}
+}
+
+// A session seen on a second pod reached it later than its start, and that
+// pod's counters began then: only the first pod's series is seeded.
+func TestTheRelaySeedIsOnlyTheFirstPods(t *testing.T) {
+	const sid = "c00000000000000000000009"
+	mk := func(pod string, at int64, dropped uint64) relayObservation {
+		return relayObservation{AtMs: at, Pod: pod, Role: "edge", BroadcastKey: bkey,
+			Broadcast: &relayBroadcast{SubscriberDetails: []relaySubscriber{{SessionID: sid, CarrierRecordsDropped: dropped}}}}
+	}
+	obs := []relayObservation{mk("pod-a", 15_000, 500), mk("pod-b", 40_000, 100)}
+	sum := summarizeSubscribers(obs, map[string]int64{sid: 10_000}, 0, 0)
+	if len(sum.lane.Points) != 1 || sum.lane.Points[0].AtMs != 15_000 {
+		t.Errorf("points = %+v, want only pod-a's seeded rate", sum.lane.Points)
 	}
 }

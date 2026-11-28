@@ -840,12 +840,24 @@ func (a *API) broadcastFacts(key string, since time.Time) (*rules.Facts, error) 
 // a loop to describe and something recorded them.
 func (a *API) setReconnectLoopFacts(f *rules.Facts, rows []rollup.Row, relayLines [][]byte, key string) {
 	var viewers []rollup.Row
+	stored := map[string]bool{}
 	for _, r := range rows {
 		if r.Role == "viewer" {
+			viewers = append(viewers, r)
+			stored[r.SessionID] = true
+		}
+	}
+	// The live sessions too: a loop's landing session is usually still
+	// playing, and without it the stored chain ends on its last looping
+	// session — two looping sessions and a live landing would read "passed"
+	// while the timeline, which has the live rows, draws the loop.
+	for _, r := range a.liveRowsFor(key) {
+		if r.Role == "viewer" && !stored[r.SessionID] {
 			viewers = append(viewers, r)
 		}
 	}
 	var best []rollup.Row
+	var bestLoop loop
 	looping := 0
 	for _, c := range buildChains(viewers) {
 		l, ok := longestLoop(c.rows)
@@ -857,6 +869,7 @@ func (a *API) setReconnectLoopFacts(f *rules.Facts, rows []rollup.Row, relayLine
 		// The longest loop is cited; among equals the latest, nearest now.
 		if len(run) > len(best) || (len(run) == len(best) && run[0].StartedAt > best[0].StartedAt) {
 			best = run
+			bestLoop = loop{from: 0, to: len(run) - 1, landed: l.landed}
 		}
 	}
 	if len(best) == 0 {
@@ -864,16 +877,16 @@ func (a *API) setReconnectLoopFacts(f *rules.Facts, rows []rollup.Row, relayLine
 		f.SetClient("reconnectLoopSpanMs", 0)
 		return
 	}
-	// The loop ends where its last reconnect landed: the landing session is
-	// counted (it is the loop's outcome) but its own lifetime, which may be an
-	// hour of healthy playback, is not the loop's span.
-	first, landing := best[0], best[len(best)-1]
+	// The landing session is counted (it is the loop's outcome) but its own
+	// lifetime, which may be an hour of healthy playback, is not the loop's
+	// span, and its relay drops are its own.
 	f.SetClient("reconnectLoopSessions", float64(len(best)))
-	f.SetClient("reconnectLoopSpanMs", float64(landing.StartedAt-first.StartedAt))
+	f.SetClient("reconnectLoopSpanMs", float64(bestLoop.endMs(best)-best[0].StartedAt))
 	f.SetClient("reconnectLoopViewers", float64(looping))
+	loopingRows := best[:bestLoop.lastLooping()+1]
 
 	var reasons []string
-	for _, r := range best[:len(best)-1] {
+	for _, r := range loopingRows {
 		reasons = append(reasons, a.lastStoredReconnectReason(r.SessionID))
 	}
 	if reason, n := dominantReason(reasons); reason != "" {
@@ -893,7 +906,7 @@ func (a *API) setReconnectLoopFacts(f *rules.Facts, rows []rollup.Row, relayLine
 	sort.SliceStable(obs, func(i, j int) bool { return obs[i].AtMs < obs[j].AtMs })
 	// The looping sessions only: the landing session's drops are its own.
 	ids := map[string]int64{}
-	for _, r := range best[:len(best)-1] {
+	for _, r := range loopingRows {
 		ids[r.SessionID] = r.StartedAt
 	}
 	if sum := summarizeSubscribers(obs, ids, 0, 0); sum.seen {

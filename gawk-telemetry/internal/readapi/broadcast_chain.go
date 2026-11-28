@@ -77,8 +77,13 @@ type subscriberSummary struct {
 	seen          bool
 }
 
+// seedMinIntervalMs is the shortest session-start-to-first-scrape gap the
+// relay sub-lane seeds a rate over (see summarizeSubscribers).
+const seedMinIntervalMs = 1_000
+
 // summarizeSubscribers folds the relay's subscriberDetails for the given
 // sessions. obs must be oldest first, as broadcastRelay returns them.
+
 func summarizeSubscribers(obs []relayObservation, ids map[string]int64, fromMs, toMs int64) subscriberSummary {
 	type pt struct {
 		atMs    int64
@@ -90,12 +95,15 @@ func summarizeSubscribers(obs []relayObservation, ids map[string]int64, fromMs, 
 	}
 	out := subscriberSummary{podOf: map[string]string{}, roleOf: map[string]string{}}
 	byKey := map[string]*series{}
+	seeded := map[string]bool{}
 	var order []string
 	podSeen := map[string]bool{}
 	for _, o := range obs {
 		inWindow := (fromMs <= 0 || o.AtMs >= fromMs) && (toMs <= 0 || o.AtMs <= toMs)
 		for _, d := range o.Broadcast.SubscriberDetails {
 			start, mine := ids[d.SessionID]
+			// Only a session's first pod is seeded: a later pod's counters
+			// began when the session reached it, not at its start.
 			if d.SessionID == "" || !mine || !relayscrape.IsAudience(d.Internal, d.StripeLeg) {
 				continue
 			}
@@ -121,9 +129,13 @@ func summarizeSubscribers(obs []relayObservation, ids map[string]int64, fromMs, 
 				// first scrape's drops are a rate from the session's start:
 				// without this seed the initial backlog shed, which is the
 				// whole story of a ten-second session, never draws.
-				if start > 0 && start < o.AtMs && (fromMs <= 0 || start >= fromMs) {
+				// The start is the client's clock and the scrape the
+				// service's, so a gap shorter than seedMinIntervalMs is
+				// skew, not a rate; it would read as a spike.
+				if !seeded[d.SessionID] && start > 0 && o.AtMs-start >= seedMinIntervalMs && (fromMs <= 0 || start >= fromMs) {
 					s.pts = append(s.pts, pt{atMs: start})
 				}
+				seeded[d.SessionID] = true
 			}
 			total := d.Dropped + d.CarrierRecordsDropped
 			s.dropped, s.kf, s.overflow = total, d.KeyframesDropped, d.CarrierQueueOverflow
@@ -220,9 +232,9 @@ func chainLane(c chain, segs []Lane) Lane {
 		out.Note = "worst of every few samples, so a dip cannot be downsampled away"
 	}
 	if l, ok := longestLoop(c.rows); ok {
-		ll := &LaneLoop{FromMs: segs[l.from].StartedAtMs, ToMs: segs[l.to].StartedAtMs, Sessions: l.sessions()}
+		ll := &LaneLoop{FromMs: segs[l.from].StartedAtMs, ToMs: l.endMs(c.rows), Sessions: l.sessions()}
 		var reasons []string
-		for i := l.from; i < l.to; i++ {
+		for i := l.from; i <= l.lastLooping(); i++ {
 			reasons = append(reasons, out.Segments[i].EndReason)
 		}
 		ll.Reason, ll.ReasonCount = dominantReason(reasons)
