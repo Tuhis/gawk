@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.21.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.20.0...gawk-telemetry/v1.21.0) (2026-11-28)
+
+
+### Features
+
+* **gawk-telemetry:** show the viewer's chosen playback preset on its lane ([#866](https://github.com/Tuhis/gawk/issues/866)) ([f1a0da6](https://github.com/Tuhis/gawk/commit/f1a0da6c5165c913cf076c8b09ed089c714fa6c6))
+
 ## [1.20.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.19.1...gawk-telemetry/v1.20.0) (2026-11-20)
 
 
