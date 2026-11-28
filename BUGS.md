@@ -508,3 +508,40 @@ alerting; see the gotchas in [`docs/gotchas.md`](docs/gotchas.md).)
 (The Chrome 152 `WebTransport.getStats()` entry was resolved 2026-07-14: not
 a gawk defect — Chromium removed the API entirely; see the gotcha in
 `docs/13-observability.md` D7 and [`docs/gotchas.md`](docs/gotchas.md).)
+
+## Reliable viewer: the keyframe watchdog reconnects forever into the same failure
+
+- **Found**: 2026-11-28, from telemetry of broadcast `8bac8416ded2`. One
+  Chrome 156 / Linux viewer in *Reliable* delivery reconnected about every
+  10 s from 17:52 to 17:55:40 UTC. The new reconnect-loop view (#868) shows
+  it as a 15-session loop.
+- **What**: every session died the same way, about 8 s in, to the viewer's
+  stream-path watchdog (`checkKeyframeStall`, `gawk-app/src/transport/viewer.ts`):
+  "no keyframe for 8000ms while frames are still arriving (stream path
+  stalled); reconnecting". The relay side was the cause. The viewer's edge
+  pod (an edge on kube2) overflowed that subscriber's carrier queue, so it
+  shed whole GOPs, keyframes included. The broadcaster, the origin→edge link
+  and the other viewer were healthy.
+- **Why it never stops**: the watchdog fails with a plain `Error` and no
+  close code. `ViewerSession` treats that as an abrupt drop: attempt 1,
+  `ABRUPT_DROP_RETRY_DELAY_MS` (250 ms). Each redial *connects*, which
+  resets `attempt` to 0 (`gawk-app/src/transport/viewer-session.ts`). So
+  the exponential backoff never grows, and the `RECONNECT_MAX_ATTEMPTS`
+  budget of 10 is never used up. The new session asks for the same
+  delivery mode from the same congested edge and fails the same way 8 s
+  later.
+- **Impact**: the viewer sees about 8 s of frozen video, a blip, and the
+  same again, indefinitely. Each reconnect also adds load to the edge pod
+  that was already falling behind.
+- **Fix would start**: test-first in `viewer-session.test.ts`. A pipeline
+  that connects and then fails to the keyframe watchdog, again and again,
+  must not redial at 250 ms forever. Options:
+  - count watchdog failures that come soon after connecting as one run, so
+    the backoff and budget apply across them;
+  - after N of them, fall back away from *Reliable* (*Datagrams*, or *DVR*
+    where the relay offers it), and tell the viewer why;
+  - both.
+
+  Which fallback is right is a design call for `docs/24`/`docs/26`. The
+  relay can also be checked for whether shedding a Reliable subscriber's
+  keyframe GOP is the right overflow policy at all.
