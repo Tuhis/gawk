@@ -253,6 +253,51 @@ describe('AudioJitterBuffer talk-spurt re-anchor', () => {
   });
 });
 
+// docs/94 D14: a jittery speaker's queue is below the cushion whenever
+// their last packet ran late, so rebuilding the cushion at every short pause
+// stretched a 0-50 ms flap of their talk gate into an audible gap.
+describe('AudioJitterBuffer talk-spurt re-anchor with the sender\'s pause', () => {
+  it('plays the pause behind the end of the last spurt and keeps the cushion as it is', () => {
+    const { emitted, buffer } = collecting();
+    for (let i = 0; i < 3; i++) buffer.push(chunk(i * FRAME_US));
+    // The worklet has drained to 20 ms when the new spurt starts: shallow.
+    buffer.noteDepth(20);
+    buffer.reanchor(50);
+    expect(emitted).toHaveLength(4);
+    expect(isSilence(emitted[3])).toBe(true);
+    expect(emitted[3].frameCount).toBe(Math.round(0.05 * emitted[0].sampleRate));
+    expect(emitted[3].channels).toHaveLength(emitted[0].channels.length);
+    // The new spurt plays straight on behind it: not held, not a hole.
+    expect(buffer.push(chunk(5_000_000))).toBe('accepted');
+    expect(emitted).toHaveLength(5);
+    expect(emitted[4].timestampUs).toBe(5_000_000);
+    expect(buffer.getStats().gapsConcealed + buffer.getStats().gapsSkipped + buffer.getStats().lateDrops).toBe(0);
+    expect(buffer.getStats().bufferedMs).toBe(20 + 50 + 20);
+  });
+
+  it('a pause of nothing adds nothing', () => {
+    const { emitted, buffer } = collecting();
+    for (let i = 0; i < 3; i++) buffer.push(chunk(i * FRAME_US));
+    buffer.noteDepth(20);
+    buffer.reanchor(0);
+    buffer.push(chunk(0));
+    expect(emitted).toHaveLength(4);
+    expect(emitted.some(isSilence)).toBe(false);
+  });
+
+  it('with the queue dry the new spurt still rebuilds the cushion', () => {
+    const { emitted, buffer } = collecting();
+    for (let i = 0; i < 3; i++) buffer.push(chunk(i * FRAME_US));
+    buffer.noteDepth(0);
+    buffer.reanchor(50);
+    buffer.push(chunk(5_000_000));
+    expect(emitted).toHaveLength(3);
+    for (let i = 1; i < 3; i++) buffer.push(chunk(5_000_000 + i * FRAME_US));
+    expect(emitted).toHaveLength(6);
+    expect(emitted.some(isSilence)).toBe(false);
+  });
+});
+
 describe('AudioJitterBuffer alignment', () => {
   function scheduled(dueAt: (timestampUs: number) => number | null) {
     const emitted: AudioChunk[] = [];

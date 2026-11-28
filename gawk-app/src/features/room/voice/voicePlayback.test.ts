@@ -7,6 +7,8 @@ import {
   MAX_VOICE_SPEAKERS,
   SPEAKER_IDLE_RELEASE_MS,
   SPURT_GAP_MS,
+  VOICE_AUDIO_PROFILE,
+  VOICE_JITTER_HEADROOM,
   ArrivalJitter,
   applyFade,
   type FrameMeta,
@@ -36,6 +38,8 @@ interface FakeSink extends SpeakerSink {
   flush(): void;
   flushes: number;
   reanchors: number;
+  // What each re-anchor was told the sender's pause was.
+  pauses: (number | undefined)[];
   volume: number;
   disposed: boolean;
   targets: { jitterMs: number | null; nowMs: number; afterReanchors: number }[];
@@ -77,6 +81,7 @@ function makePlayback(volumeFor: (s: number) => number = () => 1, onSpeaking = v
           pushed: [],
           flushes: 0,
           reanchors: 0,
+          pauses: [],
           volume: -1,
           disposed: false,
           targets: [],
@@ -86,8 +91,9 @@ function makePlayback(volumeFor: (s: number) => number = () => 1, onSpeaking = v
           flush() {
             this.flushes++;
           },
-          reanchor() {
+          reanchor(pauseMs) {
             this.reanchors++;
+            this.pauses.push(pauseMs);
           },
           setVolume(v) {
             this.volume = v;
@@ -463,6 +469,43 @@ describe('ArrivalJitter', () => {
   });
 });
 
+describe('VoicePlayback tells the sink the sender\'s pause (docs/94 D14)', () => {
+  it('from the seq, when it counted through the pause (a gawk web speaker)', () => {
+    const { p } = makePlayback();
+    for (let k = 0; k < 10; k++) {
+      clock = k * 10;
+      p.handleFrame(frame(7, k), opus);
+    }
+    p.handleFrame(frame(7, 10, true), new Uint8Array(0));
+    // Five seqs of pause; the first packet after it arrives 40 ms late.
+    clock = 100 + 50 + 40;
+    p.handleFrame(frame(7, 15), opus);
+    expect(sinks[0].pauses).toEqual([50]);
+    p.dispose();
+  });
+
+  it('from the arrivals, when the seq restarted (a Mumble client)', () => {
+    const { p } = makePlayback();
+    for (let k = 0; k < 10; k++) {
+      clock = k * 10;
+      p.handleFrame(frame(7, k, k === 9), opus);
+    }
+    clock = 90 + 10 + 70;
+    p.handleFrame(frame(7, 0), opus);
+    expect(sinks[0].pauses).toEqual([70]);
+    p.dispose();
+  });
+
+  it('not at all for a pause too long for the queue to have lasted', () => {
+    const { p } = makePlayback();
+    p.handleFrame(frame(7, 0, true), opus);
+    clock = 2000;
+    p.handleFrame(frame(7, 200), opus);
+    expect(sinks[0].pauses).toEqual([undefined]);
+    p.dispose();
+  });
+});
+
 describe('VoicePlayback cushion per speaker', () => {
   it("sizes each speaker's sink by that speaker's measured arrival jitter", () => {
     const { p } = makePlayback();
@@ -473,9 +516,16 @@ describe('VoicePlayback cushion per speaker', () => {
       p.handleFrame(frame(8, k), opus);
     }
     const last = (s: FakeSink) => s.targets[s.targets.length - 1]?.jitterMs;
-    expect(last(sinks[0])).toBe(70);
+    // With headroom (docs/94 D14): the cushion that only just covered the
+    // worst lateness so far ran dry at every new worst.
+    expect(last(sinks[0])).toBe(70 * VOICE_JITTER_HEADROOM);
     expect(last(sinks[1])).toBe(0);
     p.dispose();
+  });
+
+  it('leaves room over the measured lateness, under a ceiling that a bursty speaker fits in', () => {
+    expect(VOICE_JITTER_HEADROOM).toBe(1.5);
+    expect(VOICE_AUDIO_PROFILE.maxMs).toBe(300);
   });
 
   it('carries the learned cushion into the next spurt, after the re-anchor', () => {
@@ -491,7 +541,7 @@ describe('VoicePlayback cushion per speaker', () => {
     // The spurt's cushion reaches the sink at the re-anchor itself, before
     // the spurt's first chunk can be released against a stale target.
     expect(t.afterReanchors).toBe(1);
-    expect(t.jitterMs).toBe(70);
+    expect(t.jitterMs).toBe(70 * VOICE_JITTER_HEADROOM);
     p.dispose();
   });
 

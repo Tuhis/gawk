@@ -222,6 +222,9 @@ export class AudioJitterBuffer {
   // video schedule. Null while no schedule is known.
   private dueAtMs: number | null = null;
 
+  // The last chunk's shape, for silence made without a chunk in hand.
+  private format: { sampleRate: number; channels: number } | null = null;
+
   private stats = {
     gapsConcealed: 0,
     gapsSkipped: 0,
@@ -276,6 +279,7 @@ export class AudioJitterBuffer {
   // caller needs nothing from this, but the tests read it as the decision.
   push(chunk: AudioChunk): 'accepted' | 'late' | 'overflow' | 'gap-filled' {
     const durationMs = (chunk.frameCount / chunk.sampleRate) * 1000;
+    this.format = { sampleRate: chunk.sampleRate, channels: chunk.channels.length };
 
     // Overflow: the sink is already holding more than the target plus slack.
     // Drop the *incoming* chunk — dropping the oldest would mean clawing
@@ -595,11 +599,24 @@ export class AudioJitterBuffer {
   // worklet dry. flush() is for a timeline that is over; this is for one
   // that merely paused, which a Mumble client with flapping voice activation
   // does several times a second (docs/80 §12.7).
-  reanchor(): void {
+  //
+  // pauseMs is the sender's pause before this spurt, when the caller knows
+  // it. While the end of the last spurt is still playing, that pause goes in
+  // behind it as silence and the cushion stays as it is: a bursty speaker's
+  // queue is below the target whenever their last packet ran late, and
+  // rebuilding the cushion there turned a 0-50 ms flap into an audible gap
+  // (docs/94 D14). A queue that ran dry rebuilds it, as before.
+  reanchor(pauseMs?: number): void {
     this.nextExpectedUs = null;
     this.skipLeadMs = 0;
     this.shedding = false;
-    if (!this.priming && this.bufferedMs() < this.targetMs) {
+    if (this.priming) return;
+    const buffered = this.bufferedMs();
+    if (pauseMs !== undefined && buffered > 0 && this.format) {
+      if (pauseMs > 0) this.emitSilence(pauseMs, this.format.sampleRate, this.format.channels);
+      return;
+    }
+    if (buffered < this.targetMs) {
       this.priming = true;
       this.dueAtMs = null;
     }
