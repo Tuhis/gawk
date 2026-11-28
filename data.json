@@ -18,10 +18,10 @@
     },
     "gawk-app": {
       "component": "gawk-app",
-      "covered": 13299,
+      "covered": 13306,
       "label": "app",
       "pct": 88.4,
-      "total": 15049,
+      "total": 15056,
       "unit": "lines"
     },
     "gawk-broadcast-desktop": {
@@ -58,18 +58,18 @@
     },
     "gawk-telemetry": {
       "component": "gawk-telemetry",
-      "covered": 5589,
+      "covered": 5973,
       "label": "telemetry",
-      "pct": 80.2,
-      "total": 6971,
+      "pct": 81.1,
+      "total": 7363,
       "unit": "statements"
     },
     "gawk-telemetry-ui": {
       "component": "gawk-telemetry-ui",
-      "covered": 1320,
+      "covered": 1375,
       "label": "telemetry-ui",
-      "pct": 54.8,
-      "total": 2409,
+      "pct": 55.8,
+      "total": 2466,
       "unit": "lines"
     },
     "gawk-whip-gateway": {
