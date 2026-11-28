@@ -174,3 +174,20 @@ func TestReconnectReasonKeepsTheCloseCode(t *testing.T) {
 		t.Errorf("reason = %q, want the code literal and the other numbers collapsed", c)
 	}
 }
+
+// A viewer that left without reconnecting is gone: a same-class viewer joining
+// a few seconds later is somebody else (a join link pasted in chat), not a
+// reconnect. Every web reconnect logs its reconnect event on the ending
+// session, so for viewers that event is required.
+func TestAViewerWhoLeftIsNotChainedToTheNextArrival(t *testing.T) {
+	rows := []rollup.Row{viewerRow("left", 0, 60, 0), viewerRow("arrived", 65, 300, 0)}
+	if cs := buildChains(rows); len(cs) != 2 {
+		t.Errorf("chains = %v, want two participants", chainIDs(cs))
+	}
+	// A broadcaster resumes without a viewer's reconnect event; it still chains.
+	a, b := viewerRow("b0", 0, 60, 0), viewerRow("b1", 63, 300, 0)
+	a.Role, b.Role = "broadcaster", "broadcaster"
+	if cs := buildChains([]rollup.Row{a, b}); len(cs) != 1 {
+		t.Errorf("broadcaster chains = %v, want one", chainIDs(cs))
+	}
+}

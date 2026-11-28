@@ -101,6 +101,14 @@ func inferChains(rows []rollup.Row) []chain {
 		if a.EndedAt <= 0 {
 			continue // still live: nothing can have followed it yet
 		}
+		if a.Role == "viewer" && a.Reconnects == 0 {
+			// Every web viewer reconnect logs a reconnect event on the session
+			// it ends (and the native iOS viewer sends no viewer telemetry),
+			// so a viewer that ended without one left: the next same-class
+			// arrival is somebody else. Broadcasters resume without that
+			// event, so they keep the gap rule alone.
+			continue
+		}
 		for j, b := range rows {
 			if i == j || !sameClient(a, b) || b.StartedAt <= a.StartedAt {
 				continue

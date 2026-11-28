@@ -197,7 +197,8 @@ broadcast timeline draws a **participant** per lane, not a session. The web
 client stamps a random `chainId` on every session one screen opens for one
 broadcast. For clients that send none, a session is chained to one that
 ended within 10 s before it from the same client class, but only when that
-pairing is unambiguous, and the lane says `inferred`. A lane's `segments` are
+pairing is unambiguous (and, for a viewer, the earlier session ended by
+reconnecting), and the lane says `inferred`. A lane's `segments` are
 its sessions, each with the reason its reconnect gave and the relay pod that
 served it. A run of short sessions ended by reconnecting is a `loop`, which
 the stored broadcast verdict reports as `viewer-reconnect-loop`, citing the
