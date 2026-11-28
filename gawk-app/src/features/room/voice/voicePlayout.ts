@@ -397,6 +397,8 @@ class GawkVoicePlayout extends AudioWorkletProcessor {
     // Its last counters, before it goes.
     this.report(true);
     this.speakers.delete(key);
+    // The volume comes again with the speaker's next first frame.
+    this.volumes.delete(key);
     if (sp.dec) this.x.gawk_dec_destroy(sp.dec);
   }
 
