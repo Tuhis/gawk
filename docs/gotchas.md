@@ -2699,6 +2699,34 @@ entries still describe code `gawk-pubsim` runs (now
   "mumbled" or crackling from a speaker who restarts often. Restart in the
   decoder's output order, after the old codec drained, or its last outputs
   land on the new timeline. ([docs/80](80-mumble-bridge.md) §12.8)
+- **A jitter buffer behind WebCodecs cannot conceal.** `AudioDecoder`
+  decodes a packet when it is given one and has no call for "the packet
+  did not come", so a buffer of its PCM that runs dry can only play
+  silence, with a click at each edge. Concealment needs the decoder asked
+  at playout time: room voice buffers the *packets* and decodes them with
+  libopus in the worklet. ([docs/94](94-voice-playout.md) D1)
+- **Queue depth is not lateness.** A bursty speaker's queue is below its
+  target whenever their last packet ran late. Rebuilding the cushion from
+  the depth at each short pause turned 0–50 ms flaps of a talk gate into
+  audible gaps, for that speaker only. Place packets on a timeline by seq
+  and keep the delay as its own number. ([docs/94](94-voice-playout.md)
+  D4)
+- **A lateness quantile sits under a bursty speaker's peaks.** Inside a
+  clump only the first packet is at the peak, so the 0.98 quantile of one
+  speaker's lateness was 60 ms while his sentences reached 70–90 ms: 11
+  concealments in 99 s. The peak his late runs keep reaching (the
+  second-highest lately, so one stall is not chased) took it to 4.
+  ([docs/94](94-voice-playout.md) D8, §9.1)
+- **A gawk web speaker's seq counts through pauses; a Mumble client's
+  restarts at every transmission.** Only the first tells a listener how
+  long the pause was. ([docs/94](94-voice-playout.md) D4)
+- **A page Playwright fulfils by request interception is in the public
+  address space**: Chrome for Testing 159 refuses its WebTransport dial to
+  a relay on a private address (`ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS`)
+  until `LocalNetworkAccessChecks` is disabled, and a worklet's
+  `addModule` fetch is not intercepted at all (load it from a blob).
+  Headless Firefox's WebTransport dial never answers from such a page.
+  ([docs/94](94-voice-playout.md) §9.3)
 
 **Murmur's Ice interface (R85)**
 

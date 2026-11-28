@@ -107,6 +107,7 @@ feature set exists).
 | R87 | [Striped deep-buffer delivery](#r87--striped-deep-buffer-delivery) | 🔧 **implemented 2026-11-20** (SG1–SG4; owner decision OD1 the same day: build ahead of SG0's field half), open: SG0's field run and SG5, the owner pass on the owner's mobile path — a *Most stable* viewer whose one connection can't carry the stream now spreads whole GOPs over the primary and up to three R30 legs: GOP *k* goes to connection `fmix32(keyframe frameID) mod N`, each connection runs its own ring cursor, the client reorders GOPs against the playout deadline, and Auto engages only on measured undersupply and keeps a wider step only if it raised goodput 20 %. Measured first (SG0, lab): at 40 ms one deep-buffer connection gets 8.4 Mbit/s at 0.5 % random loss and 6.0 at 1 % against a 10.7 Mbit/s 1080p60 stream, every added connection adds its own share, Firefox matches quic-go's client, and a full link instead stays flat while its RTT climbs 4–5×; the field case's two concurrent connections each held 5.05 Mbit/s through the owner's VPN. Also: per-connection RTT and loss on `/statusz`, a latent DVR pacer wedge on keyframes larger than its burst, and `resilient-undersupply`, which fired on every deep-buffer viewer, fixed beside a new `per-connection-ceiling` rule ([docs/91](docs/91-striped-dvr.md)) |
 | R88 | [Real client addresses for bridged Mumble users](#r88--real-client-addresses-for-bridged-mumble-users) | 🔧 **implemented 2026-11-26** (PX1–PX5; designed the same day from the PX0 spike on real murmur 1.6.1001, owner decisions OD1–OD9 2026-11-25/26), the reference deployment's rollout a separate task (OD7) — murmur sees every bridged web user at its bridge pod's address, so a Mumble ban of one web user bans everyone on that pod and autoban counts a pod as one client. A new default-off `gawk-mmproxy` (eighth Go module, image only, no chart) runs in murmur's pod: the bridge sends it a standard PROXY v2 header with the browser's address, and it dials murmur over loopback from that address (`IP_TRANSPARENT` with only `CAP_NET_RAW`; the loopback policy routes from an init container with `CAP_NET_ADMIN`). Trust is a NetworkPolicy, and the bridge fails closed with 4016. Measured: murmur logs, bans and autobans the spoofed address; a native client on the same address works beside it, UDP included; IPv6 and a murmur restart work; about 0.06 ms added; murmur rejects a banned address with a TCP reset, so the proxy passes resets on and closes with a FIN when murmur is down, or the two would look alike ([docs/92](docs/92-mumble-real-client-addresses.md)) |
 | R89 | [Cameras in a room](#r89--cameras-in-a-room) | 🔧 designed 2026-11-27 (owner decisions OD1–OD20, on a design canvas), not started (CM0–CM9); **CM0, a measurement spike, gates the rest** ([docs/93](docs/93-room-cameras.md)) |
+| R90 | [Room voice playout that conceals](#r90--room-voice-playout-that-conceals) | 🔧 **implemented 2026-11-28** (VO0–VO4; owner decision OD1 the same day), open: VO5, the owner's pass by ear — one speaker whose packets arrive in clumps (40–90 ms late, peaks of 160, no loss) broke up in the browser and not in the Mumble app. Voice now plays through an AudioWorklet that buffers Opus packets per speaker, decodes each with libopus (a second wasm built from pinned source, `gawk-app/opus/`) when its turn comes, conceals late and lost packets with Opus PLC, learns each speaker's recurring lateness and takes delay back out a pitch period at a time. The WebCodecs path stays as the fallback, with more headroom, pauses kept and declicked dropouts. Measured on the captured timings: 4 cuts in 99 s become none, with 4 concealments of 10–40 ms at about the same delay ([docs/94](docs/94-voice-playout.md)) |
 
 ---
 
@@ -5970,6 +5971,38 @@ are out of scope.
 against room voice, the receive cost of several cameras beside streams,
 and two encoders in one tab, with the shipping stacks, before the
 bitrate and the caps in the doc are final.
+
+---
+
+## R90 — Room voice playout that conceals
+
+**Goal**: a speaker whose packets arrive late or in clumps sounds in the
+browser as they do in the Mumble app: no cuts, no clicks, no stretched
+pauses.
+
+**Why**: one speaker in a room on the reference deployment "broke up a
+bit" for browser listeners only. Measured, his packets run 40–90 ms late
+in clumps, with peaks of 160 ms and no loss. The browser's playback sized
+its cushion with no margin, cut to silence when it ran dry (WebCodecs has
+no concealment call) and stretched his short pauses. docs/80 §12.6–§12.8
+had already fixed three other causes for the same kind of speaker.
+
+**Design**: [docs/94](docs/94-voice-playout.md). Voice packets go to one
+AudioWorklet as they arrive. It keeps them per speaker on a timeline,
+decodes each with libopus when its turn to play comes (the decoder built
+to wasm from pinned source in `gawk-app/opus/`, as RNNoise is), conceals a
+late or lost packet with Opus's own PLC, sets each speaker's delay from
+the lateness their packets keep reaching, and removes pitch periods to
+bring a delay back down. The WebCodecs path stays as the fallback and is
+fixed as far as it goes. `gawk-app` only: the wire, the relay and the
+bridge don't change.
+
+**Acceptance**: docs/94 §1 (milestone) and §8 (per chunk).
+
+**Status**: 🔧 implemented 2026-11-28 (VO0–VO4; docs/94 §9 has the
+replays with injected stalls and loss, five minutes in the real room, and
+the two engines). Open: VO5, the owner's pass by ear on real devices,
+Safari and phones included.
 
 ---
 
