@@ -737,12 +737,7 @@ func (a *API) handlePatchRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	a.log.Info("room screening set", "actor", id.Actor(), "roomKey", after.Room.Status.Key,
 		"exempt", after.Room.Spec.Screening == rooms.ScreeningExempt)
-	live := a.liveRooms(r.Context())
-	for code := range live {
-		if code != name {
-			delete(live, code)
-		}
-	}
+	live := a.liveRooms(r.Context()).only(name)
 	rows := a.mergeRooms([]kube.RoomObject{after}, live, false)
 	if len(rows) == 0 {
 		writeError(w, http.StatusNotFound, CodeNotFound, "no such room")

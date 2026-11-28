@@ -867,8 +867,9 @@ func schemaFixtures() map[string]any {
 		Name: "team-standup", Kind: "static", Code: "team-standup", DisplayName: "Team standup",
 		MaxBroadcasts: 4, Live: true, Links: &roomLinks, Counts: counts,
 		Attachments: &[]roomAttachmentJSON{attachment}, Participants: &[]roomParticipantJSON{participant},
-		HomeHolder: "gawk-server-7c9f8b6d5-2xk4p",
-		Key:        "3c7d91fe20ab", CreatedAt: ts, EmptySince: ts, HasAttachSecret: true, Managed: true,
+		HomeHolder:      "gawk-server-7c9f8b6d5-2xk4p",
+		HomeUnreachable: true,
+		Key:             "3c7d91fe20ab", CreatedAt: ts, EmptySince: ts, HasAttachSecret: true, Managed: true,
 		Screening: "exempt", Mumble: mumble,
 	}
 

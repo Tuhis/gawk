@@ -21,13 +21,33 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 )
 
+// liveView is the fleet scan as the merge needs it: the home-pod rows by
+// normalized code, and which pods answered their rooms scrape. The second is
+// what lets a CR-rendered row say whether `live: false` is an answer (its
+// home pod was asked and the room is not live — a voice-only room, docs/80
+// D12) or the absence of one (homeUnreachable).
+type liveView struct {
+	rooms    map[string]relayscan.RoomAggregate
+	answered map[string]bool
+}
+
+// only keeps the one room a single-room handler renders.
+func (v liveView) only(code string) liveView {
+	for c := range v.rooms {
+		if c != code {
+			delete(v.rooms, c)
+		}
+	}
+	return v
+}
+
 // liveRooms returns the fleet's home-pod rows by normalized code. Degrades
 // rather than failing: with no scanner, or a fleet that cannot be enumerated,
 // every room renders from its CR as not live — the rooms view is still an
 // operator's way to END a room, so it must work while the relays are in
-// trouble.
-func (a *API) liveRooms(ctx context.Context) map[string]relayscan.RoomAggregate {
-	out := map[string]relayscan.RoomAggregate{}
+// trouble. No pod has answered then, so every homed row is homeUnreachable.
+func (a *API) liveRooms(ctx context.Context) liveView {
+	out := liveView{rooms: map[string]relayscan.RoomAggregate{}, answered: map[string]bool{}}
 	if a.opts.Fleet == nil {
 		return out
 	}
@@ -37,7 +57,14 @@ func (a *API) liveRooms(ctx context.Context) map[string]relayscan.RoomAggregate 
 		return out
 	}
 	for _, r := range snap.Rooms {
-		out[r.Code] = r
+		out.rooms[r.Code] = r
+	}
+	for _, p := range snap.Pods {
+		// The pod name is what the relay reports, which is what it writes
+		// as the lease holder.
+		if p.Reachable && p.RoomsErr == "" {
+			out.answered[p.Name] = true
+		}
 	}
 	return out
 }
@@ -46,7 +73,8 @@ func (a *API) liveRooms(ctx context.Context) map[string]relayscan.RoomAggregate 
 // detail selects the projection: the list omits the attachment and
 // participant arrays, which is what keeps a list of rooms from being the
 // detail of every room (D4).
-func (a *API) mergeRooms(list []kube.RoomObject, live map[string]relayscan.RoomAggregate, detail bool) []roomJSON {
+func (a *API) mergeRooms(list []kube.RoomObject, view liveView, detail bool) []roomJSON {
+	live := view.rooms
 	out := make([]roomJSON, 0, len(list)+len(live))
 	seen := make(map[string]bool, len(list))
 	for _, obj := range list {
@@ -69,6 +97,10 @@ func (a *API) mergeRooms(list []kube.RoomObject, live map[string]relayscan.RoomA
 			a.applyLive(&row, l, detail)
 		} else {
 			a.applyCRAttachments(&row, obj.Room.Status.Attachments, detail)
+			// The lease names a home, and either that pod told us its rooms
+			// (this one is not among them: genuinely not live) or we have no
+			// answer from it — the case a consumer must not read as empty.
+			row.HomeUnreachable = row.HomeHolder != "" && !view.answered[row.HomeHolder]
 		}
 		out = append(out, row)
 	}

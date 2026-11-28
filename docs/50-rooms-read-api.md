@@ -179,8 +179,9 @@ webhook receives nothing and the read API answers identically; and
   the bot's webhook an `events` list. Nothing else changes for a
   deployment that does neither.
 - **A room shows `live: false` with participants you know are there**: the
-  home pod's ops listener is unreachable from `gawk-admin` — the relays
-  view shows the pod with its error, exactly as for broadcasts.
+  home pod's ops listener is unreachable from `gawk-admin` — the row says
+  `homeUnreachable: true`, and the relays view shows the pod with its error,
+  exactly as for broadcasts.
 - **No activity webhooks arrive**: the bus is off or unhealthy — check
   the `bus` section of `GET /api/v1/relays` (docs/51 §6) before the
   webhook's `events` list. A home-pod move during a rollout produces no
@@ -198,6 +199,17 @@ next reader does not re-derive it.
   takes its static rooms from a file and writes no CRs, and a mint can race
   the CR list — is listed from the scan alone (`managed: false`, the pod as
   `homeHolder`). A CR nobody answered for is listed as `live: false` (D3).
+- **`homeUnreachable` says which `live: false` it is** (2026-11-28). A
+  homed room the home pod answered for without listing it is genuinely not
+  live — a voice-only room, which the relay homes for voice but leaves out
+  of `/internal/admin/rooms` (docs/80 D12). A homed room whose holder gave
+  no answer — the fleet could not be enumerated, the holder was not among
+  the scanned pods or not reachable, or its rooms scrape failed — renders
+  the same from its CR, so the row carries `homeUnreachable: true`. The
+  merge matches `homeHolder` to the pod name the scan reports. The field is
+  absent on live rows and without a `homeHolder`, and an older
+  `gawk-admin` never sends it (additive, R48 D9). Found in production: the
+  Mumisija bot read every empty voice room as "status unavailable".
 - **`counts.watching` is participants who are not streaming**, so
   `streaming + watching = participants`. Viewers of a broadcast are per
   attachment (`attachments[].viewers`) and include people watching it
