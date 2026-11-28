@@ -114,6 +114,11 @@ export interface TelemetryBatch<T> {
   // The room this session was opened inside, as the relay's HMAC'd 6-byte key
   // in hex (12 characters), never the code. Absent outside a room.
   roomKey?: string;
+  // The screen's reconnect-chain handle: 6 random bytes in hex, minted once
+  // per collector and repeated on every session it reports, so the dashboard
+  // draws one viewer's reconnects as one participant. Random and memory-only:
+  // it names a page load, nothing about the user or device.
+  chainId?: string;
 }
 
 // What one delivery attempt concluded. `retryable` separates "later" from
@@ -184,6 +189,12 @@ export class TelemetryCollector<T> {
   private givenUp = false;
   // The HMAC'd room key (hex) stamped on every batch while set.
   private roomKey: string | null = null;
+  // Minted per screen AND broadcast: a reconnect is a new session of the
+  // SAME chain, so begin() keeps it — unless the broadcast changed, which
+  // starts a new one (docs/33 D8: no correlation across broadcasts). Null only
+  // where no CSPRNG exists, and then batches simply carry none (the dashboard
+  // falls back to inferring the chain).
+  private chainId: string | null = mintChainId();
 
   constructor(options: TelemetryCollectorOptions<T>) {
     this.opts = {
@@ -236,6 +247,7 @@ export class TelemetryCollector<T> {
       return;
     }
     if (this.token !== null) this.flush(true);
+    if (this.broadcastKey !== '' && hello.broadcastKey !== this.broadcastKey) this.chainId = mintChainId();
 
     this.token = hello.token;
     // Derived once, defensively: the token has already been strict-parsed off
@@ -368,6 +380,7 @@ export class TelemetryCollector<T> {
       events: this.events,
       ...(this.truncated ? { truncated: true as const } : {}),
       ...(this.roomKey === null ? {} : { roomKey: this.roomKey }),
+      ...(this.chainId === null ? {} : { chainId: this.chainId }),
     };
     this.samples = [];
     this.events = [];
@@ -576,6 +589,17 @@ const defaultTransport: TelemetryTransport = async (url, body, beacon) => {
 // Coarse client class, reduced HERE so the raw string never leaves the device
 // Deliberately crude: browser family + major version, OS family. Anything
 // finer starts to be a fingerprint, and none of the diagnostics need it.
+// CHAIN_ID_BYTES mirrors the ingest's ChainIDSize: a 6-byte handle, the same
+// shape as the broadcast and room keys.
+const CHAIN_ID_BYTES = 6;
+
+function mintChainId(): string | null {
+  const c = globalThis.crypto;
+  if (!c?.getRandomValues) return null;
+  const b = c.getRandomValues(new Uint8Array(CHAIN_ID_BYTES));
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
 export function describeClient(ua?: string): { browser: string; os: string } {
   const s = ua ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '');
   return { browser: browserClass(s), os: osClass(s) };
