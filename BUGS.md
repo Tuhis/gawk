@@ -542,6 +542,6 @@ a gawk defect — Chromium removed the API entirely; see the gotcha in
     where the relay offers it), and tell the viewer why;
   - both.
 
-  Which fallback is right is a design call for `docs/75`/`docs/88`. The
+  Which fallback is right is a design call for `docs/24`/`docs/26`. The
   relay can also be checked for whether shedding a Reliable subscriber's
   keyframe GOP is the right overflow policy at all.
