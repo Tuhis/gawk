@@ -700,7 +700,7 @@ func (a *API) liveRowsFor(key string) []rollup.Row {
 				cfg["pop"] = s.Pop
 			}
 			out = append(out, rollup.Row{
-				SessionID: s.SessionID, BroadcastKey: key, Role: s.Role, ChainID: s.ChainID,
+				SessionID: s.SessionID, BroadcastKey: key, Role: s.Role, ChainID: s.ChainID, RoomKey: s.RoomKey,
 				Browser: s.Browser, OS: s.OS, AppVersion: s.AppVersion,
 				StartedAt: s.StartedAtMs, Config: cfg, Issuer: s.Issuer,
 			})

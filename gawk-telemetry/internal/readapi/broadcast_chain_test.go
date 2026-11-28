@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/ingest"
+	"github.com/Tuhis/gawk/gawk-telemetry/internal/live"
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/rules"
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/store"
 )
@@ -265,5 +266,28 @@ func TestStoredBroadcastEmitsItsShareOfTheInventory(t *testing.T) {
 		if !emitted[n] {
 			t.Errorf("rules.ProducibleFacts claims the stored broadcast verdict emits %q, but a maximal loop produced no such fact", n)
 		}
+	}
+}
+
+// A live session's row carries the room it said it was in. sameClient compares
+// room keys, so without it an unchained room viewer's live tail could never be
+// linked to the stored session it reconnected from until it ended too.
+func TestALiveRowCarriesItsRoomKey(t *testing.T) {
+	f := newFixture(t)
+	proj := live.New(func() time.Time { return f.now })
+	const sid = "0c0c0c0c0c0c0c0c0c0c0c0c"
+	proj.ObserveClient(ingest.Accepted{
+		SessionID: sid, BroadcastKey: bkey, Role: "viewer", RoomKey: "0a1b2c3d4e5f",
+		App:         ingest.AppInfo{Version: "0.65.0", Surface: "viewer"},
+		StartedAtMs: f.now.Add(-time.Minute).UnixMilli(), ReceivedAt: f.now,
+		Samples: samplesOf(healthyViewerStats(3)),
+	}, "Chrome 156", "Linux", "0.65.0")
+	api, err := New(Options{Store: f.store, Live: proj, Now: func() time.Time { return f.now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := api.liveRowsFor(bkey)
+	if len(rows) != 1 || rows[0].RoomKey != "0a1b2c3d4e5f" {
+		t.Fatalf("live rows = %+v, want roomKey 0a1b2c3d4e5f", rows)
 	}
 }
