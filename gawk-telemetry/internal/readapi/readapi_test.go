@@ -615,6 +615,7 @@ func (f *fixture) maximalViewerFacts(t *testing.T) *rules.Facts {
 		"deliveryMode": "datagrams", "playoutMode": "adaptive", "renderer": "webgl",
 		"pipelineContext": "worker", "transport": "worker", "audioState": "playing",
 		"interpolation": "on", "presentation": "paced-webgl", "avMaster": "video",
+		"playbackPreset": "balanced",
 	} {
 		stats[k] = v
 	}

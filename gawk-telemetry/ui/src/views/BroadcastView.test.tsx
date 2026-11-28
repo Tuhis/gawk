@@ -46,4 +46,19 @@ describe('BroadcastView', () => {
     expect(await screen.findByText(/Assembling the lanes/)).toBeTruthy();
     expect(screen.queryByText('aaaaaaaaaaaa')).toBeNull();
   });
+
+  // A viewer lane names the preset the viewer chose, in the viewer's own
+  // words: deliveryMode alone reads "datagrams" for both Lowest latency and
+  // Balanced.
+  it('tags a viewer lane with its chosen playback preset', async () => {
+    render(<BroadcastView broadcastKey="cccccccccccc" />);
+    const d = detail('cccccccccccc');
+    d.lanes.push(
+      { kind: 'viewer', sessionId: 'v1', severity: 'ok', startedAtMs: 1_000_000, cadenceMs: 2000, deliveryMode: 'datagrams', playbackPreset: 'lowest' },
+      { kind: 'viewer', sessionId: 'v2', severity: 'ok', startedAtMs: 1_000_000, cadenceMs: 2000, deliveryMode: 'reliable', playbackPreset: 'custom' },
+    );
+    pending.cccccccccccc(d);
+    expect(await screen.findByText('Lowest latency')).toBeTruthy();
+    expect(screen.getByText('Custom')).toBeTruthy();
+  });
 });

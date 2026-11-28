@@ -1412,7 +1412,7 @@ var liveClearedWhenAbsent = map[string]bool{"dvrBufferMs": true, "dvrStripeWidth
 var liveTextFields = []string{
 	// docs/77 D14: the native broadcaster's uplink, live.
 	"uplinkModeRequested", "uplinkMode", "uplinkCongestion",
-	"deliveryMode", "playoutMode", "renderer", "pipelineContext", "transport",
+	"deliveryMode", "playoutMode", "playbackPreset", "renderer", "pipelineContext", "transport",
 	"audioState", "autoRung", "Encoder", "Codec",
 	// D17: the encoder's committed acceleration and codec. An operator looking
 	// at a broadcaster delivering half its target wants to know whether it is

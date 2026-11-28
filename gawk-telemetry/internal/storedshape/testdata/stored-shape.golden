@@ -369,6 +369,7 @@ sessions.stats.parityLevel number
 sessions.stats.parityRecoveryFailures number
 sessions.stats.pipelineContext string
 sessions.stats.pipelineFallbackReason string
+sessions.stats.playbackPreset string
 sessions.stats.playoutMode string
 sessions.stats.playoutOffsetMs number
 sessions.stats.presentation string

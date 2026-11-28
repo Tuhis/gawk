@@ -268,6 +268,7 @@ var fieldMeta = map[string]meta{
 	// --- text/config fields worth a sentence -------------------------------
 	"deliveryMode":     {SemText, "", "How this viewer is being fed: datagrams, or a resilient carrier-stream mode."},
 	"playoutMode":      {SemText, "", "Adaptive or fixed playout scheduling."},
+	"playbackPreset":   {SemText, "", "The playback preset the viewer chose: lowest, balanced, smoother, stable, or custom when the settings match none. What was asked for — deliveryMode and playoutMode say what engaged."},
 	"interpolation":    {SemText, "", "Whether live-edge interpolation is engaged."},
 	"presentation":     {SemText, "", "The presentation path in use."},
 	"renderer":         {SemText, "", "The render path that actually engaged — the answer to 'did the fast path take?'"},
