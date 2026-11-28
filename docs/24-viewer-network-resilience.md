@@ -1132,6 +1132,36 @@ every mode, with or without audio.
 | UV4 | **iOS viewer** — `Stall::Undeliverable` in the `gawk-viewer` pipeline, same D7 rule | `pipeline/tests.rs`: the same cases as UV3, on the pipeline's clock-free API | ✅ 2026-11-06 |
 | UV5 | **Field confirmation** — a frozen Safari viewer's paired capture | `/statusz` shows `undeliverableNotices` > 0 on the frozen session and the client reconnected within ~5 s; recorded in BUGS.md's Safari entries | ⏳ needs a real wedge |
 
+## Young deaths climb the reconnect ladder (finding 20, 2026-11-28)
+
+**Problem.** On broadcast `8bac8416ded2`, a *Reliable* viewer's edge pod kept
+overflowing that subscriber's carrier queue and shed whole GOPs, keyframes
+included. Each session connected, died about 8 s later to
+`checkKeyframeStall`, and redialled after 250 ms (`ABRUPT_DROP_RETRY_DELAY_MS`).
+That went on indefinitely: a redial that connects resets `ViewerSession`'s
+`attempt`, so the ladder never climbed and the give-up budget never ran down.
+The telemetry service now shows such a run as a reconnect loop (docs/33 §4.18).
+
+**Decision (owner, 2026-11-28): back off and keep trying.** A connected session
+that dies within `SHORT_SESSION_MS` (60 s, the telemetry loop bound) with no
+close code is a *young death*, whichever watchdog ended it (`checkKeyframeStall`,
+`checkSessionStall`, `checkMediaStall`) or a real abrupt drop. Consecutive
+young deaths climb their own ladder:
+the first keeps the fast 250 ms retry (a rollout blip), then 1 s, 2 s, 4 s,
+8 s, capped at 15 s (`shortSessionRetryMs`). Young deaths do not spend
+`RECONNECT_MAX_ATTEMPTS`, which is for dials that fail: these dials connect,
+so the viewer keeps trying and recovers by itself when the path does. A session
+that lives 60 s, or any coded close (4002 drain, 4001 eviction, 4014), resets
+the count, so those keep their own policies. The redial keeps the viewer's
+chosen delivery. Falling back away from *Reliable* was considered and deferred:
+nothing shows that *Datagrams* would have helped when the edge was shedding
+keyframe GOPs (BUGS.md, "Reliable viewer: an edge's carrier overflow…").
+
+| Chunk | Scope | Acceptance criteria | Status |
+|-------|-------|---------------------|--------|
+| YD1 | **SPA viewer**: `SHORT_SESSION_MS` and `shortSessionRetryMs` in `reconnect.ts`; the young-death count in `viewer-session.ts` | `viewer-session.test.ts`: sessions that keep dying 8 s after connecting redial at 250 ms, 1 s, 2 s, 4 s, 8 s, 15 s, 15 s… past `RECONNECT_MAX_ATTEMPTS` with no give-up error; a session that held 60 s resets it to the fast retry; a 4002 after young deaths still retries at 0 ms; the existing reset-after-reconnect case holds once the session has lived 60 s | ✅ 2026-11-28 |
+| YD2 | **iOS native viewer**: `SHORT_SESSION_MS` and `short_session_delay_ms` in `gawk-ios/rust/crates/viewer/src/reconnect.rs`; the young-death count in `session.rs` | `reconnect.rs` tests: the same ladder; `session/tests.rs`: 8-s sessions redial at 250 ms, 1 s, 2 s, 4 s, 8 s, 15 s, 15 s… past `RECONNECT_MAX_ATTEMPTS` until a terminal close; a session that held 60 s gets the fast retry again | ✅ 2026-11-28 |
+
 ## Verification plan (manual, after X6)
 
 1. **Harness drills** (X1 baseline vs X6 resilient, same netem matrix):
