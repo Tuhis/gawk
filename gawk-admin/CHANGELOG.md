@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.12.0...gawk-admin/v1.13.0) (2026-11-28)
+
+
+### Features
+
+* **gawk-admin:** say when a room's home pod could not be asked ([#865](https://github.com/Tuhis/gawk/issues/865)) ([ac7658a](https://github.com/Tuhis/gawk/commit/ac7658ab913a3bdc5436ac336b7755558a8549d4))
+
 ## [1.12.0](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.11.0...gawk-admin/v1.12.0) (2026-11-02)
 
 
