@@ -451,3 +451,38 @@ async fn stop_cancels_the_wait() {
         Some(&ViewerState::Ended(EndReason::Stopped))
     );
 }
+
+// 8bac8416ded2 (docs/24 finding 20): sessions that connect and die young to a
+// watchdog climb their own ladder instead of redialling at 250 ms forever, and
+// never spend the give-up budget, since every one of them connected. The
+// SPA's `viewer-session.test.ts` pins the same ladder.
+#[tokio::test(start_paused = true)]
+async fn sessions_that_die_young_back_off_and_never_give_up() {
+    let mut script: Vec<_> = (0..RECONNECT_MAX_ATTEMPTS + 3)
+        .map(|_| closes_with(None, 8_000))
+        .collect();
+    script.push(closes_with(Some(gawk_wire::CLOSE_CODE_BROADCAST_ENDED), 0));
+    let dialer = FakeDialer::new(script);
+    let (reason, _sink, _tx) = run_with(dialer.clone()).await;
+    assert_eq!(
+        reason,
+        EndReason::Closed(gawk_wire::CLOSE_CODE_BROADCAST_ENDED)
+    );
+    let delays: Vec<u64> = dialer.gaps_ms().iter().map(|g| g - 8_000).collect();
+    assert_eq!(delays[..7], [250, 1000, 2000, 4000, 8000, 15_000, 15_000]);
+}
+
+// A session that held clears it: the next abrupt drop is ordinary again.
+#[tokio::test(start_paused = true)]
+async fn a_session_that_held_clears_the_young_death_ladder() {
+    let dialer = FakeDialer::new(vec![
+        closes_with(None, 8_000),
+        closes_with(None, 8_000),
+        closes_with(None, 8_000),
+        closes_with(None, SHORT_SESSION_MS + 1_000),
+        closes_with(Some(gawk_wire::CLOSE_CODE_BROADCAST_ENDED), 0),
+    ]);
+    run_with(dialer.clone()).await;
+    let gaps = dialer.gaps_ms();
+    assert_eq!(gaps[3], SHORT_SESSION_MS + 1_000 + 250);
+}

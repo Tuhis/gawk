@@ -9,7 +9,10 @@
 
 use crate::pipeline::{Pipeline, ViewerEvent};
 use crate::playout::PlayoutPreset;
-use crate::reconnect::{RECONNECT_MAX_ATTEMPTS, broadcaster_stopped_delay_ms, reconnect_delay_ms};
+use crate::reconnect::{
+    RECONNECT_MAX_ATTEMPTS, SHORT_SESSION_MS, broadcaster_stopped_delay_ms, reconnect_delay_ms,
+    short_session_delay_ms,
+};
 use gawk_engine::relay::{BoxFuture, RelaySession, SessionClose, StartError};
 use gawk_wire::MAX_KEYFRAME_BYTES;
 use std::sync::Arc;
@@ -201,6 +204,9 @@ pub async fn run(
     // Failed attempts since the last session that connected.
     let mut attempt: u32 = 0;
     let mut close_code: Option<u32> = None;
+    // Consecutive connected sessions that died young and abruptly
+    // (SHORT_SESSION_MS); one that held, or any coded close, resets it.
+    let mut young_deaths: u32 = 0;
     let mut rejoin = false;
     // A 404 means "no such broadcast" only before any session connected:
     // after a relay restart the broadcast is unknown until its publisher
@@ -220,7 +226,11 @@ pub async fn run(
             if attempt > RECONNECT_MAX_ATTEMPTS {
                 return end(&*sink, EndReason::GaveUp);
             }
-            let delay_ms = reconnect_delay_ms(attempt, close_code);
+            let delay_ms = if attempt == 1 && young_deaths > 0 {
+                short_session_delay_ms(young_deaths)
+            } else {
+                reconnect_delay_ms(attempt, close_code)
+            };
             sink.state(ViewerState::Reconnecting {
                 attempt,
                 delay_ms,
@@ -257,6 +267,8 @@ pub async fn run(
         stopped = false;
         sink.state(ViewerState::Live);
         let mut pipeline = Pipeline::new(preset);
+        // tokio's clock, so a paused test runtime measures it too.
+        let connected_at = tokio::time::Instant::now();
         let outcome = run_session(
             &session,
             &mut pipeline,
@@ -283,10 +295,19 @@ pub async fn run(
                     sink.event(ViewerEvent::Flush);
                     sink.state(ViewerState::BroadcastStopped);
                     stopped = true;
+                    young_deaths = 0;
                     continue;
                 }
                 close_code = code;
             }
+        }
+        // Only an abrupt death counts as young: a coded close is the relay's
+        // own word (a drain, an eviction) and keeps its policy.
+        let lived = connected_at.elapsed().as_millis() as u64;
+        if close_code.is_none() && lived < SHORT_SESSION_MS {
+            young_deaths += 1;
+        } else {
+            young_deaths = 0;
         }
         // The session connected, so the count restarts: this is attempt 1.
         attempt = 1;
