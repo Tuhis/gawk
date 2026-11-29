@@ -100,6 +100,9 @@ type fakeRelay struct {
 	frameID map[string]uint32
 	fetches map[string]int
 	delay   time.Duration
+	// kinds is what the relay's kind header says per broadcast; a missing
+	// entry is a stream, or a relay older than R89.
+	kinds map[string]string
 }
 
 const frameMarker = "FRAME-BYTES-MUST-NOT-LEAK"
@@ -138,6 +141,7 @@ func (r *fakeRelay) Fetch(ctx context.Context, _, id, etag string) (relay.Keyfra
 		r.epochs[id] = s.epoch
 	}
 	epoch := r.epochs[id]
+	kind := r.kinds[id]
 	if !s.same {
 		r.frameID[id]++
 	}
@@ -155,7 +159,7 @@ func (r *fakeRelay) Fetch(ctx context.Context, _, id, etag string) (relay.Keyfra
 	}
 	tag := screening.KeyframeETag(epoch, fid)
 	if s.same && etag == tag {
-		return relay.Keyframe{NotModified: true, Epoch: epoch, ETag: tag, Codec: "h264"}, nil
+		return relay.Keyframe{NotModified: true, Epoch: epoch, ETag: tag, Codec: "h264", Kind: kind}, nil
 	}
 	payload := append([]byte{0, 0, 0, 1}, frameMarker...)
 	if s.bad {
@@ -163,7 +167,7 @@ func (r *fakeRelay) Fetch(ctx context.Context, _, id, etag string) (relay.Keyfra
 	} else {
 		payload = append(payload, 0, byte(s.score*100+0.5))
 	}
-	return relay.Keyframe{Frame: bitstreamtest.StreamFrame(fid, "", nil, payload), Epoch: epoch, ETag: tag, Codec: "h264"}, nil
+	return relay.Keyframe{Frame: bitstreamtest.StreamFrame(fid, "", nil, payload), Epoch: epoch, ETag: tag, Codec: "h264", Kind: kind}, nil
 }
 
 // fakeDecoder passes the payload through as the "decoded frame", refusing

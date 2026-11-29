@@ -85,3 +85,37 @@ func TestFetchRefusesOversizeAndEpochless(t *testing.T) {
 		t.Fatal("a keyframe without an epoch was accepted")
 	}
 }
+
+// R89 (docs/93 D23): the relay's kind header is read on a 200 and on a 304;
+// no header (a stream, or a relay older than R89) and a malformed one both
+// read as a stream.
+func TestFetchReadsTheKind(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(screening.HeaderPublisherEpoch, "e1")
+		w.Header().Set("ETag", screening.KeyframeETag("e1", 7))
+		switch r.URL.Path {
+		case screening.KeyframePath("CAM234"):
+			w.Header().Set(screening.HeaderKind, screening.KindCamera)
+		case screening.KeyframePath("BAD234"):
+			w.Header().Set(screening.HeaderKind, "Not A Kind")
+		}
+		if r.Header.Get("If-None-Match") != "" {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Write([]byte{1})
+	}))
+	defer srv.Close()
+	f := New("tok", time.Second)
+	for id, want := range map[string]string{"CAM234": screening.KindCamera, "ABC234": "", "BAD234": ""} {
+		for _, etag := range []string{"", `"e1-7"`} {
+			k, err := f.Fetch(context.Background(), srv.URL, id, etag)
+			if err != nil {
+				t.Fatalf("%s: %v", id, err)
+			}
+			if k.Kind != want || k.NotModified != (etag != "") {
+				t.Errorf("%s (If-None-Match %q): kind %q, not modified %v, want kind %q", id, etag, k.Kind, k.NotModified, want)
+			}
+		}
+	}
+}

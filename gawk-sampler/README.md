@@ -46,6 +46,19 @@ Three rules travel with it, and the code is shaped around them:
    Samples above `-sample-floor` are batched to `gawk-admin` every 5 s for
    calibration (D20).
 
+**Room cameras** (R89, [`docs/93`](../docs/93-room-cameras.md) D23) are
+broadcasts and go through the same five steps **in the same mode and with the
+same rule**: there is no camera option. The relay marks a camera's keyframe
+response with `X-Gawk-Kind: camera` (a stream's has no such header) and
+`gawk-admin` marks its target with `"kind": "camera"`; the sampler copies the
+word onto every content flag and sample-batch session it posts for that
+broadcast (`kind`, absent for a stream) and onto two metrics,
+`gawk_sampler_samples_by_kind_total{kind}` and
+`gawk_sampler_window_trips_total{kind}` (`stream`, `camera`, or `other` for a
+kind this build does not know). Nothing else reads it. A relay or a
+`gawk-admin` older than R89 sends no kind, and the camera is then screened
+and flagged as a stream would be.
+
 ## Build
 
 The module `replace`s `gawk-server` with the local tree, like `gawk-admin` and

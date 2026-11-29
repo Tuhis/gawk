@@ -55,6 +55,11 @@ type Keyframe struct {
 	Epoch string
 	Codec string
 	ETag  string
+	// Kind is screening.KindCamera for a room camera and "" for a stream, as
+	// the relay's HeaderKind says (docs/93 D23). A relay older than R89 sends
+	// no header, so everything it serves reads as a stream. A value that is
+	// not a kind's shape reads as "" too: a label must not cost the sample.
+	Kind string
 }
 
 // Fetch GETs relay+KeyframePath(id). etag, when non-empty, is sent as
@@ -77,6 +82,7 @@ func (f *Fetcher) Fetch(ctx context.Context, relayBase, id, etag string) (Keyfra
 		Epoch: resp.Header.Get(screening.HeaderPublisherEpoch),
 		Codec: resp.Header.Get(screening.HeaderCodec),
 		ETag:  resp.Header.Get("ETag"),
+		Kind:  screening.CleanKind(resp.Header.Get(screening.HeaderKind)),
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
