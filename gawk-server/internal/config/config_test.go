@@ -992,11 +992,20 @@ func TestCameraKnobs(t *testing.T) {
 			t.Errorf("%s: err = %v, want one naming %q", tc.name, err, tc.want)
 		}
 	}
-	// With a key every pod shares, cameras run in cluster mode.
-	for _, key := range [][]string{{"-resume-token-key", strings.Repeat("ab", 32)}, {"-publish-secret", "s3cret"}} {
-		args := append([]string{"-rooms", "-room-cameras", "-cluster-mode", "-internal-psk", "p", "-internal-server-name", "relay"}, key...)
-		if _, err := ParseFlags(args, noEnv); err != nil {
-			t.Errorf("%v: %v", key, err)
+	// Cluster mode needs an explicit -resume-token-key: the publish secret
+	// is handed to every broadcaster, so a camera key derived from it would
+	// let any of them forge a view ticket the pods that are not the home
+	// accept (docs/93 D7). A single pod uses a per-process key instead.
+	cluster := []string{"-rooms", "-room-cameras", "-cluster-mode", "-internal-psk", "p", "-internal-server-name", "relay"}
+	if _, err := ParseFlags(append(cluster, "-publish-secret", "s3cret"), noEnv); err == nil || !strings.Contains(err.Error(), "resume-token-key") {
+		t.Errorf("cluster cameras with only a publish secret: err = %v, want one naming -resume-token-key", err)
+	}
+	if _, err := ParseFlags(append(cluster, "-resume-token-key", strings.Repeat("ab", 32)), noEnv); err != nil {
+		t.Errorf("cluster cameras with an explicit key: %v", err)
+	}
+	for _, single := range [][]string{{}, {"-publish-secret", "s3cret"}} {
+		if _, err := ParseFlags(append([]string{"-rooms", "-room-cameras"}, single...), noEnv); err != nil {
+			t.Errorf("single-pod cameras %v: %v", single, err)
 		}
 	}
 }

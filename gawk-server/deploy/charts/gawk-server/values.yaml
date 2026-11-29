@@ -210,8 +210,12 @@ rooms:
   # dynamic room, spec.cameras on a static Room CR). A participant of such a
   # room publishes a camera WITHOUT config.publishSecret, on a ticket from
   # the room, and a camera is watched only with a ticket from the room.
-  # With config.clusterMode the relay needs config.resumeTokenKey or
-  # config.publishSecret set, since every pod derives the ticket key from it.
+  # With config.clusterMode the relay needs config.resumeTokenKey(Ref) set,
+  # since every pod derives the ticket key from it; config.publishSecret is
+  # not enough (every broadcaster holds it, and could forge tickets). On one
+  # pod without that key the ticket key is random per process. Turn cameras
+  # on only once every pod runs an R89 build: an older pod in the fleet
+  # serves a camera's viewers without checking their tickets.
   # A camera is a broadcast: it counts toward config.maxBroadcasts (5 by
   # default, which is one stream and four cameras) and its viewers toward
   # config.maxSubscribers and config.maxTotalSubscribers. Raise those with

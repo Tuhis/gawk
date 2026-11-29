@@ -39,6 +39,10 @@ const resumeKeyInfo = "gawk-resume-v1"
 // resumeTokens mints and verifies resume and room creator tokens.
 type resumeTokens struct {
 	key []byte
+	// cameraKey signs R89 camera tickets (CameraKey). Derived from an
+	// explicit ResumeTokenKey only, otherwise random per process: never
+	// from the publish secret, which every broadcaster holds.
+	cameraKey []byte
 }
 
 // newResumeTokens derives the token key. Precedence: an explicit
@@ -46,9 +50,11 @@ type resumeTokens struct {
 // per-broadcast ownership proof (see the package comment). Otherwise HKDF
 // from the publish secret keeps zero-config deployments working. Otherwise a
 // fresh per-process random key: reclaim works only for the process lifetime.
+//
+// The camera ticket key follows only the first rule (cameraKeyFor).
 func newResumeTokens(cfg config.Config) *resumeTokens {
 	if len(cfg.ResumeTokenKey) > 0 {
-		return &resumeTokens{key: cfg.ResumeTokenKey}
+		return &resumeTokens{key: cfg.ResumeTokenKey, cameraKey: cameraKeyFor(cfg.ResumeTokenKey)}
 	}
 	if cfg.PublishSecret != "" {
 		key, err := hkdf.Key(sha256.New, []byte(cfg.PublishSecret), nil, resumeKeyInfo, 32)
@@ -56,13 +62,18 @@ func newResumeTokens(cfg config.Config) *resumeTokens {
 			// Unreachable with SHA-256 and a 32-byte request; fail loud.
 			panic("transport: hkdf key derivation failed: " + err.Error())
 		}
-		return &resumeTokens{key: key}
+		return &resumeTokens{key: key, cameraKey: randomKey()}
 	}
+	return &resumeTokens{key: randomKey(), cameraKey: randomKey()}
+}
+
+// randomKey is a fresh per-process 32-byte key.
+func randomKey() []byte {
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		panic("transport: crypto/rand unavailable: " + err.Error())
 	}
-	return &resumeTokens{key: key}
+	return key
 }
 
 // mint returns the resume token for a normalized broadcast ID.
@@ -117,16 +128,26 @@ func (rt *resumeTokens) VerifyResume(broadcastID string, token []byte) bool {
 	return subtle.ConstantTimeCompare(token, rt.mint(normID)) == 1
 }
 
-// cameraKeyInfo derives the camera ticket key (R89, docs/93 D7) from the
-// resume-token key, so cameras need no secret of their own: every pod that
-// can verify a resume token can verify a camera ticket. HMAC as a PRF with
-// its own label, so a camera ticket's MAC is never a resume or creator
-// token and the resume-token key itself is never handed out.
+// cameraKeyInfo derives the camera ticket key (R89, docs/93 D7) from an
+// explicit resume-token key, so cameras need no secret of their own: every
+// pod given that key can verify a camera ticket another minted. HMAC as a
+// PRF with its own label, so a camera ticket's MAC is never a resume or
+// creator token and the resume-token key itself is never handed out.
+//
+// A resume-token key derived from -publish-secret is never used: the secret
+// is distributed to every broadcaster, and a camera key derived from it
+// would let any of them forge view tickets, which a pod that is not the
+// room's home accepts on the MAC and the Room CR alone. Without an explicit
+// key the camera key is random per process (newResumeTokens), which a
+// single pod needs and cluster mode refuses at startup (config).
 const cameraKeyInfo = "gawk-camera-ticket-key-v1"
 
-// CameraKey returns the camera ticket key (roomsrv.Tokens).
-func (rt *resumeTokens) CameraKey() []byte {
-	mac := hmac.New(sha256.New, rt.key)
+// cameraKeyFor derives the camera ticket key from an explicit key.
+func cameraKeyFor(resumeKey []byte) []byte {
+	mac := hmac.New(sha256.New, resumeKey)
 	mac.Write([]byte(cameraKeyInfo))
 	return mac.Sum(nil)
 }
+
+// CameraKey returns the camera ticket key (roomsrv.Tokens).
+func (rt *resumeTokens) CameraKey() []byte { return rt.cameraKey }

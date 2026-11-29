@@ -2671,10 +2671,16 @@ jobs:
           if helm template "$chart" --set rooms.cameras.enabled=true >/dev/null 2>&1; then
             echo "::error::rooms.cameras.enabled rendered without rooms.enabled"; exit 1
           fi
-          # In cluster mode every pod must derive the same ticket key.
+          # In cluster mode every pod must derive the same ticket key, from an
+          # explicit resume-token key: a publish secret is not enough, since
+          # every broadcaster holds it (docs/93 D7).
           if helm template "$chart" --set rooms.enabled=true --set rooms.cameras.enabled=true \
                --set config.clusterMode=true >/dev/null 2>&1; then
-            echo "::error::cameras in cluster mode rendered without a resume-token key or publish secret"; exit 1
+            echo "::error::cameras in cluster mode rendered without a resume-token key"; exit 1
+          fi
+          if helm template "$chart" --set rooms.enabled=true --set rooms.cameras.enabled=true \
+               --set config.clusterMode=true --set config.publishSecret=s >/dev/null 2>&1; then
+            echo "::error::cameras in cluster mode rendered with only a publish secret"; exit 1
           fi
           helm template "$chart" --set rooms.enabled=true --set rooms.cameras.enabled=true \
             --set config.clusterMode=true --set config.resumeTokenKeyRef.name=k --set config.resumeTokenKeyRef.key=v >/dev/null

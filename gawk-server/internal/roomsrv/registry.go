@@ -112,9 +112,10 @@ type Tokens interface {
 	VerifyCreator(code string, token []byte) bool
 	VerifyResume(broadcastID string, token []byte) bool
 	// CameraKey is the key camera tickets are signed with (R89, docs/93
-	// D7): derived from the resume-token key, so every pod of a fleet holds
-	// the same one and no new secret is configured. Never the resume-token
-	// key itself.
+	// D7): derived from an explicit resume-token key, so every pod of a
+	// fleet holds the same one and no new secret is configured, and random
+	// per process without one. Never the resume-token key itself, and
+	// never derived from the publish secret.
 	CameraKey() []byte
 }
 

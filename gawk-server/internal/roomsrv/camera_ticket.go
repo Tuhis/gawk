@@ -14,8 +14,8 @@ import (
 
 // Camera tickets (R89, docs/93 D7, D22): the two credentials a room's home
 // pod hands a participant, in the docs/80 D7 shape. Any pod verifies one
-// offline, with the key every pod of the fleet derives from the resume-token
-// key (Tokens.CameraKey), so no new secret is configured.
+// offline, with the key every pod of the fleet derives from an explicit
+// resume-token key (Tokens.CameraKey), so no new secret is configured.
 //
 //   - a PUBLISH ticket opens CONNECT /publish?camera=<ticket> once. Single
 //     use is the home pod's: it consumes the nonce before a broadcast ID is

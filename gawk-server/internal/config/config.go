@@ -890,10 +890,12 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 	if *roomCameras && !*roomsFlag {
 		return Config{}, fmt.Errorf("room cameras (-room-cameras) require -rooms")
 	}
-	if *roomCameras && *clusterMode && len(resumeKey) == 0 && *pubSecret == "" {
-		// Camera tickets are signed with a key derived from the resume-token
-		// key, and any pod must verify what another minted (docs/93 D7).
-		return Config{}, fmt.Errorf("-room-cameras in -cluster-mode requires -resume-token-key or -publish-secret: every pod must derive the same camera ticket key")
+	if *roomCameras && *clusterMode && len(resumeKey) == 0 {
+		// Camera tickets are signed with a key derived from an explicit
+		// resume-token key, and any pod must verify what another minted
+		// (docs/93 D7). A key derived from -publish-secret is not enough:
+		// every broadcaster holds the secret, and could forge view tickets.
+		return Config{}, fmt.Errorf("-room-cameras in -cluster-mode requires -resume-token-key: every pod must derive the same camera ticket key, and never from -publish-secret, which every broadcaster holds")
 	}
 	maxRoomP, err := strconv.Atoi(*maxRoomParticipants)
 	if err != nil || maxRoomP < 1 {

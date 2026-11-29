@@ -264,8 +264,8 @@ spec:
             {{- if and .Values.rooms.cameras.enabled (not .Values.rooms.enabled) }}
             {{- fail "rooms.cameras.enabled needs rooms.enabled (a camera belongs to a room, docs/93)" }}
             {{- end }}
-            {{- if and .Values.rooms.cameras.enabled .Values.config.clusterMode (not (or .Values.config.resumeTokenKey .Values.config.resumeTokenKeyRef .Values.config.publishSecret .Values.config.publishSecretKeyRef)) }}
-            {{- fail "rooms.cameras.enabled with config.clusterMode needs config.resumeTokenKey(Ref) or config.publishSecret(KeyRef): every pod derives the camera ticket key from it (docs/93 D7)" }}
+            {{- if and .Values.rooms.cameras.enabled .Values.config.clusterMode (not (or .Values.config.resumeTokenKey .Values.config.resumeTokenKeyRef)) }}
+            {{- fail "rooms.cameras.enabled with config.clusterMode needs config.resumeTokenKey(Ref): every pod derives the camera ticket key from it, and config.publishSecret is not enough, since every broadcaster holds it (docs/93 D7)" }}
             {{- end }}
             {{- if .Values.rooms.enabled }}
             # R42 (docs/44 §4.10): rooms on, with every limit plumbed — a
