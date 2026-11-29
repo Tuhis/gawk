@@ -917,6 +917,55 @@ describe('RoomSession cameras', () => {
     s.stop();
   });
 
+  // A single unexplained close is not proof: a transient drop on the first
+  // connect must not make the relay cameraless for the page.
+  it('one unexplained close on the first connect is not remembered: the next session offers the bit again', async () => {
+    const { s, states } = cameraSession();
+    await s.start();
+    await flush();
+    fakes[0].crash();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(fakes).toHaveLength(2);
+    expect(parseRoomHello(fakes[1].written[0]).wantCaps).toBe(ROOM_CAP_VOICE);
+    fakes[1].push(encodeRoomState(baseState({ caps: ROOM_CAP_VOICE })));
+    await flush();
+    expect(states).toHaveLength(1);
+    expect(relayRefusesCameraHello(RELAY)).toBe(false);
+    s.stop();
+
+    const next = cameraSession();
+    await next.s.start();
+    await flush();
+    expect(parseRoomHello(fakes[2].written[0]).wantCaps).toBe(ROOM_CAP_VOICE | ROOM_CAP_CAMERA);
+    next.s.stop();
+  });
+
+  it('a reconnect offers the bit again, and the second unexplained refusal is remembered', async () => {
+    const { s, cb, states } = cameraSession();
+    await s.start();
+    await flush();
+    fakes[0].crash();
+    await vi.advanceTimersByTimeAsync(300);
+    fakes[1].push(encodeRoomState(baseState({ caps: ROOM_CAP_VOICE })));
+    await flush();
+    // The session drops; the reconnect asks for cameras again.
+    fakes[1].end(CLOSE_CODE_SERVER_DRAINING);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fakes).toHaveLength(3);
+    expect(parseRoomHello(fakes[2].written[0]).wantCaps).toBe(ROOM_CAP_VOICE | ROOM_CAP_CAMERA);
+    // Refused the same way again: the next dial goes without the bit.
+    fakes[2].crash();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fakes).toHaveLength(4);
+    expect(parseRoomHello(fakes[3].written[0]).wantCaps).toBe(ROOM_CAP_VOICE);
+    fakes[3].push(encodeRoomState(baseState({ caps: ROOM_CAP_VOICE, seq: 11 })));
+    await flush();
+    expect(states).toHaveLength(2);
+    expect(cb.onError).not.toHaveBeenCalled();
+    expect(relayRefusesCameraHello(RELAY)).toBe(true);
+    s.stop();
+  });
+
   it('a second refusal is not retried, and the relay is not marked', async () => {
     const { s, cb } = cameraSession();
     await s.start();

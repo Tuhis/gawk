@@ -125,26 +125,34 @@ export interface RoomSessionOptions {
 // ROOM_CAP_CAMERA is new to every parser shipped before R89, so such a relay
 // closes the control session on a hello that carries it ("malformed
 // RoomHello", code 400 — which Chrome cannot read, docs/gotchas.md). A
-// session whose first hello carried the bit and ended before any RoomState
-// therefore dials ONCE more without it. If that second hello is answered, the
-// relay is remembered as having no cameras for the life of the page; if it is
-// refused too, the failure was something else and is reported as it is.
+// connect whose hello carried the bit and ended before any RoomState
+// therefore dials ONCE more without it. If that dial is refused too, the
+// failure was something else and is reported as it is. If it is answered,
+// the session goes on without cameras, and what the page remembers depends on
+// how sure the refusal was:
+//   - a readable 400 is the old relay's answer: the relay is remembered as
+//     having no cameras for the life of the page;
+//   - an unexplained close (no code) can be a transient drop, so it counts
+//     once, and the next connect (a reconnect, or a new room session) offers
+//     the bit again. Only the second such refusal is remembered.
 // A relay that ever answered a hello with the bit is never retried this way.
-const cameraHelloRefused = new Set<string>();
+const CAMERA_HELLO_REFUSALS_TO_REMEMBER = 2;
+const cameraHelloRefusals = new Map<string, number>();
 const cameraHelloAccepted = new Set<string>();
 
 function relayKey(serverUrl: string): string {
   return serverUrl.replace(/\/+$/, '');
 }
 
-// True once a retry without the camera bit was answered where the hello with
-// it was not: every later room session on this page leaves the bit out.
+// True once the relay refused the camera bit for certain (a 400), or twice
+// without a code, where the same hello without it was answered: every later
+// connect on this page leaves the bit out.
 export function relayRefusesCameraHello(serverUrl: string): boolean {
-  return cameraHelloRefused.has(relayKey(serverUrl));
+  return (cameraHelloRefusals.get(relayKey(serverUrl)) ?? 0) >= CAMERA_HELLO_REFUSALS_TO_REMEMBER;
 }
 
 export function resetCameraHelloMemoryForTest(): void {
-  cameraHelloRefused.clear();
+  cameraHelloRefusals.clear();
   cameraHelloAccepted.clear();
 }
 
@@ -256,8 +264,12 @@ export class RoomSession {
   // Re-sent on every (re)connect after the hello: the relay only lets the
   // session that attached (in THIS connection) detach again.
   private autoAttach: { broadcastId: string; resumeTokenHex: string; label: string } | null = null;
-  // docs/93 D3 b: the one dial without the camera bit is under way, or done.
+  // docs/93 D3 b: a hello with the camera bit was refused, and the next dial
+  // goes without it. Cleared when that dial is answered, so the connect after
+  // it offers the bit again unless the relay is now remembered.
   private cameraRetried = false;
+  // The close code that refusal came with (400, or null when unreadable).
+  private cameraRefusedCode: number | null = null;
 
   constructor(opts: RoomSessionOptions, cb: RoomSessionCallbacks) {
     this.opts = opts;
@@ -536,8 +548,19 @@ export class RoomSession {
         attempt.gotState = true;
         // docs/93 D3 b: what this relay does with the camera bit is now known.
         const relay = relayKey(this.opts.serverUrl);
-        if (attempt.sentCamera) cameraHelloAccepted.add(relay);
-        else if (this.cameraRetried && !cameraHelloAccepted.has(relay)) cameraHelloRefused.add(relay);
+        if (attempt.sentCamera) {
+          cameraHelloAccepted.add(relay);
+          cameraHelloRefusals.delete(relay);
+        } else if (this.cameraRetried && !cameraHelloAccepted.has(relay)) {
+          // With the bit refused, without it answered. A readable 400 is
+          // certain; an unexplained close has to happen twice.
+          const n =
+            this.cameraRefusedCode === CLOSE_BAD_REQUEST
+              ? CAMERA_HELLO_REFUSALS_TO_REMEMBER
+              : (cameraHelloRefusals.get(relay) ?? 0) + 1;
+          cameraHelloRefusals.set(relay, n);
+        }
+        this.cameraRetried = false;
         this.everJoined = true;
         this.attemptNo = 0;
         this.lastSeq = state.seq;
@@ -669,8 +692,15 @@ export class RoomSession {
       return;
     }
     if (this.shouldRetryWithoutCamera(attempt, code)) {
-      log.info('room hello with the camera capability went unanswered; dialling once without it.');
       this.cameraRetried = true;
+      this.cameraRefusedCode = code;
+      if (this.everJoined) {
+        // A reconnect: the next attempt of the usual ladder goes without it.
+        log.info('room hello with the camera capability went unanswered; reconnecting without it.');
+        this.scheduleReconnect(code);
+        return;
+      }
+      log.info('room hello with the camera capability went unanswered; dialling once without it.');
       void this.dial().catch((e) => {
         if (this.stopped) return;
         this.stopped = true;
@@ -695,12 +725,12 @@ export class RoomSession {
     this.scheduleReconnect(code);
   }
 
-  // docs/93 D3 b. Only a first hello, only once, and never against a relay
+  // docs/93 D3 b. Once per hello with the bit, and never against a relay
   // that has answered the bit before. A status the relay closed with on
   // purpose (not found, full, forbidden) is an answer about the room, not
   // about the hello.
   private shouldRetryWithoutCamera(attempt: Attempt, code: number | null): boolean {
-    if (!attempt.sentCamera || attempt.gotState || this.everJoined || this.cameraRetried) return false;
+    if (!attempt.sentCamera || attempt.gotState || this.cameraRetried) return false;
     if (cameraHelloAccepted.has(relayKey(this.opts.serverUrl))) return false;
     return code === null || code === CLOSE_BAD_REQUEST;
   }
