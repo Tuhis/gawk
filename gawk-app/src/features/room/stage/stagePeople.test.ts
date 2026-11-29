@@ -193,6 +193,21 @@ describe('where each face goes (§5.5)', () => {
     expect(placed.column.find((f) => f.person.name === 'Mika')!.screen).toBe(false);
   });
 
+  // D14: everyone in voice gets a face. "A streamer with no camera has no
+  // bubble on their stream" holds only while that stream is on the stage.
+  it('a streamer in voice with no camera, whose stream is not on the stage, is in the column with their initial', () => {
+    for (const opts of [
+      { layout: 'all' as const, focusedId: null },
+      { layout: 'focus' as const, focusedId: 'AAAAAA' },
+    ]) {
+      const placed = placeFaces(people(), { ...opts, shownIds: ['AAAAAA', 'CCCCCC'], docked: false });
+      const joonas = placed.column.find((f) => f.person.name === 'Joonas');
+      expect(joonas).toBeDefined();
+      expect(joonas!.person.camera).toBe(false);
+      expect(joonas!.screen).toBe(false);
+    }
+  });
+
   it('with streams in the room but none shown, everyone waits in the column', () => {
     const placed = placeFaces(people(), { layout: 'aside', shownIds: [], focusedId: null, docked: false });
     expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Joonas', 'Sami', 'Elli', 'Vera']);

@@ -121,7 +121,9 @@ export function StagePeople({
       data-shape={shape}
       data-side={bubbles && focus ? side : 'left'}
       data-panel={panel ? 'true' : 'false'}
-      data-chrome={chromeHidden && bubbles ? 'hidden' : undefined}
+      // Idle fades what floats over a stream: the Focus column. The Grid and
+      // Fit gutter covers no stream, and neither do tiles (docs/93 §5.5).
+      data-chrome={chromeHidden && bubbles && focus ? 'hidden' : undefined}
       style={
         {
           '--bubble': `${BUBBLE_PX}px`,

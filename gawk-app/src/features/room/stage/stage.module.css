@@ -84,8 +84,10 @@
   height: var(--face, 72px);
 }
 
-/* Idle: bubbles fade with the rest of the chrome; in Focus the current
-   speaker's stays (data-keep). */
+/* Idle: in Focus, where the bubbles float over the stream, they fade with
+   the rest of the chrome, and the current speaker's stays (data-keep). The
+   Grid and Fit gutter covers no stream, so StagePeople never sets this
+   there. */
 .people[data-chrome='hidden'] .face:not([data-keep='true']),
 .people[data-chrome='hidden'] .more {
   opacity: 0;

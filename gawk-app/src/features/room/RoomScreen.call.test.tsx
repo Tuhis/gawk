@@ -562,13 +562,17 @@ describe('§5.5 rules', () => {
       expect(tileOf(2).parentElement!.dataset.chrome).toBeUndefined();
     });
 
-    it('in Grid nobody stays: there is no enlarged speaker to keep', async () => {
+    // docs/93 §5.5: the idle rule is about what floats over a stream. The
+    // Grid and Fit gutter is reserved so that no face covers one.
+    it('in Grid the faces in the gutter stay: they cover no stream', async () => {
       await join({ mode: 'grid' });
       hears([11]);
       vi.useFakeTimers();
       fireEvent.pointerMove(window);
       idle();
-      expect(people().dataset.chrome).toBe('hidden');
+      expect(screen.getByTestId('room-footer').className).toMatch(/footerHidden/);
+      expect(people().dataset.chrome).toBeUndefined();
+      // Nobody is the enlarged speaker there, so nobody needs keeping either.
       expect(screen.getAllByTestId('face').some((f) => f.dataset.keep === 'true')).toBe(false);
     });
 
