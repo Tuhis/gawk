@@ -2,26 +2,26 @@
   "components": {
     "gawk-admin": {
       "component": "gawk-admin",
-      "covered": 4933,
+      "covered": 5010,
       "label": "admin",
       "pct": 80.8,
-      "total": 6106,
+      "total": 6202,
       "unit": "statements"
     },
     "gawk-admin-ui": {
       "component": "gawk-admin-ui",
-      "covered": 1684,
+      "covered": 1702,
       "label": "admin-ui",
-      "pct": 91.3,
-      "total": 1845,
+      "pct": 91.5,
+      "total": 1861,
       "unit": "lines"
     },
     "gawk-app": {
       "component": "gawk-app",
-      "covered": 13570,
+      "covered": 15381,
       "label": "app",
-      "pct": 88.4,
-      "total": 15347,
+      "pct": 89.2,
+      "total": 17235,
       "unit": "lines"
     },
     "gawk-broadcast-desktop": {
@@ -50,10 +50,10 @@
     },
     "gawk-server": {
       "component": "gawk-server",
-      "covered": 17927,
+      "covered": 19006,
       "label": "relay",
-      "pct": 84.8,
-      "total": 21129,
+      "pct": 84.4,
+      "total": 22514,
       "unit": "statements"
     },
     "gawk-telemetry": {
@@ -74,9 +74,9 @@
     },
     "gawk-whip-gateway": {
       "component": "gawk-whip-gateway",
-      "covered": 2077,
+      "covered": 2072,
       "label": "WHIP gateway",
-      "pct": 87.7,
+      "pct": 87.5,
       "total": 2367,
       "unit": "statements"
     }
