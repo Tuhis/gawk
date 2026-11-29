@@ -594,9 +594,7 @@ func (a *API) Diagnose(sessionID string) (*rules.Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	in := sessions.ParseTimeline(sessions.Live{Ref: ref}, lines)
-	row := rollup.Compute(in)
-	relayObs, _ := a.store.ReadRelay(ref.Date)
+	row, in, relayObs := a.joinedRow(ref, lines)
 
 	f := a.factsFor(row, in, relayObs)
 	rep := rules.Evaluate(f, a.rs)
@@ -605,6 +603,20 @@ func (a *API) Diagnose(sessionID string) (*rules.Report, error) {
 		rep.DashboardURL = a.dashboard + "#/session/" + sessionID
 	}
 	return &rep, nil
+}
+
+// joinedRow rebuilds a stored session's row the way finalize does: the
+// rollup, then TM4's JoinRelay over the relay's observations. Without the
+// join, relayCoverage stays at its "none" default, and since factsFor only
+// detects coverage itself for a viewer, every watched broadcaster was
+// caveated as client-only by diagnose() while its stored verdict (and the
+// rollups view) said "full".
+func (a *API) joinedRow(ref store.SessionRef, lines [][]byte) (rollup.Row, rollup.Input, [][]byte) {
+	in := sessions.ParseTimeline(sessions.Live{Ref: ref}, lines)
+	row := rollup.Compute(in)
+	relayObs, _ := a.store.ReadRelay(ref.Date)
+	JoinRelay(&row, relayObs, a.scrapeInterval)
+	return row, in, relayObs
 }
 
 // DiagnoseRow builds a report from an already-computed row + timeline. Used at
@@ -1734,9 +1746,7 @@ func (a *API) DiagnoseTrace(sessionID string) (*DiagnoseTrace, error) {
 	if err != nil {
 		return nil, err
 	}
-	in := sessions.ParseTimeline(sessions.Live{Ref: ref}, lines)
-	row := rollup.Compute(in)
-	relayObs, _ := a.store.ReadRelay(ref.Date)
+	row, in, relayObs := a.joinedRow(ref, lines)
 
 	f := a.factsFor(row, in, relayObs)
 	rep, trace := rules.EvaluateTrace(f, a.rs)
