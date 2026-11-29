@@ -10,10 +10,15 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { RoomSession, type RoomSessionGrant, type RoomTarget } from '../../transport/room-session';
 import {
   CLOSE_CODE_SERVER_DRAINING,
+  ROOM_COMMAND_CAMERA_ATTACH,
+  ROOM_COMMAND_CAMERA_START,
+  ROOM_COMMAND_CAMERA_STOP,
+  ROOM_COMMAND_CAMERA_WATCH,
   ROOM_COMMAND_VOICE_JOIN,
   ROOM_EVENT_COMMAND_REJECTED,
 } from '../../transport/wire';
 import { voicePlaybackSupported } from './voice/voicePlayback';
+import { roomCamerasSupported } from './camera/cameraSupport';
 import { selectCertHashList, useTransportStore } from '../../state/transportStore';
 import { useRoomStore } from '../../state/roomStore';
 import { log } from '../../lib/logger';
@@ -36,6 +41,33 @@ export interface RoomCommands {
   endRoom: () => void;
   // R79: asks for a voice ticket; false when no session can carry it now.
   voiceJoin: () => boolean;
+  // R89 (docs/93 §5.1): the camera commands. Each is false when no joined
+  // session can carry it now; none is re-sent after a reconnect.
+  cameraStart: () => boolean;
+  cameraAttach: (broadcastId: string, resumeTokenHex: string, nonce: Uint8Array) => boolean;
+  cameraStop: () => boolean;
+  cameraWatch: () => boolean;
+}
+
+// R89: where the room session hands the camera code its answers. Read through
+// a ref, as RoomVoiceEvents is.
+export interface RoomCameraEvents {
+  // The answer to cameraStart: the publish ticket and its nonce.
+  onTicket: (nonce: Uint8Array, ticket: Uint8Array) => void;
+  // The answer to cameraWatch: the room's view ticket and its lifetime.
+  onViewTicket: (ttlMillis: number, ticket: Uint8Array) => void;
+  // A CommandRejected for one of the four camera commands (ROOM_COMMAND_*):
+  // the camera code's to explain, not the room's generic rejection toast.
+  onRejected: (command: number, reason: number, message: string) => void;
+}
+
+function isCameraCommand(command: number): boolean {
+  return (
+    command === ROOM_COMMAND_CAMERA_START ||
+    command === ROOM_COMMAND_CAMERA_ATTACH ||
+    command === ROOM_COMMAND_CAMERA_STOP ||
+    command === ROOM_COMMAND_CAMERA_WATCH
+  );
 }
 
 // R79: where the room session hands the voice client its answers. Read
@@ -57,6 +89,7 @@ export interface UseRoomSessionArgs {
   // means nothing.
   dialNonce?: number;
   voiceEvents?: RoomVoiceEvents | null;
+  cameraEvents?: RoomCameraEvents | null;
 }
 
 export function useRoomSession({
@@ -66,6 +99,7 @@ export function useRoomSession({
   grant,
   dialNonce = 0,
   voiceEvents = null,
+  cameraEvents = null,
 }: UseRoomSessionArgs): RoomCommands {
   // Same subscription discipline as useViewerConnection: a server change is
   // a deliberate re-dial, and the room's tiles re-dial with it.
@@ -80,6 +114,8 @@ export function useRoomSession({
   clientKindRef.current = clientKind;
   const voiceEventsRef = useRef(voiceEvents);
   voiceEventsRef.current = voiceEvents;
+  const cameraEventsRef = useRef(cameraEvents);
+  cameraEventsRef.current = cameraEvents;
 
   // A stable identity for the target so a re-created object with the same
   // content does not re-dial.
@@ -117,9 +153,13 @@ export function useRoomSession({
           // R79 (docs/80 §11.1 C2): ask for the voice roster where this
           // browser could play voice at all.
           wantVoice: voicePlaybackSupported(),
+          // R89 (docs/93 D3): ask for the camera roster where this browser
+          // could show a face at all. The session leaves the bit out on a
+          // relay this page saw refuse it.
+          wantCamera: roomCamerasSupported(),
         },
         {
-          onConnected: () => {},
+          onConnected: () => useRoomStore.getState().noteConnected(),
           onLocalRelay: (ev) => noteLocalRelay(ev, 'room'),
           onState: (state) => useRoomStore.getState().replaceState(state),
           onEvent: (ev) => {
@@ -127,9 +167,15 @@ export function useRoomSession({
               voiceEventsRef.current?.onRejected(ev.reason, ev.message);
               return;
             }
+            if (ev.kind === ROOM_EVENT_COMMAND_REJECTED && isCameraCommand(ev.command)) {
+              cameraEventsRef.current?.onRejected(ev.command, ev.reason, ev.message);
+              return;
+            }
             useRoomStore.getState().applyEvent(ev);
           },
           onVoiceTicket: (url, ticket) => voiceEventsRef.current?.onTicket(url, ticket),
+          onCameraTicket: (nonce, ticket) => cameraEventsRef.current?.onTicket(nonce, ticket),
+          onCameraViewTicket: (ttl, ticket) => cameraEventsRef.current?.onViewTicket(ttl, ticket),
           onReconnecting: (info) => {
             log.info('room reconnecting:', info.reason);
             useRoomStore
@@ -179,9 +225,17 @@ export function useRoomSession({
   const endRoom = useCallback(() => sessionRef.current?.endRoom(), []);
   const voiceJoin = useCallback(() => sessionRef.current?.sendVoiceJoin() ?? false, []);
 
+  const cameraStart = useCallback(() => sessionRef.current?.sendCameraStart() ?? false, []);
+  const cameraAttach = useCallback(
+    (id: string, token: string, nonce: Uint8Array) => sessionRef.current?.sendCameraAttach(id, token, nonce) ?? false,
+    [],
+  );
+  const cameraStop = useCallback(() => sessionRef.current?.sendCameraStop() ?? false, []);
+  const cameraWatch = useCallback(() => sessionRef.current?.sendCameraWatch() ?? false, []);
+
   // One stable object: the room screen's attach effect depends on it.
   return useMemo(
-    () => ({ attach, detach, setNickname, endRoom, voiceJoin }),
-    [attach, detach, setNickname, endRoom, voiceJoin],
+    () => ({ attach, detach, setNickname, endRoom, voiceJoin, cameraStart, cameraAttach, cameraStop, cameraWatch }),
+    [attach, detach, setNickname, endRoom, voiceJoin, cameraStart, cameraAttach, cameraStop, cameraWatch],
   );
 }

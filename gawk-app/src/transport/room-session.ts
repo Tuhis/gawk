@@ -37,8 +37,13 @@ import {
 } from './reconnect';
 import {
   CLOSE_CODE_ROOM_ENDED,
+  ROOM_CAP_CAMERA,
   ROOM_CAP_VOICE,
   ROOM_COMMAND_ATTACH,
+  ROOM_COMMAND_CAMERA_ATTACH,
+  ROOM_COMMAND_CAMERA_START,
+  ROOM_COMMAND_CAMERA_STOP,
+  ROOM_COMMAND_CAMERA_WATCH,
   ROOM_COMMAND_DETACH,
   ROOM_COMMAND_END_ROOM,
   ROOM_COMMAND_RESYNC,
@@ -80,6 +85,10 @@ export type RoomTarget =
       // R79 (docs/80 D14, §11.1 C3): the creator asks for voice, `voice=1`
       // on /room/new. A relay without a bridge ignores it.
       voice?: boolean;
+      // R89 (docs/93 D25): the creator asks for cameras, `cameras=1` on
+      // /room/new. A relay without -room-cameras ignores it; the outcome is
+      // the camera bit in the first RoomState's caps.
+      cameras?: boolean;
     };
 
 // The grant presented on join: a creator token (dynamic rooms) or an attach
@@ -105,6 +114,38 @@ export interface RoomSessionOptions {
   // R79 (docs/80 §11.1 C2): this client can take part in room voice, so its
   // RoomHello asks for ROOM_CAP_VOICE and the relay sends it the voice roster.
   wantVoice?: boolean;
+  // R89 (docs/93 D3): this client can show and send room cameras, so its
+  // RoomHello asks for ROOM_CAP_CAMERA — unless this page already learned
+  // that the relay refuses a hello with the bit (relayRefusesCameraHello).
+  wantCamera?: boolean;
+}
+
+// ---- The camera bit and relays older than R89 (docs/93 D3 b) ---------------
+//
+// ROOM_CAP_CAMERA is new to every parser shipped before R89, so such a relay
+// closes the control session on a hello that carries it ("malformed
+// RoomHello", code 400 — which Chrome cannot read, docs/gotchas.md). A
+// session whose first hello carried the bit and ended before any RoomState
+// therefore dials ONCE more without it. If that second hello is answered, the
+// relay is remembered as having no cameras for the life of the page; if it is
+// refused too, the failure was something else and is reported as it is.
+// A relay that ever answered a hello with the bit is never retried this way.
+const cameraHelloRefused = new Set<string>();
+const cameraHelloAccepted = new Set<string>();
+
+function relayKey(serverUrl: string): string {
+  return serverUrl.replace(/\/+$/, '');
+}
+
+// True once a retry without the camera bit was answered where the hello with
+// it was not: every later room session on this page leaves the bit out.
+export function relayRefusesCameraHello(serverUrl: string): boolean {
+  return cameraHelloRefused.has(relayKey(serverUrl));
+}
+
+export function resetCameraHelloMemoryForTest(): void {
+  cameraHelloRefused.clear();
+  cameraHelloAccepted.clear();
 }
 
 // How a session failed for good. Structural, never sniffed from messages.
@@ -139,6 +180,12 @@ export interface RoomSessionCallbacks {
   // R79: the answer to sendVoiceJoin() (docs/80 D5). Out of sequence; never
   // through onEvent.
   onVoiceTicket?: (url: string, ticket: Uint8Array) => void;
+  // R89: the answer to sendCameraStart() (docs/93 D7): the publish ticket and
+  // the nonce CameraAttach returns. Out of sequence; never through onEvent.
+  onCameraTicket?: (nonce: Uint8Array, ticket: Uint8Array) => void;
+  // R89: the answer to sendCameraWatch() (docs/93 D22): the room's view
+  // ticket and how long it stays valid, counted from now.
+  onCameraViewTicket?: (ttlMillis: number, ticket: Uint8Array) => void;
   onReconnecting: (info: ReconnectInfo) => void;
   // 4007: the room ended. `reason` is the ROOM_END_REASON_* the preceding
   // RoomEnding event carried, or null when the close arrived without one.
@@ -152,6 +199,7 @@ export interface RoomSessionCallbacks {
 
 // Post-upgrade close codes the relay uses for join failures:
 // the HTTP status it would have answered had the failure been pre-upgrade.
+const CLOSE_BAD_REQUEST = 400;
 const CLOSE_NOT_FOUND = 404;
 const CLOSE_FORBIDDEN = 403;
 const CLOSE_FULL = 429;
@@ -182,6 +230,8 @@ interface Attempt {
   writer: WritableStreamDefaultWriter<Uint8Array>;
   gotState: boolean;
   settled: boolean;
+  // This attempt's hello carried ROOM_CAP_CAMERA.
+  sentCamera: boolean;
 }
 
 export class RoomSession {
@@ -206,6 +256,8 @@ export class RoomSession {
   // Re-sent on every (re)connect after the hello: the relay only lets the
   // session that attached (in THIS connection) detach again.
   private autoAttach: { broadcastId: string; resumeTokenHex: string; label: string } | null = null;
+  // docs/93 D3 b: the one dial without the camera bit is under way, or done.
+  private cameraRetried = false;
 
   constructor(opts: RoomSessionOptions, cb: RoomSessionCallbacks) {
     this.opts = opts;
@@ -289,6 +341,41 @@ export class RoomSession {
     return true;
   }
 
+  // R89 (docs/93 D7): asks the home for a camera publish ticket, answered by
+  // onCameraTicket or a CommandRejected for ROOM_COMMAND_CAMERA_START. Like
+  // every camera command it is never remembered across a reconnect: a
+  // reconnected session is a new participant with no camera. False when
+  // there is no joined session to send it on.
+  sendCameraStart(): boolean {
+    return this.sendJoined({ kind: ROOM_COMMAND_CAMERA_START });
+  }
+
+  // Puts the camera broadcast the ticket allowed on the roster.
+  sendCameraAttach(broadcastId: string, resumeTokenHex: string, nonce: Uint8Array): boolean {
+    return this.sendJoined({
+      kind: ROOM_COMMAND_CAMERA_ATTACH,
+      broadcastId,
+      resumeToken: hexToBytes(resumeTokenHex),
+      cameraNonce: nonce,
+    });
+  }
+
+  sendCameraStop(): boolean {
+    return this.sendJoined({ kind: ROOM_COMMAND_CAMERA_STOP });
+  }
+
+  // R89 (docs/93 D22): asks for the room's view ticket (onCameraViewTicket).
+  sendCameraWatch(): boolean {
+    return this.sendJoined({ kind: ROOM_COMMAND_CAMERA_WATCH });
+  }
+
+  private sendJoined(cmd: RoomCommand): boolean {
+    const a = this.attempt;
+    if (!a || a.settled || !a.gotState) return false;
+    this.send(cmd);
+    return true;
+  }
+
   // ---- Dialing -------------------------------------------------------------
 
   private url(): string {
@@ -302,6 +389,7 @@ export class RoomSession {
       params.set('label', this.target.label);
       if (this.target.createSecret) params.set('create', this.target.createSecret);
       if (this.target.voice) params.set('voice', '1');
+      if (this.target.cameras) params.set('cameras', '1');
       return `${base}/room/new?${params.toString()}`;
     }
     if (this.grant?.kind === 'creator') params.set('creator', this.grant.tokenHex);
@@ -372,11 +460,14 @@ export class RoomSession {
       }
       return;
     }
+    const sentCamera =
+      this.opts.wantCamera === true && !this.cameraRetried && !relayRefusesCameraHello(this.opts.serverUrl);
     const attempt: Attempt = {
       wt,
       writer: stream.writable.getWriter() as WritableStreamDefaultWriter<Uint8Array>,
       gotState: false,
       settled: false,
+      sentCamera,
     };
     this.attempt = attempt;
     this.writeChain = Promise.resolve();
@@ -385,7 +476,7 @@ export class RoomSession {
       encodeRoomHello({
         protocol: ROOM_PROTOCOL_VERSION,
         clientKind: this.opts.clientKind,
-        wantCaps: this.opts.wantVoice ? ROOM_CAP_VOICE : 0,
+        wantCaps: (this.opts.wantVoice ? ROOM_CAP_VOICE : 0) | (sentCamera ? ROOM_CAP_CAMERA : 0),
         nickname: this.nickname,
       }),
     );
@@ -443,6 +534,10 @@ export class RoomSession {
       if (type === TYPE_ROOM_STATE) {
         const state = parseRoomState(rec);
         attempt.gotState = true;
+        // docs/93 D3 b: what this relay does with the camera bit is now known.
+        const relay = relayKey(this.opts.serverUrl);
+        if (attempt.sentCamera) cameraHelloAccepted.add(relay);
+        else if (this.cameraRetried && !cameraHelloAccepted.has(relay)) cameraHelloRefused.add(relay);
         this.everJoined = true;
         this.attemptNo = 0;
         this.lastSeq = state.seq;
@@ -491,15 +586,22 @@ export class RoomSession {
         this.cb.onEvent(ev);
         return;
       }
-      // R89's three camera events (docs/93 §5.1) are out of sequence too. The
-      // app does not ask for ROOM_CAP_CAMERA yet, so a relay never sends them
-      // here; should one arrive, it changes nothing and occupies no number.
-      if (
-        ev.kind === ROOM_EVENT_CAMERA_TICKET ||
-        ev.kind === ROOM_EVENT_CAMERA_ROSTER_UPDATED ||
-        ev.kind === ROOM_EVENT_CAMERA_VIEW_TICKET
-      ) {
+      // R89's three camera events (docs/93 §5.1) are out of sequence too, and
+      // whole answers as the voice ones are: two tickets for this participant
+      // alone, and a full roster snapshot.
+      if (ev.kind === ROOM_EVENT_CAMERA_TICKET) {
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        this.cb.onCameraTicket?.(ev.cameraNonce.slice(), ev.cameraTicket.slice());
+        return;
+      }
+      if (ev.kind === ROOM_EVENT_CAMERA_VIEW_TICKET) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        this.cb.onCameraViewTicket?.(ev.cameraViewTtlMillis, ev.cameraViewTicket.slice());
+        return;
+      }
+      if (ev.kind === ROOM_EVENT_CAMERA_ROSTER_UPDATED) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        this.cb.onEvent(ev);
         return;
       }
       if (ev.seq <= this.lastSeq) return; // a duplicate/stale delta
@@ -566,6 +668,16 @@ export class RoomSession {
       this.cb.onEnded(this.endingReason);
       return;
     }
+    if (this.shouldRetryWithoutCamera(attempt, code)) {
+      log.info('room hello with the camera capability went unanswered; dialling once without it.');
+      this.cameraRetried = true;
+      void this.dial().catch((e) => {
+        if (this.stopped) return;
+        this.stopped = true;
+        this.cb.onError(e instanceof RoomConnectError ? e : new RoomConnectError('refused', REFUSED_MESSAGE));
+      });
+      return;
+    }
     if (!attempt.gotState) {
       if (!this.everJoined) {
         // Never got in: a post-upgrade refusal with the status as the code.
@@ -581,6 +693,16 @@ export class RoomSession {
       }
     }
     this.scheduleReconnect(code);
+  }
+
+  // docs/93 D3 b. Only a first hello, only once, and never against a relay
+  // that has answered the bit before. A status the relay closed with on
+  // purpose (not found, full, forbidden) is an answer about the room, not
+  // about the hello.
+  private shouldRetryWithoutCamera(attempt: Attempt, code: number | null): boolean {
+    if (!attempt.sentCamera || attempt.gotState || this.everJoined || this.cameraRetried) return false;
+    if (cameraHelloAccepted.has(relayKey(this.opts.serverUrl))) return false;
+    return code === null || code === CLOSE_BAD_REQUEST;
   }
 
   private scheduleReconnect(closeCode: number | null): void {

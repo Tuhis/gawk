@@ -1,7 +1,19 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { applyRoomEvent, isDynamicRoom, isRoomCreator, mayAttach, roomHasVoice, useRoomStore } from './roomStore';
 import {
+  applyRoomEvent,
+  cameraOf,
+  isDynamicRoom,
+  isRoomCreator,
+  mayAttach,
+  roomHasCameras,
+  roomHasVoice,
+  streamOwnerOf,
+  useRoomStore,
+} from './roomStore';
+import {
+  ROOM_CAP_CAMERA,
   ROOM_CAP_VOICE,
+  ROOM_EVENT_CAMERA_ROSTER_UPDATED,
   ROOM_CLIENT_WEB_VIEWER,
   ROOM_COMMAND_ATTACH,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
@@ -208,5 +220,67 @@ describe('room store voice roster', () => {
     expect(
       applyRoomEvent(s, { seq: 5, kind: ROOM_EVENT_VOICE_TICKET, voiceUrl: 'https://b', voiceTicket: new Uint8Array([1]) }),
     ).toBe(s);
+  });
+});
+
+// R89 (docs/93 D2–D4): the camera roster and the stream owners.
+describe('room store cameras', () => {
+  const cameraRoster = (cameras: { participantId: number; broadcastId: string; live: boolean }[], owners: { broadcastId: string; participantId: number }[] = []) =>
+    ({ seq: 5, kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED, cameras, streamOwners: owners }) as Parameters<
+      ReturnType<typeof useRoomStore.getState>['applyEvent']
+    >[0];
+
+  it('a camera roster is a snapshot: each one replaces the last, cameras and owners both', () => {
+    const st = useRoomStore.getState();
+    st.replaceState(state({ caps: ROOM_CAP_CAMERA }));
+    expect(useRoomStore.getState().cameraRoster).toBeNull();
+    st.applyEvent(
+      cameraRoster(
+        [
+          { participantId: 2, broadcastId: 'CAM002', live: true },
+          { participantId: 3, broadcastId: 'CAM003', live: false },
+        ],
+        [{ broadcastId: 'AAAAAA', participantId: 2 }],
+      ),
+    );
+    let s = useRoomStore.getState();
+    expect(s.cameraRoster?.map((c) => c.broadcastId)).toEqual(['CAM002', 'CAM003']);
+    expect(cameraOf(s.cameraRoster, 3)).toEqual({ participantId: 3, broadcastId: 'CAM003', live: false });
+    expect(cameraOf(s.cameraRoster, 9)).toBeNull();
+    expect(streamOwnerOf(s.streamOwners, 'AAAAAA')).toBe(2);
+    expect(streamOwnerOf(s.streamOwners, 'ZZZZZZ')).toBeNull();
+    // Out of sequence: the snapshot's seq does not move.
+    expect(s.snapshot?.seq).toBe(5);
+
+    // The next snapshot names one camera under a new ID and no owners: never merged.
+    st.applyEvent(cameraRoster([{ participantId: 3, broadcastId: 'CAM033', live: true }]));
+    s = useRoomStore.getState();
+    expect(s.cameraRoster).toEqual([{ participantId: 3, broadcastId: 'CAM033', live: true }]);
+    expect(s.streamOwners).toEqual([]);
+    expect(cameraOf(s.cameraRoster, 2)).toBeNull();
+  });
+
+  it('keeps the roster over a RoomState that still has cameras, drops it with one that does not', () => {
+    const st = useRoomStore.getState();
+    st.replaceState(state({ caps: ROOM_CAP_CAMERA }));
+    st.applyEvent(cameraRoster([{ participantId: 2, broadcastId: 'CAM002', live: true }], [{ broadcastId: 'AAAAAA', participantId: 2 }]));
+    st.replaceState(state({ caps: ROOM_CAP_CAMERA, seq: 9 }));
+    expect(useRoomStore.getState().cameraRoster).toHaveLength(1);
+    expect(roomHasCameras(useRoomStore.getState().snapshot)).toBe(true);
+    // A static room's cameras were turned off (D25).
+    st.replaceState(state({ caps: ROOM_CAP_VOICE }));
+    expect(useRoomStore.getState().cameraRoster).toBeNull();
+    expect(useRoomStore.getState().streamOwners).toEqual([]);
+    expect(roomHasCameras(useRoomStore.getState().snapshot)).toBe(false);
+    expect(roomHasCameras(null)).toBe(false);
+  });
+
+  it('counts the control session\'s connections, and a reset does not rewind the count', () => {
+    const before = useRoomStore.getState().connection;
+    useRoomStore.getState().noteConnected();
+    useRoomStore.getState().noteConnected();
+    expect(useRoomStore.getState().connection).toBe(before + 2);
+    useRoomStore.getState().reset();
+    expect(useRoomStore.getState().connection).toBe(before + 2);
   });
 });

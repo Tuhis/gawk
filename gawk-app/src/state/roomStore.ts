@@ -22,13 +22,16 @@ import {
   ROOM_EVENT_CAMERA_VIEW_TICKET,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
+  ROOM_CAP_CAMERA,
   ROOM_CAP_VOICE,
   ROOM_VOICE_ROSTER_FLAG_AVAILABLE,
   ROOM_STATE_FLAG_ATTACH_OK,
   ROOM_STATE_FLAG_CREATOR,
   ROOM_STATE_FLAG_DYNAMIC,
+  type RoomCamera,
   type RoomEvent,
   type RoomState,
+  type RoomStreamOwner,
   type VoiceRosterEntry,
 } from '../transport/wire';
 
@@ -72,7 +75,19 @@ export interface RoomStoreState {
   voiceRoster: VoiceRosterEntry[] | null;
   // The roster's Available flag: the bridge watches the channel right now.
   voiceAvailable: boolean;
+  // R89 (docs/93 D2, D4): the room's cameras and who owns each stream, from
+  // the last CameraRosterUpdated (a snapshot, replaced whole, never merged).
+  // Null until one arrives; dropped with a RoomState that does not carry
+  // ROOM_CAP_CAMERA (a static room's cameras were turned off, D25).
+  cameraRoster: RoomCamera[] | null;
+  streamOwners: RoomStreamOwner[];
+  // Which connection of the control session this state came over: bumped on
+  // every (re)connect, never reset. A reconnected session is a new
+  // participant (docs/93 D6), so the camera and view-ticket code compare it.
+  connection: number;
 
+  // The control session (re)connected; a RoomState follows.
+  noteConnected: () => void;
   setStatus: (status: RoomStatus, retryNote?: string | null) => void;
   replaceState: (state: RoomState) => void;
   applyEvent: (ev: RoomEvent) => void;
@@ -132,6 +147,23 @@ export function roomHasVoice(s: RoomState | null): boolean {
   return s !== null && (s.caps & ROOM_CAP_VOICE) !== 0;
 }
 
+// R89 (docs/93 D3, D25): the room has cameras AND this participant asked for
+// them. Without it there is no camera UI at all. A later RoomState may add or
+// drop the bit (a static room's setting).
+export function roomHasCameras(s: RoomState | null): boolean {
+  return s !== null && (s.caps & ROOM_CAP_CAMERA) !== 0;
+}
+
+// The roster entry of one participant's camera, or null.
+export function cameraOf(roster: RoomCamera[] | null, participantId: number): RoomCamera | null {
+  return roster?.find((c) => c.participantId === participantId) ?? null;
+}
+
+// Who attached a stream (docs/93 D4), or null when the roster does not say.
+export function streamOwnerOf(owners: RoomStreamOwner[], broadcastId: string): number | null {
+  return owners.find((o) => o.broadcastId === broadcastId)?.participantId ?? null;
+}
+
 export function isDynamicRoom(s: RoomState | null): boolean {
   return s !== null && (s.flags & ROOM_STATE_FLAG_DYNAMIC) !== 0;
 }
@@ -155,6 +187,8 @@ const INITIAL = {
   lastRemoval: null,
   voiceRoster: null as VoiceRosterEntry[] | null,
   voiceAvailable: false,
+  cameraRoster: null as RoomCamera[] | null,
+  streamOwners: [] as RoomStreamOwner[],
 };
 
 export const useRoomStore = create<RoomStoreState>((set, get) => ({
@@ -162,12 +196,18 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
 
   setStatus: (status, retryNote = null) => set({ status, retryNote }),
 
+  connection: 0,
+
+  noteConnected: () => set((s) => ({ connection: s.connection + 1 })),
+
   replaceState: (snapshot) =>
-    set(
-      roomHasVoice(snapshot)
-        ? { snapshot, status: 'joined', retryNote: null }
-        : { snapshot, status: 'joined', retryNote: null, voiceRoster: null, voiceAvailable: false },
-    ),
+    set({
+      snapshot,
+      status: 'joined',
+      retryNote: null,
+      ...(roomHasVoice(snapshot) ? {} : { voiceRoster: null, voiceAvailable: false }),
+      ...(roomHasCameras(snapshot) ? {} : { cameraRoster: null, streamOwners: [] }),
+    }),
 
   applyEvent: (ev) => {
     const s = get();
@@ -184,6 +224,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
         voiceRoster: ev.voiceRoster,
         voiceAvailable: (ev.voiceFlags & ROOM_VOICE_ROSTER_FLAG_AVAILABLE) !== 0,
       });
+      return;
+    }
+    if (ev.kind === ROOM_EVENT_CAMERA_ROSTER_UPDATED) {
+      set({ cameraRoster: ev.cameras, streamOwners: ev.streamOwners });
       return;
     }
     if (s.snapshot === null) return;
