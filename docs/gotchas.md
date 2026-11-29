@@ -2866,6 +2866,28 @@ entries still describe code `gawk-pubsim` runs (now
   (`Publisher.Close`) and closes its session itself, then removes the hub.
   Reversing the two sends the publisher a 4014 the wire says a relay never
   sends. ([docs/93](93-room-cameras.md) §5.2 step 8)
+- **On a camera viewer session 4000 means "your access was revoked", and
+  nothing else.** Every way the camera itself goes is 4014, including the
+  hub's own expiries, which say 4000 for a stream: `removeBroadcast` turns
+  a camera hub's 4000 into 4014 for its subscribers (not its publisher).
+  A new path that closes camera viewers picks its code by cause.
+  ([docs/93](93-room-cameras.md) §5.2's table)
+- **Never derive a camera ticket key from `-publish-secret`.** Every
+  broadcaster holds the secret, and a pod that is not the home admits a
+  view ticket on its MAC and the Room CR alone. The key comes from an
+  explicit `-resume-token-key`, or is random per process.
+  ([docs/93](93-room-cameras.md) D7)
+- **An R89 field a portal older than R89 refuses.** `gawk-admin` decodes
+  with `DisallowUnknownFields`, so "absent means the old behaviour" covers
+  only what the portal sends, not what it receives: the sampler resends a
+  refused body without `kind`. A new optional field in a request to the
+  portal needs the same. ([docs/93](93-room-cameras.md) D23)
+- **`metav1.Time` is whole seconds.** A deadline written into a CR is
+  truncated on the way; `DenyCameraViewer` rounds `Until` up so a denial
+  never lapses early. ([docs/93](93-room-cameras.md) D22)
+- **Turn cameras on only after the whole fleet runs R89.** An older pod
+  serves a camera's viewers on a plain `/subscribe`, with no ticket.
+  ([docs/93](93-room-cameras.md) §5.8)
 - **A test that reads a close code must be reading the session when it
   closes.** A session close resets every stream and discards what the peer
   has not read, so a test that waits for one session's close and only then

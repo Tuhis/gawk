@@ -1373,6 +1373,20 @@ Optional, **off by default** on the relay and in each room
 ([`docs/93`](93-room-cameras.md)). `rooms.cameras.enabled` in the relay chart
 gives no room cameras: it allows a room to be created with them.
 
+**Before you turn it on:**
+
+- **With `config.clusterMode`, set `config.resumeTokenKey(Ref)`.** Every
+  pod derives the camera ticket key from it. `config.publishSecret` is not
+  enough, because every broadcaster holds it and could forge a ticket to
+  watch any room's cameras; the chart and the relay refuse to start
+  without the key. A single pod without it uses a random key per process,
+  which is all one pod needs.
+- **Upgrade every relay pod first.** A pod older than R89 knows nothing
+  of tickets and serves a camera's viewers without checking them, so turn
+  `rooms.cameras.enabled` on only once the whole fleet runs an R89 build
+  (in practice: roll out the release, then flip the value in a second
+  rollout).
+
 - **A dynamic room** has cameras when its creator ticks **With cameras**.
   The setting is fixed for the room's life.
 - **A static room** has cameras when its Room CR says `spec.cameras: true`:

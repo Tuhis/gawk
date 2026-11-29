@@ -670,6 +670,33 @@ as the existing ones do. New labels in this design: `Camera`,
 `With cameras, if the server has them` (D25), and the
 join card's camera sentence. Everything else on the canvas is an existing label.
 
+### 5.8 Rollout: the whole fleet first, then `-room-cameras`
+
+Added 2026-11-29, after review. **Turn `-room-cameras` on only once every
+relay pod runs an R89 build.** A pod older than R89 knows nothing of
+cameras: an edge pull from it to a camera's origin makes a hub with no
+camera mark, and it serves that camera's viewers on a plain `/subscribe`,
+with no view ticket, no deny-list and no revocation. In a mixed fleet the
+ticket gate of D22 is therefore only as strong as its oldest pod. Nothing
+in the wire or the Lease can make an old pod refuse, so the order is the
+operator's: roll the release out to the whole fleet with cameras off (off
+is byte-identical to a pre-R89 relay, §1's criteria and the CM2 off-path
+test), then turn them on in a second
+rollout. Turning them off again is safe at any time.
+
+Two settings go with it, both checked at startup and by the chart:
+`-room-cameras` needs `-rooms`, and in cluster mode an explicit
+`-resume-token-key`, from which every pod derives the camera ticket key
+(D7; `-publish-secret` alone is refused). The sampler and the portal have
+no such order (D23). `docs/self-hosting.md` §10.1 says the same for
+operators.
+
+| Goal | Verified by |
+|---|---|
+| A cluster relay with cameras and no explicit key does not start | `TestCameraKnobs` (config), the chart's `fail` and CI's render checks |
+| A single pod without the key still runs cameras, on a per-process key | `TestCameraKnobs`, `TestCameraKeyNeverDerivesFromThePublishSecret` |
+| The rollout order is written where an operator reads it | `docs/self-hosting.md` §10.1, the chart's `values.yaml` comment |
+
 ---
 
 ## 6. Risks and prohibitions
