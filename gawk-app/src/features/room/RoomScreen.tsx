@@ -106,6 +106,7 @@ import { AttachSecretPrompt } from './AttachSecretPrompt';
 import { stashRoomReturn } from './roomReturn';
 import { useRoomSession, type RoomCommands } from './useRoomSession';
 import { useRoomVoice } from './voice/useRoomVoice';
+import { RoomCameraProvider, useRoomCameraHost } from './camera/RoomCamera';
 import { VoiceButton, VoiceDock, VoiceInvite, VoicePanel, VoiceThumbBar } from './voice/VoicePanel';
 import { inVoice, useVoiceStore } from './voice/voiceStore';
 import { loadTalkModeChosen, loadVoiceHintSeen, loadVoicePinned, saveVoiceHintSeen, saveVoicePinned } from './voice/voicePrefs';
@@ -272,6 +273,9 @@ export function RoomView({
   // panel unmounts when closed; a call must not).
   const commandsRef = useRef<RoomCommands | null>(null);
   const voice = useRoomVoice({ mixerRef, commandsRef });
+  // R89 room cameras (docs/93): the camera and the view ticket live with the
+  // room view too. The layout reads them through RoomCameraProvider below.
+  const camera = useRoomCameraHost({ commandsRef });
 
   const commands = useRoomSession({
     target: ready ? target : null,
@@ -280,6 +284,7 @@ export function RoomView({
     grant: effectiveGrant,
     dialNonce,
     voiceEvents: voice.events,
+    cameraEvents: camera.events,
   });
   commandsRef.current = commands;
 
@@ -1019,6 +1024,7 @@ export function RoomView({
   );
 
   return (
+    <RoomCameraProvider host={camera.host} facesOff={visibility === 'none'}>
     <div
       ref={setRoot}
       className={[styles.root, isFullscreen && tier === 'pseudo' ? styles.pseudoFullscreen : ''].join(' ')}
@@ -1414,6 +1420,7 @@ export function RoomView({
 
       <ServerIndicator />
     </div>
+    </RoomCameraProvider>
   );
 }
 
