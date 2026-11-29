@@ -83,6 +83,7 @@ import { isWallHidden } from '../pop/wall';
 import { PartyWallLine } from '../pop/PartyWallLine';
 import { sentQuality, UPLINK_NOTICE_PILL, uplinkNoticeSentence } from './uplinkNotice';
 import { loadNickname, sanitizeNickname } from '../room/roomPrefs';
+import { CREATE_WITH_CAMERAS_LABEL } from '../room/roomCopy';
 import { parseRoomLink } from '../../lib/roomCode';
 import { MAX_ROOM_LABEL_LEN } from '../../transport/wire';
 // Capture and audio guidance is gated on the real audio capability (never UA
@@ -279,6 +280,9 @@ export function BroadcasterScreen({
   // knowing whether the relay has a bridge — the mint is the first moment it
   // could say — and a relay without one ignores the request.
   const [roomVoice, setRoomVoice] = useState(false);
+  // R89 (docs/93 D25): and for cameras, the same way: unchecked every time,
+  // never remembered, and a relay without them ignores the request.
+  const [roomCameras, setRoomCameras] = useState(false);
 
   // R67 (docs/69): the desktop app as the other way to broadcast this. The
   // offer sits under Start on desktop OSes; a launch opens a modal over the
@@ -792,10 +796,11 @@ export function BroadcasterScreen({
         resumeTokenHex: token,
         label: roomLabel.trim(),
         ...(roomVoice ? { voice: true } : {}),
+        ...(roomCameras ? { cameras: true } : {}),
       },
       null,
     );
-  }, [broadcastId, roomLabel, roomVoice, enterRoom]);
+  }, [broadcastId, roomLabel, roomVoice, roomCameras, enterRoom]);
   // A room is minted from a running broadcast; asked for before the
   // stream is live, it waits the same way a join does.
   const newRoom = useCallback(() => {
@@ -985,6 +990,10 @@ export function BroadcasterScreen({
           <label className={styles.handoffCheck}>
             <input type="checkbox" checked={roomVoice} onChange={(e) => setRoomVoice(e.target.checked)} />
             With voice chat, if the server has it
+          </label>
+          <label className={styles.handoffCheck}>
+            <input type="checkbox" checked={roomCameras} onChange={(e) => setRoomCameras(e.target.checked)} />
+            {CREATE_WITH_CAMERAS_LABEL}
           </label>
           {!canMint && <p className={styles.settingsAudioNote}>Made when you go live.</p>}
         </section>
