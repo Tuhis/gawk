@@ -119,8 +119,8 @@ export const DIAL_TIMEOUT_MS = 30_000;
 // `ready` (the relay, or the browser, refused the session), which is never
 // retried here: a refusal is an answer.
 export class DialTimeoutError extends Error {
-  constructor(url: string) {
-    super(`no answer from the relay in ${DIAL_TIMEOUT_MS / 1000} s: ${url}`);
+  constructor(url: string, ms: number = DIAL_TIMEOUT_MS) {
+    super(`no answer from the relay in ${ms / 1000} s: ${url}`);
     this.name = 'DialTimeoutError';
   }
 }
@@ -153,12 +153,24 @@ function abandon(wt: WebTransport): void {
 // so a retried CONNECT that did reach the relay ends there rather than
 // lingering. A retried CONNECT can still reach the relay twice (see
 // docs/gotchas.md, "The native dial can send a CONNECT twice").
+//
+// `retry: false` makes the first attempt the whole dial: one handshake, given
+// DIAL_ATTEMPT_TIMEOUT_MS, then DialTimeoutError. For a URL that is good for
+// one CONNECT only (a camera publish's single-use nonce, docs/93 D7), where
+// the same URL again is a certain refusal and the caller has to get a new
+// one instead.
+export interface DialOptions {
+  retry?: boolean;
+}
+
 export async function dialWebTransport(
   url: string,
   init: WebTransportOptions,
   signal?: AbortSignal,
+  dial: DialOptions = {},
 ): Promise<WebTransport> {
-  let left = DIAL_TIMEOUT_MS;
+  const budget = dial.retry === false ? DIAL_ATTEMPT_TIMEOUT_MS : DIAL_TIMEOUT_MS;
+  let left = budget;
   for (let attempt = 1; ; attempt++) {
     if (signal?.aborted) throw abortError(signal);
     const wt = new WebTransport(url, init);
@@ -187,7 +199,7 @@ export async function dialWebTransport(
     abandon(wt);
     if (outcome === 'aborted') throw abortError(signal!);
     left -= slice;
-    if (left <= 0) throw new DialTimeoutError(url);
+    if (left <= 0) throw new DialTimeoutError(url, budget);
     log.info(`WebTransport dial attempt ${attempt} unanswered after ${slice} ms; retrying on a fresh session: ${url}`);
   }
 }
@@ -196,8 +208,9 @@ export async function connectWebTransport(
   url: string,
   opts: ConnectOptions = {},
   signal?: AbortSignal,
+  dial: DialOptions = {},
 ): Promise<WebTransport> {
-  const wt = await dialWebTransport(url, webTransportInit(opts), signal);
+  const wt = await dialWebTransport(url, webTransportInit(opts), signal, dial);
   if (wt.datagrams.maxDatagramSize < MAX_DATAGRAM_SIZE) {
     // Handled condition, not a fault: packetizeFrame sizes chunks to the
     // actual path limit (Firefox negotiates 1024), so nothing is

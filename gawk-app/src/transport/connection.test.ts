@@ -198,6 +198,22 @@ describe('connectWebTransport unanswered handshakes', () => {
     expect(dialed).toHaveLength(1);
   });
 
+  // A camera publish URL carries a single-use nonce (docs/93 D7): a second
+  // CONNECT with it is a certain 403, so that dial is never repeated.
+  it('with retry off, one unanswered attempt is the whole dial: never redialled', async () => {
+    const dialed = stubHandDialedWebTransport();
+    const result = connectWebTransport('https://relay.test:4433/publish?camera=ab', {}, undefined, {
+      retry: false,
+    }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(DIAL_ATTEMPT_TIMEOUT_MS);
+    const err = await result;
+    expect(err).toBeInstanceOf(DialTimeoutError);
+    expect(dialed).toHaveLength(1);
+    expect(dialed[0].closeCalls).toBe(1);
+    await vi.advanceTimersByTimeAsync(DIAL_TIMEOUT_MS);
+    expect(dialed).toHaveLength(1);
+  });
+
   it('an abort closes the pending handshake and dials nothing more', async () => {
     const dialed = stubHandDialedWebTransport();
     const abort = new AbortController();

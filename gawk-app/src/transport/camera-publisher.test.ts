@@ -188,10 +188,13 @@ describe('CameraPublisher', () => {
     connectWebTransport.mockResolvedValue(fake.wt);
     const { p, minted } = publisher();
     await p.start();
-    const [url, opts] = connectWebTransport.mock.calls[0];
+    const [url, opts, , dial] = connectWebTransport.mock.calls[0];
     expect(new URL(url as string).pathname).toBe('/publish');
     expect(new URL(url as string).searchParams.get('camera')).toBe('abcd01');
     expect(opts).toEqual({ certHashHex: 'ab' });
+    // The ticket's nonce is single use: an unanswered dial is not repeated
+    // with it, the controller asks for a new ticket instead.
+    expect(dial).toEqual({ retry: false });
     fake.push(ANNOUNCE);
     await tick();
     expect(minted).toEqual([]); // the attach proof is not here yet

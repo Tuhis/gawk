@@ -176,6 +176,10 @@ export class CameraPublisher implements CameraPublisherLike {
         buildPublishUrl(this.opts.serverUrl, { cameraTicket: this.opts.ticketHex }),
         this.opts.connectOpts,
         dialAbort.signal,
+        // The ticket's nonce is good for one CONNECT (docs/93 D7): a redial
+        // with it is a certain 403. A dial that goes unanswered fails back to
+        // the controller, which asks for a new ticket.
+        { retry: false },
       );
     } catch (e) {
       // close() aborted the dial: not a failure, and nothing was opened.
