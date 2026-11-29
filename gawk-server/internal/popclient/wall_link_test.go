@@ -170,6 +170,7 @@ func TestARoomDoesNotTakeABroadcastOffTheWall(t *testing.T) {
 type anyResume struct{}
 
 func (anyResume) MintCreator(code string) []byte               { return []byte(code) }
+func (anyResume) CameraKey() []byte                            { return nil }
 func (anyResume) VerifyCreator(code string, token []byte) bool { return string(token) == code }
 func (anyResume) VerifyResume(string, []byte) bool             { return true }
 

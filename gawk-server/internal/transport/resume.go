@@ -116,3 +116,17 @@ func (rt *resumeTokens) VerifyResume(broadcastID string, token []byte) bool {
 	}
 	return subtle.ConstantTimeCompare(token, rt.mint(normID)) == 1
 }
+
+// cameraKeyInfo derives the camera ticket key (R89, docs/93 D7) from the
+// resume-token key, so cameras need no secret of their own: every pod that
+// can verify a resume token can verify a camera ticket. HMAC as a PRF with
+// its own label, so a camera ticket's MAC is never a resume or creator
+// token and the resume-token key itself is never handed out.
+const cameraKeyInfo = "gawk-camera-ticket-key-v1"
+
+// CameraKey returns the camera ticket key (roomsrv.Tokens).
+func (rt *resumeTokens) CameraKey() []byte {
+	mac := hmac.New(sha256.New, rt.key)
+	mac.Write([]byte(cameraKeyInfo))
+	return mac.Sum(nil)
+}

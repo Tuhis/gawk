@@ -269,6 +269,7 @@ func (r *Registry) resendStatesLocked(rm *room) {
 	for _, p := range rm.participants {
 		p.enqueueLocked(r.stateRecordLocked(rm, p))
 		r.sendVoiceRosterToLocked(rm, p)
+		r.sendCameraRosterToLocked(rm, p)
 	}
 }
 
