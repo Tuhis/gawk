@@ -2395,4 +2395,115 @@ mod live_tests {
         }
         h.stop().await;
     }
+
+    /// R89 (docs/93 D3, §7): the iOS app implements no cameras and never
+    /// asks for them, but a camera room must not break its broadcaster. The
+    /// relay never sets ROOM_CAP_CAMERA toward a client that did not ask (the
+    /// apps released before R89 reject the bit), and never sends such a
+    /// client the camera events. Since CM1 the shared wire crate knows both,
+    /// so this guards against a relay bug or a future change: a RoomState
+    /// with the bit reaches Swift like any other, and the out-of-sequence
+    /// camera events, which carry the CURRENT seq without advancing it, are
+    /// skipped: no resync and no room change.
+    #[tokio::test(start_paused = true)]
+    async fn a_camera_room_is_joined_and_its_camera_events_skipped_without_a_resync() {
+        let (rooms, mut relay) = Rooms::with_one();
+        let mut h = Harness::start(
+            BroadcastOptions {
+                room_code: "lan-party".into(),
+                nickname: "Sam".into(),
+                ..options()
+            },
+            Leg::announcing(),
+            Arc::new(Reclaims::default()),
+            rooms.clone(),
+        );
+        h.live().await;
+        let hello_rec = relay.next().await;
+        let hello = wire::parse_room_hello(&hello_rec).unwrap();
+        assert_eq!(
+            hello.want_caps & wire::ROOM_CAP_CAMERA,
+            0,
+            "the iOS app never asks for cameras"
+        );
+
+        relay.send_state(&wire::RoomState {
+            flags: wire::ROOM_STATE_FLAG_ATTACH_OK,
+            caps: wire::ROOM_CAP_CAMERA,
+            seq: 1,
+            your_id: 7,
+            code: "lan-party",
+            participants: vec![sam()],
+            attachments: vec![ours()],
+            ..wire::RoomState::default()
+        });
+        let heard = h.until(|h| matches!(h, Heard::RoomState(..))).await;
+        let Some(Heard::RoomState(room, attached, _)) = heard.last() else {
+            unreachable!()
+        };
+        assert!(*attached);
+        assert_eq!(room.code, "lan-party");
+        assert_eq!(room.people.len(), 1);
+
+        relay.send_event(&wire::RoomEvent {
+            seq: 1,
+            kind: wire::ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+            cameras: vec![wire::RoomCamera {
+                participant_id: 9,
+                broadcast_id: "K7XQ2M".into(),
+                live: true,
+            }],
+            stream_owners: vec![wire::RoomStreamOwner {
+                broadcast_id: ours().broadcast_id,
+                participant_id: 7,
+            }],
+            ..wire::RoomEvent::default()
+        });
+        relay.send_event(&wire::RoomEvent {
+            seq: 1,
+            kind: wire::ROOM_EVENT_CAMERA_TICKET,
+            camera_nonce: &[0xc0; wire::CAMERA_NONCE_SIZE],
+            camera_ticket: &[0xaa, 0xbb],
+            ..wire::RoomEvent::default()
+        });
+        relay.send_event(&wire::RoomEvent {
+            seq: 1,
+            kind: wire::ROOM_EVENT_CAMERA_VIEW_TICKET,
+            camera_view_ttl_millis: 60_000,
+            camera_view_ticket: &[0xcc, 0xdd],
+            ..wire::RoomEvent::default()
+        });
+        // Seq 2 is the next delta: in sequence, and the only room change
+        // heard after the camera events is the one it makes.
+        relay.send_event(&wire::RoomEvent {
+            seq: 2,
+            kind: wire::ROOM_EVENT_PARTICIPANT_JOINED,
+            participant: wire::RoomParticipant {
+                id: 9,
+                nickname: "Mika",
+                ..wire::RoomParticipant::default()
+            },
+            ..wire::RoomEvent::default()
+        });
+        let heard = h.until(|h| matches!(h, Heard::RoomState(..))).await;
+        let states: Vec<_> = heard
+            .iter()
+            .filter_map(|h| match h {
+                Heard::RoomState(room, ..) => Some(room.people.len()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(states, [2], "the camera events changed nothing");
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        while let Ok(rec) = relay.from_client.try_recv() {
+            let c = wire::parse_room_command(&rec[wire::ROOM_RECORD_HEADER_SIZE..]).unwrap();
+            assert_ne!(
+                c.kind,
+                wire::ROOM_COMMAND_RESYNC,
+                "a camera event read as a gap"
+            );
+        }
+        h.stop().await;
+    }
 }
