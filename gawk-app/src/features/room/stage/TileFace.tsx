@@ -32,8 +32,6 @@ export function tileFace(
       speaking={call.isSpeaking(person)}
       video={(plays ?? call.canPlay)(person)}
       onMenu={faceMenuHasParts(call.menuParts(person)) ? onMenu : undefined}
-      // A thumbnail is itself the button that focuses its stream.
-      button={!thumbnail}
       style={{ '--face': `${sizePx ?? (thumbnail ? THUMB_FACE_PX : TILE_FACE_PX)}px` } as CSSProperties}
     />
   );

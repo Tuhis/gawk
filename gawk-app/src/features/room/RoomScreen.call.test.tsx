@@ -330,6 +330,22 @@ describe('§5.5 row 2: streams, Focus', () => {
     expect(tileOf(1).dataset.variant).toBe('focus');
   });
 
+  // The face on a thumbnail has a menu too, and a keyboard user reaches it
+  // the way they reach a face on a Grid tile: a button of its own, which
+  // neither a press nor Enter passes on to the thumbnail's focus.
+  it('a face on a thumbnail is a menu button of its own, reachable by keyboard, that does not focus the stream', async () => {
+    await join();
+    const face = within(tileOf(3)).getByRole('button', { name: 'Elli' });
+    expect(face.getAttribute('aria-haspopup')).toBe('menu');
+    face.focus();
+    expect(document.activeElement).toBe(face);
+    fireEvent.keyDown(face, { key: 'Enter' });
+    expect(tileOf(3).dataset.variant).toBe('small');
+    fireEvent.click(face);
+    expect(screen.getByTestId('face-menu')).toBeTruthy();
+    expect(tileOf(3).dataset.variant).toBe('small');
+  });
+
   it('the other streams are thumbnails, each a button that focuses it, with its streamer’s face on it', async () => {
     await join();
     const thumbs = tiles().filter((t) => t.dataset.variant === 'small');

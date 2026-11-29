@@ -34,14 +34,13 @@ interface Props {
   // Stays when the chrome fades (Focus: the current speaker).
   keep?: boolean;
   // Opens the face's menu. Absent ⇒ the face has none and is not a control.
+  // With it the face is a button everywhere, a Focus thumbnail's corner
+  // included, so a keyboard user reaches every face's menu the same way.
   onMenu?: FaceMenuOpener;
-  // False on a thumbnail, which is itself the button that focuses its stream:
-  // the face there takes a right-click but is no control of its own.
-  button?: boolean;
   style?: CSSProperties;
 }
 
-export function Face({ person, kind, speaking, large = false, screen = false, video, keep = false, onMenu, button = true, style }: Props) {
+export function Face({ person, kind, speaking, large = false, screen = false, video, keep = false, onMenu, style }: Props) {
   const facesOff = useRoomCameraContext()?.facesOff ?? false;
   const plays = person.camera && video && !facesOff && person.participantId !== null;
   const muted = person.voice?.muted ?? false;
@@ -82,8 +81,19 @@ export function Face({ person, kind, speaking, large = false, screen = false, vi
       data-keep={keep ? 'true' : undefined}
       onContextMenu={onMenu ? openAt : undefined}
     >
-      {onMenu && button ? (
-        <button type="button" className={styles.picture} aria-haspopup="menu" aria-label={person.name} onClick={openAt}>
+      {onMenu ? (
+        <button
+          type="button"
+          className={styles.picture}
+          aria-haspopup="menu"
+          aria-label={person.name}
+          onClick={openAt}
+          // On a thumbnail the face sits inside the thumbnail's own button,
+          // whose Enter and Space focus the stream: they are this button's.
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+          }}
+        >
           {picture}
         </button>
       ) : (
