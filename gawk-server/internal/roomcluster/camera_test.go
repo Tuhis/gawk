@@ -151,3 +151,57 @@ func TestInformerDispatchesRoomsAndCarriesTheCameraSetting(t *testing.T) {
 		return len(deleted) == 1 && deleted[0] == "faces"
 	}, "the deletion dispatch")
 }
+
+// The CR carries Until at whole seconds (metav1.Time). The entry is written
+// rounded up, so a denial never lapses before the last ticket it covers.
+func TestDenyCameraViewerRoundsUntilUp(t *testing.T) {
+	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	clock := newFakeClock()
+	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
+	if _, err := a.Claim(context.Background(), "faces", false); err != nil {
+		t.Fatal(err)
+	}
+	until := clock.Now().Add(30*time.Second + 600*time.Millisecond)
+	a.DenyCameraViewer("faces", 1, 4, until)
+	st := getRoom(t, client, "faces").Status
+	if !st.Denies(1, 4, until.Add(-time.Millisecond)) {
+		t.Fatalf("the denial lapsed before its time: %+v", st.CameraDenied)
+	}
+	if st.Denies(1, 4, until.Add(time.Second)) {
+		t.Fatalf("the denial outlived its time by a second or more: %+v", st.CameraDenied)
+	}
+	// A participant's later denial is never shortened by an earlier one.
+	a.DenyCameraViewer("faces", 1, 4, clock.Now().Add(5*time.Second))
+	if st := getRoom(t, client, "faces").Status; !st.Denies(1, 4, until.Add(-time.Millisecond)) {
+		t.Fatalf("a shorter denial cut a longer one: %+v", st.CameraDenied)
+	}
+}
+
+// At the cap, the entry that lapses soonest goes, not the oldest written: a
+// short-lived entry written last must not push out a long-lived one.
+func TestDenyCameraViewerCapEvictsTheSoonestToLapse(t *testing.T) {
+	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	clock := newFakeClock()
+	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
+	if _, err := a.Claim(context.Background(), "faces", false); err != nil {
+		t.Fatal(err)
+	}
+	now := clock.Now()
+	// Participant 1 is written first and lives longest.
+	a.DenyCameraViewer("faces", 1, 1, now.Add(10*time.Minute))
+	for p := 2; p <= maxCameraDenials; p++ {
+		a.DenyCameraViewer("faces", 1, uint16(p), now.Add(time.Minute+time.Duration(p)*time.Second))
+	}
+	// Participant 2 lapses soonest; one more entry pushes it out.
+	a.DenyCameraViewer("faces", 1, 999, now.Add(5*time.Minute))
+	st := getRoom(t, client, "faces").Status
+	if len(st.CameraDenied) != maxCameraDenials {
+		t.Fatalf("deny-list has %d entries, want %d", len(st.CameraDenied), maxCameraDenials)
+	}
+	if !st.Denies(1, 1, now) || !st.Denies(1, 999, now) || !st.Denies(1, 3, now) {
+		t.Fatal("the cap evicted a long-lived or the newest entry")
+	}
+	if st.Denies(1, 2, now) {
+		t.Fatal("the cap kept the entry that lapses soonest")
+	}
+}

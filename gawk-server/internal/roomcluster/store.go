@@ -575,7 +575,8 @@ func (s *Store) Addr() string { return s.opts.AdvertiseAddr }
 
 // maxCameraDenials bounds status.cameraDenied (the CRD's maxItems). Entries
 // live for one view-ticket lifetime, so a room would need this many
-// departures inside a minute to reach it; the oldest go first.
+// departures inside a minute to reach it. At the cap the entry that lapses
+// soonest goes: it is the one whose loss reopens the least.
 const maxCameraDenials = 256
 
 // DenyCameraViewer records that every pod must refuse participant's camera
@@ -587,26 +588,57 @@ const maxCameraDenials = 256
 // the way. Only the home at that generation writes (patchStatus's fence); a
 // home that lost the room has nothing to deny, since the new generation
 // refuses every ticket of the old one.
+//
+// Until is rounded up to the next whole second: the CR stores it at whole
+// seconds (metav1.Time), and a truncated entry would lapse up to a second
+// before the last ticket it covers. A participant denied twice keeps the
+// later of the two times.
 func (s *Store) DenyCameraViewer(code string, generation int64, participant uint16, until time.Time) {
+	if t := until.Truncate(time.Second); t.Before(until) {
+		until = t.Add(time.Second)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	evicted := 0
 	err := s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
 		now := s.now()
+		entry := rooms.CameraDenial{Generation: generation, Participant: int(participant), Until: metav1.NewTime(until)}
 		kept := st.CameraDenied[:0:0]
 		for _, d := range st.CameraDenied {
-			if d.Generation == generation && now.Before(d.Until.Time) &&
-				d.Participant != int(participant) {
-				kept = append(kept, d)
+			if d.Generation != generation || !now.Before(d.Until.Time) {
+				continue
 			}
+			if d.Participant == int(participant) {
+				if d.Until.After(entry.Until.Time) {
+					entry.Until = d.Until
+				}
+				continue
+			}
+			kept = append(kept, d)
 		}
-		kept = append(kept, rooms.CameraDenial{Generation: generation, Participant: int(participant), Until: metav1.NewTime(until)})
-		if over := len(kept) - maxCameraDenials; over > 0 {
-			kept = kept[over:]
+		kept = append(kept, entry)
+		evicted = 0
+		for len(kept) > maxCameraDenials {
+			soonest := 0
+			for i := range kept {
+				if kept[i].Until.Before(&kept[soonest].Until) {
+					soonest = i
+				}
+			}
+			kept = append(kept[:soonest], kept[soonest+1:]...)
+			evicted++
 		}
 		st.CameraDenied = kept
 	})
 	if err != nil && !errors.Is(err, errLost) && !errors.Is(err, ErrNotFound) {
 		s.opts.Log.Warn("camera denial write failed", "room_key", s.opts.Obfuscate(code), "err", err)
+		return
+	}
+	if err == nil && evicted > 0 {
+		// Every entry kept was live (expired ones went above), so each
+		// eviction reopens a participant's tickets early.
+		s.opts.Log.Warn("camera deny-list full: live entries evicted", "room_key", s.opts.Obfuscate(code),
+			"evicted", evicted, "cap", maxCameraDenials)
 	}
 }
 
