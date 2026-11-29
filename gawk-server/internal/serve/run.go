@@ -32,6 +32,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 	"github.com/Tuhis/gawk/gawk-server/moderation"
+	"github.com/Tuhis/gawk/gawk-server/rooms"
 )
 
 // CertFunc is the per-handshake certificate callback.
@@ -241,6 +242,9 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		if cfg.VoiceConfigured() {
 			ro.OnVoiceChanged = srv.VoiceChanged
 		}
+		if cfg.RoomCameras {
+			wireRoomCameraSeams(&ro, srv)
+		}
 		if cfg.ClusterMode {
 			wireRoomClusterSeams(&ro, func() *roomcluster.Store { return roomStore })
 		}
@@ -272,7 +276,12 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 			if cfg.VoiceConfigured() {
 				onVoice = srv.StaticVoiceRoomSeen
 			}
-			st, podName, rerr := buildRoomStore(cfg, roomReg, r.ObfuscateID, srv.HandleRoomLeaseLost, onVoice, log)
+			// R89: only with cameras on; the transport is the only reader.
+			var onRoom func(*rooms.Room, bool)
+			if cfg.RoomCameras {
+				onRoom = srv.HandleRoomObserved
+			}
+			st, podName, rerr := buildRoomStore(cfg, roomReg, r.ObfuscateID, srv.HandleRoomLeaseLost, onVoice, onRoom, log)
 			if rerr != nil {
 				return nil, "", nil, rerr
 			}
@@ -318,6 +327,10 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		}
 		promReg.MustRegister(metrics.NewVoiceCollector(roomStats))
 		srv.StartVoice(runCtx, vb)
+	}
+	// R89 (docs/93 D12): the room camera series, only with cameras on.
+	if roomReg != nil && cfg.RoomCameras {
+		promReg.MustRegister(metrics.NewCameraCollector(roomStats))
 	}
 	if roomReg != nil {
 		// The refresh poll turns "no lease" into an expiry in cluster mode

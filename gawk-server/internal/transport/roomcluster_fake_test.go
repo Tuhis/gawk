@@ -39,6 +39,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
+	"github.com/Tuhis/gawk/gawk-server/rooms"
 )
 
 // fakeRoomCluster is a scripted RoomCluster: what this pod holds, what the
@@ -85,6 +86,11 @@ func (f *fakeRoomCluster) ReleaseAll(context.Context) {
 	f.mu.Lock()
 	f.released++
 	f.mu.Unlock()
+}
+
+func (f *fakeRoomCluster) Lookup(string) (*rooms.Room, bool) { return nil, false }
+func (f *fakeRoomCluster) Addr() string                      { return "10.0.0.1:4433" }
+func (f *fakeRoomCluster) DenyCameraViewer(string, int64, uint16, time.Time) {
 }
 
 func (f *fakeRoomCluster) setHome(code string, h roomcluster.Home) {

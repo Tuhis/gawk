@@ -202,6 +202,24 @@ rooms:
     # gets a room without voice) and voice sessions per room.
     maxRooms: 10
     maxUsersPerRoom: 25
+  # R89 cameras in a room (docs/93). OFF BY DEFAULT and off is byte-identical
+  # to a relay predating R89: no camera capability, no camera record, no
+  # ticket gate, no camera metric, and `?cameras=1` / `?camera=` ignored.
+  # Needs rooms.enabled. Turning it on gives no room cameras by itself: it
+  # lets a room be created with them (the app's "With cameras" checkbox on a
+  # dynamic room, spec.cameras on a static Room CR). A participant of such a
+  # room publishes a camera WITHOUT config.publishSecret, on a ticket from
+  # the room, and a camera is watched only with a ticket from the room.
+  # With config.clusterMode the relay needs config.resumeTokenKey or
+  # config.publishSecret set, since every pod derives the ticket key from it.
+  cameras:
+    enabled: false
+    # Cameras in one room, on or starting (1-255). Each visible camera is one
+    # session and one decoder in every viewer.
+    maxPerRoom: 8
+    # Ingest limit of one camera; what a camera sends above it is dropped.
+    # "0" disables the limit.
+    maxBandwidth: "2mbps"
   # Static rooms are Room CRs in this namespace (the CRD ships with the
   # chart when rooms.enabled is on, gawk-admin or kubectl writes them). A
   # file source (-rooms-file) exists for non-Kubernetes deployments and is

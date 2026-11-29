@@ -218,6 +218,9 @@ type Server struct {
 	// testHookVoiceManager adjusts the voice manager before it starts (a
 	// test's dialer and backoff). Atomic, as above.
 	testHookVoiceManager atomic.Pointer[func(*voiceManager)]
+	// cams is R89's camera bookkeeping (camera.go): the camera broadcasts
+	// and camera viewer sessions this pod holds.
+	cams cameraState
 }
 
 // rejectedDraining rejects a new CONNECT with 503 once the drain has begun,
@@ -400,6 +403,13 @@ func New(cfg config.Config, r *hub.Registry, getCert func(*tls.ClientHelloInfo) 
 		// route at all.
 		if cfg.VoiceConfigured() {
 			mux.HandleFunc("CONNECT "+voice.SessionPath+"{code}", s.handleInternalVoice)
+		}
+		// R89 (docs/93 §5.2): the pod-to-pod camera calls, registered only
+		// with -room-cameras; both 404 or 401 outright without cluster
+		// wiring and the PSK.
+		if cfg.RoomCameras {
+			mux.HandleFunc("POST /internal/roomcamera/{code}", s.handleInternalRoomCamera)
+			mux.HandleFunc("POST /internal/camera", s.handleInternalCamera)
 		}
 	}
 	// R74 PoP relays (docs/76): the /pop/* routes exist only with -pops on.
@@ -811,7 +821,13 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.cfg.PublishSecret != "" &&
+	// R89 (docs/93 D7): a camera publish is authorised by a ticket from its
+	// room's home, not by the publish secret, which a participant who is
+	// only in a room does not hold. Mint path only: a reclaim of any ID, a
+	// camera's included, keeps the secret gate (D6). With -room-cameras off
+	// the parameter means nothing and this is an ordinary publish.
+	isCamera := s.camerasOn() && q.Has(cameraQueryParam) && r.PathValue("id") == "" && !mintOnly
+	if !isCamera && s.cfg.PublishSecret != "" &&
 		subtle.ConstantTimeCompare([]byte(q.Get("secret")), []byte(s.cfg.PublishSecret)) != 1 {
 		s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
 		s.log.Warn("publish unauthorized: invalid or missing secret",
@@ -831,6 +847,33 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	if mintOnly {
 		s.handleMintOnly(w, r, src)
 		return
+	}
+
+	// The camera gate (camera.go): the ticket, then its nonce on the room's
+	// home. The capacity check runs first so a full relay does not spend
+	// the nonce. After the IP ban gate, which applies as on any publish.
+	var camera *roomsrv.CameraTicket
+	if isCamera {
+		if err := s.registry.CheckPublishNew(); err != nil {
+			s.metrics.Connection("publish", metrics.OutcomeLimitRejected)
+			s.log.Warn("camera publish rejected", "remote", src.remote, "origin", r.Header.Get("Origin"), "err", err)
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		t, status, err := s.admitCameraPublish(r.Context(), q)
+		if status != 0 {
+			outcome := metrics.OutcomeUnauthorized
+			if status == http.StatusServiceUnavailable {
+				outcome = metrics.OutcomeError
+			}
+			s.metrics.Connection("publish", outcome)
+			// The ticket is never logged; the room only by its key.
+			s.log.Warn("camera publish rejected", "remote", src.remote, "origin", r.Header.Get("Origin"),
+				"room_key", s.broadcastKey(t.Code), "status", status, "err", err)
+			w.WriteHeader(status)
+			return
+		}
+		camera = &t
 	}
 
 	id := r.PathValue("id")
@@ -869,6 +912,16 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 			s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
 			s.log.Warn("publish claim rejected: invalid or missing resume token",
 				"id", normID, "remote", src.remote, "origin", r.Header.Get("Origin"))
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		// R89 (docs/93 D6): a camera never reconnects on its resume token.
+		// Its owner starts a new one through the room; anyone else holding
+		// the token has no business with it.
+		if s.isCameraBroadcast(normID) {
+			s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
+			s.log.Warn("publish claim rejected: a camera is not resumable",
+				"broadcast_key", s.broadcastKey(normID), "remote", src.remote, "origin", r.Header.Get("Origin"))
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -1007,7 +1060,11 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		// hook is here to reproduce.
 		s.postUpgradePublishHook("")
 
-		id, pub, err = s.registry.StartPublish("")
+		cameraRoom := ""
+		if camera != nil {
+			cameraRoom = camera.Code
+		}
+		id, pub, err = s.startMint(cameraRoom)
 		if err != nil {
 			s.log.Warn("failed to start publish session after upgrade", "err", err)
 			if errors.Is(err, hub.ErrMaxBroadcasts) {
@@ -1024,7 +1081,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		// cluster-wide MaxBroadcasts binds (the registry limit is per-pod). On
 		// rejection the hub goes into grace and is GC'd; nobody knows the ID.
 		var ok bool
-		if id, pub, ok = s.claimMint(r.Context(), sess, id, pub, s.log); !ok {
+		if id, pub, ok = s.claimMint(r.Context(), sess, id, pub, cameraRoom, s.log); !ok {
 			return
 		}
 		if !s.gateMint(r.Context(), sess, id, pub, s.log) {
@@ -1034,6 +1091,11 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	defer pub.Close()
 	defer s.trackSession(sess)()
 	defer s.trackPublisher(id, sess, peer)()
+	if camera != nil {
+		// From here the home can confirm or end this camera, and the pod
+		// ends it by itself if it is never attached (camera.go).
+		defer s.cameraPublisherReturned(s.trackCameraPublish(*camera, id, pub, sess))
+	}
 
 	// Close the ban TOCTOU window: until trackPublisher this session was
 	// invisible to HandleBanAdded, so a ban landing since the pre-upgrade
@@ -1114,7 +1176,10 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	// Tell the producer whether to emit parity and at what level, and
 	// whether it may open uplink carriers. Best-effort: without it the
 	// producer emits no parity and sends its deltas as datagrams.
-	s.sendRelayCapabilities(sess, log, true)
+	// A camera sends datagrams and keyframe streams only (docs/93 §5.3):
+	// carriers are neither advertised to it nor read from it.
+	carriers := s.cfg.UplinkCarriers && camera == nil
+	s.sendCapabilities(sess, log, true, carriers)
 	s.sendPublishSessionNotices(sess, r, src, id)
 
 	// Telemetry identity, also recorded on the hub so /statusz's
@@ -1136,7 +1201,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	// Keyframes arrive on publisher-initiated uni streams, concurrently with
 	// the datagram loop; the goroutine shares the request context and exits
 	// with the session.
-	go s.acceptKeyframeStreams(r.Context(), sess, pub, log)
+	go s.acceptKeyframeStreams(r.Context(), sess, pub, carriers, log)
 
 	tsLimiter := newTimeSyncLimiter()
 	for {
@@ -1176,6 +1241,12 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 // business only (docs/75 D2), so a subscriber's message is unchanged by it;
 // CapKeyframeCarriers rides beside it and nowhere else (docs/88 D2).
 func (s *Server) sendRelayCapabilities(sess *webtransport.Session, log *slog.Logger, publish bool) {
+	s.sendCapabilities(sess, log, publish, publish && s.cfg.UplinkCarriers)
+}
+
+// sendCapabilities is sendRelayCapabilities with the carrier bits decided by
+// the caller: a room camera's publisher is told of none (docs/93 §5.3).
+func (s *Server) sendCapabilities(sess *webtransport.Session, log *slog.Logger, publish, carriers bool) {
 	caps := wire.RelayCapabilities{}
 	if s.cfg.ParityDefault > 0 {
 		caps.Flags |= wire.CapParityChunks
@@ -1188,7 +1259,7 @@ func (s *Server) sendRelayCapabilities(sess *webtransport.Session, log *slog.Log
 			caps.Flags |= wire.CapStripedDVR
 		}
 	}
-	if publish && s.cfg.UplinkCarriers {
+	if carriers {
 		caps.Flags |= wire.CapUplinkCarriers | wire.CapKeyframeCarriers
 	}
 	if caps.Flags == 0 {
@@ -1289,7 +1360,7 @@ const maxConcurrentKeyframeStreams = 4
 // when the session's context is cancelled (AcceptUniStream errors). Any
 // stream whose ingest fails is reset; records a carrier delivered before
 // its error were forwarded.
-func (s *Server) acceptKeyframeStreams(ctx context.Context, sess *webtransport.Session, pub *hub.Publisher, log *slog.Logger) {
+func (s *Server) acceptKeyframeStreams(ctx context.Context, sess *webtransport.Session, pub *hub.Publisher, carriers bool, log *slog.Logger) {
 	sem := make(chan struct{}, maxConcurrentKeyframeStreams)
 	for {
 		stream, err := sess.AcceptUniStream(ctx)
@@ -1307,7 +1378,7 @@ func (s *Server) acceptKeyframeStreams(ctx context.Context, sess *webtransport.S
 		}
 		go func(st *webtransport.ReceiveStream) {
 			reset := func() { st.CancelRead(0) }
-			if s.cfg.UplinkCarriers {
+			if carriers {
 				// The edge pump's classification (edge_streams.go), so a
 				// publisher and a PoP's downlink read streams one way: the
 				// prologue (docs/75 D2) tells a carrier, which gives its slot
@@ -1424,6 +1495,25 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// R89 (docs/93 D22): a camera is watched only with a view ticket of its
+	// room. The hub says whether this broadcast is one (set when the hub was
+	// created, on an origin and on an edge), so a stream's subscribe never
+	// reaches this branch. Refused pre-upgrade with 403, every case alike: a
+	// browser cannot read the status anyway, and a removed participant
+	// redialling costs no session.
+	var cameraView *cameraViewer
+	if room, isCamera := s.registry.CameraRoom(id); isCamera {
+		v, err := s.admitCameraViewer(r.URL.Query(), room)
+		if err != nil {
+			s.metrics.Connection("subscribe", metrics.OutcomeUnauthorized)
+			s.log.Warn("camera subscribe rejected", "broadcast_key", s.broadcastKey(id),
+				"remote", r.RemoteAddr, "origin", r.Header.Get("Origin"), "err", err)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		cameraView = v
+	}
+
 	sess, err := s.wt.Upgrade(w, r)
 	if err != nil {
 		s.metrics.Connection("subscribe", metrics.OutcomeUpgradeFailed)
@@ -1432,6 +1522,17 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.trackSession(sess)()
+	if cameraView != nil {
+		// Findable before the re-check, so a revocation landing since the
+		// gate either sees this session or is seen by the check (the ban
+		// gate's TOCTOU rule).
+		defer s.trackCameraViewer(cameraView, sess)()
+		if !s.cameraViewerAllowed(cameraView) {
+			s.metrics.Connection("subscribe", metrics.OutcomeUnauthorized)
+			closeWithNotice(sess, wire.CloseCodeBroadcastEnded, cameraRevokedReason)
+			return
+		}
+	}
 
 	if hook := s.testHookPostUpgradeSubscribe.Load(); hook != nil {
 		(*hook)(id)

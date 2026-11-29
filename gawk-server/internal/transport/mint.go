@@ -25,13 +25,16 @@ import (
 // times, all before anything is announced. The returned id and pub are the
 // ones that won; ok false means the session was closed and the handler must
 // return.
-func (s *Server) claimMint(ctx context.Context, sess *webtransport.Session, id string, pub *hub.Publisher, log *slog.Logger) (string, *hub.Publisher, bool) {
+//
+// cameraRoom is set for a room camera (R89, docs/93 §5.2): the Lease is
+// created already naming the room, and a redraw mints another camera.
+func (s *Server) claimMint(ctx context.Context, sess *webtransport.Session, id string, pub *hub.Publisher, cameraRoom string, log *slog.Logger) (string, *hub.Publisher, bool) {
 	coord := s.clusterCoord()
 	if coord == nil {
 		return id, pub, true
 	}
 	for redraw := 0; ; redraw++ {
-		_, cerr := coord.Claim(ctx, id, false)
+		cerr := s.claimFresh(ctx, coord, id, cameraRoom)
 		if cerr == nil {
 			return id, pub, true
 		}
@@ -46,7 +49,7 @@ func (s *Server) claimMint(ctx context.Context, sess *webtransport.Session, id s
 			}
 			log.Info("minted broadcast ID is reserved for a PoP; redrawing", "broadcast_key", s.broadcastKey(id))
 			var err error
-			id, pub, err = s.registry.StartPublish("")
+			id, pub, err = s.startMint(cameraRoom)
 			if err != nil {
 				log.Warn("failed to start publish session on redraw", "err", err)
 				if errors.Is(err, hub.ErrMaxBroadcasts) {
@@ -70,4 +73,28 @@ func (s *Server) claimMint(ctx context.Context, sess *webtransport.Session, id s
 		}
 		return "", nil, false
 	}
+}
+
+// startMint mints a broadcast and claims its publisher slot: a stream, or
+// with cameraRoom a camera of that room, marked and ingest-capped from the
+// moment its hub exists (docs/93 D8).
+func (s *Server) startMint(cameraRoom string) (string, *hub.Publisher, error) {
+	if cameraRoom == "" {
+		return s.registry.StartPublish("")
+	}
+	return s.registry.StartCameraPublish(cameraRoom, s.cfg.CameraMaxBandwidthBytes)
+}
+
+// claimFresh creates a freshly minted ID's origin Lease.
+func (s *Server) claimFresh(ctx context.Context, coord ClusterCoordinator, id, cameraRoom string) error {
+	if cameraRoom == "" {
+		_, err := coord.Claim(ctx, id, false)
+		return err
+	}
+	cc, ok := coord.(cameraClaimer)
+	if !ok {
+		return errors.New("transport: the cluster coordinator cannot mark a camera's lease")
+	}
+	_, err := cc.ClaimCamera(ctx, id, cameraRoom)
+	return err
 }

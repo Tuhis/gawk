@@ -1,0 +1,153 @@
+package roomcluster
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/Tuhis/gawk/gawk-server/rooms"
+)
+
+// R89 (docs/93 D22): the deny-list lives in the Room CR's status, written
+// only by the home at its generation. An entry is dropped once its time has
+// passed or when it belongs to an earlier generation, and a participant's
+// newer denial replaces their older one.
+func TestDenyCameraViewerWritesAndPrunes(t *testing.T) {
+	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	clock := newFakeClock()
+	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
+	b := newTestStore(t, client, "pod-b", clock, func(o *Options) { o.RenewInterval = time.Hour })
+	ctx := context.Background()
+	// Not the home: nothing is written.
+	a.DenyCameraViewer("faces", 1, 4, clock.Now().Add(time.Minute))
+	if st := getRoom(t, client, "faces").Status; len(st.CameraDenied) != 0 {
+		t.Fatalf("a pod that is not the home wrote %+v", st.CameraDenied)
+	}
+	if _, err := a.Claim(ctx, "faces", false); err != nil {
+		t.Fatal(err)
+	}
+	now := clock.Now()
+	a.DenyCameraViewer("faces", 1, 4, now.Add(30*time.Second))
+	a.DenyCameraViewer("faces", 1, 5, now.Add(60*time.Second))
+	a.DenyCameraViewer("faces", 1, 4, now.Add(45*time.Second)) // replaces 4's entry
+	st := getRoom(t, client, "faces").Status
+	if len(st.CameraDenied) != 2 {
+		t.Fatalf("deny-list = %+v", st.CameraDenied)
+	}
+	if !st.Denies(1, 4, now.Add(40*time.Second)) || !st.Denies(1, 5, now) || st.Denies(1, 6, now) {
+		t.Fatalf("deny-list = %+v", st.CameraDenied)
+	}
+	// The same participant ID from another generation is someone else.
+	if st.Denies(2, 4, now) {
+		t.Fatal("an entry of generation 1 denies participant 4 of generation 2")
+	}
+	if st.Denies(1, 4, now.Add(45*time.Second)) {
+		t.Fatal("an entry denies past its time")
+	}
+	// The lease is still the home's: the write went through its fence.
+	if st.Lease == nil || st.Lease.Holder != "pod-a" || st.Lease.Generation != 1 {
+		t.Fatalf("lease after the writes = %+v", st.Lease)
+	}
+
+	// Expired entries go with the next write.
+	clock.Advance(50 * time.Second)
+	a.DenyCameraViewer("faces", 1, 7, clock.Now().Add(time.Minute))
+	st = getRoom(t, client, "faces").Status
+	if len(st.CameraDenied) != 2 || st.Denies(1, 4, clock.Now()) || !st.Denies(1, 5, clock.Now()) || !st.Denies(1, 7, clock.Now()) {
+		t.Fatalf("after pruning = %+v", st.CameraDenied)
+	}
+
+	// A new home drops the old generation's entries with its first write.
+	if _, err := b.Claim(ctx, "faces", true); err != nil {
+		t.Fatal(err)
+	}
+	a.DenyCameraViewer("faces", 1, 9, clock.Now().Add(time.Minute)) // the old home writes nothing
+	b.DenyCameraViewer("faces", 2, 1, clock.Now().Add(time.Minute))
+	st = getRoom(t, client, "faces").Status
+	if len(st.CameraDenied) != 1 || st.CameraDenied[0].Generation != 2 || st.CameraDenied[0].Participant != 1 {
+		t.Fatalf("after the home moved = %+v", st.CameraDenied)
+	}
+}
+
+// Every pod is told of every Room CR its informer delivers, and of a
+// deletion: that is how a pod that is not the home learns a room's camera
+// setting, its home generation and its deny-list. A static room's setting
+// reaches the registry on adoption and again when the spec changes.
+func TestInformerDispatchesRoomsAndCarriesTheCameraSetting(t *testing.T) {
+	withListWatchReflector(t)
+	cr := staticCR("faces", nil)
+	cr.Spec.Cameras = true
+	client := newFakeDynamic(t, roomObject(t, cr))
+	clock := newFakeClock()
+	var (
+		mu       sync.Mutex
+		observed []rooms.Room
+		deleted  []string
+	)
+	a := newTestStore(t, client, "pod-a", clock, func(o *Options) {
+		o.RenewInterval = time.Hour
+		o.OnRoomObserved = func(r *rooms.Room, gone bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			if gone {
+				deleted = append(deleted, r.Name)
+				return
+			}
+			observed = append(observed, *r.DeepCopy())
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runSynced(t, ctx, client, a.Store)
+	last := func() (rooms.Room, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(observed) == 0 {
+			return rooms.Room{}, false
+		}
+		return observed[len(observed)-1], true
+	}
+	waitFor(t, 5*time.Second, func() bool { r, ok := last(); return ok && r.Spec.Cameras }, "the first dispatch")
+	if a.Addr() != "pod-a:4433" {
+		t.Fatalf("Addr = %q", a.Addr())
+	}
+
+	if err := a.Adopt(ctx, "faces"); err != nil {
+		t.Fatal(err)
+	}
+	if ups, _, _ := a.reg.snapshot(); len(ups) != 1 || !ups[0].Cameras {
+		t.Fatalf("adopted definition = %+v, want cameras on", ups)
+	}
+	a.DenyCameraViewer("faces", 1, 3, clock.Now().Add(time.Minute))
+	waitFor(t, 5*time.Second, func() bool {
+		r, _ := last()
+		return r.Status.Denies(1, 3, clock.Now())
+	}, "the denial to be dispatched")
+
+	// The operator turns cameras off: the held room is refreshed without
+	// them, and the dispatch says so.
+	ri := client.Resource(rooms.GroupVersionResource).Namespace(testNamespace)
+	cur, _ := ri.Get(ctx, "faces", metav1.GetOptions{})
+	_ = unstructured.SetNestedField(cur.Object, false, "spec", "cameras")
+	if _, err := ri.Update(ctx, cur, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, func() bool { r, _ := last(); return !r.Spec.Cameras }, "the cameras-off dispatch")
+	waitFor(t, 5*time.Second, func() bool {
+		ups, _, _ := a.reg.snapshot()
+		return len(ups) == 2 && !ups[1].Cameras
+	}, "the held room to be refreshed without cameras")
+
+	if err := ri.Delete(ctx, "faces", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(deleted) == 1 && deleted[0] == "faces"
+	}, "the deletion dispatch")
+}

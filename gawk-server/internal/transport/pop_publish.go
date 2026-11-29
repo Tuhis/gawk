@@ -197,7 +197,7 @@ func (s *Server) handlePopPublish(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	go s.acceptKeyframeStreams(r.Context(), sess, pub, log)
+	go s.acceptKeyframeStreams(r.Context(), sess, pub, s.cfg.UplinkCarriers, log)
 	tsLimiter := newTimeSyncLimiter()
 	for {
 		dgram, err := sess.ReceiveDatagram(r.Context())

@@ -87,6 +87,9 @@ func (s *Server) terminate(broadcastID, why string) {
 	// every pod.
 	if reg := s.roomRegistry(); reg != nil {
 		reg.CloseVoiceOfBroadcast(broadcastID)
+		// R89 (docs/93 §5.2 step 7), for the same reason: a killed camera
+		// leaves its room's roster at once, and its owner gets no new one.
+		reg.CameraTerminated(broadcastID)
 	}
 	// An edge pod's "publisher" is its own upstream pull: stop it first, or
 	// the re-attach loop would rebuild the hub we are about to delete. Cheap

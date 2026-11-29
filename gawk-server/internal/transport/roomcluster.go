@@ -44,6 +44,16 @@ type RoomCluster interface {
 	Adopt(ctx context.Context, code string) error
 	// ReleaseAll releases this pod's room leases (the drain).
 	ReleaseAll(ctx context.Context)
+	// Lookup returns the room's CR from the informer cache (R89: a pod that
+	// is not the home reads the camera setting, the home's lease generation
+	// and the deny-list from it).
+	Lookup(code string) (*rooms.Room, bool)
+	// Addr is this pod's internal address, as its room leases advertise it.
+	Addr() string
+	// DenyCameraViewer writes a participant's camera denial to the room's
+	// CR status (docs/93 D22). Best-effort with retries; it may block on
+	// the API server, so call it off the caller's path.
+	DenyCameraViewer(code string, generation int64, participant uint16, until time.Time)
 }
 
 // roomClusterWiring is everything SetRoomCluster installs, published as one
@@ -55,6 +65,8 @@ type roomClusterWiring struct {
 	// vouch sends a PoP's vouched wall op to the wall's home pod (R74,
 	// room_link.go).
 	vouch roomVoucher
+	// camera sends one camera call to another pod (R89, camera.go).
+	camera cameraPoster
 }
 
 // roomProxyUpstream is one internal session to a room's home.
@@ -107,6 +119,7 @@ func (s *Server) SetRoomCluster(rc RoomCluster, podName string) {
 		podName: podName,
 		dial:    newRoomProxyDialer(s.cfg.InternalServerName, s.cfg.InternalPSK, nil),
 		vouch:   newRoomVoucher(s.cfg.InternalServerName, s.cfg.InternalPSK, nil),
+		camera:  newCameraPoster(s.cfg.InternalServerName, s.cfg.InternalPSK, nil),
 	})
 	prev := s.onDrain
 	s.onDrain = func() {

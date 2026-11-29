@@ -106,6 +106,12 @@ type Options struct {
 	// transport's keeper homes it "when its CR appears". Optional; must
 	// not block.
 	OnStaticVoiceRoom func(code string)
+	// OnRoomObserved fires for every Room CR the informer delivers, on
+	// every pod, and with deleted set when one goes (R89, docs/93 §5.2):
+	// the transport ends the camera sessions a pod holds for a room that
+	// ended, moved, turned cameras off or denied a participant. Optional;
+	// must not block.
+	OnRoomObserved func(r *rooms.Room, deleted bool)
 
 	// Test seams. Zero values mean production defaults.
 	LeaseDuration   time.Duration
@@ -564,6 +570,46 @@ func (s *Store) AttachmentsChanged(code string, list []rooms.Attachment) {
 	}
 }
 
+// Addr is this pod's dialable internal address, as its leases advertise it.
+func (s *Store) Addr() string { return s.opts.AdvertiseAddr }
+
+// maxCameraDenials bounds status.cameraDenied (the CRD's maxItems). Entries
+// live for one view-ticket lifetime, so a room would need this many
+// departures inside a minute to reach it; the oldest go first.
+const maxCameraDenials = 256
+
+// DenyCameraViewer records that every pod must refuse participant's camera
+// view tickets from home generation until until, and close the camera
+// viewer sessions they hold (R89, docs/93 D22). The write is the
+// instruction: each pod's informer delivers it (OnRoomObserved), and a pod
+// that starts later reads it from its informer's first list. Entries whose
+// time has passed, or that belong to an earlier generation, are dropped on
+// the way. Only the home at that generation writes (patchStatus's fence); a
+// home that lost the room has nothing to deny, since the new generation
+// refuses every ticket of the old one.
+func (s *Store) DenyCameraViewer(code string, generation int64, participant uint16, until time.Time) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+		now := s.now()
+		kept := st.CameraDenied[:0:0]
+		for _, d := range st.CameraDenied {
+			if d.Generation == generation && now.Before(d.Until.Time) &&
+				d.Participant != int(participant) {
+				kept = append(kept, d)
+			}
+		}
+		kept = append(kept, rooms.CameraDenial{Generation: generation, Participant: int(participant), Until: metav1.NewTime(until)})
+		if over := len(kept) - maxCameraDenials; over > 0 {
+			kept = kept[over:]
+		}
+		st.CameraDenied = kept
+	})
+	if err != nil && !errors.Is(err, errLost) && !errors.Is(err, ErrNotFound) {
+		s.opts.Log.Warn("camera denial write failed", "room_key", s.opts.Obfuscate(code), "err", err)
+	}
+}
+
 // patchStatus applies fn to the CR's status under the generation fence: a
 // pod that no longer holds the lease at the generation it believes writes
 // nothing (errLost). Conflicts are retried from a fresh Get.
@@ -712,7 +758,7 @@ func (s *Store) adopt(ctx context.Context, code string, voiceOnly bool) error {
 func (s *Store) staticDef(ctx context.Context, r *rooms.Room) (roomsrv.StaticRoom, error) {
 	def := roomsrv.StaticRoom{Code: r.Name, DisplayCode: r.Spec.DisplayCode, DisplayName: r.Spec.DisplayName,
 		MaxBroadcasts: r.Spec.MaxBroadcasts, MaxParticipants: r.Spec.MaxParticipants, Pop: r.Spec.Pop,
-		Mumble: r.Spec.Integrations.Mumble}
+		Mumble: r.Spec.Integrations.Mumble, Cameras: r.Spec.Cameras}
 	if r.Spec.Kind == rooms.KindDynamic || r.Spec.AttachSecretRef == nil {
 		return def, nil
 	}
@@ -960,6 +1006,9 @@ func (s *Store) observe(oldObj, obj any) {
 		s.opts.Log.Warn("room CR ignored", "err", err)
 		return
 	}
+	if s.opts.OnRoomObserved != nil {
+		s.opts.OnRoomObserved(r, false)
+	}
 	specChanged := false
 	if oldObj != nil {
 		if old, err := roomFrom(oldObj); err == nil {
@@ -1016,6 +1065,9 @@ func (s *Store) observeDelete(obj any) {
 	s.mu.Unlock()
 	if h != nil {
 		h.cancel()
+	}
+	if s.opts.OnRoomObserved != nil {
+		s.opts.OnRoomObserved(r, true)
 	}
 	s.opts.Registry.EndRoom(r.Name, wire.RoomEndReasonOperator)
 }
