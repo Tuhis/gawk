@@ -905,3 +905,42 @@ func TestCameraOptionDefaults(t *testing.T) {
 		t.Fatalf("MaxPerRoom = %d, the roster carries %d", o.MaxPerRoom, wire.MaxRoomCameras)
 	}
 }
+
+// A revocation written after the participant's last view ticket expired must
+// still be live when the other pods read it: they close open sessions only
+// while the entry is unexpired, and an open session is not re-checked when
+// its ticket lapses. So a viewer who stopped renewing and then left would
+// keep watching on every pod but the home.
+func TestCameraRevocationOutlivesAnExpiredTicket(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Unix(1_800_000_000, 0)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	f := newCamFixture(t, func(o *Options) { o.Now = clock })
+	p, c := f.joinCam(t, "idle")
+	p.HandleCommand(wire.RoomCommand{Kind: wire.RoomCommandCameraWatch})
+	nextEv(t, c, wire.RoomEventCameraViewTicket)
+	mu.Lock()
+	now = now.Add(10 * time.Minute)
+	mu.Unlock()
+	p.Leave()
+	revs := f.hooks.revocations()
+	if len(revs) != 1 {
+		t.Fatalf("revocations = %+v", revs)
+	}
+	if min := clock().Add(cameraRevocationLinger); revs[0].Until.Before(min) {
+		t.Fatalf("revocation lapses at %v, before %v: no other pod would act on it", revs[0].Until, min)
+	}
+
+	// The room's end is held to the same floor.
+	w, wc := f.joinCam(t, "watcher")
+	w.HandleCommand(wire.RoomCommand{Kind: wire.RoomCommandCameraWatch})
+	nextEv(t, wc, wire.RoomEventCameraViewTicket)
+	mu.Lock()
+	now = now.Add(10 * time.Minute)
+	mu.Unlock()
+	f.reg.EndRoom("faces", wire.RoomEndReasonOperator)
+	revs = f.hooks.revocations()
+	if last := revs[len(revs)-1]; last.Participant != 0 || last.Until.Before(clock().Add(cameraRevocationLinger)) {
+		t.Fatalf("room end revoked %+v", last)
+	}
+}

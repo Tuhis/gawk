@@ -97,6 +97,14 @@ type CameraRef struct {
 	Addr        string
 }
 
+// cameraRevocationLinger is the least time a revocation stays in force from
+// the moment it is made, whatever the revoked tickets' own expiry. Pods that
+// are not the room's home close sessions only for an unexpired entry, and
+// open sessions are not re-checked when their ticket lapses, so an entry
+// that was already expired when written would close nothing. It covers the
+// Room CR write, the informers' delivery and clock skew between pods.
+const cameraRevocationLinger = 30 * time.Second
+
 // CameraRevocation tells every pod to close the camera viewer sessions a
 // participant opened and to refuse their view tickets until Until (D22).
 // Participant 0 means everyone in the room: the room ended, moved, or had
@@ -249,7 +257,7 @@ func (r *Registry) closeCamerasLocked(rm *room) cameraEffects {
 		}
 	}
 	if len(cam.viewers) > 0 && cam.haveEpoch {
-		until := r.opts.Now()
+		until := r.opts.Now().Add(cameraRevocationLinger)
 		for _, exp := range cam.viewers {
 			if exp.After(until) {
 				until = exp
@@ -276,6 +284,12 @@ func (r *Registry) cameraParticipantGoneLocked(rm *room, pid uint16) cameraEffec
 	delete(cam.barred, pid)
 	if exp, ok := cam.viewers[pid]; ok {
 		delete(cam.viewers, pid)
+		// Never earlier than the linger: the other pods act on an entry
+		// only while it is unexpired, and a viewer whose last ticket has
+		// already lapsed may still hold open sessions there.
+		if floor := r.opts.Now().Add(cameraRevocationLinger); exp.Before(floor) {
+			exp = floor
+		}
 		fx.revs = append(fx.revs, CameraRevocation{Code: rm.code, Epoch: cam.epoch, Participant: pid, Until: exp})
 	}
 	return fx
