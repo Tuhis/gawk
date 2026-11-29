@@ -2859,6 +2859,32 @@ entries still describe code `gawk-pubsim` runs (now
   looks at a second one finds the code and no in-band notice, which is not
   what a browser saw. The camera tests start a reader per session before
   the thing that closes them (`watchClose`). (R89 CM2)
+- **A new optional event property turns the type's golden vector into an
+  example of it.** `TestContract` requires a vector to carry every property
+  its schema declares, so adding `kind` to the `broadcast.*` schemas made
+  the one vector of each a camera's. The vectors are shapes, not typical
+  events: a stream's event has no `kind` at all, and
+  `TestCameraEventsCarryTheKind` in the hub is what holds that.
+  ([docs/93](93-room-cameras.md) D12)
+- **On a `gawk-admin` event row, `kind` already means static or dynamic.**
+  `store.PayloadRoomKind` is the payload key `"kind"`, and the bus ingest
+  copies an event's `data.kind` there for every type. A camera's
+  `broadcast.*` row therefore has `kind: camera` in its payload, which only
+  room code reads. A flag's kind is stored under its own key,
+  `broadcastKind`, so the two never have to be told apart.
+  ([docs/93](93-room-cameras.md) D23)
+- **The portal switches cameras off by removing `spec.cameras`, not by
+  writing `false`.** A relay test that flips the field with an update to
+  `false` exercises a write nobody sends. The relay's cluster test applies
+  the portal's merge patch (`{"spec":{"cameras":null}}`), restated on both
+  sides because the modules share no test code.
+  ([docs/93](93-room-cameras.md) §9 CM7)
+- **A camera has no watch link, and a room's screening exemption does not
+  reach it.** `#/view/<id>` of a camera never plays (D22), so `gawk-admin`
+  omits `links.watch` for one rather than render a dead link; a moderator
+  joins the room. And the exemption of docs/71 D11 is over a room's
+  attachments, which a camera is not, so an exempt room's cameras are still
+  sampled. ([docs/93](93-room-cameras.md) D12, D23)
 
 **RNNoise in the browser (R80)**
 

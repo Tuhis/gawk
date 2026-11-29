@@ -460,3 +460,20 @@ from the design above, all immaterial:
   No native gate (D8).
 - The sanitizer returns `''` without a DOM (SSR/node), so its tests carry the
   `@vitest-environment jsdom` directive (as do `acceptance`/`TermsPage`).
+
+## 11. Revisions of the bundled text
+
+§7 is the text as R23 shipped it. The text in force is
+`gawk-app/src/features/terms/BundledTerms.tsx`; `BUNDLED_TERMS_VERSION` in
+`gawk-app/src/config.ts` is its version, and a change of version asks every
+broadcaster to accept again (D7).
+
+| Version | What changed |
+|---|---|
+| `2026-10-13` | Section 6 gained the automated-screening paragraph (R40, docs/71 D13). |
+| `2026-11-29` | Room cameras (R89, docs/93 §6): the introduction and Section 3 say what a camera in a room is and that everyone in the room sees it; Section 4 makes the person who turns a camera on responsible for everyone in its view and for their consent; Section 6 says cameras are screened as screens are, that the Operator looks at a flagged camera by joining its room, and that a camera may be flagged when nothing is wrong; Section 7 says camera pictures are not kept and that a picture of a person is personal data while it is relayed. |
+
+Like the rest of the text, the camera paragraphs are a template and not
+legal advice. A camera shows people, which makes the personal-data
+paragraphs matter more than they did for game streams: the caveat at the top
+of this document applies with more weight, not less.
