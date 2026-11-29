@@ -46,6 +46,9 @@ import {
   ROOM_COMMAND_VOICE_JOIN,
   ROOM_EVENT_COMMAND_REJECTED,
   ROOM_EVENT_ROOM_ENDING,
+  ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+  ROOM_EVENT_CAMERA_TICKET,
+  ROOM_EVENT_CAMERA_VIEW_TICKET,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
   ROOM_PROTOCOL_VERSION,
@@ -486,6 +489,17 @@ export class RoomSession {
       if (ev.kind === ROOM_EVENT_VOICE_ROSTER_UPDATED) {
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
         this.cb.onEvent(ev);
+        return;
+      }
+      // R89's three camera events (docs/93 §5.1) are out of sequence too. The
+      // app does not ask for ROOM_CAP_CAMERA yet, so a relay never sends them
+      // here; should one arrive, it changes nothing and occupies no number.
+      if (
+        ev.kind === ROOM_EVENT_CAMERA_TICKET ||
+        ev.kind === ROOM_EVENT_CAMERA_ROSTER_UPDATED ||
+        ev.kind === ROOM_EVENT_CAMERA_VIEW_TICKET
+      ) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
         return;
       }
       if (ev.seq <= this.lastSeq) return; // a duplicate/stale delta

@@ -1324,16 +1324,17 @@ function validateTelemetryEndpointUrl(url: string): void {
 // Parsers are strict in the house style (exact length, reserved bits zero)
 // EXCEPT for two deliberate forward-compatibility seams: an unknown
 // RoomEvent / RoomCommand kind throws RoomUnknownKindError (with the header
-// fields filled in) so a reader can skip the record — chat 0x40–0x4F and
-// voice 0x50–0x5F are the reserved sub-ranges — and the capability bitmaps
-// are the advertise/request mechanism for those later features.
+// fields filled in) so a reader can skip the record — chat 0x40–0x4F, voice
+// 0x50–0x5F and cameras 0x60–0x6F are the reserved sub-ranges — and the
+// capability bitmaps are the advertise/request mechanism for those later
+// features.
 //
 // Layouts, after the common Version ‖ Type prefix:
 //
 //   0x13 RoomHello (client → relay, once, first record on the stream):
 //     byte 2   uint8 protocol      ROOM_PROTOCOL_VERSION
 //     byte 3   uint8 clientKind    ROOM_CLIENT_*
-//     byte 4   uint8 wantCaps      ROOM_CAP_* bitmap; bits 2-7 reserved (0)
+//     byte 4   uint8 wantCaps      ROOM_CAP_* bitmap; bits 3-7 reserved (0)
 //     byte 5   uint8 nickLen       0..MAX_ROOM_NICKNAME_LEN
 //     bytes 6+ nickname            valid UTF-8
 //
@@ -1376,6 +1377,14 @@ function validateTelemetryEndpointUrl(url: string): void {
 //                          uint16 ticketLen + ticket (opaque here)
 //       VoiceRosterUpdated (R79): uint8 flags (ROOM_VOICE_ROSTER_FLAG_*),
 //                          uint16 count, then that many VoiceRosterEntry records
+//       CameraTicket (R89): uint8 nonceLen (CAMERA_NONCE_SIZE) + nonce,
+//                          uint16 ticketLen + publish ticket (opaque here)
+//       CameraRosterUpdated (R89): uint8 cameraCount, then that many
+//                          RoomCamera records, uint8 ownerCount, then that
+//                          many RoomStreamOwner records
+//       CameraViewTicket (R89): uint32 ttlMillis (how long the ticket stays
+//                          valid, counted from when the relay sent it; never
+//                          0), uint16 ticketLen + view ticket (opaque here)
 //
 //     VoiceRosterEntry record:
 //       uint32 session (Mumble session ID), uint8 kind (ROOM_VOICE_KIND_*),
@@ -1388,6 +1397,18 @@ function validateTelemetryEndpointUrl(url: string): void {
 //     VoiceTicket only to the one that asked for it). Older clients skip both
 //     as unknown kinds.
 //
+//     RoomCamera record (R89, docs/93 §5.1):
+//       uint16 participantId (whose camera), uint8 idLen + broadcast ID,
+//       uint8 flags (ROOM_CAMERA_FLAG_*)
+//     RoomStreamOwner record (R89, docs/93 D4):
+//       uint8 idLen + broadcast ID (an attachment's), uint16 participantId
+//       (who attached it)
+//
+//     The three camera events are OUT OF SEQUENCE in the same way and for
+//     the same reason: the roster goes only to participants that asked for
+//     ROOM_CAP_CAMERA, and each ticket only to the one that asked for it.
+//     Older clients skip all three as unknown kinds.
+//
 //   0x16 RoomCommand (client → relay):
 //     byte 2   uint8 kind          ROOM_COMMAND_* kind
 //     3+       payload by kind:
@@ -1397,6 +1418,10 @@ function validateTelemetryEndpointUrl(url: string): void {
 //       SetNickname: uint8 nickLen + nickname
 //       EndRoom, Resync: no payload
 //       VoiceJoin (R79): no payload
+//       CameraStart, CameraStop, CameraWatch (R89): no payload
+//       CameraAttach (R89): uint8 idLen + broadcast ID, uint8 tokenLen
+//                    (RESUME_TOKEN_SIZE) + resume token, uint8 nonceLen
+//                    (CAMERA_NONCE_SIZE) + the publish ticket's nonce
 //
 // Parsers never copy: a returned creatorToken / resumeToken is a subarray
 // view of the input record.
@@ -1434,6 +1459,19 @@ export const ROOM_KEY_SIZE = 6;
 // Byte length of a broadcast resume token as it appears inside a RoomCommand
 // Attach — the attach proof. 128 bits of HMAC-SHA256.
 export const RESUME_TOKEN_SIZE = 16;
+// R89 (docs/93 D7): the byte length of a camera publish ticket's nonce, as a
+// CameraTicket event carries it beside the ticket and a CameraAttach command
+// returns it — what ties the broadcast to the CameraStart that allowed it.
+export const CAMERA_NONCE_SIZE = 16;
+// Bounds the opaque ticket in a CameraTicket and a CameraViewTicket event, as
+// MAX_VOICE_TICKET_LEN bounds a voice ticket.
+export const MAX_CAMERA_TICKET_LEN = 512;
+// Bounds the cameras in one CameraRosterUpdated event: what its uint8 count
+// can say.
+export const MAX_ROOM_CAMERAS = 255;
+// Bounds the stream owners in one CameraRosterUpdated event: the uint8
+// attachment count of RoomState.
+export const MAX_ROOM_STREAM_OWNERS = 255;
 
 // Client kinds (RoomHello clientKind, Participant kind).
 export const ROOM_CLIENT_WEB_VIEWER = 0;
@@ -1446,9 +1484,20 @@ const ROOM_CLIENT_KIND_MAX = ROOM_CLIENT_NATIVE;
 // advertises ROOM_CAP_VOICE while it is voice-live on a relay with a bridge
 // configured, and a client that sets it in wantCaps receives the voice events
 // (VoiceRosterUpdated) and may send VoiceJoin.
+//
+// Cameras are R89 (docs/93 D3). Unlike voice's bit, ROOM_CAP_CAMERA was NOT
+// reserved in the mask before it shipped: every parser released before R89
+// (Go, TS, Rust and so iOS) rejects 0x04 in wantCaps and in caps. Two rules
+// carry the compatibility, and neither lives in this file:
+//   (a) a relay sets ROOM_CAP_CAMERA in a participant's RoomState caps only
+//       if the room has cameras AND that participant set it in wantCaps, so a
+//       client that cannot parse the bit never receives it;
+//   (b) a relay older than R89 closes the control session on a hello that
+//       carries the bit, so a client retries the hello once without it.
 export const ROOM_CAP_CHAT = 0x01;
 export const ROOM_CAP_VOICE = 0x02;
-const ROOM_CAP_MASK = ROOM_CAP_CHAT | ROOM_CAP_VOICE;
+export const ROOM_CAP_CAMERA = 0x04;
+const ROOM_CAP_MASK = ROOM_CAP_CHAT | ROOM_CAP_VOICE | ROOM_CAP_CAMERA;
 
 // RoomState flags.
 // Set for a dynamic room (clear: static).
@@ -1474,9 +1523,9 @@ export const ROOM_PARTICIPANT_FLAG_SPEAKING = 0x01;
 export const ROOM_PARTICIPANT_FLAG_STREAMING = 0x02;
 const ROOM_PARTICIPANT_FLAG_MASK = ROOM_PARTICIPANT_FLAG_SPEAKING | ROOM_PARTICIPANT_FLAG_STREAMING;
 
-// RoomEvent kinds. 0x40–0x4F (chat) is reserved and 0x50–0x5F is voice (R79
-// allocates 0x50 and 0x51); the parser throws RoomUnknownKindError for any
-// kind it does not know.
+// RoomEvent kinds. 0x40–0x4F (chat) is reserved, 0x50–0x5F is voice (R79
+// allocates 0x50 and 0x51) and 0x60–0x6F is cameras (R89 allocates 0x60 to
+// 0x62); the parser throws RoomUnknownKindError for any kind it does not know.
 export const ROOM_EVENT_PARTICIPANT_JOINED = 0x01;
 export const ROOM_EVENT_PARTICIPANT_LEFT = 0x02;
 export const ROOM_EVENT_PARTICIPANT_UPDATED = 0x03;
@@ -1494,6 +1543,19 @@ export const ROOM_EVENT_VOICE_TICKET = 0x50;
 // after every RoomState and on every change, only to participants that asked
 // for ROOM_CAP_VOICE. Out of sequence, like VoiceTicket.
 export const ROOM_EVENT_VOICE_ROSTER_UPDATED = 0x51;
+// R89 (docs/93 D7): answers one participant's CameraStart — the ticket that
+// opens CONNECT /publish?camera=<ticket>, and its nonce, which the participant
+// returns in CameraAttach. Out of sequence, like VoiceTicket.
+export const ROOM_EVENT_CAMERA_TICKET = 0x60;
+// R89 (docs/93 D3, D4): the room's camera roster and its stream owners. A
+// snapshot, replace never merge. Sent after every RoomState and on every
+// change to either list, only to participants that asked for
+// ROOM_CAP_CAMERA. Out of sequence.
+export const ROOM_EVENT_CAMERA_ROSTER_UPDATED = 0x61;
+// R89 (docs/93 D22): answers one participant's CameraWatch — the ticket that
+// opens /subscribe/<id>?camera=<ticket> for the room's cameras, and how long
+// it stays valid. Out of sequence.
+export const ROOM_EVENT_CAMERA_VIEW_TICKET = 0x62;
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
 export const ROOM_COMMAND_ATTACH = 0x01;
@@ -1505,6 +1567,25 @@ export const ROOM_COMMAND_RESYNC = 0x05;
 // or a CommandRejected: Unsupported when the room has no voice, Limit at the
 // room's voice-user cap, Unavailable while its Mumble channel is unreachable.
 export const ROOM_COMMAND_VOICE_JOIN = 0x50;
+// R89 (docs/93 D7): asks for a camera publish ticket. Answered by a
+// CameraTicket event, or a CommandRejected: Unsupported when the room has no
+// cameras, Forbidden without the attach grant, Limit at the room's camera
+// cap, Unavailable.
+export const ROOM_COMMAND_CAMERA_START = 0x60;
+// R89: puts the caller's camera broadcast on the roster — the minted
+// broadcast ID, its resume token as proof, and the nonce of the publish
+// ticket it was published with.
+export const ROOM_COMMAND_CAMERA_ATTACH = 0x61;
+// R89: removes the caller's camera from the roster.
+export const ROOM_COMMAND_CAMERA_STOP = 0x62;
+// R89 (docs/93 D22): asks for a view ticket. Answered by a CameraViewTicket
+// event, or a CommandRejected.
+export const ROOM_COMMAND_CAMERA_WATCH = 0x63;
+
+// RoomCamera flags (R89). Live is set while the camera's publisher session is
+// up; clear means the camera is in its publisher grace.
+export const ROOM_CAMERA_FLAG_LIVE = 0x01;
+const ROOM_CAMERA_FLAG_MASK = ROOM_CAMERA_FLAG_LIVE;
 
 // VoiceRosterUpdated flags. Available is set while the bridge watches the
 // room's Mumble channel; clear means voice is unavailable right now (the
@@ -1655,7 +1736,40 @@ export type RoomEvent =
       kind: typeof ROOM_EVENT_VOICE_ROSTER_UPDATED;
       voiceFlags: number; // ROOM_VOICE_ROSTER_FLAG_* bitmap
       voiceRoster: VoiceRosterEntry[];
+    }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_CAMERA_TICKET;
+      cameraNonce: Uint8Array; // exactly CAMERA_NONCE_SIZE bytes; a view on parse
+      cameraTicket: Uint8Array; // opaque; a view of the input record on parse
+    }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_CAMERA_ROSTER_UPDATED;
+      cameras: RoomCamera[];
+      streamOwners: RoomStreamOwner[];
+    }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_CAMERA_VIEW_TICKET;
+      cameraViewTicket: Uint8Array; // opaque; a view of the input record on parse
+      // How long the ticket stays valid, in milliseconds from when the relay
+      // sent it. uint32, never 0.
+      cameraViewTtlMillis: number;
     };
+
+// One camera on a room's camera roster (CameraRosterUpdated).
+export interface RoomCamera {
+  participantId: number; // uint16: whose camera
+  broadcastId: string;
+  live: boolean;
+}
+
+// Which participant attached one of the room's attachments (docs/93 D4).
+export interface RoomStreamOwner {
+  broadcastId: string; // an attachment's
+  participantId: number; // uint16
+}
 
 // One person in a room's Mumble channel (VoiceRosterUpdated).
 export interface VoiceRosterEntry {
@@ -1678,7 +1792,16 @@ export type RoomCommand =
   | { kind: typeof ROOM_COMMAND_SET_NICKNAME; nickname: string }
   | { kind: typeof ROOM_COMMAND_END_ROOM }
   | { kind: typeof ROOM_COMMAND_RESYNC }
-  | { kind: typeof ROOM_COMMAND_VOICE_JOIN };
+  | { kind: typeof ROOM_COMMAND_VOICE_JOIN }
+  | { kind: typeof ROOM_COMMAND_CAMERA_START }
+  | {
+      kind: typeof ROOM_COMMAND_CAMERA_ATTACH;
+      broadcastId: string;
+      resumeToken: Uint8Array; // the attach proof, exactly RESUME_TOKEN_SIZE bytes
+      cameraNonce: Uint8Array; // the publish ticket's nonce, exactly CAMERA_NONCE_SIZE bytes
+    }
+  | { kind: typeof ROOM_COMMAND_CAMERA_STOP }
+  | { kind: typeof ROOM_COMMAND_CAMERA_WATCH };
 
 // --- record framing ---------------------------------------------------------
 
@@ -2170,6 +2293,44 @@ export function encodeRoomEvent(e: RoomEvent): Uint8Array<ArrayBuffer> {
       w.u16(e.voiceRoster.length);
       for (const v of e.voiceRoster) w.voiceRosterEntry(v);
       break;
+    case ROOM_EVENT_CAMERA_TICKET:
+      if (e.cameraNonce.length !== CAMERA_NONCE_SIZE) {
+        w.fail(`camera nonce ${e.cameraNonce.length} bytes, want ${CAMERA_NONCE_SIZE}`);
+      }
+      if (e.cameraTicket.length === 0 || e.cameraTicket.length > MAX_CAMERA_TICKET_LEN) {
+        w.fail(`camera ticket ${e.cameraTicket.length} bytes, want 1-${MAX_CAMERA_TICKET_LEN}`);
+      }
+      w.u8(e.cameraNonce.length);
+      w.raw(e.cameraNonce);
+      w.u16(e.cameraTicket.length);
+      w.raw(e.cameraTicket);
+      break;
+    case ROOM_EVENT_CAMERA_ROSTER_UPDATED:
+      if (e.cameras.length > MAX_ROOM_CAMERAS) w.fail(`${e.cameras.length} cameras, max ${MAX_ROOM_CAMERAS}`);
+      if (e.streamOwners.length > MAX_ROOM_STREAM_OWNERS) {
+        w.fail(`${e.streamOwners.length} stream owners, max ${MAX_ROOM_STREAM_OWNERS}`);
+      }
+      w.u8(e.cameras.length);
+      for (const c of e.cameras) {
+        w.u16(c.participantId);
+        w.broadcastId(c.broadcastId);
+        w.u8(c.live ? ROOM_CAMERA_FLAG_LIVE : 0);
+      }
+      w.u8(e.streamOwners.length);
+      for (const o of e.streamOwners) {
+        w.broadcastId(o.broadcastId);
+        w.u16(o.participantId);
+      }
+      break;
+    case ROOM_EVENT_CAMERA_VIEW_TICKET:
+      if (e.cameraViewTtlMillis === 0) w.fail('camera view ticket ttl 0');
+      if (e.cameraViewTicket.length === 0 || e.cameraViewTicket.length > MAX_CAMERA_TICKET_LEN) {
+        w.fail(`camera view ticket ${e.cameraViewTicket.length} bytes, want 1-${MAX_CAMERA_TICKET_LEN}`);
+      }
+      w.u32(e.cameraViewTtlMillis);
+      w.u16(e.cameraViewTicket.length);
+      w.raw(e.cameraViewTicket);
+      break;
     default:
       throw new RoomUnknownKindError('event', kind, seq);
   }
@@ -2179,7 +2340,7 @@ export function encodeRoomEvent(e: RoomEvent): Uint8Array<ArrayBuffer> {
   return w.finish();
 }
 
-// An unknown kind (including the reserved chat/voice ranges) throws
+// An unknown kind (including the reserved chat/voice/camera ranges) throws
 // RoomUnknownKindError with seq and kind filled in, so a reader can skip it
 // without losing its place in the sequence.
 export function parseRoomEvent(msg: Uint8Array): RoomEvent {
@@ -2240,6 +2401,45 @@ export function parseRoomEvent(msg: Uint8Array): RoomEvent {
       e = { seq, kind, voiceFlags, voiceRoster };
       break;
     }
+    case ROOM_EVENT_CAMERA_TICKET: {
+      const cameraNonce = r.bytes8('camera nonce', CAMERA_NONCE_SIZE);
+      if (cameraNonce.length !== CAMERA_NONCE_SIZE) {
+        throw new WireError(`invalid room event: camera nonce ${cameraNonce.length} bytes, want ${CAMERA_NONCE_SIZE}`);
+      }
+      const cameraTicket = r.bytes16('camera ticket', MAX_CAMERA_TICKET_LEN);
+      if (cameraTicket.length === 0) throw new WireError('invalid room event: empty camera ticket');
+      e = { seq, kind, cameraNonce, cameraTicket };
+      break;
+    }
+    case ROOM_EVENT_CAMERA_ROSTER_UPDATED: {
+      const cameras: RoomCamera[] = [];
+      const n = r.u8();
+      for (let i = 0; i < n; i++) {
+        const participantId = r.u16();
+        const broadcastId = r.broadcastId();
+        const flags = r.u8();
+        if ((flags & ~ROOM_CAMERA_FLAG_MASK) !== 0) {
+          throw new WireError(`invalid room event: reserved camera flag bits set (0x${flags.toString(16)})`);
+        }
+        cameras.push({ participantId, broadcastId, live: (flags & ROOM_CAMERA_FLAG_LIVE) !== 0 });
+      }
+      const streamOwners: RoomStreamOwner[] = [];
+      const m = r.u8();
+      for (let i = 0; i < m; i++) {
+        const broadcastId = r.broadcastId();
+        streamOwners.push({ broadcastId, participantId: r.u16() });
+      }
+      e = { seq, kind, cameras, streamOwners };
+      break;
+    }
+    case ROOM_EVENT_CAMERA_VIEW_TICKET: {
+      const cameraViewTtlMillis = r.u32();
+      if (cameraViewTtlMillis === 0) throw new WireError('invalid room event: camera view ticket ttl 0');
+      const cameraViewTicket = r.bytes16('camera view ticket', MAX_CAMERA_TICKET_LEN);
+      if (cameraViewTicket.length === 0) throw new WireError('invalid room event: empty camera view ticket');
+      e = { seq, kind, cameraViewTicket, cameraViewTtlMillis };
+      break;
+    }
     default:
       throw new RoomUnknownKindError('event', kind, seq);
   }
@@ -2269,9 +2469,25 @@ export function encodeRoomCommand(c: RoomCommand): Uint8Array<ArrayBuffer> {
     case ROOM_COMMAND_SET_NICKNAME:
       w.str8(c.nickname, MAX_ROOM_NICKNAME_LEN, 'nickname');
       break;
+    case ROOM_COMMAND_CAMERA_ATTACH:
+      if (c.resumeToken.length !== RESUME_TOKEN_SIZE) {
+        w.fail(`resume token ${c.resumeToken.length} bytes, want ${RESUME_TOKEN_SIZE}`);
+      }
+      if (c.cameraNonce.length !== CAMERA_NONCE_SIZE) {
+        w.fail(`camera nonce ${c.cameraNonce.length} bytes, want ${CAMERA_NONCE_SIZE}`);
+      }
+      w.broadcastId(c.broadcastId);
+      w.u8(c.resumeToken.length);
+      w.raw(c.resumeToken);
+      w.u8(c.cameraNonce.length);
+      w.raw(c.cameraNonce);
+      break;
     case ROOM_COMMAND_END_ROOM:
     case ROOM_COMMAND_RESYNC:
     case ROOM_COMMAND_VOICE_JOIN:
+    case ROOM_COMMAND_CAMERA_START:
+    case ROOM_COMMAND_CAMERA_STOP:
+    case ROOM_COMMAND_CAMERA_WATCH:
       break; // no payload
     default:
       throw new RoomUnknownKindError('command', kind);
@@ -2280,7 +2496,8 @@ export function encodeRoomCommand(c: RoomCommand): Uint8Array<ArrayBuffer> {
 }
 
 // An unknown kind throws RoomUnknownKindError with kind filled in, so the
-// relay can answer ROOM_REJECT_UNSUPPORTED. resumeToken is a view of msg.
+// relay can answer ROOM_REJECT_UNSUPPORTED. resumeToken and cameraNonce are
+// views of msg.
 export function parseRoomCommand(msg: Uint8Array): RoomCommand {
   checkRoomPrefix(msg, TYPE_ROOM_COMMAND, 3, 'room command');
   const r = new RoomReader(msg, 'room command');
@@ -2302,9 +2519,25 @@ export function parseRoomCommand(msg: Uint8Array): RoomCommand {
     case ROOM_COMMAND_SET_NICKNAME:
       c = { kind, nickname: r.str8('nickname', MAX_ROOM_NICKNAME_LEN) };
       break;
+    case ROOM_COMMAND_CAMERA_ATTACH: {
+      const broadcastId = r.broadcastId();
+      const resumeToken = r.bytes8('resume token', RESUME_TOKEN_SIZE);
+      if (resumeToken.length !== RESUME_TOKEN_SIZE) {
+        throw new WireError(`invalid room command: resume token ${resumeToken.length} bytes, want ${RESUME_TOKEN_SIZE}`);
+      }
+      const cameraNonce = r.bytes8('camera nonce', CAMERA_NONCE_SIZE);
+      if (cameraNonce.length !== CAMERA_NONCE_SIZE) {
+        throw new WireError(`invalid room command: camera nonce ${cameraNonce.length} bytes, want ${CAMERA_NONCE_SIZE}`);
+      }
+      c = { kind, broadcastId, resumeToken, cameraNonce };
+      break;
+    }
     case ROOM_COMMAND_END_ROOM:
     case ROOM_COMMAND_RESYNC:
     case ROOM_COMMAND_VOICE_JOIN:
+    case ROOM_COMMAND_CAMERA_START:
+    case ROOM_COMMAND_CAMERA_STOP:
+    case ROOM_COMMAND_CAMERA_WATCH:
       c = { kind };
       break;
     default:

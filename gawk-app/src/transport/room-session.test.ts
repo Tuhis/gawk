@@ -9,6 +9,9 @@ import {
   CLOSE_CODE_ROOM_ENDED,
   CLOSE_CODE_SERVER_DRAINING,
   ROOM_CAP_VOICE,
+  ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+  ROOM_EVENT_CAMERA_TICKET,
+  ROOM_EVENT_CAMERA_VIEW_TICKET,
   ROOM_COMMAND_VOICE_JOIN,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
@@ -797,6 +800,45 @@ describe('RoomSession voice', () => {
       ROOM_EVENT_VOICE_ROSTER_UPDATED,
     ]);
     expect(tickets).toEqual([['https://b/voice', new Uint8Array([1, 2])]]);
+    expect(commandsOf(wt).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);
+    s.stop();
+  });
+
+  // R89 CM1 (docs/93 §5.1): the wire knows the camera events, the app does
+  // not ask for ROOM_CAP_CAMERA yet. Should a relay send them anyway, they
+  // are out of sequence like the voice events: nothing is delivered, the seq
+  // does not move, and the next delta is in sequence.
+  it('camera events are out of sequence and change nothing while the app does not ask for cameras', async () => {
+    const { s, wt, events } = await connectedVoice(true);
+    expect(parseRoomHello(wt.written[0]).wantCaps).toBe(ROOM_CAP_VOICE);
+    wt.push(encodeRoomState(baseState({ seq: 10, caps: ROOM_CAP_VOICE })));
+    wt.push(
+      encodeRoomEvent({
+        seq: 10,
+        kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+        cameras: [{ participantId: 2, broadcastId: 'AB2CD3', live: true }],
+        streamOwners: [],
+      }),
+    );
+    wt.push(
+      encodeRoomEvent({
+        seq: 10,
+        kind: ROOM_EVENT_CAMERA_TICKET,
+        cameraNonce: new Uint8Array(16),
+        cameraTicket: new Uint8Array([1]),
+      }),
+    );
+    wt.push(
+      encodeRoomEvent({
+        seq: 10,
+        kind: ROOM_EVENT_CAMERA_VIEW_TICKET,
+        cameraViewTicket: new Uint8Array([1]),
+        cameraViewTtlMillis: 60000,
+      }),
+    );
+    wt.push(encodeRoomEvent(joined(11, 3)));
+    await flush();
+    expect(events.map((e) => e.kind)).toEqual([ROOM_EVENT_PARTICIPANT_JOINED]);
     expect(commandsOf(wt).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);
     s.stop();
   });
