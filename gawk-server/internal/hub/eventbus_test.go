@@ -164,8 +164,8 @@ func TestStallTransitionsReachTheBus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.busStalled(id, true)
-	r.busStalled(id, false)
+	r.busStalled(id, "", true)
+	r.busStalled(id, "", false)
 	if got := rec.types(); !equalTypes(got[1:], []string{"broadcast.publisher_away", "broadcast.publisher_back"}) {
 		t.Errorf("stall events = %v", got)
 	}

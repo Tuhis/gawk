@@ -12,6 +12,7 @@
     "broadcastKey": "3f9a1c2b4d5e",
     "role": "origin",
     "startedAt": "2026-09-17T12:00:00Z",
-    "pop": "assembly-2026"
+    "pop": "assembly-2026",
+    "kind": "camera"
   }
 }

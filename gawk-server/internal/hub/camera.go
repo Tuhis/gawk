@@ -18,7 +18,10 @@ import (
 // The hub knows nothing else about rooms: who may watch is the transport's
 // and the room registry's business.
 
-// KindCamera is Stats.Kind and the admin row's kind for a camera (D12).
+// KindCamera is Stats.Kind, the admin row's kind, the bus events' kind and the
+// screening route's kind for a camera (D12, D23). One word everywhere: the
+// events and screening contracts spell it themselves, and
+// TestCameraKindIsOneWord holds the three equal.
 const KindCamera = "camera"
 
 // StartCameraPublish is StartPublish("") for a camera of room: it mints an
@@ -46,7 +49,7 @@ func (r *Registry) StartCameraPublish(room string, ingestBytesPerSec int64) (str
 		return "", nil, err
 	}
 	r.setRoleLocked(b, false)
-	r.busStarted(id)
+	r.busStarted(id, KindCamera)
 	return id, pub, nil
 }
 

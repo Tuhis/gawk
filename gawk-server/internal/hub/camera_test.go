@@ -1,8 +1,13 @@
 package hub
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/Tuhis/gawk/gawk-server/events"
+	"github.com/Tuhis/gawk/gawk-server/screening"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -143,5 +148,119 @@ func TestCameraIngestCap(t *testing.T) {
 	}
 	if st := r.Stats().Broadcasts[r.ObfuscateID(sid)]; st.IngestCapDroppedBytes != 0 || st.BadDatagrams != 5 {
 		t.Fatalf("a stream was capped: %+v", st)
+	}
+}
+
+// R89 CM7 (docs/93 D12, OD20): a camera's start and stop are bus events like
+// any broadcast's, and every one of them says it is a camera, so a consumer
+// that announces streams can skip them without remembering the start. A
+// stream's events carry no kind, which is what they carried before R89.
+func TestCameraEventsCarryTheKind(t *testing.T) {
+	rec := &busRecorder{}
+	r := NewRegistry(discardLog, Options{OnEvent: rec.hook})
+	camID, _, err := r.StartCameraPublish("faces", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamID, _, err := r.StartPublish("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.PumpViewerCounts(time.Now())
+	// The room's home ends a camera with StopBroadcast; the stream is killed.
+	if !r.StopBroadcast(camID) {
+		t.Fatal("StopBroadcast did not remove the camera")
+	}
+	if !r.TerminateBroadcast(streamID, uint32(wire.CloseCodeTerminatedByOperator), "x") {
+		t.Fatal("terminate did not remove the stream")
+	}
+
+	kinds := map[string]map[string]string{} // type → subject → kind
+	note := func(typ, subject, kind string) {
+		if kinds[typ] == nil {
+			kinds[typ] = map[string]string{}
+		}
+		kinds[typ][subject] = kind
+	}
+	rec.mu.Lock()
+	for _, ev := range rec.evs {
+		switch d := ev.Data.(type) {
+		case events.BroadcastStartedData:
+			note(ev.Type, ev.Subject, d.Kind)
+		case events.BroadcastEndedData:
+			note(ev.Type, ev.Subject, d.Kind)
+		case events.BroadcastViewersData:
+			note(ev.Type, ev.Subject, d.Kind)
+		}
+		// docs/52 D4 and CLAUDE.md: no event names a publisher address. The
+		// data types have no field that could; this holds the marshalled
+		// form to it for a camera too.
+		raw, err := json.Marshal(ev.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, banned := range []string{"publisherIp", "publisherIP", "remoteAddr", "\"ip\""} {
+			if strings.Contains(string(raw), banned) {
+				t.Fatalf("%s carries %s: %s", ev.Type, banned, raw)
+			}
+		}
+	}
+	rec.mu.Unlock()
+	for _, typ := range []string{events.TypeBroadcastStarted, events.TypeBroadcastViewers, events.TypeBroadcastEnded} {
+		if got, ok := kinds[typ][camID]; !ok || got != events.BroadcastKindCamera {
+			t.Errorf("%s for the camera: kind %q (present %v), want %q", typ, got, ok, events.BroadcastKindCamera)
+		}
+		if got, ok := kinds[typ][streamID]; !ok || got != "" {
+			t.Errorf("%s for the stream: kind %q (present %v), want none", typ, got, ok)
+		}
+	}
+	ended := rec.only(events.TypeBroadcastEnded)
+	for _, ev := range ended {
+		d := ev.Data.(events.BroadcastEndedData)
+		if ev.Subject == camID && d.Reason != events.BroadcastEndedStopped {
+			t.Errorf("a camera ended by its room: reason %q, want stopped", d.Reason)
+		}
+	}
+	// A stream's event marshals without the property at all.
+	raw, _ := json.Marshal(events.BroadcastStartedData{BroadcastKey: "k", Role: events.RoleOrigin})
+	if strings.Contains(string(raw), "kind") {
+		t.Fatalf("a stream's broadcast.started carries a kind: %s", raw)
+	}
+}
+
+// The camera's kind is one word in the three contracts that carry it: the
+// hub's label (/statusz, the admin row), the events' data and the screening
+// route. They are separate packages on purpose; this holds them equal.
+func TestCameraKindIsOneWord(t *testing.T) {
+	for contract, word := range map[string]string{
+		"events": events.BroadcastKindCamera, "screening": screening.KindCamera,
+	} {
+		if word != KindCamera {
+			t.Errorf("%s spells the camera kind %q, the hub %q", contract, word, KindCamera)
+		}
+	}
+}
+
+// The screening read of a camera says so, and a stream's does not (D23).
+func TestScreeningKeyframeCarriesTheKind(t *testing.T) {
+	r := NewRegistry(discardLog, Options{})
+	camID, camPub, err := r.StartCameraPublish("faces", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer camPub.Close()
+	streamID, streamPub, err := r.StartPublish("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer streamPub.Close()
+	for _, p := range []*Publisher{camPub, streamPub} {
+		ingestKeyframe(t, p, keyframeMsg(t, 7, "avc1.42E02A", "idr-payload"))
+	}
+	if f, ok := r.ScreeningKeyframe(camID); !ok || f.Kind != KindCamera {
+		t.Fatalf("camera keyframe: kind %q, found %v", f.Kind, ok)
+	}
+	if f, ok := r.ScreeningKeyframe(streamID); !ok || f.Kind != "" {
+		t.Fatalf("stream keyframe: kind %q, found %v", f.Kind, ok)
 	}
 }

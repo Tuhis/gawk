@@ -22,6 +22,8 @@ type ScreeningFrame struct {
 	// Codec is the hub's probed codec family (mediaprobe.Codec*), empty when
 	// no config has been probed for this session yet.
 	Codec string
+	// Kind is KindCamera for a room camera, "" for a stream (docs/93 D23).
+	Kind string
 }
 
 // ScreeningKeyframe returns the broadcast's cached keyframe, or false when
@@ -46,5 +48,6 @@ func (r *Registry) ScreeningKeyframe(id string) (ScreeningFrame, bool) {
 		FrameID:        b.cachedKeyframeID,
 		PublisherEpoch: b.publisherEpoch,
 		Codec:          b.codec,
+		Kind:           cameraKind(b),
 	}, true
 }

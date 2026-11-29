@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/quic-go/webtransport-go"
 
@@ -44,23 +44,35 @@ func staticCameraRoomObject(t *testing.T, name string, cameras bool) *unstructur
 // setRoomCameras rewrites a CR's spec.cameras, as an operator's edit would.
 func (f *roomFleet) setRoomCameras(t *testing.T, ctx context.Context, name string, on bool) {
 	t.Helper()
+	// The write gawk-admin's room form makes (kube.RoomClient.SetCameras,
+	// docs/93 D25): a JSON merge patch that sets spec.cameras to true, or to
+	// null, which REMOVES the key. Restated here byte for byte, as gawk-admin's
+	// TestRoomClientCameras pins it on its side, because the two modules share
+	// no test code: what this test proves the relay does, it does on the
+	// portal's own write, not on a `cameras: false` nobody sends.
+	patch := portalCamerasOffPatch
+	if on {
+		patch = portalCamerasOnPatch
+	}
 	res := f.client.Resource(rooms.GroupVersionResource).Namespace("gawk")
-	for {
-		u, err := res.Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := unstructured.SetNestedField(u.Object, on, "spec", "cameras"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err = res.Update(ctx, u, metav1.UpdateOptions{}); err == nil {
-			return
-		}
-		if !apierrors.IsConflict(err) {
-			t.Fatal(err)
-		}
+	if _, err := res.Patch(ctx, name, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	u, err := res.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, present, _ := unstructured.NestedBool(u.Object, "spec", "cameras")
+	if got != on || present != on {
+		t.Fatalf("after the portal's patch spec.cameras is %v (present %v), want %v and present only when on", got, present, on)
 	}
 }
+
+// The portal's two camera writes (gawk-admin/internal/kube.SetCameras).
+const (
+	portalCamerasOnPatch  = `{"spec":{"cameras":true}}`
+	portalCamerasOffPatch = `{"spec":{"cameras":null}}`
+)
 
 // awaitRoomOn waits until every pod's informer shows the room homed on
 // holder at generation gen.

@@ -21,6 +21,9 @@
     "pop": {
       "$ref": "common.json#/$defs/popName"
     },
+    "kind": {
+      "$ref": "common.json#/$defs/broadcastKind"
+    },
     "summary": {
       "$ref": "common.json#/$defs/summary"
     },

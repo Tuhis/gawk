@@ -1021,7 +1021,7 @@ func (r *Registry) StartPublish(id string) (string, *Publisher, error) {
 	// A real publisher claim makes (or re-makes) this hub the origin — a
 	// prior demote-to-edge is over when the broadcaster comes home.
 	r.setRoleLocked(b, false)
-	r.busStarted(id)
+	r.busStarted(id, cameraKind(b))
 	return id, pub, nil
 }
 
@@ -1081,7 +1081,7 @@ func (r *Registry) ResumePublish(id string) (string, *Publisher, error) {
 	}
 	// The broadcaster re-homed onto this pod: origin again.
 	r.setRoleLocked(b, false)
-	r.busStarted(normID)
+	r.busStarted(normID, cameraKind(b))
 	return normID, pub, nil
 }
 
@@ -1265,8 +1265,8 @@ func (r *Registry) SweepStalledPublishers(now time.Time) {
 		silent time.Duration
 	}
 	type transition struct {
-		id      string
-		stalled bool
+		id, kind string
+		stalled  bool
 	}
 	var kicks []kick
 	var transitions []transition
@@ -1275,7 +1275,7 @@ func (r *Registry) SweepStalledPublishers(now time.Time) {
 		stalled := b.stalledLocked(now)
 		if stalled != b.stalledReported && !b.edge {
 			b.stalledReported = stalled
-			transitions = append(transitions, transition{id: id, stalled: stalled})
+			transitions = append(transitions, transition{id: id, kind: cameraKind(b), stalled: stalled})
 		}
 		if !stalled {
 			b.stalledSince = time.Time{}
@@ -1303,7 +1303,7 @@ func (r *Registry) SweepStalledPublishers(now time.Time) {
 	// The same transitions onto the bus, so away/back cannot flap on the bus
 	// without flapping in the fleet.
 	for _, tr := range transitions {
-		r.busStalled(tr.id, tr.stalled)
+		r.busStalled(tr.id, tr.kind, tr.stalled)
 	}
 	for _, k := range kicks {
 		reason := fmt.Sprintf("no datagrams from the publisher for %s", k.silent)
@@ -1545,9 +1545,9 @@ func (r *Registry) TakeOverPublish(id string) (string, *Publisher, error) {
 	// Two bus facts in order — ended (replaced), then started — so a
 	// consumer can tell a takeover from a duplicate "started".
 	if superseded {
-		r.busEnded(normID, events.BroadcastEndedReplaced)
+		r.busEnded(normID, cameraKind(b), events.BroadcastEndedReplaced)
 	}
-	r.busStarted(normID)
+	r.busStarted(normID, cameraKind(b))
 
 	if deposed != nil {
 		b.log.Info("active publisher superseded by token-bearing claim")
@@ -1623,12 +1623,12 @@ func (r *Registry) PumpViewerCounts(now time.Time) {
 		// The bus publisher coalesces both, so this is cheap on every tick.
 		local := b.externalHumansLocked()
 		if b.edge {
-			r.busViewers(b.id, local, 0, true)
+			r.busViewers(b.id, cameraKind(b), local, 0, true)
 			continue
 		}
 		g := b.globalViewersLocked()
 		b.peakViewers = max(b.peakViewers, g)
-		r.busViewers(b.id, local, int(g), false)
+		r.busViewers(b.id, cameraKind(b), local, int(g), false)
 		if b.viewerCountEverEmitted && g == b.lastViewerCount &&
 			now.Sub(b.lastViewerCountEmitAt) < ViewerCountKeepalive {
 			continue
@@ -2458,7 +2458,7 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 		case uint32(wire.CloseCodeBroadcasterStopped):
 			busReason = events.BroadcastEndedStopped
 		}
-		r.busEnded(id, busReason)
+		r.busEnded(id, cameraKind(b), busReason)
 	}
 	return true
 }

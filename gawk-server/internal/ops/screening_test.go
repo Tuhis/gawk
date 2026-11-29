@@ -302,3 +302,48 @@ func TestScreeningRouteNotFoundAndNewSession(t *testing.T) {
 		t.Fatalf("the new session kept ETag %s", oldTag)
 	}
 }
+
+// R89 CM7 (docs/93 D23): the route says a camera is a camera, on the 200 and
+// on the 304, and says nothing for a stream — which is exactly what a relay
+// older than R89 sends, so a sampler reads both the same way.
+func TestScreeningRouteSaysACameraIsACamera(t *testing.T) {
+	h, r := screeningHandler(t, screeningToken, nil)
+	fx := keyframeFixtures(t)["VP9"]
+	camID, camPub, err := r.StartCameraPublish("faces", 0)
+	if err != nil {
+		t.Fatalf("StartCameraPublish: %v", err)
+	}
+	defer camPub.Close()
+	streamID, streamPub, err := r.StartPublish("")
+	if err != nil {
+		t.Fatalf("StartPublish: %v", err)
+	}
+	defer streamPub.Close()
+	for _, p := range []*hub.Publisher{camPub, streamPub} {
+		if err := p.IngestKeyframeStream(bytes.NewReader(fx.msg)); err != nil {
+			t.Fatalf("IngestKeyframeStream: %v", err)
+		}
+	}
+
+	cam := getWith(h, keyframePath(camID), screeningToken, "")
+	if cam.Code != http.StatusOK || cam.Header().Get(screening.HeaderKind) != screening.KindCamera {
+		t.Fatalf("camera: status %d, %s = %q, want 200 and %q", cam.Code, screening.HeaderKind,
+			cam.Header().Get(screening.HeaderKind), screening.KindCamera)
+	}
+	// The same bytes a stream's sample is: the kind labels, it changes nothing
+	// about what is served.
+	if !bytes.Equal(cam.Body.Bytes(), fx.msg) {
+		t.Fatal("a camera's keyframe is not the StreamFrame verbatim")
+	}
+	nm := getWith(h, keyframePath(camID), screeningToken, cam.Header().Get("ETag"))
+	if nm.Code != http.StatusNotModified || nm.Header().Get(screening.HeaderKind) != screening.KindCamera {
+		t.Fatalf("camera 304: status %d, %s = %q", nm.Code, screening.HeaderKind, nm.Header().Get(screening.HeaderKind))
+	}
+	stream := getWith(h, keyframePath(streamID), screeningToken, "")
+	if stream.Code != http.StatusOK {
+		t.Fatalf("stream: status %d", stream.Code)
+	}
+	if _, present := stream.Header()[http.CanonicalHeaderKey(screening.HeaderKind)]; present {
+		t.Fatalf("a stream's response carries %s", screening.HeaderKind)
+	}
+}

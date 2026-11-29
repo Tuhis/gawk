@@ -36,6 +36,11 @@ type ContentFlag struct {
 	// included (D14). Empty on a cleared POST and after a reset.
 	Recent  []float64 `json:"recent,omitempty"`
 	Summary string    `json:"summary,omitempty"`
+	// Kind is KindCamera when the flagged broadcast is a room camera, absent
+	// for a stream and from a sampler older than R89 (docs/93 D23). It labels
+	// the flag for the moderator and for calibration; gawk-admin applies the
+	// same rules to a flag whatever its kind (OD18).
+	Kind string `json:"kind,omitempty"`
 }
 
 // WindowSummary summarizes the sampler's window at the time of the POST.
@@ -136,6 +141,9 @@ func (f *ContentFlag) Validate() error {
 	}
 	if len(f.Summary) > MaxSummaryLen || !utf8.ValidString(f.Summary) {
 		return invalid("summary is not valid UTF-8 of at most %d bytes", MaxSummaryLen)
+	}
+	if !ValidKind(f.Kind) {
+		return invalid("kind %q is not empty or 1-%d bytes of [a-z0-9-]", f.Kind, MaxKindLen)
 	}
 	return nil
 }

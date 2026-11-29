@@ -51,7 +51,9 @@ Two credential-gated surfaces ride the same listener and do not exist at all
 issuer; [`../docs/42`](../docs/42-admin-moderation-portal.md) §4.5), and
 R40's `GET /internal/screening/broadcasts/{id}/keyframe` for `gawk-sampler`
 (`-screening-token`, a different token by rule;
-[`../docs/71`](../docs/71-content-flagging.md) §9.2). `-screening-notice`
+[`../docs/71`](../docs/71-content-flagging.md) §9.2). Its response says
+`X-Gawk-Kind: camera` for a room camera (R89) and has no such header for a
+stream. `-screening-notice`
 tells every broadcaster the server screens streams. Both are described in
 [`docs/flags.md`](docs/flags.md).
 

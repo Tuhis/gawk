@@ -43,6 +43,9 @@
       "type": "boolean",
       "description": "True when an operator acknowledged or dismissed an earlier flag on this broadcast and the signal came back (R70, docs/72 D4). Absent otherwise. A pager may route it at a higher priority."
     },
+    "kind": {
+      "$ref": "common.json#/$defs/broadcastKind"
+    },
     "summary": {
       "$ref": "common.json#/$defs/summary"
     },

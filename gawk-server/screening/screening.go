@@ -77,10 +77,55 @@ const (
 	// to (adminapi.Broadcast.PublisherEpoch). A change of value is a new
 	// publisher session: the sampler resets that broadcast's window (D7).
 	HeaderPublisherEpoch = "X-Gawk-Publisher-Epoch"
+	// HeaderKind carries what the broadcast is when it is not a stream (R89,
+	// docs/93 D23): KindCamera for a room camera. A stream's response has no
+	// such header, and neither has any response of a relay older than R89, so
+	// "absent" and "stream" are one case. Sent on a 200 and on a 304 alike.
+	HeaderKind = "X-Gawk-Kind"
 	// KeyframeContentType is the media type of the 200 body: one StreamFrame
 	// message verbatim (24-byte header, embedded DecoderConfig, payload).
 	KeyframeContentType = "application/vnd.gawk.stream-frame"
 )
+
+// KindCamera is a room camera's kind: on the keyframe route's HeaderKind, a
+// Target, a ContentFlag and a SessionSamples (R89, docs/93 D23). A stream has
+// no kind: the field or header is absent, which is also what every party
+// older than R89 sends, so old and new builds agree without a version check.
+//
+// The kind only LABELS. Cameras are screened in the same mode and with the
+// same thresholds as streams (docs/93 OD18); nothing in this package or in
+// the sampler branches on it.
+const KindCamera = "camera"
+
+// MaxKindLen caps a kind.
+const MaxKindLen = 32
+
+// ValidKind reports whether k is acceptable as a kind: empty (a stream), or
+// 1–MaxKindLen bytes of [a-z0-9-]. It checks the shape and not the word, so a
+// sampler or a gawk-admin older than some future kind carries and stores that
+// kind instead of refusing the flag it labels.
+func ValidKind(k string) bool {
+	if len(k) > MaxKindLen {
+		return false
+	}
+	for i := 0; i < len(k); i++ {
+		c := k[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// CleanKind is k when ValidKind(k), else "". The sampler applies it to what a
+// relay or gawk-admin told it: a label it cannot carry must not cost the
+// sample, and "" claims nothing.
+func CleanKind(k string) string {
+	if ValidKind(k) {
+		return k
+	}
+	return ""
+}
 
 // KeyframePath is the request path for one broadcast's cached keyframe.
 func KeyframePath(broadcastID string) string {
@@ -196,6 +241,10 @@ type Target struct {
 	// Relay is the base URL of the ops listener of the pod holding the
 	// origin, e.g. "http://10.42.0.7:2112". The keyframe route lives there.
 	Relay string `json:"relay"`
+	// Kind is KindCamera for a room camera, absent for a stream (R89). The
+	// keyframe response's HeaderKind is authoritative; this one labels a
+	// broadcast before its first sample.
+	Kind string `json:"kind,omitempty"`
 	// Muted is true while a dismissal mutes the broadcast (D10). It is still
 	// sampled — observe-mode data and samples continue — but flag-mode POSTs
 	// answer 202 muted.
