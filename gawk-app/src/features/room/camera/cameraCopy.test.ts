@@ -1,7 +1,25 @@
 // The room camera's words (R89, docs/93 §5.6): one line per reason.
 import { describe, expect, it } from 'vitest';
 import type { CameraFailure } from './cameraController';
-import { SELF_VIEW_LABEL, cameraFailureText, faceLabel } from './cameraCopy';
+import {
+  CAMERA_LABEL,
+  CAMERA_NOTICE,
+  CAMERA_OFF_LABEL,
+  CAMERA_ON_LABEL,
+  CAMERA_SETTINGS_LABEL,
+  DOCK_FACES_LABEL,
+  HIDE_CAMERA_LABEL,
+  MIRROR_LABEL,
+  SELF_VIEW_LABEL,
+  SWITCH_CAMERA_LABEL,
+  UNDOCK_FACES_LABEL,
+  cameraDeviceLabel,
+  cameraFailureText,
+  cameraToggleLabel,
+  dockFacesLabel,
+  faceLabel,
+  moreFacesLabel,
+} from './cameraCopy';
 
 const REASONS: CameraFailure[] = [
   'denied',
@@ -66,5 +84,45 @@ describe('camera copy', () => {
     expect(faceLabel('Alice', 'off')).toBe('Alice’s camera, off');
     expect(faceLabel('', 'live')).toBe('Camera');
     expect(SELF_VIEW_LABEL).toBe('Your camera');
+  });
+});
+
+// docs/93 §5.7: the new words, each exactly as the design lists it.
+describe('the call’s labels', () => {
+  it('names the Camera control and its two actions', () => {
+    expect(CAMERA_LABEL).toBe('Camera');
+    expect(CAMERA_ON_LABEL).toBe('Turn camera on');
+    expect(CAMERA_OFF_LABEL).toBe('Turn camera off');
+    expect(cameraToggleLabel(false)).toBe('Turn camera on');
+    expect(cameraToggleLabel(true)).toBe('Turn camera off');
+  });
+
+  it('names the settings popover and what is in it', () => {
+    expect(CAMERA_SETTINGS_LABEL).toBe('Camera settings');
+    expect(MIRROR_LABEL).toBe('Mirror my view');
+    expect(SWITCH_CAMERA_LABEL).toBe('Switch camera');
+  });
+
+  it('a camera without a label is named by its place in the list', () => {
+    expect(cameraDeviceLabel('FaceTime HD Camera', 0)).toBe('FaceTime HD Camera');
+    expect(cameraDeviceLabel('', 0)).toBe('Camera 1');
+    expect(cameraDeviceLabel('  ', 1)).toBe('Camera 2');
+  });
+
+  it('names a face’s menu items, the dock item by what it would do', () => {
+    expect(HIDE_CAMERA_LABEL).toBe('Hide camera for you');
+    expect(DOCK_FACES_LABEL).toBe('Move faces to the side');
+    expect(UNDOCK_FACES_LABEL).toBe('Put faces on streams');
+    expect(dockFacesLabel(false)).toBe('Move faces to the side');
+    expect(dockFacesLabel(true)).toBe('Put faces on streams');
+  });
+
+  it('the join card says who sees the camera', () => {
+    expect(CAMERA_NOTICE).toBe('Your camera is seen only by people in this gawk room.');
+  });
+
+  it('the overflow bubble says how many it stands for and where it leads', () => {
+    expect(moreFacesLabel(1)).toBe('1 more person: open People');
+    expect(moreFacesLabel(3)).toBe('3 more people: open People');
   });
 });

@@ -1,0 +1,260 @@
+// The call's layout model (R89, docs/93 §5.5): one test per row of the table
+// and per rule that is a matter of who goes where.
+import { describe, expect, it } from 'vitest';
+import { ROOM_CLIENT_WEB_VIEWER, ROOM_VOICE_KIND_GAWK, ROOM_VOICE_KIND_MUMBLE, type RoomParticipant } from '../../../transport/wire';
+import {
+  BUBBLE_PX,
+  COLUMN_BOTTOM_PX,
+  COLUMN_GAP_PX,
+  COLUMN_TOP_PX,
+  GUTTER_PX,
+  SPEAKER_BUBBLE_PX,
+  THUMB_HEIGHT_PX,
+  THUMB_WIDTH_PX,
+  TILE_FACE_PX,
+  TOUCH_TARGET_PX,
+  columnCapacity,
+  currentSpeaker,
+  placeFaces,
+  splitOverflow,
+  stageLayoutOf,
+  stagePeople,
+  type StageInput,
+  type StagePerson,
+} from './stagePeople';
+
+const person = (id: number, nickname: string): RoomParticipant => ({
+  id,
+  kind: ROOM_CLIENT_WEB_VIEWER,
+  flags: 0,
+  nickname,
+  identity: '',
+});
+const gawk = (session: number, participantId: number, name: string) => ({
+  session,
+  kind: ROOM_VOICE_KIND_GAWK,
+  participantId,
+  flags: 0,
+  name: `${name} [web]`,
+});
+
+// Aino (1) in voice with a camera; Mika (2) streams AAAAAA with a camera;
+// Joonas (3) streams BBBBBB, in voice, no camera; Sami (4, you) in voice;
+// Elli (5) streams CCCCCC with a camera; Otso (6) only watches; Vera is a
+// native Mumble user.
+function input(over: Partial<StageInput> = {}): StageInput {
+  return {
+    participants: [person(1, 'Aino'), person(2, 'Mika'), person(3, 'Joonas'), person(4, 'Sami'), person(5, 'Elli'), person(6, 'Otso')],
+    yourId: 4,
+    voice: [
+      gawk(11, 1, 'Aino'),
+      gawk(13, 3, 'Joonas'),
+      gawk(14, 4, 'Sami'),
+      { session: 20, kind: ROOM_VOICE_KIND_MUMBLE, participantId: 0, flags: 0, name: 'Vera' },
+    ],
+    ownSession: 14,
+    cameras: [
+      { participantId: 1, broadcastId: 'CAM001', live: true },
+      { participantId: 2, broadcastId: 'CAM002', live: true },
+      { participantId: 5, broadcastId: 'CAM005', live: true },
+    ],
+    owners: [
+      { broadcastId: 'AAAAAA', participantId: 2 },
+      { broadcastId: 'BBBBBB', participantId: 3 },
+      { broadcastId: 'CCCCCC', participantId: 5 },
+    ],
+    attachmentIds: ['AAAAAA', 'BBBBBB', 'CCCCCC'],
+    ...over,
+  };
+}
+const names = (faces: { person: StagePerson }[]) => faces.map((f) => f.person.name);
+const ALL = ['AAAAAA', 'BBBBBB', 'CCCCCC'];
+
+describe('who gets a face (D14)', () => {
+  it('everyone in voice and everyone with a camera on; watchers stay in the People panel', () => {
+    const people = stagePeople(input());
+    expect(people.map((p) => p.name)).toEqual(['Aino', 'Mika', 'Joonas', 'Sami', 'Elli', 'Vera']);
+    expect(people.find((p) => p.name === 'Otso')).toBeUndefined();
+  });
+
+  it('a native Mumble user has no camera and carries the Mumble tag', () => {
+    const vera = stagePeople(input()).find((p) => p.name === 'Vera')!;
+    expect(vera).toMatchObject({ mumble: true, camera: false, participantId: null, key: 'm20' });
+  });
+
+  it('knows who is you, who has a camera, who is in voice and which streams are theirs', () => {
+    const people = stagePeople(input());
+    const by = (n: string) => people.find((p) => p.name === n)!;
+    expect(by('Sami')).toMatchObject({ you: true, camera: false, key: 'p4' });
+    expect(by('Sami').voice).not.toBeNull();
+    expect(by('Mika')).toMatchObject({ camera: true, voice: null, streamIds: ['AAAAAA'] });
+    expect(by('Joonas')).toMatchObject({ camera: false, streamIds: ['BBBBBB'] });
+  });
+
+  it('a room without voice or cameras has nobody on the stage', () => {
+    expect(stagePeople(input({ voice: null, cameras: null }))).toEqual([]);
+  });
+
+  it('a stream that left the room is nobody’s any more', () => {
+    const people = stagePeople(input({ attachmentIds: ['BBBBBB'] }));
+    expect(people.find((p) => p.name === 'Mika')!.streamIds).toEqual([]);
+  });
+});
+
+describe('the stage layout', () => {
+  it('follows what is in the room and the layout segment (D13)', () => {
+    expect(stageLayoutOf(0, 0, 'grid')).toBe('tiles');
+    expect(stageLayoutOf(0, 0, 'focus')).toBe('tiles');
+    expect(stageLayoutOf(3, 3, 'focus')).toBe('focus');
+    expect(stageLayoutOf(3, 3, 'grid')).toBe('all');
+    expect(stageLayoutOf(3, 2, 'fit')).toBe('all');
+    expect(stageLayoutOf(3, 0, 'grid')).toBe('aside');
+  });
+});
+
+describe('where each face goes (§5.5)', () => {
+  const people = () => stagePeople(input());
+
+  it('no stream: everyone on the stage is a tile, nobody rides anything', () => {
+    const nobody = stagePeople(input({ owners: [], attachmentIds: [] }));
+    const placed = placeFaces(nobody, { layout: 'tiles', shownIds: [], focusedId: null, docked: false });
+    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Joonas', 'Sami', 'Elli', 'Vera']);
+    expect(placed.column.every((f) => !f.screen)).toBe(true);
+    expect(placed.onStream.size).toBe(0);
+  });
+
+  it('Focus: the left column holds the focused stream’s owner with a screen icon and everyone not streaming', () => {
+    const placed = placeFaces(people(), { layout: 'focus', shownIds: ALL, focusedId: 'AAAAAA', docked: false });
+    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Sami', 'Vera']);
+    expect(placed.column.find((f) => f.person.name === 'Mika')!.screen).toBe(true);
+    expect(placed.column.filter((f) => f.screen)).toHaveLength(1);
+  });
+
+  it('Focus: each other stream’s thumbnail carries its streamer’s face', () => {
+    const placed = placeFaces(people(), { layout: 'focus', shownIds: ALL, focusedId: 'AAAAAA', docked: false });
+    expect([...placed.onStream.keys()]).toEqual(['CCCCCC']);
+    expect(placed.onStream.get('CCCCCC')!.name).toBe('Elli');
+  });
+
+  it('Grid and Fit: each streamer’s face sits on their own tile, everyone else in the gutter', () => {
+    const placed = placeFaces(people(), { layout: 'all', shownIds: ALL, focusedId: 'AAAAAA', docked: false });
+    expect(names(placed.column)).toEqual(['Aino', 'Sami', 'Vera']);
+    expect(placed.column.every((f) => !f.screen)).toBe(true);
+    expect([...placed.onStream].map(([id, p]) => [id, p.name])).toEqual([
+      ['AAAAAA', 'Mika'],
+      ['CCCCCC', 'Elli'],
+    ]);
+  });
+
+  it('Grid and Fit, docked (OD4): the streamers’ faces are in the gutter with a screen icon, the tiles carry none', () => {
+    const placed = placeFaces(people(), { layout: 'all', shownIds: ALL, focusedId: null, docked: true });
+    expect(placed.onStream.size).toBe(0);
+    expect(placed.column.filter((f) => f.screen).map((f) => f.person.name)).toEqual(['Mika', 'Elli']);
+    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Sami', 'Elli', 'Vera']);
+  });
+
+  it('docking does not touch Focus: its thumbnails keep their faces', () => {
+    const placed = placeFaces(people(), { layout: 'focus', shownIds: ALL, focusedId: 'AAAAAA', docked: true });
+    expect(placed.onStream.get('CCCCCC')!.name).toBe('Elli');
+  });
+
+  it('a streamer with no camera has no bubble, on their stream or beside it', () => {
+    for (const opts of [
+      { layout: 'focus' as const, focusedId: 'BBBBBB', docked: false },
+      { layout: 'focus' as const, focusedId: 'AAAAAA', docked: false },
+      { layout: 'all' as const, focusedId: null, docked: false },
+      { layout: 'all' as const, focusedId: null, docked: true },
+    ]) {
+      const placed = placeFaces(people(), { ...opts, shownIds: ALL });
+      expect(names(placed.column)).not.toContain('Joonas');
+      expect([...placed.onStream.values()].map((p) => p.name)).not.toContain('Joonas');
+    }
+  });
+
+  it('a face appears once, whatever the layout (D15)', () => {
+    for (const layout of ['tiles', 'focus', 'all', 'aside'] as const) {
+      for (const docked of [false, true]) {
+        for (const focusedId of [null, ...ALL]) {
+          const placed = placeFaces(people(), { layout, shownIds: layout === 'tiles' || layout === 'aside' ? [] : ALL, focusedId, docked });
+          const seen = [...placed.column.map((f) => f.person.key), ...[...placed.onStream.values()].map((p) => p.key)];
+          expect(new Set(seen).size).toBe(seen.length);
+        }
+      }
+    }
+  });
+
+  it('a streamer whose stream is hidden stands in the column like anyone else', () => {
+    const placed = placeFaces(people(), { layout: 'all', shownIds: ['BBBBBB', 'CCCCCC'], focusedId: null, docked: false });
+    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Sami', 'Vera']);
+    expect(placed.column.find((f) => f.person.name === 'Mika')!.screen).toBe(false);
+  });
+
+  it('with streams in the room but none shown, everyone waits in the column', () => {
+    const placed = placeFaces(people(), { layout: 'aside', shownIds: [], focusedId: null, docked: false });
+    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Joonas', 'Sami', 'Elli', 'Vera']);
+    expect(placed.onStream.size).toBe(0);
+  });
+
+  it('a streamer with two streams rides the focused one, else their first', () => {
+    const two = stagePeople(input({ owners: [{ broadcastId: 'AAAAAA', participantId: 2 }, { broadcastId: 'BBBBBB', participantId: 2 }] }));
+    const grid = placeFaces(two, { layout: 'all', shownIds: ALL, focusedId: null, docked: false });
+    expect([...grid.onStream.keys()]).toEqual(['AAAAAA']);
+    const focus = placeFaces(two, { layout: 'focus', shownIds: ALL, focusedId: 'BBBBBB', docked: false });
+    expect(focus.onStream.size).toBe(0);
+    expect(focus.column.find((f) => f.person.name === 'Mika')!.screen).toBe(true);
+  });
+
+  it('someone who is only watching never reserves the gutter', () => {
+    const watchers = stagePeople(input({ voice: null, cameras: [{ participantId: 2, broadcastId: 'CAM002', live: true }] }));
+    const placed = placeFaces(watchers, { layout: 'all', shownIds: ALL, focusedId: null, docked: false });
+    expect(placed.column).toEqual([]);
+  });
+});
+
+describe('the sizes §5.5 names', () => {
+  it('are the ones in the design', () => {
+    expect([SPEAKER_BUBBLE_PX, BUBBLE_PX]).toEqual([136, 84]);
+    expect([THUMB_WIDTH_PX, THUMB_HEIGHT_PX]).toEqual([216, 122]);
+    expect(TILE_FACE_PX).toBe(72);
+    expect(GUTTER_PX).toBe(170);
+    expect(TOUCH_TARGET_PX).toBe(44);
+  });
+});
+
+describe('overflow', () => {
+  const faces = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const none = () => false;
+
+  it('a column holds what fits its height, one bubble larger in Focus', () => {
+    const three = COLUMN_TOP_PX + COLUMN_BOTTOM_PX + 3 * BUBBLE_PX + 2 * COLUMN_GAP_PX;
+    expect(columnCapacity(three, false)).toBe(3);
+    expect(columnCapacity(three + BUBBLE_PX - 1, false)).toBe(3);
+    expect(columnCapacity(three, true)).toBe(2);
+    expect(columnCapacity(three + SPEAKER_BUBBLE_PX - BUBBLE_PX, true)).toBe(3);
+    expect(columnCapacity(10, false)).toBe(1);
+    expect(columnCapacity(0, true)).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it('shows everyone when they fit', () => {
+    expect(splitOverflow(faces, 6, none)).toEqual({ visible: faces, hidden: [] });
+  });
+
+  it('the rest collapse into "+N", which takes a place of its own', () => {
+    expect(splitOverflow(faces, 4, none)).toEqual({ visible: ['a', 'b', 'c'], hidden: ['d', 'e', 'f'] });
+  });
+
+  it('a speaker is promoted into the visible set, and nobody else moves', () => {
+    const got = splitOverflow(faces, 4, (f) => f === 'e');
+    expect(got).toEqual({ visible: ['a', 'b', 'e'], hidden: ['c', 'd', 'f'] });
+  });
+
+  it('a visible speaker is never the one who makes room', () => {
+    const got = splitOverflow(faces, 4, (f) => f === 'c' || f === 'f');
+    expect(got.visible).toEqual(['a', 'c', 'f']);
+  });
+
+  it('the current speaker is the first one speaking', () => {
+    expect(currentSpeaker(faces, (f) => f === 'd' || f === 'b')).toBe('b');
+    expect(currentSpeaker(faces, none)).toBeNull();
+  });
+});

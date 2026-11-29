@@ -96,3 +96,7 @@ export function noiseStatusText(n: NoiseStatus | null): string | null {
   }
   return parts.length > 0 ? parts.join(' ') : null;
 }
+
+// R89 (docs/93 D17): not in voice, the call bar's microphone and deafen
+// buttons are this one button.
+export const JOIN_VOICE_LABEL = 'Join voice';

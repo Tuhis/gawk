@@ -324,3 +324,34 @@ export function LockIcon(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+
+// R89 room cameras: the camera, its struck-through form, and front ⇄ back.
+export function CameraIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      <rect x="2.5" y="7" width="12.5" height="10" rx="1.6" />
+      <path d="M15 11l6-3v8l-6-3z" />
+    </svg>
+  );
+}
+
+export function CameraOffIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M7 7h6.4A1.6 1.6 0 0 1 15 8.6V11l6-3v8" />
+      <path d="M15 15.4A1.6 1.6 0 0 1 13.4 17H4.1a1.6 1.6 0 0 1-1.6-1.6V8.6A1.6 1.6 0 0 1 3.7 7" />
+      <path d="M3 3l18 18" />
+    </svg>
+  );
+}
+
+export function SwitchCameraIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M4 9a8 8 0 0 1 14-3l2 2" />
+      <path d="M20 4v4h-4" />
+      <path d="M20 15a8 8 0 0 1-14 3l-2-2" />
+      <path d="M4 20v-4h4" />
+    </svg>
+  );
+}

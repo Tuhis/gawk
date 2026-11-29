@@ -44,3 +44,42 @@ export function faceLabel(name: string, state: FaceState): string {
 }
 
 export const SELF_VIEW_LABEL = 'Your camera';
+
+// ---- The call's labels (docs/93 §5.7) ---------------------------------------
+
+// The call bar's Camera control (D17) and its settings popover.
+export const CAMERA_LABEL = 'Camera';
+export const CAMERA_ON_LABEL = 'Turn camera on';
+export const CAMERA_OFF_LABEL = 'Turn camera off';
+export const CAMERA_SETTINGS_LABEL = 'Camera settings';
+export const MIRROR_LABEL = 'Mirror my view';
+// Phones: front ⇄ back.
+export const SWITCH_CAMERA_LABEL = 'Switch camera';
+
+export function cameraToggleLabel(on: boolean): string {
+  return on ? CAMERA_OFF_LABEL : CAMERA_ON_LABEL;
+}
+
+// A camera in the picker: its own label once the browser gives one (after
+// the permission), else its place in the list.
+export function cameraDeviceLabel(label: string, index: number): string {
+  return label.trim() !== '' ? label : `Camera ${index + 1}`;
+}
+
+// A face's context menu (§5.6, OD4).
+export const HIDE_CAMERA_LABEL = 'Hide camera for you';
+export const DOCK_FACES_LABEL = 'Move faces to the side';
+export const UNDOCK_FACES_LABEL = 'Put faces on streams';
+
+export function dockFacesLabel(docked: boolean): string {
+  return docked ? UNDOCK_FACES_LABEL : DOCK_FACES_LABEL;
+}
+
+// The join card's camera sentence (D19): the voice notice beside it says the
+// channel is shared with people outside gawk, which is not true of the camera.
+export const CAMERA_NOTICE = 'Your camera is seen only by people in this gawk room.';
+
+// The "+N" bubble that stands for the people a column has no room for.
+export function moreFacesLabel(n: number): string {
+  return `${n} more ${n === 1 ? 'person' : 'people'}: open People`;
+}
