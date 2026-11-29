@@ -67,7 +67,18 @@ import {
   CLOSE_CODE_TERMINATED_BY_OPERATOR,
   encodeResumeToken,
   encodeSessionClosing,
+  peekType,
+  TYPE_STREAM_FRAME,
+  TYPE_VIDEO_CHUNK,
 } from './wire';
+import {
+  CAP_KEYFRAME_CARRIERS,
+  CAP_PARITY_CHUNKS,
+  CAP_STRIPED_DELIVERY,
+  CAP_STRIPED_DVR,
+  CAP_UPLINK_CARRIERS,
+  encodeRelayCapabilities,
+} from './parity';
 
 // Golden BroadcastAnnounce for ID K7XQ2M.
 const ANNOUNCE = new Uint8Array([0x01, 0x03, 0x06, 0x4b, 0x37, 0x58, 0x51, 0x32, 0x4d]);
@@ -284,6 +295,111 @@ describe('CameraPublisher', () => {
     expect(deltas).toHaveLength(1);
     expect(deltas[0].tag).toEqual({ kind: 'delta', gop: 1 });
     expect(fake.keyframeStreams).toHaveLength(1); // the delta opened no stream
+    p.close(true);
+  });
+
+  // docs/93 §5.3: lowest-latency uplink only. The relay gives a camera
+  // publisher no carrier bits; if it ever did, they must change nothing.
+  it('offers no carrier in its dial and uses none, whatever capabilities the relay advertises', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    vi.stubGlobal('performance', { now: () => 1_000 });
+    const { p } = publisher();
+    await p.start();
+    const url = new URL(connectWebTransport.mock.calls[0][0] as string);
+    // The ticket and who the client is; nothing that asks for a delivery mode.
+    expect([...url.searchParams.keys()].filter((k) => !['camera', 'app', 'os', 'browser'].includes(k))).toEqual([]);
+    fake.push(
+      encodeRelayCapabilities({
+        flags: CAP_PARITY_CHUNKS | CAP_STRIPED_DELIVERY | CAP_UPLINK_CARRIERS | CAP_KEYFRAME_CARRIERS | CAP_STRIPED_DVR,
+        parityLevel: 0,
+      }),
+    );
+    await tick();
+    p.pushFrame(frame(1280, 720, 0) as unknown as VideoFrame);
+    await tick();
+    const chunk = (type: 'key' | 'delta', timestamp: number) => ({
+      chunk: { type, timestamp, byteLength: 3, copyTo: (d: Uint8Array) => d.set([1, 2, 3]) },
+      meta: type === 'key' ? { decoderConfig: { codec: 'avc1.42E01F' } } : undefined,
+    });
+    encoders[0].cb.onEncoded(chunk('key', 0));
+    await tick();
+    encoders[0].cb.onEncoded(chunk('delta', 33_000));
+    encoders[0].cb.onEncoded(chunk('delta', 66_000));
+    await tick();
+    // One stream, for the keyframe, and it is a plain stream frame: not a
+    // keyframe carrier's prologue, and no per-GOP carrier for the deltas.
+    expect(fake.keyframeStreams).toHaveLength(1);
+    expect(peekType(fake.keyframeStreams[0][0]).msgType).toBe(TYPE_STREAM_FRAME);
+    const deltas = sentDatagrams.filter((s) => (s.tag as { kind: string }).kind === 'delta');
+    expect(deltas).toHaveLength(2);
+    expect(deltas.every((d) => d.datagrams.every((g) => peekType(g).msgType === TYPE_VIDEO_CHUNK))).toBe(true);
+    p.close(true);
+  });
+
+  // docs/93 CM6: front ⇄ back is a new track in the same session. Both
+  // cameras of a phone can deliver the same size, so the size alone cannot
+  // be what rebuilds the encoder.
+  it('trackChanged() rebuilds the encoder from the new track\'s first frame, even at the same size, in the same session', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, gone, minted } = publisher();
+    await p.start();
+    fake.push(ANNOUNCE);
+    fake.push(encodeResumeToken(TOKEN));
+    p.pushFrame(frame(1280, 720, 5_000_000) as unknown as VideoFrame);
+    await tick();
+    p.pushFrame(frame(1280, 720, 5_040_000) as unknown as VideoFrame);
+    expect(encoders).toHaveLength(1);
+    expect(encoders[0].encoded).toHaveLength(2);
+
+    p.trackChanged();
+    expect(encoders[0].disposed).toBe(1);
+    expect(encoders).toHaveLength(1); // nothing is configured before a frame of the new track exists
+    // The new track's clock starts over: its first frame must not be held
+    // back by the old track's frame-rate schedule.
+    const first = frame(1280, 720, 0);
+    p.pushFrame(first as unknown as VideoFrame);
+    await tick();
+    expect(encoders).toHaveLength(2);
+    expect(encoders[1].config).toMatchObject({ width: 1280, height: 720 });
+    expect(encoders[1].encoded).toEqual([first]);
+
+    // And at another size, the size is the frame's.
+    p.trackChanged();
+    const upright = frame(480, 640, 0);
+    p.pushFrame(upright as unknown as VideoFrame);
+    await tick();
+    expect(encoders).toHaveLength(3);
+    expect(encoders[2].config).toMatchObject({ width: 480, height: 640 });
+    expect(encoders[2].encoded).toEqual([upright]);
+
+    // One session and one broadcast throughout.
+    expect(connectWebTransport).toHaveBeenCalledTimes(1);
+    expect(fake.close).not.toHaveBeenCalled();
+    expect(gone).toEqual([]);
+    expect(minted).toEqual([['K7XQ2M', 'a5'.repeat(16)]]);
+    p.close(true);
+  });
+
+  it('trackChanged() while the encoder is still being configured discards that encoder', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p } = publisher();
+    await p.start();
+    const old = frame(1280, 720, 0);
+    p.pushFrame(old as unknown as VideoFrame); // configure() is in flight
+    p.trackChanged();
+    await tick();
+    expect(encoders[0].disposed).toBeGreaterThan(0);
+    expect(encoders[0].encoded).toEqual([]);
+    expect(old.close).toHaveBeenCalled();
+    const first = frame(640, 480, 0);
+    p.pushFrame(first as unknown as VideoFrame);
+    await tick();
+    expect(encoders).toHaveLength(2);
+    expect(encoders[1].config).toMatchObject({ width: 640, height: 480 });
+    expect(encoders[1].encoded).toEqual([first]);
     p.close(true);
   });
 

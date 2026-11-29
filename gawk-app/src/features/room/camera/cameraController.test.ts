@@ -61,6 +61,7 @@ class FakePublisher implements CameraPublisherLike {
   frames: VideoFrame[] = [];
   closes: boolean[] = [];
   starts = 0;
+  trackChanges: number[] = [];
   startResult: Promise<void>;
   constructor(ticketHex: string, cb: CameraPublisherCallbacks) {
     this.ticketHex = ticketHex;
@@ -74,6 +75,10 @@ class FakePublisher implements CameraPublisherLike {
   }
   pushFrame(frame: VideoFrame) {
     this.frames.push(frame);
+  }
+  trackChanged() {
+    // Recorded with how many frames had been pushed before it.
+    this.trackChanges.push(this.frames.length);
   }
   close(end: boolean) {
     this.closes.push(end);
@@ -836,24 +841,33 @@ describe('CameraController: choosing a camera', () => {
     const r = rig({ facing: 'user' });
     const p = await on(r, 'CAM001');
     expect(state(r).facing).toBe('user');
+    const before = frame();
+    r.captures[0].onFrame!(before);
+    expect(p.trackChanges).toEqual([]); // the first track is not a change
     r.ctrl.switchFacing();
     // The old track stops first: a phone cannot hold both cameras.
     expect(r.captures[0].stopped).toBe(1);
     await flush();
     expect(r.opened).toEqual([{ facing: 'user' }, { facing: 'environment' }]);
     expect(state(r)).toMatchObject({ state: 'on', facing: 'environment', localStream: r.captures[1].stream });
-    // Same publisher: no new ticket, no new attach, never closed.
+    // Same publisher: no new ticket, no new attach, no CameraStop, never closed.
     expect(r.publishers).toHaveLength(1);
     expect(p.closes).toEqual([]);
     expect(r.sent).toEqual(['start', 'attach']);
+    // The publisher is told of the new track before its first frame, once:
+    // that is what rebuilds the encoder from that frame (docs/93 CM6).
     const f = frame();
+    const g = frame();
     r.captures[1].onFrame!(f);
-    expect(p.frames).toEqual([f]);
+    r.captures[1].onFrame!(g);
+    expect(p.frames).toEqual([before, f, g]);
+    expect(p.trackChanges).toEqual([1]);
     // A late frame of the old track is dropped, not sent.
     const late = frame();
     r.captures[0].onFrame!(late);
     expect(late.close).toHaveBeenCalled();
-    expect(p.frames).toEqual([f]);
+    expect(p.frames).toEqual([before, f, g]);
+    expect(r.sent).toEqual(['start', 'attach']);
   });
 
   it('a desktop camera that does not say which way it faces has nothing to switch', async () => {

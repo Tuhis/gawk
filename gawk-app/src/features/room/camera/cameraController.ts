@@ -263,6 +263,9 @@ export class CameraController {
   private capture: CameraCaptureLike | null = null;
   // Bumped per capture opened, so a swap that was overtaken stops its stream.
   private captureSeq = 0;
+  // The capture was swapped and the publisher has not been told yet: it is,
+  // before the new track's first frame reaches it.
+  private trackSwapped = false;
 
   private publisher: CameraPublisherLike | null = null;
   private nonce: Uint8Array | null = null;
@@ -401,8 +404,17 @@ export class CameraController {
     try {
       await capture.startFrames((frame) => {
         const publisher = this.publisher;
-        if (publisher && this.capture === capture) publisher.pushFrame(frame);
-        else frame.close();
+        if (!publisher || this.capture !== capture) {
+          frame.close();
+          return;
+        }
+        if (this.trackSwapped) {
+          // docs/93 CM6: the encoder is rebuilt from this frame, inside the
+          // one publisher session.
+          this.trackSwapped = false;
+          publisher.trackChanged();
+        }
+        publisher.pushFrame(frame);
       });
     } catch (e) {
       if (this.capture !== capture) return false;
@@ -426,6 +438,7 @@ export class CameraController {
     // The old track stops first: a phone cannot hold both cameras open.
     this.capture = null;
     old.stop();
+    this.trackSwapped = true;
     this.set({ localStream: null });
     void this.openCapture(this.gen, choice);
   }
@@ -799,6 +812,7 @@ export class CameraController {
     this.capture = null;
     this.captureSeq++;
     capture?.stop();
+    this.trackSwapped = false;
     // A camera the relay ended is off the roster already.
     if (stop && this.startedAs !== null && !this.endedWait) this.deps.sendStop();
     this.endedWait = false;

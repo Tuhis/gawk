@@ -107,6 +107,9 @@ export interface CameraPublisherLike {
   start(): Promise<void>;
   // Takes ownership of the frame: it is encoded or dropped, and closed.
   pushFrame(frame: VideoFrame): void;
+  // The frames that follow come from another track (front ⇄ back, another
+  // device): the encoder is rebuilt from the first of them, in this session.
+  trackChanged(): void;
   // Releases the session and the encoder. `end` closes with 4014, so the
   // relay ends the camera now (docs/93 D6); otherwise a plain close.
   close(end: boolean): void;
@@ -125,9 +128,12 @@ export class CameraPublisher implements CameraPublisherLike {
   private lastMappingSentAt: number | null = null;
   private dialAbort: AbortController | null = null;
 
-  private readonly preprocessor = new FramePreprocessor();
+  private preprocessor = CameraPublisher.newPreprocessor();
   private encoder: Encoder | null = null;
   private encoderIniting = false;
+  // Bumped by trackChanged(): an encoder whose configure() resumes under
+  // another value was negotiated for the old track and is discarded.
+  private trackEpoch = 0;
   private encoderDims: { width: number; height: number } | null = null;
 
   private closed = false;
@@ -150,8 +156,14 @@ export class CameraPublisher implements CameraPublisherLike {
     this.opts = opts;
     this.cb = cb;
     this.now = opts.now ?? (() => performance.now());
-    this.preprocessor.setTarget(CAMERA_RESOLUTION_RUNG, CAMERA_PROFILE.framerate);
     this.keyframes = new KeyframeSender({ now: () => this.now(), gopMs: CAMERA_PROFILE.keyframeIntervalMs });
+  }
+
+  // Caps a camera that delivers more than the profile, and gates its rate.
+  private static newPreprocessor(): FramePreprocessor {
+    const pre = new FramePreprocessor();
+    pre.setTarget(CAMERA_RESOLUTION_RUNG, CAMERA_PROFILE.framerate);
+    return pre;
   }
 
   async start(): Promise<void> {
@@ -281,7 +293,6 @@ export class CameraPublisher implements CameraPublisherLike {
       frame.close();
       return;
     }
-    // Caps a camera that delivers more than the profile, and gates its rate.
     const processed = this.preprocessor.process(frame);
     if (!processed) return;
 
@@ -306,6 +317,23 @@ export class CameraPublisher implements CameraPublisherLike {
     processed.close();
   }
 
+  trackChanged(): void {
+    if (this.closed) return;
+    this.trackEpoch++;
+    // A new track's timestamps need not continue the old one's: a rate gate
+    // anchored on the old schedule could hold every new frame back.
+    this.preprocessor = CameraPublisher.newPreprocessor();
+    // Same session, same broadcast ID (docs/93 CM6). The size cannot be what
+    // decides: both cameras of a phone can deliver the same one. The next
+    // frame configures a new encoder and is its first input, a keyframe.
+    if (this.encoder) {
+      log.info('Camera encoder reset: a new track.');
+      this.encoder.dispose();
+      this.encoder = null;
+      this.encoderDims = null;
+    }
+  }
+
   private dimsChanged(frame: VideoFrame): boolean {
     const size = cameraEncodeSize(frame.displayWidth, frame.displayHeight);
     return this.encoderDims !== null && (this.encoderDims.width !== size.width || this.encoderDims.height !== size.height);
@@ -315,6 +343,7 @@ export class CameraPublisher implements CameraPublisherLike {
   // frame becomes its first input, a keyframe.
   private initEncoder(firstFrame: VideoFrame): void {
     this.encoderIniting = true;
+    const epoch = this.trackEpoch;
     const config = cameraEncodeConfig(firstFrame.displayWidth, firstFrame.displayHeight);
     const enc = new Encoder(config, {
       onEncoded: (encoded) => this.handleEncoded(encoded),
@@ -326,6 +355,14 @@ export class CameraPublisher implements CameraPublisherLike {
         if (this.closed) {
           firstFrame.close();
           enc.dispose();
+          return;
+        }
+        if (epoch !== this.trackEpoch) {
+          // Negotiated for a track that was swapped out meanwhile: the next
+          // frame, of the new track, starts over.
+          firstFrame.close();
+          enc.dispose();
+          this.encoderIniting = false;
           return;
         }
         this.encoder = enc;
