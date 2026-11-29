@@ -57,7 +57,11 @@ broadcast (`kind`, absent for a stream) and onto two metrics,
 `gawk_sampler_window_trips_total{kind}` (`stream`, `camera`, or `other` for a
 kind this build does not know). Nothing else reads it. A relay or a
 `gawk-admin` older than R89 sends no kind, and the camera is then screened
-and flagged as a stream would be.
+and flagged as a stream would be. A `gawk-admin` older than R89 also
+refuses a body with a `kind` in it (`400`, it rejects unknown fields): the
+sampler then sends that flag or batch once more without the kind, logs it
+once, and sends without the kind for ten minutes before offering it again,
+so nothing is lost against an old portal but the label.
 
 ## Build
 

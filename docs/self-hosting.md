@@ -1893,7 +1893,9 @@ cameras off; cameras cannot yet have a threshold of their own.
 
 The sampler, the relay and `gawk-admin` may be upgraded in any order: a
 component that predates R89 neither sends nor needs the kind, and a camera
-it screens is flagged without the label.
+it screens is flagged without the label. A `gawk-admin` older than R89
+refuses a body that carries the kind; a newer sampler resends such a flag
+or batch without it, and logs "gawk-admin refused the kind field" once.
 
 A room you trust — a **static room with an attach secret** — can be exempted
 from screening in the portal's Rooms view. That exempts the room's attached
