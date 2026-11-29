@@ -223,6 +223,37 @@ under 200 bytes, far inside `MaxRoomRecordSize`.
 The room's camera setting adds nothing to the wire: it is a query
 parameter on `/room/new` (D25) and reaches clients as the `caps` bit.
 
+**The layouts as fixed in CM1** (after the common `Version ‖ Type`
+prefix and, for an event, `uint32 seq ‖ uint8 kind`; for a command,
+`uint8 kind`). The layout comment in `room.go` is the specification.
+
+| Record | Payload |
+|---|---|
+| `CameraStart`, `CameraStop`, `CameraWatch` | none |
+| `CameraAttach` | `uint8 idLen` + broadcast ID, `uint8 tokenLen` (16) + resume token, `uint8 nonceLen` (16, `CameraNonceSize`) + nonce |
+| `CameraTicket` | `uint8 nonceLen` (16) + nonce, `uint16 ticketLen` + ticket (1 to 512 bytes, `MaxCameraTicketLen`) |
+| `CameraRosterUpdated` | `uint8 cameraCount`, then per camera `uint16 participantID`, `uint8 idLen` + broadcast ID, `uint8 flags` (`RoomCameraFlagLive` 0x01); `uint8 ownerCount`, then per owner `uint8 idLen` + broadcast ID, `uint16 participantID` |
+| `CameraViewTicket` | `uint32 ttlMillis` (never 0), `uint16 ticketLen` + ticket (1 to 512 bytes) |
+
+Three points the table above left open, and how CM1 settled them:
+
+- **`CameraTicket` carries the nonce beside the ticket.** `CameraAttach`
+  has to return the nonce, and the ticket is opaque to the client, as a
+  voice ticket is. Without the separate field the browser would have to
+  parse the ticket, and its format would become part of the wire.
+- **The view ticket's expiry is a lifetime, not a time of day**:
+  milliseconds from when the relay sent the event. The client renews
+  from its own clock (D22), which it cannot compare with the relay's.
+- **The two roster counts are one byte each**, as `RoomState`'s
+  attachment count is. So one roster holds at most 255 cameras
+  (`MaxRoomCameras`) and 255 stream owners, and CM2 has to refuse a
+  `-max-room-cameras` above 255.
+
+The roster has no flags byte of its own (the voice roster's says
+"available"; a camera roster has no such state). The parsers do not
+check that a participant ID is non-zero or that an entry is unique;
+that is the relay's job.
+
 The Rust mirror carries the vectors and needs no runtime use. Because
 `gawk-ios` uses the desktop workspace's `wire` crate by path, the PR
 that changes it needs a commit touching `gawk-ios/` (`CONTRIBUTING.md`).
