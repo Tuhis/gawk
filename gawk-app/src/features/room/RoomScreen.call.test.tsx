@@ -180,6 +180,7 @@ import { RoomScreen } from './RoomScreen';
 import { useRoomStore } from '../../state/roomStore';
 import { useCameraStore } from './camera/cameraStore';
 import { CAMERA_NOTICE } from './camera/cameraCopy';
+import { acceptCurrentTerms, hasAcceptedCurrentTerms } from '../terms/acceptance';
 import { useVoiceStore } from './voice/voiceStore';
 import { VOICE_NOTICE } from './voice/voiceCopy';
 import {
@@ -264,6 +265,9 @@ beforeEach(() => {
   h.camera.facing = null;
   localStorage.clear();
   sessionStorage.clear();
+  // A camera is a broadcast: its first start asks for the terms (docs/93
+  // D26). Accepted here; the gate has its own test.
+  acceptCurrentTerms();
   window.location.hash = '';
   useRoomStore.getState().reset();
   useVoiceStore.getState().reset();
@@ -852,6 +856,39 @@ describe('the call bar (D17, D18)', () => {
     expect(button().getAttribute('aria-label')).toBe('Turn camera on');
     expect(cams[0].stopped).toBe(1);
     expect(localStorage.getItem('gawk:camera-on')).toBe('0');
+  });
+
+  // docs/93 D26: a camera is a broadcast, screened like one, so its first
+  // start is gated on the current terms exactly as a stream's is.
+  it('the first Camera press asks for the terms; Cancel leaves it off, with no prompt and no ticket', async () => {
+    localStorage.clear();
+    localStorage.setItem('gawk:nickname', 'Sami');
+    const room = await join();
+    const button = () => screen.getByTestId('camera-button');
+    await act(async () => fireEvent.click(button()));
+    expect(screen.getByRole('dialog', { name: 'Terms of use' })).toBeTruthy();
+    expect(screen.getByText('Before you broadcast')).toBeTruthy();
+    expect(cams).toHaveLength(0); // no getUserMedia before acceptance
+    expect(room.sent).not.toContain('cameraStart');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' })));
+    expect(screen.queryByText('Before you broadcast')).toBeNull();
+    await flush();
+    expect(cams).toHaveLength(0);
+    expect(room.sent).not.toContain('cameraStart');
+    expect(button().getAttribute('aria-pressed')).toBe('false');
+    expect(localStorage.getItem('gawk:camera-on')).not.toBe('1');
+    expect(hasAcceptedCurrentTerms()).toBe(false);
+
+    // Agree & continue starts it, and the terms are not asked for again.
+    await act(async () => fireEvent.click(button()));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Agree & continue' })));
+    await waitFor(() => expect(room.sent).toContain('cameraStart'));
+    expect(cams).toHaveLength(1);
+    expect(hasAcceptedCurrentTerms()).toBe(true);
+    await act(async () => fireEvent.click(button()));
+    await act(async () => fireEvent.click(button()));
+    expect(screen.queryByText('Before you broadcast')).toBeNull();
+    await waitFor(() => expect(cams).toHaveLength(2));
   });
 
   for (const [kind, line] of [

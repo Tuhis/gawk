@@ -67,9 +67,17 @@ import {
   type RoomState,
 } from '../../../transport/wire';
 import type { RoomCameraEvents, RoomCommands } from '../useRoomSession';
+import { acceptCurrentTerms } from '../../terms/acceptance';
 import { cameraFailureText } from './cameraCopy';
 import { loadCameraDeviceId, loadCameraOn, loadMirror } from './cameraPrefs';
-import { RoomCameraProvider, useRoomCamera, useRoomCameraHost, type RoomCamera, type RoomCameraHost } from './RoomCamera';
+import {
+  RoomCameraProvider,
+  useRoomCamera,
+  useRoomCameraHost,
+  type CameraTermsPrompt,
+  type RoomCamera,
+  type RoomCameraHost,
+} from './RoomCamera';
 
 function roomState(over: Partial<RoomState> = {}): RoomState {
   return {
@@ -91,6 +99,7 @@ let sent: unknown[][];
 let camera: RoomCamera;
 let events: RoomCameraEvents;
 let host: RoomCameraHost;
+let terms: CameraTermsPrompt;
 
 function Reader() {
   camera = useRoomCamera();
@@ -110,6 +119,7 @@ function View() {
   const cam = useRoomCameraHost({ commandsRef });
   events = cam.events;
   host = cam.host;
+  terms = cam.terms;
   return (
     <RoomCameraProvider host={cam.host} facesOff={false}>
       <Reader />
@@ -126,6 +136,8 @@ const settle = () =>
 
 beforeEach(() => {
   localStorage.clear();
+  // The terms gate has its own test below (docs/93 D26).
+  acceptCurrentTerms();
   sent = [];
   cams.length = 0;
   pubs.length = 0;
@@ -203,6 +215,31 @@ describe('useRoomCameraHost', () => {
     expect(camera).toMatchObject({ state: 'off', localStream: null });
     expect(loadCameraOn()).toBe(false);
     view.unmount();
+  });
+
+  it('the first start waits for the current terms: declined, nothing is opened or asked for', async () => {
+    localStorage.clear();
+    render(<View />);
+    act(() => useRoomStore.getState().replaceState(roomState()));
+    act(() => camera.turnOn());
+    await settle();
+    expect(terms.open).toBe(true);
+    expect(cams).toHaveLength(0);
+    expect(sent).toEqual([]);
+    act(() => terms.cancel());
+    await settle();
+    expect(terms.open).toBe(false);
+    expect(camera.state).toBe('off');
+    expect(cams).toHaveLength(0);
+    expect(sent).toEqual([]);
+    expect(loadCameraOn()).toBe(false);
+
+    act(() => camera.turnOn());
+    act(() => terms.accept());
+    await settle();
+    expect(terms.open).toBe(false);
+    expect(cams).toHaveLength(1);
+    expect(sent).toEqual([['start']]);
   });
 
   it('a rejected CameraStart renders its line', async () => {

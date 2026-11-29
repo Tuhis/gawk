@@ -13,6 +13,7 @@ import { cameraOf, mayAttach, roomHasCameras, useRoomStore } from '../../../stat
 import { selectCertHashList, useTransportStore } from '../../../state/transportStore';
 import { CameraPublisher } from '../../../transport/camera-publisher';
 import { ROOM_COMMAND_CAMERA_WATCH } from '../../../transport/wire';
+import { acceptCurrentTerms, hasAcceptedCurrentTerms } from '../../terms/acceptance';
 import type { RoomCameraEvents, RoomCommands } from '../useRoomSession';
 import { CameraController, type CameraFailure, type CameraRoomInfo, type CameraState } from './cameraController';
 import { loadCameraDeviceId, saveCameraDeviceId, saveCameraOn, saveMirror } from './cameraPrefs';
@@ -64,13 +65,24 @@ function relay(): { serverUrl: string; connectOpts: { certHashHex: string } } {
   return { serverUrl: t.serverUrl, connectOpts: { certHashHex: selectCertHashList(t) } };
 }
 
+// The terms prompt a camera start is waiting on (docs/93 D26). The room view
+// renders TermsPromptModal while `open`.
+export interface CameraTermsPrompt {
+  open: boolean;
+  accept: () => void;
+  cancel: () => void;
+}
+
 // Mounted once by the room view, beside useRoomVoice: `events` goes to
-// useRoomSession, `host` to RoomCameraProvider.
+// useRoomSession, `host` to RoomCameraProvider, `terms` to the room view's
+// TermsPromptModal.
 export function useRoomCameraHost({ commandsRef }: { commandsRef: RefObject<RoomCommands | null> }): {
   host: RoomCameraHost;
   events: RoomCameraEvents;
+  terms: CameraTermsPrompt;
 } {
   const ctrlRef = useRef<CameraController | null>(null);
+  const [termsOpen, setTermsOpen] = useState(false);
   // Built with the view, not in the effect: a face mounts (and asks for a
   // ticket) before its parent's effects run.
   const [watch] = useState(
@@ -124,6 +136,13 @@ export function useRoomCameraHost({ commandsRef }: { commandsRef: RefObject<Room
     () => ({
       actions: {
         turnOn: () => {
+          // A camera is a broadcast, screened like a stream: the first one
+          // waits for the current terms, as a stream's start does (docs/93
+          // D26). Nothing is opened or asked for before they are accepted.
+          if (!hasAcceptedCurrentTerms()) {
+            setTermsOpen(true);
+            return;
+          }
           saveCameraOn(true);
           void ctrlRef.current?.turnOn();
         },
@@ -159,7 +178,20 @@ export function useRoomCameraHost({ commandsRef }: { commandsRef: RefObject<Room
     [watch],
   );
 
-  return { host, events };
+  const terms = useMemo<CameraTermsPrompt>(
+    () => ({
+      open: termsOpen,
+      accept: () => {
+        acceptCurrentTerms();
+        setTermsOpen(false);
+        host.actions.turnOn();
+      },
+      cancel: () => setTermsOpen(false),
+    }),
+    [termsOpen, host],
+  );
+
+  return { host, events, terms };
 }
 
 interface CameraContextValue {

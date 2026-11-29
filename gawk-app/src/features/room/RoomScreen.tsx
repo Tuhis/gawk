@@ -107,6 +107,8 @@ import { stashRoomReturn } from './roomReturn';
 import { useRoomSession, type RoomCommands } from './useRoomSession';
 import { useRoomVoice } from './voice/useRoomVoice';
 import { RoomCameraProvider, useRoomCameraHost } from './camera/RoomCamera';
+import { CAMERA_TERMS_LEAD } from './camera/cameraCopy';
+import { TermsPromptModal } from '../broadcaster/PublishPrompts';
 import { VoiceButton, VoiceDock, VoiceInvite, VoicePanel, VoiceThumbBar } from './voice/VoicePanel';
 import { inVoice, useVoiceStore } from './voice/voiceStore';
 import { loadTalkModeChosen, loadVoiceHintSeen, loadVoicePinned, saveVoiceHintSeen, saveVoicePinned } from './voice/voicePrefs';
@@ -1621,6 +1623,9 @@ export function RoomView({
       )}
       {secretPromptOpen && (
         <AttachSecretPrompt onSubmit={submitAttachSecret} onCancel={() => setSecretPromptOpen(false)} />
+      )}
+      {camera.terms.open && (
+        <TermsPromptModal lead={CAMERA_TERMS_LEAD} onCancel={camera.terms.cancel} onAccept={camera.terms.accept} />
       )}
 
       <ServerIndicator />

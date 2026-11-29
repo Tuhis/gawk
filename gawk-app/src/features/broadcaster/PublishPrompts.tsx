@@ -6,18 +6,29 @@ import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import styles from './broadcaster.module.css';
 
-export function TermsPromptModal({ onCancel, onAccept }: { onCancel: () => void; onAccept: () => void }) {
+// The default lead is the screen broadcaster's; a room camera passes its own
+// (CAMERA_TERMS_LEAD), since what is sent and to whom differ.
+export const TERMS_PROMPT_LEAD =
+  'You are about to publish your screen to anyone holding your join code. You are ' +
+  'responsible for the content you stream, which must be lawful where you are. The ' +
+  'service is provided as is, with no warranty.';
+
+export function TermsPromptModal({
+  onCancel,
+  onAccept,
+  lead = TERMS_PROMPT_LEAD,
+}: {
+  onCancel: () => void;
+  onAccept: () => void;
+  lead?: string;
+}) {
   return (
     <>
       <div className={styles.scrim} onClick={onCancel} />
       <div className={styles.modalCenter}>
         <GlassPanel className={styles.modal} role="dialog" aria-label="Terms of use">
           <h2 className={styles.modalTitle}>Before you broadcast</h2>
-          <p className={styles.cardText}>
-            You are about to publish your screen to anyone holding your join code. You are
-            responsible for the content you stream, which must be lawful where you are. The
-            service is provided as is, with no warranty.
-          </p>
+          <p className={styles.cardText}>{lead}</p>
           <p className={styles.cardText}>
             By continuing you agree to the{' '}
             <a href="#/terms" target="_blank" rel="noopener noreferrer">

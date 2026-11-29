@@ -85,6 +85,12 @@ export function dockFacesLabel(docked: boolean): string {
 // channel is shared with people outside gawk, which is not true of the camera.
 export const CAMERA_NOTICE = 'Your camera is seen only by people in this gawk room.';
 
+// The terms prompt before the first camera start (docs/93 D26): a camera is a
+// broadcast, screened like a stream, so it carries the same acknowledgment.
+export const CAMERA_TERMS_LEAD =
+  'You are about to send your camera to the people in this room. You are responsible for ' +
+  'what it shows, which must be lawful where you are. The service is provided as is, with no warranty.';
+
 // The "+N" bubble that stands for the people a column has no room for.
 export function moreFacesLabel(n: number): string {
   return `${n} more ${n === 1 ? 'person' : 'people'}: open People`;

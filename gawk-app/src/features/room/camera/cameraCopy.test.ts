@@ -7,6 +7,7 @@ import {
   CAMERA_OFF_LABEL,
   CAMERA_ON_LABEL,
   CAMERA_SETTINGS_LABEL,
+  CAMERA_TERMS_LEAD,
   DOCK_FACES_LABEL,
   HIDE_CAMERA_LABEL,
   MIRROR_LABEL,
@@ -157,5 +158,14 @@ describe('the call’s labels', () => {
   it('the overflow bubble says how many it stands for and where it leads', () => {
     expect(moreFacesLabel(1)).toBe('1 more person: open People');
     expect(moreFacesLabel(3)).toBe('3 more people: open People');
+  });
+});
+
+describe('the camera terms prompt (docs/93 D26)', () => {
+  it('says what is sent, to whom, and who answers for it', () => {
+    expect(CAMERA_TERMS_LEAD).toBe(
+      'You are about to send your camera to the people in this room. You are responsible for ' +
+        'what it shows, which must be lawful where you are. The service is provided as is, with no warranty.',
+    );
   });
 });
