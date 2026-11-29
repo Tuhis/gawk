@@ -8,7 +8,7 @@
 // which opens the join card (D19). Like the dock, the bar does not fade with
 // the chrome: it is the visible sign of what is live.
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import styles from './stage.module.css';
 import voiceStyles from '../voice/voice.module.css';
 import { IconButton } from '../../../ui/IconButton';
@@ -88,9 +88,27 @@ interface Props {
   // the Camera popover into the bar. `raised`: the bottom sheet is open.
   narrow?: boolean;
   raised?: boolean;
+  // The footer has no room for the bar (callBarLifted): it sits on the band
+  // above the footer.
+  lifted?: boolean;
+  // What the room flashes at the bottom centre (a toast, "Tap for sound").
+  // Drawn in a stack above the bar, wherever the bar is, so neither covers
+  // the other.
+  above?: ReactNode;
 }
 
-export function CallBar({ actions, hasVoice, onJoinVoice, onOpenVoicePanel, onShareScreen, panel, narrow = false, raised = false }: Props) {
+export function CallBar({
+  actions,
+  hasVoice,
+  onJoinVoice,
+  onOpenVoicePanel,
+  onShareScreen,
+  panel,
+  narrow = false,
+  raised = false,
+  lifted = false,
+  above,
+}: Props) {
   const s = useVoiceStore();
   const camera = useRoomCamera();
   const live = hasVoice && inVoice(s.phase);
@@ -126,7 +144,13 @@ export function CallBar({ actions, hasVoice, onJoinVoice, onOpenVoicePanel, onSh
   const cb = [styles.cb, styles.sq].join(' ');
 
   return (
-    <div className={styles.barBand} data-panel={panel ? 'true' : 'false'} data-narrow={narrow ? 'true' : undefined} data-raised={raised ? 'true' : undefined}>
+    <div
+      className={styles.barBand}
+      data-panel={panel ? 'true' : 'false'}
+      data-narrow={narrow ? 'true' : undefined}
+      data-raised={raised ? 'true' : undefined}
+      data-lifted={lifted && !narrow ? 'true' : undefined}
+    >
       <div
         ref={rootRef}
         className={styles.bar}
@@ -135,12 +159,19 @@ export function CallBar({ actions, hasVoice, onJoinVoice, onOpenVoicePanel, onSh
         data-testid="call-bar"
         style={{ '--touch-target': `${TOUCH_TARGET_PX}px`, '--bar-gap': `${BAR_GAP_PX}px`, '--bar-pad': `${BAR_PADDING_PX}px` } as CSSProperties}
       >
-        {/* Permission denied, no camera, the room's cap: one line saying why,
-            as the microphone's failure has (voiceCopy.ts' failureText). */}
-        {failure && (
-          <p className={styles.barNote} role="status" data-testid="camera-note">
-            {failure}
-          </p>
+        {/* The stack above the bar: the room's toast, then the camera's one
+            line saying why it is not on (permission denied, no camera, the
+            room's cap), as the microphone's failure has (voiceCopy.ts'
+            failureText). */}
+        {(above || failure) && (
+          <div className={styles.barAbove} data-testid="call-bar-above">
+            {above}
+            {failure && (
+              <p className={styles.barNote} role="status" data-testid="camera-note">
+                {failure}
+              </p>
+            )}
+          </div>
         )}
         {hasVoice && !live && (
           <button type="button" className={[styles.cb, styles.join].join(' ')} onClick={onJoinVoice}>

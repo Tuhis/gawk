@@ -14,6 +14,8 @@ import {
   THUMB_WIDTH_PX,
   TILE_FACE_PX,
   TOUCH_TARGET_PX,
+  CALL_BAR_FOOTER_MIN_PX,
+  callBarLifted,
   cameraBudget,
   columnCapacity,
   currentSpeaker,
@@ -333,5 +335,20 @@ describe('the phone’s face limit (OD12)', () => {
   it('with nobody past the limit, the page shows everyone who fits', () => {
     const people = [cam(1, false), cam(2, false), cam(3)];
     expect(phonePeople(people, 4, 4, () => false)).toMatchObject({ visible: people, hidden: [] });
+  });
+});
+
+// docs/93 D17: the bar is centred in the footer where the footer has room
+// for it beside the layout segment and the volume, and on the band above
+// where it has not.
+describe('callBarLifted', () => {
+  it('is lifted below the width the footer needs, and not at or above it', () => {
+    expect(callBarLifted(CALL_BAR_FOOTER_MIN_PX - 1)).toBe(true);
+    expect(callBarLifted(CALL_BAR_FOOTER_MIN_PX)).toBe(false);
+    expect(callBarLifted(1280)).toBe(false);
+  });
+
+  it('is not lifted before the stage has been measured', () => {
+    expect(callBarLifted(0)).toBe(false);
   });
 });

@@ -280,8 +280,9 @@ button.picture:focus-visible {
 }
 
 /* ── The call bar: centred in the footer where there is room for it, on the
-   band above it where there is not (the voice dock's band). The band is a
-   size container so that follows the room the panel leaves, not the window. ── */
+   band above it where there is not (the voice dock's band). The room view
+   measures the stage, so that follows the room the panel leaves, not the
+   window, and sets data-lifted. ── */
 .barBand {
   position: absolute;
   left: 0;
@@ -289,7 +290,6 @@ button.picture:focus-visible {
   bottom: 0;
   height: 0;
   z-index: 22;
-  container-type: inline-size;
   pointer-events: none;
 }
 
@@ -316,10 +316,9 @@ button.picture:focus-visible {
   border-radius: 999px;
 }
 
-@container (max-width: 1099px) {
-  .bar {
-    bottom: 4.75rem;
-  }
+/* The footer has no room for the bar (stagePeople.ts' callBarLifted). */
+.barBand[data-lifted='true'] .bar {
+  bottom: 4.75rem;
 }
 
 /* Doubled class: over ui/IconButton's own box, whichever sheet loads last. */
@@ -394,13 +393,42 @@ button.picture:focus-visible {
   border-radius: 999px;
 }
 
-.barNote {
+.barAbove {
   position: absolute;
   left: 50%;
   bottom: calc(100% + 0.5rem);
   transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
   width: max-content;
   max-width: min(92vw, 28rem);
+  pointer-events: none;
+}
+
+.barAbove > * {
+  pointer-events: auto;
+}
+
+/* The room's toast and its "Tap for sound" pill, in the stack instead of at
+   their own height over the footer. Doubled class: over ui/Toast's .toast
+   and the room's .unmutePrompt, whichever sheet loads last. The bar blurs
+   what is behind it, and a blur inside a blur has nothing to blur, so these
+   get the note's solid ground. */
+.aboveBar.aboveBar {
+  position: static;
+  transform: none;
+  animation: none;
+  max-width: 100%;
+  background: rgba(18, 19, 23, 0.94);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.barNote {
+  width: max-content;
+  max-width: 100%;
   margin: 0;
   padding: 0.45rem 0.9rem;
   font-size: var(--fs-sm);

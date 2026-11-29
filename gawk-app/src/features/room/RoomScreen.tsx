@@ -122,11 +122,14 @@ import {
   GUTTER_PX,
   PHONE_THUMB_FACE_PX,
   THUMB_HEIGHT_PX,
+  LIFTED_CHROME_BOTTOM,
   THUMB_WIDTH_PX,
+  callBarLifted,
   columnCapacity,
   faceMenuHasParts,
   type StagePerson,
 } from './stage/stagePeople';
+import stageStyles from './stage/stage.module.css';
 import { tileFace } from './stage/TileFace';
 import { useCallStage, useCameraAfterVoice } from './stage/useCallStage';
 import { useEdgeDrag } from './stage/useEdgeDrag';
@@ -914,7 +917,9 @@ export function RoomView({
   const cols = Math.max(1, Math.ceil(Math.sqrt(shown.length)));
   const rows = Math.max(1, Math.ceil(shown.length / cols));
   const fitOn = effectiveMode === 'fit' && tilesShown;
-  const stageSize = useElementSize(stageRef, fitOn);
+  // The call bar needs the stage's width too (callBarLifted).
+  const stageSize = useElementSize(stageRef, fitOn || capable);
+  const barLifted = capable && !narrow && callBarLifted(stageSize.width);
   const aspects = shown.map(({ attachment: a }) => shapes[a.broadcastId] ?? DEFAULT_ASPECT);
   const aspectsKey = aspects.join(',');
   // D5 needs the previous result: kept in state and recomputed during render
@@ -933,7 +938,9 @@ export function RoomView({
     // 4rem) and the label's own inset (0.6rem), in px at the root font size.
     const rem = rootFontPx();
     const topBand = 4.5 * rem;
-    const bottomBand = 4 * rem;
+    // …and with the call bar lifted onto the band above the footer, the
+    // bottom band reaches the bar's top.
+    const bottomBand = barLifted ? LIFTED_CHROME_BOTTOM.rem * rem + LIFTED_CHROME_BOTTOM.px : 4 * rem;
     const inset = 0.6 * rem;
     const below = stageSize.height - (r.y + r.h);
     return {
@@ -1090,7 +1097,15 @@ export function RoomView({
   // gutter. A phone keeps its own, smaller strip.
   const callStyle =
     capable && !narrow
-      ? ({ '--strip-w': `${THUMB_WIDTH_PX}px`, '--strip-h': `${THUMB_HEIGHT_PX}px`, '--gutter-w': `${GUTTER_PX}px` } as CSSProperties)
+      ? ({
+          '--strip-w': `${THUMB_WIDTH_PX}px`,
+          '--strip-h': `${THUMB_HEIGHT_PX}px`,
+          '--gutter-w': `${GUTTER_PX}px`,
+          // A lifted call bar covers the band above the footer: the tile
+          // chrome on the stage's bottom edge (a streamer's face, the tile's
+          // volume and pop-out) clears the bar too. It was drawn under it.
+          ...(barLifted ? { '--chrome-bottom': `calc(${LIFTED_CHROME_BOTTOM.rem}rem + ${LIFTED_CHROME_BOTTOM.px}px)` } : {}),
+        } as CSSProperties)
       : undefined;
 
   const card = (title: string, body: string, actions?: ReactNode) => (
@@ -1103,6 +1118,25 @@ export function RoomView({
     </div>
   );
 
+  const aboveBarCls = capable ? stageStyles.aboveBar : undefined;
+  const unmutePrompt =
+    needsGesture && tilesShown ? (
+      <button
+        className={[styles.unmutePrompt, aboveBarCls].filter(Boolean).join(' ')}
+        onClick={() => {
+          void mixerRef.current?.resume().then(() => setNeedsGesture(mixerRef.current?.needsGesture ?? false));
+        }}
+      >
+        <SpeakerIcon /> Tap for sound
+      </button>
+    ) : null;
+  const toastEl = toast ? (
+    <Toast className={[toast.note ? styles.toastWithNote : undefined, aboveBarCls].filter(Boolean).join(' ') || undefined}>
+      {toast.text}
+      {toast.note && <span className={styles.toastNote}>{toast.note}</span>}
+    </Toast>
+  ) : null;
+
   return (
     <RoomCameraProvider host={camera.host} facesOff={visibility === 'none'}>
     <div
@@ -1112,6 +1146,7 @@ export function RoomView({
       data-status={status}
       data-side={sideOpen ? (panelOpen ? 'people' : 'voice') : undefined}
       data-call={capable ? 'true' : undefined}
+      data-bar={barLifted ? 'lifted' : undefined}
       data-faces-side={capable && call.layout === 'focus' && call.side === 'right' ? 'right' : undefined}
       data-phone-page={phoneCall.page ?? undefined}
       style={callStyle}
@@ -1255,16 +1290,9 @@ export function RoomView({
         </div>
       )}
 
-      {needsGesture && tilesShown && (
-        <button
-          className={styles.unmutePrompt}
-          onClick={() => {
-            void mixerRef.current?.resume().then(() => setNeedsGesture(mixerRef.current?.needsGesture ?? false));
-          }}
-        >
-          <SpeakerIcon /> Tap for sound
-        </button>
-      )}
+      {/* In a room with cameras these two are drawn above the call bar, by
+          the bar (its `above`), so neither covers the other. */}
+      {!capable && unmutePrompt}
 
       {phone && phoneCall.speaker && (
         <PhoneSpeaker
@@ -1306,6 +1334,15 @@ export function RoomView({
           panel={sideOpen && !narrow}
           narrow={narrow}
           raised={sideOpen && narrow}
+          lifted={barLifted}
+          above={
+            toastEl || unmutePrompt ? (
+              <>
+                {toastEl}
+                {unmutePrompt}
+              </>
+            ) : undefined
+          }
         />
       )}
       {!capable &&
@@ -1329,12 +1366,7 @@ export function RoomView({
         />
       )}
 
-      {toast && (
-        <Toast className={toast.note ? styles.toastWithNote : undefined}>
-          {toast.text}
-          {toast.note && <span className={styles.toastNote}>{toast.note}</span>}
-        </Toast>
-      )}
+      {!capable && toastEl}
 
       {header ? (
         header({

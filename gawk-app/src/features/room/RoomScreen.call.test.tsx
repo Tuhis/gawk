@@ -912,6 +912,61 @@ describe('the call bar (D17, D18)', () => {
   });
 });
 
+describe('what sits around the call bar (CM8)', () => {
+  // Found in a real browser (docs/93 CM8): a toast was drawn at one fixed
+  // height, which is the height the bar has when the footer has no room for
+  // it, so the two overlapped. A toast now stacks above the bar.
+  it('a toast is drawn in the slot above the call bar, with the camera’s note', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    await join();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy room link' }));
+    const toast = await waitFor(() => screen.getByText(/Room link copied/));
+    const above = screen.getByTestId('call-bar-above');
+    expect(above.contains(toast)).toBe(true);
+    expect(callBar().contains(above)).toBe(true);
+    // The camera's failure line is in the same stack, under the toast.
+    act(() => useCameraStore.getState().set({ state: 'failed', reason: 'limit' }));
+    const note = screen.getByTestId('camera-note');
+    expect(above.contains(note)).toBe(true);
+    expect(toast.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('a room without cameras keeps its toast where it was', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    await join({ state: { caps: 0 }, voice: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy room link' }));
+    await waitFor(() => screen.getByText(/Room link copied/));
+    expect(screen.queryByTestId('call-bar-above')).toBeNull();
+  });
+
+  // The bar leaves the footer for the band above it when the stage is too
+  // narrow to hold it centred. The room view measures that once and says so
+  // to both the bar and the stage: a streamer's face and a tile's own
+  // controls on the bottom row must clear the bar where it is (they were
+  // drawn under it).
+  it('the bar is lifted, and the room says so, when the stage is narrower than the footer needs', async () => {
+    vi.stubGlobal('innerWidth', 900);
+    await join({ mode: 'grid' });
+    expect(callBar().parentElement!.dataset.lifted).toBe('true');
+    const root = screen.getByTestId('room-footer').parentElement!;
+    expect(root.dataset.bar).toBe('lifted');
+    // The bottom chrome band reaches the bar's top: 4.75rem off the bottom,
+    // 56px of bar, and a little air.
+    expect(root.style.getPropertyValue('--chrome-bottom')).toBe('calc(5rem + 56px)');
+  });
+
+  it('the bar is in the footer, and the room says nothing, when the stage has the room', async () => {
+    vi.stubGlobal('innerWidth', 1280);
+    await join({ mode: 'grid' });
+    expect(callBar().parentElement!.dataset.lifted).toBeUndefined();
+    const root = screen.getByTestId('room-footer').parentElement!;
+    expect(root.dataset.bar).toBeUndefined();
+    expect(root.style.getPropertyValue('--chrome-bottom')).toBe('');
+  });
+});
+
 describe('a face’s menu (§5.6)', () => {
   it('offers the person’s volume, as the voice roster row does, once this browser is in voice', async () => {
     await join();

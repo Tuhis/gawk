@@ -64,6 +64,27 @@ export const BAR_MARGIN_PX = 12;
 export const PHONE_BAR_MAX_CONTROLS = 6;
 export const NARROWEST_PHONE_PX = 320;
 
+// The call bar is centred in the footer where the stage is at least this
+// wide: below it the footer's own controls (the layout segment, What to
+// show, the volume) leave it no room, and it sits on the band above them.
+// The room view measures the stage once and tells both the bar and the
+// stage, so what must clear the bar clears it where it is.
+export const CALL_BAR_FOOTER_MIN_PX = 1100;
+
+// A lifted bar stands this far off the bottom (the stylesheet's
+// .barBand[data-lifted]) and is this tall: its controls, its padding and its
+// border. Tile chrome on the stage's bottom edge steps clear of both.
+export const CALL_BAR_LIFT_REM = 4.75;
+export const CALL_BAR_HEIGHT_PX = TOUCH_TARGET_PX + 2 * BAR_PADDING_PX + 2;
+// The bottom chrome band with the bar lifted, in rem and px: the bar's top
+// edge and a little air. Without the bar it is the footer's 4rem.
+export const LIFTED_CHROME_BOTTOM = { rem: CALL_BAR_LIFT_REM + 0.25, px: CALL_BAR_HEIGHT_PX };
+
+// False until the stage has been measured.
+export function callBarLifted(stageWidthPx: number): boolean {
+  return stageWidthPx > 0 && stageWidthPx < CALL_BAR_FOOTER_MIN_PX;
+}
+
 // How wide the phone's bar is with that many controls, its border included.
 export function phoneBarWidthPx(controls: number): number {
   return controls * TOUCH_TARGET_PX + Math.max(0, controls - 1) * BAR_GAP_PX + 2 * BAR_PADDING_PX + 2;
