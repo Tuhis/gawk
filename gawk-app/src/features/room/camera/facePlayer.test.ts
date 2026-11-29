@@ -303,8 +303,9 @@ describe('FacePlayer', () => {
     expect(r.watch.asked).toBe(asked);
     expect(r.watch.refreshed).toEqual([]);
 
-    // Another camera for this face, while revoked: still nothing.
-    r.player.setTarget('CAM002');
+    // The same camera again (it left the screen and came back): still nothing.
+    r.player.setTarget(null);
+    r.player.setTarget('CAM001');
     await vi.advanceTimersByTimeAsync(60_000);
     expect(r.pipelines).toHaveLength(1);
     expect(r.watch.asked).toBe(asked);
@@ -319,6 +320,33 @@ describe('FacePlayer', () => {
     expect(last(early.states)).toBe('unavailable');
     expect(early.pipelines).toHaveLength(1);
     expect(early.watch.refreshed).toEqual([]);
+  });
+
+  // The relay can send 4000 for a race too (a camera subscribe that finds no
+  // hub, on an older relay). It blocks the camera it closed, never the next.
+  it('a 4000 blocks only that camera: a new camera for the face is watched normally', async () => {
+    const r = rig();
+    r.rosterId = 'CAM001';
+    r.player.setTarget('CAM001');
+    await flush();
+    r.pipelines[0].cb.onEnded({ closeCode: CLOSE_CODE_BROADCAST_ENDED, fatal: false });
+    await flush();
+    expect(last(r.states)).toBe('unavailable');
+
+    r.rosterId = 'CAM002';
+    r.player.setTarget('CAM002');
+    await flush();
+    expect(r.pipelines).toHaveLength(2);
+    expect(r.pipelines[1].id).toBe('CAM002');
+    r.pipelines[1].frame();
+    expect(last(r.states)).toBe('live');
+
+    // And the 4014 hand-over onto a new camera is not blocked either.
+    r.rosterId = 'CAM003';
+    r.pipelines[1].cb.onEnded({ closeCode: CLOSE_CODE_BROADCASTER_STOPPED, fatal: false });
+    await flush();
+    expect(r.pipelines).toHaveLength(3);
+    expect(r.pipelines[2].id).toBe('CAM003');
   });
 
   it('a revoked face watches again once the room session is somebody new', async () => {

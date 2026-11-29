@@ -20,8 +20,10 @@
 //     shows as off in between;
 //   - 4000 means the relay revoked this viewer: the participant the ticket
 //     names was removed, banned or left (D22, §5.2 step 6). The face is
-//     'unavailable' and nothing is dialled and no ticket asked for, for any
-//     camera, until the room session is somebody new (onReset);
+//     'unavailable' and that camera is not dialled again and no ticket asked
+//     for it until the room session is somebody new (onReset). It blocks that
+//     camera ID only: the relay can send 4000 for a race too, so a new
+//     camera of the same person (a new roster entry) is watched normally;
 //   - 4006 means an operator ended the camera: off, never dialled again;
 //   - a new control connection or a change of the room's capabilities
 //     (cameraWatch.ts onReset) closes the session and dials again with the
@@ -94,9 +96,11 @@ export class FacePlayer {
   // The one fresh ticket after a refusal has been spent.
   private refreshed = false;
   private attempts = 0;
-  // The relay closed a session of this face with 4000: the participant our
-  // view ticket names may no longer watch. Cleared by the watch's reset.
-  private revoked = false;
+  // Cameras whose session the relay closed with 4000: the participant our
+  // view ticket names may no longer watch them. Per camera ID, never for the
+  // whole face, because a 4000 can also be a race. Cleared by the watch's
+  // reset.
+  private readonly revoked = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private release: (() => void) | null = null;
   private readonly offReset: () => void;
@@ -119,7 +123,7 @@ export class FacePlayer {
       this.setState('off');
       return;
     }
-    if (this.revoked) {
+    if (this.revoked.has(broadcastId)) {
       // Not for this participant any more: no dial, no ticket.
       this.setState('unavailable');
       return;
@@ -143,7 +147,7 @@ export class FacePlayer {
   // The view ticket was dropped for a new connection.
   private redial(): void {
     if (this.disposed) return;
-    this.revoked = false;
+    this.revoked.clear();
     if (this.target === null) return;
     this.closeSession();
     this.release ??= this.deps.watch.retain();
@@ -215,6 +219,10 @@ export class FacePlayer {
       if (next !== null && next !== id) {
         this.target = next;
         this.closeSession();
+        if (this.revoked.has(next)) {
+          this.setState('unavailable');
+          return;
+        }
         this.setState('connecting');
         void this.dial();
         return;
@@ -223,10 +231,11 @@ export class FacePlayer {
       return;
     }
     if (code === CLOSE_CODE_BROADCAST_ENDED) {
-      // Revoked (D22). The relay refuses this participant's tickets from here
-      // on, so a new one would only be refused too.
+      // Revoked (D22). The relay refuses this participant's tickets for this
+      // camera from here on, so a new one would only be refused too. Another
+      // camera is not blocked: a 4000 can also be a race.
       log.info('face: the relay closed the camera session for this participant.');
-      this.revoked = true;
+      this.revoked.add(id);
       this.release?.();
       this.release = null;
       this.setState('unavailable');
