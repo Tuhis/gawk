@@ -120,7 +120,7 @@ const h = vi.hoisted(() => {
     stopped: number;
   }
   const cams: Cam[] = [];
-  const camera = { fail: null as null | string };
+  const camera = { fail: null as null | string, facing: null as null | string };
   class FakePublisher {
     constructor() {}
     async start() {}
@@ -155,7 +155,7 @@ vi.mock('../../media/camera', async (importActual) => {
       return {
         stream: { id: `s${h.cams.length}` },
         deviceId: 'cam-a',
-        facing: null,
+        facing: h.camera.facing,
         startFrames: async () => {},
         onEnded: () => {},
         stop: () => {
@@ -194,7 +194,20 @@ import {
   type RoomState,
 } from '../../transport/wire';
 import { STREAMS, VOICE_ROSTER, callState, cameraRoster, faceKeys, faceOf, stubMatchMedia } from './stage/callTestKit';
-import { BUBBLE_PX, COLUMN_BOTTOM_PX, COLUMN_GAP_PX, COLUMN_TOP_PX } from './stage/stagePeople';
+import {
+  BAR_MARGIN_PX,
+  BUBBLE_PX,
+  COLUMN_BOTTOM_PX,
+  COLUMN_GAP_PX,
+  COLUMN_TOP_PX,
+  NARROWEST_PHONE_PX,
+  PHONE_BAR_MAX_CONTROLS,
+  PHONE_VISIBLE_FACES,
+  phoneBarWidthPx,
+} from './stage/stagePeople';
+import { NARROW_QUERY } from '../../lib/useMediaMatch';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const { roomSessions, viewerSessions, faceSessions, voiceSessions, cams } = h;
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
@@ -248,6 +261,7 @@ beforeEach(() => {
   voiceSessions.length = 0;
   cams.length = 0;
   h.camera.fail = null;
+  h.camera.facing = null;
   localStorage.clear();
   sessionStorage.clear();
   window.location.hash = '';
@@ -1070,5 +1084,255 @@ describe('nothing the call does re-dials a stream', () => {
     await flush();
     expect(viewerSessions).toEqual(streams);
     expect(streams.every((s) => !s.stopped)).toBe(true);
+  });
+});
+
+// ---- CM6: the phone (docs/93 OD9, OD12, OD23; canvas board P3) --------------
+
+describe('at phone width', () => {
+  beforeEach(() => vi.stubGlobal('matchMedia', stubMatchMedia([NARROW_QUERY])));
+
+  const root = () => screen.getByTestId('room-footer').parentElement!;
+  const swipe = (fromX: number, toX: number, dy = 6, target: Element = root()) => {
+    fireEvent.pointerDown(target, { button: 0, pointerId: 7, clientX: fromX, clientY: 300 });
+    fireEvent.pointerUp(target, { pointerId: 7, clientX: toX, clientY: 300 + dy });
+  };
+  const tab = (name: 'Stream' | 'People') => screen.getByRole('tab', { name });
+  const once = () => {
+    const keys = faceKeys();
+    expect(new Set(keys).size).toBe(keys.length);
+    return keys;
+  };
+
+  it('the room is Focus only, as two pages: the stream page first, with a visible indicator', async () => {
+    await join({ mode: 'grid' });
+    expect(root().dataset.mode).toBe('focus');
+    expect(root().dataset.phonePage).toBe('stream');
+    const dots = screen.getByRole('tablist', { name: 'Pages' });
+    expect(within(dots).getAllByRole('tab').map((t) => t.getAttribute('aria-label'))).toEqual(['Stream', 'People']);
+    expect(tab('Stream').getAttribute('aria-selected')).toBe('true');
+    expect(tab('People').getAttribute('aria-selected')).toBe('false');
+    // No desktop column and no people page: the stream has the screen.
+    expect(screen.queryByTestId('stage-people')).toBeNull();
+    expect(screen.queryByTestId('phone-people')).toBeNull();
+    // The thumbnails keep their phone size and carry their streamers' faces.
+    expect(root().style.getPropertyValue('--strip-w')).toBe('');
+    expect(faceKeys(tileOf(3))).toEqual(['p5']);
+    expect(faceOf('p5')!.style.getPropertyValue('--face')).toBe('34px');
+  });
+
+  it('the stream page floats one face over the stream: the current speaker', async () => {
+    await join();
+    expect(screen.queryByTestId('phone-speaker')).toBeNull();
+    hears([11]);
+    const speaker = screen.getByTestId('phone-speaker');
+    expect(faceKeys(speaker)).toEqual(['p1']);
+    expect(speaker.style.getPropertyValue('--bubble')).toBe('60px');
+    once();
+  });
+
+  it('a swipe to the left shows the people page, one to the right the stream again', async () => {
+    await join();
+    swipe(320, 60);
+    expect(root().dataset.phonePage).toBe('people');
+    expect(tab('People').getAttribute('aria-selected')).toBe('true');
+    const page = screen.getByTestId('phone-people');
+    // Everyone on the stage is a tile, streamers included, under a screen icon.
+    expect(faceKeys(page)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'm20']);
+    expect(screen.getAllByTestId('face').every((f) => f.dataset.kind === 'tile')).toBe(true);
+    expect(within(faceOf('p2')!).getByLabelText('Streaming')).toBeTruthy();
+    expect(within(faceOf('p1')!).queryByLabelText('Streaming')).toBeNull();
+    once();
+    swipe(60, 320);
+    expect(root().dataset.phonePage).toBe('stream');
+    expect(screen.queryByTestId('phone-people')).toBeNull();
+  });
+
+  it('a short move, a mostly vertical one, or one that starts on a slider is not a swipe', async () => {
+    await join();
+    swipe(320, 290);
+    expect(root().dataset.phonePage).toBe('stream');
+    swipe(320, 200, 400);
+    expect(root().dataset.phonePage).toBe('stream');
+    fireEvent.click(screen.getByRole('button', { name: /^Master volume/ }));
+    swipe(320, 60, 6, screen.getByRole('slider', { name: 'Master volume' }));
+    expect(root().dataset.phonePage).toBe('stream');
+  });
+
+  it('the indicator can be tapped, and driven from the keyboard', async () => {
+    await join();
+    fireEvent.click(tab('People'));
+    expect(root().dataset.phonePage).toBe('people');
+    expect(tab('People').tabIndex).toBe(0);
+    expect(tab('Stream').tabIndex).toBe(-1);
+    fireEvent.keyDown(tab('People'), { key: 'ArrowLeft' });
+    expect(root().dataset.phonePage).toBe('stream');
+    expect(document.activeElement).toBe(tab('Stream'));
+    fireEvent.keyDown(tab('Stream'), { key: 'ArrowRight' });
+    expect(root().dataset.phonePage).toBe('people');
+    // The people page's own way back names the stream, as a thumbnail does.
+    fireEvent.click(screen.getByRole('button', { name: 'Focus Mika' }));
+    expect(root().dataset.phonePage).toBe('stream');
+  });
+
+  it('a face on the page that is not showing holds no session, and paging re-dials no stream (D20)', async () => {
+    await join();
+    await flush();
+    // The stream page: only the thumbnail's face.
+    expect(liveFaces()).toEqual(['CAM005']);
+    const streams = [...viewerSessions];
+    fireEvent.click(tab('People'));
+    await flush();
+    expect(liveFaces()).toEqual(['CAM001', 'CAM002', 'CAM005']);
+    fireEvent.click(tab('Stream'));
+    await flush();
+    expect(liveFaces()).toEqual(['CAM005']);
+    expect(viewerSessions).toEqual(streams);
+    expect(streams.every((s) => !s.stopped)).toBe(true);
+  });
+
+  it('with nobody streaming there is one page, the people, and nothing to swipe to', async () => {
+    await join({ state: { attachments: [] }, cameras: [[1], []] });
+    expect(root().dataset.phonePage).toBe('people');
+    expect(screen.queryByRole('tablist', { name: 'Pages' })).toBeNull();
+    expect(faceKeys(screen.getByTestId('phone-people'))).toEqual(['p1', 'p3', 'p4', 'm20']);
+    expect(screen.queryByRole('button', { name: /^Focus / })).toBeNull();
+    swipe(60, 320);
+    expect(root().dataset.phonePage).toBe('people');
+  });
+
+  it('with nobody on the stage there is one page, the stream', async () => {
+    await join({ voice: false, cameras: [[], []] });
+    expect(root().dataset.phonePage).toBe('stream');
+    expect(screen.queryByRole('tablist', { name: 'Pages' })).toBeNull();
+  });
+
+  describe('the visible-face limit (OD12)', () => {
+    it('plays at most the limit of cameras, the speaker’s first; the rest are initials behind "+N"', async () => {
+      expect(PHONE_VISIBLE_FACES).toBe(4);
+      const room = await join({ cameras: [[1, 2, 3, 4, 5, 6]] });
+      fireEvent.click(tab('People'));
+      await flush();
+      const page = screen.getByTestId('phone-people');
+      expect(page.querySelectorAll('[data-testid="face"][data-video="true"]')).toHaveLength(4);
+      expect(faceKeys(page)).toEqual(['p1', 'p2', 'p3', 'p4', 'm20']);
+      const more = screen.getByTestId('face-more');
+      expect(more.textContent).toBe('EO+2');
+      expect(more.getAttribute('aria-label')).toBe('2 more people: open People');
+      expect(liveFaces()).toHaveLength(3); // p4 is you: the local track
+      // Otso speaks: his camera comes first, and the last one in makes room.
+      act(() =>
+        room.cbs.onEvent({
+          ...VOICE_ROSTER,
+          voiceRoster: [...VOICE_ROSTER.voiceRoster, { session: 16, kind: VOICE_ROSTER.voiceRoster[0].kind, participantId: 6, flags: 0, name: 'Otso [web]' }],
+        }),
+      );
+      hears([16]);
+      expect(faceKeys(page)).toContain('p6');
+      expect(faceOf('p6')!.dataset.video).toBe('true');
+      expect(page.querySelectorAll('[data-testid="face"][data-video="true"]')).toHaveLength(4);
+      fireEvent.click(screen.getByTestId('face-more'));
+      expect(screen.getByTestId('room-panel-wrap')).toBeTruthy();
+    });
+
+    it('does not apply above phone width', async () => {
+      vi.stubGlobal('matchMedia', stubMatchMedia([]));
+      vi.stubGlobal('innerHeight', 2000);
+      await join({ state: { attachments: [] }, cameras: [[1, 2, 3, 4, 5, 6], []] });
+      expect(document.querySelectorAll('[data-testid="face"][data-video="true"]')).toHaveLength(6);
+      expect(screen.queryByTestId('face-more')).toBeNull();
+    });
+  });
+
+  describe('the call bar and the footer', () => {
+    it('are both on screen, the bar on the band above the footer, and above the sheet when it is open', async () => {
+      await join();
+      const band = callBar().parentElement!;
+      expect(band.dataset.narrow).toBe('true');
+      expect(band.dataset.raised).toBeUndefined();
+      expect(screen.getByTestId('room-footer')).toBeTruthy();
+      expect(screen.queryByTestId('voice-dock')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+      expect(band.dataset.raised).toBe('true');
+    });
+
+    it('every control is a 44 px target, and the fullest bar fits the narrowest phone', async () => {
+      h.camera.facing = 'user';
+      await join();
+      hears([]);
+      await act(async () => fireEvent.click(screen.getByTestId('camera-button')));
+      await waitFor(() => expect(screen.getByTestId('switch-camera')).toBeTruthy());
+      const controls = within(callBar()).getAllByRole('button');
+      expect(controls.map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())).toEqual([
+        'Mute microphone',
+        'Turn camera off',
+        'Camera settings',
+        'Switch camera',
+        'Share screen',
+        'Deafen',
+      ]);
+      expect(controls.length).toBeLessThanOrEqual(PHONE_BAR_MAX_CONTROLS);
+      expect(callBar().style.getPropertyValue('--touch-target')).toBe('44px');
+      expect(screen.getByTestId('page-dots').style.getPropertyValue('--touch-target')).toBe('44px');
+      expect(phoneBarWidthPx(PHONE_BAR_MAX_CONTROLS)).toBeLessThanOrEqual(NARROWEST_PHONE_PX - 2 * BAR_MARGIN_PX);
+      // The stylesheet sizes each from that one token.
+      const css = readFileSync(resolve(__dirname, 'stage/stage.module.css'), 'utf8');
+      const rule = (selector: string) => {
+        const at = css.indexOf(`\n${selector} {`);
+        expect(at).toBeGreaterThan(-1);
+        return css.slice(at, css.indexOf('}', at));
+      };
+      expect(rule('.cb.cb')).toContain('height: var(--touch-target, 44px)');
+      expect(rule('.cb.cb')).toContain('min-width: var(--touch-target, 44px)');
+      expect(rule(".barBand[data-narrow='true'] .caret.caret")).toContain('width: var(--touch-target, 44px)');
+      expect(rule('.caret.caret')).toContain('height: var(--touch-target, 44px)');
+      expect(rule('.pageTab')).toContain('min-width: var(--touch-target, 44px)');
+      expect(rule('.pageTab')).toContain('min-height: var(--touch-target, 44px)');
+      expect(rule('.phoneBack')).toContain('min-height: var(--touch-target, 44px)');
+    });
+
+    it('in push to talk the hold button is the microphone', async () => {
+      await join();
+      act(() => useVoiceStore.getState().set({ phase: 'connected', ownSession: 14, talkMode: 'ptt' }));
+      const bar = within(callBar());
+      expect(bar.getByRole('button', { name: /Hold/ })).toBeTruthy();
+      expect(bar.queryByRole('button', { name: 'Mute microphone' })).toBeNull();
+      expect(bar.queryByRole('button', { name: 'Microphone settings' })).toBeNull();
+    });
+  });
+
+  it('Switch camera goes front to back inside the one publisher session', async () => {
+    h.camera.facing = 'user';
+    const room = await join();
+    expect(screen.queryByTestId('switch-camera')).toBeNull();
+    await act(async () => fireEvent.click(screen.getByTestId('camera-button')));
+    await waitFor(() => expect(screen.getByTestId('switch-camera')).toBeTruthy());
+    expect(cams).toHaveLength(1);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Switch camera' })));
+    await waitFor(() => expect(cams).toHaveLength(2));
+    expect(cams[0].stopped).toBe(1);
+    expect(cams[1].choice).toMatchObject({ facing: 'environment' });
+    // No new camera was asked for: the same start, no stop.
+    expect(room.sent.filter((c) => c === 'cameraStart')).toHaveLength(1);
+    expect(room.sent).not.toContain('cameraStop');
+    expect(screen.getByTestId('camera-button').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('a camera that does not say which way it faces has nothing to switch', async () => {
+    await join();
+    await act(async () => fireEvent.click(screen.getByTestId('camera-button')));
+    await waitFor(() => expect(cams).toHaveLength(1));
+    expect(screen.queryByTestId('switch-camera')).toBeNull();
+  });
+
+  it('a room without cameras is today’s phone room: the thumb bar, no pages', async () => {
+    await join({ state: { caps: ROOM_CAP_VOICE } });
+    expect(root().dataset.phonePage).toBeUndefined();
+    expect(screen.queryByRole('tablist', { name: 'Pages' })).toBeNull();
+    expect(screen.queryByTestId('call-bar')).toBeNull();
+    hears([]);
+    expect(screen.getByTestId('voice-dock')).toBeTruthy();
+    swipe(320, 60);
+    expect(screen.queryByTestId('phone-people')).toBeNull();
   });
 });

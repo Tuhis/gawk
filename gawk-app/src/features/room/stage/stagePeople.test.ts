@@ -8,13 +8,17 @@ import {
   COLUMN_GAP_PX,
   COLUMN_TOP_PX,
   GUTTER_PX,
+  PHONE_VISIBLE_FACES,
   SPEAKER_BUBBLE_PX,
   THUMB_HEIGHT_PX,
   THUMB_WIDTH_PX,
   TILE_FACE_PX,
   TOUCH_TARGET_PX,
+  cameraBudget,
   columnCapacity,
   currentSpeaker,
+  phonePeople,
+  phoneTileCapacity,
   placeFaces,
   splitOverflow,
   stageLayoutOf,
@@ -256,5 +260,63 @@ describe('overflow', () => {
   it('the current speaker is the first one speaking', () => {
     expect(currentSpeaker(faces, (f) => f === 'd' || f === 'b')).toBe('b');
     expect(currentSpeaker(faces, none)).toBeNull();
+  });
+});
+
+describe('the phone’s face limit (OD12)', () => {
+  const cam = (n: number, camera = true): StagePerson => ({
+    key: `p${n}`,
+    participantId: n,
+    name: `P${n}`,
+    you: false,
+    mumble: false,
+    camera,
+    voice: null,
+    streamIds: [],
+  });
+
+  it('has one default, for CM0 to change', () => {
+    expect(PHONE_VISIBLE_FACES).toBe(4);
+  });
+
+  it('plays the first cameras up to the limit, in the order given', () => {
+    const people = [cam(1), cam(2, false), cam(3), cam(4)];
+    expect([...cameraBudget(people, 2)]).toEqual(['p1', 'p3']);
+    expect([...cameraBudget(people, 0)]).toEqual([]);
+  });
+
+  it('the people page holds two columns of tiles for its height', () => {
+    expect(phoneTileCapacity(132)).toBe(2);
+    expect(phoneTileCapacity(132 * 3 + 8 * 2)).toBe(6);
+    expect(phoneTileCapacity(0)).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it('cameras past the limit go behind "+N"; people without one are not counted', () => {
+    const people = [cam(1), cam(2), cam(3, false), cam(4), cam(5), cam(6)];
+    const got = phonePeople(people, 100, 4, () => false);
+    expect(got.visible.map((p) => p.key)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5']);
+    expect(got.hidden.map((p) => p.key)).toEqual(['p6']);
+    expect([...got.video].sort()).toEqual(['p1', 'p2', 'p4', 'p5']);
+  });
+
+  it('the speaker’s camera comes first', () => {
+    const people = [cam(1), cam(2), cam(3), cam(4), cam(5)];
+    const got = phonePeople(people, 100, 4, (p) => p.key === 'p5');
+    expect(got.visible.map((p) => p.key)).toEqual(['p1', 'p2', 'p3', 'p5']);
+    expect(got.hidden.map((p) => p.key)).toEqual(['p4']);
+  });
+
+  it('"+N" takes a place of its own when the page is full', () => {
+    const people = [cam(1), cam(2), cam(3, false), cam(4, false), cam(5), cam(6), cam(7)];
+    const got = phonePeople(people, 6, 4, () => false);
+    // Six places: five people and "+N" for the camera past the limit and
+    // whoever lost their place to it.
+    expect(got.visible).toHaveLength(5);
+    expect(got.hidden.map((p) => p.key).sort()).toEqual(['p6', 'p7']);
+  });
+
+  it('with nobody past the limit, the page shows everyone who fits', () => {
+    const people = [cam(1, false), cam(2, false), cam(3)];
+    expect(phonePeople(people, 4, 4, () => false)).toMatchObject({ visible: people, hidden: [] });
   });
 });

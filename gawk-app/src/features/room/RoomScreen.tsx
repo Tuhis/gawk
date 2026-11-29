@@ -115,9 +115,12 @@ import { enterStream, roomStreamKey } from '../pop/switch';
 import { CallBar } from './stage/CallBar';
 import { FaceMenu } from './stage/FaceMenu';
 import { JoinCard } from './stage/JoinCard';
+import { PageDots, PhonePeoplePage, PhoneSpeaker } from './stage/PhoneCall';
+import { usePageSwipe, usePhoneCall } from './stage/phonePages';
 import { StagePeople } from './stage/StagePeople';
 import {
   GUTTER_PX,
+  PHONE_THUMB_FACE_PX,
   THUMB_HEIGHT_PX,
   THUMB_WIDTH_PX,
   columnCapacity,
@@ -505,11 +508,24 @@ export function RoomView({
   const rootSize = useElementSize(rootRef, capable);
   // Dragging the thumbnails to the left puts the faces on the right.
   const thumbDrag = useEdgeDrag({
-    enabled: capable && call.layout === 'focus',
+    enabled: capable && !narrow && call.layout === 'focus',
     cssVar: '--thumbs-dx',
     match: (t) => t.closest('[data-variant="small"]') !== null,
     onDrop: (half) => call.setSide(half === 'left' ? 'right' : 'left'),
   });
+
+  // CM6 (OD23): at phone width the call is two pages, the stream and the
+  // people, with a swipe between them. Only the page that is showing draws
+  // its faces.
+  const phone = capable && narrow;
+  const phoneCall = usePhoneCall({ phone, call, hasStreams: attachments.length > 0, heightPx: rootSize.height });
+  const pageSwipe = usePageSwipe(phoneCall.twoPages, phoneCall.setPage);
+  const faceOn = (broadcastId: string, thumbnail: boolean): ReactNode =>
+    !phone
+      ? tileFace(call, broadcastId, thumbnail, openFaceMenu)
+      : phoneCall.page === 'stream'
+        ? tileFace(call, broadcastId, thumbnail, openFaceMenu, { sizePx: PHONE_THUMB_FACE_PX, plays: phoneCall.plays })
+        : undefined;
 
   // R83 Fit (docs/87): each stream's shape by broadcast ID, from its decoded
   // frames (D7). Kept here, not in the tile, so a tile's retry (a remount) or
@@ -961,7 +977,7 @@ export function RoomView({
                 showChrome={showChrome}
                 onFocus={focus}
                 onAspect={onAspect}
-                face={tileFace(call, a.broadcastId, variant === 'small', openFaceMenu)}
+                face={faceOn(a.broadcastId, variant === 'small')}
                 speaking={call.streamSpeaking(a.broadcastId)}
               />
             );
@@ -988,7 +1004,7 @@ export function RoomView({
               statsHost={rootEl}
               onTileMenu={openTileMenu}
               onCloseStats={closeStats}
-              face={tileFace(call, a.broadcastId, variant === 'small', openFaceMenu)}
+              face={faceOn(a.broadcastId, variant === 'small')}
               speaking={call.streamSpeaking(a.broadcastId)}
             />
           );
@@ -1097,7 +1113,9 @@ export function RoomView({
       data-side={sideOpen ? (panelOpen ? 'people' : 'voice') : undefined}
       data-call={capable ? 'true' : undefined}
       data-faces-side={capable && call.layout === 'focus' && call.side === 'right' ? 'right' : undefined}
+      data-phone-page={phoneCall.page ?? undefined}
       style={callStyle}
+      {...pageSwipe}
       onContextMenu={(e) => {
         e.preventDefault();
         setMenu({ x: e.clientX, y: e.clientY });
@@ -1119,7 +1137,7 @@ export function RoomView({
         {previewTile}
       </div>
 
-      {capable && (
+      {capable && !phone && (
         <StagePeople
           faces={call.placement.column}
           shape={call.layout === 'tiles' ? 'tiles' : 'bubbles'}
@@ -1248,6 +1266,34 @@ export function RoomView({
         </button>
       )}
 
+      {phone && phoneCall.speaker && (
+        <PhoneSpeaker
+          face={phoneCall.speaker}
+          video={phoneCall.plays(phoneCall.speaker.person)}
+          hasMenu={faceMenuHasParts(call.menuParts(phoneCall.speaker.person))}
+          onMenu={openFaceMenu}
+          raised={sideOpen}
+        />
+      )}
+      {phone && phoneCall.people && (
+        <PhonePeoplePage
+          visible={phoneCall.people.visible}
+          hidden={phoneCall.people.hidden}
+          plays={phoneCall.plays}
+          streams={(person) => person.streamIds.some((id) => shownIds.has(id))}
+          isSpeaking={call.isSpeaking}
+          hasMenu={(person) => faceMenuHasParts(call.menuParts(person))}
+          onMenu={openFaceMenu}
+          onMore={() => setPanelOpen(true)}
+          backLabel={phoneCall.twoPages ? (focused ? focused.label || 'stream' : 'stream') : null}
+          onBack={() => phoneCall.setPage('stream')}
+          sheet={sideOpen}
+        />
+      )}
+      {phone && phoneCall.twoPages && phoneCall.page && (
+        <PageDots page={phoneCall.page} onPage={phoneCall.setPage} raised={sideOpen} />
+      )}
+
       {/* R89 (docs/93 D17): a room with cameras has the call bar where the
           voice dock would sit; every other room keeps the dock (OD16). */}
       {capable && (
@@ -1258,6 +1304,8 @@ export function RoomView({
           onOpenVoicePanel={() => setVoiceOpen(true)}
           onShareScreen={canStartStreaming ? startStreaming : null}
           panel={sideOpen && !narrow}
+          narrow={narrow}
+          raised={sideOpen && narrow}
         />
       )}
       {!capable &&

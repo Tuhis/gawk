@@ -37,9 +37,37 @@ export const COLUMN_GAP_PX = 22;
 export const COLUMN_TOP_PX = 72;
 export const COLUMN_BOTTOM_PX = 96;
 
-// The call bar's controls are thumb-sized, as the phone's thumb bar is
-// (docs/82).
+// ---- Phones (CM6, OD12, OD23) ----------------------------------------------
+
+// How many camera pictures a phone plays at once: the speaker first, the rest
+// initials behind "+N". No measurement has set this yet: it is the number
+// CM0's phone rows (docs/93 §9.1) are to confirm or change, and this constant
+// is the only place it lives. It applies at phone width only.
+export const PHONE_VISIBLE_FACES = 4;
+// The phone's people page: tiles in two columns, and the stream page's one
+// floating bubble and its thumbnails' corner faces (canvas board P3).
+export const PHONE_TILE_HEIGHT_PX = 132;
+export const PHONE_TILE_GAP_PX = 8;
+export const PHONE_TILE_COLUMNS = 2;
+export const PHONE_BUBBLE_PX = 60;
+export const PHONE_THUMB_FACE_PX = 34;
+// The thumb bar's target size (docs/82): every control of the phone's call
+// bar and its page indicator is at least this in both directions.
 export const TOUCH_TARGET_PX = 44;
+// The call bar's own box, and the most controls the phone's bar holds at
+// once: the microphone (or Hold to talk), Camera and its caret, Switch
+// camera, Share screen, Deafen. That many thumb-sized targets have to fit the
+// narrowest phone the app supports.
+export const BAR_GAP_PX = 4;
+export const BAR_PADDING_PX = 5;
+export const BAR_MARGIN_PX = 12;
+export const PHONE_BAR_MAX_CONTROLS = 6;
+export const NARROWEST_PHONE_PX = 320;
+
+// How wide the phone's bar is with that many controls, its border included.
+export function phoneBarWidthPx(controls: number): number {
+  return controls * TOUCH_TARGET_PX + Math.max(0, controls - 1) * BAR_GAP_PX + 2 * BAR_PADDING_PX + 2;
+}
 
 // ---- Who is on the stage (D14) ---------------------------------------------
 
@@ -234,6 +262,13 @@ export function columnCapacity(heightPx: number, enlarge: boolean): number {
   return Math.max(1, Math.floor((room + COLUMN_GAP_PX) / (BUBBLE_PX + COLUMN_GAP_PX)));
 }
 
+// How many tiles the phone's people page holds at the given height.
+export function phoneTileCapacity(heightPx: number): number {
+  if (!(heightPx > 0)) return Number.POSITIVE_INFINITY;
+  const rows = Math.max(1, Math.floor((heightPx + PHONE_TILE_GAP_PX) / (PHONE_TILE_HEIGHT_PX + PHONE_TILE_GAP_PX)));
+  return rows * PHONE_TILE_COLUMNS;
+}
+
 export interface Overflow<T> {
   visible: T[];
   // Collapsed into the "+N" bubble, which opens the People panel.
@@ -272,4 +307,35 @@ export function splitOverflow<T>(faces: readonly T[], capacity: number, speaking
 // The current speaker of a column: the first one speaking, in column order.
 export function currentSpeaker<T>(faces: readonly T[], speaking: (face: T) => boolean): T | null {
   return faces.find(speaking) ?? null;
+}
+
+// ---- The phone's face limit (OD12) ------------------------------------------
+
+// The people whose camera a phone plays: at most `limit`, in the order given
+// (the caller puts the speaker first). Everyone past it is drawn as initials.
+export function cameraBudget(peopleByPriority: readonly StagePerson[], limit: number): Set<string> {
+  const keys = new Set<string>();
+  for (const p of peopleByPriority) {
+    if (keys.size >= limit) break;
+    if (p.camera) keys.add(p.key);
+  }
+  return keys;
+}
+
+// The phone's people page: everyone on the stage as a tile, streamers
+// included (they carry a screen icon). People whose camera is past the limit
+// go behind "+N" first, then whoever the page has no room for.
+export function phonePeople(
+  people: readonly StagePerson[],
+  capacity: number,
+  limit: number,
+  speaking: (person: StagePerson) => boolean,
+): Overflow<StagePerson> & { video: Set<string> } {
+  const byPriority = [...people.filter(speaking), ...people.filter((p) => !speaking(p))];
+  const video = cameraBudget(byPriority, limit);
+  const past = people.filter((p) => p.camera && !video.has(p.key));
+  const fits = people.filter((p) => !p.camera || video.has(p.key));
+  // "+N" takes a place of its own as soon as anyone is behind it.
+  const split = past.length > 0 ? pickVisible(fits, Math.max(0, Math.floor(capacity) - 1), speaking) : splitOverflow(fits, capacity, speaking);
+  return { visible: split.visible, hidden: [...split.hidden, ...past], video };
 }

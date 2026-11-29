@@ -241,3 +241,8 @@ export const SHARE_SCREEN_LABEL = 'Share screen';
 // app cannot know before the mint whether the relay has cameras, so the label
 // says so.
 export const CREATE_WITH_CAMERAS_LABEL = 'With cameras, if the server has them';
+
+// R89 CM6 (docs/93 OD23): the phone's two pages.
+export const PAGES_LABEL = 'Pages';
+export const STREAM_PAGE_LABEL = 'Stream';
+export const PEOPLE_PAGE_LABEL = 'People';

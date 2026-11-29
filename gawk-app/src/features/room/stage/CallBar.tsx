@@ -12,7 +12,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import styles from './stage.module.css';
 import voiceStyles from '../voice/voice.module.css';
 import { IconButton } from '../../../ui/IconButton';
-import { CameraIcon, CameraOffIcon, MicIcon, ScreenIcon } from '../../../ui/Icons';
+import { CameraIcon, CameraOffIcon, MicIcon, ScreenIcon, SwitchCameraIcon } from '../../../ui/Icons';
 import {
   CAMERA_LABEL,
   CAMERA_SETTINGS_LABEL,
@@ -30,7 +30,7 @@ import { pttKeyLabel } from '../voice/voicePrefs';
 import { DeafenToggle, HoldToTalk, MicPopover, MicToggle } from '../voice/VoicePanel';
 import { inVoice, useVoiceStore } from '../voice/voiceStore';
 import { cameraIsOn, pressCamera } from './cameraButton';
-import { TOUCH_TARGET_PX } from './stagePeople';
+import { BAR_GAP_PX, BAR_PADDING_PX, TOUCH_TARGET_PX } from './stagePeople';
 
 // The Camera caret's popover: the camera to use and "Mirror my view". Voice
 // has no microphone picker; the camera needs one from day one, because a
@@ -82,9 +82,15 @@ interface Props {
   onShareScreen: (() => void) | null;
   // A side panel holds the right-hand column.
   panel: boolean;
+  // CM6 (OD23, canvas P3): a phone. The bar sits on the band above the
+  // footer; the microphone's settings are in the voice sheet, as they are
+  // for today's thumb bar, so its caret goes, and Switch camera comes out of
+  // the Camera popover into the bar. `raised`: the bottom sheet is open.
+  narrow?: boolean;
+  raised?: boolean;
 }
 
-export function CallBar({ actions, hasVoice, onJoinVoice, onOpenVoicePanel, onShareScreen, panel }: Props) {
+export function CallBar({ actions, hasVoice, onJoinVoice, onOpenVoicePanel, onShareScreen, panel, narrow = false, raised = false }: Props) {
   const s = useVoiceStore();
   const camera = useRoomCamera();
   const live = hasVoice && inVoice(s.phase);
@@ -94,7 +100,7 @@ export function CallBar({ actions, hasVoice, onJoinVoice, onOpenVoicePanel, onSh
   const micCaretRef = useRef<HTMLButtonElement | null>(null);
   const cameraCaretRef = useRef<HTMLButtonElement | null>(null);
   // A popover left open never outlives what it belongs to.
-  const shown = popover === 'mic' && !canTalk ? null : popover === 'camera' && !camera.canSend ? null : popover;
+  const shown = popover === 'mic' && (!canTalk || narrow) ? null : popover === 'camera' && !camera.canSend ? null : popover;
 
   // A press anywhere outside closes it; Escape closes back onto its caret.
   useEffect(() => {
@@ -120,14 +126,14 @@ export function CallBar({ actions, hasVoice, onJoinVoice, onOpenVoicePanel, onSh
   const cb = [styles.cb, styles.sq].join(' ');
 
   return (
-    <div className={styles.barBand} data-panel={panel ? 'true' : 'false'}>
+    <div className={styles.barBand} data-panel={panel ? 'true' : 'false'} data-narrow={narrow ? 'true' : undefined} data-raised={raised ? 'true' : undefined}>
       <div
         ref={rootRef}
         className={styles.bar}
         role="group"
         aria-label="Call controls"
         data-testid="call-bar"
-        style={{ '--touch-target': `${TOUCH_TARGET_PX}px` } as CSSProperties}
+        style={{ '--touch-target': `${TOUCH_TARGET_PX}px`, '--bar-gap': `${BAR_GAP_PX}px`, '--bar-pad': `${BAR_PADDING_PX}px` } as CSSProperties}
       >
         {/* Permission denied, no camera, the room's cap: one line saying why,
             as the microphone's failure has (voiceCopy.ts' failureText). */}
@@ -150,7 +156,9 @@ export function CallBar({ actions, hasVoice, onJoinVoice, onOpenVoicePanel, onSh
             label={s.pttHeld ? 'Talking…' : `Hold ${pttKeyLabel(s.pttKey)}`}
           />
         )}
-        {canTalk && (
+        {/* A phone in push to talk: the hold button is the microphone. */}
+        {canTalk && narrow && !(s.phase === 'connected' && s.talkMode === 'ptt') && <MicToggle actions={actions} s={s} className={cb} />}
+        {canTalk && !narrow && (
           <span className={styles.split} data-open={shown === 'mic' ? 'true' : 'false'}>
             <MicToggle actions={actions} s={s} className={cb} />
             <IconButton
@@ -201,8 +209,15 @@ export function CallBar({ actions, hasVoice, onJoinVoice, onOpenVoicePanel, onSh
           </span>
         )}
         {shown === 'camera' && <CameraPopover camera={camera} />}
+        {/* Front ⇄ back. The controller swaps the track inside the one
+            publisher session, so the broadcast and the roster entry stay. */}
+        {narrow && camera.canSend && on && camera.canSwitchFacing && (
+          <IconButton label={SWITCH_CAMERA_LABEL} className={cb} data-testid="switch-camera" onClick={camera.switchFacing}>
+            <SwitchCameraIcon />
+          </IconButton>
+        )}
         {onShareScreen && (
-          <button type="button" className={styles.cb} onClick={onShareScreen}>
+          <button type="button" className={[styles.cb, styles.share].join(' ')} onClick={onShareScreen}>
             <ScreenIcon /> <span className={styles.cbLabel}>{SHARE_SCREEN_LABEL}</span>
           </button>
         )}

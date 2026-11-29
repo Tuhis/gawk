@@ -1590,3 +1590,9 @@
     transition: none;
   }
 }
+
+/* CM6 (docs/93 OD23): a phone in a call swipes sideways between its two
+   pages, so a sideways touch is the page's, not the browser's. */
+.root[data-phone-page] {
+  touch-action: pan-y;
+}

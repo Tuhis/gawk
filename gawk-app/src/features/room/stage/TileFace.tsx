@@ -5,10 +5,24 @@
 
 import type { CSSProperties, ReactNode } from 'react';
 import { Face, type FaceMenuOpener } from './Face';
-import { THUMB_FACE_PX, TILE_FACE_PX, faceMenuHasParts } from './stagePeople';
+import { THUMB_FACE_PX, TILE_FACE_PX, faceMenuHasParts, type StagePerson } from './stagePeople';
 import type { CallStage } from './useCallStage';
 
-export function tileFace(call: CallStage, broadcastId: string, thumbnail: boolean, onMenu: FaceMenuOpener): ReactNode {
+interface Options {
+  // The face's size, where it is not the design's desktop one (a phone).
+  sizePx?: number;
+  // Whose camera may play, where something besides "Hide camera for you"
+  // decides it (the phone's face limit).
+  plays?: (person: StagePerson) => boolean;
+}
+
+export function tileFace(
+  call: CallStage,
+  broadcastId: string,
+  thumbnail: boolean,
+  onMenu: FaceMenuOpener,
+  { sizePx, plays }: Options = {},
+): ReactNode {
   const person = call.placement.onStream.get(broadcastId);
   if (!person) return undefined;
   return (
@@ -16,11 +30,11 @@ export function tileFace(call: CallStage, broadcastId: string, thumbnail: boolea
       person={person}
       kind="corner"
       speaking={call.isSpeaking(person)}
-      video={call.canPlay(person)}
+      video={(plays ?? call.canPlay)(person)}
       onMenu={faceMenuHasParts(call.menuParts(person)) ? onMenu : undefined}
       // A thumbnail is itself the button that focuses its stream.
       button={!thumbnail}
-      style={{ '--face': `${thumbnail ? THUMB_FACE_PX : TILE_FACE_PX}px` } as CSSProperties}
+      style={{ '--face': `${sizePx ?? (thumbnail ? THUMB_FACE_PX : TILE_FACE_PX)}px` } as CSSProperties}
     />
   );
 }

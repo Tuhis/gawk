@@ -302,10 +302,10 @@ button.picture:focus-visible {
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--bar-gap, 4px);
   max-width: calc(100% - 1.5rem);
   box-sizing: border-box;
-  padding: 5px;
+  padding: var(--bar-pad, 5px);
   pointer-events: auto;
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -545,4 +545,219 @@ button.picture:focus-visible {
 
 .cameraNotice {
   color: var(--text);
+}
+
+/* ── Phones (CM6, docs/93 OD23, canvas board P3): Focus only, as two pages.
+   The call bar sits on the band above the footer, where the thumb bar would
+   be, and every control of it is a thumb-sized target (--touch-target). ── */
+.barBand[data-narrow='true'] .bar {
+  bottom: 4.25rem;
+  max-width: calc(100% - 1.5rem);
+}
+
+/* Above the bottom sheet while it is open. */
+.barBand[data-narrow='true'][data-raised='true'] .bar {
+  bottom: calc(55vh + 0.5rem);
+}
+
+.barBand[data-narrow='true'] .caret.caret {
+  width: var(--touch-target, 44px);
+}
+
+/* Share screen is its icon on a phone; the label stays its name. */
+.barBand[data-narrow='true'] .share .cbLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.barBand[data-narrow='true'] .cb.share {
+  padding: 0;
+  font-size: 1.15rem;
+}
+
+/* Join voice gives way before anything is pushed off a narrow screen. */
+.barBand[data-narrow='true'] .cb.join {
+  flex: 0 1 auto;
+  min-width: var(--touch-target, 44px);
+  padding: 0 10px;
+  overflow: hidden;
+}
+
+.barBand[data-narrow='true'] .hold.hold {
+  flex: 1 1 auto;
+  min-width: var(--touch-target, 44px);
+}
+
+.barBand[data-narrow='true'] .cameraPopover.cameraPopover {
+  position: fixed;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: 8.25rem;
+  width: auto;
+  max-width: none;
+  transform: none;
+}
+
+/* The page indicator: two dots, each inside a thumb-sized tab, drawn at the
+   tabs' meeting edges so they read as one indicator. */
+.pageDots {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 7.4rem;
+  z-index: 21;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.pageDots[data-raised='true'] {
+  display: none;
+}
+
+.pageTab {
+  display: flex;
+  align-items: center;
+  min-width: var(--touch-target, 44px);
+  min-height: var(--touch-target, 44px);
+  padding: 0 3px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.pageTab:first-child {
+  justify-content: flex-end;
+}
+
+.pageTab:last-child {
+  justify-content: flex-start;
+}
+
+.pageDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.pageTab[aria-selected='true'] .pageDot {
+  background: var(--text);
+}
+
+.pageTab:focus-visible .pageDot {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* The stream page's one floating face: the speaker, bottom right. */
+.phoneSpeaker {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 11rem;
+  z-index: 11;
+}
+
+.phoneSpeaker[data-raised='true'] {
+  bottom: calc(55vh + 4.5rem);
+}
+
+/* The people page lies over the stream page, which keeps playing. Above the
+   centred cards, below the header, the footer and the call bar. */
+.phonePeople {
+  position: absolute;
+  inset: 0;
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 3.6rem 0.75rem 10.4rem;
+  box-sizing: border-box;
+  background: var(--bg, #0a0b0d);
+  animation: pageIn var(--dur) var(--ease);
+}
+
+.phonePeople[data-sheet='true'] {
+  bottom: 55vh;
+  padding-bottom: 4.5rem;
+}
+
+@keyframes pageIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.phoneGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: var(--phone-tile, 132px);
+  gap: var(--phone-gap, 8px);
+  align-content: start;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.phoneGrid .picture {
+  border-radius: 10px;
+}
+
+.phoneMore.phoneMore {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border-radius: 10px;
+}
+
+.moreInitials {
+  display: inline-flex;
+}
+
+.moreInitial {
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  font-size: 0.7rem;
+  background: var(--surface-2);
+  border: 2px solid var(--surface-1);
+  border-radius: 50%;
+}
+
+.moreInitial + .moreInitial {
+  margin-left: -0.45rem;
+}
+
+/* Back to the stream, as a thumbnail would focus it. */
+.phoneBack {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: 60%;
+  min-height: var(--touch-target, 44px);
+  padding: 0 0.9rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phonePeople {
+    animation: none;
+  }
 }
