@@ -1493,6 +1493,18 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 			"id", id, "remote", r.RemoteAddr, "origin", r.Header.Get("Origin"), "err", err)
 		if errors.Is(err, hub.ErrNotFound) {
 			s.metrics.Connection("subscribe", metrics.OutcomeNotFound)
+			// R89 (docs/93 §5.2 step 5): a camera dialled with a view ticket
+			// this pod would admit has just ended. Say so with 4014, in-band,
+			// rather than a 404 a browser cannot read.
+			if !isStripeLeg && s.cameraGoneForTicket(r.URL.Query()) {
+				if sess, uerr := s.wt.Upgrade(w, r); uerr == nil {
+					defer s.trackSession(sess)()
+					closeWithNotice(sess, cameraViewerEndCode, cameraEndedReason)
+				} else {
+					w.WriteHeader(http.StatusForbidden)
+				}
+				return
+			}
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -1520,7 +1532,15 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	// redialling costs no session.
 	var cameraView *cameraViewer
 	if room, isCamera := s.registry.CameraRoom(id); isCamera {
+		peer := remoteIP(r.RemoteAddr)
 		v, err := s.admitCameraViewer(r.URL.Query(), room)
+		if _, banned := s.banSet().BannedIP(peer, s.clock()); banned && err == nil {
+			// An IP ban revokes camera viewing from the address (D22).
+			err = errors.New("the address is banned")
+		}
+		if err == nil {
+			v.remote = peer
+		}
 		if err != nil {
 			s.metrics.Connection("subscribe", metrics.OutcomeUnauthorized)
 			s.log.Warn("camera subscribe rejected", "broadcast_key", s.broadcastKey(id),
@@ -1544,9 +1564,17 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		// gate either sees this session or is seen by the check (the ban
 		// gate's TOCTOU rule).
 		defer s.trackCameraViewer(cameraView, sess)()
-		if !s.cameraViewerAllowed(cameraView) {
+		ok, roomWide := s.cameraViewerCheck(cameraView)
+		if _, banned := s.banSet().BannedIP(cameraView.remote, s.clock()); banned {
+			ok, roomWide = false, false
+		}
+		if !ok {
 			s.metrics.Connection("subscribe", metrics.OutcomeUnauthorized)
-			closeWithNotice(sess, wire.CloseCodeBroadcastEnded, cameraRevokedReason)
+			if roomWide {
+				closeWithNotice(sess, cameraViewerEndCode, cameraEndedReason)
+			} else {
+				closeWithNotice(sess, wire.CloseCodeBroadcastEnded, cameraRevokedReason)
+			}
 			return
 		}
 	}
@@ -1592,6 +1620,11 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 			// send the terminal code so the viewer shows "broadcast ended"
 			// instead of burning its reconnect budget against a 404.
 			s.metrics.Connection("subscribe", metrics.OutcomeNotFound)
+			if cameraView != nil {
+				// A camera viewer reads 4000 only for its own revocation.
+				closeWithNotice(sess, cameraViewerEndCode, cameraEndedReason)
+				return
+			}
 			closeWithNotice(sess, wire.CloseCodeBroadcastEnded, "broadcast ended")
 			return
 		}

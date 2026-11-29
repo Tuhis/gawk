@@ -566,9 +566,9 @@ func TestStaticRoomCamerasOffEndsEverything(t *testing.T) {
 			}
 		}
 	}
-	// 4014 from the camera ending or 4000 from the room-wide revocation:
-	// whichever reaches the viewer first, it is closed.
-	viewerClose.want(t, "the viewer", wire.CloseCodeBroadcasterStopped, wire.CloseCodeBroadcastEnded)
+	// The camera ending and the room-wide close both say 4014: cameras off
+	// revokes nobody's own access, so the viewer never reads 4000 for it.
+	viewerClose.want(t, "the viewer", wire.CloseCodeBroadcasterStopped)
 	pubClose.want(t, "the publisher", wire.CloseCodeBroadcastEnded)
 	waitFor(t, 5*time.Second, func() bool { return !hubHas(relay.hub, id) }, "the camera to end")
 	expectStatus(t, ctx, relay.url("/publish?camera="+pendingTicket), relay.tls, http.StatusForbidden)
@@ -669,4 +669,74 @@ func TestCameraRefusedByTheMintGateLeavesNoHub(t *testing.T) {
 	}
 	waitFor(t, 5*time.Second, func() bool { return len(relay.hub.Stats().Broadcasts) == 0 },
 		"the refused camera's hub to be removed, not left to the broadcast grace")
+}
+
+// What a camera viewer reads, by cause (docs/93 §5.2): 4014 whenever the
+// camera itself is gone, including a dial that finds it already gone with a
+// view ticket that is still good; the usual 404 for a dial without one; and
+// 4000 only for its own revocation (the leave test above).
+func TestCameraViewerReads4014WhenTheCameraIsGone(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	relay := startCamRelay(t, ctx, nil, nil)
+	if err := relay.reg.UpsertStatic(roomsrv.StaticRoom{Code: "faces", Cameras: true}); err != nil {
+		t.Fatal(err)
+	}
+	alice, _ := joinCamera(t, ctx, relay.url("/room/faces"), relay.tls, "alice")
+	bob, _ := joinCamera(t, ctx, relay.url("/room/faces"), relay.tls, "bob")
+	pub, id, _ := startCamera(t, ctx, alice, relay.url(""), relay.tls)
+	view := viewTicket(t, bob)
+	pub.CloseWithError(webtransport.SessionErrorCode(wire.CloseCodeBroadcasterStopped), "camera off")
+	waitFor(t, 5*time.Second, func() bool { return !hubHas(relay.hub, id) }, "camera off to end the camera")
+
+	sub := relay.url("/subscribe/" + id)
+	if code := camCloseCode(t, ctx, dial(t, ctx, sub+"?camera="+view, relay.tls)); code != wire.CloseCodeBroadcasterStopped {
+		t.Fatalf("a dial to a camera that just ended closed with %d, want 4014", code)
+	}
+	// Without a good view ticket nothing is said: the usual 404.
+	expectStatus(t, ctx, sub, relay.tls, http.StatusNotFound)
+	expectStatus(t, ctx, sub+"?camera=00ff", relay.tls, http.StatusNotFound)
+	// A participant who left holds a ticket that is revoked: 404 too.
+	bob.sess.CloseWithError(0, "")
+	waitFor(t, 5*time.Second, func() bool {
+		return relay.reg.Stats()[relay.hub.ObfuscateID("faces")].Participants == 1
+	}, "bob to be gone")
+	expectStatus(t, ctx, sub+"?camera="+view, relay.tls, http.StatusNotFound)
+}
+
+// An IP ban revokes camera viewing from that address (D22's "removed or
+// banned"): the camera viewer sessions it holds close with 4000, on the pod
+// that holds them, and a dial from it is refused before the upgrade even
+// with a fresh view ticket. The camera itself is not the banned party and
+// plays on. Its publisher has dropped here (it shares the test's one
+// address), so the ban's kill of live publishers does not end the camera.
+func TestCameraIPBanRevokesTheViewer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	relay := startCamRelay(t, ctx, nil, func(o *roomsrv.Options) { o.Cameras.PublisherGrace = time.Minute })
+	if err := relay.reg.UpsertStatic(roomsrv.StaticRoom{Code: "faces", Cameras: true}); err != nil {
+		t.Fatal(err)
+	}
+	alice, _ := joinCamera(t, ctx, relay.url("/room/faces"), relay.tls, "alice")
+	bob, _ := joinCamera(t, ctx, relay.url("/room/faces"), relay.tls, "bob")
+	pub, id, _ := startCamera(t, ctx, alice, relay.url(""), relay.tls)
+	sub := relay.url("/subscribe/" + id)
+	viewer := dial(t, ctx, sub+"?camera="+viewTicket(t, bob), relay.tls)
+	waitFor(t, 5*time.Second, func() bool { return relay.hub.ViewerSubscribers(id) == 1 }, "bob's camera session")
+	pub.CloseWithError(0, "network drop")
+	for {
+		if e := rosterWith(t, alice, id); !e.Cameras[0].Live {
+			break
+		}
+	}
+
+	closed := watchClose(ctx, viewer)
+	rec := ipBan("127.0.0.1/32", "test")
+	relay.srv.SetModeration(banSet(t, rec))
+	relay.srv.HandleBanAdded(rec)
+	closed.want(t, "the banned address's camera session", wire.CloseCodeBroadcastEnded)
+	expectStatus(t, ctx, sub+"?camera="+viewTicket(t, bob), relay.tls, http.StatusForbidden)
+	if !hubHas(relay.hub, id) {
+		t.Fatal("the ban ended the camera it did not name")
+	}
 }

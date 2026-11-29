@@ -364,9 +364,10 @@ func TestCamerasAcrossAHomeMove(t *testing.T) {
 		t.Fatalf("the new home issued participant %d first, want 1 again", st.YourID)
 	}
 	// The old camera belonged to generation 1: pod-b, which holds it, ends
-	// it, and erin's session on pod-c goes with it or with the generation.
+	// it, and erin's session on pod-c goes with it or with the generation:
+	// either way with 4014, since the move revoked nobody's access.
 	pubClose.want(t, "the old camera's publisher", wire.CloseCodeBroadcastEnded)
-	erinClose.want(t, "erin's session on pod-c", wire.CloseCodeBroadcasterStopped, wire.CloseCodeBroadcastEnded)
+	erinClose.want(t, "erin's session on pod-c", wire.CloseCodeBroadcasterStopped)
 	waitFor(t, 15*time.Second, func() bool { return !hubHas(b.hub, oldID) }, "the old camera to be ended")
 
 	// A new start succeeds on the new home.
@@ -429,8 +430,9 @@ func TestStaticRoomCRCamerasOffAcrossPods(t *testing.T) {
 		}
 	}
 	pubClose.want(t, "the publisher", wire.CloseCodeBroadcastEnded)
-	edgeClose.want(t, "the viewer on the edge", wire.CloseCodeBroadcasterStopped, wire.CloseCodeBroadcastEnded)
-	originClose.want(t, "the viewer on the origin", wire.CloseCodeBroadcasterStopped, wire.CloseCodeBroadcastEnded)
+	// Cameras off revokes nobody's own access: 4014, never 4000.
+	edgeClose.want(t, "the viewer on the edge", wire.CloseCodeBroadcasterStopped)
+	originClose.want(t, "the viewer on the origin", wire.CloseCodeBroadcasterStopped)
 	waitFor(t, 15*time.Second, func() bool { return !hubHas(b.hub, camID) }, "the camera to be ended")
 	// What was minted before the change opens nothing, on any pod.
 	for _, p := range []*roomPod{a, b, c} {
@@ -487,4 +489,71 @@ func TestCameraReclaimRefusedByTheLeaseItself(t *testing.T) {
 	if err := reg.CheckSubscribe(id); !errors.Is(err, hub.ErrNotFound) {
 		t.Errorf("the refused reclaim left a hub: %v", err)
 	}
+}
+
+// On a pod that is not the room's home, which checks a view ticket on its
+// MAC, its expiry and the Room CR alone: a ticket past its expiry is
+// refused, on the camera's origin and on an edge, while the same
+// participant's fresh one is admitted; an IP ban closes the sessions the
+// edge holds with 4000; and once the camera is gone a dial with a good
+// ticket reads 4014 there, not a 404.
+func TestCameraViewTicketsAtANonHomePod(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	f := newRoomFleet(t, staticCameraRoomObject(t, "faces", true))
+	f.cameras = true
+	f.cameraOpts.ViewTicketTTL = 800 * time.Millisecond
+	f.cameraOpts.PublisherGrace = time.Minute
+	a := f.startRoomPod(t, ctx, "pod-a")
+	b := f.startRoomPod(t, ctx, "pod-b")
+	c := f.startRoomPod(t, ctx, "pod-c")
+	alice, _ := joinCamera(t, ctx, a.url("/room/faces"), f.clientTLS, "alice")
+	awaitRoomOn(t, "faces", "pod-a", 1, a, b, c)
+	pub, camID, _ := startCamera(t, ctx, alice, b.url(""), f.clientTLS)
+	sub := "/subscribe/" + camID
+	waitFor(t, 15*time.Second, func() bool {
+		o, _, _, ok := c.coord.Lookup(camID)
+		return ok && o.CameraRoom == "faces"
+	}, "pod-c to see the camera's Lease")
+
+	bob, _ := joinCamera(t, ctx, c.url("/room/faces"), f.clientTLS, "bob")
+	stale := viewTicket(t, bob)
+	time.Sleep(time.Second)
+	for _, p := range []*roomPod{b, c} {
+		expectStatus(t, ctx, p.url(sub+"?camera="+stale), f.clientTLS, http.StatusForbidden)
+	}
+	edgeView := dial(t, ctx, c.url(sub+"?camera="+viewTicket(t, bob)), f.clientTLS)
+	waitFor(t, 15*time.Second, func() bool { return c.hub.ViewerSubscribers(camID) == 1 }, "bob's fresh ticket to be admitted on the edge")
+
+	// The publisher drops (it shares the test's one address with bob, and a
+	// live one would be killed by the ban); the camera stays in its grace.
+	pub.CloseWithError(0, "network drop")
+	for {
+		if e := rosterWith(t, alice, camID); !e.Cameras[0].Live {
+			break
+		}
+	}
+	closed := watchClose(ctx, edgeView)
+	rec := ipBan("127.0.0.1/32", "test")
+	for _, p := range []*roomPod{a, b, c} {
+		p.srv.SetModeration(banSet(t, rec))
+		p.srv.HandleBanAdded(rec)
+	}
+	closed.want(t, "the banned address's session on the edge", wire.CloseCodeBroadcastEnded)
+	expectStatus(t, ctx, c.url(sub+"?camera="+viewTicket(t, bob)), f.clientTLS, http.StatusForbidden)
+	for _, p := range []*roomPod{a, b, c} {
+		p.srv.SetModeration(banSet(t))
+	}
+
+	// The camera ends: a dial on the edge with a good ticket reads 4014.
+	view := viewTicket(t, bob)
+	alice.command(t, wire.RoomCommand{Kind: wire.RoomCommandCameraStop})
+	waitFor(t, 15*time.Second, func() bool {
+		_, _, _, leased := c.coord.Lookup(camID)
+		return !hubHas(b.hub, camID) && !hubHas(c.hub, camID) && !leased
+	}, "the camera and its Lease to be gone")
+	if code := camCloseCode(t, ctx, dial(t, ctx, c.url(sub+"?camera="+view), f.clientTLS)); code != wire.CloseCodeBroadcasterStopped {
+		t.Fatalf("a dial on the edge to a camera that ended closed with %d, want 4014", code)
+	}
+	expectStatus(t, ctx, c.url(sub), f.clientTLS, http.StatusNotFound)
 }

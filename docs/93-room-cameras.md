@@ -138,7 +138,7 @@ owner pass can revise them in place. What is still open is in §10.
 | D19 | **The first join card gains a camera preview** with microphone and camera toggles, above the existing talk-mode choice, and one new sentence: "Your camera is seen only by people in this gawk room." The camera toggle is off the first time and afterwards starts as it was at the last join on this device (OD15). | People check how they look before they are seen. The sentence is needed because the card already says the voice channel is shared with people outside gawk, and that is not true of the camera. |
 | D20 | **A camera is subscribed only while its face is on screen**, and every camera session closes under What to show → None and when the tab is hidden. | The R86 rule (docs/90 D3) applied to faces: hiding is unsubscribing. |
 | D21 | **Mumble sees nothing.** Cameras are a gawk room feature; the bridge and murmur are untouched. | docs/80 OD4: the integration is voice only. |
-| D22 | **Watching a camera requires a view ticket** (OD6). A camera-capable participant asks the room for one (`CameraWatch`) and gets a short-lived, HMAC-signed ticket naming the room, the participant and the home epoch (proposal: 60 s, reusable inside that time, renewed by the client as it runs out). The browser dials `/subscribe/<id>?camera=<ticket>`. A pod serving a camera broadcast refuses a viewer whose ticket is missing, expired or for another room. The ticket is checked when the session opens. **When a participant is removed or banned, the relay closes every camera session opened with their tickets, on every pod** (OD11): a camera viewer session records the participant from its ticket for this. **The same instruction revokes their tickets**: every pod refuses a view ticket naming that participant until the longest-lived ticket they could hold has expired, so a session reopened after the close is refused too. The deny-list is keyed by room, home epoch and participant ID, because a new home starts its participant IDs from 1 again. A participant who rejoins gets a new participant ID, and so is not affected. As built (§5.2 steps 5 and 6): the view ticket lives 60 s; every refusal of a camera `/subscribe` is a `403` before the upgrade; a session closed by a revocation is closed with the terminal 4000, stated in-band first; and the deny-list is the Room CR's `status.cameraDenied`, which only pods other than the home read. | A face is more sensitive than a game, and a camera's ID reaches every participant. Without the ticket, anyone who was once in the room could keep opening `#/view/<id>`. A room-scoped ticket, not one per camera, keeps a face appearing on screen from costing a control round trip. |
+| D22 | **Watching a camera requires a view ticket** (OD6). A camera-capable participant asks the room for one (`CameraWatch`) and gets a short-lived, HMAC-signed ticket naming the room, the participant and the home epoch (proposal: 60 s, reusable inside that time, renewed by the client as it runs out). The browser dials `/subscribe/<id>?camera=<ticket>`. A pod serving a camera broadcast refuses a viewer whose ticket is missing, expired or for another room. The ticket is checked when the session opens. **When a participant is removed or banned, the relay closes every camera session opened with their tickets, on every pod** (OD11): a camera viewer session records the participant from its ticket for this. **The same instruction revokes their tickets**: every pod refuses a view ticket naming that participant until the longest-lived ticket they could hold has expired, so a session reopened after the close is refused too. The deny-list is keyed by room, home epoch and participant ID, because a new home starts its participant IDs from 1 again. A participant who rejoins gets a new participant ID, and so is not affected. As built (§5.2 steps 5 and 6): the view ticket lives 60 s; every refusal of a camera `/subscribe` is a `403` before the upgrade; a session closed by a revocation is closed with the terminal 4000, stated in-band first, and a session ended because the camera or the room's cameras went is closed with 4014 (§5.2's table); an IP ban revokes camera viewing from its address on every pod; and the deny-list is the Room CR's `status.cameraDenied`, which only pods other than the home read. | A face is more sensitive than a game, and a camera's ID reaches every participant. Without the ticket, anyone who was once in the room could keep opening `#/view/<id>`. A room-scoped ticket, not one per camera, keeps a face appearing on screen from costing a control round trip. |
 | D23 | **Cameras are screened from day one** (OD8). `gawk-sampler` samples a camera's cached keyframe as it does any broadcast's. Cameras run in the same mode and with the same thresholds as streams from the first day (OD18). The screening route tells the sampler the broadcast's kind, so a flag in `gawk-admin` says it is a camera and CM7 can report camera flags apart from stream flags. **As built in CM7** (the public `gawk-server/screening` package, all additive): the relay's keyframe response has the header `X-Gawk-Kind: camera`, on a `200` and a `304`, and no such header for a stream; a target in `gawk-admin`'s list, a content-flag POST, a sample-batch session and a replay trip each have an optional `"kind": "camera"`. Absent means a stream, which is also what every component older than R89 sends, so relay, sampler and portal upgrade in any order: an older one loses the label and nothing else. The kind is checked for its shape (`[a-z0-9-]`, at most 32 bytes), not its word, so a future kind is carried rather than refused. **The kind only labels.** The sampler has one mode and one rule and no per-kind option, and `gawk-admin` applies one set of flag rules; tests in both pin that a camera and a stream given the same scores get the same decisions. Reports: the flag list filters by `kind`, a Calibration replay returns the cameras' share (sessions, broadcast-hours, would-trips), and the sampler exports samples and window trips by kind. **A room's screening exemption (docs/71 D11) does not cover its cameras**: the exemption is over a room's attachments and a camera is not one. That fails toward screening and was not put to the owner. | One mode is one thing for an operator to reason about. The sampler's model was calibrated on game streams, so false flags on faces are expected at first; the kind on every flag is what lets CM7 measure that and decide whether cameras need thresholds of their own. The sampler's prohibitions hold unchanged: no frame bytes written, logged, posted or exposed. |
 | D24 | **A camera needs the room's attach grant** (proposal; §10 OD-B). `CameraStart` is refused with `Forbidden` for a participant without `AttachOK`, and the app shows them no Camera button. That is: no cameras on a PoP's party wall, where nobody holds the grant, and in a room with an attach secret only those who joined with it. In a dynamic room and in a room without an attach secret every participant has the grant, so nothing changes there. | A camera is content sent into the room, published without `-publish-secret` (D7). The attach grant is the room's existing answer to "who may put content here"; letting a camera through without it would give a code-only joiner of a secret-gated room a way to broadcast into it that the operator closed on purpose. |
 | D25 | **Cameras are a setting of the room, off by default, chosen when the room is created** (OD21, OD22). A room has cameras only if the relay runs with `-room-cameras` and the room was created with them. **A dynamic room**: the creator ticks a checkbox beside the voice one, and the app sends `CONNECT /room/new?cameras=1`, the shape of `?voice=1` (docs/80 §11.1 C3). The checkbox starts unchecked every time and is not remembered. A relay without `-room-cameras` ignores the request and mints the room without cameras. The setting is fixed for the room's life. The creator learns the outcome from `caps` in the first `RoomState`. In cluster mode the setting is written to the room's CR at the reservation (`spec.cameras: true`), and the next home restores it from there, as it restores voice. **A static room** (OD22): the same field in the CR and in a `-rooms-file` entry, a switch on the `gawk-admin` room form, and a `cameras` field in the `rooms-manager` create body, which is who can enable voice today (docs/80 D14). As built in CM7: `POST /api/v1/rooms` takes `"cameras": true` from an operator or a `rooms-manager`; the form's create panel has a **Cameras** checkbox, unchecked by default; an existing static room is switched in the row's **Voice and cameras…** dialog, which calls `PUT /api/v1/rooms/{name}/cameras` with `{"cameras": true|false}` (operator only, as the voice route is). Off is written as a merge patch that removes `spec.cameras`. The route refuses a dynamic room (`409 room_not_static`) and refuses switching cameras on for a PoP's wall room (`400`), where D24 means nobody could send one. The dialog warns before a save that switches cameras off. No event is recorded for the switch, as for a voice change. An operator can change it on a static room, and the change applies at once, as a voice change does (`applyMumbleLocked`): every participant gets a fresh `RoomState`, with or without 0x04 by D3's rule. **Turning cameras off ends them**: every camera in the room, every camera viewer session, and every outstanding publish and view ticket (§5.2 step 0). Turning them on starts nobody's camera. **No cap on the number of camera rooms**: unlike a voice room, a camera room holds nothing while no camera is on, and `-max-room-cameras` and `-max-broadcasts` bound the cameras themselves. | The owner's decision: a group that wants to watch a stream together should not get camera controls and a join-card preview because the operator allowed cameras somewhere on the relay. Voice already works this way, so the creator meets one pattern twice. A query parameter, not a hello bit, for the reason docs/80 C3 gives: the room is minted before the upgrade, and `wantCaps` means "send me camera events", so one bit cannot also mean "create the room with cameras". The CR field is needed because a home move would otherwise turn a camera room into a plain one. `spec.cameras` and not `integrations`: that block is for Mumble only (docs/80 OD4). |
@@ -393,12 +393,20 @@ that changes it needs a commit touching `gawk-ios/` (`CONTRIBUTING.md`).
      `status.cameraDenied` entry for that generation and participant.
      No CR, which includes an informer that has not synced, refuses.
 
+   An address under an IP ban is refused too (D22's "banned").
    Every refusal is a `403` before the upgrade, whatever the reason: a
    browser cannot read the status, and a removed participant
    redialling costs no session. A camera the pod does not know at all
-   is the usual `404`. The check that can change is repeated right
-   after the upgrade, once the session is findable by a revocation,
-   and a session that fails it is closed with 4000. A stream's
+   is the usual `404`, **unless the dial carries a view ticket this pod
+   would admit for the ticket's own room**: the camera has just ended,
+   and the session is upgraded and closed with 4014, stated in-band,
+   so the app reads "camera ended" rather than a failed dial. The
+   check that can change is repeated right after the upgrade, once the
+   session is findable by a revocation, and a session that fails it is
+   closed with 4000 when the refusal is the participant's (gone,
+   denied, banned) and 4014 when it is the room's (another epoch,
+   cameras off). A hub that vanishes between the gate and the
+   subscribe is 4014 too. A stream's
    `/subscribe` never reaches any of this. A PoP relay's
    `/pop/subscribe` of a camera is refused with `404`: a PoP holds
    neither the fleet's ticket key nor its rooms, so a participant who
@@ -426,11 +434,19 @@ that changes it needs a commit touching `gawk-ios/` (`CONTRIBUTING.md`).
      has landed the pod has no CR and refuses every camera viewer.
    - Viewer sessions closed by a revocation are closed with the
      terminal 4000, stated in-band first.
+   - **An IP ban** names no participant: every pod closes the camera
+     viewer sessions it holds from inside the prefix with 4000, from
+     its own ban event and before the ban's kills, and refuses a camera
+     dial from the address (step 5). The participant's control session
+     is not closed by the ban, so this is what keeps a banned address
+     from watching.
 
    The room as a whole needs no write. A pod closes every camera
-   viewer session of a room, and ends every camera of it that it
-   holds, when the informer shows the CR deleted, `spec.cameras`
-   cleared, or the lease generation past the session's epoch. Only a
+   viewer session of a room, with 4014 since nobody's own access was
+   revoked, and ends every camera of it that it holds, when the
+   informer shows the CR deleted, `spec.cameras` cleared, or the lease
+   generation past the session's epoch. The home does the same for
+   its own sessions when the room ends or its cameras are turned off. Only a
    generation strictly past the epoch counts, so a stale replay of an
    older view of the CR ends nothing.
 
@@ -494,6 +510,29 @@ that changes it needs a commit touching `gawk-ios/` (`CONTRIBUTING.md`).
    path and retried once. A pod that never hears it still ends the
    camera when the room's generation moves, and the hub's own
    broadcast grace is the last line.
+
+**What a camera session reads** (sharpened 2026-11-29, after review):
+on a camera **viewer** session 4000 means only "your access to this
+camera was revoked", and every way the camera itself goes is 4014. The
+hub enforces the second half: a camera hub closes its subscribers with
+4014 on every expiry that says 4000 for a stream (its broadcast grace,
+its Lease gone, the silent publisher's stall kick).
+
+| Session | Code | When |
+|---|---|---|
+| Viewer | 4014 | The camera ended: its owner turned it off or left, the publisher grace expired, it was superseded or never attached, its hub expired or its publisher was stall-kicked; the room ended, moved home, or had cameras turned off; a dial with a good view ticket found it already gone |
+| Viewer | 4000 | This viewer's access was revoked: its participant's control session ended (a leave, a removal, a drop), the participant is on the deny-list, or its address was banned. Terminal |
+| Viewer | 4006 | An operator killed the camera. Terminal |
+| Viewer | 4001 | This viewer stalled (the ordinary eviction). Not terminal |
+| Viewer | 4002 | The pod drains. Not terminal |
+| Viewer | 4018 / 4019 | The camera or the relay is at its subscriber cap |
+| Viewer | `403` before the upgrade | Any refused view ticket, or a banned address |
+| Viewer | `404` before the upgrade | An unknown camera, dialled without a view ticket this pod would admit |
+| Publisher | 4000 | The relay ended the camera (§5.2 steps 6 to 8), or it was never attached. Terminal: a camera never reconnects |
+| Publisher | 4006 | An operator killed it, or the address was banned |
+| Publisher | 4002 | The pod drains. A camera is not resumed: the owner starts a new one (D6) |
+| Publisher | 429 / 500 / 503 session close | Refused after the upgrade: a cap, a failed Lease create, the mint gate |
+| Publisher | `403` / `503` before the upgrade | A refused publish ticket / the home unreachable |
 
 A non-home pod proxies the commands to the home, as it does every room
 command (docs/44 §4.5). A home move re-issues participant IDs, and the

@@ -696,6 +696,20 @@ func (r *Registry) CameraViewer(t CameraTicket) bool {
 	return issued
 }
 
+// CameraRoomOpen reports whether this registry homes code at epoch with its
+// cameras on: what CameraViewer checks before it asks about the ticket's
+// participant. False there means the refusal is the room's, not the
+// participant's (the transport's close code tells the two apart).
+func (r *Registry) CameraRoomOpen(code string, epoch uint64) bool {
+	if e, ok := r.epochFor(code); !ok || e != epoch {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rm, ok := r.rooms[code]
+	return ok && !rm.ended && rm.cam != nil
+}
+
 // HomesRoom reports whether this registry holds the room: the pod that
 // answers CameraViewer and ConsumeCameraTicket itself.
 func (r *Registry) HomesRoom(code string) bool {

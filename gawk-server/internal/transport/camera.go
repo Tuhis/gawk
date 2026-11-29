@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -64,9 +65,15 @@ const (
 	// and the relay never sends 4014 to a publisher (wire.go).
 	cameraPublisherEndCode = wire.CloseCodeBroadcastEnded
 	cameraEndedReason      = "camera ended"
-	// A revoked viewer gets the terminal 4000 too: nothing it holds opens
-	// the camera again.
+	// What a camera VIEWER reads (docs/93 §5.2 step 6): the terminal 4000
+	// only when its own access was revoked (its participant left or was
+	// removed, or its address was banned), since nothing it holds opens the
+	// camera again; 4014 whenever the camera itself is gone, the room-wide
+	// ends included (the room ended or moved, its cameras were turned off),
+	// which the hub also sends for every expiry of a camera hub. A stall
+	// eviction is the ordinary, non-terminal 4001.
 	cameraRevokedReason = "camera access ended"
+	cameraViewerEndCode = wire.CloseCodeBroadcasterStopped
 	// cameraRPCTimeout bounds one pod-to-pod camera call.
 	cameraRPCTimeout = 5 * time.Second
 	// cameraQueryParam is the ticket's query parameter on both routes.
@@ -93,7 +100,9 @@ type cameraViewer struct {
 	code  string
 	epoch uint64
 	pid   uint16
-	sess  drainSession
+	// remote is the session's address, for an IP ban (HandleBanAdded).
+	remote netip.Addr
+	sess   drainSession
 }
 
 // cameraState is the Server's camera bookkeeping, all under mu.
@@ -550,6 +559,21 @@ func (s *Server) handleInternalCamera(w http.ResponseWriter, r *http.Request) {
 // participant is gone or denied, the room has cameras off, or this pod does
 // not know the room's state.
 func (s *Server) admitCameraViewer(q url.Values, room string) (*cameraViewer, error) {
+	v, err := s.verifyViewTicket(q)
+	if err != nil {
+		return nil, err
+	}
+	if v.code != room {
+		return nil, errors.New("view ticket is for another room")
+	}
+	if ok, _ := s.cameraViewerCheck(v); !ok {
+		return nil, errors.New("view ticket is revoked, from another home, or the room's cameras are off")
+	}
+	return v, nil
+}
+
+// verifyViewTicket checks a view ticket offline: MAC, kind and expiry.
+func (s *Server) verifyViewTicket(q url.Values) (*cameraViewer, error) {
 	raw, ok := decodeCameraTicket(q)
 	if !ok {
 		return nil, errors.New("no usable camera view ticket")
@@ -558,40 +582,62 @@ func (s *Server) admitCameraViewer(q url.Values, room string) (*cameraViewer, er
 	if err != nil {
 		return nil, err
 	}
-	if t.Code != room {
-		return nil, errors.New("view ticket is for another room")
-	}
-	v := &cameraViewer{code: t.Code, epoch: t.Epoch, pid: t.Participant}
-	if !s.cameraViewerAllowed(v) {
-		return nil, errors.New("view ticket is revoked, from another home, or the room's cameras are off")
-	}
-	return v, nil
+	return &cameraViewer{code: t.Code, epoch: t.Epoch, pid: t.Participant}, nil
 }
 
-// cameraViewerAllowed is the part of the gate that can change after a
-// ticket was minted. The room's home asks its registry, which knows who is
-// in the room. Any other pod reads the Room CR its informer holds: the
-// cameras setting, the home's lease generation (the ticket's epoch) and the
-// deny-list. No CR, which includes an informer that has not synced, refuses.
+// cameraGoneForTicket reports whether a camera /subscribe that found no
+// hub holds a view ticket this pod would admit for the ticket's own room:
+// then the viewer is told the camera ended (4014) instead of getting a 404
+// it cannot read. Anything less gets the usual 404, so the answer says
+// nothing to a dial without a good ticket.
+func (s *Server) cameraGoneForTicket(q url.Values) bool {
+	if !s.camerasOn() || !q.Has(cameraQueryParam) {
+		return false
+	}
+	v, err := s.verifyViewTicket(q)
+	if err != nil {
+		return false
+	}
+	ok, _ := s.cameraViewerCheck(v)
+	return ok
+}
+
+// cameraViewerAllowed is cameraViewerCheck's verdict alone.
 func (s *Server) cameraViewerAllowed(v *cameraViewer) bool {
+	ok, _ := s.cameraViewerCheck(v)
+	return ok
+}
+
+// cameraViewerCheck is the part of the gate that can change after a ticket
+// was minted. The room's home asks its registry, which knows who is in the
+// room. Any other pod reads the Room CR its informer holds: the cameras
+// setting, the home's lease generation (the ticket's epoch) and the
+// deny-list. No CR, which includes an informer that has not synced, refuses.
+//
+// roomWide reports a refusal that is the room's (no such room here, another
+// home epoch, cameras off), as opposed to the participant's own (gone, never
+// sent a view ticket, denied): a session that fails it is closed with 4014
+// and 4000 respectively.
+func (s *Server) cameraViewerCheck(v *cameraViewer) (ok, roomWide bool) {
 	reg := s.roomRegistry()
 	if !s.camerasOn() || reg == nil {
-		return false
+		return false, true
 	}
 	t := roomsrv.CameraTicket{Code: v.code, Epoch: v.epoch, Participant: v.pid}
 	rc := s.roomClusterWiring()
-	if rc == nil {
-		return reg.CameraViewer(t)
+	if rc != nil {
+		if _, held := rc.store.Holding(v.code); !held {
+			cr, found := rc.store.Lookup(v.code)
+			if !found || !cr.Spec.Cameras || cr.Status.Lease == nil || uint64(cr.Status.Lease.Generation) != v.epoch {
+				return false, true
+			}
+			return !cr.Status.Denies(cr.Status.Lease.Generation, v.pid, s.clock()), false
+		}
 	}
-	if _, held := rc.store.Holding(v.code); held {
-		return reg.CameraViewer(t)
+	if reg.CameraViewer(t) {
+		return true, false
 	}
-	cr, ok := rc.store.Lookup(v.code)
-	if !ok || !cr.Spec.Cameras || cr.Status.Lease == nil {
-		return false
-	}
-	gen := cr.Status.Lease.Generation
-	return uint64(gen) == v.epoch && !cr.Status.Denies(gen, v.pid, s.clock())
+	return false, !reg.CameraRoomOpen(v.code, v.epoch)
 }
 
 // trackCameraViewer registers an open camera viewer session, so a
@@ -622,13 +668,40 @@ func (s *Server) trackCameraViewer(v *cameraViewer, sess drainSession) func() {
 }
 
 // closeCameraViewers closes this pod's camera viewer sessions of room code
-// that revoked selects, with the terminal 4000, and returns how many.
-func (s *Server) closeCameraViewers(code string, revoked func(*cameraViewer) bool) int {
+// that pick selects, with closeCode (4000 for a revocation, 4014 for a
+// room-wide end), and returns how many.
+func (s *Server) closeCameraViewers(code string, closeCode uint32, pick func(*cameraViewer) bool) int {
 	s.cams.mu.Lock()
 	var closing []*cameraViewer
 	for v := range s.cams.viewers[code] {
-		if revoked(v) {
+		if pick(v) {
 			closing = append(closing, v)
+		}
+	}
+	s.cams.mu.Unlock()
+	reason := cameraRevokedReason
+	if closeCode == cameraViewerEndCode {
+		reason = cameraEndedReason
+	}
+	for _, v := range closing {
+		closeWithNoticeAsync(v.sess, closeCode, reason)
+	}
+	return len(closing)
+}
+
+// closeCameraViewersIn closes, with the terminal 4000, this pod's camera
+// viewer sessions from inside an IP ban's prefix, in every room: an IP ban
+// revokes camera viewing from that address (D22). Every pod runs it from
+// its own ban event, as it kills publishers; the dial gate refuses the
+// address afterwards (handleSubscribe).
+func (s *Server) closeCameraViewersIn(prefix netip.Prefix) int {
+	s.cams.mu.Lock()
+	var closing []*cameraViewer
+	for _, set := range s.cams.viewers {
+		for v := range set {
+			if v.remote.IsValid() && prefix.Contains(v.remote) {
+				closing = append(closing, v)
+			}
 		}
 	}
 	s.cams.mu.Unlock()
@@ -640,14 +713,21 @@ func (s *Server) closeCameraViewers(code string, revoked func(*cameraViewer) boo
 
 // CameraRevoked is roomsrv.Options.OnCameraRevoked, on the room's home
 // (docs/93 §5.2 step 6): the participant's camera viewer sessions on this
-// pod close now, and in cluster mode the denial is written to the Room CR,
-// from which every other pod closes its own and refuses the participant's
-// tickets. Participant 0 is the whole room, which needs no write: every pod
-// sees the CR deleted, its lease generation rise or its cameras cleared.
+// pod close now, with 4000, and in cluster mode the denial is written to
+// the Room CR, from which every other pod closes its own and refuses the
+// participant's tickets. Participant 0 is the whole room (it ended, or its
+// cameras were turned off), whose sessions close with 4014: nobody's own
+// access was revoked. It needs no write: every pod sees the CR deleted, its
+// lease generation rise or its cameras cleared.
 func (s *Server) CameraRevoked(rev roomsrv.CameraRevocation) {
-	n := s.closeCameraViewers(rev.Code, func(v *cameraViewer) bool {
-		return rev.Participant == 0 || (v.epoch == rev.Epoch && v.pid == rev.Participant)
-	})
+	var n int
+	if rev.Participant == 0 {
+		n = s.closeCameraViewers(rev.Code, cameraViewerEndCode, func(*cameraViewer) bool { return true })
+	} else {
+		n = s.closeCameraViewers(rev.Code, wire.CloseCodeBroadcastEnded, func(v *cameraViewer) bool {
+			return v.epoch == rev.Epoch && v.pid == rev.Participant
+		})
+	}
 	if n > 0 {
 		s.log.Info("camera viewer sessions closed", "room_key", s.broadcastKey(rev.Code), "sessions", n, "whole_room", rev.Participant == 0)
 	}
@@ -679,8 +759,13 @@ func (s *Server) HandleRoomObserved(cr *rooms.Room, deleted bool) {
 		gen = cr.Status.Lease.Generation
 	}
 	now := s.clock()
-	n := s.closeCameraViewers(code, func(v *cameraViewer) bool {
-		return off || v.epoch < uint64(gen) || cr.Status.Denies(int64(v.epoch), v.pid, now)
+	// The room's own end first (4014), then the participants' revocations
+	// (4000), so a session both would close reads the room's.
+	n := s.closeCameraViewers(code, cameraViewerEndCode, func(v *cameraViewer) bool {
+		return off || v.epoch < uint64(gen)
+	})
+	n += s.closeCameraViewers(code, wire.CloseCodeBroadcastEnded, func(v *cameraViewer) bool {
+		return cr.Status.Denies(int64(v.epoch), v.pid, now)
 	})
 	if n > 0 {
 		s.log.Info("camera viewer sessions closed", "room_key", s.broadcastKey(code), "sessions", n, "cameras_off", off)
