@@ -18,6 +18,11 @@ const FAILURE_TEXT: Record<CameraFailure, string> = {
   unavailable: 'Cameras are unavailable right now. Try again in a moment.',
   encoder: 'This browser couldn’t encode the camera’s video.',
   lost: 'Your camera lost its connection to the server. Turn it on again.',
+  'no-publish': 'Couldn’t connect your camera to the server. Try again in a moment.',
+  'attach-forbidden': 'Your camera took too long to start. Turn it on again.',
+  'attach-bad-proof': 'The server couldn’t confirm your camera. Turn it on again.',
+  'attach-not-found': 'Your camera’s connection ended before it joined the room. Turn it on again.',
+  'attach-unavailable': 'The server couldn’t add your camera to the room. Try again in a moment.',
   'relay-ended': 'The server turned your camera off. Turn it on again.',
   moderated: 'Your camera was turned off by the server operator.',
 };

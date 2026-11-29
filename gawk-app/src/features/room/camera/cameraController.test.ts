@@ -13,11 +13,14 @@ import {
   ROOM_REJECT_BAD_PROOF,
   ROOM_REJECT_FORBIDDEN,
   ROOM_REJECT_LIMIT,
+  ROOM_REJECT_NOT_FOUND,
   ROOM_REJECT_UNAVAILABLE,
   ROOM_REJECT_UNSUPPORTED,
 } from '../../../transport/wire';
 import {
+  CAMERA_ATTACH_RETRY_MS,
   CAMERA_ATTACH_TIMEOUT_MS,
+  CAMERA_PUBLISH_TICKET_MS,
   CAMERA_DELIST_GRACE_MS,
   CAMERA_ENDED_WAIT_MS,
   CAMERA_RETRY_DELAYS_MS,
@@ -57,6 +60,7 @@ class FakePublisher implements CameraPublisherLike {
   cb: CameraPublisherCallbacks;
   frames: VideoFrame[] = [];
   closes: boolean[] = [];
+  starts = 0;
   startResult: Promise<void>;
   constructor(ticketHex: string, cb: CameraPublisherCallbacks) {
     this.ticketHex = ticketHex;
@@ -65,6 +69,7 @@ class FakePublisher implements CameraPublisherLike {
     this.startResult.catch(() => {});
   }
   start() {
+    this.starts++;
     return this.startResult;
   }
   pushFrame(frame: VideoFrame) {
@@ -381,12 +386,111 @@ describe('CameraController: typed failures', () => {
     expect(state(r).state).toBe('starting');
   });
 
-  it('a rejected CameraAttach closes the publisher and tries a new ticket', async () => {
+  // The refusal of CONNECT /publish?camera= is an HTTP status the browser
+  // cannot read, and the ticket's nonce may be spent already (the home
+  // consumes it before the broadcast is minted, docs/93 §5.2 step 2).
+  it('a failed publish dial is never dialled again with the same ticket: a new CameraStart each time, then failed/no-publish', async () => {
     const r = rig();
-    const p = await on(r);
-    r.ctrl.onRejected(ROOM_COMMAND_CAMERA_ATTACH, ROOM_REJECT_BAD_PROOF, 'superseded');
+    publishFail = new Error('refused');
+    void r.ctrl.turnOn();
+    await flush();
+    for (let i = 0; i <= CAMERA_RETRY_DELAYS_MS.length; i++) {
+      r.ctrl.onTicket(new Uint8Array(16).fill(i), new Uint8Array([i]));
+      await flush();
+      if (i < CAMERA_RETRY_DELAYS_MS.length) await vi.advanceTimersByTimeAsync(CAMERA_RETRY_DELAYS_MS[i]);
+    }
+    // One dial per ticket, each ticket its own CameraStart.
+    expect(r.publishers.map((p) => p.ticketHex)).toEqual(['00', '01', '02', '03']);
+    expect(r.publishers.every((p) => p.starts === 1)).toBe(true);
+    expect(r.sent.filter((c) => c === 'start')).toHaveLength(CAMERA_RETRY_DELAYS_MS.length + 1);
+    expect(state(r)).toMatchObject({ state: 'failed', reason: 'no-publish', localStream: null });
+    expect(r.captures[0].stopped).toBe(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(r.publishers).toHaveLength(CAMERA_RETRY_DELAYS_MS.length + 1);
+  });
+
+  it.each([
+    [ROOM_REJECT_FORBIDDEN, 'attach-forbidden'],
+    [ROOM_REJECT_BAD_PROOF, 'attach-bad-proof'],
+    [ROOM_REJECT_NOT_FOUND, 'attach-not-found'],
+  ] as const)(
+    'CameraAttach rejected with %i closes the publisher (4014) and starts over with a new ticket; kept up, it is failed/%s',
+    async (reject, reason) => {
+      const r = rig();
+      const p = await on(r);
+      r.ctrl.onRejected(ROOM_COMMAND_CAMERA_ATTACH, reject, 'no');
+      expect(p.closes).toEqual([true]);
+      expect(r.sent).toEqual(['start', 'attach', 'start']);
+      expect(state(r).state).toBe('starting');
+      expect(r.captures[0].stopped).toBe(0);
+      for (let i = 0; i < CAMERA_RETRY_DELAYS_MS.length; i++) {
+        r.ctrl.onTicket(NONCE, TICKET);
+        await flush();
+        const next = r.publishers[r.publishers.length - 1];
+        next.cb.onMinted(`CAM4${i}`, 'aa'.repeat(16));
+        r.ctrl.onRejected(ROOM_COMMAND_CAMERA_ATTACH, reject, 'no');
+        expect(next.closes).toEqual([true]);
+        if (i + 1 < CAMERA_RETRY_DELAYS_MS.length) await vi.advanceTimersByTimeAsync(CAMERA_RETRY_DELAYS_MS[i + 1]);
+      }
+      expect(state(r)).toMatchObject({ state: 'failed', reason, localStream: null });
+      expect(r.captures[0].stopped).toBe(1);
+    },
+  );
+
+  it('CameraAttach rejected as unavailable is sent again on the same publisher, and the camera is on once the roster names it', async () => {
+    const r = rig();
+    const p = await on(r, 'CAM001');
+    r.ctrl.onRejected(ROOM_COMMAND_CAMERA_ATTACH, ROOM_REJECT_UNAVAILABLE, 'holder unreachable');
+    expect(p.closes).toEqual([]);
+    expect(state(r).state).toBe('starting');
+    expect(r.sent).toEqual(['start', 'attach']);
+    await vi.advanceTimersByTimeAsync(CAMERA_ATTACH_RETRY_MS);
+    expect(r.sent).toEqual(['start', 'attach', 'attach']); // no new CameraStart: the ticket still lives
+    expect(r.attaches[1]).toEqual(r.attaches[0]);
+    r.room = { ...r.room, ownCameraId: 'CAM001' };
+    r.ctrl.onRoomChange();
+    expect(state(r).state).toBe('on');
+    await vi.advanceTimersByTimeAsync(CAMERA_PUBLISH_TICKET_MS * 2);
+    expect(r.sent).toEqual(['start', 'attach', 'attach']);
+    expect(p.closes).toEqual([]);
+    expect(state(r).state).toBe('on');
+  });
+
+  it('CameraAttach unavailable for the whole life of the ticket gives up: failed/attach-unavailable, publisher closed (4014), track released', async () => {
+    const r = rig();
+    const p = await on(r, 'CAM001');
+    for (let t = 0; t < CAMERA_PUBLISH_TICKET_MS; t += CAMERA_ATTACH_RETRY_MS) {
+      if (state(r).state === 'failed') break;
+      r.ctrl.onRejected(ROOM_COMMAND_CAMERA_ATTACH, ROOM_REJECT_UNAVAILABLE, 'holder unreachable');
+      await vi.advanceTimersByTimeAsync(CAMERA_ATTACH_RETRY_MS);
+    }
+    expect(state(r)).toMatchObject({ state: 'failed', reason: 'attach-unavailable', localStream: null });
     expect(p.closes).toEqual([true]);
-    expect(r.sent).toEqual(['start', 'attach', 'start']);
+    expect(r.captures[0].stopped).toBe(1);
+    expect(r.sent.filter((c) => c === 'start')).toHaveLength(1);
+    const attaches = r.sent.filter((c) => c === 'attach').length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(r.sent.filter((c) => c === 'attach')).toHaveLength(attaches);
+  });
+
+  it('the relay ending the unattached broadcast while the attach is retried is the same give-up', async () => {
+    const r = rig();
+    const p = await on(r, 'CAM001');
+    r.ctrl.onRejected(ROOM_COMMAND_CAMERA_ATTACH, ROOM_REJECT_UNAVAILABLE, 'holder unreachable');
+    p.cb.onGone({ kind: 'closed', closeCode: CLOSE_CODE_BROADCAST_ENDED, cause: 'ended', reason: 'never attached' });
+    expect(state(r)).toMatchObject({ state: 'failed', reason: 'attach-unavailable' });
+    expect(r.captures[0].stopped).toBe(1);
+  });
+
+  it('a CameraAttach rejection with no attach out is ignored', async () => {
+    const r = rig();
+    void r.ctrl.turnOn();
+    await flush();
+    r.ctrl.onTicket(NONCE, TICKET);
+    await flush();
+    r.ctrl.onRejected(ROOM_COMMAND_CAMERA_ATTACH, ROOM_REJECT_FORBIDDEN, 'stale');
+    expect(r.publishers[0].closes).toEqual([]);
+    expect(state(r).state).toBe('starting');
   });
 });
 

@@ -34,6 +34,16 @@
 //   - A RoomState without the camera capability (a static room's cameras were
 //     turned off, D25): the publisher closes and nothing is asked for again.
 //     A RoomState that adds the capability starts nothing.
+//   - The publish dial failed. Every refusal of /publish?camera= is an HTTP
+//     status the browser cannot read, and the ticket's nonce may be spent
+//     (the home consumes it before the broadcast is minted), so the ticket is
+//     never dialled twice: a new CameraStart, which supersedes at once, a
+//     bounded number of times, then 'failed' ('no-publish').
+//   - CameraAttach refused. Unavailable (the pod holding the broadcast cannot
+//     be reached): the same attach again while the 30 s ticket lives, then
+//     'failed' ('attach-unavailable'). Forbidden, BadProof, NotFound: the
+//     publisher closes (4014) and a new ticket is asked for, the same bounded
+//     number of times, then 'failed' with that reason.
 //   - CameraStart refused, the camera could not be opened, no codec: 'failed'
 //     with a typed reason (cameraCopy.ts has the line for each).
 // Every ending releases what was acquired: the camera track, the encoder and
@@ -57,8 +67,11 @@ import { bytesToHex } from '../../../transport/connection';
 import {
   ROOM_COMMAND_CAMERA_ATTACH,
   ROOM_COMMAND_CAMERA_START,
+  ROOM_REJECT_BAD_PROOF,
   ROOM_REJECT_FORBIDDEN,
   ROOM_REJECT_LIMIT,
+  ROOM_REJECT_NOT_FOUND,
+  ROOM_REJECT_UNAVAILABLE,
   ROOM_REJECT_UNSUPPORTED,
 } from '../../../transport/wire';
 
@@ -85,8 +98,19 @@ export type CameraFailure =
   | 'unavailable'
   // No codec could be negotiated, or the encoder failed.
   | 'encoder'
-  // The publish kept failing or dropping.
+  // The publish kept dropping, or the relay stopped answering.
   | 'lost'
+  // The publish dial kept failing: refused (403, 404, 429, 451, 503, none of
+  // which a browser can read) or the relay could not be reached.
+  | 'no-publish'
+  // The relay's answer to CameraAttach (ROOM_REJECT_*): the nonce is not
+  // this participant's consumed, live ticket; the resume token did not match;
+  // no broadcast was published with the nonce; the pod holding the broadcast
+  // could not be reached for the whole life of the ticket.
+  | 'attach-forbidden'
+  | 'attach-bad-proof'
+  | 'attach-not-found'
+  | 'attach-unavailable'
   // The relay ended the camera (4000) and the room gave no reason to start a
   // new one.
   | 'relay-ended'
@@ -157,6 +181,11 @@ export const CAMERA_TICKET_TIMEOUT_MS = 10_000;
 // A publisher that connected but never got its ID and token. Well inside the
 // ticket's 30 s, after which the relay ends the unattached broadcast anyway.
 export const CAMERA_ATTACH_TIMEOUT_MS = 15_000;
+// A publish ticket's life on the relay (D7), counted here from when it
+// arrived: the attach it allows is retried no longer than this.
+export const CAMERA_PUBLISH_TICKET_MS = 30_000;
+// The pause before a CameraAttach refused as Unavailable is sent again.
+export const CAMERA_ATTACH_RETRY_MS = 2_000;
 // The pauses before each new ticket after a publish failed or dropped. The
 // first is immediate, and all of them fit the relay's 10 s publisher grace.
 export const CAMERA_RETRY_DELAYS_MS: readonly number[] = [0, 1_000, 3_000];
@@ -189,6 +218,7 @@ function captureFailure(e: unknown): CameraFailure {
   }
 }
 
+// CameraStart's rejections (docs/93 §5.1).
 function rejectionFailure(reason: number): CameraFailure {
   switch (reason) {
     case ROOM_REJECT_UNSUPPORTED:
@@ -199,6 +229,20 @@ function rejectionFailure(reason: number): CameraFailure {
       return 'limit';
     default:
       return 'unavailable';
+  }
+}
+
+// CameraAttach's rejections that a new ticket may cure.
+function attachFailure(reason: number): CameraFailure {
+  switch (reason) {
+    case ROOM_REJECT_FORBIDDEN:
+      return 'attach-forbidden';
+    case ROOM_REJECT_BAD_PROOF:
+      return 'attach-bad-proof';
+    case ROOM_REJECT_NOT_FOUND:
+      return 'attach-not-found';
+    default:
+      return 'attach-unavailable';
   }
 }
 
@@ -224,8 +268,12 @@ export class CameraController {
   private nonce: Uint8Array | null = null;
   // The ID our CameraAttach named, while that publisher is up.
   private attachedId: string | null = null;
+  // Its resume token, the attach's proof: kept to send the attach again.
+  private attachedToken: string | null = null;
   // The roster has named attachedId for us at least once.
   private listed = false;
+  // The attach was refused as Unavailable and is being sent again.
+  private attachRetrying = false;
 
   // A ticket is needed and could not be asked for yet (no joined session).
   private ticketWanted = false;
@@ -248,6 +296,8 @@ export class CameraController {
   private stableTimer: ReturnType<typeof setTimeout> | null = null;
   private delistTimer: ReturnType<typeof setTimeout> | null = null;
   private endedTimer: ReturnType<typeof setTimeout> | null = null;
+  private attachRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private ticketLifeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(deps: CameraControllerDeps, initial: CameraChoice = {}) {
     this.deps = deps;
@@ -418,9 +468,16 @@ export class CameraController {
       this.attachTimer = null;
       this.attemptFailed('the relay minted no camera broadcast');
     }, CAMERA_ATTACH_TIMEOUT_MS);
+    this.ticketLifeTimer = setTimeout(() => {
+      this.ticketLifeTimer = null;
+      // The ticket ran out with the attach still refused as Unavailable.
+      if (this.attachRetrying) this.fail('attach-unavailable');
+    }, CAMERA_PUBLISH_TICKET_MS);
     publisher.start().catch((e: unknown) => {
       if (this.publisher !== publisher) return;
-      this.attemptFailed(e instanceof Error ? e.message : String(e));
+      // The ticket is spent or refused, and the browser cannot tell which:
+      // it is never dialled again. attemptFailed asks for a new one.
+      this.attemptFailed(e instanceof Error ? e.message : String(e), 'no-publish');
     });
   }
 
@@ -436,6 +493,7 @@ export class CameraController {
       return;
     }
     this.attachedId = broadcastId;
+    this.attachedToken = resumeTokenHex;
     this.listed = false;
     this.statesAtStart = this.deps.room().states;
     this.stableTimer = setTimeout(() => {
@@ -449,6 +507,7 @@ export class CameraController {
     if (this.publisher !== publisher) return;
     // The roster had already stopped naming this camera.
     const delisted = this.delistTimer !== null;
+    const wasAttachRetrying = this.attachRetrying;
     // The publisher already released its own session and encoder.
     this.publisher = null;
     this.forgetPublisher();
@@ -457,7 +516,7 @@ export class CameraController {
       return;
     }
     if (gone.cause === 'ended') {
-      this.relayEnded(delisted);
+      this.relayEnded(delisted, wasAttachRetrying);
       return;
     }
     if (gone.cause === 'moderated') {
@@ -477,9 +536,15 @@ export class CameraController {
   // The relay ended the camera (4000). Never a new ticket for the close
   // itself: only when the room session has already shown, or shows within
   // CAMERA_ENDED_WAIT_MS, that there is somebody new to be (onRoomChange).
-  private relayEnded(delisted: boolean): void {
+  private relayEnded(delisted: boolean, wasAttachRetrying: boolean): void {
     if (this.disposed || !this.wantOn) return;
     log.info('camera ended by the relay.');
+    if (wasAttachRetrying) {
+      // The relay ends a broadcast that was not attached by its ticket's
+      // expiry (D7): the attach we kept sending never got through.
+      this.fail('attach-unavailable');
+      return;
+    }
     const room = this.deps.room();
     if (
       room.status === 'joined' &&
@@ -536,17 +601,61 @@ export class CameraController {
       this.fail(rejectionFailure(reason));
       return;
     }
-    if (command === ROOM_COMMAND_CAMERA_ATTACH && this.publisher) {
+    if (command === ROOM_COMMAND_CAMERA_ATTACH && this.publisher && this.attachedId !== null) {
       log.info(`CameraAttach rejected (${reason}): ${message}`);
-      const failure = rejectionFailure(reason);
-      if (failure === 'unavailable') this.attemptFailed('CameraAttach rejected');
-      else this.fail(failure);
+      if (reason === ROOM_REJECT_UNAVAILABLE) {
+        // The pod holding the broadcast cannot be reached right now. The
+        // broadcast and its ticket are fine: the same attach again, until the
+        // ticket runs out (ticketLifeTimer).
+        this.attachRetrying = true;
+        this.clearTimer('stable');
+        this.set({ state: 'starting', reason: null });
+        if (this.ticketLifeTimer === null) {
+          this.fail('attach-unavailable');
+          return;
+        }
+        this.clearTimer('attachRetry');
+        this.attachRetryTimer = setTimeout(() => {
+          this.attachRetryTimer = null;
+          this.resendAttach();
+        }, CAMERA_ATTACH_RETRY_MS);
+        return;
+      }
+      // The broadcast cannot be attached with this ticket: close it (4014)
+      // and start over from a new one.
+      this.attemptFailed('CameraAttach rejected', attachFailure(reason));
     }
+  }
+
+  private resendAttach(): void {
+    if (this.disposed || !this.attachRetrying || this.listed) return;
+    if (!this.publisher || this.attachedId === null || this.attachedToken === null || this.nonce === null) return;
+    if (!this.deps.sendAttach(this.attachedId, this.attachedToken, this.nonce)) {
+      // The control session went away: it ends this camera on the relay, and
+      // a new one starts when the room session is back.
+      this.closePublisher();
+      this.ticketWanted = true;
+    }
+  }
+
+  // The roster names our camera: the attach is in.
+  private attachConfirmed(): void {
+    this.listed = true;
+    this.clearTimer('delist');
+    if (!this.attachRetrying) return;
+    this.attachRetrying = false;
+    this.clearTimer('attachRetry');
+    this.stableTimer = setTimeout(() => {
+      this.stableTimer = null;
+      this.attempts = 0;
+    }, CAMERA_STABLE_MS);
+    this.set({ state: 'on', reason: null });
   }
 
   // One publish attempt did not work, or a working publisher dropped: close
   // what is left of it and ask for a new ticket, a bounded number of times.
-  private attemptFailed(reason: string): void {
+  // `giveUpAs` is what the camera fails as if this was the last of them.
+  private attemptFailed(reason: string, giveUpAs: CameraFailure = 'lost'): void {
     if (this.disposed || !this.wantOn) return;
     this.ticketPending = false;
     this.clearTimer('ticket');
@@ -554,7 +663,7 @@ export class CameraController {
     this.attempts++;
     if (this.attempts > CAMERA_RETRY_DELAYS_MS.length) {
       log.info(`camera gave up after ${this.attempts - 1} new tickets: ${reason}`);
-      this.fail('lost');
+      this.fail(giveUpAs);
       return;
     }
     const delayMs = CAMERA_RETRY_DELAYS_MS[this.attempts - 1];
@@ -620,8 +729,7 @@ export class CameraController {
     }
     if (this.publisher && this.attachedId !== null) {
       if (room.ownCameraId === this.attachedId) {
-        this.listed = true;
-        this.clearTimer('delist');
+        this.attachConfirmed();
       } else if (this.listed && this.delistTimer === null) {
         this.delistTimer = setTimeout(() => {
           this.delistTimer = null;
@@ -668,7 +776,11 @@ export class CameraController {
   private forgetPublisher(): void {
     this.nonce = null;
     this.attachedId = null;
+    this.attachedToken = null;
     this.listed = false;
+    this.attachRetrying = false;
+    this.clearTimer('attachRetry');
+    this.clearTimer('ticketLife');
     this.clearTimer('attach');
     this.clearTimer('stable');
     this.clearTimer('delist');
@@ -695,7 +807,7 @@ export class CameraController {
     if (this.view.localStream !== null || this.view.facing !== null) this.set({ localStream: null, facing: null });
   }
 
-  private clearTimer(which: 'ticket' | 'attach' | 'retry' | 'stable' | 'delist' | 'ended'): void {
+  private clearTimer(which: 'ticket' | 'attach' | 'retry' | 'stable' | 'delist' | 'ended' | 'attachRetry' | 'ticketLife'): void {
     const key = `${which}Timer` as const;
     const t = this[key];
     if (t !== null) clearTimeout(t);

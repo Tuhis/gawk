@@ -33,6 +33,11 @@ const REASONS: CameraFailure[] = [
   'unavailable',
   'encoder',
   'lost',
+  'no-publish',
+  'attach-forbidden',
+  'attach-bad-proof',
+  'attach-not-found',
+  'attach-unavailable',
   'relay-ended',
   'moderated',
 ];
@@ -65,6 +70,27 @@ describe('camera copy', () => {
   it('a camera an operator ended says so', () => {
     expect(cameraFailureText({ state: 'ended', reason: 'moderated' })).toBe(
       'Your camera was turned off by the server operator.',
+    );
+  });
+
+  it('a camera that could not be connected has its line', () => {
+    expect(cameraFailureText({ state: 'failed', reason: 'no-publish' })).toBe(
+      'Couldn’t connect your camera to the server. Try again in a moment.',
+    );
+  });
+
+  it('each CameraAttach rejection has its own line', () => {
+    expect(cameraFailureText({ state: 'failed', reason: 'attach-forbidden' })).toBe(
+      'Your camera took too long to start. Turn it on again.',
+    );
+    expect(cameraFailureText({ state: 'failed', reason: 'attach-bad-proof' })).toBe(
+      'The server couldn’t confirm your camera. Turn it on again.',
+    );
+    expect(cameraFailureText({ state: 'failed', reason: 'attach-not-found' })).toBe(
+      'Your camera’s connection ended before it joined the room. Turn it on again.',
+    );
+    expect(cameraFailureText({ state: 'failed', reason: 'attach-unavailable' })).toBe(
+      'The server couldn’t add your camera to the room. Try again in a moment.',
     );
   });
 
