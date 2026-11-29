@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.11.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.10.0...gawk-ios/v1.11.0) (2026-11-29)
+
+
+### Features
+
+* cameras in a room (R89, CM0–CM8) ([#875](https://github.com/Tuhis/gawk/issues/875)) ([1766519](https://github.com/Tuhis/gawk/commit/1766519d260e3255b5a975ecb1bcb5f2808d5ad3))
+
+
+### Bug Fixes
+
+* **app:** back off a viewer whose sessions keep dying young ([#872](https://github.com/Tuhis/gawk/issues/872)) ([0a57864](https://github.com/Tuhis/gawk/commit/0a57864c1413523e8c95c47fde4929a49234a30d))
+
 ## [1.10.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.9.1...gawk-ios/v1.10.0) (2026-11-28)
 
 

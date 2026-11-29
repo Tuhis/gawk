@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.22.1](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.22.0...gawk-telemetry/v1.22.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **telemetry:** make list tools usable from Claude Code and stop diagnose mis-caveating broadcasters ([#876](https://github.com/Tuhis/gawk/issues/876)) ([360ca34](https://github.com/Tuhis/gawk/commit/360ca34b9115846b60d1638893b5290fd6e2ec02))
+
 ## [1.22.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.21.0...gawk-telemetry/v1.22.0) (2026-11-28)
 
 
