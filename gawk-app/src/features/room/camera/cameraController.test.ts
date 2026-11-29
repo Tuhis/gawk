@@ -870,6 +870,38 @@ describe('CameraController: choosing a camera', () => {
     expect(r.sent).toEqual(['start', 'attach']);
   });
 
+  it('a reconnect while a swapped camera is still opening asks for a ticket once the new track is open', async () => {
+    const r = rig();
+    const p1 = await on(r, 'CAM001');
+    let release!: () => void;
+    captureHold = new Promise<void>((res) => (release = res));
+    r.ctrl.selectDevice('cam-b');
+    await flush();
+    // The control session comes back as a new participant mid-swap.
+    r.room = { status: 'joined', capable: true, caps: CAPS, states: 2, connection: 2, yourId: 11, ownCameraId: null };
+    r.ctrl.onRoomChange();
+    expect(p1.closes).toEqual([true]);
+    expect(r.sent).toEqual(['start', 'attach']); // no capture yet: no ticket yet
+    captureHold = null;
+    release();
+    await flush();
+    expect(r.sent).toEqual(['start', 'attach', 'start']);
+    r.ctrl.onTicket(NONCE, new Uint8Array([0x05]));
+    await flush();
+    r.publishers[1].cb.onMinted('CAM002', 'cc'.repeat(16));
+    expect(state(r)).toMatchObject({ state: 'on', deviceId: 'cam-b' });
+  });
+
+  it('a swap that completes with the publisher up asks for no ticket', async () => {
+    const r = rig();
+    await on(r, 'CAM001');
+    r.ctrl.selectDevice('cam-b');
+    await flush();
+    await vi.advanceTimersByTimeAsync(CAMERA_TICKET_TIMEOUT_MS);
+    expect(r.sent).toEqual(['start', 'attach']);
+    expect(r.publishers).toHaveLength(1);
+  });
+
   it('a desktop camera that does not say which way it faces has nothing to switch', async () => {
     const r = rig();
     await on(r);

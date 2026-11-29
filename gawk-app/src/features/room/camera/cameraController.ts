@@ -440,7 +440,25 @@ export class CameraController {
     old.stop();
     this.trackSwapped = true;
     this.set({ localStream: null });
-    void this.openCapture(this.gen, choice);
+    const gen = this.gen;
+    void this.openCapture(gen, choice).then((opened) => {
+      // A restart that ran while the new track was opening (a reconnect, a
+      // delisting) closed the publisher and could not ask for a ticket
+      // without a capture (restartAsNew): ask now.
+      if (opened && gen === this.gen && this.needsTicket()) this.requestTicket();
+    });
+  }
+
+  // The camera is wanted and nothing is publishing or on its way to it.
+  private needsTicket(): boolean {
+    return (
+      this.wantOn &&
+      this.publisher === null &&
+      !this.ticketPending &&
+      !this.ticketWanted &&
+      !this.endedWait &&
+      this.retryTimer === null
+    );
   }
 
   // ---- Ticket, publish, attach ---------------------------------------------
@@ -764,8 +782,8 @@ export class CameraController {
     this.startedAs = null;
     if (!counted) this.attempts = 0;
     this.set({ state: 'starting', reason: null });
-    // The capture may still be opening (turnOn is mid-flight): it asks for
-    // the ticket itself when it is done.
+    // The capture may still be opening (turnOn or a device swap is
+    // mid-flight): either asks for the ticket itself when it is done.
     if (this.capture) this.requestTicket();
   }
 
