@@ -322,7 +322,7 @@ func TestRoomParsersReject(t *testing.T) {
 		t.Fatalf("hello kind: %v", err)
 	}
 	bad = append([]byte{}, hello...)
-	bad[4] = 0x04 // reserved cap bit
+	bad[4] = 0x08 // reserved cap bit (0x04 is RoomCapCamera since R89)
 	if _, err := ParseRoomHello(bad); !errors.Is(err, ErrBadRoomHello) {
 		t.Fatalf("hello caps: %v", err)
 	}
@@ -347,7 +347,7 @@ func TestRoomParsersReject(t *testing.T) {
 		t.Fatalf("state flags: %v", err)
 	}
 	bad = append([]byte{}, state...)
-	bad[3] = 0x04 // reserved cap
+	bad[3] = 0x08 // reserved cap (0x04 is RoomCapCamera since R89)
 	if _, err := ParseRoomState(bad); !errors.Is(err, ErrBadRoomState) {
 		t.Fatalf("state caps: %v", err)
 	}
