@@ -603,11 +603,28 @@ func (s *Store) DenyCameraViewer(code string, generation int64, participant uint
 	if t := until.Truncate(time.Second); t.Before(until) {
 		until = t.Add(time.Second)
 	}
+	norm, nerr := rooms.NormalizeCode(code)
+	if nerr != nil {
+		return
+	}
 	evicted := 0
 	write := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		// The denial belongs to the generation it was made under. A pod
+		// that lost the room and took it again holds a newer one, and
+		// this patch, which keeps only its own generation's entries,
+		// would wipe that generation's list. The newer generation already
+		// refuses every ticket of this one.
+		if g, held := s.Holding(norm); !held || g != generation {
+			return errLost
+		}
 		return s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+			// The same fence for a conflict retry inside patchStatus,
+			// against the lease just read.
+			if st.Lease == nil || st.Lease.Generation != generation {
+				return
+			}
 			now := s.now()
 			entry := rooms.CameraDenial{Generation: generation, Participant: int(participant), Until: metav1.NewTime(until)}
 			kept := st.CameraDenied[:0:0]
@@ -651,6 +668,9 @@ func (s *Store) DenyCameraViewer(code string, generation int64, participant uint
 		}
 		s.opts.Log.Warn("camera denial write failed, retrying", "room_key", s.opts.Obfuscate(code), "err", err)
 		time.Sleep(wait)
+		if !s.now().Before(until) {
+			break
+		}
 	}
 	if err != nil && !errors.Is(err, errLost) && !errors.Is(err, ErrNotFound) {
 		s.opts.Log.Warn("camera denial write failed", "room_key", s.opts.Obfuscate(code), "err", err)

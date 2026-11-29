@@ -256,3 +256,62 @@ func TestDenyCameraViewerRetriesATransientFailure(t *testing.T) {
 		t.Fatal("a denial past its time is still being retried")
 	}
 }
+
+// A retried denial belongs to the generation it was made under. One that
+// wakes after this pod lost the room and took it again must not be written:
+// its patch keeps only its own generation's entries, so it would wipe the
+// deny-list of the generation that is live now (review round 2 of #875).
+func TestDenyCameraViewerRetryStopsAtANewGeneration(t *testing.T) {
+	old := cameraDenyBackoff
+	cameraDenyBackoff = 300 * time.Millisecond
+	t.Cleanup(func() { cameraDenyBackoff = old })
+	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	clock := newFakeClock()
+	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
+	ctx := context.Background()
+	gen1, err := a.Claim(ctx, "faces", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := make(chan struct{})
+	var once sync.Once
+	client.PrependReactor("update", "rooms", func(k8stesting.Action) (bool, runtime.Object, error) {
+		fail := false
+		once.Do(func() { fail = true })
+		if fail {
+			close(failed)
+			return true, nil, apierrors.NewServiceUnavailable("etcd is away")
+		}
+		return false, nil, nil
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.DenyCameraViewer("faces", gen1, 4, clock.Now().Add(time.Minute))
+	}()
+	<-failed
+	// During the backoff the room leaves this pod and comes back.
+	if err := a.Release(ctx, "faces"); err != nil {
+		t.Fatal(err)
+	}
+	gen2, err := a.Claim(ctx, "faces", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gen2 == gen1 {
+		t.Fatalf("the re-claim kept generation %d", gen1)
+	}
+	a.DenyCameraViewer("faces", gen2, 7, clock.Now().Add(time.Minute))
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old generation's denial is still being retried")
+	}
+	st := getRoom(t, client, "faces").Status
+	if !st.Denies(gen2, 7, clock.Now()) {
+		t.Fatalf("the old generation's retry wiped the live deny-list: %+v", st.CameraDenied)
+	}
+	if st.Denies(gen1, 4, clock.Now()) {
+		t.Fatalf("a denial of a past generation was written: %+v", st.CameraDenied)
+	}
+}

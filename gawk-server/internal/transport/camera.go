@@ -500,7 +500,8 @@ func (s *Server) CameraEnd(ref roomsrv.CameraRef) {
 		s.endCameraLocal(ref)
 		return
 	}
-	if s.roomClusterWiring() == nil {
+	rc := s.roomClusterWiring()
+	if rc == nil {
 		return
 	}
 	body := cameraRPC{Op: cameraOpEnd, Code: ref.Code, Nonce: hex.EncodeToString(ref.Nonce[:]), ID: ref.BroadcastID}
@@ -510,10 +511,6 @@ func (s *Server) CameraEnd(ref roomsrv.CameraRef) {
 			if attempt > 0 {
 				time.Sleep(wait)
 				wait *= 2
-			}
-			rc := s.roomClusterWiring()
-			if rc == nil {
-				return
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), cameraRPCTimeout)
 			status, err := rc.camera(ctx, ref.Addr, "/internal/camera", body)
