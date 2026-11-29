@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CameraCaptureError, type CameraCaptureLike, type CameraChoice, type CameraFacing } from '../../../media/camera';
 import type { CameraPublisherCallbacks, CameraPublisherLike } from '../../../transport/camera-publisher';
 import {
+  CLOSE_CODE_BROADCAST_ENDED,
   CLOSE_CODE_TERMINATED_BY_OPERATOR,
+  ROOM_CAP_CAMERA,
   ROOM_COMMAND_CAMERA_ATTACH,
   ROOM_COMMAND_CAMERA_START,
   ROOM_REJECT_BAD_PROOF,
@@ -17,6 +19,7 @@ import {
 import {
   CAMERA_ATTACH_TIMEOUT_MS,
   CAMERA_DELIST_GRACE_MS,
+  CAMERA_ENDED_WAIT_MS,
   CAMERA_RETRY_DELAYS_MS,
   CAMERA_STABLE_MS,
   CAMERA_TICKET_TIMEOUT_MS,
@@ -95,7 +98,7 @@ interface Rig {
 function rig(initial: CameraChoice = {}): Rig {
   const r: Rig = {
     ctrl: null as unknown as CameraController,
-    room: { status: 'joined', capable: true, connection: 1, yourId: 7, ownCameraId: null },
+    room: { status: 'joined', capable: true, caps: CAPS, states: 1, connection: 1, yourId: 7, ownCameraId: null },
     sent: [],
     attaches: [],
     captures: [],
@@ -146,6 +149,7 @@ function rig(initial: CameraChoice = {}): Rig {
 }
 
 let failDefaultToo = true;
+const CAPS = ROOM_CAP_CAMERA;
 const NONCE = new Uint8Array(16).fill(9);
 const TICKET = new Uint8Array([0xab, 0xcd, 0x01]);
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -390,7 +394,7 @@ describe('CameraController: a dropped publisher (control session still up)', () 
   it('asks for a new ticket at once and attaches a NEW broadcast, keeping the same capture', async () => {
     const r = rig();
     const p1 = await on(r, 'CAM001');
-    p1.cb.onGone({ kind: 'closed', closeCode: null, moderated: false, reason: 'Connection lost.' });
+    p1.cb.onGone({ kind: 'closed', closeCode: null, cause: 'dropped', reason: 'Connection lost.' });
     // Inside the relay's 10 s grace: immediately.
     expect(r.sent).toEqual(['start', 'attach', 'start']);
     expect(state(r).state).toBe('starting');
@@ -412,14 +416,14 @@ describe('CameraController: a dropped publisher (control session still up)', () 
     const r = rig();
     let p = await on(r);
     for (let i = 0; i < CAMERA_RETRY_DELAYS_MS.length; i++) {
-      p.cb.onGone({ kind: 'closed', closeCode: null, moderated: false, reason: 'lost' });
+      p.cb.onGone({ kind: 'closed', closeCode: null, cause: 'dropped', reason: 'lost' });
       await vi.advanceTimersByTimeAsync(CAMERA_RETRY_DELAYS_MS[i]);
       r.ctrl.onTicket(NONCE, TICKET);
       await flush();
       p = r.publishers[r.publishers.length - 1];
       p.cb.onMinted(`CAM10${i}`, 'aa'.repeat(16));
     }
-    p.cb.onGone({ kind: 'closed', closeCode: null, moderated: false, reason: 'lost' });
+    p.cb.onGone({ kind: 'closed', closeCode: null, cause: 'dropped', reason: 'lost' });
     expect(state(r)).toMatchObject({ state: 'failed', reason: 'lost' });
     expect(r.captures[0].stopped).toBe(1);
   });
@@ -429,7 +433,7 @@ describe('CameraController: a dropped publisher (control session still up)', () 
     let p = await on(r);
     for (let round = 0; round < CAMERA_RETRY_DELAYS_MS.length + 2; round++) {
       await vi.advanceTimersByTimeAsync(CAMERA_STABLE_MS);
-      p.cb.onGone({ kind: 'closed', closeCode: null, moderated: false, reason: 'lost' });
+      p.cb.onGone({ kind: 'closed', closeCode: null, cause: 'dropped', reason: 'lost' });
       r.ctrl.onTicket(NONCE, TICKET);
       await flush();
       p = r.publishers[r.publishers.length - 1];
@@ -441,12 +445,139 @@ describe('CameraController: a dropped publisher (control session still up)', () 
   it('after the moderation notice the camera is ended: no new ticket, no CameraStop, track released', async () => {
     const r = rig();
     const p = await on(r);
-    p.cb.onGone({ kind: 'closed', closeCode: CLOSE_CODE_TERMINATED_BY_OPERATOR, moderated: true, reason: 'terminated' });
+    p.cb.onGone({ kind: 'closed', closeCode: CLOSE_CODE_TERMINATED_BY_OPERATOR, cause: 'moderated', reason: 'terminated' });
     expect(state(r)).toMatchObject({ state: 'ended', reason: 'moderated', localStream: null });
     expect(r.captures[0].stopped).toBe(1);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(r.sent).toEqual(['start', 'attach']);
     expect(r.publishers).toHaveLength(1);
+  });
+});
+
+// docs/93 §5.2 steps 7 and 8: a camera the relay ended closes its publisher
+// with 4000. The close is not a drop and asks for nothing by itself: a new
+// camera starts only on the room session's own signals (D6).
+describe('CameraController: a camera the relay ended (4000)', () => {
+  const ended = { kind: 'closed', closeCode: CLOSE_CODE_BROADCAST_ENDED, cause: 'ended', reason: 'ended by the relay' } as const;
+
+  it('does not re-ticket on the close: not at once, not after the drop path\'s pauses', async () => {
+    const r = rig();
+    const p = await on(r);
+    p.cb.onGone(ended);
+    expect(r.sent).toEqual(['start', 'attach']);
+    expect(state(r).state).toBe('starting');
+    await vi.advanceTimersByTimeAsync(CAMERA_ENDED_WAIT_MS - 1);
+    expect(r.sent).toEqual(['start', 'attach']);
+    expect(r.publishers).toHaveLength(1);
+    expect(r.captures[0].stopped).toBe(0); // the room may still say why
+  });
+
+  it('with no signal from the room it ends as failed/relay-ended: track released, no CameraStop', async () => {
+    const r = rig();
+    const p = await on(r);
+    p.cb.onGone(ended);
+    await vi.advanceTimersByTimeAsync(CAMERA_ENDED_WAIT_MS);
+    expect(state(r)).toMatchObject({ state: 'failed', reason: 'relay-ended', localStream: null });
+    expect(r.captures[0].stopped).toBe(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(r.sent).toEqual(['start', 'attach']); // the relay removed the entry itself
+  });
+
+  it('the control reconnect that ended it starts a new camera, once', async () => {
+    const r = rig();
+    const p = await on(r);
+    // The relay saw the control session end and closed the camera; this
+    // browser notices its control session a moment later.
+    p.cb.onGone(ended);
+    r.connected = false;
+    r.room = { ...r.room, status: 'waiting' };
+    r.ctrl.onRoomChange();
+    await vi.advanceTimersByTimeAsync(CAMERA_ENDED_WAIT_MS * 3); // a reconnect has its own bound
+    expect(state(r).state).toBe('starting');
+    expect(r.captures[0].stopped).toBe(0);
+    r.connected = true;
+    r.room = { ...r.room, status: 'joined', connection: 2, yourId: 4, states: 2 };
+    r.ctrl.onRoomChange();
+    expect(r.sent).toEqual(['start', 'attach', 'start']);
+    r.ctrl.onRoomChange();
+    await vi.advanceTimersByTimeAsync(CAMERA_ENDED_WAIT_MS);
+    expect(r.sent).toEqual(['start', 'attach', 'start']);
+    expect(state(r).state).toBe('starting');
+  });
+
+  it('a RoomState without the capability after it leaves the camera off', async () => {
+    const r = rig();
+    const p = await on(r);
+    p.cb.onGone(ended);
+    r.room = { ...r.room, capable: false, caps: 0, states: 2 };
+    r.ctrl.onRoomChange();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(state(r)).toMatchObject({ state: 'off', reason: null, localStream: null });
+    expect(r.captures[0].stopped).toBe(1);
+    expect(r.sent).toEqual(['start', 'attach']);
+  });
+
+  it('a home move that kept the participant ID: the resync RoomState starts a new camera, in either order', async () => {
+    // The close first, then the new home's RoomState.
+    const r = rig();
+    const p = await on(r);
+    p.cb.onGone(ended);
+    r.room = { ...r.room, states: 2 };
+    r.ctrl.onRoomChange();
+    expect(r.sent).toEqual(['start', 'attach', 'start']);
+    expect(state(r).state).toBe('starting');
+    expect(r.captures).toHaveLength(1);
+
+    // The RoomState first, then the close.
+    const r2 = rig();
+    const p2 = await on(r2);
+    r2.room = { ...r2.room, states: 2 };
+    r2.ctrl.onRoomChange();
+    expect(r2.sent).toEqual(['start', 'attach']); // a resync alone restarts nothing
+    p2.cb.onGone(ended);
+    expect(r2.sent).toEqual(['start', 'attach', 'start']);
+  });
+
+  it('a roster that stopped naming the camera, then the close: a new camera at once', async () => {
+    const r = rig();
+    const p = await on(r, 'CAM001');
+    r.room = { ...r.room, ownCameraId: 'CAM001' };
+    r.ctrl.onRoomChange();
+    r.room = { ...r.room, ownCameraId: null };
+    r.ctrl.onRoomChange();
+    p.cb.onGone(ended);
+    expect(r.sent).toEqual(['start', 'attach', 'start']);
+    await vi.advanceTimersByTimeAsync(CAMERA_DELIST_GRACE_MS * 2);
+    expect(r.sent).toEqual(['start', 'attach', 'start']);
+  });
+
+  it('a relay that keeps ending the new camera is not followed forever', async () => {
+    const r = rig();
+    let p = await on(r);
+    let states = 1;
+    for (let i = 0; i < CAMERA_RETRY_DELAYS_MS.length + 1 && state(r).state !== 'failed'; i++) {
+      r.room = { ...r.room, states: ++states };
+      r.ctrl.onRoomChange();
+      p.cb.onGone(ended);
+      if (state(r).state === 'failed') break;
+      r.ctrl.onTicket(NONCE, TICKET);
+      await flush();
+      p = r.publishers[r.publishers.length - 1];
+      p.cb.onMinted(`CAM3${i}`, 'aa'.repeat(16));
+    }
+    expect(state(r)).toMatchObject({ state: 'failed', reason: 'relay-ended' });
+    expect(r.captures[0].stopped).toBe(1);
+  });
+
+  it('turnOff while waiting for the room sends no CameraStop and leaves no timer', async () => {
+    const r = rig();
+    const p = await on(r);
+    p.cb.onGone(ended);
+    r.ctrl.turnOff();
+    expect(state(r)).toMatchObject({ state: 'off', reason: null });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(state(r).state).toBe('off');
+    expect(r.sent).toEqual(['start', 'attach']);
   });
 });
 
@@ -461,7 +592,7 @@ describe('CameraController: the room session', () => {
     expect(state(r).state).toBe('on');
     // Back, as a new participant on a new connection.
     r.connected = true;
-    r.room = { status: 'joined', capable: true, connection: 2, yourId: 11, ownCameraId: null };
+    r.room = { status: 'joined', capable: true, caps: CAPS, states: 2, connection: 2, yourId: 11, ownCameraId: null };
     r.ctrl.onRoomChange();
     expect(p1.closes).toEqual([true]);
     expect(r.sent).toEqual(['start', 'attach', 'start']); // no CameraStop: the old participant is gone
@@ -478,11 +609,11 @@ describe('CameraController: the room session', () => {
     const p1 = await on(r);
     r.connected = false;
     r.room = { ...r.room, status: 'waiting' };
-    p1.cb.onGone({ kind: 'closed', closeCode: 4014, moderated: false, reason: 'ended by the relay' });
+    p1.cb.onGone({ kind: 'closed', closeCode: CLOSE_CODE_BROADCAST_ENDED, cause: 'ended', reason: 'ended by the relay' });
     expect(r.sent).toEqual(['start', 'attach']);
     expect(state(r).state).toBe('starting');
     r.connected = true;
-    r.room = { status: 'joined', capable: true, connection: 2, yourId: 3, ownCameraId: null };
+    r.room = { status: 'joined', capable: true, caps: CAPS, states: 2, connection: 2, yourId: 3, ownCameraId: null };
     r.ctrl.onRoomChange();
     expect(r.sent).toEqual(['start', 'attach', 'start']);
   });
@@ -517,7 +648,7 @@ describe('CameraController: the room session', () => {
     r2.ctrl.onRoomChange();
     r2.room = { ...r2.room, ownCameraId: null };
     r2.ctrl.onRoomChange();
-    p2.cb.onGone({ kind: 'closed', closeCode: null, moderated: true, reason: 'terminated' });
+    p2.cb.onGone({ kind: 'closed', closeCode: null, cause: 'moderated', reason: 'terminated' });
     await vi.advanceTimersByTimeAsync(CAMERA_DELIST_GRACE_MS * 2);
     expect(state(r2)).toMatchObject({ state: 'ended', reason: 'moderated' });
     expect(r2.sent).toEqual(['start', 'attach']);

@@ -41,7 +41,7 @@ export interface RoomCameraHost {
 
 // The room session, as the camera code needs it (see CameraRoomInfo).
 export function cameraRoomInfo(): CameraRoomInfo {
-  const { status, snapshot, connection, cameraRoster } = useRoomStore.getState();
+  const { status, snapshot, connection, states, cameraRoster } = useRoomStore.getState();
   return {
     status:
       status === 'joined' && snapshot !== null
@@ -52,6 +52,8 @@ export function cameraRoomInfo(): CameraRoomInfo {
     capable: roomHasCameras(snapshot),
     connection,
     yourId: snapshot?.yourId ?? 0,
+    caps: snapshot?.caps ?? 0,
+    states,
     ownCameraId: snapshot ? (cameraOf(cameraRoster, snapshot.yourId)?.broadcastId ?? null) : null,
   };
 }

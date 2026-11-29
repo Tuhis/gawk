@@ -62,6 +62,8 @@ import { CameraPublishError, CameraPublisher, type CameraPublisherGone } from '.
 import { buildPublishUrl } from './broadcaster';
 import {
   CLOSE_CODE_BROADCASTER_STOPPED,
+  CLOSE_CODE_BROADCAST_ENDED,
+  CLOSE_CODE_SERVER_DRAINING,
   CLOSE_CODE_TERMINATED_BY_OPERATOR,
   encodeResumeToken,
   encodeSessionClosing,
@@ -340,7 +342,7 @@ describe('CameraPublisher', () => {
     await tick();
     fake.crash(new Error('Connection lost.'));
     await tick();
-    expect(gone).toEqual([{ kind: 'closed', closeCode: null, moderated: false, reason: 'Connection lost.' }]);
+    expect(gone).toEqual([{ kind: 'closed', closeCode: null, cause: 'dropped', reason: 'Connection lost.' }]);
     expect(encoders[0].disposed).toBe(1);
     expect(senders[0].close).toHaveBeenCalled();
   });
@@ -356,7 +358,7 @@ describe('CameraPublisher', () => {
     fake.crash(new Error('Connection lost.'));
     await tick();
     expect(gone).toHaveLength(1);
-    expect(gone[0]).toMatchObject({ kind: 'closed', closeCode: CLOSE_CODE_TERMINATED_BY_OPERATOR, moderated: true });
+    expect(gone[0]).toMatchObject({ kind: 'closed', closeCode: CLOSE_CODE_TERMINATED_BY_OPERATOR, cause: 'moderated' });
   });
 
   it('a close code the browser can read works without the notice', async () => {
@@ -364,9 +366,42 @@ describe('CameraPublisher', () => {
     connectWebTransport.mockResolvedValue(fake.wt);
     const { p, gone } = publisher();
     await p.start();
-    fake.die({ closeCode: CLOSE_CODE_BROADCASTER_STOPPED });
+    fake.die({ closeCode: CLOSE_CODE_TERMINATED_BY_OPERATOR });
     await tick();
-    expect(gone[0]).toMatchObject({ kind: 'closed', closeCode: CLOSE_CODE_BROADCASTER_STOPPED, moderated: false });
+    expect(gone[0]).toMatchObject({ kind: 'closed', closeCode: CLOSE_CODE_TERMINATED_BY_OPERATOR, cause: 'moderated' });
+  });
+
+  // docs/93 §5.2 steps 7 and 8: every camera the relay itself ends closes its
+  // publisher with 4000. That is an ending, not a drop.
+  it('4000 is a camera the relay ended, by the in-band notice or by a readable close code', async () => {
+    const noticed = fakeWT();
+    connectWebTransport.mockResolvedValue(noticed.wt);
+    const a = publisher();
+    await a.p.start();
+    noticed.push(encodeSessionClosing(CLOSE_CODE_BROADCAST_ENDED));
+    await tick();
+    noticed.crash(new Error('Connection lost.'));
+    await tick();
+    expect(a.gone).toHaveLength(1);
+    expect(a.gone[0]).toMatchObject({ kind: 'closed', closeCode: CLOSE_CODE_BROADCAST_ENDED, cause: 'ended' });
+
+    const readable = fakeWT();
+    connectWebTransport.mockResolvedValue(readable.wt);
+    const b = publisher();
+    await b.p.start();
+    readable.die({ closeCode: CLOSE_CODE_BROADCAST_ENDED });
+    await tick();
+    expect(b.gone[0]).toMatchObject({ kind: 'closed', closeCode: CLOSE_CODE_BROADCAST_ENDED, cause: 'ended' });
+  });
+
+  it('any other close code is a drop', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, gone } = publisher();
+    await p.start();
+    fake.die({ closeCode: CLOSE_CODE_SERVER_DRAINING });
+    await tick();
+    expect(gone[0]).toMatchObject({ kind: 'closed', closeCode: CLOSE_CODE_SERVER_DRAINING, cause: 'dropped' });
   });
 
   it('no codec for the camera ends the session with 4014 and says so', async () => {

@@ -2,7 +2,7 @@
 // one ticket for every face, renewed while any is mounted, dropped on a new
 // control connection.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ROOM_REJECT_UNAVAILABLE, ROOM_REJECT_UNSUPPORTED } from '../../../transport/wire';
+import { ROOM_CAP_CAMERA, ROOM_REJECT_UNAVAILABLE, ROOM_REJECT_UNSUPPORTED } from '../../../transport/wire';
 import type { CameraRoomInfo } from './cameraController';
 import { CameraViewError, CameraWatch, VIEW_TICKET_TIMEOUT_MS } from './cameraWatch';
 
@@ -10,7 +10,7 @@ const TTL = 60_000;
 
 function rig() {
   const r = {
-    room: { status: 'joined', capable: true, connection: 1, yourId: 7, ownCameraId: null } as CameraRoomInfo,
+    room: { status: 'joined', capable: true, caps: ROOM_CAP_CAMERA, states: 1, connection: 1, yourId: 7, ownCameraId: null } as CameraRoomInfo,
     watches: 0,
     connected: true,
     watch: null as unknown as CameraWatch,
@@ -108,7 +108,7 @@ describe('CameraWatch', () => {
     r.room = { ...r.room, status: 'waiting' };
     r.watch.onRoomChange();
     r.connected = true;
-    r.room = { status: 'joined', capable: true, connection: 2, yourId: 12, ownCameraId: null };
+    r.room = { ...r.room, status: 'joined', states: 2, connection: 2, yourId: 12 };
     r.watch.onRoomChange();
     expect(resets).toHaveLength(1);
     expect(r.watches).toBe(2);

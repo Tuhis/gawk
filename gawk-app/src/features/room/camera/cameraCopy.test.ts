@@ -33,6 +33,7 @@ const REASONS: CameraFailure[] = [
   'unavailable',
   'encoder',
   'lost',
+  'relay-ended',
   'moderated',
 ];
 
@@ -64,6 +65,12 @@ describe('camera copy', () => {
   it('a camera an operator ended says so', () => {
     expect(cameraFailureText({ state: 'ended', reason: 'moderated' })).toBe(
       'Your camera was turned off by the server operator.',
+    );
+  });
+
+  it('a camera the relay ended, with nothing in the room to start it again for, says so', () => {
+    expect(cameraFailureText({ state: 'failed', reason: 'relay-ended' })).toBe(
+      'The server turned your camera off. Turn it on again.',
     );
   });
 

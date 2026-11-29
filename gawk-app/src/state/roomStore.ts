@@ -85,6 +85,11 @@ export interface RoomStoreState {
   // every (re)connect, never reset. A reconnected session is a new
   // participant (docs/93 D6), so the camera and view-ticket code compare it.
   connection: number;
+  // How many RoomStates were taken, ever; never reset. A second one on the
+  // same connection is a resync, which is how a home move that kept this
+  // participant's ID shows (docs/93 §5.2): the camera and view-ticket code
+  // compare it.
+  states: number;
 
   // The control session (re)connected; a RoomState follows.
   noteConnected: () => void;
@@ -200,14 +205,17 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
 
   noteConnected: () => set((s) => ({ connection: s.connection + 1 })),
 
+  states: 0,
+
   replaceState: (snapshot) =>
-    set({
+    set((s) => ({
+      states: s.states + 1,
       snapshot,
       status: 'joined',
       retryNote: null,
       ...(roomHasVoice(snapshot) ? {} : { voiceRoster: null, voiceAvailable: false }),
       ...(roomHasCameras(snapshot) ? {} : { cameraRoster: null, streamOwners: [] }),
-    }),
+    })),
 
   applyEvent: (ev) => {
     const s = get();

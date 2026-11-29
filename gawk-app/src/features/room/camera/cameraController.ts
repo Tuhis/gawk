@@ -16,9 +16,16 @@
 //
 // How a camera ends, and what happens next:
 //   - turnOff: the publisher closes with 4014 and CameraStop is sent.
-//   - The publisher session drops (the control session still up): a new
-//     ticket at once, and a new broadcast attached inside the relay's 10 s
-//     grace; then twice more with a pause, then 'failed' ('lost').
+//   - The publisher session drops (no close code, a lost path, any code but
+//     4000 and 4006; the control session still up): a new ticket at once, and
+//     a new broadcast attached inside the relay's 10 s grace; then twice more
+//     with a pause, then 'failed' ('lost').
+//   - The relay ended it (4000: §5.2 steps 7 and 8). Not a drop, and the
+//     close asks for nothing. A new camera starts only on the room session's
+//     own signal that this browser is, or the room has, somebody new: a new
+//     connection, a new participant ID, or a new RoomState (a resync after a
+//     home move that kept the ID). With no such signal inside
+//     CAMERA_ENDED_WAIT_MS the camera is 'failed' ('relay-ended').
 //   - The control session reconnected, or the room got a new home: this
 //     browser is a new participant with no camera, so a camera that was on is
 //     closed and started again as a new one.
@@ -80,6 +87,9 @@ export type CameraFailure =
   | 'encoder'
   // The publish kept failing or dropping.
   | 'lost'
+  // The relay ended the camera (4000) and the room gave no reason to start a
+  // new one.
+  | 'relay-ended'
   // An operator ended the camera.
   | 'moderated';
 
@@ -118,6 +128,12 @@ export interface CameraRoomInfo {
   // of either makes this browser a new participant.
   connection: number;
   yourId: number;
+  // The RoomState's capability bits, compared to notice a change (D25).
+  caps: number;
+  // How many RoomStates the store has taken, ever. One more on the same
+  // connection is a resync: the room may have a new home, which starts its
+  // participant IDs from 1 again, so the ID alone cannot tell.
+  states: number;
   // The broadcast ID the camera roster names for this participant, or null.
   ownCameraId: string | null;
 }
@@ -151,6 +167,11 @@ export const CAMERA_STABLE_MS = 10_000;
 // home move the holding pod has not noticed). The relay normally closes the
 // publisher itself, and that close says why; this is how long it gets.
 export const CAMERA_DELIST_GRACE_MS = 2_000;
+// The relay ended the camera (4000) and the room session has not said why
+// yet: the control session's own close, or the new home's RoomState, can
+// trail the publisher's close. After this long with the same participant
+// still joined, nothing is coming.
+export const CAMERA_ENDED_WAIT_MS = 5_000;
 
 function captureFailure(e: unknown): CameraFailure {
   const kind: CameraCaptureFailure = e instanceof CameraCaptureError ? e.kind : 'failed';
@@ -213,6 +234,11 @@ export class CameraController {
   // The participant a CameraStart was last sent as: turnOff owes that one a
   // CameraStop, and a different one in the room means we are somebody new.
   private startedAs: { connection: number; yourId: number } | null = null;
+  // room.states when the camera was last asked for or attached: a RoomState
+  // after that, on the same connection, is a resync.
+  private statesAtStart = 0;
+  // The relay ended the camera (4000) and the room has not said why yet.
+  private endedWait = false;
   // Failed or dropped publishes since the last stable one.
   private attempts = 0;
 
@@ -221,6 +247,7 @@ export class CameraController {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private stableTimer: ReturnType<typeof setTimeout> | null = null;
   private delistTimer: ReturnType<typeof setTimeout> | null = null;
+  private endedTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(deps: CameraControllerDeps, initial: CameraChoice = {}) {
     this.deps = deps;
@@ -367,6 +394,7 @@ export class CameraController {
     this.ticketWanted = false;
     this.ticketPending = true;
     this.startedAs = { connection: room.connection, yourId: room.yourId };
+    this.statesAtStart = room.states;
     this.ticketTimer = setTimeout(() => {
       this.ticketTimer = null;
       this.ticketPending = false;
@@ -409,6 +437,7 @@ export class CameraController {
     }
     this.attachedId = broadcastId;
     this.listed = false;
+    this.statesAtStart = this.deps.room().states;
     this.stableTimer = setTimeout(() => {
       this.stableTimer = null;
       this.attempts = 0;
@@ -418,6 +447,8 @@ export class CameraController {
 
   private handleGone(publisher: CameraPublisherLike, gone: CameraPublisherGone): void {
     if (this.publisher !== publisher) return;
+    // The roster had already stopped naming this camera.
+    const delisted = this.delistTimer !== null;
     // The publisher already released its own session and encoder.
     this.publisher = null;
     this.forgetPublisher();
@@ -425,7 +456,11 @@ export class CameraController {
       this.fail('encoder');
       return;
     }
-    if (gone.moderated) {
+    if (gone.cause === 'ended') {
+      this.relayEnded(delisted);
+      return;
+    }
+    if (gone.cause === 'moderated') {
       // docs/93 §5.2 step 7: no new ticket after the moderation notice. The
       // relay removed the roster entry itself, so no CameraStop either.
       log.info('camera ended by an operator.');
@@ -437,6 +472,55 @@ export class CameraController {
       return;
     }
     this.attemptFailed(gone.reason);
+  }
+
+  // The relay ended the camera (4000). Never a new ticket for the close
+  // itself: only when the room session has already shown, or shows within
+  // CAMERA_ENDED_WAIT_MS, that there is somebody new to be (onRoomChange).
+  private relayEnded(delisted: boolean): void {
+    if (this.disposed || !this.wantOn) return;
+    log.info('camera ended by the relay.');
+    const room = this.deps.room();
+    if (
+      room.status === 'joined' &&
+      room.capable &&
+      this.sameParticipant(room) &&
+      (delisted || room.states !== this.statesAtStart)
+    ) {
+      // The resync, or the roster without this camera, came first.
+      this.restartAfterEnd();
+      return;
+    }
+    this.endedWait = true;
+    this.set({ state: 'starting', reason: null });
+    this.endedTimer = setTimeout(() => {
+      this.endedTimer = null;
+      // A control session that is reconnecting has its own bound, and comes
+      // back as a new participant (onRoomChange) or not at all ('gone').
+      if (this.deps.room().status === 'joined') this.failRelayEnded();
+    }, CAMERA_ENDED_WAIT_MS);
+  }
+
+  // A new camera after the relay ended the last one. Counted like a drop, so
+  // a relay that ends every new camera is not followed forever.
+  private restartAfterEnd(): void {
+    this.attempts++;
+    if (this.attempts > CAMERA_RETRY_DELAYS_MS.length) {
+      this.failRelayEnded();
+      return;
+    }
+    this.restartAsNew('the relay ended it and the room resynced', true);
+  }
+
+  private failRelayEnded(): void {
+    // The relay removed the roster entry itself: no CameraStop is owed.
+    this.startedAs = null;
+    this.fail('relay-ended');
+  }
+
+  private sameParticipant(room: CameraRoomInfo): boolean {
+    const as = this.startedAs;
+    return as !== null && as.connection === room.connection && as.yourId === room.yourId;
   }
 
   // A CommandRejected for CameraStart or CameraAttach.
@@ -524,6 +608,12 @@ export class CameraController {
       this.restartAsNew('the room session is a new participant');
       return;
     }
+    if (this.endedWait) {
+      // The relay ended the camera; a RoomState since then is the resync of a
+      // home move that kept our participant ID (docs/93 §5.2).
+      if (room.states !== this.statesAtStart) this.restartAfterEnd();
+      return;
+    }
     if (this.ticketWanted) {
       this.requestTicket();
       return;
@@ -542,14 +632,16 @@ export class CameraController {
   }
 
   // Closes the publisher (4014) and starts a new camera from a new ticket.
-  private restartAsNew(reason: string): void {
+  private restartAsNew(reason: string, counted = false): void {
     log.info(`camera restarting as a new camera: ${reason}.`);
     this.ticketPending = false;
+    this.endedWait = false;
     this.clearTimer('ticket');
     this.clearTimer('retry');
+    this.clearTimer('ended');
     this.closePublisher();
     this.startedAs = null;
-    this.attempts = 0;
+    if (!counted) this.attempts = 0;
     this.set({ state: 'starting', reason: null });
     // The capture may still be opening (turnOn is mid-flight): it asks for
     // the ticket itself when it is done.
@@ -587,6 +679,7 @@ export class CameraController {
   private teardown(stop: boolean): void {
     this.clearTimer('ticket');
     this.clearTimer('retry');
+    this.clearTimer('ended');
     this.ticketPending = false;
     this.ticketWanted = false;
     this.closePublisher();
@@ -594,13 +687,15 @@ export class CameraController {
     this.capture = null;
     this.captureSeq++;
     capture?.stop();
-    if (stop && this.startedAs !== null) this.deps.sendStop();
+    // A camera the relay ended is off the roster already.
+    if (stop && this.startedAs !== null && !this.endedWait) this.deps.sendStop();
+    this.endedWait = false;
     this.startedAs = null;
     this.attempts = 0;
     if (this.view.localStream !== null || this.view.facing !== null) this.set({ localStream: null, facing: null });
   }
 
-  private clearTimer(which: 'ticket' | 'attach' | 'retry' | 'stable' | 'delist'): void {
+  private clearTimer(which: 'ticket' | 'attach' | 'retry' | 'stable' | 'delist' | 'ended'): void {
     const key = `${which}Timer` as const;
     const t = this[key];
     if (t !== null) clearTimeout(t);

@@ -18,6 +18,7 @@ const FAILURE_TEXT: Record<CameraFailure, string> = {
   unavailable: 'Cameras are unavailable right now. Try again in a moment.',
   encoder: 'This browser couldn’t encode the camera’s video.',
   lost: 'Your camera lost its connection to the server. Turn it on again.',
+  'relay-ended': 'The server turned your camera off. Turn it on again.',
   moderated: 'Your camera was turned off by the server operator.',
 };
 

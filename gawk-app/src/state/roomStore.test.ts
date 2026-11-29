@@ -283,4 +283,13 @@ describe('room store cameras', () => {
     useRoomStore.getState().reset();
     expect(useRoomStore.getState().connection).toBe(before + 2);
   });
+
+  it('counts the RoomStates it takes (a second one on a connection is a resync), and a reset does not rewind the count', () => {
+    const before = useRoomStore.getState().states;
+    useRoomStore.getState().replaceState(state({}));
+    useRoomStore.getState().replaceState(state({}));
+    expect(useRoomStore.getState().states).toBe(before + 2);
+    useRoomStore.getState().reset();
+    expect(useRoomStore.getState().states).toBe(before + 2);
+  });
 });

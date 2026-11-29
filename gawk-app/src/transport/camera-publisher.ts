@@ -31,6 +31,7 @@ import { packetizeDecoderConfig, packetizeFrameWithParity, packetizeStreamKeyfra
 import { CAP_PARITY_CHUNKS, parseRelayCapabilities } from './parity';
 import { CLOCK_MAPPING_INTERVAL_MS, TimeSyncClient } from './time-sync';
 import {
+  CLOSE_CODE_BROADCAST_ENDED,
   CLOSE_CODE_BROADCASTER_STOPPED,
   CLOSE_CODE_TERMINATED_BY_OPERATOR,
   encodeClockMapping,
@@ -55,14 +56,30 @@ export interface CameraPublisherOptions {
   now?: () => number;
 }
 
+// Why a publisher session ended, from its close code (the relay's in-band
+// notice where the browser cannot read the code).
+// - 'ended' (4000): the relay ended this camera — its owner's control session
+//   ended, the room's cameras were turned off, the entry was replaced, the
+//   publisher grace ran out, the room got a new home (docs/93 §5.2 steps 7
+//   and 8). Not a drop: the close itself asks for no new ticket.
+// - 'moderated' (4006): an operator ended it, and the owner must not start
+//   another by itself (step 7).
+// - 'dropped': everything else — no code at all, a drain, a lost path. The
+//   relay never closes a publisher with 4014; that code is ours (close(true)).
+export type CameraCloseCause = 'dropped' | 'ended' | 'moderated';
+
+export function cameraCloseCause(closeCode: number | null): CameraCloseCause {
+  if (closeCode === CLOSE_CODE_BROADCAST_ENDED) return 'ended';
+  if (closeCode === CLOSE_CODE_TERMINATED_BY_OPERATOR) return 'moderated';
+  return 'dropped';
+}
+
 // How a publisher stopped working, when the owner did not close it.
-// - 'closed': the session ended. `moderated` is the relay's in-band notice
-//   (or close code) 4006: an operator ended this camera, and the owner must
-//   not start another by itself (docs/93 §5.2 step 7).
+// - 'closed': the session ended; `cause` says how.
 // - 'encoder': no codec could be negotiated for the camera's frames, or the
 //   encoder failed. The session has been closed (4014).
 export type CameraPublisherGone =
-  | { kind: 'closed'; closeCode: number | null; moderated: boolean; reason: string }
+  | { kind: 'closed'; closeCode: number | null; cause: CameraCloseCause; reason: string }
   | { kind: 'encoder'; message: string };
 
 export interface CameraPublisherCallbacks {
@@ -237,7 +254,8 @@ export class CameraPublisher implements CameraPublisherLike {
         }
         // The relay is about to close this session with this code. Chrome
         // never reads the close code itself (docs/gotchas.md), so this is how
-        // an operator's kill is told from a drop.
+        // an operator's kill (4006) and a camera the relay ended (4000) are
+        // told from a drop.
         case TYPE_SESSION_CLOSING:
           this.closingNotice = parseSessionClosing(data);
           break;
@@ -390,7 +408,7 @@ export class CameraPublisher implements CameraPublisherLike {
     this.cb.onGone({
       kind: 'closed',
       closeCode: code,
-      moderated: code === CLOSE_CODE_TERMINATED_BY_OPERATOR,
+      cause: cameraCloseCause(code),
       reason,
     });
   }
