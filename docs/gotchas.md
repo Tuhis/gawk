@@ -2830,6 +2830,36 @@ entries still describe code `gawk-pubsim` runs (now
   file capabilities. ([docs/92](92-mumble-real-client-addresses.md) §3.1
   F19)
 
+**Cameras in a room (R89)**
+
+- **A camera's hub must be marked as it is created, on an origin and on an
+  edge alike.** A hub that exists unmarked for even one lock release is a
+  stream, and a removed participant who knows the ID is let in without a
+  ticket. So `hub.StartCameraPublish` and `hub.EdgePublishCamera` set the
+  room under the registry lock that creates the hub, the origin Lease is
+  created with the `gawk/camera-room` annotation instead of being annotated
+  afterwards, and the edge reads the room from the same Lease read that
+  finds its origin. Don't add a "create, then mark" path.
+  ([docs/93](93-room-cameras.md) §5.2 step 5)
+- **A pod acts on a Room CR's lease generation only when it is strictly past
+  what it holds.** An informer replays older views (its first list, a relist
+  after a watch error), and a pod that ended camera sessions on "generation
+  differs" would end live ones on a stale replay. `HandleRoomObserved`
+  compares with `<`, as `leaseTakenFromUs` does for the lease itself.
+  ([docs/93](93-room-cameras.md) §5.2 step 6)
+- **A relay-ended camera closes its publisher with 4000, never 4014.** The
+  hub's forced removal closes a live publisher with the same code as the
+  viewers, so the transport detaches the publisher first
+  (`Publisher.Close`) and closes its session itself, then removes the hub.
+  Reversing the two sends the publisher a 4014 the wire says a relay never
+  sends. ([docs/93](93-room-cameras.md) §5.2 step 8)
+- **A test that reads a close code must be reading the session when it
+  closes.** A session close resets every stream and discards what the peer
+  has not read, so a test that waits for one session's close and only then
+  looks at a second one finds the code and no in-band notice, which is not
+  what a browser saw. The camera tests start a reader per session before
+  the thing that closes them (`watchClose`). (R89 CM2)
+
 **RNNoise in the browser (R80)**
 
 - **The RNNoise 0.2 release tarball does not compile its scalar or NEON
