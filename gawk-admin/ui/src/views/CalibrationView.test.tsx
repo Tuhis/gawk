@@ -91,6 +91,40 @@ describe('the replay form (D21)', () => {
     expect(within(result).getByText('0.91')).toBeTruthy();
   });
 
+  // R89 (docs/93 D23): cameras run the stream rule; their share of a replay
+  // is how the two are compared.
+  it('reports the cameras’ share apart, and labels a camera’s trip', async () => {
+    mount({
+      extra: (path) =>
+        path === 'api/v1/screening/replay'
+          ? json(
+              replayResult({
+                cameras: { sessions: 3, broadcastHours: 12, wouldTrips: 1, wouldTripsPer100h: 100 / 12 },
+                trips: [
+                  { broadcastKey: 'cccc22223333', broadcastId: 'CAM234', publisherEpoch: 'c1', at: '2026-10-10T20:00:00Z', peakScore: 0.88, kind: 'camera' },
+                  { broadcastKey: 'aaaa11112222', broadcastId: 'AAA111', publisherEpoch: 'e1', at: '2026-10-09T20:00:00Z', peakScore: 0.91 },
+                ],
+              }),
+            )
+          : json({}),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay' }));
+    const result = await screen.findByLabelText('Replay result');
+    const share = within(result).getByText('Of which cameras').closest('tr') as HTMLElement;
+    expect(share.textContent).toMatch(/1 would-trips in 3 sessions over 12\.0 h \(8\.33 per 100 h\)/);
+    expect(within(within(result).getByText('CAM234').closest('tr') as HTMLElement).getByText('Camera')).toBeTruthy();
+    expect(within(within(result).getByText('AAA111').closest('tr') as HTMLElement).queryByText('Camera')).toBeNull();
+  });
+
+  it('shows no camera line when no camera was replayed', async () => {
+    mount({
+      extra: (path) => (path === 'api/v1/screening/replay' ? json(replayResult()) : json({})),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay' }));
+    const result = await screen.findByLabelText('Replay result');
+    expect(within(result).queryByText('Of which cameras')).toBeNull();
+  });
+
   it('marks a setting under the CF9 bar, and says so when nothing tripped', async () => {
     mount({
       extra: (path) =>

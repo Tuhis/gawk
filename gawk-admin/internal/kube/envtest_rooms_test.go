@@ -78,6 +78,23 @@ func TestEnvtestRoomCRDAcceptsTheRoomClientsPayload(t *testing.T) {
 			t.Fatalf("SetMumble(%+v) stored %+v", m, got)
 		}
 	}
+	// R89 (docs/93 D25): the camera setting survives the schema on create
+	// and through SetCameras' merge patch, on and off.
+	if _, err := rc.CreateStatic(ctx, kube.StaticRoom{Code: "faces", Cameras: true}); err != nil {
+		t.Fatalf("create with cameras rejected: %v", err)
+	}
+	if got, err := rc.Get(ctx, "faces"); err != nil || !got.Room.Spec.Cameras {
+		t.Fatalf("the schema pruned spec.cameras: %+v, %v", got.Room.Spec, err)
+	}
+	for _, on := range []bool{false, true, false} {
+		_, after, err := rc.SetCameras(ctx, "faces", on, nil)
+		if err != nil || after.Room.Spec.Cameras != on {
+			t.Fatalf("SetCameras(%v): stored %v, %v", on, after.Room.Spec.Cameras, err)
+		}
+	}
+	if _, err := rc.DeleteExisting(ctx, "faces", nil); err != nil {
+		t.Fatalf("DeleteExisting(faces): %v", err)
+	}
 	if _, err := rc.DeleteExisting(ctx, "friends", nil); err != nil {
 		t.Fatalf("DeleteExisting(friends): %v", err)
 	}

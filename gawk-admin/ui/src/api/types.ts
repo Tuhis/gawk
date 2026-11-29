@@ -122,6 +122,12 @@ export interface Room {
    * voice channel. Absent means the room has no voice.
    */
   mumble?: RoomMumble;
+  /**
+   * The Room CR's `spec.cameras` (R89, docs/93 D25): the room's participants
+   * may turn a camera on. Absent means the room has no cameras. A relay that
+   * does not run with room cameras enabled ignores it.
+   */
+  cameras?: boolean;
 }
 
 /**
@@ -148,6 +154,8 @@ export interface CreateRoomRequest {
   withAttachSecret?: boolean;
   /** R79: voice on an existing channel; never `temporary` for a static room. */
   mumble?: RoomMumble;
+  /** R89 (docs/93 D25): create the room with cameras. */
+  cameras?: boolean;
 }
 
 /**
@@ -423,7 +431,20 @@ export interface Broadcast {
    * `key`, no pods and no publisher IP.
    */
   pop?: BroadcastPop;
+  /**
+   * `camera` for a participant's camera in a room (R89, docs/93 D12); absent
+   * for a stream. A camera has no watch link: it plays only inside its room.
+   */
+  kind?: BroadcastKind;
+  /** The code of the room a camera belongs to. Joinable, like `id`. */
+  cameraRoom?: string;
 }
+
+/**
+ * What a broadcast is when it is not a stream. One word today; a string, so
+ * a kind a newer relay invents still renders (lib/kind.ts).
+ */
+export type BroadcastKind = 'camera' | (string & {});
 
 /** A party broadcast's PoP badge. */
 export interface BroadcastPop {
@@ -479,6 +500,11 @@ export interface ContentFlag {
   resolutionReason?: string | null;
   /** Raw, joinable: portal-only, like every broadcast ID on screen (D8). */
   broadcastId: string;
+  /**
+   * `camera` when the flag is on a room camera (R89, docs/93 D23); absent on
+   * a stream's flag. A camera's flag has no watch link.
+   */
+  kind?: BroadcastKind;
   broadcastKey: string;
   publisherEpoch: string;
   samplerId: string;
@@ -660,6 +686,16 @@ export interface ReplayTrip {
   publisherEpoch: string;
   at: string;
   peakScore: number;
+  /** `camera` when the session was a room camera's (R89). */
+  kind?: BroadcastKind;
+}
+
+/** One kind's share of a replay's totals (R89, docs/93 D23). */
+export interface ReplayKindShare {
+  sessions: number;
+  broadcastHours: number;
+  wouldTrips: number;
+  wouldTripsPer100h: number;
 }
 
 export interface ReplayResponse {
@@ -676,6 +712,8 @@ export interface ReplayResponse {
   /** Newest first, capped; `truncated` says the list was cut (the count is exact). */
   trips: ReplayTrip[];
   truncated: boolean;
+  /** The room cameras' share of the totals; absent when none was replayed. */
+  cameras?: ReplayKindShare;
 }
 
 export type DeliveryState = 'pending' | 'delivered' | 'failed';

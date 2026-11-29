@@ -291,6 +291,11 @@ const (
 	// PayloadRoomKind is "static" or "dynamic". The summary sentence names
 	// the kind too; the property is what a consumer filters on.
 	PayloadRoomKind = "kind"
+	// PayloadBroadcastKind is what a flagged broadcast is when it is not a
+	// stream: "camera" (R89, docs/93 D23). Its own key, not PayloadRoomKind's
+	// "kind", which on a row means static or dynamic. Read back through
+	// Event.ContentFlag, which accepts only the contract's one word.
+	PayloadBroadcastKind = "broadcastKind"
 	// PayloadPop is a pop.* event's PoP: the Pop resource's name, read back
 	// through Event.PopName, which accepts only a DNS label. Delivered as the
 	// event's `pop` and its `subject` (R74).

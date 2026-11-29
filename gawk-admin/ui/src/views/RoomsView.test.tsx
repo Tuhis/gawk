@@ -477,14 +477,15 @@ describe('room voice (R79, docs/80 D13, D14)', () => {
     expect(within(rowFor('ourroom')).getByText('root channel')).toBeTruthy();
     const dy = within(rowFor('R7K3MX'));
     expect(dy.getByText('temporary channel')).toBeTruthy();
-    expect(dy.queryByRole('button', { name: 'Voice…' })).toBeNull();
-    expect(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice…' })).toBeTruthy();
+    expect(dy.queryByRole('button', { name: 'Voice and cameras…' })).toBeNull();
+    expect(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice and cameras…' })).toBeTruthy();
   });
 
   it('says "off" for a room without voice', async () => {
     mount([STATIC]);
     await screen.findByText('TuhisRoom');
-    expect(within(rowFor('TuhisRoom')).getByText('off')).toBeTruthy();
+    // Voice and, since R89, cameras: both off.
+    expect(within(rowFor('TuhisRoom')).getAllByText('off').length).toBe(2);
   });
 
   it('creates a room with a voice channel', async () => {
@@ -531,8 +532,8 @@ describe('room voice (R79, docs/80 D13, D14)', () => {
         : json({}),
     );
     await screen.findByText('TuhisRoom');
-    fireEvent.click(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice…' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Voice for TuhisRoom' });
+    fireEvent.click(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice and cameras…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Voice and cameras for TuhisRoom' });
     fireEvent.click(within(dialog).getByLabelText('Voice (Mumble channel)'));
     fireEvent.change(within(dialog).getByLabelText(/^Channel path/), { target: { value: 'Raid' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -548,7 +549,7 @@ describe('room voice (R79, docs/80 D13, D14)', () => {
       init.method === 'PUT' ? json(STATIC) : json({}),
     );
     await screen.findByText('TuhisRoom');
-    fireEvent.click(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice…' }));
+    fireEvent.click(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice and cameras…' }));
     const dialog = await screen.findByRole('dialog');
     const path = within(dialog).getByLabelText(/^Channel path/) as HTMLInputElement;
     expect(path.value).toBe('Friends/Gaming');
@@ -565,7 +566,7 @@ describe('room voice (R79, docs/80 D13, D14)', () => {
         : json({}),
     );
     await screen.findByText('TuhisRoom');
-    fireEvent.click(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice…' }));
+    fireEvent.click(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice and cameras…' }));
     let dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByLabelText('Voice (Mumble channel)'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -575,9 +576,85 @@ describe('room voice (R79, docs/80 D13, D14)', () => {
     expect(session.calls.filter((c) => c.init.method === 'PUT').length).toBe(1);
 
     // Reopened, then cancelled: nothing is sent.
-    fireEvent.click(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice…' }));
+    fireEvent.click(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice and cameras…' }));
     dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(session.calls.filter((c) => c.init.method === 'PUT').length).toBe(1);
+  });
+  // R89 (docs/93 D25): the room's camera setting, beside its voice.
+  it('shows which rooms have cameras', async () => {
+    mount([{ ...STATIC, cameras: true }, OPEN_KUBECTL, { ...DYNAMIC, cameras: true }]);
+    await screen.findByText('TuhisRoom');
+    expect(screen.getByRole('columnheader', { name: 'Cameras' })).toBeTruthy();
+    expect(within(rowFor('TuhisRoom')).getByText('on')).toBeTruthy();
+    expect(within(rowFor('ourroom')).queryByText('on')).toBeNull();
+    // A dynamic room's setting is shown and never edited.
+    const dy = within(rowFor('R7K3MX'));
+    expect(dy.getByText('on')).toBeTruthy();
+    expect(dy.queryByRole('button', { name: 'Voice and cameras…' })).toBeNull();
+  });
+
+  it('creates a room with cameras only when the box is ticked', async () => {
+    const session = mount([], (path, init) =>
+      path === 'api/v1/rooms' && init.method === 'POST' ? json({ room: OPEN_KUBECTL }, 201) : json({}),
+    );
+    await waitFor(() => expect(session.calls.length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole('button', { name: 'Create static room' }));
+    fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: 'faces' } });
+    const box = screen.getByLabelText('Cameras') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(session.calls.some((c) => c.init.method === 'POST')).toBe(true));
+    expect(bodyOf(session.calls.find((c) => c.init.method === 'POST')!)).toEqual({
+      code: 'faces',
+      withAttachSecret: true,
+      cameras: true,
+    });
+  });
+
+  it('switches a static room’s cameras on from the row, leaving its voice alone', async () => {
+    const session = mount([{ ...STATIC, mumble: { channel: 'Friends/Gaming' } }], (_path, init) =>
+      init.method === 'PUT' ? json({ ...STATIC, cameras: true }) : json({}),
+    );
+    await screen.findByText('TuhisRoom');
+    fireEvent.click(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice and cameras…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Voice and cameras for TuhisRoom' });
+    fireEvent.click(within(dialog).getByLabelText('Cameras'));
+    // Switching on ends nothing, so it warns of nothing.
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const puts = session.calls.filter((c) => c.init.method === 'PUT');
+    expect(puts.map((c) => c.path)).toEqual(['api/v1/rooms/tuhisroom/cameras']);
+    expect(bodyOf(puts[0])).toEqual({ cameras: true });
+  });
+
+  it('warns before switching cameras off, and sends only that', async () => {
+    const session = mount([{ ...STATIC, cameras: true }], (_path, init) =>
+      init.method === 'PUT' ? json(STATIC) : json({}),
+    );
+    await screen.findByText('TuhisRoom');
+    fireEvent.click(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice and cameras…' }));
+    const dialog = await screen.findByRole('dialog');
+    const box = within(dialog).getByLabelText('Cameras') as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    expect(within(dialog).getByRole('alert').textContent).toMatch(/ends every camera/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(session.calls.some((c) => c.init.method === 'PUT')).toBe(true));
+    const puts = session.calls.filter((c) => c.init.method === 'PUT');
+    expect(puts.map((c) => c.path)).toEqual(['api/v1/rooms/tuhisroom/cameras']);
+    expect(bodyOf(puts[0])).toEqual({ cameras: false });
+  });
+
+  it('saves nothing when neither voice nor cameras changed', async () => {
+    const session = mount([{ ...STATIC, cameras: true, mumble: { channel: 'Raid' } }]);
+    await screen.findByText('TuhisRoom');
+    fireEvent.click(within(rowFor('TuhisRoom')).getByRole('button', { name: 'Voice and cameras…' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(session.calls.filter((c) => c.init.method === 'PUT').length).toBe(0);
   });
 });

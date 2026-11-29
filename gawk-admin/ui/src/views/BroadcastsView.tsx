@@ -14,6 +14,7 @@ import { AuthRedirect } from '@gawk/oidc-session';
 import { BanDialog } from '../components/BanDialog.tsx';
 import { DismissFlagDialog } from '../components/DismissFlagDialog.tsx';
 import { ContentFlagStrip, FlaggedPinSlot } from '../components/FlaggedPin.tsx';
+import { KindBadge } from '../components/KindBadge.tsx';
 import { KillDialog } from '../components/KillDialog.tsx';
 import type { KillRequestDraft } from '../components/KillDialog.tsx';
 import { ScreeningBanners } from '../components/ScreeningBanners.tsx';
@@ -338,6 +339,7 @@ export function BroadcastsView({
                 <td colSpan={8}>
                   <div className={ui.row}>
                     <span className={ui.badgeBad}>flagged</span>
+                    <KindBadge kind={f.kind} />
                     <code className={ui.mono}>{f.broadcastId}</code>
                     <span className={ui.dim}>
                       not in this fleet scan — its relay pod may not have answered, or the
@@ -370,6 +372,7 @@ export function BroadcastsView({
                   <td>
                     <div className={ui.row}>
                       <FlaggedPinSlot broadcast={b} />
+                      <KindBadge kind={b.kind} />
                       <code className={ui.mono}>{b.id}</code>
                       <CopyButton value={b.id} />
                     </div>
@@ -380,6 +383,11 @@ export function BroadcastsView({
                     ) : (
                       <div className={ui.dim}>no home key: home does not carry it</div>
                     )}
+                    {b.cameraRoom ? (
+                      <div className={ui.dim}>
+                        in room <code className={ui.mono}>{b.cameraRoom}</code>
+                      </div>
+                    ) : null}
                     {b.pop ? <PopBadge pop={b.pop} /> : null}
                   </td>
                   <td>
@@ -419,6 +427,13 @@ export function BroadcastsView({
                         <a href={b.links.watch} target="_blank" rel="noreferrer">
                           Watch
                         </a>
+                      ) : null}
+                      {/* R89: a camera has no watch link. It plays only for
+                          the people in its room (docs/93 D22). */}
+                      {b.kind === 'camera' ? (
+                        <span className={ui.dim} title="A camera plays only inside its room: join the room to see it">
+                          watch from its room
+                        </span>
                       ) : null}
                       {/* R70: the broadcast's moderation timeline, by key. */}
                       {screening && b.key ? <a href={timelineHref(b.key)}>Timeline</a> : null}

@@ -167,8 +167,14 @@ type Aggregate struct {
 	// OriginPod and OriginAddr name the pod that reported the broadcast as
 	// its origin, empty when no origin answered this scan. R40 screens
 	// origins only (docs/71 D2).
-	OriginPod     string
-	OriginAddr    string
+	OriginPod  string
+	OriginAddr string
+	// Kind is "camera" for a room camera and "" for a stream; CameraRoom is
+	// the normalized code of the camera's room (R89, docs/93 D12). Both from
+	// the origin's row when one answered, like every whole-broadcast fact.
+	// Empty from a relay older than R89.
+	Kind          string
+	CameraRoom    string
 	StartedAt     time.Time
 	ViewersGlobal uint32
 	Pods          []Placement
@@ -544,6 +550,7 @@ func aggregate(pods []Pod) []Aggregate {
 				agg.PublisherActive = b.PublisherActive
 				agg.PublisherRemoteIP = b.PublisherRemoteIP
 				agg.PublisherEpoch = b.PublisherEpoch
+				agg.Kind, agg.CameraRoom = b.Kind, b.CameraRoom
 				agg.StartedAt = b.StartedAt
 				agg.ViewersGlobal = b.ViewersGlobal
 			}

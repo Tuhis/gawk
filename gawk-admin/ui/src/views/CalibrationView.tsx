@@ -9,6 +9,7 @@ import { formatInstant } from '../lib/format.ts';
 import { useLoader } from '../lib/useLoader.ts';
 import { timelineHref } from '../router/router.ts';
 import ui from '../styles/ui.module.css';
+import { KindBadge } from '../components/KindBadge.tsx';
 
 const REFRESH_MS = 15_000;
 
@@ -290,6 +291,21 @@ function ReplayResult({ result }: { result: ReplayResponse }) {
             <th>Sample floor</th>
             <td>{formatScore(result.floor)}</td>
           </tr>
+          {/* R89 (docs/93 D23): cameras run the stream rule, so their share
+              of the result is how the two are compared. */}
+          {result.cameras ? (
+            <tr>
+              <th>Of which cameras</th>
+              <td>
+                <strong>{result.cameras.wouldTrips}</strong> would-trips in {result.cameras.sessions}{' '}
+                {result.cameras.sessions === 1 ? 'session' : 'sessions'} over{' '}
+                {result.cameras.broadcastHours.toFixed(1)} h
+                {result.cameras.broadcastHours > 0
+                  ? ` (${result.cameras.wouldTripsPer100h.toFixed(2)} per 100 h)`
+                  : ''}
+              </td>
+            </tr>
+          ) : null}
         </tbody>
       </table>
       {result.trips.length > 0 ? (
@@ -307,7 +323,9 @@ function ReplayResult({ result }: { result: ReplayResponse }) {
               {result.trips.map((t) => (
                 <tr key={`${t.publisherEpoch}-${t.at}`}>
                   <td className={ui.nowrap}>{formatInstant(t.at)}</td>
-                  <td className={ui.mono}>{t.broadcastId}</td>
+                  <td>
+                    <span className={ui.mono}>{t.broadcastId}</span> <KindBadge kind={t.kind} />
+                  </td>
                   <td className={ui.mono}>
                     <a href={timelineHref(t.broadcastKey)} title="Open the broadcast's moderation timeline">
                       {t.broadcastKey}
@@ -371,7 +389,9 @@ function ObservedFlags({
               {flags.map((f) => (
                 <tr key={f.id} className={f.state === 'resolved' ? ui.recessed : undefined}>
                   <td className={ui.nowrap}>{formatInstant(f.raisedAt)}</td>
-                  <td className={ui.mono}>{f.broadcastId}</td>
+                  <td>
+                    <span className={ui.mono}>{f.broadcastId}</span> <KindBadge kind={f.kind} />
+                  </td>
                   <td>
                     {f.state === 'resolved' ? (
                       <span className={ui.badge}>{describeResolution(f)}</span>

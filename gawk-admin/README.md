@@ -249,6 +249,33 @@ kill path here.
 The Keycloak `flagger` client and the sampler chart:
 [`docs/self-hosting.md`](../docs/self-hosting.md).
 
+## Room cameras (R89)
+
+A participant's camera in a room ([`docs/93`](../docs/93-room-cameras.md)) is
+a broadcast the relay marks `kind: camera`, and the portal says so wherever a
+moderator meets it: **Camera** on the row in Broadcasts, with the room it
+belongs to, on its content flag, in the kill dialogs, and in the summary of
+its events. A camera plays only for the people in its room, so its row and
+its flag carry no watch link: `links.watch` is absent for a camera.
+
+- **Screening.** A camera is listed to its sampler shard with
+  `"kind": "camera"`, and the kind on a posted flag is stored
+  (`content_flags.kind`, migration `0006`) and returned. One set of rules
+  applies to a flag whatever its kind. `GET /api/v1/content-flags?kind=camera`
+  or `kind=stream` filters, and a replay's `cameras` object is the cameras'
+  share of its totals. A room's screening exemption covers its attached
+  streams, never its cameras.
+- **Events.** A camera's `broadcast.*` events arrive from the bus with
+  `data.kind: "camera"` and are stored verbatim; `content_flag.raised` and
+  `content_flag.observed` carry the same property. No webhook receives
+  `broadcast.*` (they are not webhook-eligible), so nothing here announces a
+  camera.
+- **The room setting.** `POST /api/v1/rooms` accepts `"cameras": true`
+  (operator and `rooms-manager`), and `PUT /api/v1/rooms/{name}/cameras`
+  switches a static room's setting (operator). Both write `spec.cameras` on
+  the Room CR; off removes the key. The relay acts on the CR: switching
+  cameras off ends every camera in the room.
+
 ## PoP relays (R74)
 
 Optional, off by default. With `-pops` (chart `pops.enabled`) the portal

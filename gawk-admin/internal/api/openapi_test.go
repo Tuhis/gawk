@@ -629,6 +629,10 @@ func wirings() map[string]opWiring {
 			request: func() any { return &roomVoiceRequest{} },
 			success: map[string]func() any{"200": func() any { return &roomJSON{} }},
 		},
+		"PUT /api/v1/rooms/{name}/cameras": {
+			request: func() any { return &roomCamerasRequest{} },
+			success: map[string]func() any{"200": func() any { return &roomJSON{} }},
+		},
 		"POST /api/v1/rooms/{name}/end": {},
 		"DELETE /api/v1/rooms/{name}":   {},
 		"PATCH /api/v1/rooms/{name}": {
@@ -845,6 +849,7 @@ func schemaFixtures() map[string]any {
 	bpop := broadcastPopJSON{Name: "assembly-2026", Forwarded: true, Label: "main pc", PublisherLanAddr: "192.168.1.41",
 		LocalViewers: 5, OutsideViewers: 4}
 	broadcast.Pop = &bpop
+	broadcast.Kind, broadcast.CameraRoom = screening.KindCamera, "team-standup"
 	relay := relayJSON{
 		Pod: "gawk-server-7c9f8b6d5-2xk4p", Reachable: true, Version: "2.4.1",
 		Config: map[string]any{"maxIdleTimeout": "30s"}, Error: "the config endpoint did not answer",
@@ -884,6 +889,7 @@ func schemaFixtures() map[string]any {
 		Labels: []string{"FEMALE_GENITALIA_EXPOSED"}, LabelCounts: map[string]int{"FEMALE_GENITALIA_EXPOSED": 4},
 		PeakScore: 0.97, Reminders: 2, MutedUntil: ts, Links: &watchLinkJSON{Watch: "https://gawk.example/#/view/ABC234"},
 		MuteScope: "episode", Trips: 2, ClearedAt: ts, ReturnedAfterReview: true,
+		Kind: screening.KindCamera,
 	}
 	broadcast.ContentFlag = &flag
 	status := screeningStatusJSON{FlagRoute: true, ExpectedShards: 2, MissingShards: []int{1}, LastPollAt: ts}
@@ -894,15 +900,18 @@ func schemaFixtures() map[string]any {
 		Window: screening.WindowSummary{Start: t0, End: t0, Samples: 6, FlaggedSamples: 4},
 		Scores: screening.Scores{Max: 0.97, Mean: 0.81}, Labels: []string{"ANUS_EXPOSED"},
 		LabelCounts: map[string]int{"ANUS_EXPOSED": 4}, Recent: []float64{0.9}, Summary: "x",
+		Kind: screening.KindCamera,
 	}
 	target := screening.Target{BroadcastID: "ABC234", BroadcastKey: "9f2c41ab77de", PublisherEpoch: "e",
-		Relay: "http://10.42.0.7:2112", Muted: true, Exempt: true}
+		Relay: "http://10.42.0.7:2112", Muted: true, Exempt: true, Kind: screening.KindCamera}
 	sample := screening.Sample{Position: 1, At: t0, Scores: map[string]float64{"ANUS_EXPOSED": 0.4}}
 	sessionSamples := screening.SessionSamples{BroadcastID: "ABC234", BroadcastKey: "9f2c41ab77de", PublisherEpoch: "e",
-		Taken: 2, FirstAt: t0, LastAt: t0, Samples: []screening.Sample{sample}}
+		Taken: 2, FirstAt: t0, LastAt: t0, Samples: []screening.Sample{sample}, Kind: screening.KindCamera}
 	replayReq := screening.ReplayRequest{Threshold: 0.8, Window: 6, WindowHits: 4, Labels: []string{"ANUS_EXPOSED"}, From: t0, To: t0}
-	trip := screening.ReplayTrip{BroadcastKey: "9f2c41ab77de", BroadcastID: "ABC234", PublisherEpoch: "e", At: t0, PeakScore: 0.9}
+	trip := screening.ReplayTrip{BroadcastKey: "9f2c41ab77de", BroadcastID: "ABC234", PublisherEpoch: "e", At: t0, PeakScore: 0.9, Kind: screening.KindCamera}
+	cameraShare := screening.ReplayKindShare{Sessions: 1, BroadcastHours: 1.5, WouldTrips: 1, WouldTripsPer100h: 66.7}
 	screeningExempt := "exempt"
+	camerasOn := true
 	prefix := 24
 	cooldown := 900
 
@@ -910,46 +919,47 @@ func schemaFixtures() map[string]any {
 	bus := busJSON{Stream: "GAWK_EVENTS", Connected: true, Messages: 4210, Bytes: 918273,
 		Pods: []busPodJSON{busPod}, Error: "stream info timed out"}
 	out := map[string]any{
-		"Error":             errorEnvelope{Error: errorBody{Code: CodeBadRequest, Message: "reason is required"}},
-		"ErrorBody":         errorBody{Code: CodeBadRequest, Message: "reason is required"},
-		"Me":                meJSON{Email: "op@example.org", Subject: "sub-1", Roles: []string{RoleOperator}, Defaults: meDefaultsJSON{KillCooldownSeconds: 600}, Features: meFeaturesJSON{Rooms: true, Screening: true, Pops: true, PopNamedAddress: true}},
-		"BanTarget":         banTargetJSON{Type: moderation.TargetBroadcastID, Value: "ABC234"},
-		"Enforcement":       enforcementJSON{InSync: false, Detail: DetailUnbanPending},
-		"Ban":               ban,
-		"BanConflict":       banConflictJSON{Error: errorBody{Code: CodeDuplicateActive, Message: "x"}, Ban: ban},
-		"BanCursor":         banCursorJSON{CreatedAt: ts, ID: cursorID},
-		"BansPage":          bansPageJSON{Bans: []banJSON{ban}, NextAfter: &banCursorJSON{CreatedAt: ts, ID: cursorID}},
-		"KillRequest":       killRequest{Reason: "terms violation", CooldownSeconds: &cooldown},
-		"KillResult":        killResultJSON{Ban: ban},
-		"CreateBanRequest":  createBanRequest{Target: banTargetRequest{Type: moderation.TargetIP, Value: "publisher", PrefixLength: &prefix}, ExpiresAt: &expires, Reason: "x", SourceBroadcastID: "ABC234"},
-		"PodPlacement":      placement,
-		"BroadcastLinks":    links,
-		"BanState":          banState,
-		"Broadcast":         broadcast,
-		"BroadcastPop":      bpop,
-		"BroadcastsPage":    broadcastsPageJSON{Broadcasts: []broadcastJSON{broadcast}, PodsResolved: 3, PodsAnswered: 3},
-		"Delivery":          delivery,
-		"Event":             event,
-		"EventsPage":        eventsPageJSON{Events: []eventJSON{event}, NextAfterID: &nextID},
-		"Relay":             relay,
-		"RelaysPage":        relaysPageJSON{Relays: []relayJSON{relay}, Bus: &bus},
-		"EventBusHealth":    bus,
-		"EventBusPod":       busPod,
-		"Webhook":           webhook,
-		"WebhookRequest":    webhookRequest{Name: "moderation-log", URL: "https://log.example.org/gawk", Secret: "aw==", Enabled: true, Events: []string{store.EventRoomAttached}},
-		"WebhooksPage":      webhooksPageJSON{Webhooks: []webhookJSON{webhook}},
-		"WebhookTestResult": TestResult{OK: false, Status: 502, Error: "502 Bad Gateway", DeliveryID: "d-1"},
-		"Room":              room,
-		"RoomsPage":         roomsPageJSON{Rooms: []roomJSON{room}},
-		"RoomLinks":         roomLinks,
-		"RoomCounts":        counts,
-		"RoomAttachment":    attachment,
-		"AttachmentLinks":   attLinks,
-		"RoomParticipant":   participant,
-		"CreateRoomRequest": createRoomRequest{Code: "team-standup", DisplayName: "Team standup", MaxBroadcasts: 4, WithAttachSecret: true, Mumble: mumble},
-		"RoomMumble":        *mumble,
-		"RoomVoiceRequest":  roomVoiceRequest{Mumble: mumble},
-		"RoomWithSecret":    roomWithSecretJSON{Room: room, AttachSecret: "s3cr3t"},
+		"Error":              errorEnvelope{Error: errorBody{Code: CodeBadRequest, Message: "reason is required"}},
+		"ErrorBody":          errorBody{Code: CodeBadRequest, Message: "reason is required"},
+		"Me":                 meJSON{Email: "op@example.org", Subject: "sub-1", Roles: []string{RoleOperator}, Defaults: meDefaultsJSON{KillCooldownSeconds: 600}, Features: meFeaturesJSON{Rooms: true, Screening: true, Pops: true, PopNamedAddress: true}},
+		"BanTarget":          banTargetJSON{Type: moderation.TargetBroadcastID, Value: "ABC234"},
+		"Enforcement":        enforcementJSON{InSync: false, Detail: DetailUnbanPending},
+		"Ban":                ban,
+		"BanConflict":        banConflictJSON{Error: errorBody{Code: CodeDuplicateActive, Message: "x"}, Ban: ban},
+		"BanCursor":          banCursorJSON{CreatedAt: ts, ID: cursorID},
+		"BansPage":           bansPageJSON{Bans: []banJSON{ban}, NextAfter: &banCursorJSON{CreatedAt: ts, ID: cursorID}},
+		"KillRequest":        killRequest{Reason: "terms violation", CooldownSeconds: &cooldown},
+		"KillResult":         killResultJSON{Ban: ban},
+		"CreateBanRequest":   createBanRequest{Target: banTargetRequest{Type: moderation.TargetIP, Value: "publisher", PrefixLength: &prefix}, ExpiresAt: &expires, Reason: "x", SourceBroadcastID: "ABC234"},
+		"PodPlacement":       placement,
+		"BroadcastLinks":     links,
+		"BanState":           banState,
+		"Broadcast":          broadcast,
+		"BroadcastPop":       bpop,
+		"BroadcastsPage":     broadcastsPageJSON{Broadcasts: []broadcastJSON{broadcast}, PodsResolved: 3, PodsAnswered: 3},
+		"Delivery":           delivery,
+		"Event":              event,
+		"EventsPage":         eventsPageJSON{Events: []eventJSON{event}, NextAfterID: &nextID},
+		"Relay":              relay,
+		"RelaysPage":         relaysPageJSON{Relays: []relayJSON{relay}, Bus: &bus},
+		"EventBusHealth":     bus,
+		"EventBusPod":        busPod,
+		"Webhook":            webhook,
+		"WebhookRequest":     webhookRequest{Name: "moderation-log", URL: "https://log.example.org/gawk", Secret: "aw==", Enabled: true, Events: []string{store.EventRoomAttached}},
+		"WebhooksPage":       webhooksPageJSON{Webhooks: []webhookJSON{webhook}},
+		"WebhookTestResult":  TestResult{OK: false, Status: 502, Error: "502 Bad Gateway", DeliveryID: "d-1"},
+		"Room":               room,
+		"RoomsPage":          roomsPageJSON{Rooms: []roomJSON{room}},
+		"RoomLinks":          roomLinks,
+		"RoomCounts":         counts,
+		"RoomAttachment":     attachment,
+		"AttachmentLinks":    attLinks,
+		"RoomParticipant":    participant,
+		"CreateRoomRequest":  createRoomRequest{Code: "team-standup", DisplayName: "Team standup", MaxBroadcasts: 4, WithAttachSecret: true, Mumble: mumble, Cameras: true},
+		"RoomMumble":         *mumble,
+		"RoomVoiceRequest":   roomVoiceRequest{Mumble: mumble},
+		"RoomCamerasRequest": roomCamerasRequest{Cameras: &camerasOn},
+		"RoomWithSecret":     roomWithSecretJSON{Room: room, AttachSecret: "s3cr3t"},
 
 		"RoomPatchRequest":          roomPatchRequest{Screening: &screeningExempt},
 		"EmptyRequest":              emptyRequest{},
@@ -978,7 +988,8 @@ func schemaFixtures() map[string]any {
 		"SamplesResult":             screening.SamplesResponse{Stored: 1},
 		"ReplayRequest":             replayReq,
 		"ReplayTrip":                trip,
-		"ReplayResult":              screening.ReplayResponse{Schema: screening.SchemaReplay, Request: replayReq, Floor: 0.3, Sessions: 1, SamplesTaken: 2, SamplesStored: 1, BroadcastHours: 1.5, WouldTrips: 1, WouldTripsPer100h: 66.7, Trips: []screening.ReplayTrip{trip}, Truncated: false},
+		"ReplayResult":              screening.ReplayResponse{Schema: screening.SchemaReplay, Request: replayReq, Floor: 0.3, Sessions: 1, SamplesTaken: 2, SamplesStored: 1, BroadcastHours: 1.5, WouldTrips: 1, WouldTripsPer100h: 66.7, Trips: []screening.ReplayTrip{trip}, Truncated: false, Cameras: &cameraShare},
+		"ReplayKindShare":           cameraShare,
 	}
 	for k, v := range popFixtures() {
 		out[k] = v

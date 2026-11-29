@@ -251,7 +251,10 @@ func buildEvent(ev store.Event, externalURL string) (events.Event, error) {
 				Reason: reason, FlagID: f.FlagID, SamplerID: f.SamplerID, Window: f.Window, Scores: f.Scores, Labels: f.Labels,
 				// A page's mark only (docs/72 D4): an observed flag never had a
 				// review to return after.
-				ReturnedAfterReview: f.ReturnedAfterReview && typ == events.TypeContentFlagRaised}
+				ReturnedAfterReview: f.ReturnedAfterReview && typ == events.TypeContentFlagRaised,
+				// "camera" or absent (docs/93 D23), through the accessor's
+				// closed vocabulary like every field above.
+				Kind: f.Kind}
 		case events.TypeContentFlagReminded:
 			f := ev.ContentFlag()
 			signal := f.Signal

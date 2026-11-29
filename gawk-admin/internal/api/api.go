@@ -423,6 +423,9 @@ var routeTable = []routeEntry{
 	// R79 (docs/80 D14): the operator's voice mapping for a static room.
 	{Route{Method: "PUT", Pattern: "/api/v1/rooms/{name}/voice", Roles: []string{RoleOperator}, Requires: RequiresRooms},
 		func(a *API) http.HandlerFunc { return a.handleSetRoomVoice }},
+	// R89 (docs/93 D25): the operator's camera switch for a static room.
+	{Route{Method: "PUT", Pattern: "/api/v1/rooms/{name}/cameras", Roles: []string{RoleOperator}, Requires: RequiresRooms},
+		func(a *API) http.HandlerFunc { return a.handleSetRoomCameras }},
 	{Route{Method: "POST", Pattern: "/api/v1/rooms/{name}/end", Roles: []string{RoleOperator}, Requires: RequiresRooms},
 		func(a *API) http.HandlerFunc { return a.handleEndRoom }},
 	{Route{Method: "DELETE", Pattern: "/api/v1/rooms/{name}", Roles: []string{RoleOperator, RoleRoomsManager}, Requires: RequiresRooms},

@@ -338,3 +338,59 @@ describe('the screening banners', () => {
     expect(await screen.findByText(/Content flags could not be loaded \(postgres unreachable\)/)).toBeTruthy();
   });
 });
+
+// R89 CM7 (docs/93 D12): a moderator must know what they are about to look
+// at. A camera says Camera on its row, on its flag and in the kill dialog,
+// names its room, and has no Watch link, because it plays only in that room.
+describe('a room camera', () => {
+  const camera = () =>
+    broadcast({
+      id: 'CAM234',
+      key: 'cccc22223333',
+      kind: 'camera',
+      cameraRoom: 'faces',
+      links: { watch: '', telemetry: 'https://telemetry.example/#/broadcast/cccc22223333' },
+    });
+
+  it('is labelled on its row, with its room and no watch link', async () => {
+    mount({ broadcasts: [broadcast({ id: 'AAA111', key: 'aaaa11112222' }), camera()] });
+    const row = (await screen.findByText('CAM234')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('Camera')).toBeTruthy();
+    expect(within(row).getByText('faces')).toBeTruthy();
+    expect(within(row).queryByRole('link', { name: 'Watch' })).toBeNull();
+    expect(within(row).getByText('watch from its room')).toBeTruthy();
+    // A stream's row says nothing new.
+    const stream = screen.getByText('AAA111').closest('tr') as HTMLElement;
+    expect(within(stream).queryByText('Camera')).toBeNull();
+    expect(within(stream).getByRole('link', { name: 'Watch' })).toBeTruthy();
+    expect(within(stream).queryByText('watch from its room')).toBeNull();
+  });
+
+  it('is labelled on its content flag, pinned or not in the scan', async () => {
+    const flag = contentFlag({ id: 31, broadcastId: 'CAM234', broadcastKey: 'cccc22223333', kind: 'camera' });
+    const orphan = contentFlag({ id: 32, broadcastId: 'GONE22', broadcastKey: 'dddd22223333', kind: 'camera' });
+    mount({ broadcasts: [{ ...camera(), contentFlag: flag }], flags: [flag, orphan] });
+    const strip = (await screen.findByText('Content flag #31')).closest('tr') as HTMLElement;
+    expect(within(strip).getByText('Camera')).toBeTruthy();
+    expect(within(strip).queryByRole('link', { name: 'Watch' })).toBeNull();
+    const lost = (await screen.findByText('Content flag #32')).closest('tr') as HTMLElement;
+    expect(within(lost).getAllByText('Camera').length).toBe(2);
+  });
+
+  it('says camera in the kill and the kill-and-ban dialogs', async () => {
+    mount({ broadcasts: [camera()] });
+    const row = (await screen.findByText('CAM234')).closest('tr') as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: 'Kill' }));
+    const kill = await screen.findByRole('dialog', { name: 'Kill camera CAM234' });
+    expect(within(kill).getByText(/participant’s camera in room faces, not\s+a stream/)).toBeTruthy();
+    fireEvent.click(within(kill).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Kill + ban' }));
+    expect(await screen.findByRole('dialog', { name: 'Kill and ban camera CAM234' })).toBeTruthy();
+  });
+
+  it('shows a kind this build does not know as the relay spelled it', async () => {
+    mount({ broadcasts: [broadcast({ id: 'HOL234', key: 'eeee22223333', kind: 'hologram' })] });
+    const row = (await screen.findByText('HOL234')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('hologram')).toBeTruthy();
+  });
+});

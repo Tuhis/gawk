@@ -117,6 +117,9 @@ type StaticRoom struct {
 	// Mumble is the room's voice channel, spec.integrations.mumble (R79,
 	// docs/80 D13, D14); nil means no voice. The API layer has validated it.
 	Mumble *rooms.MumbleIntegration
+	// Cameras gives the room cameras, spec.cameras (R89, docs/93 D25); false
+	// writes no field, so a room without cameras is the CR it always was.
+	Cameras bool
 }
 
 // RoomLister is the read surface the reconciler's room sweep needs.
@@ -249,6 +252,7 @@ func (c *RoomClient) CreateStatic(ctx context.Context, req StaticRoom) (string, 
 			MaxBroadcasts:   req.MaxBroadcasts,
 			Pop:             req.Pop,
 			MaxParticipants: req.MaxParticipants,
+			Cameras:         req.Cameras,
 		},
 	}
 	if req.Mumble != nil {
@@ -500,6 +504,47 @@ func (c *RoomClient) SetMumble(ctx context.Context, name string, m *rooms.Mumble
 			return before, RoomObject{}, ErrRoomNotFound
 		}
 		return before, RoomObject{}, fmt.Errorf("kube: set voice on room %s: %w", name, err)
+	}
+	return before, decodeRoom(u), nil
+}
+
+// SetCameras sets a room's camera setting, spec.cameras (R89, docs/93 D25),
+// when check admits the room as read. Bound to the object read exactly as
+// SetScreening is: the merge patch carries the UID as a precondition, and no
+// resourceVersion.
+//
+// Off is written as null, which removes the field: the CR of a room without
+// cameras has no `cameras` key, as rooms.RoomSpec marshals it. Every relay
+// pod's informer acts on the change at once; switching it off ends the room's
+// cameras and their viewers' sessions (docs/93 §5.2 step 0).
+func (c *RoomClient) SetCameras(ctx context.Context, name string, on bool, check func(RoomObject) error) (RoomObject, RoomObject, error) {
+	before, err := c.Get(ctx, name)
+	if err != nil {
+		return RoomObject{}, RoomObject{}, err
+	}
+	if check != nil {
+		if err := check(before); err != nil {
+			return before, RoomObject{}, err
+		}
+	}
+	var cameras any // nil: a merge patch's null removes the field
+	if on {
+		cameras = true
+	}
+	body := map[string]any{"spec": map[string]any{"cameras": cameras}}
+	if uid := before.Room.UID; uid != "" {
+		body["metadata"] = map[string]any{"uid": string(uid)}
+	}
+	patch, err := json.Marshal(body)
+	if err != nil {
+		return before, RoomObject{}, fmt.Errorf("kube: encode room cameras patch: %w", err)
+	}
+	u, err := c.ri.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	if err != nil {
+		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+			return before, RoomObject{}, ErrRoomNotFound
+		}
+		return before, RoomObject{}, fmt.Errorf("kube: set cameras on room %s: %w", name, err)
 	}
 	return before, decodeRoom(u), nil
 }

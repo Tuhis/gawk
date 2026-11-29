@@ -228,6 +228,18 @@ describe('content flags and screening', () => {
     expect(JSON.parse(String(session.calls[0].init.body))).toEqual({ mumble: { channel: 'Friends/Gaming' } });
     expect(JSON.parse(String(session.calls[1].init.body))).toEqual({ mumble: null });
   });
+
+  it('PUTs a room’s camera setting (R89)', async () => {
+    const { api, session } = client(() => json({ name: 'tuhisroom' }));
+    await api.setRoomCameras('TuhisRoom', true);
+    await api.setRoomCameras('TuhisRoom', false);
+    expect(session.calls.map((c) => [c.init.method, c.path])).toEqual([
+      ['PUT', 'api/v1/rooms/TuhisRoom/cameras'],
+      ['PUT', 'api/v1/rooms/TuhisRoom/cameras'],
+    ]);
+    expect(JSON.parse(String(session.calls[0].init.body))).toEqual({ cameras: true });
+    expect(JSON.parse(String(session.calls[1].init.body))).toEqual({ cameras: false });
+  });
 });
 
 describe('the refusal envelope', () => {

@@ -286,6 +286,18 @@ export class ApiClient {
     });
   }
 
+  /**
+   * Switch a static room's cameras on or off (R89, docs/93 D25). Off ends
+   * every camera in the room. A dynamic room is `409 room_not_static`.
+   */
+  setRoomCameras(name: string, cameras: boolean): Promise<Room> {
+    return this.json<Room>(`rooms/${encodeURIComponent(name)}/cameras`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cameras }),
+    });
+  }
+
   // R74 PoPs (docs/76 §7.2). Every route 404s when the deployment has PoPs
   // off; the shell consults `me.features.pops` before offering the view.
 

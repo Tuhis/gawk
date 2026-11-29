@@ -214,13 +214,25 @@ func (s *Store) PruneActivityEvents(ctx context.Context, olderThan time.Time) (i
 // invents an identity the event does not already hand its receiver, and it
 // still never names an IP.
 func SummarizeActivity(eventType, key string, data map[string]any) string {
+	str := func(k string) string {
+		v, _ := data[k].(string)
+		return v
+	}
+	// A room camera is named as one (R89, docs/93 D12): the feed must not read
+	// as a stream starting every time someone turns a camera on.
 	what := "a broadcast"
 	if key != "" {
 		what = "broadcast " + key
 	}
-	str := func(k string) string {
-		v, _ := data[k].(string)
-		return v
+	camera := false
+	switch eventType {
+	case EventBroadcastStarted, EventBroadcastPublisherAway, EventBroadcastPublisherBack, EventBroadcastEnded:
+		if camera = str("kind") == events.BroadcastKindCamera; camera {
+			what = "a camera"
+			if key != "" {
+				what = "camera " + key
+			}
+		}
 	}
 	// A room is named by its display code when the event carries one — the
 	// casing the operator chose, which the subject's normalised code has lost.
@@ -244,6 +256,11 @@ func SummarizeActivity(eventType, key string, data map[string]any) string {
 		case events.BroadcastEndedReplaced:
 			return "the publisher of " + what + " was replaced"
 		case events.BroadcastEndedStopped:
+			if camera {
+				// The room's home ends a camera this way, whoever turned it
+				// off: its owner, a removal, the room ending.
+				return what + " was turned off"
+			}
 			return what + " was stopped by its broadcaster"
 		default:
 			return what + " ended"

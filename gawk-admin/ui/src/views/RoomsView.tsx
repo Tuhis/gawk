@@ -34,6 +34,10 @@ import ui from '../styles/ui.module.css';
  * Since R79 (docs/80 D13, D14) a static room can have voice on an existing
  * Mumble channel, set on create or later from the row. A dynamic room's
  * voice is the temporary channel its creator asked for: shown, never edited.
+ *
+ * Since R89 (docs/93 D25) a room has cameras or not. A static room's setting
+ * is a checkbox on create and a switch in the same dialog as its voice; a
+ * dynamic room's was its creator's choice and is shown, never edited.
  */
 export function RoomsView({
   initialFilter = '',
@@ -188,6 +192,7 @@ export function RoomsView({
                 <th>Key</th>
                 <th>Gate</th>
                 <th>Voice</th>
+                <th>Cameras</th>
                 {screening ? <th>Screening</th> : null}
                 <th>Created</th>
                 <th>Actions</th>
@@ -265,6 +270,7 @@ export function RoomsView({
                     <td>
                       <VoiceCell mumble={r.mumble} />
                     </td>
+                    <td>{r.cameras ? <span className={ui.badgeOk}>on</span> : <span className={ui.dim}>off</span>}</td>
                     {screening ? (
                       <td>
                         <ScreeningCell
@@ -301,13 +307,13 @@ export function RoomsView({
                           <button
                             type="button"
                             disabled={busy}
-                            title="Map this room onto a Mumble channel, or turn its voice off"
+                            title="Map this room onto a Mumble channel or turn its voice off, and switch its cameras on or off"
                             onClick={() => {
                               setActionError(null);
                               setVoicing(r);
                             }}
                           >
-                            Voice…
+                            Voice and cameras…
                           </button>
                         ) : null}
                         <button
@@ -326,7 +332,7 @@ export function RoomsView({
                   </tr>
                   {expanded === r.name ? (
                     <tr className={ui.recessed}>
-                      <td colSpan={screening ? 12 : 11}>
+                      <td colSpan={screening ? 13 : 12}>
                         <RoomDetail name={r.name} />
                       </td>
                     </tr>
@@ -576,10 +582,22 @@ function VoiceFields({
   );
 }
 
+/** The cameras checkbox, shared by the create form and the dialog. */
+function CamerasField({ enabled, onEnabled }: { enabled: boolean; onEnabled: (on: boolean) => void }) {
+  return (
+    <label className={ui.row}>
+      <input type="checkbox" checked={enabled} onChange={(e) => onEnabled(e.target.checked)} />
+      Cameras
+    </label>
+  );
+}
+
 /**
- * Sets or removes a static room's voice channel. The PUT replaces the whole
- * mapping. A relay with no voice bridge ignores it, so saving is harmless
- * before the bridge exists.
+ * Sets a static room's voice channel and its camera setting (docs/80 D14,
+ * docs/93 D25). Each is its own request, sent only when it changed: the voice
+ * PUT replaces the whole mapping, the cameras PUT is one boolean. A relay
+ * with no voice bridge, or without room cameras, ignores its half, so saving
+ * is harmless before either exists.
  */
 function VoiceDialog({
   room,
@@ -593,6 +611,8 @@ function VoiceDialog({
   const api = useApi();
   const [enabled, setEnabled] = useState(room.mumble !== undefined);
   const [channel, setChannel] = useState(room.mumble?.channel ?? '');
+  const hadCameras = room.cameras === true;
+  const [cameras, setCameras] = useState(hadCameras);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -600,7 +620,13 @@ function VoiceDialog({
     setBusy(true);
     setError(null);
     try {
-      await api.setRoomVoice(room.name, voiceMapping(enabled, channel));
+      const mumble = voiceMapping(enabled, channel);
+      const before = room.mumble ?? null;
+      const voiceChanged =
+        (mumble === null) !== (before === null) ||
+        (mumble?.channel ?? '') !== (before?.channel ?? '');
+      if (voiceChanged) await api.setRoomVoice(room.name, mumble);
+      if (cameras !== hadCameras) await api.setRoomCameras(room.name, cameras);
       onSaved();
     } catch (err) {
       if (err instanceof AuthRedirect) return;
@@ -611,7 +637,7 @@ function VoiceDialog({
   }
 
   return (
-    <Dialog title={`Voice for ${room.code}`} busy={busy} onCancel={onCancel}>
+    <Dialog title={`Voice and cameras for ${room.code}`} busy={busy} onCancel={onCancel}>
       <p className={ui.sub}>
         People in the room talk with the users of an existing channel on the deployment’s Mumble
         server, through the voice bridge (docs/80).
@@ -623,6 +649,16 @@ function VoiceDialog({
         onEnabled={setEnabled}
         onChannel={setChannel}
       />
+      <p className={ui.sub}>
+        With cameras, people in the room can turn a camera on for the others in it (docs/93).
+        Cameras are screened like streams.
+      </p>
+      <CamerasField enabled={cameras} onEnabled={setCameras} />
+      {hadCameras && !cameras ? (
+        <p className={ui.warning} role="alert">
+          Saving ends every camera that is on in this room now.
+        </p>
+      ) : null}
       {error ? (
         <p className={ui.error} role="alert">
           {error}
@@ -798,6 +834,7 @@ function CreateRoomForm({
   const [withSecret, setWithSecret] = useState(true);
   const [voice, setVoice] = useState(false);
   const [channel, setChannel] = useState('');
+  const [cameras, setCameras] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -818,6 +855,7 @@ function CreateRoomForm({
         ...(max > 0 ? { maxBroadcasts: max } : {}),
         withAttachSecret: withSecret,
         ...(mumble ? { mumble } : {}),
+        ...(cameras ? { cameras: true } : {}),
       });
       onCreated(result);
     } catch (err) {
@@ -871,6 +909,7 @@ function CreateRoomForm({
         onEnabled={setVoice}
         onChannel={setChannel}
       />
+      <CamerasField enabled={cameras} onEnabled={setCameras} />
       {error ? (
         <p className={ui.error} role="alert">
           {error}
