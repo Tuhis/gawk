@@ -521,7 +521,7 @@ its Lease gone, the silent publisher's stall kick).
 | Session | Code | When |
 |---|---|---|
 | Viewer | 4014 | The camera ended: its owner turned it off or left, the publisher grace expired, it was superseded or never attached, its hub expired or its publisher was stall-kicked; the room ended, moved home, or had cameras turned off; a dial with a good view ticket found it already gone |
-| Viewer | 4000 | This viewer's access was revoked: its participant's control session ended (a leave, a removal, a drop), the participant is on the deny-list, or its address was banned. Terminal |
+| Viewer | 4000 | This viewer's access was revoked: its participant's control session ended (a leave, a removal, a drop, the old home draining in a home move, which can reach the viewer before the move's 4014), the participant is on the deny-list, or its address was banned. Terminal for that ticket: the app gets a new view ticket only on a new control session |
 | Viewer | 4006 | An operator killed the camera. Terminal |
 | Viewer | 4001 | This viewer stalled (the ordinary eviction). Not terminal |
 | Viewer | 4002 | The pod drains. Not terminal |

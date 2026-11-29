@@ -364,10 +364,12 @@ func TestCamerasAcrossAHomeMove(t *testing.T) {
 		t.Fatalf("the new home issued participant %d first, want 1 again", st.YourID)
 	}
 	// The old camera belonged to generation 1: pod-b, which holds it, ends
-	// it, and erin's session on pod-c goes with it or with the generation:
-	// either way with 4014, since the move revoked nobody's access.
+	// it, and erin's session on pod-c goes with it or with the generation
+	// (4014). The drain also ended erin's own control session on the old
+	// home, which revokes her tickets, so her 4000 may arrive first: both are
+	// what the table in docs/93 §5.2 says.
 	pubClose.want(t, "the old camera's publisher", wire.CloseCodeBroadcastEnded)
-	erinClose.want(t, "erin's session on pod-c", wire.CloseCodeBroadcasterStopped)
+	erinClose.want(t, "erin's session on pod-c", wire.CloseCodeBroadcasterStopped, wire.CloseCodeBroadcastEnded)
 	waitFor(t, 15*time.Second, func() bool { return !hubHas(b.hub, oldID) }, "the old camera to be ended")
 
 	// A new start succeeds on the new home.
