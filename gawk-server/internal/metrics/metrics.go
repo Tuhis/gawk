@@ -73,6 +73,7 @@ type RegistryCollector struct {
 	edgeSessions        *prometheus.Desc
 	viewersGlobal       *prometheus.Desc
 	role                *prometheus.Desc
+	kind                *prometheus.Desc
 	cachedKeyframe      *prometheus.Desc
 	info                *prometheus.Desc
 
@@ -157,6 +158,9 @@ func NewRegistryCollector(r *hub.Registry) *RegistryCollector {
 		role: prometheus.NewDesc("gawk_broadcast_role",
 			"This pod's role for the broadcast (R17): origin hosts the publisher, edge re-fans an upstream pull. Value is always 1; join on(broadcast) group_left(role).",
 			[]string{"broadcast", "role"}, nil),
+		kind: prometheus.NewDesc("gawk_broadcast_kind",
+			"What the broadcast is when it is not a stream (R89): kind=\"camera\" for a room camera. Value is always 1, and a stream has no series; join on(broadcast) group_left(kind) to tell faces from games.",
+			[]string{"broadcast", "kind"}, nil),
 		cachedKeyframe: prometheus.NewDesc("gawk_broadcast_cached_keyframe_bytes",
 			"Size of the cached keyframe used to prime late joiners.", []string{"broadcast"}, nil),
 		info: prometheus.NewDesc("gawk_broadcast_info",
@@ -263,6 +267,7 @@ func (c *RegistryCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.edgeSessions
 	ch <- c.viewersGlobal
 	ch <- c.role
+	ch <- c.kind
 	ch <- c.cachedKeyframe
 	ch <- c.info
 	for _, d := range c.counterDescs() {
@@ -349,6 +354,9 @@ func (c *RegistryCollector) Collect(ch chan<- prometheus.Metric) {
 				orUnknown(s.Client.App), orUnknown(s.Client.OS), orUnknown(s.Client.Browser))
 		}
 		gauge(c.role, 1, id, s.Role)
+		if s.Kind != "" {
+			gauge(c.kind, 1, id, s.Kind)
+		}
 		gauge(c.cachedKeyframe, float64(s.CachedKeyframeBytes), id)
 
 		counter(c.framesRelayed.broadcast, s.FramesRelayed-s.KeyframeStreamsIn, id, "delta")

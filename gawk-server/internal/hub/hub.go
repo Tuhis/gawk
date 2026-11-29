@@ -477,6 +477,13 @@ type Stats struct {
 	// broadcaster's uplink (docs/77 D16). Omitted for a broadcaster. Never
 	// names the PoP: /statusz is public.
 	PublisherKind string `json:"publisherKind,omitempty"`
+	// Kind is KindCamera for a room camera (R89, docs/93 D12) and omitted
+	// for a stream, so a relay without cameras serves the rows it always
+	// did. Never the room: /statusz is public.
+	Kind string `json:"kind,omitempty"`
+	// IngestCapDroppedBytes counts publisher bytes a camera's ingest cap
+	// refused (-camera-max-bandwidth). Omitted while zero.
+	IngestCapDroppedBytes uint64 `json:"ingestCapDroppedBytes,omitempty"`
 	// Role of this hub in the federation: "origin" (hosts the real publisher;
 	// the only role in single-pod mode) or "edge" (derived state fed by an
 	// upstream pull, docs/22).
@@ -862,6 +869,13 @@ type broadcastHub struct {
 	uplinkRecords          uint64
 	uplinkRecordsStale     uint64
 	uplinkCarriersRejected uint64
+
+	// R89 (camera.go): the room this broadcast is a camera of ("" = a
+	// stream), set at creation and never changed; the publisher ingest cap
+	// of a camera's origin hub, and the bytes it refused.
+	cameraRoom            string
+	ingestCap             *bandwidthLimiter
+	ingestCapDroppedBytes uint64
 }
 
 type bandwidthLimiter struct {
@@ -1077,6 +1091,12 @@ func (r *Registry) ResumePublish(id string) (string, *Publisher, error) {
 // The claim resets the prime caches like a real publisher claim; with
 // InvalidatePrimes on upstream loss, that makes a stale prime impossible.
 func (r *Registry) EdgePublish(id string) (string, *Publisher, error) {
+	return r.edgePublish(id, "")
+}
+
+// edgePublish is EdgePublish's body; cameraRoom marks a hub it creates
+// (EdgePublishCamera).
+func (r *Registry) edgePublish(id, cameraRoom string) (string, *Publisher, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -1087,6 +1107,7 @@ func (r *Registry) EdgePublish(id string) (string, *Publisher, error) {
 	b, exists := r.hubs[normID]
 	if !exists {
 		b = r.newHubLocked(normID)
+		b.cameraRoom = cameraRoom
 	}
 	pub, err := r.claimPublisherLocked(b)
 	if err != nil {
@@ -2096,6 +2117,8 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 			PublisherActive:           b.publisherActive,
 			PublisherSessionID:        b.publisherSessionID,
 			PublisherKind:             b.publisherKind,
+			Kind:                      cameraKind(b),
+			IngestCapDroppedBytes:     b.ingestCapDroppedBytes,
 			Role:                      role,
 			Subscribers:               b.externalSubsLocked(),
 			ViewersGlobal:             viewersGlobal,
@@ -2540,6 +2563,11 @@ func (p *Publisher) BindSend(send func([]byte)) {
 func (p *Publisher) HandleDatagram(dgram []byte) {
 	p.NoteSeen()
 	b := p.hub
+	// A camera's ingest cap (R89, docs/93 D8): over it, the datagram is
+	// dropped here, before any parsing or fan-out.
+	if !b.ingestAllowed(len(dgram)) {
+		return
+	}
 	if len(dgram) > wire.MaxDatagramSize {
 		b.countBad()
 		return
@@ -2687,6 +2715,9 @@ func (p *Publisher) IngestKeyframeStream(stream io.Reader) error {
 	if total > b.registry.opts.MaxKeyframeBytes {
 		b.countKeyframeOversize()
 		return fmt.Errorf("hub: keyframe %d bytes exceeds MaxKeyframeBytes %d", total, b.registry.opts.MaxKeyframeBytes)
+	}
+	if !b.ingestAllowed(total) {
+		return fmt.Errorf("hub: keyframe %d bytes exceeds the camera ingest cap", total)
 	}
 
 	msg := make([]byte, total)
