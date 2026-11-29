@@ -15,8 +15,8 @@ import (
 
 // claimMint is the mint path's origin claim. Cluster mode: create the fresh
 // ID's origin Lease — where the cluster-wide MaxBroadcasts binds (the
-// registry limit is per-pod). On rejection the hub goes into grace and is
-// GC'd; nobody knows the ID.
+// registry limit is per-pod). On rejection a stream's hub goes into grace
+// and is GC'd; nobody knows the ID. A camera's hub is removed at once.
 //
 // A draw that lands on an R74 PoP reservation (cluster.ErrReserved, docs/76
 // item 14) is redrawn: its hub is removed outright — left in grace it would
@@ -64,6 +64,12 @@ func (s *Server) claimMint(ctx context.Context, sess *webtransport.Session, id s
 			continue
 		}
 		log.Warn("origin lease create failed for minted broadcast", "id", id, "err", cerr)
+		if cameraRoom != "" {
+			// A camera never sits out the broadcast grace (docs/93 D6): its
+			// owner publishes again as a new broadcast, so a hub left here is
+			// one more against this pod's cap for every retry.
+			s.registry.StopBroadcast(id)
+		}
 		if errors.Is(cerr, cluster.ErrMaxBroadcasts) {
 			s.metrics.Connection("publish", metrics.OutcomeLimitRejected)
 			sess.CloseWithError(429, "max concurrent broadcasts reached")

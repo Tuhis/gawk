@@ -84,6 +84,9 @@ type roomFleet struct {
 	// voiceBridge, when set, turns R79 voice on for every pod started
 	// after, against that fake bridge (voice_cluster_test.go).
 	voiceBridge *fakeBridge
+	// maxBroadcasts is the cluster-wide cap for every pod started after
+	// (0 = none): it binds when a minted ID's origin Lease is created.
+	maxBroadcasts int
 	// cameras turns R89 cameras on for every pod started after
 	// (camera_cluster_test.go); cameraOpts overrides the registry's ticket
 	// lifetimes and publisher grace.
@@ -324,7 +327,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	})
 	coord, err = cluster.New(cluster.Options{
 		Client: f.cs, Namespace: "gawk", PodName: podName, AdvertiseAddr: cfg.Addr,
-		BroadcastGrace: cfg.BroadcastGrace, Log: discardLog,
+		BroadcastGrace: cfg.BroadcastGrace, Log: discardLog, MaxBroadcasts: f.maxBroadcasts,
 		OnLeaseDeleted: func(id string) { srv.HandleLeaseDeleted(id) },
 		OnLeaseLost:    func(id string, o cluster.Origin) { srv.HandleLeaseLost(id, o) },
 		RenewInterval:  50 * time.Millisecond, LeaseDuration: 2 * time.Second,

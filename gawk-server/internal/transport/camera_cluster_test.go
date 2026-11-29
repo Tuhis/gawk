@@ -200,6 +200,53 @@ func TestCameraAcrossPods(t *testing.T) {
 	}, "the camera and its Lease to be gone")
 }
 
+// Found by the kind e2e (docs/93 CM8). The cluster-wide broadcast cap binds
+// when a minted ID's origin Lease is created, which is after the upgrade and
+// after the home has consumed the ticket's nonce. A stream refused there
+// leaves its hub to the broadcast grace: nobody knows the ID. A camera did
+// the same, and a camera never sits out a grace (D6): the app asks for a new
+// ticket and publishes again, three times a press of the Camera button, so
+// each press left three hubs for five minutes on a fleet that was full
+// already, and the pod's own cap filled with them.
+func TestCameraRefusedAtTheClusterCapLeavesNoHub(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	f := newRoomFleet(t)
+	f.cameras = true
+	// The room's stream is the fleet's one allowed broadcast.
+	f.maxBroadcasts = 1
+	a := f.startRoomPod(t, ctx, "pod-a")
+	b := f.startRoomPod(t, ctx, "pod-b")
+
+	stream, streamID, streamTok := dialPublisherHandshake(t, ctx, a.port, f.clientTLS)
+	defer stream.CloseWithError(0, "")
+	alice := helloCaps(t, ctx, dial(t, ctx, a.url("/room/new?broadcast="+streamID+"&resume="+streamTok+"&cameras=1"), f.clientTLS), "alice", wire.RoomCapCamera)
+	st := alice.nextState(t)
+	awaitRoomOn(t, strings.ToLower(st.Code), "pod-a", 1, a, b)
+
+	cameraHubs := func(p *roomPod) int {
+		n := 0
+		for _, row := range p.hub.Stats().Broadcasts {
+			if row.Kind == hub.KindCamera {
+				n++
+			}
+		}
+		return n
+	}
+	// On the home and on another pod: the ticket is good, the pod has room,
+	// the session is upgraded, and the Lease create is where the fleet says
+	// no. The session is closed with 429 and no camera hub stays behind.
+	for _, pod := range []*roomPod{a, b} {
+		ticket, _ := cameraTicket(t, alice)
+		pub := dial(t, ctx, pod.url("/publish?camera="+ticket), f.clientTLS)
+		if code := sessionCloseCode(t, pub); code != 429 {
+			t.Fatalf("%s: a camera past the cluster cap was closed with %d, want 429", pod.name, code)
+		}
+		waitFor(t, 5*time.Second, func() bool { return cameraHubs(pod) == 0 },
+			pod.name+": the refused camera's hub to be removed, not left to the broadcast grace")
+	}
+}
+
 func mustHex(t *testing.T, s string) []byte {
 	t.Helper()
 	b, err := hex.DecodeString(s)
