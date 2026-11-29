@@ -106,7 +106,10 @@ async function main() {
     // dock's spot; the header's own Voice button opens the voice panel.
     await page.getByTestId('voice-invite').waitFor({ timeout: 15_000 });
     const e2e = () => page.evaluate(() => window.__voiceE2E);
-    if ((await e2e()).wantCaps !== 0x02) fail(`RoomHello wantCaps ${(await e2e()).wantCaps}, want ROOM_CAP_VOICE`);
+    // The app asks for voice, and since R89 for cameras beside it (0x04,
+    // docs/93 D3); this fake room has none, so its RoomState grants voice only.
+    const want = (await e2e()).wantCaps;
+    if ((want & 0x02) === 0 || (want & ~0x06) !== 0) fail(`RoomHello wantCaps 0x${want.toString(16)}, want ROOM_CAP_VOICE with or without ROOM_CAP_CAMERA`);
     await page.screenshot({ path: join(OUT, 'invite-1280.png') });
     await page.getByRole('button', { name: /^Voice: / }).click();
     const section = page.getByTestId('voice-panel');
