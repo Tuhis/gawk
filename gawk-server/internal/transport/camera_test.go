@@ -686,7 +686,13 @@ func TestCameraViewerReads4014WhenTheCameraIsGone(t *testing.T) {
 	bob, _ := joinCamera(t, ctx, relay.url("/room/faces"), relay.tls, "bob")
 	pub, id, _ := startCamera(t, ctx, alice, relay.url(""), relay.tls)
 	view := viewTicket(t, bob)
+	// Off as the app turns it off: 4014 on the publish session and
+	// CameraStop on the control session. The close code alone is not
+	// enough here: this client drops its QUIC connection with the session,
+	// and when that overtakes the close capsule the relay reads a plain
+	// drop and holds the camera for the publisher grace.
 	pub.CloseWithError(webtransport.SessionErrorCode(wire.CloseCodeBroadcasterStopped), "camera off")
+	alice.command(t, wire.RoomCommand{Kind: wire.RoomCommandCameraStop})
 	waitFor(t, 5*time.Second, func() bool { return !hubHas(relay.hub, id) }, "camera off to end the camera")
 
 	sub := relay.url("/subscribe/" + id)
