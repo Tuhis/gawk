@@ -28,6 +28,22 @@ Add to it when a new gotcha lands in `docs/`.
   script's own handler runs. A script that is told to stop with a signal and
   then reads the page once more must launch with `handleSIGTERM: false`
   (`e2e/cameras.mjs --hold-camera`). ([docs/93](93-room-cameras.md) §11.2)
+- **Chromium's fake screen capture is not a 1080p60 stream.** Under
+  `--use-fake-ui-for-media-stream`, headless, `getSettings()` reports
+  3840×2160 (or 3840×2280) at 60 fps, and the frames arrive at about
+  20 a second; after the ladder the stream is 1080p20. A measurement "beside a
+  1080p60 stream" made with it is beside 1080p20. ([docs/93](93-room-cameras.md) §11.0)
+- **A lab relay at the defaults takes one stream and four cameras.**
+  A camera counts toward `-max-broadcasts` (5), and the one over it is
+  refused in the WebTransport handshake: Chromium logs
+  `ERR_QUIC_PROTOCOL_ERROR`, not a status, and the app gives up after three
+  tickets. Raise `-max-broadcasts` and the subscriber caps for any run with
+  more cameras. ([docs/93](93-room-cameras.md) §11.0)
+- **Reading pixels back inside a `VideoEncoder.encode` wrapper is not free.**
+  CM0's frame-number readback (an 8×1 `drawImage` and `getImageData` per
+  frame) doubled the camera's measured encode latency, 7 ms to 14 ms, on
+  software encode. Turn such instrumentation off in any pass that measures
+  encode cost (`e2e/measure/hooks.js`, `g2g`). ([docs/93](93-room-cameras.md) §11.0)
 - **A browser will not re-dial a relay that was restarted under it for a
   long time.** Headless Chromium kept answering `ERR_QUIC_PROTOCOL_ERROR`
   and then timed out dial after dial against a relay restarted on the same

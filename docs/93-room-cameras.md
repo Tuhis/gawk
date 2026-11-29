@@ -10,8 +10,12 @@ the code in CM7. CM7's calibration on faces was **not** run (§11).
 CM3 to CM6 (the app) and CM8 (the e2e steps) are built; CM8 was the first
 time the relay and the app ran against each other and in a real browser,
 and what that found is in §11.2.
-**CM0, the measurement spike, gates everything else**: the numbers in
-D5, D8 and D10 are proposals until it has run (§9.1).
+**CM0, the measurement spike**, was meant to gate everything else; the
+owner chose to build first (OD24). It ran on 2026-11-29 on the build host,
+in headless Chromium only, and covered what that host can show (§11.0):
+nothing it measured contradicts D5, D8 or D10, and the rows that decide
+them (lip sync against voice, phones, Firefox and Safari, picture
+quality, a mobile network, echo) are not measured and fall to CM9.
 
 **Design canvas**: <https://claude.ai/artifact/Uo9sCZYWinfVEgQWfxQKRY>.
 The canvas is private to the owner until shared from its Share menu. The
@@ -804,7 +808,7 @@ operators.
 
 | Chunk | What | Acceptance criteria |
 |---|---|---|
-| **CM0** | Measurement spike, before any design is final (§9.1) | Every row of §9.1 has a number or a "could not measure, because"; D5, D8 and D10 are revised in place from them; a go/no-go for the milestone is written into §11 |
+| **CM0** | Measurement spike, before any design is final (§9.1) | Every row of §9.1 has a number or a "could not measure, because"; D5, D8 and D10 are revised in place from them; a go/no-go for the milestone is written into §11. **As run** (2026-11-29, after the build, OD24): on the build host in headless Chromium, with `e2e/measure/`. Every row of §9.1 has a number or a "not measured, because" in §11.0, with a go/no-go for what was measured. D5, D8 and D10 were not revised: nothing measured contradicts them, and the rows that would revise them are not measured. Those rows are CM9's |
 | **CM1** | Wire: `RoomCapCamera`, the 0x60–0x63 commands, the 0x60–0x62 events, in Go, TS and Rust | Golden vectors byte-identical across the three copies; a parser without the kinds skips them; fuzz and round-trip tests as for the voice records; the `gawk-ios` commit; a test that the parsers shipped before this chunk reject 0x04 in `wantCaps` and in `caps` (pinning what D3's two rules exist for), and that the widened ones accept it |
 | **CM2** | Relay: publish and view tickets, `/publish?camera=`, `/subscribe/<id>?camera=`, the camera roster and stream owners, room-scoped lifecycle, `kind: camera` labelling, the three options through `registryOptions` + envs + Helm; the room's camera setting (D25): `?cameras=1` on `/room/new`, the `RoomSpec` field with the CRD schema and the `gawk-admin` commit the `rooms` package requires, the rooms-file entry, the restore on adoption. Starts by reading `internal/transport` and the edge pull path (§4) | Unit tests per command and reject reason; a replayed or expired publish ticket is refused at `/publish` (the nonce is consumed on the home pod; a second publish with it on another pod is refused, and so is any publish while the home pod is unreachable); a camera publish never attached is ended at the ticket's expiry; on a relay with `-publish-secret` set, a `/publish/<id>` reclaim of a camera's ID without the secret is refused, while it is live, after 4014, after a removal and after the grace; a camera whose publisher drops stays in the roster not live for the grace, a new `CameraStart` and `CameraAttach` inside it replace the entry and end the old broadcast, and without one the entry is removed after it; a camera held by another pod is ended with 4014, not 4006, and no ban record is written; `CameraStart` without the attach grant is `Forbidden`, on a party wall and in a secret-gated room; an outstanding ticket counts toward `-max-room-cameras`; a participant that did not ask for the capability gets `caps` without 0x04 in a room where another participant has a camera; a camera `/subscribe` with no view ticket, an expired one or another room's is refused on the origin and on an edge, and a stream's `/subscribe` is unchanged; a removal, a ban and a leave each close that participant's open camera viewer sessions on the origin and on an edge, and a session reopened afterwards with their still-unexpired ticket is refused on both; a camera dies at once when its owner's control session ends for any reason (a leave, a drop, a reload), on 4014, a removal, a ban or a room end, and when the publisher grace expires; in a room at the cap, a camera whose publisher dropped re-tickets and re-attaches; a second `CameraStart` inside the grace supersedes an outstanding ticket whose publish failed, and the unattached broadcast is ended; after a home move the old camera broadcast is ended and a new start succeeds; an operator kill of a camera on a non-home pod removes its roster entry at once, and a `CameraStart` from the same participant afterwards is `Forbidden`; a `CameraStart` while the relay still holds the caller's old publisher as live succeeds and its attach replaces the entry; a superseding `CameraStart` in a room at the cap succeeds, and a late `CameraAttach` with the superseded nonce is refused; a deny-list entry from an old home epoch does not refuse a participant who got the same ID from the new home; a non-home pod proxies; the off-path test (cameras off: byte-identical records, `Unsupported`); with cameras on, a room minted without `cameras=1` passes the same off-path test, and one minted with it advertises 0x04; with cameras off, `cameras=1` is ignored and the room is minted; a camera room keeps its setting after a home move, and a plain room stays plain; a static room takes the setting from its CR and from the rooms file; turning the setting off on a live static room sends every participant a `RoomState` without 0x04, ends every camera with 4014, closes every camera viewer session on the origin and on an edge, refuses a `CameraAttach` for a ticket minted before the change, and refuses a session reopened with a still-unexpired view ticket on both; turning it on sends a `RoomState` with 0x04 to the participants that asked for it and to no others; the carry-all options test; the no-recording source walk |
 | **CM3** | App publish: the hello with the camera bit and the one retry without it against a relay that refuses it (D3), camera capture, the camera profile, the second pipeline, toggle, reconnect, device choice | Unit tests for the profile and the encoder configured from the first frame; a hello refused as malformed is retried once without the camera bit, the room then has no camera UI, and a second refusal is not retried; toggle off sends 4014 and `CameraStop`; a dropped publish asks for a new ticket and attaches a new broadcast inside the grace, and never dials `/publish/<id>`; after a control reconnect or a home move a camera that was on is started again as a new camera; after the publisher's moderation notice the app does not re-ticket and shows the camera as ended; a `RoomState` that drops 0x04 while the camera is on closes the publisher and does not re-ticket, and one that adds it leaves the camera off; permission denied and no device each render their line |
@@ -825,19 +829,21 @@ every optional feature does, on the relay and in each room (D25).
 
 With the shipping stacks (Chrome, Firefox and Safari on desktop; Chrome
 on Android and Safari on iOS; the reference deployment's relay and
-bridge), not a lab model.
+bridge), not a lab model. The owner chose to build first (OD24); the
+third column says what the 2026-11-29 run on the build host covered
+(§11.0) and what it left to CM9.
 
-| Question | Decides |
-|---|---|
-| Glass-to-glass latency of a 720p30 camera through the relay, and mouth-to-ear latency of voice on the same pair of machines: the skew, and its spread over ten minutes | D10. If outside the window: lower the camera's latency (no pacing, drop-to-latest), or accept and say so. Not: delay voice. |
-| Decode and render cost of 1, 4 and 8 camera sessions beside one and four 1080p60 streams, on the reference laptop and on a mid-range phone: stream frame rate, dropped frames, CPU | D8's `-max-room-cameras` default, and whether a phone needs a lower visible-face limit |
-| Whether a browser limits concurrent WebTransport sessions per page or per origin, and at what number | D8; whether faces need to share a session later |
-| A screen encoder and a camera encoder in one tab on Chrome's main thread: encode queue depth and stream frame rate with the camera on and off | Whether CM3 needs the camera encode elsewhere, or a lower profile while sharing |
-| Whether the current broadcaster session and stores run twice in one tab | CM3's size |
-| Picture quality of faces at 720p30 at 800, 1200 and 1800 kbit/s, in a bubble and in a two-person C3 tile on a high-DPI screen; hardware or software encoder chosen per browser; what each phone's camera and encoder deliver when asked for 720p30 | D5's bitrate |
-| A phone on a mobile network receiving 4 and 8 cameras at D5's rate beside one stream: stalls, dropped frames, data used per minute | Whether a phone needs a lower visible-face limit (the only lever without per-viewer adaptation) |
-| Time from the Camera click to the first frame on another machine; relay and API-server cost of one toggle in cluster mode | The "under 1 s" criterion; the churn risk in §6 |
-| Echo with laptop speakers and no headset, each browser's echo cancellation on | Whether docs/80 OD17 still holds once cameras ship |
+| Question | Decides | Build host, 2026-11-29 (§11.0) |
+|---|---|---|
+| Glass-to-glass latency of a 720p30 camera through the relay, and mouth-to-ear latency of voice on the same pair of machines: the skew, and its spread over ten minutes | D10. If outside the window: lower the camera's latency (no pacing, drop-to-latest), or accept and say so. Not: delay voice. | The camera's `encode()` → draw through a loopback relay only. Voice and the skew: **not measured** (CM9) |
+| Decode and render cost of 1, 4 and 8 camera sessions beside one and four 1080p60 streams, on the reference laptop and on a mid-range phone: stream frame rate, dropped frames, CPU | D8's `-max-room-cameras` default, and whether a phone needs a lower visible-face limit | 0, 1 and 4 faces beside one fake 1080p20 stream, software decode, a contended host. 8 faces, four streams, the laptop and the phone: **not measured** (CM9) |
+| Whether a browser limits concurrent WebTransport sessions per page or per origin, and at what number | D8; whether faces need to share a session later | Chromium: no limit up to 256 in one page. Firefox, Safari: **not measured** (CM9) |
+| A screen encoder and a camera encoder in one tab on Chrome's main thread: encode queue depth and stream frame rate with the camera on and off | Whether CM3 needs the camera encode elsewhere, or a lower profile while sharing | Measured with a 1080p20 screen and software encoders. A 1080p60 screen and hardware encoders: **not measured** (CM9) |
+| Whether the current broadcaster session and stores run twice in one tab | CM3's size | Answered by the build (CM3) and seen working here |
+| Picture quality of faces at 720p30 at 800, 1200 and 1800 kbit/s, in a bubble and in a two-person C3 tile on a high-DPI screen; hardware or software encoder chosen per browser; what each phone's camera and encoder deliver when asked for 720p30 | D5's bitrate | The bitrate obtained against the one requested, Chromium's software encoder. Quality, the other rates, other browsers, phones: **not measured** (CM9) |
+| A phone on a mobile network receiving 4 and 8 cameras at D5's rate beside one stream: stalls, dropped frames, data used per minute | Whether a phone needs a lower visible-face limit (the only lever without per-viewer adaptation) | **Not measured** (CM9) |
+| Time from the Camera click to the first frame on another machine; relay and API-server cost of one toggle in cluster mode | The "under 1 s" criterion; the churn risk in §6 | Click → first face drawn, two browsers on one host, one relay. Another machine, cluster mode, the API server: **not measured** (CM9) |
+| Echo with laptop speakers and no headset, each browser's echo cancellation on | Whether docs/80 OD17 still holds once cameras ship | **Not measured** (CM9) |
 
 ---
 
@@ -854,7 +860,82 @@ in §2, and OD21 and OD22 followed on 2026-11-29. OD23 and OD24 the same day. On
 
 ## 11. Results
 
-CM0 has not run.
+### 11.0 CM0: what the build host measured
+
+Run on 2026-11-29, after the build (OD24), with `e2e/measure/`
+(`e2e/measure/README.md` says how to repeat it). **What this is**: the
+production app (this branch, `npm run build`) and the relay (this branch,
+`-rooms -room-cameras`, one process on loopback) in headless Chromium
+159.0.8154.6, on the build host: 8 cores of an Ivy Bridge Xeon
+(E3-12xx v2) VM, no GPU, so every encode, decode and composite is
+software. Other processes on the host were not stopped; each row gives
+the load average. **What the camera is**: Chromium's fake capture fed a
+1280×720 30 fps clip (`make-camera.mjs`), a moving test pattern that is
+mostly flat colour, with each frame's number drawn across it as eight
+black or white squares, so one frame can be followed from the
+publisher's encoder to the viewer's canvas. Times are wall-clock, from
+`performance.timeOrigin + performance.now()`; every browser ran on the
+same host, so they share one clock. "n" is the number of independent
+runs; per-frame numbers say how many frames as well.
+
+**What it is not**: no real camera, no hardware encoder or decoder, no
+real network (loopback, no loss, no queueing), no display (headless; the
+compositor is software), no voice, and nothing but Chromium on Linux. A
+face here is cheaper to encode than a face on a camera, and a viewer
+here pays for a software compositor that a laptop with a GPU does not.
+
+#### Measured
+
+| Row (§9.1) | Proposed number or threshold | Measured (median, spread, n) | Verdict |
+|---|---|---|---|
+| Click → first face on another viewer | Under 1 s from the click (§1) | **120 ms** (96–140 ms, n = 5 toggles). Steps, medians: capture opened 17 ms, publish session ready 26 ms, viewer dials the camera 50 ms, viewer session ready 72 ms, first chunk encoded 94 ms, first frame decoded 107 ms, first draw 120 ms | **Holds** on one host and one relay. Evidence that the ticket, attach, roster and view-ticket round trips cost tens of milliseconds, not seconds. Not evidence for a real network, cluster mode (the consume and confirm hops, a Lease), a home move or a phone |
+| The camera's encode settings | D5: 1280×720, 30 fps, about 1.2 Mbit/s; GOP 1 s (`CAMERA_PROFILE`) | Opened 1280×720 at 30 fps. Configured `avc1.4D4034` (H.264 Main), 1280×720, 30 fps, 1 200 000 bit/s, `realtime`, `variable`, hardware `no-preference` (software here). Produced **30.0 fps, 1195 kbit/s** (1194–1203, n = 5 runs of 25 s), one keyframe a second, every frame 1280×720 | **Holds**: the encoder delivers the profile it is asked for. Not evidence about picture quality (not judged), about a real face (the test pattern is easier), or about any other browser's or phone's encoder |
+| Camera through the relay: publisher `encode()` → viewer draw | No number of its own; it is the video half of D10's window (audio no more than 90 ms ahead, 185 ms behind) | **32 ms** per frame (per-run medians 31.6–33.5; per-run p95 47.4–52.0; worst frame 96 ms; n = 5 runs, 4 514 frames matched). Of it, decode → draw: 13 ms (per-run medians 13.1–13.6, p95 18.5–19.5). It includes about 7 ms of the measurement's own readback on the publisher (the camera's mean encode latency is 14.0 ms with the readback, 7.2–7.5 ms without it, in the two-encoder pass) | **Not a lip-sync number.** It starts after capture and the preprocessor and ends before the compositor and the screen, on loopback; a real camera's capture and a screen's display add to it. It says the relay and the face player add little; it does not say where video lands against voice |
+| A screen and a camera encoder in one tab on Chrome's main thread | No number; the question is whether the camera encode must move elsewhere, or take a lower profile while sharing | Screen encoder (1920×1080, configured for 30 fps at 4.4 Mbit/s; the fake screen delivers 20 fps), camera **off → on**, n = 3 windows of 20 s each: **20.0 → 20.0 fps**, encode queue mean 0 / max 0 → 0 / 0, encode latency mean 12.2–13.0 → 11.3–11.5 ms (max 38–43 → 36–41 ms). Camera encoder beside it: 29.9–30.0 fps, queue 0 / 0, latency mean 7.2–7.5 ms (max 23–27 ms), 1201–1204 kbit/s. No long tasks. The browser's CPU: 135–155 % of one core → 210–214 % (load average 1–4) | **Holds** for this case: the camera costs the screen nothing measurable, and nothing queues. Not evidence for a 1080p60 screen (not available headless), for hardware encoders, which have session limits a software encoder does not, or for a laptop under a game's load |
+| Whether the broadcaster session and stores run twice in one tab | CM3's size | Answered by the build: CM3 runs the camera as a second publisher beside the screen's. In the pass above both published at once, from one tab | **Holds** |
+| Concurrent WebTransport sessions in one page | D8: each visible face is one session | **No limit met**: 256 of 256 sessions to the relay opened from one page and stayed open (opened one after another; median 14 ms each, 3–26 ms); 128 of 128 in an earlier run. n = 2 | **Holds for Chromium**: eight faces and four streams are far below anything it refuses. Firefox and Safari: not measured |
+| Receive cost of 0, 1 and 4 faces beside one stream | D8's `-max-room-cameras` default (8); §1: a room at the cap keeps every stream at its frame rate | A viewer at 1280×760 in a room with one stream (the fake screen, 1080p at 20 fps) and N cameras, n = 3 windows of 30 s per N. The viewer browser's CPU, as % of one core, total (renderer / GPU process): **N = 0** 201–204 % (86–87 / 110–112), stream decoded at 17.7–19.8 of 20 fps, rAF 60/s, load 3.7–6.3. **N = 1** 235–238 % (118–120 / 106–109), the face at 30.0 fps, stream 15.7–18.1 fps, rAF 60/s, load 3.6–5.0. **N = 4** 232–234 % (152–153 / 59–61), faces at 25.4–27.7 fps, stream 18.4–19.0 fps, rAF 37–38/s, load 6.5–8.2. No long tasks at any N. The relay process: 5.7 % (stream, one viewer), 10.2–10.4 % (one camera), 18.2–18.5 % (four) | **Not measured as asked.** One face costs the viewer's renderer about a third of a core in software (decode and draw of 720p30). At four, faces fell to about 26–27 fps and the compositor to 38 frames a second while the eight cores were near saturation (the four publishers' software encoders alone took 164–168 % of a core), so this does not say whether the viewer or the host ran out. The stream kept its rate within the noise of N = 0. Nothing here is the reference laptop or a phone |
+| Eight faces | D8: 8 per room | Run, and **not valid**: feeding eight cameras took eight software encoders on the same host (307–313 % of a core) and drove the load average from 9 to 22 on 8 cores. Also, at 1280×760 beside a stream only **four** faces were on screen, the others in the "+N" overflow (§5.5), so the viewer watched four (D20) | **Not measured.** A host that can encode eight cameras and still leave the viewer alone is needed, or the reference laptop watching eight real people (CM9) |
+
+#### Not measured, and who measures it
+
+All of these fall to CM9, the owner pass, on the reference deployment, on
+real machines, as §9.1 asks.
+
+| Row (§9.1) | Why not here |
+|---|---|
+| Lip sync: camera glass-to-glass against voice mouth-to-ear, the skew and its spread over ten minutes (D10) | It needs a real camera, a microphone and a speaker on the same pair of machines, judged against each other. This host has no audio hardware, and room voice runs through murmur and the bridge, which this pass did not start. No comparison of the two pipelines' timestamps was made, so **no skew number exists**; the 32 ms above is the video path's middle only |
+| Decode and render cost on the reference laptop and on a mid-range phone; four streams; eight faces | Neither device is here; software decode and compositing on a contended VM are not either of them; eight faces were not valid (above) |
+| Firefox and Safari: WebTransport session limits, their encoders, the Firefox `<video>` capture path | Only Chromium runs here headless with the fake devices the passes need |
+| Picture quality at 800, 1200 and 1800 kbit/s, in a bubble and in a two-person tile on a high-DPI screen | A judgement by eye, of a real face, on a real screen. The test pattern says nothing about faces |
+| What each phone's camera and encoder deliver when asked for 720p30 | No phone |
+| A phone on a mobile network receiving 4 and 8 cameras: stalls, dropped frames, data per minute | No phone, no mobile network; loopback has no loss or queueing |
+| Click → first frame on another machine; relay and API-server cost of one toggle in cluster mode | One host, one relay, no cluster; the CM8 kind cluster runs on the same host and would measure the host, not the API server |
+| Echo with laptop speakers and no headset | No speakers, no microphone |
+
+#### Go / no-go
+
+**Go, for what this host can say.** Nothing measured contradicts a number
+the build relies on: the camera encodes at D5's profile and rate, a
+second encoder in the tab costs the screen's encoder nothing measurable,
+Chromium opens far more WebTransport sessions in one page than D8's cap
+needs, and a camera reaches another viewer in about a tenth of a second,
+well inside the one-second criterion. **None of this is the milestone's
+go/no-go.** That is D10's lip sync and OD12's phone question, and both
+are unmeasured. The receive cost is the open risk: one software-decoded
+720p30 face cost a third of a core here, and whether a phone carries the
+four faces a stream leaves room for, or a laptop with no headset room to
+spare carries eight, is CM9's to find. If it does not, the knobs are the
+ones the design already names: `-max-room-cameras` (D8) and the phone's
+visible-face limit (OD12, CM6). D5, D8 and D10 stand as written until
+CM9.
+
+Seen on the way, not a defect: a relay at the defaults holds one stream
+and four cameras (`-max-broadcasts` 5, D8), so the fifth camera in the
+first `faces` run was refused. The app gave up after three tickets and
+said so, as built. `docs/self-hosting.md` already tells an operator to
+raise the cap; the measurement relay raises it.
+
 
 ### 11.1 CM7: the false-flag rate on faces — not measured
 
@@ -966,7 +1047,8 @@ the first time it was tried. Nothing in the wire or in §5.2 changed.
 after a room-session reconnect, in a browser. A lab relay restarted under
 headless Chromium was not re-dialled for minutes (`docs/gotchas.md`), so
 the attempt showed nothing about the app. Both are covered by CM2's and
-CM3's own tests only. Firefox and Safari were not run at all. Every row of
-§9.1 is still unmeasured: the host ran seven browsers on software encoders
+CM3's own tests only. Firefox and Safari were not run at all. No row of
+§9.1 was measured in CM8: the host ran seven browsers on software encoders
 at a load average over 50, and cameras there delivered 2 to 7 frames a
-second, which says nothing about the product.
+second, which says nothing about the product. CM0's own passes, with fewer
+browsers at a time, are §11.0.
