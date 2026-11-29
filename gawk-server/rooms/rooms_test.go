@@ -343,3 +343,55 @@ func TestValidateMumble(t *testing.T) {
 		}
 	}
 }
+
+// R89 (docs/93 D25): a room's camera setting is spec.cameras, and the rooms
+// file's cameras. Both are omitted when false, so a room without cameras
+// marshals byte-identically to one from before R89. The deny-list is
+// status.cameraDenied, keyed by home generation and participant, and a copy
+// of a Room shares none of it.
+func TestCamerasFieldAndDenyListRoundTrip(t *testing.T) {
+	var r Room
+	if err := json.Unmarshal([]byte(`{"spec":{"kind":"dynamic","cameras":true},"status":{"cameraDenied":[{"generation":3,"participant":7,"until":"2026-11-29T12:00:00Z"}]}}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	if !r.Spec.Cameras || len(r.Status.CameraDenied) != 1 || !r.Status.CameraDenied[0].Until.Time.Equal(until) {
+		t.Fatalf("room = %+v", r)
+	}
+	if !r.Status.Denies(3, 7, until.Add(-time.Second)) {
+		t.Fatal("the entry does not deny before its time")
+	}
+	for _, tc := range []struct {
+		gen  int64
+		pid  uint16
+		when time.Time
+	}{
+		{3, 7, until},                   // at its time: over
+		{4, 7, until.Add(-time.Second)}, // a new home's participant 7 is someone else
+		{3, 8, until.Add(-time.Second)}, // another participant
+	} {
+		if r.Status.Denies(tc.gen, tc.pid, tc.when) {
+			t.Fatalf("Denies(%d, %d, %s) = true", tc.gen, tc.pid, tc.when)
+		}
+	}
+	cp := r.DeepCopy()
+	cp.Status.CameraDenied[0].Participant = 99
+	cp.Status.CameraDenied[0].Until.Time = until.Add(time.Hour)
+	if r.Status.CameraDenied[0].Participant != 7 || !r.Status.CameraDenied[0].Until.Time.Equal(until) {
+		t.Fatal("DeepCopy aliases the deny-list")
+	}
+
+	for name, v := range map[string]any{"spec": RoomSpec{Kind: KindStatic}, "status": RoomStatus{}, "file room": FileRoom{Code: "faces"}} {
+		out, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(string(out)), "camera") {
+			t.Fatalf("a %s without cameras marshals a camera field: %s", name, out)
+		}
+	}
+	var fr FileRoom
+	if err := json.Unmarshal([]byte(`{"code":"faces","cameras":true}`), &fr); err != nil || !fr.Cameras {
+		t.Fatalf("FileRoom = %+v, %v", fr, err)
+	}
+}

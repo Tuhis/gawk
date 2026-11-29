@@ -134,6 +134,14 @@ spec:
                           description: >-
                             A temporary channel under the bridge's parent
                             channel, removed by murmur when it empties.
+                cameras:
+                  type: boolean
+                  description: >-
+                    R89 (docs/93 D25): the room has cameras. Its participants
+                    may turn a camera on and watch each other's. Inert on a
+                    relay without -room-cameras. A dynamic room gets it from
+                    `?cameras=1` at creation; on a static room a change
+                    applies at once, and turning it off ends every camera.
                 screening:
                   type: string
                   enum: [exempt]
@@ -201,6 +209,30 @@ spec:
                     renewedAt:
                       type: string
                       format: date-time
+                cameraDenied:
+                  type: array
+                  maxItems: 256
+                  description: >-
+                    R89 (docs/93 D22): participants whose camera view tickets
+                    every pod refuses and whose camera viewer sessions every
+                    pod closes, because they left or were removed while a
+                    ticket of theirs could still be valid. Keyed by the home
+                    lease generation, since a new home issues participant IDs
+                    from 1 again. Never a camera, only who may not watch one.
+                  items:
+                    type: object
+                    required: [generation, participant, until]
+                    properties:
+                      generation:
+                        type: integer
+                        format: int64
+                      participant:
+                        type: integer
+                        minimum: 1
+                        maximum: 65535
+                      until:
+                        type: string
+                        format: date-time
                 emptySince:
                   type: string
                   format: date-time

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -177,6 +178,13 @@ type RoomSpec struct {
 	// MaxParticipants overrides -max-room-participants for this room; 0
 	// means the fleet default. A party wall needs more than 50.
 	MaxParticipants int `json:"maxParticipants,omitempty"`
+	// Cameras says the room has cameras (R89, docs/93 D25): its participants
+	// may turn a camera on and watch each other's. Off by default. It takes
+	// effect only on a relay running with -room-cameras. A dynamic room
+	// gets it from `?cameras=1` at creation and keeps it for life; on a
+	// static room an operator may change it, and the home pod applies the
+	// change at once.
+	Cameras bool `json:"cameras,omitempty"`
 }
 
 // ScreeningExempt is the one non-empty RoomSpec.Screening value.
@@ -287,6 +295,39 @@ type RoomStatus struct {
 	// EmptySince is set by the home pod when the roster empties (dynamic
 	// rooms only) and cleared by the next join.
 	EmptySince *metav1.Time `json:"emptySince,omitempty"`
+	// CameraDenied lists the participants whose camera view tickets every
+	// pod must refuse, and whose open camera viewer sessions every pod must
+	// close (R89, docs/93 D22): people who left the room or were removed
+	// from it while a ticket of theirs could still be valid. The home pod
+	// writes an entry when such a participant goes and drops it once its
+	// Until has passed. A camera never appears here, only who may no longer
+	// watch one.
+	CameraDenied []CameraDenial `json:"cameraDenied,omitempty"`
+}
+
+// CameraDenial is one RoomStatus.CameraDenied entry. It is keyed by the home
+// lease generation as well as the participant ID, because a new home issues
+// participant IDs from 1 again.
+type CameraDenial struct {
+	// Generation is the home lease generation the participant ID belongs to.
+	Generation int64 `json:"generation"`
+	// Participant is the participant ID inside that generation.
+	Participant int `json:"participant"`
+	// Until is when the participant's last view ticket expires; the entry
+	// means nothing after it.
+	Until metav1.Time `json:"until"`
+}
+
+// Denies reports whether status refuses participant's camera view tickets
+// from home generation at now.
+func (s *RoomStatus) Denies(generation int64, participant uint16, now time.Time) bool {
+	for i := range s.CameraDenied {
+		d := &s.CameraDenied[i]
+		if d.Generation == generation && d.Participant == int(participant) && now.Before(d.Until.Time) {
+			return true
+		}
+	}
+	return false
 }
 
 // Attachment is one broadcast bound to the room.
@@ -329,6 +370,9 @@ type FileRoom struct {
 	// Mumble maps the room onto a Mumble channel (R79, docs/80 D13), the
 	// CR's integrations.mumble.
 	Mumble *MumbleIntegration `json:"mumble,omitempty"`
+	// Cameras gives the room cameras (R89, docs/93 D25), the CR's
+	// spec.cameras. Inert on a relay without -room-cameras.
+	Cameras bool `json:"cameras,omitempty"`
 }
 
 // --- deepcopy ---------------------------------------------------------
@@ -396,6 +440,13 @@ func (in *RoomStatus) DeepCopyInto(out *RoomStatus) {
 	}
 	if in.EmptySince != nil {
 		out.EmptySince = in.EmptySince.DeepCopy()
+	}
+	if in.CameraDenied != nil {
+		out.CameraDenied = make([]CameraDenial, len(in.CameraDenied))
+		for i := range in.CameraDenied {
+			out.CameraDenied[i] = in.CameraDenied[i]
+			out.CameraDenied[i].Until = *in.CameraDenied[i].Until.DeepCopy()
+		}
 	}
 }
 
