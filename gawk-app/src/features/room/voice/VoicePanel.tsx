@@ -106,7 +106,7 @@ function AvatarStack({ rows, isSpeaking }: { rows: VoiceRosterRow[]; isSpeaking?
 
 // The hold-to-talk button: talks while pressed (pointer capture keeps a
 // finger that slides off it talking until it lifts).
-function HoldToTalk({
+export function HoldToTalk({
   actions,
   held,
   className,
@@ -160,7 +160,7 @@ function micOff(s: VoiceStoreState): boolean {
   return s.selfMuted || s.selfDeafened || s.serverMuted || s.suppressed || s.serverDeafened;
 }
 
-function MicToggle({ actions, s, className }: { actions: VoiceActions; s: VoiceStoreState; className?: string }) {
+export function MicToggle({ actions, s, className }: { actions: VoiceActions; s: VoiceStoreState; className?: string }) {
   const forced = s.serverMuted || s.suppressed || s.serverDeafened;
   const off = micOff(s);
   return (
@@ -177,7 +177,7 @@ function MicToggle({ actions, s, className }: { actions: VoiceActions; s: VoiceS
   );
 }
 
-function DeafenToggle({ actions, s, className }: { actions: VoiceActions; s: VoiceStoreState; className?: string }) {
+export function DeafenToggle({ actions, s, className }: { actions: VoiceActions; s: VoiceStoreState; className?: string }) {
   const off = s.selfDeafened || s.serverDeafened;
   return (
     <IconButton
@@ -193,7 +193,7 @@ function DeafenToggle({ actions, s, className }: { actions: VoiceActions; s: Voi
   );
 }
 
-function PttKeyPicker({ actions, pttKey }: { actions: VoiceActions; pttKey: string }) {
+export function PttKeyPicker({ actions, pttKey }: { actions: VoiceActions; pttKey: string }) {
   const [picking, setPicking] = useState(false);
   return (
     <span className={styles.pttKey}>
@@ -223,7 +223,7 @@ function PttKeyPicker({ actions, pttKey }: { actions: VoiceActions; pttKey: stri
   );
 }
 
-function TalkModeSwitch({ actions, s }: { actions: VoiceActions; s: VoiceStoreState }) {
+export function TalkModeSwitch({ actions, s }: { actions: VoiceActions; s: VoiceStoreState }) {
   return (
     <div className={[roomStyles.segment, styles.fill].join(' ')} role="radiogroup" aria-label="Talk mode">
       <button
@@ -419,9 +419,14 @@ interface VoicePanelProps {
   onPinnedChange: (pinned: boolean) => void;
   // The phone sheet's People | Voice tabs, in place of the title.
   tabs?: ReactNode;
+  // R89 (docs/93 D19): in a room with cameras, the join card (JoinCard.tsx)
+  // takes the place of the plain join row while this browser is not in voice.
+  // It is handed what to call once the talk mode was chosen on it, so the
+  // panel does not ask again after the join.
+  joinCard?: (onTalkModeChosen: () => void) => ReactNode;
 }
 
-export function VoicePanel({ snapshot, actions, layout, onClose, onPinnedChange, tabs }: VoicePanelProps) {
+export function VoicePanel({ snapshot, actions, layout, onClose, onPinnedChange, tabs, joinCard }: VoicePanelProps) {
   const s = useVoiceStore();
   const roster = useRoomStore((st) => st.voiceRoster);
   const available = useRoomStore((st) => st.voiceAvailable);
@@ -469,17 +474,23 @@ export function VoicePanel({ snapshot, actions, layout, onClose, onPinnedChange,
           )}
           {!available && roster !== null && <p className={styles.status}>{VOICE_ROOM_UNAVAILABLE}</p>}
           {!canSpeak && <p className={styles.status}>This browser can only listen.</p>}
-          <div className={styles.joinRow}>
-            {canSpeak && (
-              <Button className={styles.joinBtn} onClick={() => actions.join(false)} disabled={!available}>
-                <MicIcon /> Join voice
-              </Button>
-            )}
-            <Button variant="secondary" onClick={() => actions.join(true)} disabled={!available}>
-              <HeadphonesIcon /> {canSpeak ? 'Listen only' : 'Join listen-only'}
-            </Button>
-          </div>
-          <p className={styles.noticeLine}>{VOICE_NOTICE}</p>
+          {joinCard ? (
+            joinCard(() => setChosen(true))
+          ) : (
+            <>
+              <div className={styles.joinRow}>
+                {canSpeak && (
+                  <Button className={styles.joinBtn} onClick={() => actions.join(false)} disabled={!available}>
+                    <MicIcon /> Join voice
+                  </Button>
+                )}
+                <Button variant="secondary" onClick={() => actions.join(true)} disabled={!available}>
+                  <HeadphonesIcon /> {canSpeak ? 'Listen only' : 'Join listen-only'}
+                </Button>
+              </div>
+              <p className={styles.noticeLine}>{VOICE_NOTICE}</p>
+            </>
+          )}
         </>
       )}
 
@@ -672,7 +683,7 @@ export function VoiceInvite({
 
 // ---- The dock and its Microphone popover -------------------------------------
 
-function MicPopover({ actions, onOpenPanel }: { actions: VoiceActions; onOpenPanel: () => void }) {
+export function MicPopover({ actions, onOpenPanel }: { actions: VoiceActions; onOpenPanel: () => void }) {
   const s = useVoiceStore();
   return (
     <div className={styles.popover} role="dialog" aria-label="Microphone" data-testid="voice-mic-popover">

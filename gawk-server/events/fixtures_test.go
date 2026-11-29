@@ -92,8 +92,9 @@ func fixtures() map[string]Event {
 			Scores:              &ContentFlagScores{Max: 0.97, Mean: 0.81},
 			Labels:              []string{"FEMALE_GENITALIA_EXPOSED"},
 			ReturnedAfterReview: true,
+			Kind:                BroadcastKindCamera,
 			Delivery: Delivery{
-				Summary:   "content flag raised on broadcast ABC234, which returned after review: 4 of 6 samples flagged (FEMALE_GENITALIA_EXPOSED), peak score 0.97 — join and judge it",
+				Summary:   "content flag raised on camera ABC234, which returned after review: 4 of 6 samples flagged (FEMALE_GENITALIA_EXPOSED), peak score 0.97 — join and judge it",
 				PortalURL: fixturePortalB,
 			},
 		}),
@@ -103,8 +104,9 @@ func fixtures() map[string]Event {
 			Window: &ContentFlagWindow{Start: "2026-09-17T11:59:35Z", End: "2026-09-17T12:00:00Z", Samples: 6, FlaggedSamples: 5},
 			Scores: &ContentFlagScores{Max: 0.91, Mean: 0.77},
 			Labels: []string{"ANUS_EXPOSED", "MALE_GENITALIA_EXPOSED"},
+			Kind:   BroadcastKindCamera,
 			Delivery: Delivery{
-				Summary:   "observe mode would have flagged broadcast ABC234: 5 of 6 samples (ANUS_EXPOSED, MALE_GENITALIA_EXPOSED), peak score 0.91",
+				Summary:   "observe mode would have flagged camera ABC234: 5 of 6 samples (ANUS_EXPOSED, MALE_GENITALIA_EXPOSED), peak score 0.91",
 				PortalURL: fixturePortalB,
 			},
 		}),
@@ -176,21 +178,21 @@ func fixtures() map[string]Event {
 
 		TypeBroadcastStarted: bus(TypeBroadcastStarted, fixtureBroadcastID, BroadcastStartedData{
 			BroadcastID: fixtureBroadcastID, BroadcastKey: fixtureBroadcastKey, Role: RoleOrigin,
-			StartedAt: "2026-09-17T12:00:00Z", Pop: fixturePop,
+			StartedAt: "2026-09-17T12:00:00Z", Pop: fixturePop, Kind: BroadcastKindCamera,
 		}),
 		TypeBroadcastPublisherAway: bus(TypeBroadcastPublisherAway, fixtureBroadcastID, BroadcastPublisherAwayData{
-			BroadcastID: fixtureBroadcastID, BroadcastKey: fixtureBroadcastKey, Pop: fixturePop,
+			BroadcastID: fixtureBroadcastID, BroadcastKey: fixtureBroadcastKey, Pop: fixturePop, Kind: BroadcastKindCamera,
 		}),
 		TypeBroadcastPublisherBack: bus(TypeBroadcastPublisherBack, fixtureBroadcastID, BroadcastPublisherBackData{
-			BroadcastID: fixtureBroadcastID, BroadcastKey: fixtureBroadcastKey, Pop: fixturePop,
+			BroadcastID: fixtureBroadcastID, BroadcastKey: fixtureBroadcastKey, Pop: fixturePop, Kind: BroadcastKindCamera,
 		}),
 		TypeBroadcastEnded: bus(TypeBroadcastEnded, fixtureBroadcastID, BroadcastEndedData{
 			BroadcastID: fixtureBroadcastID, BroadcastKey: fixtureBroadcastKey, Reason: BroadcastEndedKilled,
-			Pop: fixturePop,
+			Pop: fixturePop, Kind: BroadcastKindCamera,
 		}),
 		TypeBroadcastViewers: bus(TypeBroadcastViewers, fixtureBroadcastID, BroadcastViewersData{
 			BroadcastID: fixtureBroadcastID, BroadcastKey: fixtureBroadcastKey, Role: RoleEdge,
-			ViewersLocal: 12, ViewersGlobal: 340, Pop: fixturePop,
+			ViewersLocal: 12, ViewersGlobal: 340, Pop: fixturePop, Kind: BroadcastKindCamera,
 		}),
 		TypeRoomOpened: bus(TypeRoomOpened, fixtureRoomCode, RoomOpenedData{
 			RoomCode: fixtureRoomCode, RoomKey: fixtureRoomKey, DisplayCode: fixtureRoomDisplay, Kind: RoomKindDynamic,

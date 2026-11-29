@@ -232,3 +232,17 @@ export const CREATOR_HELP = {
     'You can’t remove people who are only watching — anyone with the room link can join.',
   ],
 };
+
+// R89 (docs/93 D18, §5.7): the call bar's name for "Start streaming here".
+// Same flow, same attach, a shorter label.
+export const SHARE_SCREEN_LABEL = 'Share screen';
+
+// R89 (docs/93 D25): the second create checkbox, under the voice one. The
+// app cannot know before the mint whether the relay has cameras, so the label
+// says so.
+export const CREATE_WITH_CAMERAS_LABEL = 'With cameras, if the server has them';
+
+// R89 CM6 (docs/93 OD23): the phone's two pages.
+export const PAGES_LABEL = 'Pages';
+export const STREAM_PAGE_LABEL = 'Stream';
+export const PEOPLE_PAGE_LABEL = 'People';

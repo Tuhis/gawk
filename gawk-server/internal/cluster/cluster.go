@@ -55,6 +55,12 @@ const (
 	// room homed on another pod shows the tile away (docs/44 §4.9). Its
 	// value is informational (the onset, RFC3339); presence is the state.
 	annotationStalledSince = "gawk/stalled-since"
+	// annotationCameraRoom marks the broadcast as a room camera (R89,
+	// docs/93 §5.2): the normalized code of its room, written when the
+	// Lease is created and never changed. It is how an edge pod learns,
+	// from the same read that finds the origin, that a broadcast it is
+	// about to pull needs a view ticket of that room.
+	annotationCameraRoom = "gawk/camera-room"
 )
 
 // Defaults (docs/22 Decision 8): renew every ~5 s with a 15 s lease duration
@@ -87,6 +93,10 @@ var (
 	// ErrConflict: Reserve found a lease already there (a live broadcast or
 	// a reservation, this PoP's own included).
 	ErrConflict = errors.New("cluster: lease exists")
+	// ErrCamera: Claim found a room camera's Lease (gawk/camera-room, R89).
+	// A camera never reconnects on its resume token (docs/93 D6), so no
+	// plain claim takes one, forced or not.
+	ErrCamera = errors.New("cluster: broadcast is a room camera")
 )
 
 // Origin describes the current holder of a broadcast lease.
@@ -95,6 +105,9 @@ type Origin struct {
 	Addr       string // dialable pod address, "<podIP>:<port>" — never the Service VIP
 	Generation int64  // bumped on every claim; fences stale edges (W4)
 	Pop        string // R74: the PoP the lease is reserved for (gawk/pop label); "" = none
+	// CameraRoom is the room this broadcast is a camera of (R89); "" for a
+	// stream.
+	CameraRoom string
 }
 
 // Options configures a Coordinator.
@@ -227,7 +240,7 @@ func isPopLease(l *coordv1.Lease) bool { return l.Labels[PopLabelKey] != "" }
 
 // parseOrigin extracts the Origin view of a lease.
 func parseOrigin(l *coordv1.Lease) Origin {
-	o := Origin{Addr: l.Annotations[annotationAddr], Pop: l.Labels[PopLabelKey]}
+	o := Origin{Addr: l.Annotations[annotationAddr], Pop: l.Labels[PopLabelKey], CameraRoom: l.Annotations[annotationCameraRoom]}
 	if l.Spec.HolderIdentity != nil {
 		o.Holder = *l.Spec.HolderIdentity
 	}
@@ -259,7 +272,19 @@ func (c *Coordinator) renewStale(l *coordv1.Lease) bool {
 // A PoP reservation (a gawk/pop Lease, docs/76 item 14) is refused with
 // ErrReserved, force or not: only ClaimForPop, for that PoP, may take it.
 func (c *Coordinator) Claim(ctx context.Context, broadcastID string, force bool) (int64, error) {
-	return c.claim(ctx, broadcastID, "", force)
+	return c.claim(ctx, broadcastID, "", "", force)
+}
+
+// ClaimCamera is the mint-path Claim for a room camera (R89, docs/93 §5.2):
+// create-only, and the Lease it creates carries the camera's room from its
+// first write, so no pod ever resolves the broadcast as a stream. A Lease
+// that already exists under a freshly minted ID is never taken: the caller
+// drew an ID that is in use, and gets ErrHeldElsewhere.
+func (c *Coordinator) ClaimCamera(ctx context.Context, broadcastID, room string) (int64, error) {
+	if room == "" {
+		return 0, errors.New("cluster: camera claim without a room")
+	}
+	return c.claim(ctx, broadcastID, "", room, false)
 }
 
 // ClaimForPop is Claim for an R74 PoP's uplink leg (/pop/publish/{id},
@@ -271,12 +296,12 @@ func (c *Coordinator) ClaimForPop(ctx context.Context, broadcastID, pop string, 
 	if pop == "" {
 		return 0, fmt.Errorf("%w: no PoP named", ErrReserved)
 	}
-	return c.claim(ctx, broadcastID, pop, force)
+	return c.claim(ctx, broadcastID, pop, "", force)
 }
 
 // claim is Claim's body; pop is the label value the Lease must carry ("" =
 // an ordinary broadcast).
-func (c *Coordinator) claim(ctx context.Context, broadcastID, pop string, force bool) (int64, error) {
+func (c *Coordinator) claim(ctx context.Context, broadcastID, pop, cameraRoom string, force bool) (int64, error) {
 	name := leaseName(broadcastID)
 	var lastErr error
 	for range claimRetries {
@@ -285,7 +310,7 @@ func (c *Coordinator) claim(ctx context.Context, broadcastID, pop string, force 
 			if pop != "" {
 				return 0, ErrNotFound
 			}
-			gen, err := c.createLease(ctx, broadcastID, name)
+			gen, err := c.createLease(ctx, broadcastID, name, cameraRoom)
 			if apierrors.IsAlreadyExists(err) {
 				lastErr = err
 				continue // raced another creator; re-evaluate
@@ -301,6 +326,14 @@ func (c *Coordinator) claim(ctx context.Context, broadcastID, pop string, force 
 		}
 
 		origin := parseOrigin(existing)
+		if cameraRoom != "" {
+			return 0, fmt.Errorf("%w: a lease already exists under a camera's fresh ID", ErrHeldElsewhere)
+		}
+		if origin.CameraRoom != "" && pop == "" {
+			// Decided on the Lease just read, not on any informer cache: a
+			// pod that has not seen the mark yet still refuses (docs/93 D6).
+			return 0, fmt.Errorf("%w: %s", ErrCamera, broadcastID)
+		}
 		if origin.Pop != pop {
 			if origin.Pop == "" {
 				return 0, fmt.Errorf("%w: %s is not a PoP reservation", ErrReserved, broadcastID)
@@ -345,7 +378,7 @@ func (c *Coordinator) claim(ctx context.Context, broadcastID, pop string, force 
 // createLease is the create-if-absent path; this is also where the
 // cluster-wide MaxBroadcasts is enforced (≈ count of gawk leases, PoP
 // reservations excepted).
-func (c *Coordinator) createLease(ctx context.Context, broadcastID, name string) (int64, error) {
+func (c *Coordinator) createLease(ctx context.Context, broadcastID, name, cameraRoom string) (int64, error) {
 	if c.opts.MaxBroadcasts > 0 {
 		list, err := c.leases().List(ctx, metav1.ListOptions{LabelSelector: fleetCapSelector()})
 		if err != nil {
@@ -372,6 +405,9 @@ func (c *Coordinator) createLease(ctx context.Context, broadcastID, name string)
 			AcquireTime:          &now,
 			RenewTime:            &now,
 		},
+	}
+	if cameraRoom != "" {
+		lease.Annotations[annotationCameraRoom] = cameraRoom
 	}
 	if _, err := c.leases().Create(ctx, lease, metav1.CreateOptions{}); err != nil {
 		return 0, err

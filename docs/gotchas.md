@@ -20,6 +20,35 @@ Add to it when a new gotcha lands in `docs/`.
   `docker save --platform` can refuse the same image. Let the kind node pull
   it from its registry instead, and load only images you built. ([docs/92](92-mumble-real-client-addresses.md)
   §3.1 F21)
+- **Two `vite preview` servers cannot run from one `gawk-app` checkout.**
+  The second fails in `vite:command-lock` and never listens, whatever port
+  it was given, so an E2E script started while another's preview is up
+  times out "waiting for vite preview". Stop the first. ([docs/93](93-room-cameras.md) §11.2)
+- **Playwright closes the browser on SIGTERM by default**, before the
+  script's own handler runs. A script that is told to stop with a signal and
+  then reads the page once more must launch with `handleSIGTERM: false`
+  (`e2e/cameras.mjs --hold-camera`). ([docs/93](93-room-cameras.md) §11.2)
+- **Chromium's fake screen capture is not a 1080p60 stream.** Under
+  `--use-fake-ui-for-media-stream`, headless, `getSettings()` reports
+  3840×2160 (or 3840×2280) at 60 fps, and the frames arrive at about
+  20 a second; after the ladder the stream is 1080p20. A measurement "beside a
+  1080p60 stream" made with it is beside 1080p20. ([docs/93](93-room-cameras.md) §11.0)
+- **A lab relay at the defaults takes one stream and four cameras.**
+  A camera counts toward `-max-broadcasts` (5), and the one over it is
+  refused in the WebTransport handshake: Chromium logs
+  `ERR_QUIC_PROTOCOL_ERROR`, not a status, and the app gives up after three
+  tickets. Raise `-max-broadcasts` and the subscriber caps for any run with
+  more cameras. ([docs/93](93-room-cameras.md) §11.0)
+- **Reading pixels back inside a `VideoEncoder.encode` wrapper is not free.**
+  CM0's frame-number readback (an 8×1 `drawImage` and `getImageData` per
+  frame) doubled the camera's measured encode latency, 7 ms to 14 ms, on
+  software encode. Turn such instrumentation off in any pass that measures
+  encode cost (`e2e/measure/hooks.js`, `g2g`). ([docs/93](93-room-cameras.md) §11.0)
+- **A browser will not re-dial a relay that was restarted under it for a
+  long time.** Headless Chromium kept answering `ERR_QUIC_PROTOCOL_ERROR`
+  and then timed out dial after dial against a relay restarted on the same
+  port with the same certificate, for minutes. Start new browsers after
+  restarting a lab relay; it says nothing about the app's reconnect. ([docs/93](93-room-cameras.md) §11.2)
 - **In a linked worktree, Go's embedded `vcs.revision` can name an unrelated
   commit.** Every build in the R74 lab worktree stamped `d0da1e64`. Check a
   lab binary's provenance by rebuilding it and comparing with `cmp`, not
@@ -2829,6 +2858,110 @@ entries still describe code `gawk-pubsim` runs (now
   doesn't, a file capability is the only path, and `no_new_privs` blocks
   file capabilities. ([docs/92](92-mumble-real-client-addresses.md) §3.1
   F19)
+
+**Cameras in a room (R89)**
+
+- **A camera's hub must be marked as it is created, on an origin and on an
+  edge alike.** A hub that exists unmarked for even one lock release is a
+  stream, and a removed participant who knows the ID is let in without a
+  ticket. So `hub.StartCameraPublish` and `hub.EdgePublishCamera` set the
+  room under the registry lock that creates the hub, the origin Lease is
+  created with the `gawk/camera-room` annotation instead of being annotated
+  afterwards, and the edge reads the room from the same Lease read that
+  finds its origin. Don't add a "create, then mark" path.
+  ([docs/93](93-room-cameras.md) §5.2 step 5)
+- **A pod acts on a Room CR's lease generation only when it is strictly past
+  what it holds.** An informer replays older views (its first list, a relist
+  after a watch error), and a pod that ended camera sessions on "generation
+  differs" would end live ones on a stale replay. `HandleRoomObserved`
+  compares with `<`, as `leaseTakenFromUs` does for the lease itself.
+  ([docs/93](93-room-cameras.md) §5.2 step 6)
+- **A relay-ended camera closes its publisher with 4000, never 4014.** The
+  hub's forced removal closes a live publisher with the same code as the
+  viewers, so the transport detaches the publisher first
+  (`Publisher.Close`) and closes its session itself, then removes the hub.
+  Reversing the two sends the publisher a 4014 the wire says a relay never
+  sends. ([docs/93](93-room-cameras.md) §5.2 step 8)
+- **On a camera viewer session 4000 means "your access was revoked", and
+  nothing else.** Every way the camera itself goes is 4014, including the
+  hub's own expiries, which say 4000 for a stream: `removeBroadcast` turns
+  a camera hub's 4000 into 4014 for its subscribers (not its publisher).
+  A new path that closes camera viewers picks its code by cause.
+  ([docs/93](93-room-cameras.md) §5.2's table)
+- **Never derive a camera ticket key from `-publish-secret`.** Every
+  broadcaster holds the secret, and a pod that is not the home admits a
+  view ticket on its MAC and the Room CR alone. The key comes from an
+  explicit `-resume-token-key`, or is random per process.
+  ([docs/93](93-room-cameras.md) D7)
+- **An R89 field a portal older than R89 refuses.** `gawk-admin` decodes
+  with `DisallowUnknownFields`, so "absent means the old behaviour" covers
+  only what the portal sends, not what it receives: the sampler resends a
+  refused body without `kind`. A new optional field in a request to the
+  portal needs the same. ([docs/93](93-room-cameras.md) D23)
+- **`metav1.Time` is whole seconds.** A deadline written into a CR is
+  truncated on the way; `DenyCameraViewer` rounds `Until` up so a denial
+  never lapses early. ([docs/93](93-room-cameras.md) D22)
+- **Turn cameras on only after the whole fleet runs R89.** An older pod
+  serves a camera's viewers on a plain `/subscribe`, with no ticket.
+  ([docs/93](93-room-cameras.md) §5.8)
+- **A test that reads a close code must be reading the session when it
+  closes.** A session close resets every stream and discards what the peer
+  has not read, so a test that waits for one session's close and only then
+  looks at a second one finds the code and no in-band notice, which is not
+  what a browser saw. The camera tests start a reader per session before
+  the thing that closes them (`watchClose`). (R89 CM2)
+- **A new optional event property turns the type's golden vector into an
+  example of it.** `TestContract` requires a vector to carry every property
+  its schema declares, so adding `kind` to the `broadcast.*` schemas made
+  the one vector of each a camera's. The vectors are shapes, not typical
+  events: a stream's event has no `kind` at all, and
+  `TestCameraEventsCarryTheKind` in the hub is what holds that.
+  ([docs/93](93-room-cameras.md) D12)
+- **On a `gawk-admin` event row, `kind` already means static or dynamic.**
+  `store.PayloadRoomKind` is the payload key `"kind"`, and the bus ingest
+  copies an event's `data.kind` there for every type. A camera's
+  `broadcast.*` row therefore has `kind: camera` in its payload, which only
+  room code reads. A flag's kind is stored under its own key,
+  `broadcastKind`, so the two never have to be told apart.
+  ([docs/93](93-room-cameras.md) D23)
+- **The portal switches cameras off by removing `spec.cameras`, not by
+  writing `false`.** A relay test that flips the field with an update to
+  `false` exercises a write nobody sends. The relay's cluster test applies
+  the portal's merge patch (`{"spec":{"cameras":null}}`), restated on both
+  sides because the modules share no test code.
+  ([docs/93](93-room-cameras.md) §9 CM7)
+- **A camera has no watch link, and a room's screening exemption does not
+  reach it.** `#/view/<id>` of a camera never plays (D22), so `gawk-admin`
+  omits `links.watch` for one rather than render a dead link; a moderator
+  joins the room. And the exemption of docs/71 D11 is over a room's
+  attachments, which a camera is not, so an exempt room's cameras are still
+  sampled. ([docs/93](93-room-cameras.md) D12, D23)
+- **Setting a canvas's width or height clears it.** A face's canvas takes
+  the size of its box, and the box changes while it plays (the speaker's
+  bubble grows, tiles reflow), so the person's initial flashed through
+  until the next frame. `resizeKeepingPicture` in `FaceVideo.tsx` redraws
+  what the canvas showed; resize a face's canvas through it.
+  ([docs/93](93-room-cameras.md) §11.2)
+- **The cluster-wide broadcast cap refuses a camera after its ticket is
+  spent.** The pod checks its own `-max-broadcasts` before the upgrade, but
+  the fleet's binds when the origin Lease is created: after the upgrade and
+  after the home consumed the nonce. The app cannot read the 429 and asks
+  for new tickets, so whatever a refused camera leaves behind is left three
+  times a press. Its hub is removed with the refusal (`claimMint`); a stream
+  refused there still sits out the grace.
+  ([docs/93](93-room-cameras.md) §11.2)
+- **A camera is a broadcast against `-max-broadcasts`, whose default is 5.**
+  A relay at the chart's defaults holds one stream and four cameras, not the
+  eight `rooms.cameras.maxPerRoom` allows, and the fifth person's Camera
+  button says it could not connect. Raise `config.maxBroadcasts` with
+  cameras ([`self-hosting.md`](self-hosting.md) §10.1).
+- **The call bar is not always in the footer.** Below 1100 px of stage it
+  sits on the band above it (`callBarLifted`), and whatever the room draws
+  at the bottom centre or on a bottom-row tile has to clear it there: a
+  toast goes through the bar's `above` slot, tile chrome through
+  `--chrome-bottom`, which the room view raises to the lifted bar's top. No
+  component test has a layout; `e2e/cameras.mjs` measures the overlaps at
+  900 px. ([docs/93](93-room-cameras.md) §11.2)
 
 **RNNoise in the browser (R80)**
 

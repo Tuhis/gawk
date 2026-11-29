@@ -179,6 +179,44 @@ Skips cleanly (prints `SKIP` and passes) when `gawk-pubsim -h` lists no
 `room-grid.png`, `room-fit.png`, `room-focus.png`, `room-hidden.png`, `console-rooms.log`,
 `pubsim-room-{a,b}.log`.
 
+## Room cameras (R89)
+
+```sh
+(cd gawk-server && go build -o ../e2e/bin/ ./cmd/gawk-server ./cmd/gawk-camsim)
+node e2e/cameras.mjs
+```
+
+Its own script and stack (relay on its own ports, `-rooms -room-cameras`, a
+rooms file, a ban file and the admin API), with the browsers on Chromium's
+fake camera and fake screen capture: `--use-fake-ui-for-media-stream`
+answers the `getDisplayMedia` picker with a generated screen, so the
+broadcaster needs no capture source tab. Two browsers, three participants
+in the main room. About 20 seconds. CI runs it in `e2e`'s `rooms-pop` group.
+
+| Step | Assertion |
+|---|---|
+| A room created with the checkbox unticked | no Camera button and no call bar, for its creator and a guest; the `rooms` row on `/statusz` has no `camerasOn`. The checkbox starts unchecked for the next room too |
+| Camera on, camera off | the others' pages show the face live (`data-state="live"`, named by its accessible label); `/statusz` has one `kind: "camera"` broadcast with two subscribers. Off: the face goes and the broadcast is gone from `/statusz` (a camera has no grace). On a 900 px window the lifted call bar overlaps no face, no tile control and no toast, measured from the page |
+| The owner leaves | their camera broadcast is gone from `/statusz`. The third participant's `/statusz` subscriber key on the room's stream is the same one from before any camera: a stream beside a camera never re-dials |
+| A viewer that ignores its removal | `gawk-camsim`, a raw client: no view ticket is refused with 403; sessions opened with a ticket are closed with 4000 after it leaves the room and keeps them; its old ticket is refused. The camera stays on |
+| An operator kill | a broadcast-ID ban (the raw ID read from the admin API) ends the camera; its owner's page says so; the first press of Camera dismisses the line and the second is refused by the relay ("You can’t turn on a camera in this room.") |
+| A room removal | a static camera room is taken out of the rooms file: its camera is gone from `/statusz` |
+| An IP ban | a ban covering the browsers ends a camera |
+
+`e2e/cameras-assert.sh <namespace>` is the cluster tier's step (`e2e-cluster`,
+after `moderation-assert.sh`). `node cameras.mjs --hold-camera` is its
+publisher: a browser goes live against `GAWK_E2E_URL`, makes a room with
+cameras, turns its camera on and holds it. `gawk-camsim` then spreads twelve
+flows over the two pods, and the script reads each pod's `/statusz` to know
+that the pod which is not the camera's origin served some of them as an
+edge: no ticket is refused; after the viewer leaves and keeps its sessions,
+all twelve are closed with 4000 and the Room CR carries the
+`status.cameraDenied` entry that told the other pod; the old ticket is
+refused; the camera is still on. "Removed" is the end of the viewer's control
+session, the only way a participant ever goes as far as the relay is
+concerned. An IP ban cannot stand in for it there: every client arrives from
+one address through the kind port mapping.
+
 ## Gated static room (R42 D8)
 
 ```sh

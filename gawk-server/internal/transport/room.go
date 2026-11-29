@@ -155,6 +155,8 @@ func (s *Server) handleRoomNew(w http.ResponseWriter, r *http.Request) {
 		Label:        q.Get("label"),
 		CreateSecret: q.Get("create"),
 		Voice:        q.Get("voice") == "1",
+		// R89 (docs/93 D25): ignored by the registry without -room-cameras.
+		Cameras: q.Get("cameras") == "1",
 	})
 	if err != nil {
 		status, outcome := roomMintStatus(err)

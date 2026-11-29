@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/screening"
 )
@@ -31,6 +34,83 @@ type Client struct {
 	Base   string
 	Tokens Tokens
 	HTTP   *http.Client
+	// Log and Now default to slog.Default and time.Now.
+	Log *slog.Logger
+	Now func() time.Time
+
+	// noKindUntil is set while this admin is taken to predate R89's kind
+	// field (sendKind). Guarded by mu.
+	mu          sync.Mutex
+	noKindUntil time.Time
+	warned      bool
+}
+
+// kindReprobe is how long the client sends no kind after an admin refused
+// one, before it offers the kind again: an admin upgraded meanwhile then
+// gets its labels back without a sampler restart, and an old one costs one
+// doubled request per window.
+const kindReprobe = 10 * time.Minute
+
+// A gawk-admin older than R89 decodes request bodies with
+// DisallowUnknownFields, so a content flag or a sample batch carrying the
+// optional "kind" (docs/93 D23) is answered 400 there, and the flag or the
+// whole batch would be lost. For a request that carried a kind, a 400 is
+// answered by sending it once more without the kind; when that succeeds the
+// client remembers it for kindReprobe and sends without the kind meanwhile,
+// so the labels are lost against an old admin and nothing else. A retry
+// that does not help is not remembered: the body was refused for something
+// else. This is what makes D23's "upgrade in any order" true for a new
+// sampler and an old portal.
+
+func (c *Client) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// sendKind reports whether a request may carry its kind now.
+func (c *Client) sendKind() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.now().Before(c.noKindUntil)
+}
+
+// kindRefused records that this admin refused a kind and took the request
+// without it. Logged once at Warn; later windows at Debug.
+func (c *Client) kindRefused(what string) {
+	c.mu.Lock()
+	c.noKindUntil = c.now().Add(kindReprobe)
+	first := !c.warned
+	c.warned = true
+	c.mu.Unlock()
+	log := c.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	if first {
+		log.Warn("gawk-admin refused the kind field: it predates R89; sending flags and samples without it, so cameras are not labelled there",
+			"request", what, "reprobe_after", kindReprobe)
+		return
+	}
+	log.Debug("gawk-admin still refuses the kind field", "request", what)
+}
+
+// postWithKind sends a body that carries a kind, with the fallback above.
+// plain is the same body without the kind.
+func (c *Client) postWithKind(ctx context.Context, what, path string, withKind, plain any) (int, []byte, error) {
+	if !c.sendKind() {
+		return c.do(ctx, http.MethodPost, path, plain)
+	}
+	status, body, err := c.do(ctx, http.MethodPost, path, withKind)
+	if err != nil || status != http.StatusBadRequest {
+		return status, body, err
+	}
+	status2, body2, err := c.do(ctx, http.MethodPost, path, plain)
+	if err == nil && status2 >= 200 && status2 < 300 {
+		c.kindRefused(what)
+	}
+	return status2, body2, err
 }
 
 // Targets reads one shard's target list (D2, D22).
@@ -57,7 +137,18 @@ func (c *Client) Targets(ctx context.Context, shard, of int) (screening.TargetsR
 // PostFlag sends one content flag and returns gawk-admin's verdict.
 func (c *Client) PostFlag(ctx context.Context, f screening.ContentFlag) (screening.FlagResponse, error) {
 	var out screening.FlagResponse
-	status, body, err := c.do(ctx, http.MethodPost, screening.PathContentFlags, f)
+	var (
+		status int
+		body   []byte
+		err    error
+	)
+	if f.Kind != "" {
+		plain := f
+		plain.Kind = ""
+		status, body, err = c.postWithKind(ctx, "content flag", screening.PathContentFlags, f, plain)
+	} else {
+		status, body, err = c.do(ctx, http.MethodPost, screening.PathContentFlags, f)
+	}
 	if err != nil {
 		return out, err
 	}
@@ -77,7 +168,16 @@ func (c *Client) PostFlag(ctx context.Context, f screening.ContentFlag) (screeni
 
 // PostSamples sends one sample batch (D20).
 func (c *Client) PostSamples(ctx context.Context, b screening.SampleBatch) error {
-	status, body, err := c.do(ctx, http.MethodPost, screening.PathSamples, b)
+	var (
+		status int
+		body   []byte
+		err    error
+	)
+	if plain, carried := withoutKinds(b); carried {
+		status, body, err = c.postWithKind(ctx, "samples", screening.PathSamples, b, plain)
+	} else {
+		status, body, err = c.do(ctx, http.MethodPost, screening.PathSamples, b)
+	}
 	if err != nil {
 		return err
 	}
@@ -85,6 +185,28 @@ func (c *Client) PostSamples(ctx context.Context, b screening.SampleBatch) error
 		return statusError("samples", status, body)
 	}
 	return nil
+}
+
+// withoutKinds is b with no session's kind, on a copy of the sessions, and
+// whether any session had one.
+func withoutKinds(b screening.SampleBatch) (screening.SampleBatch, bool) {
+	carried := false
+	for _, s := range b.Sessions {
+		if s.Kind != "" {
+			carried = true
+			break
+		}
+	}
+	if !carried {
+		return b, false
+	}
+	plain := b
+	plain.Sessions = make([]screening.SessionSamples, len(b.Sessions))
+	copy(plain.Sessions, b.Sessions)
+	for i := range plain.Sessions {
+		plain.Sessions[i].Kind = ""
+	}
+	return plain, true
 }
 
 // do sends one request with a bearer token, retrying once with a fresh token

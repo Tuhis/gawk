@@ -1016,6 +1016,11 @@ fn handle_event(
         // and never set ROOM_CAP_VOICE, so the relay sends them neither
         // event; should one arrive, it is skipped and changes nothing.
         wire::ROOM_EVENT_VOICE_TICKET | wire::ROOM_EVENT_VOICE_ROSTER_UPDATED => return Ok(None),
+        // R89 cameras (docs/93 §7): the same. The native clients never set
+        // ROOM_CAP_CAMERA, so the relay sends them none of the three events.
+        wire::ROOM_EVENT_CAMERA_TICKET
+        | wire::ROOM_EVENT_CAMERA_ROSTER_UPDATED
+        | wire::ROOM_EVENT_CAMERA_VIEW_TICKET => return Ok(None),
         _ => return Ok(None),
     }
     let _ = ctx
@@ -1255,6 +1260,7 @@ mod tests {
                 resume_token: Box::leak(c.resume_token.to_vec().into_boxed_slice()),
                 label: Box::leak(c.label.to_owned().into_boxed_str()),
                 nickname: Box::leak(c.nickname.to_owned().into_boxed_str()),
+                camera_nonce: Box::leak(c.camera_nonce.to_vec().into_boxed_slice()),
             }
         }
         /// Kills the session with the given cause.
@@ -1913,6 +1919,93 @@ mod tests {
                 .await
                 .is_err(),
             "no resync (and no command at all) for a voice event"
+        );
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    /// R89 (docs/93 D3, §7): this client implements no cameras and never
+    /// asks for them, but a camera room must not break it. The relay never
+    /// sets ROOM_CAP_CAMERA toward a client that did not ask (the apps
+    /// released before R89 reject the bit) and never sends such a client the
+    /// camera events; since CM1 this crate's wire knows both, so this guards
+    /// against a relay bug or a future change. A RoomState with the bit is an
+    /// ordinary snapshot, and the out-of-sequence camera events, which carry
+    /// the CURRENT seq without advancing it, are skipped: no resync, no
+    /// roster change.
+    #[tokio::test]
+    async fn a_camera_room_is_joined_and_its_camera_events_skipped_without_a_resync() {
+        let (conn, mut relay) = scripted();
+        let mut h = Harness::start(join_cfg(), vec![Ok(conn)]);
+        let hello = wire::parse_room_hello(&relay.next().await)
+            .unwrap()
+            .want_caps;
+        assert_eq!(
+            hello & wire::ROOM_CAP_CAMERA,
+            0,
+            "a native client never asks for cameras"
+        );
+        relay.send_state(&wire::RoomState {
+            caps: wire::ROOM_CAP_CAMERA,
+            ..snapshot(10, vec![])
+        });
+        match h.event().await {
+            EngineEvent::RoomState(s) => {
+                assert_eq!(s.code, "lan-party");
+                assert!(s.attach_ok);
+            }
+            other => panic!("{other:?}"),
+        }
+        relay.send_event(&wire::RoomEvent {
+            seq: 10,
+            kind: wire::ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+            cameras: vec![wire::RoomCamera {
+                participant_id: 9,
+                broadcast_id: "K7XQ2M".into(),
+                live: true,
+            }],
+            stream_owners: vec![wire::RoomStreamOwner {
+                broadcast_id: "ABCDEF".into(),
+                participant_id: 7,
+            }],
+            ..wire::RoomEvent::default()
+        });
+        relay.send_event(&wire::RoomEvent {
+            seq: 10,
+            kind: wire::ROOM_EVENT_CAMERA_TICKET,
+            camera_nonce: &[0xc0; wire::CAMERA_NONCE_SIZE],
+            camera_ticket: &[0xaa, 0xbb],
+            ..wire::RoomEvent::default()
+        });
+        relay.send_event(&wire::RoomEvent {
+            seq: 10,
+            kind: wire::ROOM_EVENT_CAMERA_VIEW_TICKET,
+            camera_view_ttl_millis: 60_000,
+            camera_view_ticket: &[0xcc, 0xdd],
+            ..wire::RoomEvent::default()
+        });
+        // The next delta is 11: in sequence, so no camera event moved the
+        // seq, and the first state we hear is this one (the camera events
+        // produced none).
+        relay.send_event(&wire::RoomEvent {
+            seq: 11,
+            kind: wire::ROOM_EVENT_PARTICIPANT_JOINED,
+            participant: wire::RoomParticipant {
+                id: 9,
+                nickname: "Mika",
+                ..wire::RoomParticipant::default()
+            },
+            ..wire::RoomEvent::default()
+        });
+        match h.event().await {
+            EngineEvent::RoomState(s) => assert_eq!(s.participants, 1),
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), relay.from_client.recv())
+                .await
+                .is_err(),
+            "no resync (and no command at all) for a camera event"
         );
         h.stop.send(true).unwrap();
         let _ = h.task.await;

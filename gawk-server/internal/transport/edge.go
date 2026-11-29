@@ -622,7 +622,10 @@ func (es *edgeSession) run() {
 		pub := es.held
 		es.held = nil
 		if pub == nil {
-			_, pub, err = es.m.registry.EdgePublish(es.id)
+			// R89 (docs/93 §5.2 step 5): the Lease this pull just resolved
+			// says whether the broadcast is a room camera. The hub is marked
+			// as it is created, so no viewer reaches it unticketed.
+			_, pub, err = es.m.registry.EdgePublishCamera(es.id, origin.CameraRoom)
 		}
 		if err != nil {
 			up.Close()

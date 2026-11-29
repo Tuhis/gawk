@@ -34,6 +34,8 @@ flowchart LR
 | `GET /healthz` | Liveness |
 | `GET /statusz` | JSON stats: subscribers, frames/datagrams relayed, drops, cached keyframe, per-subscriber detail. On this public port the document is up to one second old; the `-metrics-addr` mirror is always current |
 | `CONNECT /internal/voice/{code}` | R79 room voice: gawk-mumble-bridge's session link to the room's home ([`../docs/80`](../docs/80-mumble-bridge.md) §11.3). Registered only with `-rooms` and the voice knobs set; PSK-gated, never exposed publicly |
+| `CONNECT /publish?camera=<ticket>`, `/subscribe/{id}?camera=<ticket>` | R89 cameras in a room ([`../docs/93`](../docs/93-room-cameras.md) §5.2): a participant's camera is published with a ticket from its room instead of `-publish-secret`, and watched only with a view ticket of that room; every refusal is a `403` before the upgrade. Only with `-room-cameras`; without it the parameter means nothing |
+| `POST /internal/roomcamera/{code}`, `POST /internal/camera` | R89: pod-to-pod camera calls in cluster mode (consume a publish ticket's nonce on the room's home; confirm or end a camera on the pod that holds it). Registered only with `-room-cameras`; PSK-gated, never exposed publicly |
 | `CONNECT /pop/link`, `/pop/addr`, `/pop/publish/{id}`, `/pop/subscribe/{id}` | PoP relays' link and legs ([`../docs/76`](../docs/76-pop-relays.md) §9). Registered only with `-pops`; credential-gated |
 
 A separate plain-TCP **ops endpoint** serves `GET /metrics` (Prometheus),
@@ -49,7 +51,9 @@ Two credential-gated surfaces ride the same listener and do not exist at all
 issuer; [`../docs/42`](../docs/42-admin-moderation-portal.md) §4.5), and
 R40's `GET /internal/screening/broadcasts/{id}/keyframe` for `gawk-sampler`
 (`-screening-token`, a different token by rule;
-[`../docs/71`](../docs/71-content-flagging.md) §9.2). `-screening-notice`
+[`../docs/71`](../docs/71-content-flagging.md) §9.2). Its response says
+`X-Gawk-Kind: camera` for a room camera (R89) and has no such header for a
+stream. `-screening-notice`
 tells every broadcaster the server screens streams. Both are described in
 [`docs/flags.md`](docs/flags.md).
 

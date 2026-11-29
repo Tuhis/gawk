@@ -20,8 +20,8 @@ func TestBroadcastEventsCarryThePop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.busStalled(id, true)
-	r.busStalled(id, false)
+	r.busStalled(id, "", true)
+	r.busStalled(id, "", false)
 	r.PumpViewerCounts(time.Now())
 	pub.Close()
 	if !r.expireBroadcast(id, func(*broadcastHub) bool { return true }) {

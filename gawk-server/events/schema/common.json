@@ -66,6 +66,13 @@
       ],
       "description": "Which side of the relay cascade the publishing pod plays for the broadcast."
     },
+    "broadcastKind": {
+      "type": "string",
+      "enum": [
+        "camera"
+      ],
+      "description": "What the broadcast is, when it is not a stream: `camera` for a participant's camera in a room (R89, docs/93 D12). Absent for a stream, which is every broadcast a relay older than R89 publishes. A consumer that announces streams should skip an event that carries `camera`, and treat a value it does not know as not a stream."
+    },
     "enforcement": {
       "type": "string",
       "enum": [

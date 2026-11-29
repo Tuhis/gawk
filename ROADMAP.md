@@ -106,7 +106,7 @@ feature set exists).
 | R86 | [Choose which streams to watch in a room](#r86--choose-which-streams-to-watch-in-a-room) | 🔧 **implemented 2026-11-19** (VS1–VS3; owner decision OD1 the same day: of five designs mocked on a design canvas, visibility as its own control), open: VS4, the owner pass — the room footer's segment keeps the layouts (Grid · Fit · Focus) and a new pill beside it says what is shown: **All streams**, **Choose** (a checkbox per stream) or **None**, the old Hide videos (a broadcaster's Preview only). An unticked stream has no tile and no media session, new streams arrive shown, numbers keep the room's order, `Shift`+`1`–`4` hide or show a stream, and the choice is remembered per room on the device; a stored `hidden` mode loads as None. Verified on a real relay by the e2e rooms pass: one stream hidden reads 0 subscribers on `/statusz` while the other keeps its own. Web app only: no relay, wire or iOS change ([docs/90](docs/90-room-stream-visibility.md)) |
 | R87 | [Striped deep-buffer delivery](#r87--striped-deep-buffer-delivery) | 🔧 **implemented 2026-11-20** (SG1–SG4; owner decision OD1 the same day: build ahead of SG0's field half), open: SG0's field run and SG5, the owner pass on the owner's mobile path — a *Most stable* viewer whose one connection can't carry the stream now spreads whole GOPs over the primary and up to three R30 legs: GOP *k* goes to connection `fmix32(keyframe frameID) mod N`, each connection runs its own ring cursor, the client reorders GOPs against the playout deadline, and Auto engages only on measured undersupply and keeps a wider step only if it raised goodput 20 %. Measured first (SG0, lab): at 40 ms one deep-buffer connection gets 8.4 Mbit/s at 0.5 % random loss and 6.0 at 1 % against a 10.7 Mbit/s 1080p60 stream, every added connection adds its own share, Firefox matches quic-go's client, and a full link instead stays flat while its RTT climbs 4–5×; the field case's two concurrent connections each held 5.05 Mbit/s through the owner's VPN. Also: per-connection RTT and loss on `/statusz`, a latent DVR pacer wedge on keyframes larger than its burst, and `resilient-undersupply`, which fired on every deep-buffer viewer, fixed beside a new `per-connection-ceiling` rule ([docs/91](docs/91-striped-dvr.md)) |
 | R88 | [Real client addresses for bridged Mumble users](#r88--real-client-addresses-for-bridged-mumble-users) | 🔧 **implemented 2026-11-26** (PX1–PX5; designed the same day from the PX0 spike on real murmur 1.6.1001, owner decisions OD1–OD9 2026-11-25/26), the reference deployment's rollout a separate task (OD7) — murmur sees every bridged web user at its bridge pod's address, so a Mumble ban of one web user bans everyone on that pod and autoban counts a pod as one client. A new default-off `gawk-mmproxy` (eighth Go module, image only, no chart) runs in murmur's pod: the bridge sends it a standard PROXY v2 header with the browser's address, and it dials murmur over loopback from that address (`IP_TRANSPARENT` with only `CAP_NET_RAW`; the loopback policy routes from an init container with `CAP_NET_ADMIN`). Trust is a NetworkPolicy, and the bridge fails closed with 4016. Measured: murmur logs, bans and autobans the spoofed address; a native client on the same address works beside it, UDP included; IPv6 and a murmur restart work; about 0.06 ms added; murmur rejects a banned address with a TCP reset, so the proxy passes resets on and closes with a FIN when murmur is down, or the two would look alike ([docs/92](docs/92-mumble-real-client-addresses.md)) |
-| R89 | [Cameras in a room](#r89--cameras-in-a-room) | 🔧 designed 2026-11-27 (owner decisions OD1–OD22, on a design canvas; revised 2026-11-29: cameras are chosen per room at creation), not started (CM0–CM9); **CM0, a measurement spike, gates the rest** ([docs/93](docs/93-room-cameras.md)) |
+| R89 | [Cameras in a room](#r89--cameras-in-a-room) | 🔧 designed 2026-11-27 (owner decisions OD1–OD22, on a design canvas; revised 2026-11-29: cameras are chosen per room at creation), CM1 to CM8 built on the `r89-room-cameras` branch (CM7 without its calibration on faces; CM8's e2e steps pass on one relay and on a two-pod kind cluster, and its first run found four defects, fixed: docs/93 §11.2); the post-build review's findings fixed on the branch, in the relay, the app and the sampler; **CM0 ran 2026-11-29 on the build host**, headless Chromium only (click → first face, the camera's encode settings and its encode → draw path, two encoders in one tab, WebTransport sessions per page, the receive cost of up to four faces): nothing it measured contradicts D5, D8 or D10, and lip sync against voice, phones, Firefox and Safari, picture quality, a mobile network, eight faces and echo are not measured (docs/93 §11.0); CM9, the owner pass, is next ([docs/93](docs/93-room-cameras.md)) |
 | R90 | [Room voice playout that conceals](#r90--room-voice-playout-that-conceals) | 🔧 **implemented 2026-11-28** (VO0–VO4; owner decision OD1 the same day), open: VO5, the owner's pass by ear — one speaker whose packets arrive in clumps (40–90 ms late, peaks of 160, no loss) broke up in the browser and not in the Mumble app. Voice now plays through an AudioWorklet that buffers Opus packets per speaker, decodes each with libopus (a second wasm built from pinned source, `gawk-app/opus/`) when its turn comes, conceals late and lost packets with Opus PLC, learns each speaker's recurring lateness and takes delay back out a pitch period at a time. The WebCodecs path stays as the fallback, with more headroom, pauses kept and declicked dropouts. Measured on the captured timings: 4 cuts in 99 s become none, with 4 concealments of 10–40 ms at about the same delay ([docs/94](docs/94-voice-playout.md)) |
 
 ---
@@ -5969,10 +5969,30 @@ are out of scope.
 
 **Acceptance**: docs/93 §1 (milestone) and §9 (per chunk).
 
-**Status**: 🔧 designed 2026-11-27, not started. CM0 measures lip sync
-against room voice, the receive cost of several cameras beside streams,
-and two encoders in one tab, with the shipping stacks, before the
-bitrate and the caps in the doc are final.
+**Status**: 🔧 CM1 to CM8 built on the `r89-room-cameras` branch, not
+merged. The post-build review's findings are fixed on the branch, in the
+relay (a camera denial kept for its whole time, the camera ticket key
+never derived from the publish secret, a reclaim refused from the Lease,
+a refused camera's hub removed, 4014 and 4000 to camera viewers when they
+apply) and in the app (a camera's 4000 blocks only that camera, no redial
+with a used ticket, the current terms before the first camera, the
+camera controller built only in a camera room, among others), and the
+sampler resends a flag without its kind to an older `gawk-admin`.
+
+CM0 ran on 2026-11-29 on the build host, after the build (docs/93 OD24),
+in headless Chromium with software codecs and a synthetic camera
+(`e2e/measure/`, docs/93 §11.0). It measured click → first face on
+another viewer (about 120 ms on one relay), the camera's encode settings
+against D5 (1280×720, 30 fps, about 1.2 Mbit/s, as asked), the camera's
+encode → draw path through the relay, a screen and a camera encoder in
+one tab (the camera cost the screen's encoder nothing measurable),
+WebTransport sessions in one page (no limit up to 256), and the receive
+cost of up to four faces beside a stream. Nothing it measured contradicts
+D5, D8 or D10. Not measured: lip sync against voice, phones, Firefox and
+Safari, picture quality, a mobile network, eight faces (the host could
+not feed them validly), cluster-mode toggle cost and echo. Those are the
+rows that decide the milestone, and they fall to CM9, the owner pass,
+which is next.
 
 ---
 

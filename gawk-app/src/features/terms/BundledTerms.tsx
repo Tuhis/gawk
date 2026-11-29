@@ -26,7 +26,8 @@ export function BundledTerms() {
         this self-hosted streaming service (the &ldquo;<strong>Service</strong>&rdquo;), which is
         operated by <strong>{operator}</strong> (the &ldquo;<strong>Operator</strong>&rdquo;). The
         Service lets a broadcaster share their screen and lets viewers watch it in a web browser by
-        entering a join code. The Service uses no accounts and no login.{' '}
+        entering a join code. In a room that has cameras, it also lets the people in the room show
+        their camera to one another. The Service uses no accounts and no login.{' '}
         <strong>
           By using the Service — as a broadcaster or as a viewer — you agree to these Terms. If you
           do not agree, do not use the Service.
@@ -62,16 +63,29 @@ export function BundledTerms() {
         responsible for deciding with whom you share a join code and for the consequences of sharing
         it.
       </p>
+      <p>
+        A room may be created with cameras. In such a room a person may turn their camera on, and{' '}
+        <strong>everyone who is in the room can then see it</strong>, for as long as it is on and
+        they are in the room. A camera has no join code of its own and cannot be watched from
+        outside its room; the room&rsquo;s link or code is what lets a person in. Turning a camera
+        on is always your own choice, each time, and you can turn it off at any time.
+      </p>
 
       <h2>4. Your content and your responsibility for it.</h2>
       <p>
-        As a broadcaster, you are{' '}
+        As a broadcaster, or as a person who turns a camera on in a room, you are{' '}
         <strong>solely and fully responsible for everything you transmit through the Service</strong>{' '}
-        — your screen, applications, audio, and anything visible or audible within them (your
-        &ldquo;<strong>Content</strong>&rdquo;). You represent and warrant that you have all rights,
+        — your screen, applications, camera picture, audio, and anything visible or audible within
+        them (your &ldquo;<strong>Content</strong>&rdquo;). You represent and warrant that you have all rights,
         licenses, and permissions necessary to transmit your Content and to allow it to be viewed by
         those who hold the join code, and that your Content does not infringe or violate the rights
         of any third party.
+      </p>
+      <p>
+        A camera shows people and the place they are in. If you turn a camera on, you are
+        responsible for everyone and everything in its view, and you confirm that{' '}
+        <strong>every other person who can be seen or heard has agreed to it</strong>. Do not point
+        a camera at anyone who has not.
       </p>
 
       <h2>5. Lawful use.</h2>
@@ -121,8 +135,14 @@ export function BundledTerms() {
         The Operator may use <strong>automated screening</strong> of broadcasts. Where it does,
         software looks at a still frame of each live broadcast every few seconds and scores it for
         explicit sexual content; a broadcast that scores high for a sustained period is flagged to
-        the Operator, who may join it to look and may end it or block it under this Section. The
-        frames are examined in memory and discarded; only the scores and the time are kept. A
+        the Operator, who may join it to look and may end it or block it under this Section.{' '}
+        <strong>
+          Cameras are screened in the same way as screens: a camera that is on in a room is a live
+          broadcast for this purpose, sampled as often and judged by the same rules.
+        </strong>{' '}
+        To look at a flagged camera the Operator joins the room it is in. The software was tuned
+        on screens, not on faces, so a camera may be flagged when nothing is wrong. The frames are
+        examined in memory and discarded; only the scores and the time are kept. A
         server that screens says so in the apps&rsquo; server lists, as &ldquo;Content
         screening&rdquo;. An automated score is not a finding: a person decides what happens to a
         flagged broadcast.
@@ -132,7 +152,9 @@ export function BundledTerms() {
       <p>
         <em>As the Service is currently operated,</em> it relays broadcast media in real time and{' '}
         <strong>does not persistently record or store broadcast media</strong>; any technical caches
-        used to relay a stream are short-lived, held only in memory, and not retained.{' '}
+        used to relay a stream are short-lived, held only in memory, and not retained. That
+        includes camera pictures: a camera is relayed to the people in its room and to the
+        screening described in Section 6, and to nobody and nowhere else.{' '}
         <strong>
           This paragraph describes present operation only. It is not a warranty and not a commitment
           against change
@@ -140,7 +162,8 @@ export function BundledTerms() {
         , and it does not limit the rights the Operator reserves in Section 6. The Service may
         process limited technical data necessary to operate it (for example, join codes and network
         connection information such as IP addresses, which may appear transiently in operational
-        logs). To the extent any such data is personal data, it is processed only to provide and
+        logs). A camera picture of a person is personal data while it is being relayed. To the
+        extent any such data is personal data, it is processed only to provide and
         protect the Service; questions about personal data may be directed to the contact in Section
         13.
       </p>

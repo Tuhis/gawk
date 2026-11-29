@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -161,5 +162,139 @@ func TestClient(t *testing.T) {
 	c.Tokens = &staticTokens{tokens: []string{"bad"}}
 	if _, err := c.Targets(ctx, 1, 2); err == nil {
 		t.Fatal("401 twice succeeded")
+	}
+}
+
+// hasKey reports whether a decoded JSON value has key at any depth.
+func hasKey(v any, key string) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if k == key || hasKey(e, key) {
+				return true
+			}
+		}
+	case []any:
+		for _, e := range x {
+			if hasKey(e, key) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// docs/93 D23's "upgrade in any order": a gawk-admin older than R89 decodes
+// with DisallowUnknownFields and answers a body carrying "kind" with 400.
+// The sampler then resends once without it, so the flag and the batch are
+// not lost, remembers that this admin wants no kind for a while (no doubled
+// requests), and asks again with the kind once that while has passed.
+func TestClientDropsTheKindForAnAdminOlderThanR89(t *testing.T) {
+	var (
+		withKind, without atomic.Int32
+		flags             []screening.ContentFlag
+		upgraded          atomic.Bool
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var raw any
+		body, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(body, &raw); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if hasKey(raw, "kind") {
+			withKind.Add(1)
+			if !upgraded.Load() {
+				// What decodeJSON's DisallowUnknownFields makes of it.
+				w.WriteHeader(http.StatusBadRequest)
+				w.Write([]byte(`{"error":{"code":"bad_request","message":"invalid JSON body: json: unknown field \"kind\""}}`))
+				return
+			}
+		} else {
+			without.Add(1)
+		}
+		switch r.URL.Path {
+		case screening.PathContentFlags:
+			var f screening.ContentFlag
+			json.Unmarshal(body, &f)
+			flags = append(flags, f)
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(screening.FlagResponse{Status: screening.FlagStatusRaised, FlagID: 7})
+		case screening.PathSamples:
+			w.Write([]byte(`{"stored":1}`))
+		}
+	}))
+	defer srv.Close()
+	now := time.Unix(1_000_000, 0)
+	c := &Client{Base: srv.URL, Tokens: &staticTokens{tokens: []string{"good"}}, HTTP: srv.Client(), Now: func() time.Time { return now }}
+	ctx := context.Background()
+	camera := screening.ContentFlag{Schema: screening.SchemaContentFlag, BroadcastID: "ABC234", Mode: screening.ModeFlag, Kind: screening.KindCamera}
+
+	// The first camera flag: refused with the kind, delivered without it.
+	if resp, err := c.PostFlag(ctx, camera); err != nil || resp.FlagID != 7 {
+		t.Fatalf("PostFlag to an older admin = %+v, %v", resp, err)
+	}
+	if withKind.Load() != 1 || without.Load() != 1 || len(flags) != 1 || flags[0].BroadcastID != "ABC234" {
+		t.Fatalf("with kind %d, without %d, flags %+v", withKind.Load(), without.Load(), flags)
+	}
+	// From then on, no doubled request: a batch with a camera session goes
+	// without the kind at once, and so does the next flag.
+	batch := screening.SampleBatch{Sessions: []screening.SessionSamples{{Kind: screening.KindCamera}, {}}}
+	if err := c.PostSamples(ctx, batch); err != nil {
+		t.Fatalf("PostSamples to an older admin: %v", err)
+	}
+	if batch.Sessions[0].Kind != screening.KindCamera {
+		t.Fatal("the caller's batch was changed")
+	}
+	if _, err := c.PostFlag(ctx, camera); err != nil {
+		t.Fatal(err)
+	}
+	if withKind.Load() != 1 || without.Load() != 3 {
+		t.Fatalf("after the downgrade: with kind %d, without %d, want 1 and 3", withKind.Load(), without.Load())
+	}
+	// A stream's flag never carried a kind, and is unaffected either way.
+	if _, err := c.PostFlag(ctx, screening.ContentFlag{BroadcastID: "STREAM", Mode: screening.ModeFlag}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Later, the admin has been upgraded: the next request asks again with
+	// the kind, and it sticks.
+	upgraded.Store(true)
+	now = now.Add(kindReprobe + time.Second)
+	if _, err := c.PostFlag(ctx, camera); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PostSamples(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	if withKind.Load() != 3 {
+		t.Fatalf("after the re-probe: with kind %d, want 3", withKind.Load())
+	}
+	if got := flags[len(flags)-1]; got.Kind != screening.KindCamera {
+		t.Fatalf("the upgraded admin got %+v, without the kind", got)
+	}
+}
+
+// A 400 that is not about the kind is not retried forever, nor remembered:
+// a body the admin refuses without the kind too is the caller's error.
+func TestClientKindRetryIsOnceAndOnlySticksWhenItHelps(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(`{"error":{"code":"bad_request","message":"mode is required"}}`))
+	}))
+	defer srv.Close()
+	c := &Client{Base: srv.URL, Tokens: &staticTokens{tokens: []string{"good"}}, HTTP: srv.Client()}
+	ctx := context.Background()
+	camera := screening.ContentFlag{BroadcastID: "ABC234", Kind: screening.KindCamera}
+	if _, err := c.PostFlag(ctx, camera); err == nil {
+		t.Fatal("a refused flag succeeded")
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("calls = %d, want the request and one retry", calls.Load())
+	}
+	if _, err := c.PostFlag(ctx, camera); err == nil || calls.Load() != 4 {
+		t.Fatalf("second flag: err %v, calls %d: a retry that did not help must not be remembered", err, calls.Load())
 	}
 }

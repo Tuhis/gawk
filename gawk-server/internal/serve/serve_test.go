@@ -103,6 +103,9 @@ func TestRoomOptionsCarryAllKnobs(t *testing.T) {
 		VoiceTicketSecret:    "0123456789abcdef",
 		VoiceMaxRooms:        6,
 		VoiceMaxUsersPerRoom: 13,
+		// R89 (docs/93 D8): the camera knobs the registry consumes.
+		RoomCameras:    true,
+		MaxRoomCameras: 17,
 	}
 	want := roomsrv.Options{
 		EmptyGrace:      77 * time.Second,
@@ -117,6 +120,7 @@ func TestRoomOptionsCarryAllKnobs(t *testing.T) {
 			MaxRooms:        6,
 			MaxUsersPerRoom: 13,
 		},
+		Cameras: roomsrv.CameraOptions{Enabled: true, MaxPerRoom: 17},
 	}
 	if got := roomOptions(cfg); !reflect.DeepEqual(got, want) {
 		t.Errorf("roomOptions(cfg) = %+v, want %+v", got, want)

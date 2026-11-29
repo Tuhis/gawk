@@ -106,6 +106,12 @@ type Options struct {
 	// transport's keeper homes it "when its CR appears". Optional; must
 	// not block.
 	OnStaticVoiceRoom func(code string)
+	// OnRoomObserved fires for every Room CR the informer delivers, on
+	// every pod, and with deleted set when one goes (R89, docs/93 §5.2):
+	// the transport ends the camera sessions a pod holds for a room that
+	// ended, moved, turned cameras off or denied a participant. Optional;
+	// must not block.
+	OnRoomObserved func(r *rooms.Room, deleted bool)
 
 	// Test seams. Zero values mean production defaults.
 	LeaseDuration   time.Duration
@@ -361,6 +367,15 @@ func (s *Store) Resolve(code string) (Home, bool) {
 	return s.homeOf(r), true
 }
 
+// heldLease is the record of the lease this pod holds on the room, nil when
+// it holds none. Every claim makes a new record, so two reads returning the
+// same one mean the room was not lost or taken again in between.
+func (s *Store) heldLease(norm string) *heldLease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held[norm]
+}
+
 // Holding reports whether this pod holds the room's lease and at which
 // generation — the /internal/room 404 (not home) vs 409 (stale generation)
 // split, the twin of cluster.OriginGeneration.
@@ -564,6 +579,127 @@ func (s *Store) AttachmentsChanged(code string, list []rooms.Attachment) {
 	}
 }
 
+// Addr is this pod's dialable internal address, as its leases advertise it.
+func (s *Store) Addr() string { return s.opts.AdvertiseAddr }
+
+// maxCameraDenials bounds status.cameraDenied (the CRD's maxItems). Entries
+// live for one view-ticket lifetime, so a room would need this many
+// departures inside a minute to reach it. At the cap the entry that lapses
+// soonest goes: it is the one whose loss reopens the least.
+const maxCameraDenials = 256
+
+// The first wait between tries of a refused denial write, doubled up to the
+// max. A var so tests need not wait.
+var cameraDenyBackoff = 250 * time.Millisecond
+
+const cameraDenyBackoffMax = 4 * time.Second
+
+// DenyCameraViewer records that every pod must refuse participant's camera
+// view tickets from home generation until until, and close the camera
+// viewer sessions they hold (R89, docs/93 D22). The write is the
+// instruction: each pod's informer delivers it (OnRoomObserved), and a pod
+// that starts later reads it from its informer's first list. Entries whose
+// time has passed, or that belong to an earlier generation, are dropped on
+// the way. Only the home at that generation writes (patchStatus's fence); a
+// home that lost the room has nothing to deny, since the new generation
+// refuses every ticket of the old one.
+//
+// Until is rounded up to the next whole second: the CR stores it at whole
+// seconds (metav1.Time), and a truncated entry would lapse up to a second
+// before the last ticket it covers. A participant denied twice keeps the
+// later of the two times.
+func (s *Store) DenyCameraViewer(code string, generation int64, participant uint16, until time.Time) {
+	if t := until.Truncate(time.Second); t.Before(until) {
+		until = t.Add(time.Second)
+	}
+	norm, nerr := rooms.NormalizeCode(code)
+	if nerr != nil {
+		return
+	}
+	lease := s.heldLease(norm)
+	if lease == nil || lease.generation != generation {
+		return
+	}
+	evicted := 0
+	write := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		// The denial belongs to the lease it was made under. A pod that
+		// lost the room and took it again holds another one, and this
+		// patch, which keeps only its own generation's entries, would
+		// wipe the list of the generation that is live now; the newer
+		// generation already refuses every ticket of this one. The
+		// lease record is compared, not only its number: a CR deleted
+		// and created again starts at generation 1 again, with
+		// participant IDs from 1 again.
+		if s.heldLease(norm) != lease {
+			return errLost
+		}
+		return s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+			// The same fence for a conflict retry inside patchStatus,
+			// against the lease just read.
+			evicted = 0
+			if st.Lease == nil || st.Lease.Generation != generation {
+				return
+			}
+			now := s.now()
+			entry := rooms.CameraDenial{Generation: generation, Participant: int(participant), Until: metav1.NewTime(until)}
+			kept := st.CameraDenied[:0:0]
+			for _, d := range st.CameraDenied {
+				if d.Generation != generation || !now.Before(d.Until.Time) {
+					continue
+				}
+				if d.Participant == int(participant) {
+					if d.Until.After(entry.Until.Time) {
+						entry.Until = d.Until
+					}
+					continue
+				}
+				kept = append(kept, d)
+			}
+			kept = append(kept, entry)
+			for len(kept) > maxCameraDenials {
+				soonest := 0
+				for i := range kept {
+					if kept[i].Until.Before(&kept[soonest].Until) {
+						soonest = i
+					}
+				}
+				kept = append(kept[:soonest], kept[soonest+1:]...)
+				evicted++
+			}
+			st.CameraDenied = kept
+		})
+	}
+	// A denial the API server refuses for a moment is tried again: it is
+	// the only thing that closes this participant's sessions on the other
+	// pods, and nothing re-checks them later. It stops when the write
+	// lands, when this pod is no longer the home or the room is gone (both
+	// end the sessions by themselves), or when the denial's time passes.
+	var err error
+	for wait := cameraDenyBackoff; ; wait = min(2*wait, cameraDenyBackoffMax) {
+		err = write()
+		if err == nil || errors.Is(err, errLost) || errors.Is(err, ErrNotFound) || !s.now().Before(until) {
+			break
+		}
+		s.opts.Log.Warn("camera denial write failed, retrying", "room_key", s.opts.Obfuscate(code), "err", err)
+		time.Sleep(wait)
+		if !s.now().Before(until) {
+			break
+		}
+	}
+	if err != nil && !errors.Is(err, errLost) && !errors.Is(err, ErrNotFound) {
+		s.opts.Log.Warn("camera denial write failed", "room_key", s.opts.Obfuscate(code), "err", err)
+		return
+	}
+	if err == nil && evicted > 0 {
+		// Every entry kept was live (expired ones went above), so each
+		// eviction reopens a participant's tickets early.
+		s.opts.Log.Warn("camera deny-list full: live entries evicted", "room_key", s.opts.Obfuscate(code),
+			"evicted", evicted, "cap", maxCameraDenials)
+	}
+}
+
 // patchStatus applies fn to the CR's status under the generation fence: a
 // pod that no longer holds the lease at the generation it believes writes
 // nothing (errLost). Conflicts are retried from a fresh Get.
@@ -712,7 +848,7 @@ func (s *Store) adopt(ctx context.Context, code string, voiceOnly bool) error {
 func (s *Store) staticDef(ctx context.Context, r *rooms.Room) (roomsrv.StaticRoom, error) {
 	def := roomsrv.StaticRoom{Code: r.Name, DisplayCode: r.Spec.DisplayCode, DisplayName: r.Spec.DisplayName,
 		MaxBroadcasts: r.Spec.MaxBroadcasts, MaxParticipants: r.Spec.MaxParticipants, Pop: r.Spec.Pop,
-		Mumble: r.Spec.Integrations.Mumble}
+		Mumble: r.Spec.Integrations.Mumble, Cameras: r.Spec.Cameras}
 	if r.Spec.Kind == rooms.KindDynamic || r.Spec.AttachSecretRef == nil {
 		return def, nil
 	}
@@ -960,6 +1096,9 @@ func (s *Store) observe(oldObj, obj any) {
 		s.opts.Log.Warn("room CR ignored", "err", err)
 		return
 	}
+	if s.opts.OnRoomObserved != nil {
+		s.opts.OnRoomObserved(r, false)
+	}
 	specChanged := false
 	if oldObj != nil {
 		if old, err := roomFrom(oldObj); err == nil {
@@ -1016,6 +1155,9 @@ func (s *Store) observeDelete(obj any) {
 	s.mu.Unlock()
 	if h != nil {
 		h.cancel()
+	}
+	if s.opts.OnRoomObserved != nil {
+		s.opts.OnRoomObserved(r, true)
 	}
 	s.opts.Registry.EndRoom(r.Name, wire.RoomEndReasonOperator)
 }

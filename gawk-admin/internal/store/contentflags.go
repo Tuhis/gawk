@@ -116,6 +116,9 @@ type ContentFlag struct {
 	// episode mute's end moves to the clear that ended it.
 	MutedUntil *time.Time
 	MuteScope  string
+	// Kind is screening.KindCamera for a room camera's flag and "" for a
+	// stream's (R89, docs/93 D23). A label only: no rule here reads it (OD18).
+	Kind string
 }
 
 // Unresolved reports whether the flag is open or acknowledged.
@@ -137,7 +140,7 @@ func (f ContentFlag) Signal(now time.Time, staleAfter time.Duration) string {
 const flagColumns = `id, mode, state, resolution, resolution_reason, broadcast_id, broadcast_key,
 	publisher_epoch, sampler_id, raised_at, updated_at, last_post_at, acknowledged_at, acknowledged_by,
 	resolved_at, resolved_by, peak_score, reminders, last_reminded_at, body,
-	trips, cleared_at, returned_after_review, muted_until, mute_scope`
+	trips, cleared_at, returned_after_review, muted_until, mute_scope, kind`
 
 func scanFlag(row pgx.Row) (ContentFlag, error) {
 	var (
@@ -148,7 +151,7 @@ func scanFlag(row pgx.Row) (ContentFlag, error) {
 	if err := row.Scan(&f.ID, &f.Mode, &f.State, &resolution, &reason, &f.BroadcastID, &key,
 		&f.PublisherEpoch, &f.SamplerID, &f.RaisedAt, &f.UpdatedAt, &f.LastPostAt, &f.AcknowledgedAt, &ackBy,
 		&f.ResolvedAt, &resolvedBy, &f.PeakScore, &f.Reminders, &f.LastRemindedAt, &body,
-		&f.Trips, &f.ClearedAt, &f.ReturnedAfterReview, &f.MutedUntil, &muteScope); err != nil {
+		&f.Trips, &f.ClearedAt, &f.ReturnedAfterReview, &f.MutedUntil, &muteScope, &f.Kind); err != nil {
 		return ContentFlag{}, err
 	}
 	f.Resolution, f.ResolutionReason = derefString(resolution), derefString(reason)
@@ -346,10 +349,10 @@ func insertFlag(ctx context.Context, tx pgx.Tx, p FlagPost, now time.Time, retur
 	}
 	row := tx.QueryRow(ctx, `INSERT INTO content_flags
 		(mode, state, broadcast_id, broadcast_key, publisher_epoch, sampler_id, raised_at, updated_at, last_post_at, peak_score, body,
-		 returned_after_review)
-		VALUES ($1,'open',$2,$3,$4,$5,$6,$6,$6,$7,$8,$9) RETURNING `+flagColumns,
+		 returned_after_review, kind)
+		VALUES ($1,'open',$2,$3,$4,$5,$6,$6,$6,$7,$8,$9,$10) RETURNING `+flagColumns,
 		p.Body.Mode, p.Body.BroadcastID, nullString(p.BroadcastKey), p.Body.PublisherEpoch, p.Body.SamplerID, now,
-		p.Body.Scores.Max, body, returned)
+		p.Body.Scores.Max, body, returned, p.Body.Kind)
 	return scanFlag(row)
 }
 
@@ -363,9 +366,10 @@ func updateFlag(ctx context.Context, tx pgx.Tx, id int64, p FlagPost, now time.T
 	row := tx.QueryRow(ctx, `UPDATE content_flags SET
 		updated_at = $2, last_post_at = $2, sampler_id = $3, peak_score = GREATEST(peak_score, $4), body = $5,
 		broadcast_key = COALESCE(broadcast_key, $6),
-		trips = trips + CASE WHEN $7 THEN 1 ELSE 0 END, cleared_at = NULL
+		trips = trips + CASE WHEN $7 THEN 1 ELSE 0 END, cleared_at = NULL,
+		kind = CASE WHEN $8 <> '' THEN $8 ELSE kind END
 		WHERE id = $1 RETURNING `+flagColumns,
-		id, now, p.Body.SamplerID, p.Body.Scores.Max, body, nullString(p.BroadcastKey), rejoin)
+		id, now, p.Body.SamplerID, p.Body.Scores.Max, body, nullString(p.BroadcastKey), rejoin, p.Body.Kind)
 	return scanFlag(row)
 }
 
@@ -443,7 +447,7 @@ func (s *Store) resolveFlagTx(ctx context.Context, tx pgx.Tx, f ContentFlag, res
 	if out.Mode != screening.ModeFlag {
 		return out, true, nil
 	}
-	payload := flagPayload(out, SummarizeContentFlagResolved(out.BroadcastID, resolution, reason, actor), map[string]any{
+	payload := flagPayload(out, SummarizeContentFlagResolved(out.BroadcastID, out.Kind, resolution, reason, actor), map[string]any{
 		PayloadResolution: resolution,
 	})
 	if reason != "" {
@@ -466,10 +470,10 @@ func (s *Store) appendFlagRaisedTx(ctx context.Context, tx pgx.Tx, f ContentFlag
 		Type: EventContentFlag, OccurredAt: f.RaisedAt, Actor: actor,
 		BroadcastKey: f.BroadcastKey, BroadcastID: f.BroadcastID,
 	}
-	summary := SummarizeContentFlagRaised(f.BroadcastID, f.Body.Labels, f.Body.Window.FlaggedSamples, f.Body.Window.Samples, f.Body.Scores.Max, f.ReturnedAfterReview)
+	summary := SummarizeContentFlagRaised(f.BroadcastID, f.Kind, f.Body.Labels, f.Body.Window.FlaggedSamples, f.Body.Window.Samples, f.Body.Scores.Max, f.ReturnedAfterReview)
 	if f.Mode == screening.ModeObserve {
 		ev.Type, ev.Category = EventContentFlagObserved, CategoryScreening
-		summary = SummarizeContentFlagObserved(f.BroadcastID, f.Body.Labels, f.Body.Window.FlaggedSamples, f.Body.Window.Samples, f.Body.Scores.Max)
+		summary = SummarizeContentFlagObserved(f.BroadcastID, f.Kind, f.Body.Labels, f.Body.Window.FlaggedSamples, f.Body.Window.Samples, f.Body.Scores.Max)
 	}
 	b := f.Body
 	extra := map[string]any{
@@ -494,6 +498,10 @@ func (s *Store) appendFlagRaisedTx(ctx context.Context, tx pgx.Tx, f ContentFlag
 // it is about, plus the event's own keys.
 func flagPayload(f ContentFlag, summary string, extra map[string]any) map[string]any {
 	out := map[string]any{PayloadSummary: summary, PayloadFlagID: f.ID}
+	if f.Kind != "" {
+		// Every flag event of a camera says so in its row (docs/93 D23).
+		out[PayloadBroadcastKind] = f.Kind
+	}
 	for k, v := range extra {
 		out[k] = v
 	}
@@ -543,9 +551,16 @@ type FlagQuery struct {
 	State string
 	// Mode is screening.ModeFlag, screening.ModeObserve or FlagFilterAll;
 	// empty means flag.
-	Mode  string
+	Mode string
+	// Kind is FlagKindStream (flags with no kind), a kind such as
+	// screening.KindCamera, or empty or FlagFilterAll for every kind (R89).
+	Kind  string
 	Limit int
 }
+
+// FlagKindStream is the flag list's filter value for flags on streams: the
+// rows whose kind is empty.
+const FlagKindStream = "stream"
 
 // ListContentFlags returns flags newest first.
 func (s *Store) ListContentFlags(ctx context.Context, q FlagQuery) ([]ContentFlag, error) {
@@ -564,10 +579,15 @@ func (s *Store) ListContentFlags(ctx context.Context, q FlagQuery) ([]ContentFla
 	if mode == "" {
 		mode = screening.ModeFlag
 	}
+	kind := q.Kind
+	if kind == "" {
+		kind = FlagFilterAll
+	}
 	rows, err := s.pool.Query(ctx, `SELECT `+flagColumns+` FROM content_flags
 		WHERE ($1 = 'all' OR ($1 = 'unresolved' AND state <> 'resolved') OR ($1 = 'resolved' AND state = 'resolved'))
 		  AND ($2 = 'all' OR mode = $2)
-		ORDER BY id DESC LIMIT $3`, state, mode, limit)
+		  AND ($4 = 'all' OR ($4 = 'stream' AND kind = '') OR kind = $4)
+		ORDER BY id DESC LIMIT $3`, state, mode, limit, kind)
 	if err != nil {
 		return nil, fmt.Errorf("store: list content flags: %w", err)
 	}
@@ -886,7 +906,7 @@ func (s *Store) RemindContentFlag(ctx context.Context, id int64, signal string, 
 	if err != nil {
 		return ContentFlag{}, false, fmt.Errorf("store: remind content flag: %w", err)
 	}
-	payload := flagPayload(f, SummarizeContentFlagReminded(f.BroadcastID, f.Reminders, now.Sub(f.RaisedAt), signal), map[string]any{
+	payload := flagPayload(f, SummarizeContentFlagReminded(f.BroadcastID, f.Kind, f.Reminders, now.Sub(f.RaisedAt), signal), map[string]any{
 		PayloadReminder: f.Reminders,
 		PayloadSignal:   signal,
 		PayloadRaisedAt: rfc3339(f.RaisedAt),
@@ -1036,6 +1056,8 @@ type ContentFlagPayload struct {
 	Signal     string
 	// ReturnedAfterReview is docs/72 D4's mark on a raise.
 	ReturnedAfterReview bool
+	// Kind is events.BroadcastKindCamera or "" (R89, docs/93 D23).
+	Kind string
 }
 
 // ContentFlag decodes the flag payload of a content-flag event.
@@ -1052,6 +1074,7 @@ func (e Event) ContentFlag() ContentFlagPayload {
 		Reminder   json.Number               `json:"reminder"`
 		Signal     string                    `json:"signal"`
 		Returned   bool                      `json:"returnedAfterReview"`
+		Kind       string                    `json:"broadcastKind"`
 	}
 	if len(e.Payload) == 0 || json.Unmarshal(e.Payload, &raw) != nil {
 		return ContentFlagPayload{}
@@ -1088,6 +1111,12 @@ func (e Event) ContentFlag() ContentFlagPayload {
 		out.Reason = raw.Reason
 	}
 	out.ReturnedAfterReview = raw.Returned
+	// The contract's one word or nothing: a kind a newer sampler invented is
+	// stored and shown in the portal, and stays out of a delivery until the
+	// event schema knows it.
+	if raw.Kind == events.BroadcastKindCamera {
+		out.Kind = raw.Kind
+	}
 	out.RaisedAt = timestampOrEmpty(raw.RaisedAt)
 	if n, err := strconv.Atoi(raw.Reminder.String()); err == nil && n > 0 {
 		out.Reminder = n

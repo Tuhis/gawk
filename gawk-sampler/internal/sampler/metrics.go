@@ -2,6 +2,8 @@ package sampler
 
 import (
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/Tuhis/gawk/gawk-server/screening"
 )
 
 // Metrics are the sampler's operational metrics — latency, effective interval,
@@ -25,6 +27,8 @@ type Metrics struct {
 	workers         prometheus.Gauge
 	workersBusy     prometheus.Gauge
 	lastTargetsPoll prometheus.Gauge
+	samplesByKind   *prometheus.CounterVec
+	trips           *prometheus.CounterVec
 }
 
 // NewMetrics registers the sampler's metrics on reg.
@@ -95,6 +99,21 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "gawk_sampler_targets_last_success_timestamp_seconds",
 			Help: "When the target list was last read successfully.",
 		}),
+		// R89 (docs/93 D23). New metrics rather than a new label on the ones
+		// above, whose label sets dashboards and e2e assertions match exactly.
+		samplesByKind: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gawk_sampler_samples_by_kind_total",
+			Help: "Samples scored, by what the broadcast is: stream or camera (a room camera, docs/93 D23). The same samples gawk_sampler_samples_total counts.",
+		}, []string{"kind"}),
+		trips: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gawk_sampler_window_trips_total",
+			Help: "Times a window tripped (D7), in either mode, by what the broadcast is: stream or camera. Cameras and streams run the same rule (docs/93 OD18); the ratio of this to gawk_sampler_samples_by_kind_total per kind is how the two compare.",
+		}, []string{"kind"}),
+	}
+	reg.MustRegister(m.samplesByKind, m.trips)
+	for _, k := range []string{kindStream, screening.KindCamera} {
+		m.samplesByKind.WithLabelValues(k)
+		m.trips.WithLabelValues(k)
 	}
 	reg.MustRegister(m.samples, m.failures, m.stageSeconds, m.effective, m.target, m.paused, m.targets, m.tripped,
 		m.flagPosts, m.postErrors, m.samplesSent, m.samplesDropped, m.targetsRefresh, m.workers, m.workersBusy, m.lastTargetsPoll)
@@ -203,5 +222,36 @@ func (m *Metrics) setWorkers(total int, target float64) {
 func (m *Metrics) busy(delta float64) {
 	if m != nil {
 		m.workersBusy.Add(delta)
+	}
+}
+
+// kindStream is the metric label of a broadcast with no kind. kindOther bounds
+// the label: a kind this build does not know is carried onto flags verbatim
+// but is one series here, whatever a newer relay invents.
+const (
+	kindStream = "stream"
+	kindOther  = "other"
+)
+
+// kindLabel is a kind as a metric label or log field value.
+func kindLabel(kind string) string {
+	switch kind {
+	case "":
+		return kindStream
+	case screening.KindCamera:
+		return kind
+	}
+	return kindOther
+}
+
+func (m *Metrics) sampleKind(kind string) {
+	if m != nil {
+		m.samplesByKind.WithLabelValues(kindLabel(kind)).Inc()
+	}
+}
+
+func (m *Metrics) trip(kind string) {
+	if m != nil {
+		m.trips.WithLabelValues(kindLabel(kind)).Inc()
 	}
 }

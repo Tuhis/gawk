@@ -3,6 +3,7 @@ import { formatDuration, formatInstant } from '../lib/format.ts';
 import { describeLabels, formatScore, isPinned } from '../lib/flags.ts';
 import { timelineHref } from '../router/router.ts';
 import ui from '../styles/ui.module.css';
+import { KindBadge } from './KindBadge.tsx';
 
 /**
  * The red pin on a content-flagged broadcast's ID cell (R40, docs/71 §9.4).
@@ -59,6 +60,7 @@ export function ContentFlagStrip({
     <div>
       <div className={ui.flagFacts}>
         <strong>Content flag #{flag.id}</strong>
+        <KindBadge kind={flag.kind} />
         {flag.state === 'open' ? (
           <span className={ui.badgeBad}>open</span>
         ) : (

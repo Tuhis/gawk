@@ -63,6 +63,7 @@ export function KillDialog({
   onCancel: () => void;
   onConfirm: (draft: KillRequestDraft) => void;
 }) {
+  const camera = broadcast.kind === 'camera';
   const [reason, setReason] = useState(initialReason);
   const [cooldown, setCooldown] = useState(String(defaultCooldownSeconds));
   const [complaint, setComplaint] = useState<string | null>(null);
@@ -85,11 +86,19 @@ export function KillDialog({
   }
 
   return (
-    <Dialog title={`Kill broadcast ${broadcast.id}`} busy={busy} onCancel={onCancel}>
-      <p className={ui.sub}>
-        Every viewer sees the stream end with the moderator message, and the broadcaster cannot
-        reclaim this ID until the cooldown expires.
-      </p>
+    <Dialog title={`Kill ${camera ? 'camera' : 'broadcast'} ${broadcast.id}`} busy={busy} onCancel={onCancel}>
+      {camera ? (
+        <p className={ui.sub}>
+          This is a participant’s camera{broadcast.cameraRoom ? ` in room ${broadcast.cameraRoom}` : ''}, not
+          a stream. It goes dark for everyone in the room, and that participant cannot turn a
+          camera on again in this room session.
+        </p>
+      ) : (
+        <p className={ui.sub}>
+          Every viewer sees the stream end with the moderator message, and the broadcaster cannot
+          reclaim this ID until the cooldown expires.
+        </p>
+      )}
 
       <div className={ui.field}>
         <label htmlFor="kill-reason">Reason (required)</label>

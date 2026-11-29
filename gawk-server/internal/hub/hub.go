@@ -477,6 +477,13 @@ type Stats struct {
 	// broadcaster's uplink (docs/77 D16). Omitted for a broadcaster. Never
 	// names the PoP: /statusz is public.
 	PublisherKind string `json:"publisherKind,omitempty"`
+	// Kind is KindCamera for a room camera (R89, docs/93 D12) and omitted
+	// for a stream, so a relay without cameras serves the rows it always
+	// did. Never the room: /statusz is public.
+	Kind string `json:"kind,omitempty"`
+	// IngestCapDroppedBytes counts publisher bytes a camera's ingest cap
+	// refused (-camera-max-bandwidth). Omitted while zero.
+	IngestCapDroppedBytes uint64 `json:"ingestCapDroppedBytes,omitempty"`
 	// Role of this hub in the federation: "origin" (hosts the real publisher;
 	// the only role in single-pod mode) or "edge" (derived state fed by an
 	// upstream pull, docs/22).
@@ -862,6 +869,13 @@ type broadcastHub struct {
 	uplinkRecords          uint64
 	uplinkRecordsStale     uint64
 	uplinkCarriersRejected uint64
+
+	// R89 (camera.go): the room this broadcast is a camera of ("" = a
+	// stream), set at creation and never changed; the publisher ingest cap
+	// of a camera's origin hub, and the bytes it refused.
+	cameraRoom            string
+	ingestCap             *bandwidthLimiter
+	ingestCapDroppedBytes uint64
 }
 
 type bandwidthLimiter struct {
@@ -1007,7 +1021,7 @@ func (r *Registry) StartPublish(id string) (string, *Publisher, error) {
 	// A real publisher claim makes (or re-makes) this hub the origin — a
 	// prior demote-to-edge is over when the broadcaster comes home.
 	r.setRoleLocked(b, false)
-	r.busStarted(id)
+	r.busStarted(id, cameraKind(b))
 	return id, pub, nil
 }
 
@@ -1067,7 +1081,7 @@ func (r *Registry) ResumePublish(id string) (string, *Publisher, error) {
 	}
 	// The broadcaster re-homed onto this pod: origin again.
 	r.setRoleLocked(b, false)
-	r.busStarted(normID)
+	r.busStarted(normID, cameraKind(b))
 	return normID, pub, nil
 }
 
@@ -1077,6 +1091,12 @@ func (r *Registry) ResumePublish(id string) (string, *Publisher, error) {
 // The claim resets the prime caches like a real publisher claim; with
 // InvalidatePrimes on upstream loss, that makes a stale prime impossible.
 func (r *Registry) EdgePublish(id string) (string, *Publisher, error) {
+	return r.edgePublish(id, "")
+}
+
+// edgePublish is EdgePublish's body; cameraRoom marks a hub it creates
+// (EdgePublishCamera).
+func (r *Registry) edgePublish(id, cameraRoom string) (string, *Publisher, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -1087,6 +1107,7 @@ func (r *Registry) EdgePublish(id string) (string, *Publisher, error) {
 	b, exists := r.hubs[normID]
 	if !exists {
 		b = r.newHubLocked(normID)
+		b.cameraRoom = cameraRoom
 	}
 	pub, err := r.claimPublisherLocked(b)
 	if err != nil {
@@ -1244,8 +1265,8 @@ func (r *Registry) SweepStalledPublishers(now time.Time) {
 		silent time.Duration
 	}
 	type transition struct {
-		id      string
-		stalled bool
+		id, kind string
+		stalled  bool
 	}
 	var kicks []kick
 	var transitions []transition
@@ -1254,7 +1275,7 @@ func (r *Registry) SweepStalledPublishers(now time.Time) {
 		stalled := b.stalledLocked(now)
 		if stalled != b.stalledReported && !b.edge {
 			b.stalledReported = stalled
-			transitions = append(transitions, transition{id: id, stalled: stalled})
+			transitions = append(transitions, transition{id: id, kind: cameraKind(b), stalled: stalled})
 		}
 		if !stalled {
 			b.stalledSince = time.Time{}
@@ -1282,7 +1303,7 @@ func (r *Registry) SweepStalledPublishers(now time.Time) {
 	// The same transitions onto the bus, so away/back cannot flap on the bus
 	// without flapping in the fleet.
 	for _, tr := range transitions {
-		r.busStalled(tr.id, tr.stalled)
+		r.busStalled(tr.id, tr.kind, tr.stalled)
 	}
 	for _, k := range kicks {
 		reason := fmt.Sprintf("no datagrams from the publisher for %s", k.silent)
@@ -1524,9 +1545,9 @@ func (r *Registry) TakeOverPublish(id string) (string, *Publisher, error) {
 	// Two bus facts in order — ended (replaced), then started — so a
 	// consumer can tell a takeover from a duplicate "started".
 	if superseded {
-		r.busEnded(normID, events.BroadcastEndedReplaced)
+		r.busEnded(normID, cameraKind(b), events.BroadcastEndedReplaced)
 	}
-	r.busStarted(normID)
+	r.busStarted(normID, cameraKind(b))
 
 	if deposed != nil {
 		b.log.Info("active publisher superseded by token-bearing claim")
@@ -1602,12 +1623,12 @@ func (r *Registry) PumpViewerCounts(now time.Time) {
 		// The bus publisher coalesces both, so this is cheap on every tick.
 		local := b.externalHumansLocked()
 		if b.edge {
-			r.busViewers(b.id, local, 0, true)
+			r.busViewers(b.id, cameraKind(b), local, 0, true)
 			continue
 		}
 		g := b.globalViewersLocked()
 		b.peakViewers = max(b.peakViewers, g)
-		r.busViewers(b.id, local, int(g), false)
+		r.busViewers(b.id, cameraKind(b), local, int(g), false)
 		if b.viewerCountEverEmitted && g == b.lastViewerCount &&
 			now.Sub(b.lastViewerCountEmitAt) < ViewerCountKeepalive {
 			continue
@@ -2096,6 +2117,8 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 			PublisherActive:           b.publisherActive,
 			PublisherSessionID:        b.publisherSessionID,
 			PublisherKind:             b.publisherKind,
+			Kind:                      cameraKind(b),
+			IngestCapDroppedBytes:     b.ingestCapDroppedBytes,
 			Role:                      role,
 			Subscribers:               b.externalSubsLocked(),
 			ViewersGlobal:             viewersGlobal,
@@ -2409,8 +2432,19 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 	// Then EVERY subscriber kind: viewers, internal edge sessions (so
 	// downstream pods tear down too) and stripe legs. One loop, one code
 	// — a second copy for a second code is how the two drift.
+	//
+	// R89 (docs/93 §5.2): a camera's subscribers never read 4000 for the
+	// camera's own end. On a camera viewer session 4000 means only that the
+	// viewer's access was revoked (transport/camera.go), so every expiry
+	// that would say 4000 (the grace, a Lease gone, the stall kick) says
+	// 4014, camera ended, instead. The publisher above keeps 4000: a camera
+	// never reconnects (D6), and the relay never sends 4014 to a publisher.
+	subCode, subReason := code, reason
+	if b.cameraRoom != "" && code == uint32(wire.CloseCodeBroadcastEnded) {
+		subCode, subReason = uint32(wire.CloseCodeBroadcasterStopped), "camera ended"
+	}
 	for _, s := range subs {
-		_ = s.sender.CloseWithError(code, reason)
+		_ = s.sender.CloseWithError(subCode, subReason)
 		s.Close()
 	}
 
@@ -2435,7 +2469,7 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 		case uint32(wire.CloseCodeBroadcasterStopped):
 			busReason = events.BroadcastEndedStopped
 		}
-		r.busEnded(id, busReason)
+		r.busEnded(id, cameraKind(b), busReason)
 	}
 	return true
 }
@@ -2540,6 +2574,11 @@ func (p *Publisher) BindSend(send func([]byte)) {
 func (p *Publisher) HandleDatagram(dgram []byte) {
 	p.NoteSeen()
 	b := p.hub
+	// A camera's ingest cap (R89, docs/93 D8): over it, the datagram is
+	// dropped here, before any parsing or fan-out.
+	if !b.ingestAllowed(len(dgram)) {
+		return
+	}
 	if len(dgram) > wire.MaxDatagramSize {
 		b.countBad()
 		return
@@ -2687,6 +2726,9 @@ func (p *Publisher) IngestKeyframeStream(stream io.Reader) error {
 	if total > b.registry.opts.MaxKeyframeBytes {
 		b.countKeyframeOversize()
 		return fmt.Errorf("hub: keyframe %d bytes exceeds MaxKeyframeBytes %d", total, b.registry.opts.MaxKeyframeBytes)
+	}
+	if !b.ingestAllowed(total) {
+		return fmt.Errorf("hub: keyframe %d bytes exceeds the camera ingest cap", total)
 	}
 
 	msg := make([]byte, total)

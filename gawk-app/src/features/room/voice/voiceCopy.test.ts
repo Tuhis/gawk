@@ -72,3 +72,11 @@ describe('Audio section copy (docs/81 D13, D15)', () => {
     ).toMatch(/^RNNoise isn’t available here: the download failed\. Using Browser\. RNNoise applies when you next join/);
   });
 });
+
+// R89 (docs/93 D17).
+describe('the call bar’s voice word', () => {
+  it('one Join voice button stands for the microphone and deafen', async () => {
+    const { JOIN_VOICE_LABEL } = await import('./voiceCopy');
+    expect(JOIN_VOICE_LABEL).toBe('Join voice');
+  });
+});

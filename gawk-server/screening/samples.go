@@ -60,6 +60,10 @@ type SessionSamples struct {
 	BroadcastID    string `json:"broadcastId"`
 	BroadcastKey   string `json:"broadcastKey"`
 	PublisherEpoch string `json:"publisherEpoch"`
+	// Kind is KindCamera for a room camera's session, absent for a stream's
+	// (R89, docs/93 D23): what lets calibration count camera sessions and
+	// their would-be trips apart from streams'.
+	Kind string `json:"kind,omitempty"`
 	// Taken is how many samples this batch scored for the session, sent or
 	// not. At least 1: a session with nothing scored is left out.
 	Taken int `json:"taken"`
@@ -133,6 +137,9 @@ func (b *SampleBatch) Validate() error {
 		}
 		if err := validateEpoch(s.PublisherEpoch); err != nil {
 			return err
+		}
+		if !ValidKind(s.Kind) {
+			return invalid("sessions[%d].kind %q is not empty or 1-%d bytes of [a-z0-9-]", i, s.Kind, MaxKindLen)
 		}
 		if seen[s.PublisherEpoch] {
 			return invalid("sessions[%d] repeats publisherEpoch %q", i, s.PublisherEpoch)
@@ -246,6 +253,12 @@ type ReplayResponse struct {
 	// there are no broadcast-hours).
 	WouldTrips        int     `json:"wouldTrips"`
 	WouldTripsPer100h float64 `json:"wouldTripsPer100h"`
+	// Cameras is the camera share of the above (R89, docs/93 D23): the room
+	// cameras among the replayed sessions, their broadcast-hours and their
+	// would-be trips. Absent when no replayed session was a camera. Streams
+	// are the totals minus these. It is what answers "do faces false-flag at
+	// the stream thresholds".
+	Cameras *ReplayKindShare `json:"cameras,omitempty"`
 	// Trips lists them, newest first, at most MaxReplayTrips; Truncated says
 	// the list was cut.
 	Trips     []ReplayTrip `json:"trips"`
@@ -259,4 +272,14 @@ type ReplayTrip struct {
 	PublisherEpoch string    `json:"publisherEpoch"`
 	At             time.Time `json:"at"`
 	PeakScore      float64   `json:"peakScore"`
+	// Kind is the session's kind (SessionSamples.Kind): KindCamera or absent.
+	Kind string `json:"kind,omitempty"`
+}
+
+// ReplayKindShare is one kind's share of a replay's totals.
+type ReplayKindShare struct {
+	Sessions          int     `json:"sessions"`
+	BroadcastHours    float64 `json:"broadcastHours"`
+	WouldTrips        int     `json:"wouldTrips"`
+	WouldTripsPer100h float64 `json:"wouldTripsPer100h"`
 }

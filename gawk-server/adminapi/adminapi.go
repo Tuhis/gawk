@@ -66,6 +66,12 @@ type Broadcast struct {
 	// DVRBytes is what this broadcast's R21 ring currently retains, 0 when no
 	// ring was ever allocated.
 	DVRBytes int `json:"dvrBytes"`
+	// Kind is "camera" for a room camera (R89, docs/93 D12) and omitted for
+	// a stream: a moderator must know a face from a game before opening it.
+	Kind string `json:"kind,omitempty"`
+	// CameraRoom is the normalized code of the room a camera belongs to,
+	// omitted for a stream. Raw, like ID: this response is never public.
+	CameraRoom string `json:"cameraRoom,omitempty"`
 }
 
 // BroadcastsResponse is the body of GET /internal/admin/broadcasts.

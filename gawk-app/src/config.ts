@@ -244,8 +244,10 @@ export const SITE_DOWNLOAD_URL = `${SITE_URL}#download`;
 
 // The terms version baked into this release; config.termsVersion overrides it
 // to re-prompt broadcasters after a meaningful edit. 2026-10-13: Section 6
-// gained the automated-screening paragraph (R40, docs/71 D13).
-export const BUNDLED_TERMS_VERSION = '2026-10-13';
+// gained the automated-screening paragraph (R40, docs/71 D13). 2026-11-29:
+// the terms cover room cameras and say cameras are screened (R89, docs/93
+// D23).
+export const BUNDLED_TERMS_VERSION = '2026-11-29';
 
 // Empty string counts as unset — the ConfigMap renders an empty default rather
 // than duplicating the version constant, so an un-configured install falls

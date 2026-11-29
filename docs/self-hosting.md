@@ -1367,6 +1367,63 @@ home relay pod, so `gawk-admin` reads it from each pod's ops listener
 (`/internal/admin/rooms`, the same credential-gated surface the broadcasts
 view uses) behind a 2-second cache.
 
+### 10.1 Cameras in a room (R89)
+
+Optional, **off by default** on the relay and in each room
+([`docs/93`](93-room-cameras.md)). `rooms.cameras.enabled` in the relay chart
+gives no room cameras: it allows a room to be created with them.
+
+**Before you turn it on:**
+
+- **With `config.clusterMode`, set `config.resumeTokenKey(Ref)`.** Every
+  pod derives the camera ticket key from it. `config.publishSecret` is not
+  enough, because every broadcaster holds it and could forge a ticket to
+  watch any room's cameras; the chart and the relay refuse to start
+  without the key. A single pod without it uses a random key per process,
+  which is all one pod needs.
+- **Upgrade every relay pod first.** A pod older than R89 knows nothing
+  of tickets and serves a camera's viewers without checking them, so turn
+  `rooms.cameras.enabled` on only once the whole fleet runs an R89 build
+  (in practice: roll out the release, then flip the value in a second
+  rollout).
+
+- **A dynamic room** has cameras when its creator ticks **With cameras**.
+  The setting is fixed for the room's life.
+- **A static room** has cameras when its Room CR says `spec.cameras: true`:
+  from the **Cameras** checkbox on the portal's create form, from the
+  **Voice and cameras…** dialog on the room's row, from `"cameras": true`
+  in `-rooms-file`, or from a bot through `rooms-manager`
+  (`POST /api/v1/rooms` with `"cameras": true`). An operator switches it
+  with `PUT /api/v1/rooms/{name}/cameras` and `{"cameras": true}` or
+  `false`. The relay acts on the change at once: **switching cameras off
+  ends every camera that is on in the room** and every session watching
+  one. Switching them on starts nobody's camera.
+
+**Size the relay's caps for cameras.** A camera counts toward
+`config.maxBroadcasts`, which is 5 by default and cluster-wide with
+`config.clusterMode`, and each person watching one toward
+`config.maxSubscribers` (per broadcast) and `config.maxTotalSubscribers`. At
+the defaults a relay holds one stream and four cameras, whatever
+`rooms.cameras.maxPerRoom` says. For rooms of eight cameras beside four
+streams, set `config.maxBroadcasts` to at least 12 per such room. A camera
+the cap refuses shows its owner "Couldn’t connect your camera to the
+server."
+
+A camera is a broadcast. In the portal's Broadcasts view it is labelled
+**Camera**, names its room and has no Watch link, because a camera plays
+only for the people in its room: to look at one, join the room. Killing a
+camera ends it for the room, and that participant cannot turn a camera on
+again in that room session.
+
+In events a camera's `broadcast.*` events carry `"kind": "camera"` in
+`data`; a stream's carry no `kind`. A consumer that announces streams must
+skip them (see [§12.6](#126-a-direct-subscriber)).
+
+**Turn screening on before cameras** if you screen streams
+([§13.8](#138-cameras-are-screened-too)), and read the terms: the bundled
+terms cover cameras from version `2026-11-29`; if you serve your own
+(`termsUrl`), revise them to cover cameras and to say they are screened.
+
 ## 11. Troubleshooting
 
 | Symptom | Likely cause |
@@ -1602,6 +1659,14 @@ subscribe-only permission on a filter such as `gawk.room.>`, without involving
 portal's own consumer has for those subjects, raw room codes included. It is
 your grant to make; make it deliberately.
 
+A consumer that announces streams ("X started streaming") from
+`broadcast.started` must skip an event whose `data.kind` is `camera`, or it
+announces every camera someone turns on in a room
+([§10.1](#101-cameras-in-a-room-r89)). Every `broadcast.*` event of a camera
+carries the kind, so no start has to be remembered; a stream's events have
+no `kind` at all. Treat a `kind` you do not know as "not a stream". The
+announcer is not part of this repository: nothing here filters for it.
+
 ### 12.7 Turning it off
 
 Unset `eventbus.url` on both charts. The portal's room sweep resumes, activity
@@ -1814,8 +1879,41 @@ All of them are documented in the charts' `values.yaml`; the full table is
 | admin | `screening.criticalScore` | `0.7` | The moderation timeline's top band and its 24-hour ban suggestion. It flags nothing. |
 | admin | `screening.sustainedAfter` | `3m` | How long a run above the threshold lasts before the timeline calls it sustained. |
 
+### 13.8 Cameras are screened too
+
+A room camera (R89, [§10.1](#101-cameras-in-a-room-r89)) is sampled like any
+broadcast, **in the same mode and with the same threshold, window and
+labels as streams**. There is no camera-specific knob. The relay tells the
+sampler which broadcasts are cameras, and the label follows the flag:
+
+- a camera's flag says **Camera** in the portal and has no Watch link
+  (join its room to look);
+- `content_flag.raised` and `content_flag.observed` carry
+  `"kind": "camera"` in `data`, and their summary says "camera";
+- `GET /api/v1/content-flags?kind=camera` (or `kind=stream`) lists one kind;
+- a **Calibration** replay reports the cameras' share of its result
+  ("Of which cameras");
+- each sampler exports `gawk_sampler_samples_by_kind_total{kind}` and
+  `gawk_sampler_window_trips_total{kind}`, `kind` being `stream` or
+  `camera`.
+
+The model was calibrated on game streams. **How often it false-flags faces
+has not been measured** ([`docs/93`](93-room-cameras.md) §11), so before you
+turn cameras on while screening in `flag` mode with a deadline or an
+auto-kill policy, run with cameras for a while and read the camera share of
+a replay at your threshold. If cameras trip far more often than streams,
+the choices today are to keep those two automatic kills off or to keep
+cameras off; cameras cannot yet have a threshold of their own.
+
+The sampler, the relay and `gawk-admin` may be upgraded in any order: a
+component that predates R89 neither sends nor needs the kind, and a camera
+it screens is flagged without the label. A `gawk-admin` older than R89
+refuses a body that carries the kind; a newer sampler resends such a flag
+or batch without it, and logs "gawk-admin refused the kind field" once.
+
 A room you trust — a **static room with an attach secret** — can be exempted
-from screening in the portal's Rooms view. Open and dynamic rooms cannot be:
+from screening in the portal's Rooms view. That exempts the room's attached
+streams, not its cameras: a camera is not an attachment. Open and dynamic rooms cannot be:
 anyone could join them, so exempting one would hand an abuser an unscreened
 lane.
 

@@ -2657,6 +2657,33 @@ jobs:
           if grep -q 'resources: \["rooms"' <<<"$solo"; then
             echo "::error::rooms RBAC rendered without clusterMode — a single-pod relay needs no k8s client"; exit 1
           fi
+          # R89 (docs/93 D8): cameras are off unless asked for, and on they
+          # carry every knob; the CRD always knows spec.cameras.
+          if grep -q 'GAWK_ROOM_CAMERAS\|GAWK_MAX_ROOM_CAMERAS\|GAWK_CAMERA_MAX_BANDWIDTH' <<<"$solo"; then
+            echo "::error::rooms.cameras.enabled=false still renders a camera knob"; exit 1
+          fi
+          grep -q 'cameraDenied:' <<<"$solo"
+          cams=$(helm template "$chart" --set rooms.enabled=true --set rooms.cameras.enabled=true \
+                   --set rooms.cameras.maxPerRoom=12 --set rooms.cameras.maxBandwidth=3mbps)
+          grep -A1 'name: GAWK_ROOM_CAMERAS$' <<<"$cams" | grep -q 'value: "true"'
+          grep -A1 'name: GAWK_MAX_ROOM_CAMERAS$' <<<"$cams" | grep -q 'value: "12"'
+          grep -A1 'name: GAWK_CAMERA_MAX_BANDWIDTH$' <<<"$cams" | grep -q 'value: "3mbps"'
+          if helm template "$chart" --set rooms.cameras.enabled=true >/dev/null 2>&1; then
+            echo "::error::rooms.cameras.enabled rendered without rooms.enabled"; exit 1
+          fi
+          # In cluster mode every pod must derive the same ticket key, from an
+          # explicit resume-token key: a publish secret is not enough, since
+          # every broadcaster holds it (docs/93 D7).
+          if helm template "$chart" --set rooms.enabled=true --set rooms.cameras.enabled=true \
+               --set config.clusterMode=true >/dev/null 2>&1; then
+            echo "::error::cameras in cluster mode rendered without a resume-token key"; exit 1
+          fi
+          if helm template "$chart" --set rooms.enabled=true --set rooms.cameras.enabled=true \
+               --set config.clusterMode=true --set config.publishSecret=s >/dev/null 2>&1; then
+            echo "::error::cameras in cluster mode rendered with only a publish secret"; exit 1
+          fi
+          helm template "$chart" --set rooms.enabled=true --set rooms.cameras.enabled=true \
+            --set config.clusterMode=true --set config.resumeTokenKeyRef.name=k --set config.resumeTokenKeyRef.key=v >/dev/null
           # Rooms + cluster mode: the relay WRITES rooms and their status
           # (mint = CR create, lease = status CAS, end = delete), reads the
           # attach Secret it is pointed at, and still cannot write bans.
@@ -3919,7 +3946,8 @@ jobs:
     #   viewer      muxer check 5 s, browser E2E 109 s
     #   publish     telemetry 72 s, browser broadcaster ~120 s (R84's two uplink-outage
     #               passes included, measured locally), screening notice 13 s
-    #   rooms-pop   rooms 11 s, gated rooms 21 s, the three R74 PoP scripts ~45 s
+    #   rooms-pop   rooms 11 s, gated rooms 21 s, room cameras ~20 s (measured
+    #               locally), the three R74 PoP scripts ~45 s
     #
     # A new scenario goes in the shortest group. fail-fast off: one group's
     # failure should not hide another's verdict.
@@ -3954,6 +3982,8 @@ jobs:
           # gawk-pubsim is pure Go: no cgo or apt headers (docs/25 D3).
           (cd gawk-server && CGO_ENABLED=0 go build -o ../e2e/bin/gawk-pubsim ./cmd/gawk-pubsim)
           (cd gawk-telemetry && CGO_ENABLED=0 go build -o ../e2e/bin/gawk-telemetry ./cmd/gawk-telemetry)
+          # R89 CM8: the raw camera viewer of cameras.mjs' step 4.
+          (cd gawk-server && CGO_ENABLED=0 go build -o ../e2e/bin/gawk-camsim ./cmd/gawk-camsim)
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -4034,6 +4064,20 @@ jobs:
         working-directory: e2e
         env:
           GAWK_E2E_OUT_DIR: out-rooms-gated
+      # R89 CM8 (docs/93 §9): cameras in a room, on one relay with
+      # -room-cameras, with browsers on Chromium's fake camera and fake screen
+      # capture. A room created without the checkbox has no camera UI; in one
+      # created with it a camera is seen by the others, turned off, ended by
+      # its owner leaving, by an operator's kill, by its room's removal and by
+      # an IP ban, while a stream beside it never re-dials (the relay's
+      # /statusz subscriber keys). gawk-camsim is the viewer that ignores its
+      # removal. Its own relay and ports, so it shares nothing with run.mjs.
+      - name: Run the room cameras E2E (R89)
+        if: matrix.group == 'rooms-pop'
+        run: node cameras.mjs
+        working-directory: e2e
+        env:
+          GAWK_E2E_OUT_DIR: out-cameras
       # R40 CF7 (docs/71 D13): a relay with -screening-notice says so on the
       # publish session, and the web broadcaster shows the one line with no
       # server picker or probe involved. --browser-broadcast is the control.
@@ -4096,6 +4140,7 @@ jobs:
             e2e/out-muxer-check/
             e2e/out-rooms/
             e2e/out-rooms-gated/
+            e2e/out-cameras/
             e2e/out-screening-notice/
             e2e/out-pop-pinned/
             e2e/out-pop-uplink-full/
@@ -4156,10 +4201,10 @@ jobs:
       # image: that image's npm build of the embedded app is minutes this
       # tier would spend on a page it never loads, and the PoP has to sit
       # where its clients and the kind NodePort both are (loopback) anyway.
-      - name: Build the E2E toolchain (devcert, loadgen, roomsim, pubsim, gawk-relay)
+      - name: Build the E2E toolchain (devcert, loadgen, roomsim, camsim, pubsim, gawk-relay)
         run: |
           mkdir -p e2e/bin e2e/out
-          (cd gawk-server && go build -o ../e2e/bin/ ./cmd/gawk-devcert ./cmd/gawk-loadgen ./cmd/gawk-roomsim ./cmd/gawk-relay)
+          (cd gawk-server && go build -o ../e2e/bin/ ./cmd/gawk-devcert ./cmd/gawk-loadgen ./cmd/gawk-roomsim ./cmd/gawk-camsim ./cmd/gawk-relay)
           (cd gawk-server && CGO_ENABLED=0 go build -o ../e2e/bin/gawk-pubsim ./cmd/gawk-pubsim)
       # Host networking and the in-cluster registry mirror — see the action.
       - uses: ./.github/actions/setup-buildx
@@ -4276,6 +4321,13 @@ jobs:
           # edge dialer deliberately never skips TLS verification.
           # connBurstLimit is raised because every session arrives SNAT'd from
           # one host IP through the kind port mapping.
+          # R89 (docs/93): rooms.cameras.enabled for cameras-assert.sh; the
+          # resumeTokenKey above is what every pod derives the camera ticket
+          # key from. maxBroadcasts is raised from the chart's 5 for the same
+          # reason as the subscriber caps: the cap is cluster-wide, a camera
+          # is a broadcast, and that step's browser adds a stream and a camera
+          # to a fleet whose earlier tiers left broadcasts sitting out their
+          # five-minute grace.
           helm install relay gawk-server/deploy/charts/gawk-server -n gawk-e2e \
             --set image.repository=gawk-server \
             --set image.tag=e2e \
@@ -4293,9 +4345,11 @@ jobs:
             --set config.connBurstLimit=50 \
             --set config.maxSubscribers=120 \
             --set config.maxTotalSubscribers=240 \
+            --set config.maxBroadcasts=12 \
             --set moderation.enabled=true \
             --set moderation.adminApi.token="$ADMIN_API_TOKEN" \
             --set rooms.enabled=true \
+            --set rooms.cameras.enabled=true \
             --set pops.enabled=true \
             --set pops.uplinkLinger=2s \
             --set-json 'extraEnv=[{"name":"SSL_CERT_FILE","value":"/tls/tls.crt"}]' \
@@ -4386,6 +4440,18 @@ jobs:
       # earlier would take the origin/edge split out from under cluster-assert.
       - name: Assert the fleet-wide kill, 451 enforcement and unban (R39)
         run: ./e2e/moderation-assert.sh gawk-e2e "$BROADCAST_ID" "$ADMIN_API_TOKEN" 90
+      # R89 CM8 (docs/93 D22, §5.2 steps 5 and 6): a browser's camera in a
+      # room, watched across the fleet by gawk-camsim, a raw client. A dial
+      # with no view ticket is refused; a viewer that left the room and kept
+      # its camera sessions has them closed with 4000, on the origin and on
+      # an edge pod, through the Room CR's status.cameraDenied; its old ticket
+      # is refused afterwards. AFTER moderation-assert, which ends by lifting
+      # its IP ban (every client here shares one address), and BEFORE
+      # rooms-assert, which kills a relay pod.
+      - name: Assert a room camera across the fleet — view tickets and revocation on an edge (R89)
+        run: ./e2e/cameras-assert.sh gawk-e2e 120
+        env:
+          GAWK_E2E_CERT_HASH: ${{ env.CERT_HASH }}
       # R42 RM3 (docs/44 §9): rooms on the real control plane — a static Room
       # CR applied by kubectl joinable through the fleet, the home lease and
       # status.key written under the chart's RBAC, and the adoption after the

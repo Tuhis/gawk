@@ -90,6 +90,10 @@ type contentFlagJSON struct {
 	// acknowledged, dismissed or killed (docs/72 D4).
 	ReturnedAfterReview bool           `json:"returnedAfterReview"`
 	Links               *watchLinkJSON `json:"links,omitempty"`
+	// Kind is "camera" when the flag is on a room camera (R89, docs/93 D23),
+	// absent on a stream's flag. A camera's flag has no watch link: a camera
+	// plays only inside its room.
+	Kind string `json:"kind,omitempty"`
 }
 
 type flagWindowJSON struct {
@@ -178,7 +182,8 @@ func (a *API) renderFlag(f store.ContentFlag, mutes map[string]store.Mute) conte
 	if f.ClearedAt != nil {
 		out.ClearedAt = stamp(*f.ClearedAt)
 	}
-	if base := a.opts.Config.AppBaseURL; base != "" {
+	out.Kind = f.Kind
+	if base := a.opts.Config.AppBaseURL; base != "" && f.Kind != screening.KindCamera {
 		out.Links = &watchLinkJSON{Watch: base + "/#/view/" + f.BroadcastID}
 	}
 	return out
@@ -401,6 +406,11 @@ func (a *API) handleScreeningTargets(w http.ResponseWriter, r *http.Request) {
 		out.Targets = append(out.Targets, screening.Target{
 			BroadcastID: agg.ID, BroadcastKey: agg.Key, PublisherEpoch: agg.PublisherEpoch,
 			Relay: "http://" + agg.OriginAddr, Muted: muted, Exempt: exempt[agg.ID],
+			// What the origin's row says (docs/93 D23). A camera is listed
+			// like any broadcast: same shard rule, same mute. A room's
+			// exemption covers its ATTACHMENTS, and a camera is not one, so
+			// an exempt room's cameras are still screened.
+			Kind: screening.CleanKind(agg.Kind),
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -511,6 +521,11 @@ func (a *API) handleListContentFlags(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeBadRequest, "mode must be flag, observe or all")
 		return
 	}
+	kind := q.Get("kind")
+	if kind != "" && kind != store.FlagFilterAll && kind != store.FlagKindStream && !screening.ValidKind(kind) {
+		writeError(w, http.StatusBadRequest, CodeBadRequest, "kind must be stream, camera or all")
+		return
+	}
 	limit := 0
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -521,7 +536,7 @@ func (a *API) handleListContentFlags(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	ctx := r.Context()
-	flags, err := a.opts.Store.ListContentFlags(ctx, store.FlagQuery{State: state, Mode: mode, Limit: limit})
+	flags, err := a.opts.Store.ListContentFlags(ctx, store.FlagQuery{State: state, Mode: mode, Kind: kind, Limit: limit})
 	if err != nil {
 		a.fail(w, r, "list content flags", err)
 		return

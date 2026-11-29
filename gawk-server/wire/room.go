@@ -20,16 +20,17 @@ import (
 // Parsers are strict in the house style (exact length, reserved bits zero)
 // EXCEPT for the two forward-compatibility seams docs/44 §4.11 reserves on
 // purpose: an unknown RoomEvent kind or RoomCommand kind parses to
-// ErrUnknownRoomKind so a reader can skip the record (chat 0x40–0x4F and
-// voice 0x50–0x5F are the reserved sub-ranges), and the capability bitmaps
-// are the advertise/request mechanism for those later features.
+// ErrUnknownRoomKind so a reader can skip the record (chat 0x40–0x4F, voice
+// 0x50–0x5F and cameras 0x60–0x6F are the reserved sub-ranges), and the
+// capability bitmaps are the advertise/request mechanism for those later
+// features.
 //
 // Layouts, after the common Version ‖ Type prefix:
 //
 //	0x13 RoomHello (client → relay, once, first record on the stream):
 //	  byte 2   uint8 protocol      RoomProtocolVersion
 //	  byte 3   uint8 clientKind    RoomClientKind*
-//	  byte 4   uint8 wantCaps      RoomCap* bitmap; bits 2-7 reserved (0)
+//	  byte 4   uint8 wantCaps      RoomCap* bitmap; bits 3-7 reserved (0)
 //	  byte 5   uint8 nickLen       0..MaxRoomNicknameLen
 //	  bytes 6+ nickname            valid UTF-8
 //
@@ -79,6 +80,14 @@ import (
 //	    VoiceRosterUpdated (R79): uint8 flags (RoomVoiceRosterFlag*),
 //	                       uint16 count, then that many VoiceRosterEntry
 //	                       records
+//	    CameraTicket (R89): uint8 nonceLen (CameraNonceSize) + nonce,
+//	                       uint16 ticketLen + publish ticket (opaque here)
+//	    CameraRosterUpdated (R89): uint8 cameraCount, then that many
+//	                       RoomCamera records, uint8 ownerCount, then that
+//	                       many RoomStreamOwner records
+//	    CameraViewTicket (R89): uint32 ttlMillis (how long the ticket stays
+//	                       valid, counted from when the relay sent it; never
+//	                       0), uint16 ticketLen + view ticket (opaque here)
 //
 //	  VoiceRosterEntry record:
 //	    uint32 session (Mumble session ID), uint8 kind (RoomVoiceKind*),
@@ -92,6 +101,18 @@ import (
 //	  not ask never sees them, so they must not occupy a sequence number it
 //	  would read as a gap. Older clients skip both as unknown kinds.
 //
+//	  RoomCamera record (R89, docs/93 §5.1):
+//	    uint16 participantID (whose camera), uint8 idLen + broadcast ID,
+//	    uint8 flags (RoomCameraFlag*)
+//	  RoomStreamOwner record (R89, docs/93 D4):
+//	    uint8 idLen + broadcast ID (an attachment's), uint16 participantID
+//	    (who attached it)
+//
+//	  The three camera events are OUT OF SEQUENCE in the same way and for
+//	  the same reason: the roster goes only to participants that asked for
+//	  RoomCapCamera, and each ticket only to the one that asked for it.
+//	  Older clients skip all three as unknown kinds.
+//
 //	0x16 RoomCommand (client → relay):
 //	  byte 2   uint8 kind          RoomCommand* kind
 //	  3+       payload by kind:
@@ -101,6 +122,10 @@ import (
 //	    SetNickname: uint8 nickLen + nickname
 //	    EndRoom, Resync: no payload
 //	    VoiceJoin (R79): no payload
+//	    CameraStart, CameraStop, CameraWatch (R89): no payload
+//	    CameraAttach (R89): uint8 idLen + broadcast ID, uint8 tokenLen
+//	                 (ResumeTokenSize) + resume token, uint8 nonceLen
+//	                 (CameraNonceSize) + the publish ticket's nonce
 
 // Room control message types (docs/44 D15).
 const (
@@ -167,6 +192,21 @@ const (
 	// (R17 W2) as it appears inside a RoomCommand.Attach — the attach proof
 	// (docs/44 D9). 128 bits of HMAC-SHA256.
 	ResumeTokenSize = 16
+	// CameraNonceSize is the byte length of a camera publish ticket's nonce
+	// (R89, docs/93 D7) as a CameraTicket event carries it beside the ticket
+	// and a CameraAttach command returns it: what ties the broadcast to the
+	// CameraStart that allowed it. The size of a voice ticket's nonce.
+	CameraNonceSize = 16
+	// MaxCameraTicketLen bounds the opaque ticket in a CameraTicket and a
+	// CameraViewTicket event, as MaxVoiceTicketLen bounds a voice ticket.
+	MaxCameraTicketLen = 512
+	// MaxRoomCameras bounds the cameras in one CameraRosterUpdated event:
+	// what its uint8 count can say. -max-room-cameras (docs/93 D8) cannot
+	// usefully exceed it.
+	MaxRoomCameras = 255
+	// MaxRoomStreamOwners bounds the stream owners in one
+	// CameraRosterUpdated event: the uint8 attachment count of RoomState.
+	MaxRoomStreamOwners = 255
 )
 
 // RoomClientKind names what kind of client a participant is (RoomHello
@@ -183,10 +223,22 @@ const (
 // a room advertises RoomCapVoice while it is voice-live on a relay with a
 // bridge configured, and a client that sets it in wantCaps receives the
 // voice events (VoiceRosterUpdated) and may send VoiceJoin.
+//
+// Cameras are R89 (docs/93 D3). Unlike voice's bit, RoomCapCamera was NOT
+// reserved in the mask before it shipped: every parser released before R89
+// (Go, TS, Rust and so iOS) rejects 0x04 in wantCaps and in caps. Two rules
+// carry the compatibility, and neither lives in this package:
+//
+//	(a) a relay sets RoomCapCamera in a participant's RoomState.caps only if
+//	    the room has cameras AND that participant set it in wantCaps, so a
+//	    client that cannot parse the bit never receives it;
+//	(b) a relay older than R89 closes the control session on a hello that
+//	    carries the bit, so a client retries the hello once without it.
 const (
-	RoomCapChat  = 0x01
-	RoomCapVoice = 0x02
-	roomCapMask  = RoomCapChat | RoomCapVoice
+	RoomCapChat   = 0x01
+	RoomCapVoice  = 0x02
+	RoomCapCamera = 0x04
+	roomCapMask   = RoomCapChat | RoomCapVoice | RoomCapCamera
 )
 
 // RoomState flags.
@@ -223,9 +275,9 @@ const (
 	roomParticipantFlagMask      = RoomParticipantFlagSpeaking | RoomParticipantFlagStreaming
 )
 
-// RoomEvent kinds. 0x40–0x4F (chat) is reserved and 0x50–0x5F is voice
-// (R79 allocates 0x50 and 0x51); a parser returns ErrUnknownRoomKind for any
-// kind it does not know.
+// RoomEvent kinds. 0x40–0x4F (chat) is reserved, 0x50–0x5F is voice (R79
+// allocates 0x50 and 0x51) and 0x60–0x6F is cameras (R89 allocates 0x60 to
+// 0x62); a parser returns ErrUnknownRoomKind for any kind it does not know.
 const (
 	RoomEventParticipantJoined  = 0x01
 	RoomEventParticipantLeft    = 0x02
@@ -244,6 +296,20 @@ const (
 	// replace never merge. Sent after every RoomState and on every change,
 	// to participants that asked for RoomCapVoice. Out of sequence.
 	RoomEventVoiceRosterUpdated = 0x51
+	// RoomEventCameraTicket answers one participant's CameraStart (docs/93
+	// D7): the ticket that opens CONNECT /publish?camera=<ticket>, and its
+	// nonce, which the participant returns in CameraAttach. Out of sequence
+	// (see the layout comment).
+	RoomEventCameraTicket = 0x60
+	// RoomEventCameraRosterUpdated is the room's camera roster and its
+	// stream owners (docs/93 D3, D4). A snapshot, replace never merge. Sent
+	// after every RoomState and on every change to either list, to
+	// participants that asked for RoomCapCamera. Out of sequence.
+	RoomEventCameraRosterUpdated = 0x61
+	// RoomEventCameraViewTicket answers one participant's CameraWatch
+	// (docs/93 D22): the ticket that opens /subscribe/<id>?camera=<ticket>
+	// for the room's cameras, and how long it stays valid. Out of sequence.
+	RoomEventCameraViewTicket = 0x62
 )
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
@@ -258,6 +324,28 @@ const (
 	// room has no voice, Limit at -voice-max-users-per-room, Unavailable
 	// while the room's Mumble channel is not reachable.
 	RoomCommandVoiceJoin = 0x50
+	// RoomCommandCameraStart asks for a camera publish ticket (docs/93 D7).
+	// Answered by a CameraTicket event, or a CommandRejected: Unsupported
+	// when the room has no cameras, Forbidden without the attach grant,
+	// Limit at -max-room-cameras, Unavailable.
+	RoomCommandCameraStart = 0x60
+	// RoomCommandCameraAttach puts the caller's camera broadcast on the
+	// roster: the minted broadcast ID, its resume token as proof, and the
+	// nonce of the publish ticket it was published with.
+	RoomCommandCameraAttach = 0x61
+	// RoomCommandCameraStop removes the caller's camera from the roster.
+	RoomCommandCameraStop = 0x62
+	// RoomCommandCameraWatch asks for a view ticket (docs/93 D22). Answered
+	// by a CameraViewTicket event, or a CommandRejected.
+	RoomCommandCameraWatch = 0x63
+)
+
+// RoomCamera flags.
+const (
+	// RoomCameraFlagLive is set while the camera's publisher session is up;
+	// clear means the camera is in its publisher grace.
+	RoomCameraFlagLive = 0x01
+	roomCameraFlagMask = RoomCameraFlagLive
 )
 
 // VoiceRosterUpdated flags.
@@ -322,7 +410,7 @@ const (
 	// (D1: at most one room per broadcast).
 	RoomRejectAlreadyAttached = 5
 	// RoomRejectUnsupported: the relay does not implement the command kind
-	// (a reserved chat/voice command on a v1 relay).
+	// (a reserved chat/voice/camera command on a relay without it).
 	RoomRejectUnsupported = 6
 	// RoomRejectUnavailable: the command needs the API server and it is
 	// unreachable (docs/44 §6, fail closed).
@@ -424,6 +512,34 @@ type RoomEvent struct {
 	// RoomVoiceRosterFlag* bitmap and entries.
 	VoiceFlags  uint8
 	VoiceRoster []VoiceRosterEntry
+	// CameraNonce and CameraTicket are a CameraTicket event's publish
+	// ticket nonce (exactly CameraNonceSize bytes) and ticket. Both alias
+	// the input record on parse.
+	CameraNonce  []byte
+	CameraTicket []byte
+	// Cameras and StreamOwners are a CameraRosterUpdated event's two lists.
+	Cameras      []RoomCamera
+	StreamOwners []RoomStreamOwner
+	// CameraViewTicket and CameraViewTTLMillis are a CameraViewTicket
+	// event's ticket and the time it stays valid, in milliseconds from when
+	// the relay sent it (never 0). The ticket aliases the input record on
+	// parse.
+	CameraViewTicket    []byte
+	CameraViewTTLMillis uint32
+}
+
+// RoomCamera is one camera on a room's camera roster.
+type RoomCamera struct {
+	ParticipantID uint16
+	BroadcastID   string
+	Live          bool
+}
+
+// RoomStreamOwner says which participant attached one of the room's
+// attachments (docs/93 D4).
+type RoomStreamOwner struct {
+	BroadcastID   string
+	ParticipantID uint16
 }
 
 // VoiceRosterEntry is one person in a room's Mumble channel.
@@ -438,11 +554,14 @@ type VoiceRosterEntry struct {
 // RoomCommand is the parsed contents of a RoomCommand record.
 type RoomCommand struct {
 	Kind uint8
-	// BroadcastID is set for Attach / Detach.
+	// BroadcastID is set for Attach / Detach / CameraAttach.
 	BroadcastID string
-	// ResumeToken is the attach proof (Attach only), exactly ResumeTokenSize
-	// bytes. Aliases the input record on parse.
+	// ResumeToken is the attach proof (Attach and CameraAttach), exactly
+	// ResumeTokenSize bytes. Aliases the input record on parse.
 	ResumeToken []byte
+	// CameraNonce is the publish ticket's nonce (CameraAttach only), exactly
+	// CameraNonceSize bytes. Aliases the input record on parse.
+	CameraNonce []byte
 	// Label is the attachment label (Attach only).
 	Label string
 	// Nickname is the new nickname (SetNickname only).
@@ -916,6 +1035,53 @@ func AppendRoomEvent(dst []byte, e RoomEvent) ([]byte, error) {
 				return nil, err
 			}
 		}
+	case RoomEventCameraTicket:
+		if len(e.CameraNonce) != CameraNonceSize {
+			return nil, fmt.Errorf("%w: camera nonce %d bytes, want %d", ErrBadRoomEvent, len(e.CameraNonce), CameraNonceSize)
+		}
+		if len(e.CameraTicket) == 0 || len(e.CameraTicket) > MaxCameraTicketLen {
+			return nil, fmt.Errorf("%w: camera ticket %d bytes, want 1-%d", ErrBadRoomEvent, len(e.CameraTicket), MaxCameraTicketLen)
+		}
+		dst = append(dst, uint8(len(e.CameraNonce)))
+		dst = append(dst, e.CameraNonce...)
+		dst = binary.BigEndian.AppendUint16(dst, uint16(len(e.CameraTicket)))
+		dst = append(dst, e.CameraTicket...)
+	case RoomEventCameraRosterUpdated:
+		if len(e.Cameras) > MaxRoomCameras {
+			return nil, fmt.Errorf("%w: %d cameras, max %d", ErrBadRoomEvent, len(e.Cameras), MaxRoomCameras)
+		}
+		if len(e.StreamOwners) > MaxRoomStreamOwners {
+			return nil, fmt.Errorf("%w: %d stream owners, max %d", ErrBadRoomEvent, len(e.StreamOwners), MaxRoomStreamOwners)
+		}
+		dst = append(dst, uint8(len(e.Cameras)))
+		for _, c := range e.Cameras {
+			dst = binary.BigEndian.AppendUint16(dst, c.ParticipantID)
+			if dst, err = appendBroadcastID(dst, c.BroadcastID, ErrBadRoomEvent); err != nil {
+				return nil, err
+			}
+			var flags uint8
+			if c.Live {
+				flags |= RoomCameraFlagLive
+			}
+			dst = append(dst, flags)
+		}
+		dst = append(dst, uint8(len(e.StreamOwners)))
+		for _, o := range e.StreamOwners {
+			if dst, err = appendBroadcastID(dst, o.BroadcastID, ErrBadRoomEvent); err != nil {
+				return nil, err
+			}
+			dst = binary.BigEndian.AppendUint16(dst, o.ParticipantID)
+		}
+	case RoomEventCameraViewTicket:
+		if e.CameraViewTTLMillis == 0 {
+			return nil, fmt.Errorf("%w: camera view ticket ttl 0", ErrBadRoomEvent)
+		}
+		if len(e.CameraViewTicket) == 0 || len(e.CameraViewTicket) > MaxCameraTicketLen {
+			return nil, fmt.Errorf("%w: camera view ticket %d bytes, want 1-%d", ErrBadRoomEvent, len(e.CameraViewTicket), MaxCameraTicketLen)
+		}
+		dst = binary.BigEndian.AppendUint32(dst, e.CameraViewTTLMillis)
+		dst = binary.BigEndian.AppendUint16(dst, uint16(len(e.CameraViewTicket)))
+		dst = append(dst, e.CameraViewTicket...)
 	default:
 		return nil, fmt.Errorf("%w: event 0x%02x", ErrUnknownRoomKind, e.Kind)
 	}
@@ -929,7 +1095,7 @@ func AppendRoomEvent(dst []byte, e RoomEvent) ([]byte, error) {
 }
 
 // ParseRoomEvent parses a RoomEvent message. An unknown kind (including the
-// reserved chat/voice ranges) returns ErrUnknownRoomKind with the Seq and
+// reserved chat/voice/camera ranges) returns ErrUnknownRoomKind with the Seq and
 // Kind filled in, so a reader can skip it without losing its place in the
 // sequence.
 func ParseRoomEvent(msg []byte) (RoomEvent, error) {
@@ -993,6 +1159,44 @@ func ParseRoomEvent(msg []byte) (RoomEvent, error) {
 			v.Name = r.str8(ErrBadRoomEvent, "voice name", MaxVoiceNameLen)
 			e.VoiceRoster = append(e.VoiceRoster, v)
 		}
+	case RoomEventCameraTicket:
+		e.CameraNonce = r.bytes8(ErrBadRoomEvent, "camera nonce", CameraNonceSize)
+		if r.err == nil && len(e.CameraNonce) != CameraNonceSize {
+			r.fail(ErrBadRoomEvent, "camera nonce %d bytes, want %d", len(e.CameraNonce), CameraNonceSize)
+		}
+		e.CameraTicket = r.bytes16(ErrBadRoomEvent, "camera ticket", MaxCameraTicketLen)
+		if r.err == nil && len(e.CameraTicket) == 0 {
+			r.fail(ErrBadRoomEvent, "empty camera ticket")
+		}
+	case RoomEventCameraRosterUpdated:
+		n := int(r.u8(ErrBadRoomEvent))
+		for i := 0; i < n && r.err == nil; i++ {
+			var c RoomCamera
+			c.ParticipantID = r.u16(ErrBadRoomEvent)
+			c.BroadcastID = r.broadcastID(ErrBadRoomEvent)
+			flags := r.u8(ErrBadRoomEvent)
+			if r.err == nil && flags&^roomCameraFlagMask != 0 {
+				r.fail(ErrBadRoomEvent, "reserved camera flag bits set (0x%02x)", flags)
+			}
+			c.Live = flags&RoomCameraFlagLive != 0
+			e.Cameras = append(e.Cameras, c)
+		}
+		m := int(r.u8(ErrBadRoomEvent))
+		for i := 0; i < m && r.err == nil; i++ {
+			var o RoomStreamOwner
+			o.BroadcastID = r.broadcastID(ErrBadRoomEvent)
+			o.ParticipantID = r.u16(ErrBadRoomEvent)
+			e.StreamOwners = append(e.StreamOwners, o)
+		}
+	case RoomEventCameraViewTicket:
+		e.CameraViewTTLMillis = r.u32(ErrBadRoomEvent)
+		if r.err == nil && e.CameraViewTTLMillis == 0 {
+			r.fail(ErrBadRoomEvent, "camera view ticket ttl 0")
+		}
+		e.CameraViewTicket = r.bytes16(ErrBadRoomEvent, "camera view ticket", MaxCameraTicketLen)
+		if r.err == nil && len(e.CameraViewTicket) == 0 {
+			r.fail(ErrBadRoomEvent, "empty camera view ticket")
+		}
 	default:
 		return e, fmt.Errorf("%w: event 0x%02x", ErrUnknownRoomKind, e.Kind)
 	}
@@ -1023,7 +1227,22 @@ func AppendRoomCommand(dst []byte, c RoomCommand) ([]byte, error) {
 		dst, err = appendBroadcastID(dst, c.BroadcastID, ErrBadRoomCommand)
 	case RoomCommandSetNickname:
 		dst, err = appendStr8(dst, c.Nickname, MaxRoomNicknameLen, ErrBadRoomCommand, "nickname")
-	case RoomCommandEndRoom, RoomCommandResync, RoomCommandVoiceJoin:
+	case RoomCommandCameraAttach:
+		if len(c.ResumeToken) != ResumeTokenSize {
+			return nil, fmt.Errorf("%w: resume token %d bytes, want %d", ErrBadRoomCommand, len(c.ResumeToken), ResumeTokenSize)
+		}
+		if len(c.CameraNonce) != CameraNonceSize {
+			return nil, fmt.Errorf("%w: camera nonce %d bytes, want %d", ErrBadRoomCommand, len(c.CameraNonce), CameraNonceSize)
+		}
+		if dst, err = appendBroadcastID(dst, c.BroadcastID, ErrBadRoomCommand); err != nil {
+			return nil, err
+		}
+		dst = append(dst, uint8(len(c.ResumeToken)))
+		dst = append(dst, c.ResumeToken...)
+		dst = append(dst, uint8(len(c.CameraNonce)))
+		dst = append(dst, c.CameraNonce...)
+	case RoomCommandEndRoom, RoomCommandResync, RoomCommandVoiceJoin,
+		RoomCommandCameraStart, RoomCommandCameraStop, RoomCommandCameraWatch:
 		// no payload
 	default:
 		return nil, fmt.Errorf("%w: command 0x%02x", ErrUnknownRoomKind, c.Kind)
@@ -1035,7 +1254,7 @@ func AppendRoomCommand(dst []byte, c RoomCommand) ([]byte, error) {
 }
 
 // ParseRoomCommand parses a RoomCommand message. The returned ResumeToken
-// aliases msg. An unknown kind returns ErrUnknownRoomKind with Kind filled
+// and CameraNonce alias msg. An unknown kind returns ErrUnknownRoomKind with Kind filled
 // in, so the relay can answer RoomRejectUnsupported.
 func ParseRoomCommand(msg []byte) (RoomCommand, error) {
 	if err := checkPrefix(msg, TypeRoomCommand, 3, "room command"); err != nil {
@@ -1057,7 +1276,20 @@ func ParseRoomCommand(msg []byte) (RoomCommand, error) {
 		c.BroadcastID = r.broadcastID(ErrBadRoomCommand)
 	case RoomCommandSetNickname:
 		c.Nickname = r.str8(ErrBadRoomCommand, "nickname", MaxRoomNicknameLen)
-	case RoomCommandEndRoom, RoomCommandResync, RoomCommandVoiceJoin:
+	case RoomCommandCameraAttach:
+		c.BroadcastID = r.broadcastID(ErrBadRoomCommand)
+		tok := r.bytes8(ErrBadRoomCommand, "resume token", ResumeTokenSize)
+		if r.err == nil && len(tok) != ResumeTokenSize {
+			r.fail(ErrBadRoomCommand, "resume token %d bytes, want %d", len(tok), ResumeTokenSize)
+		}
+		c.ResumeToken = tok
+		nonce := r.bytes8(ErrBadRoomCommand, "camera nonce", CameraNonceSize)
+		if r.err == nil && len(nonce) != CameraNonceSize {
+			r.fail(ErrBadRoomCommand, "camera nonce %d bytes, want %d", len(nonce), CameraNonceSize)
+		}
+		c.CameraNonce = nonce
+	case RoomCommandEndRoom, RoomCommandResync, RoomCommandVoiceJoin,
+		RoomCommandCameraStart, RoomCommandCameraStop, RoomCommandCameraWatch:
 	default:
 		return c, fmt.Errorf("%w: command 0x%02x", ErrUnknownRoomKind, c.Kind)
 	}

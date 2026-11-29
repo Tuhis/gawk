@@ -99,8 +99,8 @@ export const STRIPED_LATE_GOP_MAX_FRAMES = 2048;
 export const RECENTLY_RELEASED_FRAMES = STRIPED_LATE_GOP_MAX_FRAMES;
 
 // The three bounds widen while resilient mode is on — read live per use.
-function keyframeWaitMs(): number {
-  const base = getResilientMode() ? RESILIENT_KEYFRAME_WAIT_MS : KEYFRAME_WAIT_MS;
+function keyframeWaitMs(resilient: boolean, playoutOffsetMs: number): number {
+  const base = resilient ? RESILIENT_KEYFRAME_WAIT_MS : KEYFRAME_WAIT_MS;
   // The wait must outlast the delay the playout offset deliberately imposes.
   // While waiting for a keyframe, a held delta is dropped once it is older
   // than this — but its keyframe does not become *due* until the offset has
@@ -109,7 +109,7 @@ function keyframeWaitMs(): number {
   // 500 ms GOP. Deriving from the live offset keeps the two in step whatever
   // the profile is tuned to. No effect below the base: live-edge (offset 0)
   // and resilient (~0.5 s) keep their base values.
-  return Math.max(base, getPlayoutOffsetMs() + KEYFRAME_WAIT_PLAYOUT_HEADROOM_MS);
+  return Math.max(base, playoutOffsetMs + KEYFRAME_WAIT_PLAYOUT_HEADROOM_MS);
 }
 // The adaptive live-edge grace.
 //
@@ -165,14 +165,14 @@ export function resetGraceController(): void {
   graceController.reset();
 }
 
-export function deltaGapGraceMs(): number {
+export function deltaGapGraceMs(resilient: boolean = getResilientMode()): number {
   // Resilient/DVR delivery keeps its deliberate constant: those deltas ride
   // reliable carriers, so a hole means something other than skew and the
   // envelope was chosen for the buffer depth, not for the link.
-  return getResilientMode() ? RESILIENT_DELTA_GAP_GRACE_MS : graceController.offsetMs();
+  return resilient ? RESILIENT_DELTA_GAP_GRACE_MS : graceController.offsetMs();
 }
-function maxBufferedFrames(): number {
-  return getResilientMode() ? RESILIENT_MAX_BUFFERED_FRAMES : MAX_BUFFERED_FRAMES;
+function maxBufferedFrames(resilient: boolean): number {
+  return resilient ? RESILIENT_MAX_BUFFERED_FRAMES : MAX_BUFFERED_FRAMES;
 }
 
 // The arrival-jitter histogram's geometry belongs to the playout profile that
@@ -277,6 +277,12 @@ export interface ReorderBufferOptions {
   // the decode position is a straggling GOP, dropped, not a restart; and the
   // keyframe to resync on is chosen by frameId, not by arrival. Absent: false.
   gopsOutOfOrder?: () => boolean;
+  // Whether the Resilient bounds apply (a longer wait for a keyframe and for
+  // a missing delta, a deeper buffer, no loss allowance). Read live; the
+  // default is the page's Resilient setting (resilient.ts). A room camera's
+  // face passes `() => false`: it plays at the live edge whatever the room's
+  // playback preset is (docs/93 D11).
+  resilient?: () => boolean;
 }
 
 export class ReorderBuffer {
@@ -287,6 +293,7 @@ export class ReorderBuffer {
   private playoutOffsetMs: () => number;
   private decodeLeadMs: () => number;
   private gopsOutOfOrder: () => boolean;
+  private resilient: () => boolean;
   // Timestamp of the last released frame, the late-GOP test's reference.
   private lastReleasedTimestampUs: bigint | null = null;
   // Recently held frameIds, released or dropped from the buffer (insertion
@@ -344,6 +351,7 @@ export class ReorderBuffer {
     this.decodeLeadMs =
       opts.decodeLeadMs ?? (() => (getPlayoutMode() === 'adaptive' ? DECODE_LEAD_MS : 0));
     this.gopsOutOfOrder = opts.gopsOutOfOrder ?? (() => false);
+    this.resilient = opts.resilient ?? getResilientMode;
   }
 
   pushKeyframe(kf: ReorderKeyframe): void {
@@ -472,7 +480,7 @@ export class ReorderBuffer {
   }
 
   private evictIfOverCap(): void {
-    while (this.buffer.size > maxBufferedFrames()) {
+    while (this.buffer.size > maxBufferedFrames(this.resilient())) {
       // Drop the oldest-received entry (Map preserves insertion order, which is
       // arrival order).
       const oldest = this.buffer.keys().next();
@@ -525,7 +533,7 @@ export class ReorderBuffer {
         // The allowance is live-edge only: resilient/DVR deltas ride reliable
         // carriers, so a hole there means something else went wrong and
         // freezing is still the correct response.
-        const allowance = getResilientMode() ? 0 : getLossAllowanceFrames();
+        const allowance = this.resilient() ? 0 : getLossAllowanceFrames();
         if (this.gopSkips < allowance && this.isDeltaFrame(next)) {
           this.gopSkips++;
           this.stats.framesSkippedWithinAllowance++;
@@ -668,11 +676,11 @@ export class ReorderBuffer {
       if (e.receivedAtMs < oldest) oldest = e.receivedAtMs;
     }
     if (oldest === Infinity) return false; // nothing buffered; just wait
-    return this.now() - oldest >= deltaGapGraceMs();
+    return this.now() - oldest >= deltaGapGraceMs(this.resilient());
   }
 
   private dropStaleWhileWaiting(): void {
-    const cutoff = this.now() - keyframeWaitMs();
+    const cutoff = this.now() - keyframeWaitMs(this.resilient(), this.playoutOffsetMs());
     for (const [id, e] of this.buffer) {
       if (e.keyframe) continue; // keyframes are always useful to resync on
       if (e.receivedAtMs < cutoff) {

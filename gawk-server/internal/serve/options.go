@@ -104,6 +104,13 @@ func roomOptions(cfg config.Config) roomsrv.Options {
 		MaxBroadcasts:   cfg.MaxRoomBroadcasts,
 		MaxParticipants: cfg.MaxRoomParticipants,
 		CreateSecret:    cfg.RoomCreateSecret,
+		// R89 (docs/93 D8): the registry's camera knobs. The ingest cap,
+		// -camera-max-bandwidth, is the transport's: it reads cfg when it
+		// mints a camera's hub (transport.startMint).
+		Cameras: roomsrv.CameraOptions{
+			Enabled:    cfg.RoomCameras,
+			MaxPerRoom: cfg.MaxRoomCameras,
+		},
 		// R79 (docs/80 §11.4): the registry's half of the voice knobs. The
 		// observer dial's half (address, PSK, TLS name, roots) is the
 		// transport's, mapped by voiceBridgeOptions.
@@ -168,6 +175,11 @@ func limits(cfg config.Config) metrics.Limits {
 	if cfg.VoiceConfigured() {
 		l["voice_max_rooms"] = float64(cfg.VoiceMaxRooms)
 		l["voice_max_users_per_room"] = float64(cfg.VoiceMaxUsersPerRoom)
+	}
+	// R89's caps only where cameras are on, for the same reason.
+	if cfg.RoomCameras {
+		l["max_room_cameras"] = float64(cfg.MaxRoomCameras)
+		l["camera_max_bandwidth_bytes"] = float64(cfg.CameraMaxBandwidthBytes)
 	}
 	return l
 }

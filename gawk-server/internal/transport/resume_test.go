@@ -8,6 +8,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -92,6 +93,38 @@ func TestResumeTokenKeyModes(t *testing.T) {
 	// ...but one instance verifies its own mints (today's process-lifetime reclaim).
 	if !d.verify("K7XQ2M", hex.EncodeToString(d.mint("K7XQ2M"))) {
 		t.Error("per-process key does not verify its own token")
+	}
+}
+
+// R89 (docs/93 D7): the camera ticket key comes from an explicit
+// -resume-token-key only. The publish secret is handed to every
+// broadcaster, so a key derived from it would let any of them forge view
+// tickets; without an explicit key the camera key is random per process,
+// even where the resume-token key itself is derived from the secret.
+func TestCameraKeyNeverDerivesFromThePublishSecret(t *testing.T) {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	a := newResumeTokens(config.Config{ResumeTokenKey: key})
+	b := newResumeTokens(config.Config{ResumeTokenKey: key, PublishSecret: "s"})
+	if !bytes.Equal(a.CameraKey(), b.CameraKey()) {
+		t.Error("an explicit key does not give every pod the same camera key")
+	}
+	if bytes.Equal(a.CameraKey(), key) {
+		t.Error("the camera key is the resume-token key itself")
+	}
+	c := newResumeTokens(config.Config{PublishSecret: "s"})
+	d := newResumeTokens(config.Config{PublishSecret: "s"})
+	if bytes.Equal(c.CameraKey(), d.CameraKey()) {
+		t.Error("two processes with only the publish secret derived the same camera key: a secret holder could forge tickets")
+	}
+	// The secret-derived resume token itself is unchanged (still portable).
+	if !d.verify("K7XQ2M", hex.EncodeToString(c.mint("K7XQ2M"))) {
+		t.Error("the secret-derived resume token stopped being portable")
+	}
+	if !bytes.Equal(c.CameraKey(), c.CameraKey()) {
+		t.Error("one process's camera key is not stable")
 	}
 }
 

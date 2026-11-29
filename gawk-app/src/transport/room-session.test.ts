@@ -4,11 +4,25 @@
 // shared ladder and a re-sent hello (nickname remembered, attach re-sent).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RoomConnectError, RoomSession, type RoomSessionCallbacks } from './room-session';
+import {
+  RoomConnectError,
+  RoomSession,
+  relayRefusesCameraHello,
+  resetCameraHelloMemoryForTest,
+  type RoomSessionCallbacks,
+} from './room-session';
 import {
   CLOSE_CODE_ROOM_ENDED,
   CLOSE_CODE_SERVER_DRAINING,
+  ROOM_CAP_CAMERA,
   ROOM_CAP_VOICE,
+  ROOM_COMMAND_CAMERA_ATTACH,
+  ROOM_COMMAND_CAMERA_START,
+  ROOM_COMMAND_CAMERA_STOP,
+  ROOM_COMMAND_CAMERA_WATCH,
+  ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+  ROOM_EVENT_CAMERA_TICKET,
+  ROOM_EVENT_CAMERA_VIEW_TICKET,
   ROOM_COMMAND_VOICE_JOIN,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
@@ -223,6 +237,7 @@ beforeEach(() => {
   refuseAll = false;
   hangNext = 0;
   holdStream = false;
+  resetCameraHelloMemoryForTest();
   installFakeWebTransport();
   vi.useFakeTimers();
 });
@@ -808,6 +823,275 @@ describe('RoomSession voice', () => {
     wt.push(encodeRoomEvent({ seq: 15, kind: ROOM_EVENT_VOICE_TICKET, voiceUrl: 'https://b/v', voiceTicket: new Uint8Array([1]) }));
     await flush();
     expect(commandsOf(wt).filter((c) => c.kind === ROOM_COMMAND_RESYNC)).toHaveLength(1);
+    s.stop();
+  });
+});
+
+// R89 CM3/CM4 (docs/93 D3, §5.1): the hello's camera bit, the one retry
+// without it against a relay older than R89, and the camera commands and
+// events.
+describe('RoomSession cameras', () => {
+  const RELAY = 'https://relay.test:4433';
+
+  function cameraSession(over: Partial<ConstructorParameters<typeof RoomSession>[0]> = {}) {
+    const made = makeCallbacks();
+    const tickets: { nonce: Uint8Array; ticket: Uint8Array }[] = [];
+    const viewTickets: { ttl: number; ticket: Uint8Array }[] = [];
+    const s = new RoomSession(
+      {
+        serverUrl: RELAY,
+        target: { kind: 'join', code: 'TuhisRoom' },
+        nickname: 'me',
+        clientKind: ROOM_CLIENT_WEB_VIEWER,
+        wantVoice: true,
+        wantCamera: true,
+        ...over,
+      },
+      {
+        ...made.cb,
+        onCameraTicket: (nonce, ticket) => tickets.push({ nonce, ticket }),
+        onCameraViewTicket: (ttl, ticket) => viewTickets.push({ ttl, ticket }),
+      },
+    );
+    return { s, ...made, tickets, viewTickets };
+  }
+
+  it('asks for ROOM_CAP_CAMERA beside voice', async () => {
+    const { s } = cameraSession();
+    await s.start();
+    await flush();
+    expect(parseRoomHello(fakes[0].written[0]).wantCaps).toBe(ROOM_CAP_VOICE | ROOM_CAP_CAMERA);
+    s.stop();
+  });
+
+  it('a mint with cameras says cameras=1 on /room/new, and without it says nothing', async () => {
+    const mint = { kind: 'mint' as const, broadcastId: 'AB2CD3', resumeTokenHex: 'a0'.repeat(16), label: 't' };
+    const a = cameraSession({ target: { ...mint, cameras: true } });
+    await a.s.start();
+    await flush();
+    expect(new URL(fakes[0].url).searchParams.get('cameras')).toBe('1');
+    a.s.stop();
+    const b = cameraSession({ target: mint });
+    await b.s.start();
+    await flush();
+    expect(new URL(fakes[1].url).searchParams.has('cameras')).toBe(false);
+    b.s.stop();
+  });
+
+  it('a hello refused as malformed is retried once without the camera bit, and the relay is remembered', async () => {
+    const { s, cb, states } = cameraSession();
+    await s.start();
+    await flush();
+    // The relay older than R89: "malformed RoomHello", 400.
+    fakes[0].end(400, 'malformed RoomHello');
+    await flush();
+    expect(fakes).toHaveLength(2);
+    expect(parseRoomHello(fakes[1].written[0]).wantCaps).toBe(ROOM_CAP_VOICE);
+    expect(cb.onReconnecting).not.toHaveBeenCalled();
+    expect(cb.onError).not.toHaveBeenCalled();
+    expect(relayRefusesCameraHello(RELAY)).toBe(false); // not until the retry is answered
+    fakes[1].push(encodeRoomState(baseState({ caps: ROOM_CAP_VOICE })));
+    await flush();
+    expect(states).toHaveLength(1);
+    expect(states[0].caps & ROOM_CAP_CAMERA).toBe(0); // no camera UI in this room
+    expect(relayRefusesCameraHello(RELAY)).toBe(true);
+    s.stop();
+
+    // For the life of the page: the next room session on this relay does not ask.
+    const next = cameraSession();
+    await next.s.start();
+    await flush();
+    expect(parseRoomHello(fakes[2].written[0]).wantCaps).toBe(ROOM_CAP_VOICE);
+    next.s.stop();
+  });
+
+  it('the retry also runs when the browser hides the 400 (Chrome reads no close code)', async () => {
+    const { s } = cameraSession();
+    await s.start();
+    await flush();
+    fakes[0].crash();
+    await flush();
+    await vi.advanceTimersByTimeAsync(300); // the close-info grace
+    expect(fakes).toHaveLength(2);
+    expect(parseRoomHello(fakes[1].written[0]).wantCaps).toBe(ROOM_CAP_VOICE);
+    s.stop();
+  });
+
+  // A single unexplained close is not proof: a transient drop on the first
+  // connect must not make the relay cameraless for the page.
+  it('one unexplained close on the first connect is not remembered: the next session offers the bit again', async () => {
+    const { s, states } = cameraSession();
+    await s.start();
+    await flush();
+    fakes[0].crash();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(fakes).toHaveLength(2);
+    expect(parseRoomHello(fakes[1].written[0]).wantCaps).toBe(ROOM_CAP_VOICE);
+    fakes[1].push(encodeRoomState(baseState({ caps: ROOM_CAP_VOICE })));
+    await flush();
+    expect(states).toHaveLength(1);
+    expect(relayRefusesCameraHello(RELAY)).toBe(false);
+    s.stop();
+
+    const next = cameraSession();
+    await next.s.start();
+    await flush();
+    expect(parseRoomHello(fakes[2].written[0]).wantCaps).toBe(ROOM_CAP_VOICE | ROOM_CAP_CAMERA);
+    next.s.stop();
+  });
+
+  it('a reconnect offers the bit again, and the second unexplained refusal is remembered', async () => {
+    const { s, cb, states } = cameraSession();
+    await s.start();
+    await flush();
+    fakes[0].crash();
+    await vi.advanceTimersByTimeAsync(300);
+    fakes[1].push(encodeRoomState(baseState({ caps: ROOM_CAP_VOICE })));
+    await flush();
+    // The session drops; the reconnect asks for cameras again.
+    fakes[1].end(CLOSE_CODE_SERVER_DRAINING);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fakes).toHaveLength(3);
+    expect(parseRoomHello(fakes[2].written[0]).wantCaps).toBe(ROOM_CAP_VOICE | ROOM_CAP_CAMERA);
+    // Refused the same way again: the next dial goes without the bit.
+    fakes[2].crash();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fakes).toHaveLength(4);
+    expect(parseRoomHello(fakes[3].written[0]).wantCaps).toBe(ROOM_CAP_VOICE);
+    fakes[3].push(encodeRoomState(baseState({ caps: ROOM_CAP_VOICE, seq: 11 })));
+    await flush();
+    expect(states).toHaveLength(2);
+    expect(cb.onError).not.toHaveBeenCalled();
+    expect(relayRefusesCameraHello(RELAY)).toBe(true);
+    s.stop();
+  });
+
+  it('a second refusal is not retried, and the relay is not marked', async () => {
+    const { s, cb } = cameraSession();
+    await s.start();
+    await flush();
+    fakes[0].end(400, 'malformed RoomHello');
+    await flush();
+    fakes[1].end(400, 'malformed RoomHello');
+    await flush();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fakes).toHaveLength(2);
+    expect(cb.onError).toHaveBeenCalledTimes(1);
+    expect((vi.mocked(cb.onError).mock.calls[0][0] as RoomConnectError).kind).toBe('refused');
+    expect(cb.onReconnecting).not.toHaveBeenCalled();
+    expect(relayRefusesCameraHello(RELAY)).toBe(false);
+    expect(fakes.every((f) => f.closeCalls > 0)).toBe(true);
+  });
+
+  it('a status the relay closed with on purpose is not a hello refusal', async () => {
+    const { s, cb } = cameraSession();
+    await s.start();
+    await flush();
+    fakes[0].end(404, 'room ended');
+    await flush();
+    expect(fakes).toHaveLength(1);
+    expect((vi.mocked(cb.onError).mock.calls[0][0] as RoomConnectError).kind).toBe('notFound');
+  });
+
+  it('a relay that answered the camera bit is reconnected to with it, never retried without', async () => {
+    const { s } = cameraSession();
+    await s.start();
+    await flush();
+    fakes[0].push(encodeRoomState(baseState({ caps: ROOM_CAP_CAMERA })));
+    await flush();
+    fakes[0].end(CLOSE_CODE_SERVER_DRAINING);
+    await flush();
+    expect(parseRoomHello(fakes[1].written[0]).wantCaps).toBe(ROOM_CAP_VOICE | ROOM_CAP_CAMERA);
+    // The reconnect dies before its state: the ladder, with the bit kept.
+    fakes[1].crash();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fakes.length).toBeGreaterThanOrEqual(3);
+    expect(parseRoomHello(fakes[2].written[0]).wantCaps).toBe(ROOM_CAP_VOICE | ROOM_CAP_CAMERA);
+    expect(relayRefusesCameraHello(RELAY)).toBe(false);
+    s.stop();
+  });
+
+  it('stop() during the retry dial leaves no session behind', async () => {
+    const { s, cb } = cameraSession();
+    await s.start();
+    await flush();
+    holdStream = true;
+    fakes[0].end(400);
+    await flush();
+    expect(fakes).toHaveLength(2);
+    s.stop();
+    releaseStream();
+    await flush();
+    expect(fakes[1].closeCalls).toBeGreaterThan(0);
+    expect(cb.onError).not.toHaveBeenCalled();
+  });
+
+  it('the camera commands are written only once joined', async () => {
+    const { s } = cameraSession();
+    await s.start();
+    await flush();
+    const wt = fakes[0];
+    expect(s.sendCameraStart()).toBe(false);
+    expect(s.sendCameraWatch()).toBe(false);
+    wt.push(encodeRoomState(baseState({ caps: ROOM_CAP_CAMERA })));
+    await flush();
+    const nonce = new Uint8Array(16).fill(7);
+    expect(s.sendCameraStart()).toBe(true);
+    expect(s.sendCameraAttach('AB2CD3', 'a0'.repeat(16), nonce)).toBe(true);
+    expect(s.sendCameraWatch()).toBe(true);
+    expect(s.sendCameraStop()).toBe(true);
+    await flush();
+    const cmds = commandsOf(wt);
+    expect(cmds.map((c) => c.kind)).toEqual([
+      ROOM_COMMAND_CAMERA_START,
+      ROOM_COMMAND_CAMERA_ATTACH,
+      ROOM_COMMAND_CAMERA_WATCH,
+      ROOM_COMMAND_CAMERA_STOP,
+    ]);
+    const attach = cmds[1];
+    if (attach.kind !== ROOM_COMMAND_CAMERA_ATTACH) throw new Error('not an attach');
+    expect(attach.broadcastId).toBe('AB2CD3');
+    expect(attach.cameraNonce).toEqual(nonce);
+    s.stop();
+    expect(s.sendCameraStart()).toBe(false);
+  });
+
+  it('camera events are out of sequence: the tickets and the roster arrive, the seq does not move', async () => {
+    const { s, events, tickets, viewTickets } = cameraSession();
+    await s.start();
+    await flush();
+    const wt = fakes[0];
+    wt.push(encodeRoomState(baseState({ seq: 10, caps: ROOM_CAP_CAMERA })));
+    wt.push(
+      encodeRoomEvent({
+        seq: 10,
+        kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+        cameras: [{ participantId: 2, broadcastId: 'AB2CD3', live: true }],
+        streamOwners: [{ broadcastId: 'ZZ2CD3', participantId: 4 }],
+      }),
+    );
+    wt.push(
+      encodeRoomEvent({
+        seq: 10,
+        kind: ROOM_EVENT_CAMERA_TICKET,
+        cameraNonce: new Uint8Array(16).fill(1),
+        cameraTicket: new Uint8Array([1, 2, 3]),
+      }),
+    );
+    wt.push(
+      encodeRoomEvent({
+        seq: 10,
+        kind: ROOM_EVENT_CAMERA_VIEW_TICKET,
+        cameraViewTicket: new Uint8Array([9]),
+        cameraViewTtlMillis: 60000,
+      }),
+    );
+    wt.push(encodeRoomEvent(joined(11, 3)));
+    await flush();
+    expect(events.map((e) => e.kind)).toEqual([ROOM_EVENT_CAMERA_ROSTER_UPDATED, ROOM_EVENT_PARTICIPANT_JOINED]);
+    expect(tickets).toEqual([{ nonce: new Uint8Array(16).fill(1), ticket: new Uint8Array([1, 2, 3]) }]);
+    expect(viewTickets).toEqual([{ ttl: 60000, ticket: new Uint8Array([9]) }]);
+    expect(commandsOf(wt).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);
     s.stop();
   });
 });

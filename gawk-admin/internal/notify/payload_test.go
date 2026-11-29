@@ -680,6 +680,9 @@ func TestContentFlagEventsCarryTheFlagThroughClosedAccessors(t *testing.T) {
 		store.PayloadRaisedAt:   "2026-09-17T11:40:00Z",
 		// docs/72 D4: forwarded on a raise, never on an observed flag.
 		store.PayloadReturnedAfterReview: true,
+		// R89 (docs/93 D23): a camera's flag says so, on a raise and on an
+		// observed flag.
+		store.PayloadBroadcastKind: "camera",
 	}
 	raw, _ := json.Marshal(payload)
 	for _, typ := range []string{store.EventContentFlag, store.EventContentFlagObserved, store.EventContentFlagReminded, store.EventContentFlagResolved} {
@@ -707,6 +710,9 @@ func TestContentFlagEventsCarryTheFlagThroughClosedAccessors(t *testing.T) {
 				if w, _ := data["window"].(map[string]any); w["flaggedSamples"] != float64(4) {
 					t.Errorf("window = %v", data["window"])
 				}
+				if data["kind"] != events.BroadcastKindCamera {
+					t.Errorf("kind = %v, want camera", data["kind"])
+				}
 				if want := typ == store.EventContentFlag; (data["returnedAfterReview"] == true) != want {
 					t.Errorf("returnedAfterReview = %v, want it only on a raise", data["returnedAfterReview"])
 				}
@@ -720,6 +726,26 @@ func TestContentFlagEventsCarryTheFlagThroughClosedAccessors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The flag's kind is the contract's one word or nothing: a stream's flag has
+// no kind in its delivery, and a word the event schema does not know stays in
+// the portal rather than reaching a receiver that validates against it.
+func TestAFlagDeliveryCarriesOnlyAKnownKind(t *testing.T) {
+	for stored, want := range map[string]any{"": nil, "camera": "camera", "hologram": nil, "10.0.0.1": nil} {
+		payload := map[string]any{store.PayloadSummary: "x", store.PayloadFlagID: 42}
+		if stored != "" {
+			payload[store.PayloadBroadcastKind] = stored
+		}
+		raw, _ := json.Marshal(payload)
+		ev := store.Event{ID: 9, Type: store.EventContentFlag, OccurredAt: time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC),
+			Actor: "service-account-gawk-sampler", BroadcastKey: "3f9a1c2b4d5e", BroadcastID: "ABC234", Payload: raw}
+		_, data := decode(t, render(t, ev, "https://admin.example.com"))
+		validateData(t, events.TypeContentFlagRaised, data)
+		if got := data["kind"]; got != want {
+			t.Errorf("stored kind %q: delivered %v, want %v", stored, got, want)
+		}
 	}
 }
 

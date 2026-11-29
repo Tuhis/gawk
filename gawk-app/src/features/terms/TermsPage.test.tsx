@@ -44,6 +44,19 @@ describe('TermsPage', () => {
     expect(screen.getByText(/does not persistently record or store broadcast media/i)).toBeTruthy();
   });
 
+  // R89 (docs/93 §6): the terms cover room cameras before cameras are on
+  // anywhere, and say plainly that cameras are screened.
+  it('covers room cameras and says they are screened', () => {
+    render(<TermsPage />);
+    expect(screen.getByText(/show\s+their camera to one another/i)).toBeTruthy();
+    expect(screen.getByText(/everyone who is in the room can then see it/i)).toBeTruthy();
+    expect(screen.getByText(/Cameras are screened in the same way as screens/i)).toBeTruthy();
+    expect(screen.getByText(/every other person who can be seen or heard has agreed to it/i)).toBeTruthy();
+    expect(screen.getByText(/camera picture of a person is personal data/i)).toBeTruthy();
+    // The recording paragraph still holds, cameras included.
+    expect(screen.getByText(/That\s+includes camera pictures: a camera is relayed to the people in its room/i)).toBeTruthy();
+  });
+
   it('renders a fetched override in place of the default', async () => {
     window.__GAWK_CONFIG__ = { termsUrl: '/terms.html' };
     mockFetch(() => new Response('<h1>Custom terms</h1><p>house rules</p>', { status: 200 }));

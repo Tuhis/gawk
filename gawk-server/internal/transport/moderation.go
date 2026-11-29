@@ -46,6 +46,12 @@ func (s *Server) HandleBanAdded(rec moderation.Record) {
 			s.log.Warn("moderation ban not actuated: unparseable CIDR", "err", err)
 			return
 		}
+		// R89 (docs/93 D22): an IP ban revokes camera viewing from the
+		// address, on every pod. First, so the kills below cannot end a
+		// camera under such a viewer with 4006 before it reads its 4000.
+		if n := s.closeCameraViewersIn(prefix); n > 0 {
+			s.log.Warn("camera viewer sessions closed by an IP ban", "sessions", n)
+		}
 		for _, id := range s.publishersIn(prefix) {
 			s.terminate(id, "ban:ip")
 		}
@@ -87,6 +93,9 @@ func (s *Server) terminate(broadcastID, why string) {
 	// every pod.
 	if reg := s.roomRegistry(); reg != nil {
 		reg.CloseVoiceOfBroadcast(broadcastID)
+		// R89 (docs/93 §5.2 step 7), for the same reason: a killed camera
+		// leaves its room's roster at once, and its owner gets no new one.
+		reg.CameraTerminated(broadcastID)
 	}
 	// An edge pod's "publisher" is its own upstream pull: stop it first, or
 	// the re-attach loop would rebuild the hub we are about to delete. Cheap

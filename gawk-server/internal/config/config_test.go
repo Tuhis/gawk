@@ -41,6 +41,9 @@ func TestDefaults(t *testing.T) {
 		MaxRooms:              10,
 		MaxRoomBroadcasts:     4,
 		MaxRoomParticipants:   50,
+		// R89 (docs/93 D8): cameras are off, their caps defaulted.
+		MaxRoomCameras:          8,
+		CameraMaxBandwidthBytes: 2_000_000 / 8,
 		// R79 (docs/80 §11.4): voice is off (no bridge), its caps defaulted.
 		VoiceMaxRooms:        10,
 		VoiceMaxUsersPerRoom: 25,
@@ -947,5 +950,62 @@ func TestPublishProxyToken(t *testing.T) {
 	}
 	if err := ValidatePublishProxy(Config{}); err != nil {
 		t.Errorf("ValidatePublishProxy with no proxy = %v, want nil", err)
+	}
+}
+
+// R89 (docs/93 D8): the three camera knobs parse from flag and env, default
+// off, and refuse what the relay cannot run: a per-room cap the roster's
+// one-byte count cannot carry, cameras without rooms, and cameras in cluster
+// mode with no key every pod can derive the ticket key from.
+func TestCameraKnobs(t *testing.T) {
+	cfg, err := ParseFlags([]string{"-rooms", "-room-cameras", "-max-room-cameras", "12", "-camera-max-bandwidth", "3mbps"}, noEnv)
+	if err != nil {
+		t.Fatalf("ParseFlags: %v", err)
+	}
+	if !cfg.RoomCameras || cfg.MaxRoomCameras != 12 || cfg.CameraMaxBandwidthBytes != 3_000_000/8 {
+		t.Errorf("flags not carried through: %+v", cfg)
+	}
+	cfg, err = ParseFlags(nil, envMap(map[string]string{
+		"GAWK_ROOMS": "true", "GAWK_ROOM_CAMERAS": "true", "GAWK_MAX_ROOM_CAMERAS": "255", "GAWK_CAMERA_MAX_BANDWIDTH": "0",
+	}))
+	if err != nil {
+		t.Fatalf("ParseFlags(env): %v", err)
+	}
+	if !cfg.RoomCameras || cfg.MaxRoomCameras != 255 || cfg.CameraMaxBandwidthBytes != 0 {
+		t.Errorf("env fallback not honoured: %+v", cfg)
+	}
+	if cfg, err = ParseFlags([]string{"-rooms"}, noEnv); err != nil || cfg.RoomCameras {
+		t.Errorf("cameras are not off by default: %+v, %v", cfg.RoomCameras, err)
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"a cap the roster cannot carry", []string{"-rooms", "-room-cameras", "-max-room-cameras", "256"}, "max-room-cameras"},
+		{"a zero cap", []string{"-max-room-cameras", "0"}, "max-room-cameras"},
+		{"a bad bandwidth", []string{"-camera-max-bandwidth", "fast"}, "camera-max-bandwidth"},
+		{"cameras without rooms", []string{"-room-cameras"}, "require -rooms"},
+		{"cluster mode without a shared key", []string{"-rooms", "-room-cameras", "-cluster-mode", "-internal-psk", "p", "-internal-server-name", "relay"}, "resume-token-key"},
+	} {
+		if _, err := ParseFlags(tc.args, noEnv); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want one naming %q", tc.name, err, tc.want)
+		}
+	}
+	// Cluster mode needs an explicit -resume-token-key: the publish secret
+	// is handed to every broadcaster, so a camera key derived from it would
+	// let any of them forge a view ticket the pods that are not the home
+	// accept (docs/93 D7). A single pod uses a per-process key instead.
+	cluster := []string{"-rooms", "-room-cameras", "-cluster-mode", "-internal-psk", "p", "-internal-server-name", "relay"}
+	if _, err := ParseFlags(append(cluster, "-publish-secret", "s3cret"), noEnv); err == nil || !strings.Contains(err.Error(), "resume-token-key") {
+		t.Errorf("cluster cameras with only a publish secret: err = %v, want one naming -resume-token-key", err)
+	}
+	if _, err := ParseFlags(append(cluster, "-resume-token-key", strings.Repeat("ab", 32)), noEnv); err != nil {
+		t.Errorf("cluster cameras with an explicit key: %v", err)
+	}
+	for _, single := range [][]string{{}, {"-publish-secret", "s3cret"}} {
+		if _, err := ParseFlags(append([]string{"-rooms", "-room-cameras"}, single...), noEnv); err != nil {
+			t.Errorf("single-pod cameras %v: %v", single, err)
+		}
 	}
 }

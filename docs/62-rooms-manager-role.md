@@ -57,6 +57,12 @@ itself rather than trusting the bot's own bookkeeping.
   objects** — not needed by the bot, which records what it created. It
   can be added later without breaking the contract (additive field).
 
+> **Later additions to the create body.** The role's routes have not
+> changed, but `POST /api/v1/rooms` has gained two optional fields a
+> manager may send: `mumble` (R79, docs/80 D14) and `cameras` (R89,
+> docs/93 D25), which writes `spec.cameras: true` on the room it creates.
+> Changing either on an existing room stays operator-only.
+
 ## 3. Where it plugs in
 
 | Piece | Where it is today | What RW changes |

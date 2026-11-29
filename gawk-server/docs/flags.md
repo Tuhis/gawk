@@ -85,6 +85,9 @@ deployment must not be able to turn TLS verification off by setting one
 | `-voice-bridge-ca-file` | `GAWK_VOICE_BRIDGE_CA_FILE` | (empty = system roots; PEM roots for the observer dial) |
 | `-voice-max-rooms` | `GAWK_VOICE_MAX_ROOMS` | `10` (voice-live dynamic rooms; per pod, fleet-wide in cluster mode) |
 | `-voice-max-users-per-room` | `GAWK_VOICE_MAX_USERS_PER_ROOM` | `25` |
+| `-room-cameras` | `GAWK_ROOM_CAMERAS` | `false` (R89 cameras in a room; needs `-rooms`) |
+| `-max-room-cameras` | `GAWK_MAX_ROOM_CAMERAS` | `8` (cameras in one room, on or starting; 1 to 255) |
+| `-camera-max-bandwidth` | `GAWK_CAMERA_MAX_BANDWIDTH` | `2mbps` (ingest limit of one camera; `0` disables) |
 | `-pops` | `GAWK_POPS` | `false` (R74 PoP relays; needs `-cluster-mode` or `-pops-file`) |
 | `-pops-file` | `GAWK_POPS_FILE` | (empty; YAML or JSON list of PoPs for non-Kubernetes deployments; no chart value) |
 | `-pop-uplink-linger` | `GAWK_POP_UPLINK_LINGER` | `30s` |
@@ -105,7 +108,7 @@ client reconnect interval, or a pod drain ends every room it hosted.
 Static rooms come from `Room` CRs in cluster mode (`rooms.enabled` in the
 chart) or from `-rooms-file` elsewhere: a JSON array of
 `{"code": "TuhisRoom", "displayName": "...", "attachSecret": "...",
-"maxBroadcasts": 4, "maxParticipants": 50}` objects, reloaded on change and on SIGHUP exactly like
+"maxBroadcasts": 4, "maxParticipants": 50, "cameras": true}` objects, reloaded on change and on SIGHUP exactly like
 `-moderation-source=file`. Room codes are joinable secrets like broadcast
 IDs and are keyed by the same `-stats-key` HMAC everywhere they appear.
 
@@ -123,6 +126,27 @@ dynamic room with a temporary channel while `-voice-max-rooms` has room
 `/internal/observe` per voice-live room and serves the bridge's session
 links on `CONNECT /internal/voice/{code}` (PSK-gated, internal only; a
 non-home pod proxies them home).
+
+**Cameras in a room (R89, [docs/93](../../docs/93-room-cameras.md)) are on
+only with `-room-cameras`**, which needs `-rooms`. Without it nothing
+changes: no `camera` room capability, no camera record, and the `camera` and
+`cameras` query parameters mean nothing. With it, a room has cameras only if
+it was created with them: `CONNECT /room/new?cameras=1` for a dynamic room,
+`spec.cameras: true` on a static room's CR, or `"cameras": true` in
+`-rooms-file`. On a static room the setting can be changed while the room is
+live, and turning it off ends every camera in it. A participant of a camera
+room publishes with a ticket from the room
+(`CONNECT /publish?camera=<ticket>`), **without `-publish-secret`**, and a
+camera is watched only with a view ticket from the room
+(`/subscribe/<id>?camera=<ticket>`). A camera counts toward
+`-max-broadcasts` and its viewers toward the subscriber limits.
+`-max-room-cameras` caps cameras per room, and `-camera-max-bandwidth` caps
+what one camera may send: bytes per second with a one-second burst, dropped
+at ingest above it. Tickets are signed with a key derived from
+`-resume-token-key` (or, without one, from `-publish-secret`), so no new
+secret is configured; in `-cluster-mode` one of the two must be set, or the
+relay refuses to start. In `/statusz`, metrics and the admin responses a
+camera's broadcast is labelled `kind: camera`.
 
 **`-keepalive-period` is what keeps idle viewers connected** while the
 broadcaster is away: QUIC PINGs reset both endpoints' idle timers. Raising

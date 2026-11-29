@@ -170,6 +170,34 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     expect(roomSessions[0].opts.target).toMatchObject({ kind: 'mint', voice: true });
   });
 
+  // R89 (docs/93 D25): the creator chooses cameras, off by default.
+  it('the cameras checkbox sits under the voice one, unchecked, and an unticked mint asks for no cameras', async () => {
+    await goLive();
+    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+    const boxes = screen.getAllByRole('checkbox');
+    const voice = screen.getByRole('checkbox', { name: /With voice chat/ });
+    const cameras = screen.getByRole('checkbox', { name: 'With cameras, if the server has them' }) as HTMLInputElement;
+    expect(boxes.indexOf(cameras)).toBe(boxes.indexOf(voice) + 1);
+    expect(cameras.checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Create a new room' }));
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.target).toMatchObject({ kind: 'mint' });
+    expect(roomSessions[0].opts.target).not.toHaveProperty('cameras');
+  });
+
+  it('ticked, the mint asks the new room for cameras, and the choice is not remembered', async () => {
+    await goLive();
+    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'With cameras, if the server has them' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create a new room' }));
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.target).toMatchObject({ kind: 'mint', cameras: true });
+    expect(roomSessions[0].opts.target).not.toHaveProperty('voice');
+    // Nothing of the choice was stored: the next page starts unchecked.
+    expect(Object.keys(localStorage).filter((k) => /camera/i.test(k))).toEqual([]);
+    expect(Object.keys(sessionStorage).filter((k) => /camera/i.test(k))).toEqual([]);
+  });
+
   it('New room mints from the running broadcast and lands in the room view with the own tile', async () => {
     await goLive();
     fireEvent.click(screen.getByRole('button', { name: 'Room' }));

@@ -84,6 +84,14 @@ type roomFleet struct {
 	// voiceBridge, when set, turns R79 voice on for every pod started
 	// after, against that fake bridge (voice_cluster_test.go).
 	voiceBridge *fakeBridge
+	// maxBroadcasts is the cluster-wide cap for every pod started after
+	// (0 = none): it binds when a minted ID's origin Lease is created.
+	maxBroadcasts int
+	// cameras turns R89 cameras on for every pod started after
+	// (camera_cluster_test.go); cameraOpts overrides the registry's ticket
+	// lifetimes and publisher grace.
+	cameras    bool
+	cameraOpts roomsrv.CameraOptions
 }
 
 var watchListOff struct {
@@ -284,6 +292,8 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 		// -pops registers the wall's POST /internal/roomvouch (R74); with no
 		// PoP manager installed every /pop/* route stays a 404.
 		Pops: true,
+		// R89: the camera routes and gates exist only with the flag.
+		RoomCameras: f.cameras, MaxRoomCameras: 8,
 	}
 	if b := f.voiceBridge; b != nil {
 		v := voiceConfig(b.addr)
@@ -317,7 +327,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	})
 	coord, err = cluster.New(cluster.Options{
 		Client: f.cs, Namespace: "gawk", PodName: podName, AdvertiseAddr: cfg.Addr,
-		BroadcastGrace: cfg.BroadcastGrace, Log: discardLog,
+		BroadcastGrace: cfg.BroadcastGrace, Log: discardLog, MaxBroadcasts: f.maxBroadcasts,
 		OnLeaseDeleted: func(id string) { srv.HandleLeaseDeleted(id) },
 		OnLeaseLost:    func(id string, o cluster.Origin) { srv.HandleLeaseLost(id, o) },
 		RenewInterval:  50 * time.Millisecond, LeaseDuration: 2 * time.Second,
@@ -344,7 +354,19 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 		onVoice = srv.VoiceChanged
 		onStaticVoice = srv.StaticVoiceRoomSeen
 	}
+	var onRoomObserved func(*rooms.Room, bool)
+	camOpts := f.cameraOpts
+	camHooks := roomsrv.Options{}
+	if f.cameras {
+		camOpts.Enabled, camOpts.MaxPerRoom = true, cfg.MaxRoomCameras
+		// As in serve: the epoch seam in cluster mode, the three camera
+		// hooks, and the store's dispatch of every Room CR.
+		voiceEpoch = func(code string) (uint64, bool) { gen, held := store.Holding(code); return uint64(gen), held }
+		wireCameraHooks(&camHooks, srv)
+		onRoomObserved = srv.HandleRoomObserved
+	}
 	reg = roomsrv.NewRegistry(roomsrv.Options{
+		Cameras: camOpts, CameraConfirm: camHooks.CameraConfirm, OnCameraEnd: camHooks.OnCameraEnd, OnCameraRevoked: camHooks.OnCameraRevoked,
 		Voice: voiceOpts, VoiceEpoch: voiceEpoch, OnVoiceChanged: onVoice,
 		Broadcasts: srv.RoomBroadcasts(), Obfuscate: r.ObfuscateID, Log: discardLog, EmptyGrace: time.Hour, PodName: podName,
 		RefreshInterval: 100 * time.Millisecond, UnknownIsExpired: true,
@@ -358,6 +380,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 		Registry: reg, Obfuscate: r.ObfuscateID, Log: discardLog,
 		OnLeaseLost:       srv.HandleRoomLeaseLost,
 		OnStaticVoiceRoom: onStaticVoice,
+		OnRoomObserved:    onRoomObserved,
 		RenewInterval:     50 * time.Millisecond, LeaseDuration: 2 * time.Second, SyncTimeout: 5 * time.Second,
 	})
 	if err != nil {
@@ -366,6 +389,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	srv.SetRoomCluster(store, podName)
 	// The fleet's cert is self-signed: point the proxy dialer at its pool.
 	srv.roomClusterWiring().dial = newRoomProxyDialer(cfg.InternalServerName, cfg.InternalPSK, f.pool)
+	srv.roomClusterWiring().camera = newCameraPoster(cfg.InternalServerName, cfg.InternalPSK, f.pool)
 	srv.SetRooms(reg)
 	go coord.Run(ctx)
 	select {

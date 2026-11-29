@@ -290,6 +290,14 @@ const DeliveryAckSize = 5
 
 // CloseCodeBroadcastEnded is the WebTransport application close code sent
 // to subscribers when their broadcast is garbage-collected.
+//
+// On an R89 room camera's viewer session (docs/93 §5.2) it means only that
+// the viewer's own access was revoked: its participant left the room or
+// was removed, or its address was banned. Terminal: nothing the viewer
+// holds opens the camera again. The camera's own end, however it comes
+// (stopped, expired, the room ended or moved, cameras turned off), is
+// CloseCodeBroadcasterStopped there instead. A camera's publisher gets 4000
+// whenever the relay ends it: a camera never reconnects.
 const CloseCodeBroadcastEnded = 4000
 
 // CloseCodeSubscriberUnresponsive is sent when the relay evicts a subscriber
@@ -375,6 +383,11 @@ const CloseCodePopNoDemand = 4013
 // code every few seconds, so a broadcast that restarts on that code resumes
 // by itself (D7). The relay never sends it to a publisher. Allocated
 // 2026-10-24 (R78).
+//
+// An R89 room camera's viewers get it whenever the camera is gone (docs/93
+// §5.2), including a dial with a good view ticket that finds the camera
+// already ended: never 4000, which on a camera viewer session means a
+// revoked access.
 const CloseCodeBroadcasterStopped = 4014
 
 // 4015 and 4016 are R79's voice codes (voice.go).

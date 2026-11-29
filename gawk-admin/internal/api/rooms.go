@@ -46,6 +46,10 @@ type Rooms interface {
 	// docs/80 D13) when check admits the object as read, bound to that
 	// object, and returns the room before and after.
 	SetMumble(ctx context.Context, name string, m *rooms.MumbleIntegration, check func(kube.RoomObject) error) (before, after kube.RoomObject, err error)
+	// SetCameras sets spec.cameras (R89, docs/93 D25) when check admits the
+	// object as read, bound to that object, and returns the room before and
+	// after.
+	SetCameras(ctx context.Context, name string, on bool, check func(kube.RoomObject) error) (before, after kube.RoomObject, err error)
 }
 
 // Room error codes, in the {"error":{"code","message"}} envelope.
@@ -80,6 +84,16 @@ type createRoomRequest struct {
 	// docs/80 D14); absent or null means no voice. A static room never asks
 	// for a temporary channel.
 	Mumble *rooms.MumbleIntegration `json:"mumble,omitempty"`
+	// Cameras creates the room with cameras (R89, docs/93 D25): spec.cameras
+	// in its CR. Absent or false is a room without them. A relay that does
+	// not run -room-cameras ignores the setting.
+	Cameras bool `json:"cameras,omitempty"`
+}
+
+// roomCamerasRequest is PUT /api/v1/rooms/{name}/cameras: the room's camera
+// setting. Required, so a body that forgot it cannot switch cameras off.
+type roomCamerasRequest struct {
+	Cameras *bool `json:"cameras"`
 }
 
 // roomVoiceRequest is PUT /api/v1/rooms/{name}/voice: the room's whole voice
@@ -143,6 +157,10 @@ type roomJSON struct {
 	// room's voice channel, absent for a room without voice. Like Screening
 	// it reports what the CR says; a relay with no bridge ignores it.
 	Mumble *rooms.MumbleIntegration `json:"mumble,omitempty"`
+	// Cameras is the CR's spec.cameras (R89, docs/93 D25): true for a room
+	// created with cameras, absent otherwise. Like Screening and Mumble it
+	// reports what the CR says; a relay without -room-cameras ignores it.
+	Cameras bool `json:"cameras,omitempty"`
 }
 
 type roomLinksJSON struct {
@@ -213,6 +231,7 @@ func renderRoom(obj kube.RoomObject) roomJSON {
 		HasAttachSecret: r.Spec.AttachSecretRef != nil,
 		Managed:         obj.Managed,
 		Screening:       r.Spec.Screening,
+		Cameras:         r.Spec.Cameras,
 	}
 	if m := r.Spec.Integrations.Mumble; m != nil {
 		cp := *m
@@ -327,6 +346,7 @@ func (a *API) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		MaxBroadcasts:    req.MaxBroadcasts,
 		WithAttachSecret: req.WithAttachSecret,
 		Mumble:           req.Mumble,
+		Cameras:          req.Cameras,
 		// Every portal room records its creator (docs/62 D2); a
 		// rooms-manager caller may later delete exactly these.
 		CreatedBy: id.Subject,
@@ -340,6 +360,7 @@ func (a *API) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		Kind: rooms.KindStatic, DisplayCode: strings.TrimSpace(req.Code),
 		DisplayName: displayName, MaxBroadcasts: req.MaxBroadcasts,
 		Integrations: rooms.Integrations{Mumble: req.Mumble},
+		Cameras:      req.Cameras,
 	}
 	if secret != "" {
 		created.Room.Spec.AttachSecretRef = &rooms.SecretKeyRef{Name: kube.RoomSecretName(code), Key: kube.RoomSecretKey}
@@ -350,7 +371,8 @@ func (a *API) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 	a.kick()
 	// The code is a joinable secret (docs/44 D16); no key exists until a pod
 	// homes the room, so the log names nothing but the kind.
-	a.log.Info("static room created", "actor", id.Actor(), "withAttachSecret", secret != "", "voice", req.Mumble != nil)
+	a.log.Info("static room created", "actor", id.Actor(), "withAttachSecret", secret != "", "voice", req.Mumble != nil,
+		"cameras", req.Cameras)
 	room := renderRoom(created)
 	room.Links = a.roomLinks(room.Code)
 	writeJSON(w, http.StatusCreated, roomWithSecretJSON{Room: room, AttachSecret: secret})
@@ -419,6 +441,73 @@ func (a *API) handleSetRoomVoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.log.Info("room voice set", "actor", id.Actor(), "roomKey", after.Room.Status.Key, "voice", req.Mumble != nil)
+	live := a.liveRooms(r.Context()).only(name)
+	rows := a.mergeRooms([]kube.RoomObject{after}, live, false)
+	writeJSON(w, http.StatusOK, rows[0])
+}
+
+// Refusals of handleSetRoomCameras from inside the write.
+var (
+	errCamerasNotStatic = errors.New("api: cameras are set here on a static room only")
+	errCamerasOnWall    = errors.New("api: a party wall has no cameras")
+)
+
+// handleSetRoomCameras switches a static room's cameras on or off (R89,
+// docs/93 D25, OD22: the operator's room form, beside the voice mapping). A
+// dynamic room is refused: its setting was its creator's choice and is fixed
+// for the room's life. So is a party wall: nobody holds its attach grant, so
+// nobody could send a camera there (D24).
+//
+// The relay acts on the CR change at once. Switching cameras off ends every
+// camera in the room and every camera viewer session (§5.2 step 0); switching
+// them on starts nobody's camera.
+//
+// No event is recorded, for the reason handleSetRoomVoice gives: the
+// catalogue has no type for it. The log line is the trail.
+func (a *API) handleSetRoomCameras(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.caller(w, r)
+	if !ok {
+		return
+	}
+	name, ok := roomName(w, r)
+	if !ok {
+		return
+	}
+	var req roomCamerasRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, CodeBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if req.Cameras == nil {
+		writeError(w, http.StatusBadRequest, CodeBadRequest, "cameras is required: true or false")
+		return
+	}
+	// The kind is checked inside the write, on the object it changes.
+	check := func(obj kube.RoomObject) error {
+		switch {
+		case obj.Err != nil || obj.Room.Spec.Kind != rooms.KindStatic:
+			return errCamerasNotStatic
+		case obj.Room.Spec.Pop != "" && *req.Cameras:
+			return errCamerasOnWall
+		}
+		return nil
+	}
+	before, after, err := a.opts.Rooms.SetCameras(r.Context(), name, *req.Cameras, check)
+	switch {
+	case errors.Is(err, errCamerasNotStatic):
+		writeError(w, http.StatusConflict, CodeRoomNotStatic,
+			"only a static room's cameras are switched here; a dynamic room's setting is fixed when it is created (docs/93 D25)")
+		return
+	case errors.Is(err, errCamerasOnWall):
+		writeError(w, http.StatusBadRequest, CodeBadRequest,
+			"a party wall cannot have cameras: a camera needs the room's attach grant, and a wall gives none (docs/93 D24)")
+		return
+	case err != nil:
+		a.failRoom(w, r, "set the room's cameras", err)
+		return
+	}
+	a.log.Info("room cameras set", "actor", id.Actor(), "roomKey", after.Room.Status.Key,
+		"cameras", after.Room.Spec.Cameras, "was", before.Room.Spec.Cameras)
 	live := a.liveRooms(r.Context()).only(name)
 	rows := a.mergeRooms([]kube.RoomObject{after}, live, false)
 	writeJSON(w, http.StatusOK, rows[0])

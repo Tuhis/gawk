@@ -40,10 +40,10 @@ func (s *Store) IngestSamples(ctx context.Context, b screening.SampleBatch) (int
 	stored := 0
 	for _, sess := range sessions {
 		if _, err := tx.Exec(ctx, `INSERT INTO screening_sessions
-			(publisher_epoch, broadcast_id, broadcast_key, first_sample_at, last_sample_at, floor, labels, mode, sampler_id)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (publisher_epoch) DO NOTHING`,
+			(publisher_epoch, broadcast_id, broadcast_key, first_sample_at, last_sample_at, floor, labels, mode, sampler_id, kind)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (publisher_epoch) DO NOTHING`,
 			sess.PublisherEpoch, sess.BroadcastID, sess.BroadcastKey, sess.FirstAt.UTC(), sess.LastAt.UTC(),
-			b.Floor, b.Labels, b.Mode, b.SamplerID); err != nil {
+			b.Floor, b.Labels, b.Mode, b.SamplerID, sess.Kind); err != nil {
 			return 0, fmt.Errorf("store: ingest samples: session: %w", err)
 		}
 		var base int64
@@ -74,10 +74,11 @@ func (s *Store) IngestSamples(ctx context.Context, b screening.SampleBatch) (int
 			samples_taken = samples_taken + $2, samples_stored = samples_stored + $3,
 			first_sample_at = LEAST(first_sample_at, $4), last_sample_at = GREATEST(last_sample_at, $5),
 			floor = GREATEST(floor, $6), sampler_id = $7, mode = $8,
-			threshold = COALESCE($9, threshold), window_size = COALESCE($10, window_size), window_hits = COALESCE($11, window_hits)
+			threshold = COALESCE($9, threshold), window_size = COALESCE($10, window_size), window_hits = COALESCE($11, window_hits),
+			kind = CASE WHEN $12 <> '' THEN $12 ELSE kind END
 			WHERE publisher_epoch = $1`,
 			sess.PublisherEpoch, sess.Taken, len(sess.Samples), sess.FirstAt.UTC(), sess.LastAt.UTC(),
-			b.Floor, b.SamplerID, b.Mode, threshold, size, hits); err != nil {
+			b.Floor, b.SamplerID, b.Mode, threshold, size, hits, sess.Kind); err != nil {
 			return 0, fmt.Errorf("store: ingest samples: count: %w", err)
 		}
 	}
@@ -103,6 +104,7 @@ type replaySession struct {
 	first, last             time.Time
 	floor                   float64
 	labels                  []string
+	kind                    string
 }
 
 // Replay runs a candidate window rule over the stored samples of every
@@ -114,7 +116,7 @@ func (s *Store) Replay(ctx context.Context, req screening.ReplayRequest) (screen
 	out := screening.ReplayResponse{Schema: screening.SchemaReplay, Request: req, Trips: []screening.ReplayTrip{}}
 
 	rows, err := s.pool.Query(ctx, `SELECT publisher_epoch, broadcast_id, broadcast_key, samples_taken, samples_stored,
-			first_sample_at, last_sample_at, floor, labels
+			first_sample_at, last_sample_at, floor, labels, kind
 		FROM screening_sessions WHERE first_sample_at < $2 AND last_sample_at >= $1
 		ORDER BY publisher_epoch`, from, to)
 	if err != nil {
@@ -124,7 +126,7 @@ func (s *Store) Replay(ctx context.Context, req screening.ReplayRequest) (screen
 	known := map[string]bool{}
 	for rows.Next() {
 		var r replaySession
-		if err := rows.Scan(&r.epoch, &r.broadcastID, &r.key, &r.taken, &r.stored, &r.first, &r.last, &r.floor, &r.labels); err != nil {
+		if err := rows.Scan(&r.epoch, &r.broadcastID, &r.key, &r.taken, &r.stored, &r.first, &r.last, &r.floor, &r.labels, &r.kind); err != nil {
 			rows.Close()
 			return out, fmt.Errorf("store: replay: %w", err)
 		}
@@ -151,7 +153,14 @@ func (s *Store) Replay(ctx context.Context, req screening.ReplayRequest) (screen
 
 	rule := req.Rule()
 	var trips []screening.ReplayTrip
+	// The camera share of the totals (R89, docs/93 D23): same rule, same
+	// samples, counted a second time so cameras can be read apart.
+	var cameras screening.ReplayKindShare
 	for _, sess := range sessions {
+		camera := sess.kind == screening.KindCamera
+		if camera {
+			cameras.Sessions++
+		}
 		labels := req.Labels
 		if len(labels) == 0 {
 			labels = sess.labels
@@ -172,6 +181,9 @@ func (s *Store) Replay(ctx context.Context, req screening.ReplayRequest) (screen
 		}
 		if hi.After(lo) {
 			out.BroadcastHours += hi.Sub(lo).Hours()
+			if camera {
+				cameras.BroadcastHours += hi.Sub(lo).Hours()
+			}
 		}
 		for _, ep := range screening.ReplaySession(rule, sess.taken, stored) {
 			if ep.At.Before(from) || !ep.At.Before(to) {
@@ -179,9 +191,18 @@ func (s *Store) Replay(ctx context.Context, req screening.ReplayRequest) (screen
 			}
 			trips = append(trips, screening.ReplayTrip{
 				BroadcastKey: sess.key, BroadcastID: sess.broadcastID, PublisherEpoch: sess.epoch,
-				At: ep.At.UTC(), PeakScore: ep.PeakScore,
+				At: ep.At.UTC(), PeakScore: ep.PeakScore, Kind: sess.kind,
 			})
+			if camera {
+				cameras.WouldTrips++
+			}
 		}
+	}
+	if cameras.Sessions > 0 {
+		if cameras.BroadcastHours > 0 {
+			cameras.WouldTripsPer100h = float64(cameras.WouldTrips) * 100 / cameras.BroadcastHours
+		}
+		out.Cameras = &cameras
 	}
 	out.WouldTrips = len(trips)
 	if out.BroadcastHours > 0 {

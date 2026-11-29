@@ -34,7 +34,11 @@ func (r *Registry) emitEvent(typ, id string, data any) {
 
 // busStarted publishes a publisher session claiming a broadcast: a fresh mint,
 // a reclaim, or the session that supersedes a deposed one.
-func (r *Registry) busStarted(id string) {
+//
+// kind is the hub's cameraKind, passed by every bus* caller rather than looked
+// up here: some call sites hold r.mu and some do not, and the kind never
+// changes for a hub's life, so the caller reads it from the hub it has.
+func (r *Registry) busStarted(id, kind string) {
 	if r.opts.OnEvent == nil {
 		return
 	}
@@ -44,6 +48,7 @@ func (r *Registry) busStarted(id string) {
 		Role:         events.RoleOrigin,
 		StartedAt:    time.Now().UTC().Truncate(time.Second).Format(time.RFC3339),
 		Pop:          r.popOf(id),
+		Kind:         kind,
 	})
 }
 
@@ -58,7 +63,7 @@ func (r *Registry) busStarted(id string) {
 // reconnecting, a kill is enforcement somebody should see, a gc is the
 // ordinary end of a stream. So the automatic stall timeout is a gc even though
 // it removes the hub as forcefully as an operator kill.
-func (r *Registry) busEnded(id, reason string) {
+func (r *Registry) busEnded(id, kind, reason string) {
 	if r.opts.OnEvent == nil {
 		return
 	}
@@ -67,22 +72,23 @@ func (r *Registry) busEnded(id, reason string) {
 		BroadcastKey: r.ObfuscateID(id),
 		Reason:       reason,
 		Pop:          r.popOf(id),
+		Kind:         kind,
 	})
 }
 
 // busStalled publishes the away/back transition, once per transition.
-func (r *Registry) busStalled(id string, stalled bool) {
+func (r *Registry) busStalled(id, kind string, stalled bool) {
 	if r.opts.OnEvent == nil {
 		return
 	}
 	key := r.ObfuscateID(id)
 	if stalled {
 		r.emitEvent(events.TypeBroadcastPublisherAway, id, events.BroadcastPublisherAwayData{
-			BroadcastID: id, BroadcastKey: key, Pop: r.popOf(id)})
+			BroadcastID: id, BroadcastKey: key, Pop: r.popOf(id), Kind: kind})
 		return
 	}
 	r.emitEvent(events.TypeBroadcastPublisherBack, id, events.BroadcastPublisherBackData{
-		BroadcastID: id, BroadcastKey: key, Pop: r.popOf(id)})
+		BroadcastID: id, BroadcastKey: key, Pop: r.popOf(id), Kind: kind})
 }
 
 // busViewers publishes a viewer count. The publisher coalesces these to at
@@ -93,7 +99,7 @@ func (r *Registry) busStalled(id string, stalled bool) {
 // consumer tells the fleet-wide number (origin) from a per-pod one. An edge's
 // viewersGlobal is its local count: the schema requires the property, and zero
 // would read as "nobody is watching".
-func (r *Registry) busViewers(id string, local, global int, edge bool) {
+func (r *Registry) busViewers(id, kind string, local, global int, edge bool) {
 	if r.opts.OnEvent == nil {
 		return
 	}
@@ -108,6 +114,7 @@ func (r *Registry) busViewers(id string, local, global int, edge bool) {
 		ViewersLocal:  local,
 		ViewersGlobal: global,
 		Pop:           r.popOf(id),
+		Kind:          kind,
 	})
 }
 

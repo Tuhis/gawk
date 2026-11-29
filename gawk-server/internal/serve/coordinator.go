@@ -14,6 +14,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
+	"github.com/Tuhis/gawk/gawk-server/rooms"
 )
 
 // buildCoordinator constructs the cluster coordinator from the in-cluster
@@ -81,7 +82,8 @@ func clusterOptions(cfg config.Config, hooks coordinatorHooks, client kubernetes
 // -cluster-mode and -rooms on: a single-pod relay with rooms never touches
 // the k8s API. The Room CRD and the `rooms`/`rooms/status`/`secrets` RBAC ride
 // the chart's rooms.enabled.
-func buildRoomStore(cfg config.Config, reg *roomsrv.Registry, obfuscate func(string) string, onLeaseLost, onStaticVoiceRoom func(string), log *slog.Logger) (*roomcluster.Store, string, error) {
+func buildRoomStore(cfg config.Config, reg *roomsrv.Registry, obfuscate func(string) string, onLeaseLost, onStaticVoiceRoom func(string),
+	onRoomObserved func(*rooms.Room, bool), log *slog.Logger) (*roomcluster.Store, string, error) {
 	restCfg, err := rest.InClusterConfig()
 	if err != nil {
 		return nil, "", fmt.Errorf("rooms in cluster-mode require in-cluster kubernetes config: %w", err)
@@ -113,6 +115,8 @@ func buildRoomStore(cfg config.Config, reg *roomsrv.Registry, obfuscate func(str
 		OnLeaseLost:   onLeaseLost,
 		// R79: only with voice configured — the keeper is the only reader.
 		OnStaticVoiceRoom: onStaticVoiceRoom,
+		// R89: nil without -room-cameras.
+		OnRoomObserved: onRoomObserved,
 	})
 	if err != nil {
 		return nil, "", err

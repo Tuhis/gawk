@@ -66,7 +66,7 @@ func (f *fakeRooms) CreateStatic(_ context.Context, req kube.StaticRoom) (string
 	obj := kube.RoomObject{Name: code, Managed: true, CreatedBy: req.CreatedBy}
 	obj.Room.Name = code
 	obj.Room.Spec = rooms.RoomSpec{Kind: rooms.KindStatic, DisplayCode: req.Code,
-		DisplayName: req.DisplayName, MaxBroadcasts: req.MaxBroadcasts, Pop: req.Pop}
+		DisplayName: req.DisplayName, MaxBroadcasts: req.MaxBroadcasts, Pop: req.Pop, Cameras: req.Cameras}
 	if req.Mumble != nil {
 		m := *req.Mumble
 		obj.Room.Spec.Integrations.Mumble = &m
@@ -147,6 +147,27 @@ func (f *fakeRooms) SetWall(_ context.Context, name, pop string, maxBroadcasts i
 	obj.Room.Spec.MaxBroadcasts, obj.Room.Spec.DisplayName = maxBroadcasts, displayName
 	f.rooms[name] = obj
 	return obj, nil
+}
+
+func (f *fakeRooms) SetCameras(_ context.Context, name string, on bool, check func(kube.RoomObject) error) (kube.RoomObject, kube.RoomObject, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return kube.RoomObject{}, kube.RoomObject{}, f.err
+	}
+	obj, ok := f.rooms[name]
+	if !ok {
+		return kube.RoomObject{}, kube.RoomObject{}, kube.ErrRoomNotFound
+	}
+	if check != nil {
+		if err := check(obj); err != nil {
+			return obj, kube.RoomObject{}, err
+		}
+	}
+	after := obj
+	after.Room.Spec.Cameras = on
+	f.rooms[name] = after
+	return obj, after, nil
 }
 
 func (f *fakeRooms) SetMumble(_ context.Context, name string, m *rooms.MumbleIntegration, check func(kube.RoomObject) error) (kube.RoomObject, kube.RoomObject, error) {
@@ -556,5 +577,42 @@ func TestRoomsMutationFailureRecordsNothing(t *testing.T) {
 	}
 	if code := h.errorCode(http.MethodGet, "/api/v1/rooms", nil, http.StatusServiceUnavailable); code != api.CodeUnavailable {
 		t.Fatalf("list failure code = %q", code)
+	}
+}
+
+// R89 (docs/93 D25): the room view carries the room's camera setting as the
+// CR states it, for a dynamic room minted with cameras and a static one
+// alike, and says nothing for a room without cameras, so every row from
+// before R89 is byte-identical.
+func TestRoomViewCarriesTheCameraSetting(t *testing.T) {
+	withCams := dynamicRoomObject("r7k3mx", "9c1d2e3f4a5b", "gawk-server-0", 1)
+	withCams.Room.Spec.Cameras = true
+	f := newFakeRooms(withCams, dynamicRoomObject("p4q5rs", "1a2b3c4d5e6f", "gawk-server-0", 1))
+	h := newHarnessWithoutPostgres(t, withRooms(f, &memoryRecorder{}))
+
+	var body struct {
+		Rooms []struct {
+			Name    string `json:"name"`
+			Cameras bool   `json:"cameras"`
+		} `json:"rooms"`
+	}
+	h.decode(http.MethodGet, "/api/v1/rooms", nil, http.StatusOK, &body)
+	got := map[string]bool{}
+	for _, r := range body.Rooms {
+		got[r.Name] = r.Cameras
+	}
+	if len(got) != 2 || !got["r7k3mx"] || got["p4q5rs"] {
+		t.Fatalf("rooms = %+v", body.Rooms)
+	}
+	_, raw := h.raw(http.MethodGet, "/api/v1/rooms/p4q5rs", nil)
+	if strings.Contains(raw, "cameras") {
+		t.Fatalf("a room without cameras says so in its row: %s", raw)
+	}
+	var one struct {
+		Cameras bool `json:"cameras"`
+	}
+	h.decode(http.MethodGet, "/api/v1/rooms/r7k3mx", nil, http.StatusOK, &one)
+	if !one.Cameras {
+		t.Fatal("the room's detail does not carry its camera setting")
 	}
 }

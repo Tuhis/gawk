@@ -662,6 +662,12 @@ components:
       name: fi.ioio.gawk.broadcast.started
       title: Broadcast started
       summary: A relay pod took a broadcast live.
+      description: |
+        `data.kind` is `camera` when the broadcast is a participant's camera
+        in a room (R89), and absent for a stream. Every `broadcast.*` event of
+        a camera carries it. A consumer that announces streams skips an event
+        whose `kind` is `camera`, and treats a kind it does not know as not a
+        stream.
       x-gawk-since: R50
       x-gawk-status: stable
       payload:

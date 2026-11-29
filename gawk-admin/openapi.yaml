@@ -1163,6 +1163,64 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
 
+  /api/v1/rooms/{name}/cameras:
+    put:
+      operationId: setRoomCameras
+      tags: [rooms]
+      summary: Switch a static room's cameras on or off
+      description: |
+        Sets whether a static room has cameras (R89): its participants may
+        turn a camera on in the room. The relay acts on the change at once.
+        Switching cameras off ends every camera in the room and every
+        session watching one; switching them on starts nobody's camera. A
+        relay that does not run with room cameras enabled ignores the
+        setting.
+
+        A dynamic room returns `409` with code `room_not_static`: its
+        setting was chosen when it was created and is fixed. Switching
+        cameras on for a PoP's wall room returns `400`.
+
+        No event is recorded for the change.
+      x-gawk-roles: [operator]
+      x-gawk-requires: rooms
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: The room code, in any spelling.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoomCamerasRequest' }
+            example:
+              cameras: true
+      responses:
+        '200':
+          description: The room after the change.
+          x-gawk-sensitive: true
+          x-gawk-sensitive-reason: '`name`, `code` and `links.join` carry the raw room code.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Room' }
+              example:
+                name: team-standup
+                kind: static
+                code: team-standup
+                live: false
+                counts: { participants: 0, streaming: 0, watching: 0, attachments: 0 }
+                hasAttachSecret: true
+                managed: true
+                cameras: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+
   /api/v1/rooms/{name}/end:
     post:
       operationId: endRoom
@@ -1862,6 +1920,13 @@ paths:
           in: query
           description: '`flag` (the default), `observe` or `all`.'
           schema: { type: string, enum: [flag, observe, all] }
+        - name: kind
+          in: query
+          description: |
+            What the flagged broadcast is (R89): `camera` for flags on room
+            cameras, `stream` for flags on everything else, `all` or absent
+            for both.
+          schema: { type: string }
         - name: limit
           in: query
           description: Page size, at most 500. Defaults to 100.
@@ -2802,6 +2867,16 @@ components:
             broadcast. A party-only row (home does not carry it) has an empty
             `key`, no `pods` and no `publisherRemoteIp`; it can be killed like
             any other, and the kill reaches the PoP.
+        kind:
+          type: string
+          description: |
+            `camera` for a participant's camera in a room (R89); absent for
+            a stream. A camera's row has no `links.watch`: a camera plays
+            only inside its room, which `cameraRoom` names. Treat a value
+            you do not know as "not a stream".
+        cameraRoom:
+          type: string
+          description: The code of the room a camera belongs to. Absent for a stream. Joinable, like `id`.
 
     BroadcastPop:
       type: object
@@ -3154,6 +3229,14 @@ components:
             static room with an attach secret.
         mumble:
           $ref: '#/components/schemas/RoomMumble'
+        cameras:
+          type: boolean
+          description: |
+            `true` for a room created with cameras (R89): its participants
+            may turn a camera on and watch each other's. Absent otherwise.
+            It reports the room's own setting; a relay running without
+            `-room-cameras` ignores it. Added in R89; an older `gawk-admin`
+            never sends it.
 
     RoomLinks:
       type: object
@@ -3263,6 +3346,12 @@ components:
           description: Mint an attach secret and return it once in the response.
         mumble:
           $ref: '#/components/schemas/RoomMumble'
+        cameras:
+          type: boolean
+          description: |
+            Create the room with cameras (R89). Absent or `false` is a room
+            without them. A relay that does not run with room cameras
+            enabled ignores the setting.
 
     RoomWithSecret:
       type: object
@@ -3302,6 +3391,14 @@ components:
           oneOf:
             - $ref: '#/components/schemas/RoomMumble'
             - type: 'null'
+
+    RoomCamerasRequest:
+      type: object
+      required: [cameras]
+      properties:
+        cameras:
+          type: boolean
+          description: Whether the room has cameras.
 
     RoomPatchRequest:
       type: object
@@ -3771,6 +3868,13 @@ components:
             dismissed or killed within the last 24 hours and the signal came
             back (R70).
         links: { $ref: '#/components/schemas/ContentFlagLinks' }
+        kind:
+          type: string
+          description: |
+            `camera` when the flag is on a room camera (R89); absent on a
+            stream's flag. A camera's flag has no `links.watch`: a camera
+            plays only inside its room. Treat a value you do not know as
+            "not a stream".
 
     ScreeningTimeline:
       type: object
@@ -3992,6 +4096,14 @@ components:
           description: The session's last per-sample scores, oldest first — what an auto-kill policy is evaluated over.
           items: { type: number, minimum: 0, maximum: 1 }
         summary: { type: string, maxLength: 512 }
+        kind:
+          type: string
+          pattern: '^[a-z0-9-]{0,32}$'
+          description: |
+            `camera` when the broadcast is a room camera (R89), as the
+            relay's keyframe response says in `X-Gawk-Kind`; absent for a
+            stream. It labels the flag and changes nothing about how it is
+            handled.
 
     ContentFlagReportResult:
       type: object
@@ -4021,6 +4133,12 @@ components:
         exempt:
           type: boolean
           description: Attached to an exempt room. Listed, never sampled.
+        kind:
+          type: string
+          description: |
+            `camera` for a room camera (R89); absent for a stream. A camera
+            is sampled exactly as a stream is. The relay's keyframe response
+            carries the same word in `X-Gawk-Kind`.
 
     ScreeningTargets:
       type: object
@@ -4064,6 +4182,10 @@ components:
           description: Samples scored for the session in this batch, sent or not.
         firstAt: { type: string, format: date-time }
         lastAt: { type: string, format: date-time }
+        kind:
+          type: string
+          pattern: '^[a-z0-9-]{0,32}$'
+          description: '`camera` for a room camera''s session (R89); absent for a stream''s.'
         samples:
           type: array
           description: The samples at or above the floor, in position order.
@@ -4143,6 +4265,9 @@ components:
           format: date-time
           description: When the window would have tripped.
         peakScore: { type: number, minimum: 0, maximum: 1 }
+        kind:
+          type: string
+          description: '`camera` when the session was a room camera''s (R89); absent for a stream''s.'
 
     ReplayResult:
       type: object
@@ -4165,3 +4290,18 @@ components:
           description: Newest first, at most 1000; `truncated` says the list was cut. The count is exact.
           items: { $ref: '#/components/schemas/ReplayTrip' }
         truncated: { type: boolean }
+        cameras: { $ref: '#/components/schemas/ReplayKindShare' }
+
+    ReplayKindShare:
+      type: object
+      description: |
+        The room cameras' share of a replay's totals (R89): how many of the
+        replayed sessions were cameras, their broadcast-hours and the trips
+        the rule would have raised on them. Absent when no replayed session
+        was a camera. The streams' share is the totals minus this one.
+      required: [sessions, broadcastHours, wouldTrips, wouldTripsPer100h]
+      properties:
+        sessions: { type: integer, format: int32 }
+        broadcastHours: { type: number }
+        wouldTrips: { type: integer, format: int32 }
+        wouldTripsPer100h: { type: number }

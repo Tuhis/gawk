@@ -95,6 +95,15 @@ func (s *Server) handlePopSubscribe(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	// R89 (docs/93 D22): a room camera never leaves the fleet. A PoP relay
+	// holds neither this fleet's ticket key nor its rooms, so it could not
+	// gate the camera's viewers.
+	if _, isCamera := s.registry.CameraRoom(id); isCamera {
+		s.metrics.Connection(route, metrics.OutcomeNotFound)
+		log.Info("pop subscribe refused: a room camera")
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
 	// The cap is fleet-wide in cluster mode, counted on the PoP's link-home
 	// pod (pop_legcap.go); this pod's own count (PopLegs) is then only
 	// counted, never enforced. A single-pod home enforces it here.

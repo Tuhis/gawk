@@ -16,6 +16,7 @@ import { PATTERN_COPY, defaultIncident, formatSeconds, shortLabel } from '../lib
 import { useLoader } from '../lib/useLoader.ts';
 import { href } from '../router/router.ts';
 import ui from '../styles/ui.module.css';
+import { KindBadge } from '../components/KindBadge.tsx';
 import styles from './BroadcastTimelineView.module.css';
 
 const REFRESH_MS = 10_000;
@@ -270,6 +271,7 @@ export function BroadcastTimelineView({
                           {f.mode === 'observe' ? ' · observed' : ''}
                         </strong>
                         <span className={ui.dim}>{formatInstant(f.raisedAt)}</span>
+                        <KindBadge kind={f.kind} />
                         <span className={ui.spacer} />
                         <span className={f.state === 'open' ? ui.badgeBad : f.state === 'acknowledged' ? ui.badgeWarn : ui.badge}>
                           {f.state === 'resolved' ? describeResolution(f) : f.state}

@@ -7,6 +7,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-admin/internal/relayscan"
 	"github.com/Tuhis/gawk/gawk-admin/internal/store"
 	"github.com/Tuhis/gawk/gawk-server/moderation"
+	"github.com/Tuhis/gawk/gawk-server/screening"
 )
 
 // The /api/v1 wire shapes (docs/42 §4.7).
@@ -156,6 +157,11 @@ type broadcastJSON struct {
 	// Pop badges a party broadcast (R74, docs/76 §7.2): absent on every
 	// broadcast that did not start at a PoP.
 	Pop *broadcastPopJSON `json:"pop,omitempty"`
+	// Kind is "camera" for a room camera (R89, docs/93 D12) and absent for a
+	// stream. CameraRoom is the code of the room the camera belongs to: the
+	// only place it can be watched from, so a camera's row has no watch link.
+	Kind       string `json:"kind,omitempty"`
+	CameraRoom string `json:"cameraRoom,omitempty"`
 }
 
 type deliveryJSON struct {
@@ -339,7 +345,16 @@ func renderBroadcast(agg relayscan.Aggregate, cfg linkConfig, banState *banState
 	if !agg.StartedAt.IsZero() {
 		startedAt = agg.StartedAt.UTC().Format(time.RFC3339)
 	}
+	// A camera cannot be opened by its ID: its /subscribe needs a view ticket
+	// only a participant of its room gets (docs/93 D22). A watch link would be
+	// a link that never plays, so the row names the room instead.
+	app := cfg.app
+	if agg.Kind == screening.KindCamera {
+		app = ""
+	}
 	return broadcastJSON{
+		Kind:              agg.Kind,
+		CameraRoom:        agg.CameraRoom,
 		ID:                agg.ID,
 		Key:               agg.Key,
 		PublisherActive:   agg.PublisherActive,
@@ -347,7 +362,7 @@ func renderBroadcast(agg relayscan.Aggregate, cfg linkConfig, banState *banState
 		StartedAt:         startedAt,
 		ViewersGlobal:     int(agg.ViewersGlobal),
 		Pods:              pods,
-		Links:             linksFor(cfg.app, cfg.telemetry, agg.ID, agg.Key),
+		Links:             linksFor(app, cfg.telemetry, agg.ID, agg.Key),
 		BanState:          banState,
 	}
 }

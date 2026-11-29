@@ -357,3 +357,83 @@ func TestValidateShard(t *testing.T) {
 		}
 	}
 }
+
+// R89 (docs/93 D23): the kind is additive. A body without it is what every
+// party older than R89 sends and parses, and a stream's body is byte-identical
+// to that.
+func TestKindIsAdditive(t *testing.T) {
+	stream := validFlag()
+	raw, err := json.Marshal(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"kind"`) {
+		t.Fatalf("a stream's flag carries a kind: %s", raw)
+	}
+	camera := validFlag()
+	camera.Kind = KindCamera
+	if err := camera.Validate(); err != nil {
+		t.Fatalf("a camera flag was refused: %v", err)
+	}
+	raw, _ = json.Marshal(camera)
+	if !strings.Contains(string(raw), `"kind":"camera"`) {
+		t.Fatalf("a camera's flag does not say so: %s", raw)
+	}
+	// An older gawk-admin decodes into a struct without the field and loses
+	// nothing else; a newer one decodes an older sampler's body as a stream.
+	var old struct {
+		Schema      string `json:"schema"`
+		BroadcastID string `json:"broadcastId"`
+	}
+	if err := json.Unmarshal(raw, &old); err != nil || old.BroadcastID != camera.BroadcastID {
+		t.Fatalf("a parser without the field failed on a camera flag: %v", err)
+	}
+
+	for _, raw := range []string{
+		`{"broadcastId":"ABC234","broadcastKey":"3f9a","publisherEpoch":"e1","relay":"http://r","muted":false,"exempt":false}`,
+	} {
+		var tg Target
+		if err := json.Unmarshal([]byte(raw), &tg); err != nil || tg.Kind != "" {
+			t.Fatalf("an R40 target did not parse as a stream: %+v, %v", tg, err)
+		}
+	}
+	out, _ := json.Marshal(Target{BroadcastID: "ABC234"})
+	if strings.Contains(string(out), `"kind"`) {
+		t.Fatalf("a stream's target carries a kind: %s", out)
+	}
+	out, _ = json.Marshal(SessionSamples{BroadcastID: "ABC234"})
+	if strings.Contains(string(out), `"kind"`) {
+		t.Fatalf("a stream's session carries a kind: %s", out)
+	}
+	out, _ = json.Marshal(ReplayResponse{})
+	if strings.Contains(string(out), `"cameras"`) {
+		t.Fatalf("a replay with no camera session reports cameras: %s", out)
+	}
+}
+
+func TestValidKind(t *testing.T) {
+	for _, k := range []string{"", KindCamera, "screen-share", "v2"} {
+		if !ValidKind(k) || CleanKind(k) != k {
+			t.Errorf("ValidKind(%q) = false", k)
+		}
+	}
+	for _, k := range []string{"Camera", "a b", "caméra", "x\n", strings.Repeat("a", MaxKindLen+1)} {
+		if ValidKind(k) || CleanKind(k) != "" {
+			t.Errorf("ValidKind(%q) = true", k)
+		}
+	}
+	f := validFlag()
+	f.Kind = "Camera"
+	if err := f.Validate(); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a malformed kind was accepted: %v", err)
+	}
+	b := validBatch()
+	b.Sessions[0].Kind = "not a kind"
+	if err := b.Validate(); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a malformed session kind was accepted: %v", err)
+	}
+	b.Sessions[0].Kind = KindCamera
+	if err := b.Validate(); err != nil {
+		t.Fatalf("a camera session was refused: %v", err)
+	}
+}

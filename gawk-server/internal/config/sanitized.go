@@ -98,7 +98,11 @@ type SanitizedConfig struct {
 	MaxRooms            int    `json:"maxRooms"`
 	MaxRoomBroadcasts   int    `json:"maxRoomBroadcasts"`
 	MaxRoomParticipants int    `json:"maxRoomParticipants"`
-	RoomsFile           string `json:"roomsFile"`
+	// R89 room cameras (docs/93).
+	RoomCameras             bool   `json:"roomCameras"`
+	MaxRoomCameras          int    `json:"maxRoomCameras"`
+	CameraMaxBandwidthBytes int64  `json:"cameraMaxBandwidthBytes"`
+	RoomsFile               string `json:"roomsFile"`
 
 	// Room voice (R79). The PSK and the ticket secret are secrets below.
 	VoiceBridgeAddr       string `json:"voiceBridgeAddr"`
@@ -212,7 +216,11 @@ func (c Config) Sanitized() SanitizedConfig {
 		MaxRooms:            c.MaxRooms,
 		MaxRoomBroadcasts:   c.MaxRoomBroadcasts,
 		MaxRoomParticipants: c.MaxRoomParticipants,
-		RoomsFile:           c.RoomsFile,
+
+		RoomCameras:             c.RoomCameras,
+		MaxRoomCameras:          c.MaxRoomCameras,
+		CameraMaxBandwidthBytes: c.CameraMaxBandwidthBytes,
+		RoomsFile:               c.RoomsFile,
 
 		VoiceBridgeAddr:       c.VoiceBridgeAddr,
 		VoiceBridgePublicURL:  c.VoiceBridgePublicURL,

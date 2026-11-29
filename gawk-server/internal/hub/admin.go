@@ -38,6 +38,8 @@ func (r *Registry) AdminStats() []AdminBroadcast {
 			PublisherSessionID: b.publisherSessionID,
 			PublisherEpoch:     b.publisherEpoch,
 			StartedAt:          b.startedAt,
+			Kind:               cameraKind(b),
+			CameraRoom:         b.cameraRoom,
 		}
 		if b.edge {
 			row.Role = "edge"

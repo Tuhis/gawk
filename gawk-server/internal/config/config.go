@@ -79,6 +79,17 @@ type Config struct {
 	MaxRoomBroadcasts int
 	// MaxRoomParticipants caps control sessions per room.
 	MaxRoomParticipants int
+	// RoomCameras allows a room to be created with cameras (R89, docs/93
+	// D8, D25). Off, the default, is byte-identical to a relay before R89:
+	// no capability, no camera record, `?camera=` and `?cameras=1` ignored.
+	// It gives no room cameras by itself.
+	RoomCameras bool
+	// MaxRoomCameras caps the cameras in one room, on or starting. At most
+	// wire.MaxRoomCameras: the roster's count is one byte.
+	MaxRoomCameras int
+	// CameraMaxBandwidthBytes caps one camera's publisher ingress, in bytes
+	// per second with a one-second burst; 0 is no cap.
+	CameraMaxBandwidthBytes int64
 	// RoomCreateSecret, when set, is required to mint a dynamic room — the
 	// hosted "paid / invited" gate. It rations creation, it is not identity,
 	// exactly like PublishSecret.
@@ -564,6 +575,12 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 		"maximum broadcasts attached to one room (a static Room CR may override it)")
 	maxRoomParticipants := fs.String("max-room-participants", env("GAWK_MAX_ROOM_PARTICIPANTS", "50"),
 		"maximum control sessions in one room")
+	roomCameras := fs.Bool("room-cameras", envBool("GAWK_ROOM_CAMERAS", false),
+		"allow a room to be created with cameras (R89): participants of such a room may publish a camera without the publish secret and watch each other's with a room ticket; requires -rooms; off is byte-identical to a relay without cameras")
+	maxRoomCameras := fs.String("max-room-cameras", env("GAWK_MAX_ROOM_CAMERAS", "8"),
+		"maximum cameras in one room, on or starting (1-255)")
+	cameraMaxBandwidth := fs.String("camera-max-bandwidth", env("GAWK_CAMERA_MAX_BANDWIDTH", "2mbps"),
+		"ingest limit of one room camera, e.g. 2mbps; what a camera sends above it is dropped; 0 disables")
 	roomCreateSecret := fs.String("room-create-secret", env("GAWK_ROOM_CREATE_SECRET", ""),
 		"when set, required (as ?create=) to mint a dynamic room; static rooms are unaffected")
 	voiceBridgeAddr := fs.String("voice-bridge-addr", env("GAWK_VOICE_BRIDGE_ADDR", ""),
@@ -860,6 +877,26 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 	if err != nil || maxRoomB < 1 {
 		return Config{}, fmt.Errorf("invalid max-room-broadcasts %q: want a positive integer", *maxRoomBroadcasts)
 	}
+	// The camera caps parse with cameras off too, so a bad value fails at
+	// deploy time rather than the day they are turned on.
+	maxRoomC, err := strconv.Atoi(*maxRoomCameras)
+	if err != nil || maxRoomC < 1 || maxRoomC > wire.MaxRoomCameras {
+		return Config{}, fmt.Errorf("invalid max-room-cameras %q: want an integer from 1 to %d", *maxRoomCameras, wire.MaxRoomCameras)
+	}
+	cameraBandwidthBytes, err := parseBandwidth(*cameraMaxBandwidth)
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid camera-max-bandwidth: %w", err)
+	}
+	if *roomCameras && !*roomsFlag {
+		return Config{}, fmt.Errorf("room cameras (-room-cameras) require -rooms")
+	}
+	if *roomCameras && *clusterMode && len(resumeKey) == 0 {
+		// Camera tickets are signed with a key derived from an explicit
+		// resume-token key, and any pod must verify what another minted
+		// (docs/93 D7). A key derived from -publish-secret is not enough:
+		// every broadcaster holds the secret, and could forge view tickets.
+		return Config{}, fmt.Errorf("-room-cameras in -cluster-mode requires -resume-token-key: every pod must derive the same camera ticket key, and never from -publish-secret, which every broadcaster holds")
+	}
 	maxRoomP, err := strconv.Atoi(*maxRoomParticipants)
 	if err != nil || maxRoomP < 1 {
 		return Config{}, fmt.Errorf("invalid max-room-participants %q: want a positive integer", *maxRoomParticipants)
@@ -932,6 +969,10 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 		MaxRoomBroadcasts:   maxRoomB,
 		MaxRoomParticipants: maxRoomP,
 		RoomCreateSecret:    *roomCreateSecret,
+
+		RoomCameras:             *roomCameras,
+		MaxRoomCameras:          maxRoomC,
+		CameraMaxBandwidthBytes: cameraBandwidthBytes,
 
 		EventBusURL:            strings.TrimSpace(*eventBusURL),
 		EventBusCredsFile:      strings.TrimSpace(*eventBusCredsFile),

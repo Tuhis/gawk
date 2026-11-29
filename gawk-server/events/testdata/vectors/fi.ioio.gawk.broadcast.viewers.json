@@ -13,6 +13,7 @@
     "role": "edge",
     "viewersLocal": 12,
     "viewersGlobal": 340,
-    "pop": "assembly-2026"
+    "pop": "assembly-2026",
+    "kind": "camera"
   }
 }

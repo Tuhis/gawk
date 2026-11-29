@@ -35,7 +35,9 @@ func (s *Server) SetMintGate(g MintGate) {
 // gateMint runs the installed MintGate for a freshly minted broadcast. With
 // no gate (every relay before R74, and every home) it admits at once. False
 // means the gate refused: the hub claim was released, the session closed,
-// and the handler must return.
+// and the handler must return. A refused stream's hub goes into grace and
+// is GC'd (nobody knows the ID); a refused camera's is removed at once, as
+// in claimMint (R89, docs/93 D6).
 func (s *Server) gateMint(ctx context.Context, sess *webtransport.Session, id string, pub *hub.Publisher, log *slog.Logger) bool {
 	box := s.mintGate.Load()
 	if box == nil {
@@ -44,6 +46,9 @@ func (s *Server) gateMint(ctx context.Context, sess *webtransport.Session, id st
 	localOnly, err := box.g.ReserveMint(ctx, id)
 	if err != nil {
 		pub.Close()
+		if _, camera := s.registry.CameraRoom(id); camera {
+			s.registry.StopBroadcast(id)
+		}
 		s.metrics.Connection("publish", metrics.OutcomeError)
 		log.Warn("minted broadcast refused by the mint gate", "broadcast_key", s.broadcastKey(id), "err", err)
 		sess.CloseWithError(http.StatusServiceUnavailable, "failed to reserve broadcast")

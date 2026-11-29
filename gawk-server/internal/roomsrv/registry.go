@@ -111,6 +111,12 @@ type Tokens interface {
 	MintCreator(code string) []byte
 	VerifyCreator(code string, token []byte) bool
 	VerifyResume(broadcastID string, token []byte) bool
+	// CameraKey is the key camera tickets are signed with (R89, docs/93
+	// D7): derived from an explicit resume-token key, so every pod of a
+	// fleet holds the same one and no new secret is configured, and random
+	// per process without one. Never the resume-token key itself, and
+	// never derived from the publish secret.
+	CameraKey() []byte
 }
 
 // Options configures the registry. Every -room-* knob crosses here from
@@ -193,6 +199,24 @@ type Options struct {
 	// voice-live rooms or a room's mapping changes: the observer links
 	// reconcile on it. Must not block.
 	OnVoiceChanged func()
+
+	// Cameras is R89's room cameras (docs/93); the zero value is the
+	// off-path. The home epoch of a camera ticket is VoiceEpoch's.
+	Cameras CameraOptions
+	// CameraConfirm asks the pod that consumed a publish ticket's nonce
+	// whether it published exactly ref.BroadcastID with it, and marks that
+	// camera attached there. ErrNotFound when it did not; any other error
+	// when the pod cannot be asked. Called outside the lock, from a
+	// participant's command. Nil confirms everything (tests).
+	CameraConfirm func(ctx context.Context, ref CameraRef) error
+	// OnCameraEnd tells the pod holding a camera to end it with 4014: by
+	// broadcast ID once attached, by nonce before. Outside the lock; it
+	// must not block for long.
+	OnCameraEnd func(CameraRef)
+	// OnCameraRevoked has every pod close a participant's camera viewer
+	// sessions and refuse their view tickets (or everyone's, participant
+	// 0). Outside the lock; it must not block for long.
+	OnCameraRevoked func(CameraRevocation)
 }
 
 // Registry is the single-pod room registry.
@@ -218,6 +242,9 @@ type Registry struct {
 	voiceSeq uint64
 	// voiceNonces are the accepted ticket nonces, until their expiry (D5).
 	voiceNonces map[[voice.NonceSize]byte]time.Time
+	// cameraByID maps a camera broadcast on some room's roster to its owner
+	// (camera.go), for the hub's hooks.
+	cameraByID map[string]cameraOwner
 }
 
 // slotsLocked is the map rm's attachments are recorded in: walls for a
@@ -307,6 +334,12 @@ type room struct {
 	// voice-live (the cluster keeper's adoption, D12) and nobody has joined
 	// since: voice-live is not live, so AdminRooms leaves it out.
 	voiceOnly bool
+
+	// cameras is the room's own setting (docs/93 D25); cam is non-nil
+	// exactly while the room has cameras, which also needs -room-cameras
+	// (camera.go).
+	cameras bool
+	cam     *cameraRoom
 }
 
 type attachment struct {
@@ -356,6 +389,7 @@ func NewRegistry(opts Options) *Registry {
 	if opts.Voice.MaxUsersPerRoom <= 0 {
 		opts.Voice.MaxUsersPerRoom = DefaultVoiceMaxUsersPerRoom
 	}
+	opts.Cameras = withCameraDefaults(opts.Cameras)
 	return &Registry{
 		opts:        opts,
 		log:         opts.Log,
@@ -366,6 +400,7 @@ func NewRegistry(opts Options) *Registry {
 		enabled:     true,
 		epoch:       randomEpoch(),
 		voiceNonces: make(map[[voice.NonceSize]byte]time.Time),
+		cameraByID:  make(map[string]cameraOwner),
 	}
 }
 
@@ -439,6 +474,10 @@ type StaticRoom struct {
 	// voice-live (the cluster keeper, D12); it is not live until a join.
 	// Ignored on an update of a room this pod already holds.
 	VoiceOnly bool
+	// Cameras is the room's camera setting (spec.cameras or the rooms
+	// file's cameras, docs/93 D25). A change on a room this pod holds
+	// applies at once.
+	Cameras bool
 }
 
 // UpsertStatic creates or updates a static room. Participants of an updated
@@ -459,8 +498,10 @@ func (r *Registry) UpsertStatic(def StaticRoom) error {
 		rekinded     *room
 		voiceChanged bool
 		voiceCloses  []voiceClose
+		cameraFx     cameraEffects
 	)
 	defer func() { // after the unlock below: these take r.mu or do I/O
+		r.runCameraEffects(cameraFx)
 		runVoiceCloses(voiceCloses)
 		if voiceChanged {
 			r.notifyVoiceChanged()
@@ -488,6 +529,7 @@ func (r *Registry) UpsertStatic(def StaticRoom) error {
 		}
 		rm.pop = def.Pop
 		voiceChanged, voiceCloses = r.applyMumbleLocked(rm, mumble)
+		cameraFx = r.applyCamerasLocked(rm, def.Cameras)
 		return nil
 	}
 	rm = &room{
@@ -497,6 +539,7 @@ func (r *Registry) UpsertStatic(def StaticRoom) error {
 		createdAt: r.opts.Now(), nextPID: 1, participants: make(map[uint16]*Participant),
 	}
 	voiceChanged, _ = r.applyMumbleLocked(rm, mumble)
+	r.applyCamerasLocked(rm, def.Cameras)
 	rm.voiceOnly = def.VoiceOnly && rm.voice != nil
 	r.rooms[norm] = rm
 	for i := range states {
@@ -537,7 +580,7 @@ func (r *Registry) prefetchStates(list []rooms.Attachment) []prefetched {
 func (r *Registry) ReplaceStatic(defs []rooms.FileRoom) {
 	keep := make(map[string]bool, len(defs))
 	for _, d := range defs {
-		def := StaticRoom{Code: d.Code, DisplayName: d.DisplayName, AttachSecret: d.AttachSecret, MaxBroadcasts: d.MaxBroadcasts, MaxParticipants: d.MaxParticipants, Mumble: d.Mumble}
+		def := StaticRoom{Code: d.Code, DisplayName: d.DisplayName, AttachSecret: d.AttachSecret, MaxBroadcasts: d.MaxBroadcasts, MaxParticipants: d.MaxParticipants, Mumble: d.Mumble, Cameras: d.Cameras}
 		if err := r.UpsertStatic(def); err != nil {
 			r.log.Warn("static room skipped", "code_len", len(d.Code), "err", err)
 			continue
@@ -661,6 +704,10 @@ type MintRequest struct {
 	// voice is configured and -voice-max-rooms has room, else the room is
 	// minted without voice (MintResult.Voice says which).
 	Voice bool
+	// Cameras asks for a room with cameras (?cameras=1, docs/93 D25):
+	// granted with -room-cameras on, ignored without it. Fixed for the
+	// room's life.
+	Cameras bool
 }
 
 // MintResult is what /room/new returns in its first RoomState.
@@ -673,6 +720,8 @@ type MintResult struct {
 	Repeated bool
 	// Voice: the room is voice-live.
 	Voice bool
+	// Cameras: the room has cameras.
+	Cameras bool
 }
 
 // Mint creates a dynamic room with the requesting broadcast attached
@@ -716,6 +765,9 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 	// and the missing capability tells the client voice is not on. The
 	// fleet count is read before any lock (it walks the CR cache).
 	wantVoice := req.Voice && r.opts.Voice.Enabled
+	// A relay without -room-cameras ignores the request (docs/93 D25): the
+	// room is minted without cameras, and nothing is written to its CR.
+	wantCameras := req.Cameras && r.opts.Cameras.Enabled
 	fleetVoice := -1
 	if wantVoice && r.opts.VoiceRoomsInUse != nil {
 		fleetVoice = r.opts.VoiceRoomsInUse()
@@ -742,7 +794,7 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 		// on its wall and is in the minted room too (docs/76 item 34).
 		if other, taken := r.attached[id]; taken {
 			if own := r.rooms[other]; own != nil && own.minter == id {
-				res := MintResult{Code: own.code, Display: own.display, CreatorToken: tokens.MintCreator(own.code), Repeated: true, Voice: own.voice != nil}
+				res := MintResult{Code: own.code, Display: own.display, CreatorToken: tokens.MintCreator(own.code), Repeated: true, Voice: own.voice != nil, Cameras: own.cam != nil}
 				r.mu.Unlock()
 				r.log.Info("room mint repeated", "room_key", r.opts.Obfuscate(own.code), "broadcast_key", r.opts.Obfuscate(id))
 				return res, nil
@@ -778,7 +830,7 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 			// Cluster mode: the CR create is the atomic reservation. Hold
 			// no lock across it; re-check for the local race afterwards.
 			r.mu.Unlock()
-			cr := &rooms.Room{Spec: rooms.RoomSpec{Kind: rooms.KindDynamic}}
+			cr := &rooms.Room{Spec: rooms.RoomSpec{Kind: rooms.KindDynamic, Cameras: wantCameras}}
 			if mumble != nil {
 				// The next home restores the voice from here (AdoptDynamic).
 				m := *mumble
@@ -814,17 +866,18 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 		}
 		r.rooms[norm] = rm
 		voiceChanged, _ := r.applyMumbleLocked(rm, mumble)
+		r.applyCamerasLocked(rm, wantCameras)
 		r.attachLocked(rm, id, req.Label, state, 0)
 		r.startEmptyGraceLocked(rm)
 		rm.openedPublished = true
 		r.busRoomOpenedLocked(rm)
 		r.mu.Unlock()
-		r.log.Info("room minted", "room_key", r.opts.Obfuscate(norm), "broadcast_key", r.opts.Obfuscate(id), "voice", rm.voice != nil)
+		r.log.Info("room minted", "room_key", r.opts.Obfuscate(norm), "broadcast_key", r.opts.Obfuscate(id), "voice", rm.voice != nil, "cameras", wantCameras)
 		if voiceChanged {
 			r.notifyVoiceChanged()
 		}
 		r.notifyAttachments(rm)
-		return MintResult{Code: norm, Display: raw, CreatorToken: token, Voice: voiceChanged}, nil
+		return MintResult{Code: norm, Display: raw, CreatorToken: token, Voice: voiceChanged, Cameras: wantCameras}, nil
 	}
 	return MintResult{}, errCollision
 }
@@ -853,6 +906,12 @@ type Participant struct {
 	// wantVoice: the RoomHello asked for RoomCapVoice, so this participant
 	// gets the voice roster (docs/80 C2).
 	wantVoice bool
+	// wantCamera: the RoomHello asked for RoomCapCamera, so in a room with
+	// cameras this participant gets the bit in caps, the camera roster and
+	// the camera commands (docs/93 D3). Never set for a session that came
+	// over a PoP's link: its viewers dial the PoP relay, which holds
+	// neither this fleet's ticket key nor its rooms.
+	wantCamera bool
 	// firstState carries the creator token into the very first RoomState
 	// after a mint (docs/44 §4.4); nil otherwise.
 	firstState []byte
@@ -916,8 +975,9 @@ func (r *Registry) Join(code string, hello wire.RoomHello, grants Grants, creato
 		reg: r, room: rm, conn: conn,
 		id: pid, kind: hello.ClientKind,
 		grants: grants, firstState: creatorToken,
-		wantVoice: hello.WantCaps&wire.RoomCapVoice != 0,
-		outbox:    make(chan []byte, outboxDepth), closed: make(chan struct{}),
+		wantVoice:  hello.WantCaps&wire.RoomCapVoice != 0,
+		wantCamera: hello.WantCaps&wire.RoomCapCamera != 0 && grants.VouchedBy == nil,
+		outbox:     make(chan []byte, outboxDepth), closed: make(chan struct{}),
 	}
 	rm.nextPID = pid + 1
 	if rm.nextPID == 0 {
@@ -933,6 +993,7 @@ func (r *Registry) Join(code string, hello wire.RoomHello, grants Grants, creato
 	r.broadcastLocked(rm, wire.RoomEvent{Kind: wire.RoomEventParticipantJoined, Participant: p.recordLocked()}, p.id)
 	p.enqueueLocked(r.stateRecordLocked(rm, p))
 	r.sendVoiceRosterToLocked(rm, p)
+	r.sendCameraRosterToLocked(rm, p)
 	p.firstState = nil
 	rm.voiceOnly = false
 	r.mu.Unlock()
@@ -951,10 +1012,19 @@ func (p *Participant) Leave() {
 		r := p.reg
 		rm := p.room
 		var voiceCloses []voiceClose
-		defer func() { runVoiceCloses(voiceCloses) }()
+		var cameraFx cameraEffects
+		defer func() {
+			runVoiceCloses(voiceCloses)
+			r.runCameraEffects(cameraFx)
+		}()
 		r.mu.Lock()
 		if cur, ok := rm.participants[p.id]; ok && cur == p {
 			delete(rm.participants, p.id)
+			// A camera is bound to this control session too (docs/93 D6):
+			// it ends now, whatever ended the session, and what the
+			// participant could watch is closed and refused. Before the
+			// ParticipantLeft below, so the roster that follows it is right.
+			cameraFx = r.cameraParticipantGoneLocked(rm, p.id)
 			// A voice session is bound to this participant ID; a reconnected
 			// room session is a new participant, so the voice goes now, with
 			// the non-terminal 4002 (docs/80 C4). A room ending has already
@@ -1079,10 +1149,19 @@ func (p *Participant) HandleCommand(cmd wire.RoomCommand) {
 		if !rm.ended {
 			p.enqueueLocked(r.stateRecordLocked(rm, p))
 			r.sendVoiceRosterToLocked(rm, p)
+			r.sendCameraRosterToLocked(rm, p)
 		}
 		r.mu.Unlock()
 	case wire.RoomCommandVoiceJoin:
 		p.voiceJoin()
+	case wire.RoomCommandCameraStart:
+		p.cameraStart()
+	case wire.RoomCommandCameraAttach:
+		p.cameraAttach(cmd)
+	case wire.RoomCommandCameraStop:
+		p.cameraStop()
+	case wire.RoomCommandCameraWatch:
+		p.cameraWatch()
 	default:
 		p.reject(cmd.Kind, wire.RoomRejectUnsupported, "unsupported command")
 	}
@@ -1506,6 +1585,9 @@ func (r *Registry) broadcastLocked(rm *room, ev wire.RoomEvent, skip uint16) {
 	// The same transition, onto the R50 bus. One funnel for both audiences:
 	// a second list of transitions would be a second list to keep in step.
 	r.busEventLocked(rm, ev)
+	// The camera roster carries the stream owners (docs/93 D4), which any
+	// of these events may have changed; unchanged, nothing is sent.
+	r.pushCameraRosterLocked(rm)
 }
 
 func (r *Registry) stateRecordLocked(rm *room, p *Participant) []byte {
@@ -1522,6 +1604,12 @@ func (r *Registry) stateRecordLocked(rm *room, p *Participant) []byte {
 	var caps uint8
 	if rm.voice != nil {
 		caps |= wire.RoomCapVoice
+	}
+	// Per participant, unlike voice's bit (docs/93 D3 rule a): every parser
+	// shipped before R89 rejects 0x04, so only a session that asked for it
+	// may see it.
+	if rm.cam != nil && p.wantCamera {
+		caps |= wire.RoomCapCamera
 	}
 	st := wire.RoomState{Flags: flags, Caps: caps, Seq: rm.seq, YourID: p.id, Code: rm.display, DisplayName: rm.name, CreatorToken: p.firstState, Key: r.roomKey(rm.code)}
 	for _, a := range rm.attachments {
@@ -1640,8 +1728,12 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	}
 	voiceCloses := r.closeVoiceSessionsLocked(rm, voiceCode, voiceReason)
 	hadVoice := rm.voice != nil
+	// Cameras go with the room, ended or moved (docs/93 D6): a new home has
+	// neither the roster nor the nonces, so nothing carries over.
+	cameraFx := r.closeCamerasLocked(rm)
 	r.mu.Unlock()
 	runVoiceCloses(voiceCloses)
+	r.runCameraEffects(cameraFx)
 	if hadVoice {
 		r.notifyVoiceChanged()
 	}
@@ -1684,6 +1776,9 @@ func (p *Participant) closeAfterDrain(code uint32, reason string) {
 // publisher went away (grace started). Its attachment flips to away.
 func (r *Registry) PublisherClosed(id string) {
 	r.setLive(id, false)
+	if norm, err := broadcastid.Normalize(id); err == nil {
+		r.setCameraLive(norm, false)
+	}
 }
 
 // BroadcastExpired is the hub's OnBroadcastExpired hook: grace GC deleted
@@ -1694,6 +1789,7 @@ func (r *Registry) BroadcastExpired(id string) {
 	if err != nil {
 		return
 	}
+	r.cameraGone(norm, false)
 	r.mu.Lock()
 	rms := r.roomsOfLocked(norm)
 	for _, rm := range rms {
@@ -1741,6 +1837,7 @@ func (r *Registry) setLive(id string, live bool) {
 // under r.mu is an AB/BA deadlock (review finding 1). Snapshot, query,
 // re-lock, re-find — an attachment may have gone in between.
 func (r *Registry) Refresh() {
+	r.refreshCameras()
 	type probe struct {
 		rm *room
 		id string
@@ -1869,6 +1966,9 @@ func (r *Registry) AdoptDynamic(cr *rooms.Room) bool {
 	// A room minted with voice keeps it across a re-home: the CR carries
 	// the mapping and -voice-max-rooms was paid at mint.
 	voiceChanged, _ = r.applyMumbleLocked(rm, mumble)
+	// So does its camera setting (docs/93 D25). The cameras themselves do
+	// not: the roster and the nonces stayed with the old home.
+	r.applyCamerasLocked(rm, camerasWanted(cr))
 	r.rooms[norm] = rm
 	// The room arrived here from somewhere else. Say so BEFORE the streams
 	// that came with it: room.home_changed, then a room.attached per stream,
@@ -1919,6 +2019,13 @@ type RoomStats struct {
 	VoiceLive     bool   `json:"voiceLive,omitempty"`
 	VoiceSessions int    `json:"voiceSessions,omitempty"`
 	VoiceObserver string `json:"voiceObserver,omitempty"`
+	// Cameras (R89, docs/93): set only on the home row of a room that has
+	// cameras, so a relay without them serves exactly the earlier rows.
+	// Counts only: a camera's broadcast is a row of its own under
+	// broadcasts, labelled kind camera, and the two are not linked here.
+	CamerasOn       bool `json:"camerasOn,omitempty"`
+	Cameras         int  `json:"cameras,omitempty"`
+	CamerasStarting int  `json:"camerasStarting,omitempty"`
 }
 
 // Stats snapshots every room this pod holds.
@@ -1933,6 +2040,10 @@ func (r *Registry) Stats() map[string]RoomStats {
 		}
 		if !rm.emptySince.IsZero() {
 			row.EmptySince = rm.emptySince.UTC().Format(time.RFC3339)
+		}
+		if rm.cam != nil {
+			row.CamerasOn = true
+			row.Cameras, row.CamerasStarting = cameraCountsLocked(rm)
 		}
 		out[r.opts.Obfuscate(code)] = row
 	}
@@ -1993,6 +2104,8 @@ type Totals struct {
 	Static, Dynamic, Participants, Attachments int
 	// VoiceLive and VoiceSessions are R79's (docs/80); zero without voice.
 	VoiceLive, VoiceSessions int
+	// CameraRooms and Cameras are R89's (docs/93); zero without cameras.
+	CameraRooms, Cameras int
 }
 
 // TotalStats sums across rooms.
@@ -2011,6 +2124,10 @@ func (r *Registry) TotalStats() Totals {
 		if rm.voice != nil {
 			t.VoiceLive++
 			t.VoiceSessions += len(rm.voice.sessions)
+		}
+		if rm.cam != nil {
+			t.CameraRooms++
+			t.Cameras += len(rm.cam.entries)
 		}
 	}
 	return t

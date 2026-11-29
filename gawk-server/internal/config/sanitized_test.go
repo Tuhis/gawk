@@ -53,6 +53,7 @@ var (
 		"MaxIdleTimeout", "KeepAlivePeriod", "BroadcastGrace", "PublisherStallTimeout", "PublisherStallEnds",
 		"Rooms", "RoomEmptyGrace", "MaxRooms", "MaxRoomBroadcasts",
 		"MaxRoomParticipants", "RoomsFile",
+		"RoomCameras", "MaxRoomCameras", "CameraMaxBandwidthBytes",
 		// R50: the bus URL, prefix, interval and the insecure switch are
 		// operational facts an operator debugging a silent bus needs to see.
 		// The creds FILE PATH is classified secret-bearing below — not because

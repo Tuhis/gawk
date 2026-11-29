@@ -741,3 +741,67 @@ func TestRoomSweepIsANoOpWithoutARoomLister(t *testing.T) {
 		t.Fatalf("events = %v", got)
 	}
 }
+
+// R89 CM7 (docs/93 D25): a static room created with cameras carries
+// spec.cameras in its CR, one created without has no such key, and
+// SetCameras changes that field and nothing else, bound to the object read.
+func TestRoomClientCameras(t *testing.T) {
+	c, _, dc := newFakeRoomClientWithDynamic(t)
+	ctx := context.Background()
+	if _, err := c.CreateStatic(ctx, kube.StaticRoom{Code: "Faces", Cameras: true, WithAttachSecret: true}); err != nil {
+		t.Fatalf("CreateStatic with cameras: %v", err)
+	}
+	if _, err := c.CreateStatic(ctx, kube.StaticRoom{Code: "plain"}); err != nil {
+		t.Fatalf("CreateStatic: %v", err)
+	}
+	spec := func(name string) map[string]any {
+		t.Helper()
+		u, err := dc.Resource(rooms.SchemeGroupVersion.WithResource(rooms.Resource)).Namespace(testNamespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get %s: %v", name, err)
+		}
+		m, _ := u.Object["spec"].(map[string]any)
+		return m
+	}
+	if got := spec("faces")["cameras"]; got != true {
+		t.Fatalf("the CR's spec.cameras = %v, want true", got)
+	}
+	if _, present := spec("plain")["cameras"]; present {
+		t.Fatalf("a room created without cameras has the key: %v", spec("plain"))
+	}
+
+	var patch string
+	dc.PrependReactor("patch", "rooms", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		patch = string(action.(k8stesting.PatchActionImpl).GetPatch())
+		return false, nil, nil
+	})
+	before, after, err := c.SetCameras(ctx, "faces", false, nil)
+	if err != nil || !before.Room.Spec.Cameras || after.Room.Spec.Cameras {
+		t.Fatalf("switching off: before %v, after %v, err %v", before.Room.Spec.Cameras, after.Room.Spec.Cameras, err)
+	}
+	// Off removes the key: the patch says null, not false.
+	if !strings.Contains(patch, `"cameras":null`) {
+		t.Fatalf("patch = %s, want cameras: null", patch)
+	}
+	if _, present := spec("faces")["cameras"]; present {
+		t.Fatalf("switching off left the key: %v", spec("faces"))
+	}
+	got, _ := c.Get(ctx, "faces")
+	if got.Room.Spec.AttachSecretRef == nil || got.Room.Spec.Kind != rooms.KindStatic || got.Room.Spec.DisplayCode != "Faces" {
+		t.Fatalf("stored spec = %+v: the patch must keep the rest", got.Room.Spec)
+	}
+	if _, after, err = c.SetCameras(ctx, "plain", true, nil); err != nil || !after.Room.Spec.Cameras || spec("plain")["cameras"] != true {
+		t.Fatalf("switching on: %+v, %v", after.Room.Spec, err)
+	}
+
+	refuse := errors.New("refused")
+	if _, _, err := c.SetCameras(ctx, "faces", true, func(kube.RoomObject) error { return refuse }); !errors.Is(err, refuse) {
+		t.Fatalf("a refusing check: %v", err)
+	}
+	if got, _ := c.Get(ctx, "faces"); got.Room.Spec.Cameras {
+		t.Fatal("a refused SetCameras wrote the room")
+	}
+	if _, _, err := c.SetCameras(ctx, "nosuchroom", true, nil); !errors.Is(err, kube.ErrRoomNotFound) {
+		t.Fatalf("a missing room: %v", err)
+	}
+}

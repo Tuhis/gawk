@@ -214,6 +214,22 @@ import {
   parseVoiceHello,
   parseVoiceState,
   truncateVoiceName,
+  CAMERA_NONCE_SIZE,
+  MAX_CAMERA_TICKET_LEN,
+  MAX_ROOM_CAMERAS,
+  MAX_ROOM_STREAM_OWNERS,
+  ROOM_CAMERA_FLAG_LIVE,
+  ROOM_CAP_CAMERA,
+  ROOM_CAP_CHAT,
+  ROOM_COMMAND_CAMERA_ATTACH,
+  ROOM_COMMAND_CAMERA_START,
+  ROOM_COMMAND_CAMERA_STOP,
+  ROOM_COMMAND_CAMERA_WATCH,
+  ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+  ROOM_EVENT_CAMERA_TICKET,
+  ROOM_EVENT_CAMERA_VIEW_TICKET,
+  type RoomCamera,
+  type RoomStreamOwner,
   type VoiceFrameHeader,
   type VoiceRosterEntry,
   TYPE_VIDEO_UNDELIVERABLE,
@@ -1450,7 +1466,7 @@ describe('room control protocol (R42)', () => {
     };
     expect(() => parseRoomHello(mutate(2, 2))).toThrow(/protocol/);
     expect(() => parseRoomHello(mutate(3, 3))).toThrow(/client kind/);
-    expect(() => parseRoomHello(mutate(4, 0x04))).toThrow(/reserved capability/);
+    expect(() => parseRoomHello(mutate(4, 0x08))).toThrow(/reserved capability/); // 0x04 is ROOM_CAP_CAMERA since R89
     expect(() => parseRoomHello(mutate(5, 0x20))).toThrow(/overruns/);
     expect(() => parseRoomHello(mutate(6, 0xff))).toThrow(/UTF-8/);
     expect(() => parseRoomHello(hello.subarray(0, 5))).toThrow(/too short/);
@@ -1462,7 +1478,7 @@ describe('room control protocol (R42)', () => {
     expect(() => encodeRoomHello({ ...goldenRoomHello, nickname: '\ud800' })).toThrow(/UTF-8/);
     expect(() => encodeRoomHello({ ...goldenRoomHello, protocol: 2 })).toThrow(WireError);
     expect(() => encodeRoomHello({ ...goldenRoomHello, clientKind: 3 })).toThrow(WireError);
-    expect(() => encodeRoomHello({ ...goldenRoomHello, wantCaps: 0x04 })).toThrow(WireError);
+    expect(() => encodeRoomHello({ ...goldenRoomHello, wantCaps: 0x08 })).toThrow(WireError);
     // A multi-byte nickname is measured in UTF-8 bytes, like Go's len().
     expect(parseRoomHello(encodeRoomHello({ ...goldenRoomHello, nickname: 'ääää' })).nickname).toBe('ääää');
   });
@@ -1475,7 +1491,7 @@ describe('room control protocol (R42)', () => {
       return bad;
     };
     expect(() => parseRoomState(mutate(2, 0x08))).toThrow(/reserved flag/);
-    expect(() => parseRoomState(mutate(3, 0x04))).toThrow(/reserved capability/);
+    expect(() => parseRoomState(mutate(3, 0x08))).toThrow(/reserved capability/); // 0x04 is ROOM_CAP_CAMERA since R89
     expect(() => parseRoomState(state.subarray(0, state.length - 1))).toThrow(/truncated/);
     expect(() => parseRoomState(fromHex(GOLDEN_ROOM_STATE_DYNAMIC_HEX + '00'))).toThrow(/trailing/);
     expect(() => parseRoomState(mutate(17, 0x05))).toThrow(/creator token/); // token length neither 0 nor 16
@@ -1486,7 +1502,7 @@ describe('room control protocol (R42)', () => {
     );
     expect(() => encodeRoomState({ ...goldenRoomStateDynamic, code: '' })).toThrow(/empty code/);
     expect(() => encodeRoomState({ ...goldenRoomStateDynamic, flags: 0x08 })).toThrow(/reserved flag/);
-    expect(() => encodeRoomState({ ...goldenRoomStateDynamic, caps: 0x04 })).toThrow(/reserved capability/);
+    expect(() => encodeRoomState({ ...goldenRoomStateDynamic, caps: 0x08 })).toThrow(/reserved capability/);
     expect(() =>
       encodeRoomState({
         ...goldenRoomStateDynamic,
@@ -2199,6 +2215,352 @@ describe('R79 voice wire', () => {
     expect(truncateVoiceName(long)).toBe('ä'.repeat(32));
     expect(truncateVoiceName('a\ud800b')).toBe('a�b');
     expect(truncateVoiceName('bob')).toBe('bob');
+  });
+});
+
+// --- R89 room cameras (docs/93 §5.1, chunk CM1) -----------------------------
+// Golden vectors restated BY HAND, byte-identical to
+// gawk-server/wire/camera_test.go (and crates/wire/tests/golden.rs); the
+// field-by-field breakdowns live in the Go file's comments. Never generated
+// from code: if they change, the wire format changed.
+const GOLDEN_ROOM_COMMAND_CAMERA_START_HEX = '011660';
+const GOLDEN_ROOM_COMMAND_CAMERA_STOP_HEX = '011662';
+const GOLDEN_ROOM_COMMAND_CAMERA_WATCH_HEX = '011663';
+// CameraAttach: ABCDEF, resume token a0..af, nonce c0..cf.
+const GOLDEN_ROOM_COMMAND_CAMERA_ATTACH_HEX =
+  '0116' + '61' + '06414243444546' + '10a0a1a2a3a4a5a6a7a8a9aaabacadaeaf' + '10c0c1c2c3c4c5c6c7c8c9cacbcccdcecf';
+// CameraTicket at seq 7: nonce c0..cf, ticket aabb.
+const GOLDEN_ROOM_EVENT_CAMERA_TICKET_HEX =
+  '0115' + '00000007' + '60' + '10c0c1c2c3c4c5c6c7c8c9cacbcccdcecf' + '0002' + 'aabb';
+// CameraRosterUpdated at seq 7: two cameras (participant 2, ABCDEF, live;
+// participant 5, K7XQ2M, in its grace) and one stream owner (attachment
+// GHJKMN belongs to participant 2).
+const GOLDEN_ROOM_EVENT_CAMERA_ROSTER_HEX =
+  '0115' +
+  '00000007' +
+  '61' +
+  '02' +
+  '0002' +
+  '06414243444546' +
+  '01' +
+  '0005' +
+  '064b375851324d' +
+  '00' +
+  '01' +
+  '064748' +
+  '4a4b4d4e' +
+  '0002';
+// CameraRosterUpdated at seq 7: no cameras, no stream owners.
+const GOLDEN_ROOM_EVENT_CAMERA_ROSTER_EMPTY_HEX = '0115' + '00000007' + '61' + '00' + '00';
+// CameraViewTicket at seq 7: valid for 60000 ms, ticket ccdd.
+const GOLDEN_ROOM_EVENT_CAMERA_VIEW_TICKET_HEX = '0115' + '00000007' + '62' + '0000ea60' + '0002' + 'ccdd';
+// RoomHello asking for voice and cameras: the golden RoomHello, wantCaps 0x06.
+const GOLDEN_ROOM_HELLO_CAMERA_HEX = '0113010106057475686973';
+
+// The capability mask of every parser released before R89: Go, TS and Rust
+// (and so the desktop and iOS apps) all rejected any bit outside it, in
+// wantCaps and in caps. ROOM_CAP_CAMERA is outside it, which is the whole
+// reason for docs/93 D3's two rules.
+const ROOM_CAP_MASK_BEFORE_R89 = ROOM_CAP_CHAT | ROOM_CAP_VOICE;
+
+const goldenCameraNonce = fromHex('c0c1c2c3c4c5c6c7c8c9cacbcccdcecf');
+const goldenCameras: RoomCamera[] = [
+  { participantId: 2, broadcastId: 'ABCDEF', live: true },
+  { participantId: 5, broadcastId: 'K7XQ2M', live: false },
+];
+const goldenStreamOwners: RoomStreamOwner[] = [{ broadcastId: 'GHJKMN', participantId: 2 }];
+
+describe('R89 camera wire', () => {
+  it('allocates the camera capability, kinds and sizes as Go does', () => {
+    expect(ROOM_CAP_CAMERA).toBe(0x04);
+    expect([
+      ROOM_COMMAND_CAMERA_START,
+      ROOM_COMMAND_CAMERA_ATTACH,
+      ROOM_COMMAND_CAMERA_STOP,
+      ROOM_COMMAND_CAMERA_WATCH,
+    ]).toEqual([0x60, 0x61, 0x62, 0x63]);
+    expect([ROOM_EVENT_CAMERA_TICKET, ROOM_EVENT_CAMERA_ROSTER_UPDATED, ROOM_EVENT_CAMERA_VIEW_TICKET]).toEqual([
+      0x60, 0x61, 0x62,
+    ]);
+    expect(CAMERA_NONCE_SIZE).toBe(16);
+    expect(MAX_CAMERA_TICKET_LEN).toBe(512);
+    expect(MAX_ROOM_CAMERAS).toBe(255);
+    expect(MAX_ROOM_STREAM_OWNERS).toBe(255);
+    expect(ROOM_CAMERA_FLAG_LIVE).toBe(0x01);
+    // The largest roster the wire can say fits one record and round-trips.
+    const full: RoomEvent = {
+      seq: 0,
+      kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+      cameras: Array.from({ length: MAX_ROOM_CAMERAS }, (_, i) => ({ participantId: i, broadcastId: 'ABCDEF', live: true })),
+      streamOwners: Array.from({ length: MAX_ROOM_STREAM_OWNERS }, (_, i) => ({ broadcastId: 'ABCDEF', participantId: i })),
+    };
+    const enc = encodeRoomEvent(full);
+    expect(enc.length).toBeLessThanOrEqual(MAX_ROOM_RECORD_SIZE);
+    expect(parseRoomEvent(enc)).toEqual(full);
+  });
+
+  // docs/93 D3: 0x04 is new to every shipped parser. The parsers released
+  // before R89 cannot be run from here, so their mask is restated as
+  // ROOM_CAP_MASK_BEFORE_R89 and this test pins both sides of the change: the
+  // old mask refuses the bit in wantCaps and in caps, and the widened parsers
+  // accept it and still refuse the next unknown bit.
+  it('accepts ROOM_CAP_CAMERA, which every parser before R89 rejected, and nothing wider', () => {
+    expect(ROOM_CAP_CAMERA & ROOM_CAP_MASK_BEFORE_R89).toBe(0);
+    const preR89Accepts = (caps: number): boolean => (caps & ~ROOM_CAP_MASK_BEFORE_R89) === 0;
+    for (const caps of [ROOM_CAP_CAMERA, ROOM_CAP_VOICE | ROOM_CAP_CAMERA, ROOM_CAP_CHAT | ROOM_CAP_VOICE | ROOM_CAP_CAMERA]) {
+      expect(preR89Accepts(caps)).toBe(false);
+      expect(parseRoomHello(patched(GOLDEN_ROOM_HELLO_HEX, 4, caps)).wantCaps).toBe(caps);
+      expect(parseRoomState(patched(GOLDEN_ROOM_STATE_STATIC_HEX, 3, caps)).caps).toBe(caps);
+    }
+    // Everything the old mask accepted is still accepted.
+    for (let caps = 0; caps <= ROOM_CAP_MASK_BEFORE_R89; caps++) {
+      expect(preR89Accepts(caps)).toBe(true);
+      expect(parseRoomHello(patched(GOLDEN_ROOM_HELLO_HEX, 4, caps)).wantCaps).toBe(caps);
+    }
+    // The widening is one bit: 0x08 and above stay reserved in both.
+    for (const caps of [0x08, ROOM_CAP_CAMERA | 0x08, 0x10, 0x80]) {
+      expect(() => parseRoomHello(patched(GOLDEN_ROOM_HELLO_HEX, 4, caps))).toThrow(/reserved capability/);
+      expect(() => encodeRoomHello({ ...goldenRoomHello, wantCaps: caps })).toThrow(/reserved capability/);
+      expect(() => parseRoomState(patched(GOLDEN_ROOM_STATE_STATIC_HEX, 3, caps))).toThrow(/reserved capability/);
+      expect(() => encodeRoomState({ ...goldenRoomStateStatic, caps })).toThrow(/reserved capability/);
+    }
+  });
+
+  // RoomState and RoomAttachment are byte-identical after R89: the only
+  // change a camera room makes to a snapshot is the caps byte.
+  it('carries the camera capability in the golden hello and state', () => {
+    const hello = { ...goldenRoomHello, wantCaps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA };
+    expect(toHex(encodeRoomHello(hello))).toBe(GOLDEN_ROOM_HELLO_CAMERA_HEX);
+    expect(parseRoomHello(fromHex(GOLDEN_ROOM_HELLO_CAMERA_HEX))).toEqual(hello);
+    const state = { ...goldenRoomStateStatic, caps: ROOM_CAP_CAMERA };
+    const want = patched(GOLDEN_ROOM_STATE_STATIC_HEX, 3, 0x04);
+    expect(toHex(encodeRoomState(state))).toBe(toHex(want));
+    expect(parseRoomState(want).caps).toBe(ROOM_CAP_CAMERA);
+  });
+
+  it.each<[string, string, RoomCommand]>([
+    ['start', GOLDEN_ROOM_COMMAND_CAMERA_START_HEX, { kind: ROOM_COMMAND_CAMERA_START }],
+    [
+      'attach',
+      GOLDEN_ROOM_COMMAND_CAMERA_ATTACH_HEX,
+      { kind: ROOM_COMMAND_CAMERA_ATTACH, broadcastId: 'ABCDEF', resumeToken: goldenResumeToken, cameraNonce: goldenCameraNonce },
+    ],
+    ['stop', GOLDEN_ROOM_COMMAND_CAMERA_STOP_HEX, { kind: ROOM_COMMAND_CAMERA_STOP }],
+    ['watch', GOLDEN_ROOM_COMMAND_CAMERA_WATCH_HEX, { kind: ROOM_COMMAND_CAMERA_WATCH }],
+  ])('encodes and parses the golden camera %s command', (_name, hex, want) => {
+    expect(toHex(encodeRoomCommand(want))).toBe(hex);
+    expect(parseRoomCommand(fromHex(hex))).toEqual(want);
+    expect(() => parseRoomCommand(fromHex(hex + '00'))).toThrow(/trailing/);
+  });
+
+  it('rejects a malformed CameraAttach strictly', () => {
+    const hex = GOLDEN_ROOM_COMMAND_CAMERA_ATTACH_HEX;
+    const good = fromHex(hex);
+    expect(() => parseRoomCommand(patched(hex, 10, 0x0f))).toThrow(WireError); // token length 15
+    expect(() => parseRoomCommand(patched(hex, 10, 0x11))).toThrow(/resume token/); // token length 17
+    expect(() => parseRoomCommand(patched(hex, 27, 0x0f))).toThrow(/camera nonce/); // nonce length 15
+    expect(() => parseRoomCommand(patched(hex, 27, 0x11))).toThrow(/camera nonce/); // nonce length 17
+    expect(() => parseRoomCommand(patched(hex, 4, 0x30))).toThrow(/broadcast id/);
+    expect(() => parseRoomCommand(good.subarray(0, good.length - 1))).toThrow(WireError);
+    expect(() => parseRoomCommand(good.subarray(0, 27))).toThrow(WireError); // no nonce
+    const attach = (over: Partial<{ broadcastId: string; resumeToken: Uint8Array; cameraNonce: Uint8Array }>): RoomCommand => ({
+      kind: ROOM_COMMAND_CAMERA_ATTACH,
+      broadcastId: 'ABCDEF',
+      resumeToken: goldenResumeToken,
+      cameraNonce: goldenCameraNonce,
+      ...over,
+    });
+    expect(() => encodeRoomCommand(attach({ resumeToken: new Uint8Array([1]) }))).toThrow(/resume token/);
+    expect(() => encodeRoomCommand(attach({ cameraNonce: new Uint8Array([1]) }))).toThrow(/camera nonce/);
+    expect(() => encodeRoomCommand(attach({ cameraNonce: new Uint8Array(0) }))).toThrow(/camera nonce/);
+    expect(() => encodeRoomCommand(attach({ broadcastId: '0OIL11' }))).toThrow(/broadcast id/);
+    // A lower-case ID normalizes, as in Attach.
+    const lower = good.slice();
+    lower.set(new TextEncoder().encode('abcdef'), 4);
+    expect(parseRoomCommand(lower)).toEqual(attach({}));
+  });
+
+  it('encodes and parses the golden CameraTicket event, strictly', () => {
+    const hex = GOLDEN_ROOM_EVENT_CAMERA_TICKET_HEX;
+    const ev: RoomEvent = {
+      seq: 7,
+      kind: ROOM_EVENT_CAMERA_TICKET,
+      cameraNonce: goldenCameraNonce,
+      cameraTicket: new Uint8Array([0xaa, 0xbb]),
+    };
+    expect(toHex(encodeRoomEvent(ev))).toBe(hex);
+    expect(parseRoomEvent(fromHex(hex))).toEqual(ev);
+    expect(() => parseRoomEvent(patched(hex, 7, 0x0f))).toThrow(WireError); // nonce length 15
+    expect(() => parseRoomEvent(patched(hex, 7, 0x11))).toThrow(/camera nonce/); // nonce length 17
+    expect(() => parseRoomEvent(fromHex(hex.slice(0, 48) + '0000'))).toThrow(/empty camera ticket/);
+    expect(() => parseRoomEvent(patched(hex, 24, 0x02))).toThrow(/camera ticket/); // ticketLen 0x0202
+    expect(() => parseRoomEvent(fromHex(hex.slice(0, -2)))).toThrow(WireError);
+    expect(() => parseRoomEvent(fromHex(hex + '00'))).toThrow(/trailing/);
+    const ticket = (cameraNonce: Uint8Array, cameraTicket: Uint8Array): RoomEvent => ({
+      seq: 0,
+      kind: ROOM_EVENT_CAMERA_TICKET,
+      cameraNonce,
+      cameraTicket,
+    });
+    expect(() => encodeRoomEvent(ticket(new Uint8Array(0), new Uint8Array([1])))).toThrow(/camera nonce/);
+    expect(() => encodeRoomEvent(ticket(new Uint8Array([1]), new Uint8Array([1])))).toThrow(/camera nonce/);
+    expect(() => encodeRoomEvent(ticket(goldenCameraNonce, new Uint8Array(0)))).toThrow(/camera ticket/);
+    expect(() => encodeRoomEvent(ticket(goldenCameraNonce, new Uint8Array(MAX_CAMERA_TICKET_LEN + 1)))).toThrow(
+      /camera ticket/,
+    );
+    const max = ticket(goldenCameraNonce, new Uint8Array(MAX_CAMERA_TICKET_LEN));
+    expect(parseRoomEvent(encodeRoomEvent(max))).toEqual(max);
+  });
+
+  it.each<[string, string, RoomEvent]>([
+    [
+      'two cameras and one owner',
+      GOLDEN_ROOM_EVENT_CAMERA_ROSTER_HEX,
+      { seq: 7, kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED, cameras: goldenCameras, streamOwners: goldenStreamOwners },
+    ],
+    [
+      'empty',
+      GOLDEN_ROOM_EVENT_CAMERA_ROSTER_EMPTY_HEX,
+      { seq: 7, kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED, cameras: [], streamOwners: [] },
+    ],
+  ])('encodes and parses the golden CameraRosterUpdated event (%s)', (_name, hex, ev) => {
+    expect(toHex(encodeRoomEvent(ev))).toBe(hex);
+    expect(parseRoomEvent(fromHex(hex))).toEqual(ev);
+  });
+
+  it('rejects a malformed CameraRosterUpdated strictly', () => {
+    const hex = GOLDEN_ROOM_EVENT_CAMERA_ROSTER_HEX;
+    expect(() => parseRoomEvent(patched(hex, 17, 0x02))).toThrow(/reserved camera flag/);
+    expect(() => parseRoomEvent(patched(hex, 11, 0x30))).toThrow(/broadcast id/); // camera id
+    expect(() => parseRoomEvent(patched(hex, 10, 0x05))).toThrow(WireError); // camera id length 5
+    expect(() => parseRoomEvent(patched(hex, 30, 0x30))).toThrow(/broadcast id/); // owner id
+    expect(() => parseRoomEvent(patched(hex, 7, 0x03))).toThrow(WireError); // camera count too large
+    expect(() => parseRoomEvent(patched(hex, 28, 0x02))).toThrow(WireError); // owner count too large
+    expect(() => parseRoomEvent(fromHex(hex.slice(0, -2)))).toThrow(WireError);
+    expect(() => parseRoomEvent(fromHex(hex.slice(0, 56)))).toThrow(WireError); // no owner count
+    expect(() => parseRoomEvent(fromHex(hex + '00'))).toThrow(/trailing/);
+    const roster = (cameras: RoomCamera[], streamOwners: RoomStreamOwner[] = []): RoomEvent => ({
+      seq: 0,
+      kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+      cameras,
+      streamOwners,
+    });
+    const camera: RoomCamera = { participantId: 1, broadcastId: 'ABCDEF', live: false };
+    const owner: RoomStreamOwner = { broadcastId: 'ABCDEF', participantId: 1 };
+    expect(() => encodeRoomEvent(roster([{ ...camera, broadcastId: '0OIL11' }]))).toThrow(/broadcast id/);
+    expect(() => encodeRoomEvent(roster([{ ...camera, broadcastId: '' }]))).toThrow(/broadcast id/);
+    expect(() => encodeRoomEvent(roster([], [{ ...owner, broadcastId: '0OIL11' }]))).toThrow(/broadcast id/);
+    expect(() => encodeRoomEvent(roster(Array.from({ length: MAX_ROOM_CAMERAS + 1 }, () => camera)))).toThrow(/cameras/);
+    expect(() =>
+      encodeRoomEvent(
+        roster(
+          [],
+          Array.from({ length: MAX_ROOM_STREAM_OWNERS + 1 }, () => owner),
+        ),
+      ),
+    ).toThrow(/stream owners/);
+    // IDs normalize on parse, as everywhere else in the room protocol.
+    const lower = fromHex(hex);
+    lower.set(new TextEncoder().encode('abcdef'), 11);
+    const got = parseRoomEvent(lower);
+    expect(got.kind === ROOM_EVENT_CAMERA_ROSTER_UPDATED && got.cameras[0].broadcastId).toBe('ABCDEF');
+  });
+
+  it('encodes and parses the golden CameraViewTicket event, strictly', () => {
+    const hex = GOLDEN_ROOM_EVENT_CAMERA_VIEW_TICKET_HEX;
+    const ev: RoomEvent = {
+      seq: 7,
+      kind: ROOM_EVENT_CAMERA_VIEW_TICKET,
+      cameraViewTicket: new Uint8Array([0xcc, 0xdd]),
+      cameraViewTtlMillis: 60000,
+    };
+    expect(toHex(encodeRoomEvent(ev))).toBe(hex);
+    expect(parseRoomEvent(fromHex(hex))).toEqual(ev);
+    expect(() => parseRoomEvent(fromHex('0115' + '00000007' + '62' + '00000000' + '0002' + 'ccdd'))).toThrow(/ttl 0/);
+    expect(() => parseRoomEvent(fromHex('0115' + '00000007' + '62' + '0000ea60' + '0000'))).toThrow(
+      /empty camera view ticket/,
+    );
+    expect(() => parseRoomEvent(patched(hex, 11, 0x02))).toThrow(/camera view ticket/); // ticketLen 0x0202
+    expect(() => parseRoomEvent(fromHex(hex.slice(0, -2)))).toThrow(WireError);
+    expect(() => parseRoomEvent(fromHex(hex + '00'))).toThrow(/trailing/);
+    const view = (cameraViewTtlMillis: number, cameraViewTicket: Uint8Array): RoomEvent => ({
+      seq: 0,
+      kind: ROOM_EVENT_CAMERA_VIEW_TICKET,
+      cameraViewTicket,
+      cameraViewTtlMillis,
+    });
+    expect(() => encodeRoomEvent(view(0, new Uint8Array([1])))).toThrow(/ttl 0/);
+    expect(() => encodeRoomEvent(view(1, new Uint8Array(0)))).toThrow(/camera view ticket/);
+    expect(() => encodeRoomEvent(view(1, new Uint8Array(MAX_CAMERA_TICKET_LEN + 1)))).toThrow(/camera view ticket/);
+    // The TTL is a full uint32.
+    const max = view(0xffffffff, new Uint8Array([1]));
+    expect(parseRoomEvent(encodeRoomEvent(max))).toEqual(max);
+  });
+
+  // A parser without the camera kinds skips them. That is what every client
+  // released before R89 does with these exact records (its default branch),
+  // and what this parser still does with the rest of the 0x60–0x6F range:
+  // the header fields come back filled in, so the reader keeps its place.
+  it('keeps the rest of the camera range unknown and skippable', () => {
+    for (const kind of [0x63, 0x64, 0x6f]) {
+      for (const payload of ['', '0102030405']) {
+        const e = catchError(() => parseRoomEvent(fromHex('0115' + '00000009' + kind.toString(16) + payload)));
+        expect(e).toBeInstanceOf(RoomUnknownKindError);
+        expect((e as RoomUnknownKindError).seq).toBe(9);
+        expect((e as RoomUnknownKindError).kind).toBe(kind);
+      }
+      expect(() => encodeRoomEvent({ seq: 0, kind } as unknown as RoomEvent)).toThrow(RoomUnknownKindError);
+    }
+    for (const kind of [0x64, 0x65, 0x6f]) {
+      for (const payload of ['', '0102030405']) {
+        const c = catchError(() => parseRoomCommand(fromHex('0116' + kind.toString(16) + payload)));
+        expect(c).toBeInstanceOf(RoomUnknownKindError);
+        expect((c as RoomUnknownKindError).kind).toBe(kind);
+      }
+      expect(() => encodeRoomCommand({ kind } as unknown as RoomCommand)).toThrow(RoomUnknownKindError);
+    }
+  });
+
+  // Every truncation and every single-byte corruption of every camera
+  // vector: the parsers throw a WireError or return a value the encoders
+  // agree with, and never anything else.
+  it('never throws anything but a WireError on a corrupted camera record', () => {
+    const check = (data: Uint8Array): void => {
+      for (const [parse, encode] of [
+        [parseRoomEvent, encodeRoomEvent],
+        [parseRoomCommand, encodeRoomCommand],
+        [parseRoomHello, encodeRoomHello],
+        [parseRoomState, encodeRoomState],
+      ] as [(m: Uint8Array) => unknown, (v: never) => Uint8Array][]) {
+        let value: unknown;
+        try {
+          value = parse(data);
+        } catch (e) {
+          expect(e).toBeInstanceOf(WireError);
+          continue;
+        }
+        expect(parse(encode(value as never))).toEqual(value);
+      }
+    };
+    for (const hex of [
+      GOLDEN_ROOM_HELLO_CAMERA_HEX,
+      GOLDEN_ROOM_COMMAND_CAMERA_START_HEX,
+      GOLDEN_ROOM_COMMAND_CAMERA_ATTACH_HEX,
+      GOLDEN_ROOM_COMMAND_CAMERA_STOP_HEX,
+      GOLDEN_ROOM_COMMAND_CAMERA_WATCH_HEX,
+      GOLDEN_ROOM_EVENT_CAMERA_TICKET_HEX,
+      GOLDEN_ROOM_EVENT_CAMERA_ROSTER_HEX,
+      GOLDEN_ROOM_EVENT_CAMERA_ROSTER_EMPTY_HEX,
+      GOLDEN_ROOM_EVENT_CAMERA_VIEW_TICKET_HEX,
+    ]) {
+      const seed = fromHex(hex);
+      for (let n = 0; n <= seed.length; n++) check(seed.subarray(0, n));
+      for (let i = 0; i < seed.length; i++) {
+        for (const v of [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x0f, 0x10, 0x11, 0x7f, 0x80, 0xff]) {
+          check(patched(hex, i, v));
+        }
+      }
+    }
   });
 });
 

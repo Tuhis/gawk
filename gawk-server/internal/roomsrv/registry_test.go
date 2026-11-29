@@ -65,6 +65,7 @@ func (t fakeTokens) VerifyCreator(code string, tok []byte) bool {
 	return hmac.Equal(tok, t.mac("creator", code))
 }
 func (t fakeTokens) MintResume(id string) []byte { return t.mac("", id) }
+func (t fakeTokens) CameraKey() []byte           { return t.mac("camera-key", "") }
 func (t fakeTokens) VerifyResume(id string, tok []byte) bool {
 	return hmac.Equal(tok, t.mac("", strings.ToUpper(id)))
 }
@@ -595,6 +596,20 @@ func TestParticipantLimitAndNicknames(t *testing.T) {
 	b.HandleCommand(wire.RoomCommand{Kind: 0x40})
 	if e := bc.nextEvent(t, wire.RoomEventCommandRejected); e.Reason != wire.RoomRejectUnsupported || e.Command != 0x40 {
 		t.Errorf("reserved command: %+v", e)
+	}
+	// R89's camera commands parse since CM1 (docs/93 §5.1), and a relay
+	// that has no cameras answers each of them Unsupported: what a room
+	// without cameras answers for good (docs/93 §5.2 step 0).
+	for _, cmd := range []wire.RoomCommand{
+		{Kind: wire.RoomCommandCameraStart},
+		{Kind: wire.RoomCommandCameraAttach, BroadcastID: "ABCDEF", ResumeToken: make([]byte, wire.ResumeTokenSize), CameraNonce: make([]byte, wire.CameraNonceSize)},
+		{Kind: wire.RoomCommandCameraStop},
+		{Kind: wire.RoomCommandCameraWatch},
+	} {
+		b.HandleCommand(cmd)
+		if e := bc.nextEvent(t, wire.RoomEventCommandRejected); e.Reason != wire.RoomRejectUnsupported || e.Command != cmd.Kind {
+			t.Errorf("camera command 0x%02x: %+v", cmd.Kind, e)
+		}
 	}
 }
 

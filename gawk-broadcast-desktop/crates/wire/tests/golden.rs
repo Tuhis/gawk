@@ -885,7 +885,7 @@ fn golden_room_commands() {
                 broadcast_id: "ABCDEF".to_string(),
                 resume_token: &GOLDEN_RESUME_TOKEN_BYTES,
                 label: "tuhis",
-                nickname: "",
+                ..RoomCommand::default()
             },
         ),
         (
@@ -975,7 +975,7 @@ fn room_parsers_reject() {
     for (idx, val) in [
         (2, 2u8),  // protocol
         (3, 3),    // client kind
-        (4, 0x04), // reserved cap bit
+        (4, 0x08), // reserved cap bit (0x04 is ROOM_CAP_CAMERA since R89)
         (5, 0x20), // nick overrun
         (6, 0xff), // invalid UTF-8
     ] {
@@ -1003,7 +1003,7 @@ fn room_parsers_reject() {
     let state = from_hex(GOLDEN_ROOM_STATE_DYNAMIC);
     for (idx, val) in [
         (2, 0x08u8), // reserved state flag
-        (3, 0x04),   // reserved cap
+        (3, 0x08),   // reserved cap (0x04 is ROOM_CAP_CAMERA since R89)
         (17, 0x05),  // mis-frames the token length (neither 0 nor 16)
     ] {
         let mut bad = state.clone();
@@ -2561,4 +2561,695 @@ fn golden_keyframe_carrier() {
     assert_eq!(to_hex(&caps), GOLDEN_CAPABILITIES_KEYFRAME_CARRIERS);
     let back = parse_relay_capabilities(&caps).unwrap();
     assert_ne!(back.flags & CAP_KEYFRAME_CARRIERS, 0);
+}
+
+// --- R89 room cameras (docs/93 §5.1, chunk CM1) ------------------------------
+//
+// Golden vectors restated by hand, byte-identical to
+// gawk-server/wire/camera_test.go and gawk-app/src/transport/wire.test.ts; the
+// field-by-field breakdowns live in the Go file's comments. Never generated
+// from code: if they change, the wire format changed. The native clients
+// implement no cameras (docs/93 §7): this crate carries the vectors and the
+// parsing, and nothing uses them at run time.
+
+// RoomCommand CameraStart / CameraStop / CameraWatch: no payload.
+const GOLDEN_ROOM_COMMAND_CAMERA_START: &str = "011660";
+const GOLDEN_ROOM_COMMAND_CAMERA_STOP: &str = "011662";
+const GOLDEN_ROOM_COMMAND_CAMERA_WATCH: &str = "011663";
+// RoomCommand CameraAttach: ABCDEF, resume token a0..af, nonce c0..cf.
+const GOLDEN_ROOM_COMMAND_CAMERA_ATTACH: &str = concat!(
+    "0116",
+    "61",
+    "06414243444546",
+    "10a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "10c0c1c2c3c4c5c6c7c8c9cacbcccdcecf"
+);
+// RoomEvent CameraTicket at seq 7: nonce c0..cf, ticket aabb.
+const GOLDEN_ROOM_EVENT_CAMERA_TICKET: &str = concat!(
+    "0115",
+    "00000007",
+    "60",
+    "10c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+    "0002",
+    "aabb"
+);
+// RoomEvent CameraRosterUpdated at seq 7: two cameras (participant 2, ABCDEF,
+// live; participant 5, K7XQ2M, in its grace) and one stream owner (attachment
+// GHJKMN belongs to participant 2).
+const GOLDEN_ROOM_EVENT_CAMERA_ROSTER: &str = concat!(
+    "0115",
+    "00000007",
+    "61",
+    "02",
+    "0002",
+    "06414243444546",
+    "01",
+    "0005",
+    "064b375851324d",
+    "00",
+    "01",
+    "064748",
+    "4a4b4d4e",
+    "0002"
+);
+// RoomEvent CameraRosterUpdated at seq 7: no cameras, no stream owners.
+const GOLDEN_ROOM_EVENT_CAMERA_ROSTER_EMPTY: &str = concat!("0115", "00000007", "61", "00", "00");
+// RoomEvent CameraViewTicket at seq 7: valid for 60000 ms, ticket ccdd.
+const GOLDEN_ROOM_EVENT_CAMERA_VIEW_TICKET: &str =
+    concat!("0115", "00000007", "62", "0000ea60", "0002", "ccdd");
+// RoomHello asking for voice and cameras: the golden RoomHello, wantCaps 0x06.
+const GOLDEN_ROOM_HELLO_CAMERA: &str = "0113010106057475686973";
+
+// The capability mask of every parser released before R89: Go, TS and this
+// crate (and so the desktop and iOS apps) all rejected any bit outside it, in
+// wantCaps and in caps. ROOM_CAP_CAMERA is outside it, which is the whole
+// reason for docs/93 D3's two rules.
+const ROOM_CAP_MASK_BEFORE_R89: u8 = ROOM_CAP_CHAT | ROOM_CAP_VOICE;
+
+const GOLDEN_CAMERA_NONCE: [u8; 16] = [
+    0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf,
+];
+
+fn golden_camera_roster() -> RoomEvent<'static> {
+    RoomEvent {
+        seq: 7,
+        kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+        cameras: vec![
+            RoomCamera {
+                participant_id: 2,
+                broadcast_id: "ABCDEF".into(),
+                live: true,
+            },
+            RoomCamera {
+                participant_id: 5,
+                broadcast_id: "K7XQ2M".into(),
+                live: false,
+            },
+        ],
+        stream_owners: vec![RoomStreamOwner {
+            broadcast_id: "GHJKMN".into(),
+            participant_id: 2,
+        }],
+        ..RoomEvent::default()
+    }
+}
+
+fn golden_camera_attach() -> RoomCommand<'static> {
+    RoomCommand {
+        kind: ROOM_COMMAND_CAMERA_ATTACH,
+        broadcast_id: "ABCDEF".into(),
+        resume_token: &GOLDEN_RESUME_TOKEN_BYTES,
+        camera_nonce: &GOLDEN_CAMERA_NONCE,
+        ..RoomCommand::default()
+    }
+}
+
+#[test]
+fn r89_camera_allocations_are_pinned() {
+    assert_eq!(ROOM_CAP_CAMERA, 0x04);
+    assert_eq!(ROOM_COMMAND_CAMERA_START, 0x60);
+    assert_eq!(ROOM_COMMAND_CAMERA_ATTACH, 0x61);
+    assert_eq!(ROOM_COMMAND_CAMERA_STOP, 0x62);
+    assert_eq!(ROOM_COMMAND_CAMERA_WATCH, 0x63);
+    assert_eq!(ROOM_EVENT_CAMERA_TICKET, 0x60);
+    assert_eq!(ROOM_EVENT_CAMERA_ROSTER_UPDATED, 0x61);
+    assert_eq!(ROOM_EVENT_CAMERA_VIEW_TICKET, 0x62);
+    assert_eq!(CAMERA_NONCE_SIZE, 16);
+    assert_eq!(MAX_CAMERA_TICKET_LEN, 512);
+    assert_eq!(MAX_ROOM_CAMERAS, 255);
+    assert_eq!(MAX_ROOM_STREAM_OWNERS, 255);
+    assert_eq!(ROOM_CAMERA_FLAG_LIVE, 0x01);
+    // The largest roster the wire can say fits one record and round-trips.
+    let full = RoomEvent {
+        kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+        cameras: (0..MAX_ROOM_CAMERAS)
+            .map(|i| RoomCamera {
+                participant_id: i as u16,
+                broadcast_id: "ABCDEF".into(),
+                live: true,
+            })
+            .collect(),
+        stream_owners: (0..MAX_ROOM_STREAM_OWNERS)
+            .map(|i| RoomStreamOwner {
+                broadcast_id: "ABCDEF".into(),
+                participant_id: i as u16,
+            })
+            .collect(),
+        ..RoomEvent::default()
+    };
+    let mut got = Vec::new();
+    append_room_event(&mut got, &full).unwrap();
+    assert!(got.len() <= MAX_ROOM_RECORD_SIZE);
+    assert_eq!(parse_room_event(&got).unwrap(), full);
+}
+
+// docs/93 D3: 0x04 is new to every shipped parser. The parsers released
+// before R89 cannot be run from here, so their mask is restated as
+// ROOM_CAP_MASK_BEFORE_R89 and this test pins both sides of the change: the
+// old mask refuses the bit in wantCaps and in caps (which is why a relay must
+// never send it to a client that did not ask, such as the released desktop
+// and iOS apps), and the widened parsers accept it and still refuse the next
+// unknown bit.
+#[test]
+fn room_cap_camera_is_new_to_every_parser_before_r89() {
+    assert_eq!(ROOM_CAP_CAMERA & ROOM_CAP_MASK_BEFORE_R89, 0);
+    let pre_r89_accepts = |caps: u8| caps & !ROOM_CAP_MASK_BEFORE_R89 == 0;
+    let hello = from_hex(GOLDEN_ROOM_HELLO);
+    let state = from_hex(GOLDEN_ROOM_STATE_STATIC);
+    for caps in [
+        ROOM_CAP_CAMERA,
+        ROOM_CAP_VOICE | ROOM_CAP_CAMERA,
+        ROOM_CAP_CHAT | ROOM_CAP_VOICE | ROOM_CAP_CAMERA,
+    ] {
+        assert!(!pre_r89_accepts(caps), "pre-R89 mask accepts {caps:#04x}");
+        let bytes = patch(&hello, 4, caps);
+        assert_eq!(parse_room_hello(&bytes).unwrap().want_caps, caps);
+        let bytes = patch(&state, 3, caps);
+        assert_eq!(parse_room_state(&bytes).unwrap().caps, caps);
+    }
+    // Everything the old mask accepted is still accepted.
+    for caps in 0..=ROOM_CAP_MASK_BEFORE_R89 {
+        assert!(pre_r89_accepts(caps));
+        let bytes = patch(&hello, 4, caps);
+        assert_eq!(parse_room_hello(&bytes).unwrap().want_caps, caps);
+    }
+    // The widening is one bit: 0x08 and above stay reserved in both.
+    for caps in [0x08, ROOM_CAP_CAMERA | 0x08, 0x10, 0x80] {
+        assert_eq!(
+            parse_room_hello(&patch(&hello, 4, caps)),
+            Err(WireError::BadRoomHello),
+            "hello wantCaps {caps:#04x}"
+        );
+        assert_eq!(
+            append_room_hello(
+                &mut Vec::new(),
+                &RoomHello {
+                    want_caps: caps,
+                    ..golden_room_hello_value()
+                }
+            ),
+            Err(WireError::BadRoomHello)
+        );
+        assert_eq!(
+            parse_room_state(&patch(&state, 3, caps)),
+            Err(WireError::BadRoomState),
+            "state caps {caps:#04x}"
+        );
+        assert_eq!(
+            append_room_state(
+                &mut Vec::new(),
+                &RoomState {
+                    caps,
+                    ..golden_room_state_static_value()
+                }
+            ),
+            Err(WireError::BadRoomState)
+        );
+    }
+}
+
+// RoomState and RoomAttachment are byte-identical after R89: the only change
+// a camera room makes to a snapshot is the caps byte.
+#[test]
+fn golden_room_hello_and_state_with_camera_cap() {
+    let h = RoomHello {
+        want_caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA,
+        ..golden_room_hello_value()
+    };
+    let mut got = Vec::new();
+    append_room_hello(&mut got, &h).unwrap();
+    assert_eq!(to_hex(&got), GOLDEN_ROOM_HELLO_CAMERA);
+    let bytes = from_hex(GOLDEN_ROOM_HELLO_CAMERA);
+    assert_eq!(parse_room_hello(&bytes).unwrap(), h);
+
+    let s = RoomState {
+        caps: ROOM_CAP_CAMERA,
+        ..golden_room_state_static_value()
+    };
+    let want = patch(&from_hex(GOLDEN_ROOM_STATE_STATIC), 3, 0x04);
+    let mut got = Vec::new();
+    append_room_state(&mut got, &s).unwrap();
+    assert_eq!(got, want);
+    assert_eq!(parse_room_state(&want).unwrap(), s);
+}
+
+#[test]
+fn golden_room_commands_camera() {
+    let simple = |kind| RoomCommand {
+        kind,
+        ..RoomCommand::default()
+    };
+    for (hex, want) in [
+        (
+            GOLDEN_ROOM_COMMAND_CAMERA_START,
+            simple(ROOM_COMMAND_CAMERA_START),
+        ),
+        (GOLDEN_ROOM_COMMAND_CAMERA_ATTACH, golden_camera_attach()),
+        (
+            GOLDEN_ROOM_COMMAND_CAMERA_STOP,
+            simple(ROOM_COMMAND_CAMERA_STOP),
+        ),
+        (
+            GOLDEN_ROOM_COMMAND_CAMERA_WATCH,
+            simple(ROOM_COMMAND_CAMERA_WATCH),
+        ),
+    ] {
+        let mut got = Vec::new();
+        append_room_command(&mut got, &want).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        let bytes = from_hex(hex);
+        assert_eq!(parse_room_command(&bytes).unwrap(), want);
+        // Strict: no trailing byte on any of them.
+        assert_eq!(
+            parse_room_command(&with_trailing(&bytes)),
+            Err(WireError::BadRoomCommand),
+            "{hex}"
+        );
+    }
+    let good = from_hex(GOLDEN_ROOM_COMMAND_CAMERA_ATTACH);
+    for (name, msg) in [
+        ("token length 15", patch(&good, 10, 0x0f)),
+        ("token length 17", patch(&good, 10, 0x11)),
+        ("nonce length 15", patch(&good, 27, 0x0f)),
+        ("nonce length 17", patch(&good, 27, 0x11)),
+        ("bad broadcast id", patch(&good, 4, b'0')),
+        ("overrun", good[..good.len() - 1].to_vec()),
+        ("no nonce", good[..27].to_vec()),
+    ] {
+        assert_eq!(
+            parse_room_command(&msg),
+            Err(WireError::BadRoomCommand),
+            "{name}"
+        );
+    }
+    for (name, c) in [
+        (
+            "short token",
+            RoomCommand {
+                resume_token: &[1],
+                ..golden_camera_attach()
+            },
+        ),
+        (
+            "short nonce",
+            RoomCommand {
+                camera_nonce: &[1],
+                ..golden_camera_attach()
+            },
+        ),
+        (
+            "no nonce",
+            RoomCommand {
+                camera_nonce: &[],
+                ..golden_camera_attach()
+            },
+        ),
+        (
+            "bad broadcast id",
+            RoomCommand {
+                broadcast_id: "0OIL11".into(),
+                ..golden_camera_attach()
+            },
+        ),
+    ] {
+        let mut dst = vec![0xaa];
+        assert_eq!(
+            append_room_command(&mut dst, &c),
+            Err(WireError::BadRoomCommand),
+            "append {name}"
+        );
+        assert_eq!(dst, vec![0xaa], "{name}: dst untouched");
+    }
+    // A lower-case ID normalizes, as in Attach.
+    let mut lower = good.clone();
+    lower[4..10].copy_from_slice(b"abcdef");
+    assert_eq!(parse_room_command(&lower).unwrap(), golden_camera_attach());
+}
+
+#[test]
+fn golden_room_event_camera_ticket() {
+    let ev = RoomEvent {
+        seq: 7,
+        kind: ROOM_EVENT_CAMERA_TICKET,
+        camera_nonce: &GOLDEN_CAMERA_NONCE,
+        camera_ticket: &[0xaa, 0xbb],
+        ..RoomEvent::default()
+    };
+    let mut got = Vec::new();
+    append_room_event(&mut got, &ev).unwrap();
+    assert_eq!(to_hex(&got), GOLDEN_ROOM_EVENT_CAMERA_TICKET);
+    let want = from_hex(GOLDEN_ROOM_EVENT_CAMERA_TICKET);
+    assert_eq!(parse_room_event(&want).unwrap(), ev);
+    let mut empty_ticket = want[..24].to_vec();
+    empty_ticket.extend_from_slice(&[0, 0]);
+    for (name, msg) in [
+        ("nonce length 15", patch(&want, 7, 0x0f)),
+        ("nonce length 17", patch(&want, 7, 0x11)),
+        ("empty ticket", empty_ticket),
+        // ticketLen 0x0202 > MAX_CAMERA_TICKET_LEN
+        ("oversize ticket", patch(&want, 24, 0x02)),
+        ("overrun", want[..want.len() - 1].to_vec()),
+        ("trailing", with_trailing(&want)),
+    ] {
+        assert_eq!(
+            parse_room_event(&msg),
+            Err(WireError::BadRoomEvent),
+            "{name}"
+        );
+    }
+    let big = vec![1u8; MAX_CAMERA_TICKET_LEN + 1];
+    for (name, e) in [
+        (
+            "no nonce",
+            RoomEvent {
+                kind: ROOM_EVENT_CAMERA_TICKET,
+                camera_ticket: &[1],
+                ..RoomEvent::default()
+            },
+        ),
+        (
+            "short nonce",
+            RoomEvent {
+                kind: ROOM_EVENT_CAMERA_TICKET,
+                camera_nonce: &[1],
+                camera_ticket: &[1],
+                ..RoomEvent::default()
+            },
+        ),
+        (
+            "empty ticket",
+            RoomEvent {
+                kind: ROOM_EVENT_CAMERA_TICKET,
+                camera_nonce: &GOLDEN_CAMERA_NONCE,
+                ..RoomEvent::default()
+            },
+        ),
+        (
+            "oversize ticket",
+            RoomEvent {
+                kind: ROOM_EVENT_CAMERA_TICKET,
+                camera_nonce: &GOLDEN_CAMERA_NONCE,
+                camera_ticket: &big,
+                ..RoomEvent::default()
+            },
+        ),
+    ] {
+        let mut dst = vec![0xaa];
+        assert_eq!(
+            append_room_event(&mut dst, &e),
+            Err(WireError::BadRoomEvent),
+            "append {name}"
+        );
+        assert_eq!(dst, vec![0xaa], "{name}: dst untouched");
+    }
+    // The largest ticket fits.
+    let max = RoomEvent {
+        kind: ROOM_EVENT_CAMERA_TICKET,
+        camera_nonce: &GOLDEN_CAMERA_NONCE,
+        camera_ticket: &big[..MAX_CAMERA_TICKET_LEN],
+        ..RoomEvent::default()
+    };
+    let mut got = Vec::new();
+    append_room_event(&mut got, &max).unwrap();
+    assert_eq!(parse_room_event(&got).unwrap(), max);
+}
+
+#[test]
+fn golden_room_event_camera_roster() {
+    for (hex, ev) in [
+        (GOLDEN_ROOM_EVENT_CAMERA_ROSTER, golden_camera_roster()),
+        (
+            GOLDEN_ROOM_EVENT_CAMERA_ROSTER_EMPTY,
+            RoomEvent {
+                seq: 7,
+                kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+                ..RoomEvent::default()
+            },
+        ),
+    ] {
+        let mut got = Vec::new();
+        append_room_event(&mut got, &ev).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        let bytes = from_hex(hex);
+        assert_eq!(parse_room_event(&bytes).unwrap(), ev);
+    }
+    let good = from_hex(GOLDEN_ROOM_EVENT_CAMERA_ROSTER);
+    for (name, msg) in [
+        ("reserved camera flag", patch(&good, 17, 0x02)),
+        ("bad camera id", patch(&good, 11, b'0')),
+        ("camera id length 5", patch(&good, 10, 0x05)),
+        ("bad owner id", patch(&good, 30, b'0')),
+        ("camera count too large", patch(&good, 7, 0x03)),
+        ("owner count too large", patch(&good, 28, 0x02)),
+        ("overrun", good[..good.len() - 1].to_vec()),
+        ("no owner count", good[..28].to_vec()),
+        ("trailing", with_trailing(&good)),
+    ] {
+        assert_eq!(
+            parse_room_event(&msg),
+            Err(WireError::BadRoomEvent),
+            "{name}"
+        );
+    }
+    let roster = |cameras, stream_owners| RoomEvent {
+        kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+        cameras,
+        stream_owners,
+        ..RoomEvent::default()
+    };
+    let camera = |id: &str| RoomCamera {
+        broadcast_id: id.into(),
+        ..RoomCamera::default()
+    };
+    let owner = |id: &str| RoomStreamOwner {
+        broadcast_id: id.into(),
+        ..RoomStreamOwner::default()
+    };
+    for (name, e) in [
+        ("bad camera id", roster(vec![camera("0OIL11")], vec![])),
+        ("empty camera id", roster(vec![camera("")], vec![])),
+        ("bad owner id", roster(vec![], vec![owner("0OIL11")])),
+        (
+            "too many cameras",
+            roster(vec![camera("ABCDEF"); MAX_ROOM_CAMERAS + 1], vec![]),
+        ),
+        (
+            "too many owners",
+            roster(vec![], vec![owner("ABCDEF"); MAX_ROOM_STREAM_OWNERS + 1]),
+        ),
+    ] {
+        let mut dst = vec![0xaa];
+        assert_eq!(
+            append_room_event(&mut dst, &e),
+            Err(WireError::BadRoomEvent),
+            "append {name}"
+        );
+        assert_eq!(dst, vec![0xaa], "{name}: dst untouched");
+    }
+    // IDs normalize on parse, as everywhere else in the room protocol.
+    let mut lower = good.clone();
+    lower[11..17].copy_from_slice(b"abcdef");
+    assert_eq!(
+        parse_room_event(&lower).unwrap().cameras[0].broadcast_id,
+        "ABCDEF"
+    );
+}
+
+#[test]
+fn golden_room_event_camera_view_ticket() {
+    let ev = RoomEvent {
+        seq: 7,
+        kind: ROOM_EVENT_CAMERA_VIEW_TICKET,
+        camera_view_ttl_millis: 60000,
+        camera_view_ticket: &[0xcc, 0xdd],
+        ..RoomEvent::default()
+    };
+    let mut got = Vec::new();
+    append_room_event(&mut got, &ev).unwrap();
+    assert_eq!(to_hex(&got), GOLDEN_ROOM_EVENT_CAMERA_VIEW_TICKET);
+    let want = from_hex(GOLDEN_ROOM_EVENT_CAMERA_VIEW_TICKET);
+    assert_eq!(parse_room_event(&want).unwrap(), ev);
+    for (name, msg) in [
+        (
+            "zero ttl",
+            from_hex(concat!(
+                "0115", "00000007", "62", "00000000", "0002", "ccdd"
+            )),
+        ),
+        (
+            "empty ticket",
+            from_hex(concat!("0115", "00000007", "62", "0000ea60", "0000")),
+        ),
+        // ticketLen 0x0202 > MAX_CAMERA_TICKET_LEN
+        ("oversize ticket", patch(&want, 11, 0x02)),
+        ("overrun", want[..want.len() - 1].to_vec()),
+        ("trailing", with_trailing(&want)),
+    ] {
+        assert_eq!(
+            parse_room_event(&msg),
+            Err(WireError::BadRoomEvent),
+            "{name}"
+        );
+    }
+    let big = vec![1u8; MAX_CAMERA_TICKET_LEN + 1];
+    for (name, e) in [
+        (
+            "zero ttl",
+            RoomEvent {
+                kind: ROOM_EVENT_CAMERA_VIEW_TICKET,
+                camera_view_ticket: &[1],
+                ..RoomEvent::default()
+            },
+        ),
+        (
+            "empty ticket",
+            RoomEvent {
+                kind: ROOM_EVENT_CAMERA_VIEW_TICKET,
+                camera_view_ttl_millis: 1,
+                ..RoomEvent::default()
+            },
+        ),
+        (
+            "oversize ticket",
+            RoomEvent {
+                kind: ROOM_EVENT_CAMERA_VIEW_TICKET,
+                camera_view_ttl_millis: 1,
+                camera_view_ticket: &big,
+                ..RoomEvent::default()
+            },
+        ),
+    ] {
+        let mut dst = vec![0xaa];
+        assert_eq!(
+            append_room_event(&mut dst, &e),
+            Err(WireError::BadRoomEvent),
+            "append {name}"
+        );
+        assert_eq!(dst, vec![0xaa], "{name}: dst untouched");
+    }
+    // The TTL is a full uint32.
+    let max = RoomEvent {
+        kind: ROOM_EVENT_CAMERA_VIEW_TICKET,
+        camera_view_ttl_millis: u32::MAX,
+        camera_view_ticket: &[1],
+        ..RoomEvent::default()
+    };
+    let mut got = Vec::new();
+    append_room_event(&mut got, &max).unwrap();
+    assert_eq!(parse_room_event(&got).unwrap(), max);
+}
+
+// A parser without the camera kinds skips them. That is what every client
+// released before R89 does with these exact records (its catch-all arm), and
+// what this parser still does with the rest of the 0x60–0x6F range: the
+// header fields come back filled in, so the reader keeps its place in the
+// sequence and a relay can answer ROOM_REJECT_UNSUPPORTED.
+#[test]
+fn camera_range_unknown_kinds_stay_skippable() {
+    for kind in [0x63u8, 0x64, 0x6f] {
+        for payload in ["", "0102030405"] {
+            let mut msg = from_hex(concat!("0115", "00000009"));
+            msg.push(kind);
+            msg.extend_from_slice(&from_hex(payload));
+            assert_eq!(
+                parse_room_event(&msg),
+                Err(WireError::UnknownRoomKind { seq: 9, kind }),
+                "event {kind:#04x} payload {payload:?}"
+            );
+        }
+        assert_eq!(
+            append_room_event(
+                &mut Vec::new(),
+                &RoomEvent {
+                    kind,
+                    ..RoomEvent::default()
+                }
+            ),
+            Err(WireError::UnknownRoomKind { seq: 0, kind })
+        );
+    }
+    for kind in [0x64u8, 0x65, 0x6f] {
+        for payload in ["", "0102030405"] {
+            let mut msg = from_hex("0116");
+            msg.push(kind);
+            msg.extend_from_slice(&from_hex(payload));
+            assert_eq!(
+                parse_room_command(&msg),
+                Err(WireError::UnknownRoomKind { seq: 0, kind }),
+                "command {kind:#04x} payload {payload:?}"
+            );
+        }
+        assert_eq!(
+            append_room_command(
+                &mut Vec::new(),
+                &RoomCommand {
+                    kind,
+                    ..RoomCommand::default()
+                }
+            ),
+            Err(WireError::UnknownRoomKind { seq: 0, kind })
+        );
+    }
+}
+
+// Every truncation and every single-byte corruption of every camera vector:
+// no panic, and whatever a parser accepts re-encodes and parses back to the
+// same value. (Bytes are not compared: a broadcast ID normalizes to upper
+// case.)
+#[test]
+fn camera_room_parsers_never_panic_and_round_trip_what_they_accept() {
+    fn check(data: &[u8]) {
+        if let Ok(h) = parse_room_hello(data) {
+            let mut enc = Vec::new();
+            append_room_hello(&mut enc, &h).unwrap();
+            assert_eq!(parse_room_hello(&enc).unwrap(), h);
+        }
+        if let Ok(s) = parse_room_state(data) {
+            let mut enc = Vec::new();
+            append_room_state(&mut enc, &s).unwrap();
+            assert_eq!(parse_room_state(&enc).unwrap(), s);
+        }
+        if let Ok(e) = parse_room_event(data) {
+            let mut enc = Vec::new();
+            append_room_event(&mut enc, &e).unwrap();
+            assert_eq!(parse_room_event(&enc).unwrap(), e);
+        }
+        if let Ok(c) = parse_room_command(data) {
+            let mut enc = Vec::new();
+            append_room_command(&mut enc, &c).unwrap();
+            assert_eq!(parse_room_command(&enc).unwrap(), c);
+        }
+    }
+    for hex in [
+        GOLDEN_ROOM_HELLO_CAMERA,
+        GOLDEN_ROOM_COMMAND_CAMERA_START,
+        GOLDEN_ROOM_COMMAND_CAMERA_ATTACH,
+        GOLDEN_ROOM_COMMAND_CAMERA_STOP,
+        GOLDEN_ROOM_COMMAND_CAMERA_WATCH,
+        GOLDEN_ROOM_EVENT_CAMERA_TICKET,
+        GOLDEN_ROOM_EVENT_CAMERA_ROSTER,
+        GOLDEN_ROOM_EVENT_CAMERA_ROSTER_EMPTY,
+        GOLDEN_ROOM_EVENT_CAMERA_VIEW_TICKET,
+    ] {
+        let seed = from_hex(hex);
+        for n in 0..=seed.len() {
+            check(&seed[..n]);
+        }
+        for i in 0..seed.len() {
+            for v in [
+                0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x0f, 0x10, 0x11, 0x7f, 0x80, 0xff,
+            ] {
+                check(&patch(&seed, i, v));
+            }
+        }
+        // Every kind byte over an otherwise valid event and command.
+        let at = match seed[1] {
+            TYPE_ROOM_EVENT => 6,
+            TYPE_ROOM_COMMAND => 2,
+            _ => continue,
+        };
+        for v in 0..=255u8 {
+            check(&patch(&seed, at, v));
+        }
+    }
 }

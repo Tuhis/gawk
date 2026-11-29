@@ -112,12 +112,14 @@ import { useTransportStore } from '../../state/transportStore';
 import { optOut, resetSwitchForTest, setSwitchDepsForTest } from '../pop/switch';
 import { usePopStore } from '../pop/popStore';
 import {
+  ROOM_CAP_CAMERA,
   ROOM_CLIENT_WEB_VIEWER,
   ROOM_COMMAND_ATTACH,
   ROOM_DETACH_REASON_CREATOR,
   ROOM_DETACH_REASON_PUBLISHER,
   ROOM_END_REASON_CREATOR,
   ROOM_EVENT_ATTACHMENT_REMOVED,
+  ROOM_EVENT_CAMERA_ROSTER_UPDATED,
   ROOM_EVENT_COMMAND_REJECTED,
   ROOM_EVENT_ROOM_ENDING,
   ROOM_REJECT_LIMIT,
@@ -1868,5 +1870,48 @@ describe('RoomScreen tile stats', () => {
       }),
     );
     expect(statsDialog()).toBeNull();
+  });
+});
+
+// R89 (docs/93, milestone criterion "turning a camera on or off, or a
+// participant leaving, never interrupts any stream's playback"): the camera
+// roster is its own record beside RoomState, so nothing a camera does reaches
+// a stream tile's session.
+describe('RoomScreen cameras beside streams (R89 CM4)', () => {
+  const roster = (cameras: { participantId: number; broadcastId: string; live: boolean }[]) => ({
+    seq: 3,
+    kind: ROOM_EVENT_CAMERA_ROSTER_UPDATED,
+    cameras,
+    streamOwners: [{ broadcastId: 'AAAAAA', participantId: 8 }],
+  });
+
+  it('a camera change re-dials no stream', async () => {
+    const room = await joinAs('tuhis', { caps: ROOM_CAP_CAMERA });
+    await waitFor(() => expect(activeViewerIds()).toEqual(['AAAAAA', 'BBBBBB', 'CCCCCC']));
+    const before = [...viewerSessions];
+
+    // A camera comes on, is replaced by a new broadcast, and goes off.
+    act(() => room.cbs.onEvent(roster([{ participantId: 8, broadcastId: 'CAM001', live: true }])));
+    act(() => room.cbs.onEvent(roster([{ participantId: 8, broadcastId: 'CAM001', live: false }])));
+    act(() => room.cbs.onEvent(roster([{ participantId: 8, broadcastId: 'CAM002', live: true }])));
+    act(() => room.cbs.onEvent(roster([])));
+
+    expect(viewerSessions).toEqual(before); // no stream session was opened
+    expect(before.every((s) => !s.stopped)).toBe(true); // and none was closed
+    expect(useRoomStore.getState().streamOwners).toEqual([{ broadcastId: 'AAAAAA', participantId: 8 }]);
+    // A camera is never a stream tile: it is not an attachment.
+    expect(screen.getAllByTestId('room-tile')).toHaveLength(3);
+  });
+
+  it('a RoomState that adds or drops the camera capability re-dials no stream either', async () => {
+    const room = await joinAs('tuhis');
+    await waitFor(() => expect(activeViewerIds()).toEqual(['AAAAAA', 'BBBBBB', 'CCCCCC']));
+    const before = [...viewerSessions];
+    act(() => room.cbs.onState(state({ caps: ROOM_CAP_CAMERA, seq: 4 })));
+    act(() => room.cbs.onEvent(roster([{ participantId: 8, broadcastId: 'CAM001', live: true }])));
+    act(() => room.cbs.onState(state({ caps: 0, seq: 5 })));
+    expect(viewerSessions).toEqual(before);
+    expect(before.every((s) => !s.stopped)).toBe(true);
+    expect(useRoomStore.getState().cameraRoster).toBeNull();
   });
 });

@@ -370,3 +370,52 @@ func TestHomeChangedIsStored(t *testing.T) {
 		t.Errorf("payload does not name the room: %v", p)
 	}
 }
+
+// R89 CM7 (docs/93 D12, OD20): a camera's start and stop are ingested like
+// any broadcast's, keep the kind in the verbatim event a webhook or a bot
+// reads, and are named as a camera in the feed, so the portal does not read
+// as a stream starting every time someone turns a camera on.
+func TestACameraIsNamedAsOne(t *testing.T) {
+	started := busEvent(t, events.TypeBroadcastStarted, "K7M2Q9", events.BroadcastStartedData{
+		BroadcastID: "K7M2Q9", BroadcastKey: "3f9a1c4e7b2d", Role: events.RoleOrigin,
+		StartedAt: "2026-09-18T09:30:00Z", Kind: events.BroadcastKindCamera,
+	})
+	row, stored := activityRow(started)
+	if !stored || row.Type != store.EventBroadcastStarted || row.BroadcastID != "K7M2Q9" {
+		t.Fatalf("row = %+v, stored %v", row, stored)
+	}
+	if got := row.PayloadString(store.PayloadSummary); got != "camera K7M2Q9 started" {
+		t.Errorf("summary = %q", got)
+	}
+	var payload struct {
+		Event struct {
+			Data map[string]any `json:"data"`
+		} `json:"event"`
+	}
+	if err := json.Unmarshal(row.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Event.Data["kind"] != events.BroadcastKindCamera {
+		t.Errorf("the stored event lost its kind: %v", payload.Event.Data)
+	}
+
+	for data, want := range map[string]string{
+		events.BroadcastEndedStopped: "camera K7M2Q9 was turned off",
+		events.BroadcastEndedKilled:  "camera K7M2Q9 was ended by an operator",
+		events.BroadcastEndedGC:      "camera K7M2Q9 ended",
+	} {
+		got := store.SummarizeActivity(store.EventBroadcastEnded, "K7M2Q9",
+			map[string]any{"reason": data, "kind": events.BroadcastKindCamera})
+		if got != want {
+			t.Errorf("ended (%s) = %q, want %q", data, got, want)
+		}
+	}
+	// A stream's sentences are what they were, and a room event's own `kind`
+	// (static or dynamic) is never read as a broadcast's.
+	if got := store.SummarizeActivity(store.EventBroadcastStarted, "K7M2Q9", map[string]any{}); got != "broadcast K7M2Q9 started" {
+		t.Errorf("stream start = %q", got)
+	}
+	if got := store.SummarizeActivity(store.EventRoomOpened, "r7k3mx", map[string]any{"kind": "camera"}); strings.Contains(got, "camera r7k3mx") {
+		t.Errorf("a room event was named as a camera: %q", got)
+	}
+}

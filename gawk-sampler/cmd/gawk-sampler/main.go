@@ -165,7 +165,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string) error
 		Interval:       cfg.Interval,
 		Workers:        cfg.Workers,
 		TargetsRefresh: cfg.TargetsRefresh,
-		Admin:          &admin.Client{Base: cfg.AdminURL, Tokens: tokens, HTTP: &http.Client{Timeout: 15 * time.Second}},
+		Admin:          &admin.Client{Base: cfg.AdminURL, Tokens: tokens, HTTP: &http.Client{Timeout: 15 * time.Second}, Log: log},
 		// A keyframe fetch is a LAN round trip to a pod; anything slower than
 		// a decode is a sample better skipped than waited for.
 		Keyframes: relay.New(cfg.ScreeningToken, cfg.DecodeTimeout+time.Second),

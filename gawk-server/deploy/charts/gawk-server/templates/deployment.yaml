@@ -261,6 +261,12 @@ spec:
             {{- if and .Values.rooms.voice.enabled (not .Values.rooms.enabled) }}
             {{- fail "rooms.voice.enabled needs rooms.enabled (voice is a room feature, docs/80)" }}
             {{- end }}
+            {{- if and .Values.rooms.cameras.enabled (not .Values.rooms.enabled) }}
+            {{- fail "rooms.cameras.enabled needs rooms.enabled (a camera belongs to a room, docs/93)" }}
+            {{- end }}
+            {{- if and .Values.rooms.cameras.enabled .Values.config.clusterMode (not (or .Values.config.resumeTokenKey .Values.config.resumeTokenKeyRef)) }}
+            {{- fail "rooms.cameras.enabled with config.clusterMode needs config.resumeTokenKey(Ref): every pod derives the camera ticket key from it, and config.publishSecret is not enough, since every broadcaster holds it (docs/93 D7)" }}
+            {{- end }}
             {{- if .Values.rooms.enabled }}
             # R42 (docs/44 §4.10): rooms on, with every limit plumbed — a
             # knob missing here is a knob the relay silently runs at its
@@ -285,6 +291,15 @@ spec:
               {{- else }}
               value: {{ .Values.rooms.createSecret | quote }}
               {{- end }}
+            {{- end }}
+            {{- if .Values.rooms.cameras.enabled }}
+            # R89 (docs/93 D8): cameras in a room, with every knob plumbed.
+            - name: GAWK_ROOM_CAMERAS
+              value: "true"
+            - name: GAWK_MAX_ROOM_CAMERAS
+              value: {{ .Values.rooms.cameras.maxPerRoom | quote }}
+            - name: GAWK_CAMERA_MAX_BANDWIDTH
+              value: {{ .Values.rooms.cameras.maxBandwidth | quote }}
             {{- end }}
             {{- if .Values.rooms.voice.enabled }}
             # R79 (docs/80 §11.4): room voice through gawk-mumble-bridge, with

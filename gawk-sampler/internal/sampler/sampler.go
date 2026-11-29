@@ -123,6 +123,13 @@ type Engine struct {
 type broadcast struct {
 	id, key, relay string
 	muted, exempt  bool
+	// kind is screening.KindCamera for a room camera, "" for a stream (docs/93
+	// D23). It is a label and nothing else: the window, the rule, the mode and
+	// the rotation are the same for every kind (OD18), and nothing below
+	// branches on it except to copy it onto a flag, a batch entry and a
+	// metric. The target list sets it and a keyframe response's header
+	// overrides it, since the relay is the authority.
+	kind string
 
 	// epoch is the publisher session the window, recent and lastScores
 	// belong to; retired are sessions this one replaced, whose late samples
@@ -290,6 +297,12 @@ func (e *Engine) refresh(ctx context.Context) {
 			e.bcs[t.BroadcastID] = b
 		}
 		b.key, b.relay, b.muted = t.BroadcastKey, t.Relay, t.Muted
+		if k := screening.CleanKind(t.Kind); k != "" {
+			// Only ever set, never cleared, from the list: a gawk-admin older
+			// than R89 lists a camera without a kind, and that must not undo
+			// what the relay's header already said.
+			b.kind = k
+		}
 		if t.Exempt != b.exempt || b.window == nil {
 			// Becoming exempt drops the window (an exempt broadcast is never
 			// sampled); leaving exemption starts a fresh one.
@@ -636,6 +649,10 @@ func (e *Engine) apply(b *broadcast, k relay.Keyframe, scores map[string]float64
 	if k.Epoch != b.epoch {
 		b.resetLocked(e, k.Epoch)
 	}
+	if k.Kind != "" {
+		b.kind = k.Kind
+	}
+	e.opts.Metrics.sampleKind(b.kind)
 	if !k.NotModified {
 		b.lastScores, b.etag = cloneScores(scores), k.ETag
 		e.opts.Metrics.sample("scored")
@@ -661,7 +678,8 @@ func (e *Engine) apply(b *broadcast, k relay.Keyframe, scores map[string]float64
 		state = screening.StateTripped
 		b.pendingClear = false
 		if tr == screening.Tripped {
-			e.log.Info("window tripped", "broadcast_key", b.key, "mode", e.opts.Mode, "score", score)
+			e.opts.Metrics.trip(b.kind)
+			e.log.Info("window tripped", "broadcast_key", b.key, "mode", e.opts.Mode, "kind", kindLabel(b.kind), "score", score)
 		}
 	case tr == screening.Cleared:
 		state = screening.StateCleared
@@ -687,6 +705,7 @@ func (e *Engine) flagLocked(b *broadcast, state string) screening.ContentFlag {
 		Mode:           e.opts.Mode,
 		State:          state,
 		Labels:         []string{},
+		Kind:           b.kind,
 	}
 	if len(b.recs) > 0 {
 		f.Window.Start, f.Window.End = b.recs[0].at, b.recs[len(b.recs)-1].at
@@ -777,6 +796,7 @@ func (e *Engine) accumulateLocked(b *broadcast, scores map[string]float64, at ti
 			BroadcastID:    b.id,
 			BroadcastKey:   b.key,
 			PublisherEpoch: b.epoch,
+			Kind:           b.kind,
 			FirstAt:        at,
 			Samples:        []screening.Sample{},
 		}

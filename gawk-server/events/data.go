@@ -57,6 +57,12 @@ const (
 	RoleOrigin = "origin"
 	RoleEdge   = "edge"
 
+	// BroadcastKindCamera is the `kind` of a room camera's broadcast (R89,
+	// docs/93 D12). A stream carries no kind at all, so every event a relay
+	// older than R89 publishes reads as a stream. A consumer that announces
+	// streams skips an event with this value (OD20).
+	BroadcastKindCamera = "camera"
+
 	// Why a broadcast ended.
 	BroadcastEndedGC       = "gc"
 	BroadcastEndedKilled   = "killed"
@@ -182,6 +188,10 @@ type ContentFlagRaisedData struct {
 	// docs/72 D4): the strongest evidence a flag can carry, there for a
 	// pager to route at a higher priority. Never set on an observed flag.
 	ReturnedAfterReview bool `json:"returnedAfterReview,omitempty"`
+	// Kind is BroadcastKindCamera when the flagged broadcast is a room
+	// camera, absent for a stream (R89, docs/93 D23): a pager can say what
+	// the moderator is about to look at.
+	Kind string `json:"kind,omitempty"`
 	Delivery
 }
 
@@ -356,6 +366,10 @@ type BroadcastStartedData struct {
 	// (docs/76), absent for a broadcast published at home. A name, never an
 	// address: no event carries a publisher or venue IP.
 	Pop string `json:"pop,omitempty"`
+	// Kind is BroadcastKindCamera for a room camera and absent for a stream
+	// (docs/93 D12). Every broadcast.* bus event carries it, so a consumer
+	// can skip a camera's events without remembering its start.
+	Kind string `json:"kind,omitempty"`
 	Delivery
 }
 
@@ -366,6 +380,8 @@ type BroadcastPublisherAwayData struct {
 	BroadcastKey string `json:"broadcastKey"`
 	// Pop: as on BroadcastStartedData.
 	Pop string `json:"pop,omitempty"`
+	// Kind: as on BroadcastStartedData.
+	Kind string `json:"kind,omitempty"`
 	Delivery
 }
 
@@ -375,6 +391,8 @@ type BroadcastPublisherBackData struct {
 	BroadcastKey string `json:"broadcastKey"`
 	// Pop: as on BroadcastStartedData.
 	Pop string `json:"pop,omitempty"`
+	// Kind: as on BroadcastStartedData.
+	Kind string `json:"kind,omitempty"`
 	Delivery
 }
 
@@ -387,6 +405,8 @@ type BroadcastEndedData struct {
 	Reason string `json:"reason"`
 	// Pop: as on BroadcastStartedData.
 	Pop string `json:"pop,omitempty"`
+	// Kind: as on BroadcastStartedData.
+	Kind string `json:"kind,omitempty"`
 	Delivery
 }
 
@@ -401,6 +421,8 @@ type BroadcastViewersData struct {
 	ViewersGlobal int    `json:"viewersGlobal"`
 	// Pop: as on BroadcastStartedData.
 	Pop string `json:"pop,omitempty"`
+	// Kind: as on BroadcastStartedData.
+	Kind string `json:"kind,omitempty"`
 	Delivery
 }
 

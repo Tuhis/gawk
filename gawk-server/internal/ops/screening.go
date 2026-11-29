@@ -95,6 +95,12 @@ func serveKeyframe(w http.ResponseWriter, r *http.Request, reg *hub.Registry) {
 	if f.Codec != "" {
 		h.Set(screening.HeaderCodec, f.Codec)
 	}
+	if f.Kind != "" {
+		// A camera says so (docs/93 D23); a stream sends no header, as every
+		// relay before R89 did. Before the 304 below: an unchanged frame is
+		// still a camera's.
+		h.Set(screening.HeaderKind, f.Kind)
+	}
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		// Unchanged frame (a static screen, a paused game): it costs
 		// nothing, and the sampler repeats its previous score (D20).
