@@ -315,3 +315,64 @@ func TestDenyCameraViewerRetryStopsAtANewGeneration(t *testing.T) {
 		t.Fatalf("a denial of a past generation was written: %+v", st.CameraDenied)
 	}
 }
+
+// A Room CR deleted and created again starts its generations at 1 again,
+// and so do its participant IDs. A retry left over from the old room must
+// not write its denial into the new one: the generation number matches, the
+// lease it was made under does not (review round 3 of #875).
+func TestDenyCameraViewerRetryStopsAtARecreatedRoom(t *testing.T) {
+	old := cameraDenyBackoff
+	cameraDenyBackoff = 300 * time.Millisecond
+	t.Cleanup(func() { cameraDenyBackoff = old })
+	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	clock := newFakeClock()
+	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
+	ctx := context.Background()
+	gen, err := a.Claim(ctx, "faces", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := make(chan struct{})
+	var once sync.Once
+	client.PrependReactor("update", "rooms", func(k8stesting.Action) (bool, runtime.Object, error) {
+		fail := false
+		once.Do(func() { fail = true })
+		if fail {
+			close(failed)
+			return true, nil, apierrors.NewServiceUnavailable("etcd is away")
+		}
+		return false, nil, nil
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.DenyCameraViewer("faces", gen, 4, clock.Now().Add(time.Minute))
+	}()
+	<-failed
+	// During the backoff the room is deleted, created again and taken by
+	// the same pod, at the same generation number.
+	ri := client.Resource(rooms.GroupVersionResource).Namespace(testNamespace)
+	gone := roomObject(t, getRoom(t, client, "faces"))
+	if err := ri.Delete(ctx, "faces", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	a.observeDelete(gone)
+	if _, err := ri.Create(ctx, roomObject(t, staticCR("faces", nil)), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := a.Claim(ctx, "faces", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != gen {
+		t.Fatalf("the new room's generation is %d, want %d again: this test would not reach the fence", again, gen)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old room's denial is still being retried")
+	}
+	if st := getRoom(t, client, "faces").Status; st.Denies(gen, 4, clock.Now()) {
+		t.Fatalf("the old room's denial was written into the new room: %+v", st.CameraDenied)
+	}
+}

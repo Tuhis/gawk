@@ -367,6 +367,15 @@ func (s *Store) Resolve(code string) (Home, bool) {
 	return s.homeOf(r), true
 }
 
+// heldLease is the record of the lease this pod holds on the room, nil when
+// it holds none. Every claim makes a new record, so two reads returning the
+// same one mean the room was not lost or taken again in between.
+func (s *Store) heldLease(norm string) *heldLease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held[norm]
+}
+
 // Holding reports whether this pod holds the room's lease and at which
 // generation — the /internal/room 404 (not home) vs 409 (stale generation)
 // split, the twin of cluster.OriginGeneration.
@@ -607,21 +616,29 @@ func (s *Store) DenyCameraViewer(code string, generation int64, participant uint
 	if nerr != nil {
 		return
 	}
+	lease := s.heldLease(norm)
+	if lease == nil || lease.generation != generation {
+		return
+	}
 	evicted := 0
 	write := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		// The denial belongs to the generation it was made under. A pod
-		// that lost the room and took it again holds a newer one, and
-		// this patch, which keeps only its own generation's entries,
-		// would wipe that generation's list. The newer generation already
-		// refuses every ticket of this one.
-		if g, held := s.Holding(norm); !held || g != generation {
+		// The denial belongs to the lease it was made under. A pod that
+		// lost the room and took it again holds another one, and this
+		// patch, which keeps only its own generation's entries, would
+		// wipe the list of the generation that is live now; the newer
+		// generation already refuses every ticket of this one. The
+		// lease record is compared, not only its number: a CR deleted
+		// and created again starts at generation 1 again, with
+		// participant IDs from 1 again.
+		if s.heldLease(norm) != lease {
 			return errLost
 		}
 		return s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
 			// The same fence for a conflict retry inside patchStatus,
 			// against the lease just read.
+			evicted = 0
 			if st.Lease == nil || st.Lease.Generation != generation {
 				return
 			}
@@ -641,7 +658,6 @@ func (s *Store) DenyCameraViewer(code string, generation int64, participant uint
 				kept = append(kept, d)
 			}
 			kept = append(kept, entry)
-			evicted = 0
 			for len(kept) > maxCameraDenials {
 				soonest := 0
 				for i := range kept {
