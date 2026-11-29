@@ -20,6 +20,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -62,6 +63,9 @@ type Tool struct {
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
 	call        func(args map[string]any) (any, error)
+	// listKey names the field a non-object result is wrapped under, because
+	// MCP's structuredContent must be a JSON object (see structured).
+	listKey string
 }
 
 // Server is the MCP endpoint.
@@ -126,6 +130,7 @@ func (s *Server) buildTools(opts Options) []Tool {
 			call: func(a map[string]any) (any, error) {
 				return s.api.ListBroadcasts(s.since(a), intArg(a, "limit"))
 			},
+			listKey: "broadcasts",
 		},
 		{
 			Name:  "list_sessions",
@@ -150,6 +155,7 @@ func (s *Server) buildTools(opts Options) []Tool {
 					Limit:        intArg(a, "limit"),
 				})
 			},
+			listKey: "sessions",
 		},
 		{
 			Name:  "diagnose",
@@ -316,7 +322,7 @@ func (s *Server) dispatch(req request) response {
 			}
 			return out
 		}
-		b, err := json.Marshal(result)
+		result, b, err := structured(result, s.listKeyOf(p.Name))
 		if err != nil {
 			out.Error = &rpcError{Code: -32603, Message: "result not serializable"}
 			return out
@@ -329,6 +335,39 @@ func (s *Server) dispatch(req request) response {
 		out.Error = &rpcError{Code: -32601, Message: "method not found: " + req.Method}
 	}
 	return out
+}
+
+// structured returns the result as MCP's structuredContent and its JSON for
+// the text block. structuredContent must be a JSON object: the tools/call
+// result schema types it as a record, and Claude Code rejects a whole result
+// whose structuredContent is an array ("expected record, received array"),
+// which made list_broadcasts and list_sessions unusable from it. A result
+// that doesn't serialize to an object is wrapped as {key: result}, and the
+// text block carries the same object, so a model reading text and one
+// parsing structured content see one shape.
+func structured(result any, key string) (any, []byte, error) {
+	b, err := json.Marshal(result)
+	if err != nil {
+		return nil, nil, err
+	}
+	if t := bytes.TrimLeft(b, " \t\r\n"); len(t) > 0 && t[0] == '{' {
+		return result, b, nil
+	}
+	if key == "" {
+		key = "result"
+	}
+	wrapped := map[string]any{key: result}
+	b, err = json.Marshal(wrapped)
+	return wrapped, b, err
+}
+
+func (s *Server) listKeyOf(name string) string {
+	for _, t := range s.tools {
+		if t.Name == name {
+			return t.listKey
+		}
+	}
+	return ""
 }
 
 func (s *Server) callTool(name string, args map[string]any) (any, error) {

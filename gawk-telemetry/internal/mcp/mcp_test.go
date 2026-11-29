@@ -314,3 +314,56 @@ func TestRejectsNonPostAndGarbage(t *testing.T) {
 		t.Errorf("parse error = %+v, want -32700", out.Error)
 	}
 }
+
+// MCP requires structuredContent to be a JSON object (the tools/call result
+// schema types it as a record), and Claude Code rejects the whole result
+// otherwise: "expected record, received array". The list tools return
+// slices, so they must be wrapped. The text block must carry the same
+// object, serialized, so a model reading text and one parsing structured
+// content see one shape.
+func TestStructuredContentIsAlwaysAnObject(t *testing.T) {
+	_, srv := newServer(t, false)
+	cases := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"list_broadcasts", nil},
+		{"list_sessions", nil},
+		{"diagnose", map[string]any{"sessionId": testSession}},
+		{"get_session", map[string]any{"sessionId": testSession}},
+		{"compare", map[string]any{"sessionId": testSession}},
+		{"fleet_summary", nil},
+		{"live", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.tool, func(t *testing.T) {
+			res := callTool(t, srv, tc.tool, tc.args)
+			sc, ok := res["structuredContent"].(map[string]any)
+			if !ok {
+				t.Fatalf("structuredContent is %T, want a JSON object", res["structuredContent"])
+			}
+			text := res["content"].([]any)[0].(map[string]any)["text"].(string)
+			var fromText map[string]any
+			if err := json.Unmarshal([]byte(text), &fromText); err != nil {
+				t.Fatalf("content text is not a JSON object: %v", err)
+			}
+			a, _ := json.Marshal(sc)
+			b, _ := json.Marshal(fromText)
+			if string(a) != string(b) {
+				t.Errorf("text and structuredContent differ:\n text: %s\n  sc: %s", b, a)
+			}
+		})
+	}
+}
+
+// The wrapped lists keep a name a model can read: {"broadcasts": [...]},
+// {"sessions": [...]}, not an anonymous key.
+func TestListToolsWrapUnderANamedKey(t *testing.T) {
+	_, srv := newServer(t, false)
+	for tool, key := range map[string]string{"list_broadcasts": "broadcasts", "list_sessions": "sessions"} {
+		sc, _ := callTool(t, srv, tool, nil)["structuredContent"].(map[string]any)
+		if _, ok := sc[key].([]any); !ok {
+			t.Errorf("%s: structuredContent has no %q array: %v", tool, key, sc)
+		}
+	}
+}
