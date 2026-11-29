@@ -1,0 +1,398 @@
+// The camera publisher against a fake session and a fake encoder (R89 CM3,
+// docs/93 D5–D7, §5.3): the ticket dial, the encoder configured from the
+// first frame, a track swap inside the one session, and every ending
+// releasing the session and the encoder.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const connectWebTransport = vi.fn();
+const sentDatagrams: { datagrams: Uint8Array[]; tag: unknown }[] = [];
+const senders: { close: ReturnType<typeof vi.fn> }[] = [];
+
+vi.mock('./connection', async (importActual) => ({
+  ...(await importActual<typeof import('./connection')>()),
+  connectWebTransport: (...args: unknown[]) => connectWebTransport(...args),
+  readDatagrams: () => new Promise(() => {}),
+  DatagramSender: class {
+    close = vi.fn();
+    constructor() {
+      senders.push(this);
+    }
+    send(datagrams: Uint8Array[], tag: unknown) {
+      sentDatagrams.push({ datagrams, tag });
+      return Promise.resolve('sent');
+    }
+  },
+}));
+
+interface FakeEncoder {
+  config: { width: number; height: number; bitrate: number; framerate: number; codecPreferences: string[] };
+  cb: { onEncoded: (f: unknown) => void; onError: (e: Error) => void };
+  encoded: unknown[];
+  disposed: number;
+}
+const encoders: FakeEncoder[] = [];
+let configureFail: Error | null = null;
+
+vi.mock('../media/encoder', () => ({
+  Encoder: class {
+    config: FakeEncoder['config'];
+    cb: FakeEncoder['cb'];
+    encoded: unknown[] = [];
+    disposed = 0;
+    constructor(config: FakeEncoder['config'], cb: FakeEncoder['cb']) {
+      this.config = config;
+      this.cb = cb;
+      encoders.push(this);
+    }
+    async configure() {
+      if (configureFail) throw configureFail;
+      return { codec: 'avc1.42E01F', variantLabel: 'fake', acceleration: 'software', ...this.config };
+    }
+    encode(frame: unknown) {
+      this.encoded.push(frame);
+      return true;
+    }
+    dispose() {
+      this.disposed++;
+    }
+  },
+}));
+
+import { CameraPublishError, CameraPublisher, type CameraPublisherGone } from './camera-publisher';
+import { buildPublishUrl } from './broadcaster';
+import {
+  CLOSE_CODE_BROADCASTER_STOPPED,
+  CLOSE_CODE_TERMINATED_BY_OPERATOR,
+  encodeResumeToken,
+  encodeSessionClosing,
+} from './wire';
+
+// Golden BroadcastAnnounce for ID K7XQ2M.
+const ANNOUNCE = new Uint8Array([0x01, 0x03, 0x06, 0x4b, 0x37, 0x58, 0x51, 0x32, 0x4d]);
+const TOKEN = new Uint8Array(16).fill(0xa5);
+
+function fakeWT() {
+  let resolveClosed!: (info: unknown) => void;
+  let rejectClosed!: (e: unknown) => void;
+  const closed = new Promise((res, rej) => {
+    resolveClosed = res;
+    rejectClosed = rej;
+  });
+  let uni!: ReadableStreamDefaultController<ReadableStream<Uint8Array>>;
+  const incomingUnidirectionalStreams = new ReadableStream<ReadableStream<Uint8Array>>({
+    start(c) {
+      uni = c;
+    },
+  });
+  const keyframeStreams: Uint8Array[][] = [];
+  const close = vi.fn((_info?: { closeCode?: number; reason?: string }) => resolveClosed({}));
+  const wt = {
+    closed,
+    incomingUnidirectionalStreams,
+    datagrams: { maxDatagramSize: 1200 },
+    close,
+    createUnidirectionalStream: async () => {
+      const chunks: Uint8Array[] = [];
+      keyframeStreams.push(chunks);
+      return {
+        getWriter: () => ({
+          write: async (c: Uint8Array) => {
+            chunks.push(c);
+          },
+          close: async () => {},
+          abort: async () => {},
+        }),
+      };
+    },
+  };
+  return {
+    wt,
+    close,
+    keyframeStreams,
+    push: (msg: Uint8Array) =>
+      uni.enqueue(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(msg);
+            c.close();
+          },
+        }),
+      ),
+    die: (info: unknown) => resolveClosed(info),
+    crash: (e: unknown) => rejectClosed(e),
+  };
+}
+
+function frame(width: number, height: number, timestamp: number) {
+  return { displayWidth: width, displayHeight: height, codedWidth: width, codedHeight: height, timestamp, close: vi.fn() };
+}
+
+function publisher() {
+  const minted: [string, string][] = [];
+  const gone: CameraPublisherGone[] = [];
+  const p = new CameraPublisher(
+    { serverUrl: 'https://relay.test:4433', connectOpts: { certHashHex: 'ab' }, ticketHex: 'abcd01' },
+    { onMinted: (id, token) => minted.push([id, token]), onGone: (g) => gone.push(g) },
+  );
+  return { p, minted, gone };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+beforeEach(() => {
+  connectWebTransport.mockReset();
+  sentDatagrams.length = 0;
+  senders.length = 0;
+  encoders.length = 0;
+  configureFail = null;
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('the camera publish URL', () => {
+  it('is /publish?camera=<ticket>: no reclaim path, no publish secret, no resume token', () => {
+    const url = new URL(
+      buildPublishUrl('https://relay.test:4433', {
+        cameraTicket: 'abcd01',
+        // Whatever else the caller holds is not sent with a camera ticket.
+        broadcastId: 'K7XQ2M',
+        resumeToken: 'ff',
+        publishSecret: 's3cret',
+      }),
+    );
+    expect(url.pathname).toBe('/publish');
+    expect(url.searchParams.get('camera')).toBe('abcd01');
+    expect(url.searchParams.has('secret')).toBe(false);
+    expect(url.searchParams.has('resume')).toBe(false);
+  });
+});
+
+describe('CameraPublisher', () => {
+  it('dials with the ticket and reports the minted ID once its resume token is in too', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, minted } = publisher();
+    await p.start();
+    const [url, opts] = connectWebTransport.mock.calls[0];
+    expect(new URL(url as string).pathname).toBe('/publish');
+    expect(new URL(url as string).searchParams.get('camera')).toBe('abcd01');
+    expect(opts).toEqual({ certHashHex: 'ab' });
+    fake.push(ANNOUNCE);
+    await tick();
+    expect(minted).toEqual([]); // the attach proof is not here yet
+    fake.push(encodeResumeToken(TOKEN));
+    await tick();
+    expect(minted).toEqual([['K7XQ2M', 'a5'.repeat(16)]]);
+    p.close(true);
+  });
+
+  it('configures the encoder from the first frame in hand, at the camera profile', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p } = publisher();
+    await p.start();
+    expect(encoders).toHaveLength(0); // nothing is configured before a frame exists
+    const first = frame(1280, 720, 0);
+    p.pushFrame(first as unknown as VideoFrame);
+    await tick();
+    expect(encoders).toHaveLength(1);
+    expect(encoders[0].config).toMatchObject({ width: 1280, height: 720, framerate: 30, bitrate: 1_200_000 });
+    expect(encoders[0].encoded).toEqual([first]); // the first frame is the first input
+    expect(first.close).toHaveBeenCalled();
+    p.close(true);
+  });
+
+  it('a camera that delivers 640×480 is encoded at 640×480', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p } = publisher();
+    await p.start();
+    p.pushFrame(frame(640, 480, 0) as unknown as VideoFrame);
+    await tick();
+    expect(encoders[0].config).toMatchObject({ width: 640, height: 480, bitrate: 400_000 });
+    p.close(true);
+  });
+
+  it('a new track is encoded in the same session: the encoder is rebuilt from its first frame', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, gone } = publisher();
+    await p.start();
+    p.pushFrame(frame(1280, 720, 0) as unknown as VideoFrame);
+    await tick();
+    p.pushFrame(frame(1280, 720, 40_000) as unknown as VideoFrame);
+    expect(encoders).toHaveLength(1);
+    // The back camera, held upright: frames of another shape.
+    const swapped = frame(720, 1280, 80_000);
+    p.pushFrame(swapped as unknown as VideoFrame);
+    await tick();
+    expect(encoders).toHaveLength(2);
+    expect(encoders[0].disposed).toBe(1);
+    expect(encoders[1].config).toMatchObject({ width: 720, height: 1280 });
+    expect(encoders[1].encoded).toEqual([swapped]);
+    // One session throughout: no second dial, nothing closed, nothing reported.
+    expect(connectWebTransport).toHaveBeenCalledTimes(1);
+    expect(fake.close).not.toHaveBeenCalled();
+    expect(gone).toEqual([]);
+    p.close(true);
+  });
+
+  it('gates the camera to the profile frame rate', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p } = publisher();
+    await p.start();
+    p.pushFrame(frame(1280, 720, 0) as unknown as VideoFrame);
+    await tick();
+    // A 60 fps camera: every 16.7 ms.
+    const frames = Array.from({ length: 60 }, (_, i) => frame(1280, 720, Math.round((i + 1) * 16_667)));
+    for (const f of frames) p.pushFrame(f as unknown as VideoFrame);
+    expect(encoders[0].encoded.length).toBeGreaterThanOrEqual(29);
+    expect(encoders[0].encoded.length).toBeLessThanOrEqual(32);
+    expect(frames.every((f) => f.close.mock.calls.length === 1)).toBe(true);
+    p.close(true);
+  });
+
+  it('sends a keyframe on a reliable stream and a delta as datagrams, never on a GOP carrier', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    vi.stubGlobal('performance', { now: () => 1_000 });
+    const { p } = publisher();
+    await p.start();
+    p.pushFrame(frame(1280, 720, 0) as unknown as VideoFrame);
+    await tick();
+    const chunk = (type: 'key' | 'delta', timestamp: number) => ({
+      chunk: {
+        type,
+        timestamp,
+        byteLength: 3,
+        copyTo: (d: Uint8Array) => d.set([1, 2, 3]),
+      },
+      meta: type === 'key' ? { decoderConfig: { codec: 'avc1.42E01F' } } : undefined,
+    });
+    encoders[0].cb.onEncoded(chunk('key', 0));
+    await tick();
+    expect(fake.keyframeStreams).toHaveLength(1);
+    expect(sentDatagrams.filter((s) => (s.tag as { kind: string }).kind === 'delta')).toHaveLength(0);
+    encoders[0].cb.onEncoded(chunk('delta', 33_000));
+    await tick();
+    const deltas = sentDatagrams.filter((s) => (s.tag as { kind: string }).kind === 'delta');
+    expect(deltas).toHaveLength(1);
+    expect(deltas[0].tag).toEqual({ kind: 'delta', gop: 1 });
+    expect(fake.keyframeStreams).toHaveLength(1); // the delta opened no stream
+    p.close(true);
+  });
+
+  it('close(true) closes the session with 4014 and releases the encoder and the sender', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, gone } = publisher();
+    await p.start();
+    p.pushFrame(frame(1280, 720, 0) as unknown as VideoFrame);
+    await tick();
+    p.close(true);
+    expect(fake.close).toHaveBeenCalledWith({ closeCode: CLOSE_CODE_BROADCASTER_STOPPED, reason: 'camera off' });
+    expect(encoders[0].disposed).toBe(1);
+    expect(senders[0].close).toHaveBeenCalled();
+    await tick();
+    expect(gone).toEqual([]); // the owner closed it: nothing to report
+    // A frame after the close is closed, not encoded.
+    const late = frame(1280, 720, 99_000);
+    p.pushFrame(late as unknown as VideoFrame);
+    expect(late.close).toHaveBeenCalled();
+    expect(encoders[0].encoded).toHaveLength(1);
+  });
+
+  it('a refused dial rejects start() with a typed error and leaves nothing open', async () => {
+    connectWebTransport.mockRejectedValue(new Error('WebTransport connection rejected'));
+    const { p, gone } = publisher();
+    await expect(p.start()).rejects.toBeInstanceOf(CameraPublishError);
+    expect(senders).toHaveLength(0);
+    expect(gone).toEqual([]);
+  });
+
+  it('close() racing the dial closes the session the dial delivers, with 4014', async () => {
+    const fake = fakeWT();
+    let resolveDial!: (wt: unknown) => void;
+    connectWebTransport.mockReturnValue(new Promise((r) => (resolveDial = r)));
+    const { p, minted } = publisher();
+    const started = p.start();
+    p.close(true);
+    // The abort signal reached the dial.
+    expect((connectWebTransport.mock.calls[0][2] as AbortSignal).aborted).toBe(true);
+    resolveDial(fake.wt);
+    await expect(started).resolves.toBeUndefined();
+    expect(fake.close).toHaveBeenCalledWith({ closeCode: CLOSE_CODE_BROADCASTER_STOPPED, reason: 'camera off' });
+    fake.push(ANNOUNCE);
+    fake.push(encodeResumeToken(TOKEN));
+    await tick();
+    expect(minted).toEqual([]);
+  });
+
+  it('a dropped session is reported once, with the encoder released', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, gone } = publisher();
+    await p.start();
+    p.pushFrame(frame(1280, 720, 0) as unknown as VideoFrame);
+    await tick();
+    fake.crash(new Error('Connection lost.'));
+    await tick();
+    expect(gone).toEqual([{ kind: 'closed', closeCode: null, moderated: false, reason: 'Connection lost.' }]);
+    expect(encoders[0].disposed).toBe(1);
+    expect(senders[0].close).toHaveBeenCalled();
+  });
+
+  it('the in-band moderation notice makes the drop that follows a moderated ending', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, gone } = publisher();
+    await p.start();
+    // Chrome never reads the close code: the notice is all it gets.
+    fake.push(encodeSessionClosing(CLOSE_CODE_TERMINATED_BY_OPERATOR));
+    await tick();
+    fake.crash(new Error('Connection lost.'));
+    await tick();
+    expect(gone).toHaveLength(1);
+    expect(gone[0]).toMatchObject({ kind: 'closed', closeCode: CLOSE_CODE_TERMINATED_BY_OPERATOR, moderated: true });
+  });
+
+  it('a close code the browser can read works without the notice', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, gone } = publisher();
+    await p.start();
+    fake.die({ closeCode: CLOSE_CODE_BROADCASTER_STOPPED });
+    await tick();
+    expect(gone[0]).toMatchObject({ kind: 'closed', closeCode: CLOSE_CODE_BROADCASTER_STOPPED, moderated: false });
+  });
+
+  it('no codec for the camera ends the session with 4014 and says so', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    configureFail = new Error('No codec / config combination supported at 1280x720@30.');
+    const { p, gone } = publisher();
+    await p.start();
+    const first = frame(1280, 720, 0);
+    p.pushFrame(first as unknown as VideoFrame);
+    await tick();
+    expect(gone).toEqual([{ kind: 'encoder', message: 'No codec / config combination supported at 1280x720@30.' }]);
+    expect(first.close).toHaveBeenCalled();
+    expect(encoders[0].disposed).toBeGreaterThan(0);
+    expect(fake.close).toHaveBeenCalledWith({ closeCode: CLOSE_CODE_BROADCASTER_STOPPED, reason: 'camera off' });
+  });
+
+  it('an encoder error while running does the same', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, gone } = publisher();
+    await p.start();
+    p.pushFrame(frame(1280, 720, 0) as unknown as VideoFrame);
+    await tick();
+    encoders[0].cb.onError(new Error('encoder died'));
+    expect(gone).toEqual([{ kind: 'encoder', message: 'encoder died' }]);
+    expect(fake.close).toHaveBeenCalled();
+  });
+});

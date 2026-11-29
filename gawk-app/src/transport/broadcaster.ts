@@ -113,6 +113,11 @@ export interface PublishUrlOptions {
   // announces an ID and its resume token, creates no broadcast and closes
   // with 4017. Ignored on a reclaim.
   mint?: boolean;
+  // R89 (docs/93 D7): a room camera's publish ticket, lowercase hex,
+  // `/publish?camera=<ticket>`. The ticket is the whole authorisation: the
+  // publish secret is never sent with it (a camera owner holds none), and a
+  // camera is never a reclaim, so broadcastId is ignored.
+  cameraTicket?: string;
 }
 
 // The /publish dial URL. Auth crosses as query params — the WebTransport
@@ -121,6 +126,12 @@ export interface PublishUrlOptions {
 // the OBS page's key mint (features/obs/mint.ts), so a mint passes exactly
 // the gates a broadcast's dial does.
 export function buildPublishUrl(serverUrl: string, opts: PublishUrlOptions = {}): string {
+  if (opts.cameraTicket) {
+    const cameraUrl = new URL('/publish', serverUrl);
+    cameraUrl.searchParams.set('camera', opts.cameraTicket);
+    appendClientIdentity(cameraUrl);
+    return cameraUrl.toString();
+  }
   const path = opts.broadcastId ? `/publish/${opts.broadcastId}` : '/publish';
   const urlObj = new URL(path, serverUrl);
   if (opts.mint && !opts.broadcastId) urlObj.searchParams.set('mint', '1');
