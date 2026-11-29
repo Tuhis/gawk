@@ -11,8 +11,8 @@ D5, D8 and D10 are proposals until it has run (§9.1).
 The canvas is private to the owner until shared from its Share menu. The
 boards this document builds on are C (Focus), C2 (Focus with four
 streams), C3 (nobody streaming), C4 (Grid with four streams) and the
-shared join card. Boards P1, P2 and P3 are the three phone layouts the
-owner still has to choose between (§10). Boards A, B and D are the
+shared join card. Boards P1, P2 and P3 are the three phone layouts; the
+owner chose P3 (OD23). Boards A, B and D are the
 directions that were not chosen (§8). The boards were not rendered or checked while they were
 drawn, so their spacing is a sketch, and the stream and camera content
 in them are placeholders.
@@ -98,6 +98,8 @@ camera", the capture and encode profile, and the room view.
 | OD19 | Does the speaker's bubble grow? | **In Focus only** (D16). |
 | OD20 | Do events and announcements fire for cameras? | **Events yes, marked as cameras.** "Started streaming" announcements ignore cameras by default (D12). |
 | OD21 | Does every room on a camera-enabled relay have cameras? | **No. Cameras are chosen when the room is created, as voice is, and the default is off** (D25). The first draft made every room on such a relay camera-capable. |
+| OD23 | Which phone layout? (the former OD-A) | **P3: two pages, the stream and the people, with a swipe between them** (2026-11-29). CM6 builds it. |
+| OD24 | CM0 needs phones, Safari, the reference laptop, a mobile network and laptop speakers. Does the build wait for it? | **No. Build on the proposed numbers and measure afterwards** (2026-11-29). CM0 runs what a headless Chrome on the build host can show; every other row is recorded in §11 as not measured, with the reason, and falls to the CM9 owner pass. Cameras stay default off until then. |
 | OD22 | Is the per-room setting for dynamic rooms only? | **No, static rooms too**, set where a static room's voice is set (D25). |
 
 The rest of §3 is this design's proposal, written as decisions so the
@@ -451,7 +453,8 @@ is not affected: its thumbnails keep their faces.
 
 **Phones** (OD9) are in this milestone. A phone shows Focus only, as
 today. Its layout for faces, thumbnails and the call bar is drawn on
-the canvas before CM6 builds it (§10).
+the canvas; the owner chose board P3 (OD23): two pages, the stream
+and the people, with a swipe between them.
 
 ### 5.6 Controls
 
@@ -585,7 +588,7 @@ join card's camera sentence. Everything else on the canvas is an existing label.
 | **CM3** | App publish: the hello with the camera bit and the one retry without it against a relay that refuses it (D3), camera capture, the camera profile, the second pipeline, toggle, reconnect, device choice | Unit tests for the profile and the encoder configured from the first frame; a hello refused as malformed is retried once without the camera bit, the room then has no camera UI, and a second refusal is not retried; toggle off sends 4014 and `CameraStop`; a dropped publish asks for a new ticket and attaches a new broadcast inside the grace, and never dials `/publish/<id>`; after a control reconnect or a home move a camera that was on is started again as a new camera; after the publisher's moderation notice the app does not re-ticket and shows the camera as ended; a `RoomState` that drops 0x04 while the camera is on closes the publisher and does not re-ticket, and one that adds it leaves the camera off; permission denied and no device each render their line |
 | **CM4** | App watch: the face player, the view ticket and its renewal, subscribe-while-visible, live edge only | Component tests with the fake viewer sessions: a face that leaves the screen closes its session, None closes all, a camera change re-dials no stream, a face mounting after the ticket expired gets a fresh one first; a face whose session closes with 4014 while the roster already names a new ID for the same participant re-dials the new ID and never renders as camera off; after a control reconnect the app drops its view ticket and gets a new one before re-dialling any face |
 | **CM5** | Room view: the layout model (§5.5), docking, the call bar, the join card preview, speaking rings, overflow, idle, dragging, the new copy | Component tests for each row of §5.5's table and each rule under it; the "appears once" test; every new string in a copy module with a test; no camera UI when the room lacks the capability, including a room created without cameras on a relay that has them; the camera UI appears and disappears when a `RoomState` adds or drops the capability mid-session; the create checkbox is unchecked by default and sends `cameras=1` only when ticked; no Camera button for a participant without the attach grant (D24) |
-| **CM6** | Phone layout and phone camera (OD9): one of the three canvas boards (§10), then built; front and back camera; the visible-face limit if CM0 calls for one (OD12) | The owner picks a board; component tests at phone width; the footer and the call bar fit on screen with the thumb bar's 44 px targets; switching front and back swaps the track inside the one publisher session (the encoder is reconfigured from the first frame of the new track), so the broadcast ID and the roster entry do not change |
+| **CM6** | Phone layout and phone camera (OD9): canvas board P3 (OD23), two pages with a swipe; front and back camera; the visible-face limit if CM0 calls for one (OD12) | Component tests at phone width; the footer and the call bar fit on screen with the thumb bar's 44 px targets; switching front and back swaps the track inside the one publisher session (the encoder is reconfigured from the first frame of the new track), so the broadcast ID and the roster entry do not change |
 | **CM7** | Moderation and policy (D23): the kind on the screening route (`gawk-server/screening`, with the `gawk-admin` and `gawk-sampler` commits it requires), calibration on faces, the admin portal's label and its room form's Cameras switch (D25), the `rooms-manager` create body's `cameras` field, the events' `data` field (with the `gawk-admin` commit the `events` package requires), the terms text | A camera is sampled and its flag is distinguishable from a stream's in the portal, in an event and in `/statusz`; cameras run in the stream mode, with a test; the false-flag rate on faces at the stream thresholds, and whether cameras need their own, are recorded in §11; the announcer ignores a camera's events by default, with a test; a static room created or edited in the portal, and one created by the bot, carries the setting in its CR, with tests; switching Cameras off in the portal on a room with a live camera ends that camera and its viewers' sessions, with a test against a relay; the terms revision, saying cameras are screened, is merged |
 | **CM8** | e2e: a rooms step with Chrome's fake camera device, single-pod and `e2e-cluster` | A room created with the checkbox unticked shows no Camera button and no call bar. Two browsers in a room created with it ticked: camera on is seen by the other, camera off removes it, the owner leaving ends the broadcast (`/statusz`), a stream beside it never re-dials; a ban, an operator kill and a room removal each end the camera. In `e2e-cluster`, with the viewer on an edge pod: a `/subscribe` to the camera with no view ticket is refused; a removed viewer whose client ignores the removal has its camera session closed, and its next dial with the old ticket is refused |
 | **CM9** | Owner pass on the reference deployment | Every milestone criterion marked "owner pass" checked on a laptop and a phone; the lip-sync and load measurements repeated; results in §11 |
@@ -619,11 +622,10 @@ bridge), not a lab model.
 ## 10. Open decisions for the owner
 
 Two rounds of questions were answered on 2026-11-27 and are OD3–OD20
-in §2, and OD21 and OD22 followed on 2026-11-29. Two remain.
+in §2, and OD21 and OD22 followed on 2026-11-29. OD23 and OD24 the same day. One remains.
 
 | # | Question | State |
 |---|---|---|
-| OD-A | Which phone layout? | Three boards are on the canvas under "Phone, three ways to hold a call": P1 a strip of faces and thumbnails under the stream, P2 bubbles over the stream as on desktop, P3 two pages (stream, people) with a swipe. The owner picks one; CM6 builds it. |
 | OD-B | Does a camera need the room's attach grant? | This design says yes (D24): no cameras on a party wall, and in a room with an attach secret only for those who joined with it. Raised in review, not yet put to the owner. The alternative is camera permission independent of attach, with the risk §6 states. |
 
 ---
