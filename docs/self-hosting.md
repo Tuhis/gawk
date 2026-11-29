@@ -1385,6 +1385,16 @@ gives no room cameras: it allows a room to be created with them.
   ends every camera that is on in the room** and every session watching
   one. Switching them on starts nobody's camera.
 
+**Size the relay's caps for cameras.** A camera counts toward
+`config.maxBroadcasts`, which is 5 by default and cluster-wide with
+`config.clusterMode`, and each person watching one toward
+`config.maxSubscribers` (per broadcast) and `config.maxTotalSubscribers`. At
+the defaults a relay holds one stream and four cameras, whatever
+`rooms.cameras.maxPerRoom` says. For rooms of eight cameras beside four
+streams, set `config.maxBroadcasts` to at least 12 per such room. A camera
+the cap refuses shows its owner "Couldn’t connect your camera to the
+server."
+
 A camera is a broadcast. In the portal's Broadcasts view it is labelled
 **Camera**, names its room and has no Watch link, because a camera plays
 only for the people in its room: to look at one, join the room. Killing a

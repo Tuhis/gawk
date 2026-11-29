@@ -7,6 +7,9 @@ off by default, as voice is (OD21, OD22, D25). CM1 (the wire), CM2
 (the relay) and CM7 (moderation and policy) are built; §4 and §5.2 were
 revised from the code in CM2, and D12, D23, D25 and §9's CM7 row from
 the code in CM7. CM7's calibration on faces was **not** run (§11).
+CM3 to CM6 (the app) and CM8 (the e2e steps) are built; CM8 was the first
+time the relay and the app ran against each other and in a real browser,
+and what that found is in §11.2.
 **CM0, the measurement spike, gates everything else**: the numbers in
 D5, D8 and D10 are proposals until it has run (§9.1).
 
@@ -740,7 +743,7 @@ join card's camera sentence. Everything else on the canvas is an existing label.
 | **CM5** | Room view: the layout model (§5.5), docking, the call bar, the join card preview, speaking rings, overflow, idle, dragging, the new copy | Component tests for each row of §5.5's table and each rule under it; the "appears once" test; every new string in a copy module with a test; no camera UI when the room lacks the capability, including a room created without cameras on a relay that has them; the camera UI appears and disappears when a `RoomState` adds or drops the capability mid-session; the create checkbox is unchecked by default and sends `cameras=1` only when ticked; no Camera button for a participant without the attach grant (D24) |
 | **CM6** | Phone layout and phone camera (OD9): canvas board P3 (OD23), two pages with a swipe; front and back camera; the visible-face limit if CM0 calls for one (OD12) | Component tests at phone width; the footer and the call bar fit on screen with the thumb bar's 44 px targets; switching front and back swaps the track inside the one publisher session (the encoder is reconfigured from the first frame of the new track), so the broadcast ID and the roster entry do not change |
 | **CM7** | Moderation and policy (D23): the kind on the screening route (`gawk-server/screening`, with the `gawk-admin` and `gawk-sampler` commits it requires), calibration on faces, the admin portal's label and its room form's Cameras switch (D25), the `rooms-manager` create body's `cameras` field, the events' `data` field (with the `gawk-admin` commit the `events` package requires), the terms text | A camera is sampled and its flag is distinguishable from a stream's in the portal, in an event and in `/statusz`; cameras run in the stream mode, with a test; the false-flag rate on faces at the stream thresholds, and whether cameras need their own, are recorded in §11; the announcer ignores a camera's events by default, with a test; a static room created or edited in the portal, and one created by the bot, carries the setting in its CR, with tests; switching Cameras off in the portal on a room with a live camera ends that camera and its viewers' sessions, with a test against a relay; the terms revision, saying cameras are screened, is merged. **As built** (2026-11-29), three of these were met differently or not at all. (1) *Calibration* was not run: §11 says why and what to run. (2) *The announcer* is not in this repository, so there is no announcer test; the events carry the kind (hub test `TestCameraEventsCarryTheKind`, the contract vectors) and the rule is documented for consumers (D12). (3) *The test against a relay* is two tests that share one write, because no harness short of the kind e2e runs the portal and a relay together: `gawk-admin`'s `TestRoomClientCameras` (and its envtest twin, against a real API server and the Room CRD) pins the portal's write as the merge patch `{"spec":{"cameras":null}}`, and the relay's `TestStaticRoomCRCamerasOffAcrossPods` applies that same patch to the CR of a room with a live camera and viewers on three pods and asserts the camera and both viewer sessions end. The two modules share no test code, so the patch is restated in each. |
-| **CM8** | e2e: a rooms step with Chrome's fake camera device, single-pod and `e2e-cluster` | A room created with the checkbox unticked shows no Camera button and no call bar. Two browsers in a room created with it ticked: camera on is seen by the other, camera off removes it, the owner leaving ends the broadcast (`/statusz`), a stream beside it never re-dials; a ban, an operator kill and a room removal each end the camera. In `e2e-cluster`, with the viewer on an edge pod: a `/subscribe` to the camera with no view ticket is refused; a removed viewer whose client ignores the removal has its camera session closed, and its next dial with the old ticket is refused |
+| **CM8** | e2e: a rooms step with Chrome's fake camera device, single-pod and `e2e-cluster` | A room created with the checkbox unticked shows no Camera button and no call bar. Two browsers in a room created with it ticked: camera on is seen by the other, camera off removes it, the owner leaving ends the broadcast (`/statusz`), a stream beside it never re-dials; a ban, an operator kill and a room removal each end the camera. In `e2e-cluster`, with the viewer on an edge pod: a `/subscribe` to the camera with no view ticket is refused; a removed viewer whose client ignores the removal has its camera session closed, and its next dial with the old ticket is refused. **As built** (2026-11-29): `e2e/cameras.mjs` (single-pod, in CI's `e2e` job) and `e2e/cameras-assert.sh` with `gawk-camsim` (the `e2e-cluster` job); `e2e/README.md` has each step's assertion. Met differently in two places. (1) *The removed viewer* is one whose control session ended while it kept its camera sessions: that is every removal as far as the relay is concerned (§5.2 step 6), and an IP ban cannot be told apart from it in the kind tier, where every client shares one address. (2) *The room removal* is a static camera room taken out of the rooms file, on one pod; a dynamic room has no removal but its empty grace. §11.2 has what was run and what the first run found |
 | **CM9** | Owner pass on the reference deployment | Every milestone criterion marked "owner pass" checked on a laptop and a phone; the lip-sync and load measurements repeated; results in §11 |
 
 Order: CM0, then CM1 → CM2, with CM3 and CM4 against CM2's relay, then
@@ -829,3 +832,72 @@ their own" is a new chunk (a second rule in the sampler, keyed by the
 kind it already carries), not a setting. Until the number exists, an
 operator who screens in `flag` mode with a deadline or an auto-kill
 policy should expect that either could end a camera on a false flag.
+
+### 11.2 CM8: the first run of the relay and the app together
+
+Until CM8 the relay (CM2) and the app (CM3 to CM6) had been built against
+this document and had not met. They were run together on 2026-11-29, in
+headless Chromium on its fake camera, on one relay and on a two-pod kind
+cluster with the chart.
+
+**The protocol held.** Creating a room with and without cameras, the
+publish ticket, the attach, the roster, the view ticket, the face player,
+camera off, the owner leaving, an operator's kill and the `Forbidden`
+after it, a room removal, an IP ban, and across pods the consume, the
+confirm, the edge's Lease read, the deny-list and the 403s: each worked
+the first time it was tried. Nothing in the wire or in §5.2 changed.
+
+**What it found**, each fixed with a test that failed first:
+
+| Found | Cause | Fix |
+|---|---|---|
+| On a fleet at its broadcast cap, pressing Camera left camera hubs with no publisher on the pod for five minutes each, three a press, and they filled the pod's own cap | The cluster-wide cap binds at the origin Lease's creation, after the upgrade; a refused mint leaves its hub to the broadcast grace, and a camera took that path too | The camera's hub is removed with the refusal (`claimMint`; `TestCameraRefusedAtTheClusterCapLeavesNoHub`) |
+| A person's initial flashed through their face whenever the bubble or tile changed size, and stayed until the next frame | A face's canvas takes its box's size, and setting a canvas's size clears it | The canvas keeps its picture across the change (`resizeKeepingPicture`) |
+| Below 1100 px a toast and "Tap for sound" were drawn over the call bar, and at full width over the camera's failure line | All three had fixed heights over the footer, and the bar's lift was a container query nothing else could see | One stack above the bar, wherever it is (`CallBar`'s `above`) |
+| Below 1100 px a streamer's face on a bottom-row tile in Grid and Fit, and that tile's volume and pop-out, were drawn under the call bar | Tile chrome cleared the footer's band only | The room view measures the stage, tells the bar and the stage where the bar is, and raises the bottom chrome band to the bar's top |
+
+**Seen and left**, for the owner:
+
+- **Speaker promotion re-dials.** On a phone's People page and in a full
+  column, a speaker takes the place of the last quiet person (§5.5) and
+  gives it back when they stop. Each swap closes one face's session and
+  opens another's (D20). With several people talking in turn that is a
+  steady trickle of dials. It is what the design says; a promotion that
+  sticks until someone else needs the place would dial less.
+- **A camera's ticket is in the browser console.** `connectWebTransport`
+  logs the URL it dialled, as it does a stream's with its resume token, and
+  a camera's URL carries the publish or view ticket. Both are short-lived
+  (30 s single use, 60 s). Not changed here.
+- **The corner face fades with the chrome in Grid and Fit.** A streamer's
+  face on their own tile goes when the header and footer fade, and comes
+  back on a pointer move. §5.5's idle rule says bubbles fade; whether a
+  face on a tile is one was not put to the owner.
+- **The phone's footer is two rows**: the call bar, and under it the
+  existing footer (layout, What to show, volume, leave). Board P3 draws one
+  thumb bar. Both fit at 320 px wide; at 390 px the playback preset's
+  label is cut to "B…".
+- **A name beside the Mumble tag is cut short** on a bubble ("nati…").
+
+**Run, and how**:
+
+- `e2e/cameras.mjs`: all seven steps pass, about 20 s, repeatedly.
+- `e2e/cameras-assert.sh`: all six steps pass on a local two-pod kind
+  cluster with the chart (kind v0.31, node image v1.34.0, the relay image
+  built from this branch), four runs, with the viewer's twelve flows on
+  both pods in each. Not run: the `e2e-cluster` job itself, which runs on
+  release-please PRs and on dispatch.
+- By hand in the same browser, with room voice through a real murmur and
+  bridge: the join card and its preview, tiles with nobody streaming,
+  bubbles when a stream arrives, Focus with three thumbnails and two
+  streamers' faces on them, Grid and Fit with the gutter, the phone's two
+  pages. Screenshots were taken at 1280×760, 900×700 and 390×844 and
+  compared with the boards by eye.
+
+**Not run**: a home move with a camera on, and a camera that comes back
+after a room-session reconnect, in a browser. A lab relay restarted under
+headless Chromium was not re-dialled for minutes (`docs/gotchas.md`), so
+the attempt showed nothing about the app. Both are covered by CM2's and
+CM3's own tests only. Firefox and Safari were not run at all. Every row of
+§9.1 is still unmeasured: the host ran seven browsers on software encoders
+at a load average over 50, and cameras there delivered 2 to 7 frames a
+second, which says nothing about the product.

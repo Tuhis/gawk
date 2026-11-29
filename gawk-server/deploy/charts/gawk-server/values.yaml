@@ -212,6 +212,10 @@ rooms:
   # the room, and a camera is watched only with a ticket from the room.
   # With config.clusterMode the relay needs config.resumeTokenKey or
   # config.publishSecret set, since every pod derives the ticket key from it.
+  # A camera is a broadcast: it counts toward config.maxBroadcasts (5 by
+  # default, which is one stream and four cameras) and its viewers toward
+  # config.maxSubscribers and config.maxTotalSubscribers. Raise those with
+  # cameras, or maxPerRoom below is never reached.
   cameras:
     enabled: false
     # Cameras in one room, on or starting (1-255). Each visible camera is one

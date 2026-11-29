@@ -20,6 +20,19 @@ Add to it when a new gotcha lands in `docs/`.
   `docker save --platform` can refuse the same image. Let the kind node pull
   it from its registry instead, and load only images you built. ([docs/92](92-mumble-real-client-addresses.md)
   §3.1 F21)
+- **Two `vite preview` servers cannot run from one `gawk-app` checkout.**
+  The second fails in `vite:command-lock` and never listens, whatever port
+  it was given, so an E2E script started while another's preview is up
+  times out "waiting for vite preview". Stop the first. ([docs/93](93-room-cameras.md) §11.2)
+- **Playwright closes the browser on SIGTERM by default**, before the
+  script's own handler runs. A script that is told to stop with a signal and
+  then reads the page once more must launch with `handleSIGTERM: false`
+  (`e2e/cameras.mjs --hold-camera`). ([docs/93](93-room-cameras.md) §11.2)
+- **A browser will not re-dial a relay that was restarted under it for a
+  long time.** Headless Chromium kept answering `ERR_QUIC_PROTOCOL_ERROR`
+  and then timed out dial after dial against a relay restarted on the same
+  port with the same certificate, for minutes. Start new browsers after
+  restarting a lab relay; it says nothing about the app's reconnect. ([docs/93](93-room-cameras.md) §11.2)
 - **In a linked worktree, Go's embedded `vcs.revision` can name an unrelated
   commit.** Every build in the R74 lab worktree stamped `d0da1e64`. Check a
   lab binary's provenance by rebuilding it and comparing with `cmp`, not
@@ -2885,6 +2898,32 @@ entries still describe code `gawk-pubsim` runs (now
   joins the room. And the exemption of docs/71 D11 is over a room's
   attachments, which a camera is not, so an exempt room's cameras are still
   sampled. ([docs/93](93-room-cameras.md) D12, D23)
+- **Setting a canvas's width or height clears it.** A face's canvas takes
+  the size of its box, and the box changes while it plays (the speaker's
+  bubble grows, tiles reflow), so the person's initial flashed through
+  until the next frame. `resizeKeepingPicture` in `FaceVideo.tsx` redraws
+  what the canvas showed; resize a face's canvas through it.
+  ([docs/93](93-room-cameras.md) §11.2)
+- **The cluster-wide broadcast cap refuses a camera after its ticket is
+  spent.** The pod checks its own `-max-broadcasts` before the upgrade, but
+  the fleet's binds when the origin Lease is created: after the upgrade and
+  after the home consumed the nonce. The app cannot read the 429 and asks
+  for new tickets, so whatever a refused camera leaves behind is left three
+  times a press. Its hub is removed with the refusal (`claimMint`); a stream
+  refused there still sits out the grace.
+  ([docs/93](93-room-cameras.md) §11.2)
+- **A camera is a broadcast against `-max-broadcasts`, whose default is 5.**
+  A relay at the chart's defaults holds one stream and four cameras, not the
+  eight `rooms.cameras.maxPerRoom` allows, and the fifth person's Camera
+  button says it could not connect. Raise `config.maxBroadcasts` with
+  cameras ([`self-hosting.md`](self-hosting.md) §10.1).
+- **The call bar is not always in the footer.** Below 1100 px of stage it
+  sits on the band above it (`callBarLifted`), and whatever the room draws
+  at the bottom centre or on a bottom-row tile has to clear it there: a
+  toast goes through the bar's `above` slot, tile chrome through
+  `--chrome-bottom`, which the room view raises to the lifted bar's top. No
+  component test has a layout; `e2e/cameras.mjs` measures the overlaps at
+  900 px. ([docs/93](93-room-cameras.md) §11.2)
 
 **RNNoise in the browser (R80)**
 
