@@ -2432,8 +2432,19 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 	// Then EVERY subscriber kind: viewers, internal edge sessions (so
 	// downstream pods tear down too) and stripe legs. One loop, one code
 	// — a second copy for a second code is how the two drift.
+	//
+	// R89 (docs/93 §5.2): a camera's subscribers never read 4000 for the
+	// camera's own end. On a camera viewer session 4000 means only that the
+	// viewer's access was revoked (transport/camera.go), so every expiry
+	// that would say 4000 (the grace, a Lease gone, the stall kick) says
+	// 4014, camera ended, instead. The publisher above keeps 4000: a camera
+	// never reconnects (D6), and the relay never sends 4014 to a publisher.
+	subCode, subReason := code, reason
+	if b.cameraRoom != "" && code == uint32(wire.CloseCodeBroadcastEnded) {
+		subCode, subReason = uint32(wire.CloseCodeBroadcasterStopped), "camera ended"
+	}
 	for _, s := range subs {
-		_ = s.sender.CloseWithError(code, reason)
+		_ = s.sender.CloseWithError(subCode, subReason)
 		s.Close()
 	}
 

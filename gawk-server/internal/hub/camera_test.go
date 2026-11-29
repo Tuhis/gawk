@@ -264,3 +264,67 @@ func TestScreeningKeyframeCarriesTheKind(t *testing.T) {
 		t.Fatalf("stream keyframe: kind %q, found %v", f.Kind, ok)
 	}
 }
+
+// A camera's viewers never read the terminal 4000 for the camera's own end
+// (docs/93 §5.2): on a camera, 4000 means only that the viewer's access was
+// revoked. Every way the hub ends a camera with the stream code (its
+// broadcast grace expiring, a Lease gone, a silent publisher's stall kick)
+// closes its subscribers with 4014 instead. The publisher still reads 4000:
+// a camera never reconnects (D6). A stream is unchanged.
+func TestACameraEndingClosesItsViewersWith4014(t *testing.T) {
+	r := NewRegistry(discardLog, Options{})
+	viewerCode := func(v *fakeSender) (uint32, bool) {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.closeCode, v.closed
+	}
+	for _, tc := range []struct {
+		name string
+		end  func(id string) bool
+	}{
+		{"grace or Lease gone", func(id string) bool { r.EndBroadcast(id); _, _, known := r.BroadcastState(id); return !known }},
+		{"stall kick", func(id string) bool {
+			return r.TerminateBroadcast(id, uint32(wire.CloseCodeBroadcastEnded), "no datagrams from the publisher for 5m")
+		}},
+	} {
+		for _, camera := range []bool{true, false} {
+			var (
+				id  string
+				pub *Publisher
+				err error
+			)
+			if camera {
+				id, pub, err = r.StartCameraPublish("faces", 0)
+			} else {
+				id, pub, err = r.StartPublish("")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			pubConn := &fakePublisherConn{}
+			pub.BindConn(pubConn)
+			viewer := &fakeSender{}
+			if _, err := r.Subscribe(id, viewer); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name != "stall kick" {
+				pub.Close() // the grace path needs no live publisher
+			}
+			if !tc.end(id) {
+				t.Fatalf("%s: the hub was not removed", tc.name)
+			}
+			want := uint32(wire.CloseCodeBroadcastEnded)
+			if camera {
+				want = wire.CloseCodeBroadcasterStopped
+			}
+			if code, closed := viewerCode(viewer); !closed || code != want {
+				t.Errorf("%s, camera=%v: viewer closed=%v code=%d, want %d", tc.name, camera, closed, code, want)
+			}
+			if tc.name == "stall kick" {
+				if code, closed := pubConn.getCloseInfo(); !closed || code != wire.CloseCodeBroadcastEnded {
+					t.Errorf("%s, camera=%v: publisher closed=%v code=%d, want 4000", tc.name, camera, closed, code)
+				}
+			}
+		}
+	}
+}
