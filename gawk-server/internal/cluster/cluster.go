@@ -93,6 +93,10 @@ var (
 	// ErrConflict: Reserve found a lease already there (a live broadcast or
 	// a reservation, this PoP's own included).
 	ErrConflict = errors.New("cluster: lease exists")
+	// ErrCamera: Claim found a room camera's Lease (gawk/camera-room, R89).
+	// A camera never reconnects on its resume token (docs/93 D6), so no
+	// plain claim takes one, forced or not.
+	ErrCamera = errors.New("cluster: broadcast is a room camera")
 )
 
 // Origin describes the current holder of a broadcast lease.
@@ -324,6 +328,11 @@ func (c *Coordinator) claim(ctx context.Context, broadcastID, pop, cameraRoom st
 		origin := parseOrigin(existing)
 		if cameraRoom != "" {
 			return 0, fmt.Errorf("%w: a lease already exists under a camera's fresh ID", ErrHeldElsewhere)
+		}
+		if origin.CameraRoom != "" && pop == "" {
+			// Decided on the Lease just read, not on any informer cache: a
+			// pod that has not seen the mark yet still refuses (docs/93 D6).
+			return 0, fmt.Errorf("%w: %s", ErrCamera, broadcastID)
 		}
 		if origin.Pop != pop {
 			if origin.Pop == "" {

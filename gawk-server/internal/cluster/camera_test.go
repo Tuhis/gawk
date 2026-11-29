@@ -77,3 +77,29 @@ func TestCameraCountsTowardClusterMaxBroadcasts(t *testing.T) {
 		t.Fatalf("a camera past the cap: %v", err)
 	}
 }
+
+// A camera never reconnects on its resume token (docs/93 D6). The claim
+// refuses a plain reclaim of a camera's Lease from the Lease it just read,
+// so the refusal does not depend on the caller's informer cache having seen
+// the camera mark: forced or not, live holder or stale, on any pod.
+func TestClaimRefusesAPlainReclaimOfACameraLease(t *testing.T) {
+	cs := fake.NewClientset()
+	clock := newFakeClock()
+	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
+	b := newTestCoordinator(t, cs, "pod-b", clock, nil)
+	ctx := context.Background()
+	if _, err := a.ClaimCamera(ctx, "K7XQ2M", "faces"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*Coordinator{a, b} {
+		for _, force := range []bool{false, true} {
+			if _, err := c.Claim(ctx, "K7XQ2M", force); !errors.Is(err, ErrCamera) {
+				t.Fatalf("%s Claim(force=%v) of a camera's lease = %v, want ErrCamera", c.opts.PodName, force, err)
+			}
+		}
+	}
+	origin, err := b.Resolve(ctx, "K7XQ2M")
+	if err != nil || origin.Holder != "pod-a" || origin.Generation != 1 || origin.CameraRoom != "faces" {
+		t.Fatalf("a refused reclaim changed the lease: %+v, %v", origin, err)
+	}
+}

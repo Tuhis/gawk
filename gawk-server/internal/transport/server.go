@@ -975,6 +975,16 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 					s.rejectReservedResume(w, r, id)
 					return
 				}
+				if errors.Is(err, cluster.ErrCamera) {
+					// The same refusal as the cache's above, decided on the
+					// Lease when the cache had not seen the mark (D6).
+					s.registry.EndBroadcast(id)
+					s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
+					s.log.Warn("publish claim rejected: a camera is not resumable",
+						"broadcast_key", s.broadcastKey(id), "remote", src.remote, "origin", r.Header.Get("Origin"))
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
 				s.metrics.Connection("publish", metrics.OutcomeError)
 				s.log.Warn("origin lease claim failed", "id", id, "err", err)
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -1028,6 +1038,13 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 						s.log.Warn("publish takeover refused: broadcast is reserved for a PoP",
 							"broadcast_key", s.broadcastKey(id), "remote", src.remote)
 						sess.CloseWithError(webtransport.SessionErrorCode(http.StatusConflict), "broadcast is reserved for a PoP relay")
+						return
+					}
+					if errors.Is(cerr, cluster.ErrCamera) {
+						s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
+						s.log.Warn("publish takeover refused: a camera is not resumable",
+							"broadcast_key", s.broadcastKey(id), "remote", src.remote)
+						sess.CloseWithError(webtransport.SessionErrorCode(http.StatusForbidden), "a camera is not resumable")
 						return
 					}
 					s.metrics.Connection("publish", metrics.OutcomeError)

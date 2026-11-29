@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +20,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/quic-go/webtransport-go"
 
+	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -454,4 +457,34 @@ func TestStaticRoomCRCamerasOffAcrossPods(t *testing.T) {
 	}, "pod-c to see cameras on again")
 	_, camID2, _ := startCamera(t, ctx, alice, b.url(""), f.clientTLS)
 	expectStatus(t, ctx, a.url("/subscribe/"+camID2+"?camera="+view), f.clientTLS, http.StatusForbidden)
+}
+
+// A camera never reconnects on its resume token (D6), and the refusal does
+// not hang on this pod's Lease cache: here the coordinator's informer never
+// ran, so isCameraBroadcast cannot see the mark, and the claim refuses on
+// the Lease it reads. 403, the Lease untouched, and no hub left behind.
+func TestCameraReclaimRefusedByTheLeaseItself(t *testing.T) {
+	srv, _, reg := newOutcomeServer(t, config.Config{}, hub.Options{})
+	cs := fake.NewClientset()
+	other := newPopTestCoordinator(t, cs, "pod-other")
+	const id = "K7XQ2M"
+	if _, err := other.ClaimCamera(context.Background(), id, "faces"); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetCluster(newPopTestCoordinator(t, cs, "pod-self"), "pod-self")
+	if srv.isCameraBroadcast(id) {
+		t.Fatal("the cache already knows the camera: this test would not reach the claim")
+	}
+	token := hex.EncodeToString(srv.resume.mint(id))
+	w := httptest.NewRecorder()
+	srv.handlePublish(w, connectReq("https://relay/publish/"+id+"?resume="+token, map[string]string{"id": id}))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", w.Code)
+	}
+	if l := getLease(t, cs, id); *l.Spec.HolderIdentity != "pod-other" || l.Annotations["gawk/origin-generation"] != "1" {
+		t.Fatalf("the refused reclaim moved the Lease: %+v", l)
+	}
+	if err := reg.CheckSubscribe(id); !errors.Is(err, hub.ErrNotFound) {
+		t.Errorf("the refused reclaim left a hub: %v", err)
+	}
 }
