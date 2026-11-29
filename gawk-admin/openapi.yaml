@@ -3154,6 +3154,14 @@ components:
             static room with an attach secret.
         mumble:
           $ref: '#/components/schemas/RoomMumble'
+        cameras:
+          type: boolean
+          description: |
+            `true` for a room created with cameras (R89): its participants
+            may turn a camera on and watch each other's. Absent otherwise.
+            It reports the room's own setting; a relay running without
+            `-room-cameras` ignores it. Added in R89; an older `gawk-admin`
+            never sends it.
 
     RoomLinks:
       type: object

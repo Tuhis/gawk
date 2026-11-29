@@ -870,7 +870,7 @@ func schemaFixtures() map[string]any {
 		HomeHolder:      "gawk-server-7c9f8b6d5-2xk4p",
 		HomeUnreachable: true,
 		Key:             "3c7d91fe20ab", CreatedAt: ts, EmptySince: ts, HasAttachSecret: true, Managed: true,
-		Screening: "exempt", Mumble: mumble,
+		Screening: "exempt", Mumble: mumble, Cameras: true,
 	}
 
 	// R40 (docs/71 §9.4).

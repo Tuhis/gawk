@@ -143,6 +143,10 @@ type roomJSON struct {
 	// room's voice channel, absent for a room without voice. Like Screening
 	// it reports what the CR says; a relay with no bridge ignores it.
 	Mumble *rooms.MumbleIntegration `json:"mumble,omitempty"`
+	// Cameras is the CR's spec.cameras (R89, docs/93 D25): true for a room
+	// created with cameras, absent otherwise. Like Screening and Mumble it
+	// reports what the CR says; a relay without -room-cameras ignores it.
+	Cameras bool `json:"cameras,omitempty"`
 }
 
 type roomLinksJSON struct {
@@ -213,6 +217,7 @@ func renderRoom(obj kube.RoomObject) roomJSON {
 		HasAttachSecret: r.Spec.AttachSecretRef != nil,
 		Managed:         obj.Managed,
 		Screening:       r.Spec.Screening,
+		Cameras:         r.Spec.Cameras,
 	}
 	if m := r.Spec.Integrations.Mumble; m != nil {
 		cp := *m

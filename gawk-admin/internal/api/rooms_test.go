@@ -558,3 +558,40 @@ func TestRoomsMutationFailureRecordsNothing(t *testing.T) {
 		t.Fatalf("list failure code = %q", code)
 	}
 }
+
+// R89 (docs/93 D25): the room view carries the room's camera setting as the
+// CR states it, for a dynamic room minted with cameras and a static one
+// alike, and says nothing for a room without cameras, so every row from
+// before R89 is byte-identical.
+func TestRoomViewCarriesTheCameraSetting(t *testing.T) {
+	withCams := dynamicRoomObject("r7k3mx", "9c1d2e3f4a5b", "gawk-server-0", 1)
+	withCams.Room.Spec.Cameras = true
+	f := newFakeRooms(withCams, dynamicRoomObject("p4q5rs", "1a2b3c4d5e6f", "gawk-server-0", 1))
+	h := newHarnessWithoutPostgres(t, withRooms(f, &memoryRecorder{}))
+
+	var body struct {
+		Rooms []struct {
+			Name    string `json:"name"`
+			Cameras bool   `json:"cameras"`
+		} `json:"rooms"`
+	}
+	h.decode(http.MethodGet, "/api/v1/rooms", nil, http.StatusOK, &body)
+	got := map[string]bool{}
+	for _, r := range body.Rooms {
+		got[r.Name] = r.Cameras
+	}
+	if len(got) != 2 || !got["r7k3mx"] || got["p4q5rs"] {
+		t.Fatalf("rooms = %+v", body.Rooms)
+	}
+	_, raw := h.raw(http.MethodGet, "/api/v1/rooms/p4q5rs", nil)
+	if strings.Contains(raw, "cameras") {
+		t.Fatalf("a room without cameras says so in its row: %s", raw)
+	}
+	var one struct {
+		Cameras bool `json:"cameras"`
+	}
+	h.decode(http.MethodGet, "/api/v1/rooms/r7k3mx", nil, http.StatusOK, &one)
+	if !one.Cameras {
+		t.Fatal("the room's detail does not carry its camera setting")
+	}
+}
