@@ -120,7 +120,7 @@ const h = vi.hoisted(() => {
     stopped: number;
   }
   const cams: Cam[] = [];
-  const camera = { fail: null as null | string, facing: null as null | string };
+  const camera = { fail: null as null | string, facing: null as null | string, listed: 0 };
   class FakePublisher {
     constructor() {}
     async start() {}
@@ -144,10 +144,13 @@ vi.mock('../../media/camera', async (importActual) => {
   const actual = await importActual<typeof import('../../media/camera')>();
   return {
     ...actual,
-    listCameras: async () => [
-      { deviceId: 'cam-a', label: 'Laptop camera' },
-      { deviceId: 'cam-b', label: '' },
-    ],
+    listCameras: async () => {
+      h.camera.listed++;
+      return [
+        { deviceId: 'cam-a', label: 'Laptop camera' },
+        { deviceId: 'cam-b', label: '' },
+      ];
+    },
     openCamera: async (choice: unknown) => {
       if (h.camera.fail) throw new actual.CameraCaptureError(h.camera.fail as 'denied', 'no');
       const cam = { choice, stopped: 0 };
@@ -263,6 +266,7 @@ beforeEach(() => {
   cams.length = 0;
   h.camera.fail = null;
   h.camera.facing = null;
+  h.camera.listed = 0;
   localStorage.clear();
   sessionStorage.clear();
   // A camera is a broadcast: its first start asks for the terms (docs/93
@@ -791,6 +795,45 @@ describe('the camera capability (D3, D17, D25, OD16)', () => {
     await waitFor(() => expect(voiceSessions).toHaveLength(1));
     expect(screen.getByTestId('voice-dock')).toBeTruthy();
     noCall();
+  });
+
+  // A room without cameras builds no camera machinery: no command, no device
+  // listing, no devicechange listener, nothing that touches the cameras.
+  it('a room without it sends no camera command and never touches the cameras', async () => {
+    const touched: string[] = [];
+    const real = Object.getOwnPropertyDescriptor(window.navigator, 'mediaDevices');
+    Object.defineProperty(window.navigator, 'mediaDevices', {
+      configurable: true,
+      get() {
+        touched.push('mediaDevices');
+        return {
+          addEventListener: () => touched.push('addEventListener'),
+          removeEventListener: () => {},
+          enumerateDevices: async () => (touched.push('enumerateDevices'), []),
+        };
+      },
+    });
+    try {
+      const room = await join({ state: { caps: ROOM_CAP_VOICE } });
+      await flush();
+      expect(room.sent.filter((c) => c.startsWith('camera'))).toEqual([]);
+      expect(h.camera.listed).toBe(0);
+      expect(touched).toEqual([]);
+      cleanup();
+      expect(touched).toEqual([]);
+    } finally {
+      if (real) Object.defineProperty(window.navigator, 'mediaDevices', real);
+      else delete (window.navigator as { mediaDevices?: unknown }).mediaDevices;
+    }
+  });
+
+  it('a room that gains the capability mid-session lists the cameras then', async () => {
+    const room = await join({ state: { caps: ROOM_CAP_VOICE } });
+    expect(h.camera.listed).toBe(0);
+    act(() => room.cbs.onState(callState({ caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA, seq: 50 })));
+    await waitFor(() => expect(h.camera.listed).toBeGreaterThan(0));
+    await act(async () => fireEvent.click(screen.getByTestId('camera-button')));
+    await waitFor(() => expect(room.sent).toContain('cameraStart'));
   });
 
   it('with no stream and no capability the layout segment is not dimmed', async () => {

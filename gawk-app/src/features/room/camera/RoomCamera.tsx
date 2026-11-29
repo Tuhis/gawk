@@ -2,10 +2,10 @@
 // (useRoomCameraHost + RoomCameraProvider) and what the layout reads
 // (useRoomCamera). The media components are in FaceVideo.tsx.
 //
-// One CameraController and one CameraWatch per room view. They act only on
-// explicit events — a click, a record from the room session, a change of the
-// room store — never on a re-render (CODE-REVIEW's effect rule); the room
-// session's commands are read through a ref.
+// One CameraWatch per room view, and one CameraController once the room has
+// cameras. They act only on explicit events — a click, a record from the room
+// session, a change of the room store — never on a re-render (CODE-REVIEW's
+// effect rule); the room session's commands are read through a ref.
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { listCameras, openCamera, type CameraDevice, type CameraFacing } from '../../../media/camera';
@@ -96,35 +96,48 @@ export function useRoomCameraHost({ commandsRef }: { commandsRef: RefObject<Room
 
   useEffect(() => {
     useCameraStore.getState().reset();
-    const ctrl = new CameraController(
-      {
-        sendStart: () => commandsRef.current?.cameraStart() ?? false,
-        sendAttach: (id, token, nonce) => commandsRef.current?.cameraAttach(id, token, nonce) ?? false,
-        sendStop: () => commandsRef.current?.cameraStop() ?? false,
-        room: cameraRoomInfo,
-        openCamera,
-        listCameras,
-        createPublisher: (ticketHex, cb) => new CameraPublisher({ ...relay(), ticketHex }, cb),
-        onChange: (st) => useCameraStore.getState().set(st),
-        forgetDevice: () => saveCameraDeviceId(null),
-      },
-      // The remembered camera, else the one facing the user.
-      { deviceId: loadCameraDeviceId(), facing: 'user' },
-    );
-    ctrlRef.current = ctrl;
+    // The controller, the device list and the devicechange listener exist
+    // only in a room with cameras: a cameraless room never touches the
+    // cameras. Built the first time the room has the capability (it can
+    // appear mid-session, D25) and kept for the view's life: it closes the
+    // camera itself when the capability goes.
+    let ctrl: CameraController | null = null;
+    const devices = typeof navigator !== 'undefined' ? () => navigator.mediaDevices : () => undefined;
+    const onDevices = () => ctrl?.refreshDevices();
+    const ensureController = () => {
+      if (ctrl !== null || !cameraRoomInfo().capable) return;
+      ctrl = new CameraController(
+        {
+          sendStart: () => commandsRef.current?.cameraStart() ?? false,
+          sendAttach: (id, token, nonce) => commandsRef.current?.cameraAttach(id, token, nonce) ?? false,
+          sendStop: () => commandsRef.current?.cameraStop() ?? false,
+          room: cameraRoomInfo,
+          openCamera,
+          listCameras,
+          createPublisher: (ticketHex, cb) => new CameraPublisher({ ...relay(), ticketHex }, cb),
+          onChange: (st) => useCameraStore.getState().set(st),
+          forgetDevice: () => saveCameraDeviceId(null),
+        },
+        // The remembered camera, else the one facing the user.
+        { deviceId: loadCameraDeviceId(), facing: 'user' },
+      );
+      ctrlRef.current = ctrl;
+      // A camera plugged in or pulled out.
+      devices()?.addEventListener?.('devicechange', onDevices);
+    };
+    ensureController();
     const offRoom = useRoomStore.subscribe(() => {
-      ctrl.onRoomChange();
+      ensureController();
+      ctrl?.onRoomChange();
       watch.onRoomChange();
     });
-    // A camera plugged in or pulled out.
-    const devices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
-    const onDevices = () => ctrl.refreshDevices();
-    devices?.addEventListener?.('devicechange', onDevices);
     return () => {
       offRoom();
-      devices?.removeEventListener?.('devicechange', onDevices);
-      if (ctrlRef.current === ctrl) ctrlRef.current = null;
-      ctrl.dispose();
+      if (ctrl !== null) {
+        devices()?.removeEventListener?.('devicechange', onDevices);
+        if (ctrlRef.current === ctrl) ctrlRef.current = null;
+        ctrl.dispose();
+      }
       watch.close();
       useCameraStore.getState().reset();
     };
