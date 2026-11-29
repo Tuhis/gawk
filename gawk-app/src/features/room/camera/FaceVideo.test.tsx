@@ -17,7 +17,7 @@ import {
 } from '../../../transport/wire';
 import { useCameraStore } from './cameraStore';
 import { CameraWatch } from './cameraWatch';
-import { FaceVideo, SelfView, coverCrop } from './FaceVideo';
+import { FaceVideo, SelfView, coverCrop, resizeKeepingPicture } from './FaceVideo';
 import type { FacePipelineCallbacks, FacePipelineHandle, FaceState } from './facePlayer';
 import { RoomCameraProvider, cameraRoomInfo, type RoomCameraHost } from './RoomCamera';
 
@@ -417,5 +417,52 @@ describe('the self view', () => {
     expect(video.srcObject).toBeNull();
     expect(screen.queryByTestId('self-view')).toBeNull();
     view.unmount();
+  });
+});
+
+// Found in a real browser (docs/93 CM8): setting a canvas's width or height
+// clears it, so a face whose box changed size (the speaker's bubble growing,
+// tiles reflowing) showed the initial behind it until the next frame came.
+describe('resizeKeepingPicture', () => {
+  interface Draw {
+    on: string;
+    args: unknown[];
+  }
+  const fakeCanvas = (name: string, width: number, height: number, draws: Draw[]) => ({
+    name,
+    width,
+    height,
+    getContext: () => ({ drawImage: (...args: unknown[]) => draws.push({ on: name, args }) }),
+  });
+
+  it('redraws what the canvas showed, cropped to the new shape, after the size change cleared it', () => {
+    const draws: Draw[] = [];
+    const canvas = fakeCanvas('face', 80, 80, draws);
+    const scratch = fakeCanvas('scratch', 0, 0, draws);
+    resizeKeepingPicture(canvas as unknown as HTMLCanvasElement, 160, 80, () => scratch as unknown as HTMLCanvasElement);
+    expect([canvas.width, canvas.height]).toEqual([160, 80]);
+    // The old picture is saved at its own size first…
+    expect([scratch.width, scratch.height]).toEqual([80, 80]);
+    expect(draws[0]).toEqual({ on: 'scratch', args: [canvas, 0, 0] });
+    // …and put back filling the new box: an 80×80 picture in a 2:1 box shows
+    // its middle 80×40.
+    expect(draws[1]).toEqual({ on: 'face', args: [scratch, 0, 20, 80, 40, 0, 0, 160, 80] });
+  });
+
+  it('touches nothing when the size is the same', () => {
+    const draws: Draw[] = [];
+    const canvas = fakeCanvas('face', 80, 80, draws);
+    resizeKeepingPicture(canvas as unknown as HTMLCanvasElement, 80, 80, () => {
+      throw new Error('no scratch canvas is needed');
+    });
+    expect(draws).toEqual([]);
+  });
+
+  it('still resizes where the picture cannot be copied', () => {
+    const canvas = { width: 80, height: 80, getContext: () => null };
+    resizeKeepingPicture(canvas as unknown as HTMLCanvasElement, 132, 132, () => {
+      throw new Error('no canvas here');
+    });
+    expect([canvas.width, canvas.height]).toEqual([132, 132]);
   });
 });

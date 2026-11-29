@@ -34,6 +34,44 @@ export function coverCrop(
   return { sx: 0, sy: (srcHeight - sh) / 2, sw: srcWidth, sh };
 }
 
+// Gives a canvas a new backing size and keeps what it showed. Setting a
+// canvas's width or height clears it, and a face's box changes size while it
+// plays (the speaker's bubble grows, tiles reflow): without this the initial
+// behind the canvas shows until the next frame arrives. The old picture is
+// put back cropped to the new shape, as a frame would be.
+export function resizeKeepingPicture(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  makeScratch: () => HTMLCanvasElement = () => document.createElement('canvas'),
+): void {
+  if (canvas.width === width && canvas.height === height) return;
+  let kept: HTMLCanvasElement | null = null;
+  try {
+    if (canvas.width > 0 && canvas.height > 0) {
+      const scratch = makeScratch();
+      scratch.width = canvas.width;
+      scratch.height = canvas.height;
+      const c2d = scratch.getContext('2d');
+      if (c2d) {
+        c2d.drawImage(canvas, 0, 0);
+        kept = scratch;
+      }
+    }
+  } catch {
+    // Nothing to keep: the next frame draws the face.
+  }
+  canvas.width = width;
+  canvas.height = height;
+  if (kept === null) return;
+  try {
+    const { sx, sy, sw, sh } = coverCrop(kept.width, kept.height, width, height);
+    canvas.getContext('2d')?.drawImage(kept, sx, sy, sw, sh, 0, 0, width, height);
+  } catch {
+    // As above.
+  }
+}
+
 const FILL: CSSProperties = { display: 'block', width: '100%', height: '100%' };
 
 // True while the tab is in the background. Driven by the document's own
@@ -105,8 +143,7 @@ function RemoteFace({ participantId, broadcastId, paused = false, name = '', onS
       const ratio = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
       const w = Math.max(1, Math.round(canvas.clientWidth * ratio));
       const h = Math.max(1, Math.round(canvas.clientHeight * ratio));
-      if (canvas.width !== w) canvas.width = w;
-      if (canvas.height !== h) canvas.height = h;
+      resizeKeepingPicture(canvas, w, h);
     };
     fit();
     const ro = new ResizeObserver(fit);
