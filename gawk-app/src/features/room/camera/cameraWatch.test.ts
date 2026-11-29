@@ -2,7 +2,7 @@
 // one ticket for every face, renewed while any is mounted, dropped on a new
 // control connection.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ROOM_CAP_CAMERA, ROOM_REJECT_UNAVAILABLE, ROOM_REJECT_UNSUPPORTED } from '../../../transport/wire';
+import { ROOM_CAP_CAMERA, ROOM_CAP_VOICE, ROOM_REJECT_UNAVAILABLE, ROOM_REJECT_UNSUPPORTED } from '../../../transport/wire';
 import type { CameraRoomInfo } from './cameraController';
 import { CameraViewError, CameraWatch, VIEW_TICKET_TIMEOUT_MS } from './cameraWatch';
 
@@ -123,6 +123,80 @@ describe('CameraWatch', () => {
     release();
   });
 
+  // docs/93 D25, §5.2 step 0: a static room's cameras toggled off and on
+  // again. Tickets from before are refused on the home pod.
+  it('a RoomState that changes the capability bits drops the ticket, tells the faces, and a fresh one is fetched before any dial', async () => {
+    const r = rig();
+    const release = r.watch.retain();
+    let resets = 0;
+    r.watch.onReset(() => resets++);
+    const first = r.watch.ticket();
+    r.watch.onViewTicket(TTL, new Uint8Array([1]));
+    expect(await first).toBe('01');
+
+    // Off: the ticket goes, and nothing is asked for.
+    r.room = { ...r.room, capable: false, caps: 0, states: 2 };
+    r.watch.onRoomChange();
+    expect(r.watches).toBe(1);
+    // On again, same connection, same participant.
+    r.room = { ...r.room, capable: true, caps: ROOM_CAP_CAMERA, states: 3 };
+    r.watch.onRoomChange();
+    expect(resets).toBe(1);
+    expect(r.watches).toBe(2); // a face is mounted: asked for at once
+    let got: string | null = null;
+    void r.watch.ticket().then((t) => (got = t));
+    await flush();
+    expect(got).toBeNull(); // never the old ticket
+    r.watch.onViewTicket(TTL, new Uint8Array([2]));
+    await flush();
+    expect(got).toBe('02');
+
+    // Any other bit changing does the same (the voice setting of the room).
+    r.room = { ...r.room, caps: ROOM_CAP_CAMERA | ROOM_CAP_VOICE, states: 4 };
+    r.watch.onRoomChange();
+    expect(resets).toBe(2);
+    expect(r.watches).toBe(3);
+    release();
+  });
+
+  it('a resync RoomState for the same participant drops the ticket and fetches another, without closing the faces', async () => {
+    const r = rig();
+    const release = r.watch.retain();
+    let resets = 0;
+    r.watch.onReset(() => resets++);
+    const first = r.watch.ticket();
+    r.watch.onViewTicket(TTL, new Uint8Array([1]));
+    await first;
+    // A roster or participant change is not a RoomState: nothing happens.
+    r.watch.onRoomChange();
+    expect(r.watches).toBe(1);
+    // A new home that kept the participant ID: its epoch is not the ticket's.
+    r.room = { ...r.room, states: 2 };
+    r.watch.onRoomChange();
+    expect(resets).toBe(0);
+    expect(r.watches).toBe(2);
+    let got: string | null = null;
+    void r.watch.ticket().then((t) => (got = t));
+    await flush();
+    expect(got).toBeNull();
+    r.watch.onViewTicket(TTL, new Uint8Array([3]));
+    await flush();
+    expect(got).toBe('03');
+    release();
+
+    // With no face mounted nothing is asked for until one needs it.
+    const idle = rig();
+    idle.watch.onRoomChange();
+    const t = idle.watch.ticket();
+    idle.watch.onViewTicket(TTL, new Uint8Array([1]));
+    await t;
+    idle.room = { ...idle.room, states: 2 };
+    idle.watch.onRoomChange();
+    expect(idle.watches).toBe(1);
+    void idle.watch.ticket();
+    expect(idle.watches).toBe(2);
+  });
+
   it('a request made while the room session is down is sent when it is back', async () => {
     const r = rig();
     r.connected = false;
@@ -167,7 +241,7 @@ describe('CameraWatch', () => {
     await vi.advanceTimersByTimeAsync(VIEW_TICKET_TIMEOUT_MS);
     expect(await unanswered).toBe('unavailable');
 
-    r.room = { ...r.room, capable: false };
+    r.room = { ...r.room, capable: false, caps: 0, states: r.room.states + 1 };
     expect(await kind(r.watch.ticket())).toBe('unsupported');
 
     r.room = { ...r.room, capable: true };
@@ -182,7 +256,7 @@ describe('CameraWatch', () => {
     const first = r.watch.ticket();
     r.watch.onViewTicket(TTL, new Uint8Array([1]));
     await first;
-    r.room = { ...r.room, capable: false };
+    r.room = { ...r.room, capable: false, caps: 0, states: r.room.states + 1 };
     r.watch.onRoomChange();
     r.room = { ...r.room, capable: true };
     r.watch.onRoomChange();

@@ -7,6 +7,7 @@ import {
   CLOSE_CODE_BROADCAST_ENDED,
   CLOSE_CODE_RELAY_FULL,
   CLOSE_CODE_SERVER_DRAINING,
+  CLOSE_CODE_TERMINATED_BY_OPERATOR,
 } from '../../../transport/wire';
 import { CameraViewError, type CameraWatchLike } from './cameraWatch';
 import {
@@ -284,12 +285,66 @@ describe('FacePlayer', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(last(r.states)).toBe('off');
     expect(r.pipelines).toHaveLength(1);
+  });
 
-    const ended = rig();
-    ended.player.setTarget('CAM001');
+  // docs/93 D22, §5.2 step 6: the relay revoked this viewer (removed, banned
+  // or left) and closed the session with 4000, in-band notice first.
+  it('4000 is a viewer that may no longer watch: not available, no re-dial, no ticket asked for', async () => {
+    const r = rig();
+    r.rosterId = 'CAM001';
+    r.player.setTarget('CAM001');
     await flush();
-    ended.pipelines[0].cb.onEnded({ closeCode: CLOSE_CODE_BROADCAST_ENDED, fatal: false });
-    expect(last(ended.states)).toBe('off');
+    r.pipelines[0].frame();
+    const asked = r.watch.asked;
+    r.pipelines[0].cb.onEnded({ closeCode: CLOSE_CODE_BROADCAST_ENDED, fatal: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(last(r.states)).toBe('unavailable');
+    expect(r.pipelines).toHaveLength(1);
+    expect(r.watch.asked).toBe(asked);
+    expect(r.watch.refreshed).toEqual([]);
+
+    // Another camera for this face, while revoked: still nothing.
+    r.player.setTarget('CAM002');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(r.pipelines).toHaveLength(1);
+    expect(r.watch.asked).toBe(asked);
+    expect(last(r.states)).toBe('unavailable');
+
+    // Before any picture, too: it is not a refusal to answer with a new ticket.
+    const early = rig();
+    early.player.setTarget('CAM001');
+    await flush();
+    early.pipelines[0].cb.onEnded({ closeCode: CLOSE_CODE_BROADCAST_ENDED, fatal: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(last(early.states)).toBe('unavailable');
+    expect(early.pipelines).toHaveLength(1);
+    expect(early.watch.refreshed).toEqual([]);
+  });
+
+  it('a revoked face watches again once the room session is somebody new', async () => {
+    const r = rig();
+    r.player.setTarget('CAM001');
+    await flush();
+    r.pipelines[0].cb.onEnded({ closeCode: CLOSE_CODE_BROADCAST_ENDED, fatal: false });
+    r.watch.reset('bb');
+    await flush();
+    expect(r.pipelines).toHaveLength(2);
+    expect(r.pipelines[1].ticket).toBe('bb');
+    r.pipelines[1].frame();
+    expect(last(r.states)).toBe('live');
+  });
+
+  it('4006 is a camera an operator ended: off, and never dialled again', async () => {
+    const r = rig();
+    r.rosterId = 'CAM001';
+    r.player.setTarget('CAM001');
+    await flush();
+    r.pipelines[0].frame();
+    r.pipelines[0].cb.onEnded({ closeCode: CLOSE_CODE_TERMINATED_BY_OPERATOR, fatal: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(last(r.states)).toBe('off');
+    expect(r.pipelines).toHaveLength(1);
+    expect(r.watch.refreshed).toEqual([]);
   });
 
   it('4014 while the roster already names a new ID re-dials the new ID and never shows as off', async () => {

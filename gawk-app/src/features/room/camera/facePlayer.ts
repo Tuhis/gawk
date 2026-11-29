@@ -18,14 +18,20 @@
 //     another broadcast for the same person (a new camera attached inside
 //     the publisher grace, D6), which is dialled at once, so the face never
 //     shows as off in between;
-//   - a new control connection (cameraWatch.ts onReset) closes the session
-//     and dials again with the new ticket.
+//   - 4000 means the relay revoked this viewer: the participant the ticket
+//     names was removed, banned or left (D22, §5.2 step 6). The face is
+//     'unavailable' and nothing is dialled and no ticket asked for, for any
+//     camera, until the room session is somebody new (onReset);
+//   - 4006 means an operator ended the camera: off, never dialled again;
+//   - a new control connection or a change of the room's capabilities
+//     (cameraWatch.ts onReset) closes the session and dials again with the
+//     new ticket.
 // Each attempt is one single-shot FacePipeline (facePipeline.ts), built by
 // the FacePipelineFactory, which is the seam the tests fake.
 
 import { log } from '../../../lib/logger';
 import { isBroadcasterStopped, isCapacityRefusal, isTerminalViewerClose, reconnectDelayMs } from '../../../transport/reconnect';
-import { CLOSE_CODE_SERVER_DRAINING } from '../../../transport/wire';
+import { CLOSE_CODE_BROADCAST_ENDED, CLOSE_CODE_SERVER_DRAINING } from '../../../transport/wire';
 import type { CameraWatchLike } from './cameraWatch';
 
 // - 'connecting': dialling, or waiting for the first picture or a ticket.
@@ -88,6 +94,9 @@ export class FacePlayer {
   // The one fresh ticket after a refusal has been spent.
   private refreshed = false;
   private attempts = 0;
+  // The relay closed a session of this face with 4000: the participant our
+  // view ticket names may no longer watch. Cleared by the watch's reset.
+  private revoked = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private release: (() => void) | null = null;
   private readonly offReset: () => void;
@@ -110,6 +119,11 @@ export class FacePlayer {
       this.setState('off');
       return;
     }
+    if (this.revoked) {
+      // Not for this participant any more: no dial, no ticket.
+      this.setState('unavailable');
+      return;
+    }
     // Mounted: the room's ticket is kept fresh while this face is.
     this.release ??= this.deps.watch.retain();
     this.setState('connecting');
@@ -128,8 +142,11 @@ export class FacePlayer {
 
   // The view ticket was dropped for a new connection.
   private redial(): void {
-    if (this.disposed || this.target === null) return;
+    if (this.disposed) return;
+    this.revoked = false;
+    if (this.target === null) return;
     this.closeSession();
+    this.release ??= this.deps.watch.retain();
     this.setState('connecting');
     void this.dial();
   }
@@ -205,7 +222,18 @@ export class FacePlayer {
       this.setState('off');
       return;
     }
+    if (code === CLOSE_CODE_BROADCAST_ENDED) {
+      // Revoked (D22). The relay refuses this participant's tickets from here
+      // on, so a new one would only be refused too.
+      log.info('face: the relay closed the camera session for this participant.');
+      this.revoked = true;
+      this.release?.();
+      this.release = null;
+      this.setState('unavailable');
+      return;
+    }
     if (isTerminalViewerClose(code)) {
+      // 4006: an operator ended the camera.
       this.setState('off');
       return;
     }

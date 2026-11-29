@@ -9,7 +9,12 @@
 // for a fresh one. A reconnected control session is a new participant whose
 // old ticket the relay may refuse (and whose camera sessions it closed), so
 // on a new connection the ticket is dropped and every face is told to dial
-// again, which makes it wait for the new ticket first.
+// again, which makes it wait for the new ticket first. The same happens when
+// a RoomState changes the room's capability bits: a static room's cameras
+// toggled off and on again leave every older ticket refused on the home pod
+// (docs/93 D25, §5.2 step 0). Any other new RoomState (a resync: the room may
+// have a new home, whose epoch the ticket does not carry) drops the ticket
+// and fetches another, but leaves the open sessions alone.
 //
 // DOM-free, like cameraController.ts: the room session is behind deps.
 
@@ -44,8 +49,9 @@ export interface CameraWatchLike {
   // A face is mounted; the returned function unmounts it. While any is, the
   // ticket is renewed before it runs out.
   retain(): () => void;
-  // Fires when the ticket was dropped for a new connection: close the
-  // session and dial again (ticket() first).
+  // Fires when the ticket was dropped for a new connection or a change of
+  // the room's capabilities: close the session and dial again (ticket()
+  // first).
   onReset(fn: () => void): () => void;
 }
 
@@ -88,7 +94,7 @@ export class CameraWatch implements CameraWatchLike {
   private requestTimer: ReturnType<typeof setTimeout> | null = null;
   private renewTimer: ReturnType<typeof setTimeout> | null = null;
   private resetListeners = new Set<() => void>();
-  private participant: { connection: number; yourId: number } | null = null;
+  private participant: { connection: number; yourId: number; caps: number; states: number } | null = null;
 
   constructor(deps: CameraWatchDeps) {
     this.deps = deps;
@@ -162,20 +168,29 @@ export class CameraWatch implements CameraWatchLike {
     }
     if (room.status !== 'joined') return;
     const was = this.participant;
-    this.participant = { connection: room.connection, yourId: room.yourId };
+    this.participant = { connection: room.connection, yourId: room.yourId, caps: room.caps, states: room.states };
     if (!room.capable) {
       this.dropTicket();
       this.abandonRequest();
       this.rejectWaiters('unsupported');
       return;
     }
-    if (was !== null && (was.connection !== room.connection || was.yourId !== room.yourId)) {
-      // A new participant: the old ticket names somebody who left.
-      log.info('camera view ticket dropped: the room session is a new participant.');
+    if (was !== null && (was.connection !== room.connection || was.yourId !== room.yourId || was.caps !== room.caps)) {
+      // A new participant (the old ticket names somebody who left), or a room
+      // whose capabilities changed (tickets from before are refused).
+      log.info('camera view ticket dropped: a new participant, or the room’s capabilities changed.');
       this.dropTicket();
       this.abandonRequest();
       // Faces close and dial again; each waits in ticket() for the new one.
       for (const fn of [...this.resetListeners]) fn();
+      if (this.retained > 0 || this.waiters.length > 0) this.request();
+      return;
+    }
+    if (was !== null && was.states !== room.states) {
+      // A resync. The faces keep their sessions; the next dial, and the next
+      // renewal, use a ticket from the room as it is now.
+      this.dropTicket();
+      this.abandonRequest();
       if (this.retained > 0 || this.waiters.length > 0) this.request();
       return;
     }
