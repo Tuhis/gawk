@@ -764,7 +764,15 @@ export class CameraController {
       } else if (this.listed && this.delistTimer === null) {
         this.delistTimer = setTimeout(() => {
           this.delistTimer = null;
-          this.restartAsNew('the roster dropped this camera');
+          // Counted like a drop: a roster that drops every new camera is
+          // not followed forever.
+          this.attempts++;
+          if (this.attempts > CAMERA_RETRY_DELAYS_MS.length) {
+            log.info('camera gave up: the roster kept dropping it.');
+            this.fail('lost');
+            return;
+          }
+          this.restartAsNew('the roster dropped this camera', true);
         }, CAMERA_DELIST_GRACE_MS);
       }
     }

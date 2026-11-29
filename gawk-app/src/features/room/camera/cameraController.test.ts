@@ -763,6 +763,28 @@ describe('CameraController: the room session', () => {
     expect(r2.sent).toEqual(['start', 'attach']);
   });
 
+  it('a roster that keeps dropping each new camera is not followed forever: failed/lost', async () => {
+    const r = rig();
+    let p = await on(r, 'CAM000');
+    for (let i = 0; i <= CAMERA_RETRY_DELAYS_MS.length; i++) {
+      const id = `CAM00${i}`;
+      r.room = { ...r.room, ownCameraId: id };
+      r.ctrl.onRoomChange();
+      r.room = { ...r.room, ownCameraId: null };
+      r.ctrl.onRoomChange();
+      await vi.advanceTimersByTimeAsync(CAMERA_DELIST_GRACE_MS);
+      if (i === CAMERA_RETRY_DELAYS_MS.length) break;
+      expect(state(r).state).toBe('starting');
+      r.ctrl.onTicket(NONCE, TICKET);
+      await flush();
+      p = r.publishers[r.publishers.length - 1];
+      p.cb.onMinted(`CAM00${i + 1}`, 'aa'.repeat(16));
+    }
+    expect(state(r)).toMatchObject({ state: 'failed', reason: 'lost' });
+    expect(r.sent.filter((c) => c === 'start')).toHaveLength(CAMERA_RETRY_DELAYS_MS.length + 1);
+    expect(r.captures[0].stopped).toBe(1);
+  });
+
   it('a roster that has not listed the new camera yet is not a delisting', async () => {
     const r = rig();
     const p = await on(r, 'CAM001');
