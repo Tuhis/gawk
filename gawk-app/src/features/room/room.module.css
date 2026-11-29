@@ -1514,3 +1514,79 @@
     bottom: calc(100% - 0.25rem);
   }
 }
+
+/* ── R89 (docs/93 §5.5): the call, in a room with cameras only. The root
+   carries data-call there; nothing below applies to any other room, which
+   keeps today's layout exactly (OD16). ── */
+
+/* Grid and Fit reserve a gutter for the people who are not streaming, so no
+   face covers a stream. Not reserved when there are none. */
+.stage[data-gutter='true'] {
+  left: var(--gutter-w, 170px);
+}
+
+/* A streamer's face on their own tile: bottom left in Grid and Fit, clear of
+   the footer band on a bottom-row tile. */
+.tileFace {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 3;
+  transition: opacity var(--dur) var(--ease);
+}
+
+.stage[data-mode='grid'] .tile[data-edge-bottom='true'] .tileFace {
+  bottom: calc(var(--chrome-bottom) + 10px);
+}
+
+.stage[data-mode='fit'] .tile[data-edge-bottom='true'] .tileFace {
+  bottom: calc(var(--edge-bottom, var(--chrome-bottom)) + 10px);
+}
+
+/* …and on the corner of their thumbnail in Focus. */
+.tile[data-variant='small'] .tileFace {
+  left: auto;
+  bottom: auto;
+  right: 4px;
+  top: 4px;
+}
+
+/* D16: the streamer is speaking — an outline on their tile; on the focused
+   stream, which fills the window, their name is enough. */
+.tile[data-speaking='true']:not([data-variant='focus']) {
+  outline: 2px solid var(--ok);
+  outline-offset: -2px;
+}
+
+.tile[data-speaking='true'] .tileLabel {
+  color: var(--ok);
+}
+
+/* Idle: the thumbnails fade with the rest of the chrome, as the bubbles do. */
+.root[data-call='true'] .stage[data-chrome='hidden'] .tile[data-variant='small'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Dragging the thumbnails (stage/useEdgeDrag.ts), and the edge they were
+   left on: with the faces on the right, the thumbnails are on the left and
+   the focused stream's label steps out from under them. */
+.stage[data-mode='focus'] .tile[data-variant='small'] {
+  translate: var(--thumbs-dx, 0px) 0;
+}
+
+.root[data-faces-side='right'] .stage[data-mode='focus'] .tile[data-variant='small'] {
+  right: auto;
+  left: 1rem;
+}
+
+.root[data-faces-side='right'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileHead {
+  left: auto;
+  right: 1rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tileFace {
+    transition: none;
+  }
+}

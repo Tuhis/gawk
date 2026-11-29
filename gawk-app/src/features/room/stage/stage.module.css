@@ -1,0 +1,548 @@
+/* R89 (docs/93 §5.5, §5.6): the call's faces, its bar and its join card, in
+   the room view's language (room.module.css, voice.module.css). The sizes the
+   design names — 84 and 136 px bubbles, the 170 px gutter — live in
+   stagePeople.ts and reach here as custom properties. */
+
+/* ── The people who are not riding a stream ── */
+.people {
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  pointer-events: none;
+}
+
+.people[data-panel='true'] {
+  right: var(--panel-w, 340px);
+}
+
+/* Nobody streams: tiles in a grid, between the header and the footer. */
+.people[data-shape='tiles'] .list {
+  position: absolute;
+  left: 1rem;
+  right: 1rem;
+  top: var(--chrome-top, 4.5rem);
+  bottom: 5.25rem;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+}
+
+/* Somebody streams: bubbles in a column on the left edge. In Focus it floats
+   over the stream; in Grid and Fit the stage reserves a gutter under it. */
+.people[data-shape='bubbles'] .list {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 1.5rem;
+  width: var(--speaker-bubble);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--column-gap);
+  translate: var(--drag-x, 0px) 0;
+}
+
+.people[data-shape='bubbles'][data-side='right'] .list {
+  left: auto;
+  right: 1.5rem;
+}
+
+.list[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.face {
+  position: relative;
+  flex: none;
+  pointer-events: auto;
+  transition:
+    opacity var(--dur) var(--ease),
+    width var(--dur) var(--ease),
+    height var(--dur) var(--ease);
+}
+
+.face[data-kind='bubble'] {
+  width: var(--bubble);
+  height: var(--bubble);
+}
+
+/* D16: in Focus the current speaker's bubble is the large one. */
+.face[data-kind='bubble'][data-large='true'] {
+  width: var(--speaker-bubble);
+  height: var(--speaker-bubble);
+}
+
+.face[data-kind='tile'] {
+  min-width: 0;
+  min-height: 0;
+}
+
+.face[data-kind='corner'] {
+  width: var(--face, 72px);
+  height: var(--face, 72px);
+}
+
+/* Idle: bubbles fade with the rest of the chrome; in Focus the current
+   speaker's stays (data-keep). */
+.people[data-chrome='hidden'] .face:not([data-keep='true']),
+.people[data-chrome='hidden'] .more {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.picture {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  border-radius: 50%;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
+    border-radius var(--dur) var(--ease);
+}
+
+button.picture {
+  cursor: pointer;
+}
+
+button.picture:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* D16: a green ring on a bubble… */
+.face[data-speaking='true'] .picture {
+  border-color: var(--ok);
+  box-shadow:
+    0 0 0 5px color-mix(in srgb, var(--ok) 28%, transparent),
+    0 8px 28px rgba(0, 0, 0, 0.55);
+}
+
+/* …and a green outline on a tile. */
+.face[data-kind='tile'] .picture {
+  border: 0;
+  border-radius: 14px;
+  box-shadow: none;
+}
+
+.face[data-kind='tile'][data-speaking='true'] .picture {
+  outline: 2px solid var(--ok);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.initial {
+  font-size: 1.65rem;
+  font-weight: 600;
+  user-select: none;
+}
+
+.face[data-kind='tile'] .initial {
+  font-size: 3rem;
+}
+
+.face[data-kind='corner'] .initial {
+  font-size: 1.1rem;
+}
+
+.video {
+  position: absolute;
+  inset: 0;
+}
+
+.name {
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% + 2.5rem);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  font-size: 0.69rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.name[data-speaking='true'] {
+  color: var(--ok);
+}
+
+.face[data-kind='tile'] .name {
+  left: 10px;
+  bottom: 10px;
+  transform: none;
+  max-width: calc(100% - 20px);
+}
+
+.nameText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.you {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.625rem;
+}
+
+/* "+N": the people a column has no room for; opens the People panel. */
+.more {
+  flex: none;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  font: inherit;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  cursor: pointer;
+  transition: opacity var(--dur) var(--ease);
+}
+
+.more[data-kind='bubble'] {
+  width: var(--bubble);
+  height: var(--bubble);
+  border-radius: 50%;
+}
+
+.more[data-kind='tile'] {
+  min-width: 0;
+  min-height: 0;
+  border-radius: 14px;
+}
+
+.more:hover {
+  border-color: var(--text);
+}
+
+/* The one animated moment is the tiles ⇄ bubbles change (StagePeople.tsx);
+   under reduced motion nothing here moves either. */
+@media (prefers-reduced-motion: reduce) {
+  .face,
+  .picture,
+  .more {
+    transition: none;
+  }
+}
+
+/* ── A face's menu ── */
+.faceMenu {
+  min-width: 15rem;
+}
+
+.faceMenuTitle {
+  padding: 0.35rem 0.7rem 0.2rem;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.faceMenuCheck {
+  flex-direction: row;
+  align-items: center;
+}
+
+.faceMenuCheck::before {
+  content: '✓';
+  display: inline-block;
+  width: 1.1em;
+  margin-right: 0.35rem;
+  visibility: hidden;
+}
+
+.faceMenuCheck[aria-checked='true']::before {
+  visibility: visible;
+}
+
+/* ── The call bar: centred in the footer where there is room for it, on the
+   band above it where there is not (the voice dock's band). The band is a
+   size container so that follows the room the panel leaves, not the window. ── */
+.barBand {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0;
+  z-index: 22;
+  container-type: inline-size;
+  pointer-events: none;
+}
+
+.barBand[data-panel='true'] {
+  right: var(--panel-w, 340px);
+}
+
+.bar {
+  position: absolute;
+  left: 50%;
+  bottom: 0.7rem;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 1.5rem);
+  box-sizing: border-box;
+  padding: 5px;
+  pointer-events: auto;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+}
+
+@container (max-width: 1099px) {
+  .bar {
+    bottom: 4.75rem;
+  }
+}
+
+/* Doubled class: over ui/IconButton's own box, whichever sheet loads last. */
+.cb.cb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex: none;
+  height: var(--touch-target, 44px);
+  min-width: var(--touch-target, 44px);
+  width: auto;
+  padding: 0 14px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.08);
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.cb.cb:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.cb.sq {
+  padding: 0;
+  font-size: 1.15rem;
+}
+
+/* Camera on is a filled button, the checked layout segment's treatment. */
+.cb.cb[data-on='true'] {
+  color: #0a0b0d;
+  background: var(--text);
+}
+
+.cb.cb[data-off='true'] {
+  color: var(--danger);
+}
+
+.cb.join {
+  font-weight: 600;
+  color: #0a0b0d;
+  background: var(--ok);
+}
+
+.cb.join:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ok) 85%, #fff);
+}
+
+.hold.hold {
+  min-height: var(--touch-target, 44px);
+}
+
+.split {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.split[data-open='true'] {
+  background: var(--accent-soft);
+}
+
+.caret.caret {
+  width: 1.5rem;
+  height: var(--touch-target, 44px);
+  font-size: 0.7rem;
+  border-radius: 999px;
+}
+
+.barNote {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 0.5rem);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(92vw, 28rem);
+  margin: 0;
+  padding: 0.45rem 0.9rem;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-align: center;
+  color: var(--text);
+  background: rgba(18, 19, 23, 0.94);
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
+  border-radius: var(--r-md);
+}
+
+.cameraPopover.cameraPopover {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.deviceList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.device {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.1rem;
+  padding: 0.3rem 0.5rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.device:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.device::before {
+  content: '';
+  width: 0.55rem;
+  height: 0.55rem;
+  flex: none;
+  border: 1px solid var(--faint);
+  border-radius: 50%;
+}
+
+.device[aria-checked='true']::before {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ── The join card (D19) ── */
+.joinCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.previewVideo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.previewInitial {
+  font-size: 2.5rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.previewName {
+  position: absolute;
+  left: 0.6rem;
+  top: 0.6rem;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: var(--fs-xs);
+}
+
+.previewToggles {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.6rem;
+  display: flex;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+.round.round {
+  width: 3rem;
+  height: 3rem;
+  color: var(--text);
+  background: rgba(18, 19, 23, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 50%;
+}
+
+.round.round[data-on='true'] {
+  color: #0a0b0d;
+  background: var(--text);
+  border-color: var(--text);
+}
+
+.round.round[data-off='true'] {
+  color: var(--danger);
+}
+
+.joinTalk {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.joinNotices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.6rem 0.75rem;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: var(--r-md);
+}
+
+.cameraNotice {
+  color: var(--text);
+}

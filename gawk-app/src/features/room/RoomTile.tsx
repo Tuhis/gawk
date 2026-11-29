@@ -62,6 +62,8 @@ interface FrameProps {
   state?: ReactNode;
   // A right-click on the tile; absent ⇒ the room's own menu handles it.
   onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
+  face?: ReactNode;
+  speaking?: boolean;
 }
 
 // The tile shell shared by a remote POV and the broadcaster's own preview:
@@ -85,6 +87,8 @@ function TileFrame({
   surface,
   state,
   onContextMenu,
+  face,
+  speaking = false,
 }: FrameProps) {
   const { broadcastId } = attachment;
   const away = !attachment.live;
@@ -113,6 +117,7 @@ function TileFrame({
       data-frame-h={frameSize ? frameSize.height : undefined}
       data-own={own ? 'true' : undefined}
       data-focused={variant === 'focus' ? 'true' : undefined}
+      data-speaking={speaking ? 'true' : undefined}
       data-status={status}
       data-frames={frames}
       role={small ? 'button' : undefined}
@@ -147,6 +152,13 @@ function TileFrame({
       </div>
 
       {state && <div className={styles.tileState}>{state}</div>}
+
+      {/* R89 (docs/93 D15): the streamer's face rides their own stream. */}
+      {face && (
+        <div className={`${styles.tileFace} ${chromeCls}`} data-testid="tile-face">
+          {face}
+        </div>
+      )}
 
       {!small && (
         <div className={`${styles.tileFoot} ${chromeCls}`}>
@@ -199,6 +211,12 @@ interface Props {
   statsHost?: HTMLElement | null;
   onTileMenu?: (broadcastId: string, x: number, y: number) => void;
   onCloseStats?: () => void;
+  // R89 (docs/93 §5.5): the streamer's face, drawn on the tile (bottom left
+  // in Grid and Fit, the corner of a Focus thumbnail), and whether the
+  // streamer is speaking (D16: an outline on the tile). Both only in a room
+  // with cameras.
+  face?: ReactNode;
+  speaking?: boolean;
 }
 
 // What the current attempt's session is doing, as far as retrying goes.
@@ -286,6 +304,8 @@ function RoomTileSession({
   statsHost = null,
   onTileMenu,
   onCloseStats,
+  face,
+  speaking,
 }: SessionProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { broadcastId } = attachment;
@@ -448,6 +468,8 @@ function RoomTileSession({
         surface={<canvas ref={canvasRef} className={styles.tileCanvas} />}
         state={state}
         onContextMenu={onContextMenu}
+        face={face}
+        speaking={speaking}
       />
       {statsOpen &&
         statsHost &&
@@ -484,6 +506,8 @@ interface OwnProps {
   showChrome: boolean;
   onFocus: (broadcastId: string) => void;
   onAspect?: AspectReport;
+  face?: ReactNode;
+  speaking?: boolean;
 }
 
 // The web broadcaster's own tile paints the LOCAL
@@ -502,6 +526,8 @@ export function OwnPreviewTile({
   showChrome,
   onFocus,
   onAspect,
+  face,
+  speaking,
 }: OwnProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null);
@@ -553,6 +579,8 @@ export function OwnPreviewTile({
       onFocus={onFocus}
       surface={<video ref={videoRef} className={styles.tileCanvas} muted playsInline data-testid="own-preview" />}
       state={attachment.live ? null : <span>Your stream is reconnecting…</span>}
+      face={face}
+      speaking={speaking}
     />
   );
 }
