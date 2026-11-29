@@ -649,3 +649,24 @@ func TestCameraIngestCapIsEnforced(t *testing.T) {
 		t.Fatalf("a stream was capped: %+v", row)
 	}
 }
+
+// A camera publish the mint gate refuses (an R74 PoP relay's reservation
+// at its home) leaves no hub behind: a camera never sits out the broadcast
+// grace (D6), as claimMint already ensures for a refused origin claim.
+func TestCameraRefusedByTheMintGateLeavesNoHub(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	relay := startCamRelay(t, ctx, nil, nil)
+	if err := relay.reg.UpsertStatic(roomsrv.StaticRoom{Code: "faces", Cameras: true}); err != nil {
+		t.Fatal(err)
+	}
+	relay.srv.SetMintGate(&recordingMintGate{err: errors.New("link down")})
+	alice, _ := joinCamera(t, ctx, relay.url("/room/faces"), relay.tls, "alice")
+	ticket, _ := cameraTicket(t, alice)
+	pub := dial(t, ctx, relay.url("/publish?camera="+ticket), relay.tls)
+	if code := sessionCloseCode(t, pub); code != http.StatusServiceUnavailable {
+		t.Fatalf("the refused camera publish closed with %d, want 503", code)
+	}
+	waitFor(t, 5*time.Second, func() bool { return len(relay.hub.Stats().Broadcasts) == 0 },
+		"the refused camera's hub to be removed, not left to the broadcast grace")
+}
