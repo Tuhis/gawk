@@ -6,8 +6,11 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 )
@@ -203,5 +206,53 @@ func TestDenyCameraViewerCapEvictsTheSoonestToLapse(t *testing.T) {
 	}
 	if st.Denies(1, 2, now) {
 		t.Fatal("the cap kept the entry that lapses soonest")
+	}
+}
+
+// A denial is the only thing that closes a revoked participant's camera
+// viewer sessions on the other pods, and those sessions are never
+// re-checked. So a write the API server refuses for a moment is tried again
+// rather than dropped (review of #875).
+func TestDenyCameraViewerRetriesATransientFailure(t *testing.T) {
+	old := cameraDenyBackoff
+	cameraDenyBackoff = time.Millisecond
+	t.Cleanup(func() { cameraDenyBackoff = old })
+	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	clock := newFakeClock()
+	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
+	if _, err := a.Claim(context.Background(), "faces", false); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	failures := 2
+	client.PrependReactor("update", "rooms", func(k8stesting.Action) (bool, runtime.Object, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if failures > 0 {
+			failures--
+			return true, nil, apierrors.NewServiceUnavailable("etcd is away")
+		}
+		return false, nil, nil
+	})
+	a.DenyCameraViewer("faces", 1, 4, clock.Now().Add(time.Minute))
+	if st := getRoom(t, client, "faces").Status; !st.Denies(1, 4, clock.Now()) {
+		t.Fatalf("the denial was dropped on a transient failure: %+v", st.CameraDenied)
+	}
+
+	// A denial whose time has passed is not worth another try.
+	mu.Lock()
+	failures = 1 << 30
+	mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.DenyCameraViewer("faces", 1, 5, clock.Now().Add(time.Second))
+	}()
+	time.Sleep(20 * time.Millisecond)
+	clock.Advance(2 * time.Second)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a denial past its time is still being retried")
 	}
 }

@@ -579,6 +579,12 @@ func (s *Store) Addr() string { return s.opts.AdvertiseAddr }
 // soonest goes: it is the one whose loss reopens the least.
 const maxCameraDenials = 256
 
+// The first wait between tries of a refused denial write, doubled up to the
+// max. A var so tests need not wait.
+var cameraDenyBackoff = 250 * time.Millisecond
+
+const cameraDenyBackoffMax = 4 * time.Second
+
 // DenyCameraViewer records that every pod must refuse participant's camera
 // view tickets from home generation until until, and close the camera
 // viewer sessions they hold (R89, docs/93 D22). The write is the
@@ -597,39 +603,55 @@ func (s *Store) DenyCameraViewer(code string, generation int64, participant uint
 	if t := until.Truncate(time.Second); t.Before(until) {
 		until = t.Add(time.Second)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	evicted := 0
-	err := s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
-		now := s.now()
-		entry := rooms.CameraDenial{Generation: generation, Participant: int(participant), Until: metav1.NewTime(until)}
-		kept := st.CameraDenied[:0:0]
-		for _, d := range st.CameraDenied {
-			if d.Generation != generation || !now.Before(d.Until.Time) {
-				continue
-			}
-			if d.Participant == int(participant) {
-				if d.Until.After(entry.Until.Time) {
-					entry.Until = d.Until
+	write := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+			now := s.now()
+			entry := rooms.CameraDenial{Generation: generation, Participant: int(participant), Until: metav1.NewTime(until)}
+			kept := st.CameraDenied[:0:0]
+			for _, d := range st.CameraDenied {
+				if d.Generation != generation || !now.Before(d.Until.Time) {
+					continue
 				}
-				continue
-			}
-			kept = append(kept, d)
-		}
-		kept = append(kept, entry)
-		evicted = 0
-		for len(kept) > maxCameraDenials {
-			soonest := 0
-			for i := range kept {
-				if kept[i].Until.Before(&kept[soonest].Until) {
-					soonest = i
+				if d.Participant == int(participant) {
+					if d.Until.After(entry.Until.Time) {
+						entry.Until = d.Until
+					}
+					continue
 				}
+				kept = append(kept, d)
 			}
-			kept = append(kept[:soonest], kept[soonest+1:]...)
-			evicted++
+			kept = append(kept, entry)
+			evicted = 0
+			for len(kept) > maxCameraDenials {
+				soonest := 0
+				for i := range kept {
+					if kept[i].Until.Before(&kept[soonest].Until) {
+						soonest = i
+					}
+				}
+				kept = append(kept[:soonest], kept[soonest+1:]...)
+				evicted++
+			}
+			st.CameraDenied = kept
+		})
+	}
+	// A denial the API server refuses for a moment is tried again: it is
+	// the only thing that closes this participant's sessions on the other
+	// pods, and nothing re-checks them later. It stops when the write
+	// lands, when this pod is no longer the home or the room is gone (both
+	// end the sessions by themselves), or when the denial's time passes.
+	var err error
+	for wait := cameraDenyBackoff; ; wait = min(2*wait, cameraDenyBackoffMax) {
+		err = write()
+		if err == nil || errors.Is(err, errLost) || errors.Is(err, ErrNotFound) || !s.now().Before(until) {
+			break
 		}
-		st.CameraDenied = kept
-	})
+		s.opts.Log.Warn("camera denial write failed, retrying", "room_key", s.opts.Obfuscate(code), "err", err)
+		time.Sleep(wait)
+	}
 	if err != nil && !errors.Is(err, errLost) && !errors.Is(err, ErrNotFound) {
 		s.opts.Log.Warn("camera denial write failed", "room_key", s.opts.Obfuscate(code), "err", err)
 		return
