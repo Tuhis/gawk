@@ -482,23 +482,39 @@ func (s *Server) CameraConfirm(ctx context.Context, ref roomsrv.CameraRef) error
 	return fmt.Errorf("%w: camera holder answered %d", roomsrv.ErrUnavailable, status)
 }
 
+// cameraEndTries and cameraEndBackoff shape the home's "end" to a camera's
+// holder: the first wait, doubled each time (1 s … 32 s, about a minute in
+// all). The backoff is a var so tests need not wait.
+const cameraEndTries = 7
+
+var cameraEndBackoff = time.Second
+
 // CameraEnd is roomsrv.Options.OnCameraEnd: end a camera with 4014 on the
 // pod that holds it (docs/93 §5.2 step 8). A camera on another pod is told
-// off the caller's path, with one retry; a pod that never hears it ends the
-// camera anyway when the room's lease generation moves, and the hub's own
-// grace is the last line.
+// off the caller's path, and the call is retried with a backoff: when the
+// camera's publisher keeps publishing, this call is the only thing that ends
+// it there. A pod that never hears it ends the camera anyway when the
+// room's lease generation moves or its publisher goes.
 func (s *Server) CameraEnd(ref roomsrv.CameraRef) {
 	if s.cameraLocal(ref.Addr) {
 		s.endCameraLocal(ref)
 		return
 	}
-	rc := s.roomClusterWiring()
-	if rc == nil {
+	if s.roomClusterWiring() == nil {
 		return
 	}
 	body := cameraRPC{Op: cameraOpEnd, Code: ref.Code, Nonce: hex.EncodeToString(ref.Nonce[:]), ID: ref.BroadcastID}
 	go func() {
-		for attempt := 0; attempt < 2; attempt++ {
+		wait := cameraEndBackoff
+		for attempt := 0; attempt < cameraEndTries; attempt++ {
+			if attempt > 0 {
+				time.Sleep(wait)
+				wait *= 2
+			}
+			rc := s.roomClusterWiring()
+			if rc == nil {
+				return
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), cameraRPCTimeout)
 			status, err := rc.camera(ctx, ref.Addr, "/internal/camera", body)
 			cancel()
@@ -506,7 +522,7 @@ func (s *Server) CameraEnd(ref roomsrv.CameraRef) {
 				return
 			}
 			s.log.Warn("camera end not delivered", "room_key", s.broadcastKey(ref.Code),
-				"broadcast_key", s.broadcastKey(ref.BroadcastID), "status", status, "err", err)
+				"broadcast_key", s.broadcastKey(ref.BroadcastID), "attempt", attempt+1, "status", status, "err", err)
 		}
 	}()
 }
@@ -759,8 +775,9 @@ func (s *Server) HandleRoomObserved(cr *rooms.Room, deleted bool) {
 		gen = cr.Status.Lease.Generation
 	}
 	now := s.clock()
-	// The room's own end first (4014), then the participants' revocations
-	// (4000), so a session both would close reads the room's.
+	// The room's own end (4014), then the participants' revocations (4000).
+	// A session both passes match is sent both notices and a browser reads
+	// the later one; either way its camera is gone and it does not redial.
 	n := s.closeCameraViewers(code, cameraViewerEndCode, func(v *cameraViewer) bool {
 		return off || v.epoch < uint64(gen)
 	})

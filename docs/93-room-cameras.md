@@ -505,7 +505,15 @@ that changes it needs a commit touching `gawk-ios/` (`CONTRIBUTING.md`).
    and an ordinary leave must not appear as a ban. The home sends the
    pod that consumed the camera's nonce `POST /internal/camera` with
    `op: end`, naming the camera by its nonce and, once attached, its
-   broadcast ID; on the home's own pod it is a direct call. The
+   broadcast ID; on the home's own pod it is a direct call. A call the
+   holder does not answer is tried again with a backoff, for about a
+   minute (seven tries): when the camera's publisher keeps publishing,
+   nothing else ends it on that pod. A holder out of reach for longer
+   keeps the camera, off every roster and still screened, until its
+   publisher goes or the room's home moves; a sweep that would close
+   that is not built. The same holds for the deny-list write of D22:
+   one the API server refuses is retried until it lands, the room
+   leaves this home, or the denial's time passes. The
    holding pod removes the hub, which closes the camera's viewers and
    its edges with 4014 and deletes its Lease. No ban record is
    written, and nothing passes through moderation. The publisher, if

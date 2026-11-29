@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -558,4 +559,42 @@ func TestCameraViewTicketsAtANonHomePod(t *testing.T) {
 		t.Fatalf("a dial on the edge to a camera that ended closed with %d, want 4014", code)
 	}
 	expectStatus(t, ctx, c.url(sub), f.clientTLS, http.StatusNotFound)
+}
+
+// The home's "end" for a camera another pod holds is the only thing that
+// ends it there when its publisher keeps publishing (a client that ignores
+// its removal): nothing else tells the holder. So a call the holder does not
+// answer is tried again with a backoff, not given up after one retry
+// (review of #875).
+func TestCameraEndIsRetriedUntilTheHolderHearsIt(t *testing.T) {
+	old := cameraEndBackoff
+	cameraEndBackoff = 20 * time.Millisecond
+	t.Cleanup(func() { cameraEndBackoff = old })
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	f := newRoomFleet(t, staticCameraRoomObject(t, "faces", true))
+	f.cameras = true
+	a := f.startRoomPod(t, ctx, "pod-a")
+	b := f.startRoomPod(t, ctx, "pod-b")
+	alice, _ := joinCamera(t, ctx, a.url("/room/faces"), f.clientTLS, "alice")
+	awaitRoomOn(t, "faces", "pod-a", 1, a, b)
+	pub, camID, _ := startCamera(t, ctx, alice, b.url(""), f.clientTLS)
+	defer pub.CloseWithError(0, "")
+
+	// The holder is unreachable for the home's first four "end" calls.
+	wiring := *a.srv.roomCluster.Load()
+	real := wiring.camera
+	var ends atomic.Int32
+	wiring.camera = func(ctx context.Context, addr, path string, body cameraRPC) (int, error) {
+		if body.Op == cameraOpEnd && ends.Add(1) <= 4 {
+			return 0, errors.New("holder away")
+		}
+		return real(ctx, addr, path, body)
+	}
+	a.srv.roomCluster.Store(&wiring)
+
+	// The publisher stays connected: only the home's call can end it.
+	alice.command(t, wire.RoomCommand{Kind: wire.RoomCommandCameraStop})
+	waitFor(t, 10*time.Second, func() bool { return !hubHas(b.hub, camID) },
+		"the camera to end on the pod that holds it once the home's call gets through")
 }
