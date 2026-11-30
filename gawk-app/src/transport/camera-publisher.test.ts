@@ -29,6 +29,8 @@ interface FakeEncoder {
   cb: { onEncoded: (f: unknown) => void; onError: (e: Error) => void };
   encoded: unknown[];
   disposed: number;
+  // Frames inside the browser's encoder that it has not given back.
+  held: number;
 }
 const encoders: FakeEncoder[] = [];
 let configureFail: Error | null = null;
@@ -39,6 +41,7 @@ vi.mock('../media/encoder', () => ({
     cb: FakeEncoder['cb'];
     encoded: unknown[] = [];
     disposed = 0;
+    held = 0;
     constructor(config: FakeEncoder['config'], cb: FakeEncoder['cb']) {
       this.config = config;
       this.cb = cb;
@@ -46,7 +49,7 @@ vi.mock('../media/encoder', () => ({
     }
     async configure() {
       if (configureFail) throw configureFail;
-      return { codec: 'avc1.42E01F', variantLabel: 'fake', acceleration: 'software', ...this.config };
+      return { codec: this.config.codecPreferences[0], variantLabel: 'fake', acceleration: 'software', ...this.config };
     }
     encode(frame: unknown) {
       this.encoded.push(frame);
@@ -58,7 +61,8 @@ vi.mock('../media/encoder', () => ({
   },
 }));
 
-import { CameraPublishError, CameraPublisher, type CameraPublisherGone } from './camera-publisher';
+import { CameraPublishError, CameraPublisher, resetHeldCodecs, type CameraPublisherGone } from './camera-publisher';
+import { DEFAULT_CODEC_PREFERENCES } from '../media/types';
 import { buildPublishUrl } from './broadcaster';
 import {
   CLOSE_CODE_BROADCASTER_STOPPED,
@@ -158,6 +162,7 @@ beforeEach(() => {
   senders.length = 0;
   encoders.length = 0;
   configureFail = null;
+  resetHeldCodecs();
 });
 
 afterEach(() => {
@@ -521,6 +526,112 @@ describe('CameraPublisher', () => {
     fake.die({ closeCode: CLOSE_CODE_SERVER_DRAINING });
     await tick();
     expect(gone[0]).toMatchObject({ kind: 'closed', closeCode: CLOSE_CODE_SERVER_DRAINING, cause: 'dropped' });
+  });
+
+  // docs/93 D31: Firefox's H.264 encoder holds 15–20 frames back whatever
+  // latencyMode says (600 ms to 2 s on a 30 fps camera); its VP8 gives each
+  // frame back at once. Measured, so it is detected, not sniffed.
+  describe('an encoder that holds frames back', () => {
+    const family = (c: string) => c.split('.')[0];
+    async function running() {
+      const fake = fakeWT();
+      connectWebTransport.mockResolvedValue(fake.wt);
+      const pub = publisher();
+      await pub.p.start();
+      pub.p.pushFrame(frame(1280, 720, 0) as unknown as VideoFrame);
+      await tick();
+      return { fake, ...pub };
+    }
+
+    it('is replaced by the next codec family, in the same session', async () => {
+      const { p, fake, gone } = await running();
+      expect(family(encoders[0].config.codecPreferences[0])).toBe('avc1');
+      encoders[0].held = 7;
+      p.pushFrame(frame(1280, 720, 33_334) as unknown as VideoFrame);
+      expect(encoders[0].disposed).toBe(1);
+      const next = frame(1280, 720, 66_667);
+      p.pushFrame(next as unknown as VideoFrame);
+      await tick();
+      expect(encoders).toHaveLength(2);
+      expect(encoders[1].config.codecPreferences).toEqual(DEFAULT_CODEC_PREFERENCES.filter((c) => family(c) !== 'avc1'));
+      expect(encoders[1].encoded).toEqual([next]);
+      expect(connectWebTransport).toHaveBeenCalledTimes(1);
+      expect(fake.close).not.toHaveBeenCalled();
+      expect(gone).toEqual([]);
+      p.close(true);
+    });
+
+    it('is not offered to the next camera on the page', async () => {
+      const first = await running();
+      encoders[0].held = 7;
+      first.p.pushFrame(frame(1280, 720, 33_334) as unknown as VideoFrame);
+      first.p.close(true);
+      const second = await running();
+      expect(family(encoders[encoders.length - 1].config.codecPreferences[0])).toBe('vp09');
+      second.p.close(true);
+    });
+
+    it('holding a few frames is normal: the encoder is kept', async () => {
+      const { p } = await running();
+      encoders[0].held = 6;
+      p.pushFrame(frame(1280, 720, 33_334) as unknown as VideoFrame);
+      expect(encoders[0].disposed).toBe(0);
+      expect(encoders[0].encoded).toHaveLength(2);
+      p.close(true);
+    });
+
+    // VP9 on the same Firefox held only ~4 frames and still took 229 ms a
+    // frame: the latency itself is the rule, over ten frames.
+    const output = (i: number, latencyMs: number) => ({
+      chunk: { type: i === 0 ? 'key' : 'delta', timestamp: i * 33_333, byteLength: 3, copyTo: (d: Uint8Array) => d.set([1, 2, 3]) },
+      meta: i === 0 ? { decoderConfig: { codec: 'avc1.4D4034' } } : undefined,
+      encodeStartMs: 1_000 + i * 33,
+      encodeEndMs: 1_000 + i * 33 + latencyMs,
+    });
+
+    it('that is slow to give frames back is replaced too, from ten frames of evidence', async () => {
+      const { p } = await running();
+      for (let i = 0; i < 9; i++) encoders[0].cb.onEncoded(output(i, 200));
+      p.pushFrame(frame(1280, 720, 33_334) as unknown as VideoFrame);
+      expect(encoders[0].disposed).toBe(0);
+      encoders[0].cb.onEncoded(output(9, 200));
+      p.pushFrame(frame(1280, 720, 66_667) as unknown as VideoFrame);
+      expect(encoders[0].disposed).toBe(1);
+      p.pushFrame(frame(1280, 720, 100_000) as unknown as VideoFrame);
+      await tick();
+      expect(family(encoders[1].config.codecPreferences[0])).toBe('vp09');
+      p.close(true);
+    });
+
+    it('an encoder that gives frames back in time is kept', async () => {
+      const { p } = await running();
+      for (let i = 0; i < 30; i++) encoders[0].cb.onEncoded(output(i, i % 10 === 0 ? 400 : 40));
+      p.pushFrame(frame(1280, 720, 33_334) as unknown as VideoFrame);
+      expect(encoders[0].disposed).toBe(0);
+      p.close(true);
+    });
+
+    it('when every family holds frames back, the last one is kept', async () => {
+      const { p, gone } = await running();
+      let ts = 33_334;
+      const step = async () => {
+        encoders[encoders.length - 1].held = 7;
+        p.pushFrame(frame(1280, 720, ts) as unknown as VideoFrame);
+        ts += 33_334;
+        p.pushFrame(frame(1280, 720, ts) as unknown as VideoFrame);
+        ts += 33_334;
+        await tick();
+      };
+      await step(); // avc1 → vp09
+      await step(); // vp09 → vp8
+      expect(family(encoders[encoders.length - 1].config.codecPreferences[0])).toBe('vp8');
+      const last = encoders.length;
+      await step(); // vp8 is all there is
+      expect(encoders).toHaveLength(last);
+      expect(encoders[last - 1].disposed).toBe(0);
+      expect(gone).toEqual([]);
+      p.close(true);
+    });
   });
 
   it('no codec for the camera ends the session with 4014 and says so', async () => {

@@ -24,6 +24,7 @@ import { readStreamBytes } from '../lib/bytes';
 import { CAMERA_PROFILE, CAMERA_RESOLUTION_RUNG, cameraEncodeConfig, cameraEncodeSize } from '../media/camera';
 import { Encoder, type EncodedFrame, type EncoderConfigured } from '../media/encoder';
 import { FramePreprocessor } from '../media/preprocess';
+import { DEFAULT_CODEC_PREFERENCES } from '../media/types';
 import { buildPublishUrl } from './broadcaster';
 import { bytesToHex, connectWebTransport, DatagramSender, readDatagrams, type ConnectOptions } from './connection';
 import { KeyframeSender } from './keyframe-sender';
@@ -45,6 +46,42 @@ import {
   TYPE_RESUME_TOKEN,
   TYPE_SESSION_CLOSING,
 } from './wire';
+
+// docs/93 D31: an encoder holding more frames than this is buffering on
+// purpose (lookahead), not working through a backlog. 200 ms at 30 fps; a
+// realtime encoder holds one or two.
+export const CAMERA_HOLD_LIMIT = 6;
+// …and one whose median encode latency over the last CAMERA_LATENCY_FRAMES
+// frames is above this is too slow for a face, whatever it holds. Chrome's
+// software H.264 takes 7–14 ms a frame for the camera (docs/93 §9.2).
+export const CAMERA_LATENCY_LIMIT_MS = 150;
+export const CAMERA_LATENCY_FRAMES = 10;
+
+// The codec families found holding frames back on this page (e.g. 'avc1'):
+// later cameras do not offer them again. Per page, never stored: a browser
+// update may fix its encoder.
+const heldFamilies = new Set<string>();
+
+const codecFamily = (codec: string) => codec.split('.')[0];
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[sorted.length >> 1];
+}
+
+// The camera's codec list with the families that held frames left out, but
+// never empty: when every family held frames, the last one stays.
+function cameraCodecPreferences(all: readonly string[]): string[] {
+  const kept = all.filter((c) => !heldFamilies.has(codecFamily(c)));
+  if (kept.length > 0) return kept;
+  const last = codecFamily(all[all.length - 1]);
+  return all.filter((c) => codecFamily(c) === last);
+}
+
+// For tests: forget what this page learned.
+export function resetHeldCodecs(): void {
+  heldFamilies.clear();
+}
 
 export interface CameraPublisherOptions {
   serverUrl: string;
@@ -135,6 +172,10 @@ export class CameraPublisher implements CameraPublisherLike {
   // another value was negotiated for the old track and is discarded.
   private trackEpoch = 0;
   private encoderDims: { width: number; height: number } | null = null;
+  // The codec the running encoder negotiated, and its last frames' encode
+  // latencies (ms), newest last.
+  private encoderCodec: string | null = null;
+  private latencies: number[] = [];
 
   private closed = false;
   // close(true) was asked for: every close from then on, including a dial
@@ -319,6 +360,30 @@ export class CameraPublisher implements CameraPublisherLike {
     }
     this.encoder.encode(processed);
     processed.close();
+    this.dropIfHolding();
+  }
+
+  // An encoder that holds frames back adds their age to every face (D31):
+  // the next frame starts a new one without its codec family, in the same
+  // session, as a size change does. The last family is kept whatever it does.
+  private dropIfHolding(): void {
+    const enc = this.encoder;
+    if (!enc || this.encoderCodec === null) return;
+    const held = enc.held;
+    const slow = this.latencies.length >= CAMERA_LATENCY_FRAMES ? median(this.latencies) : 0;
+    if (held <= CAMERA_HOLD_LIMIT && slow <= CAMERA_LATENCY_LIMIT_MS) return;
+    const family = codecFamily(this.encoderCodec);
+    const offered = cameraCodecPreferences(DEFAULT_CODEC_PREFERENCES);
+    if (offered.every((c) => codecFamily(c) === family)) return;
+    heldFamilies.add(family);
+    log.info(
+      `Camera encoder reset: ${this.encoderCodec} held ${held} frames back, median encode ${Math.round(slow)} ms; trying without ${family}.`,
+    );
+    enc.dispose();
+    this.encoder = null;
+    this.encoderDims = null;
+    this.encoderCodec = null;
+    this.latencies = [];
   }
 
   trackChanged(): void {
@@ -348,7 +413,8 @@ export class CameraPublisher implements CameraPublisherLike {
   private initEncoder(firstFrame: VideoFrame): void {
     this.encoderIniting = true;
     const epoch = this.trackEpoch;
-    const config = cameraEncodeConfig(firstFrame.displayWidth, firstFrame.displayHeight);
+    const profile = cameraEncodeConfig(firstFrame.displayWidth, firstFrame.displayHeight);
+    const config = { ...profile, codecPreferences: cameraCodecPreferences(profile.codecPreferences) };
     const enc = new Encoder(config, {
       onEncoded: (encoded) => this.handleEncoded(encoded),
       onError: (e) => this.failEncoder(e),
@@ -370,6 +436,8 @@ export class CameraPublisher implements CameraPublisherLike {
           return;
         }
         this.encoder = enc;
+        this.encoderCodec = chosen.codec;
+        this.latencies = [];
         this.encoderDims = { width: config.width, height: config.height };
         this.encoderIniting = false;
         this.cb.onEncoderConfigured?.(chosen);
@@ -394,6 +462,8 @@ export class CameraPublisher implements CameraPublisherLike {
 
   private handleEncoded(encoded: EncodedFrame): void {
     if (this.closed || !this.sender) return;
+    this.latencies.push(encoded.encodeEndMs - encoded.encodeStartMs);
+    if (this.latencies.length > CAMERA_LATENCY_FRAMES) this.latencies.shift();
     const chunk = encoded.chunk;
     if (chunk.type === 'key') this.gop++;
 
