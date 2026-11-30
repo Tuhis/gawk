@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.44.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.44.0...gawk-server/v0.44.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **relay:** don't lose a PoP Pair issued while its link is dialling ([#882](https://github.com/Tuhis/gawk/issues/882)) ([14178df](https://github.com/Tuhis/gawk/commit/14178df231fb70736a5c2dfe06f0043ae7bcf8ab))
+* **relay:** retire a lingered-out edge pull atomically with its hub ([#877](https://github.com/Tuhis/gawk/issues/877)) ([ebf1d35](https://github.com/Tuhis/gawk/commit/ebf1d3569e3e1f409a89445f4386ee3149b52078))
+
 ## [0.44.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.43.0...gawk-server/v0.44.0) (2026-11-29)
 
 
