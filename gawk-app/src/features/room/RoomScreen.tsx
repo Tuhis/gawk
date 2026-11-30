@@ -121,6 +121,8 @@ import { PageDots, PhonePeoplePage, PhoneSpeaker } from './stage/PhoneCall';
 import { usePageSwipe, usePhoneCall } from './stage/phonePages';
 import { StagePeople } from './stage/StagePeople';
 import {
+  COLUMN_BOTTOM_PX,
+  GUTTER_BUBBLE_SIZES,
   GUTTER_PX,
   PHONE_THUMB_FACE_PX,
   THUMB_HEIGHT_PX,
@@ -129,6 +131,7 @@ import {
   callBarLifted,
   columnCapacity,
   faceMenuHasParts,
+  focusBubbleSizes,
   type StagePerson,
 } from './stage/stagePeople';
 import stageStyles from './stage/stage.module.css';
@@ -511,6 +514,8 @@ export function RoomView({
   // holds what fits the window's height.
   const gutter = capable && call.layout === 'all' && call.placement.column.length > 0;
   const rootSize = useElementSize(rootRef, capable);
+  // D27: Focus's bubbles grow a little with the window; the gutter's are fixed.
+  const bubbleSizes = call.layout === 'focus' ? focusBubbleSizes(rootSize.height) : GUTTER_BUBBLE_SIZES;
   // Dragging the thumbnails to the left puts the faces on the right.
   const thumbDrag = useEdgeDrag({
     enabled: capable && !narrow && call.layout === 'focus',
@@ -1181,14 +1186,17 @@ export function RoomView({
           focus={call.layout === 'focus'}
           side={call.side}
           panel={sideOpen && !narrow}
-          chromeHidden={!showChrome}
-          capacity={call.layout === 'tiles' ? Number.POSITIVE_INFINITY : columnCapacity(rootSize.height, call.layout === 'focus')}
+          capacity={call.layout === 'tiles' ? Number.POSITIVE_INFINITY : columnCapacity(rootSize.height, call.layout === 'focus', bubbleSizes)}
+          sizes={bubbleSizes}
+          spots={call.focusSpots}
+          thumbs={call.layout === 'focus' ? Math.max(0, shown.length - 1) : 0}
+          bottomBand={barLifted ? LIFTED_CHROME_BOTTOM.rem * rootFontPx() + LIFTED_CHROME_BOTTOM.px : COLUMN_BOTTOM_PX}
+          onSpot={(person, spot) => call.setSpot('focus', person, spot)}
           isSpeaking={call.isSpeaking}
           canPlay={call.canPlay}
           hasMenu={(person) => faceMenuHasParts(call.menuParts(person))}
           onMenu={openFaceMenu}
           onMore={() => setPanelOpen(true)}
-          onSide={call.setSide}
         />
       )}
 
@@ -1590,6 +1598,7 @@ export function RoomView({
           actions={voice.actions}
           onToggleHidden={() => call.toggleHidden(faceMenuPerson)}
           onToggleDocked={call.toggleDocked}
+          onBack={(home) => call.setSpot(home === 'column' ? 'focus' : 'tile', faceMenuPerson, null)}
           onClose={closeFaceMenu}
         />
       )}

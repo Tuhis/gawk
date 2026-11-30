@@ -1,7 +1,8 @@
 /* R89 (docs/93 §5.5, §5.6): the call's faces, its bar and its join card, in
    the room view's language (room.module.css, voice.module.css). The sizes the
    design names — 84 and 136 px bubbles, the 170 px gutter — live in
-   stagePeople.ts and reach here as custom properties. */
+   stagePeople.ts and reach here as custom properties. Focus's grow with the
+   stage (D27). */
 
 /* ── The people who are not riding a stream ── */
 .people {
@@ -41,16 +42,11 @@
   align-items: center;
   justify-content: center;
   gap: var(--column-gap);
-  translate: var(--drag-x, 0px) 0;
 }
 
 .people[data-shape='bubbles'][data-side='right'] .list {
   left: auto;
   right: 1.5rem;
-}
-
-.list[data-dragging='true'] {
-  cursor: grabbing;
 }
 
 .face {
@@ -84,14 +80,69 @@
   height: var(--face, 72px);
 }
 
-/* Idle: in Focus, where the bubbles float over the stream, they fade with
-   the rest of the chrome, and the current speaker's stays (data-keep). The
-   Grid and Fit gutter covers no stream, so StagePeople never sets this
-   there. */
-.people[data-chrome='hidden'] .face:not([data-keep='true']),
-.people[data-chrome='hidden'] .more {
-  opacity: 0;
+/* CM10 (D28): every face of the list sits in a wrapper. Outside Focus it
+   takes no part in the layout; in Focus the list covers the stage and each
+   wrapper is placed where the column or a drag put it. While it is dragged
+   it follows the pointer. Faces never fade when the pointer rests (D30). */
+.drag {
+  display: contents;
+}
+
+/* As specific as the side rule above, and later, so it wins on the right
+   too: the faces' boxes are in stage coordinates. */
+.people[data-shape='bubbles'][data-free='true'] .list {
+  inset: 0;
+  width: auto;
+  display: block;
+  translate: none;
+}
+
+.drag[data-free='true'] {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   pointer-events: none;
+  touch-action: none;
+  translate: var(--drag-dx, 0px) var(--drag-dy, 0px);
+}
+
+.drag[data-free='true'] > .face {
+  cursor: grab;
+}
+
+.drag[data-dragging='true'] {
+  z-index: 1;
+}
+
+.drag[data-dragging='true'] > .face,
+.drag[data-dragging='true'] button.picture {
+  cursor: grabbing;
+}
+
+/* A streamer's face on their tile (TileFace.tsx): at its spot in the tile's
+   face area (room.module.css' .tileFace), --fx and --fy from 0 to 1. */
+.tileSpot {
+  position: absolute;
+  left: calc(var(--fx, 0) * (100% - var(--face)));
+  top: calc(var(--fy, 1) * (100% - var(--face)));
+  width: var(--face);
+  height: var(--face);
+  translate: var(--drag-dx, 0px) var(--drag-dy, 0px);
+}
+
+.tileSpot[data-movable='true'] {
+  touch-action: none;
+}
+
+.tileSpot[data-movable='true'] > .face,
+.tileSpot[data-movable='true'] button.picture {
+  cursor: grab;
+}
+
+.tileSpot[data-dragging='true'] > .face,
+.tileSpot[data-dragging='true'] button.picture {
+  cursor: grabbing;
 }
 
 .picture {
@@ -156,7 +207,7 @@ button.picture:focus-visible {
 }
 
 .face[data-kind='corner'] .initial {
-  font-size: 1.1rem;
+  font-size: calc(var(--face, 72px) * 0.3);
 }
 
 .video {

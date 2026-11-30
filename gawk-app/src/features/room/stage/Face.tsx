@@ -31,8 +31,6 @@ interface Props {
   screen?: boolean;
   // Whether their camera may play here at all.
   video: boolean;
-  // Stays when the chrome fades (Focus: the current speaker).
-  keep?: boolean;
   // Opens the face's menu. Absent ⇒ the face has none and is not a control.
   // With it the face is a button everywhere, a Focus thumbnail's corner
   // included, so a keyboard user reaches every face's menu the same way.
@@ -40,7 +38,7 @@ interface Props {
   style?: CSSProperties;
 }
 
-export function Face({ person, kind, speaking, large = false, screen = false, video, keep = false, onMenu, style }: Props) {
+export function Face({ person, kind, speaking, large = false, screen = false, video, onMenu, style }: Props) {
   const facesOff = useRoomCameraContext()?.facesOff ?? false;
   const plays = person.camera && video && !facesOff && person.participantId !== null;
   const muted = person.voice?.muted ?? false;
@@ -78,7 +76,6 @@ export function Face({ person, kind, speaking, large = false, screen = false, vi
       data-speaking={speaking ? 'true' : 'false'}
       data-large={large ? 'true' : undefined}
       data-video={plays ? 'true' : 'false'}
-      data-keep={keep ? 'true' : undefined}
       onContextMenu={onMenu ? openAt : undefined}
     >
       {onMenu ? (

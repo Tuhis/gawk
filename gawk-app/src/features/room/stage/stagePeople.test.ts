@@ -18,6 +18,10 @@ import {
   callBarLifted,
   cameraBudget,
   columnCapacity,
+  focusBubbleSizes,
+  GUTTER_BUBBLE_SIZES,
+  tileFaceCss,
+  tileFacePx,
   currentSpeaker,
   phonePeople,
   phoneTileCapacity,
@@ -239,6 +243,29 @@ describe('the sizes §5.5 names', () => {
     expect(TILE_FACE_PX).toBe(72);
     expect(GUTTER_PX).toBe(170);
     expect(TOUCH_TARGET_PX).toBe(44);
+  });
+
+  // D27: faces grow with the screen, within bounds, never absurdly small or
+  // large.
+  it('a face on a tile is a fifth of the tile’s shorter side, from 72 to 144 px', () => {
+    expect(tileFacePx(540, 304)).toBe(72);
+    expect(tileFacePx(900, 500)).toBe(100);
+    expect(tileFacePx(1900, 1000)).toBe(144);
+    expect(tileFacePx(100, 100)).toBe(72);
+    expect(tileFaceCss()).toBe('clamp(72px, 20cqmin, 144px)');
+  });
+
+  it('Focus’s bubbles grow a little with the stage: 84 to 112 px, the speaker’s 136 to 184 px', () => {
+    expect(focusBubbleSizes(0)).toEqual({ bubble: 84, speaker: 136 });
+    expect(focusBubbleSizes(800)).toEqual({ bubble: 84, speaker: 136 });
+    expect(focusBubbleSizes(1100)).toEqual({ bubble: 99, speaker: 165 });
+    expect(focusBubbleSizes(2160)).toEqual({ bubble: 112, speaker: 184 });
+    expect(GUTTER_BUBBLE_SIZES).toEqual({ bubble: 84, speaker: 136 });
+  });
+
+  it('a column of larger bubbles holds fewer', () => {
+    const big = focusBubbleSizes(2160);
+    expect(columnCapacity(2160, true, big)).toBeLessThan(columnCapacity(2160, true));
   });
 });
 

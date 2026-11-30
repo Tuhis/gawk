@@ -23,9 +23,18 @@ import { mergeVoiceRoster, type VoiceRosterRow } from '../voice/voiceRoster';
 export const BUBBLE_PX = 84;
 export const SPEAKER_BUBBLE_PX = 136;
 // A streamer's face on their own tile (Grid, Fit) and on their thumbnail's
-// corner (Focus).
+// corner (Focus). On a tile it grows with the tile (D27): a share of the
+// tile's shorter side, never under the first number nor over the second.
 export const TILE_FACE_PX = 72;
+export const TILE_FACE_MAX_PX = 144;
+export const TILE_FACE_SHARE = 0.2;
 export const THUMB_FACE_PX = 52;
+// Focus's bubbles grow a little with the stage's height (D27), from the
+// sizes above up to these.
+export const BUBBLE_MAX_PX = 112;
+export const SPEAKER_BUBBLE_MAX_PX = 184;
+export const BUBBLE_SHARE = 0.09;
+export const SPEAKER_BUBBLE_SHARE = 0.15;
 // The gutter Grid and Fit reserve so no face covers a stream.
 export const GUTTER_PX = 170;
 // A Focus thumbnail.
@@ -36,6 +45,39 @@ export const COLUMN_GAP_PX = 22;
 // The header and footer bands a column stays clear of.
 export const COLUMN_TOP_PX = 72;
 export const COLUMN_BOTTOM_PX = 96;
+
+// What a face on a tile measures, as CSS for the tile's own size (the tile is
+// a size container): the stylesheet resolves it, the drag measures it.
+export function tileFaceCss(): string {
+  return `clamp(${TILE_FACE_PX}px, ${TILE_FACE_SHARE * 100}cqmin, ${TILE_FACE_MAX_PX}px)`;
+}
+
+// The same rule in px, for a tile of that size.
+export function tileFacePx(widthPx: number, heightPx: number): number {
+  return clampPx(Math.min(widthPx, heightPx) * TILE_FACE_SHARE, TILE_FACE_PX, TILE_FACE_MAX_PX);
+}
+
+export interface BubbleSizes {
+  bubble: number;
+  speaker: number;
+}
+
+// Focus's bubble and speaker sizes for a stage of that height. Unknown height
+// (0) gets the smallest.
+export function focusBubbleSizes(heightPx: number): BubbleSizes {
+  const h = heightPx > 0 ? heightPx : 0;
+  return {
+    bubble: clampPx(h * BUBBLE_SHARE, BUBBLE_PX, BUBBLE_MAX_PX),
+    speaker: clampPx(h * SPEAKER_BUBBLE_SHARE, SPEAKER_BUBBLE_PX, SPEAKER_BUBBLE_MAX_PX),
+  };
+}
+
+// Grid and Fit's gutter keeps the design's sizes: it is a fixed width.
+export const GUTTER_BUBBLE_SIZES: BubbleSizes = { bubble: BUBBLE_PX, speaker: SPEAKER_BUBBLE_PX };
+
+function clampPx(v: number, min: number, max: number): number {
+  return Math.round(Math.min(max, Math.max(min, v)));
+}
 
 // ---- Phones (CM6, OD12, OD23) ----------------------------------------------
 
@@ -265,11 +307,17 @@ export interface FaceMenuParts {
   cameraHidden: boolean | null;
   // Grid and Fit: whether the streamers' faces are docked; null elsewhere.
   docked: boolean | null;
+  // The face was dragged away from its default place (D28, D29): where
+  // "Back to …" returns it. Null while it is there.
+  moved: FaceHome | null;
 }
+
+// A dragged face's default place: the Focus column, or its tile's corner.
+export type FaceHome = 'column' | 'corner';
 
 // A face with nothing to offer has no menu and is not a control.
 export function faceMenuHasParts(parts: FaceMenuParts): boolean {
-  return parts.volume || parts.cameraHidden !== null || parts.docked !== null;
+  return parts.volume || parts.cameraHidden !== null || parts.docked !== null || parts.moved !== null;
 }
 
 // ---- Overflow ---------------------------------------------------------------
@@ -277,10 +325,10 @@ export function faceMenuHasParts(parts: FaceMenuParts): boolean {
 // How many bubbles a column of the given height holds. `enlarge`: Focus,
 // where one bubble may be the speaker's larger one. Unknown height (0, as in
 // jsdom) holds everyone.
-export function columnCapacity(heightPx: number, enlarge: boolean): number {
+export function columnCapacity(heightPx: number, enlarge: boolean, sizes: BubbleSizes = GUTTER_BUBBLE_SIZES): number {
   if (!(heightPx > 0)) return Number.POSITIVE_INFINITY;
-  const room = heightPx - COLUMN_TOP_PX - COLUMN_BOTTOM_PX - (enlarge ? SPEAKER_BUBBLE_PX - BUBBLE_PX : 0);
-  return Math.max(1, Math.floor((room + COLUMN_GAP_PX) / (BUBBLE_PX + COLUMN_GAP_PX)));
+  const room = heightPx - COLUMN_TOP_PX - COLUMN_BOTTOM_PX - (enlarge ? sizes.speaker - sizes.bubble : 0);
+  return Math.max(1, Math.floor((room + COLUMN_GAP_PX) / (sizes.bubble + COLUMN_GAP_PX)));
 }
 
 // How many tiles the phone's people page holds at the given height.

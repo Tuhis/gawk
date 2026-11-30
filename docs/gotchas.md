@@ -712,6 +712,16 @@ Add to it when a new gotcha lands in `docs/`.
 
 **Frontend UI**
 
+- **Capture a small draggable on `pointerdown`, not after the drag
+  threshold.** A fast drag leaves a 72 px face before the first
+  `pointermove` arrives, so that move targets whatever is under it and the
+  drag never starts. jsdom fires every event at the element it is given and
+  hides this. ([docs/93](93-room-cameras.md) D28, CM10)
+- **Chrome delivers nothing to a pointer-capture target with
+  `pointer-events: none`.** A Focus face sits in a wrapper as large as the
+  speaker's bubble that takes no events itself, so the stream under its
+  corners stays clickable; capture goes on the pressed element, and the
+  events still bubble to the wrapper's handlers. ([docs/93](93-room-cameras.md) D28, CM10)
 - **A modal overlay must be portalled to `<body>`, never mounted where it is
   triggered.** `position: fixed` resolves against the nearest ancestor with a
   `transform`, `filter`, `backdrop-filter`, `perspective`, `contain` or

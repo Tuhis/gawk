@@ -4,22 +4,31 @@
 // who they are, so the change between the shapes moves the same elements —
 // a face keeps its media session through it — and is the one animated moment
 // of the layout.
+//
+// In Focus each bubble can be dragged anywhere on the stage (CM10, D28): it
+// leaves the column and sits where it was let go, snapped to an edge near
+// one, and never on another face, the column or the thumbnails
+// (faceSpots.ts' resolver). Nothing here fades when the pointer rests (D30).
 
-import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import styles from './stage.module.css';
 import { moreFacesLabel } from '../camera/cameraCopy';
+import { useElementSize } from '../../../lib/useElementSize';
 import { Face, type FaceMenuOpener } from './Face';
-import type { FacesSide } from './facePrefs';
+import type { FacesSide, NamedSpot } from './facePrefs';
+import { COLUMN_SIDE_PX, columnSlots, focusGeometry, resolveSpots, snapSpot, type Rect, type Spot } from './faceSpots';
 import {
-  BUBBLE_PX,
   COLUMN_GAP_PX,
-  SPEAKER_BUBBLE_PX,
+  COLUMN_TOP_PX,
+  THUMB_HEIGHT_PX,
+  THUMB_WIDTH_PX,
   currentSpeaker,
   splitOverflow,
+  type BubbleSizes,
   type ColumnFace,
   type StagePerson,
 } from './stagePeople';
-import { useEdgeDrag } from './useEdgeDrag';
+import { useFaceDrag, type DropBox } from './useFaceDrag';
 
 export type PeopleShape = 'tiles' | 'bubbles';
 
@@ -69,15 +78,22 @@ function useShapeChange(ref: RefObject<HTMLElement | null>, shape: PeopleShape):
 interface Props {
   faces: ColumnFace[];
   shape: PeopleShape;
-  // Focus: the speaker's bubble is the large one and stays when the chrome
-  // fades, and the column can be dragged to the other edge.
+  // Focus: the speaker's bubble is the large one, and every bubble can be
+  // dragged anywhere on the stage.
   focus: boolean;
   side: FacesSide;
   // A side panel holds the right-hand column; the stage gave it the room.
   panel: boolean;
-  chromeHidden: boolean;
   // How many places the column has (stagePeople.ts' columnCapacity).
   capacity: number;
+  // The bubbles' sizes: Focus's grow with the stage (D27).
+  sizes: BubbleSizes;
+  // Focus: where dragged faces sit (by nickname, in the order placed), the
+  // thumbnails beside the stream and the bottom band the call bar may lift.
+  spots: readonly NamedSpot[];
+  thumbs: number;
+  bottomBand: number;
+  onSpot: (person: StagePerson, spot: Spot) => void;
   isSpeaking: (person: StagePerson) => boolean;
   // Their camera may play: not hidden "for you".
   canPlay: (person: StagePerson) => boolean;
@@ -85,8 +101,28 @@ interface Props {
   onMenu: FaceMenuOpener;
   // The "+N" bubble opens the People panel.
   onMore: () => void;
-  onSide: (side: FacesSide) => void;
 }
+
+// Every face sits in one of these, in every shape, so a face that is dragged
+// out of the column (or a layout switch) moves its element instead of
+// remounting it and its camera. Outside Focus the stylesheet makes it
+// layout-transparent (display: contents) and the drag is off.
+function DragFace({ enabled, onDrop, box, children }: { enabled: boolean; onDrop: (box: DropBox) => void; box?: Rect; children: ReactNode }) {
+  const drag = useFaceDrag({ enabled, onDrop });
+  return (
+    <div
+      className={styles.drag}
+      data-testid="face-drag"
+      data-free={box ? 'true' : undefined}
+      style={box ? { left: box.x, top: box.y, width: box.w, height: box.h } : undefined}
+      {...drag}
+    >
+      {children}
+    </div>
+  );
+}
+
+const MORE = '+more';
 
 export function StagePeople({
   faces,
@@ -94,70 +130,161 @@ export function StagePeople({
   focus,
   side,
   panel,
-  chromeHidden,
   capacity,
+  sizes,
+  spots,
+  thumbs,
+  bottomBand,
+  onSpot,
   isSpeaking,
   canPlay,
   hasMenu,
   onMenu,
   onMore,
-  onSide,
 }: Props) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   useShapeChange(listRef, shape);
   const bubbles = shape === 'bubbles';
-  const drag = useEdgeDrag({ enabled: bubbles && focus, cssVar: '--drag-x', onDrop: onSide });
+  const free = bubbles && focus;
+  // Measured only while the root is drawn: the hook reads the ref when it is
+  // enabled, so a root that mounts later (an empty column first) is observed.
+  const size = useElementSize(rootRef, free && faces.length > 0);
 
   const speaks = (f: ColumnFace) => isSpeaking(f.person);
-  const { visible, hidden } = splitOverflow(faces, capacity, speaks);
-  const speaker = bubbles && focus ? currentSpeaker(visible, speaks) : null;
+  // Focus: who was dragged out of the column, in the order they were placed.
+  // A spot is by name, and a native Mumble user can share a gawk nickname:
+  // the first face with that name takes the spot, any other stays in the
+  // column.
+  const byKey = new Map<string, ColumnFace>();
+  for (const f of faces) if (!byKey.has(f.person.name)) byKey.set(f.person.name, f);
+  const wanted = free ? spots.filter((s) => byKey.has(s.name)) : [];
+  const wantedFaces = new Set(wanted.map((s) => byKey.get(s.name)));
+  const inColumn = faces.filter((f) => !wantedFaces.has(f));
+  const firstSplit = splitOverflow(inColumn, capacity, speaks);
+  const places = firstSplit.visible.length + (firstSplit.hidden.length > 0 ? 1 : 0);
+  const geometry = useMemo(
+    () =>
+      focusGeometry({
+        width: size.width,
+        height: size.height,
+        bubble: sizes.bubble,
+        speaker: sizes.speaker,
+        side,
+        columnPlaces: places,
+        thumbs,
+        thumbWidth: THUMB_WIDTH_PX,
+        thumbHeight: THUMB_HEIGHT_PX,
+        topBand: COLUMN_TOP_PX,
+        bottomBand,
+        columnGap: COLUMN_GAP_PX,
+      }),
+    [size.width, size.height, sizes.bubble, sizes.speaker, side, places, thumbs, bottomBand],
+  );
+  const spotsKey = wanted.map((s) => `${s.name}:${s.x}:${s.y}`).join('|');
+  const resolved = useMemo(
+    () =>
+      resolveSpots(
+        wanted.map((s) => ({ key: s.name, spot: s })),
+        geometry.box,
+        geometry.area,
+        [geometry.column, geometry.thumbs].filter((r): r is Rect => r !== null),
+      ),
+    // wanted is rebuilt every render; its content is spotsKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [spotsKey, geometry],
+  );
+  // A face with no room left on the stage stands in the column for now.
+  const placed: { face: ColumnFace; box: Rect }[] = [];
+  const homeless: ColumnFace[] = [];
+  for (const s of wanted) {
+    const f = byKey.get(s.name)!;
+    const box = resolved.get(s.name) ?? null;
+    if (box) placed.push({ face: f, box });
+    else homeless.push(f);
+  }
+  const { visible, hidden } = homeless.length > 0 ? splitOverflow([...inColumn, ...homeless], capacity, speaks) : firstSplit;
+  const speaker = free ? currentSpeaker([...placed.map((p) => p.face), ...visible], speaks) : null;
   const cols = Math.max(1, Math.ceil(Math.sqrt(visible.length + (hidden.length > 0 ? 1 : 0))));
+  // Focus: the column's places, by who is in each (the "+N" last).
+  const slots = new Map<string, Rect>();
+  if (free) {
+    const order = [...visible.map((f) => f.person.key), ...(hidden.length > 0 ? [MORE] : [])];
+    const heights = order.map((k) => (k === speaker?.person.key ? sizes.speaker : sizes.bubble));
+    const x = side === 'left' ? COLUMN_SIDE_PX : size.width - COLUMN_SIDE_PX - sizes.speaker;
+    columnSlots(heights, x, sizes.speaker, size.height, COLUMN_GAP_PX).forEach((r, i) => slots.set(order[i], r));
+  }
+
+  // A face let go: its box's top left, from the centre of what was dragged
+  // (a column bubble is smaller than a placed face's box), relative to the
+  // stage, snapped into the area.
+  const dropAt = (person: StagePerson) => (box: DropBox) => {
+    const root = rootRef.current?.getBoundingClientRect();
+    const cx = box.left + box.width / 2 - (root?.left ?? 0);
+    const cy = box.top + box.height / 2 - (root?.top ?? 0);
+    onSpot(person, snapSpot(cx - geometry.box.w / 2, cy - geometry.box.w / 2, geometry.box, geometry.area));
+  };
+
+  const face = ({ person, screen }: ColumnFace) => (
+    <Face
+      key={person.key}
+      person={person}
+      kind={bubbles ? 'bubble' : 'tile'}
+      speaking={isSpeaking(person)}
+      large={speaker?.person.key === person.key}
+      screen={screen}
+      video={canPlay(person)}
+      onMenu={hasMenu(person) ? onMenu : undefined}
+    />
+  );
 
   if (faces.length === 0) return null;
   return (
     <div
+      ref={rootRef}
       className={styles.people}
       data-testid="stage-people"
       data-shape={shape}
-      data-side={bubbles && focus ? side : 'left'}
+      data-side={free ? side : 'left'}
+      data-free={free ? 'true' : undefined}
       data-panel={panel ? 'true' : 'false'}
-      // Idle fades what floats over a stream: the Focus column. The Grid and
-      // Fit gutter covers no stream, and neither do tiles (docs/93 §5.5).
-      data-chrome={chromeHidden && bubbles && focus ? 'hidden' : undefined}
       style={
         {
-          '--bubble': `${BUBBLE_PX}px`,
-          '--speaker-bubble': `${SPEAKER_BUBBLE_PX}px`,
+          '--bubble': `${sizes.bubble}px`,
+          '--speaker-bubble': `${sizes.speaker}px`,
           '--column-gap': `${COLUMN_GAP_PX}px`,
           '--cols': cols,
         } as CSSProperties
       }
     >
-      <div ref={listRef} className={styles.list} role="group" aria-label="In the call" {...drag}>
-        {visible.map(({ person, screen }) => (
-          <Face
-            key={person.key}
-            person={person}
-            kind={bubbles ? 'bubble' : 'tile'}
-            speaking={isSpeaking(person)}
-            large={speaker?.person.key === person.key}
-            keep={speaker?.person.key === person.key}
-            screen={screen}
-            video={canPlay(person)}
-            onMenu={hasMenu(person) ? onMenu : undefined}
-          />
-        ))}
+      <div ref={listRef} className={styles.list} role="group" aria-label="In the call">
+        {[
+          // One array, so a face moving between the column and its own spot
+          // keeps its element (keys are per array).
+          ...visible.map((f) => (
+            <DragFace key={f.person.key} enabled={free} onDrop={dropAt(f.person)} box={free ? slots.get(f.person.key) : undefined}>
+              {face(f)}
+            </DragFace>
+          )),
+          ...placed.map(({ face: f, box }) => (
+            <DragFace key={f.person.key} enabled onDrop={dropAt(f.person)} box={{ ...box, h: box.w }}>
+              {face(f)}
+            </DragFace>
+          )),
+        ]}
         {hidden.length > 0 && (
-          <button
-            type="button"
-            className={styles.more}
-            data-testid="face-more"
-            data-kind={bubbles ? 'bubble' : 'tile'}
-            aria-label={moreFacesLabel(hidden.length)}
-            onClick={onMore}
-          >
-            +{hidden.length}
-          </button>
+          <DragFace enabled={false} onDrop={() => {}} box={free ? slots.get(MORE) : undefined}>
+            <button
+              type="button"
+              className={styles.more}
+              data-testid="face-more"
+              data-kind={bubbles ? 'bubble' : 'tile'}
+              aria-label={moreFacesLabel(hidden.length)}
+              onClick={onMore}
+            >
+              +{hidden.length}
+            </button>
+          </DragFace>
         )}
       </div>
     </div>

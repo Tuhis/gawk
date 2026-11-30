@@ -10,6 +10,9 @@ import {
   saveFacesDocked,
   saveFacesSide,
   saveHiddenCameras,
+  loadFaceSpots,
+  saveFaceSpots,
+  withSpot,
 } from './facePrefs';
 
 beforeEach(() => localStorage.clear());
@@ -61,5 +64,52 @@ describe('face preferences', () => {
     expect(loadHiddenCameras('ab2cd3')).toEqual([]);
     localStorage.setItem('gawk:room-hidden-cameras', JSON.stringify([{ code: 'ab2cd3', names: 'alice' }, 7, null]));
     expect(loadHiddenCameras('ab2cd3')).toEqual([]);
+  });
+
+  // CM10 (D28, D29): where dragged faces sit.
+  describe('dragged faces', () => {
+    it('are remembered per room, by nickname, apart for Focus and for tiles', () => {
+      expect(loadFaceSpots('focus', 'ab2cd3')).toEqual([]);
+      saveFaceSpots('focus', 'ab2cd3', [{ name: 'Aino', x: 0.5, y: 0.25 }]);
+      saveFaceSpots('tile', 'ab2cd3', [{ name: 'Mika', x: 1, y: 0 }]);
+      expect(loadFaceSpots('focus', 'ab2cd3')).toEqual([{ name: 'Aino', x: 0.5, y: 0.25 }]);
+      expect(loadFaceSpots('tile', 'ab2cd3')).toEqual([{ name: 'Mika', x: 1, y: 0 }]);
+      expect(loadFaceSpots('focus', 'zz9zz9')).toEqual([]);
+      expect(loadFaceSpots('focus', '')).toEqual([]);
+    });
+
+    it('a room with no spot left is forgotten', () => {
+      saveFaceSpots('focus', 'ab2cd3', [{ name: 'Aino', x: 0.5, y: 0.25 }]);
+      saveFaceSpots('focus', 'ab2cd3', []);
+      expect(localStorage.getItem('gawk:room-face-spots')).toBeNull();
+    });
+
+    it(`keeps the ${MAX_HIDDEN_CAMERA_ROOMS} most recently changed rooms`, () => {
+      for (let i = 0; i <= MAX_HIDDEN_CAMERA_ROOMS; i++) saveFaceSpots('tile', `room${i}`, [{ name: 'A', x: 0, y: 0 }]);
+      expect(loadFaceSpots('tile', 'room0')).toEqual([]);
+      expect(loadFaceSpots('tile', `room${MAX_HIDDEN_CAMERA_ROOMS}`)).toHaveLength(1);
+    });
+
+    it('anything malformed reads as nothing remembered; a bad entry is skipped', () => {
+      localStorage.setItem('gawk:room-face-spots', '{nope');
+      expect(loadFaceSpots('focus', 'ab2cd3')).toEqual([]);
+      localStorage.setItem(
+        'gawk:room-face-spots',
+        JSON.stringify([{ code: 'ab2cd3', spots: [{ name: 'A', x: 2, y: 0 }, { name: '', x: 0, y: 0 }, { name: 'B', x: 0.5, y: 1 }, { name: 'B', x: 0, y: 0 }] }]),
+      );
+      expect(loadFaceSpots('focus', 'ab2cd3')).toEqual([{ name: 'B', x: 0.5, y: 1 }]);
+    });
+
+    it('a face put somewhere moves to the end of the order; null removes it', () => {
+      const spots = [
+        { name: 'A', x: 0, y: 0 },
+        { name: 'B', x: 1, y: 1 },
+      ];
+      expect(withSpot(spots, 'A', { x: 0.5, y: 0.5 })).toEqual([
+        { name: 'B', x: 1, y: 1 },
+        { name: 'A', x: 0.5, y: 0.5 },
+      ]);
+      expect(withSpot(spots, 'B', null)).toEqual([{ name: 'A', x: 0, y: 0 }]);
+    });
   });
 });

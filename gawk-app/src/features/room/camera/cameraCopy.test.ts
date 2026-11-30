@@ -17,6 +17,7 @@ import {
   cameraDeviceLabel,
   cameraFailureText,
   cameraToggleLabel,
+  backToLabel,
   dockFacesLabel,
   faceLabel,
   moreFacesLabel,
@@ -149,6 +150,11 @@ describe('the call’s labels', () => {
     expect(UNDOCK_FACES_LABEL).toBe('Put faces on streams');
     expect(dockFacesLabel(false)).toBe('Move faces to the side');
     expect(dockFacesLabel(true)).toBe('Put faces on streams');
+  });
+
+  it('a dragged face goes back to the column or to its tile’s corner (CM10)', () => {
+    expect(backToLabel('column')).toBe('Back to the column');
+    expect(backToLabel('corner')).toBe('Back to the corner');
   });
 
   it('the join card says who sees the camera', () => {

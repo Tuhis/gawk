@@ -208,6 +208,7 @@ import {
   PHONE_BAR_MAX_CONTROLS,
   PHONE_VISIBLE_FACES,
   phoneBarWidthPx,
+  tileFaceCss,
 } from './stage/stagePeople';
 import { NARROW_QUERY } from '../../lib/useMediaMatch';
 import { readFileSync } from 'node:fs';
@@ -401,7 +402,12 @@ describe('§5.5 row 3: streams, Grid and Fit', () => {
       expect(faceKeys(tileOf(1))).toEqual(['p2']);
       expect(faceKeys(tileOf(3))).toEqual(['p5']);
       expect(faceOf('p2')!.dataset.kind).toBe('corner');
-      expect(faceOf('p2')!.style.getPropertyValue('--face')).toBe('72px');
+      // D27: it grows with the tile, from 72 px to at most 144 px, and starts
+      // in the bottom left.
+      const spot = faceOf('p2')!.parentElement!;
+      expect(spot.style.getPropertyValue('--face')).toBe(tileFaceCss());
+      expect(tileFaceCss()).toBe('clamp(72px, 20cqmin, 144px)');
+      expect([spot.dataset.x, spot.dataset.y]).toEqual(['0', '1']);
       // The stage gives up the gutter: 170 px.
       const stage = tileOf(1).parentElement!;
       expect(stage.dataset.gutter).toBe('true');
@@ -567,23 +573,31 @@ describe('§5.5 rules', () => {
   describe('idle', () => {
     const idle = () => act(() => vi.advanceTimersByTime(3100));
 
-    it('bubbles and thumbnails fade with the rest of the chrome; in Focus the speaker’s bubble stays', async () => {
+    // D30: faces never fade. The thumbnails do, with the rest of the chrome.
+    it('faces stay when the chrome fades: the column, a dragged face and a face on a tile; thumbnails fade', async () => {
       await join();
       hears([11]);
       vi.useFakeTimers();
       fireEvent.pointerMove(window);
-      expect(people().dataset.chrome).toBeUndefined();
       idle();
       expect(screen.getByTestId('room-footer').className).toMatch(/footerHidden/);
-      expect(people().dataset.chrome).toBe('hidden');
-      expect(faceOf('p1')!.dataset.keep).toBe('true');
-      expect(faceOf('p4')!.dataset.keep).toBeUndefined();
+      expect(people().dataset.chrome).toBeUndefined();
+      expect(screen.getAllByTestId('face').every((f) => f.dataset.keep === undefined)).toBe(true);
       // The thumbnails' fade is keyed on the stage.
       expect(tileOf(2).parentElement!.dataset.chrome).toBe('hidden');
-      // Any movement brings them back.
       fireEvent.pointerMove(window);
-      expect(people().dataset.chrome).toBeUndefined();
       expect(tileOf(2).parentElement!.dataset.chrome).toBeUndefined();
+    });
+
+    it('in Grid a face on its tile stays when the tile’s label and controls fade', async () => {
+      await join({ mode: 'grid' });
+      vi.useFakeTimers();
+      fireEvent.pointerMove(window);
+      idle();
+      const area = screen.getAllByTestId('tile-face')[0];
+      expect(area.className).not.toMatch(/chromeHidden/);
+      // …while the tile's own label does.
+      expect(tileOf(1).querySelector('[class*="tileHead"]')!.className).toMatch(/chromeHidden/);
     });
 
     // docs/93 §5.5: the idle rule is about what floats over a stream. The
@@ -612,27 +626,101 @@ describe('§5.5 rules', () => {
 
   describe('dragging', () => {
     const root = () => people().parentElement!;
-    const dragBy = (el: HTMLElement, from: number, to: number) => {
-      fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: from });
-      fireEvent.pointerMove(el, { pointerId: 1, clientX: (from + to) / 2 });
-      fireEvent.pointerMove(el, { pointerId: 1, clientX: to });
-      fireEvent.pointerUp(el, { pointerId: 1, clientX: to });
+
+    // CM10 (D28). jsdom has no layout: the stage measures as the window
+    // (1200×800 here), a face's own box as 0×0 at the origin, so a drag that
+    // ends at (x, y) lets the face's centre go at (x, y). Focus's sizes at
+    // 800 px are the design's: 84 and 136 px bubbles. A placed face's box is
+    // the speaker's, 136 px, and its name chip, 148 px tall; the area is the
+    // stage less 24 px at the sides, 72 px above and 96 px below.
+    const dragTo = (el: HTMLElement, x: number, y: number) => {
+      fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(el, { pointerId: 1, clientX: x / 2, clientY: y / 2 });
+      fireEvent.pointerMove(el, { pointerId: 1, clientX: x, clientY: y });
+      fireEvent.pointerUp(el, { pointerId: 1, clientX: x, clientY: y });
+    };
+    const boxOf = (key: string) => {
+      const w = faceOf(key)!.parentElement!;
+      return { x: parseFloat(w.style.left), y: parseFloat(w.style.top), w: parseFloat(w.style.width), h: parseFloat(w.style.height) };
+    };
+    const storedSpots = () => JSON.parse(localStorage.getItem('gawk:room-face-spots') ?? '[]');
+    const focusStage = async () => {
+      vi.stubGlobal('innerWidth', 1200);
+      vi.stubGlobal('innerHeight', 800);
+      await join();
     };
 
-    it('in Focus the left column can be dragged to the right edge, remembered per device', async () => {
+    it('in Focus any face can be dragged anywhere on the stage, out of the column, remembered per room on this device', async () => {
+      await focusStage();
+      const column = boxOf('p1');
+      expect(column.x).toBe(24);
+      dragTo(faceOf('p1')!.parentElement!, 600, 400);
+      // Its box's top left is (600 − 68, 400 − 68), inside the area.
+      expect(boxOf('p1')).toEqual({ x: 532, y: 332, w: 136, h: 136 });
+      expect(storedSpots()).toEqual([{ code: 'ab2cd3', spots: [{ name: 'Aino', x: 0.5, y: 260 / 484 }] }]);
+      // The column closes up without it.
+      expect(boxOf('p4').x).toBe(24);
+      // It is still a face with a menu, now with the way back.
+      expect(within(menuOf('p1')).getByRole('menuitem', { name: 'Back to the column' })).toBeTruthy();
+    });
+
+    it('a face let go near an edge snaps onto it, and never onto the thumbnails', async () => {
+      await focusStage();
+      // Let go just short of the top-right corner: snapped there…
+      dragTo(faceOf('p1')!.parentElement!, 1170, 90);
+      expect(storedSpots()[0].spots[0]).toMatchObject({ x: 1, y: 0 });
+      // …but the thumbnails hold that corner (216 px wide from 1200 − 16), so
+      // the face takes the nearest free place, beside them.
+      expect(boxOf('p1')).toEqual({ x: 1200 - 16 - 216 - 8 - 136, y: 72, w: 136, h: 136 });
+    });
+
+    it('faces never pile up: a face let go on another takes the nearest free place', async () => {
+      await focusStage();
+      dragTo(faceOf('p1')!.parentElement!, 600, 400);
+      dragTo(faceOf('p4')!.parentElement!, 610, 410);
+      const a = boxOf('p1');
+      const b = boxOf('p4');
+      // The first stays where it was put; the chip hangs 12 px below each.
+      expect(a).toMatchObject({ x: 532, y: 332 });
+      const apart = b.x >= a.x + a.w + 8 || a.x >= b.x + b.w + 8 || b.y >= a.y + a.h + 12 + 8 || a.y >= b.y + b.h + 12 + 8;
+      expect(apart).toBe(true);
+    });
+
+    // Gawk nicknames are unique, but a native Mumble user can take one: a
+    // web user is "Aino [web]" in Mumble. The stored spot is by name.
+    it('a native Mumble user named like a dragged face takes no place of it: both stay on the stage', async () => {
       vi.stubGlobal('innerWidth', 1200);
-      await join();
-      expect(people().dataset.side).toBe('left');
-      expect(root().dataset.facesSide).toBeUndefined();
-      const list = faceOf('p1')!.parentElement!;
-      dragBy(list, 80, 1000);
-      expect(people().dataset.side).toBe('right');
-      expect(root().dataset.facesSide).toBe('right');
-      expect(localStorage.getItem('gawk:room-faces-side')).toBe('right');
-      // …and back.
-      dragBy(list, 1000, 100);
-      expect(people().dataset.side).toBe('left');
-      expect(localStorage.getItem('gawk:room-faces-side')).toBeNull();
+      vi.stubGlobal('innerHeight', 800);
+      const room = await join();
+      dragTo(faceOf('p1')!.parentElement!, 600, 400);
+      act(() =>
+        room.cbs.onEvent({
+          ...VOICE_ROSTER,
+          seq: 4,
+          voiceRoster: [...VOICE_ROSTER.voiceRoster, { session: 21, kind: VOICE_ROSTER.voiceRoster[3].kind, participantId: 0, flags: 0, name: 'Aino' }],
+        }),
+      );
+      expect(boxOf('p1')).toEqual({ x: 532, y: 332, w: 136, h: 136 });
+      expect(faceOf('m21')).not.toBeNull();
+      expect(boxOf('m21').x).toBe(24);
+    });
+
+    it('Back to the column puts a dragged face back and forgets its place', async () => {
+      await focusStage();
+      dragTo(faceOf('p1')!.parentElement!, 600, 400);
+      fireEvent.click(within(menuOf('p1')).getByRole('menuitem', { name: 'Back to the column' }));
+      expect(boxOf('p1').x).toBe(24);
+      expect(localStorage.getItem('gawk:room-face-spots')).toBeNull();
+      expect(within(menuOf('p1')).queryByRole('menuitem', { name: 'Back to the column' })).toBeNull();
+    });
+
+    it('a dragged face keeps its element: its camera is not restarted', async () => {
+      await focusStage();
+      const before = faceOf('p1');
+      const sessions = faceSessions.length;
+      dragTo(faceOf('p1')!.parentElement!, 600, 400);
+      expect(faceOf('p1')).toBe(before);
+      expect(faceSessions).toHaveLength(sessions);
     });
 
     it('the thumbnails can be dragged to the left, which puts the faces on the right; the drag focuses nothing', async () => {
@@ -666,11 +754,62 @@ describe('§5.5 rules', () => {
       expect(people().dataset.side).toBe('left');
     });
 
-    it('the column stays put in Grid: it is the gutter', async () => {
+    it('the gutter’s faces stay put in Grid: it is the gutter', async () => {
       await join({ mode: 'grid' });
-      dragBy(faceOf('p1')!.parentElement!, 80, 1000);
-      expect(people().dataset.side).toBe('left');
-      expect(localStorage.getItem('gawk:room-faces-side')).toBeNull();
+      const wrapper = faceOf('p1')!.parentElement!;
+      dragTo(wrapper, 600, 400);
+      expect(wrapper.dataset.free).toBeUndefined();
+      expect(localStorage.getItem('gawk:room-face-spots')).toBeNull();
+    });
+
+    describe('a streamer’s face on their own tile (D29)', () => {
+      // The tile's face area and the face's box, as a browser would measure
+      // them: a 400×300 area at (100, 50), the face 72 px in its bottom left.
+      const measure = () => {
+        const spot = faceOf('p2')!.parentElement!;
+        const area = spot.parentElement!;
+        const rect = (left: number, top: number, width: number, height: number) =>
+          ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+        vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(rect(100, 50, 400, 300));
+        vi.spyOn(spot, 'getBoundingClientRect').mockReturnValue(rect(100, 278, 72, 72));
+        return spot;
+      };
+      const storedTile = () => JSON.parse(localStorage.getItem('gawk:room-tile-face-spots') ?? '[]');
+
+      for (const mode of ['grid', 'fit'] as const) {
+        it(`${mode}: can be dragged anywhere on that tile, and is remembered`, async () => {
+          await join({ mode });
+          const spot = measure();
+          dragTo(spot, 150, -100);
+          // (250, 178) in a 328×228 travel from (100, 50).
+          expect(storedTile()).toEqual([{ code: 'ab2cd3', spots: [{ name: 'Mika', x: 150 / 328, y: 128 / 228 }] }]);
+          expect([faceOf('p2')!.parentElement!.dataset.x, faceOf('p2')!.parentElement!.dataset.y]).toEqual([String(150 / 328), String(128 / 228)]);
+        });
+      }
+
+      it('never leaves its tile: let go past an edge, it lands on that edge, and near one it snaps to it', async () => {
+        await join({ mode: 'grid' });
+        dragTo(measure(), 2000, -2000);
+        expect(storedTile()[0].spots[0]).toMatchObject({ x: 1, y: 0 });
+        dragTo(measure(), 20, -100);
+        expect(storedTile()[0].spots[0]).toMatchObject({ x: 0 });
+      });
+
+      it('Back to the corner returns it to the bottom left', async () => {
+        await join({ mode: 'grid' });
+        dragTo(measure(), 150, -100);
+        fireEvent.click(within(menuOf('p2')).getByRole('menuitem', { name: 'Back to the corner' }));
+        expect([faceOf('p2')!.parentElement!.dataset.x, faceOf('p2')!.parentElement!.dataset.y]).toEqual(['0', '1']);
+        expect(localStorage.getItem('gawk:room-tile-face-spots')).toBeNull();
+      });
+
+      it('a thumbnail’s face stays in its corner: it does not move', async () => {
+        vi.stubGlobal('innerWidth', 1200);
+        await join();
+        const face = faceOf('p5')!;
+        expect(face.parentElement!.dataset.movable).toBeUndefined();
+        expect([face.parentElement!.dataset.x, face.parentElement!.dataset.y]).toEqual(['1', '0']);
+      });
     });
   });
 
@@ -1273,7 +1412,7 @@ describe('at phone width', () => {
     // The thumbnails keep their phone size and carry their streamers' faces.
     expect(root().style.getPropertyValue('--strip-w')).toBe('');
     expect(faceKeys(tileOf(3))).toEqual(['p5']);
-    expect(faceOf('p5')!.style.getPropertyValue('--face')).toBe('34px');
+    expect(faceOf('p5')!.parentElement!.style.getPropertyValue('--face')).toBe('34px');
   });
 
   it('the stream page floats one face over the stream: the current speaker', async () => {

@@ -1525,14 +1525,16 @@
   left: var(--gutter-w, 170px);
 }
 
-/* A streamer's face on their own tile: bottom left in Grid and Fit, clear of
-   the footer band on a bottom-row tile. */
+/* A streamer's face on their own tile (D15): the area it may sit and be
+   dragged in (D29) is the tile less 10px, and less the header and footer
+   bands where the tile meets them. The face grows with this area (D27), so
+   the area is a size container. It never fades with the chrome (D30). */
 .tileFace {
   position: absolute;
-  left: 10px;
-  bottom: 10px;
+  inset: 10px;
   z-index: 3;
-  transition: opacity var(--dur) var(--ease);
+  pointer-events: none;
+  container-type: size;
 }
 
 .stage[data-mode='grid'] .tile[data-edge-bottom='true'] .tileFace {
@@ -1543,12 +1545,17 @@
   bottom: calc(var(--edge-bottom, var(--chrome-bottom)) + 10px);
 }
 
+.stage[data-mode='grid'] .tile[data-edge-top='true'] .tileFace {
+  top: calc(var(--chrome-top) + 10px);
+}
+
+.stage[data-mode='fit'] .tile[data-edge-top='true'] .tileFace {
+  top: calc(var(--edge-top, var(--chrome-top)) + 10px);
+}
+
 /* …and on the corner of their thumbnail in Focus. */
 .tile[data-variant='small'] .tileFace {
-  left: auto;
-  bottom: auto;
-  right: 4px;
-  top: 4px;
+  inset: 4px;
 }
 
 /* D16: the streamer is speaking — an outline on their tile; on the focused
@@ -1583,12 +1590,6 @@
 .root[data-faces-side='right'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileHead {
   left: auto;
   right: 1rem;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tileFace {
-    transition: none;
-  }
 }
 
 /* CM6 (docs/93 OD23): a phone in a call swipes sideways between its two

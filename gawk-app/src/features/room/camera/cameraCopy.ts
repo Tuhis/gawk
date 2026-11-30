@@ -81,6 +81,15 @@ export function dockFacesLabel(docked: boolean): string {
   return docked ? UNDOCK_FACES_LABEL : DOCK_FACES_LABEL;
 }
 
+// A dragged face's way back (CM10): to the Focus column, or to the corner of
+// its streamer's tile.
+export const BACK_TO_COLUMN_LABEL = 'Back to the column';
+export const BACK_TO_CORNER_LABEL = 'Back to the corner';
+
+export function backToLabel(home: 'column' | 'corner'): string {
+  return home === 'column' ? BACK_TO_COLUMN_LABEL : BACK_TO_CORNER_LABEL;
+}
+
 // The join card's camera sentence (D19): the voice notice beside it says the
 // channel is shared with people outside gawk, which is not true of the camera.
 export const CAMERA_NOTICE = 'Your camera is seen only by people in this gawk room.';
