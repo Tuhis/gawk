@@ -211,6 +211,70 @@ func TestPairingLinkEndsBeforeACredential(t *testing.T) {
 	}
 }
 
+// A Pair that lands while an ordinary link is still being dialled (before
+// it is up, so there is no live link for Pair to end) is not lost: the
+// link ends as soon as it comes up and the pairing dial goes next.
+func TestPairDuringALinkDialIsNotLost(t *testing.T) {
+	f := newFakeHome(t)
+	release := make(chan struct{})
+	dialling := make(chan struct{}, 1)
+	f.route(func(d dialRecord) (Session, *http.Response, error) {
+		if d.url.Path == "/pop/link" && d.hdr.Get("Authorization") != "" {
+			select {
+			case dialling <- struct{}{}:
+				<-release
+			default:
+			}
+		}
+		return nil, nil, nil // the default answer
+	})
+	o := testOptions(t, f)
+	withCredential(t, o, "old-pop")
+	c := New(o)
+	run(t, c)
+	select {
+	case <-dialling:
+	case <-time.After(waitFor):
+		t.Fatal("no credential dial")
+	}
+
+	tok, _ := pops.NewPairingToken()
+	paired := make(chan error, 1)
+	go func() { paired <- c.Pair(t.Context(), pops.FormatPairing("home.example:4433", tok)) }()
+	deadline := time.Now().Add(waitFor)
+	for {
+		c.mu.Lock()
+		p := c.pending
+		c.mu.Unlock()
+		if p != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Pair never queued")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+
+	for {
+		l := f.nextLink(t)
+		if l.url.Query().Get("pair") == tok {
+			l.send(poplink.Credential{Credential: "the-credential"})
+			break
+		}
+		// The credential link the Pair overtook; it must end without
+		// home's help.
+	}
+	select {
+	case err := <-paired:
+		if err != nil {
+			t.Fatalf("Pair = %v", err)
+		}
+	case <-time.After(waitFor):
+		t.Fatal("Pair did not return")
+	}
+}
+
 // A newer Pair supersedes one still waiting for Run.
 func TestPairSuperseded(t *testing.T) {
 	c := New(Options{Log: discard()})

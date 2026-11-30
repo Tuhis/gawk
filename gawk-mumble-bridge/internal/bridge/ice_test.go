@@ -325,8 +325,10 @@ func TestIceUnreachableCallbackHost(t *testing.T) {
 	if s.NextProbeInMs == nil || *s.NextProbeInMs > 2000 {
 		t.Fatalf("next probe %v", s.NextProbeInMs)
 	}
-	adds, removes := ic.Calls()
-	if adds != 2 || removes != 1 {
+	// The FSM turns unreachable under the mirror's lock and its
+	// removeCallback runs after, so wait for it rather than read at once.
+	eventually(t, "the give-up removeCallback", func() bool { _, r := ic.Calls(); return r == 1 })
+	if adds, removes := ic.Calls(); adds != 2 || removes != 1 {
 		t.Fatalf("adds %d removes %d before the probe, want 2 and 1", adds, removes)
 	}
 	// The probe: exactly one more.
