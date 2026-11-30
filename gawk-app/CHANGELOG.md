@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.70.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.70.0...gawk-app/v0.70.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **app:** replace a camera encoder that holds frames back (Firefox camera lag) ([#891](https://github.com/Tuhis/gawk/issues/891)) ([6bb7c5d](https://github.com/Tuhis/gawk/commit/6bb7c5dee62997576fe00864fb7cfe442edcde98))
+
 ## [0.70.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.69.0...gawk-app/v0.70.0) (2026-11-30)
 
 
