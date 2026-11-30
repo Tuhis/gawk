@@ -1,7 +1,7 @@
 diff --git a/datagram_queue.go b/datagram_queue.go
 --- a/datagram_queue.go
 +++ b/datagram_queue.go
-@@ -4,16 +4,40 @@
+@@ -4,6 +4,7 @@
  	"context"
  	"sync"
  
@@ -9,6 +9,8 @@ diff --git a/datagram_queue.go b/datagram_queue.go
  	"github.com/quic-go/quic-go/internal/utils"
  	"github.com/quic-go/quic-go/internal/utils/ringbuffer"
  	"github.com/quic-go/quic-go/internal/wire"
+@@ -11,11 +12,34 @@
+ 	"github.com/quic-go/quic-go/qlogwriter"
  )
  
 +// GAWK PATCH (docs/75 D7): the receive queue goes from 128 to 512, the depth
@@ -43,27 +45,28 @@ diff --git a/datagram_queue.go b/datagram_queue.go
  type datagramQueue struct {
  	sendMx    sync.Mutex
  	sendQueue ringbuffer.RingBuffer[*wire.DatagramFrame]
+diff --git a/http3/state_tracking_stream.go b/http3/state_tracking_stream.go
 --- a/http3/state_tracking_stream.go
 +++ b/http3/state_tracking_stream.go
 @@ -9,7 +9,11 @@
  	"github.com/quic-go/quic-go"
  )
-
+ 
 -const streamDatagramQueueLen = 32
 +// GAWK PATCH (docs/75 D7): upstream keeps 32 datagrams per session and drops
 +// the rest, about a millisecond of a top-rung burst; the relay lost burst
 +// tails a clean path had delivered. 512 holds a top-rung delta about six
 +// times over. See third_party/quic-go/GAWK-PATCH.md.
 +const streamDatagramQueueLen = 512
-
+ 
  // stateTrackingStream is an implementation of quic.Stream that delegates
  // to an underlying stream
 diff --git a/connection.go b/connection.go
 --- a/connection.go
 +++ b/connection.go
-@@ -2598,11 +2598,23 @@
+@@ -2716,11 +2716,23 @@
  func (c *Conn) sendPacketsWithGSO(now monotime.Time) error {
- 	buf := getLargePacketBuffer()
+ 	buf := udp.GetLargePacketBuffer()
  	maxSize := c.maxPacketSize()
 +	// GAWK PATCH (GSO batching): the batch's segment size, the size of its
 +	// first packet; 0 until that packet is packed. Upstream batches only
@@ -86,7 +89,7 @@ diff --git a/connection.go b/connection.go
  		if err != nil {
  			if err != errNothingToPack {
  				return err
-@@ -2612,6 +2624,11 @@
+@@ -2730,6 +2742,11 @@
  				return nil
  			}
  			dontSendMore = true
@@ -98,7 +101,7 @@ diff --git a/connection.go b/connection.go
  		}
  
  		if !dontSendMore {
-@@ -2627,16 +2644,28 @@
+@@ -2745,16 +2762,28 @@
  		// Don't send more packets in this batch if they require a different ECN marking than the previous ones.
  		nextECN := c.sentPacketHandler.ECNMode(true)
  
@@ -130,22 +133,22 @@ diff --git a/connection.go b/connection.go
  
  		if dontSendMore {
  			return nil
-@@ -2656,6 +2685,7 @@
+@@ -2773,6 +2802,7 @@
  
  		ecn = nextECN
- 		buf = getLargePacketBuffer()
+ 		buf = udp.GetLargePacketBuffer()
 +		segSize = 0
  	}
  }
  
-@@ -2747,6 +2777,21 @@
+@@ -2864,6 +2894,21 @@
  	return size, nil
  }
  
 +// GAWK PATCH (GSO batching): appendBatchedShortHeaderPacket is
 +// appendOneShortHeaderPacket for a packet after the first in a GSO batch:
 +// at most segSize bytes, without discarding a datagram that doesn't fit.
-+func (c *Conn) appendBatchedShortHeaderPacket(buf *packetBuffer, segSize protocol.ByteCount, ecn protocol.ECN, now monotime.Time) (protocol.ByteCount, error) {
++func (c *Conn) appendBatchedShortHeaderPacket(buf *udp.PacketBuffer, segSize protocol.ByteCount, ecn protocol.ECN, now monotime.Time) (protocol.ByteCount, error) {
 +	startLen := buf.Len()
 +	p, err := c.packer.AppendBatchedPacket(buf, segSize, now, c.version)
 +	if err != nil {
@@ -160,7 +163,7 @@ diff --git a/connection.go b/connection.go
  func (c *Conn) registerPackedShortHeaderPacket(p shortHeaderPacket, ecn protocol.ECN, now monotime.Time) {
  	if p.IsPathProbePacket {
  		c.sentPacketHandler.SentPacket(
-@@ -3042,8 +3087,42 @@
+@@ -3181,9 +3226,43 @@
  // In addition, a datagram may be dropped before being sent out if the available packet size suddenly decreases.
  // If the payload is too large to be sent at the current time, a [DatagramTooLargeError] is returned.
  func (c *Conn) SendDatagram(p []byte) error {
@@ -198,19 +201,20 @@ diff --git a/connection.go b/connection.go
 +// GAWK PATCH (datagram copy): SendDatagram's checks, shared with
 +// SendDatagramPrefixed; n is the datagram's length.
 +func (c *Conn) newDatagramFrame(n int) (*wire.DatagramFrame, error) {
- 	if !c.supportsDatagrams() {
+ 	params := c.peerParams.Load()
+ 	if params.MaxDatagramFrameSize <= 0 {
 -		return errors.New("datagram support disabled")
 +		return nil, errors.New("datagram support disabled")
  	}
  
  	f := &wire.DatagramFrame{DataLenPresent: true}
-@@ -3053,12 +3132,10 @@
- 		f.MaxDataLen(c.peerParams.MaxDatagramFrameSize, c.version),
+@@ -3194,12 +3273,10 @@
  		protocol.ByteCount(c.maxPayloadSizeEstimate.Load()),
  	)
--	if protocol.ByteCount(len(p)) > maxDataLen {
+ 	// An empty DATAGRAM frame with a length field is 2 bytes.
+-	if protocol.ByteCount(len(p)) > maxDataLen || params.MaxDatagramFrameSize == 1 {
 -		return &DatagramTooLargeError{MaxDatagramPayloadSize: int64(maxDataLen)}
-+	if protocol.ByteCount(n) > maxDataLen {
++	if protocol.ByteCount(n) > maxDataLen || params.MaxDatagramFrameSize == 1 {
 +		return nil, &DatagramTooLargeError{MaxDatagramPayloadSize: int64(maxDataLen)}
  	}
 -	f.Data = make([]byte, len(p))
@@ -223,26 +227,26 @@ diff --git a/connection.go b/connection.go
 diff --git a/packet_packer.go b/packet_packer.go
 --- a/packet_packer.go
 +++ b/packet_packer.go
-@@ -21,6 +21,8 @@
+@@ -24,6 +24,8 @@
  	PackCoalescedPacket(onlyAck bool, maxPacketSize protocol.ByteCount, now monotime.Time, v protocol.Version) (*coalescedPacket, error)
- 	PackAckOnlyPacket(maxPacketSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, *packetBuffer, error)
- 	AppendPacket(_ *packetBuffer, maxPacketSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, error)
+ 	PackAckOnlyPacket(maxPacketSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, *udp.PacketBuffer, error)
+ 	AppendPacket(_ *udp.PacketBuffer, maxPacketSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, error)
 +	// GAWK PATCH (GSO batching): see AppendBatchedPacket.
-+	AppendBatchedPacket(_ *packetBuffer, segmentSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, error)
++	AppendBatchedPacket(_ *udp.PacketBuffer, segmentSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, error)
  	PackPTOProbePacket(_ protocol.EncryptionLevel, _ protocol.ByteCount, addPingIfEmpty bool, now monotime.Time, v protocol.Version) (*coalescedPacket, error)
  	PackConnectionClose(*qerr.TransportError, protocol.ByteCount, protocol.Version) (*coalescedPacket, error)
  	PackApplicationClose(*qerr.ApplicationError, protocol.ByteCount, protocol.Version) (*coalescedPacket, error)
-@@ -135,6 +137,9 @@
- 	rand                rand.Rand
+@@ -145,6 +147,9 @@
  
  	numNonAckElicitingAcks int
+ 	qlogger                qlogwriter.Recorder
 +
 +	// GAWK PATCH (GSO batching): set while AppendBatchedPacket packs.
 +	keepUnfitDatagram bool
  }
  
  var _ packer = &packetPacker{}
-@@ -470,6 +475,18 @@
+@@ -499,6 +504,18 @@
  	return p.appendPacket(buf, false, maxSize, now, v)
  }
  
@@ -252,25 +256,25 @@ diff --git a/packet_packer.go b/packet_packer.go
 +// under that cap stays queued for a later packet: AppendPacket discards a
 +// datagram that doesn't fit, because there its limit is the largest packet
 +// the path takes. See third_party/quic-go/GAWK-PATCH.md.
-+func (p *packetPacker) AppendBatchedPacket(buf *packetBuffer, segmentSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, error) {
++func (p *packetPacker) AppendBatchedPacket(buf *udp.PacketBuffer, segmentSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, error) {
 +	p.keepUnfitDatagram = true
 +	defer func() { p.keepUnfitDatagram = false }()
 +	return p.appendPacket(buf, false, segmentSize, now, v)
 +}
 +
  func (p *packetPacker) appendPacket(
- 	buf *packetBuffer,
+ 	buf *udp.PacketBuffer,
  	onlyAck bool,
-@@ -657,7 +674,7 @@
- 				pl.frames = append(pl.frames, ackhandler.Frame{Frame: f})
- 				pl.length += size
- 				p.datagramQueue.Pop()
--			} else if pl.ack == nil {
-+			} else if pl.ack == nil && !p.keepUnfitDatagram {
- 				// The DATAGRAM frame doesn't fit, and the packet doesn't contain an ACK.
+@@ -718,7 +735,7 @@
+ 					// This DATAGRAM frame only fit without the length field, so it has to be the last frame in the packet.
+ 					break
+ 				}
+-			} else if tooLarge || (pl.ack == nil && len(pl.frames) == 0) {
++			} else if tooLarge || (pl.ack == nil && len(pl.frames) == 0 && !p.keepUnfitDatagram) {
+ 				// The DATAGRAM frame exceeds the peer's limit,
+ 				// or it doesn't fit and the packet doesn't contain an ACK or any other frames.
  				// Discard this frame. There's no point in retrying this in the next packet,
- 				// as it's unlikely that the available packet size will increase.
-@@ -970,6 +987,10 @@
+@@ -1052,6 +1069,10 @@
  	for _, f := range pl.frames {
  		var err error
  		raw, err = f.Frame.Append(raw, v)
@@ -284,7 +288,7 @@ diff --git a/packet_packer.go b/packet_packer.go
 diff --git a/http3/conn.go b/http3/conn.go
 --- a/http3/conn.go
 +++ b/http3/conn.go
-@@ -259,21 +259,22 @@
+@@ -339,21 +339,22 @@
  }
  
  func (c *rawConn) sendDatagram(streamID quic.StreamID, b []byte) error {
