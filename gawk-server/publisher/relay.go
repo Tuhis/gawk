@@ -173,6 +173,9 @@ func dialWebTransportHeader(ctx context.Context, rawURL, origin string, insecure
 	quicConf := &quic.Config{
 		EnableDatagrams:                  true,
 		EnableStreamResetPartialDelivery: true,
+		// NewClientConn refuses a connection without it (webtransport-go
+		// v0.14): webtransport-go releases each stream's credit itself.
+		RequireStreamCreditRelease: true,
 		// Keep the session alive across idle gaps the same way the relay
 		// does for viewers (D1): a broadcaster mid-menu can go seconds
 		// without a keyframe worth sending.

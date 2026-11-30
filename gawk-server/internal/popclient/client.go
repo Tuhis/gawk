@@ -746,8 +746,12 @@ func defaultDialer(roots *x509.CertPool) DialFunc {
 			QUICConfig: &quic.Config{
 				EnableDatagrams:                  true,
 				EnableStreamResetPartialDelivery: true,
-				MaxIdleTimeout:                   poplink.LinkIdleTimeout,
-				KeepAlivePeriod:                  poplink.LinkKeepAlive,
+				// The connection is dialled here, not by Transport.Dial
+				// (which forces it), and NewClientConn refuses one
+				// without it (webtransport-go v0.14).
+				RequireStreamCreditRelease: true,
+				MaxIdleTimeout:             poplink.LinkIdleTimeout,
+				KeepAlivePeriod:            poplink.LinkKeepAlive,
 			},
 		}
 		dialAddr := quic.DialAddrEarly

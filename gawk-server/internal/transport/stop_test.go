@@ -44,7 +44,7 @@ func dialStoppablePublisherAt(t *testing.T, ctx context.Context, addr string, cl
 	tlsConf := clientTLS.Clone()
 	tlsConf.NextProtos = []string{"h3"}
 	qconn, err := quic.DialAddrEarly(ctx, addr, tlsConf,
-		&quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true})
+		&quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true, RequireStreamCreditRelease: true})
 	if err != nil {
 		t.Fatalf("quic dial: %v", err)
 	}

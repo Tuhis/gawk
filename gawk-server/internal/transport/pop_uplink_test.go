@@ -904,7 +904,7 @@ func dialStoppableOn(t *testing.T, tlsCfg *tls.Config, addr string) (*webtranspo
 	conf := tlsCfg.Clone()
 	conf.NextProtos = []string{"h3"}
 	qconn, err := quic.DialAddrEarly(testCtx(t), addr, conf,
-		&quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true})
+		&quic.Config{EnableDatagrams: true, EnableStreamResetPartialDelivery: true, RequireStreamCreditRelease: true})
 	if err != nil {
 		t.Fatalf("quic dial: %v", err)
 	}

@@ -528,10 +528,12 @@ func (s *Server) Run(ctx context.Context) error {
 		tr.StatelessResetKey = &key
 	}
 	// Mirror webtransport-go's serve(): clone the H3 QUIC config and force
-	// the two capabilities it would force itself.
+	// the three capabilities it would force itself (ServeQUICConn refuses a
+	// connection without any of them; stream credit release since v0.14).
 	quicConf := s.wt.H3.QUICConfig.Clone()
 	quicConf.EnableDatagrams = true
 	quicConf.EnableStreamResetPartialDelivery = true
+	quicConf.RequireStreamCreditRelease = true
 	ln, err := tr.ListenEarly(s.wt.H3.TLSConfig, quicConf)
 	if err != nil {
 		tr.Close()
