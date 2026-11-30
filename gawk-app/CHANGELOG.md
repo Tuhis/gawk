@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.70.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.69.0...gawk-app/v0.70.0) (2026-11-30)
+
+
+### Features
+
+* **app:** remember the room's Mute all ([#889](https://github.com/Tuhis/gawk/issues/889)) ([2f55b62](https://github.com/Tuhis/gawk/commit/2f55b62bae8ec83b264b2280775459c5b2d5cbef))
+
 ## [0.69.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.68.0...gawk-app/v0.69.0) (2026-11-30)
 
 
