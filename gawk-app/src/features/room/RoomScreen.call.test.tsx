@@ -686,6 +686,25 @@ describe('§5.5 rules', () => {
       expect(apart).toBe(true);
     });
 
+    // Gawk nicknames are unique, but a native Mumble user can take one: a
+    // web user is "Aino [web]" in Mumble. The stored spot is by name.
+    it('a native Mumble user named like a dragged face takes no place of it: both stay on the stage', async () => {
+      vi.stubGlobal('innerWidth', 1200);
+      vi.stubGlobal('innerHeight', 800);
+      const room = await join();
+      dragTo(faceOf('p1')!.parentElement!, 600, 400);
+      act(() =>
+        room.cbs.onEvent({
+          ...VOICE_ROSTER,
+          seq: 4,
+          voiceRoster: [...VOICE_ROSTER.voiceRoster, { session: 21, kind: VOICE_ROSTER.voiceRoster[3].kind, participantId: 0, flags: 0, name: 'Aino' }],
+        }),
+      );
+      expect(boxOf('p1')).toEqual({ x: 532, y: 332, w: 136, h: 136 });
+      expect(faceOf('m21')).not.toBeNull();
+      expect(boxOf('m21').x).toBe(24);
+    });
+
     it('Back to the column puts a dragged face back and forgets its place', async () => {
       await focusStage();
       dragTo(faceOf('p1')!.parentElement!, 600, 400);

@@ -151,10 +151,14 @@ export function StagePeople({
 
   const speaks = (f: ColumnFace) => isSpeaking(f.person);
   // Focus: who was dragged out of the column, in the order they were placed.
-  const byKey = new Map(faces.map((f) => [f.person.name, f]));
+  // A spot is by name, and a native Mumble user can share a gawk nickname:
+  // the first face with that name takes the spot, any other stays in the
+  // column.
+  const byKey = new Map<string, ColumnFace>();
+  for (const f of faces) if (!byKey.has(f.person.name)) byKey.set(f.person.name, f);
   const wanted = free ? spots.filter((s) => byKey.has(s.name)) : [];
-  const wantedNames = new Set(wanted.map((s) => s.name));
-  const inColumn = faces.filter((f) => !wantedNames.has(f.person.name));
+  const wantedFaces = new Set(wanted.map((s) => byKey.get(s.name)));
+  const inColumn = faces.filter((f) => !wantedFaces.has(f));
   const firstSplit = splitOverflow(inColumn, capacity, speaks);
   const places = firstSplit.visible.length + (firstSplit.hidden.length > 0 ? 1 : 0);
   const geometry = useMemo(
