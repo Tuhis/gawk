@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/Tuhis/gawk/compare/gawk-sampler/v1.1.2...gawk-sampler/v1.2.0) (2026-11-29)
+
+
+### Features
+
+* cameras in a room (R89, CM0–CM8) ([#875](https://github.com/Tuhis/gawk/issues/875)) ([1766519](https://github.com/Tuhis/gawk/commit/1766519d260e3255b5a975ecb1bcb5f2808d5ad3))
+
 ## [1.1.2](https://github.com/Tuhis/gawk/compare/gawk-sampler/v1.1.1...gawk-sampler/v1.1.2) (2026-11-25)
 
 

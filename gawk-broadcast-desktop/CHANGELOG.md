@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.20.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.19.0...gawk-broadcast-desktop/v2.20.0) (2026-11-29)
+
+
+### Features
+
+* cameras in a room (R89, CM0–CM8) ([#875](https://github.com/Tuhis/gawk/issues/875)) ([1766519](https://github.com/Tuhis/gawk/commit/1766519d260e3255b5a975ecb1bcb5f2808d5ad3))
+
 ## [2.19.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.18.0...gawk-broadcast-desktop/v2.19.0) (2026-11-28)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.44.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.43.0...gawk-server/v0.44.0) (2026-11-29)
+
+
+### Features
+
+* cameras in a room (R89, CM0–CM8) ([#875](https://github.com/Tuhis/gawk/issues/875)) ([1766519](https://github.com/Tuhis/gawk/commit/1766519d260e3255b5a975ecb1bcb5f2808d5ad3))
+
 ## [0.43.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.42.0...gawk-server/v0.43.0) (2026-11-28)
 
 
