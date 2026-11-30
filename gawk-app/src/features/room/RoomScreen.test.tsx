@@ -956,6 +956,22 @@ describe('RoomScreen master volume on a narrow window', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mute all' }));
     expect(btn.getAttribute('aria-label')).toBe('Master volume: muted');
   });
+
+  it('remembers the master volume across page loads', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === NARROW_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    await joinAs();
+    fireEvent.click(screen.getByRole('button', { name: 'Master volume: 100%' }));
+    fireEvent.change(screen.getByRole('slider', { name: 'Master volume' }), { target: { value: '0.4' } });
+    expect(localStorage.getItem('gawk:room-master-volume')).toBe('0.4');
+    cleanup();
+    roomSessions.length = 0;
+    await joinAs();
+    expect(screen.getByRole('button', { name: 'Master volume: 40%' })).toBeTruthy();
+  });
 });
 
 describe('RoomScreen people-and-chat panel', () => {

@@ -13,6 +13,8 @@
 //   gawk:room-preset              the playback preset the focused / grid
 //                                 tiles use (small tiles drop its pacing)
 //   gawk:room-volume:<broadcast>  a tile's own level, 0..1
+//   gawk:room-master-volume       the footer's master level, 0..1, in every
+//                                 room (mute is not remembered)
 
 import { readStored, writeStored } from '../../lib/storage';
 import { MAX_ROOM_NICKNAME_LEN } from '../../transport/wire';
@@ -47,6 +49,7 @@ const PICKS_KEY = 'gawk:room-picks';
 export const MAX_PICK_ROOMS = 20;
 export const MAX_HIDDEN_PER_ROOM = 64;
 const VOLUME_PREFIX = 'gawk:room-volume:';
+const MASTER_VOLUME_KEY = 'gawk:room-master-volume';
 
 // Collapse whitespace and bound to `maxBytes` of UTF-8, the unit the wire
 // limits are in. Cuts whole characters: half a surrogate pair is not valid
@@ -180,13 +183,30 @@ export function saveRoomPreset(id: PresetId): void {
   writeStored(PRESET_KEY, id);
 }
 
-export function loadTileVolume(broadcastId: string): number {
-  const raw = readStored(VOLUME_PREFIX + broadcastId);
+// A level, 0..1; full when unset or malformed.
+function loadLevel(key: string): number {
+  const raw = readStored(key);
   if (raw === null) return 1;
   const v = Number(raw);
   return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
 }
 
+function saveLevel(key: string, volume: number): void {
+  writeStored(key, String(Math.max(0, Math.min(1, volume))));
+}
+
+export function loadTileVolume(broadcastId: string): number {
+  return loadLevel(VOLUME_PREFIX + broadcastId);
+}
+
 export function saveTileVolume(broadcastId: string, volume: number): void {
-  writeStored(VOLUME_PREFIX + broadcastId, String(Math.max(0, Math.min(1, volume))));
+  saveLevel(VOLUME_PREFIX + broadcastId, volume);
+}
+
+export function loadRoomMasterVolume(): number {
+  return loadLevel(MASTER_VOLUME_KEY);
+}
+
+export function saveRoomMasterVolume(volume: number): void {
+  saveLevel(MASTER_VOLUME_KEY, volume);
 }
