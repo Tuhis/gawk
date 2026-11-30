@@ -272,9 +272,10 @@ export function BroadcasterScreen({
         : roomGrantRef.current;
     setPendingRoom({ kind: 'join', code, grant, nickname: undefined });
   }, []);
-  // A link's name prefills the field over the remembered one; while it is
-  // still the name in the field, the room view asks before using it.
-  const [linkNick] = useState(linkNickname);
+  // A link's name prefills the field only when no name is remembered (a
+  // remembered one wins); while it is still the name in the field, the room
+  // view asks before using it.
+  const [linkNick] = useState(() => (loadNickname() === null ? linkNickname : null));
   const [roomLabel, setRoomLabel] = useState(() => roomReturn?.nickname ?? linkNick ?? loadNickname() ?? '');
   // R79 (docs/80 D14, §11.1 C3): the new room asks for voice. Offered without
   // knowing whether the relay has a bridge — the mint is the first moment it

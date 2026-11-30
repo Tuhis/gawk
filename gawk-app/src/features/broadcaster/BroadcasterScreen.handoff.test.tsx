@@ -70,7 +70,13 @@ describe('the offer (D1, D2, D3)', () => {
     expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy();
   });
 
-  it('prefers a ?nick= link’s name, and carries a non-default relay', () => {
+  it('carries the remembered name over a ?nick= link’s', () => {
+    localStorage.setItem('gawk:nickname', 'Juho K');
+    render(<BroadcasterScreen linkNickname="mumble-name" />);
+    expect(offer()?.getAttribute('href')).toBe('gawk://broadcast?nick=Juho%20K');
+  });
+
+  it('with nothing remembered, carries a ?nick= link’s name, and a non-default relay', () => {
     useTransportStore.getState().setSessionOverride('https://relay.friend.example');
     render(<BroadcasterScreen linkNickname="mumble-name" />);
     expect(offer()?.getAttribute('href')).toBe(
