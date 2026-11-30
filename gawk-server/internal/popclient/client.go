@@ -389,6 +389,10 @@ func (c *Client) linkOnce(ctx context.Context, endpoint string, req *pairRequest
 	}
 	c.mu.Lock()
 	c.ctrl, c.stream = sess, ctrl
+	// A Pair that queued while this link was dialling found no live link
+	// to end. Publishing ctrl and reading pending under one lock means
+	// either Pair's closeLink sees this session or this sees the request.
+	superseded := c.pending != nil
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
@@ -397,6 +401,11 @@ func (c *Client) linkOnce(ctx context.Context, endpoint string, req *pairRequest
 		}
 		c.mu.Unlock()
 	}()
+	if superseded {
+		_ = sess.CloseWithError(0, "pairing")
+		c.failPairing(req, ErrPairSuperseded)
+		return linkResult{relinkNow: true}
+	}
 
 	var res linkResult
 	var bye string
