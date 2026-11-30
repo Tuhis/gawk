@@ -205,10 +205,20 @@ describe('RoomScreen nickname prompt (D10)', () => {
     expect(roomSessions[0].opts.grant).toEqual({ kind: 'creator', tokenHex: 'a'.repeat(32) });
   });
 
-  // A `?nick=` link (a chat bot's room card) prefills; it never joins under
-  // the name by itself, because a forwarded link would carry someone else's.
-  it('a link nickname prefills the prompt, even over a remembered one, and is remembered once confirmed', async () => {
+  // A `?nick=` link (a chat bot's room card): a remembered name wins and
+  // joins without asking; with none, the link's name only prefills the
+  // prompt — it never joins by itself, as a forwarded link would carry
+  // someone else's name.
+  it('a remembered nickname wins over a link nickname and asks nothing', async () => {
     localStorage.setItem('gawk:nickname', 'old');
+    render(<RoomScreen code="AB2CD3" linkNickname="mumble-name" />);
+    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.nickname).toBe('old');
+    expect(localStorage.getItem('gawk:nickname')).toBe('old');
+  });
+
+  it('with nothing remembered, a link nickname prefills the prompt and is remembered once confirmed', async () => {
     render(<RoomScreen code="AB2CD3" linkNickname="mumble-name" />);
     expect(screen.getByRole('dialog', { name: 'Nickname' })).toBeTruthy();
     expect(roomSessions).toHaveLength(0);
@@ -219,13 +229,12 @@ describe('RoomScreen nickname prompt (D10)', () => {
     expect(localStorage.getItem('gawk:nickname')).toBe('mumble-name');
   });
 
-  it('a link nickname can still be edited, or declined for a guest join that remembers nothing', async () => {
-    localStorage.setItem('gawk:nickname', 'old');
+  it('a prefilled link nickname can still be edited, or declined for a guest join that remembers nothing', async () => {
     const { unmount } = render(<RoomScreen code="AB2CD3" linkNickname="mumble-name" />);
     fireEvent.click(screen.getByRole('button', { name: 'Join as a guest' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.nickname).toBe('');
-    expect(localStorage.getItem('gawk:nickname')).toBe('old');
+    expect(localStorage.getItem('gawk:nickname')).toBeNull();
     unmount();
     useRoomStore.getState().reset();
 
@@ -234,6 +243,7 @@ describe('RoomScreen nickname prompt (D10)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() => expect(roomSessions).toHaveLength(2));
     expect(roomSessions[1].opts.nickname).toBe('edited');
+    expect(localStorage.getItem('gawk:nickname')).toBe('edited');
   });
 
   it('a handed-in nickname (the hop from a room) wins over a link nickname and asks nothing', async () => {

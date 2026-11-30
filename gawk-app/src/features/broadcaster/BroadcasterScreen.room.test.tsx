@@ -526,9 +526,24 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     expect(roomSessions[0].opts.nickname).toBe('tuhis');
   });
 
-  it('a #/broadcast?room=&nick= link prefills the room view’s prompt with the link’s name, over the remembered one', async () => {
+  it('a #/broadcast?room=&nick= link joins with the remembered name over the link’s, asking nothing', async () => {
     sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'vip-k3q7xzmw2p' }));
-    localStorage.setItem('gawk:nickname', 'tuhis');
+    scripts.push(async (cbs) => {
+      cbs.onBroadcastId?.('AB2CD3');
+      cbs.onResumeToken?.(TOKEN);
+      cbs.onSourceStream(fakeStream);
+    });
+    render(<BroadcasterScreen linkNickname="mumble-name" />);
+    fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(roomSessions[0].opts.nickname).toBe('tuhis');
+    expect(localStorage.getItem('gawk:nickname')).toBe('tuhis');
+  });
+
+  it('with nothing remembered, a #/broadcast?room=&nick= link prefills the room view’s prompt with the link’s name', async () => {
+    localStorage.removeItem('gawk:nickname');
+    sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'vip-k3q7xzmw2p' }));
     scripts.push(async (cbs) => {
       cbs.onBroadcastId?.('AB2CD3');
       cbs.onResumeToken?.(TOKEN);
@@ -546,8 +561,14 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     expect(localStorage.getItem('gawk:nickname')).toBe('mumble-name');
   });
 
-  it('a #/broadcast?nick= link prefills the Room panel’s name', async () => {
-    localStorage.setItem('gawk:nickname', 'tuhis');
+  it('the Room panel’s name is the remembered one over a #/broadcast?nick= link’s', async () => {
+    render(<BroadcasterScreen linkNickname="mumble-name" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+    expect(screen.getByRole('dialog', { name: 'Room' }).textContent).toContain('Joining as tuhis');
+  });
+
+  it('with nothing remembered, a #/broadcast?nick= link prefills the Room panel’s name', async () => {
+    localStorage.removeItem('gawk:nickname');
     render(<BroadcasterScreen linkNickname="mumble-name" />);
     fireEvent.click(screen.getByRole('button', { name: 'Room' }));
     expect(screen.getByRole('dialog', { name: 'Room' }).textContent).toContain('Joining as mumble-name');

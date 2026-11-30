@@ -205,8 +205,9 @@ export interface RoomViewProps {
   // is the nickname; null means "a guest, and stay one"; undefined asks as
   // usual (remembered nickname, else the prompt).
   presetNickname?: string | null;
-  // A `?nick=` link's name (linkNickname.ts): the prompt opens prefilled
-  // with it, even over a remembered nickname. presetNickname wins.
+  // A `?nick=` link's name (linkNickname.ts): with no remembered nickname,
+  // the prompt opens prefilled with it. A remembered one and presetNickname
+  // win.
   linkNickname?: string | null;
   // Replaces the room's own header overlay (code · counts · copy · people ·
   // fullscreen) — the broadcaster's topbar (direction A). It renders inside
@@ -257,13 +258,14 @@ export function RoomView({
 
   // The nickname, asked once before the first dial and remembered — or
   // handed in by the hop from a room (presetNickname), which never asks. A
-  // link's name always asks, prefilled, so nobody joins under a forwarded
-  // link's name unasked.
-  const [linkPrefill] = useState(() => (presetNickname === undefined && linkNickname ? linkNickname : null));
+  // remembered name wins over a link's; with none, the link's name only
+  // prefills the prompt, so nobody joins under a forwarded link's name
+  // unasked.
   const [nickname, setNicknameState] = useState<string | null>(() => {
     if (presetNickname !== undefined) return presetNickname && sanitizeNickname(presetNickname);
-    return linkPrefill === null ? loadNickname() : null;
+    return loadNickname();
   });
+  const [linkPrefill] = useState(() => (presetNickname === undefined && nickname === null ? linkNickname : null));
   const [guest, setGuest] = useState(presetNickname === null);
   const [editingNick, setEditingNick] = useState(false);
   // The Creator chip's help (CreatorBadge); open counts as an overlay.

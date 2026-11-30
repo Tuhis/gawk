@@ -377,6 +377,20 @@ alone). Settled with the owner:
   render (`linkNickname.ts`), so a copied link does not pass the name on.
   Other routes ignore the parameter.
 
+**Revision 2026-11-30 — a remembered nickname wins over `?nick=`.**
+Settled with the owner, replacing the first bullet of the revision above:
+asking over a remembered name prompted every bot-card join, every time,
+even when the names matched. Now:
+
+- **A remembered name wins.** When the browser holds `gawk:nickname`, the
+  link's name is ignored: the room view joins under the remembered name
+  without asking, and on the broadcast page the Room panel's "Joining as"
+  line and the desktop hand-off link carry the remembered name.
+- **With none remembered, the link prefills.** The prompt opens with the
+  link's name in the field, exactly as before: still never a silent join,
+  since a forwarded link carries someone else's name. Confirming it saves
+  it; *Join as a guest* saves nothing.
+
 **Revision 2026-10-03 (b) — the stream's label is the nickname.** The
 web broadcaster's tile label could drift from its nickname: the label was
 the Room panel's name, fixed when the room opened, while the prompt (a
@@ -1148,7 +1162,7 @@ the manual pass outcome.
 | RM5 broadcaster attaches, appears in a roster, away then removal | `BroadcasterScreen.room.test.tsx`; the relay-side away/expiry path in `TestBroadcastLifecycleHooks` and the Go native integration test |
 | RM5 a room chosen before the stream waits and joins by itself; "start streaming here" carries the nickname, a guest stays a guest, nothing is asked twice (§4.8 revision 2026-09-05) | `BroadcasterScreen.room.test.tsx` (pending room from the stash and from the code-or-link field; dismiss), `RoomScreen.test.tsx` (the stash's shape, `presetNickname`), `roomReturn.test.ts` |
 | RM5 `#/broadcast?room=<code>` becomes a pending room, joins with the remembered name, leaves the URL before the page mounts, and a malformed code is ignored (§4.8 revision 2026-10-02) | `routing.test.ts` (`?room=` parsed, invalid ignored, other routes unaffected; `hashWithoutParam`), `roomReturn.test.ts` (`applyRouteRoom` stashes and strips; a stash without a nickname), `BroadcasterScreen.room.test.tsx` (the link's pending room joins with the remembered name) |
-| RM5 a `?nick=` on a room or broadcast link prefills the nickname prompt (over a remembered name, never joining unasked), is remembered once confirmed, yields to a hop's answer, and leaves the URL before the first render (§4.8 revision 2026-10-03) | `routing.test.ts` (parsed and sanitized on both routes, blank absent, other routes ignore it), `linkNickname.test.ts` (strips only `nick`), `App.room.test.tsx` (the prop reaches the room screen, the hash is already clean at first render), `RoomScreen.test.tsx` (prefilled prompt, remembered on Join, edit and guest paths, `presetNickname` wins), `BroadcasterScreen.room.test.tsx` (the panel line; the pending room's prompt prefilled, then remembered) |
+| RM5 a `?nick=` on a room or broadcast link prefills the nickname prompt when no name is remembered (never joining unasked), yields to a remembered name (joining under it without asking) and to a hop's answer, is remembered once confirmed, and leaves the URL before the first render (§4.8 revisions 2026-10-03, 2026-11-30) | `routing.test.ts` (parsed and sanitized on both routes, blank absent, other routes ignore it), `linkNickname.test.ts` (strips only `nick`), `App.room.test.tsx` (the prop reaches the room screen, the hash is already clean at first render), `RoomScreen.test.tsx` (a remembered name wins and asks nothing; with none, prefilled prompt, remembered on Join, edit and guest paths; `presetNickname` wins), `BroadcasterScreen.room.test.tsx` (the panel line and the pending room's join use a remembered name; with none, the line and the prompt are prefilled, then remembered), `BroadcasterScreen.handoff.test.tsx` (the hand-off link carries a remembered name over the link's) |
 | RM5 the web broadcaster's stream label is always its nickname, the relay's form of it, and follows every rename (§4.8 revision 2026-10-03 (b)) | `RoomScreen.test.tsx` (labelled with the relay's nickname including its suffix; a menu rename re-sends the Attach with the new name, and again when the relay's answer differs), `BroadcasterScreen.room.test.tsx` (mint, "start streaming here" and leave flows attach under the echoed nickname) |
 | Live means the page is running: a silent publisher reads as away fleet-wide, ends at the grace only by opt-in; labels unique within a room (§4.9 revision 2026-09-06) | `internal/hub/stall_test.go` (not live after the timeout, any datagram clears it — keyframe, audio, ClockMapping, the transport's TimeSync stamp — ended with 4000 after the grace only with `PublisherStallEnds`, held and away without it, transitions reported once, `0` disables, edge hubs exempt), `cluster`: `TestLookupCarriesTheStallStamp`, `transport`: `TestRoomOnAnotherPodShowsASilentPublisherAway` (lease path and edge-hub path), `internal/roomsrv/label_test.go`, `TestRegistryOptionsCarryAllLimits`, config flag/env/bounds tests |
 | RM5 the Room panel is one code-or-link field and one create, a pre-start create waits as a pending room and mints when live, and there is no attach-secret field (§4.8 revision 2026-09-23) | `BroadcasterScreen.room.test.tsx` (the nine panel cases listed in that revision); `node e2e/run.mjs --rooms-gated` joins through the new field |
