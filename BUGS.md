@@ -509,6 +509,25 @@ alerting; see the gotchas in [`docs/gotchas.md`](docs/gotchas.md).)
 a gawk defect — Chromium removed the API entirely; see the gotcha in
 `docs/13-observability.md` D7 and [`docs/gotchas.md`](docs/gotchas.md).)
 
+## Firefox web broadcaster: every viewer is 0.6–1.4 s behind
+
+- **Found**: 2026-11-30, with docs/93 CM11 (the same encoder lagged
+  cameras). Telemetry: every Firefox web broadcast on record (Firefox
+  156–162) negotiated `avc1.4D4034` in software and reported a median
+  `lastEncodeLatencyMs` of about 600 ms on Windows at 30 fps (1.2 s at
+  14 fps) and 1.4 s on Linux, encode queue 0; its viewers' capture → render
+  was 620–1250 ms against tens of ms for native broadcasters.
+- **Impact**: a stream shared from Firefox is far off the latency target
+  for everyone watching it.
+- **Cause**: Firefox's H.264 `VideoEncoder` holds 15–20 frames whatever
+  `latencyMode` says (`docs/gotchas.md`). Its VP8 does not (21 ms a frame).
+- **Where a fix starts**: a design decision for the owner. Cameras switch
+  family when the encoder holds frames (docs/93 D31), but a stream can't
+  simply do the same: iPhone native fullscreen plays H.264 only (docs/27
+  Decision 11), so a VP8 stream loses those viewers. Options: switch and
+  accept that, switch only while no such viewer watches, or keep H.264 and
+  tell Firefox broadcasters to use Chrome or the desktop app.
+
 ## Reliable viewer: an edge's carrier overflow freezes it, and nothing on the relay evicts it
 
 - **Found**: 2026-11-28, from telemetry of broadcast `8bac8416ded2`. One

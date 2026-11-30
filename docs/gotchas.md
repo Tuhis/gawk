@@ -623,6 +623,18 @@ Add to it when a new gotcha lands in `docs/`.
   them under the threshold. Instruments:
   `e2e/datagram-loss-profile.mjs` and `e2e/datagram-connection-scaling.mjs`.
   ([docs/34](34-live-edge-forward-parity.md), [ROADMAP](../ROADMAP.md))
+- **Firefox's H.264 `VideoEncoder` holds 15–20 frames back, whatever
+  `latencyMode` says** — `realtime` is accepted and resolved, and changes
+  nothing. Its `encodeQueueSize` stays at 0 meanwhile, so the queue gate
+  never sees it: the frames are inside the codec. Telemetry: about 600 ms
+  of encode latency on every Firefox web broadcast on Windows (156–162),
+  1.4 s on Linux; Firefox 158 on Linux: 1.8–3 s at 720p30 for every
+  profile, VP9 0.85–1 s, **VP8 21 ms**. A frame count (encodes minus
+  outputs, less the queue) or the encode latency tells it; a camera
+  switches family on either (docs/93 D31). Screens don't yet (`BUGS.md`).
+  Playwright's Firefox build has no H.264 encoder at all, so it can't show
+  this: use a stock Firefox with FFmpeg (puppeteer-core drives one over
+  WebDriver BiDi). ([docs/93](93-room-cameras.md) D31, §9.1)
 - **Firefox's `VideoEncoder` emits a malformed AVCC record** (bad reserved
   bits + a duplicated NALU-type byte); the viewer repairs it in
   `normalizeAvccExtradata` before configuring the decoder.
