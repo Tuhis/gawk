@@ -986,3 +986,54 @@ type resolvingCoordinator struct {
 func (c *resolvingCoordinator) Resolve(ctx context.Context, id string) (cluster.Origin, error) {
 	return c.res.Resolve(ctx, id)
 }
+
+// The window TestEdgeLingerOutDeletesDerivedHub hit by chance in CI
+// (2026-11-30, release PR #873): a lingered-out pull expired its hub, then
+// ran on to its deferred removal from m.edges. A viewer's EnsureEdge in
+// between found the old session, not done yet, reused it, and got its
+// long-past attach back from awaitAttached, so no fresh pull was dialed and
+// the viewer was left with no hub behind it. The hook holds the pull in that
+// window so the race is deterministic.
+func TestEdgeEnsureAfterLingerOutStartsAFreshPull(t *testing.T) {
+	t.Parallel()
+	h := newEdgeHarness(t)
+	h.manager.linger = time.Millisecond
+	held := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	hook := func() {
+		once.Do(func() {
+			close(held)
+			<-release
+		})
+	}
+	h.manager.testHookLingeredOut.Store(&hook)
+	defer once.Do(func() {}) // a hook that never ran must not block cleanup
+	defer close(release)
+
+	h.queue(newFakeUpstream())
+	ctx := context.Background()
+	if err := h.manager.EnsureEdge(ctx, "K7XQ2M"); err != nil {
+		t.Fatalf("EnsureEdge: %v", err)
+	}
+	select {
+	case <-held:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pull never lingered out")
+	}
+	if !errors.Is(h.registry.CheckSubscribe("K7XQ2M"), hub.ErrNotFound) {
+		t.Fatal("hub still present after linger-out")
+	}
+
+	// The old pull is held after its hub went, not yet finished.
+	h.queue(newFakeUpstream())
+	if err := h.manager.EnsureEdge(ctx, "K7XQ2M"); err != nil {
+		t.Fatalf("EnsureEdge after linger-out: %v", err)
+	}
+	if h.dialCount() != 2 {
+		t.Errorf("dials = %d, want 2: EnsureEdge reused the lingered-out pull", h.dialCount())
+	}
+	if err := h.registry.CheckSubscribe("K7XQ2M"); err != nil {
+		t.Errorf("no hub for the viewer after EnsureEdge: %v", err)
+	}
+}
