@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   loadNickname,
   loadRoomAllMode,
+  loadRoomMasterVolume,
   loadRoomMode,
   loadRoomPicks,
   loadRoomPreset,
@@ -13,6 +14,7 @@ import {
   sanitizeNickname,
   saveNickname,
   saveRoomAllMode,
+  saveRoomMasterVolume,
   saveRoomMode,
   saveRoomPicks,
   saveRoomPreset,
@@ -165,6 +167,17 @@ describe('room prefs', () => {
     expect(loadRoomPreset()).toBe('lowest');
     localStorage.setItem('gawk:room-preset', 'turbo');
     expect(loadRoomPreset()).toBe('balanced');
+  });
+
+  it('keeps the room master volume, clamped, full by default', () => {
+    expect(loadRoomMasterVolume()).toBe(1);
+    saveRoomMasterVolume(0.25);
+    expect(localStorage.getItem('gawk:room-master-volume')).toBe('0.25');
+    expect(loadRoomMasterVolume()).toBe(0.25);
+    saveRoomMasterVolume(-3);
+    expect(loadRoomMasterVolume()).toBe(0);
+    localStorage.setItem('gawk:room-master-volume', 'loud');
+    expect(loadRoomMasterVolume()).toBe(1);
   });
 
   it('keeps a per-broadcast tile volume, clamped', () => {

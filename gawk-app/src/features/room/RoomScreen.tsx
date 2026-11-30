@@ -72,6 +72,7 @@ import {
 import {
   loadNickname,
   loadRoomAllMode,
+  loadRoomMasterVolume,
   loadRoomMode,
   loadRoomPicks,
   loadRoomPreset,
@@ -80,6 +81,7 @@ import {
   sanitizeRoomText,
   saveNickname,
   saveRoomAllMode,
+  saveRoomMasterVolume,
   saveRoomMode,
   saveRoomPicks,
   saveRoomPreset,
@@ -223,6 +225,13 @@ function rootFontPx(): number {
   return Number.isFinite(px) && px > 0 ? px : 16;
 }
 
+// A new mixer at the remembered master level.
+function openMixer(): RoomAudioMixer {
+  const mixer = new RoomAudioMixer();
+  mixer.setMasterVolume(loadRoomMasterVolume());
+  return mixer;
+}
+
 // The cinematic dock. Video edge to edge, a header and a footer overlay that
 // fade after the viewer's idle period, an optional people-and-chat panel that
 // stays until closed. Two choices in the footer: the layout — grid or fit
@@ -288,7 +297,7 @@ export function RoomView({
   // The mixer: one AudioContext, one master gain, opened on
   // the first tile shown (or the first voice join) and closed with the screen.
   const mixerRef = useRef<RoomAudioMixer | null>(null);
-  mixerRef.current ??= new RoomAudioMixer();
+  mixerRef.current ??= openMixer();
   useEffect(() => {
     const mixer = mixerRef.current;
     return () => {
@@ -554,10 +563,11 @@ export function RoomView({
   const previewOnly = visibility === 'none' && own?.preview != null && (joined || status === 'reconnecting');
   const audioOutput = useMemo(() => (tilesShown ? (mixerRef.current?.output() ?? null) : null), [tilesShown]);
   const [masterMuted, setMasterMuted] = useState(false);
-  const [masterVolume, setMasterVolume] = useState(1);
+  const [masterVolume, setMasterVolume] = useState(loadRoomMasterVolume);
   const setMaster = useCallback((v: number) => {
     setMasterVolume(v);
     mixerRef.current?.setMasterVolume(v);
+    saveRoomMasterVolume(v);
   }, []);
   const muteMaster = useCallback((m: boolean) => {
     setMasterMuted(m);
