@@ -13,18 +13,25 @@ import type { RoomState } from '../../../transport/wire';
 import type { CameraActions } from '../camera/RoomCamera';
 import { inVoice, useVoiceStore } from '../voice/voiceStore';
 import {
+  loadFaceSpots,
   loadFacesDocked,
   loadFacesSide,
   loadHiddenCameras,
+  saveFaceSpots,
   saveFacesDocked,
   saveFacesSide,
   saveHiddenCameras,
+  withSpot,
   type FacesSide,
+  type NamedSpot,
+  type SpotKind,
 } from './facePrefs';
+import type { Spot } from './faceSpots';
 import {
   placeFaces,
   stageLayoutOf,
   stagePeople,
+  type FaceHome,
   type FaceMenuParts,
   type FacePlacement,
   type StageLayout,
@@ -62,6 +69,12 @@ export interface CallStage {
   toggleDocked: () => void;
   side: FacesSide;
   setSide: (side: FacesSide) => void;
+  // CM10 (D28, D29): where dragged faces sit, by nickname. Focus's in the
+  // order they were placed.
+  focusSpots: readonly NamedSpot[];
+  tileSpots: readonly NamedSpot[];
+  // A face let go at a spot, or sent back to its default place with null.
+  setSpot: (kind: SpotKind, person: StagePerson, spot: Spot | null) => void;
 }
 
 export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownIds, focusedId, mode }: Options): CallStage {
@@ -122,6 +135,27 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
     [],
   );
 
+  // Dragged faces, per room as the hidden cameras are.
+  const [spots, setSpots] = useState<{ key: string; focus: NamedSpot[]; tile: NamedSpot[] }>(() => ({
+    key: roomKey,
+    focus: loadFaceSpots('focus', roomKey),
+    tile: loadFaceSpots('tile', roomKey),
+  }));
+  let focusSpots = spots.focus;
+  let tileSpots = spots.tile;
+  if (spots.key !== roomKey) {
+    focusSpots = loadFaceSpots('focus', roomKey);
+    tileSpots = loadFaceSpots('tile', roomKey);
+    setSpots({ key: roomKey, focus: focusSpots, tile: tileSpots });
+  }
+  const setSpot = useCallback((kind: SpotKind, person: StagePerson, spot: Spot | null) => {
+    setSpots((prev) => {
+      const next = withSpot(prev[kind], person.name, spot);
+      saveFaceSpots(kind, prev.key, next);
+      return { ...prev, [kind]: next };
+    });
+  }, []);
+
   const layout = stageLayoutOf(attachmentIds.length, shownIds.length, mode);
   const placement = useMemo(
     () => placeFaces(people, { layout, shownIds, focusedId, docked }),
@@ -141,17 +175,49 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
     (broadcastId: string) => people.some((p) => p.streamIds.includes(broadcastId) && isSpeaking(p)),
     [people, isSpeaking],
   );
+  // Where "Back to …" would return a face: only while it is somewhere else
+  // in the layout that is showing.
+  const movedFrom = useCallback(
+    (person: StagePerson): FaceHome | null => {
+      const named = (list: readonly NamedSpot[]) => list.some((s) => s.name === person.name);
+      if (layout === 'focus' && placement.column.some((f) => f.person.key === person.key)) {
+        return named(focusSpots) ? 'column' : null;
+      }
+      if (layout === 'all' && [...placement.onStream.values()].some((p) => p.key === person.key)) {
+        return named(tileSpots) ? 'corner' : null;
+      }
+      return null;
+    },
+    [layout, placement, focusSpots, tileSpots],
+  );
   const canPlay = useCallback((person: StagePerson) => !hiddenNames.includes(person.name), [hiddenNames]);
   const menuParts = useCallback(
     (person: StagePerson): FaceMenuParts => ({
       volume: connected && person.voice !== null && !person.you,
       cameraHidden: person.camera && !person.you ? hiddenNames.includes(person.name) : null,
       docked: layout === 'all' ? docked : null,
+      moved: movedFrom(person),
     }),
-    [connected, hiddenNames, layout, docked],
+    [connected, hiddenNames, layout, docked, movedFrom],
   );
 
-  return { people, layout, placement, isSpeaking, streamSpeaking, canPlay, menuParts, toggleHidden, docked, toggleDocked, side, setSide };
+  return {
+    people,
+    layout,
+    placement,
+    isSpeaking,
+    streamSpeaking,
+    canPlay,
+    menuParts,
+    toggleHidden,
+    docked,
+    toggleDocked,
+    side,
+    setSide,
+    focusSpots,
+    tileSpots,
+    setSpot,
+  };
 }
 
 // Joining voice with the join card's camera toggle on starts the camera once

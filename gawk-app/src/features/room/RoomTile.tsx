@@ -153,9 +153,11 @@ function TileFrame({
 
       {state && <div className={styles.tileState}>{state}</div>}
 
-      {/* R89 (docs/93 D15): the streamer's face rides their own stream. */}
+      {/* R89 (docs/93 D15): the streamer's face rides their own stream, and
+          stays when the chrome fades (D30). This is the area it may be
+          dragged in (D29). */}
       {face && (
-        <div className={`${styles.tileFace} ${chromeCls}`} data-testid="tile-face">
+        <div className={styles.tileFace} data-testid="tile-face">
           {face}
         </div>
       )}

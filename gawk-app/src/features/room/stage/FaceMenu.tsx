@@ -1,6 +1,7 @@
 // A face's context menu (R89, docs/93 §5.6, OD4): what the voice roster row
 // offers for the person (their volume, for you), "Hide camera for you", and
-// in Grid and Fit the one switch that docks the streamers' faces to the side.
+// in Grid and Fit the one switch that docks the streamers' faces to the side,
+// and, for a face that was dragged, the way back to its default place (CM10).
 // Not a ui/ContextMenu: that one holds only items, and this holds a slider.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -8,10 +9,10 @@ import styles from './stage.module.css';
 import menuStyles from '../../../ui/ContextMenu.module.css';
 import voiceStyles from '../voice/voice.module.css';
 import { VolumeControl } from '../../../ui/VolumeControl';
-import { HIDE_CAMERA_LABEL, dockFacesLabel } from '../camera/cameraCopy';
+import { HIDE_CAMERA_LABEL, backToLabel, dockFacesLabel } from '../camera/cameraCopy';
 import type { VoiceActions } from '../voice/useRoomVoice';
 import { MAX_SPEAKER_VOLUME, loadSpeakerVolume } from '../voice/voicePrefs';
-import type { FaceMenuParts, StagePerson } from './stagePeople';
+import type { FaceHome, FaceMenuParts, StagePerson } from './stagePeople';
 
 // Distance kept from every viewport edge (ui/ContextMenu's).
 const PAD = 8;
@@ -25,10 +26,12 @@ interface Props {
   actions: VoiceActions;
   onToggleHidden: () => void;
   onToggleDocked: () => void;
+  // CM10: a dragged face back to its default place.
+  onBack: (home: FaceHome) => void;
   onClose: () => void;
 }
 
-export function FaceMenu({ person, parts, x, y, actions, onToggleHidden, onToggleDocked, onClose }: Props) {
+export function FaceMenu({ person, parts, x, y, actions, onToggleHidden, onToggleDocked, onBack, onClose }: Props) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState({ x, y });
   const row = person.voice;
@@ -137,6 +140,11 @@ export function FaceMenu({ person, parts, x, y, actions, onToggleHidden, onToggl
       {parts.docked !== null && (
         <button type="button" role="menuitem" className={menuStyles.item} onClick={pick(onToggleDocked)}>
           {dockFacesLabel(parts.docked)}
+        </button>
+      )}
+      {parts.moved !== null && (
+        <button type="button" role="menuitem" className={menuStyles.item} onClick={pick(() => onBack(parts.moved!))}>
+          {backToLabel(parts.moved)}
         </button>
       )}
     </div>
