@@ -212,6 +212,11 @@ type EdgeManager struct {
 	// burst arrives from the origin (docs/75 D7). Nil in production; atomic
 	// because tests install it while the pump runs.
 	testHookDatagramLoop atomic.Pointer[func()]
+	// testHookLingeredOut runs right after a pull has lingered out and its
+	// hub is gone, before the pull finishes, so a test can hold it in the
+	// window where a viewer's EnsureEdge must start a fresh pull. Nil in
+	// production.
+	testHookLingeredOut atomic.Pointer[func()]
 }
 
 func newEdgeManager(registry *hub.Registry, resolver originResolver, dial edgeDialer, podName string, log *slog.Logger) *EdgeManager {
@@ -341,6 +346,29 @@ func (m *EdgeManager) ensureReservationWait(ctx context.Context, id string, orig
 		return nil
 	}
 	return es.awaitAttached(ctx)
+}
+
+// retireIfViewerless is a lingered-out pull's exit: it expires the pull's
+// hub if nobody watches it and, in the same critical section, takes the pull
+// out of m.edges. The removal used to wait for run's deferred cleanup, and a
+// viewer's EnsureEdge in between found a session that wasn't done yet,
+// reused it, and got its long-past attach back from awaitAttached: no fresh
+// pull, and no hub behind the viewer. Under m.mu, EnsureEdge sees either the
+// live pull with its hub, or no pull at all. False: a viewer raced the
+// linger, and the pull keeps its hub and its place.
+//
+// m.mu before the registry's lock is the order ensureReservationWait already
+// takes (EdgePublish under m.mu); the registry calls nothing back.
+func (m *EdgeManager) retireIfViewerless(es *edgeSession) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.registry.ExpireEdgeIfViewerless(es.id) {
+		return false
+	}
+	if m.edges[es.id] == es {
+		delete(m.edges, es.id)
+	}
+	return true
 }
 
 // abandonWait undoes a waiting pull made for a miss onReserved refused: the
@@ -497,7 +525,7 @@ func (es *edgeSession) awaitReservation(viewerlessSince *time.Time) bool {
 			*viewerlessSince = time.Now()
 		} else if time.Since(*viewerlessSince) >= es.m.linger {
 			es.releaseHeld()
-			if es.m.registry.ExpireEdgeIfViewerless(es.id) {
+			if es.m.retireIfViewerless(es) {
 				return false
 			}
 			*viewerlessSince = time.Time{} // a viewer raced the linger: keep waiting
@@ -658,9 +686,12 @@ func (es *edgeSession) run() {
 			// Left in grace it would keep satisfying CheckSubscribe, and a viewer
 			// joining then would attach with no pull behind it and end at a wrong
 			// 4000. A viewer that raced the linger keeps it — re-attach instead.
-			if !es.m.registry.ExpireEdgeIfViewerless(es.id) && es.ctx.Err() == nil {
+			if !es.m.retireIfViewerless(es) && es.ctx.Err() == nil {
 				attempt = 0
 				continue
+			}
+			if hook := es.m.testHookLingeredOut.Load(); hook != nil {
+				(*hook)()
 			}
 			break
 		}
