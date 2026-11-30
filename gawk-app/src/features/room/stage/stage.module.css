@@ -88,9 +88,10 @@
   display: contents;
 }
 
-.people[data-free='true'] .list {
+/* As specific as the side rule above, and later, so it wins on the right
+   too: the faces' boxes are in stage coordinates. */
+.people[data-shape='bubbles'][data-free='true'] .list {
   inset: 0;
-  left: 0;
   width: auto;
   display: block;
   translate: none;
