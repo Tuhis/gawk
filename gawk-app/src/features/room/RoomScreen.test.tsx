@@ -972,6 +972,22 @@ describe('RoomScreen master volume on a narrow window', () => {
     await joinAs();
     expect(screen.getByRole('button', { name: 'Master volume: 40%' })).toBeTruthy();
   });
+
+  it('remembers Mute all across page loads', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === NARROW_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    await joinAs();
+    fireEvent.click(screen.getByRole('button', { name: 'Master volume: 100%' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mute all' }));
+    expect(localStorage.getItem('gawk:room-master-muted')).toBe('1');
+    cleanup();
+    roomSessions.length = 0;
+    await joinAs();
+    expect(screen.getByRole('button', { name: 'Master volume: muted' })).toBeTruthy();
+  });
 });
 
 describe('RoomScreen people-and-chat panel', () => {

@@ -72,6 +72,7 @@ import {
 import {
   loadNickname,
   loadRoomAllMode,
+  loadRoomMasterMuted,
   loadRoomMasterVolume,
   loadRoomMode,
   loadRoomPicks,
@@ -81,6 +82,7 @@ import {
   sanitizeRoomText,
   saveNickname,
   saveRoomAllMode,
+  saveRoomMasterMuted,
   saveRoomMasterVolume,
   saveRoomMode,
   saveRoomPicks,
@@ -225,10 +227,11 @@ function rootFontPx(): number {
   return Number.isFinite(px) && px > 0 ? px : 16;
 }
 
-// A new mixer at the remembered master level.
+// A new mixer at the remembered master level and mute.
 function openMixer(): RoomAudioMixer {
   const mixer = new RoomAudioMixer();
   mixer.setMasterVolume(loadRoomMasterVolume());
+  mixer.setMasterMuted(loadRoomMasterMuted());
   return mixer;
 }
 
@@ -562,7 +565,7 @@ export function RoomView({
   // Same persisted None as a viewer's (docs/90 D2).
   const previewOnly = visibility === 'none' && own?.preview != null && (joined || status === 'reconnecting');
   const audioOutput = useMemo(() => (tilesShown ? (mixerRef.current?.output() ?? null) : null), [tilesShown]);
-  const [masterMuted, setMasterMuted] = useState(false);
+  const [masterMuted, setMasterMuted] = useState(loadRoomMasterMuted);
   const [masterVolume, setMasterVolume] = useState(loadRoomMasterVolume);
   const setMaster = useCallback((v: number) => {
     setMasterVolume(v);
@@ -572,6 +575,7 @@ export function RoomView({
   const muteMaster = useCallback((m: boolean) => {
     setMasterMuted(m);
     mixerRef.current?.setMasterMuted(m);
+    saveRoomMasterMuted(m);
   }, []);
   const [masterOpen, setMasterOpen] = useState(false);
   // The shared context is gesture-gated once for every tile; the mixer's

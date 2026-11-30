@@ -14,7 +14,8 @@
 //                                 tiles use (small tiles drop its pacing)
 //   gawk:room-volume:<broadcast>  a tile's own level, 0..1
 //   gawk:room-master-volume       the footer's master level, 0..1, in every
-//                                 room (mute is not remembered)
+//                                 room
+//   gawk:room-master-muted        `1` while Mute all is on, in every room
 
 import { readStored, writeStored } from '../../lib/storage';
 import { MAX_ROOM_NICKNAME_LEN } from '../../transport/wire';
@@ -50,6 +51,7 @@ export const MAX_PICK_ROOMS = 20;
 export const MAX_HIDDEN_PER_ROOM = 64;
 const VOLUME_PREFIX = 'gawk:room-volume:';
 const MASTER_VOLUME_KEY = 'gawk:room-master-volume';
+const MASTER_MUTED_KEY = 'gawk:room-master-muted';
 
 // Collapse whitespace and bound to `maxBytes` of UTF-8, the unit the wire
 // limits are in. Cuts whole characters: half a surrogate pair is not valid
@@ -209,4 +211,12 @@ export function loadRoomMasterVolume(): number {
 
 export function saveRoomMasterVolume(volume: number): void {
   saveLevel(MASTER_VOLUME_KEY, volume);
+}
+
+export function loadRoomMasterMuted(): boolean {
+  return readStored(MASTER_MUTED_KEY) === '1';
+}
+
+export function saveRoomMasterMuted(muted: boolean): void {
+  writeStored(MASTER_MUTED_KEY, muted ? '1' : null);
 }
