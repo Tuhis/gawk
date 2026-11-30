@@ -31,8 +31,8 @@ script for what counts as a dependency here and why.
 | `github.com/prometheus/common` | v0.72.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2015 The Prometheus Authors |
 | `github.com/prometheus/procfs` | v0.22.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014-2015 The Prometheus Authors |
 | `github.com/quic-go/qpack` | v0.6.0 | `MIT` | Copyright 2019 Marten Seemann |
-| `github.com/quic-go/quic-go` | v0.62.0 | `MIT` | Copyright (c) 2016 the quic-go authors & Google, Inc |
-| `github.com/quic-go/webtransport-go` | v0.13.0 | `MIT` | Copyright 2022 Marten Seemann |
+| `github.com/quic-go/quic-go` | v0.66.0 | `MIT` | Copyright (c) 2016 the quic-go authors & Google, Inc |
+| `github.com/quic-go/webtransport-go` | v0.14.0 | `MIT` | Copyright 2022 Marten Seemann |
 | `golang.org/x/crypto` | v0.59.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
 | `golang.org/x/net` | v0.63.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
 | `golang.org/x/sys` | v0.50.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
