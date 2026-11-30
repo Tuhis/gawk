@@ -147,7 +147,9 @@ export function StagePeople({
   useShapeChange(listRef, shape);
   const bubbles = shape === 'bubbles';
   const free = bubbles && focus;
-  const size = useElementSize(rootRef, free);
+  // Measured only while the root is drawn: the hook reads the ref when it is
+  // enabled, so a root that mounts later (an empty column first) is observed.
+  const size = useElementSize(rootRef, free && faces.length > 0);
 
   const speaks = (f: ColumnFace) => isSpeaking(f.person);
   // Focus: who was dragged out of the column, in the order they were placed.
