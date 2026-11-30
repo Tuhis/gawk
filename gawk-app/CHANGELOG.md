@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.68.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.67.0...gawk-app/v0.68.0) (2026-11-30)
+
+
+### Features
+
+* **app:** a remembered nickname wins over a ?nick= link ([#886](https://github.com/Tuhis/gawk/issues/886)) ([0009830](https://github.com/Tuhis/gawk/commit/0009830fc25187fce98bf3c0086e25a08c7326d9))
+* **app:** bigger room faces that drag freely and never fade (R89 CM10) ([#885](https://github.com/Tuhis/gawk/issues/885)) ([7e8d68b](https://github.com/Tuhis/gawk/commit/7e8d68bd3d438db9b1cd721fa37bc08c1dc86be0))
+
 ## [0.67.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.66.0...gawk-app/v0.67.0) (2026-11-29)
 
 

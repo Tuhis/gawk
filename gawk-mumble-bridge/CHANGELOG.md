@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/Tuhis/gawk/compare/gawk-mumble-bridge/v1.3.0...gawk-mumble-bridge/v1.3.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **relay:** don't lose a PoP Pair issued while its link is dialling ([#882](https://github.com/Tuhis/gawk/issues/882)) ([14178df](https://github.com/Tuhis/gawk/commit/14178df231fb70736a5c2dfe06f0043ae7bcf8ab))
+
 ## [1.3.0](https://github.com/Tuhis/gawk/compare/gawk-mumble-bridge/v1.2.0...gawk-mumble-bridge/v1.3.0) (2026-11-26)
 
 
