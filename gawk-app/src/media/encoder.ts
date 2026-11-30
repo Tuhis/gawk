@@ -122,6 +122,8 @@ export class Encoder {
   private captureStartMap = new Map<number, number>();
   private chosenCodec: string | null = null;
   private disposed = false;
+  // Frames handed to the browser's encoder that it has not given back yet.
+  private inFlight = 0;
 
   constructor(config: CaptureConfig, callbacks: EncoderCallbacks) {
     this.config = config;
@@ -129,6 +131,7 @@ export class Encoder {
     this.encoder = new VideoEncoder({
       output: (chunk, meta) => {
         if (this.disposed) return;
+        this.inFlight = Math.max(0, this.inFlight - 1);
         const captureTsUs = chunk.timestamp;
         const encodeStartMs = this.captureStartMap.get(captureTsUs) ?? performance.now();
         this.captureStartMap.delete(captureTsUs);
@@ -234,11 +237,21 @@ export class Encoder {
     const keyFrame = this.cadence.shouldKeyframe(frame.timestamp);
     this.captureStartMap.set(frame.timestamp, performance.now());
     this.encoder.encode(frame, { keyFrame });
+    this.inFlight++;
     return true;
   }
 
   get queueSize(): number {
     return this.encoder.encodeQueueSize;
+  }
+
+  // Frames the codec itself is holding: taken off the queue and not given
+  // back. A realtime encoder holds one or two. Firefox's software H.264
+  // holds 15–20 whatever latencyMode says, while its queue stays short
+  // (docs/93 D31), so this is what tells that apart from an encoder that is
+  // merely slow, whose frames wait in the queue instead.
+  get held(): number {
+    return Math.max(0, this.inFlight - this.encoder.encodeQueueSize);
   }
 
   // Immediate teardown for the mid-stream ladder-change path: no flush —

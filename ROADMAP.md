@@ -5975,7 +5975,12 @@ and gawk-app 0.67.0, and on the reference deployment with
 look on 2026-11-30: faces grow with the screen within bounds, each Focus
 face drags anywhere on the stage with edge snapping and never onto
 another, a streamer's face drags within their own tile, and faces never
-fade (docs/93 D27–D30). The post-build review's findings are fixed on the branch, in the
+fade (docs/93 D27–D30). CM11, after the owner's report of a lagging camera
+from Firefox the same day: Firefox's H.264 encoder holds 15–20 frames back
+whatever `latencyMode` says, so a camera encoder that holds frames or takes
+over 150 ms a frame is replaced by the next codec family in the same
+session; on Firefox the camera lands on VP8 at 16 ms a frame (docs/93
+D31). The post-build review's findings are fixed on the branch, in the
 relay (a camera denial kept for its whole time, the camera ticket key
 never derived from the publish secret, a reclaim refused from the Lease,
 a refused camera's hub removed, 4014 and 4000 to camera viewers when they
