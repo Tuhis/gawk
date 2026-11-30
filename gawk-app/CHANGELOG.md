@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.69.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.68.0...gawk-app/v0.69.0) (2026-11-30)
+
+
+### Features
+
+* **app:** remember the room master volume ([#887](https://github.com/Tuhis/gawk/issues/887)) ([ab040a8](https://github.com/Tuhis/gawk/commit/ab040a8b3a453be6036e999a2b69a26000a58cce))
+
 ## [0.68.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.67.0...gawk-app/v0.68.0) (2026-11-30)
 
 
