@@ -9,6 +9,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import iconStyles from '../../ui/IconButton.module.css';
+import { HomeIcon } from '../../ui/Icons';
 import type { BroadcastCallbacks } from '../../transport/broadcaster';
 
 const { created, scripts, sessionGate } = vi.hoisted(() => {
@@ -237,6 +239,8 @@ describe('BroadcasterScreen Stop ends the broadcast (R78)', () => {
     const labels = bar.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
     expect(labels).toEqual(['Show stats', 'Settings', 'Stop broadcast']);
     expect(top.queryByRole('button', { name: 'Stop broadcast' })).toBeNull();
+    // F6: Stop is the destructive action and must render red.
+    expect(bar.getByRole('button', { name: 'Stop broadcast' }).classList.contains(iconStyles.danger)).toBe(true);
   });
 
   it('unmounting stops plainly', async () => {
@@ -377,6 +381,14 @@ describe('BroadcasterScreen capture & audio guidance (R24)', () => {
     Array.from(document.querySelectorAll<HTMLAnchorElement>('#sharing-tips a')).filter(
       (a) => a.getAttribute('href') === SITE_DOWNLOAD_URL,
     );
+
+  // P2: the power glyph means "leave"; Home gets a house.
+  it('marks Home on the start card with the house icon, not the exit glyph', () => {
+    render(<BroadcasterScreen />);
+    const home = screen.getByRole('button', { name: /home/i }).querySelector('svg')!.outerHTML;
+    const { container } = render(<HomeIcon />);
+    expect(home).toBe(container.querySelector('svg')!.outerHTML);
+  });
 
   // ── Pre-start "Sharing tips" ──
   it('CG2.1: the tips disclosure is present and collapsed by default', () => {

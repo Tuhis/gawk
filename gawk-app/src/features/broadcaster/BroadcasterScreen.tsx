@@ -13,7 +13,7 @@ import {
   CopyIcon,
   EyeIcon,
   GearIcon,
-  LeaveIcon,
+  HomeIcon,
   PeopleIcon,
   PlayIcon,
   ScreenIcon,
@@ -1186,7 +1186,7 @@ export function BroadcasterScreen({
     </>
   );
   const stopButton = (
-    <IconButton label="Stop broadcast" className={styles.stopBtn} onClick={handleStop} disabled={status === 'connecting'}>
+    <IconButton label="Stop broadcast" tone="danger" onClick={handleStop} disabled={status === 'connecting'}>
       <StopIcon />
     </IconButton>
   );
@@ -1414,7 +1414,7 @@ export function BroadcasterScreen({
               <PeopleIcon /> Room
             </Button>
             <Button variant="ghost" onClick={() => (window.location.hash = HOME)}>
-              <LeaveIcon /> Home
+              <HomeIcon /> Home
             </Button>
           </div>
         </GlassPanel>

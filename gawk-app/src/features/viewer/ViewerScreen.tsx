@@ -969,7 +969,7 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           >
             {isFullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
           </IconButton>
-          <IconButton label="Leave stream" onClick={leave}>
+          <IconButton label="Leave stream" tone="danger" onClick={leave}>
             <LeaveIcon />
           </IconButton>
         </div>

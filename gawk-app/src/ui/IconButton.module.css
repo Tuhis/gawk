@@ -23,3 +23,14 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+/* The exits. Two classes, so it outranks .iconBtn whatever order the
+   stylesheets load in. */
+.iconBtn.danger {
+  color: var(--danger);
+}
+
+.iconBtn.danger:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
