@@ -2,6 +2,7 @@ import { useState } from 'react';
 import styles from './room.module.css';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
+import { useEscape } from '../../lib/useEscape';
 
 interface Props {
   onSubmit: (secret: string) => void;
@@ -14,6 +15,8 @@ interface Props {
 export function AttachSecretPrompt({ onSubmit, onCancel }: Props) {
   const [draft, setDraft] = useState('');
   const clean = draft.trim();
+  // Esc cancels, like the scrim; opened last, it goes before any panel.
+  useEscape(true, onCancel);
   return (
     <>
       <div className={styles.scrim} onClick={onCancel} />

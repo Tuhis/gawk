@@ -743,6 +743,9 @@ export function RoomView({
   }, [onLeave]);
   const leaveRef = useRef(leave);
   leaveRef.current = leave;
+  // The error and ended cards' way out names where `leave` goes: home for a
+  // standalone guest, back to the broadcaster otherwise.
+  const exitLabel = ownId !== null ? 'Back to my stream' : onLeave ? 'Leave' : 'Home';
 
   // Leaving by choice (the leave button, the menu) with our stream in the
   // room takes it out first. The relay keeps an attachment across a session
@@ -1264,7 +1267,7 @@ export function RoomView({
                 Retry
               </Button>
             )}
-            <Button onClick={leave}>{ownId === null ? 'Home' : 'Back to my stream'}</Button>
+            <Button onClick={leave}>{exitLabel}</Button>
           </>,
         )}
       {status === 'ended' &&
@@ -1272,7 +1275,7 @@ export function RoomView({
         card(
           endedCard(endReason, ownId !== null).title,
           endedCard(endReason, ownId !== null).body,
-          <Button onClick={leave}>{ownId === null ? 'Home' : 'Back to my stream'}</Button>,
+          <Button onClick={leave}>{exitLabel}</Button>,
         )}
       {ownRemoved &&
         status !== 'ended' &&

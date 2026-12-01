@@ -2014,4 +2014,33 @@ describe('RoomScreen error chrome', () => {
     expect(screen.getByRole('button', { name: 'Home' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Leave' })).toBeNull();
   });
+
+  // PR #905 review: inside the broadcaster (onLeave set) with no stream of
+  // ours in the room, the way out returns to the broadcaster, not home.
+  it('an ended room inside the broadcaster, with no stream of ours, offers Leave', async () => {
+    localStorage.setItem('gawk:nickname', 'tuhis');
+    const onLeave = vi.fn();
+    render(<RoomView target={{ kind: 'join', code: 'AB2CD3' }} onLeave={onLeave} />);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onState(state()));
+    act(() => roomSessions[0].cbs.onEnded(null));
+    expect(screen.queryByRole('button', { name: 'Home' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(onLeave).toHaveBeenCalledOnce();
+  });
+});
+
+// PR #905 review: a prompt over a panel takes the Escape (useEscape).
+describe('RoomScreen prompts and Esc', () => {
+  it('Esc closes the nickname prompt, not the People panel behind it', async () => {
+    await joinAs();
+    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+    expect(screen.getByTestId('room-panel-wrap')).toBeTruthy();
+    fireEvent.contextMenu(document.querySelector('[data-status]')!);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Change nickname…' }));
+    const field = screen.getByRole('textbox', { name: 'Nickname' });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.getByTestId('room-panel-wrap')).toBeTruthy();
+  });
 });
