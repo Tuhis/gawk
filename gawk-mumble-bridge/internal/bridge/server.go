@@ -255,6 +255,9 @@ func (s *Server) Serve(ctx context.Context) error {
 		t := &quic.Transport{Conn: conn}
 		*tr = t
 		qc := wt.H3.QUICConfig.Clone()
+		// ServeQUICConn refuses a connection without it (webtransport-go
+		// v0.14), as it does one without datagrams or partial delivery.
+		qc.RequireStreamCreditRelease = true
 		ln, err := t.ListenEarly(wt.H3.TLSConfig, qc)
 		if err != nil {
 			return err

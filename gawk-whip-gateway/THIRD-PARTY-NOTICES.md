@@ -60,8 +60,8 @@ script for what counts as a dependency here and why.
 | `github.com/prometheus/common` | v0.72.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2015 The Prometheus Authors |
 | `github.com/prometheus/procfs` | v0.22.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014-2015 The Prometheus Authors |
 | `github.com/quic-go/qpack` | v0.6.0 | `MIT` | Copyright 2019 Marten Seemann |
-| `github.com/quic-go/quic-go` | v0.62.0 | `MIT` | Copyright (c) 2016 the quic-go authors & Google, Inc |
-| `github.com/quic-go/webtransport-go` | v0.13.0 | `MIT` | Copyright 2022 Marten Seemann |
+| `github.com/quic-go/quic-go` | v0.66.0 | `MIT` | Copyright (c) 2016 the quic-go authors & Google, Inc |
+| `github.com/quic-go/webtransport-go` | v0.14.0 | `MIT` | Copyright 2022 Marten Seemann |
 | `github.com/wlynxg/anet` | v0.0.5 | `BSD-3-Clause` | Copyright (c) 2023, wlynxg |
 | `github.com/x448/float16` | v0.8.4 | `MIT` | Copyright (c) 2019 Montgomery Edwards⁴⁴⁸ and Faye Amacker |
 | `go.yaml.in/yaml/v2` | v2.4.4 | `Apache-2.0 OR MIT` | Copyright (c) 2006 Kirill Simonov<br>Copyright 2011-2016 Canonical Ltd |

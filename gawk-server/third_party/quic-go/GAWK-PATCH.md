@@ -1,7 +1,7 @@
-# Vendored quic-go v0.62.0 + three gawk patches
+# Vendored quic-go v0.66.0 + three gawk patches
 
 > **Modification notice**: the files in this directory are a copy of
-> upstream `github.com/quic-go/quic-go` v0.62.0 (MIT, © the quic-go
+> upstream `github.com/quic-go/quic-go` v0.66.0 (MIT, © the quic-go
 > authors & Google, Inc — `LICENSE` alongside this file) **modified by the
 > gawk authors**. The changed files are `http3/state_tracking_stream.go`,
 > `http3/conn.go`, `datagram_queue.go`, `connection.go`, `packet_packer.go`,
@@ -75,6 +75,13 @@ DATAGRAM frame that doesn't fit the packet, because upstream's limit is the
 largest packet the path takes. Under a batch's cap it could fit a later
 packet, so the new `AppendBatchedPacket` leaves it queued, and the batch
 schedules another send so it goes out uncapped next.
+
+Upstream (by v0.66) packs several DATAGRAM frames into one packet, and
+discards a datagram that doesn't fit only when the packet would otherwise
+be empty (no ACK, no other frame); one that doesn't fit behind other frames
+already waits for the next packet. The patch adds `!p.keepUnfitDatagram` to
+that empty-packet case only. A datagram larger than the peer's
+`max_datagram_frame_size` is still discarded under the cap.
 
 Measured on loopback with `gawk-relay`, one 60 fps ~10 Mbps
 `gawk-pubsim -fixture large -audio` publisher and `gawk-loadgen` viewers,

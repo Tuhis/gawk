@@ -12,8 +12,8 @@ replace github.com/Tuhis/gawk/gawk-server => ../gawk-server
 require (
 	github.com/Tuhis/gawk/gawk-server v0.0.0-00010101000000-000000000000
 	github.com/prometheus/client_golang v1.25.0
-	github.com/quic-go/quic-go v0.62.0
-	github.com/quic-go/webtransport-go v0.13.0
+	github.com/quic-go/quic-go v0.66.0
+	github.com/quic-go/webtransport-go v0.14.0
 	google.golang.org/protobuf v1.36.12
 )
 
