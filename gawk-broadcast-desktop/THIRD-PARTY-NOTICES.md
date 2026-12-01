@@ -19,11 +19,11 @@ script for what counts as a dependency here and why.
 
 **Scope:** `cargo tree -e normal --target x86_64-pc-windows-msvc` — build- and dev-dependencies (proc macros, test harnesses) are excluded because they are not part of the shipped executable.
 
-## Summary — 257 packages
+## Summary — 268 packages
 
 | License (as declared) | Packages |
 |---|---:|
-| `MIT OR Apache-2.0` | 121 |
+| `MIT OR Apache-2.0` | 132 |
 | `MIT` | 33 |
 | `Apache-2.0 OR MIT` | 26 |
 | `Unicode-3.0` | 22 |
@@ -279,18 +279,29 @@ script for what counts as a dependency here and why.
 | `webbrowser` | 1.2.8 | `MIT OR Apache-2.0` | Copyright (c) 2015-2022 Amod Malviya |
 | `webpki-roots` | 1.0.12 | `CDLA-Permissive-2.0` | — |
 | `weezl` | 0.1.12 | `MIT OR Apache-2.0` | Copyright (c) HeroicKatora 2020 |
+| `windows` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows` | 0.62.2 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-collections` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-collections` | 0.3.2 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-core` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-core` | 0.62.2 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-future` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-future` | 0.3.2 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-link` | 0.2.1 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-link` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-numerics` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-numerics` | 0.3.1 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-reference` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-result` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-result` | 0.4.1 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-strings` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-strings` | 0.5.1 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-sys` | 0.61.2 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-sys` | 0.52.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-targets` | 0.52.6 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-threading` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-threading` | 0.2.1 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-time` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows_x86_64_msvc` | 0.52.6 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `winit` | 0.30.13 | `Apache-2.0` | — |
 | `writeable` | 0.6.4 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
@@ -556,9 +567,9 @@ You should also get your employer (if you work as a programmer) or school, if an
 The GNU General Public License does not permit incorporating your program into proprietary programs. If your program is a subroutine library, you may consider it more useful to permit linking proprietary applications with the library. If this is what you want to do, use the GNU Lesser General Public License instead of this License. But first, please read <http://www.gnu.org/philosophy/why-not-lgpl.html>.
 ```
 
-### 2. Apache-2.0 — 114 packages
+### 2. Apache-2.0 — 116 packages
 
-Applies to: `arrayvec`, `asn1-rs`, `base64`, `bitflags`, `block-buffer`, `cfg-if`, `chacha20`, `const-oid`, `cpufeatures`, `critical-section`, `crossbeam-channel`, `crossbeam-utils` — and 102 more
+Applies to: `arrayvec`, `asn1-rs`, `base64`, `bitflags`, `block-buffer`, `cfg-if`, `chacha20`, `const-oid`, `cpufeatures`, `critical-section`, `crossbeam-channel`, `crossbeam-utils` — and 104 more
 
 ```
 Apache License
@@ -4768,9 +4779,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 44. MIT — 12 packages
+### 44. MIT — 14 packages
 
-Applies to: `windows`, `windows-collections`, `windows-core`, `windows-future`, `windows-link`, `windows-numerics`, `windows-result`, `windows-strings`, `windows-sys`, `windows-targets`, `windows-threading`, `windows_x86_64_msvc`
+Applies to: `windows`, `windows-collections`, `windows-core`, `windows-future`, `windows-link`, `windows-numerics`, `windows-reference`, `windows-result`, `windows-strings`, `windows-sys`, `windows-targets`, `windows-threading` — and 2 more
 
 ```
 MIT License
