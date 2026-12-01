@@ -21,7 +21,7 @@ log = "0.4"
 # a second copy that must move in lockstep with `windows` (a lone 0.100 bump
 # split the graph and broke the build, PR #649). wgc.rs reaches
 # IAsyncOperation through inherent methods instead.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Foundation",
     "Foundation_Metadata",
     "Graphics_Capture",

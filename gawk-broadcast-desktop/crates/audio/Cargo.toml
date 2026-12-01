@@ -21,7 +21,7 @@ opus = "0.4"
 log = "0.4"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Media_Audio",
     "Win32_Media_Multimedia",
@@ -31,7 +31,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Variant",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
-windows-core = "0.62"
+windows-core = "0.101"
 
 # Linux (R56, docs/58 D7/D8): the system-audio cascade in GStreamer, into the
 # shared libopus lane, and the docs/39 app-audio tee on an in-process
