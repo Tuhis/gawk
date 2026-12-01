@@ -210,5 +210,80 @@ describe('FramePreprocessor', () => {
     expect(results.length).toBe(5);
   });
 
+  // iPhone Safari delivers a portrait camera as landscape pixels with
+  // rotation 90 in the frame's metadata. An encoder takes the pixels and
+  // drops the metadata, so the frame is drawn upright first.
+  describe('an oriented frame (rotation or flip)', () => {
+    let draws: unknown[][];
+    beforeEach(() => {
+      draws = [];
+      class DrawingCanvas extends MockOffscreenCanvas {
+        getContext() {
+          return { drawImage: (...args: unknown[]) => draws.push(args) };
+        }
+      }
+      vi.stubGlobal('OffscreenCanvas', DrawingCanvas);
+    });
+
+    function oriented(
+      display: [number, number],
+      coded: [number, number],
+      orientation: { rotation?: number; flip?: boolean },
+    ): VideoFrame {
+      const frame = new MockVideoFrame({ displayWidth: display[0], displayHeight: display[1] }) as any;
+      frame.codedWidth = coded[0];
+      frame.codedHeight = coded[1];
+      frame.visibleRect = { x: 0, y: 0, width: coded[0], height: coded[1] };
+      frame.rotation = orientation.rotation ?? 0;
+      frame.flip = orientation.flip ?? false;
+      return frame as VideoFrame;
+    }
+
+    it.each([
+      ['display size before rotation', [1280, 720]],
+      ['display size after rotation', [720, 1280]],
+    ] as const)('draws a rotation-90 frame upright at the camera rung (%s)', (_label, display) => {
+      const pre = new FramePreprocessor();
+      pre.setTarget(720, 30);
+      const frame = oriented([display[0], display[1]], [1280, 720], { rotation: 90 });
+      const out = pre.process(frame);
+      expect(out).not.toBe(frame);
+      expect(out!.displayWidth).toBe(720);
+      expect(out!.displayHeight).toBe(1280);
+      expect(draws).toEqual([[frame, 0, 0, 720, 1280]]);
+      expect((frame as any).closed).toBe(true);
+      expect(pre.getStats().orientedFrames).toBe(1);
+    });
+
+    it('scales a rotated frame larger than the rung along its upright axes', () => {
+      const pre = new FramePreprocessor();
+      pre.setTarget(720, 'native');
+      const frame = oriented([1920, 1080], [1920, 1080], { rotation: 270 });
+      const out = pre.process(frame);
+      expect(out!.displayWidth).toBe(720);
+      expect(out!.displayHeight).toBe(1280);
+    });
+
+    it('keeps the size of a rotation-180 or flipped frame and still draws it', () => {
+      for (const o of [{ rotation: 180 }, { flip: true }]) {
+        draws = [];
+        const pre = new FramePreprocessor();
+        pre.setTarget('native', 'native');
+        const frame = oriented([1280, 720], [1280, 720], o);
+        const out = pre.process(frame);
+        expect(out).not.toBe(frame);
+        expect([out!.displayWidth, out!.displayHeight]).toEqual([1280, 720]);
+        expect(draws).toHaveLength(1);
+      }
+    });
+
+    it('passes an unrotated frame through untouched', () => {
+      const pre = new FramePreprocessor();
+      pre.setTarget(720, 'native');
+      const frame = oriented([1280, 720], [1280, 720], { rotation: 0, flip: false });
+      expect(pre.process(frame)).toBe(frame);
+      expect(draws).toHaveLength(0);
+    });
+  });
 });
 

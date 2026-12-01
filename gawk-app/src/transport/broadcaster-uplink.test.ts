@@ -49,7 +49,7 @@ vi.mock('../media/preprocess', () => ({
       return frame;
     }
     getStats() {
-      return { gateDropped: 0, scaledFrames: 0 };
+      return { gateDropped: 0, scaledFrames: 0, orientedFrames: 0 };
     }
   },
 }));
