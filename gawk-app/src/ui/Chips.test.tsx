@@ -1,0 +1,47 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { AudienceChip, CodeChip, LiveBadge, RoomCountChip, YouChip } from './Chips';
+
+afterEach(cleanup);
+
+describe('Chips', () => {
+  it('CodeChip copies on click and says so', () => {
+    const onCopy = vi.fn();
+    const { rerender } = render(<CodeChip code="AB2CD3" copyLabel="Copy link" copied={false} onCopy={onCopy} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
+    expect(onCopy).toHaveBeenCalledOnce();
+    expect(screen.getByTitle('Stream code').textContent).toBe('AB2CD3');
+    rerender(<CodeChip code="AB2CD3" copyLabel="Copy link" copied onCopy={onCopy} />);
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy();
+  });
+
+  it('CodeChip marks a room code as one', () => {
+    render(<CodeChip room code="RM2CD3" copyLabel="Copy room link" copied={false} onCopy={() => {}} />);
+    const chip = screen.getByTitle('Room code');
+    expect(chip.textContent).toBe('RoomRM2CD3');
+  });
+
+  it('LiveBadge names the state', () => {
+    render(<LiveBadge state="reconnecting" />);
+    const badge = screen.getByTestId('live-badge');
+    expect(badge.textContent).toBe('RECONNECTING');
+    expect(badge.dataset.state).toBe('reconnecting');
+  });
+
+  it('AudienceChip and RoomCountChip count with the eye, never the people glyph', () => {
+    render(
+      <>
+        <AudienceChip count={2} />
+        <RoomCountChip streaming={1} watching={0} />
+        <YouChip />
+      </>,
+    );
+    expect(screen.getByTestId('audience').textContent).toContain('2 watching');
+    const room = screen.getByTestId('room-count');
+    expect(room.textContent).toContain('1 streaming');
+    expect(room.textContent).toContain('0 watching');
+    expect(room.dataset.live).toBe('true');
+    expect(screen.getByText('You')).toBeTruthy();
+  });
+});

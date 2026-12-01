@@ -7,7 +7,6 @@ import { ContextMenu, type MenuItem } from '../../ui/ContextMenu';
 import { Toast } from '../../ui/Toast';
 import { VolumeControl } from '../../ui/VolumeControl';
 import {
-  CopyIcon,
   FitIcon,
   FocusIcon,
   FullscreenExitIcon,
@@ -26,6 +25,7 @@ import { NARROW_QUERY, useMediaMatch } from '../../lib/useMediaMatch';
 import { useElementSize } from '../../lib/useElementSize';
 import { useFullscreen } from '../../lib/useFullscreen';
 import { useHotkey } from '../../lib/useHotkey';
+import { useEscape } from '../../lib/useEscape';
 import { useWakeLock } from '../../lib/useWakeLock';
 import { buildRoomLink, nonDefaultRelayOrigin, relayQuerySuffix } from '../../lib/shareLink';
 import {
@@ -45,7 +45,7 @@ import {
   ROOM_PARTICIPANT_FLAG_STREAMING,
   type RoomAttachment,
 } from '../../transport/wire';
-import { fmtWatching } from '../../lib/format';
+import { CodeChip, RoomCountChip } from '../../ui/Chips';
 import type { RoomTarget } from '../../transport/room-session';
 import { bytesToHex } from '../../transport/connection';
 import { isDynamicRoom, isRoomCreator, mayAttach, roomHasCameras, roomHasVoice, useRoomStore } from '../../state/roomStore';
@@ -342,6 +342,14 @@ export function RoomView({
   // relay: a mint's first snapshot already carries it, and a reconnected
   // broadcaster must re-attach before it can detach.
   const joined = status === 'joined';
+  // F18 (P3): until the room has joined once there is nothing to control,
+  // so a guest's connecting spinner or error card stands alone, without the
+  // room's header and footer. A broadcaster in a room keeps them (Stop and
+  // their own identity ride on them), and so does a room being minted: it
+  // exists, and its creator may pick what to show before its first state.
+  const [everJoined, setEverJoined] = useState(false);
+  if (joined && !everJoined) setEverJoined(true);
+  const chromeReady = everJoined || own != null || target.kind === 'mint';
   const attachOk = mayAttach(snapshot);
   const ownId = own?.broadcastId ?? null;
   const ownToken = own?.resumeTokenHex ?? null;
@@ -627,6 +635,10 @@ export function RoomView({
     saveVoicePinned(pinned);
     setVoicePinnedState(pinned);
   }, []);
+  // Esc closes the panel opened last, as on every screen (F9). A pinned
+  // voice panel is part of the layout, not an overlay, so Esc leaves it.
+  useEscape(panelOpen, () => setPanelOpen(false));
+  useEscape(voiceOpen && !voicePinned, () => setVoiceOpen(false));
   // The invite chip's ×: this visit only.
   const [inviteHidden, setInviteHidden] = useState(false);
   const hasVoice = roomHasVoice(snapshot);
@@ -657,6 +669,7 @@ export function RoomView({
   const [menu, setMenu] = useState<{ x: number; y: number; tile?: string } | null>(null);
   // The one tile whose stats panel is open, by broadcast ID.
   const [statsTile, setStatsTile] = useState<string | null>(null);
+  useEscape(statsTile != null, () => setStatsTile(null));
   const openTileMenu = useCallback((tile: string, x: number, y: number) => setMenu({ x, y, tile }), []);
   const closeStats = useCallback(() => setStatsTile(null), []);
   // A detached tile's panel closes for good, so its stats never reappear
@@ -730,6 +743,9 @@ export function RoomView({
   }, [onLeave]);
   const leaveRef = useRef(leave);
   leaveRef.current = leave;
+  // The error and ended cards' way out names where `leave` goes: home for a
+  // standalone guest, back to the broadcaster otherwise.
+  const exitLabel = ownId !== null ? 'Back to my stream' : onLeave ? 'Leave' : 'Home';
 
   // Leaving by choice (the leave button, the menu) with our stream in the
   // room takes it out first. The relay keeps an attachment across a session
@@ -1251,7 +1267,7 @@ export function RoomView({
                 Retry
               </Button>
             )}
-            <Button onClick={leave}>{ownId === null ? 'Home' : 'Back to my stream'}</Button>
+            <Button onClick={leave}>{exitLabel}</Button>
           </>,
         )}
       {status === 'ended' &&
@@ -1259,7 +1275,7 @@ export function RoomView({
         card(
           endedCard(endReason, ownId !== null).title,
           endedCard(endReason, ownId !== null).body,
-          <Button onClick={leave}>{ownId === null ? 'Leave' : 'Back to my stream'}</Button>,
+          <Button onClick={leave}>{exitLabel}</Button>,
         )}
       {ownRemoved &&
         status !== 'ended' &&
@@ -1402,7 +1418,7 @@ export function RoomView({
 
       {!capable && toastEl}
 
-      {header ? (
+      {chromeReady && (header ? (
         header({
           code,
           streaming,
@@ -1426,23 +1442,9 @@ export function RoomView({
           {/* The code chip is the share control, as the stream code chip
               is on a plain stream: click copies the room link (the More
               menu offers both copies). */}
-          <button
-            type="button"
-            className={styles.code}
-            title="Room code"
-            aria-label={linkCopied ? 'Copied' : 'Copy room link'}
-            onClick={copyLink}
-          >
-            <span className={styles.codeText}>{code}</span>
-            <CopyIcon />
-          </button>
+          <CodeChip room code={code} copyLabel="Copy room link" copied={linkCopied} onCopy={copyLink} />
           {creatorBadge}
-          <span className={styles.count} data-live={streaming > 0 ? 'true' : 'false'}>
-            {streaming} streaming
-          </span>
-          <span className={styles.count}>
-            <PeopleIcon /> {fmtWatching(watching)}
-          </span>
+          <RoomCountChip streaming={streaming} watching={watching} />
         </div>
         <div className={styles.headerRight}>
           {voiceButton}
@@ -1455,8 +1457,9 @@ export function RoomView({
           </IconButton>
         </div>
       </div>
-      )}
+      ))}
 
+      {chromeReady && (
       <div
         className={[styles.footer, showChrome ? '' : styles.footerHidden].join(' ')}
         data-panel={sideOpen ? 'true' : 'false'}
@@ -1588,6 +1591,7 @@ export function RoomView({
           </IconButton>
         </div>
       </div>
+      )}
 
       {panelOpen && snapshot && (
         <div data-testid="room-panel-wrap">

@@ -271,7 +271,7 @@ describe('RoomScreen modes', () => {
     expect(screen.getByText('1 watching')).toBeTruthy();
     for (const t of tiles) expect(t.textContent).not.toMatch(/watching/);
     // The room key (never the code) is what tile telemetry is grouped by.
-    expect(screen.getByTitle('Room code').textContent).toBe('AB2CD3');
+    expect(screen.getByTitle('Room code').querySelector('code')!.textContent).toBe('AB2CD3');
   });
 
   // Top says what it is, bottom is what you do (the viewer's and the
@@ -283,6 +283,7 @@ describe('RoomScreen modes', () => {
     const header = within(screen.getByTestId('room-header'));
     const footer = within(screen.getByTestId('room-footer'));
     expect(header.getByTitle('Room code')).toBeTruthy();
+    expect(header.getByTestId('room-count')).toBeTruthy();
     expect(header.getByRole('button', { name: 'People and chat' })).toBeTruthy();
     expect(header.queryByRole('button', { name: 'Fullscreen' })).toBeNull();
     const labels = footer.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
@@ -1008,6 +1009,15 @@ describe('RoomScreen master volume on a narrow window', () => {
 });
 
 describe('RoomScreen people-and-chat panel', () => {
+  // P3 (F9): Esc closes the panel, as it does every panel.
+  it('Escape closes the people panel', async () => {
+    await joinAs();
+    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+    expect(screen.getByRole('complementary', { name: 'People and chat' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('complementary', { name: 'People and chat' })).toBeNull();
+  });
+
   it('renders the roster and streams from the RoomState; sharing lives on the header chip, not here', async () => {
     await joinAs();
     fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
@@ -1015,7 +1025,10 @@ describe('RoomScreen people-and-chat panel', () => {
     expect(panel).toBeTruthy();
     expect(screen.getAllByTestId('stream-row')).toHaveLength(3);
     expect(screen.getAllByTestId('person-row')).toHaveLength(2);
-    expect(screen.getByText('me (you)')).toBeTruthy();
+    // P3: "you" is the one You chip everywhere, not "(you)" text.
+    const me = screen.getAllByTestId('person-row').find((r) => r.textContent?.includes('me'))!;
+    expect(within(me).getByText('You')).toBeTruthy();
+    expect(panel.textContent).not.toContain('(you)');
     expect(screen.getByText('alpha-streamer')).toBeTruthy();
     expect(screen.getByText('streaming')).toBeTruthy();
     // Chat is reserved: absent until the relay advertises the capability.
@@ -1972,5 +1985,62 @@ describe('RoomScreen cameras beside streams (R89 CM4)', () => {
     expect(viewerSessions).toEqual(before);
     expect(before.every((s) => !s.stopped)).toBe(true);
     expect(useRoomStore.getState().cameraRoster).toBeNull();
+  });
+});
+
+// P3 (F18): a room that never joined has nothing to control, so its error
+// card stands alone, and every card's way out says "Home".
+describe('RoomScreen error chrome', () => {
+  it('a room that never joined shows only its card, without the room interface', async () => {
+    localStorage.setItem('gawk:nickname', 'tuhis');
+    render(<RoomScreen code="AB2CD3" />);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onError({ kind: 'refused', message: 'Room not found or refused' }));
+    expect(screen.getByRole('button', { name: 'Home' })).toBeTruthy();
+    expect(screen.queryByTestId('room-header')).toBeNull();
+    expect(screen.queryByTestId('room-footer')).toBeNull();
+  });
+
+  it('a room that joined keeps its interface when it later fails', async () => {
+    const s = await joinAs();
+    act(() => s.cbs.onError({ kind: 'lost', message: 'lost' }));
+    expect(screen.getByTestId('room-header')).toBeTruthy();
+    expect(screen.getByTestId('room-footer')).toBeTruthy();
+  });
+
+  it('an ended room offers Home', async () => {
+    const s = await joinAs();
+    act(() => s.cbs.onEnded(null));
+    expect(screen.getByRole('button', { name: 'Home' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Leave' })).toBeNull();
+  });
+
+  // PR #905 review: inside the broadcaster (onLeave set) with no stream of
+  // ours in the room, the way out returns to the broadcaster, not home.
+  it('an ended room inside the broadcaster, with no stream of ours, offers Leave', async () => {
+    localStorage.setItem('gawk:nickname', 'tuhis');
+    const onLeave = vi.fn();
+    render(<RoomView target={{ kind: 'join', code: 'AB2CD3' }} onLeave={onLeave} />);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onState(state()));
+    act(() => roomSessions[0].cbs.onEnded(null));
+    expect(screen.queryByRole('button', { name: 'Home' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(onLeave).toHaveBeenCalledOnce();
+  });
+});
+
+// PR #905 review: a prompt over a panel takes the Escape (useEscape).
+describe('RoomScreen prompts and Esc', () => {
+  it('Esc closes the nickname prompt, not the People panel behind it', async () => {
+    await joinAs();
+    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+    expect(screen.getByTestId('room-panel-wrap')).toBeTruthy();
+    fireEvent.contextMenu(document.querySelector('[data-status]')!);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Change nickname…' }));
+    const field = screen.getByRole('textbox', { name: 'Nickname' });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.getByTestId('room-panel-wrap')).toBeTruthy();
   });
 });

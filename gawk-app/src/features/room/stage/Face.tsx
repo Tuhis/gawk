@@ -8,6 +8,7 @@
 // the phone's face limit.
 
 import type { CSSProperties, MouseEvent } from 'react';
+import { YouChip } from '../../../ui/Chips';
 import styles from './stage.module.css';
 import voiceStyles from '../voice/voice.module.css';
 import { MicOffIcon, ScreenIcon } from '../../../ui/Icons';
@@ -101,7 +102,7 @@ export function Face({ person, kind, speaking, large = false, screen = false, vi
           {screen && <ScreenIcon aria-hidden="false" aria-label="Streaming" />}
           {muted && <MicOffIcon aria-hidden="false" aria-label="Muted" />}
           <span className={styles.nameText}>{person.name}</span>
-          {person.you && <span className={styles.you}>You</span>}
+          {person.you && <YouChip />}
           {person.mumble && <span className={voiceStyles.mumbleMark}>Mumble</span>}
         </span>
       )}

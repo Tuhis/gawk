@@ -183,52 +183,21 @@
   color: var(--text);
 }
 
-.statusText {
-  text-transform: capitalize;
-  color: var(--muted);
+/* The header is click-through (pointer-events is inherited), so the
+   code chip, a button, takes clicks back; the badges stay see-through.
+   Faded out, it takes none, as the hidden control bar does. */
+.status > button {
+  pointer-events: auto;
 }
 
-.dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--faint);
-}
-
-.dot[data-state='live'] {
-  background: var(--live);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--live) 22%, transparent);
-}
-
-.dot[data-state='reconnecting'] {
-  background: var(--warning);
-}
-
-.dot[data-state='error'] {
-  background: var(--danger);
+.headerHidden .status > button {
+  pointer-events: none;
 }
 
 .actions {
   display: flex;
   align-items: center;
   gap: 0.25rem;
-}
-
-/* The "N watching" pill beside the live status — understated, per the
-   cinematic viewer's restraint. */
-.watching {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  margin-left: 0.5rem;
-  padding: 0.2rem 0.6rem;
-  border-radius: 999px;
-  border: 1px solid var(--glass-border);
-  background: rgba(0, 0, 0, 0.35);
-  color: var(--muted);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 /* Audio controls — rendered only when the stream actually carries audio. The

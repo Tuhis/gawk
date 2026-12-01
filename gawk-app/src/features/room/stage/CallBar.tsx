@@ -128,6 +128,7 @@ export function CallBar({
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      e.preventDefault(); // handled: a panel under it stays (useEscape)
       (shown === 'mic' ? micCaretRef : cameraCaretRef).current?.focus();
       setPopover(null);
     };

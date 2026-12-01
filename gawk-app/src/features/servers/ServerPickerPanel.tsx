@@ -195,7 +195,10 @@ export function ServerPickerPanel({ onClose, probeFn, fetchFn }: Props) {
   // Modal dismissal: Escape, alongside the backdrop click below.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') requestClose();
+      if (e.key !== 'Escape') return;
+      // Handled: the settings sheet it opened from stays (useEscape).
+      e.preventDefault();
+      requestClose();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);

@@ -396,7 +396,7 @@
 .connected {
   font-size: var(--fs-xs);
   font-weight: 400;
-  color: var(--ok);
+  color: var(--accent);
 }
 
 .pinned {
@@ -413,11 +413,9 @@
   justify-content: center;
 }
 
+/* Join voice is the primary Button; green is for speaking only (F12). */
 .joinBtn {
   flex: 1;
-  background: var(--ok);
-  border-color: var(--ok);
-  color: #0a0b0d;
 }
 
 .noticeLine {
@@ -443,11 +441,6 @@
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   background: var(--surface-2);
-}
-
-.leaveBtn {
-  color: #ff8e92;
-  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
 }
 
 /* ── The roster ── */
@@ -627,9 +620,10 @@ button.rosterRow:hover {
   border-color: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
+/* In voice: the accent, the design system's one active-state colour. */
 .voiceBtn[data-live='true'] {
-  background: color-mix(in srgb, var(--ok) 25%, transparent);
-  border-color: color-mix(in srgb, var(--ok) 60%, transparent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
 .badge {
@@ -640,7 +634,7 @@ button.rosterRow:hover {
   line-height: 1.1rem;
   text-align: center;
   color: #0a0b0d;
-  background: var(--ok);
+  background: var(--accent);
   border-radius: 999px;
 }
 
@@ -648,7 +642,7 @@ button.rosterRow:hover {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--ok);
+  background: var(--accent);
 }
 
 .hint {
@@ -711,10 +705,15 @@ button.rosterRow:hover {
   white-space: nowrap;
 }
 
+/* The primary Button's look, at the chip's size. */
 .inviteJoin {
   font-weight: 600;
   color: #0a0b0d;
-  background: var(--ok);
+  background: var(--text);
+}
+
+.inviteJoin:hover {
+  background: #ffffff;
 }
 
 .inviteListen {

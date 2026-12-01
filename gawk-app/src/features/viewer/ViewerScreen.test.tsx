@@ -125,7 +125,7 @@ describe('ViewerScreen states', () => {
 
     act(() => sessions[0].cbs.onConnected());
     expect(screen.queryByText(/Connecting to AB2CD3/)).toBeNull();
-    expect(screen.getByText('live')).toBeTruthy();
+    expect(screen.getByText('LIVE')).toBeTruthy();
   });
 
   it('shows the ended card when the broadcast ends after connecting', async () => {
@@ -166,13 +166,13 @@ describe('ViewerScreen states', () => {
         'The broadcaster stopped. Keep this page open and the stream comes back if they start again on this code.',
       ),
     ).toBeTruthy();
-    expect(screen.getByText('Back to home')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Home' })).toBeTruthy();
     expect(screen.queryByText(/Reconnecting/)).toBeNull();
     expect(canvas.style.visibility).toBe('hidden');
 
     act(() => sessions[0].cbs.onConnected());
     expect(screen.queryByText('Broadcast ended')).toBeNull();
-    expect(screen.getByText('live')).toBeTruthy();
+    expect(screen.getByText('LIVE')).toBeTruthy();
     // The old frame stays hidden until the restarted stream has drawn its own.
     expect(canvas.style.visibility).toBe('hidden');
     act(() => sessions[0].cbs.onStats({ viewerCount: 1, framesCompleted: 0 }));
@@ -294,7 +294,11 @@ describe('ViewerScreen states', () => {
     act(() => sessions[0].cbs.onStats({ viewerCount: 2 }));
     const header = within(screen.getByTestId('viewer-header'));
     expect(header.getByText(/2 watching/)).toBeTruthy();
-    expect(header.getByText('live')).toBeTruthy();
+    expect(header.getByText('LIVE')).toBeTruthy();
+    // P3: the viewer shows the code too, in the shared chip.
+    expect(header.getByTitle('Stream code').textContent).toBe('AB2CD3');
+    expect(header.getByTestId('live-badge')).toBeTruthy();
+    expect(header.getByTestId('audience')).toBeTruthy();
     const bar = screen.getByTestId('viewer-controls');
     expect(bar.textContent).not.toMatch(/watching|live/);
     const labels = within(bar)
@@ -342,7 +346,24 @@ describe('ViewerScreen playout modes', () => {
   }
 
   const openMenu = () =>
-    fireEvent.contextMenu(screen.getByText('connecting').closest('div')!.parentElement!);
+    fireEvent.contextMenu(screen.getByText('CONNECTING').closest('div')!.parentElement!);
+
+  // P3 (F9): Playback settings is the same panel shell as every other: an X
+  // in its head, and Esc closes it.
+  it('Playback settings closes with an X or Esc, never a Done button', async () => {
+    render(<ViewerScreen broadcastId="AB2CD3" />);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+    openMenu();
+    fireEvent.click(screen.getByText('Playback settings…'));
+    expect(screen.getByRole('dialog', { name: 'Playback' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Playback' })).toBeNull();
+    openMenu();
+    fireEvent.click(screen.getByText('Playback settings…'));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Playback' })).toBeNull();
+  });
 
   // Pacing is a property of the preset, reached from the control-bar pill.
   // `openPresets` is the two-tap path an average viewer takes;
@@ -854,7 +875,7 @@ describe('ViewerScreen presentation surface (R16 gate + R22 MSE)', () => {
   });
 
   const openStats = () => {
-    fireEvent.contextMenu(screen.getByText('connecting').closest('div')!.parentElement!);
+    fireEvent.contextMenu(screen.getByText('CONNECTING').closest('div')!.parentElement!);
     fireEvent.click(screen.getByText('Stats'));
   };
 
@@ -1095,7 +1116,7 @@ describe('ViewerScreen telemetry session id (R28)', () => {
   const SESSION_ID = '000102030405060708090a0b';
 
   const openStats = () => {
-    fireEvent.contextMenu(screen.getByText('connecting').closest('div')!.parentElement!);
+    fireEvent.contextMenu(screen.getByText('CONNECTING').closest('div')!.parentElement!);
     fireEvent.click(screen.getByText('Stats'));
   };
 
@@ -1216,7 +1237,7 @@ describe('ViewerScreen audio UI (R15)', () => {
 // serverUrl.
 describe('viewer server picker', () => {
   const openMenu = () =>
-    fireEvent.contextMenu(screen.getByText('connecting').closest('div')!.parentElement!);
+    fireEvent.contextMenu(screen.getByText('CONNECTING').closest('div')!.parentElement!);
 
   beforeEach(() => {
     devEnv.value = true;
@@ -1310,7 +1331,7 @@ describe('viewer server picker', () => {
     render(<ViewerScreen broadcastId="AB2CD3" />);
     await waitFor(() => expect(screen.getByText('Streamer offline')).toBeTruthy());
 
-    fireEvent.contextMenu(screen.getByText('error').closest('div')!.parentElement!);
+    fireEvent.contextMenu(screen.getByText('ERROR').closest('div')!.parentElement!);
     fireEvent.click(screen.getByText('Server…'));
 
     expect(screen.getByRole('dialog', { name: 'Server picker' })).toBeTruthy();
@@ -1568,7 +1589,7 @@ describe('ViewerScreen telemetry playback preset', () => {
     render(<ViewerScreen broadcastId="AB2CD3" />);
     await waitFor(() => expect(sessions).toHaveLength(1));
     act(() => sessions[0].cbs.onStats({ interpolation: null }));
-    fireEvent.contextMenu(screen.getByText('connecting').closest('div')!.parentElement!);
+    fireEvent.contextMenu(screen.getByText('CONNECTING').closest('div')!.parentElement!);
     fireEvent.click(screen.getByText('Stats'));
     fireEvent.click(screen.getByText('Copy diagnostics'));
     const blob = JSON.parse((writeText.mock.calls[0] as unknown as [string])[0]);

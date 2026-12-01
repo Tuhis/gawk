@@ -224,8 +224,10 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     act(() => room.cbs.onState(mintedState('my desk')));
     // The broadcaster's own topbar over the room's stage — LIVE, the broadcast code, Stop /
     // Settings / Stats where the live view has them — plus the room pill.
-    // The room's own header (the "Room code" pill) is not rendered.
-    expect(screen.queryByTitle('Room code')).toBeNull();
+    // The room's own header is not rendered; its code chip is the room
+    // pill's, the same CodeChip a guest sees.
+    expect(screen.queryByTestId('room-header')).toBeNull();
+    expect(screen.getAllByTitle('Room code')).toHaveLength(1);
     expect(screen.getByText('LIVE')).toBeTruthy();
     expect(screen.getByTestId('room-pill').textContent).toContain('RM2CD3');
     expect(screen.getByTestId('room-pill').textContent).toContain('1 streaming');

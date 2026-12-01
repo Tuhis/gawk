@@ -4,6 +4,7 @@ import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { MAX_ROOM_NICKNAME_LEN } from '../../transport/wire';
 import { sanitizeNickname } from './roomPrefs';
+import { useEscape } from '../../lib/useEscape';
 
 interface Props {
   initial?: string;
@@ -21,9 +22,13 @@ interface Props {
 export function NicknamePrompt({ initial = '', editing = false, onSubmit, onSkip, onCancel }: Props) {
   const [draft, setDraft] = useState(initial);
   const clean = sanitizeNickname(draft);
+  // Esc dismisses the prompt the way the scrim does. It opened last, so it
+  // takes the Escape before any panel behind it (useEscape).
+  const dismiss = onCancel ?? onSkip;
+  useEscape(dismiss != null, () => dismiss?.());
   return (
     <>
-      <div className={styles.scrim} onClick={onCancel ?? onSkip} />
+      <div className={styles.scrim} onClick={dismiss} />
       <div className={styles.modalCenter}>
         <GlassPanel className={styles.modal} role="dialog" aria-label="Nickname">
           <h2 className={styles.modalTitle}>{editing ? 'Change your nickname' : 'What should we call you?'}</h2>

@@ -1,0 +1,138 @@
+/* The stage views' identity chips (Chips.tsx). One look per idea; screens
+   only place them. */
+
+.code {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  padding: 0.3rem 0.65rem 0.3rem 0.75rem;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.code:hover {
+  border-color: var(--faint);
+  color: var(--text);
+}
+
+.code:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.kind {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.codeText {
+  font-family: ui-monospace, monospace;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+
+.live:not([data-state='live']) {
+  color: var(--muted);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.live[data-state='live'] .dot {
+  background: var(--live);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--live) 22%, transparent);
+}
+
+.live[data-state='connecting'] .dot,
+.live[data-state='reconnecting'] .dot {
+  background: var(--warning);
+}
+
+.live[data-state='error'] .dot {
+  background: var(--danger);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.roomWatching {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.chip[data-live='true'] .streaming {
+  color: var(--text);
+}
+
+.you {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+/* Phones: a room header is a code chip and two icons wide already. The
+   room's watching total goes first (the People panel has it), then on the
+   narrowest phones the whole count; a long room code ellipsises. */
+@media (max-width: 719px) {
+  .code {
+    max-width: 7.5rem;
+  }
+
+  .roomWatching {
+    display: none;
+  }
+}
+
+@media (max-width: 374px) {
+  .chip[data-testid='room-count'] {
+    display: none;
+  }
+}

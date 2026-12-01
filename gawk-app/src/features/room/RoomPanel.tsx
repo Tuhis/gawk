@@ -1,5 +1,6 @@
 import { useState, type MouseEvent, type ReactNode } from 'react';
 import styles from './room.module.css';
+import { YouChip } from '../../ui/Chips';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { IconButton } from '../../ui/IconButton';
@@ -97,7 +98,7 @@ export function RoomPanel({
                 <span className={styles.rowMain}>
                   <span className={styles.rowLabel}>
                     {i + 1}. {a.label || a.broadcastId}
-                    {a.broadcastId === ownBroadcastId ? ' (you)' : ''}
+                    {a.broadcastId === ownBroadcastId && <> <YouChip /></>}
                   </span>
                   <span className={styles.rowSub}>
                     {a.live ? 'live' : 'away'} · <EyeIcon /> {fmtWatching(a.viewerCount)}
@@ -142,7 +143,7 @@ export function RoomPanel({
                 <span className={styles.rowMain}>
                   <span className={styles.rowLabel}>
                     {p.nickname}
-                    {you ? ' (you)' : ''}
+                    {you && <> <YouChip /></>}
                   </span>
                   <span
                     className={styles.kind}

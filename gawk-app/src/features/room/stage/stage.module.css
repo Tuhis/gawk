@@ -249,14 +249,6 @@ button.picture:focus-visible {
   text-overflow: ellipsis;
 }
 
-.you {
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 0.625rem;
-}
-
 /* "+N": the people a column has no room for; opens the People panel. */
 .more {
   flex: none;
