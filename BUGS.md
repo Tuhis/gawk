@@ -523,10 +523,16 @@ a gawk defect — Chromium removed the API entirely; see the gotcha in
   `latencyMode` says (`docs/gotchas.md`). Its VP8 does not (21 ms a frame).
 - **Where a fix starts**: a design decision for the owner. Cameras switch
   family when the encoder holds frames (docs/93 D31), but a stream can't
-  simply do the same: iPhone native fullscreen plays H.264 only (docs/27
-  Decision 11), so a VP8 stream loses those viewers. Options: switch and
-  accept that, switch only while no such viewer watches, or keep H.264 and
-  tell Firefox broadcasters to use Chrome or the desktop app.
+  simply do the same: iPhone native fullscreen is H.264 only (docs/27
+  Decision 11). Its fMP4 muxer writes H.264 alone, so for a VP8 stream the
+  iPhone's MSE probe fails and the fullscreen button falls back to CSS
+  pseudo-fullscreen. iPhone viewers still watch inline; what they lose is
+  the system player's fullscreen. Faces never take that path, which is why
+  cameras could switch. Options: switch and accept pseudo-fullscreen on
+  iPhone, switch only while no iPhone viewer has native fullscreen armed,
+  teach the muxer VP9 (needs an on-device `isTypeSupported` and playback
+  check first), or keep H.264 and tell Firefox broadcasters to use Chrome
+  or the desktop app.
 
 ## Reliable viewer: an edge's carrier overflow freezes it, and nothing on the relay evicts it
 
