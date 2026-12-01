@@ -49,9 +49,41 @@ export class FpsGate {
 export interface PreprocessStats {
   gateDropped: number;
   scaledFrames: number;
+  // Frames drawn upright because they carried a rotation or a flip.
+  orientedFrames: number;
 }
 
-// Gate + scale stage. process() consumes the input frame (closes it) unless
+// A VideoFrame's orientation (WebCodecs `rotation` / `flip`). Not in every
+// DOM typing yet, and absent on browsers that predate it: read defensively.
+interface FrameOrientation {
+  rotation: number;
+  flip: boolean;
+}
+
+function frameOrientation(frame: VideoFrame): FrameOrientation {
+  const f = frame as VideoFrame & { rotation?: unknown; flip?: unknown };
+  const rotation = typeof f.rotation === 'number' ? ((f.rotation % 360) + 360) % 360 : 0;
+  return { rotation, flip: f.flip === true };
+}
+
+// The size a frame shows at once its orientation is applied. The spec's
+// display size has been read both ways (before and after the rotation), so
+// it is compared with the frame's pixels, which are always before it: a
+// quarter turn whose display size still has the pixels' shape is swapped.
+export function uprightSize(frame: VideoFrame): { width: number; height: number } {
+  const { rotation } = frameOrientation(frame);
+  const width = frame.displayWidth;
+  const height = frame.displayHeight;
+  if (rotation !== 90 && rotation !== 270) return { width, height };
+  const pixels = frame.visibleRect ?? { width: frame.codedWidth, height: frame.codedHeight };
+  const pixelsLandscape = pixels.width >= pixels.height;
+  const displayLandscape = width >= height;
+  return pixelsLandscape === displayLandscape && pixels.width !== pixels.height
+    ? { width: height, height: width }
+    : { width, height };
+}
+
+// Gate + scale (+ upright) stage. process() consumes the input frame (closes it) unless
 // it is returned unchanged (passthrough — the common native/native case must
 // stay zero-copy). drawImage of a VideoFrame is GPU-backed in Chromium; the
 // canvas and context are reused across frames.
@@ -62,6 +94,7 @@ export class FramePreprocessor {
   private canvas: OffscreenCanvas | null = null;
   private ctx: OffscreenCanvasRenderingContext2D | null = null;
   private scaledFrames = 0;
+  private orientedFrames = 0;
 
   setTarget(resolution: ResolutionRung, framerate: FramerateRung): void {
     this.resolutionRung = resolution;
@@ -69,7 +102,7 @@ export class FramePreprocessor {
   }
 
   getStats(): PreprocessStats {
-    return { gateDropped: this.gate.droppedCount, scaledFrames: this.scaledFrames };
+    return { gateDropped: this.gate.droppedCount, scaledFrames: this.scaledFrames, orientedFrames: this.orientedFrames };
   }
 
   // Returns the frame to encode (the input itself, or a scaled replacement
@@ -82,8 +115,16 @@ export class FramePreprocessor {
       frame.close();
       return null;
     }
-    const target = computeTargetSize(frame.displayWidth, frame.displayHeight, this.resolutionRung);
-    if (target === null) return frame;
+    // A frame with a rotation or a flip is drawn upright even at its own
+    // size: encoders take the pixels and drop the orientation, so an iPhone's
+    // portrait camera (landscape pixels, rotation 90) would reach every
+    // viewer on its side. drawImage applies the orientation.
+    const { rotation, flip } = frameOrientation(frame);
+    const oriented = rotation !== 0 || flip;
+    const upright = oriented ? uprightSize(frame) : { width: frame.displayWidth, height: frame.displayHeight };
+    const scaledTo = computeTargetSize(upright.width, upright.height, this.resolutionRung);
+    if (scaledTo === null && !oriented) return frame;
+    const target = scaledTo ?? upright;
 
     if (!this.canvas || this.canvas.width !== target.width || this.canvas.height !== target.height) {
       this.canvas = new OffscreenCanvas(target.width, target.height);
@@ -101,7 +142,8 @@ export class FramePreprocessor {
       alpha: 'discard',
     });
     frame.close();
-    this.scaledFrames++;
+    if (scaledTo !== null) this.scaledFrames++;
+    if (oriented) this.orientedFrames++;
     return scaled;
   }
 }

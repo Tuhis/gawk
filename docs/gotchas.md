@@ -2898,6 +2898,12 @@ entries still describe code `gawk-pubsim` runs (now
   differs" would end live ones on a stale replay. `HandleRoomObserved`
   compares with `<`, as `leaseTakenFromUs` does for the lease itself.
   ([docs/93](93-room-cameras.md) §5.2 step 6)
+- **An encoder drops a `VideoFrame`'s orientation.** iPhone Safari
+  delivers a portrait camera as landscape pixels with `rotation: 90`;
+  `VideoEncoder` encodes the pixels, and the wire carries no rotation, so
+  viewers saw the face on its side. `FramePreprocessor` draws any frame
+  with a rotation or a flip upright first. Don't make the passthrough skip
+  it on "the size already fits". ([docs/93](93-room-cameras.md) D32)
 - **A relay-ended camera closes its publisher with 4000, never 4014.** The
   hub's forced removal closes a live publisher with the same code as the
   viewers, so the transport detaches the publisher first
