@@ -19,6 +19,8 @@ export function useDismiss(
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || isEditable(e.target)) return;
+      // Mark it used, so the panel under the popover (useEscape) stays open.
+      e.preventDefault();
       onClose('escape');
     };
     document.addEventListener('pointerdown', onDown, true);

@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
+import { useRef } from 'react';
 import { useEscape } from './useEscape';
+import { useDismiss } from './useDismiss';
 
 afterEach(cleanup);
 
 function Panel({ open, onClose }: { open: boolean; onClose: () => void }) {
   useEscape(open, onClose);
   return null;
+}
+
+function Popover({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useDismiss(ref, true, onClose);
+  return <div ref={ref} />;
 }
 
 const esc = () => fireEvent.keyDown(window, { key: 'Escape' });
@@ -50,5 +58,21 @@ describe('useEscape', () => {
     e.preventDefault();
     window.dispatchEvent(e);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // PR #905 review: useDismiss listens on document, so it runs before this
+  // window listener; it has to mark the Escape it used.
+  it('leaves an Escape a useDismiss popover over the panel closed', () => {
+    const panel = vi.fn();
+    const popover = vi.fn();
+    render(
+      <>
+        <Panel open onClose={panel} />
+        <Popover onClose={popover} />
+      </>,
+    );
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(popover).toHaveBeenCalledOnce();
+    expect(panel).not.toHaveBeenCalled();
   });
 });
