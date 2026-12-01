@@ -213,11 +213,17 @@ export interface RoomViewProps {
   // the prompt opens prefilled with it. A remembered one and presetNickname
   // win.
   linkNickname?: string | null;
-  // Replaces the room's own header overlay (code · counts · copy · people ·
-  // fullscreen) — the broadcaster's topbar (direction A). It renders inside
+  // Replaces the room's own header overlay (code · counts · copy · voice ·
+  // people) — the broadcaster's topbar (direction A). It renders inside
   // the stage's coordinate space; the panel offset and the fade are the
   // caller's to apply from the context.
   header?: (ctx: RoomHeaderContext) => ReactNode;
+  // A host's own actions in the room's footer, so they sit where every
+  // stage view keeps its actions (bottom right): footerActions before ⋮
+  // (the broadcaster's stats and settings), footerExit just left of Leave
+  // (its Stop broadcast).
+  footerActions?: ReactNode;
+  footerExit?: ReactNode;
 }
 
 // The root font size in px: the chrome bands are in rem (docs/87 D10).
@@ -251,6 +257,8 @@ export function RoomView({
   presetNickname,
   linkNickname,
   header,
+  footerActions,
+  footerExit,
 }: RoomViewProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   // The root as state too: a tile portals its stats panel into it.
@@ -1445,9 +1453,6 @@ export function RoomView({
           >
             <PeopleIcon />
           </IconButton>
-          <IconButton label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'} onClick={() => toggleFullscreen()}>
-            {isFullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
-          </IconButton>
         </div>
       </div>
       )}
@@ -1547,6 +1552,10 @@ export function RoomView({
             onMutedChange={muteMaster}
             onOpenChange={setMasterOpen}
           />
+          {/* The shared order on every stage view: … stats · settings · ⋮ ·
+              fullscreen · exit. A host (the broadcaster) adds its stats and
+              settings before ⋮ and Stop beside Leave. */}
+          {footerActions}
           <IconButton
             ref={menuButtonRef}
             label="More options"
@@ -1564,6 +1573,16 @@ export function RoomView({
           >
             <MoreIcon />
           </IconButton>
+          {/* On a phone the footer has no width to spare: fullscreen is in
+              ⋮ there, as it always is. */}
+          <IconButton
+            label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            className={styles.fullscreenBtn}
+            onClick={() => toggleFullscreen()}
+          >
+            {isFullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
+          </IconButton>
+          {footerExit}
           <IconButton label="Leave room" className={styles.leaveBtn} onClick={leaveRoom}>
             <LeaveIcon />
           </IconButton>

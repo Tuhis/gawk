@@ -233,9 +233,17 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     expect(within(screen.getByTestId('room-pill')).getByRole('button', { name: 'Copy room link' })).toBeTruthy();
     // The broadcaster minted the room, so the topbar says whose it is.
     expect(screen.getByRole('button', { name: 'Creator' })).toBeTruthy();
-    for (const name of ['Stop broadcast', 'Settings', 'Show stats', 'People and chat']) {
-      expect(screen.getByRole('button', { name })).toBeTruthy();
+    // Top says what it is, bottom is what you do: the people toggle stays
+    // with the room's identity at the top, and the actions join the room's
+    // footer — fullscreen and both exits beside each other at its right.
+    const footer = within(screen.getByTestId('room-footer'));
+    for (const name of ['Stop broadcast', 'Settings', 'Show stats', 'Fullscreen', 'Leave room']) {
+      expect(footer.getByRole('button', { name })).toBeTruthy();
     }
+    expect(footer.queryByRole('button', { name: 'People and chat' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'People and chat' })).toBeTruthy();
+    const footerButtons = footer.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+    expect(footerButtons.slice(-3)).toEqual(['Fullscreen', 'Stop broadcast', 'Leave room']);
     const ownTile = screen.getByTestId('room-tile');
     expect(ownTile.getAttribute('data-own')).toBe('true');
     expect(screen.getByTestId('own-preview')).toBeTruthy();

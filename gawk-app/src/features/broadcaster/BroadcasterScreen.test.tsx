@@ -219,6 +219,26 @@ describe('BroadcasterScreen Stop ends the broadcast (R78)', () => {
     expect(created[0].stopOpts).toEqual([{ end: true }]);
   });
 
+  // Top says what it is, bottom is what you do — the viewer's and the
+  // room's split: LIVE, the code and the count stay in the top bar with
+  // the Room toggle; stats, settings and Stop sit in a bottom-right bar.
+  it('keeps identity in the top bar and the actions in a bottom bar', async () => {
+    scripts.push(async (cbs) => {
+      cbs.onBroadcastId?.('AB2CD3');
+      cbs.onSourceStream(fakeStream);
+    });
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
+    const top = within(screen.getByTestId('broadcaster-topbar'));
+    expect(top.getByText('AB2CD3')).toBeTruthy();
+    expect(top.getByRole('button', { name: 'Room' })).toBeTruthy();
+    const bar = within(screen.getByTestId('broadcaster-actions'));
+    const labels = bar.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+    expect(labels).toEqual(['Show stats', 'Settings', 'Stop broadcast']);
+    expect(top.queryByRole('button', { name: 'Stop broadcast' })).toBeNull();
+  });
+
   it('unmounting stops plainly', async () => {
     scripts.push(async (cbs) => {
       cbs.onBroadcastId?.('AB2CD3');

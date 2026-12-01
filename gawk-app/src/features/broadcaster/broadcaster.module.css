@@ -168,10 +168,21 @@
   background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
-/* The shared <Toast> (src/ui) sits above a bottom control bar by default;
-   the broadcaster has no bar, so it rides lower. */
-.toast {
-  bottom: 1.5rem;
+/* ── Action bar: stats, settings, Stop at the bottom right ──
+   Where the viewer and the room keep their actions (the viewer bar's
+   geometry); the shared <Toast> sits above it by default. */
+.actionbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  padding: 1rem 1.25rem;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.55), transparent);
 }
 
 /* ── Settings sheet ── */

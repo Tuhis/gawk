@@ -273,6 +273,21 @@ describe('RoomScreen modes', () => {
     expect(screen.getByTitle('Room code').textContent).toBe('AB2CD3');
   });
 
+  // Top says what it is, bottom is what you do (the viewer's and the
+  // broadcaster's bars follow the same split): the header holds the room's
+  // identity and its people toggle; fullscreen sits in the footer just left
+  // of Leave, where the viewer has it.
+  it('keeps identity in the header and the actions, fullscreen included, in the footer', async () => {
+    await joinAs();
+    const header = within(screen.getByTestId('room-header'));
+    const footer = within(screen.getByTestId('room-footer'));
+    expect(header.getByTitle('Room code')).toBeTruthy();
+    expect(header.getByRole('button', { name: 'People and chat' })).toBeTruthy();
+    expect(header.queryByRole('button', { name: 'Fullscreen' })).toBeNull();
+    const labels = footer.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+    expect(labels.slice(-3)).toEqual(['More options', 'Fullscreen', 'Leave room']);
+  });
+
   // docs/76 item 35: a wall tile past the PoP's budget is refused with 4012
   // and draws "Party-only right now" with its label, retrying every 20 s
   // (ViewerSession), and joins when frames arrive.

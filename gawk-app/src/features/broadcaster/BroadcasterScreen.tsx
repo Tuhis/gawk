@@ -1063,15 +1063,19 @@ export function BroadcasterScreen({
     </>
   );
 
-  // The live topbar — LIVE · code · watching · badges | sending · stats ·
-  // settings · room · stop — is the same element on the plain live stage
-  // and over the room's stage: in a room it gains the room pill and its Room
-  // button toggles the people panel instead of the join sheet, and it
-  // follows the room's chrome fade and panel offset.
+  // Top says what it is, bottom is what you do — the viewer's and the
+  // room's split. The live topbar — LIVE · code · watching · badges |
+  // sending · room — is the same element on the plain live stage and over
+  // the room's stage: in a room it gains the room pill and its Room button
+  // toggles the people panel instead of the join sheet, and it follows the
+  // room's chrome fade and panel offset. The actions (stats, settings, Stop)
+  // are a bottom-right bar on the plain stage and join the room's footer in
+  // a room, in the order every stage view shares.
   const topbar = (room: RoomHeaderContext | null) => (
     <div
       className={[styles.topbar, room && !room.showChrome ? styles.topbarHidden : ''].join(' ')}
       data-panel={room?.sideOpen ? 'true' : 'false'}
+      data-testid="broadcaster-topbar"
     >
       <div className={styles.left}>
         {/* What the broadcast is, not what the page shows: a stop in flight
@@ -1152,12 +1156,6 @@ export function BroadcasterScreen({
             {encoderInfo.width}×{encoderInfo.height} @ {fmt(encoderInfo.framerate, 0)}
           </span>
         )}
-        <IconButton label={showStats ? 'Hide stats' : 'Show stats'} onClick={() => setShowStats((s) => !s)}>
-          <StatsIcon />
-        </IconButton>
-        <IconButton label="Settings" onClick={() => setSettingsOpen((o) => !o)}>
-          <GearIcon />
-        </IconButton>
         {room?.voiceButton}
         {room ? (
           <IconButton
@@ -1173,19 +1171,32 @@ export function BroadcasterScreen({
             <PeopleIcon />
           </IconButton>
         )}
-        <IconButton label="Stop broadcast" className={styles.stopBtn} onClick={handleStop} disabled={status === 'connecting'}>
-          <StopIcon />
-        </IconButton>
       </div>
     </div>
+  );
+
+  const panelActions = (
+    <>
+      <IconButton label={showStats ? 'Hide stats' : 'Show stats'} onClick={() => setShowStats((s) => !s)}>
+        <StatsIcon />
+      </IconButton>
+      <IconButton label="Settings" onClick={() => setSettingsOpen((o) => !o)}>
+        <GearIcon />
+      </IconButton>
+    </>
+  );
+  const stopButton = (
+    <IconButton label="Stop broadcast" className={styles.stopBtn} onClick={handleStop} disabled={status === 'connecting'}>
+      <StopIcon />
+    </IconButton>
   );
 
   // The room's stage under the broadcaster's topbar.
   // The preview <video> stays mounted (hidden) so its srcObject survives the
   // hop back; the own tile paints the same stream. No own-tile glass bar —
-  // Stop / Settings / Stats are in the topbar, Detach is in the panel — and
-  // the room's footer carries the layout modes (grid, fit, focus) and What to
-  // show, whose None reads Preview only (R86).
+  // Stop / Settings / Stats are in the room's footer, Detach is in the
+  // panel — and the footer also carries the layout modes (grid, fit, focus)
+  // and What to show, whose None reads Preview only (R86).
   if (roomTarget) {
     const own =
       broadcastId && resumeTokenRef.current && !ownDetached
@@ -1217,6 +1228,8 @@ export function BroadcasterScreen({
           }
           linkNickname={linkNick}
           header={topbar}
+          footerActions={panelActions}
+          footerExit={stopButton}
           onLeave={() => setRoomTarget(null)}
         />
         {showStats && (
@@ -1257,6 +1270,10 @@ export function BroadcasterScreen({
         <video ref={videoRef} className={styles.preview} muted playsInline />
 
         {topbar(null)}
+        <div className={styles.actionbar} data-testid="broadcaster-actions">
+          {panelActions}
+          {stopButton}
+        </div>
 
         {(audioNote || windowNote) && (
           <div className={styles.hints}>
@@ -1308,7 +1325,7 @@ export function BroadcasterScreen({
           />
         )}
 
-        {copied && <Toast className={styles.toast}>Join link copied</Toast>}
+        {copied && <Toast>Join link copied</Toast>}
         {settingsPanel}
         {roomPanel}
         {showServerPicker && <ServerPickerPanel onClose={() => setShowServerPicker(false)} />}
