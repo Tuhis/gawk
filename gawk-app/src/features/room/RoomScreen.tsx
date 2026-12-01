@@ -1583,7 +1583,7 @@ export function RoomView({
             {isFullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
           </IconButton>
           {footerExit}
-          <IconButton label="Leave room" className={styles.leaveBtn} onClick={leaveRoom}>
+          <IconButton label="Leave room" tone="danger" onClick={leaveRoom}>
             <LeaveIcon />
           </IconButton>
         </div>

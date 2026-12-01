@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import styles from './terms.module.css';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { Button } from '../../ui/Button';
-import { LeaveIcon } from '../../ui/Icons';
+import { HomeIcon } from '../../ui/Icons';
 import { HOME } from '../../routing';
 import { getTermsUrl } from '../../config';
 import { BundledTerms } from './BundledTerms';
@@ -43,7 +43,7 @@ export function TermsPage() {
         <div className={styles.head}>
           <div className={styles.brand}>gawk</div>
           <Button variant="ghost" onClick={() => (window.location.hash = HOME)}>
-            <LeaveIcon /> Home
+            <HomeIcon /> Home
           </Button>
         </div>
         <article className={styles.doc}>

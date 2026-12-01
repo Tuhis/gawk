@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { TermsPage } from './TermsPage';
+import { HomeIcon } from '../../ui/Icons';
 
 function mockFetch(impl: (url: string) => Promise<Response> | Response) {
   const fn = vi.fn((url: string) => Promise.resolve(impl(url)));
@@ -20,6 +21,15 @@ afterEach(() => {
 });
 
 describe('TermsPage', () => {
+  // P2: the power glyph means "leave"; Home gets a house.
+  it('marks Home with the house icon, not the exit glyph', () => {
+    mockFetch(() => new Response('', { status: 200 }));
+    render(<TermsPage />);
+    const home = screen.getByRole('button', { name: /home/i }).querySelector('svg')!.outerHTML;
+    const { container } = render(<HomeIcon />);
+    expect(home).toBe(container.querySelector('svg')!.outerHTML);
+  });
+
   it('renders the bundled default and issues no fetch when termsUrl is unset', () => {
     const fetchFn = mockFetch(() => new Response('', { status: 200 }));
     render(<TermsPage />);

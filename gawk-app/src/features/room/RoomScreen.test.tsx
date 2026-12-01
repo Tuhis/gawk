@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import iconStyles from '../../ui/IconButton.module.css';
 
 const { roomSessions, roomState, FakeRoomSession, viewerSessions, FakeViewerSession, viewerState } = vi.hoisted(() => {
   interface RoomCbs {
@@ -286,6 +287,7 @@ describe('RoomScreen modes', () => {
     expect(header.queryByRole('button', { name: 'Fullscreen' })).toBeNull();
     const labels = footer.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
     expect(labels.slice(-3)).toEqual(['More options', 'Fullscreen', 'Leave room']);
+    expect(footer.getByRole('button', { name: 'Leave room' }).classList.contains(iconStyles.danger)).toBe(true);
   });
 
   // docs/76 item 35: a wall tile past the PoP's budget is refused with 4012

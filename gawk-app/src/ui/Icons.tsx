@@ -33,10 +33,19 @@ export function FullscreenExitIcon(props: SVGProps<SVGSVGElement>) {
 }
 
 export function LeaveIcon(props: SVGProps<SVGSVGElement>) {
-  // A power/exit glyph — leave the stream.
+  // A power/exit glyph: leave a stream or a room. Only exits use it.
   return (
     <svg {...base} {...props}>
       <path d="M12 4v8M8.5 6.5a7 7 0 1 0 7 0" />
+    </svg>
+  );
+}
+
+export function HomeIcon(props: SVGProps<SVGSVGElement>) {
+  // A house — go to the landing page. Not the power glyph, which means leave.
+  return (
+    <svg {...base} {...props}>
+      <path d="M4 10.5 12 4l8 6.5M6 9v10a1 1 0 0 0 1 1h3.5v-5.5h3V20H17a1 1 0 0 0 1-1V9" />
     </svg>
   );
 }

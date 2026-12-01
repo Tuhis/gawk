@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import iconStyles from '../../ui/IconButton.module.css';
 
 const { sessions, sessionState, FakeViewerSession } = vi.hoisted(() => {
   interface Cbs {
@@ -300,6 +301,9 @@ describe('ViewerScreen states', () => {
       .getAllByRole('button')
       .map((b) => b.getAttribute('aria-label'));
     expect(labels.slice(-4)).toEqual(['Show stats', 'More options', 'Fullscreen', 'Leave stream']);
+    // P2: the exit is red, the same way on every stage view.
+    expect(within(bar).getByRole('button', { name: 'Leave stream' }).classList.contains(iconStyles.danger)).toBe(true);
+    expect(within(bar).getByRole('button', { name: 'Fullscreen' }).classList.contains(iconStyles.danger)).toBe(false);
   });
 
   it('shows the unplayable card (with codec, without Retry) on a fatal error', async () => {

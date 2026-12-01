@@ -159,15 +159,6 @@
   white-space: nowrap;
 }
 
-.stopBtn {
-  color: var(--danger);
-}
-
-.stopBtn:hover:not(:disabled) {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
-}
-
 /* ── Action bar: stats, settings, Stop at the bottom right ──
    Where the viewer and the room keep their actions (the viewer bar's
    geometry); the shared <Toast> sits above it by default. */
