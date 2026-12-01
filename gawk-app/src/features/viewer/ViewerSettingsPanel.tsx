@@ -2,6 +2,9 @@ import { useId, useState } from 'react';
 import styles from './viewer.module.css';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { Button } from '../../ui/Button';
+import { IconButton } from '../../ui/IconButton';
+import { useEscape } from '../../lib/useEscape';
+import { CloseIcon } from '../../ui/Icons';
 import {
   PARITY_OPTIONS,
   PRESETS,
@@ -64,6 +67,8 @@ export function ViewerSettingsPanel({
   // Controlled rather than a native <details> so it matches the
   // broadcaster's animated reveal.
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // Mounted only while open: Esc closes it, as every panel (F9).
+  useEscape(true, onClose);
   const groupName = useId();
   const current = resolvePreset(config);
   const changed = advancedChanges(config);
@@ -84,12 +89,12 @@ export function ViewerSettingsPanel({
   return (
     <>
       <div className={styles.settingsScrim} onClick={onClose} />
-      <GlassPanel className={styles.settings}>
+      <GlassPanel className={styles.settings} role="dialog" aria-label="Playback">
         <div className={styles.settingsHead}>
           <span>Playback</span>
-          <Button variant="ghost" onClick={onClose}>
-            Done
-          </Button>
+          <IconButton label="Close" onClick={onClose}>
+            <CloseIcon />
+          </IconButton>
         </div>
 
         <section className={styles.settingsGroup}>

@@ -6,7 +6,6 @@ import { GlassPanel } from '../../ui/GlassPanel';
 import { IconButton } from '../../ui/IconButton';
 import { Button } from '../../ui/Button';
 import {
-  EyeIcon,
   FullscreenExitIcon,
   FullscreenIcon,
   LeaveIcon,
@@ -17,6 +16,7 @@ import {
 import { ContextMenu, type MenuItem } from '../../ui/ContextMenu';
 import { VolumeControl } from '../../ui/VolumeControl';
 import { Toast } from '../../ui/Toast';
+import { AudienceChip, CodeChip, LiveBadge, type LiveState } from '../../ui/Chips';
 import { allowCustomRelays } from '../../config';
 import { StatsOverlay } from './StatsOverlay';
 import { ViewerSettingsPanel } from './ViewerSettingsPanel';
@@ -39,8 +39,8 @@ import { useAutoHide } from '../../lib/useAutoHide';
 import { NARROW_QUERY, useMediaMatch } from '../../lib/useMediaMatch';
 import { elementFullscreenAvailable, useFullscreen } from '../../lib/useFullscreen';
 import { useHotkey } from '../../lib/useHotkey';
+import { useEscape } from '../../lib/useEscape';
 import { useWakeLock } from '../../lib/useWakeLock';
-import { fmtWatching } from '../../lib/format';
 import { readStored, writeStored } from '../../lib/storage';
 import { buildViewLink } from '../../lib/shareLink';
 import { useViewerConnection, type ViewerStatus } from './useViewerConnection';
@@ -172,7 +172,7 @@ function endCardCopy(reason: ViewerEndReason): { title: string; body: string } {
   }
 }
 
-const STATUS_LABEL: Record<ViewerStatus, string> = {
+const LIVE_STATE: Record<ViewerStatus, LiveState> = {
   connecting: 'connecting',
   watching: 'live',
   reconnecting: 'reconnecting',
@@ -304,6 +304,8 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
   );
 
   const [showStats, setShowStats] = useState(false);
+  // Esc closes the stats card, as every panel (F9).
+  useEscape(showStats, () => setShowStats(false));
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
@@ -796,7 +798,7 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
               <>
                 <h2 className={styles.cardTitle}>{endCopy.title}</h2>
                 <p className={styles.cardText}>{endCopy.body}</p>
-                <Button onClick={leave}>Back to home</Button>
+                <Button onClick={leave}>Home</Button>
               </>
             )}
             {(status === 'error' || full) && errorCopy && (
@@ -867,19 +869,13 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
         data-testid="viewer-header"
       >
         <div className={styles.status}>
-          <span
-            className={styles.dot}
-            data-state={status === 'watching' ? 'live' : status}
-            aria-hidden="true"
-          />
-          <span className={styles.statusText}>{STATUS_LABEL[status]}</span>
+          <LiveBadge state={LIVE_STATE[status]} />
+          {/* The code a viewer can read out to a friend; the chip copies its
+              link, as on the broadcaster and in a room. */}
+          <CodeChip code={broadcastId} copyLabel="Copy link" copied={copied} onCopy={copyLink} />
           {/* The relay's fleet-global count, an honest total (includes this
               viewer). */}
-          {status === 'watching' && stats?.viewerCount != null && (
-            <span className={styles.watching}>
-              <EyeIcon /> {fmtWatching(stats.viewerCount)}
-            </span>
-          )}
+          {status === 'watching' && stats?.viewerCount != null && <AudienceChip count={stats.viewerCount} />}
         </div>
       </div>
 

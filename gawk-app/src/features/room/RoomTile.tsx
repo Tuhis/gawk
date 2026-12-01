@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { YouChip } from '../../ui/Chips';
 import { createPortal } from 'react-dom';
 import styles from './room.module.css';
 import { Button } from '../../ui/Button';
@@ -146,7 +147,7 @@ function TileFrame({
             totals and the panel the per-stream figure. */}
         <span className={styles.tileLabel} data-live={away ? 'false' : 'true'}>
           {attachment.label || broadcastId}
-          {own && <span>· you</span>}
+          {own && <YouChip />}
           {away && <span>· away</span>}
         </span>
       </div>

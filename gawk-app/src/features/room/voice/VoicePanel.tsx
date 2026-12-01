@@ -14,6 +14,7 @@
 // view decides that, so none is ever mounted otherwise.
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { YouChip } from '../../../ui/Chips';
 import styles from './voice.module.css';
 import roomStyles from '../room.module.css';
 import { Button } from '../../../ui/Button';
@@ -278,7 +279,7 @@ function RosterRow({
       <Avatar row={row} speaking={speaking} />
       <span className={`${roomStyles.rowLabel} ${styles.rosterName}`}>
         {row.label}
-        {row.you ? ' (you)' : ''}
+        {row.you && <> <YouChip /></>}
       </span>
       <span className={styles.rowState}>
         {row.mumble && <span className={styles.mumbleMark}>Mumble</span>}
@@ -528,7 +529,7 @@ export function VoicePanel({ snapshot, actions, layout, onClose, onPinnedChange,
             {!s.listenOnly && <MicToggle actions={actions} s={s} className={styles.boxed} />}
             <DeafenToggle actions={actions} s={s} className={styles.boxed} />
             <span className={styles.spacer} />
-            <Button variant="secondary" className={styles.leaveBtn} onClick={actions.leave}>
+            <Button variant="danger" onClick={actions.leave}>
               Leave voice
             </Button>
           </div>
@@ -760,6 +761,7 @@ function DockBody({
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      e.preventDefault(); // handled: the panel under it stays (useEscape)
       setPopover(false);
       caretRef.current?.focus();
     };

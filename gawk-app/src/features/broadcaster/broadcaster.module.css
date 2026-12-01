@@ -42,47 +42,6 @@
   flex-wrap: wrap;
 }
 
-.liveBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: var(--text);
-  padding: 0.3rem 0.55rem;
-  border-radius: var(--r-sm);
-  background: rgba(0, 0, 0, 0.35);
-}
-
-.liveDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--live);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--live) 22%, transparent);
-}
-
-.code {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.2rem 0.2rem 0.2rem 0.6rem;
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  border-radius: 999px;
-}
-
-.code code {
-  font-family: ui-monospace, monospace;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--text);
-  font-size: var(--fs-sm);
-}
-
 .badge {
   font-size: var(--fs-xs);
   padding: 0.3rem 0.55rem;
@@ -139,17 +98,6 @@
 .uplinkNotice:focus-within .uplinkNote {
   visibility: visible;
   opacity: 1;
-}
-
-/* The "N watching" figure — quiet monochrome, like the sending readout. */
-.watchingBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  color: var(--muted);
-  border-color: var(--glass-border);
-  background: rgba(0, 0, 0, 0.35);
-  font-variant-numeric: tabular-nums;
 }
 
 .sending {
@@ -768,39 +716,14 @@
   right: var(--panel-w, 340px);
 }
 
-/* The room pill: the code pill's idiom (glass, mono code) with the
-   accent-tinted border the pending-room chip uses, so "in a room" reads the
-   same before and after the join. */
-.roomPill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.2rem 0.2rem 0.2rem 0.6rem;
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.roomPill > svg {
-  color: var(--accent);
-  font-size: 1.15em;
-}
-
-.roomPill code {
-  font-family: ui-monospace, monospace;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--text);
-  font-size: var(--fs-sm);
-}
-
 .pressed {
   color: var(--accent);
   background: rgba(255, 255, 255, 0.07);
+}
+
+/* The room's code and totals beside the stream's own chips. */
+.roomGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
 }

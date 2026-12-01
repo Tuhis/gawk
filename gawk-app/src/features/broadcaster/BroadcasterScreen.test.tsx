@@ -233,7 +233,8 @@ describe('BroadcasterScreen Stop ends the broadcast (R78)', () => {
     startBroadcast();
     await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
     const top = within(screen.getByTestId('broadcaster-topbar'));
-    expect(top.getByText('AB2CD3')).toBeTruthy();
+    expect(top.getByTitle('Stream code').textContent).toBe('AB2CD3');
+    expect(top.getByTestId('live-badge')).toBeTruthy();
     expect(top.getByRole('button', { name: 'Room' })).toBeTruthy();
     const bar = within(screen.getByTestId('broadcaster-actions'));
     const labels = bar.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
@@ -381,6 +382,22 @@ describe('BroadcasterScreen capture & audio guidance (R24)', () => {
     Array.from(document.querySelectorAll<HTMLAnchorElement>('#sharing-tips a')).filter(
       (a) => a.getAttribute('href') === SITE_DOWNLOAD_URL,
     );
+
+  // P3 (F9): one panel shell. Settings and Room close with an X in the
+  // head or with Esc, like every other panel; no "Done".
+  it('Settings and the Room sheet close with an X or Esc, never a Done button', () => {
+    render(<BroadcasterScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(screen.getByText('Stream quality')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByText('Stream quality')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+    const room = screen.getByRole('dialog', { name: 'Room' });
+    expect(within(room).queryByRole('button', { name: 'Done' })).toBeNull();
+    fireEvent.click(within(room).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Room' })).toBeNull();
+  });
 
   // P2: the power glyph means "leave"; Home gets a house.
   it('marks Home on the start card with the house icon, not the exit glyph', () => {

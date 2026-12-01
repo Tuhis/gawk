@@ -8,10 +8,9 @@ import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { IconButton } from '../../ui/IconButton';
 import { Toast } from '../../ui/Toast';
+import { AudienceChip, CodeChip, LiveBadge, RoomCountChip } from '../../ui/Chips';
 import {
   CloseIcon,
-  CopyIcon,
-  EyeIcon,
   GearIcon,
   HomeIcon,
   PeopleIcon,
@@ -59,8 +58,9 @@ import { obsWayInOffered } from '../obs/availability';
 import { relayHost } from '../../lib/relayUrl';
 import { STATS_HOTKEY } from '../../lib/hotkeys';
 import { useHotkey } from '../../lib/useHotkey';
+import { useEscape } from '../../lib/useEscape';
 import { useWakeLock } from '../../lib/useWakeLock';
-import { fmt, fmtWatching } from '../../lib/format';
+import { fmt } from '../../lib/format';
 import { HOME } from '../../routing';
 import { log } from '../../lib/logger';
 import { RoomView, type RoomHeaderContext } from '../room/RoomScreen';
@@ -873,15 +873,20 @@ export function BroadcasterScreen({
     status === 'stopping';
   const onStage = sourceStream != null;
 
+  // Esc closes the panel opened last, as on every screen (F9).
+  useEscape(settingsOpen, () => setSettingsOpen(false));
+  useEscape(roomPanelOpen, () => setRoomPanelOpen(false));
+  useEscape(showStats, () => setShowStats(false));
+
   const settingsPanel = settingsOpen && (
     <>
       <div className={styles.scrim} onClick={() => setSettingsOpen(false)} />
-      <GlassPanel className={styles.settings}>
+      <GlassPanel className={styles.settings} role="dialog" aria-label="Settings">
         <div className={styles.settingsHead}>
           <span>Settings</span>
-          <Button variant="ghost" onClick={() => setSettingsOpen(false)}>
-            Done
-          </Button>
+          <IconButton label="Close" onClick={() => setSettingsOpen(false)}>
+            <CloseIcon />
+          </IconButton>
         </div>
 
         <section className={styles.group}>
@@ -941,9 +946,9 @@ export function BroadcasterScreen({
       <GlassPanel className={styles.settings} role="dialog" aria-label="Room">
         <div className={styles.settingsHead}>
           <span>Room</span>
-          <Button variant="ghost" onClick={() => setRoomPanelOpen(false)}>
-            Done
-          </Button>
+          <IconButton label="Close" onClick={() => setRoomPanelOpen(false)}>
+            <CloseIcon />
+          </IconButton>
         </div>
 
         <section className={styles.group}>
@@ -1080,30 +1085,16 @@ export function BroadcasterScreen({
       <div className={styles.left}>
         {/* What the broadcast is, not what the page shows: a stop in flight
             (the preview still up) is no longer live. */}
-        {live && (
-          <span className={styles.liveBadge}>
-            <span className={styles.liveDot} aria-hidden="true" />
-            LIVE
-          </span>
-        )}
+        {live && <LiveBadge />}
         {broadcastId && (
-          <span className={styles.code}>
-            <code>{broadcastId}</code>
-            <IconButton label={copied ? 'Copied' : 'Copy join link'} onClick={handleCopy}>
-              <CopyIcon />
-            </IconButton>
-          </span>
+          <CodeChip code={broadcastId} copyLabel="Copy join link" copied={copied} onCopy={handleCopy} />
         )}
         {status === 'reconnecting' && (
           <span className={`${styles.badge} ${styles.warnBadge}`}>
             Reconnecting{resumeAttempt != null ? ` (attempt ${resumeAttempt})` : ''}…
           </span>
         )}
-        {stats?.viewerCount != null && (
-          <span className={`${styles.badge} ${styles.watchingBadge}`}>
-            <EyeIcon /> {fmtWatching(stats.viewerCount)}
-          </span>
-        )}
+        {stats?.viewerCount != null && <AudienceChip count={stats.viewerCount} />}
         {/* R74 (docs/76 §7.3): on a PoP, where this is live and the party
             wall's Hide / Show. Nothing anywhere else. */}
         <PartyWallLine
@@ -1112,16 +1103,12 @@ export function BroadcasterScreen({
           resumeTokenHex={resumeReady ? resumeTokenRef.current : null}
           label={roomLabel.trim()}
         />
+        {/* The room's own code and totals, the same chips a guest sees,
+            grouped so its count is not read as this stream's. */}
         {room && (
-          <span className={styles.roomPill} title="Room" data-testid="room-pill">
-            <PeopleIcon />
-            <code>{room.code}</code>
-            <span>
-              {room.streaming} streaming · {fmtWatching(room.watching)}
-            </span>
-            <IconButton label={room.linkCopied ? 'Copied' : 'Copy room link'} onClick={room.copyLink}>
-              <CopyIcon />
-            </IconButton>
+          <span className={styles.roomGroup} data-testid="room-pill">
+            <CodeChip room code={room.code} copyLabel="Copy room link" copied={room.linkCopied} onCopy={room.copyLink} />
+            <RoomCountChip streaming={room.streaming} watching={room.watching} />
           </span>
         )}
         {room?.creatorBadge}

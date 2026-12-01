@@ -340,58 +340,6 @@
   min-width: 0;
 }
 
-.code {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.25rem 0.55rem 0.25rem 0.7rem;
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  border-radius: 999px;
-  font: inherit;
-  font-family: ui-monospace, monospace;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  max-width: 14rem;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-}
-
-/* The chip is the room's share control. */
-.code:hover {
-  border-color: var(--faint);
-  color: var(--text);
-}
-
-.codeText {
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.count {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.2rem 0.6rem;
-  border-radius: 999px;
-  border: 1px solid var(--glass-border);
-  background: rgba(0, 0, 0, 0.35);
-  color: var(--muted);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.count[data-live='true'] {
-  color: var(--text);
-}
-
 /* ── Footer overlay ── */
 .footer {
   position: absolute;
@@ -1326,10 +1274,6 @@
     border-radius: var(--r-lg) var(--r-lg) 0 0;
     animation: sheetIn var(--dur) var(--ease);
   }
-
-  .code {
-    max-width: 7.5rem;
-  }
 }
 
 @keyframes sheetIn {
@@ -1411,7 +1355,7 @@
 /* Phones: the header row holds the code, the Creator chip and the counts
    beside two icons, which overflowed below ~400px even before the chip.
    The watching count goes (the People panel has it), and on the narrowest
-   phones the streaming count too; the help spans the header instead of
+   phones the streaming count too (both in ui/Chips.module.css); the help spans the header instead of
    hanging off the chip (the wrap goes static, so the absolutely positioned
    header is its containing block). The panel is a full-width bottom sheet
    here, not a column, so the header keeps the whole width instead of giving
@@ -1420,10 +1364,6 @@
 @media (max-width: 719px) {
   .header[data-panel='true'] {
     right: 0;
-  }
-
-  .header .count:not([data-live]) {
-    display: none;
   }
 
   .header .creatorWrap {
@@ -1435,12 +1375,6 @@
     right: 0.75rem;
     top: calc(100% - 0.25rem);
     width: auto;
-  }
-}
-
-@media (max-width: 374px) {
-  .header .count {
-    display: none;
   }
 }
 

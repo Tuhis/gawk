@@ -71,7 +71,9 @@ export function DesktopHandoffModal({ kind, href, auto, appKnown: appKnownNow, o
           aria-label={kind === 'opening' ? 'Opening the desktop app' : 'Opened the desktop app'}
           data-testid="desktop-handoff-modal"
           onKeyDown={(e) => {
-            if (e.key === 'Escape') onClose();
+            if (e.key !== 'Escape') return;
+            e.preventDefault();
+            onClose();
           }}
         >
           {kind === 'opening' ? (
