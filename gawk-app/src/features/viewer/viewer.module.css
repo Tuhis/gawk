@@ -183,6 +183,17 @@
   color: var(--text);
 }
 
+/* The header is click-through (pointer-events is inherited), so the
+   code chip, a button, takes clicks back; the badges stay see-through.
+   Faded out, it takes none, as the hidden control bar does. */
+.status > button {
+  pointer-events: auto;
+}
+
+.headerHidden .status > button {
+  pointer-events: none;
+}
+
 .actions {
   display: flex;
   align-items: center;
