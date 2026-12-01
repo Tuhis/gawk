@@ -388,7 +388,7 @@ impl Capture {
                     texture,
                     width: content.Width.max(0) as u32,
                     height: content.Height.max(0) as u32,
-                    system_relative_100ns: ts.Duration,
+                    system_relative_100ns: ts.duration,
                 });
                 Ok(())
             },
