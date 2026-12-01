@@ -4,7 +4,7 @@
 // test can drive its callbacks and assert the cinematic state each produces.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const { sessions, sessionState, FakeViewerSession } = vi.hoisted(() => {
   interface Cbs {
@@ -281,6 +281,25 @@ describe('ViewerScreen states', () => {
 
     act(() => sessions[0].cbs.onStats({ viewerCount: 5 }));
     expect(screen.getByText(/5 watching/)).toBeTruthy();
+  });
+
+  // Top says what it is, bottom is what you do — the room's and the
+  // broadcaster's split: Live and the count at the top, the actions alone in
+  // the bottom bar, in the shared order (… stats · ⋮ · fullscreen · exit).
+  it('puts the live state and count at the top and only actions at the bottom', async () => {
+    render(<ViewerScreen broadcastId="AB2CD3" />);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+    act(() => sessions[0].cbs.onConnected());
+    act(() => sessions[0].cbs.onStats({ viewerCount: 2 }));
+    const header = within(screen.getByTestId('viewer-header'));
+    expect(header.getByText(/2 watching/)).toBeTruthy();
+    expect(header.getByText('live')).toBeTruthy();
+    const bar = screen.getByTestId('viewer-controls');
+    expect(bar.textContent).not.toMatch(/watching|live/);
+    const labels = within(bar)
+      .getAllByRole('button')
+      .map((b) => b.getAttribute('aria-label'));
+    expect(labels.slice(-4)).toEqual(['Show stats', 'More options', 'Fullscreen', 'Leave stream']);
   });
 
   it('shows the unplayable card (with codec, without Retry) on a fatal error', async () => {

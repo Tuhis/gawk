@@ -859,7 +859,13 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
 
       {copied && <Toast>Link copied</Toast>}
 
-      <div className={[styles.controls, showControls ? '' : styles.controlsHidden].join(' ')}>
+      {/* Top says what it is, bottom is what you do — the room's and the
+          broadcaster's split: the live state and the count here, the
+          actions alone in the bottom bar. Both fade together. */}
+      <div
+        className={[styles.header, showControls ? '' : styles.headerHidden].join(' ')}
+        data-testid="viewer-header"
+      >
         <div className={styles.status}>
           <span
             className={styles.dot}
@@ -875,6 +881,12 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
             </span>
           )}
         </div>
+      </div>
+
+      <div
+        className={[styles.controls, showControls ? '' : styles.controlsHidden].join(' ')}
+        data-testid="viewer-controls"
+      >
         <div className={styles.actions}>
           {/* The preset pill — the one tuning control an average
               viewer meets. Text, not an icon, because its label IS the state
@@ -925,6 +937,10 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
               onOpenChange={setVolumeOpen}
             />
           )}
+          {/* The shared order: … stats · ⋮ · fullscreen · exit. */}
+          <IconButton label={showStats ? 'Hide stats' : 'Show stats'} onClick={() => setShowStats((s) => !s)}>
+            <StatsIcon />
+          </IconButton>
           <IconButton
             ref={menuButtonRef}
             label="More options"
@@ -946,9 +962,6 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
             }}
           >
             <MoreIcon />
-          </IconButton>
-          <IconButton label={showStats ? 'Hide stats' : 'Show stats'} onClick={() => setShowStats((s) => !s)}>
-            <StatsIcon />
           </IconButton>
           <IconButton
             label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}

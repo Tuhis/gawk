@@ -127,7 +127,33 @@
   }
 }
 
-/* ── Control bar ── */
+/* ── Header: what is playing (the live state and the count) ──
+   The room's header geometry, so the two read as one family. */
+.header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  /* Under the stats panel (20), which opens over this corner. */
+  z-index: 19;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  /* As tall as a header row of icon buttons, so the live state sits on the
+     line the room's code and the broadcaster's LIVE sit on. */
+  min-height: calc(2.4rem + 1.7rem);
+  padding: 0.85rem 1.1rem;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.6), transparent);
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+
+.headerHidden {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+/* ── Control bar: what you can do, at the bottom right ── */
 .controls {
   position: absolute;
   left: 0;
@@ -136,7 +162,7 @@
   z-index: 20;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 1rem;
   padding: 1rem 1.25rem;
   background: linear-gradient(to top, rgba(0, 0, 0, 0.55), transparent);

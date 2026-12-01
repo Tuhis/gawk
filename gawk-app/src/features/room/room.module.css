@@ -761,6 +761,13 @@
   color: var(--danger);
 }
 
+/* Phones: the footer has no width for it; ⋮ carries Fullscreen. */
+@media (max-width: 719px) {
+  .fullscreenBtn {
+    display: none;
+  }
+}
+
 .leaveBtn:hover:not(:disabled) {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 16%, transparent);
