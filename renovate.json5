@@ -133,10 +133,10 @@
       enabled: false,
     },
     {
-      description: "Skip oxlint 1.95.0. Its linux-x64-gnu binding was built on GitHub's ubuntu-26.04 image, which compiled the bundled mimalloc with BMI2, so it dies with SIGILL (exit 132) while loading on CPUs without BMI2, our self-hosted runners included (PR #835; oxc-project/oxc#30164). Later releases still get PRs, and the lint jobs on those runners show whether the fix (oxc-project/oxc#30165) took. Drop this rule once a later oxlint has landed.",
+      description: "Hold oxlint below 1.95. From 1.95.0 its linux-x64-gnu binding is built on GitHub's ubuntu-26.04 image, which compiles the bundled mimalloc with BMI2, so it dies with SIGILL (exit 132) while loading on CPUs without BMI2, our self-hosted runners included (PR #835; oxc-project/oxc#30164). 1.96.0 still carries the same 141 BMI2 instructions (PR #896), since the fix (oxc-project/oxc#30165) had not merged, so skipping single releases only opens a red PR per release. Check a newer release before lifting the cap: `npm pack @oxlint/binding-linux-x64-gnu@<v>` and count BMI2 instructions in its .node file with objdump (mulx, shlx, shrx, sarx, rorx, pdep, pext, bzhi; 1.94.0 has none). Drop this rule once one comes back clean.",
       matchManagers: ["npm"],
       matchPackageNames: ["oxlint"],
-      allowedVersions: "!/^1\\.95\\.0$/",
+      allowedVersions: "<1.95.0",
     },
   ],
 }
