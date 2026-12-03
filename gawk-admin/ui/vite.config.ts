@@ -48,7 +48,8 @@ import react from '@vitejs/plugin-react';
  *   - The `TreeViewIcons` @font-face, inlined as a `data:` font, which
  *     `font-src 'self'` refuses. It draws file-tree icons in a Markdown
  *     code-block feature this document does not use; `local()` names a font
- *     no machine has, so nothing is fetched and nothing is refused.
+ *     no machine has, so nothing is fetched and nothing is refused. (Redoc
+ *     3.3 breaks the `src:` line before `format()`, hence `\s*`.)
  *
  * A pattern that stops matching fails the build rather than silently
  * passing: an upgrade that changes one has to be looked at.
@@ -86,7 +87,7 @@ const REDOC_REWRITES: readonly { name: string; pattern: RegExp; replacement: str
   },
   {
     name: 'TreeViewIcons data: font',
-    pattern: /url\('data:application\/font-woff;base64,[A-Za-z0-9+/=]+'\) format\('woff'\)/g,
+    pattern: /url\('data:application\/font-woff;base64,[A-Za-z0-9+/=]+'\)\s*format\('woff'\)/g,
     replacement: "local('gawk-no-such-font')",
   },
 ];
