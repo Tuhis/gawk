@@ -41,6 +41,9 @@ that follows the speaker's own level does.
 |---|---|
 | A room with voice says so before anyone joins: a **Voice** button in the header with the number in voice, an **invite chip** where the dock will be (when someone is in voice), or a **one-time hint** (when nobody is) | VX2 component tests; `e2e/voice-panel.mjs` (Chromium, fake relay) |
 | Voice is its own panel: a flyout, **pinnable** into a column the stage reflows beside; one right-hand panel at a time; on a phone, People and Voice are tabs of one sheet (superseded 2026-12-03 by OD6: voice is a section of the room panel) | VX2 tests; `e2e/voice-panel.mjs` screenshots at 360/390/430/1280 px, no horizontal overflow |
+| (OD6, UX audit P4) Voice is a **section of the room panel**, and its **one list of people** carries voice: each participant once, a voice row (speaking ring, mute and deafen state, a click for their volume) for those in voice, people in voice from outside the room after them, and the heading counts both ("People · N · M in voice"). The header Voice button opens the panel; no flyout, pin or tabs; a phone's sheet is the same panel | `RoomScreen.voice.test.tsx`; `e2e/voice-panel.mjs` (four voice rows in the room panel; screenshots at 360/390/430/1280 px, no horizontal overflow); `e2e/voice.mjs` (server mute shown on the row) |
+| (OD6) In a voice-only room on a wider screen the invite chip and the dock are **in the footer row**: at the **centre** of the view while each side fits in its half, **evenly between** the groups when one is wider, on **their own row above** when the row has no room; no control overlaps another | `footerFit.test.ts`; `roomFooter.test.ts`; `RoomScreen.voice.test.tsx` (slot order, centring); `e2e/voice-panel.mjs` (the footer slot, no collisions, the popover's text inside it) |
+| (OD6) When the chrome fades the invite chip fades with it and the dock **shrinks to a pill** (the mic's state and who is talking now, nothing to click); it stays whole while its popover is open, keyboard focus is inside it, or push to talk is held | `VoiceDock.test.tsx`; `roomFooter.test.ts` |
 | In a call: mute, deafen, push-to-talk and the **Microphone popover** (talk mode, threshold, noise suppression, Hear yourself) reachable from the dock without opening the panel | VX2 tests; `e2e/voice-panel.mjs` |
 | Through Chromium's processing, a person **humming 15 dB below the speaker** is sent **≤ 50 %** of the time (today: 93 %), one **20 dB below ≤ 10 %**; a background voice 15 dB below **≤ 25 %** (today 90 %), 20 dB below **≤ 5 %** (today 90 %) | VX0 §12.3 (measured: 39.9 %, 5.8 %, 20.4 %, 0.0 %) |
 | The speaker is not cut: through Chromium **≥ 98.5 %** of speech sent and **≤ 3 %** of onsets clipped by ≥ 50 ms over VX0's nine captures (fixed −50 with auto gain on: 99.5 %, 0 of 88) | VX0 §12.3 (measured: 98.5 %, 2 of 88) |
@@ -102,10 +105,11 @@ invite chip and the dock now say a room has voice without any panel open.
   has no room for it (`footerFit.ts`, measured by the room).
 - When the chrome fades, the invite chip fades with it and the **dock
   shrinks to a pill**: the mic's state (green while you talk, red when
-  muted, grey in push to talk until held) and the avatars of whoever is
-  talking now, nothing to click. The pill is the visible sign that the mic
-  is live, which is why the dock never fades out completely. It stays whole
-  while its popover is open or keyboard focus is inside it. A phone keeps
+  muted, grey in push to talk) and the avatars of whoever is talking now,
+  nothing to click. The pill is the visible sign that the mic is live,
+  which is why the dock never fades out completely. It stays whole while
+  its popover is open, keyboard focus is inside it, or push to talk is held
+  (collapsing would unmount Hold to talk mid-hold). A phone keeps
   its thumb bar, and a room with cameras keeps its call bar (docs/93 OD16).
 
 ---
