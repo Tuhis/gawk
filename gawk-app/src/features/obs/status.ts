@@ -220,7 +220,7 @@ export function causeFor(e: WhipLastError, status?: Pick<WhipStatus, 'gopMs'>): 
       return { cause: 'OBS is sending several layers (simulcast).', fix: 'Turn Simulcast off in Settings → Stream.' };
     case 'gateway_full':
       return {
-        cause: 'This server is streaming as many OBS broadcasts as it can.',
+        cause: 'This server is streaming as many OBS streams as it can.',
         fix: 'Wait a minute, then press Start Streaming in OBS again.',
       };
     case 'relay_busy':

@@ -17,7 +17,7 @@ const stage: React.CSSProperties = {
   overflow: 'hidden',
 };
 
-/** The copy-confirmation flash after "Copy join link". */
+/** The copy-confirmation flash after "Copy link". */
 export const LinkCopied = () => (
   <div style={stage}>
     <Toast>Link copied</Toast>

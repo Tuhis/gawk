@@ -51,7 +51,7 @@ const controls = (
     <IconButton label="Stats" onClick={noop}>
       <StatsIcon />
     </IconButton>
-    <IconButton label="Stop broadcast" onClick={noop}>
+    <IconButton label="Stop streaming" onClick={noop}>
       <StopIcon />
     </IconButton>
     <IconButton label="Detach from room" onClick={noop}>

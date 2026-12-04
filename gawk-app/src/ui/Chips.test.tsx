@@ -9,7 +9,7 @@ describe('Chips', () => {
   it('CodeChip copies on click and says so', () => {
     const onCopy = vi.fn();
     const { rerender } = render(<CodeChip code="AB2CD3" copyLabel="Copy link" copied={false} onCopy={onCopy} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy link: AB2CD3' }));
     expect(onCopy).toHaveBeenCalledOnce();
     expect(screen.getByTitle('Stream code').textContent).toBe('AB2CD3');
     rerender(<CodeChip code="AB2CD3" copyLabel="Copy link" copied onCopy={onCopy} />);
@@ -17,9 +17,24 @@ describe('Chips', () => {
   });
 
   it('CodeChip marks a room code as one', () => {
-    render(<CodeChip room code="RM2CD3" copyLabel="Copy room link" copied={false} onCopy={() => {}} />);
+    render(<CodeChip room code="RM2CD3" copyLabel="Copy link" copied={false} onCopy={() => {}} />);
     const chip = screen.getByTitle('Room code');
     expect(chip.textContent).toBe('RoomRM2CD3');
+  });
+
+  // Review on #919: a streamer in a room has both chips side by side, both
+  // "Copy link". The accessible name carries what the chip shows (the label
+  // replaces the button's content), so the two are told apart and the
+  // visible text is in the name.
+  it('CodeChip names which code it copies', () => {
+    render(
+      <>
+        <CodeChip code="AB2CD3" copyLabel="Copy link" copied={false} onCopy={() => {}} />
+        <CodeChip room code="RM2CD3" copyLabel="Copy link" copied={false} onCopy={() => {}} />
+      </>,
+    );
+    expect(screen.getByRole('button', { name: 'Copy link: AB2CD3' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Copy link: Room RM2CD3' })).toBeTruthy();
   });
 
   it('LiveBadge names the state', () => {

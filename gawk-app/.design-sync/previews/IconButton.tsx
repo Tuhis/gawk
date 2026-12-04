@@ -35,7 +35,7 @@ export const ControlBar = () => (
     <GlassPanel style={bar}>
       <IconButton label="Mute"><SpeakerIcon /></IconButton>
       <IconButton label="Stats"><StatsIcon /></IconButton>
-      <IconButton label="Playback settings"><GearIcon /></IconButton>
+      <IconButton label="Settings"><GearIcon /></IconButton>
       <IconButton label="Fullscreen"><FullscreenIcon /></IconButton>
       <IconButton label="More"><MoreIcon /></IconButton>
       <IconButton label="Leave broadcast"><LeaveIcon /></IconButton>
@@ -49,7 +49,7 @@ export const Muted = () => (
     <GlassPanel style={bar}>
       <IconButton label="Unmute"><SpeakerMutedIcon /></IconButton>
       <IconButton label="Stats"><StatsIcon /></IconButton>
-      <IconButton label="Playback settings"><GearIcon /></IconButton>
+      <IconButton label="Settings"><GearIcon /></IconButton>
     </GlassPanel>
   </div>
 );

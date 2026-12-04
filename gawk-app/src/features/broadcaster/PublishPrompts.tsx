@@ -54,7 +54,7 @@ export function PublishSecretModal({
   onDraftChange,
   onSubmit,
   onCancel,
-  submitLabel = 'Start broadcasting',
+  submitLabel = 'Start streaming',
 }: {
   // Null: the plain "this relay requires a secret" line.
   note: string | null;

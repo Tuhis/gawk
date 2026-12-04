@@ -357,7 +357,7 @@ describe('the states (§5.4, §5.6)', () => {
     render(<ObsPage />);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe(
-      'This server is streaming as many OBS broadcasts as it can.Wait a minute, then press Start Streaming in OBS again.',
+      'This server is streaming as many OBS streams as it can.Wait a minute, then press Start Streaming in OBS again.',
     );
     expect(screen.queryByRole('button', { name: 'Retry now' })).toBeNull();
     expect(screen.queryByText(/turning it away/)).toBeNull();

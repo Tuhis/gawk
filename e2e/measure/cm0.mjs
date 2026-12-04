@@ -245,7 +245,7 @@ async function press(p, name) {
 
 async function joinRoom(p, code) {
   await p.page.goto(`${APP_URL}/#/room/${code}`);
-  await p.page.getByRole('button', { name: 'Leave room' }).waitFor({ state: 'attached', timeout: 20_000 });
+  await p.page.getByRole('button', { name: 'Leave', exact: true }).waitFor({ state: 'attached', timeout: 20_000 });
 }
 
 async function cameraOn(p) {

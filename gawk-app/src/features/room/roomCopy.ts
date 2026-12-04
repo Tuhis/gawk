@@ -116,7 +116,7 @@ function commandName(command: number): string {
     case ROOM_COMMAND_DETACH:
       return 'Couldn’t remove the stream';
     case ROOM_COMMAND_SET_NICKNAME:
-      return 'Couldn’t change the nickname';
+      return 'Couldn’t change the name';
     case ROOM_COMMAND_END_ROOM:
       return 'Couldn’t end the room';
     default:

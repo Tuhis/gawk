@@ -189,7 +189,7 @@ describe('BroadcasterScreen start failure after capture', () => {
     startBroadcast();
     await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
 
-    fireEvent.click(screen.getByRole('button', { name: /stop broadcast/i }));
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy(),
     );
@@ -216,7 +216,7 @@ describe('BroadcasterScreen Stop ends the broadcast (R78)', () => {
     render(<BroadcasterScreen />);
     startBroadcast();
     await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: /stop broadcast/i }));
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
     await waitFor(() => expect(created[0].stopped).toBe(true));
     expect(created[0].stopOpts).toEqual([{ end: true }]);
   });
@@ -238,10 +238,10 @@ describe('BroadcasterScreen Stop ends the broadcast (R78)', () => {
     expect(top.getByRole('button', { name: 'Room' })).toBeTruthy();
     const bar = within(screen.getByTestId('broadcaster-actions'));
     const labels = bar.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
-    expect(labels).toEqual(['Show stats', 'Settings', 'Stop broadcast']);
-    expect(top.queryByRole('button', { name: 'Stop broadcast' })).toBeNull();
+    expect(labels).toEqual(['Show stats', 'Settings', 'Stop streaming']);
+    expect(top.queryByRole('button', { name: 'Stop streaming' })).toBeNull();
     // F6: Stop is the destructive action and must render red.
-    expect(bar.getByRole('button', { name: 'Stop broadcast' }).classList.contains(iconStyles.danger)).toBe(true);
+    expect(bar.getByRole('button', { name: 'Stop streaming' }).classList.contains(iconStyles.danger)).toBe(true);
   });
 
   it('unmounting stops plainly', async () => {
@@ -595,7 +595,7 @@ describe('BroadcasterScreen per-server secret prompt (R37 F3)', () => {
     render(<BroadcasterScreen />);
     startBroadcast();
     // Pre-start prompt (empty secret) — continue without one.
-    fireEvent.click(screen.getByRole('button', { name: 'Start broadcasting' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start streaming' }));
     // The connect failed; instead of a dead-end error card the secret prompt
     // returns with the may-require note.
     await waitFor(() =>
@@ -606,7 +606,7 @@ describe('BroadcasterScreen per-server secret prompt (R37 F3)', () => {
     fireEvent.change(screen.getByPlaceholderText('shared secret'), {
       target: { value: 'now-i-know' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Start broadcasting' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start streaming' }));
     await waitFor(() => expect(created).toHaveLength(2));
     // The prompted secret landed on the resolved entry.
     expect(
@@ -673,7 +673,7 @@ describe('BroadcasterScreen screen wake lock', () => {
     await waitFor(() => expect(locks).toHaveLength(1));
     expect(locks[0].released).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: /stop broadcast/i }));
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
     await waitFor(() => expect(locks[0].released).toBe(true));
   });
 
@@ -745,7 +745,7 @@ describe('BroadcasterScreen screen-share prompt (user gesture)', () => {
     render(<BroadcasterScreen />);
     startBroadcast();
     await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: /stop broadcast/i }));
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy(),
     );

@@ -887,9 +887,9 @@ export function RoomView({
           },
         ]
       : []),
-    { label: 'Copy room link', onSelect: copyLink },
+    { label: 'Copy link', onSelect: copyLink },
     ...(dynamic ? [{ label: 'Copy room code', onSelect: copyCode }] : []),
-    { label: 'Change nickname…', onSelect: () => setEditingNick(true) },
+    { label: 'Change name…', onSelect: () => setEditingNick(true) },
     { label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', onSelect: () => toggleFullscreen() },
     // Never ends at once: opens the panel on its confirm (RoomPanel).
     ...(creator && dynamic
@@ -907,7 +907,7 @@ export function RoomView({
       label: 'Terms of use',
       onSelect: () => window.open(`${window.location.origin}${window.location.pathname}#/terms`, '_blank', 'noopener'),
     },
-    { label: 'Leave room', onSelect: leaveRoom },
+    { label: 'Leave', onSelect: leaveRoom },
   ];
 
   // The secret answers the gated-out state. Setting it re-dials, which is
@@ -1464,7 +1464,7 @@ export function RoomView({
           {/* The code chip is the share control, as the stream code chip
               is on a plain stream: click copies the room link (the More
               menu offers both copies). */}
-          <CodeChip room code={code} copyLabel="Copy room link" copied={linkCopied} onCopy={copyLink} />
+          <CodeChip room code={code} copyLabel="Copy link" copied={linkCopied} onCopy={copyLink} />
           {creatorBadge}
           <RoomCountChip streaming={streaming} watching={watching} />
         </div>
@@ -1613,7 +1613,7 @@ export function RoomView({
             {isFullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
           </IconButton>
           {footerExit}
-          <IconButton label="Leave room" tone="danger" onClick={leaveRoom}>
+          <IconButton label="Leave" tone="danger" onClick={leaveRoom}>
             <LeaveIcon />
           </IconButton>
         </div>

@@ -647,7 +647,7 @@ function LiveView({
         </span>
         <span className={b.code}>
           <code>{code}</code>
-          <IconButton label={linkCopied ? 'Copied' : 'Copy join link'} onClick={onCopyLink}>
+          <IconButton label={linkCopied ? 'Copied' : 'Copy link'} onClick={onCopyLink}>
             <CopyIcon />
           </IconButton>
         </span>

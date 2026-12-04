@@ -22,7 +22,7 @@ export const ViewerMenu = () => (
       onClose={noop}
       items={[
         { label: 'Stats for nerds', onSelect: noop },
-        { label: 'Playback settings', onSelect: noop },
+        { label: 'Settings', onSelect: noop },
         { label: 'Fullscreen', onSelect: noop },
         { label: 'Leave broadcast', onSelect: noop },
       ]}
