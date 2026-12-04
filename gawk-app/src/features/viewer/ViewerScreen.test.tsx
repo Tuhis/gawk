@@ -79,6 +79,7 @@ vi.mock('../../config', async (importActual) => ({
 }));
 
 import { ViewerScreen } from './ViewerScreen';
+import { NARROW_QUERY } from '../../lib/useMediaMatch';
 import { useTransportStore } from '../../state/transportStore';
 import { resetSwitchForTest, setSwitchDepsForTest } from '../pop/switch';
 
@@ -598,6 +599,28 @@ describe('ViewerScreen menu button (touch reachability)', () => {
     expect(screen.getByRole('menu')).toBeTruthy();
     expect(screen.getByText('Copy link')).toBeTruthy();
     expect(screen.getByText('Settings…')).toBeTruthy();
+  });
+
+  // UX audit F16: on a phone the quality preset is in ⋮, as in a room, and
+  // the footer keeps no pill. Quality… opens the same preset menu.
+  it('a phone picks the quality from ⋮, not a footer pill', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === NARROW_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      render(<ViewerScreen broadcastId="AB2CD3" />);
+      await waitFor(() => expect(sessions).toHaveLength(1));
+      act(() => sessions[0].cbs.onConnected());
+      expect(screen.queryByLabelText(/^Playback quality:/)).toBeNull();
+      tap(screen.getByLabelText('More options'));
+      tap(screen.getByRole('menuitem', { name: /^Quality…/ }));
+      expect(screen.getByRole('menuitemradio', { name: /^Balanced/ }).getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByRole('menuitem', { name: 'More settings…' })).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   // The menu is actions-only. This is the assertion that stops a new tuning

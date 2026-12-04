@@ -715,6 +715,20 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           },
         ]
       : []),
+    // F16 (UX audit): a phone's footer keeps no quality pill, as in a room;
+    // ⋮ opens the same preset menu instead.
+    ...(narrow
+      ? [
+          {
+            label: 'Quality…',
+            note: presetLabel(currentPreset),
+            onSelect: () => {
+              const r = menuButtonRef.current?.getBoundingClientRect();
+              if (r) setPresetMenu({ x: r.right, y: r.top - 6 });
+            },
+          },
+        ]
+      : []),
     { label: 'Settings…', onSelect: () => setShowSettings(true) },
     { label: 'Copy link', onSelect: copyLink },
     ...(allowCustomRelays()
@@ -888,35 +902,38 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
               viewer meets. Text, not an icon, because its label IS the state
               readout. The accessible name carries the "Playback quality"
               prefix the visible label drops for width. */}
-          <button
-            ref={presetButtonRef}
-            type="button"
-            className={styles.presetPill}
-            aria-haspopup="menu"
-            aria-expanded={presetMenu != null}
-            aria-label={`Playback quality: ${presetLabel(currentPreset)}`}
-            onClick={(e) => {
-              if (presetMenu) {
-                setPresetMenu(null);
-                return;
-              }
-              // Same geometry as the "⋮" button: grow up-left from the pill's
-              // top-right, or the bottom-bar viewport clamp puts the menu back
-              // over the control that opened it.
-              const r = e.currentTarget.getBoundingClientRect();
-              // Close the other menu explicitly. A pointer already does this
-              // via ContextMenu's outside-pointerdown listener, but a keyboard
-              // activation fires click with no pointerdown at all — so without
-              // this, Enter on the pill leaves both menus on screen.
-              setMenu(null);
-              setPresetMenu({ x: r.right, y: r.top - 6 });
-            }}
-          >
-            {presetLabel(currentPreset)}
-            <span className={styles.presetPillCaret} aria-hidden="true">
-              ▾
-            </span>
-          </button>
+          {/* On a phone it is in ⋮ (F16), as in a room. */}
+          {!narrow && (
+            <button
+              ref={presetButtonRef}
+              type="button"
+              className={styles.presetPill}
+              aria-haspopup="menu"
+              aria-expanded={presetMenu != null}
+              aria-label={`Playback quality: ${presetLabel(currentPreset)}`}
+              onClick={(e) => {
+                if (presetMenu) {
+                  setPresetMenu(null);
+                  return;
+                }
+                // Same geometry as the "⋮" button: grow up-left from the pill's
+                // top-right, or the bottom-bar viewport clamp puts the menu back
+                // over the control that opened it.
+                const r = e.currentTarget.getBoundingClientRect();
+                // Close the other menu explicitly. A pointer already does this
+                // via ContextMenu's outside-pointerdown listener, but a keyboard
+                // activation fires click with no pointerdown at all — so without
+                // this, Enter on the pill leaves both menus on screen.
+                setMenu(null);
+                setPresetMenu({ x: r.right, y: r.top - 6 });
+              }}
+            >
+              {presetLabel(currentPreset)}
+              <span className={styles.presetPillCaret} aria-hidden="true">
+                ▾
+              </span>
+            </button>
+          )}
           {/* Mute + volume, rendered only when the stream actually carries
               audio. */}
           {audio.present && (
@@ -988,7 +1005,7 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           x={presetMenu.x}
           y={presetMenu.y}
           anchor="bottom-right"
-          anchorRef={presetButtonRef}
+          anchorRef={narrow ? menuButtonRef : presetButtonRef}
           onClose={() => setPresetMenu(null)}
         />
       )}

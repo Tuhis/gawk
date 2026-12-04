@@ -203,7 +203,9 @@ owner pass can revise them in place. What is still open is in §10.
   first-join card), `voice/speaking.ts` (local speaking detection).
   Copy lives in `roomCopy.ts` and `voice/voiceCopy.ts`.
 - **Narrow screens**: Grid and Fit already show as Focus on a narrow
-  screen. The phone layout (CM6) starts from Focus.
+  screen. The phone layout (CM6) starts from Focus. *(2026-12-05: a room
+  without cameras now lays out Grid and Fit on a phone, docs/87 D8; the
+  camera room's phone call keeps Focus.)*
 - **Screening**: `gawk-sampler` reads keyframes from the relay's
   `/internal/screening/…` route, not through `/subscribe`, so D22's
   view ticket does not touch it. Its shared types are the public

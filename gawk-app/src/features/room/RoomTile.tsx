@@ -17,6 +17,7 @@ import { buildViewLink } from '../../lib/shareLink';
 import { loadTileVolume, saveTileVolume } from './roomPrefs';
 import { TILE_AUTO_RETRIES, TILE_RETRY_DELAYS_MS } from './tileRetry';
 import type { Rect } from './fitLayout';
+import { NARROW_QUERY, useMediaMatch } from '../../lib/useMediaMatch';
 
 export type TileVariant = 'grid' | 'focus' | 'small';
 
@@ -68,7 +69,7 @@ interface FrameProps {
 }
 
 // The tile shell shared by a remote POV and the broadcaster's own preview:
-// the number badge + label, the state overlay, the bottom-right controls,
+// the number badge + label with the tile's controls, the state overlay,
 // the "open full-screen" #/view/ link, and the own glass bar.
 function TileFrame({
   attachment,
@@ -150,6 +151,25 @@ function TileFrame({
           {own && <YouChip />}
           {away && <span>· away</span>}
         </span>
+        {/* F10 (UX audit): the tile's own volume and pop-out sit by its name,
+            so they read as this stream's, not as a second copy of the
+            footer's master volume (they used to float just above it). */}
+        {!small && (
+          <span className={styles.tileTools}>
+            {audioControls}
+            {/* A plain #/view/ link, in a new tab so the room stays. */}
+            <a
+              className={styles.openLink}
+              href={buildViewLink(broadcastId)}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Open ${attachment.label || broadcastId} full-screen`}
+              title="Open full-screen"
+            >
+              <OpenIcon />
+            </a>
+          </span>
+        )}
       </div>
 
       {state && <div className={styles.tileState}>{state}</div>}
@@ -160,23 +180,6 @@ function TileFrame({
       {face && (
         <div className={styles.tileFace} data-testid="tile-face">
           {face}
-        </div>
-      )}
-
-      {!small && (
-        <div className={`${styles.tileFoot} ${chromeCls}`}>
-          {audioControls}
-          {/* A plain #/view/ link, in a new tab so the room stays. */}
-          <a
-            className={styles.openLink}
-            href={buildViewLink(broadcastId)}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Open ${attachment.label || broadcastId} full-screen`}
-            title="Open full-screen"
-          >
-            <OpenIcon />
-          </a>
         </div>
       )}
 
@@ -426,7 +429,12 @@ function RoomTileSession({
       {audio.muted ? <SpeakerMutedIcon /> : <SpeakerIcon />}
     </IconButton>
   );
-  const audioControls = !audio.present ? null : variant === 'grid' ? (
+  // A phone's tile carries a mute, not a slider: a phone always had only
+  // that (its rooms were Focus only until grid and fit came to phones), and a
+  // slider on every stacked tile crowded them. The footer's master volume
+  // sets the level.
+  const narrow = useMediaMatch(NARROW_QUERY);
+  const audioControls = !audio.present ? null : variant === 'grid' && !narrow ? (
     <span className={styles.volumePill}>
       {muteButton}
       <input
@@ -436,6 +444,8 @@ function RoomTileSession({
         step={0.01}
         value={audio.muted ? 0 : audio.volume}
         aria-label={`Volume for ${attachment.label || broadcastId}`}
+        // The slim track fills to the level (room.module.css).
+        style={{ '--fill': `${Math.round((audio.muted ? 0 : audio.volume) * 100)}%` } as CSSProperties}
         onChange={(e) => setVolume(Number(e.target.value))}
       />
     </span>

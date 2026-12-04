@@ -23,6 +23,7 @@ import {
 import { PRESETS, presetConfig, presetLabel, type PresetId } from '../viewer/playbackPresets';
 import { useAutoHide } from '../../lib/useAutoHide';
 import { NARROW_QUERY, useMediaMatch } from '../../lib/useMediaMatch';
+import { gridShape } from './gridShape';
 import { useElementSize } from '../../lib/useElementSize';
 import { useFullscreen } from '../../lib/useFullscreen';
 import { useHotkey } from '../../lib/useHotkey';
@@ -419,7 +420,8 @@ export function RoomView({
   useEffect(() => saveRoomPicks(vis.key, vis.picks), [vis.key, vis.picks]);
   const [visOpen, setVisOpen] = useState(false);
 
-  // Layout mode, persisted; grid and fit degrade to focus on a narrow screen.
+  // Layout mode, persisted. A phone lays out every mode, as a desktop does;
+  // only a camera room's phone call is Focus (below, docs/93 CM6).
   // allMode is the last all-POV mode chosen (grid or fit), where 0 returns
   // to (docs/87 D2).
   const [mode, setModeState] = useState<RoomMode>(loadRoomMode);
@@ -428,7 +430,6 @@ export function RoomView({
     return m === 'grid' || m === 'fit' ? m : loadRoomAllMode();
   });
   const narrow = useMediaMatch(NARROW_QUERY);
-  const effectiveMode: RoomMode = (mode === 'grid' || mode === 'fit') && narrow ? 'focus' : mode;
   const setMode = useCallback(
     (next: RoomMode) => {
       setModeState(next);
@@ -523,6 +524,11 @@ export function RoomView({
   // is today's room. It follows every RoomState, so the camera UI appears and
   // goes when a static room's setting changes (D25).
   const capable = (joined || status === 'reconnecting') && roomHasCameras(snapshot);
+  // Grid and Fit fell back to Focus on every phone, a v1 allowance (docs/44)
+  // that was never measured: a portrait phone stacks streams well
+  // (gridShape). The camera room's phone call keeps Focus; its two pages are
+  // built on it (docs/93 CM6).
+  const effectiveMode: RoomMode = (mode === 'grid' || mode === 'fit') && capable && narrow ? 'focus' : mode;
   const attachmentIds = useMemo(() => attachments.map((a) => a.broadcastId), [attachments]);
   const shownIdList = useMemo(() => shown.map((s) => s.attachment.broadcastId), [shown]);
   const call = useCallStage({
@@ -879,6 +885,11 @@ export function RoomView({
     onSelect: () => setPreset(p.id),
   }));
   const menuTile = menu?.tile;
+  // ⋮'s Quality… (phones): the preset menu where ⋮ was, anchored to it.
+  const openPresetFromMenu = () => {
+    const r = menuButtonRef.current?.getBoundingClientRect();
+    if (r) setPresetMenu({ x: r.right, y: r.top - 6 });
+  };
   // F5 (UX audit): stats are reached the same way on every stage view, a
   // button before ⋮ and Stats in ⋮. Here they open the focused stream's in
   // focus, the first one's in grid and fit (a focus left over from before
@@ -899,6 +910,9 @@ export function RoomView({
           },
         ]
       : []),
+    // F16 (UX audit): a phone's footer has no width for the quality pill,
+    // so ⋮ opens the same preset menu there, as on the viewer.
+    ...(narrow ? [{ label: 'Quality…', note: presetLabel(preset), onSelect: openPresetFromMenu }] : []),
     { label: 'Copy link', onSelect: copyLink },
     ...(dynamic ? [{ label: 'Copy room code', onSelect: copyCode }] : []),
     { label: 'Change name…', onSelect: () => setEditingNick(true) },
@@ -959,11 +973,12 @@ export function RoomView({
   // The stage: one flat list keyed by broadcast ID so a mode switch moves
   // tiles instead of remounting their media sessions. Only the shown streams
   // have tiles, so a hidden one has no media session (docs/90 D3).
-  const cols = Math.max(1, Math.ceil(Math.sqrt(shown.length)));
-  const rows = Math.max(1, Math.ceil(shown.length / cols));
   const fitOn = effectiveMode === 'fit' && tilesShown;
-  // The call bar needs the stage's width too (callBarLifted).
-  const stageSize = useElementSize(stageRef, fitOn || capable);
+  const gridOn = effectiveMode === 'grid' && tilesShown;
+  // The call bar needs the stage's width too (callBarLifted), and Grid its
+  // shape: a portrait stage stacks the streams (gridShape).
+  const stageSize = useElementSize(stageRef, fitOn || gridOn || capable);
+  const { cols, rows } = gridShape(shown.length, stageSize.width, stageSize.height);
   const barLifted = capable && !narrow && callBarLifted(stageSize.width);
 
   // Where the footer row's voice slot sits: centred, between the groups, or
@@ -1197,8 +1212,8 @@ export function RoomView({
           '--strip-h': `${THUMB_HEIGHT_PX}px`,
           '--gutter-w': `${GUTTER_PX}px`,
           // A lifted call bar covers the band above the footer: the tile
-          // chrome on the stage's bottom edge (a streamer's face, the tile's
-          // volume and pop-out) clears the bar too. It was drawn under it.
+          // chrome on the stage's bottom edge (a streamer's face, their own
+          // bar) clears the bar too. It was drawn under it.
           ...(barLifted ? { '--chrome-bottom': `calc(${LIFTED_CHROME_BOTTOM.rem}rem + ${LIFTED_CHROME_BOTTOM.px}px)` } : {}),
         } as CSSProperties)
       : undefined;
@@ -1507,45 +1522,47 @@ export function RoomView({
       >
         <div ref={footerLeftRef} className={styles.footerLeft}>
           {/* Dimmed under None: the layout is kept, nothing is laid out
-              (picking one leaves None, D8). */}
-          <div
-            className={styles.segment}
-            role="radiogroup"
-            aria-label="Layout"
-            // …and in a call with no stream: it lays out streams, and
-            // there are none (docs/93 §5.5).
-            data-dim={visibility === 'none' || (capable && attachments.length === 0) ? 'true' : undefined}
-          >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={mode === 'grid'}
-              className={styles.segmentBtn}
-              onClick={() => setMode('grid')}
-              title={narrow ? 'Grid shows as focus on a narrow screen' : undefined}
+              (picking one leaves None, D8). Not in a camera room's phone
+              call, which is Focus only (docs/93 CM6). */}
+          {!phone && (
+            <div
+              className={styles.segment}
+              role="radiogroup"
+              aria-label="Layout"
+              // …and in a call with no stream: it lays out streams, and
+              // there are none (docs/93 §5.5).
+              data-dim={visibility === 'none' || (capable && attachments.length === 0) ? 'true' : undefined}
             >
-              <GridIcon /> <span className={styles.segmentLabel}>Grid</span>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={mode === 'fit'}
-              className={styles.segmentBtn}
-              onClick={() => setMode('fit')}
-              title={narrow ? 'Fit shows as focus on a narrow screen' : 'Size each stream to its own shape'}
-            >
-              <FitIcon /> <span className={styles.segmentLabel}>Fit</span>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={mode === 'focus'}
-              className={styles.segmentBtn}
-              onClick={() => setMode('focus')}
-            >
-              <FocusIcon /> <span className={styles.segmentLabel}>Focus</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mode === 'grid'}
+                className={styles.segmentBtn}
+                onClick={() => setMode('grid')}
+              >
+                <GridIcon /> <span className={styles.segmentLabel}>Grid</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mode === 'fit'}
+                className={styles.segmentBtn}
+                onClick={() => setMode('fit')}
+                title="Size each stream to its own shape"
+              >
+                <FitIcon /> <span className={styles.segmentLabel}>Fit</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={mode === 'focus'}
+                className={styles.segmentBtn}
+                onClick={() => setMode('focus')}
+              >
+                <FocusIcon /> <span className={styles.segmentLabel}>Focus</span>
+              </button>
+            </div>
+          )}
           <VisibilityControl
             visibility={visibility}
             streams={numbered}
@@ -1557,28 +1574,31 @@ export function RoomView({
             onVisibility={(v) => changeVis((s) => setVisibility(s, v, roomIds))}
             onToggle={(id) => changeVis((s) => toggleStream(s, id, roomIds))}
           />
-          <button
-            ref={presetButtonRef}
-            type="button"
-            className={styles.presetPill}
-            aria-haspopup="menu"
-            aria-expanded={presetMenu != null}
-            aria-label={`Playback quality: ${presetLabel(preset)}`}
-            onClick={(e) => {
-              if (presetMenu) {
-                setPresetMenu(null);
-                return;
-              }
-              const r = e.currentTarget.getBoundingClientRect();
-              setMenu(null);
-              setPresetMenu({ x: r.right, y: r.top - 6 });
-            }}
-          >
-            <span className={styles.presetLabel}>{presetLabel(preset)}</span>
-            <span className={styles.presetCaret} aria-hidden="true">
-              ▾
-            </span>
-          </button>
+          {/* A phone picks the quality from ⋮ (F16): the pill showed "B…". */}
+          {!narrow && (
+            <button
+              ref={presetButtonRef}
+              type="button"
+              className={styles.presetPill}
+              aria-haspopup="menu"
+              aria-expanded={presetMenu != null}
+              aria-label={`Playback quality: ${presetLabel(preset)}`}
+              onClick={(e) => {
+                if (presetMenu) {
+                  setPresetMenu(null);
+                  return;
+                }
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu(null);
+                setPresetMenu({ x: r.right, y: r.top - 6 });
+              }}
+            >
+              <span className={styles.presetLabel}>{presetLabel(preset)}</span>
+              <span className={styles.presetCaret} aria-hidden="true">
+                ▾
+              </span>
+            </button>
+          )}
         </div>
         {voiceSlot}
         <div ref={footerRightRef} className={styles.footerRight}>
@@ -1693,7 +1713,7 @@ export function RoomView({
           x={presetMenu.x}
           y={presetMenu.y}
           anchor="bottom-right"
-          anchorRef={presetButtonRef}
+          anchorRef={narrow ? menuButtonRef : presetButtonRef}
           onClose={() => setPresetMenu(null)}
         />
       )}

@@ -566,7 +566,8 @@ The canvas itself is the reference for RM4/RM5 and is linked from §12.
   slot, both hidden until their capabilities arrive (§4.11). The design
   pass should draw them so the v1 layout does not have to move later.
 - Mobile: hide-videos and focus must work on a phone; grid is allowed to
-  degrade to focus below a width threshold.
+  degrade to focus below a width threshold. *(2026-12-05: it no longer
+  does; a phone lays out grid and fit too, docs/87 D8.)*
 
 **Revision 2026-09-03 — what the design pass settled.** Three directions
 were sketched (a docked sidebar, a cinematic dock, a tabbed stage) and the

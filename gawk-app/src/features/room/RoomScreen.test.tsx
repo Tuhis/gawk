@@ -674,6 +674,16 @@ describe('RoomScreen Fit layout', () => {
     act(() => s.cbs.onStats({ viewerCount: 1, framesCompleted: 5, frameWidth: width, frameHeight: height }));
   };
 
+  // UX audit F10: a tile's own controls sit in its name row, not in the
+  // stage corner just above the footer's master volume.
+  it("a tile's pop-out sits in its name row, top-left", async () => {
+    await joinAs();
+    const a = tileOf('alpha');
+    const link = within(a).getByRole('link', { name: 'Open alpha full-screen' });
+    const name = within(a).getByText('alpha');
+    expect(name.parentElement!.contains(link)).toBe(true);
+  });
+
   it('the layout segment offers Grid, Fit and Focus, in that order', async () => {
     await joinAs();
     const seg = screen.getByRole('radiogroup', { name: 'Layout' });
@@ -853,7 +863,11 @@ describe('RoomScreen Fit layout', () => {
     expect(box(own).w / box(own).h).toBeCloseTo(32 / 9, 2);
   });
 
-  it('shows as focus on a narrow screen, as Grid does', async () => {
+  // A phone lays out Grid and Fit as a desktop does. They used to fall back
+  // to Focus below 720 px, a v1 allowance (docs/44) no one had measured; a
+  // portrait phone stacks the streams instead (gridShape). Only a room with
+  // cameras keeps its Focus phone call (docs/93 CM6, RoomScreen.call.test).
+  it('a phone lays out Fit and Grid too, with the layout switch', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === NARROW_QUERY,
       addEventListener: () => {},
@@ -861,8 +875,29 @@ describe('RoomScreen Fit layout', () => {
     }));
     localStorage.setItem('gawk:room-mode', 'fit');
     await joinAs();
+    expect(tiles().map((t) => t.getAttribute('data-variant'))).toEqual(['grid', 'grid', 'grid']);
+    const seg = screen.getByRole('radiogroup', { name: 'Layout' });
+    fireEvent.click(within(seg).getByRole('radio', { name: 'Grid' }));
+    expect(tiles().map((t) => t.getAttribute('data-variant'))).toEqual(['grid', 'grid', 'grid']);
+    fireEvent.click(within(seg).getByRole('radio', { name: 'Focus' }));
     expect(tiles().map((t) => t.getAttribute('data-variant'))).toEqual(['focus', 'small', 'small']);
-    expect(screen.getByRole('radio', { name: 'Fit' }).getAttribute('title')).toBe('Fit shows as focus on a narrow screen');
+  });
+
+  // UX audit F16: a phone's footer has no width for the quality pill (it
+  // showed "B…"), so the preset is in ⋮ there, as on the viewer.
+  it('a phone picks the quality from ⋮, not a footer pill', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === NARROW_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    await joinAs();
+    expect(screen.queryByRole('button', { name: /^Playback quality/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Quality…/ }));
+    const presets = screen.getAllByRole('menuitemradio').map((m) => m.textContent);
+    expect(presets.length).toBeGreaterThan(1);
+    expect(screen.getByRole('menuitemradio', { name: /^Balanced/ }).getAttribute('aria-checked')).toBe('true');
   });
 });
 

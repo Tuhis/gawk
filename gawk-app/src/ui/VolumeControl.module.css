@@ -68,8 +68,9 @@
   stroke: rgba(255, 255, 255, 0.14);
 }
 
+/* Muted, not white: a full white ring read as keyboard focus (F16). */
 .ringLevel {
-  stroke: var(--text);
+  stroke: var(--muted);
   stroke-linecap: round;
 }
 
