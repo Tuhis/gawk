@@ -1,5 +1,5 @@
-/* R79/R81 room voice: the header's Voice button, the invite chip, the voice
-   panel (flyout, pinned column, phone sheet), the in-call dock with its
+/* R79/R81 room voice: the header's Voice button, the invite chip, the room
+   panel's voice section and voice rows (P4), the in-call dock with its
    Microphone popover, and the phone's thumb bar. Built from the room's own
    sections, lists and segmented control (room.module.css); this file holds
    only what voice adds. */
@@ -125,21 +125,19 @@
   color: var(--ok);
 }
 
-/* The in-call dock: bottom left over the stage, above the footer. It does not
-   fade with the chrome — it is the visible sign that the mic is live. */
+/* The in-call dock: in the room's footer row (P4), where the footer's voice
+   slot places it. It does not fade with the chrome — it is the visible sign
+   that the mic is live. Relative: the Microphone popover opens above it.
+   Drawn as the footer's own pills are (the Layout segment, the quality
+   pill): the same frame, height, type size and quiet buttons. */
 .dock {
-  position: absolute;
-  left: 1rem;
-  bottom: 4.75rem;
-  z-index: 22;
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  max-width: calc(100% - 2rem);
-  padding: 0.2rem;
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  gap: 0.1rem;
+  white-space: nowrap;
+  padding: 0.15rem;
+  background: rgba(0, 0, 0, 0.35);
   border: 1px solid var(--glass-border);
   border-radius: 999px;
 }
@@ -151,22 +149,97 @@
   margin-right: 0.15rem;
 }
 
-.dockHold {
-  min-height: 2.25rem;
-  padding: 0.35rem 0.85rem;
+/* Hold to talk as a segment button: quiet until held, then filled (green,
+   as the Layout segment fills its choice). */
+.dock .dockHold {
+  min-height: 1.75rem;
+  padding: 0 0.65rem;
+  gap: 0.35rem;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.08);
+  border: 0;
 }
 
-@media (max-width: 719px) {
-  .dock {
-    left: 0.75rem;
-    bottom: 4.25rem;
-  }
+.dock .dockHold:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
 
-  /* A thumb-sized target on a phone. */
-  .dockHold {
-    min-height: 2.75rem;
-    padding: 0.45rem 1.1rem;
-  }
+.dock .dockHold[data-held='true'] {
+  color: #0a0b0d;
+  background: var(--ok);
+}
+
+.dock .toggle {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 999px;
+}
+
+.dock .caret {
+  height: 1.75rem;
+}
+
+.dock .summary {
+  height: 1.75rem;
+  padding: 0 0.55rem 0 0.2rem;
+  font-size: var(--fs-xs);
+}
+
+.dock .stack .avatar {
+  width: 1.25rem;
+  height: 1.25rem;
+  font-size: 0.6rem;
+}
+
+.dock .dockDivider {
+  height: 1rem;
+}
+
+/* The dock while the chrome is faded: the mic's state and who is talking,
+   nothing to press. Same height as the full dock, so it shrinks in place. */
+.dock[data-compact='true'] {
+  gap: 0.2rem;
+  padding: 0.15rem 0.3rem 0.15rem 0.15rem;
+}
+
+.pillMic {
+  width: 1.75rem;
+  height: 1.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--muted);
+}
+
+.pillMic svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.pillMic[data-state='on'] {
+  color: var(--text);
+}
+
+/* Green only while this browser is talking (voiceColours.test.ts). */
+.pillMic[data-speaking='true'] {
+  color: #0a0b0d;
+  background: var(--ok);
+}
+
+.pillMic[data-state='off'] {
+  color: var(--danger);
+}
+
+.pillTalker {
+  display: inline-flex;
+}
+
+.pillTalker .avatar {
+  width: 1.25rem;
+  height: 1.25rem;
+  font-size: 0.6rem;
 }
 
 /* R80 (docs/81 D15): the Audio section, collapsed by default. */
@@ -346,62 +419,21 @@
   justify-content: center;
 }
 
-/* ── The panel ── */
-.flyout {
-  position: absolute;
-  top: 3.6rem;
-  right: 1rem;
-  z-index: 30;
-  width: min(320px, calc(100% - 2rem));
-  max-height: calc(100% - 9rem);
-  overflow-y: auto;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
+/* ── The room panel's voice section (P4) ── */
+.voiceSection {
   gap: 0.65rem;
-  padding: 0.65rem 0.75rem 0.75rem;
-  text-align: left;
-  background: rgba(18, 19, 23, 0.9);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow);
 }
 
-/* Pinned and the phone sheet reuse the people panel's box; voice's own
-   width is the flyout's. */
-.columnPanel {
-  --panel-w: 320px;
-  gap: 0.65rem;
-  padding: 0.65rem 0.75rem;
-}
-
-.panelHead {
+.voiceHead {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  min-height: 2rem;
-}
-
-.panelTitle {
-  display: inline-flex;
   align-items: baseline;
   gap: 0.45rem;
-  font-size: var(--fs-md);
-  font-weight: 600;
 }
 
 .connected {
   font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--accent);
-}
-
-.pinned {
-  color: var(--accent);
-  background: var(--accent-soft);
 }
 
 .joinRow {
@@ -443,17 +475,37 @@
   background: var(--surface-2);
 }
 
-/* ── The roster ── */
-.rosterSection {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--border-soft);
-}
-
+/* ── A person's voice row in the room panel's list (P4) ── */
 .rosterItem {
   border-radius: var(--r-sm);
+}
+
+/* The row (its volume button) and, after it, the own row's actions. */
+.rosterLine {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.rosterLine > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Not in voice, in a room with voice: an avatar slot without colour, so
+   every row of the one list lines up. */
+.quietAvatar {
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface-2);
 }
 
 .rosterItem[data-open='true'] {
@@ -467,7 +519,7 @@
   gap: 0.55rem;
   width: 100%;
   min-height: 2.1rem;
-  padding: 0.2rem 0.35rem;
+  padding: 0.3rem 0.5rem;
   font: inherit;
   font-size: var(--fs-sm);
   color: var(--text);
@@ -688,6 +740,48 @@ button.rosterRow:hover {
   border-radius: 999px;
 }
 
+/* In the room's footer row (P4): the footer's voice slot places it, and it
+   is drawn as the footer's pills are (frame, height, type size). */
+.invite[data-place='footer'] {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  z-index: auto;
+  max-width: none;
+  gap: 0.35rem;
+  padding: 0.15rem 0.15rem 0.15rem 0.3rem;
+  background: rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.invite[data-place='footer'] .inviteText {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.invite[data-place='footer'] .inviteJoin,
+.invite[data-place='footer'] .inviteListen {
+  height: 1.75rem;
+  padding: 0 0.65rem;
+  font-size: var(--fs-xs);
+}
+
+.invite[data-place='footer'] .inviteJoin {
+  font-weight: 500;
+}
+
+.invite[data-place='footer'] .inviteHide {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.invite[data-place='footer'] .stack .avatar {
+  width: 1.25rem;
+  height: 1.25rem;
+  font-size: 0.6rem;
+}
+
 .inviteText {
   font-size: var(--fs-sm);
   white-space: nowrap;
@@ -776,7 +870,6 @@ button.rosterRow:hover {
 
 .caret {
   width: 1.25rem;
-  margin-left: -0.35rem;
   font-size: 0.7rem;
 }
 
@@ -785,6 +878,9 @@ button.rosterRow:hover {
   left: 0;
   bottom: calc(100% + 0.5rem);
   width: 300px;
+  /* The dock's row does not wrap; the popover's notes do. */
+  white-space: normal;
+  font-size: var(--fs-sm);
   max-width: calc(100vw - 2rem);
   box-sizing: border-box;
   display: flex;
@@ -881,33 +977,6 @@ button.rosterRow:hover {
   flex: 1;
   font-size: var(--fs-sm);
   color: var(--muted);
-}
-
-/* ── The phone sheet's People | Voice tabs ── */
-.tabs {
-  display: flex;
-  flex: 1;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-
-.tab {
-  flex: 1;
-  height: 2.25rem;
-  font: inherit;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  background: transparent;
-  border: 0;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-}
-
-.tab[aria-selected='true'] {
-  color: var(--text);
-  background: var(--accent-soft);
 }
 
 @media (max-width: 719px) {

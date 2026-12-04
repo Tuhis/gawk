@@ -352,14 +352,26 @@
   justify-content: space-between;
   gap: 1rem;
   padding: 1rem 1.25rem;
+}
+
+/* The backdrop and the two groups fade with the chrome; the voice slot does
+   not (P4), so the footer itself never does. */
+.footer::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
   background: linear-gradient(to top, rgba(0, 0, 0, 0.55), transparent);
-  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+  transition: opacity var(--dur) var(--ease);
 }
 
 .footerHidden {
-  opacity: 0;
-  transform: translateY(8px);
   pointer-events: none;
+}
+
+.footerHidden::before {
+  opacity: 0;
 }
 
 .footerLeft,
@@ -368,6 +380,76 @@
   align-items: center;
   gap: 0.35rem;
   min-width: 0;
+  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+
+.footerHidden > .footerLeft,
+.footerHidden > .footerRight {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+/* A voice-only room's voice (P4, docs/82): the invite chip or the dock,
+   between the layout controls and the volume. With no room for it there, it
+   takes its own row above the footer, in line with the layout controls
+   (data-stacked, measured by the room). */
+.footerVoice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.footerVoice:empty {
+  display: none;
+}
+
+.footerVoice[data-stacked='true'] {
+  position: absolute;
+  left: 1.25rem;
+  bottom: 100%;
+}
+
+.footerHidden > .footerVoice {
+  pointer-events: auto;
+}
+
+/* Voice in the row with both sides fitting in their halves (measured by the
+   room): three columns, voice the middle one, at the centre of the view.
+   Otherwise the footer stays a flex row and voice sits evenly between the
+   groups, or on its own row above. */
+.footer[data-voice='centre'] {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+
+.footer[data-voice='centre'] > .footerLeft {
+  grid-column: 1;
+  justify-self: start;
+  min-width: max-content;
+}
+
+.footer[data-voice='centre'] > .footerVoice {
+  grid-column: 2;
+}
+
+.footer[data-voice='centre'] > .footerRight {
+  grid-column: 3;
+  justify-self: end;
+  min-width: max-content;
+}
+
+/* The invite chip fades with the chrome; the dock does not (it shrinks to
+   its pill, voice.module.css). */
+.footerFade {
+  display: inline-flex;
+  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+
+.footerHidden .footerFade {
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
 }
 
 /* The Grid / Fit / Focus segmented control. */
@@ -490,8 +572,8 @@
   background: color-mix(in srgb, var(--warning) 12%, transparent);
 }
 
-/* Above the voice dock and invite chip (22) and the unmute prompt (25),
-   which sit where the popover opens; still under the panel (30). */
+/* Above the phone's invite chip (22) and the unmute prompt (25), which sit
+   where the popover opens; still under the panel (30). */
 .footer[data-raised='true'] {
   z-index: 26;
 }

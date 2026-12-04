@@ -40,7 +40,7 @@ that follows the speaker's own level does.
 | Goal | Verified by |
 |---|---|
 | A room with voice says so before anyone joins: a **Voice** button in the header with the number in voice, an **invite chip** where the dock will be (when someone is in voice), or a **one-time hint** (when nobody is) | VX2 component tests; `e2e/voice-panel.mjs` (Chromium, fake relay) |
-| Voice is its own panel: a flyout, **pinnable** into a column the stage reflows beside; one right-hand panel at a time; on a phone, People and Voice are tabs of one sheet | VX2 tests; `e2e/voice-panel.mjs` screenshots at 360/390/430/1280 px, no horizontal overflow |
+| Voice is its own panel: a flyout, **pinnable** into a column the stage reflows beside; one right-hand panel at a time; on a phone, People and Voice are tabs of one sheet (superseded 2026-12-03 by OD6: voice is a section of the room panel) | VX2 tests; `e2e/voice-panel.mjs` screenshots at 360/390/430/1280 px, no horizontal overflow |
 | In a call: mute, deafen, push-to-talk and the **Microphone popover** (talk mode, threshold, noise suppression, Hear yourself) reachable from the dock without opening the panel | VX2 tests; `e2e/voice-panel.mjs` |
 | Through Chromium's processing, a person **humming 15 dB below the speaker** is sent **≤ 50 %** of the time (today: 93 %), one **20 dB below ≤ 10 %**; a background voice 15 dB below **≤ 25 %** (today 90 %), 20 dB below **≤ 5 %** (today 90 %) | VX0 §12.3 (measured: 39.9 %, 5.8 %, 20.4 %, 0.0 %) |
 | The speaker is not cut: through Chromium **≥ 98.5 %** of speech sent and **≤ 3 %** of onsets clipped by ≥ 50 ms over VX0's nine captures (fixed −50 with auto gain on: 99.5 %, 0 of 88) | VX0 §12.3 (measured: 98.5 %, 2 of 88) |
@@ -59,6 +59,7 @@ that follows the speaker's own level does.
 | OD3 | Use the level as well as RNNoise's probability, on the same slider? | **Yes**: the floor follows a learned level, the one slider moves both. |
 | OD4 | VX0 showed the floor is defeated by auto gain. Which way? | **Auto gain off under RNNoise, plus our own gain** after the gate, from the learned level (the other options were auto gain off with no gain, and keeping auto gain and parking the gate). |
 | OD5 | Should the voice notice keep "Mumble can record it"? | **No**: not relevant to users and it confused them. The notice says only that the channel is Mumble's and shared (docs/80 §6's risk stands; the UI no longer spells it out). |
+| OD6 | (2026-12-03, UX audit P4) Keep voice in its own panel? | **No**: voice goes back into the room panel, its people on the one list's rows; the dock and the chip join the footer row (§3, the note after the table). Supersedes OD1. |
 
 ---
 
@@ -76,6 +77,36 @@ that follows the speaker's own level does.
 | D8 | **The floor**: learned level − margin, clamped to **[−50, −30] dBFS**; docs/81 D9's −50 until a level is learned. The margin comes from the one slider: **20 dB at 0.50, 12 at the default 0.90, 10 at 0.99**, linear between. No hysteresis on the floor. | OD3. VX0 §12.3: 12 dB is where a hum 15 dB down is mostly kept out and onsets clipped stay 2 of 88 through Chromium; 10 dB clips 9 of 88. Hysteresis (6 dB) sent more hum for no speech gained. The lenient end is the way out for a speaker the floor cuts. |
 | D9 | **The meter shows the floor**: `VoiceMeter.floorDb` (null without RNNoise); a block under it is grey ("too quiet to count") whatever its probability, green past the line is sent. | The learned floor is otherwise invisible; grey says why a word was not sent. |
 | D10 | **Per-person volume 0–200 %**: `VolumeControl` takes a `max` (the roster passes 2, a tick at 100 %, amber above it, the value resets to 100 %); `AudioSink` takes a per-sink maximum (streams stay at 1); saved volumes are clamped to 0..2. A `DynamicsCompressorNode` (threshold −3 dB, knee 0, ratio 20, attack 3 ms, release 100 ms) sits between the voice bus and the speakers; streams bypass it. Its automatic makeup gain lifts all voice by ~1.7 dB and Chromium adds ~6 ms of lookahead; both accepted. | OD2. A native Mumble user's level is whatever their client sends; the limiter keeps a boosted voice, or several at once, from clipping. |
+
+**Where voice sits now (2026-12-03, UX audit P4; OD6).** OD1 and D1 are
+superseded; D2's goal stands. Voice is **back in the room panel**, which the
+reported problem no longer argues against: the header's Voice button, the
+invite chip and the dock now say a room has voice without any panel open.
+
+- The room panel has a **voice section** at its top (join or listen; in
+  voice: mic, deafen, Leave voice, the talk mode, Audio, and the first-join
+  card), and its **one list of people** carries voice: a participant in
+  voice has the voice row (avatar with the speaking ring, mute and deafen
+  state, a click for their volume), and whoever is in voice from outside the
+  room follows, with the Mumble tag. The People heading counts both
+  ("People · 3 · 5 in voice"). There is no separate voice roster.
+- The header's **Voice button opens that panel**, as do the invite chip's
+  first join, the dock and the Microphone popover's link, and in a room with
+  cameras the call bar. The flyout, the pin and `gawk:voice-pinned` are
+  gone; a phone's bottom sheet is the same panel, without tabs.
+- In a voice-only room on a wider screen the **dock and the invite chip are
+  part of the room's footer row** (layout controls · voice · volume, ⋮,
+  Leave), drawn like the footer's own pills. Voice sits at the centre of the
+  view while both sides fit in their halves, evenly between the groups when
+  one side is wider, and on its own row above, left-aligned, when the row
+  has no room for it (`footerFit.ts`, measured by the room).
+- When the chrome fades, the invite chip fades with it and the **dock
+  shrinks to a pill**: the mic's state (green while you talk, red when
+  muted, grey in push to talk until held) and the avatars of whoever is
+  talking now, nothing to click. The pill is the visible sign that the mic
+  is live, which is why the dock never fades out completely. It stays whole
+  while its popover is open or keyboard focus is inside it. A phone keeps
+  its thumb bar, and a room with cameras keeps its call bar (docs/93 OD16).
 
 ---
 

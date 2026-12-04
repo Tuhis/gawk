@@ -11,12 +11,13 @@
 // the looped frames really go through the playout worklet's libopus (R90,
 // docs/94) and the room's mixer.
 //
-// It finds the invite chip, opens the voice panel from the header's Voice
-// button (R81, docs/82), clicks Join voice, waits for the panel to say it is
-// in voice, checks that frames went out and came back (speaking indicator)
-// and that the voice session dialled with the same certificate pins as the
-// relay, answers the first-join card, opens the dock's Microphone popover and
-// pins the panel, then saves
+// It finds the invite chip in the footer row, opens the room panel from the
+// header's Voice button (R81, docs/82; P4: voice is the panel's section and
+// its people are rows of the one list), clicks Join voice, waits for the
+// section to say it is in voice, checks that frames went out and came back
+// (speaking indicator) and that the voice session dialled with the same
+// certificate pins as the relay, answers the first-join card and opens the
+// dock's Microphone popover, then saves
 // screenshots at 360, 390, 430 and 1280 px into e2e/out/voice-panel/
 // (gitignored, e2e/out*/), asserting no horizontal overflow at each width
 // (measured once the layout has settled; see settled in voice-fake.mjs). CI
@@ -102,9 +103,12 @@ async function main() {
     });
     await page.goto(`${APP_URL}#/room/AB2CD3`);
 
-    // R81 (docs/82): people in voice and you not → the invite chip at the
-    // dock's spot; the header's own Voice button opens the voice panel.
+    // R81 (docs/82): people in voice and you not → the invite chip, in the
+    // room's footer row (P4); the header's own Voice button opens the panel.
     await page.getByTestId('voice-invite').waitFor({ timeout: 15_000 });
+    if ((await page.getByTestId('room-footer-voice').getByTestId('voice-invite').count()) !== 1) {
+      fail('the invite chip is not in the footer row');
+    }
     const e2e = () => page.evaluate(() => window.__voiceE2E);
     // The app asks for voice, and since R89 for cameras beside it (0x04,
     // docs/93 D3); this fake room has none, so its RoomState grants voice only.
@@ -115,7 +119,8 @@ async function main() {
     const section = page.getByTestId('voice-panel');
     await section.waitFor({ timeout: 5000 });
     await section.getByText('This is a Mumble channel shared with people outside gawk').waitFor();
-    if ((await section.getByTestId('voice-row').count()) !== 4) fail('the roster does not show four people');
+    // P4: the people in voice are rows of the room panel's one list.
+    if ((await page.getByTestId('room-panel').getByTestId('voice-row').count()) !== 4) fail('the panel does not show four people in voice');
     await page.screenshot({ path: join(OUT, 'before-join-1280.png') });
 
     await section.getByRole('button', { name: 'Join voice' }).click();
@@ -160,12 +165,18 @@ async function main() {
     // The dock's Microphone popover: open, screenshot, Escape closes it.
     await dock.getByRole('button', { name: 'Microphone settings' }).click();
     await page.getByTestId('voice-mic-popover').waitFor({ timeout: 3000 });
+    if ((await page.getByTestId('room-footer-voice').getByTestId('voice-dock').count()) !== 1) {
+      fail('the dock is not in the footer row');
+    }
+    // Its notes wrap inside it, not past its edge (the dock's row is nowrap).
+    const spill = await page
+      .getByTestId('voice-mic-popover')
+      .evaluate((pop) => [pop, ...pop.querySelectorAll('*')].some((n) => n.scrollWidth > n.clientWidth + 1));
+    if (spill) fail('the Microphone popover’s content spills past its edge');
     await page.screenshot({ path: join(OUT, 'mic-popover-1280.png') });
     await page.keyboard.press('Escape');
     if ((await page.getByTestId('voice-mic-popover').count()) !== 0) fail('Escape left the Microphone popover open');
-    // Pinned: a column the stage reflows beside.
-    await section.getByRole('button', { name: 'Pin beside the stage' }).click();
-    if ((await section.getAttribute('data-layout')) !== 'pinned') fail('pinning did not pin the panel');
+    // The room panel is a column the stage reflows beside.
     await sleep(400); // the column's slide-in
     await page.screenshot({ path: join(OUT, 'pinned-1280.png') });
 
@@ -180,7 +191,7 @@ async function main() {
     // (and the thumb bar) stays, and its hold button talks while pressed.
     await page.setViewportSize({ width: 390, height: 800 });
     await sleep(400);
-    await page.getByRole('button', { name: 'Close (you stay in voice)' }).click();
+    await page.getByRole('button', { name: 'Close panel' }).click();
     await noOverflow(page, 390);
     const hold = page.getByTestId('voice-dock').getByRole('button', { name: /Hold to talk/ });
     await hold.hover();

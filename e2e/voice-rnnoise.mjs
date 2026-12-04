@@ -224,7 +224,8 @@ function instrumentPage() {
 
 async function joinVoice(page, name) {
   await page.goto(`${APP_URL}#/room/AB2CD3`);
-  // R81 (docs/82 D1): voice has its own panel, opened from the header.
+  // P4 (docs/82): the header's Voice button opens the room panel, whose
+  // voice section is voice-panel.
   await page.getByRole('button', { name: /^Voice(:|$)/ }).click();
   const section = page.getByTestId('voice-panel');
   await section.waitFor({ timeout: 15_000 });
