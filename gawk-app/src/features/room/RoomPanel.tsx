@@ -1,5 +1,6 @@
 import { useState, type MouseEvent, type ReactNode } from 'react';
 import styles from './room.module.css';
+import voiceStyles from './voice/voice.module.css';
 import { YouChip } from '../../ui/Chips';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
@@ -11,12 +12,15 @@ import {
   ROOM_CLIENT_WEB_BROADCASTER,
   ROOM_PARTICIPANT_FLAG_SPEAKING,
   ROOM_PARTICIPANT_FLAG_STREAMING,
+  type RoomParticipant,
   type RoomState,
 } from '../../transport/wire';
 import { fmtWatching } from '../../lib/format';
 import { buildViewLink } from '../../lib/shareLink';
-import { isDynamicRoom, isRoomCreator } from '../../state/roomStore';
+import { isDynamicRoom, isRoomCreator, useRoomStore } from '../../state/roomStore';
 import { sanitizeNickname } from './roomPrefs';
+import { VoicePeople, VoiceSection } from './voice/VoicePanel';
+import type { VoiceActions } from './voice/useRoomVoice';
 
 interface Props {
   snapshot: RoomState;
@@ -37,9 +41,13 @@ interface Props {
   // …or start it in the desktop app (R67, docs/69 D1): the `gawk://` link
   // and the click that launches it and hops to the broadcaster.
   desktopAction: { href: string; onClick: (e: MouseEvent) => void } | null;
-  // The phone sheet's People | Voice tabs (R81), in place of the title. Voice
-  // has its own panel (voice/VoicePanel.tsx) since R81.
-  tabs?: ReactNode;
+  // A room with voice (P4, docs/82): the voice section at the top, and the
+  // people in voice on their rows of the one list of people. Absent, the
+  // panel has no voice at all.
+  voice?: {
+    actions: VoiceActions;
+    joinCard?: (onTalkModeChosen: () => void) => ReactNode;
+  };
 }
 
 function kindLabel(kind: number, flags: number): string {
@@ -67,24 +75,74 @@ export function RoomPanel({
   ownBroadcastId,
   onStartStreaming,
   desktopAction,
-  tabs,
+  voice,
 }: Props) {
   const creator = isRoomCreator(snapshot);
   const dynamic = isDynamicRoom(snapshot);
   const chat = (snapshot.caps & ROOM_CAP_CHAT) !== 0;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(nickname);
+  // How many are in voice, for the People heading; null until known.
+  const inVoiceCount = useRoomStore((s) => s.voiceRoster?.length ?? null);
+
+  const kindLine = (p: RoomParticipant) => (
+    <span className={styles.kind} data-streaming={(p.flags & ROOM_PARTICIPANT_FLAG_STREAMING) !== 0 ? 'true' : 'false'}>
+      {kindLabel(p.kind, p.flags)}
+    </span>
+  );
+  const ownActions = (p: RoomParticipant) =>
+    p.id === snapshot.yourId ? (
+      <span className={styles.rowActions}>
+        <IconButton
+          label="Edit nickname"
+          onClick={() => {
+            setDraft(nickname);
+            setEditing((e) => !e);
+          }}
+        >
+          <EditIcon />
+        </IconButton>
+      </span>
+    ) : null;
+  const personRow = (p: RoomParticipant) => (
+    <li key={p.id} className={styles.row} data-testid="person-row" data-voice={voice ? 'off' : undefined}>
+      {/* In a room with voice, someone not in voice gets a colourless
+          avatar (a person in voice gets the voice row, VoicePeople), so the
+          one list lines up; elsewhere the reserved speaking slot. */}
+      {voice ? (
+        <span className={voiceStyles.quietAvatar} aria-hidden="true">
+          {Array.from(p.nickname.trim())[0]?.toUpperCase() ?? '?'}
+        </span>
+      ) : (
+        <span
+          className={styles.speaking}
+          data-on={(p.flags & ROOM_PARTICIPANT_FLAG_SPEAKING) !== 0 ? 'true' : 'false'}
+          aria-hidden="true"
+        />
+      )}
+      <span className={styles.rowMain}>
+        <span className={styles.rowLabel}>
+          {p.nickname}
+          {p.id === snapshot.yourId && <> <YouChip /></>}
+        </span>
+        {kindLine(p)}
+      </span>
+      {ownActions(p)}
+    </li>
+  );
 
   return (
-    <GlassPanel className={styles.panel} role="complementary" aria-label="People and chat">
+    <GlassPanel className={styles.panel} role="complementary" aria-label="People and chat" data-testid="room-panel">
       <div className={styles.panelHead}>
-        {tabs ?? <span>{snapshot.displayName || 'People'}</span>}
+        <span>{snapshot.displayName || 'People'}</span>
         <span className={styles.panelHeadActions}>
           <IconButton label="Close panel" onClick={onClose}>
             <CloseIcon />
           </IconButton>
         </span>
       </div>
+
+      {voice && <VoiceSection actions={voice.actions} joinCard={voice.joinCard} />}
 
       <section className={styles.section}>
         <h3 className={styles.sectionTitle}>Streaming · {snapshot.attachments.length}</h3>
@@ -128,47 +186,21 @@ export function RoomPanel({
       </section>
 
       <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>People · {snapshot.participants.length}</h3>
-        <ul className={styles.list}>
-          {snapshot.participants.map((p) => {
-            const you = p.id === snapshot.yourId;
-            return (
-              <li key={p.id} className={styles.row} data-testid="person-row">
-                {/* Reserved: the voice speaking indicator. */}
-                <span
-                  className={styles.speaking}
-                  data-on={(p.flags & ROOM_PARTICIPANT_FLAG_SPEAKING) !== 0 ? 'true' : 'false'}
-                  aria-hidden="true"
-                />
-                <span className={styles.rowMain}>
-                  <span className={styles.rowLabel}>
-                    {p.nickname}
-                    {you && <> <YouChip /></>}
-                  </span>
-                  <span
-                    className={styles.kind}
-                    data-streaming={(p.flags & ROOM_PARTICIPANT_FLAG_STREAMING) !== 0 ? 'true' : 'false'}
-                  >
-                    {kindLabel(p.kind, p.flags)}
-                  </span>
-                </span>
-                {you && (
-                  <span className={styles.rowActions}>
-                    <IconButton
-                      label="Edit nickname"
-                      onClick={() => {
-                        setDraft(nickname);
-                        setEditing((e) => !e);
-                      }}
-                    >
-                      <EditIcon />
-                    </IconButton>
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        <h3 className={styles.sectionTitle}>
+          People · {snapshot.participants.length}
+          {voice && inVoiceCount !== null && ` · ${inVoiceCount} in voice`}
+        </h3>
+        {voice ? (
+          <VoicePeople
+            snapshot={snapshot}
+            actions={voice.actions}
+            renderPerson={personRow}
+            sub={kindLine}
+            trailing={ownActions}
+          />
+        ) : (
+          <ul className={styles.list}>{snapshot.participants.map(personRow)}</ul>
+        )}
         {editing && (
           <form
             className={styles.nickForm}

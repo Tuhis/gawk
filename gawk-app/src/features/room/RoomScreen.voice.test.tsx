@@ -198,14 +198,15 @@ function voiceButton() {
   return screen.getByRole('button', { name: /^Voice/ });
 }
 
-// R81: voice has its own panel, opened from the header's Voice button.
+// P4: voice is a section of the room panel, which the header's Voice
+// button opens; the people in voice are in its one list of people.
 function openPanel() {
   fireEvent.click(voiceButton());
-  return screen.getByRole('complementary', { name: 'Voice' });
+  return voicePanel();
 }
 
 function voicePanel() {
-  return screen.getByRole('complementary', { name: 'Voice' });
+  return screen.getByRole('complementary', { name: 'People and chat' });
 }
 
 // The roster row's button opens that person's volume.
@@ -253,13 +254,14 @@ describe('room voice UI', () => {
     await join(ROOM_CAP_VOICE);
     const section = openPanel();
     expect(within(section).getByText(VOICE_NOTICE)).toBeTruthy();
+    // One list: the room's people, then who is in voice from outside it.
     const rows = within(section).getAllByTestId('voice-row');
     expect(rows).toHaveLength(2);
-    expect(rows[0].textContent).toContain('bob');
-    expect(rows[0].textContent).toContain('Mumble');
-    expect(within(rows[0]).getByLabelText('Muted')).toBeTruthy();
-    expect(rows[1].textContent).toContain('alice');
-    expect(rows[1].textContent).not.toContain('Mumble');
+    expect(rows[0].textContent).toContain('alice');
+    expect(rows[0].textContent).not.toContain('Mumble');
+    expect(rows[1].textContent).toContain('bob');
+    expect(rows[1].textContent).toContain('Mumble');
+    expect(within(rows[1]).getByLabelText('Muted')).toBeTruthy();
     // OD14: no speaking indicators and no per-person volume until in voice.
     expect(rows.every((r) => r.querySelector('[data-on="true"]') === null)).toBe(true);
     expect(within(section).queryByLabelText(/Volume of/)).toBeNull();
@@ -283,12 +285,14 @@ describe('room voice UI', () => {
     // speaking indicators.
     openVolume(panel, 'bob');
     expect(within(panel).getByLabelText('Volume of bob')).toBeTruthy();
-    const textBefore = within(panel).getAllByTestId('voice-row')[0].textContent;
+    // bob (session 3) is in voice from outside the room: the list's last row.
+    const bobRow = () => within(panel).getAllByTestId('voice-row').find((r) => r.textContent?.includes('bob'))!;
+    const textBefore = bobRow().textContent;
     act(() => vs.cb.onFrame({ end: false, target: 0, speaker: 3, seq: 1 }, new Uint8Array([1])));
-    await waitFor(() => expect(within(panel).getAllByTestId('voice-row')[0].querySelector('[data-on="true"]')).toBeTruthy());
+    await waitFor(() => expect(bobRow().querySelector('[data-on="true"]')).toBeTruthy());
     // Speaking colours the row; it never adds a word that shifts the row's
     // icons about.
-    const row = within(panel).getAllByTestId('voice-row')[0];
+    const row = bobRow();
     expect(row.getAttribute('data-speaking')).toBe('true');
     expect(row.textContent).toBe(textBefore);
     fireEvent.click(within(panel).getByRole('button', { name: 'Leave voice' }));
@@ -539,32 +543,39 @@ describe('room voice UI, R81', () => {
     expect(localStorage.getItem('gawk:voice-hint-seen')).toBe('1');
   });
 
-  it('a flyout floats over the stage; pinned, the stage gives it a column, and the pin is remembered', async () => {
+  it('the Voice button opens the room panel on its voice section: no flyout, no pin, no tabs', async () => {
     await join(ROOM_CAP_VOICE);
     const panel = openPanel();
-    expect(panel.getAttribute('data-layout')).toBe('flyout');
-    expect(stage().getAttribute('data-panel')).toBe('false');
-    fireEvent.click(within(panel).getByRole('button', { name: 'Pin beside the stage' }));
-    expect(voicePanel().getAttribute('data-layout')).toBe('pinned');
+    expect(within(panel).getByTestId('voice-panel')).toBeTruthy();
     expect(stage().getAttribute('data-panel')).toBe('true');
-    expect(localStorage.getItem('gawk:voice-pinned')).toBe('1');
-    fireEvent.click(within(voicePanel()).getByRole('button', { name: 'Unpin' }));
-    expect(localStorage.getItem('gawk:voice-pinned')).toBeNull();
+    expect(voiceButton().getAttribute('aria-expanded')).toBe('true');
+    expect(within(panel).queryByRole('button', { name: /Pin beside the stage|Unpin/ })).toBeNull();
+    expect(within(panel).queryByRole('tab')).toBeNull();
+    expect(screen.getAllByRole('complementary')).toHaveLength(1);
+    // The People button closes the same panel.
+    fireEvent.click(screen.getByRole('button', { name: 'Hide people and chat' }));
+    expect(screen.queryByRole('complementary')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+    expect(within(voicePanel()).getByTestId('voice-panel')).toBeTruthy();
   });
 
-  it('the column holds one panel: People closes Voice and Voice closes People', async () => {
+  it('one list of people: each once, with voice state on the rows of those in voice; the heading counts both', async () => {
     await join(ROOM_CAP_VOICE);
-    openPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
-    expect(screen.queryByTestId('voice-panel')).toBeNull();
-    expect(screen.getByRole('complementary', { name: 'People and chat' })).toBeTruthy();
-    openPanel();
-    expect(screen.queryByRole('complementary', { name: 'People and chat' })).toBeNull();
+    const panel = openPanel();
+    expect(within(panel).getByRole('heading', { name: 'People · 2 · 2 in voice' })).toBeTruthy();
+    const people = within(panel).getAllByTestId(/^(person|voice)-row$/);
+    expect(people.map((r) => r.getAttribute('data-testid'))).toEqual(['person-row', 'voice-row', 'voice-row']);
+    expect(people[0].textContent).toContain('me');
+    expect(people[1].textContent).toContain('alice');
+    expect(people[1].textContent).toContain('viewer');
+    expect(people[2].textContent).toContain('bob');
+    // No separate voice roster.
+    expect(within(panel).queryByRole('heading', { name: /^In voice/ })).toBeNull();
   });
 
   it('closing the panel does not leave voice', async () => {
     const { vs } = await inVoice(true);
-    fireEvent.click(within(voicePanel()).getByRole('button', { name: 'Close (you stay in voice)' }));
+    fireEvent.click(within(voicePanel()).getByRole('button', { name: 'Close panel' }));
     expect(screen.queryByTestId('voice-panel')).toBeNull();
     expect(vs.closed).toBe(0);
     expect(screen.getByTestId('voice-dock')).toBeTruthy();
@@ -603,7 +614,7 @@ describe('room voice UI, R81', () => {
 
   it('the dock: who is in voice opens the panel; the caret opens the Microphone popover, Escape and a press outside close it', async () => {
     const { panel } = await inVoice(false);
-    fireEvent.click(within(panel).getByRole('button', { name: 'Close (you stay in voice)' }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close panel' }));
     const dock = screen.getByTestId('voice-dock');
     const caret = within(dock).getByRole('button', { name: 'Microphone settings' });
     fireEvent.click(caret);
@@ -624,7 +635,7 @@ describe('room voice UI, R81', () => {
     fireEvent.click(within(screen.getByTestId('voice-mic-popover')).getByRole('button', { name: 'Voice panel' }));
     expect(screen.queryByTestId('voice-mic-popover')).toBeNull();
     expect(voicePanel()).toBeTruthy();
-    fireEvent.click(within(voicePanel()).getByRole('button', { name: 'Close (you stay in voice)' }));
+    fireEvent.click(within(voicePanel()).getByRole('button', { name: 'Close panel' }));
     fireEvent.click(within(screen.getByTestId('voice-dock')).getByRole('button', { name: /^Open voice/ }));
     expect(voicePanel()).toBeTruthy();
   });
@@ -656,6 +667,26 @@ describe('room voice UI, R81', () => {
     expect(within(dock).queryByRole('button', { name: 'Mute microphone' })).toBeNull();
   });
 
+  // P4: voice is part of the room's footer row, not a second bar over the stage.
+  it('the invite chip and then the dock sit in the footer row, between the layout controls and the volume', async () => {
+    const room = await join(ROOM_CAP_VOICE);
+    const footer = screen.getByTestId('room-footer');
+    const slot = within(footer).getByTestId('room-footer-voice');
+    expect(within(slot).getByTestId('voice-invite')).toBeTruthy();
+    // Room to spare (jsdom measures 0), so the footer centres it.
+    expect(footer.dataset.voice).toBe('centre');
+    const layout = within(footer).getByRole('radiogroup', { name: 'Layout' });
+    const master = within(footer).getByRole('button', { name: /Master volume|Mute all/ });
+    expect(layout.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot.compareDocumentPosition(master) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(within(slot).getByRole('button', { name: 'Listen only' }));
+    await waitFor(() => expect(room.voiceJoins).toBe(1));
+    await act(async () => room.cbs.onVoiceTicket!('https://bridge.test/voice', new Uint8Array([1])));
+    act(() => voiceSessions[0].cb.onState({ flags: VOICE_STATE_FLAG_CONNECTED, session: 42, name: 'me [web]' }));
+    expect(within(screen.getByTestId('room-footer-voice')).getByTestId('voice-dock')).toBeTruthy();
+    expect(screen.queryByTestId('voice-invite')).toBeNull();
+  });
+
   describe('on a phone', () => {
     beforeEach(() => {
       vi.stubGlobal('matchMedia', (query: string) => ({
@@ -666,16 +697,12 @@ describe('room voice UI, R81', () => {
     });
     afterEach(() => vi.unstubAllGlobals());
 
-    it('People and Voice are tabs of one sheet, with no pin', async () => {
+    it('the sheet is the one room panel, with the voice section and no tabs', async () => {
       await join(ROOM_CAP_VOICE);
       const panel = openPanel();
-      expect(panel.getAttribute('data-layout')).toBe('sheet');
-      expect(within(panel).queryByRole('button', { name: 'Pin beside the stage' })).toBeNull();
-      fireEvent.click(within(panel).getByRole('tab', { name: /People/ }));
-      const people = screen.getByRole('complementary', { name: 'People and chat' });
-      expect(screen.queryByTestId('voice-panel')).toBeNull();
-      fireEvent.click(within(people).getByRole('tab', { name: /Voice/ }));
-      expect(voicePanel()).toBeTruthy();
+      expect(within(panel).getByTestId('voice-panel')).toBeTruthy();
+      expect(within(panel).queryByRole('tab')).toBeNull();
+      expect(within(panel).getAllByTestId('voice-row')).toHaveLength(2);
     });
 
     it('the thumb bar: a big Mute in voice activity, Hold to talk in push to talk, raised over the sheet', async () => {
@@ -688,7 +715,7 @@ describe('room voice UI, R81', () => {
       fireEvent.pointerDown(hold, { button: 0, pointerId: 1 });
       expect(useVoiceStore.getState().pttHeld).toBe(true);
       fireEvent.pointerUp(hold, { pointerId: 1 });
-      fireEvent.click(within(voicePanel()).getByRole('button', { name: 'Close (you stay in voice)' }));
+      fireEvent.click(within(voicePanel()).getByRole('button', { name: 'Close panel' }));
       expect(screen.getByTestId('voice-dock').getAttribute('data-raised')).toBe('false');
     });
   });

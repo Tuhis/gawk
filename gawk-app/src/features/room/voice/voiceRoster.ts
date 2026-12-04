@@ -21,6 +21,9 @@ export interface VoiceRosterRow {
   label: string;
   // The Mumble name, the per-person volume's key.
   mumbleName: string;
+  // The room participant this is, for a gawk user (P4: the room panel's one
+  // list of people puts their voice on their row); null for a Mumble user.
+  participantId: number | null;
   mumble: boolean;
   you: boolean;
   muted: boolean; // by themselves or by the server
@@ -47,6 +50,7 @@ export function mergeVoiceRoster(
       session: e.session,
       label: p?.nickname || e.name,
       mumbleName: e.name,
+      participantId: gawk ? e.participantId : null,
       mumble: !gawk,
       you: (gawk && e.participantId === yourId) || (ownSession !== null && ownSession !== 0 && e.session === ownSession),
       muted: serverMuted || (e.flags & ROOM_VOICE_USER_SELF_MUTE) !== 0,

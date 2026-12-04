@@ -26,10 +26,8 @@ import {
   validPttKey,
   loadTalkModeChosen,
   loadVoiceHintSeen,
-  loadVoicePinned,
   saveTalkModeChosen,
   saveVoiceHintSeen,
-  saveVoicePinned,
 } from './voicePrefs';
 
 beforeEach(() => localStorage.clear());
@@ -146,12 +144,7 @@ describe('audio preferences (R80, docs/81 D17)', () => {
     expect(loadSpeechLevel()).toBeNull();
   });
 
-  it('R81 UI flags: pinned toggles, the hint and the first-join card are one-way', () => {
-    expect(loadVoicePinned()).toBe(false);
-    saveVoicePinned(true);
-    expect(loadVoicePinned()).toBe(true);
-    saveVoicePinned(false);
-    expect(localStorage.getItem('gawk:voice-pinned')).toBeNull();
+  it('R81 UI flags: the hint and the first-join card are one-way', () => {
     expect(loadVoiceHintSeen()).toBe(false);
     saveVoiceHintSeen();
     expect(loadVoiceHintSeen()).toBe(true);

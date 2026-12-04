@@ -1,13 +1,16 @@
-// The room voice UI (R79, docs/80 OD10, OD14, D15–D18, §6; R81, docs/82).
-// Voice has its own surfaces, separate from the people panel:
+// The room voice UI (R79, docs/80 OD10, OD14, D15–D18, §6; R81, docs/82;
+// UX audit P4, docs/82 §3 note):
 //
-//   - VoiceButton: the header's Voice button, with the one-time hint;
-//   - VoiceInvite: the "N in voice · Join voice · Listen only" chip where
-//     the dock will sit, while this browser is not in voice;
-//   - VoicePanel: a flyout under the header, pinnable into a column beside
-//     the stage, or the phone sheet's Voice tab;
-//   - VoiceDock: the in-call dock over the stage (who is speaking, hold to
-//     talk, the mic with its Microphone popover, deafen);
+//   - VoiceButton: the header's Voice button, with the one-time hint; it
+//     opens the room panel, where voice is a section;
+//   - VoiceInvite: the "N in voice · Join voice · Listen only" chip in the
+//     room's footer row (over the stage on a phone), while not in voice;
+//   - VoiceSection: join, the mic, deafen, Leave voice, the talk mode and
+//     Audio — the room panel's voice section;
+//   - VoicePeople: the room panel's one list of people, with each voice
+//     user's state and volume on their row;
+//   - VoiceDock: the in-call dock in the footer row (who is speaking, hold
+//     to talk, the mic with its Microphone popover, deafen);
 //   - VoiceThumbBar: the dock's phone form, thumb-sized.
 //
 // All render only in a room that advertises the voice capability — the room
@@ -18,12 +21,11 @@ import { YouChip } from '../../../ui/Chips';
 import styles from './voice.module.css';
 import roomStyles from '../room.module.css';
 import { Button } from '../../../ui/Button';
-import { GlassPanel } from '../../../ui/GlassPanel';
 import { IconButton } from '../../../ui/IconButton';
-import { CloseIcon, HeadphonesIcon, HeadphonesOffIcon, MicIcon, MicOffIcon, PinIcon } from '../../../ui/Icons';
+import { CloseIcon, HeadphonesIcon, HeadphonesOffIcon, MicIcon, MicOffIcon } from '../../../ui/Icons';
 import { VolumeControl } from '../../../ui/VolumeControl';
 import { useRoomStore } from '../../../state/roomStore';
-import type { RoomState } from '../../../transport/wire';
+import type { RoomParticipant, RoomState } from '../../../transport/wire';
 import { inVoice, useVoiceStore, type VoiceStoreState } from './voiceStore';
 import { mergeVoiceRoster, type VoiceRosterRow } from './voiceRoster';
 import {
@@ -258,6 +260,8 @@ function RosterRow({
   open,
   onToggle,
   actions,
+  sub,
+  trailing,
 }: {
   row: VoiceRosterRow;
   speaking: boolean;
@@ -265,6 +269,11 @@ function RosterRow({
   open: boolean;
   onToggle: () => void;
   actions: VoiceActions;
+  // Under the name: what the room says about this person (the room panel's
+  // kind line), or "Mumble" for someone outside the room.
+  sub?: ReactNode;
+  // After the row, outside its volume button: the own row's Edit nickname.
+  trailing?: ReactNode;
 }) {
   const [volume, setVolume] = useState(() => loadSpeakerVolume(row.mumbleName));
   // From the visit's mute set, not false: a person who reconnects to Mumble
@@ -277,9 +286,12 @@ function RosterRow({
     <>
       {/* OD14: speaking only for people in voice, worked out locally. */}
       <Avatar row={row} speaking={speaking} />
-      <span className={`${roomStyles.rowLabel} ${styles.rosterName}`}>
-        {row.label}
-        {row.you && <> <YouChip /></>}
+      <span className={roomStyles.rowMain}>
+        <span className={`${roomStyles.rowLabel} ${styles.rosterName}`}>
+          {row.label}
+          {row.you && <> <YouChip /></>}
+        </span>
+        {sub}
       </span>
       <span className={styles.rowState}>
         {row.mumble && <span className={styles.mumbleMark}>Mumble</span>}
@@ -303,21 +315,24 @@ function RosterRow({
       data-speaking={speaking ? 'true' : 'false'}
       data-testid="voice-row"
     >
-      {adjustable ? (
-        // A click, not a hover, opens the person's volume: it works on touch
-        // and stays open while it is being dragged.
-        <button
-          type="button"
-          className={styles.rosterRow}
-          aria-expanded={open}
-          aria-label={`${row.label}: volume`}
-          onClick={onToggle}
-        >
-          {main}
-        </button>
-      ) : (
-        <div className={styles.rosterRow}>{main}</div>
-      )}
+      <div className={styles.rosterLine}>
+        {adjustable ? (
+          // A click, not a hover, opens the person's volume: it works on
+          // touch and stays open while it is being dragged.
+          <button
+            type="button"
+            className={styles.rosterRow}
+            aria-expanded={open}
+            aria-label={`${row.label}: volume`}
+            onClick={onToggle}
+          >
+            {main}
+          </button>
+        ) : (
+          <div className={styles.rosterRow}>{main}</div>
+        )}
+        {trailing}
+      </div>
       {adjustable && open && (
         <div className={styles.rowVolume}>
           <VolumeControl
@@ -357,29 +372,55 @@ function RosterRow({
   );
 }
 
-function Roster({ rows, actions }: { rows: VoiceRosterRow[]; actions: VoiceActions }) {
+// The room panel's one list of people (P4): each room participant once, in
+// the room's order; a participant in voice gets the voice row (avatar with
+// the speaking ring, mute and deafen state, a click for their volume), the
+// rest the room's plain row. Then whoever is in voice from outside the room
+// (a Mumble user, or a gawk user the snapshot does not have yet).
+export function VoicePeople({
+  snapshot,
+  actions,
+  renderPerson,
+  sub,
+  trailing,
+}: {
+  snapshot: RoomState;
+  actions: VoiceActions;
+  // The room's own row, for someone not in voice.
+  renderPerson: (p: RoomParticipant) => ReactNode;
+  // The room's kind line and the own row's actions, for a voice row.
+  sub: (p: RoomParticipant) => ReactNode;
+  trailing: (p: RoomParticipant) => ReactNode;
+}) {
+  const rows = useVoiceRows(snapshot);
   const connected = useVoiceStore((s) => s.phase === 'connected');
   const isSpeaking = useSpeakingCheck();
   const [openSession, setOpenSession] = useState<number | null>(null);
+  const byParticipant = new Map<number, VoiceRosterRow>();
+  for (const r of rows) if (r.participantId !== null) byParticipant.set(r.participantId, r);
+  const ids = new Set(snapshot.participants.map((p) => p.id));
+  const outside = rows.filter((r) => r.participantId === null || !ids.has(r.participantId));
+  const voiceRow = (row: VoiceRosterRow, p?: RoomParticipant) => (
+    <RosterRow
+      key={`v${row.session}`}
+      row={row}
+      speaking={isSpeaking(row)}
+      canAdjust={connected}
+      open={openSession === row.session}
+      onToggle={() => setOpenSession((o) => (o === row.session ? null : row.session))}
+      actions={actions}
+      sub={p ? sub(p) : undefined}
+      trailing={p ? trailing(p) : undefined}
+    />
+  );
   return (
-    <section className={styles.rosterSection} aria-label="In voice">
-      <h3 className={roomStyles.sectionTitle}>{`In voice · ${rows.length}`}</h3>
-      {rows.length > 0 && (
-        <ul className={roomStyles.list}>
-          {rows.map((row) => (
-            <RosterRow
-              key={row.session}
-              row={row}
-              speaking={isSpeaking(row)}
-              canAdjust={connected}
-              open={openSession === row.session}
-              onToggle={() => setOpenSession((o) => (o === row.session ? null : row.session))}
-              actions={actions}
-            />
-          ))}
-        </ul>
-      )}
-    </section>
+    <ul className={roomStyles.list}>
+      {snapshot.participants.map((p) => {
+        const row = byParticipant.get(p.id);
+        return row ? voiceRow(row, p) : renderPerson(p);
+      })}
+      {outside.map((row) => voiceRow(row))}
+    </ul>
   );
 }
 
@@ -406,63 +447,29 @@ function FirstJoinCard({ actions, s, onDone }: { actions: VoiceActions; s: Voice
   );
 }
 
-// ---- The panel --------------------------------------------------------------
+// ---- The room panel's voice section -------------------------------------------
 
-export type VoicePanelLayout = 'flyout' | 'pinned' | 'sheet';
-
-interface VoicePanelProps {
-  snapshot: RoomState;
+interface VoiceSectionProps {
   actions: VoiceActions;
-  // flyout: under the header, over the stage; pinned: the right column the
-  // stage gives up (like the people panel); sheet: the phone's bottom sheet.
-  layout: VoicePanelLayout;
-  onClose: () => void;
-  onPinnedChange: (pinned: boolean) => void;
-  // The phone sheet's People | Voice tabs, in place of the title.
-  tabs?: ReactNode;
   // R89 (docs/93 D19): in a room with cameras, the join card (JoinCard.tsx)
   // takes the place of the plain join row while this browser is not in voice.
   // It is handed what to call once the talk mode was chosen on it, so the
-  // panel does not ask again after the join.
+  // section does not ask again after the join.
   joinCard?: (onTalkModeChosen: () => void) => ReactNode;
 }
 
-export function VoicePanel({ snapshot, actions, layout, onClose, onPinnedChange, tabs, joinCard }: VoicePanelProps) {
+// Voice in the room panel (P4; R81's own panel before): join or listen, then
+// the mic, deafen, Leave voice, the talk mode and Audio. The people in voice
+// are in the panel's list of people (VoicePeople), not here.
+export function VoiceSection({ actions, joinCard }: VoiceSectionProps) {
   const s = useVoiceStore();
   const roster = useRoomStore((st) => st.voiceRoster);
   const available = useRoomStore((st) => st.voiceAvailable);
-  const rows = useVoiceRows(snapshot);
   const connected = s.phase === 'connected';
   const [canSpeak] = useState(voiceCaptureSupported);
   const [chosen, setChosen] = useState(loadTalkModeChosen);
   const serverNote = connected ? serverStateNote(s) : null;
   const firstJoin = inVoice(s.phase) && !s.listenOnly && !chosen;
-
-  const head = (
-    <div className={styles.panelHead}>
-      {tabs ?? (
-        <span className={styles.panelTitle}>
-          Voice
-          {connected && <span className={styles.connected}>connected</span>}
-        </span>
-      )}
-      <span className={roomStyles.panelHeadActions}>
-        {layout !== 'sheet' && (
-          <IconButton
-            label={layout === 'pinned' ? 'Unpin' : 'Pin beside the stage'}
-            aria-pressed={layout === 'pinned'}
-            className={layout === 'pinned' ? styles.pinned : undefined}
-            onClick={() => onPinnedChange(layout !== 'pinned')}
-          >
-            <PinIcon />
-          </IconButton>
-        )}
-        <IconButton label={inVoice(s.phase) ? 'Close (you stay in voice)' : 'Close voice'} onClick={onClose}>
-          <CloseIcon />
-        </IconButton>
-      </span>
-    </div>
-  );
 
   const body = (
     <>
@@ -554,31 +561,18 @@ export function VoicePanel({ snapshot, actions, layout, onClose, onPinnedChange,
         </>
       )}
 
-      <Roster rows={rows} actions={actions} />
-      {roster !== null && available && rows.length === 0 && <p className={roomStyles.note}>Nobody is in voice yet.</p>}
       {inVoice(s.phase) && <p className={styles.noticeLine}>{VOICE_NOTICE}</p>}
     </>
   );
 
-  if (layout === 'flyout') {
-    return (
-      <section className={styles.flyout} role="complementary" aria-label="Voice" data-testid="voice-panel" data-layout={layout}>
-        {head}
-        {body}
-      </section>
-    );
-  }
   return (
-    <GlassPanel
-      className={[roomStyles.panel, styles.columnPanel].join(' ')}
-      role="complementary"
-      aria-label="Voice"
-      data-testid="voice-panel"
-      data-layout={layout}
-    >
-      {head}
+    <section className={`${roomStyles.section} ${styles.voiceSection}`} aria-label="Voice" data-testid="voice-panel">
+      <div className={styles.voiceHead}>
+        <h3 className={roomStyles.sectionTitle}>Voice</h3>
+        {connected && <span className={styles.connected}>connected</span>}
+      </div>
       {body}
-    </GlassPanel>
+    </section>
   );
 }
 
@@ -641,15 +635,18 @@ export function VoiceButton({
 // ---- The invite chip --------------------------------------------------------
 
 // Where the dock will sit, while this browser is not in voice and someone is:
-// voice is one click away from the stage, no panel needed.
+// voice is one click away from the stage, no panel needed. In the room's
+// footer row on a wider screen (P4), over the stage on a phone.
 export function VoiceInvite({
   snapshot,
   actions,
+  place = 'stage',
   onJoin,
   onHide,
 }: {
   snapshot: RoomState;
   actions: VoiceActions;
+  place?: 'stage' | 'footer';
   // After a join from the chip (the room view may open the panel).
   onJoin: (listenOnly: boolean) => void;
   onHide: () => void;
@@ -664,7 +661,7 @@ export function VoiceInvite({
     onJoin(listenOnly);
   };
   return (
-    <div className={styles.invite} role="group" aria-label="Voice" data-testid="voice-invite">
+    <div className={styles.invite} data-place={place} role="group" aria-label="Voice" data-testid="voice-invite">
       <AvatarStack rows={rows} />
       <span className={styles.inviteText}>{inVoiceText(rows.length)}</span>
       {canSpeak && (
@@ -727,11 +724,17 @@ function SpeakerSummary({ snapshot, onOpenPanel }: { snapshot: RoomState; onOpen
   );
 }
 
-// The in-call dock over the stage: who is speaking, hold to talk, the mic
-// (its caret opens the Microphone popover) and deafen, so the voice panel
-// need not stay open while talking. Never fades; no Leave, which a stray
-// click must not reach.
-export function VoiceDock(props: { snapshot: RoomState; actions: VoiceActions; onOpenPanel: () => void }) {
+// The in-call dock in the room's footer row (P4): who is speaking, hold to
+// talk, the mic (its caret opens the Microphone popover) and deafen, so the
+// voice panel need not stay open while talking. Never fades with the footer;
+// no Leave, which a stray click must not reach.
+export function VoiceDock(props: {
+  snapshot: RoomState;
+  actions: VoiceActions;
+  onOpenPanel: () => void;
+  // The room's chrome is faded: the buttons go with it, a pill stays.
+  compact?: boolean;
+}) {
   const live = useVoiceStore((s) => inVoice(s.phase));
   // Mounted per call, so a popover left open never reopens with the next
   // join (review round 1).
@@ -742,13 +745,23 @@ function DockBody({
   snapshot,
   actions,
   onOpenPanel,
+  compact = false,
 }: {
   snapshot: RoomState;
   actions: VoiceActions;
   onOpenPanel: () => void;
+  compact?: boolean;
 }) {
   const s = useVoiceStore();
   const [popover, setPopover] = useState(false);
+  // Keyboard focus inside (a keyboard user mid-way through it) keeps it
+  // whole, as the open popover does: neither may vanish under the user. Not
+  // a click's focus: a clicked Mute would hold the dock open for good.
+  const [focusIn, setFocusIn] = useState(false);
+  // Held push to talk keeps it whole too: collapsing would unmount Hold to
+  // talk mid-hold, its pointerup would never come, and the mic would stay
+  // held after the user let go (review, PR 918).
+  const collapsed = compact && !popover && !focusIn && !s.pttHeld;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const caretRef = useRef<HTMLButtonElement | null>(null);
   const canTalk = !s.listenOnly;
@@ -773,8 +786,8 @@ function DockBody({
     };
   }, [popover]);
 
-  return (
-    <div ref={rootRef} className={styles.dock} data-testid="voice-dock" role="group" aria-label="Voice controls">
+  const full = (
+    <>
       <SpeakerSummary snapshot={snapshot} onOpenPanel={onOpenPanel} />
       <span className={styles.dockDivider} aria-hidden="true" />
       {s.phase !== 'connected' && <span className={styles.dockLabel}>Voice…</span>}
@@ -812,7 +825,72 @@ function DockBody({
         />
       )}
       <DeafenToggle actions={actions} s={s} />
+    </>
+  );
+
+  return (
+    <div
+      ref={rootRef}
+      className={styles.dock}
+      data-testid="voice-dock"
+      data-compact={collapsed ? 'true' : undefined}
+      role="group"
+      aria-label="Voice controls"
+      onFocus={(e) => setFocusIn(focusVisible(e.target))}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusIn(false);
+      }}
+    >
+      {collapsed ? <DockPill snapshot={snapshot} s={s} /> : full}
     </div>
+  );
+}
+
+function focusVisible(el: Element): boolean {
+  try {
+    return el.matches(':focus-visible');
+  } catch {
+    return true; // no :focus-visible: keep the dock whole
+  }
+}
+
+// The dock while the chrome is faded: is my mic live, and who is talking —
+// the two things a game in progress still needs. Nothing in it is a button
+// (any pointer movement brings the full dock back first).
+function DockPill({ snapshot, s }: { snapshot: RoomState; s: VoiceStoreState }) {
+  const rows = useVoiceRows(snapshot);
+  const isSpeaking = useSpeakingCheck();
+  const talkers = rows.filter(isSpeaking);
+  const [state, label] = s.listenOnly
+    ? (['listen', 'Listening only'] as const)
+    : micOff(s)
+      ? (['off', 'Microphone off'] as const)
+      : s.talkMode === 'ptt' && !s.pttHeld
+        ? (['wait', 'Push to talk'] as const)
+        : (['on', 'Microphone on'] as const);
+  return (
+    <>
+      <span
+        className={styles.pillMic}
+        data-state={state}
+        data-speaking={state === 'on' && s.talking ? 'true' : undefined}
+        role="img"
+        aria-label={label}
+      >
+        {state === 'listen' ? <HeadphonesIcon /> : state === 'off' ? <MicOffIcon /> : <MicIcon />}
+      </span>
+      {talkers.map((r) => (
+        <span
+          key={r.session}
+          className={styles.pillTalker}
+          data-testid="dock-talker"
+          role="img"
+          aria-label={`${r.you ? 'You' : r.label} speaking`}
+        >
+          <Avatar row={r} speaking />
+        </span>
+      ))}
+    </>
   );
 }
 

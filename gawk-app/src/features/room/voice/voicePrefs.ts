@@ -11,7 +11,6 @@
 //
 // R81's room voice UI (docs/82):
 //
-//   gawk:voice-pinned          1 — the voice panel is pinned beside the stage
 //   gawk:voice-hint-seen       1 — the "this room has voice chat" hint was
 //                              dismissed
 //   gawk:voice-talk-chosen     1 — the first join's "How do you want to
@@ -108,7 +107,6 @@ export function saveSpeakerVolume(name: string, volume: number): void {
   writeStored(VOLUME_PREFIX + name, String(Math.max(0, Math.min(MAX_SPEAKER_VOLUME, volume))));
 }
 
-const PINNED_KEY = 'gawk:voice-pinned';
 const HINT_SEEN_KEY = 'gawk:voice-hint-seen';
 const TALK_CHOSEN_KEY = 'gawk:voice-talk-chosen';
 
@@ -120,8 +118,6 @@ function saveFlag(key: string, on: boolean): void {
   writeStored(key, on ? '1' : null);
 }
 
-export const loadVoicePinned = (): boolean => loadFlag(PINNED_KEY);
-export const saveVoicePinned = (on: boolean): void => saveFlag(PINNED_KEY, on);
 export const loadVoiceHintSeen = (): boolean => loadFlag(HINT_SEEN_KEY);
 export const saveVoiceHintSeen = (): void => saveFlag(HINT_SEEN_KEY, true);
 export const loadTalkModeChosen = (): boolean => loadFlag(TALK_CHOSEN_KEY);

@@ -1319,7 +1319,7 @@ describe('the join card (D19, OD15)', () => {
     expect(card.getByRole('button', { name: 'Turn camera off' }).getAttribute('aria-pressed')).toBe('true');
     await waitFor(() => expect(cams).toHaveLength(1));
     // Closing the card releases the preview's camera.
-    fireEvent.click(screen.getByRole('button', { name: 'Close voice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close panel' }));
     await waitFor(() => expect(cams[0].stopped).toBe(1));
   });
 

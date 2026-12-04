@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import styles from './room.module.css';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
@@ -113,10 +113,9 @@ import { useRoomVoice } from './voice/useRoomVoice';
 import { RoomCameraProvider, useRoomCameraHost } from './camera/RoomCamera';
 import { CAMERA_TERMS_LEAD } from './camera/cameraCopy';
 import { TermsPromptModal } from '../broadcaster/PublishPrompts';
-import { VoiceButton, VoiceDock, VoiceInvite, VoicePanel, VoiceThumbBar } from './voice/VoicePanel';
+import { VoiceButton, VoiceDock, VoiceInvite, VoiceThumbBar } from './voice/VoicePanel';
 import { inVoice, useVoiceStore } from './voice/voiceStore';
-import { loadTalkModeChosen, loadVoiceHintSeen, loadVoicePinned, saveVoiceHintSeen, saveVoicePinned } from './voice/voicePrefs';
-import voiceStyles from './voice/voice.module.css';
+import { loadTalkModeChosen, loadVoiceHintSeen, saveVoiceHintSeen } from './voice/voicePrefs';
 import { enterStream, roomStreamKey } from '../pop/switch';
 import { CallBar } from './stage/CallBar';
 import { FaceMenu } from './stage/FaceMenu';
@@ -142,6 +141,7 @@ import stageStyles from './stage/stage.module.css';
 import { tileFace } from './stage/TileFace';
 import { useCallStage, useCameraAfterVoice } from './stage/useCallStage';
 import { useEdgeDrag } from './stage/useEdgeDrag';
+import { voiceFooterFit, type VoiceFooterFit } from './footerFit';
 
 // The viewer's idle period (ViewerScreen CONTROL_IDLE_MS): the dock fades
 // after the same 3 s.
@@ -611,49 +611,35 @@ export function RoomView({
   // The people-and-chat panel: open from the header, and it STAYS open until
   // closed — it is not chrome, it is a thing the participant asked to look
   // at, so it does not fade with the overlays. A bottom sheet on a phone (CSS).
-  const [panelOpen, setPanelOpenState] = useState(false);
-  // R81 (docs/82): voice has its own panel — a flyout under the header, or
-  // pinned into the same right-hand column. The column holds one panel at a
-  // time, so opening either closes the other (on a phone both are the one
-  // bottom sheet, with People | Voice tabs). Closing it never leaves voice.
-  const [voiceOpen, setVoiceOpenState] = useState(false);
-  const [voicePinned, setVoicePinnedState] = useState(loadVoicePinned);
-  const setPanelOpen = useCallback((open: boolean) => {
-    setPanelOpenState(open);
-    if (open) setVoiceOpenState(false);
-  }, []);
+  // P4 (docs/82): in a room with voice the panel holds it too — the voice
+  // section at its top, the people in voice on their rows. The header's
+  // Voice button, the invite chip, the dock and the call bar open it.
+  // Closing it never leaves voice.
+  const [panelOpen, setPanelOpen] = useState(false);
   const [hintSeen, setHintSeen] = useState(loadVoiceHintSeen);
-  const setVoiceOpen = useCallback((open: boolean) => {
-    setVoiceOpenState(open);
-    if (!open) return;
-    setPanelOpenState(false);
+  const openVoice = useCallback(() => {
+    setPanelOpen(true);
     // Opening voice is what the hint asked for.
     saveVoiceHintSeen();
     setHintSeen(true);
   }, []);
-  const setVoicePinned = useCallback((pinned: boolean) => {
-    saveVoicePinned(pinned);
-    setVoicePinnedState(pinned);
-  }, []);
-  // Esc closes the panel opened last, as on every screen (F9). A pinned
-  // voice panel is part of the layout, not an overlay, so Esc leaves it.
+  // Esc closes the panel opened last, as on every screen (F9).
   useEscape(panelOpen, () => setPanelOpen(false));
-  useEscape(voiceOpen && !voicePinned, () => setVoiceOpen(false));
   // The invite chip's ×: this visit only.
   const [inviteHidden, setInviteHidden] = useState(false);
   const hasVoice = roomHasVoice(snapshot);
   const voicePhase = useVoiceStore((s) => s.phase);
   const voiceRosterLen = useRoomStore((s) => s.voiceRoster?.length ?? null);
   const voiceAvailable = useRoomStore((s) => s.voiceAvailable);
-  const voiceShown = hasVoice && voiceOpen;
   // The right-hand column (or the phone sheet) is taken: the stage and the
-  // overlays give it room. An unpinned voice flyout floats over the stage.
-  const sideOpen = panelOpen || (voiceShown && (voicePinned || narrow));
+  // overlays give it room.
+  const sideOpen = panelOpen;
+  const togglePanel = () => (panelOpen ? setPanelOpen(false) : hasVoice ? openVoice() : setPanelOpen(true));
   // The one-time hint: a voice room where nobody is in voice yet (with
   // someone there, the invite chip says it instead). It fades with the
   // header rather than holding the chrome over the video (review round 1).
   const showVoiceHint =
-    hasVoice && joined && !hintSeen && !voiceOpen && voicePhase === 'idle' && voiceAvailable && voiceRosterLen === 0;
+    hasVoice && joined && !hintSeen && !panelOpen && voicePhase === 'idle' && voiceAvailable && voiceRosterLen === 0;
   const dismissVoiceHint = useCallback(() => {
     saveVoiceHintSeen();
     setHintSeen(true);
@@ -967,6 +953,48 @@ export function RoomView({
   // The call bar needs the stage's width too (callBarLifted).
   const stageSize = useElementSize(stageRef, fitOn || capable);
   const barLifted = capable && !narrow && callBarLifted(stageSize.width);
+
+  // Where the footer row's voice slot sits: centred, between the groups, or
+  // on its own row above (voiceFooterFit, measured here).
+  const footerRef = useRef<HTMLDivElement | null>(null);
+  const footerLeftRef = useRef<HTMLDivElement | null>(null);
+  const footerRightRef = useRef<HTMLDivElement | null>(null);
+  const footerVoiceRef = useRef<HTMLDivElement | null>(null);
+  const [voiceFit, setVoiceFit] = useState<VoiceFooterFit>('centre');
+  const voiceStacked = voiceFit === 'stacked';
+  const voiceSlotShown = chromeReady && !narrow && !capable && hasVoice && snapshot != null;
+  useLayoutEffect(() => {
+    const footer = footerRef.current;
+    const left = footerLeftRef.current;
+    const right = footerRightRef.current;
+    const slot = footerVoiceRef.current;
+    if (!voiceSlotShown || !footer || !left || !right || !slot) return;
+    const check = () => {
+      const cs = getComputedStyle(footer);
+      const gap = parseFloat(cs.columnGap) || 0;
+      const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const voiceW = slot.scrollWidth;
+      setVoiceFit(
+        voiceFooterFit({
+          left: left.scrollWidth,
+          right: right.scrollWidth,
+          voice: voiceW,
+          room: footer.clientWidth - pad - 2 * gap - voiceW,
+        }),
+      );
+    };
+    check();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(check);
+    for (const el of [footer, left, right, slot]) ro.observe(el);
+    // The slot's own box is out of flow while stacked: watch its children too.
+    const mo = new MutationObserver(check);
+    mo.observe(slot, { childList: true, subtree: true });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
+  }, [voiceSlotShown]);
   const aspects = shown.map(({ attachment: a }) => shapes[a.broadcastId] ?? DEFAULT_ASPECT);
   const aspectsKey = aspects.join(',');
   // D5 needs the previous result: kept in state and recomputed during render
@@ -1105,40 +1133,48 @@ export function RoomView({
     </>
   );
 
+  // P4 (docs/82): a voice-only room's voice is part of the room, not a bar
+  // over it. Not in voice and someone is: the invite chip; in voice: the
+  // dock. Both sit in the footer row on a wider screen (a room with cameras
+  // has the call bar instead, docs/93 OD16).
+  const voiceInvite =
+    !capable && hasVoice && snapshot && joined && !inviteHidden && !panelOpen && !inVoice(voicePhase) ? (
+      <VoiceInvite
+        snapshot={snapshot}
+        actions={voice.actions}
+        place={narrow ? 'stage' : 'footer'}
+        onHide={() => setInviteHidden(true)}
+        // A first join asks how to talk, in the panel.
+        onJoin={(listenOnly) => {
+          if (!listenOnly && !loadTalkModeChosen()) openVoice();
+        }}
+      />
+    ) : null;
+  const voiceSlot =
+    !narrow && !capable && hasVoice && snapshot ? (
+      <div
+        ref={footerVoiceRef}
+        className={styles.footerVoice}
+        data-stacked={voiceStacked ? 'true' : undefined}
+        data-testid="room-footer-voice"
+      >
+        {(joined || status === 'reconnecting') && (
+          <VoiceDock snapshot={snapshot} actions={voice.actions} onOpenPanel={openVoice} compact={!showChrome} />
+        )}
+        {voiceInvite && <span className={styles.footerFade}>{voiceInvite}</span>}
+      </div>
+    ) : null;
+
   const voiceButton =
     hasVoice && snapshot ? (
       <VoiceButton
         snapshot={snapshot}
-        open={voiceShown}
-        onToggle={() => setVoiceOpen(!voiceOpen)}
+        open={panelOpen}
+        onToggle={togglePanel}
         hint={showVoiceHint}
         onHintDone={dismissVoiceHint}
       />
     ) : null;
-  // On a phone the two panels are one bottom sheet: People | Voice tabs.
-  const sheetTabs =
-    narrow && hasVoice && snapshot ? (
-      <div className={voiceStyles.tabs} role="tablist" aria-label="Room panel">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={panelOpen}
-          className={voiceStyles.tab}
-          onClick={() => setPanelOpen(true)}
-        >
-          People · {snapshot.participants.length}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={voiceShown}
-          className={voiceStyles.tab}
-          onClick={() => setVoiceOpen(true)}
-        >
-          Voice · {voiceRosterLen ?? 0}
-        </button>
-      </div>
-    ) : undefined;
 
   // The sizes §5.5 names, for the stylesheet: the Focus thumbnails and the
   // gutter. A phone keeps its own, smaller strip.
@@ -1378,8 +1414,8 @@ export function RoomView({
         <CallBar
           actions={voice.actions}
           hasVoice={hasVoice}
-          onJoinVoice={() => setVoiceOpen(true)}
-          onOpenVoicePanel={() => setVoiceOpen(true)}
+          onJoinVoice={openVoice}
+          onOpenVoicePanel={openVoice}
           onShareScreen={canStartStreaming ? startStreaming : null}
           panel={sideOpen && !narrow}
           narrow={narrow}
@@ -1395,26 +1431,12 @@ export function RoomView({
           }
         />
       )}
-      {!capable &&
-        hasVoice &&
-        snapshot &&
-        (joined || status === 'reconnecting') &&
-        (narrow ? (
-          <VoiceThumbBar actions={voice.actions} raised={sideOpen} />
-        ) : (
-          <VoiceDock snapshot={snapshot} actions={voice.actions} onOpenPanel={() => setVoiceOpen(true)} />
-        ))}
-      {!capable && hasVoice && snapshot && joined && !inviteHidden && !voiceOpen && !sideOpen && !inVoice(voicePhase) && (
-        <VoiceInvite
-          snapshot={snapshot}
-          actions={voice.actions}
-          onHide={() => setInviteHidden(true)}
-          // A first join asks how to talk, in the panel.
-          onJoin={(listenOnly) => {
-            if (!listenOnly && !loadTalkModeChosen()) setVoiceOpen(true);
-          }}
-        />
+      {/* A phone keeps the thumb bar over the stage; on a wider screen
+          voice is in the footer row (voiceSlot). */}
+      {narrow && !capable && hasVoice && (joined || status === 'reconnecting') && (
+        <VoiceThumbBar actions={voice.actions} raised={sideOpen} />
       )}
+      {narrow && voiceInvite}
 
       {!capable && toastEl}
 
@@ -1424,7 +1446,7 @@ export function RoomView({
           streaming,
           watching,
           panelOpen,
-          togglePanel: () => setPanelOpen(!panelOpen),
+          togglePanel,
           sideOpen,
           voiceButton,
           copyLink,
@@ -1451,7 +1473,7 @@ export function RoomView({
           <IconButton
             label={panelOpen ? 'Hide people and chat' : 'People and chat'}
             aria-pressed={panelOpen}
-            onClick={() => setPanelOpen(!panelOpen)}
+            onClick={togglePanel}
           >
             <PeopleIcon />
           </IconButton>
@@ -1465,9 +1487,13 @@ export function RoomView({
         data-panel={sideOpen ? 'true' : 'false'}
         // The What to show popover opens over the voice dock's band.
         data-raised={visOpen ? 'true' : undefined}
+        // Voice in the row with room to spare: the footer centres it
+        // (room.module.css); otherwise it sits evenly between the groups.
+        data-voice={voiceSlot && voiceFit === 'centre' ? 'centre' : undefined}
         data-testid="room-footer"
+        ref={footerRef}
       >
-        <div className={styles.footerLeft}>
+        <div ref={footerLeftRef} className={styles.footerLeft}>
           {/* Dimmed under None: the layout is kept, nothing is laid out
               (picking one leaves None, D8). */}
           <div
@@ -1542,7 +1568,8 @@ export function RoomView({
             </span>
           </button>
         </div>
-        <div className={styles.footerRight}>
+        {voiceSlot}
+        <div ref={footerRightRef} className={styles.footerRight}>
           <VolumeControl
             className={styles.master}
             compact={narrow}
@@ -1607,26 +1634,20 @@ export function RoomView({
             ownBroadcastId={own?.broadcastId ?? null}
             onStartStreaming={canStartStreaming ? startStreaming : null}
             desktopAction={canStartStreaming ? desktopAction : null}
-            tabs={sheetTabs}
+            voice={
+              hasVoice
+                ? {
+                    actions: voice.actions,
+                    joinCard: capable
+                      ? (onTalkModeChosen) => (
+                          <JoinCard actions={voice.actions} onCameraAfterJoin={armCameraAfterVoice} onTalkModeChosen={onTalkModeChosen} />
+                        )
+                      : undefined,
+                  }
+                : undefined
+            }
           />
         </div>
-      )}
-      {voiceShown && snapshot && (
-        <VoicePanel
-          snapshot={snapshot}
-          actions={voice.actions}
-          layout={narrow ? 'sheet' : voicePinned ? 'pinned' : 'flyout'}
-          onClose={() => setVoiceOpen(false)}
-          onPinnedChange={setVoicePinned}
-          tabs={sheetTabs}
-          joinCard={
-            capable
-              ? (onTalkModeChosen) => (
-                  <JoinCard actions={voice.actions} onCameraAfterJoin={armCameraAfterVoice} onTalkModeChosen={onTalkModeChosen} />
-                )
-              : undefined
-          }
-        />
       )}
       {faceMenu && faceMenuPerson && (
         <FaceMenu

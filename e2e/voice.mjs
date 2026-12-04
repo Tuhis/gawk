@@ -349,7 +349,8 @@ async function newParticipant(browser, nick, certHash) {
 
 async function openRoom(p, code) {
   await p.page.goto(`${APP_URL}#/room/${code}`);
-  // R81 (docs/82 D1): voice has its own panel, opened from the header.
+  // P4 (docs/82): the header's Voice button opens the room panel, whose
+  // voice section is voice-panel.
   await p.page.getByRole('button', { name: /^Voice(:|$)/ }).click();
   await p.page.getByTestId('voice-panel').waitFor({ timeout: 20_000 });
 }
@@ -710,7 +711,7 @@ async function main() {
       );
       await admin('admin-mute-native', ['-mute', 'native']);
       await pollFor(
-        async () => (await viewer.page.getByTestId('voice-panel').getByLabel('Muted by the server').count()) > 0,
+        async () => (await viewer.page.getByTestId('room-panel').getByLabel('Muted by the server').count()) > 0,
         15_000,
         200,
         'the native user’s server mute to reach the roster through the surviving pod',
