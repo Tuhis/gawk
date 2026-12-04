@@ -24,7 +24,10 @@ export function CodeChip({ code, room = false, copyLabel, copied, onCopy }: Code
       type="button"
       className={styles.code}
       title={room ? 'Room code' : 'Stream code'}
-      aria-label={copied ? 'Copied' : copyLabel}
+      // The label replaces the button's content as its name, so it carries
+      // what the chip shows: a streamer in a room has two side by side
+      // (review, #919), and the visible text belongs in the name.
+      aria-label={copied ? 'Copied' : `${copyLabel}: ${room ? 'Room ' : ''}${code}`}
       onClick={onCopy}
       data-testid={room ? 'room-code' : 'stream-code'}
     >

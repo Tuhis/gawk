@@ -232,7 +232,9 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     expect(screen.getByTestId('room-pill').textContent).toContain('RM2CD3');
     expect(screen.getByTestId('room-pill').textContent).toContain('1 streaming');
     // The room pill copies like the stream's own code chip beside it.
-    expect(within(screen.getByTestId('room-pill')).getByRole('button', { name: 'Copy link' })).toBeTruthy();
+    expect(within(screen.getByTestId('room-pill')).getByRole('button', { name: 'Copy link: Room RM2CD3' })).toBeTruthy();
+    // …and its name says which: the stream chip beside it copies another link.
+    expect(screen.getByRole('button', { name: /^Copy link: [A-Z0-9]{6}$/ })).toBeTruthy();
     // The broadcaster minted the room, so the topbar says whose it is.
     expect(screen.getByRole('button', { name: 'Creator' })).toBeTruthy();
     // Top says what it is, bottom is what you do: the people toggle stays

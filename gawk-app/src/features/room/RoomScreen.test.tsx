@@ -1047,7 +1047,7 @@ describe('RoomScreen people-and-chat panel', () => {
     await joinAs();
     // One copy control in the header, and it is the chip showing the code
     // (the separate copy-link icon beside the panel toggle is gone).
-    const chip = screen.getByRole('button', { name: 'Copy link' });
+    const chip = screen.getByRole('button', { name: /^Copy link: Room / });
     expect(chip.textContent).toContain('AB2CD3');
     expect(chip.getAttribute('title')).toBe('Room code');
     fireEvent.click(chip);
@@ -1066,7 +1066,7 @@ describe('RoomScreen people-and-chat panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Join as a guest' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     act(() => roomSessions[0].cbs.onState(state({ flags: ROOM_STATE_FLAG_ATTACH_OK, code: 'devroom' })));
-    const chip = screen.getByRole('button', { name: 'Copy link' });
+    const chip = screen.getByRole('button', { name: /^Copy link: Room / });
     expect(chip.textContent).toContain('devroom');
     fireEvent.click(chip);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/#\/room\/devroom$/)));

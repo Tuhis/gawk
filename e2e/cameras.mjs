@@ -322,7 +322,7 @@ async function assertLiftedBarIsClear(p) {
   try {
     await pollFor(async () => (await p.page.locator('[data-bar="lifted"]').count()) === 1, 5_000, 100, 'the call bar to lift at 900 px');
     await wake(p);
-    await p.page.getByRole('button', { name: 'Copy link', exact: true }).click();
+    await p.page.getByRole('button', { name: /^Copy link: Room / }).click();
     await p.page.getByText('Room link copied').waitFor({ state: 'visible', timeout: 5_000 });
     const hits = await p.page.evaluate(() => {
       const box = (el) => el.getBoundingClientRect();
