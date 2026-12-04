@@ -133,7 +133,7 @@ describe('ViewerScreen states', () => {
     await waitFor(() => expect(sessions).toHaveLength(1));
     act(() => sessions[0].cbs.onConnected());
     act(() => sessions[0].cbs.onEnded('normal'));
-    expect(screen.getByText('Broadcast ended')).toBeTruthy();
+    expect(screen.getByText('Stream ended')).toBeTruthy();
     expect(screen.getByText('The stream is over.')).toBeTruthy();
   });
 
@@ -145,7 +145,7 @@ describe('ViewerScreen states', () => {
     await waitFor(() => expect(sessions).toHaveLength(1));
     act(() => sessions[0].cbs.onConnected());
     act(() => sessions[0].cbs.onEnded('moderated'));
-    expect(screen.getByText('This broadcast was ended by a moderator.')).toBeTruthy();
+    expect(screen.getByText('A moderator ended this stream.')).toBeTruthy();
     expect(screen.queryByText('The stream is over.')).toBeNull();
   });
 
@@ -160,10 +160,10 @@ describe('ViewerScreen states', () => {
     expect(canvas.style.visibility).toBe('');
 
     act(() => sessions[0].cbs.onStopped());
-    expect(screen.getByText('Broadcast ended')).toBeTruthy();
+    expect(screen.getByText('Stream ended')).toBeTruthy();
     expect(
       screen.getByText(
-        'The broadcaster stopped. Keep this page open and the stream comes back if they start again on this code.',
+        'The streamer stopped. Keep this page open and the stream comes back if they start again on this code.',
       ),
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Home' })).toBeTruthy();
@@ -171,7 +171,7 @@ describe('ViewerScreen states', () => {
     expect(canvas.style.visibility).toBe('hidden');
 
     act(() => sessions[0].cbs.onConnected());
-    expect(screen.queryByText('Broadcast ended')).toBeNull();
+    expect(screen.queryByText('Stream ended')).toBeNull();
     expect(screen.getByText('LIVE')).toBeTruthy();
     // The old frame stays hidden until the restarted stream has drawn its own.
     expect(canvas.style.visibility).toBe('hidden');
@@ -304,9 +304,9 @@ describe('ViewerScreen states', () => {
     const labels = within(bar)
       .getAllByRole('button')
       .map((b) => b.getAttribute('aria-label'));
-    expect(labels.slice(-4)).toEqual(['Show stats', 'More options', 'Fullscreen', 'Leave stream']);
+    expect(labels.slice(-4)).toEqual(['Show stats', 'More options', 'Fullscreen', 'Leave']);
     // P2: the exit is red, the same way on every stage view.
-    expect(within(bar).getByRole('button', { name: 'Leave stream' }).classList.contains(iconStyles.danger)).toBe(true);
+    expect(within(bar).getByRole('button', { name: 'Leave' }).classList.contains(iconStyles.danger)).toBe(true);
     expect(within(bar).getByRole('button', { name: 'Fullscreen' }).classList.contains(iconStyles.danger)).toBe(false);
   });
 
@@ -354,15 +354,15 @@ describe('ViewerScreen playout modes', () => {
     render(<ViewerScreen broadcastId="AB2CD3" />);
     await waitFor(() => expect(sessions).toHaveLength(1));
     openMenu();
-    fireEvent.click(screen.getByText('Playback settings…'));
-    expect(screen.getByRole('dialog', { name: 'Playback' })).toBeTruthy();
+    fireEvent.click(screen.getByText('Settings…'));
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByRole('dialog', { name: 'Playback' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
     openMenu();
-    fireEvent.click(screen.getByText('Playback settings…'));
+    fireEvent.click(screen.getByText('Settings…'));
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.queryByRole('dialog', { name: 'Playback' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
   });
 
   // Pacing is a property of the preset, reached from the control-bar pill.
@@ -597,7 +597,7 @@ describe('ViewerScreen menu button (touch reachability)', () => {
 
     expect(screen.getByRole('menu')).toBeTruthy();
     expect(screen.getByText('Copy link')).toBeTruthy();
-    expect(screen.getByText('Playback settings…')).toBeTruthy();
+    expect(screen.getByText('Settings…')).toBeTruthy();
   });
 
   // The menu is actions-only. This is the assertion that stops a new tuning

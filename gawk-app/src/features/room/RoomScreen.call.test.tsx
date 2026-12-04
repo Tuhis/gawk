@@ -1155,7 +1155,7 @@ describe('what sits around the call bar (CM8)', () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     await join();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy room link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
     const toast = await waitFor(() => screen.getByText(/Room link copied/));
     const above = screen.getByTestId('call-bar-above');
     expect(above.contains(toast)).toBe(true);
@@ -1171,7 +1171,7 @@ describe('what sits around the call bar (CM8)', () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     await join({ state: { caps: 0 }, voice: false });
-    fireEvent.click(screen.getByRole('button', { name: 'Copy room link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
     await waitFor(() => screen.getByText(/Room link copied/));
     expect(screen.queryByTestId('call-bar-above')).toBeNull();
   });

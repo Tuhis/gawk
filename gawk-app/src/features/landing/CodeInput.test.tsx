@@ -14,7 +14,7 @@ describe('CodeInput', () => {
   it('sanitizes and uppercases pasted/typed input', () => {
     const onChange = vi.fn();
     render(<CodeInput value="" onChange={onChange} />);
-    fireEvent.change(screen.getByLabelText('Broadcast code'), { target: { value: 'ab2cd3' } });
+    fireEvent.change(screen.getByLabelText('Join code'), { target: { value: 'ab2cd3' } });
     expect(onChange).toHaveBeenCalledWith('AB2CD3');
   });
 
@@ -22,21 +22,21 @@ describe('CodeInput', () => {
     const onChange = vi.fn();
     render(<CodeInput value="" onChange={onChange} />);
     // Of "A1!KO0", only A and K survive (1, !, O, 0 are all excluded).
-    fireEvent.change(screen.getByLabelText('Broadcast code'), { target: { value: 'A1!KO0' } });
+    fireEvent.change(screen.getByLabelText('Join code'), { target: { value: 'A1!KO0' } });
     expect(onChange).toHaveBeenCalledWith('AK');
   });
 
   it('caps at 6 characters', () => {
     const onChange = vi.fn();
     render(<CodeInput value="" onChange={onChange} />);
-    fireEvent.change(screen.getByLabelText('Broadcast code'), { target: { value: 'AB2CD3XY' } });
+    fireEvent.change(screen.getByLabelText('Join code'), { target: { value: 'AB2CD3XY' } });
     expect(onChange).toHaveBeenCalledWith('AB2CD3');
   });
 
   it('fires onComplete only when 6 valid chars are present', () => {
     const onComplete = vi.fn();
     const { rerender } = render(<CodeInput value="" onChange={() => {}} onComplete={onComplete} />);
-    const input = screen.getByLabelText('Broadcast code');
+    const input = screen.getByLabelText('Join code');
 
     fireEvent.change(input, { target: { value: 'AB2CD' } }); // 5 chars
     expect(onComplete).not.toHaveBeenCalled();
@@ -61,7 +61,7 @@ describe('CodeInput', () => {
   it('fires onEnter when Enter is pressed', () => {
     const onEnter = vi.fn();
     render(<CodeInput value="AB2CD3" onChange={() => {}} onEnter={onEnter} />);
-    fireEvent.keyDown(screen.getByLabelText('Broadcast code'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('Join code'), { key: 'Enter' });
     expect(onEnter).toHaveBeenCalled();
   });
 });

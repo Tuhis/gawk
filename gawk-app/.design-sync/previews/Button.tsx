@@ -20,7 +20,7 @@ const canvas: React.CSSProperties = {
 export const Variants = () => (
   <div style={canvas}>
     <Button variant="primary">Go live</Button>
-    <Button variant="secondary">Copy join link</Button>
+    <Button variant="secondary">Copy link</Button>
     <Button variant="ghost">Cancel</Button>
     <Button variant="danger">End broadcast</Button>
   </div>
@@ -30,7 +30,7 @@ export const Variants = () => (
 export const Disabled = () => (
   <div style={canvas}>
     <Button variant="primary" disabled>Go live</Button>
-    <Button variant="secondary" disabled>Copy join link</Button>
+    <Button variant="secondary" disabled>Copy link</Button>
     <Button variant="ghost" disabled>Cancel</Button>
     <Button variant="danger" disabled>End broadcast</Button>
   </div>

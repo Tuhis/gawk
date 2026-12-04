@@ -24,7 +24,7 @@ export function CodeInput({
   onEnter,
   length = BROADCAST_ID_LENGTH,
   autoFocus,
-  ariaLabel = 'Broadcast code',
+  ariaLabel = 'Join code',
 }: Props) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const activeIndex = Math.min(value.length, length - 1);

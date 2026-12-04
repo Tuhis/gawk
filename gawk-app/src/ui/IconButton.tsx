@@ -5,7 +5,7 @@ interface Props extends ButtonHTMLAttributes<HTMLButtonElement> {
   // Required: icon-only buttons must carry an accessible name.
   label: string;
   children: ReactNode;
-  // 'danger' is for the exits (Leave stream, Leave room, Stop broadcast): red
+  // 'danger' is for the exits (Leave, Stop streaming): red
   // at rest and on hover. Use it rather than a screen-level colour override,
   // which ties `.iconBtn` on specificity and loses to stylesheet order (F6).
   tone?: 'danger';

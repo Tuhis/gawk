@@ -308,7 +308,7 @@ async function createRoom(p, { cameras, own }) {
 
 async function joinRoom(p, code) {
   await p.page.goto(`${APP_URL}/#/room/${code}`);
-  await p.page.getByRole('button', { name: 'Leave room' }).waitFor({ state: 'attached', timeout: 20_000 });
+  await p.page.getByRole('button', { name: 'Leave', exact: true }).waitFor({ state: 'attached', timeout: 20_000 });
 }
 
 // On a window too narrow for the footer to hold the call bar, the bar sits
@@ -322,7 +322,7 @@ async function assertLiftedBarIsClear(p) {
   try {
     await pollFor(async () => (await p.page.locator('[data-bar="lifted"]').count()) === 1, 5_000, 100, 'the call bar to lift at 900 px');
     await wake(p);
-    await p.page.getByRole('button', { name: 'Copy room link' }).click();
+    await p.page.getByRole('button', { name: 'Copy link', exact: true }).click();
     await p.page.getByText('Room link copied').waitFor({ state: 'visible', timeout: 5_000 });
     const hits = await p.page.evaluate(() => {
       const box = (el) => el.getBoundingClientRect();
@@ -347,7 +347,7 @@ async function assertLiftedBarIsClear(p) {
 }
 
 async function leaveRoom(p) {
-  await press(p, 'Leave room');
+  await press(p, 'Leave');
 }
 
 // --- main ---------------------------------------------------------------

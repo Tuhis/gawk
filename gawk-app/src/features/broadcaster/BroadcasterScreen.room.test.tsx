@@ -232,20 +232,20 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     expect(screen.getByTestId('room-pill').textContent).toContain('RM2CD3');
     expect(screen.getByTestId('room-pill').textContent).toContain('1 streaming');
     // The room pill copies like the stream's own code chip beside it.
-    expect(within(screen.getByTestId('room-pill')).getByRole('button', { name: 'Copy room link' })).toBeTruthy();
+    expect(within(screen.getByTestId('room-pill')).getByRole('button', { name: 'Copy link' })).toBeTruthy();
     // The broadcaster minted the room, so the topbar says whose it is.
     expect(screen.getByRole('button', { name: 'Creator' })).toBeTruthy();
     // Top says what it is, bottom is what you do: the people toggle stays
     // with the room's identity at the top, and the actions join the room's
     // footer — fullscreen and both exits beside each other at its right.
     const footer = within(screen.getByTestId('room-footer'));
-    for (const name of ['Stop broadcast', 'Settings', 'Show stats', 'Fullscreen', 'Leave room']) {
+    for (const name of ['Stop streaming', 'Settings', 'Show stats', 'Fullscreen', 'Leave']) {
       expect(footer.getByRole('button', { name })).toBeTruthy();
     }
     expect(footer.queryByRole('button', { name: 'People and chat' })).toBeNull();
     expect(screen.getByRole('button', { name: 'People and chat' })).toBeTruthy();
     const footerButtons = footer.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
-    expect(footerButtons.slice(-3)).toEqual(['Fullscreen', 'Stop broadcast', 'Leave room']);
+    expect(footerButtons.slice(-3)).toEqual(['Fullscreen', 'Stop streaming', 'Leave']);
     const ownTile = screen.getByTestId('room-tile');
     expect(ownTile.getAttribute('data-own')).toBe('true');
     expect(screen.getByTestId('own-preview')).toBeTruthy();
@@ -278,7 +278,7 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
 
     // Leave: the stream comes out of the room, then back on the live page,
     // broadcast untouched, room session stopped.
-    fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
     expect(room.sent).toContainEqual({ kind: 'detach', broadcastId: 'AB2CD3' });
     act(() =>
       room.cbs.onEvent({
@@ -337,7 +337,7 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     act(() => room.cbs.onState({ ...mintedState(), creatorToken: new Uint8Array(16).fill(0xab) }));
     expect(screen.getByTestId('room-tile')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: /stop broadcast/i }));
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy());
     expect(screen.queryByText('LIVE')).toBeNull();
     expect(screen.queryByTestId('room-tile')).toBeNull();
@@ -390,9 +390,9 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
   it('the topbar drops LIVE while the stop is in flight', async () => {
     await goLive();
     created[0].stop = () => new Promise<void>(() => {});
-    fireEvent.click(screen.getByRole('button', { name: /stop broadcast/i }));
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
     await waitFor(() => expect(screen.queryByText('LIVE')).toBeNull());
-    expect(screen.getByRole('button', { name: /stop broadcast/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /stop streaming/i })).toBeTruthy();
   });
 
   it('one field takes a bare code; there is no attach-secret field (the room view asks for it)', async () => {
@@ -508,7 +508,7 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     // The nickname rode along: no prompt, dialed with it, and the tile label
     // defaults to it.
     expect(room.opts.nickname).toBe('roomie');
-    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
     expect(screen.getByText('Joining the room…')).toBeTruthy();
     act(() =>
       room.cbs.onState({ ...mintedState('roomie'), attachments: [{ broadcastId: 'AB2CD3', label: 'roomie', live: true, viewerCount: 0 }] }),
@@ -546,7 +546,7 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     render(<BroadcasterScreen linkNickname="mumble-name" />);
     fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
-    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
     expect(roomSessions[0].opts.nickname).toBe('tuhis');
     expect(localStorage.getItem('gawk:nickname')).toBe('tuhis');
   });
@@ -562,9 +562,9 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     render(<BroadcasterScreen linkNickname="mumble-name" />);
     fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
     // The room view opens, but asks before dialing: the name came from a link.
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Nickname' })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Your name' })).toBeTruthy());
     expect(roomSessions).toHaveLength(0);
-    expect((screen.getByRole('textbox', { name: 'Nickname' }) as HTMLInputElement).value).toBe('mumble-name');
+    expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('mumble-name');
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.nickname).toBe('mumble-name');
@@ -610,7 +610,7 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     );
     expect(room.sent).toContainEqual({ kind: 'attach', broadcastId: 'AB2CD3', resumeTokenHex: TOKEN, label: 'roomie' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
     expect(room.sent).toContainEqual({ kind: 'detach', broadcastId: 'AB2CD3' });
     // The relay confirms the removal; only then does the session close.
     act(() =>
@@ -640,7 +640,7 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.target).toEqual({ kind: 'join', code: 'devroom' });
     expect(roomSessions[0].opts.nickname).toBe('');
-    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
   });
 
   it('a join before the stream starts is deferred, shown on the card, and fires when live', async () => {
@@ -671,7 +671,7 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     // Go live once (token delivered), then stop: the old latch must not
     // vouch for the next session.
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: /stop broadcast/i }));
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy());
     // A join chosen while stopped is pending.
     fireEvent.click(screen.getByRole('button', { name: 'Room' }));

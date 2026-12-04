@@ -180,15 +180,15 @@ afterEach(cleanup);
 describe('RoomScreen nickname prompt (D10)', () => {
   it('asks before dialing on the first join, remembers the answer, and dials with it', async () => {
     render(<RoomScreen code="AB2CD3" />);
-    expect(screen.getByRole('dialog', { name: 'Nickname' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Your name' })).toBeTruthy();
     expect(roomSessions).toHaveLength(0);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Nickname' }), { target: { value: '  tuhis ' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: '  tuhis ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.nickname).toBe('tuhis');
     expect(roomSessions[0].opts.target).toEqual({ kind: 'join', code: 'AB2CD3' });
     expect(localStorage.getItem('gawk:nickname')).toBe('tuhis');
-    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
   });
 
   it('"join as a guest" dials with an empty nickname and remembers nothing', async () => {
@@ -202,7 +202,7 @@ describe('RoomScreen nickname prompt (D10)', () => {
   it('a remembered nickname skips the prompt and a stashed grant rides the dial', async () => {
     sessionStorage.setItem('gawk:room-grant:ab2cd3', JSON.stringify({ kind: 'creator', tokenHex: 'a'.repeat(32) }));
     await joinAs();
-    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
     expect(roomSessions[0].opts.grant).toEqual({ kind: 'creator', tokenHex: 'a'.repeat(32) });
   });
 
@@ -213,7 +213,7 @@ describe('RoomScreen nickname prompt (D10)', () => {
   it('a remembered nickname wins over a link nickname and asks nothing', async () => {
     localStorage.setItem('gawk:nickname', 'old');
     render(<RoomScreen code="AB2CD3" linkNickname="mumble-name" />);
-    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.nickname).toBe('old');
     expect(localStorage.getItem('gawk:nickname')).toBe('old');
@@ -221,9 +221,9 @@ describe('RoomScreen nickname prompt (D10)', () => {
 
   it('with nothing remembered, a link nickname prefills the prompt and is remembered once confirmed', async () => {
     render(<RoomScreen code="AB2CD3" linkNickname="mumble-name" />);
-    expect(screen.getByRole('dialog', { name: 'Nickname' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Your name' })).toBeTruthy();
     expect(roomSessions).toHaveLength(0);
-    expect((screen.getByRole('textbox', { name: 'Nickname' }) as HTMLInputElement).value).toBe('mumble-name');
+    expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('mumble-name');
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.nickname).toBe('mumble-name');
@@ -240,7 +240,7 @@ describe('RoomScreen nickname prompt (D10)', () => {
     useRoomStore.getState().reset();
 
     render(<RoomScreen code="AB2CD3" linkNickname="mumble-name" />);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Nickname' }), { target: { value: 'edited' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'edited' } });
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() => expect(roomSessions).toHaveLength(2));
     expect(roomSessions[1].opts.nickname).toBe('edited');
@@ -249,7 +249,7 @@ describe('RoomScreen nickname prompt (D10)', () => {
 
   it('a handed-in nickname (the hop from a room) wins over a link nickname and asks nothing', async () => {
     render(<RoomView target={{ kind: 'join', code: 'AB2CD3' }} presetNickname="handed" linkNickname="mumble-name" />);
-    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.nickname).toBe('handed');
   });
@@ -287,8 +287,8 @@ describe('RoomScreen modes', () => {
     expect(header.getByRole('button', { name: 'People and chat' })).toBeTruthy();
     expect(header.queryByRole('button', { name: 'Fullscreen' })).toBeNull();
     const labels = footer.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
-    expect(labels.slice(-3)).toEqual(['More options', 'Fullscreen', 'Leave room']);
-    expect(footer.getByRole('button', { name: 'Leave room' }).classList.contains(iconStyles.danger)).toBe(true);
+    expect(labels.slice(-3)).toEqual(['More options', 'Fullscreen', 'Leave']);
+    expect(footer.getByRole('button', { name: 'Leave' }).classList.contains(iconStyles.danger)).toBe(true);
   });
 
   // docs/76 item 35: a wall tile past the PoP's budget is refused with 4012
@@ -345,8 +345,8 @@ describe('RoomScreen modes', () => {
 
     // While a text field has focus the keys are typing, not commands.
     fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit nickname' }));
-    const input = screen.getByRole('textbox', { name: 'New nickname' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit name' }));
+    const input = screen.getByRole('textbox', { name: 'New name' });
     fireEvent.keyDown(input, { key: '2' });
     expect(screen.getAllByTestId('room-tile').map((t) => t.getAttribute('data-variant'))).toEqual(['grid', 'grid', 'grid']);
   });
@@ -612,8 +612,8 @@ describe('RoomScreen What to show', () => {
     await joinAs();
     openWhatToShow();
     fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit nickname' }));
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'New nickname' }), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit name' }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'New name' }), { key: 'Escape' });
     expect(screen.getByRole('dialog', { name: 'What to show' })).toBeTruthy();
   });
 
@@ -1047,7 +1047,7 @@ describe('RoomScreen people-and-chat panel', () => {
     await joinAs();
     // One copy control in the header, and it is the chip showing the code
     // (the separate copy-link icon beside the panel toggle is gone).
-    const chip = screen.getByRole('button', { name: 'Copy room link' });
+    const chip = screen.getByRole('button', { name: 'Copy link' });
     expect(chip.textContent).toContain('AB2CD3');
     expect(chip.getAttribute('title')).toBe('Room code');
     fireEvent.click(chip);
@@ -1066,7 +1066,7 @@ describe('RoomScreen people-and-chat panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Join as a guest' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     act(() => roomSessions[0].cbs.onState(state({ flags: ROOM_STATE_FLAG_ATTACH_OK, code: 'devroom' })));
-    const chip = screen.getByRole('button', { name: 'Copy room link' });
+    const chip = screen.getByRole('button', { name: 'Copy link' });
     expect(chip.textContent).toContain('devroom');
     fireEvent.click(chip);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/#\/room\/devroom$/)));
@@ -1140,8 +1140,8 @@ describe('RoomScreen people-and-chat panel', () => {
   it('editing the nickname sends SetNickname and remembers it', async () => {
     const room = await joinAs();
     fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit nickname' }));
-    fireEvent.change(screen.getByLabelText('New nickname'), { target: { value: 'renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit name' }));
+    fireEvent.change(screen.getByLabelText('New name'), { target: { value: 'renamed' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(room.sent).toContainEqual({ kind: 'nick', nickname: 'renamed' });
     expect(localStorage.getItem('gawk:nickname')).toBe('renamed');
@@ -1181,8 +1181,8 @@ describe('RoomScreen people-and-chat panel', () => {
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     act(() => roomSessions[0].cbs.onState(state({ attachments: [] })));
     fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit nickname' }));
-    fireEvent.change(screen.getByLabelText('New nickname'), { target: { value: 'named' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit name' }));
+    fireEvent.change(screen.getByLabelText('New name'), { target: { value: 'named' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Start streaming here' })[0]);
     expect(JSON.parse(sessionStorage.getItem('gawk:room-return') ?? 'null')).toEqual({ code: 'AB2CD3', nickname: 'named', source: 'room' });
@@ -1193,8 +1193,8 @@ describe('RoomScreen people-and-chat panel', () => {
     render(<RoomScreen code="AB2CD3" />);
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     fireEvent.contextMenu(document.querySelector('[data-status]')!);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Change nickname…' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Nickname' }), { target: { value: 'new' } });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Change name…' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'new' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(roomSessions[0].sent).toContainEqual({ kind: 'nick', nickname: 'new' });
   });
@@ -1202,13 +1202,13 @@ describe('RoomScreen people-and-chat panel', () => {
   it('presetNickname skips the prompt: a string dials with it, null joins as a guest', async () => {
     const target = { kind: 'join', code: 'AB2CD3' } as const;
     const { unmount } = render(<RoomView target={target} presetNickname="handed" />);
-    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.nickname).toBe('handed');
     unmount();
     useRoomStore.getState().reset();
     render(<RoomView target={target} presetNickname={null} />);
-    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
     await waitFor(() => expect(roomSessions).toHaveLength(2));
     expect(roomSessions[1].opts.nickname).toBe('');
   });
@@ -1338,7 +1338,7 @@ describe('RoomScreen relay states', () => {
 
   it('leave goes home and stops the control session', async () => {
     const room = await joinAs();
-    fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
     expect(window.location.hash).toBe('#/');
     // A viewer brought no stream, so there is nothing to detach.
     expect(room.sent).not.toContainEqual(expect.objectContaining({ kind: 'detach' }));
@@ -1438,8 +1438,8 @@ describe('RoomView with an own broadcast (RM5)', () => {
 
     // A rename from the menu re-labels the stream at once...
     fireEvent.contextMenu(document.querySelector('[data-status]')!);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Change nickname…' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Nickname' }), { target: { value: 'renamed' } });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Change name…' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'renamed' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(room.sent).toContainEqual({ kind: 'nick', nickname: 'renamed' });
     // ...and once more when the relay's answer differs from what we asked.
@@ -1479,11 +1479,11 @@ describe('RoomView with an own broadcast (RM5)', () => {
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     const room = roomSessions[0];
     act(() => room.cbs.onState(state()));
-    fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
     expect(room.sent).toContainEqual({ kind: 'detach', broadcastId: 'AAAAAA' });
     expect(onLeave).not.toHaveBeenCalled();
     // A second click while waiting sends nothing more.
-    fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
     expect(room.sent.filter((c) => (c as { kind: string }).kind === 'detach')).toHaveLength(1);
     act(() =>
       room.cbs.onEvent({
@@ -1506,7 +1506,7 @@ describe('RoomView with an own broadcast (RM5)', () => {
     try {
       // The More menu's Leave room is the same leave.
       fireEvent.click(screen.getByRole('button', { name: 'More options' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Leave room' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Leave' }));
       expect(room.sent).toContainEqual({ kind: 'detach', broadcastId: 'AAAAAA' });
       act(() => vi.advanceTimersByTime(LEAVE_DETACH_TIMEOUT_MS / 2));
       // The broadcaster page re-renders all the time (its stats) with a fresh
@@ -1527,7 +1527,7 @@ describe('RoomView with an own broadcast (RM5)', () => {
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     const room = roomSessions[0];
     act(() => room.cbs.onState(state({ attachments: state().attachments.filter((a) => a.broadcastId !== 'AAAAAA') })));
-    fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
     expect(onLeave).toHaveBeenCalledTimes(1);
     expect(room.sent).not.toContainEqual({ kind: 'detach', broadcastId: 'AAAAAA' });
   });
@@ -1914,7 +1914,7 @@ describe('RoomScreen tile stats', () => {
     expect(statsDialog()).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'More options' }));
     expect(screen.queryByRole('menuitem', { name: 'Stats' })).toBeNull();
-    expect(screen.getByRole('menuitem', { name: 'Leave room' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Leave' })).toBeTruthy();
   });
 
   it('closes when its tile is hidden (docs/90 D13)', async () => {
@@ -2012,7 +2012,8 @@ describe('RoomScreen error chrome', () => {
     const s = await joinAs();
     act(() => s.cbs.onEnded(null));
     expect(screen.getByRole('button', { name: 'Home' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Leave' })).toBeNull();
+    // The card's own button says Home (the header's Leave stays).
+    expect(screen.queryAllByRole('button', { name: 'Leave' }).filter((b) => b.textContent === 'Leave')).toHaveLength(0);
   });
 
   // PR #905 review: inside the broadcaster (onLeave set) with no stream of
@@ -2025,7 +2026,8 @@ describe('RoomScreen error chrome', () => {
     act(() => roomSessions[0].cbs.onState(state()));
     act(() => roomSessions[0].cbs.onEnded(null));
     expect(screen.queryByRole('button', { name: 'Home' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    // The card's Leave (the header has one too, named the same: P5).
+    fireEvent.click(screen.getAllByRole('button', { name: 'Leave' }).find((b) => b.textContent === 'Leave')!);
     expect(onLeave).toHaveBeenCalledOnce();
   });
 });
@@ -2037,10 +2039,10 @@ describe('RoomScreen prompts and Esc', () => {
     fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
     expect(screen.getByTestId('room-panel-wrap')).toBeTruthy();
     fireEvent.contextMenu(document.querySelector('[data-status]')!);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Change nickname…' }));
-    const field = screen.getByRole('textbox', { name: 'Nickname' });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Change name…' }));
+    const field = screen.getByRole('textbox', { name: 'Name' });
     fireEvent.keyDown(field, { key: 'Escape' });
-    expect(screen.queryByRole('dialog', { name: 'Nickname' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
     expect(screen.getByTestId('room-panel-wrap')).toBeTruthy();
   });
 });

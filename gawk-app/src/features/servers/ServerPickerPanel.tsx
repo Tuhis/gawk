@@ -392,7 +392,7 @@ export function ServerPickerPanel({ onClose, probeFn, fetchFn }: Props) {
       {(advancedOpen || editing.mode === 'default-credentials') && (
         <>
           <label className={styles.field}>
-            <span>Publish secret (only needed to broadcast)</span>
+            <span>Publish secret (only needed to stream)</span>
             <input
               type="password"
               value={draft.publishSecret}

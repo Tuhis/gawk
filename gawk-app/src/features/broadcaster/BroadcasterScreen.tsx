@@ -458,7 +458,7 @@ export function BroadcasterScreen({
       onBroadcastId: (id: string) => {
         setBroadcastId(id);
         setReclaimFailedNote(
-          afterFailedReclaim ? 'Reclaim failed (expired/taken); started a new broadcast.' : null,
+          afterFailedReclaim ? 'Reclaim failed (expired/taken); started a new stream.' : null,
         );
       },
       onResumeToken: (token: string) => {
@@ -1087,7 +1087,7 @@ export function BroadcasterScreen({
             (the preview still up) is no longer live. */}
         {live && <LiveBadge />}
         {broadcastId && (
-          <CodeChip code={broadcastId} copyLabel="Copy join link" copied={copied} onCopy={handleCopy} />
+          <CodeChip code={broadcastId} copyLabel="Copy link" copied={copied} onCopy={handleCopy} />
         )}
         {status === 'reconnecting' && (
           <span className={`${styles.badge} ${styles.warnBadge}`}>
@@ -1107,7 +1107,7 @@ export function BroadcasterScreen({
             grouped so its count is not read as this stream's. */}
         {room && (
           <span className={styles.roomGroup} data-testid="room-pill">
-            <CodeChip room code={room.code} copyLabel="Copy room link" copied={room.linkCopied} onCopy={room.copyLink} />
+            <CodeChip room code={room.code} copyLabel="Copy link" copied={room.linkCopied} onCopy={room.copyLink} />
             <RoomCountChip streaming={room.streaming} watching={room.watching} />
           </span>
         )}
@@ -1173,7 +1173,7 @@ export function BroadcasterScreen({
     </>
   );
   const stopButton = (
-    <IconButton label="Stop broadcast" tone="danger" onClick={handleStop} disabled={status === 'connecting'}>
+    <IconButton label="Stop streaming" tone="danger" onClick={handleStop} disabled={status === 'connecting'}>
       <StopIcon />
     </IconButton>
   );

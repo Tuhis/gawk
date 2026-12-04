@@ -53,7 +53,7 @@ interface Props {
 function kindLabel(kind: number, flags: number): string {
   if ((flags & ROOM_PARTICIPANT_FLAG_STREAMING) !== 0) return 'streaming';
   if (kind === ROOM_CLIENT_NATIVE) return 'native';
-  if (kind === ROOM_CLIENT_WEB_BROADCASTER) return 'broadcaster';
+  if (kind === ROOM_CLIENT_WEB_BROADCASTER) return 'streamer';
   return 'viewer';
 }
 
@@ -94,7 +94,7 @@ export function RoomPanel({
     p.id === snapshot.yourId ? (
       <span className={styles.rowActions}>
         <IconButton
-          label="Edit nickname"
+          label="Edit name"
           onClick={() => {
             setDraft(nickname);
             setEditing((e) => !e);
@@ -215,7 +215,7 @@ export function RoomPanel({
               className={styles.nickInput}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              aria-label="New nickname"
+              aria-label="New name"
               // eslint-disable-next-line jsx-a11y/no-autofocus -- opened by the edit button
               autoFocus
             />

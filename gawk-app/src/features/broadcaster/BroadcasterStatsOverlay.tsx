@@ -162,7 +162,7 @@ export function BroadcasterStatsOverlay({ stats, encoderInfo, bitrateBps, audioS
 
   return (
     <StatsPanel
-      ariaLabel="Broadcast stats"
+      ariaLabel="Stream stats"
       sections={sections}
       footer={`${formatHotkey(STATS_HOTKEY)} to toggle`}
       onClose={onClose}

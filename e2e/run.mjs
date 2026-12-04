@@ -46,7 +46,7 @@
 //                             stream really attaches. The gated state sends
 //                             no command, so only a real relay proves the
 //                             flag — the unit tests can only fake the
-//                             snapshot. Last, Leave room must take the stream
+//                             snapshot. Last, Leave must take the stream
 //                             out of the room (the relay keeps attachments
 //                             across a session end) with the broadcast still
 //                             live.
@@ -1657,7 +1657,7 @@ async function broadcasterScenario({ relayUrl, certHash, attempt }) {
   try {
     await page.getByRole('button', { name: 'Show stats' }).click();
     await page
-      .locator('[role="dialog"][aria-label="Broadcast stats"]')
+      .locator('[role="dialog"][aria-label="Stream stats"]')
       .waitFor({ state: 'visible', timeout: 5000 });
 
     // Wait for the funnel to warm up, never a fixed guess at how long that
@@ -2211,7 +2211,7 @@ async function roomsPass({ relayUrl, certHash, opsUrl }) {
     writeFileSync(join(OUT, 'room-hidden.png'), await page.screenshot());
 
     // Leave: the participant count drops by exactly one.
-    await page.getByRole('button', { name: 'Leave room' }).click();
+    await page.getByRole('button', { name: 'Leave', exact: true }).click();
     await pollFor(async () => (await page.evaluate(() => window.location.hash)) === '#/', 5_000, 100, 'the leave to land home');
     await pollFor(
       async () => {
@@ -2318,13 +2318,13 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
     log('secret ok: the re-dial attached the stream and the gated copy is gone');
     writeFileSync(join(OUT, 'rooms-gated-attached.png'), await page.screenshot());
 
-    // Leave room takes the stream out of the room, and the broadcast keeps
+    // Leave takes the stream out of the room, and the broadcast keeps
     // running. The relay keeps an attachment across a session end on purpose
     // (a reload must not detach — docs/44 §4.4), so a leave that only closed
     // the control session left the stream playing to everyone in the room.
     // The footer fades after the idle period; a pointer move brings it back.
     await page.mouse.move(400, 300);
-    await page.getByRole('button', { name: 'Leave room' }).click();
+    await page.getByRole('button', { name: 'Leave', exact: true }).click();
     await pollFor(
       async () => {
         const { rooms } = await relayRooms(opsUrl);
@@ -2332,11 +2332,11 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
       },
       15_000,
       500,
-      'the relay to drop the attachment and the participant after Leave room',
+      'the relay to drop the attachment and the participant after Leave',
     );
     const { active } = await relayRooms(opsUrl);
-    if (active.length !== 1) fail(`Leave room should leave the broadcast running (active publishers=${active.length})`);
-    await page.getByRole('button', { name: 'Stop broadcast' }).waitFor({ state: 'visible', timeout: 10_000 });
+    if (active.length !== 1) fail(`Leave should leave the broadcast running (active publishers=${active.length})`);
+    await page.getByRole('button', { name: 'Stop streaming' }).waitFor({ state: 'visible', timeout: 10_000 });
     log('leave ok: the stream is out of the room, the broadcast is still live');
     writeFileSync(join(OUT, 'rooms-gated-left.png'), await page.screenshot());
   } finally {

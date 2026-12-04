@@ -73,7 +73,7 @@ const COPY: Record<string, { kind: ObsView['kind']; lines: string[] }> = {
   gateway_full: {
     kind: 'refused',
     lines: [
-      'This server is streaming as many OBS broadcasts as it can.',
+      'This server is streaming as many OBS streams as it can.',
       'Wait a minute, then press Start Streaming in OBS again.',
     ],
   },

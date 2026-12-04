@@ -14,7 +14,7 @@ describe('LandingPage join box (R42)', () => {
   it('routes a completed code through #/join/ and offers no start-a-room action', () => {
     window.location.hash = '';
     render(<LandingPage />);
-    fireEvent.change(screen.getByLabelText('Broadcast code'), { target: { value: 'ab2cd3' } });
+    fireEvent.change(screen.getByLabelText('Join code'), { target: { value: 'ab2cd3' } });
     expect(window.location.hash).toBe('#/join/AB2CD3');
     expect(screen.queryByText(/start a room/i)).toBeNull();
   });
@@ -113,7 +113,7 @@ describe('LandingPage on a link-named server (R74)', () => {
   it('keeps the link’s server on the join and start-a-stream hops', () => {
     useTransportStore.getState().setSessionOverride(POP, [H1, H2]);
     render(<LandingPage />);
-    fireEvent.change(screen.getByLabelText('Broadcast code'), { target: { value: 'ab2cd3' } });
+    fireEvent.change(screen.getByLabelText('Join code'), { target: { value: 'ab2cd3' } });
     expect(window.location.hash).toBe(`#/join/AB2CD3${suffix}`);
     fireEvent.click(screen.getByRole('button', { name: /Start a stream/ }));
     expect(window.location.hash).toBe(`#/broadcast${suffix}`);

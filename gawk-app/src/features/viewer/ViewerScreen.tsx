@@ -157,17 +157,17 @@ function endCardCopy(reason: ViewerEndReason): { title: string; body: string } {
   switch (reason) {
     case 'moderated':
       return {
-        title: 'Broadcast ended by a moderator',
-        body: 'This broadcast was ended by a moderator.',
+        title: 'Stream ended by a moderator',
+        body: 'A moderator ended this stream.',
       };
     case 'normal':
-      return { title: 'Broadcast ended', body: 'The stream is over.' };
+      return { title: 'Stream ended', body: 'The stream is over.' };
     // docs/79 D8: the session is still dialling the code, and the card must
     // say so, or the viewer closes a tab that would have resumed.
     case 'stopped':
       return {
-        title: 'Broadcast ended',
-        body: 'The broadcaster stopped. Keep this page open and the stream comes back if they start again on this code.',
+        title: 'Stream ended',
+        body: 'The streamer stopped. Keep this page open and the stream comes back if they start again on this code.',
       };
   }
 }
@@ -715,7 +715,7 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           },
         ]
       : []),
-    { label: 'Playback settings…', onSelect: () => setShowSettings(true) },
+    { label: 'Settings…', onSelect: () => setShowSettings(true) },
     { label: 'Copy link', onSelect: copyLink },
     ...(allowCustomRelays()
       ? [{ label: 'Server…', onSelect: () => setShowServerPicker(true) }]
@@ -965,7 +965,7 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           >
             {isFullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
           </IconButton>
-          <IconButton label="Leave stream" tone="danger" onClick={leave}>
+          <IconButton label="Leave" tone="danger" onClick={leave}>
             <LeaveIcon />
           </IconButton>
         </div>

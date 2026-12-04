@@ -89,9 +89,9 @@ export function ViewerSettingsPanel({
   return (
     <>
       <div className={styles.settingsScrim} onClick={onClose} />
-      <GlassPanel className={styles.settings} role="dialog" aria-label="Playback">
+      <GlassPanel className={styles.settings} role="dialog" aria-label="Settings">
         <div className={styles.settingsHead}>
-          <span>Playback</span>
+          <span>Settings</span>
           <IconButton label="Close" onClick={onClose}>
             <CloseIcon />
           </IconButton>

@@ -30,8 +30,8 @@ export function NicknamePrompt({ initial = '', editing = false, onSubmit, onSkip
     <>
       <div className={styles.scrim} onClick={dismiss} />
       <div className={styles.modalCenter}>
-        <GlassPanel className={styles.modal} role="dialog" aria-label="Nickname">
-          <h2 className={styles.modalTitle}>{editing ? 'Change your nickname' : 'What should we call you?'}</h2>
+        <GlassPanel className={styles.modal} role="dialog" aria-label="Your name">
+          <h2 className={styles.modalTitle}>{editing ? 'Change your name' : 'What should we call you?'}</h2>
           <p className={styles.cardText}>
             {editing
               ? 'Everyone in the room sees this name.'
@@ -48,11 +48,11 @@ export function NicknamePrompt({ initial = '', editing = false, onSubmit, onSkip
               className={styles.modalInput}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="nickname"
+              placeholder="your name"
               maxLength={MAX_ROOM_NICKNAME_LEN}
               autoComplete="nickname"
               spellCheck={false}
-              aria-label="Nickname"
+              aria-label="Name"
               // eslint-disable-next-line jsx-a11y/no-autofocus -- the field is the dialog's sole purpose
               autoFocus
             />
