@@ -30,9 +30,9 @@ script for what counts as a dependency here and why.
 | `github.com/anthropics/anthropic-sdk-go/v2` | v2.17.0 | `Apache-2.0 OR Apache-2.0 OR MIT` | Copyright 2023 Anthropic, PBC |
 | `github.com/bahlo/generic-list-go` | v0.2.0 | `BSD-3-Clause` | Copyright (c) 2009 The Go Authors. All rights reserved |
 | `github.com/buger/jsonparser` | v1.1.2 | `MIT` | Copyright (c) 2016 Leonid Bugaev |
-| `github.com/coreos/go-oidc/v3` | v3.21.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014 CoreOS, Inc |
+| `github.com/coreos/go-oidc/v3` | v3.22.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014 CoreOS, Inc |
 | `github.com/duckdb/duckdb-go-bindings/linux-amd64` | v0.1.21 | `MIT` | Copyright 2018-2025 Stichting DuckDB Foundation |
-| `github.com/go-jose/go-jose/v4` | v4.1.6 | `Apache-2.0` | Copyright 2014 Square Inc |
+| `github.com/go-jose/go-jose/v4` | v4.1.8 | `Apache-2.0` | Copyright 2014 Square Inc |
 | `github.com/go-logr/logr` | v1.4.3 | `Apache-2.0` | — |
 | `github.com/go-logr/stdr` | v1.2.2 | `Apache-2.0` | — |
 | `github.com/go-viper/mapstructure/v2` | v2.4.0 | `MIT` | Copyright (c) 2013 Mitchell Hashimoto |

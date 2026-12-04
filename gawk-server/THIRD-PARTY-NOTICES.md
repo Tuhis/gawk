@@ -30,12 +30,12 @@ script for what counts as a dependency here and why.
 |---|---|---|---|
 | `github.com/beorn7/perks` | v1.0.1 | `MIT` | Copyright (C) 2013 Blake Mizerany |
 | `github.com/cespare/xxhash/v2` | v2.3.0 | `MIT` | Copyright (c) 2016 Caleb Spare |
-| `github.com/coreos/go-oidc/v3` | v3.21.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014 CoreOS, Inc |
+| `github.com/coreos/go-oidc/v3` | v3.22.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014 CoreOS, Inc |
 | `github.com/davecgh/go-spew` | v1.1.2-0.20180830191138-d8f796af33cc | `ISC` | Copyright (c) 2012-2016 Dave Collins <dave@davec.name> |
 | `github.com/dunglas/httpsfv` | v1.1.1 | `BSD-3-Clause` | Copyright (c) 2020 Kévin Dunglas. All rights reserved |
 | `github.com/emicklei/go-restful/v3` | v3.13.0 | `MIT` | Copyright (c) 2012,2013 Ernest Micklei |
 | `github.com/fxamacker/cbor/v2` | v2.9.1 | `MIT` | Copyright (c) 2019-present Faye Amacker |
-| `github.com/go-jose/go-jose/v4` | v4.1.6 | `Apache-2.0` | Copyright 2014 Square Inc |
+| `github.com/go-jose/go-jose/v4` | v4.1.8 | `Apache-2.0` | Copyright 2014 Square Inc |
 | `github.com/go-logr/logr` | v1.4.3 | `Apache-2.0` | — |
 | `github.com/go-openapi/jsonpointer` | v1.0.0 | `Apache-2.0` | Copyright 2015-2025 go-swagger maintainers<br>Copyright 2013 sigu-399 ( https://github.com/sigu-399 ) |
 | `github.com/go-openapi/jsonreference` | v1.0.0 | `Apache-2.0` | Copyright 2015-2025 go-swagger maintainers<br>Copyright 2013 sigu-399 ( https://github.com/sigu-399 ) |
