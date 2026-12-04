@@ -56,7 +56,7 @@ ENTRYPOINT ["/gawk-whip-gateway"]
 
 # FFmpeg's WHIP muxer has no fast path: the package comes from Alpine as in
 # the real stage.
-FROM alpine:3.24 AS whipsim
+FROM alpine:3.25 AS whipsim
 RUN apk add --no-cache ffmpeg
 COPY gawk-whipsim /usr/local/bin/gawk-whipsim
 USER 65532:65532

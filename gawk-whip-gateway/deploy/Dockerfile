@@ -48,7 +48,7 @@ RUN CGO_ENABLED=1 go test -race -count=1 ./...
 # test pattern. Alpine, because the sender needs a real H.264 encoder and a
 # WHIP client, and Alpine's ffmpeg package ships both. Test tooling only: it
 # never rides in the gateway image.
-FROM alpine:3.24 AS whipsim
+FROM alpine:3.25 AS whipsim
 RUN apk add --no-cache ffmpeg
 COPY --from=build /out/gawk-whipsim /usr/local/bin/gawk-whipsim
 USER 65532:65532

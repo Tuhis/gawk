@@ -183,7 +183,7 @@ services:
   # gawk-app chart uses via its ConfigMap, so the frontend needs no dev-only
   # code path. Runs once per `up` and exits.
   config-gen:
-    image: alpine:3.24
+    image: alpine:3.25
     entrypoint: ["/bin/sh", "/dev-scripts/config-gen.sh"]
     volumes:
       - ./certs:/certs:ro
@@ -298,7 +298,7 @@ services:
   # the API accepts application/yaml, so no gigabyte kubectl image is needed
   # for a handful of idempotent POSTs.
   kube-bootstrap:
-    image: alpine:3.24
+    image: alpine:3.25
     entrypoint: ["/bin/sh", "/dev-scripts/kube-bootstrap.sh"]
     volumes:
       - kube-pki:/kube:ro
@@ -570,7 +570,7 @@ services:
   # A later `up` without the profile rewrites config.js without the key.
   whip-config-gen:
     profiles: ["whip"]
-    image: alpine:3.24
+    image: alpine:3.25
     entrypoint: ["/bin/sh", "/dev-scripts/config-gen.sh"]
     volumes:
       - ./certs:/certs:ro
