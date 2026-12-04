@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import iconStyles from '../../ui/IconButton.module.css';
+import styles from './broadcaster.module.css';
 import { HomeIcon } from '../../ui/Icons';
 import type { BroadcastCallbacks } from '../../transport/broadcaster';
 
@@ -317,6 +318,49 @@ describe('BroadcasterScreen Stop ends the broadcast (R78)', () => {
     unmount();
     expect(created[0].stopped).toBe(true);
     expect(created[0].stopOpts.every((o) => !o?.end)).toBe(true);
+  });
+});
+
+// UX audit F13: the plain live stage's bars fade after the viewer's idle
+// period, as the viewer's and the room's do; a move brings them back.
+describe('BroadcasterScreen live bars fade when idle (F13)', () => {
+  const bars = () => [screen.getByTestId('broadcaster-topbar'), screen.getByTestId('broadcaster-actions')];
+  const hidden = () => bars().map((b) => b.classList.contains(styles.chromeHidden));
+
+  async function live(stats: Partial<BroadcastStats> = {}) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    scripts.push(async (cbs) => {
+      cbs.onBroadcastId?.('AB2CD3');
+      cbs.onSourceStream(fakeStream);
+      cbs.onStats({ audioState: 'off', ...stats } as BroadcastStats);
+    });
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
+    await act(async () => {});
+  }
+  afterEach(() => vi.useRealTimers());
+
+  it('fades both bars after 3 s without a move, and a move brings them back', async () => {
+    await live();
+    expect(hidden()).toEqual([false, false]);
+    act(() => vi.advanceTimersByTime(3100));
+    expect(hidden()).toEqual([true, true]);
+    fireEvent.pointerMove(window);
+    expect(hidden()).toEqual([false, false]);
+  });
+
+  it('stays while ⋮ is open', async () => {
+    await live();
+    fireEvent.click(within(screen.getByTestId('broadcaster-actions')).getByRole('button', { name: 'More options' }));
+    act(() => vi.advanceTimersByTime(5000));
+    expect(hidden()).toEqual([false, false]);
+  });
+
+  it('stays while a warning is up: the streamer has to see it', async () => {
+    await live({ uplinkWarning: true });
+    act(() => vi.advanceTimersByTime(5000));
+    expect(hidden()).toEqual([false, false]);
   });
 });
 

@@ -65,6 +65,7 @@ import { useFullscreen } from '../../lib/useFullscreen';
 import { ContextMenu, type MenuItem } from '../../ui/ContextMenu';
 import { useEscape } from '../../lib/useEscape';
 import { useWakeLock } from '../../lib/useWakeLock';
+import { useAutoHide } from '../../lib/useAutoHide';
 import { fmt } from '../../lib/format';
 import { HOME } from '../../routing';
 import { log } from '../../lib/logger';
@@ -108,6 +109,10 @@ import {
   type TipCopy,
   WHOLE_SCREEN_TIP,
 } from './captureGuidance';
+
+// The viewer's idle period (ViewerScreen CONTROL_IDLE_MS): the plain live
+// stage's bars fade after it (F13).
+const LIVE_IDLE_MS = 3000;
 
 type Status = 'idle' | 'connecting' | 'broadcasting' | 'reconnecting' | 'stopping' | 'error';
 
@@ -901,6 +906,19 @@ export function BroadcasterScreen({
     };
   }, [onLiveStage]);
 
+  // F13 (UX audit): the plain live stage's bars fade after the viewer's
+  // idle period, as the viewer's and the room's do. They stay while
+  // anything is open over the stage, and while a warning is up: the
+  // streamer has to see that their upload or encoder can't keep up. In a
+  // room the room's own fade drives them.
+  const liveWarning =
+    status === 'reconnecting' || !!stats?.encoderPressure || !!stats?.uplinkWarning;
+  const liveOverlayOpen = !!menu || settingsOpen || roomPanelOpen || showServerPicker;
+  const liveBarsVisible =
+    useAutoHide(LIVE_IDLE_MS, onLiveStage && !liveOverlayOpen && !liveWarning) ||
+    liveOverlayOpen ||
+    liveWarning;
+
   // Esc closes the panel opened last, as on every screen (F9).
   useEscape(settingsOpen, () => setSettingsOpen(false));
   useEscape(roomPanelOpen, () => setRoomPanelOpen(false));
@@ -1021,14 +1039,18 @@ export function BroadcasterScreen({
           <Button variant="secondary" onClick={newRoom}>
             <PeopleIcon /> Create a new room
           </Button>
-          <label className={styles.handoffCheck}>
-            <input type="checkbox" checked={roomVoice} onChange={(e) => setRoomVoice(e.target.checked)} />
-            With voice chat, if the server has it
-          </label>
-          <label className={styles.handoffCheck}>
-            <input type="checkbox" checked={roomCameras} onChange={(e) => setRoomCameras(e.target.checked)} />
-            {CREATE_WITH_CAMERAS_LABEL}
-          </label>
+          {/* F20 (UX audit): the options of Create, left-aligned under it as
+              everything else in the sheet is, not centred as in a modal. */}
+          <div className={styles.sheetChecks}>
+            <label className={styles.sheetCheck}>
+              <input type="checkbox" checked={roomVoice} onChange={(e) => setRoomVoice(e.target.checked)} />
+              With voice chat, if the server has it
+            </label>
+            <label className={styles.sheetCheck}>
+              <input type="checkbox" checked={roomCameras} onChange={(e) => setRoomCameras(e.target.checked)} />
+              {CREATE_WITH_CAMERAS_LABEL}
+            </label>
+          </div>
           {!canMint && <p className={styles.settingsAudioNote}>Made when you go live.</p>}
         </section>
 
@@ -1106,7 +1128,7 @@ export function BroadcasterScreen({
   // a room, in the order every stage view shares.
   const topbar = (room: RoomHeaderContext | null) => (
     <div
-      className={[styles.topbar, room && !room.showChrome ? styles.topbarHidden : ''].join(' ')}
+      className={[styles.topbar, (room ? room.showChrome : liveBarsVisible) ? '' : styles.chromeHidden].join(' ')}
       data-panel={room?.sideOpen ? 'true' : 'false'}
       data-testid="broadcaster-topbar"
     >
@@ -1298,7 +1320,10 @@ export function BroadcasterScreen({
         {topbar(null)}
         {/* The shared order on every stage view: stats · settings · ⋮ ·
             fullscreen · exit. */}
-        <div className={styles.actionbar} data-testid="broadcaster-actions">
+        <div
+          className={[styles.actionbar, liveBarsVisible ? '' : styles.chromeHidden].join(' ')}
+          data-testid="broadcaster-actions"
+        >
           {panelActions}
           <IconButton
             ref={menuButtonRef}

@@ -42,6 +42,35 @@
   flex-wrap: wrap;
 }
 
+/* The People toggle never gives way: squeezed, it slid under the panel. */
+.right {
+  flex: none;
+}
+
+/* F11 (UX audit): one row, as the bar narrows (a room's panel open, a small
+   window). What goes first is shown elsewhere: the sending size is in
+   Stats, and the counts are in the People panel, as a phone drops them.
+   Wrapping is the last resort: a second row lands on the tiles' names. */
+.topbar {
+  container: bcast-topbar / inline-size;
+}
+
+@container bcast-topbar (max-width: 900px) {
+  .sending {
+    display: none;
+  }
+}
+
+@container bcast-topbar (max-width: 820px) {
+  .roomGroup [data-testid='room-count'] > :last-child {
+    display: none;
+  }
+
+  .topbar[data-panel='true'] .left > [data-testid='audience'] {
+    display: none;
+  }
+}
+
 .badge {
   font-size: var(--fs-xs);
   padding: 0.3rem 0.55rem;
@@ -452,6 +481,33 @@
   accent-color: var(--accent);
 }
 
+/* The Room sheet's Create options (F20): a tight list, left-aligned like the
+   rest of the sheet; each row is still a 32 px target. */
+.sheetChecks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding-left: 0.15rem;
+}
+
+.sheetCheck {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 32px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.sheetCheck input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+
 /* The handoff modals carry two actions with long labels: a little wider than
    the other modals, labels kept whole, and the pair wrapping as buttons
    (never mid-label) on a phone. The download and "Open again" are anchors
@@ -701,15 +757,24 @@
 
 /* The topbar over the room's stage follows the room's chrome fade and leaves
    the open people panel its width (the same --panel-w the room view uses). */
-.topbarHidden {
-  opacity: 0;
-  transform: translateY(-8px);
-  pointer-events: none;
+.topbar,
+.actionbar {
   transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
 
-.topbar {
-  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+/* Faded with the stage's idle chrome (F13): the room's fade in a room, the
+   viewer's idle period on the plain live stage. */
+.chromeHidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.topbar.chromeHidden {
+  transform: translateY(-8px);
+}
+
+.actionbar.chromeHidden {
+  transform: translateY(8px);
 }
 
 .topbar[data-panel='true'] {
