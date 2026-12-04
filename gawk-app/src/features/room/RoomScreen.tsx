@@ -880,10 +880,12 @@ export function RoomView({
   }));
   const menuTile = menu?.tile;
   // F5 (UX audit): stats are reached the same way on every stage view, a
-  // button before ⋮ and Stats in ⋮. Here they open the focused stream's
-  // (in grid, the first one's); a tile's right-click picks any tile. A
-  // broadcaster's own view brings its own stats button (footerActions).
-  const statsTarget = !footerActions && tilesShown ? (focused?.broadcastId ?? null) : null;
+  // button before ⋮ and Stats in ⋮. Here they open the focused stream's in
+  // focus, the first one's in grid and fit (a focus left over from before
+  // is invisible there, review #920); a tile's right-click picks any tile.
+  // A broadcaster's own view brings its own stats button (footerActions).
+  const statsStream = effectiveMode === 'focus' ? focused : (shown[0]?.attachment ?? null);
+  const statsTarget = !footerActions && tilesShown ? (statsStream?.broadcastId ?? null) : null;
   const toggleStats = () => setStatsTile((t) => (t !== null ? null : statsTarget));
   const menuItems: MenuItem[] = [
     ...(!menuTile && statsTarget !== null

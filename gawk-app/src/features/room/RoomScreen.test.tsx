@@ -1936,6 +1936,19 @@ describe('RoomScreen tile stats', () => {
     expect(statsDialog()).toBeNull();
   });
 
+  // Review on #920: grid never clears the last focus, and in grid every
+  // tile looks alike, so the button must not pick a stream focused earlier.
+  it('back in grid after focusing a stream, the stats button opens the first stream’s', async () => {
+    await joinAs();
+    const footer = within(screen.getByTestId('room-footer'));
+    fireEvent.click(footer.getByRole('radio', { name: 'Focus' }));
+    fireEvent.keyDown(window, { key: '3', code: 'Digit3' });
+    fireEvent.keyDown(window, { key: '0', code: 'Digit0' });
+    expect((footer.getByRole('radio', { name: 'Grid' }) as HTMLElement).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(footer.getByRole('button', { name: 'Show stats' }));
+    expect(statsDialog()!.getAttribute('aria-label')).toBe('Stream stats — alpha');
+  });
+
   it('with no stream on the stage there are no stats to offer', async () => {
     await joinAs('tuhis', { attachments: [] });
     const footer = within(screen.getByTestId('room-footer'));
