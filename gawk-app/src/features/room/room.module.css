@@ -787,9 +787,11 @@
   margin-right: 0.35rem;
 }
 
-/* Phones: the footer has no width for it; ⋮ carries Fullscreen. */
+/* Phones: the footer has no width for them; ⋮ carries Stats and
+   Fullscreen. */
 @media (max-width: 719px) {
-  .fullscreenBtn {
+  .fullscreenBtn,
+  .statsBtn {
     display: none;
   }
 }

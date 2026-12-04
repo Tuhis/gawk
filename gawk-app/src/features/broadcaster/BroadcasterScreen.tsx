@@ -11,8 +11,11 @@ import { Toast } from '../../ui/Toast';
 import { AudienceChip, CodeChip, LiveBadge, RoomCountChip } from '../../ui/Chips';
 import {
   CloseIcon,
+  FullscreenExitIcon,
+  FullscreenIcon,
   GearIcon,
   HomeIcon,
+  MoreIcon,
   PeopleIcon,
   PlayIcon,
   ScreenIcon,
@@ -58,6 +61,8 @@ import { obsWayInOffered } from '../obs/availability';
 import { relayHost } from '../../lib/relayUrl';
 import { STATS_HOTKEY } from '../../lib/hotkeys';
 import { useHotkey } from '../../lib/useHotkey';
+import { useFullscreen } from '../../lib/useFullscreen';
+import { ContextMenu, type MenuItem } from '../../ui/ContextMenu';
 import { useEscape } from '../../lib/useEscape';
 import { useWakeLock } from '../../lib/useWakeLock';
 import { fmt } from '../../lib/format';
@@ -873,6 +878,17 @@ export function BroadcasterScreen({
     status === 'stopping';
   const onStage = sourceStream != null;
 
+  // F3/F5 (UX audit): the live stage has what every stage view has — a ⋮
+  // with the shared skeleton and fullscreen beside the exit. Inside a room
+  // the room's footer brings both (and owns the F key).
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const { isFullscreen, toggle: toggleFullscreen } = useFullscreen(stageRef);
+  useHotkey({ key: 'f' }, () => {
+    if (onStage && !roomTarget) toggleFullscreen();
+  });
+
   // Esc closes the panel opened last, as on every screen (F9).
   useEscape(settingsOpen, () => setSettingsOpen(false));
   useEscape(roomPanelOpen, () => setRoomPanelOpen(false));
@@ -1252,15 +1268,57 @@ export function BroadcasterScreen({
 
   // ── Live stage ──
   if (onStage) {
+    const menuItems: MenuItem[] = [
+      { label: showStats ? 'Hide stats' : 'Stats', onSelect: () => setShowStats((v) => !v) },
+      { label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', onSelect: () => toggleFullscreen() },
+      { label: 'Settings…', onSelect: () => setSettingsOpen(true) },
+      ...(broadcastId ? [{ label: 'Copy link', onSelect: handleCopy }] : []),
+      {
+        label: 'Terms of use',
+        onSelect: () => window.open(`${window.location.origin}${window.location.pathname}#/terms`, '_blank', 'noopener'),
+      },
+      { label: 'Stop streaming', onSelect: handleStop },
+    ];
     return (
-      <div className={styles.root}>
+      <div className={styles.root} ref={stageRef}>
         <video ref={videoRef} className={styles.preview} muted playsInline />
 
         {topbar(null)}
+        {/* The shared order on every stage view: stats · settings · ⋮ ·
+            fullscreen · exit. */}
         <div className={styles.actionbar} data-testid="broadcaster-actions">
           {panelActions}
+          <IconButton
+            ref={menuButtonRef}
+            label="More options"
+            aria-haspopup="menu"
+            aria-expanded={menu != null}
+            onClick={(e) => {
+              if (menu) {
+                setMenu(null);
+                return;
+              }
+              const r = e.currentTarget.getBoundingClientRect();
+              setMenu({ x: r.right, y: r.top - 6 });
+            }}
+          >
+            <MoreIcon />
+          </IconButton>
+          <IconButton label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'} onClick={() => toggleFullscreen()}>
+            {isFullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
+          </IconButton>
           {stopButton}
         </div>
+        {menu && (
+          <ContextMenu
+            items={menuItems}
+            x={menu.x}
+            y={menu.y}
+            anchor="bottom-right"
+            anchorRef={menuButtonRef}
+            onClose={() => setMenu(null)}
+          />
+        )}
 
         {(audioNote || windowNote) && (
           <div className={styles.hints}>

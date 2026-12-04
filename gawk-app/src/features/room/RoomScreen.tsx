@@ -18,6 +18,7 @@ import {
   ScreenIcon,
   SpeakerIcon,
   CloseIcon,
+  StatsIcon,
 } from '../../ui/Icons';
 import { PRESETS, presetConfig, presetLabel, type PresetId } from '../viewer/playbackPresets';
 import { useAutoHide } from '../../lib/useAutoHide';
@@ -878,7 +879,16 @@ export function RoomView({
     onSelect: () => setPreset(p.id),
   }));
   const menuTile = menu?.tile;
+  // F5 (UX audit): stats are reached the same way on every stage view, a
+  // button before ⋮ and Stats in ⋮. Here they open the focused stream's
+  // (in grid, the first one's); a tile's right-click picks any tile. A
+  // broadcaster's own view brings its own stats button (footerActions).
+  const statsTarget = !footerActions && tilesShown ? (focused?.broadcastId ?? null) : null;
+  const toggleStats = () => setStatsTile((t) => (t !== null ? null : statsTarget));
   const menuItems: MenuItem[] = [
+    ...(!menuTile && statsTarget !== null
+      ? [{ label: statsTile !== null ? 'Hide stats' : 'Stats', onSelect: toggleStats }]
+      : []),
     ...(menuTile
       ? [
           {
@@ -1586,6 +1596,15 @@ export function RoomView({
               fullscreen · exit. A host (the broadcaster) adds its stats and
               settings before ⋮ and Stop beside Leave. */}
           {footerActions}
+          {statsTarget !== null && (
+            <IconButton
+              label={statsTile !== null ? 'Hide stats' : 'Show stats'}
+              className={styles.statsBtn}
+              onClick={toggleStats}
+            >
+              <StatsIcon />
+            </IconButton>
+          )}
           <IconButton
             ref={menuButtonRef}
             label="More options"

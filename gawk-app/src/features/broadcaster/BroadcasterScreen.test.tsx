@@ -238,10 +238,37 @@ describe('BroadcasterScreen Stop ends the broadcast (R78)', () => {
     expect(top.getByRole('button', { name: 'Room' })).toBeTruthy();
     const bar = within(screen.getByTestId('broadcaster-actions'));
     const labels = bar.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
-    expect(labels).toEqual(['Show stats', 'Settings', 'Stop streaming']);
+    // F3/F5: the shared order — stats · settings · ⋮ · fullscreen · exit.
+    expect(labels).toEqual(['Show stats', 'Settings', 'More options', 'Fullscreen', 'Stop streaming']);
     expect(top.queryByRole('button', { name: 'Stop streaming' })).toBeNull();
     // F6: Stop is the destructive action and must render red.
     expect(bar.getByRole('button', { name: 'Stop streaming' }).classList.contains(iconStyles.danger)).toBe(true);
+  });
+
+  // UX audit F5: the same ⋮ skeleton as the viewer's and the room's.
+  it('⋮ carries Stats, Fullscreen, Settings, Copy link, Terms of use and Stop', async () => {
+    scripts.push(async (cbs) => {
+      cbs.onBroadcastId?.('AB2CD3');
+      cbs.onSourceStream(fakeStream);
+    });
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
+    const bar = within(screen.getByTestId('broadcaster-actions'));
+    fireEvent.click(bar.getByRole('button', { name: 'More options' }));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([
+      'Stats',
+      'Fullscreen',
+      'Settings…',
+      'Copy link',
+      'Terms of use',
+      'Stop streaming',
+    ]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Stats' }));
+    expect(bar.getByRole('button', { name: 'Hide stats' })).toBeTruthy();
+    fireEvent.click(bar.getByRole('button', { name: 'More options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Settings…' }));
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
   });
 
   it('unmounting stops plainly', async () => {
