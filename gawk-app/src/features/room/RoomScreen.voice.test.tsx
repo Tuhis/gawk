@@ -687,6 +687,27 @@ describe('room voice UI, R81', () => {
     expect(screen.queryByTestId('voice-invite')).toBeNull();
   });
 
+  // When the room's chrome fades the dock stays whole: it used to shrink to
+  // a pill of the mic and whoever was talking, which widened and narrowed
+  // with every word (owner's call, 2026-12-05).
+  it('the dock stays whole when the chrome fades', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { room } = await inVoice(false);
+      const withStream = state(ROOM_CAP_VOICE);
+      withStream.attachments = [{ broadcastId: 'BBBBBB', label: 'alice', live: true, viewerCount: 1 }];
+      act(() => room.cbs.onState(withStream));
+      await act(async () => {});
+      act(() => vi.advanceTimersByTime(4000));
+      const dock = screen.getByTestId('voice-dock');
+      expect(dock.dataset.compact).toBeUndefined();
+      expect(within(dock).getByRole('button', { name: 'Mute microphone' })).toBeTruthy();
+      expect(within(dock).getByRole('button', { name: /^Open voice/ })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   describe('on a phone', () => {
     beforeEach(() => {
       vi.stubGlobal('matchMedia', (query: string) => ({

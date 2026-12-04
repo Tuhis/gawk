@@ -726,15 +726,10 @@ function SpeakerSummary({ snapshot, onOpenPanel }: { snapshot: RoomState; onOpen
 
 // The in-call dock in the room's footer row (P4): who is speaking, hold to
 // talk, the mic (its caret opens the Microphone popover) and deafen, so the
-// voice panel need not stay open while talking. Never fades with the footer;
-// no Leave, which a stray click must not reach.
-export function VoiceDock(props: {
-  snapshot: RoomState;
-  actions: VoiceActions;
-  onOpenPanel: () => void;
-  // The room's chrome is faded: the buttons go with it, a pill stays.
-  compact?: boolean;
-}) {
+// voice panel need not stay open while talking. Never fades or shrinks with
+// the footer: a pill of whoever was talking widened with every word
+// (2026-12-05). No Leave, which a stray click must not reach.
+export function VoiceDock(props: { snapshot: RoomState; actions: VoiceActions; onOpenPanel: () => void }) {
   const live = useVoiceStore((s) => inVoice(s.phase));
   // Mounted per call, so a popover left open never reopens with the next
   // join (review round 1).
@@ -745,23 +740,13 @@ function DockBody({
   snapshot,
   actions,
   onOpenPanel,
-  compact = false,
 }: {
   snapshot: RoomState;
   actions: VoiceActions;
   onOpenPanel: () => void;
-  compact?: boolean;
 }) {
   const s = useVoiceStore();
   const [popover, setPopover] = useState(false);
-  // Keyboard focus inside (a keyboard user mid-way through it) keeps it
-  // whole, as the open popover does: neither may vanish under the user. Not
-  // a click's focus: a clicked Mute would hold the dock open for good.
-  const [focusIn, setFocusIn] = useState(false);
-  // Held push to talk keeps it whole too: collapsing would unmount Hold to
-  // talk mid-hold, its pointerup would never come, and the mic would stay
-  // held after the user let go (review, PR 918).
-  const collapsed = compact && !popover && !focusIn && !s.pttHeld;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const caretRef = useRef<HTMLButtonElement | null>(null);
   const canTalk = !s.listenOnly;
@@ -786,8 +771,14 @@ function DockBody({
     };
   }, [popover]);
 
-  const full = (
-    <>
+  return (
+    <div
+      ref={rootRef}
+      className={styles.dock}
+      data-testid="voice-dock"
+      role="group"
+      aria-label="Voice controls"
+    >
       <SpeakerSummary snapshot={snapshot} onOpenPanel={onOpenPanel} />
       <span className={styles.dockDivider} aria-hidden="true" />
       {s.phase !== 'connected' && <span className={styles.dockLabel}>Voice…</span>}
@@ -825,72 +816,7 @@ function DockBody({
         />
       )}
       <DeafenToggle actions={actions} s={s} />
-    </>
-  );
-
-  return (
-    <div
-      ref={rootRef}
-      className={styles.dock}
-      data-testid="voice-dock"
-      data-compact={collapsed ? 'true' : undefined}
-      role="group"
-      aria-label="Voice controls"
-      onFocus={(e) => setFocusIn(focusVisible(e.target))}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusIn(false);
-      }}
-    >
-      {collapsed ? <DockPill snapshot={snapshot} s={s} /> : full}
     </div>
-  );
-}
-
-function focusVisible(el: Element): boolean {
-  try {
-    return el.matches(':focus-visible');
-  } catch {
-    return true; // no :focus-visible: keep the dock whole
-  }
-}
-
-// The dock while the chrome is faded: is my mic live, and who is talking —
-// the two things a game in progress still needs. Nothing in it is a button
-// (any pointer movement brings the full dock back first).
-function DockPill({ snapshot, s }: { snapshot: RoomState; s: VoiceStoreState }) {
-  const rows = useVoiceRows(snapshot);
-  const isSpeaking = useSpeakingCheck();
-  const talkers = rows.filter(isSpeaking);
-  const [state, label] = s.listenOnly
-    ? (['listen', 'Listening only'] as const)
-    : micOff(s)
-      ? (['off', 'Microphone off'] as const)
-      : s.talkMode === 'ptt' && !s.pttHeld
-        ? (['wait', 'Push to talk'] as const)
-        : (['on', 'Microphone on'] as const);
-  return (
-    <>
-      <span
-        className={styles.pillMic}
-        data-state={state}
-        data-speaking={state === 'on' && s.talking ? 'true' : undefined}
-        role="img"
-        aria-label={label}
-      >
-        {state === 'listen' ? <HeadphonesIcon /> : state === 'off' ? <MicOffIcon /> : <MicIcon />}
-      </span>
-      {talkers.map((r) => (
-        <span
-          key={r.session}
-          className={styles.pillTalker}
-          data-testid="dock-talker"
-          role="img"
-          aria-label={`${r.you ? 'You' : r.label} speaking`}
-        >
-          <Avatar row={r} speaking />
-        </span>
-      ))}
-    </>
   );
 }
 

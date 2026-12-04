@@ -196,52 +196,6 @@
   height: 1rem;
 }
 
-/* The dock while the chrome is faded: the mic's state and who is talking,
-   nothing to press. Same height as the full dock, so it shrinks in place. */
-.dock[data-compact='true'] {
-  gap: 0.2rem;
-  padding: 0.15rem 0.3rem 0.15rem 0.15rem;
-}
-
-.pillMic {
-  width: 1.75rem;
-  height: 1.75rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 999px;
-  color: var(--muted);
-}
-
-.pillMic svg {
-  width: 1rem;
-  height: 1rem;
-}
-
-.pillMic[data-state='on'] {
-  color: var(--text);
-}
-
-/* Green only while this browser is talking (voiceColours.test.ts). */
-.pillMic[data-speaking='true'] {
-  color: #0a0b0d;
-  background: var(--ok);
-}
-
-.pillMic[data-state='off'] {
-  color: var(--danger);
-}
-
-.pillTalker {
-  display: inline-flex;
-}
-
-.pillTalker .avatar {
-  width: 1.25rem;
-  height: 1.25rem;
-  font-size: 0.6rem;
-}
-
 /* R80 (docs/81 D15): the Audio section, collapsed by default. */
 .audio {
   align-self: stretch;

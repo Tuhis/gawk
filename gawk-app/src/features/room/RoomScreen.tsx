@@ -1186,7 +1186,7 @@ export function RoomView({
         data-testid="room-footer-voice"
       >
         {(joined || status === 'reconnecting') && (
-          <VoiceDock snapshot={snapshot} actions={voice.actions} onOpenPanel={openVoice} compact={!showChrome} />
+          <VoiceDock snapshot={snapshot} actions={voice.actions} onOpenPanel={openVoice} />
         )}
         {voiceInvite && <span className={styles.footerFade}>{voiceInvite}</span>}
       </div>
