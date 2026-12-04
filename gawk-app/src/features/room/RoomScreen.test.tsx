@@ -287,7 +287,8 @@ describe('RoomScreen modes', () => {
     expect(header.getByRole('button', { name: 'People and chat' })).toBeTruthy();
     expect(header.queryByRole('button', { name: 'Fullscreen' })).toBeNull();
     const labels = footer.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
-    expect(labels.slice(-3)).toEqual(['More options', 'Fullscreen', 'Leave']);
+    // F5: stats before ⋮, as on the viewer and the broadcaster.
+    expect(labels.slice(-4)).toEqual(['Show stats', 'More options', 'Fullscreen', 'Leave']);
     expect(footer.getByRole('button', { name: 'Leave' }).classList.contains(iconStyles.danger)).toBe(true);
   });
 
@@ -1906,15 +1907,54 @@ describe('RoomScreen tile stats', () => {
     expect(statsDialog()).toBeNull();
   });
 
-  it('the close button closes it, and the room menu off a tile offers no Stats', async () => {
+  it('the close button closes it', async () => {
     await joinAs();
     fireEvent.contextMenu(screen.getAllByTestId('room-tile')[0]);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Stats' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close stats' }));
     expect(statsDialog()).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+  });
+
+  // UX audit F5: stats are reached the same way on every stage view — a
+  // button before ⋮ and Stats in ⋮. In a room they open the focused
+  // stream's (in grid, the first one's); a tile's right-click still picks
+  // any tile.
+  it('the footer’s stats button and ⋮ Stats open the focused stream’s stats', async () => {
+    await joinAs();
+    const footer = within(screen.getByTestId('room-footer'));
+    fireEvent.click(footer.getByRole('button', { name: 'Show stats' }));
+    expect(statsDialog()!.getAttribute('aria-label')).toBe('Stream stats — alpha');
+    fireEvent.click(footer.getByRole('button', { name: 'Hide stats' }));
+    expect(statsDialog()).toBeNull();
+    fireEvent.click(footer.getByRole('radio', { name: 'Focus' }));
+    fireEvent.keyDown(window, { key: '3', code: 'Digit3' });
+    fireEvent.click(footer.getByRole('button', { name: 'More options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Stats' }));
+    expect(statsDialog()!.getAttribute('aria-label')).toBe('Stream stats — charlie');
+    fireEvent.click(footer.getByRole('button', { name: 'More options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hide stats' }));
+    expect(statsDialog()).toBeNull();
+  });
+
+  // Review on #920: grid never clears the last focus, and in grid every
+  // tile looks alike, so the button must not pick a stream focused earlier.
+  it('back in grid after focusing a stream, the stats button opens the first stream’s', async () => {
+    await joinAs();
+    const footer = within(screen.getByTestId('room-footer'));
+    fireEvent.click(footer.getByRole('radio', { name: 'Focus' }));
+    fireEvent.keyDown(window, { key: '3', code: 'Digit3' });
+    fireEvent.keyDown(window, { key: '0', code: 'Digit0' });
+    expect((footer.getByRole('radio', { name: 'Grid' }) as HTMLElement).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(footer.getByRole('button', { name: 'Show stats' }));
+    expect(statsDialog()!.getAttribute('aria-label')).toBe('Stream stats — alpha');
+  });
+
+  it('with no stream on the stage there are no stats to offer', async () => {
+    await joinAs('tuhis', { attachments: [] });
+    const footer = within(screen.getByTestId('room-footer'));
+    expect(footer.queryByRole('button', { name: 'Show stats' })).toBeNull();
+    fireEvent.click(footer.getByRole('button', { name: 'More options' }));
     expect(screen.queryByRole('menuitem', { name: 'Stats' })).toBeNull();
-    expect(screen.getByRole('menuitem', { name: 'Leave' })).toBeTruthy();
   });
 
   it('closes when its tile is hidden (docs/90 D13)', async () => {
