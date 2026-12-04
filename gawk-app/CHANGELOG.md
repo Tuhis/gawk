@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.71.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.70.1...gawk-app/v0.71.0) (2026-12-04)
+
+
+### Features
+
+* **app:** Grid and Fit on phones, tile controls by the name, and the streamer's bars fade ([#921](https://github.com/Tuhis/gawk/issues/921)) ([57684d9](https://github.com/Tuhis/gawk/commit/57684d9fe13efb1f8afc23be0cdac59a370ee1e7))
+* **app:** one control layout on every stage view ([#902](https://github.com/Tuhis/gawk/issues/902)) ([25b56b3](https://github.com/Tuhis/gawk/commit/25b56b39b7219ff85a974100b469c302fa49cf9f))
+* **app:** one shared component per idea across stage views ([#905](https://github.com/Tuhis/gawk/issues/905)) ([7aa8cc5](https://github.com/Tuhis/gawk/commit/7aa8cc5af95c6d54cbd9ca3148d85f00e0f87b6f))
+* **app:** one word per thing across the web app ([#919](https://github.com/Tuhis/gawk/issues/919)) ([71d3074](https://github.com/Tuhis/gawk/commit/71d307458b04027e22451a85a3c4fa91cf983569))
+* **app:** the same ⋮, stats and fullscreen on every stage view ([#920](https://github.com/Tuhis/gawk/issues/920)) ([fcf286a](https://github.com/Tuhis/gawk/commit/fcf286af81eeff9d3ac86a18aee4f8d9f37772a0))
+* **app:** voice joins the room's footer row and the room panel ([#918](https://github.com/Tuhis/gawk/issues/918)) ([5bce291](https://github.com/Tuhis/gawk/commit/5bce29104fb757999a7fddfb20e52ad635a73a71))
+
+
+### Bug Fixes
+
+* **app:** draw a rotated camera frame upright before encoding (iPhone portrait) ([#900](https://github.com/Tuhis/gawk/issues/900)) ([b8c4f5a](https://github.com/Tuhis/gawk/commit/b8c4f5a29243baff5df12c47ca3cf30430f677fa))
+* **app:** render every exit red and give Home its own icon ([#904](https://github.com/Tuhis/gawk/issues/904)) ([f1e317c](https://github.com/Tuhis/gawk/commit/f1e317cf661b4fadfbe4b5be8949949f0d779c4e))
+
 ## [0.70.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.70.0...gawk-app/v0.70.1) (2026-11-30)
 
 
