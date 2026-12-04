@@ -888,6 +888,18 @@ export function BroadcasterScreen({
   useHotkey({ key: 'f' }, () => {
     if (onStage && !roomTarget) toggleFullscreen();
   });
+  // Leaving the live stage (Stop, an error, a room) leaves its fullscreen:
+  // the next screen reuses the same root node, has no fullscreen control
+  // and does not own the F key, so fullscreen would outlive the stage
+  // (review, #920).
+  const onLiveStage = onStage && !roomTarget;
+  useEffect(() => {
+    if (!onLiveStage) return;
+    const el = stageRef.current;
+    return () => {
+      if (el && document.fullscreenElement === el) void document.exitFullscreen?.();
+    };
+  }, [onLiveStage]);
 
   // Esc closes the panel opened last, as on every screen (F9).
   useEscape(settingsOpen, () => setSettingsOpen(false));

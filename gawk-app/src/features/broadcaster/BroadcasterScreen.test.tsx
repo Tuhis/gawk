@@ -221,6 +221,41 @@ describe('BroadcasterScreen Stop ends the broadcast (R78)', () => {
     expect(created[0].stopOpts).toEqual([{ end: true }]);
   });
 
+  // Review on #920: the live stage's root is the node that goes fullscreen,
+  // and the screen after Stop reuses it, so fullscreen outlived the stage
+  // onto a card with no way out but the browser's Esc.
+  it('Stop from fullscreen leaves fullscreen', async () => {
+    let fsEl: Element | null = null;
+    const exit = vi.fn(async () => {
+      fsEl = null;
+    });
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => fsEl });
+    Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: exit });
+    const req = vi.fn(async () => {});
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', { configurable: true, value: req });
+    try {
+      scripts.push(async (cbs) => {
+        cbs.onBroadcastId?.('AB2CD3');
+        cbs.onSourceStream(fakeStream);
+      });
+      render(<BroadcasterScreen />);
+      startBroadcast();
+      await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
+      fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
+      expect(req).toHaveBeenCalledOnce();
+      // The element it was called on is now the fullscreen one.
+      fsEl = req.mock.contexts[0] as Element;
+      fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
+      await waitFor(() => expect(created[0].stopped).toBe(true));
+      await waitFor(() => expect(screen.queryByText('LIVE')).toBeNull());
+      expect(exit).toHaveBeenCalled();
+    } finally {
+      delete (document as unknown as Record<string, unknown>).fullscreenElement;
+      delete (document as unknown as Record<string, unknown>).exitFullscreen;
+      delete (HTMLElement.prototype as unknown as Record<string, unknown>).requestFullscreen;
+    }
+  });
+
   // Top says what it is, bottom is what you do — the viewer's and the
   // room's split: LIVE, the code and the count stay in the top bar with
   // the Room toggle; stats, settings and Stop sit in a bottom-right bar.
