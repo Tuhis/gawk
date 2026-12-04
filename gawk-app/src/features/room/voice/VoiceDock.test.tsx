@@ -73,13 +73,11 @@ describe('VoiceDock, compact', () => {
     expect(within(screen.getByTestId('voice-dock')).getByRole('img', { name: 'Microphone off' })).toBeTruthy();
   });
 
-  it('push to talk, not held: the mic waits; held: it is on', () => {
+  it('push to talk, not held: the mic waits (held, the dock stays whole: below)', () => {
     useVoiceStore.getState().set({ talkMode: 'ptt' });
     render(dock(true));
     const d = screen.getByTestId('voice-dock');
     expect(within(d).getByRole('img', { name: 'Push to talk' })).toBeTruthy();
-    act(() => useVoiceStore.getState().set({ pttHeld: true }));
-    expect(within(d).getByRole('img', { name: 'Microphone on' })).toBeTruthy();
   });
 
   it('listen only: says so instead of a mic', () => {
@@ -137,6 +135,21 @@ describe('VoiceDock, compact', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  // Review finding (PR 918): holding Hold to talk still with the mouse lets
+  // the chrome fade; collapsing then unmounted the button mid-hold, so its
+  // pointerup never came and the mic stayed held after the user let go.
+  it('stays full while push to talk is held, so Hold to talk is never unmounted mid-hold', () => {
+    useVoiceStore.getState().set({ talkMode: 'ptt', pttHeld: true });
+    const { rerender } = render(dock(false));
+    const d = screen.getByTestId('voice-dock');
+    const hold = within(d).getByRole('button', { name: /Talking/ });
+    rerender(dock(true));
+    expect(d.dataset.compact).toBeUndefined();
+    expect(hold.isConnected).toBe(true);
+    act(() => useVoiceStore.getState().set({ pttHeld: false }));
+    expect(d.dataset.compact).toBe('true');
   });
 });
 

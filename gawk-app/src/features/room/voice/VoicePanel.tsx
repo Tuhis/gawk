@@ -758,7 +758,10 @@ function DockBody({
   // whole, as the open popover does: neither may vanish under the user. Not
   // a click's focus: a clicked Mute would hold the dock open for good.
   const [focusIn, setFocusIn] = useState(false);
-  const collapsed = compact && !popover && !focusIn;
+  // Held push to talk keeps it whole too: collapsing would unmount Hold to
+  // talk mid-hold, its pointerup would never come, and the mic would stay
+  // held after the user let go (review, PR 918).
+  const collapsed = compact && !popover && !focusIn && !s.pttHeld;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const caretRef = useRef<HTMLButtonElement | null>(null);
   const canTalk = !s.listenOnly;
