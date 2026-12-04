@@ -44,14 +44,10 @@
 
 /* Video edge to edge in every mode — no band is reserved for the overlays.
    Instead the chrome INSIDE a tile that touches a stage edge steps into the
-   free part of the band: a top-row tile's label sits below the header, a
-   bottom-row tile's controls above the footer (see --chrome-*). */
+   free part of the band: a top-row tile's label and controls sit below the
+   header, a bottom-row tile's own bar above the footer (see --chrome-*). */
 .stage[data-mode='grid'] .tile[data-edge-top='true'] .tileHead {
   top: var(--chrome-top);
-}
-
-.stage[data-mode='grid'] .tile[data-edge-bottom='true'] .tileFoot {
-  bottom: var(--chrome-bottom);
 }
 
 .stage[data-mode='grid'] .tile[data-edge-bottom='true'] .ownBar {
@@ -73,10 +69,6 @@
 
 .stage[data-mode='fit'] .tile[data-edge-top='true'] .tileHead {
   top: var(--edge-top, var(--chrome-top));
-}
-
-.stage[data-mode='fit'] .tile[data-edge-bottom='true'] .tileFoot {
-  bottom: var(--edge-bottom, var(--chrome-bottom));
 }
 
 .stage[data-mode='fit'] .tile[data-edge-bottom='true'] .ownBar {
@@ -116,12 +108,6 @@
 .stage[data-vis='none'] .tile[data-variant='focus'] .tileHead {
   top: var(--strip-top);
   left: 1rem;
-}
-
-.stage[data-mode='focus'] .tile[data-variant='focus'] .tileFoot,
-.stage[data-vis='none'] .tile[data-variant='focus'] .tileFoot {
-  bottom: var(--chrome-bottom);
-  right: 1rem;
 }
 
 .stage[data-mode='focus'] .tile[data-variant='focus'] .ownBar,
@@ -217,16 +203,90 @@
   color: var(--warning);
 }
 
-/* Bottom-right per-tile controls: the volume pill (grid), open full-screen. */
-.tileFoot {
-  position: absolute;
-  right: 0.6rem;
-  bottom: 0.6rem;
-  z-index: 3;
-  display: flex;
+/* The tile's own controls beside its name (F10): the volume pill (grid) or
+   a mute (focus), and open full-screen. The name gives way first. */
+.tileTools {
+  display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 0.25rem;
-  transition: opacity var(--dur) var(--ease);
+}
+
+/* Beside the name they match it (F10 follow-up): the volume is a twin of
+   the name pill (same height, glass, border and type size) with a slim
+   slider that fills to its level, and the pop-out is a round chip of the
+   same height. On a touch screen each keeps a 44 px hit area around it. */
+.tileTools .volumePill,
+.tileTools > button,
+.tileTools > .openLink {
+  box-sizing: border-box;
+  height: 1.5rem;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+}
+
+.tileTools .volumePill {
+  gap: 0.4rem;
+  padding: 0 0.6rem 0 0.2rem;
+}
+
+.tileTools .volumePill button {
+  width: 1.15rem;
+  height: 1.15rem;
+  font-size: 0.85rem;
+  border-radius: 50%;
+}
+
+/* A lone mute (focus, or a phone) and the pop-out: round chips. */
+.tileTools > button,
+.tileTools > .openLink {
+  width: 1.5rem;
+  font-size: 0.8rem;
+}
+
+.tileTools .volumePill input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 4rem;
+  height: 3px;
+  margin: 0;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--text) var(--fill, 100%),
+    rgba(255, 255, 255, 0.28) var(--fill, 100%)
+  );
+}
+
+.tileTools .volumePill input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+.tileTools .volumePill input::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: none;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+@media (pointer: coarse) {
+  .tileTools button,
+  .tileTools > .openLink {
+    position: relative;
+  }
+
+  .tileTools button::after,
+  .tileTools > .openLink::after {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
 }
 
 .volumePill {
@@ -1459,6 +1519,41 @@
     right: 0.75rem;
     top: calc(100% - 0.25rem);
     width: auto;
+  }
+}
+
+/* A narrow stage on a wide screen (a streamer's room with the panel open,
+   a small window): the phone's short forms before the groups collide — the
+   segment icon-only, What to show as "All". The master volume sat on the
+   quality pill at a 620 px stage (UX audit F11). */
+.footer {
+  container: room-footer / inline-size;
+}
+
+@container room-footer (max-width: 760px) {
+  .segmentLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .visLong {
+    display: none;
+  }
+
+  .visShort {
+    display: inline;
+  }
+
+  .footerRight {
+    gap: 0.1rem;
+  }
+
+  .master input[type='range'] {
+    width: 4rem;
   }
 }
 
