@@ -75,6 +75,12 @@ export interface ConnectOptions {
   // R74 (docs/76 item 34): a broadcaster's remembered party-wall Hide,
   // `wall=hidden` on /publish, so it never flashes onto the wall.
   wallHidden?: boolean;
+  // Broadcaster only: the capture source ending (the browser's own "Stop
+  // sharing") is an end stop, 4014, not a plain close into the relay's
+  // grace. A room's screen share sets it: it exists only for the room, and
+  // nothing will reclaim it (useRoomScreenShare). The broadcaster page
+  // leaves it unset, so its Start can reclaim (docs/79 D9).
+  endOnSourceEnded?: boolean;
 }
 
 // The WebTransportOptions every gawk session dials with. Shared with the

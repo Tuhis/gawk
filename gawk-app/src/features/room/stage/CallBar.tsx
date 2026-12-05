@@ -23,7 +23,7 @@ import {
   cameraToggleLabel,
 } from '../camera/cameraCopy';
 import { useRoomCamera, type RoomCamera } from '../camera/RoomCamera';
-import { SHARE_SCREEN_LABEL } from '../roomCopy';
+import { SHARE_SCREEN_LABEL, SHARING_STARTING_LABEL, STOP_SHARING_LABEL } from '../roomCopy';
 import type { VoiceActions } from '../voice/useRoomVoice';
 import { JOIN_VOICE_LABEL } from '../voice/voiceCopy';
 import { useTouch } from '../../../lib/touch';
@@ -78,9 +78,15 @@ interface Props {
   onJoinVoice: () => void;
   // The Microphone popover's "Voice panel" link.
   onOpenVoicePanel: () => void;
-  // Share screen is today's "Start streaming here" (D18); null where that is
-  // not offered (already streaming, or the room's creator from a native app).
+  // Share screen (D18, shared from the room itself since 2026-12-05); null
+  // where it is not offered (already streaming, or the room's creator from a
+  // native app).
   onShareScreen: (() => void) | null;
+  // A screen shared from this room: 'busy' while the picker is open or the
+  // share is connecting or ending, 'on' while live. The button becomes Stop
+  // sharing; null is not sharing.
+  sharing?: 'busy' | 'on' | null;
+  onStopSharing?: () => void;
   // A side panel holds the right-hand column.
   panel: boolean;
   // CM6 (OD23, canvas P3): a phone. The bar sits on the band above the
@@ -104,6 +110,8 @@ export function CallBar({
   onJoinVoice,
   onOpenVoicePanel,
   onShareScreen,
+  sharing = null,
+  onStopSharing,
   panel,
   narrow = false,
   raised = false,
@@ -250,8 +258,20 @@ export function CallBar({
             <SwitchCameraIcon />
           </IconButton>
         )}
-        {onShareScreen && (
-          <button type="button" className={[styles.cb, styles.share].join(' ')} onClick={onShareScreen}>
+        {sharing !== null ? (
+          <button
+            type="button"
+            className={[styles.cb, styles.share].join(' ')}
+            data-on={sharing === 'on' ? 'true' : 'false'}
+            disabled={sharing === 'busy'}
+            data-testid="share-button"
+            onClick={onStopSharing}
+          >
+            <ScreenIcon />{' '}
+            <span className={styles.cbLabel}>{sharing === 'on' ? STOP_SHARING_LABEL : SHARING_STARTING_LABEL}</span>
+          </button>
+        ) : onShareScreen && (
+          <button type="button" className={[styles.cb, styles.share].join(' ')} data-testid="share-button" onClick={onShareScreen}>
             <ScreenIcon /> <span className={styles.cbLabel}>{SHARE_SCREEN_LABEL}</span>
           </button>
         )}

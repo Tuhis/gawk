@@ -61,6 +61,14 @@ describe('the call’s room words', () => {
     expect(SHARE_SCREEN_LABEL).toBe('Share screen');
   });
 
+  it('a share in progress reads Starting… then Stop sharing, and a failed one says why', async () => {
+    const { SHARING_STARTING_LABEL, STOP_SHARING_LABEL, shareFailedNote } = await import('./roomCopy');
+    expect(SHARING_STARTING_LABEL).toBe('Starting…');
+    expect(STOP_SHARING_LABEL).toBe('Stop sharing');
+    expect(shareFailedNote('  Relay unreachable ')).toEqual({ text: 'Couldn’t share your screen', note: 'Relay unreachable' });
+    expect(shareFailedNote('')).toEqual({ text: 'Couldn’t share your screen' });
+  });
+
   it('the create checkbox says the server may not have cameras', async () => {
     const { CREATE_WITH_CAMERAS_LABEL } = await import('./roomCopy');
     expect(CREATE_WITH_CAMERAS_LABEL).toBe('With cameras, if the server has them');

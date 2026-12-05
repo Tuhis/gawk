@@ -91,6 +91,7 @@ function makeSession(overrides?: {
   audio?: boolean;
   acquiredAudio?: boolean;
   isHidden?: () => boolean;
+  endOnSourceEnded?: boolean;
 }) {
   const worker = new FakeWorker();
   const cbs = makeCallbacks();
@@ -102,7 +103,7 @@ function makeSession(overrides?: {
     worker,
     { ...DEFAULT_CAPTURE_CONFIG, ...(overrides?.audio ? { audio: true } : {}) },
     'https://relay.test:4433',
-    { certHashHex: 'ab' },
+    { certHashHex: 'ab', ...(overrides?.endOnSourceEnded ? { endOnSourceEnded: true } : {}) },
     cbs,
     overrides?.broadcastId,
     acquire,
@@ -322,6 +323,25 @@ describe('WorkerBroadcastSession end stop (R78)', () => {
     expect(worker.commands()).toContainEqual({ type: 'stop', end: true });
     worker.emit({ type: 'ended' });
     await stopping;
+  });
+
+  // The browser's own "Stop sharing", seen on the main-side track.
+  const stopsOnSourceEnd = async (endOnSourceEnded: boolean) => {
+    const { session, worker, acquired } = makeSession({ endOnSourceEnded });
+    void session.start().catch(() => {});
+    worker.emit({ type: 'awaitingCapture' });
+    await flush();
+    const ended = acquired.track.addEventListener.mock.calls.find((c) => c[0] === 'ended')![1] as () => void;
+    ended();
+    return worker.commands().filter((c) => (c as { type: string }).type === 'stop');
+  };
+
+  it('the source ending posts a plain stop by default', async () => {
+    expect(await stopsOnSourceEnd(false)).toEqual([{ type: 'stop' }]);
+  });
+
+  it('the source ending posts an end stop under endOnSourceEnded', async () => {
+    expect(await stopsOnSourceEnd(true)).toEqual([{ type: 'stop', end: true }]);
   });
 
   it('a plain stop posts the plain command', async () => {

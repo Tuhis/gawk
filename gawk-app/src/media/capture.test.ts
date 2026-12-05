@@ -237,3 +237,33 @@ describe('MSTP capture pump', () => {
     expect(sources.every((f) => f.close.mock.calls.length === 1)).toBe(true);
   });
 });
+
+// A room plays the call's voices and the other streams in this page, and a
+// screen share with system audio would broadcast them back into the room,
+// heard twice. Chrome's restrictOwnAudio (Windows and macOS, where system
+// audio exists) removes this page's own sound from the capture; it is asked
+// for, never required, and only where the browser says it knows it.
+describe('acquireDisplayStream and this page’s own sound', () => {
+  function stubWithSupported(supported: Record<string, boolean>) {
+    const getDisplayMedia = vi.fn(async (_opts: DisplayMediaStreamOptions) => fakeStream());
+    vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia, getSupportedConstraints: () => supported } });
+    return getDisplayMedia;
+  }
+
+  it('asks Chrome to leave this page’s sound out of the capture', async () => {
+    const getDisplayMedia = stubWithSupported({ restrictOwnAudio: true });
+    const acquireDisplayStream = await loadAcquire();
+    await acquireDisplayStream(AUDIO_CONFIG);
+    const audio = getDisplayMedia.mock.calls[0]![0].audio as MediaTrackConstraints & { restrictOwnAudio?: unknown };
+    // Ideal, not exact: a browser that cannot honour it still captures.
+    expect(audio.restrictOwnAudio).toBe(true);
+  });
+
+  it('asks nothing of a browser that does not know the constraint', async () => {
+    const getDisplayMedia = stubWithSupported({});
+    const acquireDisplayStream = await loadAcquire();
+    await acquireDisplayStream(AUDIO_CONFIG);
+    const audio = getDisplayMedia.mock.calls[0]![0].audio as MediaTrackConstraints;
+    expect('restrictOwnAudio' in audio).toBe(false);
+  });
+});

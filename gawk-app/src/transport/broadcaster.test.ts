@@ -35,6 +35,7 @@ vi.mock('../media/encoder', () => ({
 }));
 
 import { BroadcastPipeline, type BroadcastCallbacks } from './broadcaster';
+import type { ConnectOptions } from './connection';
 import { log } from '../lib/logger';
 import { EncoderSupportProber } from '../media/probe';
 import { DEFAULT_CAPTURE_CONFIG } from '../media/types';
@@ -122,11 +123,11 @@ function makeCallbacks() {
   };
 }
 
-function makePipeline(cbs: BroadcastCallbacks, broadcastId?: string): BroadcastPipeline {
+function makePipeline(cbs: BroadcastCallbacks, broadcastId?: string, opts: ConnectOptions = {}): BroadcastPipeline {
   return new BroadcastPipeline(
     { ...DEFAULT_CAPTURE_CONFIG },
     'https://relay.test:4433',
-    {},
+    opts,
     cbs,
     broadcastId,
   );
@@ -279,6 +280,36 @@ describe('BroadcastPipeline stop() close code (R78)', () => {
       reason: 'broadcaster stopped',
     });
     expect(cbs.onEnded).toHaveBeenCalledTimes(1);
+  });
+
+  // The browser's own "Stop sharing" ends the capture track. The broadcaster
+  // page keeps the grace (Start reclaims); a room's screen share, which
+  // exists only for the room, asks for the end stop (endOnSourceEnded).
+  const sourceEnds = async (opts: ConnectOptions) => {
+    const fake = makeFakeWT([ANNOUNCE_K7XQ2M]);
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const handle = makeCaptureHandle();
+    startCapture.mockResolvedValue(handle);
+    const cbs = makeCallbacks();
+    const pipeline = makePipeline(cbs, undefined, opts);
+    await pipeline.start();
+    const ended = handle.track.addEventListener.mock.calls.find((c) => c[0] === 'ended')![1] as () => void;
+    ended();
+    await vi.waitFor(() => expect(cbs.onEnded).toHaveBeenCalledTimes(1));
+    return fake;
+  };
+
+  it('the source ending closes plainly by default', async () => {
+    const fake = await sourceEnds({});
+    expect(fake.close.mock.calls[0]).toEqual([]);
+  });
+
+  it('the source ending closes with 4014 under endOnSourceEnded', async () => {
+    const fake = await sourceEnds({ endOnSourceEnded: true });
+    expect(fake.close).toHaveBeenCalledWith({
+      closeCode: CLOSE_CODE_BROADCASTER_STOPPED,
+      reason: 'broadcaster stopped',
+    });
   });
 
   it('a plain stop closes the session without a code', async () => {

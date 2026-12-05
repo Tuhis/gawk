@@ -1098,7 +1098,7 @@ export class BroadcastPipeline {
 
     media.onEnded(() => {
       log.info('Capture source ended (user stopped sharing).');
-      void this.stop();
+      void this.stop(this.connectOpts.endOnSourceEnded ? { end: true } : undefined);
     });
 
     this.startAudioLane(media);
