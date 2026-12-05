@@ -26,8 +26,8 @@ import { useRoomCamera, type RoomCamera } from '../camera/RoomCamera';
 import { SHARE_SCREEN_LABEL } from '../roomCopy';
 import type { VoiceActions } from '../voice/useRoomVoice';
 import { JOIN_VOICE_LABEL } from '../voice/voiceCopy';
-import { pttKeyLabel } from '../voice/voicePrefs';
-import { DeafenToggle, HoldToTalk, MicPopover, MicToggle } from '../voice/VoicePanel';
+import { useTouch } from '../../../lib/touch';
+import { DeafenToggle, HoldToTalk, MicPopover, MicToggle, holdToTalkLabel } from '../voice/VoicePanel';
 import { inVoice, useVoiceStore } from '../voice/voiceStore';
 import { cameraIsOn, pressCamera } from './cameraButton';
 import { BAR_GAP_PX, BAR_PADDING_PX, TOUCH_TARGET_PX } from './stagePeople';
@@ -110,6 +110,7 @@ export function CallBar({
   above,
 }: Props) {
   const s = useVoiceStore();
+  const touch = useTouch();
   const camera = useRoomCamera();
   const live = hasVoice && inVoice(s.phase);
   const canTalk = live && !s.listenOnly;
@@ -185,7 +186,7 @@ export function CallBar({
             actions={actions}
             held={s.pttHeld}
             className={styles.hold}
-            label={s.pttHeld ? 'Talking…' : `Hold ${pttKeyLabel(s.pttKey)}`}
+            label={holdToTalkLabel(s.pttKey, s.pttHeld, touch)}
           />
         )}
         {/* A phone in push to talk: the hold button is the microphone. */}

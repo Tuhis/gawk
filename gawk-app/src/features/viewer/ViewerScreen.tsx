@@ -36,13 +36,15 @@ import { DiagnosticsBuffer } from '../../lib/diagnostics';
 import type { FeatureGate, PresentationSurfaceStats } from '../../lib/featureGates';
 import { MsePresenter } from './msePresentation';
 import { useAutoHide } from '../../lib/useAutoHide';
-import { NARROW_QUERY, useMediaMatch } from '../../lib/useMediaMatch';
+import { useCompact } from '../../lib/useMediaMatch';
+import { useTouch } from '../../lib/touch';
+import { useStageGestures, zoomTransform } from '../../lib/stageGestures';
 import { elementFullscreenAvailable, useFullscreen } from '../../lib/useFullscreen';
 import { useHotkey } from '../../lib/useHotkey';
 import { useEscape } from '../../lib/useEscape';
 import { useWakeLock } from '../../lib/useWakeLock';
 import { readStored, writeStored } from '../../lib/storage';
-import { buildViewLink } from '../../lib/shareLink';
+import { buildViewLink, canShareLinks, shareLinkOrCopy } from '../../lib/shareLink';
 import { useViewerConnection, type ViewerStatus } from './useViewerConnection';
 import { isFullErrorKind } from './fullRefusal';
 import type { ViewerEndReason, ViewerErrorKind } from '../../transport/viewer-session';
@@ -661,10 +663,28 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
   // the idle countdown.
   useWakeLock(status === 'watching' || status === 'reconnecting');
 
-  const narrow = useMediaMatch(NARROW_QUERY);
+  // The phone's controls: a narrow window, or a phone on its side (mobile
+  // review F4).
+  const narrow = useCompact();
+  const touch = useTouch();
   const [volumeOpen, setVolumeOpen] = useState(false);
   const anyOverlayOpen = !!menu || !!presetMenu || showSettings || volumeOpen;
-  const controlsVisible = useAutoHide(CONTROL_IDLE_MS, status === 'watching' && !anyOverlayOpen);
+  const controlsVisible = useAutoHide(CONTROL_IDLE_MS, status === 'watching' && !anyOverlayOpen, { tapToHide: touch });
+  // Mobile review F2: double tap for fullscreen, pinch to zoom on a phone.
+  const gestures = useStageGestures({
+    onDoubleTap: () => toggleFullscreen(),
+    stageRef: rootRef,
+    zoomable: touch && status === 'watching',
+  });
+  // Mobile review F9: the code chip shares on a phone.
+  const shareable = touch && canShareLinks();
+  const shareLink = useCallback(
+    () => shareLinkOrCopy({ url: buildViewLink(broadcastId), text: `Watch ${broadcastId} on gawk` }, copyLink),
+    [broadcastId, copyLink],
+  );
+  // Mobile review F7: on a touch phone ⋮ is a bottom sheet, and leaves out
+  // what the footer under it already holds.
+  const menuSheet = touch && narrow;
   const showControls = controlsVisible || status !== 'watching' || showStats || anyOverlayOpen;
 
   // The preset popover is the *same* ContextMenu the "⋮" button opens, so
@@ -703,14 +723,15 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
   // Actions only. Tuning lives in the preset pill and the settings panel, so
   // someone opening the menu to mute a stream doesn't read past knobs that
   // already ship with the right default for the average viewer.
-  const menuItems: MenuItem[] = [
-    { label: showStats ? 'Hide stats' : 'Stats', onSelect: () => setShowStats((s) => !s) },
-    { label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', onSelect: () => toggleFullscreen() },
+  const allMenuItems: (MenuItem & { inFooter?: boolean })[] = [
+    { label: showStats ? 'Hide stats' : 'Stats', inFooter: true, onSelect: () => setShowStats((s) => !s) },
+    { label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', inFooter: true, onSelect: () => toggleFullscreen() },
     // Audio entries appear only when the stream actually carries audio.
     ...(audio.present
       ? [
           {
             label: audio.muted ? 'Unmute' : 'Mute',
+            inFooter: true,
             onSelect: () => audio.setMuted(!audio.muted),
           },
         ]
@@ -745,8 +766,9 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           'noopener',
         ),
     },
-    { label: 'Leave', onSelect: leave },
+    { label: 'Leave', inFooter: true, onSelect: leave },
   ];
+  const menuItems: MenuItem[] = menuSheet ? allMenuItems.filter((it) => !it.inFooter) : allMenuItems;
 
 
   return (
@@ -760,6 +782,8 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
         e.preventDefault();
         setMenu({ x: e.clientX, y: e.clientY });
       }}
+      data-testid="viewer-stage"
+      {...gestures.handlers}
     >
       {/* Hidden, not cleared, after a broadcaster's Stop (docs/79 D7): the
           worker owns the OffscreenCanvas, and the restarted stream's first
@@ -768,7 +792,10 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
       <canvas
         ref={canvasRef}
         className={styles.canvas}
-        style={stageStale ? { visibility: 'hidden' } : undefined}
+        style={{
+          ...(stageStale ? { visibility: 'hidden' as const } : {}),
+          transform: zoomTransform(gestures.zoom),
+        }}
       />
 
       {/* The hidden native-fullscreen surface — exists only on gated devices
@@ -886,7 +913,13 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           <LiveBadge state={LIVE_STATE[status]} />
           {/* The code a viewer can read out to a friend; the chip copies its
               link, as on the broadcaster and in a room. */}
-          <CodeChip code={broadcastId} copyLabel="Copy link" copied={copied} onCopy={copyLink} />
+          <CodeChip
+            code={broadcastId}
+            copyLabel={shareable ? 'Share link' : 'Copy link'}
+            share={shareable}
+            copied={copied}
+            onCopy={shareable ? shareLink : copyLink}
+          />
           {/* The relay's fleet-global count, an honest total (includes this
               viewer). */}
           {status === 'watching' && stats?.viewerCount != null && <AudienceChip count={stats.viewerCount} />}
@@ -995,6 +1028,7 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           y={menu.y}
           anchor={menu.anchor}
           anchorRef={menuButtonRef}
+          sheet={menuSheet}
           onClose={() => setMenu(null)}
         />
       )}
@@ -1006,6 +1040,7 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           y={presetMenu.y}
           anchor="bottom-right"
           anchorRef={narrow ? menuButtonRef : presetButtonRef}
+          sheet={menuSheet}
           onClose={() => setPresetMenu(null)}
         />
       )}

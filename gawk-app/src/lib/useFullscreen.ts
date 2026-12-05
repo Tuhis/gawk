@@ -3,6 +3,37 @@ import type { ViewerDeliveryMode } from '../transport/resilient';
 import type { FullscreenTier } from './featureGates';
 import { ENTRY_SEEK_SLACK_S, liveEdgePolicy, liveEdgeSeekTarget } from './liveEdge';
 import { PresentationWatchdog, type PresentationWatchdogStats } from './presentationWatchdog';
+import { isTouchDevice } from './touch';
+
+// Mobile review F2: a phone's fullscreen turns the picture sideways, as
+// YouTube's does. Screen Orientation lock works on Android only (iOS Safari
+// has no lock, and on iPhone tier 1 never runs), and only while fullscreen.
+// Best-effort both ways: a refusal leaves the orientation to the person.
+interface LockableOrientation {
+  lock?: (o: string) => Promise<void>;
+  unlock?: () => void;
+}
+
+function orientation(): LockableOrientation | null {
+  return typeof screen !== 'undefined' ? ((screen as unknown as { orientation?: LockableOrientation }).orientation ?? null) : null;
+}
+
+function lockLandscape(): void {
+  if (!isTouchDevice()) return;
+  try {
+    void orientation()?.lock?.('landscape')?.catch?.(() => {});
+  } catch {
+    // no Screen Orientation API
+  }
+}
+
+function unlockOrientation(): void {
+  try {
+    orientation()?.unlock?.();
+  } catch {
+    // nothing was locked
+  }
+}
 
 // Fullscreen for a target element, in tiers. Where the Element Fullscreen API
 // exists (desktop, Android, iPad) tier 1 is the whole feature. On iPhone
@@ -125,6 +156,7 @@ export function useFullscreen(
     if (!tier1Available) return;
     const onChange = () => {
       const fs = document.fullscreenElement != null;
+      if (!fs) unlockOrientation();
       setState({ fullscreen: fs, tier: fs ? 'element' : null });
     };
     document.addEventListener('fullscreenchange', onChange);
@@ -168,9 +200,11 @@ export function useFullscreen(
   const toggle = useCallback(() => {
     if (tier1Available) {
       if (document.fullscreenElement) {
+        unlockOrientation();
         void document.exitFullscreen?.();
       } else {
-        void ref.current?.requestFullscreen?.();
+        const entering = ref.current?.requestFullscreen?.();
+        void entering?.then?.(lockLandscape, () => {});
       }
       return;
     }

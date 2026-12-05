@@ -37,6 +37,7 @@ import {
 } from './voicePrefs';
 import type { VoiceActions } from './useRoomVoice';
 import { voiceCaptureSupported } from './voiceCapture';
+import { useTouch } from '../../../lib/touch';
 import { REMOVED_MESSAGE } from './voiceController';
 import { AudioSettings, HearSelf, NoiseControl, ThresholdControl } from './VoiceAudio';
 import {
@@ -196,8 +197,18 @@ export function DeafenToggle({ actions, s, className }: { actions: VoiceActions;
   );
 }
 
+// The hold button's words (mobile review F11): a keyboard's key, or just
+// "Hold to talk" on a touch screen, which has none.
+export function holdToTalkLabel(pttKey: string, held: boolean, touch: boolean): string {
+  if (held) return 'Talking…';
+  return touch ? 'Hold to talk' : `Hold ${pttKeyLabel(pttKey)}`;
+}
+
 export function PttKeyPicker({ actions, pttKey }: { actions: VoiceActions; pttKey: string }) {
   const [picking, setPicking] = useState(false);
+  // A touch screen has no push-to-talk key to pick (mobile review F11).
+  const touch = useTouch();
+  if (touch) return null;
   return (
     <span className={styles.pttKey}>
       Hold <kbd className={styles.kbd}>{pttKeyLabel(pttKey)}</kbd> to talk ·{' '}
@@ -746,6 +757,7 @@ function DockBody({
   onOpenPanel: () => void;
 }) {
   const s = useVoiceStore();
+  const touch = useTouch();
   const [popover, setPopover] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const caretRef = useRef<HTMLButtonElement | null>(null);
@@ -787,7 +799,7 @@ function DockBody({
           actions={actions}
           held={s.pttHeld}
           className={styles.dockHold}
-          label={s.pttHeld ? 'Talking…' : `Hold ${pttKeyLabel(s.pttKey)}`}
+          label={holdToTalkLabel(s.pttKey, s.pttHeld, touch)}
         />
       )}
       {canTalk && (

@@ -62,7 +62,8 @@ export function CodeInput({
           if (e.key === 'Enter') onEnter?.();
         }}
         inputMode="text"
-        autoComplete="one-time-code"
+        autoComplete="off"
+        enterKeyHint="go"
         autoCapitalize="characters"
         spellCheck={false}
         maxLength={length}

@@ -4,6 +4,7 @@ import { GlassPanel } from '../../ui/GlassPanel';
 import { ScreenIcon, VideoOffIcon } from '../../ui/Icons';
 import { fmtWatching } from '../../lib/format';
 import { useDismiss } from '../../lib/useDismiss';
+import { useTouch } from '../../lib/touch';
 import type { RoomVisibility } from './roomPrefs';
 import type { NumberedStream } from './roomVisibility';
 import { VISIBILITY_KEYS_NOTE, VISIBILITY_OPTIONS, VISIBILITY_TITLE } from './roomCopy';
@@ -39,6 +40,8 @@ export function VisibilityControl({
   onToggle,
 }: VisibilityControlProps) {
   const rootRef = useRef<HTMLSpanElement | null>(null);
+  // Mobile review F11: no Shift key on a touch screen.
+  const touch = useTouch();
   const pillRef = useRef<HTMLButtonElement | null>(null);
   const baseId = useId();
 
@@ -156,7 +159,7 @@ export function VisibilityControl({
               )}
             </div>
           )}
-          <p className={[styles.visNote, styles.visKeys].join(' ')}>{VISIBILITY_KEYS_NOTE}</p>
+          {!touch && <p className={[styles.visNote, styles.visKeys].join(' ')}>{VISIBILITY_KEYS_NOTE}</p>}
         </GlassPanel>
       )}
     </span>

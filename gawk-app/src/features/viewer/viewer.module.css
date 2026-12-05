@@ -34,6 +34,10 @@
   height: 100%;
   object-fit: contain;
   display: block;
+  /* Mobile review F2: the picture's own pinch and pan (lib/stageGestures),
+     so a pinch zooms the stream rather than the page. */
+  touch-action: none;
+  transform-origin: center;
 }
 
 /* ── Centered state cards (connecting / ended / error) ── */
@@ -142,8 +146,11 @@
   /* As tall as a header row of icon buttons, so the live state sits on the
      line the room's code and the broadcaster's LIVE sit on. */
   min-height: calc(2.4rem + 1.7rem);
-  padding: 0.85rem 1.1rem;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.6), transparent);
+  /* Mobile review F12: clear of the notch and the rounded corners once the
+     page runs edge to edge (viewport-fit=cover). */
+  padding: max(0.85rem, env(safe-area-inset-top, 0px)) max(1.1rem, env(safe-area-inset-right, 0px)) 0.85rem
+    max(1.1rem, env(safe-area-inset-left, 0px));
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0.3) 65%, transparent);
   pointer-events: none;
   transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
@@ -164,8 +171,11 @@
   align-items: center;
   justify-content: flex-end;
   gap: 1rem;
-  padding: 1rem 1.25rem;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.55), transparent);
+  /* Mobile review F4: a scrim tall and dark enough that the icons read over
+     a bright frame; F12: clear of the home indicator and the notch. */
+  padding: 2rem max(1.25rem, env(safe-area-inset-right, 0px)) max(1rem, env(safe-area-inset-bottom, 0px))
+    max(1.25rem, env(safe-area-inset-left, 0px));
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.4) 55%, transparent);
   transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
 
@@ -198,6 +208,20 @@
   display: flex;
   align-items: center;
   gap: 0.25rem;
+}
+
+/* Over moving video the icons take the full text colour, not the muted grey
+   of a panel; the exits keep their red (.iconBtn.danger outranks this). */
+.actions > button {
+  color: var(--text);
+}
+
+/* Mobile review F8: on a touch screen the exit stands apart from the
+   buttons beside it, so a reach for fullscreen doesn't land on Leave. */
+@media (pointer: coarse) {
+  .actions > button:last-child {
+    margin-left: 0.75rem;
+  }
 }
 
 /* Audio controls — rendered only when the stream actually carries audio. The

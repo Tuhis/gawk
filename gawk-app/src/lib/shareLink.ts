@@ -125,3 +125,31 @@ export function buildRoomLink(code: string): string {
   const { base, suffix } = shareTarget();
   return `${base}#/room/${encodeURIComponent(code)}${suffix}`;
 }
+
+// Mobile review F9: on a phone, the code chip opens the system share sheet
+// (Messages, WhatsApp, Discord, AirDrop) instead of copying. Only on a touch
+// screen: desktop share sheets are a detour from the clipboard people expect.
+export function canShareLinks(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+}
+
+// Opens the share sheet for a link. A cancelled sheet is the person's
+// choice and does nothing; any other failure (a browser that refuses the
+// call) falls back to `copy`, so the chip never silently does nothing.
+export function shareLinkOrCopy(data: { url: string; text: string }, copy: () => void): void {
+  if (!canShareLinks()) {
+    copy();
+    return;
+  }
+  let pending: Promise<void>;
+  try {
+    pending = navigator.share({ title: 'gawk', text: data.text, url: data.url });
+  } catch {
+    copy();
+    return;
+  }
+  void pending.catch((err: unknown) => {
+    if (err instanceof DOMException && err.name === 'AbortError') return;
+    copy();
+  });
+}

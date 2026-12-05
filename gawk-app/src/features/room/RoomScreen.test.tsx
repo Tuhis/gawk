@@ -108,6 +108,7 @@ vi.mock('../../lib/desktopLink', async (importActual) => ({
 import { LEAVE_DETACH_TIMEOUT_MS, RoomScreen, RoomView } from './RoomScreen';
 import { TILE_AUTO_RETRIES, TILE_RETRY_DELAYS_MS } from './tileRetry';
 import { NARROW_QUERY } from '../../lib/useMediaMatch';
+import { TOUCH_QUERY } from '../../lib/touch';
 import { useRoomStore } from '../../state/roomStore';
 import { useTransportStore } from '../../state/transportStore';
 import { optOut, resetSwitchForTest, setSwitchDepsForTest } from '../pop/switch';
@@ -438,6 +439,24 @@ describe('RoomScreen What to show', () => {
     expect(screen.getByRole('button', { name: 'What to show: 3 of 3' })).toBeTruthy();
     expect(within(pop).getByText('away')).toBeTruthy();
     expect(within(pop).getByText('Shift+1–4 hides or shows a stream')).toBeTruthy();
+  });
+
+  // Mobile review F11: a phone has no Shift key, so the popover leaves the
+  // hint out on a touch screen.
+  it('leaves the keyboard hint out on a touch screen', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === TOUCH_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      await joinAs();
+      openWhatToShow();
+      const pop = screen.getByRole('dialog', { name: 'What to show' });
+      expect(within(pop).queryByText('Shift+1–4 hides or shows a stream')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('unticking a stream closes its media session only; numbers stay the room’s', async () => {

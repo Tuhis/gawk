@@ -64,4 +64,15 @@ describe('CodeInput', () => {
     fireEvent.keyDown(screen.getByLabelText('Join code'), { key: 'Enter' });
     expect(onEnter).toHaveBeenCalled();
   });
+
+  // Mobile review F12: a stream code is not a one-time passcode. With
+  // autocomplete="one-time-code", iOS offered the last SMS verification
+  // code above the keyboard. The return key says Go.
+  it('never offers SMS codes, and its return key reads Go', () => {
+    render(<CodeInput value="" onChange={() => {}} />);
+    const input = screen.getByLabelText('Join code');
+    expect(input.getAttribute('autocomplete')).toBe('off');
+    expect(input.getAttribute('enterkeyhint')).toBe('go');
+  });
 });
+
