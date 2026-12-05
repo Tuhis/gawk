@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.72.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.71.0...gawk-app/v0.72.0) (2026-12-05)
+
+
+### Features
+
+* **app:** the voice dock stays whole when the room's chrome fades ([#922](https://github.com/Tuhis/gawk/issues/922)) ([3c8e613](https://github.com/Tuhis/gawk/commit/3c8e613f1a23bf05f751654251ab49c0e3b0d59a))
+
 ## [0.71.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.70.1...gawk-app/v0.71.0) (2026-12-04)
 
 
