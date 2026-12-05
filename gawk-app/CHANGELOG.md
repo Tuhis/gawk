@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.73.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.72.0...gawk-app/v0.73.0) (2026-12-05)
+
+
+### Features
+
+* **app:** phones and touch screens get thumb-sized controls, gestures, sheets and a share sheet ([#924](https://github.com/Tuhis/gawk/issues/924)) ([18ca50b](https://github.com/Tuhis/gawk/commit/18ca50bff947d47b468557734bc84058e2f18e83))
+
 ## [0.72.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.71.0...gawk-app/v0.72.0) (2026-12-05)
 
 
