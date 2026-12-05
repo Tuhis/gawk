@@ -448,3 +448,10 @@
     align-items: center;
   }
 }
+
+/* Mobile review F3: the landing's server chip at 44 px on a touch screen. */
+@media (pointer: coarse) {
+  .chip {
+    min-height: 2.75rem;
+  }
+}

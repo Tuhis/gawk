@@ -37,7 +37,10 @@ Status lives in [`ROADMAP.md`](../ROADMAP.md).
 ## 1. Why, and what "done" means
 
 - **There is no way to broadcast from an iPhone or iPad today.** iOS Safari
-  has no `getDisplayMedia`, and every iOS browser is WebKit. Capturing the
+  has no `getDisplayMedia`, and every iOS browser is WebKit. *(2026-12-05:
+  no longer true from iOS 27, whose Safari shares the screen and streams
+  through the web app; see `docs/reviews/mobile-touch-review.md` F1. The
+  rest of this section is as written.)* Capturing the
   whole screen is native-only: from iOS 27 through **ScreenCaptureKit** in
   the app itself (OD17), before it through a ReplayKit Broadcast Upload
   Extension, which the iOS 27 SDK deprecates.

@@ -47,6 +47,8 @@
    free part of the band: a top-row tile's label and controls sit below the
    header, a bottom-row tile's own bar above the footer (see --chrome-*). */
 .stage[data-mode='grid'] .tile[data-edge-top='true'] .tileHead {
+  /* The floor for the letterbox placement below (mobile review F5). */
+  --head-floor: var(--chrome-top);
   top: var(--chrome-top);
 }
 
@@ -103,7 +105,7 @@
    height / width (RoomTile); the offset is half the band, on whichever axis
    has one. */
 .stage[data-mode='grid'] .tile[data-variant='grid'] .tileHead {
-  top: calc(max(0px, (100cqh - 100cqw * var(--ar, 0.5625)) / 2) + 0.6rem);
+  top: max(var(--head-floor, 0.6rem), calc(max(0px, (100cqh - 100cqw * var(--ar, 0.5625)) / 2) + 0.6rem));
   left: calc(max(0px, (100cqw - 100cqh / var(--ar, 0.5625)) / 2) + 0.6rem);
 }
 

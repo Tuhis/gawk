@@ -156,7 +156,8 @@
 /* Mobile review F8: the rejoin offer after a Leave, above the footer. */
 .leftToast {
   position: fixed;
-  bottom: max(5.5rem, calc(env(safe-area-inset-bottom, 0px) + 4.5rem));
+  /* Above the server chip and the footer links. */
+  bottom: calc(max(0.5rem, env(safe-area-inset-bottom, 0px)) + 7.25rem);
 }
 
 .rejoin {
@@ -167,10 +168,29 @@
   margin: -0.75rem 0;
 }
 
-/* Mobile review F3: the footer links get a thumb-sized hit area on a touch
-   screen without changing how they look. */
+/* Mobile review F3: on a touch screen the start link and the footer links
+   get thumb-sized hit areas without changing how they look, and the server
+   chip moves up clear of the links' taller rows. */
 @media (pointer: coarse) {
+  .startLink {
+    min-height: 2.75rem;
+    padding: 0.35rem 0.9rem;
+  }
+
+  .foot {
+    bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+  }
+
   .foot a {
-    padding: 0.85rem 0.15rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0 0.15rem;
+  }
+
+  .chipRow {
+    bottom: calc(max(0.5rem, env(safe-area-inset-bottom, 0px)) + 3.25rem);
   }
 }
