@@ -69,6 +69,13 @@ describe('room prefs', () => {
     expect(loadRoomMode('fit')).toBe('grid');
   });
 
+  // Review round 1 on #924 (nit): "back to all" from a saved Focus keeps a
+  // portrait phone's Fit default too.
+  it('the all-mode takes the caller’s default when nothing is saved', () => {
+    expect(loadRoomAllMode('fit')).toBe('fit');
+    expect(loadRoomAllMode()).toBe('grid');
+  });
+
   it('remembers the last all-POV mode, grid by default (docs/87 D2)', () => {
     expect(loadRoomAllMode()).toBe('grid');
     saveRoomAllMode('fit');

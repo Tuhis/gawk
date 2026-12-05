@@ -105,8 +105,11 @@ export function saveRoomMode(mode: RoomMode): void {
   writeStored(MODE_KEY, mode);
 }
 
-export function loadRoomAllMode(): RoomAllMode {
-  return readStored(GRID_KEY) === 'fit' ? 'fit' : 'grid';
+// `fallback` with nothing saved: Fit on a portrait phone (mobile review F5).
+export function loadRoomAllMode(fallback: RoomAllMode = 'grid'): RoomAllMode {
+  const v = readStored(GRID_KEY);
+  if (v === 'fit' || v === 'grid') return v;
+  return fallback;
 }
 
 export function saveRoomAllMode(mode: RoomAllMode): void {

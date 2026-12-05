@@ -5,6 +5,10 @@
 // read and cleared once by the landing page.
 
 const KEY = 'gawk:left';
+// A note older than this never made it to the landing page on the Leave
+// that wrote it (review round 1 on #924): it is ignored, not offered on a
+// later visit.
+export const LEFT_NOTE_TTL_MS = 30_000;
 
 export interface LeftNote {
   kind: 'stream' | 'room';
@@ -15,7 +19,7 @@ export interface LeftNote {
 
 export function noteLeft(note: LeftNote): void {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify(note));
+    sessionStorage.setItem(KEY, JSON.stringify({ ...note, at: Date.now() }));
   } catch {
     // storage refused: no rejoin offer, nothing else changes
   }
@@ -27,7 +31,8 @@ export function peekLeftNote(): LeftNote | null {
   try {
     const raw = sessionStorage.getItem(KEY);
     if (raw === null) return null;
-    const v = JSON.parse(raw) as Partial<LeftNote>;
+    const v = JSON.parse(raw) as Partial<LeftNote> & { at?: unknown };
+    if (typeof v.at !== 'number' || Date.now() - v.at > LEFT_NOTE_TTL_MS || v.at > Date.now()) return null;
     if ((v.kind !== 'stream' && v.kind !== 'room') || typeof v.code !== 'string' || typeof v.href !== 'string') return null;
     // Only an in-app hash route: a stored value is never a way off the site.
     if (!v.href.startsWith('#/')) return null;

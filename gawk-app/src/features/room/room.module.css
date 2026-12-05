@@ -103,7 +103,9 @@
 /* Mobile review F5: in Grid a stream letterboxed in its cell keeps its name
    on the picture, not in the black band around it. --ar is the frame's
    height / width (RoomTile); the offset is half the band, on whichever axis
-   has one. */
+   has one, never above the edge-top rule's floor (--head-floor).
+   Keep this rule AFTER the edge-top rule near the top of the file: the two
+   have equal specificity, and this one's `top` wins only by coming later. */
 .stage[data-mode='grid'] .tile[data-variant='grid'] .tileHead {
   top: max(var(--head-floor, 0.6rem), calc(max(0px, (100cqh - 100cqw * var(--ar, 0.5625)) / 2) + 0.6rem));
   left: calc(max(0px, (100cqw - 100cqh / var(--ar, 0.5625)) / 2) + 0.6rem);
