@@ -70,21 +70,25 @@ export function PhoneSpeaker({
   hasMenu,
   onMenu,
   raised,
+  self = false,
 }: {
   face: ColumnFace;
   video: boolean;
   hasMenu: boolean;
   onMenu: FaceMenuOpener;
   raised: boolean;
+  // Your own camera, shown while no one speaks (mobile review F10).
+  self?: boolean;
 }) {
   return (
     <div
       className={styles.phoneSpeaker}
       data-testid="phone-speaker"
+      data-self={self ? 'true' : 'false'}
       data-raised={raised ? 'true' : 'false'}
       style={{ '--bubble': `${PHONE_BUBBLE_PX}px`, '--speaker-bubble': `${PHONE_BUBBLE_PX}px` } as CSSProperties}
     >
-      <Face person={face.person} kind="bubble" speaking screen={face.screen} video={video} onMenu={hasMenu ? onMenu : undefined} />
+      <Face person={face.person} kind="bubble" speaking={!self} screen={face.screen} video={video} onMenu={hasMenu ? onMenu : undefined} />
     </div>
   );
 }
@@ -106,6 +110,8 @@ interface PeoplePageProps {
   onBack: () => void;
   // The bottom sheet is open under it.
   sheet: boolean;
+  // The tiles' height (phoneTileHeight).
+  tileHeightPx?: number;
 }
 
 // The people page: everyone on the stage as a tile, two to a row.
@@ -121,6 +127,7 @@ export function PhonePeoplePage({
   backLabel,
   onBack,
   sheet,
+  tileHeightPx = PHONE_TILE_HEIGHT_PX,
 }: PeoplePageProps) {
   return (
     <div
@@ -131,7 +138,7 @@ export function PhonePeoplePage({
       data-sheet={sheet ? 'true' : 'false'}
       style={
         {
-          '--phone-tile': `${PHONE_TILE_HEIGHT_PX}px`,
+          '--phone-tile': `${tileHeightPx}px`,
           '--phone-gap': `${PHONE_TILE_GAP_PX}px`,
           '--touch-target': `${TOUCH_TARGET_PX}px`,
         } as CSSProperties
@@ -170,8 +177,8 @@ export function PhonePeoplePage({
         )}
       </div>
       {backLabel !== null && (
-        <button type="button" className={styles.phoneBack} aria-label={`Focus ${backLabel}`} onClick={onBack}>
-          <ScreenIcon /> <span className={styles.nameText}>{backLabel}</span>
+        <button type="button" className={styles.phoneBack} onClick={onBack}>
+          <ScreenIcon /> <span className={styles.nameText}>Back to {backLabel}</span>
         </button>
       )}
     </div>

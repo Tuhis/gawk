@@ -206,6 +206,7 @@ import {
   COLUMN_TOP_PX,
   NARROWEST_PHONE_PX,
   PHONE_BAR_MAX_CONTROLS,
+  PHONE_TILE_HEIGHT_PX,
   PHONE_VISIBLE_FACES,
   phoneBarWidthPx,
   tileFaceCss,
@@ -1425,6 +1426,31 @@ describe('at phone width', () => {
     once();
   });
 
+  // Mobile review F10: with your camera on and no one talking, the bubble is
+  // your own picture, as FaceTime and Meet keep a self-view; a speaker takes
+  // the bubble while they talk.
+  it('the stream page shows your own camera in the bubble while no one speaks', async () => {
+    await join({ cameras: [[4]] });
+    const bubble = screen.getByTestId('phone-speaker');
+    expect(faceKeys(bubble)).toEqual(['p4']);
+    expect(bubble.dataset.self).toBe('true');
+    hears([11]);
+    expect(faceKeys(screen.getByTestId('phone-speaker'))).toEqual(['p1']);
+    expect(screen.getByTestId('phone-speaker').dataset.self).toBe('false');
+  });
+
+  // Mobile review F10: the people page's tiles grow into the free height,
+  // and the way back names where it goes.
+  it('the people page sizes its tiles to the room and names the way back', async () => {
+    await join();
+    fireEvent.click(tab('People'));
+    await flush();
+    const page = screen.getByTestId('phone-people');
+    expect(Number.parseInt(page.style.getPropertyValue('--phone-tile'), 10)).toBeGreaterThan(PHONE_TILE_HEIGHT_PX);
+    const back = within(page).getByRole('button', { name: /^Back to / });
+    expect(back.textContent?.trim()).toMatch(/^Back to /);
+  });
+
   it('a swipe to the left shows the people page, one to the right the stream again', async () => {
     await join();
     swipe(320, 60);
@@ -1464,8 +1490,8 @@ describe('at phone width', () => {
     expect(document.activeElement).toBe(tab('Stream'));
     fireEvent.keyDown(tab('Stream'), { key: 'ArrowRight' });
     expect(root().dataset.phonePage).toBe('people');
-    // The people page's own way back names the stream, as a thumbnail does.
-    fireEvent.click(screen.getByRole('button', { name: 'Focus Mika' }));
+    // The people page's own way back says where it goes (mobile review F10).
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Mika' }));
     expect(root().dataset.phonePage).toBe('stream');
   });
 

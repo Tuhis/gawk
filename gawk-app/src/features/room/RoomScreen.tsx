@@ -22,14 +22,17 @@ import {
 } from '../../ui/Icons';
 import { PRESETS, presetConfig, presetLabel, type PresetId } from '../viewer/playbackPresets';
 import { useAutoHide } from '../../lib/useAutoHide';
-import { NARROW_QUERY, useMediaMatch } from '../../lib/useMediaMatch';
+import { NARROW_QUERY, PORTRAIT_PHONE_QUERY, useCompact, useMediaMatch } from '../../lib/useMediaMatch';
+import { useTouch } from '../../lib/touch';
+import { noteLeft } from '../../lib/leftNote';
+import { useStageGestures } from '../../lib/stageGestures';
 import { gridShape } from './gridShape';
 import { useElementSize } from '../../lib/useElementSize';
 import { useFullscreen } from '../../lib/useFullscreen';
 import { useHotkey } from '../../lib/useHotkey';
 import { useEscape } from '../../lib/useEscape';
 import { useWakeLock } from '../../lib/useWakeLock';
-import { buildRoomLink, nonDefaultRelayOrigin, relayQuerySuffix } from '../../lib/shareLink';
+import { buildRoomLink, canShareLinks, nonDefaultRelayOrigin, relayQuerySuffix, shareLinkOrCopy } from '../../lib/shareLink';
 import {
   buildDesktopBroadcastLink,
   claimAutomaticHandoff,
@@ -424,12 +427,25 @@ export function RoomView({
   // only a camera room's phone call is Focus (below, docs/93 CM6).
   // allMode is the last all-POV mode chosen (grid or fit), where 0 returns
   // to (docs/87 D2).
-  const [mode, setModeState] = useState<RoomMode>(loadRoomMode);
+  // Mobile review F5: with nothing saved, a portrait phone starts in Fit,
+  // which stacks the streams and keeps each name on its video.
+  const [initialMode] = useState<RoomMode>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(PORTRAIT_PHONE_QUERY).matches
+      ? 'fit'
+      : 'grid',
+  );
+  const [mode, setModeState] = useState<RoomMode>(() => loadRoomMode(initialMode));
   const [allMode, setAllMode] = useState<RoomAllMode>(() => {
-    const m = loadRoomMode();
+    const m = loadRoomMode(initialMode);
     return m === 'grid' || m === 'fit' ? m : loadRoomAllMode();
   });
   const narrow = useMediaMatch(NARROW_QUERY);
+  // The controls' phone forms: narrow, or a phone on its side (mobile
+  // review F4). `narrow` alone still decides the panel and the call layout.
+  const compact = useCompact();
+  const touch = useTouch();
+  // Mobile review F7: on a touch phone ⋮ is a bottom sheet.
+  const menuSheet = touch && compact;
   const setMode = useCallback(
     (next: RoomMode) => {
       setModeState(next);
@@ -725,7 +741,9 @@ export function RoomView({
     editingNick ||
     (creatorHelpOpen && isRoomCreator(snapshot));
   const stageLive = tilesShown || previewOnly;
-  const chromeVisible = useAutoHide(CONTROL_IDLE_MS, stageLive && !anyOverlayOpen);
+  const chromeVisible = useAutoHide(CONTROL_IDLE_MS, stageLive && !anyOverlayOpen, { tapToHide: touch });
+  // Mobile review F2: a double tap on the stage toggles fullscreen.
+  const stageTaps = useStageGestures({ onDoubleTap: () => toggleFullscreen(), stageRef: rootRef, zoomable: false });
   const showChrome = chromeVisible || !stageLive || anyOverlayOpen;
 
   const roomKey = snapshot && snapshot.key.length > 0 ? bytesToHex(snapshot.key) : null;
@@ -751,13 +769,16 @@ export function RoomView({
   const ownListed = ownId !== null && attachments.some((a) => a.broadcastId === ownId);
   const leaveRoom = useCallback(() => {
     if (leaving) return;
+    // A guest lands on the landing page, which offers the way back (mobile
+    // review F8). A broadcaster's own room view goes back to its stream.
+    if (!onLeave && code !== '') noteLeft({ kind: 'room', code, href: `#/room/${encodeURIComponent(code)}${relayQuerySuffix()}` });
     if (!joined || !ownListed || ownId === null) {
       leave();
       return;
     }
     setLeaving(true);
     commands.detach(ownId);
-  }, [leaving, joined, ownListed, ownId, commands, leave]);
+  }, [leaving, joined, ownListed, ownId, commands, leave, onLeave, code]);
   // Keyed on the confirmation alone: the broadcaster page hands a fresh
   // onLeave on every render, which must not restart the wait (leaveRef).
   useEffect(() => {
@@ -793,6 +814,12 @@ export function RoomView({
       linkCopiedTimer.current = setTimeout(() => setLinkCopied(false), 1800);
     });
   }, [code, showToast]);
+  // Mobile review F9: on a phone the code chip opens the share sheet.
+  const shareable = touch && canShareLinks();
+  const shareLink = useCallback(() => {
+    if (code === '') return;
+    shareLinkOrCopy({ url: buildRoomLink(code), text: `Join room ${code} on gawk` }, copyLink);
+  }, [code, copyLink]);
   const copyCode = useCallback(() => {
     if (code === '') return;
     void navigator.clipboard?.writeText(code).then(() => showToast('Room code copied'));
@@ -912,7 +939,7 @@ export function RoomView({
       : []),
     // F16 (UX audit): a phone's footer has no width for the quality pill,
     // so ⋮ opens the same preset menu there, as on the viewer.
-    ...(narrow ? [{ label: 'Quality…', note: presetLabel(preset), onSelect: openPresetFromMenu }] : []),
+    ...(compact ? [{ label: 'Quality…', note: presetLabel(preset), onSelect: openPresetFromMenu }] : []),
     { label: 'Copy link', onSelect: copyLink },
     ...(dynamic ? [{ label: 'Copy room code', onSelect: copyCode }] : []),
     { label: 'Change name…', onSelect: () => setEditingNick(true) },
@@ -933,7 +960,8 @@ export function RoomView({
       label: 'Terms of use',
       onSelect: () => window.open(`${window.location.origin}${window.location.pathname}#/terms`, '_blank', 'noopener'),
     },
-    { label: 'Leave', onSelect: leaveRoom },
+    // The footer's own exit sits right under a touch phone's sheet (F7).
+    ...(menuSheet ? [] : [{ label: 'Leave', onSelect: leaveRoom }]),
   ];
 
   // The secret answers the gated-out state. Setting it re-dials, which is
@@ -1276,7 +1304,23 @@ export function RoomView({
         data-gutter={gutter ? 'true' : undefined}
         data-chrome={capable && !showChrome ? 'hidden' : undefined}
         style={{ '--cols': cols } as CSSProperties}
-        {...thumbDrag}
+        onPointerDown={(e) => {
+          thumbDrag.onPointerDown(e);
+          stageTaps.handlers.onPointerDown(e);
+        }}
+        onPointerMove={(e) => {
+          thumbDrag.onPointerMove(e);
+          stageTaps.handlers.onPointerMove(e);
+        }}
+        onPointerUp={(e) => {
+          thumbDrag.onPointerUp(e);
+          stageTaps.handlers.onPointerUp(e);
+        }}
+        onPointerCancel={(e) => {
+          thumbDrag.onPointerCancel(e);
+          stageTaps.handlers.onPointerCancel(e);
+        }}
+        onClickCapture={thumbDrag.onClickCapture}
       >
         {tiles}
         {previewTile}
@@ -1414,6 +1458,7 @@ export function RoomView({
           hasMenu={faceMenuHasParts(call.menuParts(phoneCall.speaker.person))}
           onMenu={openFaceMenu}
           raised={sideOpen}
+          self={phoneCall.speakerIsSelf}
         />
       )}
       {phone && phoneCall.people && (
@@ -1429,6 +1474,7 @@ export function RoomView({
           backLabel={phoneCall.twoPages ? (focused ? focused.label || 'stream' : 'stream') : null}
           onBack={() => phoneCall.setPage('stream')}
           sheet={sideOpen}
+          tileHeightPx={phoneCall.tileHeightPx}
         />
       )}
       {phone && phoneCall.twoPages && phoneCall.page && (
@@ -1491,7 +1537,14 @@ export function RoomView({
           {/* The code chip is the share control, as the stream code chip
               is on a plain stream: click copies the room link (the More
               menu offers both copies). */}
-          <CodeChip room code={code} copyLabel="Copy link" copied={linkCopied} onCopy={copyLink} />
+          <CodeChip
+            room
+            code={code}
+            copyLabel={shareable ? 'Share link' : 'Copy link'}
+            share={shareable}
+            copied={linkCopied}
+            onCopy={shareable ? shareLink : copyLink}
+          />
           {creatorBadge}
           <RoomCountChip streaming={streaming} watching={watching} />
         </div>
@@ -1575,7 +1628,7 @@ export function RoomView({
             onToggle={(id) => changeVis((s) => toggleStream(s, id, roomIds))}
           />
           {/* A phone picks the quality from ⋮ (F16): the pill showed "B…". */}
-          {!narrow && (
+          {!compact && (
             <button
               ref={presetButtonRef}
               type="button"
@@ -1604,7 +1657,7 @@ export function RoomView({
         <div ref={footerRightRef} className={styles.footerRight}>
           <VolumeControl
             className={styles.master}
-            compact={narrow}
+            compact={compact}
             label="Master volume"
             muteLabel="Mute all"
             unmuteLabel="Unmute all"
@@ -1664,6 +1717,7 @@ export function RoomView({
       {panelOpen && snapshot && (
         <div data-testid="room-panel-wrap">
           <RoomPanel
+            sheet={narrow}
             snapshot={snapshot}
             nickname={shownNickname}
             onClose={() => setPanelOpen(false)}
@@ -1705,7 +1759,15 @@ export function RoomView({
       )}
 
       {menu && (
-        <ContextMenu items={menuItems} x={menu.x} y={menu.y} anchor="bottom-right" anchorRef={menuButtonRef} onClose={() => setMenu(null)} />
+        <ContextMenu
+          items={menuItems}
+          x={menu.x}
+          y={menu.y}
+          anchor="bottom-right"
+          anchorRef={menuButtonRef}
+          sheet={menuSheet}
+          onClose={() => setMenu(null)}
+        />
       )}
       {presetMenu && (
         <ContextMenu
@@ -1713,7 +1775,8 @@ export function RoomView({
           x={presetMenu.x}
           y={presetMenu.y}
           anchor="bottom-right"
-          anchorRef={narrow ? menuButtonRef : presetButtonRef}
+          anchorRef={compact ? menuButtonRef : presetButtonRef}
+          sheet={menuSheet}
           onClose={() => setPresetMenu(null)}
         />
       )}

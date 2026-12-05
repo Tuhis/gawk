@@ -44,7 +44,8 @@ import { useHotkey } from '../../lib/useHotkey';
 import { useEscape } from '../../lib/useEscape';
 import { useWakeLock } from '../../lib/useWakeLock';
 import { readStored, writeStored } from '../../lib/storage';
-import { buildViewLink, canShareLinks, shareLinkOrCopy } from '../../lib/shareLink';
+import { buildViewLink, canShareLinks, relayQuerySuffix, shareLinkOrCopy } from '../../lib/shareLink';
+import { noteLeft } from '../../lib/leftNote';
 import { useViewerConnection, type ViewerStatus } from './useViewerConnection';
 import { isFullErrorKind } from './fullRefusal';
 import type { ViewerEndReason, ViewerErrorKind } from '../../transport/viewer-session';
@@ -618,6 +619,12 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
   const leave = useCallback(() => {
     window.location.hash = HOME;
   }, []);
+  // The footer's and the menu's Leave (mobile review F8): the landing page
+  // offers the way back. The cards' Home after an end does not.
+  const leaveStream = useCallback(() => {
+    noteLeft({ kind: 'stream', code: broadcastId, href: `#/view/${broadcastId}${relayQuerySuffix()}` });
+    window.location.hash = HOME;
+  }, [broadcastId]);
 
   const copyLink = useCallback(() => {
     const link = buildViewLink(broadcastId);
@@ -766,7 +773,7 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           'noopener',
         ),
     },
-    { label: 'Leave', inFooter: true, onSelect: leave },
+    { label: 'Leave', inFooter: true, onSelect: leaveStream },
   ];
   const menuItems: MenuItem[] = menuSheet ? allMenuItems.filter((it) => !it.inFooter) : allMenuItems;
 
@@ -1015,7 +1022,7 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           >
             {isFullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
           </IconButton>
-          <IconButton label="Leave" tone="danger" onClick={leave}>
+          <IconButton label="Leave" tone="danger" onClick={leaveStream}>
             <LeaveIcon />
           </IconButton>
         </div>

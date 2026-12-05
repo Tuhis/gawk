@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { LandingPage } from './LandingPage';
+import { noteLeft } from '../../lib/leftNote';
 import { SITE_DOWNLOAD_URL, SITE_URL, SOURCE_URL } from '../../config';
 import { DEFAULT_SERVER_ID, useTransportStore } from '../../state/transportStore';
 
@@ -125,3 +126,26 @@ describe('LandingPage on a link-named server (R74)', () => {
     expect(screen.getByRole('status').textContent).toBe('a quiet note');
   });
 });
+
+// Mobile review F8: leaving from a stage's Leave lands here with a way back.
+describe('LandingPage after a Leave', () => {
+  afterEach(() => sessionStorage.clear());
+
+  it('offers to rejoin the room just left, once', () => {
+    noteLeft({ kind: 'room', code: 'MKYKK9', href: '#/room/MKYKK9' });
+    render(<LandingPage />);
+    expect(screen.getByText(/Left room MKYKK9/)).toBeTruthy();
+    const rejoin = screen.getByRole('link', { name: 'Rejoin' });
+    expect(rejoin.getAttribute('href')).toBe('#/room/MKYKK9');
+    cleanup();
+    render(<LandingPage />);
+    expect(screen.queryByRole('link', { name: 'Rejoin' })).toBeNull();
+  });
+
+  it('never links off the site from a stored note', () => {
+    sessionStorage.setItem('gawk:left', JSON.stringify({ kind: 'room', code: 'X', href: 'https://evil.example/' }));
+    render(<LandingPage />);
+    expect(screen.queryByRole('link', { name: 'Rejoin' })).toBeNull();
+  });
+});
+

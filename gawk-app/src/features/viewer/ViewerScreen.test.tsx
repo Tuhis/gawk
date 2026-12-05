@@ -720,6 +720,17 @@ describe('ViewerScreen menu button (touch reachability)', () => {
     }
   });
 
+  // Mobile review F8: Leave from the footer lands on the landing page with a
+  // way back.
+  it('Leave leaves a rejoin note for the landing page', async () => {
+    render(<ViewerScreen broadcastId="AB2CD3" />);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+    act(() => sessions[0].cbs.onConnected());
+    fireEvent.click(screen.getByLabelText('Leave'));
+    expect(JSON.parse(sessionStorage.getItem('gawk:left') ?? 'null')).toMatchObject({ kind: 'stream', code: 'AB2CD3' });
+    sessionStorage.clear();
+  });
+
   // The menu is actions-only. This is the assertion that stops a new tuning
   // knob from quietly being appended here.
   it('carries no tuning rows and stays short', async () => {

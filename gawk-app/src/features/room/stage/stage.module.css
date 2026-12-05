@@ -812,12 +812,14 @@ button.picture:focus-visible {
 }
 
 /* Back to the stream, as a thumbnail would focus it. */
+/* Under the tiles, centred: a plain way back to the stream page (mobile
+   review F10), not a chip floating at the page's edge. */
 .phoneBack {
-  align-self: flex-end;
+  align-self: center;
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  max-width: 60%;
+  max-width: 80%;
   min-height: var(--touch-target, 44px);
   padding: 0 0.9rem;
   font: inherit;

@@ -119,15 +119,27 @@
 }
 
 /* Phones: a room header is a code chip and two icons wide already. The
-   room's watching total goes first (the People panel has it), then on the
-   narrowest phones the whole count; a long room code ellipsises. */
-@media (max-width: 719px) {
+   code itself never gives way (mobile review F6): the "Room" word goes, the
+   room's watching total goes (the People panel has it), and on the narrowest
+   phones the whole count. */
+@media (max-width: 719px), (pointer: coarse) and (max-height: 500px) {
   .code {
-    max-width: 7.5rem;
+    flex-shrink: 0;
+  }
+
+  .kind {
+    display: none;
   }
 
   .roomWatching {
     display: none;
+  }
+}
+
+/* Mobile review F3: a 44 px tall code chip on a touch screen. */
+@media (pointer: coarse) {
+  .code {
+    min-height: 2.75rem;
   }
 }
 

@@ -93,6 +93,18 @@
   overflow: hidden;
   background: #000;
   outline: none;
+  /* The tile's own size for its name's place (below): its size comes from
+     the stage's grid or box, never from what it holds. */
+  container-type: size;
+}
+
+/* Mobile review F5: in Grid a stream letterboxed in its cell keeps its name
+   on the picture, not in the black band around it. --ar is the frame's
+   height / width (RoomTile); the offset is half the band, on whichever axis
+   has one. */
+.stage[data-mode='grid'] .tile[data-variant='grid'] .tileHead {
+  top: calc(max(0px, (100cqh - 100cqw * var(--ar, 0.5625)) / 2) + 0.6rem);
+  left: calc(max(0px, (100cqw - 100cqh / var(--ar, 0.5625)) / 2) + 0.6rem);
 }
 
 .stage[data-mode='focus'] .tile[data-variant='focus'],
@@ -381,8 +393,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.85rem 1.1rem;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.6), transparent);
+  /* Mobile review F12: clear of the notch and the corners (viewport-fit). */
+  padding: max(0.85rem, env(safe-area-inset-top, 0px)) max(1.1rem, env(safe-area-inset-right, 0px)) 0.85rem
+    max(1.1rem, env(safe-area-inset-left, 0px));
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0.3) 65%, transparent);
   transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
 }
 
@@ -411,7 +425,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 1rem 1.25rem;
+  /* Mobile review F12: clear of the home indicator and the corners. */
+  padding: 1rem max(1.25rem, env(safe-area-inset-right, 0px)) max(1rem, env(safe-area-inset-bottom, 0px))
+    max(1.25rem, env(safe-area-inset-left, 0px));
 }
 
 /* The backdrop and the two groups fade with the chrome; the voice slot does
@@ -422,7 +438,10 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.55), transparent);
+  /* Mobile review F4: tall and dark enough that the icons read over a
+     bright frame. */
+  top: -1.5rem;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.4) 55%, transparent);
   transition: opacity var(--dur) var(--ease);
 }
 
@@ -1416,7 +1435,24 @@
     border-top: 1px solid var(--glass-border);
     border-left: none;
     border-radius: var(--r-lg) var(--r-lg) 0 0;
+    padding-top: 0.25rem;
+    padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
     animation: sheetIn var(--dur) var(--ease);
+    transition: height var(--dur) var(--ease), transform var(--dur) var(--ease);
+  }
+
+  /* Mobile review F7: the sheet's tall position, raised by its grabber. */
+  .panel[data-expanded='true'] {
+    height: 90dvh;
+  }
+
+  /* The sheet's one action stays in reach however long the list. */
+  .panel .panelFoot {
+    position: sticky;
+    bottom: calc(-1 * max(1rem, env(safe-area-inset-bottom, 0px)));
+    margin-bottom: calc(-1 * max(1rem, env(safe-area-inset-bottom, 0px)));
+    padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+    background: var(--surface-1);
   }
 }
 
@@ -1565,12 +1601,12 @@
    left group spilled out of its shrunk box and the master volume sat on the
    pill. The panel is a full-width bottom sheet here, not a column, so the
    footer keeps the whole width instead of giving the column's to it. */
-@media (max-width: 719px) {
+@media (max-width: 719px), (pointer: coarse) and (max-height: 500px) {
   .footer,
   .footer[data-panel='true'] {
-    right: 0;
     gap: 0.5rem;
-    padding: 0.75rem;
+    padding: 0.75rem max(0.75rem, env(safe-area-inset-right, 0px)) max(0.75rem, env(safe-area-inset-bottom, 0px))
+      max(0.75rem, env(safe-area-inset-left, 0px));
   }
 
   .footerRight,
@@ -1707,4 +1743,65 @@
    pages, so a sideways touch is the page's, not the browser's. */
 .root[data-phone-page] {
   touch-action: pan-y;
+}
+
+/* The panel's own width on a narrow screen only: a phone on its side keeps
+   the side panel and the footer beside it. */
+@media (max-width: 719px) {
+  .footer,
+  .footer[data-panel='true'] {
+    right: 0;
+  }
+}
+
+/* Mobile review F3: on a touch screen the footer's segment, pills and the
+   header's chips are at least 44 px tall, and the tile's two tools are 44 px
+   apart so their enlarged hit areas no longer overlap. */
+@media (pointer: coarse) {
+  .segmentBtn {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .presetPill,
+  .visPill {
+    min-height: 2.75rem;
+  }
+
+  .tileTools {
+    gap: 1.25rem;
+  }
+
+  /* Mobile review F8: the exit stands apart from the buttons beside it. */
+  .footerRight > button:last-child {
+    margin-left: 0.75rem;
+  }
+}
+
+/* Mobile review F7: the sheet's grabber, a 44 px tall drag handle with the
+   platforms' pill drawn in it. */
+.grabber {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.75rem;
+  margin: 0 -1.1rem -0.75rem;
+  cursor: grab;
+  touch-action: none;
+}
+
+.grabber > span {
+  width: 2.25rem;
+  height: 0.3rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.grabber:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
 }

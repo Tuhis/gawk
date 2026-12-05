@@ -420,3 +420,31 @@
   padding: 2px 8px;
   cursor: pointer;
 }
+
+/* Mobile review F6: on a phone the server's name and address get the row's
+   whole width, and the latency and actions go to the line below. They used
+   to squeeze the name to "T." and the address to "1..". */
+@media (max-width: 719px) {
+  .row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .rowMain {
+    flex: 1 1 100%;
+  }
+
+  .rowActions {
+    margin-left: auto;
+  }
+}
+
+/* Mobile review F3: thumb-sized row actions on a touch screen. */
+@media (pointer: coarse) {
+  .rowActionBtn {
+    min-height: 2.75rem;
+    padding: 0 12px;
+    display: inline-flex;
+    align-items: center;
+  }
+}

@@ -12,6 +12,9 @@ export const NARROW_QUERY = '(max-width: 719px)';
 // (max-height: 500px)`.
 export const LANDSCAPE_PHONE_QUERY = '(pointer: coarse) and (max-height: 500px)';
 
+// A phone held upright: where a room starts in Fit (mobile review F5).
+export const PORTRAIT_PHONE_QUERY = '(max-width: 719px) and (orientation: portrait)';
+
 export function useMediaMatch(query: string): boolean {
   const [matches, setMatches] = useState(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
