@@ -44,7 +44,7 @@ import { DiagnosticsBuffer } from '../../lib/diagnostics';
 import { useTelemetryCollector } from '../../lib/useTelemetry';
 import type { TelemetryHelloMessage } from '../../transport/wire';
 import type { LocalRelayEvent } from '../../transport/local-relay';
-import { buildViewLink, nonDefaultRelayOrigin } from '../../lib/shareLink';
+import { buildViewLink, canShareLinks, nonDefaultRelayOrigin, shareLinkOrCopy } from '../../lib/shareLink';
 import {
   buildDesktopBroadcastLink,
   claimAutomaticHandoff,
@@ -96,7 +96,11 @@ import { MAX_ROOM_LABEL_LEN } from '../../transport/wire';
 // sniffing) and never sits on the start path.
 import {
   AUDIO_SETTINGS,
+  AUDIO_SETTINGS_TOUCH,
   AUDIO_TIP,
+  DESKTOP_CARD_TEXT,
+  PHONE_CARD_TEXT,
+  PHONE_TIPS,
   audioGuidanceForBrowser,
   audioLaneSupported,
   audioReactiveNote,
@@ -109,6 +113,8 @@ import {
   type TipCopy,
   WHOLE_SCREEN_TIP,
 } from './captureGuidance';
+import { screenShareSupport, unsupportedCopy } from './phoneCapture';
+import { useTouch } from '../../lib/touch';
 
 // The viewer's idle period (ViewerScreen CONTROL_IDLE_MS): the plain live
 // stage's bars fade after it (F13).
@@ -343,6 +349,21 @@ export function BroadcasterScreen({
   // both directions — the card's height is content-driven, so it reflows
   // smoothly with it instead of snapping.
   const [tipsOpen, setTipsOpen] = useState(false);
+  // Mobile review F1: a browser with no screen sharing (Android, Safari
+  // before iOS 27) is told so before the tap, and a touch screen that can
+  // share (Safari on iOS 27) gets a phone's words.
+  const [shareSupport] = useState(screenShareSupport);
+  const touch = useTouch();
+  const [pageLinkCopied, setPageLinkCopied] = useState(false);
+  const sendPageToComputer = useCallback(() => {
+    const url = window.location.href;
+    const copy = () =>
+      void navigator.clipboard?.writeText(url).then(() => {
+        setPageLinkCopied(true);
+        setTimeout(() => setPageLinkCopied(false), 1800);
+      });
+    shareLinkOrCopy({ url, text: 'Open this on a computer to start a gawk stream' }, copy);
+  }, []);
 
   // Rolling stat samples backing "Copy diagnostics" + the sent bitrate.
   const diagRef = useRef(new DiagnosticsBuffer<BroadcastStats>());
@@ -712,6 +733,12 @@ export function BroadcasterScreen({
       setTimeout(() => setCopied(false), 1800);
     });
   }, [broadcastId]);
+  // Mobile review F9: the stream code chip opens the share sheet on a phone.
+  const shareable = touch && canShareLinks();
+  const shareStream = useCallback(() => {
+    if (!broadcastId) return;
+    shareLinkOrCopy({ url: buildViewLink(broadcastId), text: `Watch ${broadcastId} on gawk` }, handleCopy);
+  }, [broadcastId, handleCopy]);
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -915,7 +942,7 @@ export function BroadcasterScreen({
     status === 'reconnecting' || !!stats?.encoderPressure || !!stats?.uplinkWarning;
   const liveOverlayOpen = !!menu || settingsOpen || roomPanelOpen || showServerPicker;
   const liveBarsVisible =
-    useAutoHide(LIVE_IDLE_MS, onLiveStage && !liveOverlayOpen && !liveWarning) ||
+    useAutoHide(LIVE_IDLE_MS, onLiveStage && !liveOverlayOpen && !liveWarning, { tapToHide: touch }) ||
     liveOverlayOpen ||
     liveWarning;
 
@@ -956,7 +983,7 @@ export function BroadcasterScreen({
             always captured, so there is no setting to offer here. */}
         <section className={styles.group}>
           <h3 className={styles.groupTitle}>Audio</h3>
-          <p className={styles.settingsAudioNote}>{AUDIO_SETTINGS[guidance]}</p>
+          <p className={styles.settingsAudioNote}>{touch ? AUDIO_SETTINGS_TOUCH : AUDIO_SETTINGS[guidance]}</p>
         </section>
 
         {allowCustomRelays() && (
@@ -1137,7 +1164,13 @@ export function BroadcasterScreen({
             (the preview still up) is no longer live. */}
         {live && <LiveBadge />}
         {broadcastId && (
-          <CodeChip code={broadcastId} copyLabel="Copy link" copied={copied} onCopy={handleCopy} />
+          <CodeChip
+            code={broadcastId}
+            copyLabel={shareable ? 'Share link' : 'Copy link'}
+            share={shareable}
+            copied={copied}
+            onCopy={shareable ? shareStream : handleCopy}
+          />
         )}
         {status === 'reconnecting' && (
           <span className={`${styles.badge} ${styles.warnBadge}`}>
@@ -1302,17 +1335,21 @@ export function BroadcasterScreen({
 
   // ── Live stage ──
   if (onStage) {
-    const menuItems: MenuItem[] = [
-      { label: showStats ? 'Hide stats' : 'Stats', onSelect: () => setShowStats((v) => !v) },
-      { label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', onSelect: () => toggleFullscreen() },
-      { label: 'Settings…', onSelect: () => setSettingsOpen(true) },
+    // Mobile review F7: on a touch screen ⋮ is a bottom sheet without what
+    // the bar under it already has.
+    const menuSheet = touch;
+    const allMenuItems: (MenuItem & { inBar?: boolean })[] = [
+      { label: showStats ? 'Hide stats' : 'Stats', inBar: true, onSelect: () => setShowStats((v) => !v) },
+      { label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', inBar: true, onSelect: () => toggleFullscreen() },
+      { label: 'Settings…', inBar: true, onSelect: () => setSettingsOpen(true) },
       ...(broadcastId ? [{ label: 'Copy link', onSelect: handleCopy }] : []),
       {
         label: 'Terms of use',
         onSelect: () => window.open(`${window.location.origin}${window.location.pathname}#/terms`, '_blank', 'noopener'),
       },
-      { label: 'Stop streaming', onSelect: handleStop },
+      { label: 'Stop streaming', inBar: true, onSelect: handleStop },
     ];
+    const menuItems: MenuItem[] = menuSheet ? allMenuItems.filter((it) => !it.inBar) : allMenuItems;
     return (
       <div className={styles.root} ref={stageRef}>
         <video ref={videoRef} className={styles.preview} muted playsInline />
@@ -1353,6 +1390,7 @@ export function BroadcasterScreen({
             y={menu.y}
             anchor="bottom-right"
             anchorRef={menuButtonRef}
+            sheet={menuSheet}
             onClose={() => setMenu(null)}
           />
         )}
@@ -1438,10 +1476,23 @@ export function BroadcasterScreen({
                 {status === 'connecting' ? 'Starting…' : 'Stopping…'}
               </p>
             </>
+          ) : shareSupport === 'none' ? (
+            <>
+              <h1 className={styles.title}>{unsupportedCopy(navigator.userAgent).title}</h1>
+              <p className={styles.cardText}>{unsupportedCopy(navigator.userAgent).body}</p>
+              <Button className={styles.startBtn} onClick={sendPageToComputer}>
+                Send this page to a computer
+              </Button>
+              {pageLinkCopied && (
+                <p className={styles.note} role="status">
+                  Link copied
+                </p>
+              )}
+            </>
           ) : (
             <>
               <h1 className={styles.title}>Start a stream</h1>
-              <p className={styles.cardText}>Share a screen or window; you’ll get a code to hand out.</p>
+              <p className={styles.cardText}>{touch ? PHONE_CARD_TEXT : DESKTOP_CARD_TEXT}</p>
               <Button className={styles.startBtn} onClick={beginStart}>
                 <PlayIcon /> Start a stream
               </Button>
@@ -1471,9 +1522,19 @@ export function BroadcasterScreen({
                   {/* overflow-hidden inner: the grid row animates 0fr↔1fr and
                       clips the content during the transition. */}
                   <div className={styles.tipsInner}>
-                    <p className={styles.tipText}>{WHOLE_SCREEN_TIP}</p>
-                    <TipLine copy={AUDIO_TIP[guidance]} />
-                    <TipLine copy={NATIVE_TIP} />
+                    {touch ? (
+                      PHONE_TIPS.map((tip) => (
+                        <p key={tip} className={styles.tipText}>
+                          {tip}
+                        </p>
+                      ))
+                    ) : (
+                      <>
+                        <p className={styles.tipText}>{WHOLE_SCREEN_TIP}</p>
+                        <TipLine copy={AUDIO_TIP[guidance]} />
+                        <TipLine copy={NATIVE_TIP} />
+                      </>
+                    )}
                   </div>
                 </div>
               </div>

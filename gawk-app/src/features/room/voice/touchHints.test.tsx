@@ -4,7 +4,8 @@
 // button says "Hold to talk", and the key picker is left out.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { HoldToTalk, PttKeyPicker, holdToTalkLabel } from './VoicePanel';
+import { HoldToTalk, PttKeyPicker } from './VoicePanel';
+import { holdToTalkLabel } from './voicePrefs';
 import { TOUCH_QUERY } from '../../../lib/touch';
 import type { VoiceActions } from './useRoomVoice';
 

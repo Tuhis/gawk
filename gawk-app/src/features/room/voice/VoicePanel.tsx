@@ -32,6 +32,7 @@ import {
   MAX_SPEAKER_VOLUME,
   loadSpeakerVolume,
   loadTalkModeChosen,
+  holdToTalkLabel,
   pttKeyLabel,
   saveTalkModeChosen,
 } from './voicePrefs';
@@ -195,13 +196,6 @@ export function DeafenToggle({ actions, s, className }: { actions: VoiceActions;
       {off ? <HeadphonesOffIcon /> : <HeadphonesIcon />}
     </IconButton>
   );
-}
-
-// The hold button's words (mobile review F11): a keyboard's key, or just
-// "Hold to talk" on a touch screen, which has none.
-export function holdToTalkLabel(pttKey: string, held: boolean, touch: boolean): string {
-  if (held) return 'Talking…';
-  return touch ? 'Hold to talk' : `Hold ${pttKeyLabel(pttKey)}`;
 }
 
 export function PttKeyPicker({ actions, pttKey }: { actions: VoiceActions; pttKey: string }) {

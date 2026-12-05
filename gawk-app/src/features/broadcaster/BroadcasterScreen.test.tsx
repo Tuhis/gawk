@@ -75,6 +75,7 @@ vi.mock('./workerBroadcastSession', () => ({
 }));
 
 import { BroadcasterScreen } from './BroadcasterScreen';
+import { TOUCH_QUERY } from '../../lib/touch';
 import { BroadcastStartError, type BroadcastStats } from '../../transport/broadcaster';
 import { acceptCurrentTerms } from '../terms/acceptance';
 import { useTransportStore } from '../../state/transportStore';
@@ -89,6 +90,7 @@ import {
   NATIVE_TIP,
   tipText,
   WHOLE_SCREEN_TIP,
+  PHONE_TIPS,
   WINDOW_NOTE,
 } from './captureGuidance';
 
@@ -511,6 +513,43 @@ describe('BroadcasterScreen capture & audio guidance (R24)', () => {
     const home = screen.getByRole('button', { name: /home/i }).querySelector('svg')!.outerHTML;
     const { container } = render(<HomeIcon />);
     expect(home).toBe(container.querySelector('svg')!.outerHTML);
+  });
+
+  // ── Mobile review F1: phones ──
+  // Android browsers and Safari before iOS 27 have no getDisplayMedia. The
+  // page says so up front instead of failing with "getDisplayMedia is not a
+  // function" after a tap.
+  it('a browser without screen sharing says so and offers no Start', () => {
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {} });
+    try {
+      render(<BroadcasterScreen />);
+      expect(screen.getByRole('heading', { name: 'This browser can’t share its screen' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /start a stream/i })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Send this page to a computer' })).toBeTruthy();
+    } finally {
+      delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+    }
+  });
+
+  // Safari on iOS 27 shares the screen: the page speaks to a phone there,
+  // with no alt-tab or Windows/macOS/Linux lines.
+  it('a touch screen that can share gets phone copy and phone tips', () => {
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia: () => {} } });
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === TOUCH_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      render(<BroadcasterScreen />);
+      expect(screen.getByText('Share your screen; you’ll get a code to hand out.')).toBeTruthy();
+      expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy();
+      expect(screen.queryByText(WHOLE_SCREEN_TIP)).toBeNull();
+      expect(screen.getByText(PHONE_TIPS[0])).toBeTruthy();
+    } finally {
+      delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+      vi.unstubAllGlobals();
+    }
   });
 
   // ── Pre-start "Sharing tips" ──

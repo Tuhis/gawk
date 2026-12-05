@@ -26,8 +26,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.85rem 1.1rem;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.6), transparent);
+  /* Mobile review F12: clear of the notch and corners (viewport-fit). */
+  padding: max(0.85rem, env(safe-area-inset-top, 0px)) max(1.1rem, env(safe-area-inset-right, 0px)) 0.85rem
+    max(1.1rem, env(safe-area-inset-left, 0px));
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0.3) 65%, transparent);
 }
 
 .left,
@@ -149,8 +151,19 @@
   align-items: center;
   justify-content: flex-end;
   gap: 0.25rem;
-  padding: 1rem 1.25rem;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.55), transparent);
+  /* Mobile review F4/F12: a scrim the icons read on, clear of the home
+     indicator. */
+  padding: 2rem max(1.25rem, env(safe-area-inset-right, 0px)) max(1rem, env(safe-area-inset-bottom, 0px))
+    max(1.25rem, env(safe-area-inset-left, 0px));
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.4) 55%, transparent);
+}
+
+/* Mobile review F8: on a touch screen Stop stands apart from the buttons
+   beside it. */
+@media (pointer: coarse) {
+  .actionbar > button:last-child {
+    margin-left: 0.75rem;
+  }
 }
 
 /* ── Settings sheet ── */

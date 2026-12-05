@@ -730,15 +730,20 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
   // Actions only. Tuning lives in the preset pill and the settings panel, so
   // someone opening the menu to mute a stream doesn't read past knobs that
   // already ship with the right default for the average viewer.
-  const allMenuItems: (MenuItem & { inFooter?: boolean })[] = [
-    { label: showStats ? 'Hide stats' : 'Stats', inFooter: true, onSelect: () => setShowStats((s) => !s) },
-    { label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', inFooter: true, onSelect: () => toggleFullscreen() },
+  // On a touch phone's sheet the entries the footer already holds (stats,
+  // fullscreen, mute, leave) are left out (F7).
+  const menuItems: MenuItem[] = [
+    ...(menuSheet
+      ? []
+      : [
+          { label: showStats ? 'Hide stats' : 'Stats', onSelect: () => setShowStats((s) => !s) },
+          { label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', onSelect: () => toggleFullscreen() },
+        ]),
     // Audio entries appear only when the stream actually carries audio.
-    ...(audio.present
+    ...(audio.present && !menuSheet
       ? [
           {
             label: audio.muted ? 'Unmute' : 'Mute',
-            inFooter: true,
             onSelect: () => audio.setMuted(!audio.muted),
           },
         ]
@@ -773,9 +778,8 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           'noopener',
         ),
     },
-    { label: 'Leave', inFooter: true, onSelect: leaveStream },
+    ...(menuSheet ? [] : [{ label: 'Leave', onSelect: leaveStream }]),
   ];
-  const menuItems: MenuItem[] = menuSheet ? allMenuItems.filter((it) => !it.inFooter) : allMenuItems;
 
 
   return (

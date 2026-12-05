@@ -14,13 +14,14 @@ const INTERACTIVE = 'button, a, input, select, textarea, label, [role="menu"], [
 // waiting out the timer. A tap on a control, a menu or a panel never does.
 export function useAutoHide(idleMs: number, enabled = true, opts: { tapToHide?: boolean } = {}): boolean {
   const [visible, setVisible] = useState(true);
-  const visibleRef = useRef(visible);
-  visibleRef.current = visible;
+  // Mirrors `visible` for the listeners; every write below sets both.
+  const visibleRef = useRef(true);
   const timerRef = useRef<number | null>(null);
   const tapToHide = opts.tapToHide === true;
 
   useEffect(() => {
     if (!enabled) {
+      visibleRef.current = true;
       setVisible(true);
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current);

@@ -78,13 +78,8 @@ export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, sheet
   // overflows off-screen).
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
-    if (sheet) {
-      // The sheet's place is the CSS's: pinned to the bottom edge.
-      setPlaced(true);
-      el.focus();
-      return;
-    }
+    // A sheet's place is the CSS's (the effect below focuses it).
+    if (!el || sheet) return;
     // offsetWidth/Height, not getBoundingClientRect: the open animation
     // starts at scale(0.97), so the visual box under-reports the layout box
     // by 3 % — enough to drift the menu off its anchor and onto the button.
@@ -104,6 +99,12 @@ export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, sheet
     setPlaced(true);
     el.focus();
   }, [x, y, anchor, sheet]);
+
+  // A sheet is pinned to the bottom edge by its CSS and shown at once
+  // (`placed` only gates the popover's measured position).
+  useEffect(() => {
+    if (sheet) ref.current?.focus();
+  }, [sheet]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {

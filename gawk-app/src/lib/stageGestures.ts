@@ -6,7 +6,7 @@
 // The geometry is pure (zoomFor, clampPan) so it is tested without a DOM; the
 // hook only feeds it pointer events and writes a transform.
 
-import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 
 export const DOUBLE_TAP_MS = 300;
 export const DOUBLE_TAP_SLOP_PX = 30;
@@ -75,10 +75,16 @@ export function useStageGestures(opts: {
   zoomable: boolean;
 }): StageGestures {
   const onDoubleTapRef = useRef(opts.onDoubleTap);
-  onDoubleTapRef.current = opts.onDoubleTap;
-  const [zoom, setZoom] = useState<Zoom>(NO_ZOOM);
+  useEffect(() => {
+    onDoubleTapRef.current = opts.onDoubleTap;
+  });
+  const [zoom, setZoomState] = useState<Zoom>(NO_ZOOM);
   const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
+  // The ref follows every write, so a handler reads the zoom it just set.
+  const setZoom = useCallback((z: Zoom) => {
+    zoomRef.current = z;
+    setZoomState(z);
+  }, []);
 
   const pointers = useRef(new Map<number, Point>());
   // The gesture in progress: a pinch (two fingers) or a pan (one, zoomed).
@@ -103,7 +109,7 @@ export function useStageGestures(opts: {
     }
   };
 
-  const resetZoom = useCallback(() => setZoom(NO_ZOOM), []);
+  const resetZoom = useCallback(() => setZoom(NO_ZOOM), [setZoom]);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
     if (ownsGesture(e.target)) return;

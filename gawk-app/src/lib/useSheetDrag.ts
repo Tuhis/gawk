@@ -4,7 +4,7 @@
 // from there, back to the medium one), and a tap on the grabber toggles the
 // two. Anything shorter springs back.
 
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
 export const CLOSE_PX = 80;
 export const EXPAND_PX = 50;
@@ -25,7 +25,9 @@ export function useSheetDrag(onClose: () => void) {
   const [offset, setOffset] = useState(0);
   const drag = useRef<{ id: number; y0: number } | null>(null);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   const handlers = {
     onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
