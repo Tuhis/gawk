@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-
-// What a tap may land on without hiding the controls: the controls
-// themselves, and any menu, panel or prompt over the stage.
-const INTERACTIVE = 'button, a, input, select, textarea, label, [role="menu"], [role="dialog"], [role="slider"], [role="complementary"]';
+import { DOUBLE_TAP_MS, TAP_SLOP_PX, ownsGesture } from './gestureTargets';
 
 // Auto-hiding UI chrome. Returns whether controls should be
 // visible: true on mount and after any pointer/key activity, false after
 // `idleMs` of inactivity. When `enabled` is false (e.g. an overlay is up, or
 // the viewer isn't actively watching) it stays visible and no timer runs.
 //
-// `tapToHide` (mobile review F12): a touch tap on the stage while the
-// controls show hides them at once, as in YouTube's player, instead of
-// waiting out the timer. A tap on a control, a menu or a panel never does.
+// `tapToHide` (mobile review F12): on a touch screen a single tap on the
+// stage toggles the controls, as in YouTube's player, instead of waiting out
+// the timer. It is decided on release, once the double-tap window has passed
+// with no second tap (review round 1 on #924): a pinch (a second finger), a
+// drag past the tap slop, a double tap (the stage's fullscreen) and a tap on
+// a control, a menu or a panel never toggle them.
 export function useAutoHide(idleMs: number, enabled = true, opts: { tapToHide?: boolean } = {}): boolean {
   const [visible, setVisible] = useState(true);
   // Mirrors `visible` for the listeners; every write below sets both.
@@ -40,17 +40,62 @@ export function useAutoHide(idleMs: number, enabled = true, opts: { tapToHide?: 
       }, idleMs);
     };
 
+    const hide = () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      timerRef.current = null;
+      visibleRef.current = false;
+      setVisible(false);
+    };
+
+    // The touch gesture in progress: the primary finger's press, whether a
+    // second finger joined, and a single tap waiting out the double-tap
+    // window before it toggles.
+    let press: { id: number; x: number; y: number; multi: boolean } | null = null;
+    let pendingTap: number | null = null;
+    const cancelPendingTap = () => {
+      if (pendingTap !== null) clearTimeout(pendingTap);
+      pendingTap = null;
+    };
+
     const onPointerDown = (e: Event) => {
-      const touch = (e as PointerEvent).pointerType === 'touch';
-      const onControl = e.target instanceof Element && e.target.closest(INTERACTIVE) !== null;
-      if (tapToHide && touch && !onControl && visibleRef.current) {
-        if (timerRef.current !== null) clearTimeout(timerRef.current);
-        timerRef.current = null;
-        visibleRef.current = false;
-        setVisible(false);
+      const p = e as PointerEvent;
+      if (!tapToHide || p.pointerType !== 'touch') {
+        reveal();
         return;
       }
-      reveal();
+      if (!p.isPrimary) {
+        if (press) press.multi = true;
+        return;
+      }
+      if (ownsGesture(e.target)) {
+        press = null;
+        reveal();
+        return;
+      }
+      if (pendingTap !== null) {
+        // The second tap of a double tap: neither toggles.
+        cancelPendingTap();
+        press = null;
+        return;
+      }
+      press = { id: p.pointerId, x: p.clientX, y: p.clientY, multi: false };
+    };
+
+    const onPointerUp = (e: Event) => {
+      const p = e as PointerEvent;
+      if (!press || p.pointerId !== press.id) return;
+      const tap = !press.multi && Math.hypot(p.clientX - press.x, p.clientY - press.y) <= TAP_SLOP_PX;
+      press = null;
+      if (!tap) return;
+      pendingTap = window.setTimeout(() => {
+        pendingTap = null;
+        if (visibleRef.current) hide();
+        else reveal();
+      }, DOUBLE_TAP_MS);
+    };
+
+    const onPointerCancel = () => {
+      press = null;
     };
 
     // A touch also fires pointermove on some browsers; only a real mouse
@@ -63,10 +108,15 @@ export function useAutoHide(idleMs: number, enabled = true, opts: { tapToHide?: 
     reveal();
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
     window.addEventListener('keydown', reveal);
     return () => {
+      cancelPendingTap();
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
       window.removeEventListener('keydown', reveal);
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current);
