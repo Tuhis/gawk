@@ -233,9 +233,20 @@ export const CREATOR_HELP = {
   ],
 };
 
-// R89 (docs/93 D18, §5.7): the call bar's name for "Start streaming here".
-// Same flow, same attach, a shorter label.
+// R89 (docs/93 D18, §5.7): the call bar's Share screen. Since 2026-12-05 it
+// shares from the room view itself, so the call goes on (useRoomScreenShare).
 export const SHARE_SCREEN_LABEL = 'Share screen';
+export const STOP_SHARING_LABEL = 'Stop sharing';
+export const SHARING_STARTING_LABEL = 'Starting…';
+// The publish-secret prompt's button when it stands before a share.
+export const SHARE_SECRET_SUBMIT_LABEL = 'Share screen';
+
+// The toast when a share does not start or ends on a failure. The cause is
+// the pipeline's message, as the broadcaster page's error card shows it.
+export function shareFailedNote(cause: string): { text: string; note?: string } {
+  const c = cause.trim();
+  return c === '' ? { text: 'Couldn’t share your screen' } : { text: 'Couldn’t share your screen', note: c };
+}
 
 // R89 (docs/93 D25): the second create checkbox, under the voice one. The
 // app cannot know before the mint whether the relay has cameras, so the label

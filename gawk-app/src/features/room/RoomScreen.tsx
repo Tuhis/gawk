@@ -47,6 +47,7 @@ import {
   ROOM_CLIENT_WEB_VIEWER,
   MAX_ROOM_LABEL_LEN,
   ROOM_DETACH_REASON_CREATOR,
+  ROOM_DETACH_REASON_PUBLISHER,
   ROOM_PARTICIPANT_FLAG_STREAMING,
   type RoomAttachment,
 } from '../../transport/wire';
@@ -123,6 +124,7 @@ import { inVoice, useVoiceStore } from './voice/voiceStore';
 import { loadTalkModeChosen, loadVoiceHintSeen, saveVoiceHintSeen } from './voice/voicePrefs';
 import { enterStream, roomStreamKey } from '../pop/switch';
 import { CallBar } from './stage/CallBar';
+import { useRoomScreenShare } from './screen/useRoomScreenShare';
 import { FaceMenu } from './stage/FaceMenu';
 import { JoinCard } from './stage/JoinCard';
 import { PageDots, PhonePeoplePage, PhoneSpeaker } from './stage/PhoneCall';
@@ -256,7 +258,7 @@ function openMixer(): RoomAudioMixer {
 export function RoomView({
   target,
   grant = null,
-  own = null,
+  own: hostedOwn = null,
   onLeave,
   onStartStreaming,
   presetNickname,
@@ -296,6 +298,38 @@ export function RoomView({
   // The Creator chip's help (CreatorBadge); open counts as an overlay.
   const [creatorHelpOpen, setCreatorHelpOpen] = useState(false);
   const ready = nickname !== null || guest;
+
+  // Share screen from the room itself (docs/93 D18 as revised 2026-12-05):
+  // the screen is attached through this view's own room session, so voice
+  // and the camera go on. `own` is the broadcaster page's broadcast when this
+  // view is embedded there, else the screen shared from here, if any.
+  const shareToastRef = useRef<((text: string, note?: string) => void) | null>(null);
+  const share = useRoomScreenShare({ onNote: (n) => shareToastRef.current?.(n.text, n.note) });
+  const sharedScreen = share.shared;
+  const shareStop = share.stop;
+  // The shared screen this view has already sent Detach for, so the share's
+  // end does not send a second one (the relay would reject it, a toast).
+  const detachedShareRef = useRef<string | null>(null);
+  const own = useMemo<OwnBroadcast | null>(
+    () =>
+      hostedOwn ??
+      (sharedScreen
+        ? {
+            ...sharedScreen,
+            controls: null,
+            // The panel's Detach: the command is sent (detachOwn); the share
+            // has no reason to go on outside the room.
+            onDetach: () => {
+              detachedShareRef.current = sharedScreen.broadcastId;
+              shareStop();
+            },
+          }
+        : null),
+    [hostedOwn, sharedScreen, shareStop],
+  );
+  // The broadcaster page's stream, which this view does not own: its cards
+  // say "Back to my stream", and a reload must not be offered.
+  const hostedId = hostedOwn?.broadcastId ?? null;
 
   // A secret typed inside the room (the gated-static case below) wins
   // over whatever grant we arrived with. The grant rides RoomHello, so this
@@ -714,12 +748,44 @@ export function RoomView({
   const [ownRemoved, setOwnRemoved] = useState(false);
   useEffect(() => {
     if (!lastRemoval) return;
-    if (ownId !== null && lastRemoval.broadcastId === ownId && lastRemoval.reason === ROOM_DETACH_REASON_CREATOR) {
+    if (hostedId !== null && lastRemoval.broadcastId === hostedId && lastRemoval.reason === ROOM_DETACH_REASON_CREATOR) {
       setOwnRemoved(true);
       return;
     }
+    // A screen shared from here and taken out of the room: the share ends
+    // (it exists only for this room) and the call goes on. Our own Stop
+    // sharing needs no toast.
+    if (ownId !== null && hostedId === null && lastRemoval.broadcastId === ownId) {
+      detachedShareRef.current = ownId;
+      shareStop();
+      if (lastRemoval.reason === ROOM_DETACH_REASON_PUBLISHER) return;
+    }
     showToast(removalToast(lastRemoval.label, lastRemoval.reason));
-  }, [lastRemoval, ownId, showToast]);
+  }, [lastRemoval, ownId, hostedId, shareStop, showToast]);
+  // Stop sharing: out of the room at once, then the broadcast ends. A share
+  // that ends any other way (the browser's own "Stop sharing", a failure)
+  // is taken out when it does.
+  const sharedId = sharedScreen?.broadcastId ?? null;
+  const stopSharing = useCallback(() => {
+    if (sharedId !== null && joined && attachments.some((a) => a.broadcastId === sharedId)) {
+      detachedShareRef.current = sharedId;
+      commands.detach(sharedId);
+    }
+    shareStop();
+  }, [sharedId, joined, attachments, commands, shareStop]);
+  const lastSharedRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = lastSharedRef.current;
+    lastSharedRef.current = sharedId;
+    if (prev === null || sharedId !== null || prev === detachedShareRef.current) return;
+    if (joined && attachments.some((a) => a.broadcastId === prev)) commands.detach(prev);
+  }, [sharedId, joined, attachments, commands]);
+  // The room is over for us: a screen shared into it goes with it.
+  const sharePhase = share.phase;
+  useEffect(() => {
+    if (sharePhase !== 'idle' && (status === 'ended' || status === 'error')) shareStop();
+  }, [sharePhase, status, shareStop]);
+  shareToastRef.current = showToast;
   useEffect(() => {
     if (!lastRejection) return;
     showToast(rejectionToast(lastRejection.command, lastRejection.reason, lastRejection.message));
@@ -765,7 +831,7 @@ export function RoomView({
   leaveRef.current = leave;
   // The error and ended cards' way out names where `leave` goes: home for a
   // standalone guest, back to the broadcaster otherwise.
-  const exitLabel = ownId !== null ? 'Back to my stream' : onLeave ? 'Leave' : 'Home';
+  const exitLabel = hostedId !== null ? 'Back to my stream' : onLeave ? 'Leave' : 'Home';
 
   // Leaving by choice (the leave button, the menu) with our stream in the
   // room takes it out first. The relay keeps an attachment across a session
@@ -907,6 +973,13 @@ export function RoomView({
   // room view" (the web broadcaster's own view has `own`), whose person
   // already streams from the app.
   const canStartStreaming = onStartStreaming != null && !own && !creator;
+  // In a room with cameras, every "start streaming" shares from here
+  // instead of hopping to the broadcaster page, which would end the call.
+  // The automatic desktop handoff is not offered on this path; "…or in the
+  // desktop app" still is.
+  const shareHere = capable && hostedOwn === null && onStartStreaming != null && !creator;
+  const sharing = shareHere && share.phase !== 'idle';
+  const startHere = shareHere ? share.start : startStreaming;
   const creatorBadge = creator ? <CreatorBadge open={creatorHelpOpen} onOpenChange={setCreatorHelpOpen} /> : null;
   // The header's two totals: broadcasts on the stage, and the people in the
   // room who are not streaming. Per-POV viewer counts stay in the panel.
@@ -1389,8 +1462,8 @@ export function RoomView({
       {status === 'ended' &&
         !endRequested &&
         card(
-          endedCard(endReason, ownId !== null).title,
-          endedCard(endReason, ownId !== null).body,
+          endedCard(endReason, hostedId !== null).title,
+          endedCard(endReason, hostedId !== null).body,
           <Button onClick={leave}>{exitLabel}</Button>,
         )}
       {ownRemoved &&
@@ -1420,7 +1493,7 @@ export function RoomView({
           EMPTY_ROOM_CARD.body,
           canStartStreaming ? (
             <>
-              <Button onClick={startStreaming}>Start streaming here</Button>
+              <Button onClick={startHere}>Start streaming here</Button>
               {desktopAction && (
                 <a href={desktopAction.href} className={styles.handoffLink} onClick={desktopAction.onClick}>
                   <ScreenIcon /> …or in the desktop app
@@ -1498,7 +1571,9 @@ export function RoomView({
           hasVoice={hasVoice}
           onJoinVoice={openVoice}
           onOpenVoicePanel={openVoice}
-          onShareScreen={canStartStreaming ? startStreaming : null}
+          onShareScreen={canStartStreaming ? startHere : null}
+          sharing={sharing ? (share.phase === 'sharing' ? 'on' : 'busy') : null}
+          onStopSharing={stopSharing}
           panel={sideOpen && !narrow}
           narrow={narrow}
           raised={sideOpen && narrow}
@@ -1736,7 +1811,7 @@ export function RoomView({
             confirmingEnd={confirmingEnd}
             onConfirmingEndChange={setConfirmingEnd}
             ownBroadcastId={own?.broadcastId ?? null}
-            onStartStreaming={canStartStreaming ? startStreaming : null}
+            onStartStreaming={canStartStreaming ? startHere : null}
             desktopAction={canStartStreaming ? desktopAction : null}
             voice={
               hasVoice
@@ -1806,6 +1881,7 @@ export function RoomView({
       {secretPromptOpen && (
         <AttachSecretPrompt onSubmit={submitAttachSecret} onCancel={() => setSecretPromptOpen(false)} />
       )}
+      {share.prompt}
       {camera.terms.open && (
         <TermsPromptModal lead={CAMERA_TERMS_LEAD} onCancel={camera.terms.cancel} onAccept={camera.terms.accept} />
       )}

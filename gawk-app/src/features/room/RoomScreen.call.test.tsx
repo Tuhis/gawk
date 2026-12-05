@@ -36,9 +36,18 @@ const h = vi.hoisted(() => {
     async start() {
       this.cbs.onConnected();
     }
-    stop() {}
-    attach() {}
-    detach() {}
+    stopped = false;
+    attached: [string, string, string][] = [];
+    detached: string[] = [];
+    stop() {
+      this.stopped = true;
+    }
+    attach(id: string, token: string, label: string) {
+      this.attached.push([id, token, label]);
+    }
+    detach(id: string) {
+      this.detached.push(id);
+    }
     setNickname() {}
     endRoom() {}
     resync() {}
@@ -127,7 +136,31 @@ const h = vi.hoisted(() => {
     pushFrame() {}
     close() {}
   }
-  return { roomSessions, FakeRoomSession, viewerSessions, FakeViewerSession, faceSessions, FakeFace, voiceSessions, FakeVoiceSession, FakeCapture, cams, camera, FakePublisher };
+  // A screen shared from the room: the broadcaster page's session, faked at
+  // createBroadcastSession, and the picker at acquireDisplayStream.
+  interface ShareCbs {
+    onSourceStream: (s: unknown) => void;
+    onBroadcastId?: (id: string) => void;
+    onResumeToken?: (t: string) => void;
+    onEnded: () => void;
+  }
+  class FakeBroadcast {
+    cbs: ShareCbs;
+    stops: unknown[] = [];
+    constructor(cbs: ShareCbs) {
+      this.cbs = cbs;
+    }
+    async start() {}
+    async stop(opts?: unknown) {
+      this.stops.push(opts ?? {});
+    }
+    setLadder() {}
+    setEncoderSettings() {}
+    setDelivery() {}
+  }
+  const broadcasts: FakeBroadcast[] = [];
+  const pickers = { opened: 0 };
+  return { broadcasts, FakeBroadcast, pickers, roomSessions, FakeRoomSession, viewerSessions, FakeViewerSession, faceSessions, FakeFace, voiceSessions, FakeVoiceSession, FakeCapture, cams, camera, FakePublisher };
 });
 
 vi.mock('../../transport/room-session', async (importActual) => ({
@@ -168,6 +201,20 @@ vi.mock('../../media/camera', async (importActual) => {
     },
   };
 });
+vi.mock('../broadcaster/workerBroadcastSession', () => ({
+  createBroadcastSession: async (_c: unknown, _u: unknown, _o: unknown, cbs: ConstructorParameters<typeof h.FakeBroadcast>[0]) => {
+    const b = new h.FakeBroadcast(cbs);
+    h.broadcasts.push(b);
+    return b;
+  },
+}));
+vi.mock('../../media/capture', async (importActual) => ({
+  ...(await importActual<typeof import('../../media/capture')>()),
+  acquireDisplayStream: () => {
+    h.pickers.opened++;
+    return new Promise(() => {});
+  },
+}));
 vi.mock('../../transport/camera-publisher', () => ({ CameraPublisher: h.FakePublisher }));
 vi.mock('./voice/voiceSession', async (importActual) => ({
   ...(await importActual<typeof import('./voice/voiceSession')>()),
@@ -215,7 +262,7 @@ import { NARROW_QUERY } from '../../lib/useMediaMatch';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const { roomSessions, viewerSessions, faceSessions, voiceSessions, cams } = h;
+const { roomSessions, viewerSessions, faceSessions, voiceSessions, cams, broadcasts, pickers } = h;
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 const liveStreams = () => viewerSessions.filter((s) => !s.stopped).map((s) => s.id).sort();
@@ -266,6 +313,8 @@ beforeEach(() => {
   faceSessions.length = 0;
   voiceSessions.length = 0;
   cams.length = 0;
+  broadcasts.length = 0;
+  pickers.opened = 0;
   h.camera.fail = null;
   h.camera.facing = null;
   h.camera.listed = 0;
@@ -1140,11 +1189,120 @@ describe('the call bar (D17, D18)', () => {
     expect(screen.queryByTestId('camera-popover')).toBeNull();
   });
 
-  it('Share screen is today’s Start streaming here', async () => {
+});
+
+// Share screen used to hop to #/broadcast (the old D18), which unmounted the
+// room view and with it voice and the camera: the person was out of the
+// call, on the broadcaster's start card. It now shares from the room.
+describe('Share screen keeps you in the call (D18, 2026-12-05)', () => {
+  const SCREEN = { id: 'screen', getTracks: () => [], getVideoTracks: () => [], getAudioTracks: () => [] };
+  const shareBtn = () => within(callBar()).getByTestId('share-button');
+  beforeEach(() => {
+    window.__GAWK_CONFIG__ = { requirePublishSecret: false };
+  });
+  afterEach(() => {
+    delete window.__GAWK_CONFIG__;
+  });
+
+  // In voice, Share screen pressed, the screen live as SCRN01.
+  async function sharing() {
+    const room = await join();
+    hears([]);
+    fireEvent.click(within(callBar()).getByRole('button', { name: 'Share screen' }));
+    await flush();
+    const b = broadcasts[0];
+    act(() => {
+      b.cbs.onSourceStream(SCREEN);
+      b.cbs.onBroadcastId!('SCRN01');
+      b.cbs.onResumeToken!('beef');
+    });
+    await flush();
+    return { room, b };
+  }
+  const listed = (room: Awaited<ReturnType<typeof join>>) =>
+    act(() => room.cbs.onState(callState({ seq: 4, attachments: [...STREAMS, { broadcastId: 'SCRN01', label: 'Sami', live: true, viewerCount: 0 }] })));
+
+  it('opens the picker in the click and stays in the room: same room session, voice still connected, no hop', async () => {
+    const room = await join();
+    hears([]);
+    fireEvent.click(within(callBar()).getByRole('button', { name: 'Share screen' }));
+    expect(pickers.opened).toBe(1);
+    expect(window.location.hash).toBe('');
+    expect(sessionStorage.getItem('gawk:room-return')).toBeNull();
+    await flush();
+    expect(shareBtn().textContent).toContain('Starting…');
+    expect((shareBtn() as HTMLButtonElement).disabled).toBe(true);
+    expect(roomSessions).toHaveLength(1);
+    expect(room.stopped).toBe(false);
+    expect(useVoiceStore.getState().phase).toBe('connected');
+  });
+
+  it('the live screen is attached through the room session under your name, and the button is Stop sharing', async () => {
+    const { room } = await sharing();
+    expect(room.attached).toEqual([['SCRN01', 'beef', 'Sami']]);
+    expect(shareBtn().textContent).toContain('Stop sharing');
+    expect(shareBtn().dataset.on).toBe('true');
+    expect(useVoiceStore.getState().phase).toBe('connected');
+  });
+
+  it('Stop sharing detaches and ends the broadcast; the call goes on and Share screen is back', async () => {
+    const { room, b } = await sharing();
+    listed(room);
+    fireEvent.click(shareBtn());
+    expect(room.detached).toEqual(['SCRN01']);
+    expect(b.stops).toEqual([{ end: true }]);
+    // The relay confirms: no second stop, and no toast about our own stream.
+    act(() =>
+      room.cbs.onEvent({ seq: 5, kind: ROOM_EVENT_ATTACHMENT_REMOVED, attachment: { broadcastId: 'SCRN01', label: 'Sami', live: true, viewerCount: 0 }, reason: ROOM_DETACH_REASON_PUBLISHER }),
+    );
+    expect(b.stops).toEqual([{ end: true }]);
+    expect(screen.queryByText(/left the room/)).toBeNull();
+    act(() => b.cbs.onEnded());
+    await flush();
+    expect(room.detached).toEqual(['SCRN01']);
+    expect(within(callBar()).getByRole('button', { name: 'Share screen' })).toBeTruthy();
+    expect(room.stopped).toBe(false);
+    expect(window.location.hash).toBe('');
+    expect(useVoiceStore.getState().phase).toBe('connected');
+  });
+
+  it('the browser’s own Stop sharing takes the screen out of the room', async () => {
+    const { room, b } = await sharing();
+    listed(room);
+    act(() => b.cbs.onEnded());
+    await flush();
+    expect(room.detached).toEqual(['SCRN01']);
+    expect(within(callBar()).getByRole('button', { name: 'Share screen' })).toBeTruthy();
+  });
+
+  it('a first share asks for the terms before the picker', async () => {
+    localStorage.clear();
+    expect(hasAcceptedCurrentTerms()).toBe(false);
     await join();
     fireEvent.click(within(callBar()).getByRole('button', { name: 'Share screen' }));
-    expect(window.location.hash).toBe('#/broadcast');
-    expect(JSON.parse(sessionStorage.getItem('gawk:room-return') ?? '{}')).toMatchObject({ code: 'AB2CD3', source: 'room' });
+    expect(screen.getByText('Before you broadcast')).toBeTruthy();
+    expect(pickers.opened).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: /Agree/ }));
+    expect(pickers.opened).toBe(1);
+    expect(screen.queryByText('Before you broadcast')).toBeNull();
+  });
+
+  it('a relay that wants a publish secret asks for it, then opens the picker', async () => {
+    window.__GAWK_CONFIG__ = { requirePublishSecret: true };
+    await join();
+    fireEvent.click(within(callBar()).getByRole('button', { name: 'Share screen' }));
+    expect(pickers.opened).toBe(0);
+    const dialog = screen.getByRole('dialog', { name: /secret/i });
+    fireEvent.change(dialog.querySelector('input')!, { target: { value: 'hunter2' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Share screen' }));
+    expect(pickers.opened).toBe(1);
+    expect(window.location.hash).toBe('');
+  });
+
+  it('leaving the room ends the share', async () => {
+    const { b } = await sharing();
+    cleanup();
+    expect(b.stops).toEqual([{ end: true }]);
   });
 });
 
