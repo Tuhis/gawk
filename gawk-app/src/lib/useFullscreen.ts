@@ -18,10 +18,14 @@ function orientation(): LockableOrientation | null {
   return typeof screen !== 'undefined' ? ((screen as unknown as { orientation?: LockableOrientation }).orientation ?? null) : null;
 }
 
-function lockLandscape(): void {
-  if (!isTouchDevice()) return;
+export type StageOrientation = 'landscape' | 'portrait';
+
+// Locks to the picture's own orientation (review round 1 on #924): a
+// portrait stream, an iPhone broadcasting, stays upright.
+function lockOrientation(to: StageOrientation | null): void {
+  if (to === null || !isTouchDevice()) return;
   try {
-    void orientation()?.lock?.('landscape')?.catch?.(() => {});
+    void orientation()?.lock?.(to)?.catch?.(() => {});
   } catch {
     // no Screen Orientation API
   }
@@ -107,6 +111,9 @@ interface FullscreenState {
 export interface FullscreenHooks {
   onNativeEnter?: (video: HTMLVideoElement) => void;
   onNativeExit?: (video: HTMLVideoElement) => void;
+  // The picture's orientation from the frames in hand, read when fullscreen
+  // starts; null (or absent) locks nothing.
+  orientation?: () => StageOrientation | null;
 }
 
 export function useFullscreen(
@@ -204,7 +211,7 @@ export function useFullscreen(
         void document.exitFullscreen?.();
       } else {
         const entering = ref.current?.requestFullscreen?.();
-        void entering?.then?.(lockLandscape, () => {});
+        void entering?.then?.(() => lockOrientation(hooksRef.current.orientation?.() ?? null), () => {});
       }
       return;
     }

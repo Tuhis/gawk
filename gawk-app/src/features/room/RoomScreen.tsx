@@ -437,7 +437,7 @@ export function RoomView({
   const [mode, setModeState] = useState<RoomMode>(() => loadRoomMode(initialMode));
   const [allMode, setAllMode] = useState<RoomAllMode>(() => {
     const m = loadRoomMode(initialMode);
-    return m === 'grid' || m === 'fit' ? m : loadRoomAllMode();
+    return m === 'grid' || m === 'fit' ? m : loadRoomAllMode(initialMode === 'fit' ? 'fit' : 'grid');
   });
   const narrow = useMediaMatch(NARROW_QUERY);
   // The controls' phone forms: narrow, or a phone on its side (mobile
@@ -726,7 +726,16 @@ export function RoomView({
     clearRejection();
   }, [lastRejection, clearRejection, showToast]);
 
-  const { isFullscreen, tier, toggle: toggleFullscreen } = useFullscreen(rootRef);
+  // The one picture on the stage decides a phone's fullscreen orientation
+  // (review round 1 on #924): Focus's stream, or a lone stream; a stage of
+  // several keeps the phone as it is held.
+  const stageAspect = (() => {
+    const one = effectiveMode === 'focus' ? focused : shown.length === 1 ? shown[0].attachment : null;
+    return one ? (shapes[one.broadcastId] ?? null) : null;
+  })();
+  const { isFullscreen, tier, toggle: toggleFullscreen } = useFullscreen(rootRef, null, {
+    orientation: () => (stageAspect === null ? null : stageAspect >= 1 ? 'landscape' : 'portrait'),
+  });
   useHotkey({ key: 'f' }, () => toggleFullscreen());
   useWakeLock(tilesShown || previewOnly);
 

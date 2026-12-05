@@ -464,7 +464,19 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
     tier,
     toggle: toggleFullscreen,
     stallRecoveries,
-  } = useFullscreen(rootRef, presentationVideo, { onNativeEnter, onNativeExit }, deliveryMode);
+  } = useFullscreen(
+    rootRef,
+    presentationVideo,
+    {
+      onNativeEnter,
+      onNativeExit,
+      // The decoded frame's own shape (review round 1 on #924): a phone's
+      // portrait stream stays upright; no frame yet, no lock.
+      orientation: () =>
+        stats?.frameWidth && stats.frameHeight ? (stats.frameWidth >= stats.frameHeight ? 'landscape' : 'portrait') : null,
+    },
+    deliveryMode,
+  );
 
   // The native player has no access to the viewer's volume slider, so mirror it
   // onto the element. (Mute rides the declarative `muted` prop below.)
