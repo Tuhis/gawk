@@ -99,6 +99,20 @@ describe('useAutoHide', () => {
     expect(result.current).toBe(true);
   });
 
+  // Review round 2 on #924 (finding 1): a near miss on a control, then a
+  // quick second tap that hits it, must not hide the controls after the
+  // control has acted.
+  it('a tap on a control cancels a stage tap still waiting to toggle', () => {
+    const { result } = renderHook(() => useAutoHide(3000, true, { tapToHide: true }));
+    const button = document.createElement('button');
+    document.body.appendChild(button);
+    tap(document.body, { id: 1 });
+    tap(button, { id: 2 });
+    settle();
+    expect(result.current).toBe(true);
+    button.remove();
+  });
+
   it('a mouse click never hides them', () => {
     const { result } = renderHook(() => useAutoHide(3000, true, { tapToHide: true }));
     tap(document.body, { type: 'mouse' });

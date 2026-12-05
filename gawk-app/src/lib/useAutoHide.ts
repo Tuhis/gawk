@@ -68,12 +68,19 @@ export function useAutoHide(idleMs: number, enabled = true, opts: { tapToHide?: 
         return;
       }
       if (ownsGesture(e.target)) {
+        // A tap on a control wants the controls: a stage tap still waiting
+        // to toggle (a near miss just before) is dropped (round 2, #924).
+        cancelPendingTap();
         press = null;
         reveal();
         return;
       }
       if (pendingTap !== null) {
-        // The second tap of a double tap: neither toggles.
+        // The second tap of a double tap: neither toggles. Any second press
+        // inside the window cancels, even one useStageGestures would not
+        // count as a double tap (too far away, or released too late); such a
+        // pair then does neither, which is intended. Listening on window,
+        // a tap on a bar's own background counts as a stage tap too.
         cancelPendingTap();
         press = null;
         return;
