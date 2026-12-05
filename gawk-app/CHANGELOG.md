@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.74.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.73.0...gawk-app/v0.74.0) (2026-12-05)
+
+
+### Features
+
+* **app:** Share screen in a room with cameras keeps you in the call ([#926](https://github.com/Tuhis/gawk/issues/926)) ([ee691d0](https://github.com/Tuhis/gawk/commit/ee691d04bd5a794e08bbad69ed02a6f775a8cc93))
+
 ## [0.73.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.72.0...gawk-app/v0.73.0) (2026-12-05)
 
 
