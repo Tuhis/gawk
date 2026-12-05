@@ -8,8 +8,9 @@
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 
-export const DOUBLE_TAP_MS = 300;
-export const DOUBLE_TAP_SLOP_PX = 30;
+import { DOUBLE_TAP_MS, DOUBLE_TAP_SLOP_PX, TAP_SLOP_PX, ownsGesture } from './gestureTargets';
+
+export { DOUBLE_TAP_MS, DOUBLE_TAP_SLOP_PX };
 export const MAX_ZOOM = 4;
 
 export interface Zoom {
@@ -38,13 +39,6 @@ export function zoomFor(start: Zoom, d0: number, d1: number, dx: number, dy: num
   const scale = Math.max(1, Math.min(MAX_ZOOM, start.scale * (d1 / d0)));
   if (scale < 1.05) return NO_ZOOM;
   return clampPan({ scale, x: start.x + dx, y: start.y + dy }, width, height);
-}
-
-// Controls, menus and panels keep their own taps and drags.
-const OWN_GESTURES = 'button, a, input, select, textarea, label, [role="menu"], [role="dialog"], [role="slider"], [role="complementary"]';
-
-function ownsGesture(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest(OWN_GESTURES) !== null;
 }
 
 interface Point {
@@ -87,6 +81,8 @@ export function useStageGestures(opts: {
   }, []);
 
   const pointers = useRef(new Map<number, Point>());
+  // Where each pointer went down: a release far from it is a drag.
+  const downAt = useRef(new Map<number, Point>());
   // The gesture in progress: a pinch (two fingers) or a pan (one, zoomed).
   const gesture = useRef<{ kind: 'pinch' | 'pan'; start: Zoom; d0: number; m0: Point } | null>(null);
   const lastTap = useRef<{ t: number; p: Point } | null>(null);
@@ -102,7 +98,7 @@ export function useStageGestures(opts: {
     const pts = [...pointers.current.values()];
     if (pts.length >= 2 && opts.zoomable) {
       gesture.current = { kind: 'pinch', start: zoomRef.current, d0: dist(pts[0], pts[1]), m0: mid(pts[0], pts[1]) };
-    } else if (pts.length === 1 && zoomRef.current.scale > 1) {
+    } else if (pts.length === 1 && opts.zoomable && zoomRef.current.scale > 1) {
       gesture.current = { kind: 'pan', start: zoomRef.current, d0: 0, m0: pts[0] };
     } else {
       gesture.current = null;
@@ -111,9 +107,34 @@ export function useStageGestures(opts: {
 
   const resetZoom = useCallback(() => setZoom(NO_ZOOM), [setZoom]);
 
+  // The zoom never outlives a zoomable stage (the stream ended, a card is
+  // up) or a resize of it (rotation, fullscreen), which would leave the pan
+  // off its new bounds.
+  const [wasZoomable, setWasZoomable] = useState(opts.zoomable);
+  if (wasZoomable !== opts.zoomable) {
+    setWasZoomable(opts.zoomable);
+    if (!opts.zoomable) setZoomState(NO_ZOOM);
+  }
+  // The handlers read the zoom through the ref; a reset above lands here.
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+  useEffect(() => {
+    const reset = () => setZoom(NO_ZOOM);
+    window.addEventListener('resize', reset);
+    document.addEventListener('fullscreenchange', reset);
+    return () => {
+      window.removeEventListener('resize', reset);
+      document.removeEventListener('fullscreenchange', reset);
+    };
+  }, [setZoom]);
+
   const onPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    // A secondary mouse button opens a menu; it is never a tap.
+    if (e.button !== 0) return;
     if (ownsGesture(e.target)) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    downAt.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) moved.current = false;
     else moved.current = true;
     begin();
@@ -141,8 +162,11 @@ export function useStageGestures(opts: {
   const end = (e: ReactPointerEvent<HTMLElement>, cancelled: boolean) => {
     if (!pointers.current.has(e.pointerId)) return;
     pointers.current.delete(e.pointerId);
+    const from = downAt.current.get(e.pointerId);
+    downAt.current.delete(e.pointerId);
     begin();
-    if (cancelled || moved.current || pointers.current.size > 0) {
+    const dragged = !from || Math.hypot(e.clientX - from.x, e.clientY - from.y) > TAP_SLOP_PX;
+    if (cancelled || moved.current || dragged || pointers.current.size > 0) {
       if (pointers.current.size === 0) lastTap.current = null;
       return;
     }
