@@ -108,6 +108,7 @@ feature set exists).
 | R88 | [Real client addresses for bridged Mumble users](#r88--real-client-addresses-for-bridged-mumble-users) | 🔧 **implemented 2026-11-26** (PX1–PX5; designed the same day from the PX0 spike on real murmur 1.6.1001, owner decisions OD1–OD9 2026-11-25/26), the reference deployment's rollout a separate task (OD7) — murmur sees every bridged web user at its bridge pod's address, so a Mumble ban of one web user bans everyone on that pod and autoban counts a pod as one client. A new default-off `gawk-mmproxy` (eighth Go module, image only, no chart) runs in murmur's pod: the bridge sends it a standard PROXY v2 header with the browser's address, and it dials murmur over loopback from that address (`IP_TRANSPARENT` with only `CAP_NET_RAW`; the loopback policy routes from an init container with `CAP_NET_ADMIN`). Trust is a NetworkPolicy, and the bridge fails closed with 4016. Measured: murmur logs, bans and autobans the spoofed address; a native client on the same address works beside it, UDP included; IPv6 and a murmur restart work; about 0.06 ms added; murmur rejects a banned address with a TCP reset, so the proxy passes resets on and closes with a FIN when murmur is down, or the two would look alike ([docs/92](docs/92-mumble-real-client-addresses.md)) |
 | R89 | [Cameras in a room](#r89--cameras-in-a-room) | 🔧 designed 2026-11-27 (owner decisions OD1–OD22, on a design canvas; revised 2026-11-29: cameras are chosen per room at creation), CM1 to CM8 merged (#875) and deployed on the reference deployment 2026-11-30 (CM7 without its calibration on faces; CM8's e2e steps pass on one relay and on a two-pod kind cluster, and its first run found four defects, fixed: docs/93 §11.2); the post-build review's findings fixed on the branch, in the relay, the app and the sampler; **CM0 ran 2026-11-29 on the build host**, headless Chromium only (click → first face, the camera's encode settings and its encode → draw path, two encoders in one tab, WebTransport sessions per page, the receive cost of up to four faces): nothing it measured contradicts D5, D8 or D10, and lip sync against voice, phones, Firefox and Safari, picture quality, a mobile network, eight faces and echo are not measured (docs/93 §11.0); CM10 (faces sized to the screen, dragged freely without piling up, never faded) after the owner's first look; CM9, the owner pass, is next ([docs/93](docs/93-room-cameras.md)) |
 | R90 | [Room voice playout that conceals](#r90--room-voice-playout-that-conceals) | 🔧 **implemented 2026-11-28** (VO0–VO4; owner decision OD1 the same day), open: VO5, the owner's pass by ear — one speaker whose packets arrive in clumps (40–90 ms late, peaks of 160, no loss) broke up in the browser and not in the Mumble app. Voice now plays through an AudioWorklet that buffers Opus packets per speaker, decodes each with libopus (a second wasm built from pinned source, `gawk-app/opus/`) when its turn comes, conceals late and lost packets with Opus PLC, learns each speaker's recurring lateness and takes delay back out a pitch period at a time. The WebCodecs path stays as the fallback, with more headroom, pauses kept and declicked dropouts. Measured on the captured timings: 4 cuts in 99 s become none, with 4 concealments of 10–40 ms at about the same delay ([docs/94](docs/94-voice-playout.md)) |
+| R91 | [Calls: a room with cameras is a call](#r91--calls-a-room-with-cameras-is-a-call) | 🔧 **designed 2026-12-06** with the owner on a design canvas (owner decisions OD1–OD13, 2026-12-05/06); **CL0 ran 2026-12-06** on real murmur 1.5.939 and 1.6.1001: a tokenless Mumble client can enter and listen to a fresh temporary channel, the channel's creator holds Write on it and can lock it, and someone who got in or started listening first keeps hearing until the channel is removed. CL1 to CL8 are being built; CL9 (the lobby) and CL10 (e2e) follow — a "Start a call →" link on the start page mints a room with cameras and voice and no broadcast (`-room-calls`, default off), joining it joins voice listening and the browser asks for the microphone only at Unmute, the other people's faces fill the stage edge to edge with you as a circle in the corner, nothing resizes when someone speaks, the call bar gains Leave and a Share screen split, and the bridge locks a call's Mumble channel and reads the lock back before the app says only the call can hear you ([docs/95](docs/95-calls.md)) |
 
 ---
 
@@ -6035,6 +6036,40 @@ bridge don't change.
 replays with injected stalls and loss, five minutes in the real room, and
 the two engines). Open: VO5, the owner's pass by ear on real devices,
 Safari and phones included.
+
+---
+
+## R91 — Calls: a room with cameras is a call
+
+**Goal**: someone who wants to talk face to face starts a call from the
+start page with one click and sends a link; nobody has to start a stream,
+tick a box or join voice from a panel.
+
+**Why**: R89 made a room with cameras a call, but the way in is still a
+streaming tool's: start a broadcast, open the Room sheet, choose voice
+and cameras, then join voice. The owner wants a person who uses a
+messenger's or a meeting tool's calls to consider this instead.
+
+**Design**: [docs/95](docs/95-calls.md), with the design canvas linked
+from its header. A call is not a new object: it is a dynamic room with
+cameras and voice. The relay learns to mint such a room without a
+broadcast (`/room/new?call=1`, behind `-room-calls`, the create and
+publish secrets, and a per-address cap). The room view keys on the
+camera capability: voice joins itself listen-only, Unmute restarts the
+voice session with a microphone, the stage arranges itself (faces edge to
+edge with nobody sharing, you as a circle in the corner, no size change
+for the speaker), the call bar carries Leave and a Share screen split,
+and the People panel drops what the bar covers. The Mumble bridge locks a
+call's temporary channel with an ACL the creating connection sets and
+reads back, and a new room event tells the app when that held. Rooms
+without cameras do not change.
+
+**Acceptance**: docs/95 §1 (milestone) and §9 (per chunk).
+
+**Status**: 🔧 designed 2026-12-06; CL0 (the Mumble permission spike) ran
+the same day (docs/95 §10). CL1 to CL8 in progress. Not in this pass:
+the lobby (CL9), remembering rooms, raise hand, reactions, chat, the mini
+window (docs/95 §7).
 
 ---
 
