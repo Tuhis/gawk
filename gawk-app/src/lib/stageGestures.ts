@@ -6,7 +6,7 @@
 // The geometry is pure (zoomFor, clampPan) so it is tested without a DOM; the
 // hook only feeds it pointer events and writes a transform.
 
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 
 import { DOUBLE_TAP_MS, DOUBLE_TAP_SLOP_PX, TAP_SLOP_PX, ownsGesture } from './gestureTargets';
 
@@ -115,8 +115,9 @@ export function useStageGestures(opts: {
     setWasZoomable(opts.zoomable);
     if (!opts.zoomable) setZoomState(NO_ZOOM);
   }
-  // The handlers read the zoom through the ref; a reset above lands here.
-  useEffect(() => {
+  // The handlers read the zoom through the ref; a reset above lands here
+  // before the browser can deliver the next pointer event.
+  useLayoutEffect(() => {
     zoomRef.current = zoom;
   }, [zoom]);
   useEffect(() => {
@@ -145,6 +146,12 @@ export function useStageGestures(opts: {
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;
     if (!g) return;
+    // A pinch or pan in progress ends with the stage's zoomability (round
+    // 2, #924): no move zooms a stage that a card or an ended stream owns.
+    if (!opts.zoomable) {
+      gesture.current = null;
+      return;
+    }
     const pts = [...pointers.current.values()];
     const { w, h } = size();
     if (g.kind === 'pinch' && pts.length >= 2) {

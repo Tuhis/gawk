@@ -83,4 +83,20 @@ describe('stage zoom', () => {
     rerender(<Stage onDoubleTap={() => {}} zoomable={false} />);
     expect(stage.dataset.scale).toBe('1');
   });
+
+  // Review round 2 on #924 (finding 2): a pinch still in progress when the
+  // stage stops being zoomable does not zoom it again.
+  it('a pinch in progress stops when the stage stops being zoomable', () => {
+    const { rerender } = render(<Stage onDoubleTap={() => {}} zoomable />);
+    const stage = screen.getByTestId('stage');
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({ width: 400, height: 300 } as DOMRect);
+    down(stage, { id: 1, x: 150 });
+    down(stage, { id: 2, x: 250 });
+    move(stage, { id: 1, x: 120 });
+    rerender(<Stage onDoubleTap={() => {}} zoomable={false} />);
+    move(stage, { id: 1, x: 60 });
+    move(stage, { id: 2, x: 340 });
+    expect(stage.dataset.scale).toBe('1');
+  });
 });
+
