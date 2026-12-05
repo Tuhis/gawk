@@ -113,6 +113,17 @@ export async function acquireDisplayStream(config: CaptureConfig): Promise<Displ
   }
 }
 
+function restrictOwnAudioSupported(): boolean {
+  try {
+    const supported = navigator.mediaDevices.getSupportedConstraints?.() as
+      | (MediaTrackSupportedConstraints & { restrictOwnAudio?: boolean })
+      | undefined;
+    return supported?.restrictOwnAudio === true;
+  } catch {
+    return false;
+  }
+}
+
 function isSourceStartFailure(e: unknown): boolean {
   // Chromium's name for "a source in the grant would not start"; the audio
   // one carries the message "Could not start audio source".
@@ -135,6 +146,12 @@ async function requestDisplayStream(
   // game. No audio track in the grant is a state, not an error — the pipeline
   // runs video-only. systemAudio / suppressLocalAudioPlayback are Chromium
   // extensions absent from the TS dom lib, hence the options cast.
+  //
+  // restrictOwnAudio (Chrome, Windows and macOS: where system audio exists)
+  // leaves this page's own sound out: a room plays the call's voices and the
+  // other streams here, and a share would otherwise send them back into the
+  // room, heard twice. Ideal, never exact, so a browser that can't honour it
+  // still captures; asked only where the browser lists it.
   const stream = await navigator.mediaDevices.getDisplayMedia({
     video: {
       frameRate: { ideal: config.framerate },
@@ -150,6 +167,7 @@ async function requestDisplayStream(
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false,
+            ...(restrictOwnAudioSupported() ? { restrictOwnAudio: true } : {}),
           },
           systemAudio: 'include',
           suppressLocalAudioPlayback: false,
