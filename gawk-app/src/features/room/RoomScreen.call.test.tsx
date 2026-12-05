@@ -1264,6 +1264,8 @@ describe('Share screen keeps you in the call (D18, 2026-12-05)', () => {
     expect(screen.queryByText(/left the room/)).toBeNull();
     act(() => b.cbs.onEnded());
     await flush();
+    // The share's end must not replay that removal as a toast (review #926).
+    expect(screen.queryByText(/left the room/)).toBeNull();
     expect(room.detached).toEqual(['SCRN01']);
     expect(within(callBar()).getByRole('button', { name: 'Share screen' })).toBeTruthy();
     expect(room.stopped).toBe(false);
@@ -1278,6 +1280,11 @@ describe('Share screen keeps you in the call (D18, 2026-12-05)', () => {
     await flush();
     expect(room.detached).toEqual(['SCRN01']);
     expect(within(callBar()).getByRole('button', { name: 'Share screen' })).toBeTruthy();
+    // The relay confirms after the share is gone: still ours, no toast.
+    act(() =>
+      room.cbs.onEvent({ seq: 5, kind: ROOM_EVENT_ATTACHMENT_REMOVED, attachment: { broadcastId: 'SCRN01', label: 'Sami', live: true, viewerCount: 0 }, reason: ROOM_DETACH_REASON_PUBLISHER }),
+    );
+    expect(screen.queryByText(/left the room/)).toBeNull();
   });
 
   it('a first share asks for the terms before the picker', async () => {

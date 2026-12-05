@@ -746,8 +746,15 @@ export function RoomView({
   // Except our own stream removed by the creator: that is a card (below),
   // because it leaves a broadcaster in a room their stream is no longer in.
   const [ownRemoved, setOwnRemoved] = useState(false);
+  // Every screen this view has shared, kept past the share's end: the
+  // relay's removal of one can arrive after the share has gone (review
+  // #926). And each removal is handled once, so a later change of ownId
+  // does not replay it as a second toast.
+  const sharedIdsRef = useRef<Set<string>>(new Set());
+  const handledRemovalRef = useRef<typeof lastRemoval>(null);
   useEffect(() => {
-    if (!lastRemoval) return;
+    if (!lastRemoval || handledRemovalRef.current === lastRemoval) return;
+    handledRemovalRef.current = lastRemoval;
     if (hostedId !== null && lastRemoval.broadcastId === hostedId && lastRemoval.reason === ROOM_DETACH_REASON_CREATOR) {
       setOwnRemoved(true);
       return;
@@ -755,9 +762,11 @@ export function RoomView({
     // A screen shared from here and taken out of the room: the share ends
     // (it exists only for this room) and the call goes on. Our own Stop
     // sharing needs no toast.
-    if (ownId !== null && hostedId === null && lastRemoval.broadcastId === ownId) {
-      detachedShareRef.current = ownId;
-      shareStop();
+    if (hostedId === null && sharedIdsRef.current.has(lastRemoval.broadcastId)) {
+      if (lastRemoval.broadcastId === ownId) {
+        detachedShareRef.current = ownId;
+        shareStop();
+      }
       if (lastRemoval.reason === ROOM_DETACH_REASON_PUBLISHER) return;
     }
     showToast(removalToast(lastRemoval.label, lastRemoval.reason));
@@ -777,6 +786,7 @@ export function RoomView({
   useEffect(() => {
     const prev = lastSharedRef.current;
     lastSharedRef.current = sharedId;
+    if (sharedId !== null) sharedIdsRef.current.add(sharedId);
     if (prev === null || sharedId !== null || prev === detachedShareRef.current) return;
     if (joined && attachments.some((a) => a.broadcastId === prev)) commands.detach(prev);
   }, [sharedId, joined, attachments, commands]);
