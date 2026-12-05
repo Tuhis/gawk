@@ -91,19 +91,25 @@ function migrateHiddenMode(): void {
   if (readStored(VIDEOS_KEY) === 'off') writeStored(MODE_KEY, loadRoomAllMode());
 }
 
-export function loadRoomMode(): RoomMode {
+// `fallback` is the layout with nothing saved: Fit on a portrait phone
+// (mobile review F5), Grid elsewhere.
+export function loadRoomMode(fallback: RoomMode = 'grid'): RoomMode {
   migrateHiddenMode();
   const v = readStored(MODE_KEY);
   if (v === 'hidden') return loadRoomAllMode();
-  return v === 'fit' || v === 'focus' ? v : 'grid';
+  if (v === 'grid' || v === 'fit' || v === 'focus') return v;
+  return fallback;
 }
 
 export function saveRoomMode(mode: RoomMode): void {
   writeStored(MODE_KEY, mode);
 }
 
-export function loadRoomAllMode(): RoomAllMode {
-  return readStored(GRID_KEY) === 'fit' ? 'fit' : 'grid';
+// `fallback` with nothing saved: Fit on a portrait phone (mobile review F5).
+export function loadRoomAllMode(fallback: RoomAllMode = 'grid'): RoomAllMode {
+  const v = readStored(GRID_KEY);
+  if (v === 'fit' || v === 'grid') return v;
+  return fallback;
 }
 
 export function saveRoomAllMode(mode: RoomAllMode): void {

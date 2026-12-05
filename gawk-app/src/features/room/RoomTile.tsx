@@ -17,7 +17,7 @@ import { buildViewLink } from '../../lib/shareLink';
 import { loadTileVolume, saveTileVolume } from './roomPrefs';
 import { TILE_AUTO_RETRIES, TILE_RETRY_DELAYS_MS } from './tileRetry';
 import type { Rect } from './fitLayout';
-import { NARROW_QUERY, useMediaMatch } from '../../lib/useMediaMatch';
+import { useCompact } from '../../lib/useMediaMatch';
 
 export type TileVariant = 'grid' | 'focus' | 'small';
 
@@ -104,6 +104,9 @@ function TileFrame({
     style.width = `${box.w}px`;
     style.height = `${box.h}px`;
   }
+  // The frame's shape, for the name's place on the picture (mobile review
+  // F5, room.module.css .tileHead).
+  if (frameSize && frameSize.width > 0) style['--ar'] = String(frameSize.height / frameSize.width);
   if (edges?.topOffset !== undefined) style['--edge-top'] = `${edges.topOffset}px`;
   if (edges?.bottomOffset !== undefined) style['--edge-bottom'] = `${edges.bottomOffset}px`;
   return (
@@ -433,7 +436,9 @@ function RoomTileSession({
   // that (its rooms were Focus only until grid and fit came to phones), and a
   // slider on every stacked tile crowded them. The footer's master volume
   // sets the level.
-  const narrow = useMediaMatch(NARROW_QUERY);
+  // A phone, upright or on its side (mobile review F4), gets the mute chip,
+  // never an inline slider.
+  const narrow = useCompact();
   const audioControls = !audio.present ? null : variant === 'grid' && !narrow ? (
     <span className={styles.volumePill}>
       {muteButton}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import styles from './landing.module.css';
 import { CodeInput } from './CodeInput';
 import { Button } from '../../ui/Button';
@@ -8,6 +8,11 @@ import { SITE_DOWNLOAD_URL, SITE_URL, SOURCE_URL } from '../../config';
 import { ServerChip } from '../servers/ServerChip';
 import { relayQuerySuffix } from '../../lib/shareLink';
 import { useTransportStore } from '../../state/transportStore';
+import { Toast } from '../../ui/Toast';
+import { clearLeftNote, peekLeftNote } from '../../lib/leftNote';
+
+// How long the rejoin offer stays (mobile review F8).
+const LEFT_NOTE_MS = 8000;
 
 // R74 (docs/76 §6.1 item 5): keep a link-named server (a standalone PoP's
 // join link carries its LAN address and pinned hashes) and make it the
@@ -35,6 +40,13 @@ export function LandingPage() {
   // matching a saved entry, there is nothing to offer.
   const unsavedOverride = useTransportStore((s) => s.sessionOverrideUrl !== null && s.resolvedEntryId === null);
   const relayLinkNote = useTransportStore((s) => s.relayLinkNote);
+  // Mobile review F8: a stage's Leave landed here; offer the way back.
+  const [leftNote, setLeftNote] = useState(peekLeftNote);
+  useEffect(() => {
+    clearLeftNote();
+    const t = setTimeout(() => setLeftNote(null), LEFT_NOTE_MS);
+    return () => clearTimeout(t);
+  }, []);
 
   // A typed code may name a room or a broadcast; the #/join/ resolver asks
   // the relay and lands on whichever it is. No "start a room" here on
@@ -86,6 +98,14 @@ export function LandingPage() {
           </Button>
         )}
       </div>
+      {leftNote && (
+        <Toast className={styles.leftToast}>
+          Left {leftNote.kind === 'room' ? `room ${leftNote.code}` : leftNote.code} ·{' '}
+          <a className={styles.rejoin} href={leftNote.href}>
+            Rejoin
+          </a>
+        </Toast>
+      )}
       {relayLinkNote !== null && (
         <p className={styles.hint} role="status">
           {relayLinkNote}

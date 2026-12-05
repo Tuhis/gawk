@@ -34,3 +34,12 @@
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 16%, transparent);
 }
+
+/* Mobile review F3: on a touch screen every icon button is at least the
+   44 pt / 48 dp platforms' minimum. */
+@media (pointer: coarse) {
+  .iconBtn {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}

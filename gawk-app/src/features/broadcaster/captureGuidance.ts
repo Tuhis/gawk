@@ -32,6 +32,20 @@ export const WHOLE_SCREEN_TIP =
   'when you alt-tab or the game goes fullscreen. Pick a window only to show ' +
   'one app and keep the rest private.';
 
+// Mobile review F1: the card's line and the tips on a touch screen that can
+// share (Safari on iOS 27). No alt-tab, no desktop operating systems.
+export const PHONE_CARD_TEXT = 'Share your screen; you’ll get a code to hand out.';
+export const DESKTOP_CARD_TEXT = 'Share a screen or window; you’ll get a code to hand out.';
+
+export const PHONE_TIPS: readonly string[] = [
+  'Tap Start a stream and choose what to share in the sheet your phone opens.',
+  'Keep this page open while you stream. If it stops while the page is away, start again within a few minutes to keep the same code.',
+];
+
+// The settings panel's audio line on a touch screen: the phone's own sheet
+// decides whether sound comes along.
+export const AUDIO_SETTINGS_TOUCH = 'Included when your phone’s sharing sheet shares sound.';
+
 // A tip line that may name the native apps. Whenever it does, the name is a
 // link to the download page, so the copy carries the split rather than
 // the JSX: one home for the words, surfaces stay dumb renderers.

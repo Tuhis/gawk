@@ -19,10 +19,14 @@ import { fmtWatching } from '../../lib/format';
 import { buildViewLink } from '../../lib/shareLink';
 import { isDynamicRoom, isRoomCreator, useRoomStore } from '../../state/roomStore';
 import { sanitizeNickname } from './roomPrefs';
+import { useSheetDrag } from '../../lib/useSheetDrag';
 import { VoicePeople, VoiceSection } from './voice/VoicePanel';
 import type { VoiceActions } from './voice/useRoomVoice';
 
 interface Props {
+  // A bottom sheet on a narrow screen (mobile review F7): a grabber that
+  // drags it closed or to its tall position.
+  sheet?: boolean;
   snapshot: RoomState;
   nickname: string;
   onClose: () => void;
@@ -76,7 +80,9 @@ export function RoomPanel({
   onStartStreaming,
   desktopAction,
   voice,
+  sheet = false,
 }: Props) {
+  const sheetDrag = useSheetDrag(onClose);
   const creator = isRoomCreator(snapshot);
   const dynamic = isDynamicRoom(snapshot);
   const chat = (snapshot.caps & ROOM_CAP_CHAT) !== 0;
@@ -132,7 +138,33 @@ export function RoomPanel({
   );
 
   return (
-    <GlassPanel className={styles.panel} role="complementary" aria-label="People and chat" data-testid="room-panel">
+    <GlassPanel
+      className={styles.panel}
+      role="complementary"
+      aria-label="People and chat"
+      data-testid="room-panel"
+      data-sheet={sheet ? 'true' : undefined}
+      data-expanded={sheet ? (sheetDrag.expanded ? 'true' : 'false') : undefined}
+      style={sheet && sheetDrag.offset !== 0 ? { transform: `translateY(${sheetDrag.offset}px)`, transition: 'none' } : undefined}
+    >
+      {sheet && (
+        <div
+          className={styles.grabber}
+          data-testid="sheet-grabber"
+          role="button"
+          tabIndex={0}
+          aria-label={sheetDrag.expanded ? 'Lower the panel' : 'Raise the panel'}
+          {...sheetDrag.handlers}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              sheetDrag.toggle();
+            }
+          }}
+        >
+          <span aria-hidden="true" />
+        </div>
+      )}
       <div className={styles.panelHead}>
         <span>{snapshot.displayName || 'People'}</span>
         <span className={styles.panelHeadActions}>

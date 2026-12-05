@@ -3,7 +3,7 @@
 // and the "you" marker. Each screen composes these instead of drawing its
 // own; their look lives in Chips.module.css only.
 import { fmtWatching } from '../lib/format';
-import { CopyIcon, EyeIcon } from './Icons';
+import { CopyIcon, EyeIcon, ShareIcon } from './Icons';
 import styles from './Chips.module.css';
 
 interface CodeChipProps {
@@ -14,11 +14,14 @@ interface CodeChipProps {
   copyLabel: string;
   copied: boolean;
   onCopy: () => void;
+  // The chip opens the share sheet rather than copying (mobile review F9):
+  // its glyph is the share arrow.
+  share?: boolean;
 }
 
 // The whole chip is the copy button: the code is what people share, so the
 // big target copies its link.
-export function CodeChip({ code, room = false, copyLabel, copied, onCopy }: CodeChipProps) {
+export function CodeChip({ code, room = false, copyLabel, copied, onCopy, share = false }: CodeChipProps) {
   return (
     <button
       type="button"
@@ -28,12 +31,13 @@ export function CodeChip({ code, room = false, copyLabel, copied, onCopy }: Code
       // what the chip shows: a streamer in a room has two side by side
       // (review, #919), and the visible text belongs in the name.
       aria-label={copied ? 'Copied' : `${copyLabel}: ${room ? 'Room ' : ''}${code}`}
+      data-share={share ? 'true' : undefined}
       onClick={onCopy}
       data-testid={room ? 'room-code' : 'stream-code'}
     >
       {room && <span className={styles.kind}>Room</span>}
       <code className={styles.codeText}>{code}</code>
-      <CopyIcon />
+      {share ? <ShareIcon /> : <CopyIcon />}
     </button>
   );
 }

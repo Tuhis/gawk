@@ -79,7 +79,8 @@ vi.mock('../../config', async (importActual) => ({
 }));
 
 import { ViewerScreen } from './ViewerScreen';
-import { NARROW_QUERY } from '../../lib/useMediaMatch';
+import { LANDSCAPE_PHONE_QUERY, NARROW_QUERY } from '../../lib/useMediaMatch';
+import { TOUCH_QUERY } from '../../lib/touch';
 import { useTransportStore } from '../../state/transportStore';
 import { resetSwitchForTest, setSwitchDepsForTest } from '../pop/switch';
 
@@ -621,6 +622,113 @@ describe('ViewerScreen menu button (touch reachability)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  // Mobile review F4: a phone on its side is 844 px wide, which used to get
+  // the desktop footer (the quality pill and an inline volume slider). It
+  // takes the phone's controls, as in portrait.
+  it('a phone in landscape takes the phone controls', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === LANDSCAPE_PHONE_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      render(<ViewerScreen broadcastId="AB2CD3" />);
+      await waitFor(() => expect(sessions).toHaveLength(1));
+      act(() => sessions[0].cbs.onConnected());
+      expect(screen.queryByLabelText(/^Playback quality:/)).toBeNull();
+      tap(screen.getByLabelText('More options'));
+      expect(screen.getByRole('menuitem', { name: /^Quality…/ })).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Mobile review F7: on a touch screen ⋮ opens as a bottom sheet and leaves
+  // out what the footer right under it already has (stats, fullscreen,
+  // leave). A mouse's right-click menu keeps every entry.
+  it('on a touch screen ⋮ is a sheet without the footer’s own buttons', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === NARROW_QUERY || query === TOUCH_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      render(<ViewerScreen broadcastId="AB2CD3" />);
+      await waitFor(() => expect(sessions).toHaveLength(1));
+      act(() => sessions[0].cbs.onConnected());
+      tap(screen.getByLabelText('More options'));
+      const menu = screen.getByRole('menu');
+      expect(menu.getAttribute('data-sheet')).toBe('true');
+      const names = within(menu).getAllByRole('menuitem').map((m) => m.textContent);
+      expect(names.some((n) => /^(Stats|Fullscreen|Leave)$/.test(n ?? ''))).toBe(false);
+      expect(names).toContain('Copy link');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Mobile review F2: a double tap on the picture toggles fullscreen, as in
+  // YouTube's player.
+  it('a double tap on the stage toggles fullscreen', async () => {
+    const request = vi.fn(() => Promise.resolve());
+    const proto = HTMLElement.prototype as unknown as { requestFullscreen?: unknown };
+    const docEl = document.documentElement as unknown as { requestFullscreen?: unknown };
+    const savedProto = proto.requestFullscreen;
+    const savedDoc = docEl.requestFullscreen;
+    proto.requestFullscreen = request;
+    docEl.requestFullscreen = request;
+    try {
+      render(<ViewerScreen broadcastId="AB2CD3" />);
+      await waitFor(() => expect(sessions).toHaveLength(1));
+      act(() => sessions[0].cbs.onConnected());
+      const stage = screen.getByTestId('viewer-stage');
+      for (let i = 0; i < 2; i++) {
+        fireEvent.pointerDown(stage, { pointerType: 'touch', clientX: 100, clientY: 100, isPrimary: true });
+        fireEvent.pointerUp(stage, { pointerType: 'touch', clientX: 100, clientY: 100, isPrimary: true });
+      }
+      expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      proto.requestFullscreen = savedProto;
+      docEl.requestFullscreen = savedDoc;
+    }
+  });
+
+  // Mobile review F9: on a phone the code chip opens the system share sheet;
+  // Copy link stays in ⋮.
+  it('on a touch screen the code chip shares the link', async () => {
+    const share = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === TOUCH_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+    try {
+      render(<ViewerScreen broadcastId="AB2CD3" />);
+      await waitFor(() => expect(sessions).toHaveLength(1));
+      act(() => sessions[0].cbs.onConnected());
+      fireEvent.click(screen.getByTestId('stream-code'));
+      expect(share).toHaveBeenCalledTimes(1);
+      const arg = (share.mock.calls[0] as unknown as [ShareData])[0];
+      expect(arg.url).toContain('AB2CD3');
+      expect(screen.getByTestId('stream-code').getAttribute('aria-label')).toBe('Share link: AB2CD3');
+    } finally {
+      delete (navigator as unknown as { share?: unknown }).share;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Mobile review F8: Leave from the footer lands on the landing page with a
+  // way back.
+  it('Leave leaves a rejoin note for the landing page', async () => {
+    render(<ViewerScreen broadcastId="AB2CD3" />);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+    act(() => sessions[0].cbs.onConnected());
+    fireEvent.click(screen.getByLabelText('Leave'));
+    expect(JSON.parse(sessionStorage.getItem('gawk:left') ?? 'null')).toMatchObject({ kind: 'stream', code: 'AB2CD3' });
+    sessionStorage.clear();
   });
 
   // The menu is actions-only. This is the assertion that stops a new tuning

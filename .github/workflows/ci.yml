@@ -390,7 +390,7 @@ jobs:
           # and drift-checked against the SVG. The check runs on any edit to
           # either side, because the failure it catches is "edited the SVG
           # and forgot to regenerate" — or the reverse.
-          icon=$(decide         icon         '^(assets/icon/|tools/icon/)')
+          icon=$(decide         icon         '^(assets/icon/|tools/icon/|gawk-app/public/icons/)')
           # R80 NS1 (docs/81 D2): the committed rnnoise.wasm is rebuilt from
           # its pinned source and byte-compared. Any edit under the directory
           # (the wasm, the pins, build.sh) can make the two disagree.

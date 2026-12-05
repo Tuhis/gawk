@@ -1,6 +1,6 @@
 // Command icon generates and checks the gawk application icon (R44, docs/53).
 //
-//	go run ./tools/icon generate            # re-render assets/icon/{png,gawk.ico,gawk.res,gawk.icns,ios}
+//	go run ./tools/icon generate            # re-render assets/icon/{png,gawk.ico,gawk.res,gawk.icns,ios} and gawk-app/public/icons
 //	go run ./tools/icon check               # fail if the committed files drift from gawk.svg
 //	go run ./tools/icon verify-exe FILE.exe # fail unless FILE.exe carries an icon resource
 //
@@ -184,7 +184,10 @@ func Generate(dir string) error {
 	if err := os.WriteFile(filepath.Join(dir, icnsName), icns, 0o644); err != nil {
 		return err
 	}
-	return generateIOS(dir)
+	if err := generateIOS(dir); err != nil {
+		return err
+	}
+	return generateWeb(dir)
 }
 
 // Check re-renders the SVG and compares the committed derivatives against it,
@@ -270,7 +273,10 @@ func Check(dir string) error {
 			return fmt.Errorf("%s: %s (%d px): %w", icnsName, e.Type, e.Size, err)
 		}
 	}
-	return checkIOS(dir)
+	if err := checkIOS(dir); err != nil {
+		return err
+	}
+	return checkWeb(dir)
 }
 
 // compare reports the first pixel whose channels differ by more than the

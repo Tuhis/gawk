@@ -107,7 +107,8 @@ vi.mock('../../lib/desktopLink', async (importActual) => ({
 
 import { LEAVE_DETACH_TIMEOUT_MS, RoomScreen, RoomView } from './RoomScreen';
 import { TILE_AUTO_RETRIES, TILE_RETRY_DELAYS_MS } from './tileRetry';
-import { NARROW_QUERY } from '../../lib/useMediaMatch';
+import { LANDSCAPE_PHONE_QUERY, NARROW_QUERY, PORTRAIT_PHONE_QUERY } from '../../lib/useMediaMatch';
+import { TOUCH_QUERY } from '../../lib/touch';
 import { useRoomStore } from '../../state/roomStore';
 import { useTransportStore } from '../../state/transportStore';
 import { optOut, resetSwitchForTest, setSwitchDepsForTest } from '../pop/switch';
@@ -440,6 +441,24 @@ describe('RoomScreen What to show', () => {
     expect(within(pop).getByText('Shift+1–4 hides or shows a stream')).toBeTruthy();
   });
 
+  // Mobile review F11: a phone has no Shift key, so the popover leaves the
+  // hint out on a touch screen.
+  it('leaves the keyboard hint out on a touch screen', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === TOUCH_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      await joinAs();
+      openWhatToShow();
+      const pop = screen.getByRole('dialog', { name: 'What to show' });
+      expect(within(pop).queryByText('Shift+1–4 hides or shows a stream')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('unticking a stream closes its media session only; numbers stay the room’s', async () => {
     await joinAs();
     await waitFor(() => expect(activeViewerIds()).toEqual(['AAAAAA', 'BBBBBB', 'CCCCCC']));
@@ -684,6 +703,16 @@ describe('RoomScreen Fit layout', () => {
     expect(name.parentElement!.contains(link)).toBe(true);
   });
 
+  // Mobile review F5: in Grid a tile's name sits on its picture, not in the
+  // letterbox around it. The tile carries the frame's shape (--ar = h / w)
+  // for the CSS that offsets the name by the letterbox.
+  it('a tile carries its frame’s shape for the name’s placement', async () => {
+    await joinAs();
+    await waitFor(() => expect(activeViewerIds()).toEqual(['AAAAAA', 'BBBBBB', 'CCCCCC']));
+    frames('AAAAAA', 1920, 1080);
+    expect(tileOf('alpha').style.getPropertyValue('--ar')).toBe(String(1080 / 1920));
+  });
+
   it('the layout segment offers Grid, Fit and Focus, in that order', async () => {
     await joinAs();
     const seg = screen.getByRole('radiogroup', { name: 'Layout' });
@@ -881,6 +910,74 @@ describe('RoomScreen Fit layout', () => {
     expect(tiles().map((t) => t.getAttribute('data-variant'))).toEqual(['grid', 'grid', 'grid']);
     fireEvent.click(within(seg).getByRole('radio', { name: 'Focus' }));
     expect(tiles().map((t) => t.getAttribute('data-variant'))).toEqual(['focus', 'small', 'small']);
+  });
+
+  // Mobile review F8: a guest's Leave lands on the landing page with a way
+  // back into the room.
+  it('a guest’s Leave leaves a rejoin note', async () => {
+    await joinAs();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(JSON.parse(sessionStorage.getItem('gawk:left') ?? 'null')).toMatchObject({ kind: 'room', code: 'AB2CD3', href: '#/room/AB2CD3' });
+  });
+
+  // Mobile review F5: Grid on a portrait phone left names floating in the
+  // letterbox; with nothing saved a portrait phone starts in Fit.
+  it('a portrait phone starts in Fit when no layout is saved', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === NARROW_QUERY || query === PORTRAIT_PHONE_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      await joinAs();
+      const seg = screen.getByRole('radiogroup', { name: 'Layout' });
+      expect(within(seg).getByRole('radio', { name: 'Fit' }).getAttribute('aria-checked')).toBe('true');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Mobile review F4: a phone on its side takes the phone's controls.
+  it('a phone in landscape picks the quality from ⋮ too', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === LANDSCAPE_PHONE_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      await joinAs();
+      expect(screen.queryByRole('button', { name: /^Playback quality/ })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+      expect(screen.getByRole('menuitem', { name: /^Quality…/ })).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Mobile review F7 and F9: on a touch phone ⋮ is a sheet without Leave
+  // (the footer's own), and the room's code chip shares its link.
+  it('on a touch phone ⋮ is a sheet and the code chip shares', async () => {
+    const share = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === NARROW_QUERY || query === TOUCH_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      await joinAs();
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+      const menu = screen.getByRole('menu');
+      expect(menu.getAttribute('data-sheet')).toBe('true');
+      expect(within(menu).queryByRole('menuitem', { name: 'Leave' })).toBeNull();
+      fireEvent.keyDown(menu, { key: 'Escape' });
+      fireEvent.click(screen.getByTestId('room-code'));
+      expect(share).toHaveBeenCalledTimes(1);
+      expect((share.mock.calls[0] as unknown as [ShareData])[0].url).toContain('AB2CD3');
+    } finally {
+      delete (navigator as unknown as { share?: unknown }).share;
+      vi.unstubAllGlobals();
+    }
   });
 
   // UX audit F16: a phone's footer has no width for the quality pill (it

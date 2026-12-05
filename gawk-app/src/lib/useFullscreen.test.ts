@@ -133,6 +133,85 @@ describe('useFullscreen tier 1 (element fullscreen available)', () => {
     expect(video.webkitEnterFullscreen).not.toHaveBeenCalled();
     expect(result.current.tier).toBe('element');
   });
+
+  // Mobile review F2: on a phone (Android: iOS Safari has no lock) the
+  // picture turns sideways with fullscreen, as YouTube's does, and the lock
+  // is released on the way out.
+  it('locks a touch phone to landscape in fullscreen and unlocks on exit', async () => {
+    installElementFullscreen();
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(hover: none) and (pointer: coarse)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const lock = vi.fn(() => Promise.resolve());
+    const unlock = vi.fn();
+    Object.defineProperty(screen, 'orientation', { configurable: true, value: { lock, unlock } });
+    const el = document.createElement('div');
+    el.requestFullscreen = vi.fn(() => {
+      fsElement = el;
+      document.dispatchEvent(new Event('fullscreenchange'));
+      return Promise.resolve();
+    });
+    try {
+      const { result } = renderHook(() => useFullscreen({ current: el }, null, { orientation: () => 'landscape' }));
+      await act(async () => result.current.toggle());
+      expect(lock).toHaveBeenCalledWith('landscape');
+      await act(async () => result.current.toggle());
+      expect(unlock).toHaveBeenCalled();
+    } finally {
+      delete (screen as unknown as { orientation?: unknown }).orientation;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Review round 1 on #924 (finding 3): a portrait stream (an iPhone
+  // broadcasting) stays upright; with no orientation from the caller there
+  // is no lock at all.
+  it('locks to the stream’s own orientation, and not at all without one', async () => {
+    installElementFullscreen();
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(hover: none) and (pointer: coarse)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const lock = vi.fn(() => Promise.resolve());
+    Object.defineProperty(screen, 'orientation', { configurable: true, value: { lock, unlock: vi.fn() } });
+    const el = document.createElement('div');
+    el.requestFullscreen = vi.fn(() => {
+      fsElement = el;
+      document.dispatchEvent(new Event('fullscreenchange'));
+      return Promise.resolve();
+    });
+    try {
+      const portrait = renderHook(() => useFullscreen({ current: el }, null, { orientation: () => 'portrait' }));
+      await act(async () => portrait.result.current.toggle());
+      expect(lock).toHaveBeenCalledWith('portrait');
+      await act(async () => portrait.result.current.toggle());
+      lock.mockClear();
+      const none = renderHook(() => useFullscreen({ current: el }));
+      await act(async () => none.result.current.toggle());
+      expect(lock).not.toHaveBeenCalled();
+    } finally {
+      delete (screen as unknown as { orientation?: unknown }).orientation;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('never locks the orientation on a desktop', async () => {
+    installElementFullscreen();
+    const lock = vi.fn(() => Promise.resolve());
+    Object.defineProperty(screen, 'orientation', { configurable: true, value: { lock, unlock: vi.fn() } });
+    const el = document.createElement('div');
+    el.requestFullscreen = vi.fn(() => Promise.resolve());
+    try {
+      const { result } = renderHook(() => useFullscreen({ current: el }, null, { orientation: () => 'landscape' }));
+      await act(async () => result.current.toggle());
+      expect(lock).not.toHaveBeenCalled();
+    } finally {
+      delete (screen as unknown as { orientation?: unknown }).orientation;
+    }
+  });
 });
 
 describe('useFullscreen tier 2 (gated, native video fullscreen)', () => {

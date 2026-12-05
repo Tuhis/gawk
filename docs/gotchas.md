@@ -722,6 +722,16 @@ Add to it when a new gotcha lands in `docs/`.
   write never feeds the slow-keyframe eviction streak.
   ([docs/24](24-viewer-network-resilience.md#undeliverable-video-notice-finding-19-2026-11-06))
 
+- **Safari on iOS 27 shares the screen; Android browsers still don't.**
+  iOS/iPadOS 27 brought `getDisplayMedia` to Safari (so to every iOS
+  browser), and the web broadcaster streams from it. Chrome, Firefox and
+  Samsung Internet on Android, and Safari before iOS 27, have no
+  `getDisplayMedia` at all. Detect it on `navigator.mediaDevices` before
+  offering a start, never by user agent; a missing `mediaDevices` (an
+  insecure page, jsdom) is not a verdict. iOS Safari also has no Screen
+  Orientation `lock()`, and on iPhone the Fullscreen API works on video
+  elements only. ([reviews/mobile-touch-review.md](reviews/mobile-touch-review.md) F1, F2)
+
 **Frontend UI**
 
 - **Capture a small draggable on `pointerdown`, not after the drag

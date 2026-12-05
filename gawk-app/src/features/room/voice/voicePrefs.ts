@@ -190,3 +190,10 @@ export function clearAudioPrefs(): void {
   writeStored(LEVEL_THRESHOLD_KEY, null);
   writeStored(SPEECH_LEVEL_KEY, null);
 }
+
+// The hold button's words (mobile review F11): a keyboard's key, or just
+// "Hold to talk" on a touch screen, which has none.
+export function holdToTalkLabel(pttKey: string, held: boolean, touch: boolean): string {
+  if (held) return 'Talking…';
+  return touch ? 'Hold to talk' : `Hold ${pttKeyLabel(pttKey)}`;
+}

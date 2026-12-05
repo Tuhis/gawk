@@ -39,6 +39,10 @@ interface Props {
   // listeners — jsdom (act) and Chrome disagree, which is exactly why the
   // toggle must not depend on it.
   anchorRef?: RefObject<HTMLElement | null>;
+  // Mobile review F7: on a touch phone the menu is a bottom sheet across the
+  // screen's foot, the platform's action sheet, rather than a popover at the
+  // button. x/y are then ignored.
+  sheet?: boolean;
   onClose: () => void;
 }
 
@@ -49,7 +53,7 @@ const PAD = 8;
 // and renders this when open. Closes on outside-click, Esc, blur, or after an
 // item fires. Keyboard-navigable (Up/Down/Enter/Esc). Positioned fixed and
 // clamped into the viewport.
-export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, onClose }: Props) {
+export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, sheet = false, onClose }: Props) {
   const ref = useRef<HTMLDivElement | null>(null);
   // The first *enabled* item, not index 0: a menu whose head is inert would
   // otherwise do nothing on Enter.
@@ -74,7 +78,8 @@ export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, onClo
   // overflows off-screen).
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    // A sheet's place is the CSS's (the effect below focuses it).
+    if (!el || sheet) return;
     // offsetWidth/Height, not getBoundingClientRect: the open animation
     // starts at scale(0.97), so the visual box under-reports the layout box
     // by 3 % — enough to drift the menu off its anchor and onto the button.
@@ -93,7 +98,13 @@ export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, onClo
     setPos({ x: Math.max(PAD, nx), y: Math.max(PAD, ny) });
     setPlaced(true);
     el.focus();
-  }, [x, y, anchor]);
+  }, [x, y, anchor, sheet]);
+
+  // A sheet is pinned to the bottom edge by its CSS and shown at once
+  // (`placed` only gates the popover's measured position).
+  useEffect(() => {
+    if (sheet) ref.current?.focus();
+  }, [sheet]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -140,15 +151,20 @@ export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, onClo
   return (
     <div
       ref={ref}
-      className={styles.menu}
+      className={[styles.menu, sheet ? styles.sheet : ''].filter(Boolean).join(' ')}
       role="menu"
       tabIndex={-1}
-      style={{
-        left: pos.x,
-        top: pos.y,
-        visibility: placed ? undefined : 'hidden',
-        ...(maxHeight != null ? { maxHeight, overflowY: 'auto' as const } : {}),
-      }}
+      data-sheet={sheet ? 'true' : undefined}
+      style={
+        sheet
+          ? undefined
+          : {
+              left: pos.x,
+              top: pos.y,
+              visibility: placed ? undefined : 'hidden',
+              ...(maxHeight != null ? { maxHeight, overflowY: 'auto' as const } : {}),
+            }
+      }
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.preventDefault();

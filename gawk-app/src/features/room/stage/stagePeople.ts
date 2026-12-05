@@ -332,6 +332,19 @@ export function columnCapacity(heightPx: number, enlarge: boolean, sizes: Bubble
 }
 
 // How many tiles the phone's people page holds at the given height.
+// The tallest a people-page tile grows (mobile review F10).
+export const PHONE_TILE_MAX_PX = 240;
+
+// A people-page tile's height: the free height shared by its rows (two tiles
+// to a row), never under PHONE_TILE_HEIGHT_PX (what the capacity counts on)
+// nor over PHONE_TILE_MAX_PX. An unknown height keeps the base size.
+export function phoneTileHeight(availablePx: number, count: number): number {
+  if (!(availablePx > 0) || count <= 0) return PHONE_TILE_HEIGHT_PX;
+  const rows = Math.ceil(count / PHONE_TILE_COLUMNS);
+  const share = Math.floor((availablePx - PHONE_TILE_GAP_PX * (rows - 1)) / rows);
+  return Math.max(PHONE_TILE_HEIGHT_PX, Math.min(PHONE_TILE_MAX_PX, share));
+}
+
 export function phoneTileCapacity(heightPx: number): number {
   if (!(heightPx > 0)) return Number.POSITIVE_INFINITY;
   const rows = Math.max(1, Math.floor((heightPx + PHONE_TILE_GAP_PX) / (PHONE_TILE_HEIGHT_PX + PHONE_TILE_GAP_PX)));

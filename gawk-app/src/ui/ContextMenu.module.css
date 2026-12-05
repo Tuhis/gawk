@@ -92,3 +92,51 @@
     padding: 0.7rem 0.8rem;
   }
 }
+
+/* Mobile review F7: the touch phone's action sheet. Full width at the foot of
+   the screen, clear of the home indicator, with a grabber that says it is a
+   sheet. Any outside tap or Esc closes it, as before. */
+.menu.sheet {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
+  min-width: 0;
+  max-width: none;
+  max-height: 75dvh;
+  overflow-y: auto;
+  padding: 0.9rem max(0.6rem, env(safe-area-inset-right, 0px)) max(0.6rem, env(safe-area-inset-bottom, 0px))
+    max(0.6rem, env(safe-area-inset-left, 0px));
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  border-bottom: none;
+  animation: sheetUp var(--dur) var(--ease);
+}
+
+.menu.sheet::before {
+  content: '';
+  align-self: center;
+  width: 2.25rem;
+  height: 0.3rem;
+  margin: -0.35rem 0 0.4rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+
+.menu.sheet .item {
+  min-height: 2.75rem;
+  justify-content: center;
+}
+
+.menu.sheet .itemNote {
+  max-width: none;
+}
+
+@keyframes sheetUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}

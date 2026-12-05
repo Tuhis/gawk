@@ -64,3 +64,10 @@
   background: color-mix(in srgb, var(--danger) 14%, transparent);
   border-color: var(--danger);
 }
+
+/* Mobile review F3: every button is at least 44 px tall on a touch screen. */
+@media (pointer: coarse) {
+  .btn {
+    min-height: 2.75rem;
+  }
+}
