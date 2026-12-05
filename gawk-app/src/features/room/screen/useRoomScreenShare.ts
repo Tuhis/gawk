@@ -141,7 +141,9 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
         serverUrl,
         // Never follows a PoP offer: the room's own session decides where
         // this page is, and a live broadcast is never moved (docs/76 43.3).
-        { certHashHex, publishSecret, followOffers: false },
+        // The browser's own "Stop sharing" ends the broadcast, as the
+        // call bar's does: nothing reclaims a room's share.
+        { certHashHex, publishSecret, followOffers: false, endOnSourceEnded: true },
         {
           onSourceStream: (s) => {
             if (!current()) return;

@@ -376,7 +376,7 @@ export class WorkerBroadcastSession implements BroadcastSessionLike {
     // Belt and braces: "Stop sharing" ends the whole source, so the worker's
     // clone fires 'ended' there too — both stop paths are idempotent.
     acquired.track.addEventListener('ended', () => {
-      if (!this.ended) void this.stop();
+      if (!this.ended) void this.stop(this.connectOpts.endOnSourceEnded ? { end: true } : undefined);
     });
     this.cb.onSourceStream(acquired.stream);
   }

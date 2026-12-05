@@ -146,6 +146,7 @@ const h = vi.hoisted(() => {
   }
   class FakeBroadcast {
     cbs: ShareCbs;
+    opts: unknown = null;
     stops: unknown[] = [];
     constructor(cbs: ShareCbs) {
       this.cbs = cbs;
@@ -202,8 +203,9 @@ vi.mock('../../media/camera', async (importActual) => {
   };
 });
 vi.mock('../broadcaster/workerBroadcastSession', () => ({
-  createBroadcastSession: async (_c: unknown, _u: unknown, _o: unknown, cbs: ConstructorParameters<typeof h.FakeBroadcast>[0]) => {
+  createBroadcastSession: async (_c: unknown, _u: unknown, o: unknown, cbs: ConstructorParameters<typeof h.FakeBroadcast>[0]) => {
     const b = new h.FakeBroadcast(cbs);
+    b.opts = o;
     h.broadcasts.push(b);
     return b;
   },
@@ -1240,6 +1242,9 @@ describe('Share screen keeps you in the call (D18, 2026-12-05)', () => {
   it('the live screen is attached through the room session under your name, and the button is Stop sharing', async () => {
     const { room } = await sharing();
     expect(room.attached).toEqual([['SCRN01', 'beef', 'Sami']]);
+    // The browser's own Stop sharing must end the broadcast too, not leave
+    // it away through the relay's grace (review #926).
+    expect(broadcasts[0].opts).toMatchObject({ endOnSourceEnded: true });
     expect(shareBtn().textContent).toContain('Stop sharing');
     expect(shareBtn().dataset.on).toBe('true');
     expect(useVoiceStore.getState().phase).toBe('connected');
