@@ -153,3 +153,28 @@ describe('audio preferences (R80, docs/81 D17)', () => {
     expect(loadTalkModeChosen()).toBe(true);
   });
 });
+
+// R91 (docs/95 D7, §5.4): how a call's microphone was left, and whether
+// Unmute ever worked on this device.
+describe('call voice preferences', () => {
+  it('gawk:call-mic is unset until saved, then on or off, and junk is unset', async () => {
+    const { loadCallMic, saveCallMic } = await import('./voicePrefs');
+    expect(loadCallMic()).toBeNull();
+    saveCallMic('on');
+    expect(localStorage.getItem('gawk:call-mic')).toBe('on');
+    expect(loadCallMic()).toBe('on');
+    saveCallMic('off');
+    expect(localStorage.getItem('gawk:call-mic')).toBe('off');
+    expect(loadCallMic()).toBe('off');
+    localStorage.setItem('gawk:call-mic', 'yes');
+    expect(loadCallMic()).toBeNull();
+  });
+
+  it('gawk:call-unmuted-once is a one-way flag', async () => {
+    const { loadCallUnmutedOnce, saveCallUnmutedOnce } = await import('./voicePrefs');
+    expect(loadCallUnmutedOnce()).toBe(false);
+    saveCallUnmutedOnce();
+    expect(localStorage.getItem('gawk:call-unmuted-once')).toBe('1');
+    expect(loadCallUnmutedOnce()).toBe(true);
+  });
+});

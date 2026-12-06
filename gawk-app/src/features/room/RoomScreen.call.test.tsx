@@ -240,6 +240,9 @@ import {
   ROOM_CAP_VOICE,
   ROOM_EVENT_ATTACHMENT_ADDED,
   ROOM_EVENT_ATTACHMENT_REMOVED,
+  ROOM_EVENT_COMMAND_REJECTED,
+  ROOM_COMMAND_VOICE_JOIN,
+  ROOM_REJECT_UNAVAILABLE,
   ROOM_EVENT_PARTICIPANT_LEFT,
   ROOM_DETACH_REASON_PUBLISHER,
   ROOM_STATE_FLAG_DYNAMIC,
@@ -277,9 +280,12 @@ const columnKeys = () => faceKeys(screen.queryByTestId('stage-people') ?? docume
 const callBar = () => screen.getByTestId('call-bar');
 const layout = (name: 'Grid' | 'Fit' | 'Focus') => fireEvent.click(screen.getByRole('radio', { name }));
 // "Connected to voice", as the local detection sees it: who is speaking is
-// the voice store's, worked out from the frames this browser receives.
+// the voice store's, worked out from the frames this browser receives. With
+// the microphone (R91: joining the room joined voice listening, so the
+// store says listen-only until Unmute; these tests are about a person who
+// can talk).
 const hears = (speaking: number[], talking = false) =>
-  act(() => useVoiceStore.getState().set({ phase: 'connected', ownSession: 14, speaking, talking }));
+  act(() => useVoiceStore.getState().set({ phase: 'connected', listenOnly: false, ownSession: 14, speaking, talking }));
 
 interface JoinOptions {
   state?: Partial<RoomState>;
@@ -301,6 +307,17 @@ async function join({ state, voice = true, cameras = [], mode = 'focus' }: JoinO
   await act(async () => room.cbs.onCameraViewTicket!(60_000, new Uint8Array([1])));
   await flush();
   return room;
+}
+
+// The People panel's join card. Since R91 (docs/95 D6) joining a room with
+// cameras joins voice, so the card is reached by leaving voice in the panel;
+// the call bar's Join voice no longer opens it. The room's commands so far
+// are forgotten, so a test's own VoiceJoin is the one it waits for.
+function openJoinCard() {
+  fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Leave voice' }));
+  roomSessions[0].sent.length = 0;
+  return within(screen.getByTestId('join-card'));
 }
 
 // Right-click a face and return its menu.
@@ -1053,8 +1070,21 @@ describe('the camera capability (D3, D17, D25, OD16)', () => {
 });
 
 describe('the call bar (D17, D18)', () => {
+  // R91 (docs/95 D6): joining the room joined voice, so "not in voice" is
+  // now a voice that could not be joined (or was left), and Join voice joins
+  // listening directly instead of opening the panel's join card.
   it('not in voice: Join voice, Camera with its settings, Share screen — and no dock or invite chip', async () => {
-    await join();
+    const room = await join();
+    act(() =>
+      room.cbs.onEvent({
+        seq: 3,
+        kind: ROOM_EVENT_COMMAND_REJECTED,
+        command: ROOM_COMMAND_VOICE_JOIN,
+        reason: ROOM_REJECT_UNAVAILABLE,
+        message: '',
+      }),
+    );
+    expect(useVoiceStore.getState().phase).toBe('unavailable');
     const bar = within(callBar());
     expect(bar.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())).toEqual([
       'Join voice',
@@ -1064,6 +1094,12 @@ describe('the call bar (D17, D18)', () => {
     ]);
     expect(screen.queryByTestId('voice-dock')).toBeNull();
     expect(screen.queryByTestId('voice-invite')).toBeNull();
+    room.sent.length = 0;
+    fireEvent.click(bar.getByRole('button', { name: 'Join voice' }));
+    expect(room.sent).toEqual(['voiceJoin']);
+    expect(useVoiceStore.getState()).toMatchObject({ phase: 'joining', listenOnly: true });
+    expect(screen.queryByTestId('room-panel-wrap')).toBeNull();
+    expect(screen.queryByTestId('join-card')).toBeNull();
   });
 
   it('in voice: Microphone and Camera with their settings, Share screen, Deafen', async () => {
@@ -1165,12 +1201,13 @@ describe('the call bar (D17, D18)', () => {
     const bar = within(callBar());
     expect(bar.queryByTestId('camera-button')).toBeNull();
     expect(bar.queryByRole('button', { name: 'Camera settings' })).toBeNull();
-    // They are still in the call: they see faces and can join voice.
-    expect(bar.getByRole('button', { name: 'Join voice' })).toBeTruthy();
+    // They are still in the call: they see faces and are in its voice
+    // (R91: joined with the room, listening).
+    expect(useVoiceStore.getState()).toMatchObject({ phase: 'joining', listenOnly: true });
     expect(columnKeys()).toContain('p1');
-    // The join card offers them no camera either.
-    fireEvent.click(bar.getByRole('button', { name: 'Join voice' }));
-    expect(within(screen.getByTestId('join-card')).queryByRole('button', { name: /camera/i })).toBeNull();
+    // The join card (reached by leaving voice, since R91) offers them no
+    // camera either.
+    expect(openJoinCard().queryByRole('button', { name: /camera/i })).toBeNull();
   });
 
   it('Camera settings: the camera to use and "Mirror my view"', async () => {
@@ -1424,10 +1461,7 @@ describe('a face’s menu (§5.6)', () => {
 });
 
 describe('the join card (D19, OD15)', () => {
-  const openCard = () => {
-    fireEvent.click(within(callBar()).getByRole('button', { name: 'Join voice' }));
-    return within(screen.getByTestId('join-card'));
-  };
+  const openCard = openJoinCard;
   const connect = async (room: (typeof roomSessions)[number]) => {
     await waitFor(() => expect(room.sent).toContain('voiceJoin'));
     await act(async () => room.cbs.onVoiceTicket!('https://bridge.test/voice', new Uint8Array([1])));
@@ -1783,7 +1817,7 @@ describe('at phone width', () => {
 
     it('in push to talk the hold button is the microphone', async () => {
       await join();
-      act(() => useVoiceStore.getState().set({ phase: 'connected', ownSession: 14, talkMode: 'ptt' }));
+      act(() => useVoiceStore.getState().set({ phase: 'connected', listenOnly: false, ownSession: 14, talkMode: 'ptt' }));
       const bar = within(callBar());
       expect(bar.getByRole('button', { name: /Hold/ })).toBeTruthy();
       expect(bar.queryByRole('button', { name: 'Mute microphone' })).toBeNull();

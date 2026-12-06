@@ -1,0 +1,444 @@
+// @vitest-environment jsdom
+//
+// Starting a call (R91 CL4, docs/95 D2, D4, D5, §5.4), from the route: App
+// at #/call, the room session faked at its seam. What is pinned here: the
+// mint target, the publish-secret gate where the server needs one, the URL
+// swap without a remount, the creator grant, the invite card and the
+// refusals.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+const h = vi.hoisted(() => {
+  interface RoomCbs {
+    onConnected: () => void;
+    onState: (s: unknown) => void;
+    onEvent: (e: unknown) => void;
+    onEnded: (r: number | null) => void;
+    onError: (e: unknown) => void;
+    onCameraViewTicket?: (ttl: number, ticket: Uint8Array) => void;
+  }
+  const start = { fail: null as null | (() => Error) };
+  class FakeRoomSession {
+    opts: { target: unknown; nickname: string; grant: unknown };
+    cbs: RoomCbs;
+    stopped = false;
+    sent: string[] = [];
+    constructor(opts: FakeRoomSession['opts'], cbs: RoomCbs) {
+      this.opts = opts;
+      this.cbs = cbs;
+      roomSessions.push(this);
+    }
+    async start() {
+      if (start.fail) throw start.fail();
+      this.cbs.onConnected();
+    }
+    stop() {
+      this.stopped = true;
+    }
+    attach() {}
+    detach() {}
+    setNickname() {}
+    endRoom() {}
+    sendVoiceJoin() {
+      this.sent.push('voiceJoin');
+      return true;
+    }
+    sendCameraStart() {
+      return true;
+    }
+    sendCameraAttach() {
+      return true;
+    }
+    sendCameraStop() {
+      return true;
+    }
+    sendCameraWatch() {
+      return true;
+    }
+  }
+  const roomSessions: FakeRoomSession[] = [];
+  return { roomSessions, FakeRoomSession, start };
+});
+
+vi.mock('../../transport/room-session', async (importActual) => ({
+  ...(await importActual<typeof import('../../transport/room-session')>()),
+  RoomSession: h.FakeRoomSession,
+}));
+vi.mock('../../transport/viewer-session', () => ({
+  ViewerSession: class {
+    async start() {}
+    async stop() {}
+  },
+  RECONNECT_MAX_ATTEMPTS: 10,
+}));
+vi.mock('./camera/cameraSupport', () => ({ roomCamerasSupported: () => true, cameraSendSupported: () => true }));
+vi.mock('../../media/camera', async (importActual) => ({
+  ...(await importActual<typeof import('../../media/camera')>()),
+  listCameras: async () => [],
+}));
+
+import App from '../../App';
+import { RoomScreen } from './RoomScreen';
+import { RoomConnectError, type RoomFailureKind } from '../../transport/room-session';
+import { useRoomStore } from '../../state/roomStore';
+import { DEFAULT_SERVER_ID, useTransportStore } from '../../state/transportStore';
+import { useCameraStore } from './camera/cameraStore';
+import { useVoiceStore } from './voice/voiceStore';
+import { buildRoomLink } from '../../lib/shareLink';
+import {
+  ROOM_CAP_CAMERA,
+  ROOM_CAP_VOICE,
+  ROOM_CLIENT_WEB_VIEWER,
+  ROOM_EVENT_PARTICIPANT_JOINED,
+  ROOM_EVENT_PARTICIPANT_LEFT,
+  ROOM_STATE_FLAG_ATTACH_OK,
+  ROOM_STATE_FLAG_CREATOR,
+  ROOM_STATE_FLAG_DYNAMIC,
+  type RoomState,
+} from '../../transport/wire';
+import { cameraRoster } from './stage/callTestKit';
+
+const { roomSessions } = h;
+const TOKEN = new Uint8Array(16).map((_, i) => 0xa0 + i);
+const TOKEN_HEX = 'a0a1a2a3a4a5a6a7a8a9aaabacadaeaf';
+const sami = { id: 1, kind: ROOM_CLIENT_WEB_VIEWER, flags: 0, nickname: 'Sami', identity: '' };
+const aino = { id: 2, kind: ROOM_CLIENT_WEB_VIEWER, flags: 0, nickname: 'Aino', identity: '' };
+
+// What the relay answers a call mint with: a dynamic room with cameras and
+// voice, this session its creator and only participant.
+function minted(over: Partial<RoomState> = {}): RoomState {
+  return {
+    flags: ROOM_STATE_FLAG_DYNAMIC | ROOM_STATE_FLAG_CREATOR | ROOM_STATE_FLAG_ATTACH_OK,
+    caps: ROOM_CAP_CAMERA | ROOM_CAP_VOICE,
+    seq: 1,
+    yourId: 1,
+    code: '5UP4XW',
+    displayName: '',
+    creatorToken: TOKEN,
+    key: new Uint8Array([1, 2, 3, 4, 5, 6]),
+    attachments: [],
+    participants: [sami],
+    ...over,
+  };
+}
+
+const flush = () => act(async () => {});
+
+async function startCall(hash = '#/call') {
+  localStorage.setItem('gawk:nickname', 'Sami');
+  window.history.replaceState(null, '', `/${hash}`);
+  render(<App />);
+  await waitFor(() => expect(roomSessions).toHaveLength(1));
+  return roomSessions[0];
+}
+
+async function answered(room: (typeof roomSessions)[number], state = minted()) {
+  act(() => room.cbs.onState(state));
+  act(() => room.cbs.onEvent(cameraRoster([], [])));
+  await act(async () => room.cbs.onCameraViewTicket!(60_000, new Uint8Array([1])));
+  await flush();
+}
+
+let hashChanges: number;
+const onHashChange = () => {
+  hashChanges++;
+};
+
+beforeEach(() => {
+  (globalThis as { WebTransport?: unknown }).WebTransport = class {};
+  roomSessions.length = 0;
+  h.start.fail = null;
+  localStorage.clear();
+  sessionStorage.clear();
+  window.__GAWK_CONFIG__ = { requirePublishSecret: false };
+  const t = useTransportStore.getState();
+  t.reloadFromStorage();
+  t.selectServer(DEFAULT_SERVER_ID);
+  t.setSessionOverride(null);
+  t.setPublishSecret('');
+  useRoomStore.getState().reset();
+  useVoiceStore.getState().reset();
+  useCameraStore.getState().reset();
+  window.history.replaceState(null, '', '/');
+  hashChanges = 0;
+  window.addEventListener('hashchange', onHashChange);
+});
+afterEach(() => {
+  window.removeEventListener('hashchange', onHashChange);
+  cleanup();
+  vi.unstubAllGlobals();
+  delete window.__GAWK_CONFIG__;
+  delete (globalThis as { WebTransport?: unknown }).WebTransport;
+});
+
+describe('#/call mints a call (D2, D5)', () => {
+  it('mounts the room view with a call target and the nickname, with no broadcast behind it', async () => {
+    const room = await startCall();
+    expect(room.opts.target).toEqual({ kind: 'call' });
+    expect(room.opts.nickname).toBe('Sami');
+    expect(room.opts.grant).toBeNull();
+    expect(screen.getByText('Starting the call…')).toBeTruthy();
+    // Nothing of a room is offered before it exists.
+    expect(screen.queryByTestId('room-header')).toBeNull();
+  });
+
+  it('asks for the nickname first, as any room does, and mints only once it is answered', async () => {
+    window.history.replaceState(null, '', '/#/call');
+    render(<App />);
+    const prompt = screen.getByRole('dialog', { name: 'Your name' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(roomSessions).toHaveLength(0);
+    fireEvent.change(within(prompt).getByRole('textbox'), { target: { value: 'Sami' } });
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.target).toEqual({ kind: 'call' });
+    expect(roomSessions[0].opts.nickname).toBe('Sami');
+  });
+
+  it('after the first state the address is the room’s, by replaceState: one session, never stopped, no hashchange', async () => {
+    const room = await startCall();
+    await answered(room);
+    expect(window.location.hash).toBe('#/room/5UP4XW');
+    expect(hashChanges).toBe(0);
+    expect(roomSessions).toHaveLength(1);
+    expect(room.stopped).toBe(false);
+    // The room view is the one that minted: joined, with the room's chrome.
+    expect(screen.getByTestId('room-header').textContent).toContain('5UP4XW');
+    expect(useRoomStore.getState().status).toBe('joined');
+
+    // Later states (a resync) change nothing about the address or the session.
+    act(() => room.cbs.onState(minted({ seq: 2 })));
+    await flush();
+    expect(window.location.hash).toBe('#/room/5UP4XW');
+    expect(roomSessions).toHaveLength(1);
+    expect(room.stopped).toBe(false);
+  });
+
+  it('stashes the creator token as the room’s grant, so a reload of the tab is still the creator', async () => {
+    const room = await startCall();
+    expect(sessionStorage.getItem('gawk:room-grant:5up4xw')).toBeNull();
+    await answered(room);
+    expect(JSON.parse(sessionStorage.getItem('gawk:room-grant:5up4xw') ?? 'null')).toEqual({
+      kind: 'creator',
+      tokenHex: TOKEN_HEX,
+    });
+    expect(screen.getByText('Creator')).toBeTruthy();
+
+    // The reload: the address is now a room link, and the room screen dials
+    // it with the stashed token.
+    cleanup();
+    roomSessions.length = 0;
+    render(<App />);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.target).toEqual({ kind: 'join', code: '5UP4XW' });
+    expect(roomSessions[0].opts.grant).toEqual({ kind: 'creator', tokenHex: TOKEN_HEX });
+  });
+
+  it('keeps a link-named server in the swapped address', async () => {
+    localStorage.setItem('gawk:nickname', 'Sami');
+    window.history.replaceState(null, '', '/#/call?relay=https://relay.example.com:4433');
+    render(<App />);
+    expect(useTransportStore.getState().serverUrl).toBe('https://relay.example.com:4433');
+    // A server this browser holds no secret for is asked about, as the
+    // broadcaster asks; it has none, so the field is left empty.
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Publish secret' })).getByRole('button', { name: 'Start a call' }));
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    const room = roomSessions[0];
+    expect(room.opts.target).toEqual({ kind: 'call' });
+    await answered(room);
+    expect(window.location.hash).toBe('#/room/5UP4XW?relay=https%3A%2F%2Frelay.example.com%3A4433');
+    expect(roomSessions).toHaveLength(1);
+    expect(room.stopped).toBe(false);
+  });
+
+  it('a real navigation afterwards leaves the call: Leave goes to the start page, with the way back', async () => {
+    const room = await startCall();
+    await answered(room);
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    await waitFor(() => expect(hashChanges).toBe(1));
+    expect(window.location.hash).toBe('#/');
+    await waitFor(() => expect(room.stopped).toBe(true));
+    expect(roomSessions).toHaveLength(1);
+    expect(screen.getByText(/Left room 5UP4XW/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Rejoin' }).getAttribute('href')).toBe('#/room/5UP4XW');
+  });
+});
+
+describe('the publish secret (D3 b)', () => {
+  it('where the server requires one, the broadcaster’s modal precedes the mint', async () => {
+    window.__GAWK_CONFIG__ = { requirePublishSecret: true };
+    localStorage.setItem('gawk:nickname', 'Sami');
+    window.history.replaceState(null, '', '/#/call');
+    render(<App />);
+    const modal = screen.getByRole('dialog', { name: 'Publish secret' });
+    expect(modal.textContent).toContain('This server requires a secret to start a call.');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(roomSessions).toHaveLength(0);
+
+    fireEvent.change(modal.querySelector('input')!, { target: { value: ' s3cret ' } });
+    fireEvent.click(within(modal).getByRole('button', { name: 'Start a call' }));
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.target).toEqual({ kind: 'call', publishSecret: 's3cret' });
+    expect(screen.queryByRole('dialog', { name: 'Publish secret' })).toBeNull();
+    // The per-server stored secret, as the broadcaster keeps it.
+    expect(useTransportStore.getState().publishSecret).toBe('s3cret');
+  });
+
+  it('the modal opens with the stored secret, and Cancel goes back to the start page without minting', async () => {
+    window.__GAWK_CONFIG__ = { requirePublishSecret: true };
+    useTransportStore.getState().setPublishSecret('kept');
+    localStorage.setItem('gawk:nickname', 'Sami');
+    window.history.replaceState(null, '', '/#/call');
+    render(<App />);
+    const modal = screen.getByRole('dialog', { name: 'Publish secret' });
+    expect((modal.querySelector('input') as HTMLInputElement).value).toBe('kept');
+    fireEvent.click(within(modal).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(window.location.hash).toBe('#/'));
+    expect(roomSessions).toHaveLength(0);
+  });
+
+  it('where the server requires none, there is no modal', async () => {
+    const room = await startCall();
+    expect(screen.queryByRole('dialog', { name: 'Publish secret' })).toBeNull();
+    expect(room.opts.target).toEqual({ kind: 'call' });
+  });
+
+  it('a saved server’s stored secret rides the mint without asking', async () => {
+    const t = useTransportStore.getState();
+    const id = t.addServer({ label: 'mine', url: 'https://mine.example:4433', publishSecret: 'stored', certHashes: [] });
+    t.selectServer(id!);
+    const room = await startCall();
+    expect(screen.queryByRole('dialog', { name: 'Publish secret' })).toBeNull();
+    expect(room.opts.target).toEqual({ kind: 'call', publishSecret: 'stored' });
+  });
+});
+
+describe('the invite card (§5.4)', () => {
+  afterEach(() => {
+    delete (navigator as { clipboard?: unknown }).clipboard;
+    delete (navigator as { share?: unknown }).share;
+  });
+
+  it('alone in the call: the room link, Copy link copying it, and the sentence; no QR code', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const room = await startCall();
+    await answered(room);
+    const card = screen.getByTestId('invite-card');
+    expect(within(card).getByRole('heading', { name: 'Invite people' })).toBeTruthy();
+    const link = buildRoomLink('5UP4XW');
+    expect(link).toMatch(/#\/room\/5UP4XW$/);
+    expect(within(card).getByTestId('invite-link').textContent).toBe(link);
+    expect(card.textContent).toContain('Anyone with the link can join. The call stays open while someone is in it.');
+    expect(card.querySelector('canvas, svg, img')).toBeNull();
+    // It stands in for the empty-room card.
+    expect(screen.queryByText('Nobody is streaming yet')).toBeNull();
+
+    await act(async () => fireEvent.click(within(card).getByRole('button', { name: 'Copy link' })));
+    expect(writeText).toHaveBeenCalledWith(link);
+    // The room's own toast for a copied link.
+    expect(screen.getByText('Room link copied')).toBeTruthy();
+    // No share sheet in this browser: no Share link.
+    expect(within(card).queryByRole('button', { name: 'Share link' })).toBeNull();
+  });
+
+  it('offers Share link where the browser has a share sheet', async () => {
+    const share = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+    const room = await startCall();
+    await answered(room);
+    fireEvent.click(within(screen.getByTestId('invite-card')).getByRole('button', { name: 'Share link' }));
+    expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: buildRoomLink('5UP4XW') }));
+  });
+
+  it('goes when a second person is in the room, and comes back when they leave', async () => {
+    const room = await startCall();
+    await answered(room);
+    expect(screen.getByTestId('invite-card')).toBeTruthy();
+    act(() => room.cbs.onEvent({ seq: 2, kind: ROOM_EVENT_PARTICIPANT_JOINED, participant: aino }));
+    expect(screen.queryByTestId('invite-card')).toBeNull();
+    act(() => room.cbs.onEvent({ seq: 3, kind: ROOM_EVENT_PARTICIPANT_LEFT, participant: { id: 2 } }));
+    expect(screen.getByTestId('invite-card')).toBeTruthy();
+  });
+
+  it('a call joined by its link, alone, shows it too; with someone there it does not', async () => {
+    localStorage.setItem('gawk:nickname', 'Sami');
+    render(<RoomScreen code="5UP4XW" />);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    await answered(roomSessions[0], minted({ flags: ROOM_STATE_FLAG_DYNAMIC | ROOM_STATE_FLAG_ATTACH_OK, creatorToken: new Uint8Array(0) }));
+    expect(screen.getByTestId('invite-card')).toBeTruthy();
+    cleanup();
+    roomSessions.length = 0;
+    render(<RoomScreen code="5UP4XW" />);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    await answered(roomSessions[0], minted({ participants: [sami, aino] }));
+    expect(screen.queryByTestId('invite-card')).toBeNull();
+  });
+
+  it('a room without cameras keeps its empty-room card, alone or not', async () => {
+    localStorage.setItem('gawk:nickname', 'Sami');
+    render(<RoomScreen code="5UP4XW" />);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onState(minted({ caps: ROOM_CAP_VOICE })));
+    await flush();
+    expect(screen.getByText('Nobody is streaming yet')).toBeTruthy();
+    expect(screen.queryByTestId('invite-card')).toBeNull();
+    expect(screen.queryByText('Invite people')).toBeNull();
+  });
+});
+
+describe('a call that does not start (D4)', () => {
+  const refusedWith = async (kind: RoomFailureKind, hash = '#/call') => {
+    h.start.fail = () => new RoomConnectError(kind, 'x');
+    await startCall(hash);
+    await waitFor(() => expect(useRoomStore.getState().status).toBe('error'));
+  };
+
+  // What a browser gives the app today for the relay's 404 and 429 alike:
+  // the CONNECT is refused before the upgrade and the status is hidden.
+  it('a refused mint says both things it can be, and stays on #/call', async () => {
+    await refusedWith('refused');
+    expect(
+      screen.getByText('Couldn’t start a call on this server. It may not offer calls, or it has as many open as it allows.'),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Room not found or refused/)).toBeNull();
+    expect(window.location.hash).toBe('#/call');
+    expect(sessionStorage.length).toBe(0);
+    expect(screen.queryByTestId('room-header')).toBeNull();
+    // The way out is the start page.
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
+    expect(window.location.hash).toBe('#/');
+  });
+
+  it('a 404 the app can read renders its line', async () => {
+    await refusedWith('notFound');
+    expect(screen.getByText('This server doesn’t offer calls.')).toBeTruthy();
+  });
+
+  it('a 429 the app can read renders its line', async () => {
+    await refusedWith('full');
+    expect(screen.getByText('This server has as many calls open as it allows. Try again in a moment.')).toBeTruthy();
+  });
+
+  it('with a secret sent, a refusal names the secret as well', async () => {
+    const t = useTransportStore.getState();
+    t.selectServer(t.addServer({ label: 'mine', url: 'https://mine.example:4433', publishSecret: 'stored', certHashes: [] })!);
+    await refusedWith('refused');
+    expect(screen.getByText(/It may not offer calls, or it has as many open as it allows\. The secret may also be wrong\./)).toBeTruthy();
+  });
+
+  it('a server that never answers keeps the room’s own card', async () => {
+    await refusedWith('unreachable');
+    expect(screen.getByText('Couldn’t reach the server')).toBeTruthy();
+  });
+
+  it('a room link that is refused keeps the room’s words', async () => {
+    h.start.fail = () => new RoomConnectError('refused', 'x');
+    localStorage.setItem('gawk:nickname', 'Sami');
+    render(<RoomScreen code="5UP4XW" />);
+    await waitFor(() => expect(useRoomStore.getState().status).toBe('error'));
+    expect(screen.getByText('Room not found or refused')).toBeTruthy();
+    expect(screen.queryByText(/start a call/i)).toBeNull();
+  });
+});

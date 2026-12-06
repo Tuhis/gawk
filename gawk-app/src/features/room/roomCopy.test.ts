@@ -79,3 +79,53 @@ describe('the call’s room words', () => {
     expect([PAGES_LABEL, STREAM_PAGE_LABEL, PEOPLE_PAGE_LABEL]).toEqual(['Pages', 'Stream', 'People']);
   });
 });
+
+// R91 (docs/95 §5.4, §5.7): the words of starting a call.
+describe('the call’s words (R91)', () => {
+  it('pins the start page’s heading and link, and the invite card', async () => {
+    const c = await import('./roomCopy');
+    expect(c.JOIN_WITH_CODE_HEADING).toBe('Join with a code');
+    expect(c.START_CALL_LABEL).toBe('Start a call');
+    expect(c.INVITE_CARD).toEqual({
+      title: 'Invite people',
+      body: 'Anyone with the link can join. The call stays open while someone is in it.',
+    });
+    expect(c.COPY_LINK_LABEL).toBe('Copy link');
+    expect(c.SHARE_LINK_LABEL).toBe('Share link');
+  });
+
+  it('a readable 404 and 429 each have their line', async () => {
+    const { callErrorCard } = await import('./roomCopy');
+    expect(callErrorCard('notFound', false).body).toBe('This server doesn’t offer calls.');
+    expect(callErrorCard('full', false).body).toBe(
+      'This server has as many calls open as it allows. Try again in a moment.',
+    );
+  });
+
+  // A browser hides the status of a refused WebTransport CONNECT, and the
+  // relay refuses a call before the upgrade: 404 and 429 arrive as one kind.
+  it('a hidden refusal names both causes instead of guessing one, and the secret when one was sent', async () => {
+    const { callErrorCard } = await import('./roomCopy');
+    expect(callErrorCard('refused', false).body).toBe(
+      'Couldn’t start a call on this server. It may not offer calls, or it has as many open as it allows.',
+    );
+    expect(callErrorCard('refused', true).body).toBe(
+      'Couldn’t start a call on this server. It may not offer calls, or it has as many open as it allows. The secret may also be wrong.',
+    );
+    expect(callErrorCard('forbidden', true).body).toMatch(/secret may also be wrong/);
+    expect(callErrorCard('refused', false).title).toBe(callErrorCard('notFound', false).title);
+  });
+
+  it('an unreachable server or a lost call keeps the room’s own card', async () => {
+    const { callErrorCard } = await import('./roomCopy');
+    expect(callErrorCard('unreachable', false)).toEqual(errorCard('unreachable'));
+    expect(callErrorCard('lost', false)).toEqual(errorCard('lost'));
+  });
+
+  it('no call line carries a straight apostrophe', async () => {
+    const c = await import('./roomCopy');
+    for (const line of [c.CALLS_NOT_OFFERED, c.CALLS_AT_LIMIT, c.CALL_REFUSED, c.CALL_REFUSED_WITH_SECRET, c.CALL_SECRET_NOTE, c.CALL_STARTING, c.INVITE_CARD.body]) {
+      expect(line).not.toContain("'");
+    }
+  });
+});

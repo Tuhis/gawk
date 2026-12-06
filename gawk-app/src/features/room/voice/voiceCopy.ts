@@ -100,3 +100,18 @@ export function noiseStatusText(n: NoiseStatus | null): string | null {
 // R89 (docs/93 D17): not in voice, the call bar's microphone and deafen
 // buttons are this one button.
 export const JOIN_VOICE_LABEL = 'Join voice';
+
+// ---- R91 calls (docs/95 D7, D14, §5.4, §5.7) -------------------------------
+
+// The call bar's green button while this browser only listens.
+export const UNMUTE_LABEL = 'Unmute';
+// Above the call bar until Unmute has worked once on this device.
+export const LISTENING_LINE = 'You’re listening. The others can’t hear you until you unmute.';
+// Shown only after the bridge read the channel's lock back (docs/95 OD12).
+export const VOICE_PRIVATE_NOTICE = 'Only people in this call can hear you.';
+
+// Who can hear a call's voice: the private line once the relay said so, the
+// Mumble notice until then and whenever the check failed.
+export function callVoiceNotice(isPrivate: boolean): string {
+  return isPrivate ? VOICE_PRIVATE_NOTICE : VOICE_NOTICE;
+}

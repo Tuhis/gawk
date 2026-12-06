@@ -48,6 +48,7 @@ import {
   VOICE_HINT,
   VOICE_NOTICE,
   VOICE_ROOM_UNAVAILABLE,
+  callVoiceNotice,
   failureText,
   inVoiceText,
   serverStateNote,
@@ -474,7 +475,9 @@ export function VoiceSection({ actions, joinCard }: VoiceSectionProps) {
   const [canSpeak] = useState(voiceCaptureSupported);
   const [chosen, setChosen] = useState(loadTalkModeChosen);
   const serverNote = connected ? serverStateNote(s) : null;
-  const firstJoin = inVoice(s.phase) && !s.listenOnly && !chosen;
+  // Not in a room with cameras (the join card marks one): a call starts on
+  // Voice activity and its Microphone popover has the switch (docs/95 §5.4).
+  const firstJoin = inVoice(s.phase) && !s.listenOnly && !chosen && !joinCard;
 
   const body = (
     <>
@@ -686,8 +689,20 @@ export function VoiceInvite({
 
 // ---- The dock and its Microphone popover -------------------------------------
 
-export function MicPopover({ actions, onOpenPanel }: { actions: VoiceActions; onOpenPanel: () => void }) {
+// `call` (R91, docs/95 D14): in a room with cameras the popover has no
+// Voice panel link and ends with who can hear: the private line once the
+// relay said the channel is locked, the Mumble notice otherwise.
+export function MicPopover({
+  actions,
+  onOpenPanel,
+  call = false,
+}: {
+  actions: VoiceActions;
+  onOpenPanel: () => void;
+  call?: boolean;
+}) {
   const s = useVoiceStore();
+  const isPrivate = useRoomStore((st) => st.voicePrivate);
   return (
     <div className={styles.popover} role="dialog" aria-label="Microphone" data-testid="voice-mic-popover">
       <strong className={styles.popoverTitle}>Microphone</strong>
@@ -700,10 +715,17 @@ export function MicPopover({ actions, onOpenPanel }: { actions: VoiceActions; on
       <NoiseControl actions={actions} />
       <div className={styles.popoverFoot}>
         <HearSelf actions={actions} />
-        <button type="button" className={styles.linkBtn} onClick={onOpenPanel}>
-          Voice panel
-        </button>
+        {!call && (
+          <button type="button" className={styles.linkBtn} onClick={onOpenPanel}>
+            Voice panel
+          </button>
+        )}
       </div>
+      {call && (
+        <p className={styles.noticeLine} data-testid="voice-privacy-note">
+          {callVoiceNotice(isPrivate)}
+        </p>
+      )}
     </div>
   );
 }

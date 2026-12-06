@@ -4,15 +4,18 @@
 // would otherwise sit. Only a room with cameras has it (OD16); every other
 // room keeps today's dock, so the room view never mounts this there.
 //
-// Not in voice, the microphone and deafen buttons are one Join voice button,
-// which opens the join card (D19). Like the dock, the bar does not fade with
-// the chrome: it is the visible sign of what is live.
+// Joining the room joined voice, listening (R91, docs/95 D6): while this
+// browser only listens, the microphone's place holds a green Unmute, which
+// restarts voice with the microphone (D7). Outside voice (it failed, is
+// unavailable, or was left) the place holds Join voice, which joins
+// listening directly. Like the dock, the bar does not fade with the chrome:
+// it is the visible sign of what is live.
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import styles from './stage.module.css';
 import voiceStyles from '../voice/voice.module.css';
 import { IconButton } from '../../../ui/IconButton';
-import { CameraIcon, CameraOffIcon, MicIcon, ScreenIcon, SwitchCameraIcon } from '../../../ui/Icons';
+import { CameraIcon, CameraOffIcon, MicIcon, MicOffIcon, ScreenIcon, SwitchCameraIcon } from '../../../ui/Icons';
 import {
   CAMERA_LABEL,
   CAMERA_SETTINGS_LABEL,
@@ -25,7 +28,7 @@ import {
 import { useRoomCamera, type RoomCamera } from '../camera/RoomCamera';
 import { SHARE_SCREEN_LABEL, SHARING_STARTING_LABEL, STOP_SHARING_LABEL } from '../roomCopy';
 import type { VoiceActions } from '../voice/useRoomVoice';
-import { JOIN_VOICE_LABEL } from '../voice/voiceCopy';
+import { JOIN_VOICE_LABEL, UNMUTE_LABEL, failureText } from '../voice/voiceCopy';
 import { useTouch } from '../../../lib/touch';
 import { DeafenToggle, HoldToTalk, MicPopover, MicToggle } from '../voice/VoicePanel';
 import { holdToTalkLabel } from '../voice/voicePrefs';
@@ -74,10 +77,11 @@ interface Props {
   actions: VoiceActions;
   // The room has voice at all (a room may have cameras and no voice, D9).
   hasVoice: boolean;
-  // Join voice: opens the join card.
+  // Join voice: joins listening, directly (docs/95 D6).
   onJoinVoice: () => void;
-  // The Microphone popover's "Voice panel" link.
-  onOpenVoicePanel: () => void;
+  // Unmute, while listening (docs/95 D7): voice again, with the microphone.
+  // Null where this browser cannot capture: it can only listen.
+  onUnmute: (() => void) | null;
   // Share screen (D18, shared from the room itself since 2026-12-05); null
   // where it is not offered (already streaming, or the room's creator from a
   // native app).
@@ -108,7 +112,7 @@ export function CallBar({
   actions,
   hasVoice,
   onJoinVoice,
-  onOpenVoicePanel,
+  onUnmute,
   onShareScreen,
   sharing = null,
   onStopSharing,
@@ -152,6 +156,9 @@ export function CallBar({
 
   const on = cameraIsOn(camera);
   const failure = cameraFailureText(camera);
+  // Why the last Unmute left this browser listening, in the microphone's
+  // own failure words (voiceCopy's failureText).
+  const micFailure = live && s.listenOnly && s.micFailure ? failureText({ error: s.micFailure }) : null;
   const cb = [styles.cb, styles.sq].join(' ');
 
   return (
@@ -170,13 +177,17 @@ export function CallBar({
         data-testid="call-bar"
         style={{ '--touch-target': `${TOUCH_TARGET_PX}px`, '--bar-gap': `${BAR_GAP_PX}px`, '--bar-pad': `${BAR_PADDING_PX}px` } as CSSProperties}
       >
-        {/* The stack above the bar: the room's toast, then the camera's one
-            line saying why it is not on (permission denied, no camera, the
-            room's cap), as the microphone's failure has (voiceCopy.ts'
-            failureText). */}
-        {(above || failure) && (
+        {/* The stack above the bar: the room's toast, then one line each for
+            why the microphone and the camera are not on (permission denied,
+            no device, the room's cap). */}
+        {(above || failure || micFailure) && (
           <div className={styles.barAbove} data-testid="call-bar-above">
             {above}
+            {micFailure && (
+              <p className={styles.barNote} role="status" data-testid="mic-note">
+                {micFailure}
+              </p>
+            )}
             {failure && (
               <p className={styles.barNote} role="status" data-testid="camera-note">
                 {failure}
@@ -190,6 +201,11 @@ export function CallBar({
           </button>
         )}
         {live && s.phase !== 'connected' && <span className={voiceStyles.dockLabel}>Voice…</span>}
+        {s.phase === 'connected' && live && s.listenOnly && onUnmute && (
+          <button type="button" className={[styles.cb, styles.join].join(' ')} data-testid="unmute-button" onClick={onUnmute}>
+            <MicOffIcon /> {UNMUTE_LABEL}
+          </button>
+        )}
         {s.phase === 'connected' && canTalk && s.talkMode === 'ptt' && (
           <HoldToTalk
             actions={actions}
@@ -216,13 +232,7 @@ export function CallBar({
           </span>
         )}
         {shown === 'mic' && (
-          <MicPopover
-            actions={actions}
-            onOpenPanel={() => {
-              setPopover(null);
-              onOpenVoicePanel();
-            }}
-          />
+          <MicPopover actions={actions} onOpenPanel={() => setPopover(null)} call />
         )}
         {/* No Camera button without the attach grant (D24) or in a browser
             that cannot capture and encode. */}

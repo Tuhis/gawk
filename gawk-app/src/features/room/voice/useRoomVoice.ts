@@ -41,6 +41,10 @@ import {
 
 export interface VoiceActions {
   join: (listenOnly: boolean) => void;
+  // R91 (docs/95 D7): from listening (or from outside voice) to talking,
+  // unmuted; a microphone that cannot be opened leaves voice listening.
+  // True once the microphone is open (VoiceController.unmuteFromListening).
+  unmute: () => Promise<boolean>;
   leave: () => void;
   retry: () => void;
   setMuted: (muted: boolean) => void;
@@ -194,6 +198,10 @@ export function useRoomVoice({
         // From the click: the shared context may be waiting for a gesture.
         void mixerRef.current?.resume();
         void ctrlRef.current?.join(listenOnly);
+      },
+      unmute: async () => {
+        void mixerRef.current?.resume();
+        return (await ctrlRef.current?.unmuteFromListening()) ?? false;
       },
       leave: () => ctrlRef.current?.leave(),
       retry: () => {

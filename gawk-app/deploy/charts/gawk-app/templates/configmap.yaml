@@ -21,6 +21,7 @@ data:
       "telemetryUrl": {{ .Values.config.telemetryUrl | default "" | toJson }},
       "allowCustomRelays": {{ if hasKey .Values.config "allowCustomRelays" }}{{ .Values.config.allowCustomRelays }}{{ else }}true{{ end }},
       "desktopHandoff": {{ if hasKey .Values.config "desktopHandoff" }}{{ .Values.config.desktopHandoff }}{{ else }}true{{ end }},
+      "startCalls": {{ .Values.config.startCalls | default false }},
       "serverDirectoryUrl": {{ .Values.config.serverDirectoryUrl | default "" | toJson }},
       "whipGatewayUrl": {{ .Values.config.whipGatewayUrl | default "" | toJson }},
       {{- /* R74 (docs/76 §6.1 item 6): pinned hex SHA-256 hashes of relayUrl's

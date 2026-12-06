@@ -126,6 +126,13 @@ config:
   # pointed at the official desktop builds.
   desktopHandoff: true
 
+  # R91 (docs/95 D4): whether the start page offers "Start a call". Set true
+  # only where this deployment's relay runs with rooms.calls.enabled (and
+  # rooms.cameras.enabled) in the gawk-server chart: the app cannot ask the
+  # relay, and a relay without calls refuses the link's request. Default
+  # FALSE, as the relay's -room-calls is.
+  startCalls: false
+
   # R37 (docs/40 D9): optional URL of a server-directory JSON (schema v1) the
   # picker offers. Fetched when the picker opens, never at boot. Host it
   # same-origin (the terms.html ConfigMap pattern) or with CORS for this

@@ -1,0 +1,81 @@
+// Starting a call (R91, docs/95 D5, §5.4): the route #/call. A call is a
+// room minted without a broadcast (`/room/new?call=1`), so this is the room
+// view with a call target and nothing else: the nickname prompt is the room
+// view's own, and the publish secret is asked first only where the server
+// calls for one (a call's participants publish cameras, D3 b), with the
+// broadcaster's own modal and the per-server stored secret.
+//
+// Once the relay answers, the address becomes the room's own link by
+// history.replaceState: no hashchange fires, so App keeps this component and
+// the creator's session lives on. The creator token goes to the tab's grant
+// stash at the same moment, so a reload of the tab (now #/room/<code>) is
+// still the creator.
+
+import { useEffect, useState } from 'react';
+import styles from './room.module.css';
+import { RoomView } from './RoomScreen';
+import { stashGrant } from './grantHandoff';
+import { CALL_SECRET_NOTE, START_CALL_LABEL } from './roomCopy';
+import { needsSecret } from './screen/useRoomScreenShare';
+import { PublishSecretModal } from '../broadcaster/PublishPrompts';
+import { relayQuerySuffix } from '../../lib/shareLink';
+import { HOME } from '../../routing';
+import { useRoomStore } from '../../state/roomStore';
+import { useTransportStore } from '../../state/transportStore';
+import { bytesToHex } from '../../transport/connection';
+import type { RoomTarget } from '../../transport/room-session';
+
+function callTarget(): RoomTarget {
+  const secret = useTransportStore.getState().publishSecret;
+  return secret !== '' ? { kind: 'call', publishSecret: secret } : { kind: 'call' };
+}
+
+export function CallStarter() {
+  // Decided once, on arrival: the target is a dial input, and a new object
+  // would be a second mint.
+  const [target, setTarget] = useState<RoomTarget | null>(() => (needsSecret() ? null : callTarget()));
+  const [secretDraft, setSecretDraft] = useState(() => useTransportStore.getState().publishSecret);
+
+  // The call's first room state: the one event that names the room. Read
+  // from the store's own change, never from a render.
+  useEffect(() => {
+    let done = false;
+    return useRoomStore.subscribe((s) => {
+      if (done || s.status !== 'joined' || s.snapshot === null) return;
+      done = true;
+      const { code, creatorToken } = s.snapshot;
+      if (creatorToken.length > 0) stashGrant(code, { kind: 'creator', tokenHex: bytesToHex(creatorToken) });
+      const hash = `#/room/${encodeURIComponent(code)}${relayQuerySuffix()}`;
+      try {
+        window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${hash}`);
+      } catch {
+        // A history API that refuses (a sandboxed frame) leaves #/call in the
+        // address bar; the call itself is unaffected.
+      }
+    });
+  }, []);
+
+  if (target === null) {
+    return (
+      <div className={styles.root}>
+        <PublishSecretModal
+          note={CALL_SECRET_NOTE}
+          draft={secretDraft}
+          onDraftChange={setSecretDraft}
+          submitLabel={START_CALL_LABEL}
+          onCancel={() => (window.location.hash = HOME)}
+          onSubmit={() => {
+            useTransportStore.getState().setPublishSecret(secretDraft.trim());
+            setTarget(callTarget());
+          }}
+        />
+      </div>
+    );
+  }
+  return (
+    <RoomView
+      target={target}
+      onStartStreaming={() => (window.location.hash = `#/broadcast${relayQuerySuffix()}`)}
+    />
+  );
+}

@@ -36,7 +36,8 @@ export function applyRouteRelay(route: Route): void {
     route.view !== 'broadcaster' &&
     route.view !== 'broadcaster-obs' &&
     route.view !== 'room' &&
-    route.view !== 'join'
+    route.view !== 'join' &&
+    route.view !== 'call'
   ) {
     store.setSessionOverride(null);
     store.setRelayLinkNote(null);

@@ -80,3 +80,19 @@ describe('the call bar’s voice word', () => {
     expect(JOIN_VOICE_LABEL).toBe('Join voice');
   });
 });
+
+// R91 (docs/95 §5.7): the call's voice words.
+describe('call voice copy', () => {
+  it('pins the new words', async () => {
+    const { UNMUTE_LABEL, LISTENING_LINE, VOICE_PRIVATE_NOTICE } = await import('./voiceCopy');
+    expect(UNMUTE_LABEL).toBe('Unmute');
+    expect(LISTENING_LINE).toBe('You’re listening. The others can’t hear you until you unmute.');
+    expect(VOICE_PRIVATE_NOTICE).toBe('Only people in this call can hear you.');
+  });
+
+  it('claims privacy only when told so, and gives the Mumble notice otherwise (D14)', async () => {
+    const { callVoiceNotice, VOICE_PRIVATE_NOTICE } = await import('./voiceCopy');
+    expect(callVoiceNotice(true)).toBe(VOICE_PRIVATE_NOTICE);
+    expect(callVoiceNotice(false)).toBe(VOICE_NOTICE);
+  });
+});

@@ -52,7 +52,7 @@ import {
   type RoomAttachment,
 } from '../../transport/wire';
 import { CodeChip, RoomCountChip } from '../../ui/Chips';
-import type { RoomTarget } from '../../transport/room-session';
+import type { RoomFailureKind, RoomTarget } from '../../transport/room-session';
 import { bytesToHex } from '../../transport/connection';
 import { isDynamicRoom, isRoomCreator, mayAttach, roomHasCameras, roomHasVoice, useRoomStore } from '../../state/roomStore';
 import { ServerIndicator } from '../servers/ServerIndicator';
@@ -65,11 +65,16 @@ import {
   ATTACH_GATED_CARD,
   ATTACH_GATED_PILL,
   ATTACH_REFUSED_CARD,
+  CALL_STARTING,
+  COPY_LINK_LABEL,
   EMPTY_ROOM_CARD,
   HIDDEN_CARD,
+  INVITE_CARD,
   LINK_COPIED_TOAST,
   NONE_CHOSEN_CARD,
   OWN_REMOVED_CARD,
+  SHARE_LINK_LABEL,
+  callErrorCard,
   endedCard,
   errorCard,
   rejectionToast,
@@ -116,6 +121,8 @@ import { AttachSecretPrompt } from './AttachSecretPrompt';
 import { stashRoomReturn } from './roomReturn';
 import { useRoomSession, type RoomCommands } from './useRoomSession';
 import { useRoomVoice } from './voice/useRoomVoice';
+import { useCallVoice } from './voice/useCallVoice';
+import { LISTENING_LINE, callVoiceNotice } from './voice/voiceCopy';
 import { RoomCameraProvider, useRoomCameraHost } from './camera/RoomCamera';
 import { CAMERA_TERMS_LEAD } from './camera/cameraCopy';
 import { TermsPromptModal } from '../broadcaster/PublishPrompts';
@@ -359,7 +366,12 @@ export function RoomView({
   // R79 room voice: the client lives with the room view, not the panel (the
   // panel unmounts when closed; a call must not).
   const commandsRef = useRef<RoomCommands | null>(null);
-  const voice = useRoomVoice({ mixerRef, commandsRef });
+  const roomVoice = useRoomVoice({ mixerRef, commandsRef });
+  // R91 (docs/95 D6, D7): in a room with cameras, joining the room joins
+  // voice, listening; the hook acts on the room's first state, nowhere else.
+  const callNoticeRef = useRef<((text: string) => void) | null>(null);
+  const callVoice = useCallVoice({ actions: roomVoice.actions, onNotice: (text) => callNoticeRef.current?.(text) });
+  const voice = { actions: callVoice.actions, events: roomVoice.events };
   // R89 room cameras (docs/93): the camera and the view ticket live with the
   // room view too. The layout reads them through RoomCameraProvider below.
   const camera = useRoomCameraHost({ commandsRef });
@@ -653,9 +665,15 @@ export function RoomView({
   const [masterOpen, setMasterOpen] = useState(false);
   // The shared context is gesture-gated once for every tile; the mixer's
   // state is not reactive, so it is sampled while tiles are shown.
+  // A call's voice plays through the same context, and since R91 it is
+  // joined without a click (docs/95 D6): a person who opened a link and has
+  // not touched the page yet hears nothing until they do, so the same prompt
+  // covers voice there.
+  const callVoiceLive = useVoiceStore((s) => inVoice(s.phase)) && capable;
+  const soundLive = tilesShown || callVoiceLive;
   const [needsGesture, setNeedsGesture] = useState(false);
   useEffect(() => {
-    if (!tilesShown) {
+    if (!soundLive) {
       setNeedsGesture(false);
       return;
     }
@@ -663,7 +681,23 @@ export function RoomView({
     tick();
     const t = setInterval(tick, 1000);
     return () => clearInterval(t);
-  }, [tilesShown]);
+  }, [soundLive]);
+  // In a call the first click or key anywhere is that gesture: the prompt
+  // says to tap, and a tap on anything else (Unmute, a face) must not leave
+  // the call silent.
+  const gestureForVoice = needsGesture && callVoiceLive;
+  useEffect(() => {
+    if (!gestureForVoice) return;
+    const resume = () => {
+      void mixerRef.current?.resume().then(() => setNeedsGesture(mixerRef.current?.needsGesture ?? false));
+    };
+    window.addEventListener('click', resume, true);
+    window.addEventListener('keydown', resume, true);
+    return () => {
+      window.removeEventListener('click', resume, true);
+      window.removeEventListener('keydown', resume, true);
+    };
+  }, [gestureForVoice]);
 
   // The people-and-chat panel: open from the header, and it STAYS open until
   // closed — it is not chrome, it is a thing the participant asked to look
@@ -686,6 +720,9 @@ export function RoomView({
   const [inviteHidden, setInviteHidden] = useState(false);
   const hasVoice = roomHasVoice(snapshot);
   const voicePhase = useVoiceStore((s) => s.phase);
+  // Listening in voice with nothing to explain it but the bar's Unmute.
+  const voiceListening = useVoiceStore((s) => inVoice(s.phase) && s.listenOnly && s.micFailure === null);
+  const voicePrivate = useRoomStore((s) => s.voicePrivate);
   const voiceRosterLen = useRoomStore((s) => s.voiceRoster?.length ?? null);
   const voiceAvailable = useRoomStore((s) => s.voiceAvailable);
   // The right-hand column (or the phone sheet) is taken: the stage and the
@@ -796,6 +833,7 @@ export function RoomView({
     if (sharePhase !== 'idle' && (status === 'ended' || status === 'error')) shareStop();
   }, [sharePhase, status, shareStop]);
   shareToastRef.current = showToast;
+  callNoticeRef.current = showToast;
   useEffect(() => {
     if (!lastRejection) return;
     showToast(rejectionToast(lastRejection.command, lastRejection.reason, lastRejection.message));
@@ -900,7 +938,8 @@ export function RoomView({
     });
   }, [code, showToast]);
   // Mobile review F9: on a phone the code chip opens the share sheet.
-  const shareable = touch && canShareLinks();
+  const [canShare] = useState(canShareLinks);
+  const shareable = touch && canShare;
   const shareLink = useCallback(() => {
     if (code === '') return;
     shareLinkOrCopy({ url: buildRoomLink(code), text: `Join room ${code} on gawk` }, copyLink);
@@ -977,6 +1016,10 @@ export function RoomView({
 
   const creator = isRoomCreator(snapshot);
   const dynamic = isDynamicRoom(snapshot);
+  // R91 (docs/95 §5.4): nobody else is in this call, in the room or in its
+  // voice channel.
+  const aloneInCall =
+    capable && snapshot !== null && snapshot.participants.every((p) => p.id === snapshot.yourId) && call.people.every((p) => p.you);
   // "Start streaming here" needs a page that can start one and nothing of
   // ours already attached — and is not offered to the creator: a tab holding
   // the creator token with no broadcast of its own is a native app's "Open
@@ -1338,6 +1381,10 @@ export function RoomView({
         } as CSSProperties)
       : undefined;
 
+  // A call that never started has its own words (docs/95 §5.4); one that
+  // started and then failed is a room like any other.
+  const failureCard = (kind: RoomFailureKind) =>
+    target.kind === 'call' && !everJoined ? callErrorCard(kind, target.publishSecret !== undefined) : errorCard(kind);
   const card = (title: string, body: string, actions?: ReactNode) => (
     <div className={styles.center} data-panel={sideOpen ? 'true' : 'false'}>
       <GlassPanel className={styles.card}>
@@ -1350,7 +1397,7 @@ export function RoomView({
 
   const aboveBarCls = capable ? stageStyles.aboveBar : undefined;
   const unmutePrompt =
-    needsGesture && tilesShown ? (
+    needsGesture && soundLive ? (
       <button
         className={[styles.unmutePrompt, aboveBarCls].filter(Boolean).join(' ')}
         onClick={() => {
@@ -1359,6 +1406,17 @@ export function RoomView({
       >
         <SpeakerIcon /> Tap for sound
       </button>
+    ) : null;
+  // R91 (docs/95 §5.4): while listening in a call, until Unmute has worked
+  // once on this device: what listening means, and who would hear (the
+  // Mumble notice must be readable BEFORE the first word in a shared
+  // channel). Not while a refused microphone has its own line there.
+  const listeningLine =
+    capable && hasVoice && voiceListening && !callVoice.unmutedOnce ? (
+      <Toast className={[styles.toastWithNote, aboveBarCls].filter(Boolean).join(' ')}>
+        {LISTENING_LINE}
+        <span className={styles.toastNote}>{callVoiceNotice(voicePrivate)}</span>
+      </Toast>
     ) : null;
   const toastEl = toast ? (
     <Toast className={[toast.note ? styles.toastWithNote : undefined, aboveBarCls].filter(Boolean).join(' ') || undefined}>
@@ -1443,15 +1501,15 @@ export function RoomView({
         <div className={styles.center}>
           <GlassPanel className={styles.card}>
             <div className={styles.spinner} aria-hidden="true" />
-            <p className={styles.cardText}>{target.kind === 'mint' ? 'Creating the room…' : 'Joining the room…'}</p>
+            <p className={styles.cardText}>{target.kind === 'mint' ? 'Creating the room…' : target.kind === 'call' ? CALL_STARTING : 'Joining the room…'}</p>
           </GlassPanel>
         </div>
       )}
       {status === 'error' &&
         errorKind &&
         card(
-          secretRefused ? ATTACH_REFUSED_CARD.title : errorCard(errorKind).title,
-          secretRefused ? ATTACH_REFUSED_CARD.body : errorCard(errorKind).body,
+          secretRefused ? ATTACH_REFUSED_CARD.title : failureCard(errorKind).title,
+          secretRefused ? ATTACH_REFUSED_CARD.body : failureCard(errorKind).body,
           <>
             {secretRefused && (
               <Button variant="secondary" onClick={() => setSecretPromptOpen(true)}>
@@ -1498,6 +1556,7 @@ export function RoomView({
         // In a call the people are the stage (canvas C3), and Share screen
         // is in the call bar.
         !(capable && call.people.length > 0) &&
+        !aloneInCall &&
         card(
           EMPTY_ROOM_CARD.title,
           EMPTY_ROOM_CARD.body,
@@ -1512,6 +1571,27 @@ export function RoomView({
             </>
           ) : undefined,
         )}
+      {/* R91 (docs/95 §5.4): alone in a call, the card is the way to get
+          someone else in. It goes when a second person is in the room. */}
+      {aloneInCall && !ownRemoved && visibility !== 'none' && attachments.length === 0 && !gatedOut && (
+        <div className={styles.center} data-panel={sideOpen ? 'true' : 'false'}>
+          <GlassPanel className={styles.card} data-testid="invite-card">
+            <h2 className={styles.cardTitle}>{INVITE_CARD.title}</h2>
+            <p className={styles.inviteLink} data-testid="invite-link">
+              {buildRoomLink(code)}
+            </p>
+            <div className={styles.cardActions}>
+              <Button onClick={copyLink}>{COPY_LINK_LABEL}</Button>
+              {canShare && (
+                <Button variant="secondary" onClick={shareLink}>
+                  {SHARE_LINK_LABEL}
+                </Button>
+              )}
+            </div>
+            <p className={styles.cardText}>{INVITE_CARD.body}</p>
+          </GlassPanel>
+        </div>
+      )}
       {/* The gated-out state, in place of the empty-room card — "nobody
           is streaming" would be the wrong story when it is our own stream
           being kept out. */}
@@ -1579,8 +1659,8 @@ export function RoomView({
         <CallBar
           actions={voice.actions}
           hasVoice={hasVoice}
-          onJoinVoice={openVoice}
-          onOpenVoicePanel={openVoice}
+          onJoinVoice={callVoice.joinListening}
+          onUnmute={callVoice.unmute}
           onShareScreen={canStartStreaming ? startHere : null}
           sharing={sharing ? (share.phase === 'sharing' ? 'on' : 'busy') : null}
           onStopSharing={stopSharing}
@@ -1589,9 +1669,10 @@ export function RoomView({
           raised={sideOpen && narrow}
           lifted={barLifted}
           above={
-            toastEl || unmutePrompt ? (
+            toastEl || listeningLine || unmutePrompt ? (
               <>
                 {toastEl}
+                {listeningLine}
                 {unmutePrompt}
               </>
             ) : undefined

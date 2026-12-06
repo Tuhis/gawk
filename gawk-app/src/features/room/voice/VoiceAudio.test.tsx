@@ -15,6 +15,7 @@ let meter: VoiceMeter | null;
 function fakeActions(): VoiceActions {
   return {
     join: vi.fn(),
+    unmute: vi.fn(async () => true),
     leave: vi.fn(),
     retry: vi.fn(),
     setMuted: vi.fn(),

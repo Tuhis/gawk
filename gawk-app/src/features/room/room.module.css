@@ -928,6 +928,20 @@
   justify-content: center;
 }
 
+/* R91 (docs/95 §5.4): the room link on the invite card, selectable whole. */
+.inviteLink {
+  margin: 0;
+  max-width: 100%;
+  padding: 0.45rem 0.7rem;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 /* R67 (docs/69 D1): "…or in the desktop app", a quiet line beside or
    under "Start streaming here", never a second button. */
 .handoffLink {

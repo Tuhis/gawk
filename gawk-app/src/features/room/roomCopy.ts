@@ -257,3 +257,54 @@ export const CREATE_WITH_CAMERAS_LABEL = 'With cameras, if the server has them';
 export const PAGES_LABEL = 'Pages';
 export const STREAM_PAGE_LABEL = 'Stream';
 export const PEOPLE_PAGE_LABEL = 'People';
+
+// ---- R91 calls (docs/95 §5.4, §5.7) ----------------------------------------
+
+// The start page: the code boxes' heading, and the quiet link beside
+// "Start a stream" (OD1).
+export const JOIN_WITH_CODE_HEADING = 'Join with a code';
+export const START_CALL_LABEL = 'Start a call';
+// The publish-secret prompt when it stands before a call (D3 b).
+export const CALL_SECRET_NOTE = 'This server requires a secret to start a call.';
+
+// The spinner while the relay makes the call's room.
+export const CALL_STARTING = 'Starting the call…';
+
+// Alone in a call: the stage's card is the way to get someone else in.
+export const INVITE_CARD: Card = {
+  title: 'Invite people',
+  body: 'Anyone with the link can join. The call stays open while someone is in it.',
+};
+export const COPY_LINK_LABEL = 'Copy link';
+export const SHARE_LINK_LABEL = 'Share link';
+
+// Why a call did not start. The relay answers /room/new?call=1 with 404
+// (no calls here) or 429 (a cap) BEFORE the WebTransport upgrade, and a
+// browser hides the status of a refused CONNECT: both, and a wrong secret's
+// 403, reach the app as the one kind 'refused'. So the two exact lines are
+// shown only where the status is readable (a close code after the upgrade,
+// kinds 'notFound' and 'full'), and a hidden refusal gets one line that
+// names both causes rather than guessing one.
+export const CALLS_NOT_OFFERED = 'This server doesn’t offer calls.';
+export const CALLS_AT_LIMIT = 'This server has as many calls open as it allows. Try again in a moment.';
+export const CALL_REFUSED =
+  'Couldn’t start a call on this server. It may not offer calls, or it has as many open as it allows.';
+// With a secret sent, a wrong one is a third cause the same answer hides.
+export const CALL_REFUSED_WITH_SECRET = `${CALL_REFUSED} The secret may also be wrong.`;
+const CALL_FAILED_TITLE = 'Call not started';
+
+// The error card of a call that never started (the mint failed). A call that
+// started and then failed is a room like any other: errorCard.
+export function callErrorCard(kind: RoomFailureKind, secretSent: boolean): Card {
+  switch (kind) {
+    case 'notFound':
+      return { title: CALL_FAILED_TITLE, body: CALLS_NOT_OFFERED };
+    case 'full':
+      return { title: CALL_FAILED_TITLE, body: CALLS_AT_LIMIT };
+    case 'refused':
+    case 'forbidden':
+      return { title: CALL_FAILED_TITLE, body: secretSent ? CALL_REFUSED_WITH_SECRET : CALL_REFUSED };
+    default:
+      return errorCard(kind);
+  }
+}

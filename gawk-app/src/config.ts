@@ -59,6 +59,12 @@ export interface GawkRuntimeConfig {
   // official desktop builds.
   desktopHandoff?: boolean;
 
+  // R91 (docs/95 D4): whether the start page offers "Start a call". The
+  // relay must run -room-calls (and -room-cameras) for a call to start: the
+  // app cannot ask it before connecting, so the deployment says so here.
+  // Default false, as the relay's flag is.
+  startCalls?: boolean;
+
   // Hex SHA-256 of a local stack's self-signed relay certificate (rendered by
   // dev/config-gen.sh), so #/view/{id} works in a fresh profile. Read only in a
   // dev environment and deliberately not a chart value: a production
@@ -151,6 +157,12 @@ export function allowCustomRelays(): boolean {
 export function desktopHandoffEnabled(): boolean {
   const v = getRuntimeConfig().desktopHandoff;
   return v === undefined ? true : v;
+}
+
+// A missing key offers no calls: the relay's -room-calls is off by default,
+// and a link that always fails is worse than no link (docs/95 D4).
+export function startCallsEnabled(): boolean {
+  return getRuntimeConfig().startCalls === true;
 }
 
 // '' when unset: no directory section in the picker.

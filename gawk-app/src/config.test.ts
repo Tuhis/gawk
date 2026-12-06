@@ -15,6 +15,7 @@ import { getRuntimeConfig, requiresPublishSecret,
   getWhipGatewayUrl,
   getWhipUrl,
   getWhipStatusUrl,
+  startCallsEnabled,
 } from './config';
 
 beforeEach(() => {
@@ -258,5 +259,24 @@ describe('whipGatewayUrl', () => {
     expect(entry('configmap.yaml')).toContain(
       '"whipGatewayUrl": {{ .Values.config.whipGatewayUrl | default "" | toJson }}',
     );
+  });
+});
+
+// R91 (docs/95 D4): "Start a call" is offered only where the deployment says
+// its relay allows calls.
+describe('startCallsEnabled', () => {
+  it('is off when nothing is configured, and when the key is missing', () => {
+    expect(startCallsEnabled()).toBe(false);
+    (globalThis as any).window.__GAWK_CONFIG__ = { requirePublishSecret: false };
+    expect(startCallsEnabled()).toBe(false);
+  });
+
+  it('is on only for an explicit true', () => {
+    (globalThis as any).window.__GAWK_CONFIG__ = { startCalls: true };
+    expect(startCallsEnabled()).toBe(true);
+    (globalThis as any).window.__GAWK_CONFIG__ = { startCalls: false };
+    expect(startCallsEnabled()).toBe(false);
+    (globalThis as any).window.__GAWK_CONFIG__ = { startCalls: 'true' };
+    expect(startCallsEnabled()).toBe(false);
   });
 });

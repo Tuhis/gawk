@@ -430,3 +430,25 @@ describe('hashWithPathKeepingQuery', () => {
     expect(hashWithPathKeepingQuery('', '/broadcast')).toBe('#/broadcast');
   });
 });
+
+// R91 (docs/95 D5): starting a call.
+describe('parseRoute #/call (R91)', () => {
+  it('maps #/call to the call view, with or without a trailing slash', () => {
+    expect(parseRoute('#/call')).toMatchObject({ view: 'call', relay: null, certHashes: [] });
+    expect(parseRoute('#/call/')).toMatchObject({ view: 'call' });
+  });
+
+  it('carries ?relay= and its pins, as every route that dials does', () => {
+    const H = 'ab'.repeat(32);
+    expect(parseRoute(`#/call?relay=https://192.168.1.20:4433&certHash=${H}`)).toMatchObject({
+      view: 'call',
+      relay: 'https://192.168.1.20:4433',
+      certHashes: [H],
+      droppedParams: [],
+    });
+  });
+
+  it('nothing below #/call is a route', () => {
+    expect(parseRoute('#/call/AB2CD3')).toEqual({ view: 'redirect', to: '#/' });
+  });
+});

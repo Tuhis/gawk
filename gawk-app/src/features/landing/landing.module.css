@@ -89,6 +89,15 @@
   background: var(--border);
 }
 
+/* The start links under the divider: one, or two side by side where the
+   deployment offers calls (docs/95 OD1). They wrap on a narrow card. */
+.startRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 0.5rem;
+}
+
 .startLink {
   font: inherit;
   font-size: var(--fs-sm);

@@ -19,6 +19,10 @@
 //                                    beside a LAN-address relayUrl, with
 //                                    requirePublishSecret: false. Applies to
 //                                    relayUrl only; not dev-gated.
+//   startCalls: boolean            — R91: offer "Start a call" on the start
+//                                    page. Set it only where the relay runs
+//                                    -room-calls and -room-cameras. Default
+//                                    false.
 //   whipGatewayUrl: string         — R33: base URL of this deployment's
 //                                    gawk-whip-gateway; enables the OBS page
 //                                    (#/broadcast/obs). Empty ⇒ no OBS ingest.
