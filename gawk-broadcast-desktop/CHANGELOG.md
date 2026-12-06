@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.21.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.20.0...gawk-broadcast-desktop/v2.21.0) (2026-12-06)
+
+
+### Features
+
+* **r91:** calls: a room with cameras is a call ([#932](https://github.com/Tuhis/gawk/issues/932)) ([a4468b1](https://github.com/Tuhis/gawk/commit/a4468b1622631e9a109eeb2b5e90d8553325bc5a))
+
+
+### Bug Fixes
+
+* **broadcast-desktop:** resample process-loopback audio instead of clicking every 10 ms ([#928](https://github.com/Tuhis/gawk/issues/928)) ([5acca73](https://github.com/Tuhis/gawk/commit/5acca73e0961d297dea2e4ada98d4ee632b1905a))
+
 ## [2.20.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.19.0...gawk-broadcast-desktop/v2.20.0) (2026-11-29)
 
 

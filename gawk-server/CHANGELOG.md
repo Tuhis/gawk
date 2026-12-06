@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.44.1...gawk-server/v0.45.0) (2026-12-06)
+
+
+### Features
+
+* **r91:** calls: a room with cameras is a call ([#932](https://github.com/Tuhis/gawk/issues/932)) ([a4468b1](https://github.com/Tuhis/gawk/commit/a4468b1622631e9a109eeb2b5e90d8553325bc5a))
+
 ## [0.44.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.44.0...gawk-server/v0.44.1) (2026-11-30)
 
 
