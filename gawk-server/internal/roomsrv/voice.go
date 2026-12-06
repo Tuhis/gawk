@@ -43,7 +43,11 @@ import (
 // A dynamic room with cameras (a call, docs/95 D13) also asks the bridge to
 // lock its temporary channel, hears from each voice session whether that
 // session read the lock back, and tells the same participants with an
-// out-of-sequence VoicePrivacy (the last section of this file).
+// out-of-sequence VoicePrivacy (the second to last section of this file).
+//
+// Every voice-live room also tells those participants which of them are in
+// voice listen-only (docs/95 OD15), with an out-of-sequence VoiceListening
+// (the last section).
 //
 // With voice unconfigured (Options.Voice.Enabled false) no room is ever
 // voice-live, so none of this runs: no capability, no voice event, and
@@ -135,6 +139,10 @@ type voiceRoom struct {
 	// False is also what a participant holds before any push: the event
 	// that follows every RoomState carries the value of that moment.
 	lastPrivate bool
+	// lastListening is the last pushed VoiceListening set (docs/95 OD15),
+	// ascending. Empty is also what a participant holds after a RoomState
+	// that no VoiceListening followed.
+	lastListening []uint16
 }
 
 // VoiceSession is one participant's registered voice session (docs/80 D5),
@@ -154,6 +162,10 @@ type VoiceSession struct {
 	// toward the room's VoicePrivacy.
 	joined  bool
 	private bool
+	// listenOnly is what the link's Joined said of the browser's hello
+	// (docs/95 OD15): this session carries no microphone. Fixed for the
+	// session's life; unmuting from listening is a new session.
+	listenOnly bool
 	// listeners is who this session's Mumble connection sees listening to
 	// the channel from outside it (docs/95 OD14), by session.
 	listeners []voice.User
@@ -281,18 +293,18 @@ func (r *Registry) applyMumbleLocked(rm *room, m *rooms.MumbleIntegration) (bool
 		return false, nil
 	}
 	closes = r.closeVoiceSessionsLocked(rm, wire.CloseCodeVoiceUnavailable, voiceReasonRemapped)
-	wasPrivate := rm.voice.lastPrivate
+	wasPrivate, wasListening := rm.voice.lastPrivate, rm.voice.lastListening
 	rm.voice = r.newVoiceRoomLocked(m)
 	// What participants last heard carries over, so the push below takes
-	// back a private mark the old channel earned.
-	rm.voice.lastPrivate = wasPrivate
+	// back a private mark the old channel earned, and its listening marks.
+	rm.voice.lastPrivate, rm.voice.lastListening = wasPrivate, wasListening
 	r.pushVoiceRosterLocked(rm)
 	return true, closes
 }
 
 // resendStatesLocked sends every participant a fresh snapshot (and, to the
-// ones that asked, the voice roster, the voice privacy and the camera roster
-// after it, in that order). Replace-never-merge makes a second
+// ones that asked, the voice roster, the voice privacy, the voice listening
+// set and the camera roster after it, in that order). Replace-never-merge makes a second
 // RoomState safe; it carries the current seq.
 func (r *Registry) resendStatesLocked(rm *room) {
 	for _, p := range rm.participants {
@@ -418,7 +430,8 @@ func (r *Registry) voiceRosterRecordLocked(rm *room, seq uint32) []byte {
 // sendVoiceRosterToLocked sends p the roster, out of sequence, when p asked
 // for voice and the room is voice-live: right after every RoomState p gets.
 // The room's VoicePrivacy follows it, in a room that asked for a private
-// channel (docs/95 D13), so every RoomState is followed by both.
+// channel (docs/95 D13), so every RoomState is followed by both; then its
+// VoiceListening, while anyone is listening (docs/95 OD15).
 func (r *Registry) sendVoiceRosterToLocked(rm *room, p *Participant) {
 	if !p.wantVoice || rm.voice == nil {
 		return
@@ -427,17 +440,20 @@ func (r *Registry) sendVoiceRosterToLocked(rm *room, p *Participant) {
 		p.enqueueLocked(rec)
 	}
 	r.sendVoicePrivacyToLocked(rm, p)
+	r.sendVoiceListeningToLocked(rm, p)
 }
 
 // pushVoiceRosterLocked sends the roster to every participant that asked
 // for voice, unless nothing visible changed since the last push. Every
 // change to a room's voice sessions comes through here, so it is also where
-// the room's VoicePrivacy is recomputed and pushed (docs/95 D13).
+// the room's VoicePrivacy (docs/95 D13) and its VoiceListening (OD15) are
+// recomputed and pushed.
 func (r *Registry) pushVoiceRosterLocked(rm *room) {
 	if rm.voice == nil {
 		return
 	}
 	r.pushVoicePrivacyLocked(rm)
+	defer r.pushVoiceListeningLocked(rm)
 	key := r.voiceRosterRecordLocked(rm, 0)
 	if key == nil || bytes.Equal(key, rm.voice.lastRoster) {
 		return
@@ -602,9 +618,10 @@ func (vs *VoiceSession) Participant() uint16 { return vs.pid }
 // Joined records the bridged user's Mumble session (the link's Joined): the
 // observer's entry with that session is now this participant's. private is
 // the message's own field: whether this session's Mumble connection read the
-// channel's lock back (docs/95 D13). A bridge that does not know the field
-// never sets it.
-func (vs *VoiceSession) Joined(session uint32, name string, private bool) {
+// channel's lock back (docs/95 D13). listenOnly is the message's too: the
+// browser's hello said this session never sends voice (docs/95 OD15). A
+// bridge that does not know a field never sets it.
+func (vs *VoiceSession) Joined(session uint32, name string, private, listenOnly bool) {
 	r := vs.reg
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -612,7 +629,7 @@ func (vs *VoiceSession) Joined(session uint32, name string, private bool) {
 		return
 	}
 	vs.mumble, vs.name = session, name
-	vs.joined, vs.private = true, private
+	vs.joined, vs.private, vs.listenOnly = true, private, listenOnly
 	r.pushVoiceRosterLocked(vs.room)
 }
 
@@ -888,6 +905,77 @@ func (r *Registry) pushVoicePrivacyLocked(rm *room) {
 		return
 	}
 	rm.voice.lastPrivate = private
+	for _, p := range rm.participants {
+		if p.wantVoice {
+			p.enqueueLocked(rec)
+		}
+	}
+}
+
+// --- the listening mark (R91 CL11, docs/95 OD15) ------------------------
+
+// voiceListeningLocked is the room's VoiceListening set: the participants
+// whose voice session has joined the channel listen-only, ascending. A
+// session that registered and has not joined is in no channel and is not in
+// it; nor is one that ended, so a participant who unmutes from listening
+// (a new session, docs/95 D7) leaves the set when the new session registers.
+func voiceListeningLocked(rm *room) []uint16 {
+	var ids []uint16
+	for pid, vs := range rm.voice.sessions {
+		if vs.joined && vs.listenOnly {
+			ids = append(ids, pid)
+		}
+	}
+	slices.Sort(ids)
+	if len(ids) > wire.MaxVoiceRosterEntries {
+		ids = ids[:wire.MaxVoiceRosterEntries]
+	}
+	return ids
+}
+
+func (r *Registry) voiceListeningRecordLocked(rm *room, ids []uint16) []byte {
+	rec, err := wire.AppendRoomEvent(nil, wire.RoomEvent{Seq: rm.seq, Kind: wire.RoomEventVoiceListening, VoiceListening: ids})
+	if err != nil {
+		r.log.Error("voice listening encode failed", "err", err)
+		return nil
+	}
+	return frame(rec)
+}
+
+// sendVoiceListeningToLocked sends p the room's VoiceListening, out of
+// sequence, after a RoomState p gets (behind the voice roster and the voice
+// privacy), while anyone is listening. A RoomState clears what a client
+// holds, so an empty set needs no record, and a room where nobody ever
+// listens sends the kind to nobody.
+func (r *Registry) sendVoiceListeningToLocked(rm *room, p *Participant) {
+	if !p.wantVoice || rm.voice == nil {
+		return
+	}
+	ids := voiceListeningLocked(rm)
+	if len(ids) == 0 {
+		return
+	}
+	if rec := r.voiceListeningRecordLocked(rm, ids); rec != nil {
+		p.enqueueLocked(rec)
+	}
+}
+
+// pushVoiceListeningLocked sends the room's VoiceListening to every
+// participant that asked for voice when the set changed since the last
+// push, the change to empty included.
+func (r *Registry) pushVoiceListeningLocked(rm *room) {
+	if rm.voice == nil {
+		return
+	}
+	ids := voiceListeningLocked(rm)
+	if slices.Equal(ids, rm.voice.lastListening) {
+		return
+	}
+	rec := r.voiceListeningRecordLocked(rm, ids)
+	if rec == nil {
+		return
+	}
+	rm.voice.lastListening = ids
 	for _, p := range rm.participants {
 		if p.wantVoice {
 			p.enqueueLocked(rec)

@@ -90,6 +90,13 @@ describe('call voice copy', () => {
     expect(VOICE_PRIVATE_NOTICE).toBe('Only people in this call can hear you.');
   });
 
+  // CL11 (docs/95 OD15): what others see of someone who is listening.
+  it('pins the listening mark', async () => {
+    const { LISTENING_MARK, LISTENING_ROW } = await import('./voiceCopy');
+    expect(LISTENING_MARK).toBe('Listening');
+    expect(LISTENING_ROW).toBe('listening');
+  });
+
   it('claims privacy only when told so, and gives the Mumble notice otherwise (D14)', async () => {
     const { callVoiceNotice, VOICE_PRIVATE_NOTICE } = await import('./voiceCopy');
     expect(callVoiceNotice(true)).toBe(VOICE_PRIVATE_NOTICE);

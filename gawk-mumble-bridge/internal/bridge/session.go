@@ -272,7 +272,10 @@ func (vs *voiceSession) run() {
 	}
 	s.log.Info("voice user joined", "room", vs.key, "mumble_session", c.Session(), "private", private)
 	self := c.Self()
-	if err := l.send(voice.Message{Type: voice.TypeJoined, Session: c.Session(), Name: wire.TruncateVoiceName(name), Flags: roomFlags(self), Private: private}); err != nil {
+	// ListenOnly is the hello's own flag (docs/95 OD15): the room's home
+	// tells the others this person hears them and has no microphone on.
+	if err := l.send(voice.Message{Type: voice.TypeJoined, Session: c.Session(), Name: wire.TruncateVoiceName(name), Flags: roomFlags(self),
+		Private: private, ListenOnly: listenOnly}); err != nil {
 		vs.end(endCause{code: codeDraining, reason: "room voice link lost"})
 		return
 	}

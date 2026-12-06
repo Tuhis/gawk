@@ -177,6 +177,7 @@ import {
   MAX_VOICE_TICKET_LEN,
   MAX_VOICE_URL_LEN,
   ROOM_COMMAND_VOICE_JOIN,
+  ROOM_EVENT_VOICE_LISTENING,
   ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
@@ -2004,6 +2005,10 @@ const GOLDEN_ROOM_EVENT_VOICE_ROSTER_EMPTY_HEX = '0115' + '00000007' + '51' + '0
 // R91 (docs/95 §5.3): VoicePrivacy at seq 7, private and not.
 const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE_HEX = '0115' + '00000007' + '52' + '01';
 const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_OPEN_HEX = '0115' + '00000007' + '52' + '00';
+// RoomEvent VoiceListening at seq 7 (R91, docs/95 OD15): participants 3 and 9
+// are in voice listen-only, and nobody is.
+const GOLDEN_ROOM_EVENT_VOICE_LISTENING_HEX = '0115' + '00000007' + '53' + '0002' + '0003' + '0009';
+const GOLDEN_ROOM_EVENT_VOICE_LISTENING_EMPTY_HEX = '0115' + '00000007' + '53' + '0000';
 
 const goldenVoiceRoster: VoiceRosterEntry[] = [
   { session: 3, kind: ROOM_VOICE_KIND_MUMBLE, participantId: 0, flags: ROOM_VOICE_USER_SELF_MUTE, name: 'bob' },
@@ -2241,7 +2246,46 @@ describe('R79 voice wire', () => {
     expect(() => parseRoomEvent(fromHex(hex + '00'))).toThrow(/trailing/);
     // A parser without the kind skips it: the default branch, shown on the
     // next unallocated kind with the same payload.
-    const unknown = catchError(() => parseRoomEvent(fromHex('0115' + '00000007' + '53' + '01')));
+    const unknown = catchError(() => parseRoomEvent(fromHex('0115' + '00000007' + '54' + '01')));
+    expect(unknown).toBeInstanceOf(RoomUnknownKindError);
+    expect((unknown as RoomUnknownKindError).seq).toBe(7);
+  });
+
+  it.each([
+    ['two', GOLDEN_ROOM_EVENT_VOICE_LISTENING_HEX, { seq: 7, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: [3, 9] }],
+    ['nobody', GOLDEN_ROOM_EVENT_VOICE_LISTENING_EMPTY_HEX, { seq: 7, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: [] }],
+  ] satisfies [string, string, RoomEvent][])('encodes and parses the golden VoiceListening (%s)', (_n, hex, ev) => {
+    expect(toHex(encodeRoomEvent(ev))).toBe(hex);
+    expect(parseRoomEvent(fromHex(hex))).toEqual(ev);
+  });
+
+  it('parses VoiceListening strictly: the count, the order, zero, the cap, a trailing byte', () => {
+    expect(ROOM_EVENT_VOICE_LISTENING).toBe(0x53);
+    const head = '0115' + '00000007' + '53';
+    for (const [name, hex] of [
+      ['no count', head],
+      ['half a count', head + '00'],
+      ['short of its ids', head + '0002' + '0003'],
+      ['half an id', head + '0001' + '00'],
+      ['trailing', head + '0002' + '0003' + '0009' + '00'],
+      ['zero id', head + '0001' + '0000'],
+      ['repeated id', head + '0002' + '0003' + '0003'],
+      ['descending ids', head + '0002' + '0009' + '0003'],
+      ['over the cap', head + '00c9' + '0001'.repeat(201)],
+    ]) {
+      expect(() => parseRoomEvent(fromHex(hex)), name).toThrow(WireError);
+      expect(catchError(() => parseRoomEvent(fromHex(hex))), name).not.toBeInstanceOf(RoomUnknownKindError);
+    }
+    const encode = (voiceListening: number[]) => encodeRoomEvent({ seq: 0, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening });
+    for (const ids of [[0], [3, 3], [9, 3], Array.from({ length: 201 }, (_, i) => i + 1)]) {
+      expect(() => encode(ids)).toThrow(WireError);
+    }
+    // The largest set is accepted both ways.
+    const full = Array.from({ length: 200 }, (_, i) => i + 1);
+    expect(parseRoomEvent(encode(full))).toEqual({ seq: 0, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: full });
+    // A parser without the kind skips it: the default branch, shown on the
+    // next unallocated kind with this payload.
+    const unknown = catchError(() => parseRoomEvent(fromHex('0115' + '00000007' + '54' + '0002' + '0003' + '0009')));
     expect(unknown).toBeInstanceOf(RoomUnknownKindError);
     expect((unknown as RoomUnknownKindError).seq).toBe(7);
   });

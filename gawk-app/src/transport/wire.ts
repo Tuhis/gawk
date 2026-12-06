@@ -1379,6 +1379,9 @@ function validateTelemetryEndpointUrl(url: string): void {
 //                          uint16 count, then that many VoiceRosterEntry records
 //       VoicePrivacy (R91): uint8 flags (ROOM_VOICE_PRIVACY_FLAG_*); bits
 //                          1-7 reserved (0)
+//       VoiceListening (R91): uint16 count (0..MAX_VOICE_ROSTER_ENTRIES),
+//                          then that many uint16 participantIds, none 0,
+//                          strictly ascending
 //       CameraTicket (R89): uint8 nonceLen (CAMERA_NONCE_SIZE) + nonce,
 //                          uint16 ticketLen + publish ticket (opaque here)
 //       CameraRosterUpdated (R89): uint8 cameraCount, then that many
@@ -1393,7 +1396,7 @@ function validateTelemetryEndpointUrl(url: string): void {
 //       uint16 participantId (0 for a native Mumble user), uint8 flags
 //       (ROOM_VOICE_USER_*), uint8 nameLen + Mumble name
 //
-//     The three voice events are OUT OF SEQUENCE, like CommandRejected: they
+//     The four voice events are OUT OF SEQUENCE, like CommandRejected: they
 //     carry the room's CURRENT seq without advancing it, because the relay
 //     sends them only to participants that asked for ROOM_CAP_VOICE (a
 //     VoiceTicket only to the one that asked for it). Older clients skip them
@@ -1552,6 +1555,15 @@ export const ROOM_EVENT_VOICE_ROSTER_UPDATED = 0x51;
 // the bridge for a private channel; a room that never sends it is not
 // private. Out of sequence, like VoiceTicket.
 export const ROOM_EVENT_VOICE_PRIVACY = 0x52;
+// R91 CL11 (docs/95 OD15): the participants whose voice session is
+// listen-only — in the channel and hearing it, with no microphone in that
+// session. A snapshot of the whole set, replace never merge. Sent after a
+// RoomState while the set is not empty (a RoomState clears what a client
+// holds) and on every change, only to participants that asked for
+// ROOM_CAP_VOICE. Out of sequence, like VoiceTicket. A new kind and not a
+// ROOM_VOICE_USER_* bit, because every shipped parser rejects an unknown bit
+// there and skips an unknown kind.
+export const ROOM_EVENT_VOICE_LISTENING = 0x53;
 // R89 (docs/93 D7): answers one participant's CameraStart — the ticket that
 // opens CONNECT /publish?camera=<ticket>, and its nonce, which the participant
 // returns in CameraAttach. Out of sequence, like VoiceTicket.
@@ -1756,6 +1768,11 @@ export type RoomEvent =
       seq: number;
       kind: typeof ROOM_EVENT_VOICE_PRIVACY;
       voicePrivacyFlags: number; // ROOM_VOICE_PRIVACY_FLAG_* bitmap
+    }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_VOICE_LISTENING;
+      voiceListening: number[]; // participant IDs, strictly ascending
     }
   | {
       seq: number;
@@ -2319,6 +2336,18 @@ export function encodeRoomEvent(e: RoomEvent): Uint8Array<ArrayBuffer> {
       }
       w.u8(e.voicePrivacyFlags);
       break;
+    case ROOM_EVENT_VOICE_LISTENING:
+      if (e.voiceListening.length > MAX_VOICE_ROSTER_ENTRIES) {
+        w.fail(`${e.voiceListening.length} listening participants, max ${MAX_VOICE_ROSTER_ENTRIES}`);
+      }
+      w.u16(e.voiceListening.length);
+      e.voiceListening.forEach((id, i) => {
+        if (id === 0 || (i > 0 && id <= e.voiceListening[i - 1])) {
+          w.fail(`listening participant ${id} out of order or zero`);
+        }
+        w.u16(id);
+      });
+      break;
     case ROOM_EVENT_CAMERA_TICKET:
       if (e.cameraNonce.length !== CAMERA_NONCE_SIZE) {
         w.fail(`camera nonce ${e.cameraNonce.length} bytes, want ${CAMERA_NONCE_SIZE}`);
@@ -2435,6 +2464,22 @@ export function parseRoomEvent(msg: Uint8Array): RoomEvent {
         );
       }
       e = { seq, kind, voicePrivacyFlags };
+      break;
+    }
+    case ROOM_EVENT_VOICE_LISTENING: {
+      const n = r.u16();
+      if (n > MAX_VOICE_ROSTER_ENTRIES) {
+        throw new WireError(`invalid room event: ${n} listening participants, max ${MAX_VOICE_ROSTER_ENTRIES}`);
+      }
+      const voiceListening: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const id = r.u16();
+        if (id === 0 || (i > 0 && id <= voiceListening[i - 1])) {
+          throw new WireError(`invalid room event: listening participant ${id} out of order or zero`);
+        }
+        voiceListening.push(id);
+      }
+      e = { seq, kind, voiceListening };
       break;
     }
     case ROOM_EVENT_CAMERA_TICKET: {

@@ -54,6 +54,7 @@ import {
   ROOM_EVENT_CAMERA_ROSTER_UPDATED,
   ROOM_EVENT_CAMERA_TICKET,
   ROOM_EVENT_CAMERA_VIEW_TICKET,
+  ROOM_EVENT_VOICE_LISTENING,
   ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
@@ -625,6 +626,13 @@ export class RoomSession {
       // R91's VoicePrivacy (docs/95 D13) is the third: a whole answer of one
       // bit, sent after every RoomState and on every change.
       if (ev.kind === ROOM_EVENT_VOICE_PRIVACY) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        this.cb.onEvent(ev);
+        return;
+      }
+      // …and R91's VoiceListening (docs/95 OD15) the fourth: the whole set of
+      // listen-only participants, after a RoomState and on every change.
+      if (ev.kind === ROOM_EVENT_VOICE_LISTENING) {
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
         this.cb.onEvent(ev);
         return;

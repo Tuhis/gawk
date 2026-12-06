@@ -107,6 +107,11 @@ export const JOIN_VOICE_LABEL = 'Join voice';
 export const UNMUTE_LABEL = 'Unmute';
 // Above the call bar until Unmute has worked once on this device.
 export const LISTENING_LINE = 'You’re listening. The others can’t hear you until you unmute.';
+// What the others see of someone who joined voice and has not turned a
+// microphone on (docs/95 OD15): on their tile or circle, and under their
+// name in the People panel.
+export const LISTENING_MARK = 'Listening';
+export const LISTENING_ROW = 'listening';
 // Shown only after the bridge read the channel's lock back (docs/95 OD12).
 export const VOICE_PRIVATE_NOTICE = 'Only people in this call can hear you.';
 

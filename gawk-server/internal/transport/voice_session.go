@@ -233,7 +233,7 @@ func (s *Server) pumpVoiceLink(log *slog.Logger, stream io.Reader, vs *roomsrv.V
 		}
 		switch msg.Type {
 		case voice.TypeJoined:
-			vs.Joined(msg.Session, msg.Name, msg.Private)
+			vs.Joined(msg.Session, msg.Name, msg.Private, msg.ListenOnly)
 		case voice.TypeState:
 			vs.State(msg.Session, msg.Flags)
 		case voice.TypeListeners:

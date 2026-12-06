@@ -102,6 +102,25 @@
   min-width: 0;
 }
 
+/* Under a name in the People list: the room's kind line, then "listening"
+   (docs/95 OD15) for someone in voice who has not turned a microphone on. */
+.rowSubs {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.listening {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.rowSubs > * + .listening::before {
+  content: '·';
+  margin-right: 0.35rem;
+}
+
 .mumbleMark {
   font-size: 0.65rem;
   font-weight: 600;

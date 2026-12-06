@@ -78,6 +78,7 @@ export interface CallStage {
 
 export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownIds, focusedId, mode }: Options): CallStage {
   const voiceRoster = useRoomStore((s) => s.voiceRoster);
+  const voiceListening = useRoomStore((s) => s.voiceListening);
   const cameraRoster = useRoomStore((s) => s.cameraRoster);
   const owners = useRoomStore((s) => s.streamOwners);
   const ownSession = useVoiceStore((s) => s.ownSession);
@@ -92,13 +93,14 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
             participants: snapshot.participants,
             yourId: snapshot.yourId,
             voice: voiceRoster,
+            listening: voiceListening,
             ownSession,
             cameras: cameraRoster,
             owners,
             attachmentIds,
           })
         : NOBODY,
-    [capable, snapshot, voiceRoster, ownSession, cameraRoster, owners, attachmentIds],
+    [capable, snapshot, voiceRoster, voiceListening, ownSession, cameraRoster, owners, attachmentIds],
   );
 
   const [docked, setDocked] = useState(loadFacesDocked);

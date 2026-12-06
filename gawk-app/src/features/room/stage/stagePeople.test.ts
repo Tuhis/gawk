@@ -105,6 +105,15 @@ describe('who gets a face (D14)', () => {
     expect(by('Joonas')).toMatchObject({ camera: false, streamIds: ['BBBBBB'] });
   });
 
+  // docs/95 OD15: the relay's VoiceListening set, by participant ID.
+  it('knows who is listening: the participants the relay names, and nobody without the set', () => {
+    const marked = (people: StagePerson[]) => people.filter((p) => p.voice?.listening).map((p) => p.name);
+    expect(marked(stagePeople(input()))).toEqual([]);
+    expect(marked(stagePeople(input({ listening: [3] })))).toEqual(['Joonas']);
+    // Mika is named but not in voice; Vera is a native Mumble user.
+    expect(marked(stagePeople(input({ listening: [1, 2, 20] })))).toEqual(['Aino']);
+  });
+
   it('a room without voice or cameras has nobody on the stage', () => {
     expect(stagePeople(input({ voice: null, cameras: null }))).toEqual([]);
   });

@@ -43,6 +43,7 @@ import { REMOVED_MESSAGE } from './voiceController';
 import { AudioSettings, HearSelf, NoiseControl, ThresholdControl } from './VoiceAudio';
 import {
   FIRST_JOIN_TITLE,
+  LISTENING_ROW,
   PTT_NO_THRESHOLD,
   RESET_AUDIO_LABEL,
   VAD_EXPLAIN,
@@ -60,7 +61,8 @@ import {
 function useVoiceRows(snapshot: RoomState): VoiceRosterRow[] {
   const roster = useRoomStore((st) => st.voiceRoster);
   const ownSession = useVoiceStore((s) => s.ownSession);
-  return mergeVoiceRoster(roster ?? [], snapshot.participants, snapshot.yourId, ownSession);
+  const listening = useRoomStore((st) => st.voiceListening);
+  return mergeVoiceRoster(roster ?? [], snapshot.participants, snapshot.yourId, ownSession, listening);
 }
 
 // Who is speaking right now, as this browser hears it (OD14: only in voice).
@@ -294,7 +296,16 @@ function RosterRow({
           {row.label}
           {row.you && <> <YouChip /></>}
         </span>
-        {sub}
+        {(sub || row.listening) && (
+          <span className={styles.rowSubs}>
+            {sub}
+            {row.listening && (
+              <span className={styles.listening} data-testid="voice-row-listening">
+                {LISTENING_ROW}
+              </span>
+            )}
+          </span>
+        )}
       </span>
       <span className={styles.rowState}>
         {row.mumble && <span className={styles.mumbleMark}>Mumble</span>}
@@ -302,7 +313,7 @@ function RosterRow({
           <span className={styles.stateIcon} title={row.serverDeafened ? 'Deafened by the server' : 'Deafened'}>
             <HeadphonesOffIcon aria-hidden="false" aria-label={row.serverDeafened ? 'Deafened by the server' : 'Deafened'} />
           </span>
-        ) : row.muted ? (
+        ) : row.muted && !(row.listening && !row.serverMuted) ? (
           <span className={styles.stateIcon} title={row.serverMuted ? 'Muted by the server' : 'Muted'}>
             <MicOffIcon aria-hidden="false" aria-label={row.serverMuted ? 'Muted by the server' : 'Muted'} />
           </span>

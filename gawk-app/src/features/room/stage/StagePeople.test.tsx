@@ -106,4 +106,17 @@ describe('StagePeople as tiles', () => {
     rerender(<StagePeople {...tiles(7)} />);
     expect(bottom()).toEqual([false, false, false, false, false, false, true]);
   });
+
+  // docs/95 OD15: a top-row tile's Listening tag steps below the header.
+  it('marks the top row, and no circle of a column', () => {
+    const top = () => screen.getAllByTestId('face').map((f) => f.dataset.edgeTop === 'true');
+    const { rerender } = render(<StagePeople {...tiles(1)} />);
+    expect(top()).toEqual([true]);
+    rerender(<StagePeople {...tiles(3)} />);
+    expect(top()).toEqual([true, true, false]);
+    rerender(<StagePeople {...tiles(7)} />);
+    expect(top()).toEqual([true, true, true, false, false, false, false]);
+    rerender(<StagePeople {...props([{ person, screen: false }])} />);
+    expect(top()).toEqual([false]);
+  });
 });

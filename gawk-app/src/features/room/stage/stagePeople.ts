@@ -177,6 +177,8 @@ export interface StageInput {
   participants: readonly RoomParticipant[];
   yourId: number;
   voice: readonly VoiceRosterEntry[] | null;
+  // The participants in voice listen-only (docs/95 OD15), by ID.
+  listening?: readonly number[];
   // This browser's own Mumble session, once it is in voice.
   ownSession: number | null;
   cameras: readonly RoomCamera[] | null;
@@ -195,7 +197,7 @@ export function initialOf(name: string): string {
 // users in the voice roster's order, so nobody moves as people talk.
 export function stagePeople(input: StageInput): StagePerson[] {
   const entries = input.voice ?? [];
-  const rows = mergeVoiceRoster(entries, input.participants, input.yourId, input.ownSession);
+  const rows = mergeVoiceRoster(entries, input.participants, input.yourId, input.ownSession, input.listening);
   const voiceOf = new Map<number, VoiceRosterRow>();
   const native: { entry: VoiceRosterEntry; row: VoiceRosterRow }[] = [];
   const known = new Set(input.participants.map((p) => p.id));

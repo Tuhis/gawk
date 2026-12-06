@@ -186,7 +186,7 @@ func TestVoicePrivacyFollowsEveryRoomStateOutOfSequence(t *testing.T) {
 	// A change is pushed at the current seq too, and the next sequenced
 	// event is still the one after the snapshot's.
 	vs, _ := f.registerVoice(t, res.Code, p, c)
-	vs.Joined(9, "creator [web]", true)
+	vs.Joined(9, "creator [web]", true, false)
 	if e := nextEv(t, c, wire.RoomEventVoicePrivacy); e.Seq != st.Seq || e.VoicePrivacyFlags != wire.RoomVoicePrivacyFlagPrivate {
 		t.Fatalf("pushed privacy = %+v (state seq %d)", e, st.Seq)
 	}
@@ -208,7 +208,7 @@ func TestVoicePrivacyFollowsEveryRoomStateOutOfSequence(t *testing.T) {
 	// A late joiner with voice hears the value of the moment after its
 	// state.
 	vs2, _ := f.registerVoice(t, res.Code, p, c)
-	vs2.Joined(10, "creator [web]", true)
+	vs2.Joined(10, "creator [web]", true, false)
 	if !privacyOf(t, c) {
 		t.Fatal("not private again")
 	}
@@ -245,7 +245,7 @@ func TestVoicePrivacyIsNeverSentInARoomThatDidNotAsk(t *testing.T) {
 			f.observe(t, code, true)
 			p, c, _ := f.joinCaps(t, code, "alice", wire.RoomCapVoice|wire.RoomCapCamera, Grants{AttachOK: true})
 			vs, _ := f.registerVoice(t, code, p, c)
-			vs.Joined(9, "alice [web]", true)
+			vs.Joined(9, "alice [web]", true, false)
 			p.HandleCommand(wire.RoomCommand{Kind: wire.RoomCommandResync})
 			vs.Left()
 			settle(t, p, c)
@@ -301,18 +301,18 @@ func TestVoicePrivacyIsTrueOnlyWhileEveryJoinedSessionReportedPrivate(t *testing
 
 	va, _ := f.registerVoice(t, res.Code, a, ac)
 	step("a registered, not joined", false, false)
-	va.Joined(11, "creator [web]", true)
+	va.Joined(11, "creator [web]", true, false)
 	step("a joined private", true, true)
 
 	vb, _ := f.registerVoice(t, res.Code, b, bc)
 	step("b registered, not joined", false, true)
-	vb.Joined(12, "bob [web]", false)
+	vb.Joined(12, "bob [web]", false, false)
 	step("b joined not private", true, false)
 	vb.Left()
 	step("b left", true, true)
 
 	vc, _ := f.registerVoice(t, res.Code, cp, cc)
-	vc.Joined(13, "carol [web]", true)
+	vc.Joined(13, "carol [web]", true, false)
 	step("c joined private", false, true)
 	va.Left()
 	step("a left, c still in", false, true)
@@ -320,7 +320,7 @@ func TestVoicePrivacyIsTrueOnlyWhileEveryJoinedSessionReportedPrivate(t *testing
 	// A not-private session whose participant's control session ends takes
 	// its vote with it.
 	vb2, _ := f.registerVoice(t, res.Code, b, bc)
-	vb2.Joined(14, "bob [web]", false)
+	vb2.Joined(14, "bob [web]", false, false)
 	step("b back, not private", true, false)
 	b.Leave()
 	step("b's room session ended", true, true)
@@ -329,7 +329,7 @@ func TestVoicePrivacyIsTrueOnlyWhileEveryJoinedSessionReportedPrivate(t *testing
 	// answer.
 	vc2, _ := f.registerVoice(t, res.Code, cp, cc)
 	step("c replaced by a session not joined yet", true, false)
-	vc2.Joined(15, "carol [web]", true)
+	vc2.Joined(15, "carol [web]", true, false)
 	step("c's new session joined private", true, true)
 	_ = vc
 
@@ -351,9 +351,9 @@ func TestVoicePrivacyStaysFalseWithABridgeThatNeverAnswers(t *testing.T) {
 	b, bc := f.joinVoice(t, res.Code, "bob", true)
 	bc.nextState(t)
 	va, _ := f.registerVoice(t, res.Code, a, ac)
-	va.Joined(11, "creator [web]", false)
+	va.Joined(11, "creator [web]", false, false)
 	vb, _ := f.registerVoice(t, res.Code, b, bc)
-	vb.Joined(12, "bob [web]", false)
+	vb.Joined(12, "bob [web]", false, false)
 	settle(t, a, ac)
 	if n := privacySent(ac); n != 1 {
 		t.Fatalf("%d voice privacy events, want only the one after the state", n)
@@ -382,8 +382,8 @@ func TestVoiceRosterNamesTheListenersSessionsReport(t *testing.T) {
 	bc.nextState(t)
 	va, _ := f.registerVoice(t, res.Code, a, ac)
 	vb, _ := f.registerVoice(t, res.Code, b, bc)
-	va.Joined(11, "alice [web]", true)
-	vb.Joined(12, "bob [web]", true)
+	va.Joined(11, "alice [web]", true, false)
+	vb.Joined(12, "bob [web]", true, false)
 	f.reg.ApplyVoiceRoster(res.Code, v.ID, voice.Message{Type: voice.TypeRoster, Available: true, Users: []voice.User{
 		{Session: 11, Name: "alice [web]"}, {Session: 12, Name: "bob [web]"}, {Session: 30, Name: "inside"}}})
 	names := func() []string {
@@ -435,7 +435,7 @@ func TestVoiceRosterIgnoresListenersInARoomThatDidNotAsk(t *testing.T) {
 	v := f.observe(t, "friends", false)
 	p, c, _ := f.joinCaps(t, "friends", "alice", wire.RoomCapVoice|wire.RoomCapCamera, Grants{AttachOK: true})
 	vs, _ := f.registerVoice(t, "friends", p, c)
-	vs.Joined(11, "alice [web]", false)
+	vs.Joined(11, "alice [web]", false, false)
 	f.reg.ApplyVoiceRoster("friends", v.ID, voice.Message{Type: voice.TypeRoster, Available: true, Users: []voice.User{{Session: 11, Name: "alice [web]"}}})
 	vs.Listeners([]voice.User{{Session: 40, Name: "lurker"}})
 	settle(t, p, c)

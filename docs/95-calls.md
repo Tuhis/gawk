@@ -4,7 +4,9 @@
 canvas; the owner's decisions are in §2. CL0, the Mumble permission spike,
 ran on 2026-12-06 against real murmur 1.5.939 and 1.6.1001 (§10). The
 chunks are in §9. **CL1 to CL8 are built (2026-12-06)**; what the build
-changed is in §12. CL9 (the lobby) and CL10 (the e2e script and the
+changed is in §12. **CL11 (the Listening mark others see, OD15) is built
+too (2026-12-06)**, §5.8, **and so is CL12 (the invite card's QR code)**,
+§12. CL9 (the lobby) and CL10 (the e2e script and the
 revision notes in docs/44 and docs/93) are not done.
 
 **Design canvas**: <https://claude.ai/artifact/LRHSQSqgJfpX88AVGQoqwd>.
@@ -18,7 +20,7 @@ the decision (§2 lists what changed after the boards were drawn).
 (`gawk-app/src/features/landing`, `features/room`), the relay's room
 registry and `/room/new` (`gawk-server/internal/roomsrv`,
 `internal/transport`), the room control protocol
-(`gawk-server/wire/room.go` and its two mirrors) for one new event, the
+(`gawk-server/wire/room.go` and its two mirrors) for two new events, the
 public `gawk-server/voice` link messages, and the Mumble bridge's
 temporary channels (`gawk-mumble-bridge/internal/bridge`,
 `internal/mumble`). No change to the media wire, the hub, the camera
@@ -72,6 +74,7 @@ A call is not a new object. It is a dynamic room with cameras and voice
 | OD12 | Is a call's voice private? | **The bridge makes it so and checks it, for calls only.** Rooms with voice and no cameras keep the shared channel and its notice. The app says "Only people in this call can hear you" only after the check. |
 | OD13 | Left out for now | **Remembering rooms ("Your rooms"), and raise hand.** Reactions too (2026-12-06, after CL8). |
 | OD14 | Someone on the Mumble server got into a call's channel before the lock | **They stay, and the people list shows them** (2026-12-06, after CL2 was built with a remove-and-recreate step). The bridge does not remove the channel. A proper way for Mumble users to join a call comes later. |
+| OD15 | What do the others see of someone who joined listening? | **That they are listening** (2026-12-06, after CL8): they hear you and have not turned a microphone on. A "Listening" mark on their face and "listening" under their name in the People panel, in place of the muted mark. Before this they looked muted, and people asked "can you hear me?". |
 
 What changed after the boards were drawn, and is therefore not as the
 canvas shows it:
@@ -82,8 +85,11 @@ canvas shows it:
   moving under ⋮.
 - With two or more screens, faces sit in today's side gutter, not in a row
   of tiles under the screens (D8).
-- The lobby (CL9), chat, the mini window, the "Listening" mark
-  and the after-call screen are not in this pass (§7, §9).
+- The lobby (CL9), chat, the mini window and the after-call screen are
+  not in this pass (§7, §9).
+- Your own circle does not read "You · Listening": it keeps the muted
+  microphone mark it had, and the line above the bar says you are
+  listening (§5.8).
 
 ---
 
@@ -106,6 +112,7 @@ canvas shows it:
 | D13 | **Private is asked for by the relay and answered by the bridge.** The relay sets `private: true` on the `voice` link's Observe and Accepted messages for a dynamic room with cameras; the bridge answers in each session's Joined. The relay holds the room private while at least one session is joined and every joined session said so, and tells participants with a new out-of-sequence room event, `RoomEventVoicePrivacy` (0x52). | The relay's home pod is the authority over a room's voice (docs/80 D2). A new event kind is skipped by parsers that do not know it, where a new flag bit in an existing record would be rejected by every shipped parser. |
 | D14 | **The app's notice follows the event**: "Only people in this call can hear you." while the room is private, today's Mumble notice otherwise, in the Microphone popover. | OD12: never claim it before the check, and say the truth when the check fails. |
 | D15 | **The People panel in a room with cameras** renders its header, a Streaming section only while something is attached, People without the kind line, and the creator's End room. No Voice section and no "Start streaming here". | OD9. |
+| D16 | **Listening is told by the bridge, kept by the relay per voice session, and sent as a new out-of-sequence room event**, `RoomEventVoiceListening` (0x53): the IDs of the participants whose joined voice session is listen-only. The bridge sets `listenOnly` on the session link's Joined from the browser's hello flag. It is not a voice roster flag. | OD15. Listen-only is fixed at the voice hello (D7), so one bit per session is all there is to say. Every shipped parser rejects an unknown voice roster flag bit and skips an unknown event kind (§5.8), so a new kind is the only way that cannot break a deployed client. |
 
 ---
 
@@ -322,6 +329,9 @@ Where the code is more exact than the paragraph above:
 - Alone in a call, the empty-room card is the invite card: the link,
   Copy link, Share link (where the browser can), and "Anyone with the
   link can join. The call stays open while someone is in it."
+  Wider than a phone it also draws the same link as a QR code, "Or scan
+  with a phone" (CL12): a first-party encoder, `gawk-app/src/lib/qr.ts`,
+  since the app takes no dependency for one picture.
 - Voice (D6, D7): `useCallVoice` in the room view. Auto-join once per
   room join; `unmute()`; the failure line; `gawk:call-mic`. The first-join
   talk-mode card is not shown in a room with cameras: Voice activity is
@@ -356,7 +366,89 @@ All in `roomCopy.ts` or `voiceCopy.ts`, pinned by their tests: "Join with
 a code", "Start a call", "Invite people", "Unmute", "All screens",
 "One big", "Share from this browser", "Share from the desktop app",
 "Only people in this call can hear you.", "You're listening. The others
-can't hear you until you unmute.", "This server doesn't offer calls."
+can't hear you until you unmute.", "This server doesn't offer calls.",
+"Listening", "listening"
+
+### 5.8 The listening mark (CL11)
+
+Built 2026-12-06, OD15 and D16.
+
+**What a deployed client does with each option**, read from the parsers:
+
+| Client | An unknown voice roster flag bit | An unknown event kind |
+|---|---|---|
+| Web app (`gawk-app/src/transport/wire.ts`, `room-session.ts`) | `voiceRosterEntry` throws a plain `WireError` ("reserved voice user flag bits set"); `room-session.ts` treats it as a malformed record, drops the connection and reconnects, to the same roster again | `parseRoomEvent` throws `RoomUnknownKindError`; `room-session.ts` catches it and returns |
+| Desktop engine and iOS core (`gawk-broadcast-desktop/crates/wire/src/room.rs`, `crates/engine/src/room.rs`) | `voice_roster_entry` fails the record with `BadRoomEvent`; the engine drops it (the roster never updates) | `UnknownRoomKind { seq, kind }`; the engine keeps the seq and skips it |
+| Go (`gawk-server/wire/room.go`) | `ErrBadRoomEvent` | `ErrUnknownRoomKind`, header filled in |
+
+So a sixth `RoomVoiceUser*` bit would put every web bundle still cached
+in a browser into a reconnect loop as soon as one person joined listening.
+A new kind is skipped by all of them. The native apps never ask for
+`RoomCapVoice` and are sent neither.
+
+**The link.** `voice.Message` gains `listenOnly` (JSON, omitted when
+false), set by the bridge on Joined when the browser's `VoiceHello` carried
+`VoiceHelloFlagListenOnly`. A relay that does not know the field ignores
+it; a bridge that does not know it never sets it, and nobody is marked.
+
+**The event.** `RoomEventVoiceListening = 0x53`, out of sequence like the
+other voice events:
+
+```
+byte 0    0x01   wire version
+byte 1    0x15   RoomEvent
+bytes 2-5 seq    uint32 BE: the room's current seq, not advanced
+byte 6    0x53   RoomEventVoiceListening
+bytes 7-8 count  uint16 BE, 0..200 (MaxVoiceRosterEntries)
+then      count × uint16 BE participant ID, none 0, strictly ascending
+```
+
+Golden vectors, at seq 7, the same bytes in `gawk-server/wire/voice_test.go`,
+`gawk-app/src/transport/wire.test.ts` and
+`gawk-broadcast-desktop/crates/wire/tests/golden.rs`:
+
+| Meaning | Bytes |
+|---|---|
+| participants 3 and 9 are listening | `01 15 00000007 53 0002 0003 0009` |
+| nobody is | `01 15 00000007 53 0000` |
+
+A zero ID, a repeated or descending ID, a count over 200, a short record
+and a trailing byte are all a malformed record, and the encoders refuse
+the same.
+
+**The relay** (`internal/roomsrv/voice.go`, the last section):
+
+- **Who is in the set.** A participant whose voice session has sent Joined
+  with `listenOnly`. A session that registered and has not joined is not
+  in it, and neither is one that ended.
+- **Unmute.** Unmuting from listening is a new voice session (D7). Its
+  Register replaces the older session, so the participant leaves the set
+  then, before the new session has joined.
+- **Who is told.** Participants that asked for `RoomCapVoice`, in every
+  voice-live room, with or without cameras, static or dynamic.
+- **When.** On every change of the set, the change to empty included. After
+  a `RoomState` only while the set is not empty, behind the voice roster
+  and `VoicePrivacy` and before the camera roster. A `RoomState` clears
+  what the app holds, so an empty set needs no record, and a room where
+  nobody ever listens never sends the kind.
+- **A remapped channel** (a static room's mapping changed) ends every
+  voice session and takes the marks back with one empty set.
+- **Other pods and PoPs** pipe the home's records as bytes, as for
+  `VoicePrivacy` (a test covers a proxied participant).
+- **`/statusz`** has nothing new.
+
+**The app.** `roomStore.voiceListening` holds the IDs; `mergeVoiceRoster`
+sets `listening` on a gawk participant's row, never on a native Mumble
+user's. A tile draws a "Listening" tag with the headphones icon in its top
+right corner (below the header on the stage's top row) and no muted icon.
+A circle in the column has no room for the word and carries the headphones
+icon on its name chip, labelled "Listening". The People panel's row says
+"listening" under the name (after the kind line in a room without
+cameras) and drops the muted icon; deafened and muted-by-the-server are
+still shown. Your own circle is unchanged.
+
+**Mixed versions.** The mark needs the relay and the bridge both at CL11.
+With either older, a listening person looks muted, as before.
 
 ---
 
@@ -396,19 +488,17 @@ can't hear you until you unmute.", "This server doesn't offer calls."
   outlive an empty call (OD13).
 - **Raise hand** (OD13).
 - **Reactions** (OD13) **and room chat.** Both need new room commands and events and
-  a relay fan-out; chat is still reserved (docs/44 §4.11).
+  a relay fan-out; chat is still reserved (docs/44 §4.11). Chat is
+  designed as R92 ([docs/96](96-room-chat.md)), not started.
 - **The mini window** (Document Picture-in-Picture).
-- **A "Listening" mark that others see.** The voice roster has no field
-  for listen-only and its flag masks are strict; a listening person shows
-  as muted, as today.
 - **An after-call screen.** The start page's "Left room · Rejoin" toast
   stays.
-- **A QR code on the invite card.**
 - **Faces as tiles in the spare room beside several screens.** Today's
   gutter is used (D8).
 - **Dragging your own circle.**
 - **The desktop broadcasters and the iOS app** starting or joining a call
-  as a call. They parse the new event kind as unknown and skip it.
+  as a call. Their parser knows the two new event kinds and their room
+  clients skip both.
 - **Changing docs/93's camera cap or per-viewer adaptation.**
 
 ---
@@ -431,6 +521,12 @@ can't hear you until you unmute.", "This server doesn't offer calls."
   temporary channel (CL0).
 - **A flag bit for private in the voice roster or the voice state.** Every
   shipped parser rejects an unknown bit; an unknown event kind is skipped.
+- **A flag bit for listening in the voice roster.** The same: §5.8 has
+  what each shipped parser does with it.
+- **Sending the listening set after every `RoomState`, empty or not**, as
+  `VoicePrivacy` is. A room where nobody listens would then send a kind
+  that older bundles have to skip on every snapshot, for nothing: a
+  `RoomState` already clears the app's set.
 - **Upgrading a listen-only voice session in place.** It would need a new
   voice control message and a capture path started mid-session, for a
   switch people make once per call.
@@ -455,9 +551,12 @@ can't hear you until you unmute.", "This server doesn't offer calls."
 | **CL8** | App: the People panel in a room with cameras | No Voice section, no kind line, no "Start streaming here", Streaming only with attachments, End room for the creator; the panel in a room without cameras is unchanged (its existing tests pass untouched) |
 | **CL9** | Lobby for someone opening a call link: who is there, name, preview, Join call. Needs a way to look at a room without joining it | Not started. Designed when CL1 to CL8 are in use |
 | **CL10** | e2e on a real relay: start a call, a second browser joins by the link, both in voice listening, Unmute, a camera, a shared screen; `docs/gotchas.md`, `docs/self-hosting.md`, `docs/44` and `docs/93` notes | `e2e/calls.mjs` passes on one relay with a bridge and murmur; no `getUserMedia` before Unmute (counted in the page); geometry: the others' tiles reach the stage edges and your circle is in the corner; the docs carry the revisions named in D2, D9 and D10 |
+| **CL11** | The Listening mark others see (OD15, D16): `listenOnly` on the link's Joined; `RoomEventVoiceListening` in Go, TS and Rust; the relay's set; the app's tile tag, circle icon and People row | Done 2026-12-06 (§5.8). The bridge's Joined says `listenOnly` for a listen-only hello and for no other, muted or deafened included; golden vectors byte-identical in the three copies, a parser without the kind skips it, and a zero, repeated or descending ID, a count over the cap and a trailing byte are refused; the `gawk-ios` commit; the set names a participant only once their session joined listen-only, is pushed only on a change, and loses a participant when a newer session of theirs registers, when their session leaves and when their room session ends; it follows a `RoomState` only while not empty, behind the roster and the privacy and before the camera roster, at the state's seq; a participant without the voice capability never gets it; a room where nobody listens never sends the kind; a bridge that never sets the field marks nobody; a proxied participant gets it; in the app a RoomState clears the set, a listening person's tile says "Listening" and has no muted icon, a circle carries the labelled icon, the People row says "listening", a native Mumble user is never marked, your own circle is unchanged, and the mark goes when the set no longer names them |
+| **CL12** | App: a QR code of the call link on the invite card. A first-party encoder (`lib/qr.ts`: byte mode, level M, versions 1 to 40, Reed–Solomon, the eight masks and their penalty score) and an SVG component (`ui/QrCode.tsx`) | Done 2026-12-06 (§12). For 22 texts over versions 1 to 11, 14, 21, 27, 32 and 40 the whole symbol equals an independent encoder's with the mask forced the same, for all eight masks on five of them, and the mask it picks itself is the reference's; the byte capacity of versions 1 to 10 is the standard's and a text one byte over takes the next version, for every version; a text past version 40, or past the given largest version, gives null; the component draws one path inside a four-module quiet zone, black on white whatever the theme, every module a whole number of pixels, with `role="img"` and the name "QR code for the call link", and draws nothing for a text past version 10; on the card the code holds exactly the string Copy link writes to the clipboard, on the default relay and with `?relay=`; at phone width the card has no code |
 
 Order: CL1 and CL2 are independent. CL3 needs both. CL4 needs CL1. CL5
-needs CL3 for the notice only. CL6 to CL8 need nothing from the relay.
+needs CL3 for the notice only. CL6 to CL8 need nothing from the relay. CL11 needs CL3's event path and
+CL5's listen-only join. CL12 needs CL4's card only.
 
 ---
 
@@ -563,3 +662,67 @@ Safari, a real phone, and sound.
 Visibly unfinished: with three other people the 2×2 grid leaves a cell
 empty; on a phone your circle can sit over a tile; the header's count
 chip still reads "N streaming · N watching" in a call.
+
+**CL11 (2026-12-06)**, where the code differs from OD15's wording or the
+canvas:
+
+- **The mark is not a call's alone.** Any voice room names its listeners:
+  the People row of a room without cameras says "viewer · listening".
+  No existing test expected otherwise.
+- **A circle shows the icon, not the word.** The canvas draws the mark on
+  tiles only.
+- **Your own circle and your own People row.** The circle keeps the muted
+  microphone mark; your row in the People panel says "listening" like
+  anyone's, since the relay names you too.
+- **A listening person who is also muted by the server** keeps the
+  muted-by-the-server icon beside "listening".
+- **The first moment after a `RoomState`** a listening person's tile can
+  show the muted icon until the event behind the state arrives. The two
+  come in one write from the relay.
+
+Checked by unit and component tests only. Not checked: in a browser
+against a real relay and bridge, real murmur (the bridge change is one
+field on a message its fake-server tests read), and the iOS core, which
+does not build on the Linux host.
+
+**CL12 (2026-12-06)**, the invite card's QR code:
+
+- **The size follows the link.** The canvas draws 88 px. A module is a
+  whole number of pixels so all are the same width, which makes the
+  picture 111 px for a link on the default relay (version 3, 3 px a
+  module) and 90 px for one with `?relay=` (version 5, 2 px).
+- **Black on white**, not the canvas's two greys, in every theme.
+- **Not on a phone** (below 720 px): the canvas's phone boards have none,
+  and the phone already holds the link.
+- **No code for a link past version 10** (213 bytes): at 2 px a module it
+  would be 130 px and denser than a phone reads off a screen. The card
+  keeps the link and its buttons. The encoder itself goes to version 40.
+- **The card is otherwise as CL4 built it.** The canvas's "Call link"
+  label, the "You're in as … · Edit name" line and the left-aligned
+  heading are not built.
+
+How the encoder was checked, with tools installed outside the project:
+
+- The fixture `gawk-app/src/lib/qr-fixture.ts` is node-qrcode 1.5.4's
+  output with byte mode and level M forced and each mask forced in turn.
+  python-qrcode 8.2 gives the same symbols for all 22 texts and eight
+  masks; segno 1.6.6 does for the texts that fill their version and not
+  for the others, where it adds a zero codeword before the pad codewords
+  that the other two and ISO/IEC 18004 §7.4.10 do not have.
+- 2,903 random texts over 36 versions: the symbol equals node-qrcode's
+  for every one with its mask forced. The mask picked without forcing
+  agrees for 2,872; the other 31 differ by rule N4 alone, where
+  node-qrcode counts a symbol 50 to 55 % dark as one step from half and
+  this encoder, like the standard, as none (with node-qrcode's rounding
+  put in, all 2,903 agree). The three references do not agree with each
+  other on the mask either; any of the eight is a valid symbol.
+- Decoding: 62 symbols written as PNG (the 22 texts, eight masks on
+  five) read back to the exact text by jsQR 1.4.0, and 61 by zxing-cpp
+  3.2.1, which returns nothing for the empty text.
+- In headless Chromium against a real relay with calls (no voice
+  bridge), jsQR read the copied link out of a 1280×800 screenshot of the
+  page, for the short link and for one with `?relay=`, at device pixel
+  ratios 1 and 2.
+
+Not checked: a real phone's camera pointed at a real monitor, a link
+with `&certHash=` pins on screen, Firefox and Safari.

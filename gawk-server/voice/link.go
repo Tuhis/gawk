@@ -40,7 +40,8 @@ import (
 //	relay  → bridge  Accepted       the home took it; open the Mumble user
 //	                                (Private: in a locked channel)
 //	bridge → relay   Joined         the bridged user is in the channel
-//	                                (Private: it verified the lock)
+//	                                (Private: it verified the lock;
+//	                                ListenOnly: the browser sends no voice)
 //	bridge → relay   State          its mute/deafen state changed
 //	relay  → bridge  Close          end this voice session with Code
 //	bridge → relay   Left           the Mumble side ended it (a kick, a ban,
@@ -123,6 +124,14 @@ type Message struct {
 	// could not be set or verified, and always from a bridge that does
 	// not know the field. Meaningless without Temporary.
 	Private bool `json:"private,omitempty"`
+
+	// ListenOnly is set on Joined when the browser's VoiceHello carried
+	// wire.VoiceHelloFlagListenOnly (docs/95 OD15): this voice session has
+	// no microphone, for its whole life. The relay tells the room so a
+	// listening person is not read as merely muted. A bridge that does not
+	// know the field never sets it, and a relay that does not know it
+	// ignores it.
+	ListenOnly bool `json:"listenOnly,omitempty"`
 }
 
 // User is one Mumble user in a room's channel as the observer sees it.

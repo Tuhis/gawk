@@ -251,6 +251,31 @@ button.picture:focus-visible {
   bottom: calc(var(--chrome-bottom, 4rem) + 0.6rem);
 }
 
+/* "Listening" (docs/95 OD15): someone in voice who has not turned a
+   microphone on. A tag in the tile's top-right corner, drawn as the name
+   chip is. A circle carries the headphones on its name chip instead. */
+.tag {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  font-size: 0.69rem;
+  white-space: nowrap;
+  color: var(--text);
+  pointer-events: none;
+}
+
+/* A tile on the stage's top edge: the tag steps below the header, as the
+   bottom row's name steps above the footer. */
+.people[data-shape='tiles'] .face[data-kind='tile'][data-edge-top='true'] .tag {
+  top: calc(var(--chrome-top, 4.5rem) + 0.6rem);
+}
+
 /* ── Your own circle (R91, docs/95 D9; SelfFace.tsx): the stage's bottom-right
    corner, above the footer and the call bar, in every layout. Above the
    phone's people page, below the room's chrome. It never fades (D30), takes

@@ -1822,6 +1822,12 @@ const GOLDEN_ROOM_EVENT_VOICE_ROSTER_EMPTY: &str = concat!("0115", "00000007", "
 const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE: &str = concat!("0115", "00000007", "52", "01");
 const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_OPEN: &str = concat!("0115", "00000007", "52", "00");
 
+// RoomEvent VoiceListening at seq 7 (R91, docs/95 OD15): participants 3 and
+// 9 are in voice listen-only, and nobody is.
+const GOLDEN_ROOM_EVENT_VOICE_LISTENING: &str =
+    concat!("0115", "00000007", "53", "0002", "0003", "0009");
+const GOLDEN_ROOM_EVENT_VOICE_LISTENING_EMPTY: &str = concat!("0115", "00000007", "53", "0000");
+
 fn golden_voice_roster() -> Vec<VoiceRosterEntry<'static>> {
     vec![
         VoiceRosterEntry {
@@ -2459,8 +2465,94 @@ fn golden_room_event_voice_privacy() {
     // A parser without the kind skips it: the default branch, shown on the
     // next unallocated kind with the same payload.
     assert_eq!(
-        parse_room_event(&from_hex(concat!("0115", "00000007", "53", "01"))),
-        Err(WireError::UnknownRoomKind { seq: 7, kind: 0x53 })
+        parse_room_event(&from_hex(concat!("0115", "00000007", "54", "01"))),
+        Err(WireError::UnknownRoomKind { seq: 7, kind: 0x54 })
+    );
+}
+
+#[test]
+fn golden_room_event_voice_listening() {
+    assert_eq!(ROOM_EVENT_VOICE_LISTENING, 0x53);
+    for (hex, ev) in [
+        (
+            GOLDEN_ROOM_EVENT_VOICE_LISTENING,
+            RoomEvent {
+                seq: 7,
+                kind: ROOM_EVENT_VOICE_LISTENING,
+                voice_listening: vec![3, 9],
+                ..RoomEvent::default()
+            },
+        ),
+        (
+            GOLDEN_ROOM_EVENT_VOICE_LISTENING_EMPTY,
+            RoomEvent {
+                seq: 7,
+                kind: ROOM_EVENT_VOICE_LISTENING,
+                ..RoomEvent::default()
+            },
+        ),
+    ] {
+        let mut got = Vec::new();
+        append_room_event(&mut got, &ev).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        let bytes = from_hex(hex);
+        assert_eq!(parse_room_event(&bytes).unwrap(), ev);
+    }
+    let over = format!("011500000007{}{}", "5300c9", "0001".repeat(201));
+    for (name, hex) in [
+        ("no count", "01150000000753"),
+        ("half a count", "0115000000075300"),
+        ("short of its ids", "0115000000075300020003"),
+        ("half an id", "01150000000753000100"),
+        ("trailing", "0115000000075300020003000900"),
+        ("zero id", "0115000000075300010000"),
+        ("repeated id", "01150000000753000200030003"),
+        ("descending ids", "01150000000753000200090003"),
+        ("over the cap", over.as_str()),
+    ] {
+        assert_eq!(
+            parse_room_event(&from_hex(hex)),
+            Err(WireError::BadRoomEvent),
+            "{name}"
+        );
+    }
+    for (name, ids) in [
+        ("zero id", vec![0u16]),
+        ("repeated id", vec![3, 3]),
+        ("descending", vec![9, 3]),
+        ("over the cap", (1..=201).collect()),
+    ] {
+        let mut dst = vec![0xaa];
+        assert_eq!(
+            append_room_event(
+                &mut dst,
+                &RoomEvent {
+                    kind: ROOM_EVENT_VOICE_LISTENING,
+                    voice_listening: ids,
+                    ..RoomEvent::default()
+                }
+            ),
+            Err(WireError::BadRoomEvent),
+            "append {name}"
+        );
+        assert_eq!(dst, vec![0xaa], "{name}: dst untouched");
+    }
+    // The largest set is accepted both ways.
+    let full = RoomEvent {
+        kind: ROOM_EVENT_VOICE_LISTENING,
+        voice_listening: (1..=200).collect(),
+        ..RoomEvent::default()
+    };
+    let mut rec = Vec::new();
+    append_room_event(&mut rec, &full).unwrap();
+    assert_eq!(parse_room_event(&rec).unwrap(), full);
+    // A parser without the kind skips it: the default branch, shown on the
+    // next unallocated kind with this payload.
+    assert_eq!(
+        parse_room_event(&from_hex(concat!(
+            "0115", "00000007", "54", "0002", "0003", "0009"
+        ))),
+        Err(WireError::UnknownRoomKind { seq: 7, kind: 0x54 })
     );
 }
 

@@ -249,6 +249,7 @@ import {
   ROOM_EVENT_ATTACHMENT_ADDED,
   ROOM_EVENT_ATTACHMENT_REMOVED,
   ROOM_EVENT_COMMAND_REJECTED,
+  ROOM_EVENT_VOICE_LISTENING,
   ROOM_COMMAND_VOICE_JOIN,
   ROOM_REJECT_UNAVAILABLE,
   ROOM_EVENT_PARTICIPANT_LEFT,
@@ -2203,6 +2204,107 @@ describe('the People panel in a room with cameras (docs/95 D15)', () => {
     expect(header.getByRole('button', { name: 'People and chat' })).toBeTruthy();
     act(() => room.cbs.onState(callState({ caps: ROOM_CAP_VOICE, seq: 5 })));
     expect(header.getByRole('button', { name: /^(Voice|In voice)/ })).toBeTruthy();
+  });
+});
+
+// ---- R91 CL11 (docs/95 OD15) ---------------------------------------------------
+
+describe('the Listening mark that others see (docs/95 OD15)', () => {
+  // Joonas (participant 3, Mumble session 13) joined voice listening: the
+  // bridge holds him self-muted, and the relay names him in VoiceListening.
+  const listeningRoster = {
+    ...VOICE_ROSTER,
+    seq: 4,
+    voiceRoster: VOICE_ROSTER.voiceRoster.map((e) => (e.session === 13 ? { ...e, flags: 1 } : e)),
+  };
+  const listening = (ids: number[]) => ({ seq: 4, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: ids });
+  const NO_STREAMS = { attachments: [] };
+
+  it('a tile says Listening instead of looking muted, and goes back when they unmute', async () => {
+    const room = await join({ state: NO_STREAMS, cameras: [[1], []] });
+    act(() => room.cbs.onEvent(listeningRoster));
+    // A relay before CL11 sends no set: muted is all anyone can say.
+    const joonas = () => within(faceOf('p3')!);
+    expect(faceOf('p3')!.dataset.kind).toBe('tile');
+    expect(joonas().getByLabelText('Muted')).toBeTruthy();
+    expect(joonas().queryByTestId('face-listening')).toBeNull();
+
+    act(() => room.cbs.onEvent(listening([3])));
+    expect(joonas().getByTestId('face-listening').textContent).toBe('Listening');
+    expect(joonas().queryByLabelText('Muted')).toBeNull();
+    expect(faceOf('p3')!.dataset.listening).toBe('true');
+    // Nobody else is marked.
+    expect(screen.getAllByTestId('face-listening')).toHaveLength(1);
+    expect(faceOf('p1')!.dataset.listening).toBeUndefined();
+
+    // He unmutes: a new voice session, so the relay takes him out of the
+    // set; the roster then says whether he is muted.
+    act(() => room.cbs.onEvent(listening([])));
+    expect(joonas().queryByTestId('face-listening')).toBeNull();
+    expect(joonas().getByLabelText('Muted')).toBeTruthy();
+    act(() => room.cbs.onEvent({ ...VOICE_ROSTER, seq: 4 }));
+    expect(joonas().queryByLabelText('Muted')).toBeNull();
+  });
+
+  it('a circle in the column carries the mark on its name chip', async () => {
+    const room = await join({ cameras: [[1], []] });
+    act(() => room.cbs.onEvent(listeningRoster));
+    act(() => room.cbs.onEvent(listening([1])));
+    const aino = faceOf('p1')!;
+    expect(aino.dataset.kind).toBe('bubble');
+    expect(within(aino).getByLabelText('Listening')).toBeTruthy();
+    expect(aino.dataset.listening).toBe('true');
+    // The words are a tile's: a circle has no room for them.
+    expect(within(aino).queryByTestId('face-listening')).toBeNull();
+  });
+
+  it('a RoomState clears the marks until the relay names someone again', async () => {
+    const room = await join({ state: NO_STREAMS, cameras: [[1], []] });
+    act(() => room.cbs.onEvent(listening([3])));
+    expect(screen.getAllByTestId('face-listening')).toHaveLength(1);
+    act(() => room.cbs.onState(callState({ ...NO_STREAMS, seq: 5 })));
+    expect(screen.queryByTestId('face-listening')).toBeNull();
+    act(() => room.cbs.onEvent({ ...listening([3]), seq: 5 }));
+    expect(screen.getAllByTestId('face-listening')).toHaveLength(1);
+  });
+
+  it('your own circle keeps its own microphone mark, whatever the relay says of you', async () => {
+    const room = await join({ state: NO_STREAMS, cameras: [[1], []] });
+    hears([]);
+    act(() => room.cbs.onEvent(listening([4])));
+    const mine = within(screen.getByTestId('self-face'));
+    expect(mine.queryByTestId('face-listening')).toBeNull();
+    expect(mine.queryByLabelText('Listening')).toBeNull();
+    act(() => useVoiceStore.getState().set({ listenOnly: true }));
+    expect(mine.getByLabelText('Muted')).toBeTruthy();
+  });
+
+  it('the People panel says listening under the name, without the muted icon', async () => {
+    const room = await join();
+    act(() => room.cbs.onEvent(listeningRoster));
+    hears([]);
+    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+    const panel = within(screen.getByTestId('room-panel'));
+    const row = () => panel.getAllByTestId('voice-row').find((r) => r.textContent?.includes('Joonas'))!;
+    expect(within(row()).getByLabelText('Muted')).toBeTruthy();
+    expect(panel.queryByTestId('voice-row-listening')).toBeNull();
+
+    act(() => room.cbs.onEvent(listening([3])));
+    expect(within(row()).getByTestId('voice-row-listening').textContent).toBe('listening');
+    expect(within(row()).queryByLabelText('Muted')).toBeNull();
+    expect(panel.getAllByTestId('voice-row-listening')).toHaveLength(1);
+    // Deafened is still said: a listener who deafens hears nobody.
+    act(() =>
+      room.cbs.onEvent({
+        ...listeningRoster,
+        voiceRoster: listeningRoster.voiceRoster.map((e) => (e.session === 13 ? { ...e, flags: 3 } : e)),
+      }),
+    );
+    expect(within(row()).getByLabelText('Deafened')).toBeTruthy();
+    expect(within(row()).getByTestId('voice-row-listening')).toBeTruthy();
+
+    act(() => room.cbs.onEvent(listening([])));
+    expect(panel.queryByTestId('voice-row-listening')).toBeNull();
   });
 });
 

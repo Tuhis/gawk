@@ -658,6 +658,16 @@ mod tests {
                 ..wire::RoomEvent::default()
             });
         }
+        // R91 CL11 (docs/95 OD15): the listening mark is the same kind of
+        // event, for the same participants, and is skipped the same way.
+        for voice_listening in [vec![7], vec![]] {
+            send_event(&wire::RoomEvent {
+                seq: 4,
+                kind: wire::ROOM_EVENT_VOICE_LISTENING,
+                voice_listening,
+                ..wire::RoomEvent::default()
+            });
+        }
         // Seq 5 is the next delta, in sequence.
         send_event(&wire::RoomEvent {
             seq: 5,

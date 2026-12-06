@@ -233,13 +233,14 @@ export function StagePeople({
     onSpot(person, snapSpot(cx - geometry.box.w / 2, cy - geometry.box.w / 2, geometry.box, geometry.area));
   };
 
-  const face = ({ person, screen }: ColumnFace, edgeBottom = false) => (
+  const face = ({ person, screen }: ColumnFace, edgeBottom = false, edgeTop = false) => (
     <Face
       key={person.key}
       person={person}
       kind={bubbles ? 'bubble' : 'tile'}
       speaking={isSpeaking(person)}
       edgeBottom={edgeBottom}
+      edgeTop={edgeTop}
       screen={screen}
       video={canPlay(person)}
       onMenu={hasMenu(person) ? onMenu : undefined}
@@ -270,7 +271,7 @@ export function StagePeople({
           // keeps its element (keys are per array).
           ...visible.map((f, i) => (
             <DragFace key={f.person.key} enabled={free} onDrop={dropAt(f.person)} box={free ? slots.get(f.person.key) : undefined}>
-              {face(f, !bubbles && i >= bottomRowFrom)}
+              {face(f, !bubbles && i >= bottomRowFrom, !bubbles && i < cols)}
             </DragFace>
           )),
           ...placed.map(({ face: f, box }) => (

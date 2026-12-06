@@ -936,8 +936,8 @@ async fn handle_record(
             };
             // Gap detection (docs/44 §4.6): CommandRejected and the voice
             // events (R79's VoiceTicket and VoiceRosterUpdated, R91's
-            // VoicePrivacy) carry the current seq without advancing it, so
-            // they never read as a gap.
+            // VoicePrivacy and VoiceListening) carry the current seq without
+            // advancing it, so they never read as a gap.
             if let Some(last) = local.last_seq
                 && seq > last.wrapping_add(1)
             {
@@ -1016,10 +1016,12 @@ fn handle_event(
         // R79 voice (docs/80 OD11): the native clients implement no voice
         // and never set ROOM_CAP_VOICE, so the relay sends them neither
         // event; should one arrive, it is skipped and changes nothing. R91's
-        // VoicePrivacy (docs/95 §7) goes to the same participants only.
+        // VoicePrivacy and VoiceListening (docs/95 §7) go to the same
+        // participants only.
         wire::ROOM_EVENT_VOICE_TICKET
         | wire::ROOM_EVENT_VOICE_ROSTER_UPDATED
-        | wire::ROOM_EVENT_VOICE_PRIVACY => return Ok(None),
+        | wire::ROOM_EVENT_VOICE_PRIVACY
+        | wire::ROOM_EVENT_VOICE_LISTENING => return Ok(None),
         // R89 cameras (docs/93 §7): the same. The native clients never set
         // ROOM_CAP_CAMERA, so the relay sends them none of the three events.
         wire::ROOM_EVENT_CAMERA_TICKET
@@ -2072,6 +2074,15 @@ mod tests {
                 seq: 4,
                 kind: wire::ROOM_EVENT_VOICE_PRIVACY,
                 voice_privacy_flags,
+                ..wire::RoomEvent::default()
+            });
+        }
+        // And the listening mark (docs/95 OD15), someone and nobody.
+        for voice_listening in [vec![9], vec![]] {
+            relay.send_event(&wire::RoomEvent {
+                seq: 4,
+                kind: wire::ROOM_EVENT_VOICE_LISTENING,
+                voice_listening,
                 ..wire::RoomEvent::default()
             });
         }

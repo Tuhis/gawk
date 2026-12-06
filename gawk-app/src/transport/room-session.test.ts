@@ -24,6 +24,7 @@ import {
   ROOM_EVENT_CAMERA_TICKET,
   ROOM_EVENT_CAMERA_VIEW_TICKET,
   ROOM_COMMAND_VOICE_JOIN,
+  ROOM_EVENT_VOICE_LISTENING,
   ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
@@ -831,6 +832,25 @@ describe('RoomSession voice', () => {
       ROOM_EVENT_VOICE_PRIVACY,
       ROOM_EVENT_PARTICIPANT_JOINED,
       ROOM_EVENT_VOICE_PRIVACY,
+      ROOM_EVENT_PARTICIPANT_JOINED,
+    ]);
+    expect(commandsOf(wt).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);
+    s.stop();
+  });
+
+  // R91 CL11 (docs/95 OD15): VoiceListening takes the same path.
+  it('VoiceListening is out of sequence: delivered at the current seq, twice, without a gap', async () => {
+    const { s, wt, events } = await connectedVoice(true);
+    wt.push(encodeRoomState(baseState({ seq: 10, caps: ROOM_CAP_VOICE })));
+    wt.push(encodeRoomEvent({ seq: 10, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: [3] }));
+    wt.push(encodeRoomEvent(joined(11, 3)));
+    wt.push(encodeRoomEvent({ seq: 11, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: [] }));
+    wt.push(encodeRoomEvent(joined(12, 4)));
+    await flush();
+    expect(events.map((e) => e.kind)).toEqual([
+      ROOM_EVENT_VOICE_LISTENING,
+      ROOM_EVENT_PARTICIPANT_JOINED,
+      ROOM_EVENT_VOICE_LISTENING,
       ROOM_EVENT_PARTICIPANT_JOINED,
     ]);
     expect(commandsOf(wt).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);

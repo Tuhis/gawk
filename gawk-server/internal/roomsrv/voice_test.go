@@ -153,7 +153,7 @@ func TestVoiceRosterMergesObserverAndSessionsAndGoesOnlyToVoiceClients(t *testin
 	if acc.Channel != "Friends/Gaming" || acc.Temporary || acc.Code != "friends" {
 		t.Fatalf("accepted = %+v", acc)
 	}
-	vs.Joined(9, "Alice [web]", false)
+	vs.Joined(9, "Alice [web]", false, false)
 	e = nextEv(t, c, wire.RoomEventVoiceRosterUpdated)
 	if len(e.VoiceRoster) != 2 || e.VoiceRoster[1].Kind != wire.RoomVoiceKindGawk || e.VoiceRoster[1].ParticipantID != p.ID() ||
 		e.VoiceRoster[1].Flags != wire.RoomVoiceUserSelfMute || e.VoiceRoster[0].Kind != wire.RoomVoiceKindMumble {
@@ -232,7 +232,7 @@ func TestSecondVoiceRegistrationClosesTheFirst(t *testing.T) {
 		t.Fatal("the newer session was closed")
 	}
 	// The replaced session's late reports change nothing.
-	vs1.Joined(7, "x", false)
+	vs1.Joined(7, "x", false, false)
 	vs1.Left()
 	if row := f.reg.Stats()["friends"]; row.VoiceSessions != 1 {
 		t.Fatalf("sessions = %d, want the newer one", row.VoiceSessions)

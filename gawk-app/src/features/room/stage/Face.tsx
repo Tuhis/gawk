@@ -6,12 +6,18 @@
 // It mounts a FaceVideo only while the picture should download (D20): never
 // under What to show → None, never for a camera hidden "for you", never past
 // the phone's face limit.
+//
+// Someone in voice listen-only (docs/95 OD15: the relay names them) is
+// marked "Listening" instead of looking muted: a tag in a tile's top corner,
+// a headphones icon on a circle's name chip. Your own circle is not marked
+// this way; it shows this browser's own microphone state.
 
 import type { CSSProperties, MouseEvent } from 'react';
 import { YouChip } from '../../../ui/Chips';
 import styles from './stage.module.css';
 import voiceStyles from '../voice/voice.module.css';
-import { MicOffIcon, ScreenIcon } from '../../../ui/Icons';
+import { HeadphonesIcon, MicOffIcon, ScreenIcon } from '../../../ui/Icons';
+import { LISTENING_MARK } from '../voice/voiceCopy';
 import { FaceVideo } from '../camera/FaceVideo';
 import { useRoomCameraContext } from '../camera/RoomCamera';
 import { initialOf, type StagePerson } from './stagePeople';
@@ -38,16 +44,22 @@ interface Props {
   // The stage's bottom edge is this tile's: its name chip steps clear of the
   // footer and the call bar (stage.module.css).
   edgeBottom?: boolean;
+  // The stage's top edge is this tile's: its Listening tag steps clear of
+  // the header.
+  edgeTop?: boolean;
   // Your own circle (SelfFace.tsx): the chip reads "You" instead of the
   // name, and the microphone mark is this browser's own state, not the
   // roster's word on it.
   self?: { micOff: boolean };
 }
 
-export function Face({ person, kind, speaking, screen = false, video, onMenu, style, edgeBottom = false, self }: Props) {
+export function Face({ person, kind, speaking, screen = false, video, onMenu, style, edgeBottom = false, edgeTop = false, self }: Props) {
   const facesOff = useRoomCameraContext()?.facesOff ?? false;
   const plays = person.camera && video && !facesOff && person.participantId !== null;
-  const muted = self ? self.micOff : (person.voice?.muted ?? false);
+  // Listening is said in place of muted (the bridge holds a listen-only
+  // user self-muted): they hear you, they have not turned a microphone on.
+  const listening = !self && (person.voice?.listening ?? false);
+  const muted = self ? self.micOff : (person.voice?.muted ?? false) && !listening;
 
   const openAt = (e: MouseEvent<HTMLElement>) => {
     if (!onMenu) return;
@@ -81,6 +93,8 @@ export function Face({ person, kind, speaking, screen = false, video, onMenu, st
       data-kind={kind}
       data-speaking={speaking ? 'true' : 'false'}
       data-edge-bottom={edgeBottom ? 'true' : undefined}
+      data-edge-top={edgeTop ? 'true' : undefined}
+      data-listening={listening ? 'true' : undefined}
       data-video={plays ? 'true' : 'false'}
       onContextMenu={onMenu ? openAt : undefined}
     >
@@ -105,10 +119,17 @@ export function Face({ person, kind, speaking, screen = false, video, onMenu, st
           {picture}
         </span>
       )}
+      {kind === 'tile' && listening && (
+        <span className={styles.tag} data-testid="face-listening">
+          <HeadphonesIcon />
+          {LISTENING_MARK}
+        </span>
+      )}
       {kind !== 'corner' && (
         <span className={styles.name} data-speaking={speaking ? 'true' : 'false'}>
           {screen && <ScreenIcon aria-hidden="false" aria-label="Streaming" />}
           {muted && <MicOffIcon aria-hidden="false" aria-label="Muted" />}
+          {kind === 'bubble' && listening && <HeadphonesIcon aria-hidden="false" aria-label={LISTENING_MARK} />}
           {!self && <span className={styles.nameText}>{person.name}</span>}
           {(self || person.you) && <YouChip />}
           {person.mumble && <span className={voiceStyles.mumbleMark}>Mumble</span>}
