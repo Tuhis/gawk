@@ -100,7 +100,7 @@ canvas shows it:
 | D10 | **The call bar**: Unmute or the microphone toggle with its settings arrow, Camera with its arrow, Share screen with its arrow, Deafen, then Leave. It fades with the rest of the chrome (OD7). *Revises docs/93 D17*, which had no Leave and never faded. The footer's own Leave is not rendered in a room with cameras. | OD10, OD11. With your microphone mark on your own circle, the bar is no longer the only sign that the microphone is live. |
 | D11 | **"Share from the desktop app" opens the desktop link and stays in the call.** It does not hop to `#/broadcast`. | The hop unmounts the room view and ends voice and the camera (docs/93 D18's reason). The desktop app joins the room with the link's own room and name. |
 | D12 | **A call's temporary Mumble channel is locked by whoever creates it, before any audio goes there.** Right after creating the channel the bridge's connection sets the channel's own ACL (deny `@all` Enter, Traverse, Speak, Whisper, TextMessage and Listen; grant the access-token group those plus Write and Move), reads it back, and looks for anyone else inside or listening. If someone is, the channel is removed and created again, at most twice; then the session goes ahead **without** the private mark. A connection that joins an existing channel reads the ACL back and reports what it found. | OD12, CL0 (§10). The creator of a temporary channel has Write on it, so this needs neither Ice nor the operator. A stranger who entered or started listening before the ACL keeps hearing, and a listener cannot be removed any other way than by removing the channel. |
-| D13 | **Private is asked for by the relay and answered by the bridge.** The relay sets `private: true` on the `voice` link's Observe and Accepted messages for a dynamic room with cameras; the bridge answers in Roster (observer) and Joined (session). The relay holds the room private while every joined session and the observer, where there is one, said so, and tells participants with a new out-of-sequence room event, `RoomEventVoicePrivacy` (0x52). | The relay's home pod is the authority over a room's voice (docs/80 D2). A new event kind is skipped by parsers that do not know it, where a new flag bit in an existing record would be rejected by every shipped parser. |
+| D13 | **Private is asked for by the relay and answered by the bridge.** The relay sets `private: true` on the `voice` link's Observe and Accepted messages for a dynamic room with cameras; the bridge answers in each session's Joined. The relay holds the room private while at least one session is joined and every joined session said so, and tells participants with a new out-of-sequence room event, `RoomEventVoicePrivacy` (0x52). | The relay's home pod is the authority over a room's voice (docs/80 D2). A new event kind is skipped by parsers that do not know it, where a new flag bit in an existing record would be rejected by every shipped parser. |
 | D14 | **The app's notice follows the event**: "Only people in this call can hear you." while the room is private, today's Mumble notice otherwise, in the Microphone popover. | OD12: never claim it before the check, and say the truth when the check fails. |
 | D15 | **The People panel in a room with cameras** renders its header, a Streaming section only while something is attached, People without the kind line, and the creator's End room. No Voice section and no "Start streaming here". | OD9. |
 
@@ -199,6 +199,35 @@ bridge's own; a web user cannot send a Mumble message.
 
 What this does not hide (§6): the channel's name and who is in it.
 
+**As built (CL2, 2026-12-06)**, where the code is more exact than the
+steps above:
+
+- "Anyone else inside or listening" is a snapshot taken at the moment
+  murmur announces the restriction (a `ChannelState` with
+  `is_enter_restricted`, sent to every client in order right after the
+  ACL), not a look afterwards. A later look would burn bridged users who
+  entered legitimately after the lock.
+- A connection joining an existing channel of a private room waits for
+  that announcement before it enters (up to 2 s), and private rooms
+  create with a strict create. Without it the loser of a create race
+  entered the winner's channel before its ACL and was burnt (one in
+  twelve Ice-mode races, measured; none in 32 per mode afterwards).
+- The channel created after two burns gets the lock **without** Write for
+  the token group, so no later connection can read it back as private
+  while the stranger is still inside.
+- The read-back is exact: the channel's own entries are the two, in
+  order.
+- A session re-enters on its channel being **removed**, once. Being moved
+  out by an admin keeps today's behaviour. A second removal ends the
+  session with 4016; a re-entry that lands in a channel that is not
+  private after a Joined that said private ends it with 4002, so the
+  browser rejoins and reports the truth.
+- While a private room's user is outside its channel or re-entering, the
+  browser's audio is dropped rather than sent to the parent channel.
+- `/statusz` shows `privateRequested`, `privateSessions` and
+  `observer.private` per room; `gawk_bridge_private_channels_removed_total`
+  counts burns.
+
 ### 5.3 Wire and relay: telling the room (CL3)
 
 `RoomEventVoicePrivacy = 0x52`, out of sequence like the voice roster:
@@ -212,8 +241,11 @@ kind 0x52 | flags u8
 Sent to participants that asked for `RoomCapVoice`, after every
 `RoomState` and on every change, in rooms that asked the bridge for
 private (so never in a room without cameras). A room's value is true
-while at least one voice session is joined and every joined session, and
-the observer's last roster where the mode has one, reported private.
+while at least one voice session is joined and every joined session
+reported private. The observer's roster carries the field too, but the
+relay does not count it: in Ice mode the observer link has no Mumble
+connection and can verify nothing, and nothing on the link says which
+mode the bridge runs (found in CL2).
 
 The golden vectors are computed by hand in CL3 from the record framing in
 `room.go` and restated in `wire.test.ts` and `golden.rs`; a parser without
@@ -391,7 +423,16 @@ users. Both versions gave the same result on every row.
 | A temporary channel inside the temporary channel | **Refused** (`TemporaryChannel`). |
 | What a tokenless client still sees | The channel, its name, and the names of everyone in it. |
 
-Not measured: murmur 1.6.870 (the CI matrix runs CL2's tests there), a
+Murmur 1.6.870, measured in CL2: it gives every temporary channel the
+same ID (2002) even while several are alive, so clients see only the
+last, and it keeps its permission cache when a client removes a channel,
+so a recreated channel refuses its own creator Write. On 1.6.870 a call
+whose channel was burnt once is therefore reported not private, and two
+dynamic voice rooms at once are broken with or without this milestone
+(`docs/gotchas.md`). Temporary channel IDs are reused on every version:
+1.5.939 hands out the lowest free ID.
+
+Not measured: a
 registered native user (the ACL denies `@all`, which includes them), and
 whether SuperUser passes the ACL (it does by design; not tested).
 
