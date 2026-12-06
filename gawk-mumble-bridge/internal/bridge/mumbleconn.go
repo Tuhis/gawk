@@ -273,6 +273,12 @@ type tempEntry struct {
 	beforeCreate func(parent uint32) error
 	// private is the room asking for a locked channel (docs/95 D12).
 	private bool
+	// instance, when set, receives the mumble.Channel Instance of the
+	// channel enterTemp returns, read when it was entered or created and
+	// before its lock was verified. Murmur reuses a removed temporary
+	// channel's ID, so the caller watches this, not the ID: a channel
+	// that replaced the verified one differs from it.
+	instance *uint64
 }
 
 // enterTemp joins the room's temporary channel under the parent, waiting up
@@ -325,6 +331,7 @@ func (s *Server) enterTemp(ctx context.Context, c *mumble.Client, e tempEntry) (
 					continue // it went away under us: create it
 				}
 			}
+			e.note(c, id)
 			if !lock {
 				return id, false, nil
 			}
@@ -357,6 +364,7 @@ func (s *Server) enterTemp(ctx context.Context, c *mumble.Client, e tempEntry) (
 			}
 			return 0, false, fail(classify(err), err)
 		}
+		e.note(c, id)
 		if !lock {
 			return id, false, nil
 		}
@@ -386,6 +394,15 @@ func (s *Server) enterTemp(ctx context.Context, c *mumble.Client, e tempEntry) (
 		return id, true, nil
 	}
 	return 0, false, fail(ReasonPermissionDenied, errors.New("the temporary channel kept changing"))
+}
+
+// note records the instance of the channel just entered or created.
+func (e tempEntry) note(c *mumble.Client, id uint32) {
+	if e.instance == nil {
+		return
+	}
+	ch, _ := c.Channel(id)
+	*e.instance = ch.Instance
 }
 
 // awaitLock waits, up to LockWait, for an existing channel of a private room

@@ -488,6 +488,45 @@ func TestPrivateSessionRestartsWhenItsChannelIsNoLongerPrivate(t *testing.T) {
 	a.expectClose(wire.CloseCodeServerDraining)
 }
 
+// The channel a session verified is the one it watches. Murmur reuses a
+// removed temporary channel's ID, so a channel that replaces the verified
+// one before the session starts watching must not become its baseline: the
+// session would sit outside it, still marked private (review round 1 of
+// #932).
+func TestPrivateSessionWatchesTheChannelItVerified(t *testing.T) {
+	tb, fr, m, _ := iceStack(t, withToken)
+	askPrivate(t, fr)
+	parent, _ := m.Channel(0, "Gawk")
+	name := tb.tempChannel("call-a", "")
+	old := fakeDial(t, m, "old-pod-user", fakeToken)
+	var once atomic.Bool
+	hook := func(ch uint32) {
+		if !once.CompareAndSwap(false, true) {
+			return
+		}
+		m.RemoveChannel(ch)
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if _, ok := old.FindChild(parent, name); !ok {
+				break
+			}
+		}
+		if _, err := old.CreateChannel(context.Background(), parent, name, true); err != nil {
+			t.Errorf("the old pod's user: %v", err)
+		}
+	}
+	tb.testHookEntered.Store(&hook)
+	a := joinVoice(t, tb, "call-a", "alice", 0)
+	ra := fr.nextLink(t)
+	if j := ra.next(t, voice.TypeJoined); !j.Private {
+		t.Fatalf("joined %+v", j)
+	}
+	// It re-enters, finds a channel that is not private, and restarts.
+	if left := ra.next(t, voice.TypeLeft); left.CloseCode != wire.CloseCodeServerDraining {
+		t.Fatalf("left %+v", left)
+	}
+	a.expectClose(wire.CloseCodeServerDraining)
+}
+
 // A room that did not ask keeps today's behaviour when its channel goes: no
 // re-entry, no close; the browser sees Connected go off.
 func TestNonPrivateSessionDoesNotReenter(t *testing.T) {

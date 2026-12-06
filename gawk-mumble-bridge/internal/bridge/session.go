@@ -55,7 +55,10 @@ type voiceSession struct {
 
 	// channel is the Mumble channel the session belongs in, and reentering
 	// is set while it is being put back there (reenter).
-	channel    atomic.Uint32
+	channel atomic.Uint32
+	// instance is the mumble.Channel Instance of the temporary channel the
+	// session last entered (tempEntry.instance); 0 for a static channel.
+	instance   atomic.Uint64
 	reentering atomic.Bool
 
 	strMu sync.Mutex
@@ -374,7 +377,11 @@ func (vs *voiceSession) connect(nick string, mute, deaf bool, code string, acc v
 		} else {
 			temp.wait = s.timings.TempChannelWait
 		}
+		var inst uint64
+		temp.instance = &inst
 		channel, private, err = s.enterTemp(ectx, c, *temp)
+		temp.instance = nil
+		vs.instance.Store(inst)
 	} else {
 		channel, err = enterStatic(ectx, c, acc.Channel)
 	}
@@ -385,6 +392,9 @@ func (vs *voiceSession) connect(nick string, mute, deaf bool, code string, acc v
 	vs.temp, vs.private = temp, private
 	vs.mu.Unlock()
 	vs.channel.Store(channel)
+	if hook := s.testHookEntered.Load(); hook != nil && temp != nil && temp.private {
+		(*hook)(channel)
+	}
 	return c, name, channel, private, nil
 }
 
@@ -426,10 +436,13 @@ func (vs *voiceSession) reenter(c *mumble.Client, again bool) (uint32, *endCause
 	}
 	ctx, cancel := context.WithTimeout(vs.ctx, s.timings.ChannelEnter)
 	defer cancel()
+	var inst uint64
+	temp.instance = &inst
 	id, private, err := s.enterTemp(ctx, c, temp)
 	if err != nil {
 		return 0, gone(err)
 	}
+	vs.instance.Store(inst)
 	if was && !private {
 		s.log.Warn("a voice user is back in a channel that is not private; restarting its session", "room", vs.key)
 		return 0, &endCause{code: codeDraining, reason: "the room's voice channel changed", left: true}
@@ -547,12 +560,13 @@ func (vs *voiceSession) statePump(c *mumble.Client, l *link, name string, channe
 	var sentListeners []voice.User
 	// Murmur reuses a removed temporary channel's ID for the next one, so
 	// the ID being there does not mean the channel is: mumble.Channel's
-	// Instance does.
-	in, _ := c.Channel(channel)
+	// Instance does. The baseline is the instance connect entered and
+	// verified, not what the ID holds by now.
+	in := vs.instance.Load()
 	for {
 		ch := c.Changed()
 		self := c.Self()
-		if now, there := c.Channel(channel); lock && (!there || now.Instance != in.Instance) && c.Err() == nil {
+		if now, there := c.Channel(channel); lock && (!there || now.Instance != in) && c.Err() == nil {
 			vs.reentering.Store(true)
 			id, cause := vs.reenter(c, reentered)
 			if cause != nil {
@@ -564,7 +578,7 @@ func (vs *voiceSession) statePump(c *mumble.Client, l *link, name string, channe
 				return
 			}
 			channel, reentered = id, true
-			in, _ = c.Channel(id)
+			in = vs.instance.Load()
 			vs.channel.Store(id)
 			vs.reentering.Store(false)
 			continue

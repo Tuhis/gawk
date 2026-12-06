@@ -83,6 +83,10 @@ type Server struct {
 	// channel was created and before its ACL is set: the instant a
 	// stranger can still get in (docs/95 D12).
 	testHookTempCreated atomic.Pointer[func(channel uint32)]
+	// testHookEntered, nil in production, runs after a voice session
+	// entered and verified its private room's channel and before it
+	// starts watching that channel.
+	testHookEntered atomic.Pointer[func(channel uint32)]
 
 	wg sync.WaitGroup
 }
