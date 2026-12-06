@@ -12,7 +12,7 @@
 // a headphones icon on a circle's name chip. Your own circle is not marked
 // this way; it shows this browser's own microphone state.
 
-import type { CSSProperties, MouseEvent } from 'react';
+import { useRef, type CSSProperties, type MouseEvent } from 'react';
 import { YouChip } from '../../../ui/Chips';
 import styles from './stage.module.css';
 import voiceStyles from '../voice/voice.module.css';
@@ -61,6 +61,12 @@ export function Face({ person, kind, speaking, screen = false, video, onMenu, st
   const listening = !self && (person.voice?.listening ?? false);
   const muted = self ? self.micOff : (person.voice?.muted ?? false) && !listening;
 
+  // What pressed the face last: a click from a mouse's left button does not
+  // open the menu (owner, 2026-12-06: an edge-to-edge tile made every click
+  // on the stage open someone's volume). The menu is a context menu
+  // (docs/93 §5.6): the right button, a long press, or Enter and Space.
+  const pressedBy = useRef<string | null>(null);
+
   const openAt = (e: MouseEvent<HTMLElement>) => {
     if (!onMenu) return;
     e.preventDefault();
@@ -107,7 +113,27 @@ export function Face({ person, kind, speaking, screen = false, video, onMenu, st
           className={styles.picture}
           aria-haspopup="menu"
           aria-label={person.name}
-          onClick={openAt}
+          onPointerDown={(e) => {
+            pressedBy.current = e.pointerType || null;
+          }}
+          onClick={(e) => {
+            const by = pressedBy.current;
+            pressedBy.current = null;
+            // Enter and Space: a click no pointer made. Decided by detail
+            // alone: a right click, a long press or a drag leaves a press
+            // recorded with no click after it to clear it.
+            const keyboard = e.detail === 0;
+            // A touch screen has no right button, so a tap opens it, except
+            // on a tile: that fills the stage, and a tap there is a tap on
+            // the stage (a long press still opens it).
+            const touchTap = (by === 'touch' || by === 'pen') && kind !== 'tile';
+            if (keyboard || touchTap) {
+              openAt(e);
+              return;
+            }
+            // Not a click on what the face sits on (a stream's tile) either.
+            e.stopPropagation();
+          }}
           // On a thumbnail the face sits inside the thumbnail's own button,
           // whose Enter and Space focus the stream: they are this button's.
           onKeyDown={(e) => {
