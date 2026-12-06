@@ -43,7 +43,7 @@ final class CallUITests: XCTestCase {
         // Cam's face plays once its viewer is live.
         XCTAssertTrue(labelled("Cam’s camera").waitForExistence(timeout: UIWait.media), "Cam's face")
         // Its picture: the face's viewer dials once the view ticket is in.
-        sleep(8)
+        sleep(6)
         shot("call-stage", app)
 
         element("call.join").tap()
@@ -95,9 +95,5 @@ final class CallUITests: XCTestCase {
         XCTAssertTrue(labelled("Cam’s camera").waitForExistence(timeout: UIWait.media))
         sleep(3)
         shot("call-faces", app)
-        XCUIDevice.shared.orientation = .landscapeLeft
-        sleep(2)
-        shot("call-faces-landscape", app)
-        XCUIDevice.shared.orientation = .portrait
     }
 }

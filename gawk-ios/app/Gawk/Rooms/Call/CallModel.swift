@@ -82,6 +82,8 @@ final class CallModel {
     @ObservationIgnored private(set) var capture: CameraCapture?
     @ObservationIgnored private var poll: Task<Void, Never>?
     @ObservationIgnored private var viewTicket: String?
+    /// The faces on screen, kept for when the ticket they wait on arrives.
+    @ObservationIgnored private var wantedFaces: Set<String> = []
     /// Builds a face's viewer options from its broadcast and ticket.
     @ObservationIgnored var faceOptions: ((_ id: String, _ ticket: String) -> ViewerOptions)?
 
@@ -301,6 +303,7 @@ final class CallModel {
 
     /// Subscribes the faces on screen and drops the rest (docs/93 D11).
     func showFaces(_ ids: Set<String>) {
+        wantedFaces = ids
         watcher?.cameraSetFacesWanted(wanted: !ids.isEmpty)
         for (id, engine) in faceEngines where !ids.contains(id) {
             engine.stop()
@@ -333,13 +336,13 @@ final class CallModel {
     /// redials every face.
     func viewTicketChanged(_ hex: String, freshSession: Bool) {
         viewTicket = hex
-        let ids = Set(faceEngines.keys)
         if freshSession {
             faceEngines.values.forEach { $0.stop() }
             faceEngines = [:]
             faceStates = [:]
         }
-        showFaces(ids)
+        // Every face on screen, those that waited for this ticket included.
+        showFaces(wantedFaces)
     }
 
     func stop() {
