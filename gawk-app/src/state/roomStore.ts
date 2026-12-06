@@ -75,6 +75,11 @@ export interface RoomStoreState {
   voiceRoster: VoiceRosterEntry[] | null;
   // The roster's Available flag: the bridge watches the channel right now.
   voiceAvailable: boolean;
+  // R91 (docs/95 D13, D14): the room's Mumble channel was read back as
+  // locked by every voice session in it, from the last VoicePrivacy event.
+  // False until one says so, and false again with every RoomState: the
+  // relay sends the event after each one, in rooms that asked for the lock.
+  voicePrivate: boolean;
   // R89 (docs/93 D2, D4): the room's cameras and who owns each stream, from
   // the last CameraRosterUpdated (a snapshot, replaced whole, never merged).
   // Null until one arrives; dropped with a RoomState that does not carry
@@ -192,6 +197,7 @@ const INITIAL = {
   lastRemoval: null,
   voiceRoster: null as VoiceRosterEntry[] | null,
   voiceAvailable: false,
+  voicePrivate: false,
   cameraRoster: null as RoomCamera[] | null,
   streamOwners: [] as RoomStreamOwner[],
 };
@@ -213,6 +219,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       snapshot,
       status: 'joined',
       retryNote: null,
+      voicePrivate: false,
       ...(roomHasVoice(snapshot) ? {} : { voiceRoster: null, voiceAvailable: false }),
       ...(roomHasCameras(snapshot) ? {} : { cameraRoster: null, streamOwners: [] }),
     })),
