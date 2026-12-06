@@ -111,6 +111,9 @@ interface Props {
   // how many places that has. Null until the stage is measured (the Focus
   // column meanwhile); absent in every other layout.
   screens?: ScreenFacesPlan | null;
+  // What else no dragged face is placed on: the big screen's own sharer's
+  // face (docs/95 OD19).
+  avoid?: readonly Rect[];
 }
 
 // Every face sits in one of these, in every shape, so a face that is dragged
@@ -153,6 +156,7 @@ export function StagePeople({
   onMenu,
   onMore,
   screens,
+  avoid,
 }: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -213,6 +217,7 @@ export function StagePeople({
     // planned is rebuilt every render; its content is plannedKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusGeom, plannedKey]);
+  const avoidKey = (avoid ?? []).map((r) => `${r.x},${r.y},${r.w}`).join('|');
   const spotsKey = wanted.map((s) => `${s.name}:${s.x}:${s.y}`).join('|');
   const resolved = useMemo(
     () =>
@@ -220,11 +225,11 @@ export function StagePeople({
         wanted.map((s) => ({ key: s.name, spot: s })),
         geometry.box,
         geometry.area,
-        [geometry.column, geometry.thumbs, geometry.self].filter((r): r is Rect => r !== null),
+        [geometry.column, geometry.thumbs, geometry.self, ...(avoid ?? [])].filter((r): r is Rect => r !== null),
       ),
-    // wanted is rebuilt every render; its content is spotsKey.
+    // wanted and avoid are rebuilt every render; their content is the keys.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [spotsKey, geometry],
+    [spotsKey, geometry, avoidKey],
   );
   // A face with no room left on the stage stands in the column for now.
   const placed: { face: ColumnFace; box: Rect }[] = [];

@@ -3,8 +3,9 @@
 // when nobody rides the stream: a streamer with no camera has no bubble
 // there, their name chip is enough.
 //
-// On a tile (CM10) the face grows with the tile (D27), starts in the bottom
-// left and can be dragged anywhere on that tile, never off it (D29): the tile
+// On a tile, and on the big screen (docs/95 OD19), the face grows with the
+// screen (D27), starts in the top right of the picture and can be dragged
+// anywhere on that screen, never off it (D29): the tile
 // is the only place that person's face goes. Where it was let go is
 // remembered per room, by nickname. A thumbnail's face stays in its corner.
 //
@@ -31,8 +32,11 @@ interface Options {
   self?: { person: StagePerson; micOff: boolean } | null;
 }
 
-// Where a tile's face starts: the bottom left. A thumbnail's: the top right.
-const TILE_FACE_HOME: Spot = { x: 0, y: 1 };
+// Where a face starts on its screen, big, one of several or a thumbnail: the
+// top right of the picture (docs/95 OD19; it was the bottom left on a tile).
+// The left edge is the floating circles', the top left the screen's label,
+// the bottom the call bar's.
+const TILE_FACE_HOME: Spot = { x: 1, y: 0 };
 const THUMB_FACE_HOME: Spot = { x: 1, y: 0 };
 
 export function tileFace(
@@ -48,6 +52,7 @@ export function tileFace(
     return (
       <TileFaceSpot
         spot={stored ?? TILE_FACE_HOME}
+        home={!stored}
         size={sizePx !== undefined ? `${sizePx}px` : tileFaceCss()}
         movable={movable}
         onSpot={(spot) => call.setSpot('tile', self.person, spot)}
@@ -72,6 +77,7 @@ export function tileFace(
   return (
     <TileFaceSpot
       spot={stored ?? (thumbnail ? THUMB_FACE_HOME : TILE_FACE_HOME)}
+      home={!stored && !thumbnail}
       size={sizePx !== undefined ? `${sizePx}px` : thumbnail ? `${THUMB_FACE_PX}px` : tileFaceCss()}
       movable={movable}
       onSpot={(spot) => call.setSpot('tile', person, spot)}

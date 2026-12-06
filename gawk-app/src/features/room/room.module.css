@@ -1735,6 +1735,38 @@
   top: calc(var(--edge-top, var(--chrome-top)) + 10px);
 }
 
+/* docs/95 OD19: a big screen carries its sharer's face too. The screen is
+   the whole stage there and its picture may be letterboxed in it, so the
+   area is the picture's rectangle (--ar is the frame's height / width, as
+   for the label above), less the header and footer bands where the picture
+   reaches them: the header fades and the face does not, and nothing may
+   move when it does, so the offset is permanent. Beside the thumbnails
+   (--face-right), and under the label where that is on the right
+   (--face-drop). */
+.root[data-call='true'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileFace {
+  --lb-x: max(0px, (100cqw - 100cqh / var(--ar, 0.5625)) / 2);
+  --lb-y: max(0px, (100cqh - 100cqw * var(--ar, 0.5625)) / 2);
+  left: calc(var(--lb-x) + 10px);
+  right: max(calc(var(--lb-x) + 10px), var(--face-right, 0px));
+  top: calc(max(var(--lb-y), var(--chrome-top)) + 10px + var(--face-drop, 0px));
+  bottom: calc(max(var(--lb-y), var(--chrome-bottom)) + 10px);
+}
+
+.root[data-call='true'][data-thumbs='right'] {
+  --face-right: calc(1rem + var(--strip-w) + 12px);
+}
+
+.root[data-call='true'][data-faces-side='right'] {
+  --face-drop: 2.5rem;
+}
+
+/* A phone's one screen under the header (CL13) is a box of its own: no band
+   of the room's chrome reaches into it. */
+.root[data-call='true'][data-phone-page='screens'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileFace {
+  top: calc(var(--lb-y) + 10px);
+  bottom: calc(var(--lb-y) + 10px);
+}
+
 /* …and on the corner of their thumbnail in Focus. */
 .tile[data-variant='small'] .tileFace {
   inset: 4px;

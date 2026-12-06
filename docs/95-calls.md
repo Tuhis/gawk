@@ -79,6 +79,7 @@ A call is not a new object. It is a dynamic room with cameras and voice
 | OD16 | The lobby and the after-call screen ("5 people are still there") both need to see who is in a room without joining it. The relay had no such peek; joining was the only way to get the roster. | **"Let's add support for such"** (2026-12-06). A peek: a session that is shown who is in a room and is not in it (D17, §5.9). This closes OD-B. |
 | OD17 | Several screens, all shown, on a desktop: where do the faces go? | **Fit over the whole stage, and the faces as circles** (2026-12-06, after CL13's first pass was seen): "we should use the 'fill' logic when more than one screen is being shared (and none is focused). That'd work best with circles." The row of tiles under the screens, built that morning from board S1, squeezed the screens and left black bands beside them (four 16:9 screens at 1280×800 were 494 px wide with 145 px free on either side). A phone keeps CL13's one screen with tabs and tiles below. |
 | OD18 | Where is your own preview while you share a screen? | **On your own screen, and never twice** (2026-12-06): "When the user themself is sharing, the preview should go to their screen and they shouldn't ever see themselves twice." This revises OD5 and canvas rule 9 for the sharer (D9). |
+| OD19 | Where on a screen does its sharer's face go? | **Always the top right corner of their video** (2026-12-06): "To avoid overlaps, prob. it is clearest if users' cameras go always to their video's top-right corner?" The left edge is where the floating circles stand, the top left has the screen's label chips and the bottom has the call bar. "Always" includes a screen shown big: its sharer's face rides it instead of standing in the left column. This revises docs/93 D15 and D29's starting place (the bottom left of a tile) and CL14's rule for your own big screen. |
 
 What changed after the boards were drawn, and is therefore not as the
 canvas shows it:
@@ -93,6 +94,10 @@ canvas shows it:
   beside them, not a row of tiles under them.
 - The lobby has no microphone and camera toggles on its preview, and no
   "By joining you accept the Terms of use" line (§12, CL9).
+- With one screen shown (boards 6 and 7), the sharer is not in the left
+  column with everyone else: their face is in the top right of their
+  screen (OD19). On every screen the face is top right, where board S1
+  draws it bottom right.
 - While you share, your own preview is on your own screen where that
   screen is a tile (OD18, D9). Board 9 ("When you are the one sharing")
   draws something the app does not have: the stage keeps the faces, your
@@ -117,7 +122,7 @@ canvas shows it:
 | D6 | **In a room with cameras and voice, joining the room joins voice, listen-only.** One attempt per room join, after the first room state. If voice is unavailable the bar shows "Join voice", which now joins directly instead of opening the panel. | OD4. Listen-only never calls `getUserMedia` (docs/80), so there is no prompt. |
 | D7 | **Unmute from listening restarts the voice session with a microphone.** The call bar shows a green "Unmute" while listening; it leaves voice and joins again with capture, unmuted. If capture fails (refused, no device) the app joins listen-only again and shows one line above the bar. The last state is remembered on the device (`gawk:call-mic`); on the next join, `on` plus a browser permission already `granted` joins with the microphone at once. | Listen-only is fixed at the voice hello on the bridge, and no capture or encoder exists in that session, so there is nothing to upgrade in place. The restart costs a fraction of a second once per call. |
 | D8 | **The stage arranges itself in a room with cameras.** No stream: the others' faces as edge-to-edge tiles. One stream shown: Focus, faces as circles. Two or more: the person's choice between All screens (today's Fit over the whole stage, the people who are not sharing as circles where the screens leave room) and One big (Focus), All by default; clicking a stream makes it big. On a phone held upright, two or more screens are one page: one screen at a time under the header, tabs to switch, the faces below. *Revised twice on 2026-12-06. CL6 put the faces in Fit's side gutter and a phone kept its two pages. CL13 first made the faces a row of tiles under the screens, as board S1 draws; the owner withdrew that the same day (OD17): the row squeezed the screens and left black bands beside them.* The Grid · Fit · Focus segment is not rendered; the two-way segment is, only with two or more streams. | OD3, OD8, OD17. This is docs/93's layout model with the choice of mode taken away where there is nothing to choose. |
-| D9 | **You are on the stage once. You are never in the tiles or the column; you are one circle in the bottom-right corner**, above the call bar, with your name chip reading "You" and your microphone state, **except while a screen you share is a tile of its own on your stage: then that one circle rides your screen**, where a sharer's face rides theirs, and the corner has none (§5.5). *Revised 2026-12-06 (OD18): it read "never … on your own stream tile; … always the corner".* **No face is drawn larger for speaking** in any layout; the speaker's outline and name turn green. *Revises docs/93 D27*: the speaker sizes (15 % of the stage, 136–184 px) are gone and every Focus circle uses the bubble size. | OD5, OD6, OD18. One place to check how you look and whether you are muted. A column that reflows every time the speaker changes moves faces over whatever is being read. |
+| D9 | **You are on the stage once. You are never in the tiles or the column; you are one circle in the bottom-right corner**, above the call bar, with your name chip reading "You" and your microphone state, **except while a screen you share is on your stage as one of several or as the big one: then that one circle rides your screen**, where a sharer's face rides theirs (its top right, OD19), and the corner has none (§5.5). *Revised 2026-12-06 (OD18): it read "never … on your own stream tile; … always the corner". Revised again the same day (OD19): your own big screen carries it too.* **No face is drawn larger for speaking** in any layout; the speaker's outline and name turn green. *Revises docs/93 D27*: the speaker sizes (15 % of the stage, 136–184 px) are gone and every Focus circle uses the bubble size. | OD5, OD6, OD18. One place to check how you look and whether you are muted. A column that reflows every time the speaker changes moves faces over whatever is being read. |
 | D10 | **The call bar**: Unmute or the microphone toggle with its settings arrow, Camera with its arrow, Share screen with its arrow, Deafen, then Leave. It fades with the rest of the chrome (OD7). *Revises docs/93 D17*, which had no Leave and never faded. The footer's own Leave is not rendered in a room with cameras. | OD10, OD11. With your microphone mark on your own circle, the bar is no longer the only sign that the microphone is live. |
 | D11 | **"Share from the desktop app" opens the desktop link and stays in the call.** It does not hop to `#/broadcast`. | The hop unmounts the room view and ends voice and the camera (docs/93 D18's reason). The desktop app joins the room with the link's own room and name. |
 | D12 | **A call's temporary Mumble channel is locked by whoever creates it, before any audio goes there.** Right after creating the channel the bridge's connection sets the channel's own ACL (deny `@all` Enter, Traverse, Speak, Whisper, TextMessage and Listen; grant the access-token group those plus Write and Move) and reads it back. A connection that joins an existing channel reads the ACL back and reports what it found. Whoever entered, or started listening, before the ACL stays; the room's voice roster names them, the listener included (OD14). *Revised 2026-12-06: the first version removed and recreated such a channel, at most twice.* | OD12, OD14, CL0 (§10). The creator of a temporary channel has Write on it, so this needs neither Ice nor the operator. A stranger who entered or started listening before the ACL keeps hearing; the owner chose to show them over removing the channel. |
@@ -418,21 +423,61 @@ the previous one. Only the screen that shows has a tile and a media
 session. One screen on a phone, and a phone on its side, keep the two
 pages of docs/93 CM6.
 
-**Your own preview while you share (CL14, OD18).** One rule: your preview
+**A sharer's face on their own screen (CL15, OD19, 2026-12-06).** It
+starts in the top right corner of the screen's picture, 10 px in, on a
+screen that is one of several and on a screen shown big; it was the bottom
+left of a tile, and a big screen's sharer stood in the left column with a
+screen icon. Yours and the others' alike. The size (72 to 144 px, a fifth
+of the screen's shorter side), the drag anywhere on that screen, the
+speaking outline and "Back to the corner" are as they were. A thumbnail
+keeps its small face in its own top right corner. The px rule is
+`sharerFaceBox` in `stage/screenFaces.ts`; the stylesheet has the same
+rule (`.tileFace`, `.tileSpot`).
+
+- **The picture, not the cell.** A Fit tile is its picture. A big screen
+  is the whole stage with the picture letterboxed in it, and the face's
+  area is the picture's rectangle (from the frame's own shape).
+- **The header.** A face on a picture that starts in the header's band
+  (4.5rem) stands 10 px below the band, always: the header fades, the face
+  does not, and the offset does not follow the fade. The People button in
+  the stage's top right corner is inside that band.
+- **The thumbnails** hold the stage's top right corner beside a big
+  screen: its face stands 12 px to their left. With the faces kept on the
+  right the thumbnails are on the left and the big screen's label is on
+  the right: the face stands 2.5rem lower, under the label.
+- **A narrow screen.** Where the screen's face area is under 350 px wide
+  the label chips (top left) and the face would touch: the face stands
+  40 px lower, under the label. The label is not truncated.
+- **A face someone dragged** stays where they left it: only faces nobody
+  moved are stored nowhere, so only they follow the new starting place.
+- **The floating circles** (CL13) keep off the sharers' faces where those
+  now are. On the left edge that leaves only the label chips to keep off,
+  so the give-up of labels happens in fewer stages (a 900×700 stage with
+  four screens holds its circles without it); it is kept for the stages
+  that still need it. No dragged circle is placed on a big screen's face.
+- **Docked** ("Move faces to the side", all screens only): the sharers'
+  faces stand with the other circles, yours in the corner.
+- **A phone.** One screen filling the window carries its sharer's face in
+  the picture's top right (60 px); the tabs page carries only your own
+  preview there, on your tab, since the other sharers are tiles below.
+
+**Your own preview while you share (CL14, OD18; the place and the big
+screen revised by OD19).** One rule: your preview
 rides your own screen wherever that screen is a tile of its own on your
-stage, and is the corner circle everywhere else. `useCallStage` says which
+stage or the big one, and is the corner circle everywhere else. `useCallStage` says which
 (`selfStream`), the room view draws one or the other, never both.
 
 | Your stage | Your preview |
 |---|---|
 | Not sharing, any layout | The corner circle |
-| All screens, your screen one of them | On your screen: the place (bottom left), size (72 to 144 px with the tile) and drag of any sharer's face, remembered the same way |
+| All screens, your screen one of them | On your screen: the place (top right), size (72 to 144 px with the tile) and drag of any sharer's face, remembered the same way |
 | All screens, faces docked ("Move faces to the side") | The corner circle. Not in the column: you are never there |
-| One big, your screen big; or you are the only sharer | The corner circle. Your screen is the whole window, so the corner is on it, and no sharer's face rides a full-window screen (the others' is in the column) |
+| One big, your screen big; or you are the only sharer | On your screen, top right of its picture, beside the thumbnails when there are any (OD19; CL14 had the corner circle here) |
 | One big, someone else's big, yours a thumbnail | The corner circle |
 | Your screen not shown (What to show) | The corner circle |
-| Phone held upright, several screens, your tab | On your screen, bottom left, 60 px, not dragged |
-| Phone, another's tab; phone with one screen; phone on its side | The corner circle |
+| Phone held upright, several screens, your tab | On your screen, top right, 60 px, not dragged |
+| Phone with one screen of yours, on its page (also a phone on its side) | On your screen, top right, 60 px. On the people page: the corner circle |
+| Phone, another's tab | The corner circle |
 
 - On your screen it is drawn as the corner circle is: your camera or your
   initial, the "You" chip, your microphone's state, the green outline
@@ -801,10 +846,11 @@ The words are in `lobby/lobbyCopy.ts`, pinned by its test.
 | **CL12** | App: a QR code of the call link on the invite card. A first-party encoder (`lib/qr.ts`: byte mode, level M, versions 1 to 40, Reed–Solomon, the eight masks and their penalty score) and an SVG component (`ui/QrCode.tsx`) | Done 2026-12-06 (§12). For 22 texts over versions 1 to 11, 14, 21, 27, 32 and 40 the whole symbol equals an independent encoder's with the mask forced the same, for all eight masks on five of them, and the mask it picks itself is the reference's; the byte capacity of versions 1 to 10 is the standard's and a text one byte over takes the next version, for every version; a text past version 40, or past the given largest version, gives null; the component draws one path inside a four-module quiet zone, black on white whatever the theme, every module a whole number of pixels, with `role="img"` and the name "QR code for the call link", and draws nothing for a text past version 10; on the card the code holds exactly the string Copy link writes to the clipboard, on the default relay and with `?relay=`; at phone width the card has no code |
 | **CL13** | App: several screens all shown. Fit over the whole stage with the faces as circles where the screens leave room (`stage/screenFaces.ts`, OD17), and a phone's one-screen-at-a-time page (`stage/phoneScreens.ts`). *Revised 2026-12-06: the row of tiles under the screens was built and withdrawn the same day* | Done 2026-12-06 (§12). For two, three and four 16:9 screens, two of different shapes and three of mixed shapes, with 1 to 8 people, at 1280×800, 1920×1080, 900×700 and 940×800: every circle is on the stage between the header's band and the bar's, off your own circle and off every other; where the stage has a band it covers no screen; over video it is off every sharer's face and label while everyone has a place. Two screens at 1280×800 give a column centred in the left band, and in the right band above your circle when the faces are kept right; screens with room above give a row under the header; with room only under them, a row short of your circle; four screens at 1920×1080 give the Focus column's edge with every label and sharer's face kept off; three screens at 1920×1080 fill the free corners first; a crowded stage gives up labels before a place. In the room view at 1280×800: the screens reach the top and bottom edges, no gutter, the faces are draggable bubbles in the band, your circle is not among them, nothing moves when someone speaks or the controls fade, a dragged circle is remembered and "Back to the column" returns it, everyone sharing leaves no other circle, "+N" and speaker promotion follow the plan's places. On a phone at 390×844: one tile in a 390×219 box under the header, a tab per screen, a tab and a swipe change the screen, the faces under the tabs with "+N", one screen and a phone on its side unchanged. A room without cameras is unchanged (its tests untouched) |
 | **CL14** | App: your own preview goes to your own screen, and you are on the stage once (OD18, D9, §5.5) | Done 2026-12-06 (§12). Exactly one element is your preview (`data-self`), and you are no other face, in: not sharing with no screen, one big and all screens; sharing with all screens (on your tile, no corner circle, the same spot, size and drag as another sharer's face, the "You" chip and the muted mark, no menu); one big with your screen big, and with another's big (the corner); docked (the corner, not the column) and undocked again; the only sharer; your screen not shown; after you stop sharing and after you start; a phone's screens page on your tab (on the screen) and another's (the corner); a phone with one screen, on both pages. It does not fade or move when the controls fade or someone speaks. With four screens filling the stage no circle of the column reaches into the corner of your screen where your preview starts |
+| **CL15** | App: a sharer's face starts in the top right of their screen's picture, on a big screen too (OD19, §5.5). *Revises CL14 for your own big screen* | Done 2026-12-06 (§12). `sharerFaceBox`: the top right of the picture 10 px in; below the header's band on a picture that starts in it; 40 px lower on a face area under 350 px, and the label and the face never touch from 200 to 709 px; beside the thumbnails and under a right-hand label on a big screen; on the letterboxed picture, not the cell. `placeFaces`: in Focus the big stream carries its sharer's face and nobody stands in the column with a screen icon; a sharer with two streams rides the big one. In the room view: a tile's and a big screen's face start at spot (1, 0) with the tile face's size and drag; the root says when thumbnails hold the right; "Back to the corner" returns a dragged face to the top right; your preview rides your big screen and your only screen, and is the corner circle on a thumbnail, docked, not shown and on a phone's people page; exactly one `data-self` element in each; a dragged circle lands on neither the thumbnails nor the big screen's face; the stylesheet has the px rule's numbers and no rule ties the face to the fade |
 
 Order: CL1 and CL2 are independent. CL3 needs both. CL4 needs CL1. CL5
 needs CL3 for the notice only. CL6 to CL8 need nothing from the relay. CL11 needs CL3's event path and
-CL5's listen-only join. CL12 needs CL4's card only. CL14 needs CL13. CL13 needs CL6 and
+CL5's listen-only join. CL12 needs CL4's card only. CL15 needs CL14. CL14 needs CL13. CL13 needs CL6 and
 CL11's tag.
 
 ---
@@ -1001,8 +1047,9 @@ the canvas or from what one would expect:
   the stage.
 - **The circles' size** is the one-big size (84 to 112 px with the
   stage's height); the gutter's was a fixed 84 px.
-- **A sharer's face is in the bottom left of their screen**, where
-  docs/93 put it. Board S1 draws it bottom right.
+- **A sharer's face is in the top right of their screen** (OD19, CL15;
+  CL13 left it in the bottom left, where docs/93 put it). Board S1 draws
+  it bottom right.
 - **A phone**: "+N" is its own tile where board S3 draws a tag; the tabs
   carry the stream's label ("bob"), as its tile does; there is no
   fullscreen button on the screen (double tap and ⋮ have it); and one
@@ -1056,6 +1103,46 @@ on your tab and on the other's; four sharers at 1280×800 and 1920×1080,
 shown and faded; and after Stop sharing. Not checked: Firefox, Safari, a
 real phone, dragging the preview in a browser (component test only), a
 share from the desktop app under the same participant.
+
+**CL15 (2026-12-06)**, a sharer's face in the top right of their screen
+(OD19, §5.5). It revises CL14's notes above: your preview rides your own
+screen when it is big or the only one, and other circles keep off the top
+right of your screen, not the bottom left.
+
+- **One screen is not boards 6 and 7**: the sharer is on their screen,
+  not in the left column.
+- **A big screen's face is large**: the tile face's rule gives 128 to
+  144 px on a full-window picture, where the column's circles are 84 to
+  112 px.
+- **A narrow screen moves the face, not the label** (under 350 px of face
+  area: 40 px lower).
+- **Faces kept on the right, one big**: the column is on the right edge
+  and the big screen's face is top right, under the label. A long column
+  there can reach the face; not checked in a browser.
+- **A sharer's face that was dragged keeps its place**, by its stored
+  fractions of the screen, also when that screen becomes the big one.
+- **A phone's tabs page shows no other sharer's face on the screen**:
+  they are tiles below, and a second face would show them twice.
+
+Checked in headless Chromium against a real relay, bridge and murmur 1.6
+(observer mode), from a sharer's own browser and from a non-sharer's,
+with a count of the `data-self` elements each time (always one): the
+only sharer (big) at 1280×800 and 1920×1080, shown and faded; two sharers
+with all screens at 1280×800 and 1920×1080, shown and faded, and beside
+the People panel; one big with another's screen and with your own, shown
+and faded; docked; a phone at 390×844 on your tab and on another's;
+three screens; four sharers with two people who do not share at
+1280×800, 1920×1080, 900×700 and on a phone. Measured in each: every
+face on a screen is in that screen's top right quarter; no circle is on
+another, under the header's controls, the call bar or the footer's
+controls, on a thumbnail or on a tab; no sharer's face is on a label
+chip, and in this run no floating circle was either (the give-up of
+§5.5 was never needed, docked and at 900×700 included); and no face
+fades or moves with the controls. Not
+checked: Firefox, Safari, a real phone, a stream that is not 16:9 (so a
+letterboxed big picture and a screen under 350 px are unit and
+stylesheet tests only), the faces kept on the right, dragging in a
+browser.
 
 **CL9 (2026-12-06)**, looking at a room, the lobby and the after-call
 screen, where the code differs from the canvas or from what one would

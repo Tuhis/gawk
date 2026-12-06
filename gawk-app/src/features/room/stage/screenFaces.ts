@@ -179,10 +179,41 @@ export function labelBox(screen: Rect, topBand: number): Rect {
   return { x: screen.x + LABEL_INSET_PX, y: Math.max(screen.y + LABEL_INSET_PX, topBand), w: Math.min(LABEL_WIDTH_PX, screen.w - 2 * LABEL_INSET_PX), h: LABEL_HEIGHT_PX };
 }
 
-// A sharer's own face where it starts, the bottom left of its screen's face
-// area (room.module.css' .tileFace: the screen less 10px, and less the
-// bottom band where the screen reaches it).
-export function sharerFaceBox(screen: Rect, facePx: number, stageHeight: number, bottomBand: number): Rect {
-  const bottom = Math.min(screen.y + screen.h, stageHeight - bottomBand) - LABEL_INSET_PX;
-  return { x: screen.x + LABEL_INSET_PX, y: bottom - facePx, w: facePx, h: facePx };
+// ---- A sharer's face on their own screen (docs/95 OD19) ----------------------
+
+// The picture of a stream of that shape (width / height) in a cell: as large
+// as the cell holds, centred. A Fit tile is its picture; a big screen and a
+// phone's one screen may be letterboxed.
+export function pictureRect(cell: Rect, aspect: number): Rect {
+  if (!(aspect > 0) || !(cell.w > 0) || !(cell.h > 0)) return cell;
+  const w = Math.min(cell.w, cell.h * aspect);
+  const h = w / aspect;
+  return { x: cell.x + (cell.w - w) / 2, y: cell.y + (cell.h - h) / 2, w, h };
+}
+
+// A face area narrower than this has no room for the label chips and the
+// face side by side: the face stands this far lower, under the label.
+export const FACE_NARROW_PX = 350;
+export const FACE_DROP_PX = 40;
+
+export interface SharerFaceOptions {
+  // The header's band: a face on a picture that starts under it stands below
+  // it, always (the header fades, the face does not, and nothing moves).
+  topBand: number;
+  // The face's right edge goes no further right than this (the big screen's
+  // thumbnails). Absent: the picture's own edge.
+  right?: number;
+  // The label is on the right too (the big screen, faces kept right): the
+  // face stands under it.
+  drop?: boolean;
+}
+
+// Where a sharer's face starts: the top right of its screen's picture, 10 px
+// in (room.module.css' .tileFace and stage.module.css' .tileSpot are the
+// same rule in CSS).
+export function sharerFaceBox(picture: Rect, facePx: number, opts: SharerFaceOptions): Rect {
+  const narrow = picture.w - 2 * LABEL_INSET_PX < FACE_NARROW_PX;
+  const right = Math.min(picture.x + picture.w - LABEL_INSET_PX, opts.right ?? Number.POSITIVE_INFINITY);
+  const top = Math.max(picture.y, opts.topBand) + LABEL_INSET_PX + (narrow || opts.drop ? FACE_DROP_PX : 0);
+  return { x: right - facePx, y: top, w: facePx, h: facePx };
 }

@@ -180,17 +180,20 @@ describe('where each face goes (§5.5)', () => {
     expect(all.onStream.get('CCCCCC')!.name).toBe('Elli');
   });
 
-  it('Focus: the left column holds the focused stream’s owner with a screen icon and everyone not streaming', () => {
+  // docs/95 OD19: was "the left column holds the focused stream's owner
+  // with a screen icon".
+  it('Focus: the left column holds everyone not streaming, and nobody with a screen icon', () => {
     const placed = placeFaces(people(), { layout: 'focus', shownIds: ALL, focusedId: 'AAAAAA', docked: false });
-    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Vera']);
-    expect(placed.column.find((f) => f.person.name === 'Mika')!.screen).toBe(true);
-    expect(placed.column.filter((f) => f.screen)).toHaveLength(1);
+    expect(names(placed.column)).toEqual(['Aino', 'Vera']);
+    expect(placed.column.some((f) => f.screen)).toBe(false);
   });
 
-  it('Focus: each other stream’s thumbnail carries its streamer’s face', () => {
+  it('Focus: the big stream carries its streamer’s face, and each thumbnail its own', () => {
     const placed = placeFaces(people(), { layout: 'focus', shownIds: ALL, focusedId: 'AAAAAA', docked: false });
-    expect([...placed.onStream.keys()]).toEqual(['CCCCCC']);
-    expect(placed.onStream.get('CCCCCC')!.name).toBe('Elli');
+    expect([...placed.onStream].map(([id, p]) => [id, p.name])).toEqual([
+      ['AAAAAA', 'Mika'],
+      ['CCCCCC', 'Elli'],
+    ]);
   });
 
   it('Grid and Fit: each streamer’s face sits on their own tile, everyone else in the gutter', () => {
@@ -272,8 +275,11 @@ describe('where each face goes (§5.5)', () => {
     const grid = placeFaces(two, { layout: 'all', shownIds: ALL, focusedId: null, docked: false });
     expect([...grid.onStream.keys()]).toEqual(['AAAAAA']);
     const focus = placeFaces(two, { layout: 'focus', shownIds: ALL, focusedId: 'BBBBBB', docked: false });
-    expect(focus.onStream.size).toBe(0);
-    expect(focus.column.find((f) => f.person.name === 'Mika')!.screen).toBe(true);
+    expect([...focus.onStream].map(([id, p]) => [id, p.name])).toEqual([['BBBBBB', 'Mika']]);
+    expect(focus.column.some((f) => f.person.name === 'Mika')).toBe(false);
+    // …and their first when neither is the big one.
+    const other = placeFaces(two, { layout: 'focus', shownIds: ALL, focusedId: 'CCCCCC', docked: false });
+    expect(other.onStream.get('AAAAAA')?.name).toBe('Mika');
   });
 
   it('someone who is only watching never reserves the gutter', () => {

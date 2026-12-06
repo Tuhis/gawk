@@ -149,7 +149,7 @@ import { FaceMenu } from './stage/FaceMenu';
 import { PageDots, PhonePeoplePage, PhoneScreenTabs, PhoneSpeaker } from './stage/PhoneCall';
 import { usePageSwipe, usePhoneCall } from './stage/phonePages';
 import { PHONE_SCREENS_GAP_PX, phoneScreensLayout, stepScreen } from './stage/phoneScreens';
-import { labelBox, screenFacesPlan, sharerFaceBox } from './stage/screenFaces';
+import { labelBox, pictureRect, screenFacesPlan, sharerFaceBox } from './stage/screenFaces';
 import { SelfFace } from './stage/SelfFace';
 import { StagePeople } from './stage/StagePeople';
 import {
@@ -749,11 +749,13 @@ export function RoomView({
   // all screens (not docked), and a phone's one screen under the header.
   // Everywhere else — your screen fills the window, is a thumbnail, is not
   // shown, or the faces are docked — it is the corner circle.
+  // OD19: that includes your screen when it is the big one. On a phone it is
+  // the screen that shows, while the page that shows it is up.
   const selfStreamId = !selfPerson
     ? null
     : !phone
       ? call.selfStream
-      : phoneScreens && focused && call.yourStreams.includes(focused.broadcastId)
+      : (phoneScreens || phoneCall.page === 'stream') && focused && call.yourStreams.includes(focused.broadcastId)
         ? focused.broadcastId
         : null;
   const faceOn = (broadcastId: string, thumbnail: boolean): ReactNode => {
@@ -766,7 +768,7 @@ export function RoomView({
     return !phone
       ? tileFace(call, broadcastId, thumbnail, openFaceMenu)
       : phoneCall.page === 'stream'
-        ? tileFace(call, broadcastId, thumbnail, openFaceMenu, { sizePx: PHONE_THUMB_FACE_PX, plays: phoneCall.plays })
+        ? tileFace(call, broadcastId, thumbnail, openFaceMenu, { sizePx: thumbnail ? PHONE_THUMB_FACE_PX : PHONE_BUBBLE_PX, plays: phoneCall.plays })
         : undefined;
   };
   // A broadcaster's None is "preview only": their own screen full bleed, no
@@ -1405,11 +1407,25 @@ export function RoomView({
             : null,
           sharers: fit.rects.flatMap((r, i) =>
             call.placement.onStream.has(shown[i]?.attachment.broadcastId ?? '') || shown[i]?.attachment.broadcastId === selfStreamId
-              ? [sharerFaceBox(r, tileFacePx(r.w, r.h), stageSize.height, chromeBottomPx)]
+              ? [sharerFaceBox(r, tileFacePx(r.w, r.h), { topBand: COLUMN_TOP_PX })]
               : [],
           ),
           labels: fit.rects.map((r) => labelBox(r, COLUMN_TOP_PX)),
           people: call.placement.column.length,
+        })
+      : null;
+  // OD19: the big screen's own sharer's face (yours included), in the top
+  // right of its picture: no dragged circle is placed on it.
+  const bigPicture =
+    capable && !narrow && call.layout === 'focus' && focused && stageSize.width > 0
+      ? pictureRect({ x: 0, y: 0, w: stageSize.width, h: stageSize.height }, shapes[focused.broadcastId] ?? DEFAULT_ASPECT)
+      : null;
+  const bigFace =
+    bigPicture && focused && (call.placement.onStream.has(focused.broadcastId) || selfStreamId === focused.broadcastId)
+      ? sharerFaceBox(bigPicture, tileFacePx(bigPicture.w, bigPicture.h), {
+          topBand: COLUMN_TOP_PX,
+          right: shown.length > 1 && call.side === 'left' ? stageSize.width - rootFontPx() - THUMB_WIDTH_PX - 12 : undefined,
+          drop: call.side === 'right',
         })
       : null;
   const fitEdges = (i: number): TileEdges | undefined => {
@@ -1660,6 +1676,8 @@ export function RoomView({
       data-call={capable ? 'true' : undefined}
       data-bar={barLifted ? 'lifted' : undefined}
       data-faces-side={capable && call.layout === 'focus' && call.side === 'right' ? 'right' : undefined}
+      // OD19: the big screen's face stands beside the thumbnails.
+      data-thumbs={capable && !narrow && call.layout === 'focus' && shown.length > 1 && call.side === 'left' ? 'right' : undefined}
       data-phone-page={phoneCall.page ?? undefined}
       style={callStyle}
       {...pageSwipe}
@@ -1704,6 +1722,7 @@ export function RoomView({
           faces={call.placement.column}
           shape={call.layout === 'tiles' ? 'tiles' : 'bubbles'}
           screens={facesBeside ? facesPlan : undefined}
+          avoid={bigFace ? [bigFace] : undefined}
           focus={call.layout === 'focus'}
           side={call.side}
           panel={sideOpen && !narrow}

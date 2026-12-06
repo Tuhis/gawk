@@ -5,7 +5,17 @@
 import { describe, expect, it } from 'vitest';
 import { fitLayout, type Rect } from '../fitLayout';
 import { COLUMN_SIDE_PX, FACE_GAP_PX, NAME_CHIP_PX } from './faceSpots';
-import { ROW_GAP_PX, labelBox, screenFaceSlots, screenFacesPlan, sharerFaceBox, type ScreenFacesInput } from './screenFaces';
+import {
+  FACE_DROP_PX,
+  FACE_NARROW_PX,
+  ROW_GAP_PX,
+  labelBox,
+  pictureRect,
+  screenFaceSlots,
+  screenFacesPlan,
+  sharerFaceBox,
+  type ScreenFacesInput,
+} from './screenFaces';
 import {
   BUBBLE_PX,
   COLUMN_BOTTOM_PX,
@@ -40,7 +50,7 @@ function stage(width: number, height: number, aspects: number[], over: Partial<S
     bottomBand,
     side: 'left',
     self,
-    sharers: screens.map((r) => sharerFaceBox(r, tileFacePx(r.w, r.h), height, chromeBottom)),
+    sharers: screens.map((r) => sharerFaceBox(r, tileFacePx(r.w, r.h), { topBand: COLUMN_TOP_PX })),
     labels: screens.map((r) => labelBox(r, COLUMN_TOP_PX)),
     people: 2,
     ...over,
@@ -236,8 +246,44 @@ describe('what a circle over the video keeps off', () => {
     expect(labelBox({ x: 100, y: 300, w: 200, h: 300 }, 72)).toEqual({ x: 110, y: 310, w: 180, h: 32 });
   });
 
-  it('a sharer’s face starts in the bottom left of its screen, above the bottom band where the screen reaches it', () => {
-    expect(sharerFaceBox({ x: 0, y: 0, w: 960, h: 540 }, 108, 1080, 64)).toEqual({ x: 10, y: 422, w: 108, h: 108 });
-    expect(sharerFaceBox({ x: 0, y: 540, w: 960, h: 540 }, 108, 1080, 64)).toEqual({ x: 10, y: 898, w: 108, h: 108 });
+  it('a sharer’s face starts in the top right of its screen’s picture, 10 px in', () => {
+    expect(sharerFaceBox({ x: 961, y: 541, w: 958, h: 539 }, 108, { topBand: 72 })).toEqual({ x: 1919 - 10 - 108, y: 551, w: 108, h: 108 });
+  });
+
+  it('…below the header on a picture that starts under it, always', () => {
+    expect(sharerFaceBox({ x: 961, y: 0, w: 958, h: 539 }, 108, { topBand: 72 })).toEqual({ x: 1801, y: 82, w: 108, h: 108 });
+    expect(sharerFaceBox({ x: 641, y: 40, w: 639, h: 359 }, 72, { topBand: 72 }).y).toBe(82);
+  });
+
+  it('…under the label on a screen too narrow for the label and the face side by side', () => {
+    const wide = sharerFaceBox({ x: 0, y: 200, w: FACE_NARROW_PX + 20, h: 600 }, 72, { topBand: 72 });
+    const narrow = sharerFaceBox({ x: 0, y: 200, w: FACE_NARROW_PX + 19, h: 600 }, 72, { topBand: 72 });
+    expect(wide.y).toBe(210);
+    expect(narrow.y).toBe(210 + FACE_DROP_PX);
+    // The label (top left) and the face (top right) never touch.
+    for (const w of [200, 300, 369, 370, 500, 709]) {
+      const screen = { x: 100, y: 200, w, h: 600 };
+      const face = sharerFaceBox(screen, 72, { topBand: 72 });
+      expect(hit(labelBox(screen, 72), face), `${w} px`).toBe(false);
+    }
+  });
+
+  it('a big screen: the top right of its letterboxed picture, beside the thumbnails, and under the label when that is on the right', () => {
+    // A 4:3 stream big on 1280×800: its picture is 1067 px wide, centred.
+    const picture = pictureRect({ x: 0, y: 0, w: 1280, h: 800 }, 4 / 3);
+    expect([picture.x, picture.y, picture.w, picture.h].map(Math.round)).toEqual([107, 0, 1067, 800]);
+    const alone = sharerFaceBox(picture, 144, { topBand: 72 });
+    expect(Math.round(alone.x + alone.w)).toBe(1173 - 10);
+    expect(alone.y).toBe(82);
+    // Thumbnails 216 px wide, 16 px off the right edge, and 12 px of air.
+    const beside = sharerFaceBox(picture, 144, { topBand: 72, right: 1280 - 16 - 216 - 12 });
+    expect(beside.x + beside.w).toBe(1036);
+    expect(sharerFaceBox(picture, 144, { topBand: 72, drop: true }).y).toBe(82 + FACE_DROP_PX);
+    // A 21:9 stream is letterboxed above and under: the face is on the picture.
+    const wide = pictureRect({ x: 0, y: 0, w: 1280, h: 800 }, 21 / 9);
+    expect(sharerFaceBox(wide, 100, { topBand: 72 }).y).toBeCloseTo(wide.y + 10, 5);
+    expect(wide.y).toBeGreaterThan(72);
+    // Unmeasured, or no shape: the cell itself.
+    expect(pictureRect({ x: 0, y: 0, w: 0, h: 0 }, 16 / 9)).toEqual({ x: 0, y: 0, w: 0, h: 0 });
   });
 });

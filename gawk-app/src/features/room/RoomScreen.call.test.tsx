@@ -412,13 +412,20 @@ describe('§5.5 row 1: no stream', () => {
 });
 
 describe('§5.5 row 2: streams, Focus', () => {
-  it('the left column floats over the focused stream: its owner with a screen icon, and everyone not streaming', async () => {
+  // docs/95 OD19: was "its owner with a screen icon" in the column. The big
+  // screen carries its sharer's face, in the top right of its picture.
+  it('the left column floats over the focused stream: everyone not streaming; the big screen carries its sharer’s face', async () => {
     await join();
     expect(people().dataset.shape).toBe('bubbles');
-    expect(columnKeys()).toEqual(['p1', 'p2', 'm20']);
-    expect(within(people()).getAllByTestId('face').filter((f) => f.dataset.kind === 'bubble')).toHaveLength(3);
-    expect(within(faceOf('p2')!).getByLabelText('Streaming')).toBeTruthy();
-    expect(within(faceOf('p1')!).queryByLabelText('Streaming')).toBeNull();
+    expect(columnKeys()).toEqual(['p1', 'm20']);
+    expect(within(people()).getAllByTestId('face').filter((f) => f.dataset.kind === 'bubble')).toHaveLength(2);
+    expect(screen.queryByLabelText('Streaming')).toBeNull();
+    expect(faceKeys(tileOf(1))).toEqual(['p2']);
+    const big = faceOf('p2')!.parentElement!;
+    expect([big.dataset.x, big.dataset.y, big.dataset.movable]).toEqual(['1', '0', 'true']);
+    expect(big.style.getPropertyValue('--face')).toBe(tileFaceCss());
+    // Beside the thumbnails, which hold the stage's top right corner.
+    expect(tileOf(1).closest('[data-thumbs]')!.getAttribute('data-thumbs')).toBe('right');
     // The focused stream keeps the whole window: no gutter in Focus.
     expect(tileOf(1).parentElement!.dataset.gutter).toBeUndefined();
     expect(tileOf(1).dataset.variant).toBe('focus');
@@ -451,11 +458,13 @@ describe('§5.5 row 2: streams, Focus', () => {
     expect(faceKeys(tileOf(2))).toEqual([]);
     fireEvent.click(tileOf(3));
     expect(tileOf(3).dataset.variant).toBe('focus');
-    // Elli's stream is the focused one now: she stands in the column with a
-    // screen icon, and Mika's face rides his thumbnail.
-    expect(columnKeys()).toEqual(['p1', 'p5', 'm20']);
-    expect(within(faceOf('p5')!).getByLabelText('Streaming')).toBeTruthy();
+    // Elli's stream is the big one now: her face rides it, at a tile face's
+    // size, and Mika's rides his thumbnail.
+    expect(columnKeys()).toEqual(['p1', 'm20']);
+    expect(faceKeys(tileOf(3))).toEqual(['p5']);
+    expect(faceOf('p5')!.parentElement!.style.getPropertyValue('--face')).toBe(tileFaceCss());
     expect(faceKeys(tileOf(1))).toEqual(['p2']);
+    expect(faceOf('p2')!.parentElement!.dataset.movable).toBeUndefined();
   });
 
   it('the sizes are the ones the design names: 84 px bubbles, 216×122 thumbnails', async () => {
@@ -478,7 +487,7 @@ describe('§5.5 row 2: streams, Focus', () => {
     const boxes = () => ['p1', 'p2', 'm20'].map((k) => faceOf(k)!.parentElement!.style.cssText);
     const quiet = boxes();
     // Every place of the column is one size.
-    expect(new Set(['p1', 'p2', 'm20'].map((k) => faceOf(k)!.parentElement!.style.height))).toEqual(new Set(['84px']));
+    expect(new Set(['p1', 'm20'].map((k) => faceOf(k)!.parentElement!.style.height))).toEqual(new Set(['84px']));
     hears([11]);
     expect(faceOf('p1')!.dataset.speaking).toBe('true');
     expect(faceOf('p2')!.dataset.speaking).toBe('false');
@@ -611,11 +620,11 @@ describe('§5.5 row 3: streams, Grid and Fit', () => {
       expect(faceKeys(tileOf(3))).toEqual(['p5']);
       expect(faceOf('p2')!.dataset.kind).toBe('corner');
       // D27: it grows with the tile, from 72 px to at most 144 px, and starts
-      // in the bottom left.
+      // in the top right (docs/95 OD19; it was the bottom left).
       const spot = faceOf('p2')!.parentElement!;
       expect(spot.style.getPropertyValue('--face')).toBe(tileFaceCss());
       expect(tileFaceCss()).toBe('clamp(72px, 20cqmin, 144px)');
-      expect([spot.dataset.x, spot.dataset.y]).toEqual(['0', '1']);
+      expect([spot.dataset.x, spot.dataset.y, spot.dataset.home]).toEqual(['1', '0', 'true']);
       // The stage keeps the whole window: no gutter is taken off it.
       expect(tileOf(1).parentElement!.dataset.gutter).toBeUndefined();
     });
@@ -959,9 +968,17 @@ describe('§5.5 rules', () => {
       // Let go just short of the top-right corner: snapped there…
       dragTo(faceOf('p1')!.parentElement!, 1370, 90);
       expect(storedSpots()[0].spots[0]).toMatchObject({ x: 1, y: 0 });
-      // …but the thumbnails hold that corner (216 px wide from 1400 − 16), so
-      // the face takes the nearest free place, beside them.
-      expect(boxOf('p1')).toEqual({ x: 1400 - 16 - 216 - 8 - 84, y: 72, w: 84, h: 84 });
+      // …but the thumbnails hold that corner (216 px wide from 1400 − 16), and
+      // the big screen's own sharer's face stands beside them (docs/95 OD19):
+      // the face takes the nearest place free of both.
+      const box = boxOf('p1');
+      const thumbsLeft = 1400 - 16 - 216;
+      expect(box.x + box.w <= thumbsLeft - 8 || box.y >= 72 + 2 * 122 + 8 + 8).toBe(true);
+      // Mika's face: 144 px (a fifth of the stage's shorter side, capped),
+      // 12 px left of the thumbnails, 10 px under the header's band.
+      const sharer = { x: thumbsLeft - 12 - 144, y: 82, w: 144, h: 144 };
+      const apart = box.x + box.w + 8 <= sharer.x || sharer.x + sharer.w + 8 <= box.x || box.y + box.h + 12 + 8 <= sharer.y || sharer.y + sharer.h + 8 <= box.y;
+      expect(apart).toBe(true);
     });
 
     // docs/95 D9: your own circle holds the bottom-right corner, and no
@@ -1093,11 +1110,11 @@ describe('§5.5 rules', () => {
         expect(storedTile()[0].spots[0]).toMatchObject({ x: 0 });
       });
 
-      it('Back to the corner returns it to the bottom left', async () => {
+      it('Back to the corner returns it to the top right', async () => {
         await join({ mode: 'grid' });
         dragTo(measure(), 150, -100);
         fireEvent.click(within(menuOf('p2')).getByRole('menuitem', { name: 'Back to the corner' }));
-        expect([faceOf('p2')!.parentElement!.dataset.x, faceOf('p2')!.parentElement!.dataset.y]).toEqual(['0', '1']);
+        expect([faceOf('p2')!.parentElement!.dataset.x, faceOf('p2')!.parentElement!.dataset.y]).toEqual(['1', '0']);
         expect(localStorage.getItem('gawk:room-tile-face-spots')).toBeNull();
       });
 
@@ -1287,7 +1304,7 @@ describe('the camera capability (D3, D17, D25, OD16)', () => {
     act(() => room.cbs.onEvent(cameraRoster()));
     expect(callBar()).toBeTruthy();
     expect(within(callBar()).getByRole('button', { name: 'Turn camera on' })).toBeTruthy();
-    expect(columnKeys()).toEqual(['p1', 'p2', 'm20']);
+    expect(columnKeys()).toEqual(['p1', 'm20']);
     expect(faceKeys(self())).toEqual(['p4']);
     expect(screen.queryByTestId('voice-invite')).toBeNull();
     act(() => room.cbs.onState(callState({ caps: ROOM_CAP_VOICE, seq: 5 })));
@@ -1941,9 +1958,9 @@ describe('your own circle (docs/95 D9)', () => {
     expect(self().style.getPropertyValue('--bubble')).toBe('84px');
   });
 
-  // docs/95 OD18 (revising D9): was "your own stream's tile carries no face
-  // of yours, shown among the screens or big".
-  it('your own stream’s tile carries your one preview among the screens, and none when it is big: the corner circle is it', async () => {
+  // docs/95 OD18, OD19 (revising D9): was "your own stream's tile carries no
+  // face of yours, shown among the screens or big".
+  it('your own stream’s tile carries your one preview, among the screens and when it is big', async () => {
     // AAAAAA is yours, and your camera is on.
     await join({ mode: 'fit', cameras: [[1, 4, 5], [['AAAAAA', 4], ['BBBBBB', 3], ['CCCCCC', 5]]] });
     expect(faceKeys(tileOf(1))).toEqual(['p4']);
@@ -1951,10 +1968,9 @@ describe('your own circle (docs/95 D9)', () => {
     expect(faceKeys(tileOf(3))).toEqual(['p5']);
     expect(columnKeys()).toEqual(['p1', 'm20']);
     screens(ONE_BIG_LABEL);
-    expect(faceKeys(tileOf(1))).toEqual([]);
-    // The focused stream's owner stands in the column, unless it is you.
+    expect(faceKeys(tileOf(1))).toEqual(['p4']);
     expect(columnKeys()).toEqual(['p1', 'm20']);
-    expect(faceKeys(self())).toEqual(['p4']);
+    expect(selfMaybe()).toBeNull();
   });
 
   it('shows your camera when it is on and your initial otherwise, under a chip that reads "You"', async () => {
@@ -2558,11 +2574,14 @@ describe('you are on the stage once, on your own screen when it is a tile (OD18)
     expect(onTile(1).closest('[class*="chromeHidden"]')).toBeNull();
   });
 
-  it('one big with your screen big: it fills the window, and you are the corner circle on it', async () => {
+  // docs/95 OD19: was "you are the corner circle on it".
+  it('one big with your screen big: your preview rides it, in the top right, beside the thumbnails', async () => {
     await sharing({ mode: 'fit' });
     fireEvent.click(tileOf(1));
     expect(tileOf(1).dataset.variant).toBe('focus');
-    inCorner();
+    const spot = onTile(1).parentElement!;
+    expect([spot.dataset.x, spot.dataset.y, spot.dataset.movable]).toEqual(['1', '0', 'true']);
+    expect(tileOf(1).closest('[data-thumbs]')!.getAttribute('data-thumbs')).toBe('right');
   });
 
   it('one big with someone else’s screen big: yours is a thumbnail, and you are the corner circle', async () => {
@@ -2583,10 +2602,11 @@ describe('you are on the stage once, on your own screen when it is a tile (OD18)
     onTile(1);
   });
 
-  it('you are the only sharer: one screen fills the window, and you are the corner circle', async () => {
+  it('you are the only sharer: one screen fills the window, and your preview rides it, with no thumbnails to stand beside', async () => {
     await sharing({ mode: 'fit', state: { attachments: [STREAMS[0]] } });
     expect(tileOf(1).dataset.variant).toBe('focus');
-    inCorner();
+    onTile(1);
+    expect(tileOf(1).closest('[data-thumbs]')).toBeNull();
   });
 
   it('your screen is not shown (What to show → None): the corner circle', async () => {
@@ -2624,12 +2644,17 @@ describe('you are on the stage once, on your own screen when it is a tile (OD18)
     await join({ mode: 'fit', state: { attachments: four }, cameras: [[1, 5], [...MINE, ['DDDDDD', 6]]] });
     const px = (v: string) => parseFloat(v);
     const mine = tileOf(1);
-    const top = px(mine.style.top) + px(mine.style.height);
+    // Your preview starts in the top right of your screen (docs/95 OD19):
+    // the column on the left edge is nowhere near it…
+    const right = px(mine.style.left) + px(mine.style.width);
+    for (const w of within(people()).getAllByTestId('face-drag')) expect(px(w.style.left) + px(w.style.width)).toBeLessThan(right - 300);
+    // …and keeps off the left-hand screens' labels.
     for (const w of within(people()).getAllByTestId('face-drag')) {
       const y = px(w.style.top);
-      // Your preview starts in the bottom left of your screen: no circle of
-      // the column reaches into its last 150 px.
-      expect(y + px(w.style.height) <= top - 150 || y >= top).toBe(true);
+      for (const t of [tileOf(1), tileOf(3)]) {
+        const label = Math.max(px(t.style.top) + 10, 72);
+        expect(y + px(w.style.height) + 12 <= label - 8 || y >= label + 32 + 8).toBe(true);
+      }
     }
   });
 
@@ -2655,11 +2680,14 @@ describe('you are on the stage once, on your own screen when it is a tile (OD18)
       onTile(1);
     });
 
-    it('one screen, yours: it fills the window on its page, and you are the corner circle on both pages', async () => {
+    it('one screen, yours: your preview rides it on its page, and is the corner circle on the people page', async () => {
       await sharing({ state: { attachments: [STREAMS[0]] } });
-      inCorner();
+      const me = onTile(1);
+      expect(me.parentElement!.style.getPropertyValue('--face')).toBe('60px');
       fireEvent.click(screen.getByRole('tab', { name: 'People' }));
       inCorner();
+      fireEvent.click(screen.getByRole('tab', { name: 'Stream' }));
+      onTile(1);
     });
   });
 });
@@ -2901,15 +2929,15 @@ describe('at phone width', () => {
   it('a face on the page that is not showing holds no session, and paging re-dials no stream (D20)', async () => {
     await join();
     await flush();
-    // The stream page: only the thumbnail's face.
-    expect(liveFaces()).toEqual(['CAM005']);
+    // The stream page: the big screen's sharer's face and the thumbnail's.
+    expect(liveFaces()).toEqual(['CAM002', 'CAM005']);
     const streams = [...viewerSessions];
     fireEvent.click(tab('People'));
     await flush();
     expect(liveFaces()).toEqual(['CAM001', 'CAM002', 'CAM005']);
     fireEvent.click(tab('Stream'));
     await flush();
-    expect(liveFaces()).toEqual(['CAM005']);
+    expect(liveFaces()).toEqual(['CAM002', 'CAM005']);
     expect(viewerSessions).toEqual(streams);
     expect(streams.every((s) => !s.stopped)).toBe(true);
   });

@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { FACE_DROP_PX, FACE_NARROW_PX } from './screenFaces';
 
 const css = readFileSync(resolve(__dirname, 'stage.module.css'), 'utf8');
 
@@ -112,6 +113,27 @@ describe('stage stylesheet', () => {
     expect(decl(rule(".barBand[data-panel='true']"), 'right')).toBe('var(--panel-w, 340px)');
     // Nothing fades it: no rule makes it transparent.
     expect(rules(bare).filter((r) => r.selector.includes('.selfFace') && /opacity/.test(r.body))).toEqual([]);
+  });
+
+  // ---- docs/95 OD19: a sharer's face starts in the top right of its screen ----
+
+  it('a face that was not dragged stands under the label on a screen too narrow for both, by the px rule’s own numbers', () => {
+    const m = /@container \(max-width: ([\d.]+)px\) \{\s*\.tileSpot\[data-home='true'\] \{\s*margin-top: (\d+)px;/.exec(bare);
+    expect(m).not.toBeNull();
+    expect(Math.ceil(Number(m![1]))).toBe(FACE_NARROW_PX);
+    expect(Number(m![2])).toBe(FACE_DROP_PX);
+  });
+
+  it('a big screen’s face area is its picture, under the header’s band for good, beside the thumbnails', () => {
+    const room = readFileSync(resolve(__dirname, '../room.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const big = rules(room).find((r) => r.selector === ".root[data-call='true'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileFace");
+    expect(big).toBeDefined();
+    expect(decl(big!.body, 'top')).toBe('calc(max(var(--lb-y), var(--chrome-top)) + 10px + var(--face-drop, 0px))');
+    expect(decl(big!.body, 'right')).toBe('max(calc(var(--lb-x) + 10px), var(--face-right, 0px))');
+    expect(decl(big!.body, 'left')).toBe('calc(var(--lb-x) + 10px)');
+    // Nothing ties it to the fade: no rule for a hidden chrome moves it.
+    expect(rules(room).filter((r) => r.selector.includes('.tileFace') && /chrome='hidden'|Hidden/.test(r.selector))).toEqual([]);
+    expect(decl(rules(room).find((r) => r.selector === ".root[data-call='true'][data-thumbs='right']")!.body, '--face-right')).toBe('calc(1rem + var(--strip-w) + 12px)');
   });
 
   it('the hidden call bar is transparent and takes no pointer, as the hidden header', () => {

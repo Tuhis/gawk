@@ -274,7 +274,7 @@ export interface PlaceOptions {
 
 export interface ColumnFace {
   person: StagePerson;
-  // A streamer standing in the column instead of on their stream: the focused stream's owner, or a docked
+  // A streamer standing in the column instead of on their stream: a docked
   // face. Drawn with a screen icon.
   screen: boolean;
 }
@@ -308,11 +308,15 @@ export function placeFaces(people: readonly StagePerson[], opts: PlaceOptions): 
     // A streamer with no camera has no bubble on their stream, nor one
     // standing in for it: their name chip is enough.
     if (!person.camera) continue;
-    const focusedMine = opts.layout === 'focus' && opts.focusedId !== null && mine.includes(opts.focusedId);
-    if (focusedMine || (opts.layout === 'all' && opts.docked)) {
+    // docs/95 OD19: a sharer's face rides their own screen, big or one of
+    // several (the top right of its picture); only docking takes it off.
+    // The big one first, so a streamer with two streams is drawn where the
+    // eye is.
+    if (opts.layout === 'all' && opts.docked) {
       column.push({ person, screen: true });
     } else {
-      onStream.set(mine[0], person);
+      const big = opts.layout === 'focus' && opts.focusedId !== null && mine.includes(opts.focusedId);
+      onStream.set(big ? opts.focusedId! : mine[0], person);
     }
   }
   return { column, onStream };

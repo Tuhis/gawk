@@ -126,6 +126,16 @@
   translate: var(--drag-dx, 0px) var(--drag-dy, 0px);
 }
 
+/* docs/95 OD19: a face starts in the top right of its screen, the label
+   chips are in the top left. On a screen too narrow for both side by side
+   the face stands under the label (screenFaces.ts' sharerFaceBox is the
+   same rule in px). A face someone dragged is where they left it. */
+@container (max-width: 349.9px) {
+  .tileSpot[data-home='true'] {
+    margin-top: 40px;
+  }
+}
+
 .tileSpot[data-movable='true'] {
   touch-action: none;
 }

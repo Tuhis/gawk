@@ -69,9 +69,10 @@ export interface CallStage {
   side: FacesSide;
   setSide: (side: FacesSide) => void;
   // Your own streams in the room, and the one your own preview rides
-  // (docs/95 OD18): a screen of yours that is a tile of its own on the stage,
-  // which is all screens shown and the faces not docked. Null everywhere
-  // else: your preview is the corner circle.
+  // (docs/95 OD18, OD19): a screen of yours among all the screens while the
+  // faces are not docked, or your screen when it is the big one. Null
+  // everywhere else (a thumbnail, not shown, docked): your preview is the
+  // corner circle.
   yourStreams: readonly string[];
   selfStream: string | null;
   // CM10 (D28, D29): where dragged faces sit, by nickname. Focus's in the
@@ -174,7 +175,14 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
     () => (yourId === null ? [] : attachmentIds.filter((id) => owners.some((o) => o.broadcastId === id && o.participantId === yourId))),
     [yourId, attachmentIds, owners],
   );
-  const selfStream = layout === 'all' && !docked ? (shownIds.find((id) => yourStreams.includes(id)) ?? null) : null;
+  const selfStream =
+    layout === 'all'
+      ? docked
+        ? null
+        : (shownIds.find((id) => yourStreams.includes(id)) ?? null)
+      : layout === 'focus' && focusedId !== null && shownIds.includes(focusedId) && yourStreams.includes(focusedId)
+        ? focusedId
+        : null;
 
   const speakingSet = useMemo(() => new Set(speaking), [speaking]);
   // OD14: speaking is shown only to people in voice, worked out locally.
@@ -199,7 +207,7 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
       if ((layout === 'focus' || layout === 'all') && placement.column.some((f) => f.person.key === person.key)) {
         return named(focusSpots) ? 'column' : null;
       }
-      if (layout === 'all' && [...placement.onStream.values()].some((p) => p.key === person.key)) {
+      if ((layout === 'all' || layout === 'focus') && [...placement.onStream.values()].some((p) => p.key === person.key)) {
         return named(tileSpots) ? 'corner' : null;
       }
       return null;
