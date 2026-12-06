@@ -3,7 +3,9 @@
 **Status**: designed 2026-12-05 and 2026-12-06 with the owner on a design
 canvas; the owner's decisions are in §2. CL0, the Mumble permission spike,
 ran on 2026-12-06 against real murmur 1.5.939 and 1.6.1001 (§10). The
-chunks are in §9.
+chunks are in §9. **CL1 to CL8 are built (2026-12-06)**; what the build
+changed is in §12. CL9 (the lobby) and CL10 (the e2e script and the
+revision notes in docs/44 and docs/93) are not done.
 
 **Design canvas**: <https://claude.ai/artifact/LRHSQSqgJfpX88AVGQoqwd>.
 The canvas is private to the owner until shared from its Share menu. Its
@@ -499,3 +501,64 @@ whether SuperUser passes the ACL (it does by design; not tested).
 |---|---|---|
 | OD-A | Does the reference deployment turn `-room-calls` on with the publish secret unset? | Open. §6's last bullet. |
 | OD-B | CL9's lobby: is looking at a room without joining it acceptable (it shows who is in a room to anyone holding the code, which joining already does)? | Open |
+
+---
+
+## 12. As built (CL1, CL3 to CL8, 2026-12-06)
+
+CL2's list is in §5.2. The rest, where the code differs from the text
+above:
+
+- **The app cannot tell why a call was refused** (D4, §5.4). The relay
+  answers 404, 429 and 403 before the WebTransport upgrade and the browser
+  hides the status, so a refused mint shows one card, "Call not started",
+  with one line: the server may not offer calls, or has as many open as it
+  allows (and that the secret may be wrong, when one was sent). The two
+  separate lines exist for a close after the upgrade, which no relay
+  sends today.
+- **The per-address cap exempts loopback and `-trusted-cidrs`**, as the
+  rate limiter does (D3). Behind `externalTrafficPolicy: Cluster` with
+  node addresses trusted, `-max-rooms` is the real bound.
+- **Auto-join waits for the voice roster to say voice can be joined**
+  (D6). A `VoiceJoin` sent with the first state of a fresh call was
+  refused: the bridge was not in the channel yet. The decision is still
+  taken once per room session.
+- **A room that gains cameras after its first state is not auto-joined.**
+- **Someone who joins with the microphone at once** (D7) in a call that
+  turns out not private is shown the Mumble notice as a toast two seconds
+  after the session is in Mumble, since the privacy event only follows
+  that.
+- **The Share arrow is drawn only where the desktop app is offered**, and
+  not on a phone or while sharing (D10). Its menu would otherwise hold one
+  entry that repeats the button.
+- **Clicking a stream in All screens makes it big** (D8). Before, only
+  thumbnails and number keys focused.
+- **The person who started a call can share a screen.** The room view
+  excluded a room's creator from sharing, a rule for a native app's
+  "Open room view"; it now applies only in rooms without cameras.
+- **The join card is gone** (`stage/JoinCard.tsx`): nothing reaches it
+  once the panel has no Voice section. Its camera sentence moved to the
+  Camera popover. The Microphone popover gained Reset to defaults and the
+  push-to-talk key, and on a phone ⋮ has "Microphone settings…".
+- **Lost with the Voice section, not replaced**: the status lines for
+  voice failed, unavailable and removed (the bar shows Join voice),
+  "Connecting to Mumble…", and the muted-by-the-server note (the toggle's
+  label still says it).
+- **The call bar is wider**, so it lifts above the footer below 1140 px,
+  and below 1400 px while the All screens / One big switch is shown.
+- **On a phone** the people page keeps its padded tiles, Leave is in the
+  bar, and Switch camera is in the bar only from 368 px (it stays in the
+  Camera popover).
+- **Leave is the power icon without the word**, as the footer's was.
+
+Checked in headless Chromium against a real relay, bridge and murmur
+1.6.1001 (observer mode): starting a call, the URL swap, the invite card,
+a second and a fourth person joining by link, zero `getUserMedia` calls
+before Unmute, the private line, a refused microphone, a shared screen,
+the fade, the People panel and the share menu, at 1280×800 and 390×844.
+Not checked: the path where the call is not private, Ice mode, Firefox,
+Safari, a real phone, and sound.
+
+Visibly unfinished: with three other people the 2×2 grid leaves a cell
+empty; on a phone your circle can sit over a tile; the header's count
+chip still reads "N streaming · N watching" in a call.
