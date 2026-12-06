@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.45.0...gawk-server/v0.46.0) (2026-12-06)
+
+
+### Features
+
+* **relay:** log camera ticket requests and refusals ([#935](https://github.com/Tuhis/gawk/issues/935)) ([d69d7c9](https://github.com/Tuhis/gawk/commit/d69d7c93d428c383e93738c13c3d23914846e4f0))
+
 ## [0.45.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.44.1...gawk-server/v0.45.0) (2026-12-06)
 
 
