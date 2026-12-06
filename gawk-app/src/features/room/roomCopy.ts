@@ -275,6 +275,13 @@ export const INVITE_CARD: Card = {
   title: 'Invite people',
   body: 'Anyone with the link can join. The call stays open while someone is in it.',
 };
+// The card's QR code of the same link (CL12): its accessible name and the
+// two lines beside it.
+export const INVITE_SCAN = {
+  label: 'QR code for the call link',
+  title: 'Or scan with a phone',
+  body: 'It opens in the phone’s browser. The code also works on the start page.',
+};
 export const COPY_LINK_LABEL = 'Copy link';
 export const SHARE_LINK_LABEL = 'Share link';
 

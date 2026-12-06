@@ -3,6 +3,7 @@ import styles from './room.module.css';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { IconButton } from '../../ui/IconButton';
+import { QrCode } from '../../ui/QrCode';
 import { ContextMenu, type MenuItem } from '../../ui/ContextMenu';
 import { Toast } from '../../ui/Toast';
 import { VolumeControl } from '../../ui/VolumeControl';
@@ -71,6 +72,7 @@ import {
   EMPTY_ROOM_CARD,
   HIDDEN_CARD,
   INVITE_CARD,
+  INVITE_SCAN,
   LEAVE_LABEL,
   LINK_COPIED_TOAST,
   MIC_SETTINGS_MENU_LABEL,
@@ -1701,6 +1703,17 @@ export function RoomView({
                 </Button>
               )}
             </div>
+            {/* CL12: the same link as a QR code, for a phone pointed at this
+                screen. Not on a phone, which already holds the link. */}
+            {!narrow && (
+              <div className={styles.inviteScan} data-testid="invite-scan">
+                <QrCode text={buildRoomLink(code)} label={INVITE_SCAN.label} />
+                <div>
+                  <strong className={styles.inviteScanTitle}>{INVITE_SCAN.title}</strong>
+                  <p className={styles.inviteScanText}>{INVITE_SCAN.body}</p>
+                </div>
+              </div>
+            )}
             <p className={styles.cardText}>{INVITE_CARD.body}</p>
           </GlassPanel>
         </div>

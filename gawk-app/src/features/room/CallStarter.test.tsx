@@ -86,6 +86,8 @@ import { DEFAULT_SERVER_ID, useTransportStore } from '../../state/transportStore
 import { useCameraStore } from './camera/cameraStore';
 import { useVoiceStore } from './voice/voiceStore';
 import { buildRoomLink } from '../../lib/shareLink';
+import { QR_QUIET_MODULES, encodeQr, qrPath } from '../../lib/qr';
+import { NARROW_QUERY } from '../../lib/useMediaMatch';
 import {
   ROOM_CAP_CAMERA,
   ROOM_CAP_VOICE,
@@ -332,7 +334,7 @@ describe('the invite card (§5.4)', () => {
     delete (navigator as { share?: unknown }).share;
   });
 
-  it('alone in the call: the room link, Copy link copying it, and the sentence; no QR code', async () => {
+  it('alone in the call: the room link, Copy link copying it, the sentence, and the same link as a QR code', async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     const room = await startCall();
@@ -343,16 +345,56 @@ describe('the invite card (§5.4)', () => {
     expect(link).toMatch(/#\/room\/5UP4XW$/);
     expect(within(card).getByTestId('invite-link').textContent).toBe(link);
     expect(card.textContent).toContain('Anyone with the link can join. The call stays open while someone is in it.');
-    expect(card.querySelector('canvas, svg, img')).toBeNull();
+    // CL12: the QR code, with the canvas's two lines beside it.
+    const qr = within(card).getByRole('img', { name: 'QR code for the call link' });
+    expect(within(card).getByText('Or scan with a phone')).toBeTruthy();
+    expect(card.textContent).toContain('It opens in the phone’s browser. The code also works on the start page.');
     // It stands in for the empty-room card.
     expect(screen.queryByText('Nobody is streaming yet')).toBeNull();
 
     await act(async () => fireEvent.click(within(card).getByRole('button', { name: 'Copy link' })));
     expect(writeText).toHaveBeenCalledWith(link);
+    // The code holds exactly what Copy link copied.
+    const copied = (writeText.mock.calls[0] as unknown as [string])[0];
+    expect(qr.querySelector('path')!.getAttribute('d')).toBe(qrPath(encodeQr(copied)!, QR_QUIET_MODULES));
     // The room's own toast for a copied link.
     expect(screen.getByText('Room link copied')).toBeTruthy();
     // No share sheet in this browser: no Share link.
     expect(within(card).queryByRole('button', { name: 'Share link' })).toBeNull();
+  });
+
+  it('on a relay that is not the default, the QR code holds the link with its ?relay=', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const t = useTransportStore.getState();
+    t.selectServer(t.addServer({ label: 'mine', url: 'https://mine.example:4433', publishSecret: 'stored', certHashes: [] })!);
+    const room = await startCall();
+    await answered(room);
+    const card = screen.getByTestId('invite-card');
+    await act(async () => fireEvent.click(within(card).getByRole('button', { name: 'Copy link' })));
+    const copied = (writeText.mock.calls[0] as unknown as [string])[0];
+    expect(copied).toContain('?relay=https%3A%2F%2Fmine.example%3A4433');
+    const qr = within(card).getByRole('img', { name: 'QR code for the call link' });
+    expect(qr.querySelector('path')!.getAttribute('d')).toBe(qrPath(encodeQr(copied)!, QR_QUIET_MODULES));
+  });
+
+  it('on a phone the card has no QR code: the phone already holds the link', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === NARROW_QUERY,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      const room = await startCall();
+      await answered(room);
+      const card = screen.getByTestId('invite-card');
+      expect(within(card).getByTestId('invite-link').textContent).toBe(buildRoomLink('5UP4XW'));
+      expect(within(card).queryByRole('img')).toBeNull();
+      expect(within(card).queryByText('Or scan with a phone')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('offers Share link where the browser has a share sheet', async () => {

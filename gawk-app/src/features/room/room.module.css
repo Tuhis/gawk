@@ -942,6 +942,29 @@
   user-select: all;
 }
 
+/* R91 CL12 (docs/95 §5.4): the link as a QR code with its two lines, under
+   a rule. The picture is white in every theme (ui/QrCode). */
+.inviteScan {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  text-align: left;
+}
+
+.inviteScanTitle {
+  font-size: var(--fs-sm);
+}
+
+.inviteScanText {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
 /* R67 (docs/69 D1): "…or in the desktop app", a quiet line beside or
    under "Start streaming here", never a second button. */
 .handoffLink {
