@@ -11,7 +11,7 @@ pub enum Quality {
     Standard,
     /// 1280 on the long edge, 30 fps, 3 Mbps peak.
     Cellular,
-    /// R91 (docs/95 D7, docs/93 D5): a room camera — 1280 on the long edge,
+    /// R93 (docs/97 D7, docs/93 D5): a room camera — 1280 on the long edge,
     /// 30 fps, 1.2 Mbit/s, under the relay's 2 Mbit/s per-camera cap.
     Camera,
 }

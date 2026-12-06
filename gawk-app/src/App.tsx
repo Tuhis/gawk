@@ -19,6 +19,7 @@ import { applyRouteNick } from './features/room/linkNickname';
 import { applyRouteDesktop } from './lib/desktopLink';
 import { RoomScreen } from './features/room/RoomScreen';
 import { JoinResolver } from './features/room/JoinResolver';
+import { CallStarter } from './features/room/CallStarter';
 import { primeLocalNetworkPermission } from './features/pop/switch';
 
 // Hash-based routing; parseRoute is pure, this shell subscribes and redirects.
@@ -64,6 +65,8 @@ function renderRoute(route: Route): ReactElement | null {
       return <RoomScreen key={route.code} code={route.code} linkNickname={route.nick} />;
     case 'join':
       return <JoinResolver key={route.code} code={route.code} />;
+    case 'call':
+      return <CallStarter />;
     case 'terms':
       return <TermsPage />;
     case 'debug-index':

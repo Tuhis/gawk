@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -103,6 +104,18 @@ type Channel struct {
 	Parent    uint32
 	Name      string
 	Temporary bool
+	// Instance tells two channels with one ID apart: it is this
+	// connection's count of the channels it has been told of, taken when
+	// this one appeared. Murmur gives a new temporary channel the ID of
+	// the one just removed (measured: the lowest free ID on 1.5.939,
+	// 2147483647 for a lone temporary channel on 1.6.1001), so "the ID
+	// is still there" does not mean "the channel is still there".
+	Instance uint64
+	// EnterRestricted is murmur saying an ACL restricts who may enter the
+	// channel (is_enter_restricted, murmur 1.4 and later). Murmur sends it
+	// with the channel at login, and to every connection right after the
+	// channel's ACL is set.
+	EnterRestricted bool
 }
 
 // User is one connected user as murmur reported it.
@@ -117,6 +130,11 @@ type User struct {
 	Suppress bool
 	SelfMute bool
 	SelfDeaf bool
+	// Listening is the channels the user listens to without being in them
+	// (Mumble 1.4's channel listeners). Murmur reports it to every
+	// connection, also one made later. Read-only: it is shared with the
+	// client's own state.
+	Listening []uint32
 }
 
 // Stats counts what the connection carried.
@@ -125,6 +143,11 @@ type Stats struct {
 	AudioIgnored  uint64 // voice packets that were not legacy Opus
 	AudioSent     uint64
 	AudioDropped  uint64 // sends dropped because the send queue was full
+}
+
+type aclReply struct {
+	seq uint64
+	st  ACLState
 }
 
 type denial struct {
@@ -146,6 +169,9 @@ type Client struct {
 	users     map[uint32]*User
 	changed   chan struct{} // closed and replaced on every state change
 	denials   []denial
+	acls      map[uint32]aclReply // the last ACL murmur reported, by live channel
+	aclSeq    uint64
+	chanSeq   uint64
 	denySeq   uint64
 	listeners []*AudioQueue
 	err       error
@@ -448,7 +474,8 @@ func (c *Client) handle(typ uint16, body []byte) error {
 		c.mu.Lock()
 		ch := c.channels[cs.id]
 		if ch == nil {
-			ch = &Channel{ID: cs.id}
+			c.chanSeq++
+			ch = &Channel{ID: cs.id, Instance: c.chanSeq}
 			c.channels[cs.id] = ch
 		}
 		if cs.parent != nil {
@@ -460,6 +487,9 @@ func (c *Client) handle(typ uint16, body []byte) error {
 		if cs.temporary != nil {
 			ch.Temporary = *cs.temporary
 		}
+		if cs.enterRestricted != nil {
+			ch.EnterRestricted = *cs.enterRestricted
+		}
 		c.notifyLocked()
 		c.mu.Unlock()
 	case msgChannelRemove:
@@ -469,6 +499,12 @@ func (c *Client) handle(typ uint16, body []byte) error {
 		}
 		c.mu.Lock()
 		delete(c.channels, id)
+		delete(c.acls, id)
+		for _, u := range c.users {
+			if slices.Contains(u.Listening, id) {
+				u.Listening = without(u.Listening, id)
+			}
+		}
 		c.notifyLocked()
 		c.mu.Unlock()
 	case msgUserState:
@@ -499,6 +535,16 @@ func (c *Client) handle(typ uint16, body []byte) error {
 		setBool(&u.Suppress, us.suppress)
 		setBool(&u.SelfMute, us.selfMute)
 		setBool(&u.SelfDeaf, us.selfDeaf)
+		// Listening is replaced, never changed in place: copies of the
+		// User handed out earlier share the old slice.
+		for _, ch := range us.listenAdd {
+			if !slices.Contains(u.Listening, ch) {
+				u.Listening = append(slices.Clone(u.Listening), ch)
+			}
+		}
+		for _, ch := range us.listenDel {
+			u.Listening = without(u.Listening, ch)
+		}
 		c.notifyLocked()
 		c.mu.Unlock()
 	case msgUserRemove:
@@ -527,6 +573,19 @@ func (c *Client) handle(typ uint16, body []byte) error {
 		}
 		c.notifyLocked()
 		c.mu.Unlock()
+	case msgACL:
+		st, err := decodeACL(body)
+		if err != nil {
+			return fmt.Errorf("mumble: ACL: %w", err)
+		}
+		c.mu.Lock()
+		c.aclSeq++
+		if c.acls == nil {
+			c.acls = make(map[uint32]aclReply)
+		}
+		c.acls[st.Channel] = aclReply{seq: c.aclSeq, st: st}
+		c.notifyLocked()
+		c.mu.Unlock()
 	case msgReject:
 		r, err := decodeReject(body)
 		if err != nil {
@@ -535,10 +594,21 @@ func (c *Client) handle(typ uint16, body []byte) error {
 		return r
 	default:
 		// Ping replies, CryptSetup (no UDP), CodecVersion, ServerConfig,
-		// SuggestConfig, PermissionQuery, TextMessage, ACL, …: nothing the
+		// SuggestConfig, PermissionQuery, TextMessage, …: nothing the
 		// bridge acts on.
 	}
 	return nil
+}
+
+// without returns a copy of ids without id.
+func without(ids []uint32, id uint32) []uint32 {
+	var out []uint32
+	for _, x := range ids {
+		if x != id {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func setBool(dst *bool, v *bool) {
@@ -679,6 +749,21 @@ func (c *Client) UsersIn(channel uint32) []User {
 	return out
 }
 
+// UsersHearing returns the users who hear one channel, by session: those in
+// it and those listening to it from elsewhere (murmur 1.4's channel
+// listeners). A listener is in no channel roster of a Mumble client's own
+// window either; a private room's roster names them (docs/95 OD14).
+func (c *Client) UsersHearing(channel uint32) []User {
+	all := c.Users()
+	out := all[:0]
+	for _, u := range all {
+		if u.Channel == channel || slices.Contains(u.Listening, channel) {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 // Channel returns one channel by ID.
 func (c *Client) Channel(id uint32) (Channel, bool) {
 	c.mu.Lock()
@@ -785,6 +870,23 @@ func (c *Client) JoinChannel(ctx context.Context, id uint32) error {
 	})
 }
 
+// Listen asks to listen to channel id without entering it and waits until
+// murmur confirms it. A refusal is a *DeniedError. The bridge never listens;
+// the tests use it to be the stranger a private channel must keep out
+// (docs/95 D12). There is no way to end another user's listening: murmur
+// ignores the request (docs/95 §10).
+func (c *Client) Listen(ctx context.Context, id uint32) error {
+	mark := c.denyMark()
+	self := c.Session()
+	if err := c.send(msgUserState, encodeUserState(userStateUpdate{Session: self, ListenAdd: []uint32{id}})); err != nil {
+		return err
+	}
+	return c.waitFor(ctx, mark, func() bool {
+		u := c.users[self]
+		return u != nil && slices.Contains(u.Listening, id)
+	})
+}
+
 // CreateChannel asks murmur for a channel named name under parent and waits
 // for it to appear. A temporary channel moves its creator into it (murmur's
 // rule), so CreateChannel with temporary also waits for that move. A refusal
@@ -799,6 +901,16 @@ func (c *Client) CreateChannel(ctx context.Context, parent uint32, name string, 
 		}
 		return id, nil
 	}
+	return c.MakeChannel(ctx, parent, name, temporary)
+}
+
+// MakeChannel is CreateChannel without the look first: it always asks murmur
+// to create the channel, so a nil error means this connection created it. A
+// channel of that name that already exists is murmur's refusal, a
+// *DeniedError of type DenyChannelName. For a caller that must know whether
+// the channel is its own (docs/95 D12: only the creator may lock it, and
+// nobody may enter a private room's channel before that).
+func (c *Client) MakeChannel(ctx context.Context, parent uint32, name string, temporary bool) (uint32, error) {
 	mark := c.denyMark()
 	self := c.Session()
 	if err := c.send(msgChannelState, encodeChannelCreate(parent, name, temporary)); err != nil {
@@ -841,13 +953,46 @@ func (c *Client) Kick(session uint32, reason string, ban bool) error {
 }
 
 // SetACL replaces a channel's own ACL entries (inheriting the parent's).
-// Needs Write on the channel: an operator action.
+// Needs Write on the channel, which the creator of a temporary channel has
+// on it (docs/95 §10). Murmur answers nothing; QueryACL reads the result.
 func (c *Client) SetACL(channel uint32, entries []ACLEntry) error {
 	return c.send(msgACL, encodeACL(channel, entries))
 }
 
-// RemoveChannel removes a channel (and its subchannels). Needs Write: an
-// operator action.
+// QueryACL asks murmur for a channel's ACL and waits for the answer. Needs
+// Write on the channel; a refusal is a *DeniedError. A channel that is gone,
+// or goes while waiting, is ErrChannelNotFound: murmur answers nothing then.
+func (c *Client) QueryACL(ctx context.Context, channel uint32) (ACLState, error) {
+	mark := c.denyMark()
+	c.mu.Lock()
+	seq := c.aclSeq
+	c.mu.Unlock()
+	if err := c.send(msgACL, encodeACLQuery(channel)); err != nil {
+		return ACLState{}, err
+	}
+	var st ACLState
+	gone := false
+	err := c.waitFor(ctx, mark, func() bool {
+		if _, ok := c.channels[channel]; !ok {
+			gone = true
+			return true
+		}
+		r, ok := c.acls[channel]
+		if !ok || r.seq <= seq {
+			return false
+		}
+		st = r.st
+		return true
+	})
+	if err == nil && gone {
+		return ACLState{}, ErrChannelNotFound
+	}
+	return st, err
+}
+
+// RemoveChannel removes a channel (and its subchannels); everyone in it
+// lands in its parent. Needs Write, which the creator of a temporary channel
+// has on it.
 func (c *Client) RemoveChannel(id uint32) error {
 	return c.send(msgChannelRemove, pbUint(nil, 1, uint64(id)))
 }

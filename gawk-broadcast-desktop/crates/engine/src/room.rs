@@ -60,14 +60,14 @@ pub struct RoomConfig {
     /// [`EngineEvent::LocalRelayOffer`] and [`EngineEvent::LocalRelay`].
     /// Off (the broadcaster's room session), neither happens.
     pub follow_offers: bool,
-    /// R91 (docs/95 D9): the room capabilities this participant asks for in
+    /// R93 (docs/97 D9): the room capabilities this participant asks for in
     /// its RoomHello (`ROOM_CAP_VOICE`, `ROOM_CAP_CAMERA`). The desktop
     /// broadcasters ask for none (0, the default) and skip every voice and
     /// camera event, as before; the iOS room player asks for both. A
     /// relay older than R89 refuses the camera bit (docs/93 D3 b): the
     /// session then drops it for its lifetime.
     pub want_caps: u8,
-    /// R91 (docs/95 D15): a mint asks for a room with voice (`voice=1`)
+    /// R93 (docs/97 D15): a mint asks for a room with voice (`voice=1`)
     /// and with cameras (`cameras=1`); a relay without them ignores both.
     pub mint_voice: bool,
     pub mint_cameras: bool,
@@ -120,7 +120,7 @@ fn person(p: &wire::RoomParticipant<'_>) -> RoomPerson {
 }
 
 /// One person in the room's Mumble channel (R79's VoiceRosterUpdated),
-/// owned (R91, docs/95 D9).
+/// owned (R93, docs/97 D9).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VoiceUser {
     /// The Mumble session ID: the speaker field of every VoiceFrame.
@@ -155,7 +155,7 @@ pub struct RoomSummary {
     pub participants: u32,
     /// Who is in the room, in the relay's order.
     pub people: Vec<RoomPerson>,
-    /// R91 (docs/95 D9): the capabilities the relay granted this
+    /// R93 (docs/97 D9): the capabilities the relay granted this
     /// participant (RoomState `caps`): `ROOM_CAP_VOICE` while the room's
     /// voice is live, `ROOM_CAP_CAMERA` in a room with cameras. Only bits
     /// the session asked for are ever set.
@@ -190,7 +190,7 @@ impl RoomSummary {
     }
 
     /// The call rosters the previous summary held, kept by a new snapshot
-    /// while their capability stays (docs/95 D9).
+    /// while their capability stays (docs/97 D9).
     fn keep_call(&mut self, prev: &RoomSummary) {
         if self.caps & wire::ROOM_CAP_VOICE != 0 {
             self.voice_available = prev.voice_available;
@@ -284,11 +284,11 @@ pub enum RoomRequest {
     Remove(String),
     /// End the room for everyone (creator only).
     EndRoom,
-    /// R91 (docs/95 D9, docs/80 D5): ask the relay for a voice ticket
+    /// R93 (docs/97 D9, docs/80 D5): ask the relay for a voice ticket
     /// (VoiceJoin); answered with [`RoomCallEvent::VoiceTicket`] or
     /// [`RoomCallEvent::Rejected`].
     VoiceJoin,
-    /// R91 (docs/93 D7): ask for a camera publish ticket (CameraStart);
+    /// R93 (docs/93 D7): ask for a camera publish ticket (CameraStart);
     /// answered with [`RoomCallEvent::CameraTicket`] or a rejection.
     CameraStart,
     /// Attach the camera broadcast minted with the ticket whose nonce this
@@ -305,7 +305,7 @@ pub enum RoomRequest {
     CameraWatch,
 }
 
-/// R91 (docs/95 D9): the room session's answers to the call requests. The
+/// R93 (docs/97 D9): the room session's answers to the call requests. The
 /// three tickets are this participant's alone and carry no sequence of
 /// their own; a ticket is a credential and is never logged.
 #[derive(Clone, PartialEq, Eq)]
@@ -483,7 +483,7 @@ pub fn room_new_url(
 }
 
 /// [`room_new_url`] asking for a room with voice (`voice=1`, docs/80 C3)
-/// and with cameras (`cameras=1`, docs/93 D25), R91 (docs/95 D15).
+/// and with cameras (`cameras=1`, docs/93 D25), R93 (docs/97 D15).
 pub fn room_new_url_with(
     relay_url: &str,
     broadcast_id: &str,
@@ -680,7 +680,7 @@ enum Serve {
     Done,
     /// The control session died for a reason worth reconnecting.
     Lost,
-    /// R91 (docs/93 D3 b): the relay refused the hello's camera bit before
+    /// R93 (docs/93 D3 b): the relay refused the hello's camera bit before
     /// any RoomState; the bit is dropped and the room dialed again at once.
     Refused,
 }
@@ -1035,7 +1035,7 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
     }
 }
 
-/// Writes one of the call requests (R91, docs/95 D9). `Err` = the write
+/// Writes one of the call requests (R93, docs/97 D9). `Err` = the write
 /// failed (the connection is gone). The relay answers each on the stream.
 async fn write_call_request(conn: &dyn RoomConn, req: RoomRequest) -> Result<(), ()> {
     let rec = match &req {
@@ -1198,9 +1198,10 @@ async fn handle_record(
                 Err(wire::WireError::UnknownRoomKind { seq, .. }) => (seq, None),
                 Err(_) => return Ok(None),
             };
-            // Gap detection (docs/44 §4.6): CommandRejected and R79's voice
-            // events (VoiceTicket, VoiceRosterUpdated) carry the current seq
-            // without advancing it, so they never read as a gap.
+            // Gap detection (docs/44 §4.6): CommandRejected and the voice
+            // events (R79's VoiceTicket and VoiceRosterUpdated, R91's
+            // VoicePrivacy and VoiceListening) carry the current seq without
+            // advancing it, so they never read as a gap.
             if let Some(last) = local.last_seq
                 && seq > last.wrapping_add(1)
             {
@@ -1288,8 +1289,8 @@ fn handle_event(
         }
         // R79 voice (docs/80 OD11): a session that did not ask for
         // ROOM_CAP_VOICE (the desktop broadcasters) is sent neither event;
-        // should one arrive, it is skipped and changes nothing. R91
-        // (docs/95 D9): one that asked keeps the roster and hands the
+        // should one arrive, it is skipped and changes nothing. R93
+        // (docs/97 D9): one that asked keeps the roster and hands the
         // ticket to its shell.
         wire::ROOM_EVENT_VOICE_TICKET | wire::ROOM_EVENT_VOICE_ROSTER_UPDATED
             if ctx.cfg.want_caps & wire::ROOM_CAP_VOICE == 0 =>
@@ -1320,6 +1321,9 @@ fn handle_event(
                 }));
             return Ok(None);
         }
+        // R91 web calls (docs/95 §7): VoicePrivacy and VoiceListening go to
+        // voice participants only; the native clients draw neither yet.
+        wire::ROOM_EVENT_VOICE_PRIVACY | wire::ROOM_EVENT_VOICE_LISTENING => return Ok(None),
         // R89 cameras (docs/93 §7): the same. A session that never set
         // ROOM_CAP_CAMERA is sent none of the three events.
         wire::ROOM_EVENT_CAMERA_TICKET
@@ -1438,7 +1442,7 @@ mod tests {
         // identity; a join needs a code.
         assert!(room_url("http://localhost:4433", "K7XQ2M", "", "").is_err());
         assert!(room_url("https://localhost:4433", "", "", "").is_err());
-        // R91 (docs/95 D15): a room with voice and cameras.
+        // R93 (docs/97 D15): a room with voice and cameras.
         assert_eq!(
             room_new_url_with(
                 "https://localhost:4433",
@@ -2284,7 +2288,7 @@ mod tests {
         }
     }
 
-    /// R91 (docs/95 D9): the iOS room player asks for voice and cameras, and
+    /// R93 (docs/97 D9): the iOS room player asks for voice and cameras, and
     /// both rosters reach its summary. They are kept across a snapshot (the
     /// relay re-sends them right after it) while their capability stays,
     /// and dropped when it goes.
@@ -2389,7 +2393,7 @@ mod tests {
         let _ = h.task.await;
     }
 
-    /// R91 (docs/95 D9): each call request writes its command, and each
+    /// R93 (docs/97 D9): each call request writes its command, and each
     /// answer — the three tickets and a refusal of a call command — reaches
     /// the shell as one RoomCall, with no resync (they carry the current
     /// seq). A refusal of any other command stays a RoomRejected.
@@ -2501,7 +2505,7 @@ mod tests {
         let _ = h.task.await;
     }
 
-    /// R91 (docs/93 D3 b): a relay older than R89 closes the session with
+    /// R93 (docs/93 D3 b): a relay older than R89 closes the session with
     /// 400 on a hello with the camera bit, before any RoomState. The room
     /// is dialed again at once without the bit, and the bit stays off for
     /// the session's later dials too. Voice is still asked for.
@@ -2662,6 +2666,24 @@ mod tests {
             voice_ticket: &[1],
             ..wire::RoomEvent::default()
         });
+        // R91 (docs/95 §7): the private mark, both ways, is skipped too.
+        for voice_privacy_flags in [wire::ROOM_VOICE_PRIVACY_FLAG_PRIVATE, 0] {
+            relay.send_event(&wire::RoomEvent {
+                seq: 4,
+                kind: wire::ROOM_EVENT_VOICE_PRIVACY,
+                voice_privacy_flags,
+                ..wire::RoomEvent::default()
+            });
+        }
+        // And the listening mark (docs/95 OD15), someone and nobody.
+        for voice_listening in [vec![9], vec![]] {
+            relay.send_event(&wire::RoomEvent {
+                seq: 4,
+                kind: wire::ROOM_EVENT_VOICE_LISTENING,
+                voice_listening,
+                ..wire::RoomEvent::default()
+            });
+        }
         relay.send_event(&wire::RoomEvent {
             seq: 5,
             kind: wire::ROOM_EVENT_PARTICIPANT_JOINED,

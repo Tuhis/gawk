@@ -6,8 +6,10 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quic-go/webtransport-go"
@@ -45,6 +47,19 @@ type voiceSession struct {
 	mc       *mumble.Client
 	release  func()
 	wantMute bool // self-mute as the browser last asked (or listen-only)
+	// temp is the room's temporary channel as this session entered it; nil
+	// for a static room. private is whether this session verified the
+	// channel's lock (docs/95 D12), as its Joined said.
+	temp    *tempEntry
+	private bool
+
+	// channel is the Mumble channel the session belongs in, and reentering
+	// is set while it is being put back there (reenter).
+	channel atomic.Uint32
+	// instance is the mumble.Channel Instance of the temporary channel the
+	// session last entered (tempEntry.instance); 0 for a static channel.
+	instance   atomic.Uint64
+	reentering atomic.Bool
 
 	strMu sync.Mutex
 	str   *webtransport.Stream
@@ -54,10 +69,12 @@ type voiceSession struct {
 	endedDone chan struct{}
 }
 
-func (vs *voiceSession) roomKey() string {
+// roomStatus is the session's part of /statusz: its room, whether the room
+// asked for a private channel and whether this session verified one.
+func (vs *voiceSession) roomStatus() (key string, asked, private bool) {
 	vs.mu.Lock()
 	defer vs.mu.Unlock()
-	return vs.key
+	return vs.key, vs.temp != nil && vs.temp.private, vs.private
 }
 
 func (s *Server) handleVoice(w http.ResponseWriter, r *http.Request) {
@@ -244,7 +261,7 @@ func (vs *voiceSession) run() {
 	}
 
 	// 4. This user's own Mumble connection (OD6), in the room's channel.
-	c, name, channel, err := vs.connect(ticket.Nickname, mute, deaf, code, answer)
+	c, name, channel, private, err := vs.connect(ticket.Nickname, mute, deaf, code, answer)
 	if err != nil {
 		if vs.ctx.Err() != nil {
 			vs.end(endCause{})
@@ -256,9 +273,12 @@ func (vs *voiceSession) run() {
 		vs.end(endCause{code: codeUnavailable, reason: failureText[reason], left: true})
 		return
 	}
-	s.log.Info("voice user joined", "room", vs.key, "mumble_session", c.Session())
+	s.log.Info("voice user joined", "room", vs.key, "mumble_session", c.Session(), "private", private)
 	self := c.Self()
-	if err := l.send(voice.Message{Type: voice.TypeJoined, Session: c.Session(), Name: wire.TruncateVoiceName(name), Flags: roomFlags(self)}); err != nil {
+	// ListenOnly is the hello's own flag (docs/95 OD15): the room's home
+	// tells the others this person hears them and has no microphone on.
+	if err := l.send(voice.Message{Type: voice.TypeJoined, Session: c.Session(), Name: wire.TruncateVoiceName(name), Flags: roomFlags(self),
+		Private: private, ListenOnly: listenOnly}); err != nil {
 		vs.end(endCause{code: codeDraining, reason: "room voice link lost"})
 		return
 	}
@@ -316,7 +336,8 @@ func relayCode(code uint32) uint32 {
 }
 
 // connect opens the user's Mumble connection and enters the room's channel.
-func (vs *voiceSession) connect(nick string, mute, deaf bool, code string, acc voice.Message) (*mumble.Client, string, uint32, error) {
+// It reports whether the session verified a private room's lock.
+func (vs *voiceSession) connect(nick string, mute, deaf bool, code string, acc voice.Message) (*mumble.Client, string, uint32, bool, error) {
 	s := vs.s
 	var src netip.AddrPort
 	if s.opts.Mumble.ProxyAddr != "" {
@@ -324,12 +345,12 @@ func (vs *voiceSession) connect(nick string, mute, deaf bool, code string, acc v
 		// from this pod's address.
 		var err error
 		if src, err = proxySource(vs.remote); err != nil {
-			return nil, "", 0, fail(ReasonProxySource, err)
+			return nil, "", 0, false, fail(ReasonProxySource, err)
 		}
 	}
 	c, name, release, err := s.connectMumble(vs.ctx, MumbleName(s.opts.Mumble.NameTemplate, nick), maxNameAttempts, mute, deaf, audioQueueLen, src)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, false, err
 	}
 	vs.mu.Lock()
 	vs.mc, vs.release = c, release
@@ -339,27 +360,95 @@ func (vs *voiceSession) connect(nick string, mute, deaf bool, code string, acc v
 		// end ran while we were dialling and did not see this connection.
 		c.Close()
 		release()
-		return nil, "", 0, context.Canceled
+		return nil, "", 0, false, context.Canceled
 	default:
 	}
 	ectx, cancel := context.WithTimeout(vs.ctx, s.timings.ChannelEnter)
 	defer cancel()
 	var channel uint32
+	var private bool
+	var temp *tempEntry
 	if acc.Temporary {
+		temp = &tempEntry{name: s.tempChannel(code, acc.DisplayCode), key: vs.key, private: acc.Private}
 		if s.ice != nil {
 			// Ice mode: nobody keeps the channel, so the first voice
 			// user creates it, without waiting (docs/89 D5, D6).
-			channel, err = enterTemp(ectx, c, s.opts.Mumble.TempParent, s.tempChannel(code, acc.DisplayCode), 0, s.iceTempCap(s.tempChannel(code, acc.DisplayCode)))
+			temp.beforeCreate = s.iceTempCap(temp.name)
 		} else {
-			channel, err = enterTemp(ectx, c, s.opts.Mumble.TempParent, s.tempChannel(code, acc.DisplayCode), s.timings.TempChannelWait, nil)
+			temp.wait = s.timings.TempChannelWait
 		}
+		var inst uint64
+		temp.instance = &inst
+		channel, private, err = s.enterTemp(ectx, c, *temp)
+		temp.instance = nil
+		vs.instance.Store(inst)
 	} else {
 		channel, err = enterStatic(ectx, c, acc.Channel)
 	}
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, false, err
 	}
-	return c, name, channel, nil
+	vs.mu.Lock()
+	vs.temp, vs.private = temp, private
+	vs.mu.Unlock()
+	vs.channel.Store(channel)
+	if hook := s.testHookEntered.Load(); hook != nil && temp != nil && temp.private {
+		(*hook)(channel)
+	}
+	return c, name, channel, private, nil
+}
+
+// lockAsked reports whether the session's room asked for a private channel.
+func (vs *voiceSession) lockAsked() bool {
+	vs.mu.Lock()
+	defer vs.mu.Unlock()
+	return vs.temp != nil && vs.temp.private
+}
+
+// reenter puts a session back after its private room's temporary channel was
+// removed under it (docs/95 §5.2): a creator found someone in the channel
+// before the lock and removed it, which a non-admin connection cannot tell
+// from this session having been that someone. Once per session. It returns
+// the new channel, or the cause to end the session with:
+//
+//   - the channel went a second time, or cannot be entered: 4016;
+//   - the session said private in its Joined and the channel it is in now
+//     is not: 4002, so the browser rejoins at once and the new session
+//     reports what is true. Nothing on the link can take a Joined back.
+func (vs *voiceSession) reenter(c *mumble.Client, again bool) (uint32, *endCause) {
+	s := vs.s
+	vs.mu.Lock()
+	temp, was := *vs.temp, vs.private
+	vs.mu.Unlock()
+	gone := func(err error) *endCause {
+		select {
+		case <-vs.ending:
+			// The session is ending for another reason, which is why
+			// the entry failed: nothing to count.
+		default:
+			s.recordFailure(ReasonChannelRemoved, vs.key)
+			s.log.Warn("a private room's channel was removed under a voice user", "room", vs.key, "again", again, "err", err)
+		}
+		return &endCause{code: codeUnavailable, reason: failureText[ReasonChannelRemoved], left: true}
+	}
+	if again {
+		return 0, gone(nil)
+	}
+	ctx, cancel := context.WithTimeout(vs.ctx, s.timings.ChannelEnter)
+	defer cancel()
+	var inst uint64
+	temp.instance = &inst
+	id, private, err := s.enterTemp(ctx, c, temp)
+	if err != nil {
+		return 0, gone(err)
+	}
+	vs.instance.Store(inst)
+	if was && !private {
+		s.log.Warn("a voice user is back in a channel that is not private; restarting its session", "room", vs.key)
+		return 0, &endCause{code: codeDraining, reason: "the room's voice channel changed", left: true}
+	}
+	s.log.Info("voice user re-entered its private room's channel", "room", vs.key)
+	return id, nil
 }
 
 // mumbleEnded maps the end of the user's Mumble connection (D17, D18).
@@ -459,12 +548,41 @@ func (vs *voiceSession) writeRecord(msg []byte) error {
 // statePump sends the browser a VoiceState and the relay a State whenever
 // the bridged user's Mumble state changes (D17: a server mute reaches the
 // browser here).
+//
+// It is also where a session notices that its channel is gone. In a room
+// that did not ask for a private channel nothing follows but the Connected
+// flag going off, as before; in one that did, the session re-enters (see
+// reenter).
 func (vs *voiceSession) statePump(c *mumble.Client, l *link, name string, channel uint32, sentRoom uint8) {
 	var sentBrowser uint8 = 0xff
 	wname := wire.TruncateVoiceName(name)
+	lock, reentered := vs.lockAsked(), false
+	var sentListeners []voice.User
+	// Murmur reuses a removed temporary channel's ID for the next one, so
+	// the ID being there does not mean the channel is: mumble.Channel's
+	// Instance does. The baseline is the instance connect entered and
+	// verified, not what the ID holds by now.
+	in := vs.instance.Load()
 	for {
 		ch := c.Changed()
 		self := c.Self()
+		if now, there := c.Channel(channel); lock && (!there || now.Instance != in) && c.Err() == nil {
+			vs.reentering.Store(true)
+			id, cause := vs.reenter(c, reentered)
+			if cause != nil {
+				select {
+				case <-vs.ending:
+				default:
+					vs.end(*cause)
+				}
+				return
+			}
+			channel, reentered = id, true
+			in = vs.instance.Load()
+			vs.channel.Store(id)
+			vs.reentering.Store(false)
+			continue
+		}
 		connected := c.Err() == nil && self.Channel == channel
 		if bf := stateFlags(self, connected); bf != sentBrowser {
 			msg, err := wire.AppendVoiceState(nil, wire.VoiceState{Flags: bf, Session: self.Session, Name: wname})
@@ -477,12 +595,38 @@ func (vs *voiceSession) statePump(c *mumble.Client, l *link, name string, channe
 				sentRoom = rf
 			}
 		}
+		// A private room's outside listeners (docs/95 OD14): they hear the
+		// room and are in no channel roster, and in Ice mode this
+		// connection is the only one that sees them.
+		if lock && connected {
+			if ls := outsideListeners(c, channel); !slices.Equal(ls, sentListeners) {
+				if l.send(voice.Message{Type: voice.TypeListeners, Users: ls}) == nil {
+					sentListeners = ls
+				}
+			}
+		}
 		select {
 		case <-ch:
 		case <-vs.ending:
 			return
 		}
 	}
+}
+
+// outsideListeners is the users listening to channel without being in it,
+// by session.
+func outsideListeners(c *mumble.Client, channel uint32) []voice.User {
+	var out []voice.User
+	for _, u := range c.UsersHearing(channel) {
+		if u.Channel == channel {
+			continue
+		}
+		out = append(out, voice.User{Session: u.Session, Name: wire.TruncateVoiceName(u.Name), Flags: roomFlags(u)})
+		if len(out) == wire.MaxVoiceRosterEntries {
+			break
+		}
+	}
+	return out
 }
 
 // audioOut forwards every Opus packet this user's connection receives to
@@ -521,9 +665,15 @@ func (vs *voiceSession) audioOut(c *mumble.Client) {
 
 // datagramIn sends the browser's VoiceFrames as this user's voice, unless
 // it may not speak (listen-only, muted, suppressed): those are dropped here,
-// before murmur would drop them.
+// before murmur would drop them. In a room that asked for a private channel
+// they are also dropped while the user is outside it: its channel was
+// removed and murmur put the user in the parent, or the user has made the
+// channel again and not locked it yet (reentering; the new channel has the
+// old one's ID). What is said in a call is not for the parent channel, and
+// D12 locks a channel before any audio goes there.
 func (vs *voiceSession) datagramIn(c *mumble.Client, listenOnly bool) {
 	m := vs.s.metrics
+	lock := vs.lockAsked()
 	for {
 		dg, err := vs.sess.ReceiveDatagram(vs.ctx)
 		if err != nil {
@@ -544,6 +694,10 @@ func (vs *voiceSession) datagramIn(c *mumble.Client, listenOnly bool) {
 		self := c.Self()
 		if muted || self.SelfMute || self.Mute || self.Suppress {
 			m.dropped.WithLabelValues(dirToMumble, "muted").Inc()
+			continue
+		}
+		if lock && (self.Channel != vs.channel.Load() || vs.reentering.Load()) {
+			m.dropped.WithLabelValues(dirToMumble, "outside_channel").Inc()
 			continue
 		}
 		ok, err := c.WriteAudio(int64(h.Seq), payload, h.End)

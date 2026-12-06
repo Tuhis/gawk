@@ -52,7 +52,7 @@ pub fn subscribe_url(
     Ok(url.into())
 }
 
-/// R91 (docs/95 D6, docs/93 D22): a room camera's subscribe URL. The
+/// R93 (docs/97 D6, docs/93 D22): a room camera's subscribe URL. The
 /// room's view ticket (lowercase hex) is the only credential and nothing
 /// else of a stream's subscribe applies; the R59 labels ride as on every
 /// dial.
@@ -195,7 +195,7 @@ pub struct ViewerConfig {
     /// local-relay offer, so every subscribe carries `lr=1`. Cleared when
     /// it watches on the PoP it switched to.
     pub follow_offers: bool,
-    /// R91 (docs/95 D6): subscribe to a room camera with this view ticket
+    /// R93 (docs/97 D6): subscribe to a room camera with this view ticket
     /// (hex) instead of a stream. Empty for a stream.
     pub camera_ticket: String,
 }

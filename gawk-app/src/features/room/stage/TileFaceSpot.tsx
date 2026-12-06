@@ -9,6 +9,10 @@ import { useFaceDrag, type DropBox } from './useFaceDrag';
 
 interface SpotProps {
   spot: Spot;
+  // The face is where it starts, not where someone dragged it: on a screen
+  // too narrow for its label and the face side by side, it stands under the
+  // label (stage.module.css).
+  home?: boolean;
   // CSS for the face's width and height.
   size: string;
   movable: boolean;
@@ -16,7 +20,7 @@ interface SpotProps {
   children: ReactNode;
 }
 
-export function TileFaceSpot({ spot, size, movable, onSpot, children }: SpotProps) {
+export function TileFaceSpot({ spot, home = false, size, movable, onSpot, children }: SpotProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const drag = useFaceDrag({
     enabled: movable,
@@ -28,6 +32,7 @@ export function TileFaceSpot({ spot, size, movable, onSpot, children }: SpotProp
       className={styles.tileSpot}
       data-testid="tile-face-spot"
       data-movable={movable ? 'true' : undefined}
+      data-home={home ? 'true' : undefined}
       data-x={spot.x}
       data-y={spot.y}
       style={{ '--face': size, '--fx': spot.x, '--fy': spot.y } as CSSProperties}

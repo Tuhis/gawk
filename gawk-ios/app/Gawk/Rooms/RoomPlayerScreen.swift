@@ -28,7 +28,7 @@ struct RoomPlayerScreen: View {
                     if model.room != nil, model.endedReason == nil,
                         model.room?.voiceCapable == true || model.room?.camerasCapable == true
                     {
-                        // docs/95 D10: above the chrome's bottom row, and
+                        // docs/97 D10: above the chrome's bottom row, and
                         // never faded with it.
                         CallBar(model: model)
                             .frame(maxHeight: .infinity, alignment: .bottom)
@@ -122,7 +122,7 @@ struct RoomPlayerScreen: View {
         router.screen = nil
     }
 
-    // MARK: The call (docs/95 D12)
+    // MARK: The call (docs/97 D12)
 
     /// The people in the call: the stage when nothing is streamed, a column
     /// of faces over the streams otherwise.

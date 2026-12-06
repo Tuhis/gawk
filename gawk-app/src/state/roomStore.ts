@@ -20,10 +20,13 @@ import {
   ROOM_EVENT_CAMERA_ROSTER_UPDATED,
   ROOM_EVENT_CAMERA_TICKET,
   ROOM_EVENT_CAMERA_VIEW_TICKET,
+  ROOM_EVENT_VOICE_LISTENING,
+  ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
   ROOM_CAP_CAMERA,
   ROOM_CAP_VOICE,
+  ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
   ROOM_VOICE_ROSTER_FLAG_AVAILABLE,
   ROOM_STATE_FLAG_ATTACH_OK,
   ROOM_STATE_FLAG_CREATOR,
@@ -75,6 +78,17 @@ export interface RoomStoreState {
   voiceRoster: VoiceRosterEntry[] | null;
   // The roster's Available flag: the bridge watches the channel right now.
   voiceAvailable: boolean;
+  // R91 (docs/95 D13, D14): the room's Mumble channel was read back as
+  // locked by every voice session in it, from the last VoicePrivacy event.
+  // False until one says so, and false again with every RoomState: the
+  // relay sends the event after each one, in rooms that asked for the lock.
+  voicePrivate: boolean;
+  // R91 CL11 (docs/95 OD15): the participants whose voice session is
+  // listen-only (they hear the room and have no microphone on), by
+  // participant ID, from the last VoiceListening event. Empty until one
+  // names someone, and empty again with every RoomState: the relay sends
+  // the event after each one while anyone is listening.
+  voiceListening: number[];
   // R89 (docs/93 D2, D4): the room's cameras and who owns each stream, from
   // the last CameraRosterUpdated (a snapshot, replaced whole, never merged).
   // Null until one arrives; dropped with a RoomState that does not carry
@@ -139,6 +153,8 @@ export function applyRoomEvent(state: RoomState, ev: RoomEvent): RoomState {
     case ROOM_EVENT_COMMAND_REJECTED:
     case ROOM_EVENT_VOICE_TICKET:
     case ROOM_EVENT_VOICE_ROSTER_UPDATED:
+    case ROOM_EVENT_VOICE_PRIVACY:
+    case ROOM_EVENT_VOICE_LISTENING:
     case ROOM_EVENT_CAMERA_TICKET:
     case ROOM_EVENT_CAMERA_ROSTER_UPDATED:
     case ROOM_EVENT_CAMERA_VIEW_TICKET:
@@ -181,6 +197,10 @@ export function mayAttach(s: RoomState | null): boolean {
   return s !== null && (s.flags & ROOM_STATE_FLAG_ATTACH_OK) !== 0;
 }
 
+// The one empty set: a RoomState that clears nobody changes nothing a
+// component selects.
+const NOBODY_LISTENING: number[] = [];
+
 const INITIAL = {
   status: 'idle' as RoomStatus,
   snapshot: null,
@@ -192,6 +212,8 @@ const INITIAL = {
   lastRemoval: null,
   voiceRoster: null as VoiceRosterEntry[] | null,
   voiceAvailable: false,
+  voicePrivate: false,
+  voiceListening: NOBODY_LISTENING,
   cameraRoster: null as RoomCamera[] | null,
   streamOwners: [] as RoomStreamOwner[],
 };
@@ -213,6 +235,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       snapshot,
       status: 'joined',
       retryNote: null,
+      voicePrivate: false,
+      voiceListening: NOBODY_LISTENING,
       ...(roomHasVoice(snapshot) ? {} : { voiceRoster: null, voiceAvailable: false }),
       ...(roomHasCameras(snapshot) ? {} : { cameraRoster: null, streamOwners: [] }),
     })),
@@ -232,6 +256,14 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
         voiceRoster: ev.voiceRoster,
         voiceAvailable: (ev.voiceFlags & ROOM_VOICE_ROSTER_FLAG_AVAILABLE) !== 0,
       });
+      return;
+    }
+    if (ev.kind === ROOM_EVENT_VOICE_PRIVACY) {
+      set({ voicePrivate: (ev.voicePrivacyFlags & ROOM_VOICE_PRIVACY_FLAG_PRIVATE) !== 0 });
+      return;
+    }
+    if (ev.kind === ROOM_EVENT_VOICE_LISTENING) {
+      set({ voiceListening: ev.voiceListening.length === 0 ? NOBODY_LISTENING : ev.voiceListening });
       return;
     }
     if (ev.kind === ROOM_EVENT_CAMERA_ROSTER_UPDATED) {

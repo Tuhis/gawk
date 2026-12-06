@@ -48,7 +48,7 @@ pub struct SessionConfig {
     /// Mint a new dynamic room from this broadcast once its identity is
     /// known (`/room/new`).
     pub room_new: bool,
-    /// R91 (docs/95 D15): a `room_new` mint asks for voice (`voice=1`) and
+    /// R93 (docs/97 D15): a `room_new` mint asks for voice (`voice=1`) and
     /// cameras (`cameras=1`).
     pub room_mint_voice: bool,
     pub room_mint_cameras: bool,
@@ -76,7 +76,7 @@ pub struct SessionConfig {
     /// wall, so every publish leg carries `wall=hidden` and the broadcast
     /// never flashes onto the wall.
     pub wall_hidden: bool,
-    /// R91 (docs/95 D7): this session publishes a room camera with the
+    /// R93 (docs/97 D7): this session publishes a room camera with the
     /// room's single-use ticket (lowercase hex, docs/93 D7). Set, the first
     /// dial is `/publish?camera=…` with no secret, and a lost leg is never
     /// reclaimed (docs/93 D6: the relay refuses `/publish/<id>` for a
@@ -182,7 +182,7 @@ pub enum EngineEvent {
     RoomRejected { reason: String, message: String },
     /// The room control session is being redialed (attempt counter).
     RoomReconnecting { attempt: u32 },
-    /// R91 (docs/95 D9): an answer to one of the call requests (a voice,
+    /// R93 (docs/97 D9): an answer to one of the call requests (a voice,
     /// camera or view ticket, or a refusal). Only a room session that asked
     /// for the voice or camera capability ever sends one.
     RoomCall(crate::room::RoomCallEvent),
@@ -435,7 +435,7 @@ impl Session {
     }
 
     /// [`Session::room_create`] asking for a room with voice and with
-    /// cameras (R91, docs/95 D15); a relay without them ignores both.
+    /// cameras (R93, docs/97 D15); a relay without them ignores both.
     pub fn room_create_with(&self, voice: bool, cameras: bool) {
         self.spawn_room(RoomConfig {
             code: String::new(),
@@ -999,7 +999,7 @@ async fn resume(
         (sh.broadcast_id.clone(), sh.resume_token_hex.clone())
     };
     if !ctx.cfg.camera_ticket_hex.is_empty() {
-        // R91 (docs/95 D7, docs/93 D6): a camera is never reclaimed; its
+        // R93 (docs/97 D7, docs/93 D6): a camera is never reclaimed; its
         // room session starts a new one with a fresh ticket.
         return Err(Some("the camera's relay session ended".into()));
     }

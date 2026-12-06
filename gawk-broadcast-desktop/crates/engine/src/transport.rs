@@ -467,7 +467,7 @@ impl RoomConn for WtRoomConn {
     }
 }
 
-/// R91 (docs/95 D5): a room voice session to a `gawk-mumble-bridge`
+/// R93 (docs/97 D5): a room voice session to a `gawk-mumble-bridge`
 /// (`CONNECT /voice` on the URL the room's VoiceTicket names, docs/80 D7):
 /// the room record framing on one client-opened bidirectional stream (the
 /// VoiceHello, VoiceState and VoiceControl records), Opus frames as

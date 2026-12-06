@@ -11,9 +11,9 @@ import type { CSSProperties, KeyboardEvent } from 'react';
 import styles from './stage.module.css';
 import { ScreenIcon } from '../../../ui/Icons';
 import { moreFacesLabel } from '../camera/cameraCopy';
-import { PAGES_LABEL, PEOPLE_PAGE_LABEL, STREAM_PAGE_LABEL } from '../roomCopy';
+import { PAGES_LABEL, PEOPLE_PAGE_LABEL, PHONE_SCREENS_HINT, PHONE_SCREENS_LABEL, STREAM_PAGE_LABEL } from '../roomCopy';
 import { Face, type FaceMenuOpener } from './Face';
-import type { PhonePage } from './phonePages';
+import type { SwipeTo } from './phonePages';
 import {
   PHONE_BUBBLE_PX,
   PHONE_TILE_GAP_PX,
@@ -25,11 +25,11 @@ import {
 } from './stagePeople';
 
 // The page indicator: two dots, each a tab with a thumb-sized target.
-export function PageDots({ page, onPage, raised }: { page: PhonePage; onPage: (page: PhonePage) => void; raised: boolean }) {
+export function PageDots({ page, onPage, raised }: { page: SwipeTo; onPage: (page: SwipeTo) => void; raised: boolean }) {
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
-    const next: PhonePage = e.key === 'ArrowRight' ? 'people' : 'stream';
+    const next: SwipeTo = e.key === 'ArrowRight' ? 'people' : 'stream';
     onPage(next);
     e.currentTarget.querySelector<HTMLElement>(`[data-page="${next}"]`)?.focus();
   };
@@ -62,33 +62,34 @@ export function PageDots({ page, onPage, raised }: { page: PhonePage; onPage: (p
   );
 }
 
-// The stream page's one floating face: the current speaker, bottom right of
-// the stream. Everyone else is one swipe away.
+// The stream page's one floating face: whoever is talking, bottom right of
+// the stream, above your own circle (SelfFace.tsx). Nobody talking, nobody
+// here: your own circle is what shows you yourself (docs/95 D9). Everyone
+// else is one swipe away.
 export function PhoneSpeaker({
   face,
   video,
   hasMenu,
   onMenu,
   raised,
-  self = false,
+  liftPx = 0,
 }: {
   face: ColumnFace;
   video: boolean;
   hasMenu: boolean;
   onMenu: FaceMenuOpener;
   raised: boolean;
-  // Your own camera, shown while no one speaks (mobile review F10).
-  self?: boolean;
+  // As your own circle under it: up by the stack above the call bar.
+  liftPx?: number;
 }) {
   return (
     <div
       className={styles.phoneSpeaker}
       data-testid="phone-speaker"
-      data-self={self ? 'true' : 'false'}
       data-raised={raised ? 'true' : 'false'}
-      style={{ '--bubble': `${PHONE_BUBBLE_PX}px`, '--speaker-bubble': `${PHONE_BUBBLE_PX}px` } as CSSProperties}
+      style={{ '--bubble': `${PHONE_BUBBLE_PX}px`, '--self-lift': `${liftPx}px` } as CSSProperties}
     >
-      <Face person={face.person} kind="bubble" speaking={!self} screen={face.screen} video={video} onMenu={hasMenu ? onMenu : undefined} />
+      <Face person={face.person} kind="bubble" speaking screen={face.screen} video={video} onMenu={hasMenu ? onMenu : undefined} />
     </div>
   );
 }
@@ -112,9 +113,13 @@ interface PeoplePageProps {
   sheet: boolean;
   // The tiles' height (phoneTileHeight).
   tileHeightPx?: number;
+  // The screens page (docs/95 CL13): the tiles sit under the screen and its
+  // tabs, from this far down the window to the call bar, over nothing.
+  // Absent on the people page, which covers the window.
+  underPx?: number;
 }
 
-// The people page: everyone on the stage as a tile, two to a row.
+// The people page: everyone else on the stage as a tile, two to a row.
 export function PhonePeoplePage({
   visible,
   hidden,
@@ -128,6 +133,7 @@ export function PhonePeoplePage({
   onBack,
   sheet,
   tileHeightPx = PHONE_TILE_HEIGHT_PX,
+  underPx,
 }: PeoplePageProps) {
   return (
     <div
@@ -136,8 +142,10 @@ export function PhonePeoplePage({
       aria-label={PEOPLE_PAGE_LABEL}
       data-testid="phone-people"
       data-sheet={sheet ? 'true' : 'false'}
+      data-under={underPx !== undefined ? 'true' : undefined}
       style={
         {
+          ...(underPx !== undefined ? { '--faces-top': `${underPx}px` } : {}),
           '--phone-tile': `${tileHeightPx}px`,
           '--phone-gap': `${PHONE_TILE_GAP_PX}px`,
           '--touch-target': `${TOUCH_TARGET_PX}px`,
@@ -181,6 +189,51 @@ export function PhonePeoplePage({
           <ScreenIcon /> <span className={styles.nameText}>Back to {backLabel}</span>
         </button>
       )}
+    </div>
+  );
+}
+
+// The screens page's tabs (docs/95 CL13; canvas board S3): one per shared
+// screen, under the one that is showing, and a line saying what a swipe and a
+// turn of the phone do.
+export function PhoneScreenTabs({
+  screens,
+  currentId,
+  onPick,
+  topPx,
+}: {
+  screens: readonly { id: string; label: string }[];
+  currentId: string | null;
+  onPick: (id: string) => void;
+  topPx: number;
+}) {
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const at = Math.max(0, screens.findIndex((s) => s.id === currentId));
+    const next = screens[Math.max(0, Math.min(screens.length - 1, at + (e.key === 'ArrowRight' ? 1 : -1)))];
+    onPick(next.id);
+    e.currentTarget.querySelector<HTMLElement>(`[data-screen="${next.id}"]`)?.focus();
+  };
+  return (
+    <div className={styles.screenTabsWrap} data-testid="phone-screen-tabs" style={{ top: topPx, '--touch-target': `${TOUCH_TARGET_PX}px` } as CSSProperties}>
+      <div className={styles.screenTabs} role="tablist" aria-label={PHONE_SCREENS_LABEL} onKeyDown={onKey}>
+        {screens.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="tab"
+            className={styles.screenTab}
+            aria-selected={s.id === currentId}
+            tabIndex={s.id === currentId ? 0 : -1}
+            data-screen={s.id}
+            onClick={() => onPick(s.id)}
+          >
+            <span className={styles.nameText}>{s.label}</span>
+          </button>
+        ))}
+      </div>
+      <p className={styles.screenHint}>{PHONE_SCREENS_HINT}</p>
     </div>
   );
 }

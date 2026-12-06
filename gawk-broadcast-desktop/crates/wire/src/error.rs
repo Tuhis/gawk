@@ -85,6 +85,10 @@ pub enum WireError {
     BadRoomEvent,
     /// A RoomCommand of a KNOWN kind that fails validation.
     BadRoomCommand,
+    /// A RoomPeek (0x20, R91) that fails validation (reserved bits, more
+    /// names than participants or than the cap, nickname bound/UTF-8, an
+    /// ended record that says anything else, or inexact length).
+    BadRoomPeek,
     /// A RoomEvent or RoomCommand of a kind this implementation does not
     /// know — the docs/44 §4.11 reserved ranges. Carries the header fields
     /// already read (`seq` is 0 for commands, which have none) so a reader
@@ -171,6 +175,7 @@ impl fmt::Display for WireError {
             Self::BadRoomState => write!(f, "wire: invalid room state"),
             Self::BadRoomEvent => write!(f, "wire: invalid room event"),
             Self::BadRoomCommand => write!(f, "wire: invalid room command"),
+            Self::BadRoomPeek => write!(f, "wire: invalid room peek"),
             Self::UnknownRoomKind { seq, kind } => write!(
                 f,
                 "wire: unknown room event/command kind: 0x{kind:02x} at seq {seq}"

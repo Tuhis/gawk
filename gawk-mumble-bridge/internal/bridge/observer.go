@@ -38,6 +38,7 @@ type observer struct {
 	available bool
 	reason    string
 	users     int
+	private   bool // this connection verified the channel's lock (docs/95 D12)
 	holdsTemp bool
 }
 
@@ -78,7 +79,7 @@ func (s *Server) handleObserve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.untrackObserver(ob)
-	s.log.Info("observing room", "room", ob.key, "temporary", m.Temporary, "epoch", m.Epoch)
+	s.log.Info("observing room", "room", ob.key, "temporary", m.Temporary, "private", m.Temporary && m.Private, "epoch", m.Epoch)
 	ob.run()
 }
 
@@ -129,7 +130,7 @@ func (ob *observer) acquireTemp() bool {
 func (ob *observer) status() ObserverStatus {
 	ob.mu.Lock()
 	defer ob.mu.Unlock()
-	return ObserverStatus{Temporary: ob.room.Temporary, Available: ob.available, Reason: ob.reason, Users: ob.users}
+	return ObserverStatus{Temporary: ob.room.Temporary, Available: ob.available, Reason: ob.reason, Users: ob.users, Private: ob.private}
 }
 
 // close ends the observer (the drain), closing the link with code so the
@@ -185,20 +186,22 @@ func (ob *observer) run() {
 // report sends one Roster and records it for /statusz.
 func (ob *observer) report(m voice.Message, available bool, reason string, users int) error {
 	ob.mu.Lock()
-	ob.available, ob.reason, ob.users = available, reason, users
+	ob.available, ob.reason, ob.users, ob.private = available, reason, users, m.Private
 	ob.mu.Unlock()
 	return ob.l.send(m)
 }
 
-// enter puts the observer into the room's channel.
-func (ob *observer) enter(c *mumble.Client) (uint32, error) {
+// enter puts the observer into the room's channel and reports whether it
+// verified the lock of a private room's channel (docs/95 D12).
+func (ob *observer) enter(c *mumble.Client) (uint32, bool, error) {
 	s := ob.s
 	ctx, cancel := context.WithTimeout(ob.ctx, s.timings.ChannelEnter)
 	defer cancel()
 	if ob.room.Temporary {
-		return enterTemp(ctx, c, s.opts.Mumble.TempParent, s.tempChannel(ob.room.Code, ob.room.DisplayCode), 0, nil)
+		return s.enterTemp(ctx, c, tempEntry{name: s.tempChannel(ob.room.Code, ob.room.DisplayCode), key: ob.key, private: ob.room.Private})
 	}
-	return enterStatic(ctx, c, ob.room.Channel)
+	id, err := enterStatic(ctx, c, ob.room.Channel)
+	return id, false, err
 }
 
 // observe runs one observer connection until it fails or the link ends.
@@ -213,30 +216,31 @@ func (ob *observer) observe() error {
 	}
 	defer release()
 	defer c.Close()
-	channel, err := ob.enter(c)
+	channel, private, err := ob.enter(c)
 	if err != nil {
 		return err
 	}
 	var last []voice.User
-	sent := false
+	sent, sentPrivate := false, false
 	for {
 		ch := c.Changed()
 		self := c.Self()
 		if self.Channel != channel {
 			// Moved out by an admin, or the channel went away: go back.
-			if channel, err = ob.enter(c); err != nil {
+			// A private room's channel is checked again there.
+			if channel, private, err = ob.enter(c); err != nil {
 				return err
 			}
 			continue
 		}
-		users := rosterUsers(c, channel, self.Session)
-		if !sent || !slices.Equal(users, last) {
-			m := voice.Message{Type: voice.TypeRoster, Available: true, Users: users}
+		users := rosterUsers(c, channel, self.Session, ob.room.Private)
+		if !sent || !slices.Equal(users, last) || private != sentPrivate {
+			m := voice.Message{Type: voice.TypeRoster, Available: true, Users: users, Private: private}
 			if err := ob.report(m, true, "", len(users)); err != nil {
 				ob.stop()
 				return nil
 			}
-			last, sent = users, true
+			last, sent, sentPrivate = users, true, private
 		}
 		select {
 		case <-ch:
@@ -255,10 +259,17 @@ func (ob *observer) observe() error {
 	}
 }
 
-// rosterUsers is every user in channel except the observer itself.
-func rosterUsers(c *mumble.Client, channel, self uint32) []voice.User {
+// rosterUsers is every user in channel except the observer itself. A room
+// that asked for a private channel also gets whoever listens to it from
+// another channel (docs/95 OD14): they hear the room, so the room's people
+// list must name them. Other rooms keep the roster of R79.
+func rosterUsers(c *mumble.Client, channel, self uint32, private bool) []voice.User {
+	in := c.UsersIn
+	if private {
+		in = c.UsersHearing
+	}
 	var out []voice.User
-	for _, u := range c.UsersIn(channel) {
+	for _, u := range in(channel) {
 		if u.Session == self {
 			continue
 		}
@@ -274,6 +285,11 @@ func rosterUsers(c *mumble.Client, channel, self uint32) []voice.User {
 // in the pod's mirror after each change and sends a Roster when what it
 // would report differs from the last one sent. It never connects to
 // Mumble, so no user named -mumble-observer-name exists (D13).
+//
+// Its Roster never says Private (docs/95 D13): the lock of a private room's
+// channel is verified by a Mumble connection reading the channel's ACL, and
+// the watcher has none (nor does the minimal Ice client read ACLs, docs/89
+// D7). In Ice mode only the voice sessions answer, in their Joined.
 func (ob *observer) watchIce() {
 	s, m := ob.s, ob.s.ice
 	tempName := ""

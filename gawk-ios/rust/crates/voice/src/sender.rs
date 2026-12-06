@@ -1,4 +1,4 @@
-//! The sender (docs/95 D5): one Opus frame per 10 ms block while the gate
+//! The sender (docs/97 D5): one Opus frame per 10 ms block while the gate
 //! is open, as VoiceFrame datagrams (docs/80 D20).
 //!
 //! The rules are the web's (`voiceController.ts`, docs/80 §12.8):

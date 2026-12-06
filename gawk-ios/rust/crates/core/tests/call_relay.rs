@@ -1,4 +1,4 @@
-//! R91 (docs/95 §7 IV3, IV4): the room player's call against a real relay,
+//! R93 (docs/97 §7 IV3, IV4): the room player's call against a real relay,
 //! bridge and fake murmur — `gawk-ios/scripts/call-fixtures.sh`'s stack.
 //! Skipped unless `GAWK_IT_CALL_RELAY` names the relay
 //! (`https://127.0.0.1:4499`): it needs the whole stack running.

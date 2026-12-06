@@ -77,8 +77,9 @@ export interface RoomScreenShareOptions {
 type Gate = 'terms' | 'secret' | null;
 
 // Whether the resolved server wants a publish secret before a publish: the
-// broadcaster page's rule (BroadcasterScreen proceedStart).
-function needsSecret(): boolean {
+// broadcaster page's rule (BroadcasterScreen proceedStart). Starting a call
+// asks the same question (CallStarter, docs/95 D3 b).
+export function needsSecret(): boolean {
   const { publishSecret, resolvedSource } = useTransportStore.getState();
   if (resolvedSource === 'pop') return false;
   if (resolvedSource === 'default') return requiresPublishSecret();

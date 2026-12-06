@@ -10,7 +10,7 @@ struct PeopleSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     @State private var newName = ""
-    /// The voice row whose volume is open (docs/95 D14).
+    /// The voice row whose volume is open (docs/97 D14).
     @State private var volumeOpen: String?
 
     /// The wire's `MaxRoomNicknameLen`, in UTF-8 bytes.
@@ -115,7 +115,7 @@ struct PeopleSheet: View {
         .presentationSizing(.form)
     }
 
-    /// R91 (docs/95 D14): who is in voice, with their speaking ring and
+    /// R93 (docs/97 D14): who is in voice, with their speaking ring and
     /// icons; a tap on someone else opens their volume.
     @ViewBuilder private func voiceSection(_ room: RoomView) -> some View {
         let call = model.call

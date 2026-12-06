@@ -31,7 +31,7 @@ import {
 } from './voiceController';
 import type { NoiseMode } from './voicePrefs';
 import { VoiceError, type VoiceSessionCallbacks, type VoiceSessionOptions } from './voiceSession';
-import type { VoiceCaptureCallbacks } from './voiceCapture';
+import type { NoiseStatus, VoiceCaptureCallbacks } from './voiceCapture';
 import type { VoicePlaybackCallbacks } from './voicePlayback';
 import { VAD_THRESHOLD_RMS } from './talkGate';
 
@@ -87,6 +87,8 @@ class FakeCapture {
     this.started++;
     if (captureFail) throw captureFail;
     if (captureHold) await captureHold;
+    // As VoiceCapture.start does: the noise status before it resolves.
+    if (captureNoise) this.cb.onNoise(captureNoise);
   }
   stop() {
     this.stopped++;
@@ -130,6 +132,7 @@ let playbacks: FakePlayback[];
 let sessionFail: Error | null;
 let captureFail: Error | null;
 let captureHold: Promise<void> | null;
+let captureNoise: NoiseStatus | null;
 let busMuted: boolean[];
 let clock: number;
 let states: VoiceViewState[];
@@ -204,6 +207,7 @@ beforeEach(() => {
   sessionHold = null;
   captureFail = null;
   captureHold = null;
+  captureNoise = null;
   busMuted = [];
   clock = 0;
   states = [];
@@ -837,6 +841,194 @@ describe('VoiceController learned level (R81, docs/82 D2–D7)', () => {
     expect(c.meter().floorDb).toBe(-50);
     c.leave();
     expect(savedLevels).toEqual([]);
+    c.dispose();
+  });
+});
+
+// R91 (docs/95 D7): Unmute in a call restarts the voice session with a
+// microphone; a microphone that cannot be opened leaves it listening.
+describe('VoiceController unmuteFromListening', () => {
+  it('leaves the listening session and joins again with capture, unmuted', async () => {
+    const c = make();
+    c.setSelfMuted(true); // a mute left over from an earlier call must not stick
+    const listening = await connected(c, true);
+    expect(captures).toHaveLength(0);
+    expect(listening.opts.helloFlags & VOICE_HELLO_FLAG_LISTEN_ONLY).toBe(VOICE_HELLO_FLAG_LISTEN_ONLY);
+
+    const result = c.unmuteFromListening();
+    await flush();
+    expect(await result).toBe(true);
+    expect(listening.closed).toBe(1);
+    expect(playbacks[0].disposed).toBe(1);
+    expect(captures).toHaveLength(1);
+    expect(captures[0].started).toBe(1);
+    expect(joins).toBe(2);
+    expect(c.getState()).toMatchObject({ phase: 'joining', listenOnly: false, selfMuted: false, micFailure: null });
+
+    c.onTicket('https://bridge.test/voice', TICKET);
+    await flush();
+    expect(sessions).toHaveLength(2);
+    expect(sessions[1].opts.helloFlags).toBe(0);
+    expect(c.getState()).toMatchObject({ phase: 'connected', listenOnly: false, selfMuted: false });
+    c.dispose();
+  });
+
+  it('never passes through idle on the way: the bar goes from listening to joining', async () => {
+    const c = make();
+    await connected(c, true);
+    states.length = 0;
+    void c.unmuteFromListening();
+    await flush();
+    expect(states.map((s) => s.phase)).not.toContain('idle');
+    c.dispose();
+  });
+
+  it('keeps the listening session playing while the microphone prompt is open', async () => {
+    let release!: () => void;
+    captureHold = new Promise<void>((r) => (release = r));
+    const c = make();
+    const listening = await connected(c, true);
+    const result = c.unmuteFromListening();
+    await flush();
+    // The prompt is up: nothing was left, nothing was asked of the room.
+    expect(captures).toHaveLength(1);
+    expect(listening.closed).toBe(0);
+    expect(playbacks[0].disposed).toBe(0);
+    expect(joins).toBe(1);
+    expect(c.getState()).toMatchObject({ phase: 'connected', listenOnly: true });
+    // A second press while it is up starts no second capture.
+    expect(await c.unmuteFromListening()).toBe(false);
+    expect(captures).toHaveLength(1);
+
+    release();
+    await flush();
+    expect(await result).toBe(true);
+    expect(listening.closed).toBe(1);
+    expect(captures[0].stopped).toBe(0);
+    expect(joins).toBe(2);
+    expect(c.getState()).toMatchObject({ phase: 'joining', listenOnly: false, selfMuted: false });
+    c.dispose();
+  });
+
+  it('a refused microphone leaves the listening session as it was and says why', async () => {
+    const c = make();
+    const listening = await connected(c, true);
+    captureFail = new VoiceError('capture', 'Microphone access was refused.');
+    const result = c.unmuteFromListening();
+    await flush();
+    expect(await result).toBe(false);
+    // The capture that failed was released; the session never stopped.
+    expect(captures).toHaveLength(1);
+    expect(captures[0].stopped).toBe(1);
+    expect(listening.closed).toBe(0);
+    expect(playbacks[0].disposed).toBe(0);
+    expect(joins).toBe(1);
+    expect(c.getState()).toMatchObject({
+      phase: 'connected',
+      listenOnly: true,
+      error: null,
+      micFailure: { phase: 'capture', message: 'Microphone access was refused.' },
+    });
+
+    // The next Unmute that works clears the line.
+    captureFail = null;
+    const again = c.unmuteFromListening();
+    await flush();
+    expect(await again).toBe(true);
+    expect(c.getState().micFailure).toBeNull();
+    c.dispose();
+  });
+
+  it('a plain error from the capture is a capture failure too', async () => {
+    const c = make();
+    await connected(c, true);
+    captureFail = new Error('boom');
+    void c.unmuteFromListening();
+    await flush();
+    expect(c.getState()).toMatchObject({ listenOnly: true, micFailure: { phase: 'capture' } });
+    c.dispose();
+  });
+
+  it('from outside voice it is a join with the microphone, unmuted', async () => {
+    const c = make();
+    c.setSelfMuted(true);
+    const result = c.unmuteFromListening();
+    await flush();
+    expect(await result).toBe(true);
+    expect(captures).toHaveLength(1);
+    expect(joins).toBe(1);
+    expect(c.getState()).toMatchObject({ phase: 'joining', listenOnly: false, selfMuted: false });
+    c.dispose();
+  });
+
+  it('does nothing for someone who can already talk, or after dispose', async () => {
+    const c = make();
+    const s = await connected(c);
+    expect(await c.unmuteFromListening()).toBe(false);
+    expect(s.closed).toBe(0);
+    expect(captures).toHaveLength(1);
+    c.dispose();
+    expect(await c.unmuteFromListening()).toBe(false);
+    expect(captures).toHaveLength(1);
+  });
+
+  // Review round 2 of #932: the capture reports its noise status inside
+  // start(), before the session that adopts it exists.
+  const NOISE: NoiseStatus = { requested: 'rnnoise', running: 'browser', loading: false, fallback: 'unsupported', pending: false, offAvailable: false };
+
+  it('keeps the noise status the microphone reported while it was being opened', async () => {
+    captureNoise = NOISE;
+    const c = make();
+    await connected(c, true);
+    const result = c.unmuteFromListening();
+    await flush();
+    expect(await result).toBe(true);
+    expect(c.getState()).toMatchObject({ phase: 'joining', listenOnly: false, noise: NOISE });
+    c.dispose();
+  });
+
+  it('a microphone opened after voice ended reports into nothing', async () => {
+    let release!: () => void;
+    captureHold = new Promise<void>((r) => (release = r));
+    captureNoise = NOISE;
+    const c = make();
+    await connected(c, true);
+    const result = c.unmuteFromListening();
+    await flush();
+    c.leave();
+    release();
+    await flush();
+    expect(await result).toBe(false);
+    expect(c.getState()).toMatchObject({ phase: 'idle', noise: null });
+    // Nor may its late error turn the ended state into a failure.
+    captures[0].cb.onError(new VoiceError('capture', 'track ended'));
+    expect(c.getState()).toMatchObject({ phase: 'idle', error: null });
+    c.dispose();
+  });
+
+  it('a leave while the microphone prompt is open wins: the capture is released and nothing is joined', async () => {
+    let release!: () => void;
+    captureHold = new Promise<void>((r) => (release = r));
+    const c = make();
+    await connected(c, true);
+    const result = c.unmuteFromListening();
+    await flush();
+    c.leave();
+    release();
+    await flush();
+    expect(await result).toBe(false);
+    expect(captures[0].stopped).toBeGreaterThan(0);
+    expect(joins).toBe(1);
+    expect(c.getState().phase).toBe('idle');
+    c.dispose();
+  });
+
+  it('a plain join(false) still fails voice on a refused microphone, as before', async () => {
+    captureFail = new VoiceError('capture', 'Microphone access was refused.');
+    const c = make();
+    await c.join(false);
+    expect(c.getState()).toMatchObject({ phase: 'failed', error: { phase: 'capture' }, micFailure: null });
+    expect(joins).toBe(0);
     c.dispose();
   });
 });

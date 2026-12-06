@@ -1,7 +1,7 @@
 import AVFoundation
 import os
 
-/// Who owns the audio session's category (docs/95 D2). The stream players
+/// Who owns the audio session's category (docs/97 D2). The stream players
 /// set `.playback` each time they start; while a call holds the session it
 /// is `.playAndRecord` / `.videoChat`, and they leave it alone.
 enum CallAudioSession {
@@ -15,7 +15,7 @@ enum CallAudioSession {
     }
 }
 
-/// Room voice's audio I/O (docs/95 D1, D3): one `AVAudioEngine`. With the
+/// Room voice's audio I/O (docs/97 D1, D3): one `AVAudioEngine`. With the
 /// microphone, the input has voice processing on — Apple's echo canceller,
 /// noise suppressor and AGC — and its processed signal, as 48 kHz mono, goes
 /// to the core in blocks. Received voice is pulled from the core's mixer by

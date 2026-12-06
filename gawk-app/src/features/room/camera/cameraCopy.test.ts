@@ -157,7 +157,7 @@ describe('the call’s labels', () => {
     expect(backToLabel('corner')).toBe('Back to the corner');
   });
 
-  it('the join card says who sees the camera', () => {
+  it('the Camera popover says who sees the camera (the join card did, before docs/95 D15)', () => {
     expect(CAMERA_NOTICE).toBe('Your camera is seen only by people in this gawk room.');
   });
 

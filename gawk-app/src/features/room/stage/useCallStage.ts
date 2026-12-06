@@ -7,11 +7,10 @@
 // In a room without cameras it returns nobody, and the room view draws
 // nothing of the call (OD16).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useRoomStore } from '../../../state/roomStore';
 import type { RoomState } from '../../../transport/wire';
-import type { CameraActions } from '../camera/RoomCamera';
-import { inVoice, useVoiceStore } from '../voice/voiceStore';
+import { useVoiceStore } from '../voice/voiceStore';
 import {
   loadFaceSpots,
   loadFacesDocked,
@@ -69,6 +68,13 @@ export interface CallStage {
   toggleDocked: () => void;
   side: FacesSide;
   setSide: (side: FacesSide) => void;
+  // Your own streams in the room, and the one your own preview rides
+  // (docs/95 OD18, OD19): a screen of yours among all the screens while the
+  // faces are not docked, or your screen when it is the big one. Null
+  // everywhere else (a thumbnail, not shown, docked): your preview is the
+  // corner circle.
+  yourStreams: readonly string[];
+  selfStream: string | null;
   // CM10 (D28, D29): where dragged faces sit, by nickname. Focus's in the
   // order they were placed.
   focusSpots: readonly NamedSpot[];
@@ -79,6 +85,7 @@ export interface CallStage {
 
 export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownIds, focusedId, mode }: Options): CallStage {
   const voiceRoster = useRoomStore((s) => s.voiceRoster);
+  const voiceListening = useRoomStore((s) => s.voiceListening);
   const cameraRoster = useRoomStore((s) => s.cameraRoster);
   const owners = useRoomStore((s) => s.streamOwners);
   const ownSession = useVoiceStore((s) => s.ownSession);
@@ -93,13 +100,14 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
             participants: snapshot.participants,
             yourId: snapshot.yourId,
             voice: voiceRoster,
+            listening: voiceListening,
             ownSession,
             cameras: cameraRoster,
             owners,
             attachmentIds,
           })
         : NOBODY,
-    [capable, snapshot, voiceRoster, ownSession, cameraRoster, owners, attachmentIds],
+    [capable, snapshot, voiceRoster, voiceListening, ownSession, cameraRoster, owners, attachmentIds],
   );
 
   const [docked, setDocked] = useState(loadFacesDocked);
@@ -162,6 +170,20 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
     [people, layout, shownIds, focusedId, docked],
   );
 
+  const yourId = capable && snapshot ? snapshot.yourId : null;
+  const yourStreams = useMemo(
+    () => (yourId === null ? [] : attachmentIds.filter((id) => owners.some((o) => o.broadcastId === id && o.participantId === yourId))),
+    [yourId, attachmentIds, owners],
+  );
+  const selfStream =
+    layout === 'all'
+      ? docked
+        ? null
+        : (shownIds.find((id) => yourStreams.includes(id)) ?? null)
+      : layout === 'focus' && focusedId !== null && shownIds.includes(focusedId) && yourStreams.includes(focusedId)
+        ? focusedId
+        : null;
+
   const speakingSet = useMemo(() => new Set(speaking), [speaking]);
   // OD14: speaking is shown only to people in voice, worked out locally.
   const isSpeaking = useCallback(
@@ -180,10 +202,12 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
   const movedFrom = useCallback(
     (person: StagePerson): FaceHome | null => {
       const named = (list: readonly NamedSpot[]) => list.some((s) => s.name === person.name);
-      if (layout === 'focus' && placement.column.some((f) => f.person.key === person.key)) {
+      // The circles beside several screens are dragged as Focus's are, and
+      // keep the same spots (docs/95 OD17).
+      if ((layout === 'focus' || layout === 'all') && placement.column.some((f) => f.person.key === person.key)) {
         return named(focusSpots) ? 'column' : null;
       }
-      if (layout === 'all' && [...placement.onStream.values()].some((p) => p.key === person.key)) {
+      if ((layout === 'all' || layout === 'focus') && [...placement.onStream.values()].some((p) => p.key === person.key)) {
         return named(tileSpots) ? 'corner' : null;
       }
       return null;
@@ -212,35 +236,12 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
     toggleHidden,
     docked,
     toggleDocked,
+    yourStreams,
+    selfStream,
     side,
     setSide,
     focusSpots,
     tileSpots,
     setSpot,
   };
-}
-
-// Joining voice with the join card's camera toggle on starts the camera once
-// the voice session has connected (docs/93 §5.6). Armed by the join; fired by
-// the voice store's own change to 'connected', never by a re-render; dropped
-// if the join fails or is left.
-export function useCameraAfterVoice(actions: CameraActions): () => void {
-  const armed = useRef(false);
-  // `actions` is the camera host's, stable for the life of the room view.
-  useEffect(
-    () =>
-      useVoiceStore.subscribe((s, prev) => {
-        if (!armed.current || s.phase === prev.phase) return;
-        if (s.phase === 'connected') {
-          armed.current = false;
-          actions.turnOn();
-        } else if (!inVoice(s.phase)) {
-          armed.current = false;
-        }
-      }),
-    [actions],
-  );
-  return useCallback(() => {
-    armed.current = true;
-  }, []);
 }

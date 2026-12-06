@@ -2,7 +2,7 @@ import AVFoundation
 import CoreMedia
 import os
 
-/// This participant's camera (docs/95 D7, D11): captured upright — the
+/// This participant's camera (docs/97 D7, D11): captured upright — the
 /// connection's rotation follows the device (docs/93 D32: the wire carries
 /// no orientation) — converted to the Camera rung by the broadcaster's
 /// `FrameConverter`, pushed to the core, and shown locally as the self view

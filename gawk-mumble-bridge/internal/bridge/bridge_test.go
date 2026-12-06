@@ -193,7 +193,11 @@ func TestSessionJoinsAndCarriesAudio(t *testing.T) {
 func TestListenOnlyNeverSpeaks(t *testing.T) {
 	tb, fr, m := fakeStack(t)
 	b := joinVoice(t, tb, "room-a", "alice", wire.VoiceHelloFlagListenOnly)
-	fr.nextLink(t)
+	// The room's home is told (docs/95 OD15), so the others can see that
+	// alice hears them and has no microphone on.
+	if j := fr.nextLink(t).next(t, voice.TypeJoined); !j.ListenOnly {
+		t.Fatalf("joined %+v: a listen-only hello must say so on the link", j)
+	}
 	st := b.waitState(connected)
 	if st.Flags&wire.VoiceStateFlagSelfMute == 0 {
 		t.Fatalf("listen-only not self-muted: %+v", st)
@@ -208,6 +212,24 @@ func TestListenOnlyNeverSpeaks(t *testing.T) {
 		_, body := tb.get(t, "/metrics")
 		return strings.Contains(body, `gawk_bridge_frames_dropped_total{direction="to_mumble",reason="listen_only"} 1`)
 	})
+}
+
+// A session with a microphone never says listen-only on the link, muted or
+// not: self-mute is the roster's flag, and a different thing (docs/95 OD15).
+func TestJoinedSaysListenOnlyOnlyForAListenOnlyHello(t *testing.T) {
+	tb, fr, _ := fakeStack(t)
+	for name, flags := range map[string]uint8{
+		"open microphone": 0,
+		"self-muted":      wire.VoiceHelloFlagSelfMute,
+		"deafened":        wire.VoiceHelloFlagSelfMute | wire.VoiceHelloFlagSelfDeaf,
+	} {
+		b := joinVoice(t, tb, "room-a", "bob", flags)
+		if j := fr.nextLink(t).next(t, voice.TypeJoined); j.ListenOnly {
+			t.Fatalf("%s: joined %+v says listen-only", name, j)
+		}
+		b.waitState(connected)
+		_ = b.sess.CloseWithError(0, "")
+	}
 }
 
 func TestStaticRoomAndNameClash(t *testing.T) {

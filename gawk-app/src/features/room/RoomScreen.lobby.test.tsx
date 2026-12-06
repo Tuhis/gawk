@@ -1,0 +1,442 @@
+// @vitest-environment jsdom
+//
+// The lobby and the after-call screen (R91 CL9, docs/95 §5.10), from the
+// room route, with the peek and the room session faked at their seams. What
+// is pinned: a room link looks before it joins; a call gets the lobby and
+// joins only on Join call; everything else, and a relay with no peek, goes
+// the way it always did; nothing asks the browser for a device; the lobby
+// never claims the call is private.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+const h = vi.hoisted(() => {
+  interface PeekCbs {
+    onPeek: (p: unknown) => void;
+    onEnded: () => void;
+    onUnavailable: () => void;
+  }
+  class FakePeek {
+    opts: { serverUrl: string; code: string };
+    cbs: PeekCbs;
+    started = false;
+    stopped = false;
+    constructor(opts: FakePeek['opts'], cbs: PeekCbs) {
+      this.opts = opts;
+      this.cbs = cbs;
+      peeks.push(this);
+    }
+    start() {
+      this.started = true;
+    }
+    stop() {
+      this.stopped = true;
+    }
+  }
+  const peeks: FakePeek[] = [];
+  interface RoomCbs {
+    onConnected: () => void;
+    onState: (s: unknown) => void;
+    onEvent: (e: unknown) => void;
+  }
+  class FakeRoomSession {
+    opts: { target: unknown; nickname: string; grant: unknown };
+    cbs: RoomCbs;
+    stopped = false;
+    constructor(opts: FakeRoomSession['opts'], cbs: RoomCbs) {
+      this.opts = opts;
+      this.cbs = cbs;
+      rooms.push(this);
+    }
+    async start() {
+      this.cbs.onConnected();
+    }
+    stop() {
+      this.stopped = true;
+    }
+    attach() {}
+    detach() {}
+    setNickname() {}
+    endRoom() {}
+    sendVoiceJoin() {
+      return true;
+    }
+    sendCameraStart() {
+      return true;
+    }
+    sendCameraAttach() {
+      return true;
+    }
+    sendCameraStop() {
+      return true;
+    }
+    sendCameraWatch() {
+      return true;
+    }
+  }
+  const rooms: FakeRoomSession[] = [];
+  return { peeks, FakePeek, rooms, FakeRoomSession, playback: { supported: true } };
+});
+
+vi.mock('../../transport/room-peek', () => ({ RoomPeekSession: h.FakePeek }));
+vi.mock('../../transport/room-session', async (importActual) => ({
+  ...(await importActual<typeof import('../../transport/room-session')>()),
+  RoomSession: h.FakeRoomSession,
+}));
+vi.mock('../../transport/viewer-session', () => ({
+  ViewerSession: class {
+    async start() {}
+    async stop() {}
+  },
+  RECONNECT_MAX_ATTEMPTS: 10,
+}));
+vi.mock('./voice/voicePlayback', async (importActual) => ({
+  ...(await importActual<typeof import('./voice/voicePlayback')>()),
+  voicePlaybackSupported: () => h.playback.supported,
+}));
+
+import { RoomScreen } from './RoomScreen';
+import { CallEnded } from './lobby/CallEnded';
+import { stashGrant } from './grantHandoff';
+import { useRoomStore } from '../../state/roomStore';
+import { DEFAULT_SERVER_ID, useTransportStore } from '../../state/transportStore';
+import { ROOM_CAP_CAMERA, ROOM_CAP_VOICE, type RoomPeek } from '../../transport/wire';
+
+const { peeks, rooms } = h;
+
+const CALL: RoomPeek = { ended: false, caps: ROOM_CAP_CAMERA | ROOM_CAP_VOICE, count: 3, names: ['Aino', 'Kimmo', 'Jussi'] };
+
+// The peek and the room session both dial a macrotask after mount.
+const tick = () =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+
+async function open(props: { code?: string; linkNickname?: string | null } = {}) {
+  render(<RoomScreen code={props.code ?? 'K7M2QX'} linkNickname={props.linkNickname} />);
+  await tick();
+  return peeks[peeks.length - 1];
+}
+
+const getUserMedia = vi.fn();
+const enumerateDevices = vi.fn();
+const permissionsQuery = vi.fn();
+
+beforeEach(() => {
+  (globalThis as { WebTransport?: unknown }).WebTransport = class {};
+  peeks.length = 0;
+  rooms.length = 0;
+  h.playback.supported = true;
+  localStorage.clear();
+  sessionStorage.clear();
+  const t = useTransportStore.getState();
+  t.reloadFromStorage();
+  t.selectServer(DEFAULT_SERVER_ID);
+  t.setSessionOverride(null);
+  useRoomStore.getState().reset();
+  window.history.replaceState(null, '', '/#/room/K7M2QX');
+  getUserMedia.mockReset();
+  enumerateDevices.mockReset();
+  permissionsQuery.mockReset().mockResolvedValue({ state: 'prompt' });
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia, enumerateDevices } });
+  Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query: permissionsQuery } });
+});
+afterEach(() => {
+  cleanup();
+  delete (globalThis as { WebTransport?: unknown }).WebTransport;
+});
+
+describe('a room link looks before it joins', () => {
+  it('peeks at the room by its code and joins nothing meanwhile', async () => {
+    const peek = await open();
+    expect(peeks).toHaveLength(1);
+    expect(peek.opts.code).toBe('K7M2QX');
+    expect(peek.started).toBe(true);
+    expect(rooms).toHaveLength(0);
+    expect(screen.getByTestId('call-gate').textContent).toContain('Opening the room…');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('a call gets the lobby: who is there, the name, one Join call button', async () => {
+    localStorage.setItem('gawk:nickname', 'Leena');
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    const lobby = within(screen.getByTestId('call-lobby'));
+    expect(lobby.getByRole('heading', { name: 'Ready to join?' })).toBeTruthy();
+    expect(lobby.getByTestId('people-line').textContent).toContain('Aino, Kimmo and Jussi are here');
+    expect((lobby.getByLabelText('What should we call you?') as HTMLInputElement).value).toBe('Leena');
+    expect(lobby.getAllByRole('button', { name: 'Join call' })).toHaveLength(1);
+    // The room's code, with its link to copy, and the truth about devices.
+    expect(lobby.getAllByTestId('room-code')[0].textContent).toContain('K7M2QX');
+    expect(lobby.getByText(/Your microphone and camera are off until you turn them on in the call/)).toBeTruthy();
+    expect(lobby.getByText('You hear the call straight away. The others see you as listening until you unmute.')).toBeTruthy();
+    expect(lobby.getByText('Your camera is seen only by people in this gawk room.')).toBeTruthy();
+    // Still looking, still not in the room.
+    expect(peek.stopped).toBe(false);
+    expect(rooms).toHaveLength(0);
+  });
+
+  it('never claims the call is private, and never asks the browser for a device', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    await tick();
+    const text = screen.getByTestId('call-lobby').textContent ?? '';
+    expect(text).not.toMatch(/only people in this call/i);
+    expect(text).not.toMatch(/private/i);
+    expect(screen.queryByRole('button', { name: /unmute|microphone|camera/i })).toBeNull();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(enumerateDevices).not.toHaveBeenCalled();
+  });
+
+  it('follows the call while the lobby is up', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    act(() => peek.cbs.onPeek({ ...CALL, count: 1, names: ['Aino'] }));
+    expect(screen.getByTestId('people-line').textContent).toContain('Aino is here');
+    act(() => peek.cbs.onPeek({ ...CALL, count: 0, names: [] }));
+    expect(screen.getByTestId('people-line').textContent).toContain('Nobody is here yet.');
+    act(() => peek.cbs.onPeek({ ...CALL, count: 30, names: ['Aino', 'Kimmo', 'Jussi', 'Leena'] }));
+    expect(screen.getByTestId('people-line').textContent).toContain('Aino, Kimmo and 28 others are here');
+  });
+
+  it('a call without voice does not say you will hear it', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek({ ...CALL, caps: ROOM_CAP_CAMERA }));
+    expect(screen.queryByText(/You hear the call straight away/)).toBeNull();
+    // Nor where this browser could not play voice.
+    cleanup();
+    h.playback.supported = false;
+    const other = await open();
+    act(() => other.cbs.onPeek(CALL));
+    expect(screen.queryByText(/You hear the call straight away/)).toBeNull();
+  });
+
+  it('says the microphone will be on for someone who left it on and whose browser allows it', async () => {
+    localStorage.setItem('gawk:call-mic', 'on');
+    permissionsQuery.mockResolvedValue({ state: 'granted' });
+    vi.stubGlobal('AudioEncoder', class {});
+    vi.stubGlobal('AudioWorkletNode', class {});
+    vi.stubGlobal('AudioData', class {});
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    await tick();
+    try {
+      expect(screen.getByText('You hear the call straight away, and your microphone is on, as you left it.')).toBeTruthy();
+      expect(screen.queryByText(/see you as listening/)).toBeNull();
+      expect(getUserMedia).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('Join call', () => {
+  it('joins the room under the name in the field, remembers it, and asks nothing more', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    fireEvent.change(screen.getByLabelText('What should we call you?'), { target: { value: '  Leena  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Join call' }));
+    await tick();
+    expect(peek.stopped).toBe(true);
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0].opts.target).toEqual({ kind: 'join', code: 'K7M2QX' });
+    expect(rooms[0].opts.nickname).toBe('Leena');
+    expect(rooms[0].opts.grant).toBeNull();
+    expect(localStorage.getItem('gawk:nickname')).toBe('Leena');
+    expect(screen.queryByTestId('call-lobby')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it('a returning visitor still gets the lobby, with their name in it: one tap to join', async () => {
+    localStorage.setItem('gawk:nickname', 'Leena');
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    expect(rooms).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Join call' }));
+    await tick();
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0].opts.nickname).toBe('Leena');
+  });
+
+  it('with the field empty joins as a guest, without the name prompt', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    expect((screen.getByLabelText('What should we call you?') as HTMLInputElement).value).toBe('');
+    fireEvent.submit(screen.getByRole('button', { name: 'Join call' }).closest('form')!);
+    await tick();
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0].opts.nickname).toBe('');
+    expect(localStorage.getItem('gawk:nickname')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
+  });
+
+  it('a link’s name prefills the field only when none is remembered', async () => {
+    const peek = await open({ linkNickname: 'mumble-name' });
+    act(() => peek.cbs.onPeek(CALL));
+    expect((screen.getByLabelText('What should we call you?') as HTMLInputElement).value).toBe('mumble-name');
+    // Nobody joins under a forwarded link's name unasked: it is a field.
+    expect(rooms).toHaveLength(0);
+    cleanup();
+    localStorage.setItem('gawk:nickname', 'Leena');
+    const again = await open({ linkNickname: 'mumble-name' });
+    act(() => again.cbs.onPeek(CALL));
+    expect((screen.getByLabelText('What should we call you?') as HTMLInputElement).value).toBe('Leena');
+  });
+});
+
+describe('everything else joins as before', () => {
+  it('a room without cameras: the name prompt, then the join', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek({ ended: false, caps: ROOM_CAP_VOICE, count: 2, names: ['Aino', 'Kimmo'] }));
+    await tick();
+    expect(peek.stopped).toBe(true);
+    expect(screen.queryByTestId('call-lobby')).toBeNull();
+    expect(rooms).toHaveLength(0);
+    const prompt = within(screen.getByRole('dialog', { name: 'Your name' }));
+    fireEvent.change(prompt.getByLabelText('Name'), { target: { value: 'Leena' } });
+    fireEvent.click(prompt.getByRole('button', { name: 'Join' }));
+    await tick();
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0].opts.nickname).toBe('Leena');
+  });
+
+  it('a room without cameras and a remembered name: straight in', async () => {
+    localStorage.setItem('gawk:nickname', 'Leena');
+    const peek = await open();
+    act(() => peek.cbs.onPeek({ ended: false, caps: 0, count: 0, names: [] }));
+    await tick();
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0].opts.nickname).toBe('Leena');
+  });
+
+  it('no peek to be had (an older relay answers 404): exactly the old flow', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onUnavailable());
+    await tick();
+    expect(screen.queryByTestId('call-lobby')).toBeNull();
+    expect(screen.queryByTestId('call-gate')).toBeNull();
+    expect(rooms).toHaveLength(0);
+    const prompt = within(screen.getByRole('dialog', { name: 'Your name' }));
+    fireEvent.click(prompt.getByRole('button', { name: 'Join as a guest' }));
+    await tick();
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0].opts.target).toEqual({ kind: 'join', code: 'K7M2QX' });
+    expect(rooms[0].opts.nickname).toBe('');
+  });
+
+  it('a browser without WebTransport does not try to look', () => {
+    delete (globalThis as { WebTransport?: unknown }).WebTransport;
+    render(<RoomScreen code="K7M2QX" />);
+    // Synchronously: the prompt is there on the first render.
+    expect(screen.getByRole('dialog', { name: 'Your name' })).toBeTruthy();
+    expect(peeks).toHaveLength(0);
+  });
+
+  it('a tab holding a grant for the room skips the look: the person who started the call, reloading', async () => {
+    localStorage.setItem('gawk:nickname', 'Sami');
+    stashGrant('K7M2QX', { kind: 'creator', tokenHex: 'a0a1a2a3a4a5a6a7a8a9aaabacadaeaf' });
+    render(<RoomScreen code="K7M2QX" />);
+    await tick();
+    expect(peeks).toHaveLength(0);
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0].opts.grant).toEqual({ kind: 'creator', tokenHex: 'a0a1a2a3a4a5a6a7a8a9aaabacadaeaf' });
+  });
+});
+
+describe('the peek ends or is lost', () => {
+  it('a call that ends while the lobby is up says so, with the way back', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    act(() => peek.cbs.onEnded());
+    expect(screen.queryByTestId('call-lobby')).toBeNull();
+    const over = within(screen.getByTestId('call-over'));
+    expect(over.getByRole('heading', { name: 'This call has ended' })).toBeTruthy();
+    expect(over.queryByRole('button', { name: 'Join call' })).toBeNull();
+    fireEvent.click(over.getByRole('button', { name: 'Back to the start page' }));
+    expect(window.location.hash).toBe('#/');
+    expect(rooms).toHaveLength(0);
+  });
+
+  it('a peek lost after the lobby is up leaves the lobby, without the line; Join still joins', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    act(() => peek.cbs.onUnavailable());
+    const lobby = within(screen.getByTestId('call-lobby'));
+    expect(lobby.queryByTestId('people-line')).toBeNull();
+    expect(rooms).toHaveLength(0);
+    fireEvent.click(lobby.getByRole('button', { name: 'Join call' }));
+    await tick();
+    expect(rooms).toHaveLength(1);
+  });
+
+  it('a call that turns out not to be one after the lobby is up stays in the lobby', async () => {
+    // The decision is taken once; a static room's cameras switched off under
+    // a lobby is the room view's to show after Join.
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    act(() => peek.cbs.onPeek({ ...CALL, caps: 0 }));
+    expect(screen.getByTestId('call-lobby')).toBeTruthy();
+    expect(rooms).toHaveLength(0);
+  });
+});
+
+describe('after leaving a call', () => {
+  async function left() {
+    const onRejoin = vi.fn<() => void>();
+    render(<CallEnded code="K7M2QX" onRejoin={onRejoin} />);
+    await tick();
+    return { peek: peeks[peeks.length - 1], onRejoin };
+  }
+
+  it('says who is still there, live, and offers Rejoin and the start page', async () => {
+    const { peek, onRejoin } = await left();
+    const view = within(screen.getByTestId('call-left'));
+    expect(view.getByRole('heading', { name: 'You left the call' })).toBeTruthy();
+    // Before the peek answers: no line, and Rejoin is already there.
+    expect(view.queryByTestId('people-line')).toBeNull();
+    expect(view.getByRole('button', { name: 'Rejoin' })).toBeTruthy();
+    act(() => peek.cbs.onPeek({ ...CALL, count: 5, names: ['Aino', 'Kimmo', 'Sami', 'Jussi', 'Leena'] }));
+    expect(view.getByTestId('people-line').textContent).toContain('5 people are still there');
+    act(() => peek.cbs.onPeek({ ...CALL, count: 1, names: ['Aino'] }));
+    expect(view.getByTestId('people-line').textContent).toContain('1 person is still there');
+    expect(view.getByRole('link', { name: 'Back to the start page' }).getAttribute('href')).toBe('#/');
+    fireEvent.click(view.getByRole('button', { name: 'Rejoin' }));
+    expect(onRejoin).toHaveBeenCalledTimes(1);
+  });
+
+  it('with nobody left says that; Rejoin still works while the call is open', async () => {
+    const { peek } = await left();
+    act(() => peek.cbs.onPeek({ ...CALL, count: 0, names: [] }));
+    const view = within(screen.getByTestId('call-left'));
+    expect(view.getByTestId('people-line').textContent).toContain('Nobody is in the call now.');
+    expect(view.getByRole('button', { name: 'Rejoin' })).toBeTruthy();
+  });
+
+  it('when the call has ended says that, and Rejoin goes', async () => {
+    const { peek } = await left();
+    act(() => peek.cbs.onPeek(CALL));
+    act(() => peek.cbs.onEnded());
+    const view = within(screen.getByTestId('call-left'));
+    expect(view.getByText('The call has ended.')).toBeTruthy();
+    expect(view.queryByTestId('people-line')).toBeNull();
+    expect(view.queryByRole('button', { name: 'Rejoin' })).toBeNull();
+    expect(view.getByRole('link', { name: 'Back to the start page' })).toBeTruthy();
+  });
+
+  it('with no peek to be had stands without the line', async () => {
+    const { peek } = await left();
+    act(() => peek.cbs.onUnavailable());
+    const view = within(screen.getByTestId('call-left'));
+    expect(view.queryByTestId('people-line')).toBeNull();
+    expect(view.queryByText('The call has ended.')).toBeNull();
+    expect(view.getByRole('button', { name: 'Rejoin' })).toBeTruthy();
+  });
+
+  it('stops looking when the screen goes', async () => {
+    const { peek } = await left();
+    cleanup();
+    expect(peek.stopped).toBe(true);
+    await waitFor(() => expect(peeks).toHaveLength(1));
+  });
+});

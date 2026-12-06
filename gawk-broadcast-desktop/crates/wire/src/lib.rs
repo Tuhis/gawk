@@ -110,6 +110,11 @@ pub const VIDEO_UNDELIVERABLE_SIZE: usize = 10;
 // not open one (docs/88 §10); the constant and vectors are here because every
 // mirror carries every message.
 pub const TYPE_KEYFRAME_CARRIER: u8 = 0x1F;
+// RoomPeek (R91 CL9, docs/95 §5.9): relay→peeker, what a web page looking at a
+// room without joining it is told. No native app peeks (the lobby is the web
+// app's); the type, its parser and its vectors are here because every mirror
+// carries every message. Layout lives in room.rs.
+pub const TYPE_ROOM_PEEK: u8 = 0x20;
 
 // Size constants. A change to any of these is a protocol change, not a
 // tuning knob — the constants test pins every one.

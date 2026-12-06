@@ -305,7 +305,7 @@ func (m *voiceManager) observeOnce(ctx context.Context, spec roomsrv.VoiceRoom) 
 	defer stop()
 	epoch, _ := reg.VoiceEpoch(spec.Code)
 	obs := voice.Message{Type: voice.TypeObserve, Code: spec.Code, DisplayCode: spec.DisplayCode,
-		Channel: spec.Channel, Temporary: spec.Temporary, Epoch: epoch}
+		Channel: spec.Channel, Temporary: spec.Temporary, Private: spec.Private, Epoch: epoch}
 	if err := link.Send(obs); err != nil {
 		return false, fmt.Errorf("send observe: %w", err)
 	}

@@ -1,4 +1,4 @@
-//! `--camera` (R91, docs/95 D17): the fixture is a room CAMERA, not a
+//! `--camera` (R93, docs/97 D17): the fixture is a room CAMERA, not a
 //! stream — what the iOS UI tests watch as a face. It joins `--room` asking
 //! for the camera capability, asks for a ticket (CameraStart), publishes the
 //! fixture on a camera session (`/publish?camera=…`), attaches it

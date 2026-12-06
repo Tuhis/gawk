@@ -54,6 +54,8 @@ import {
   ROOM_EVENT_CAMERA_ROSTER_UPDATED,
   ROOM_EVENT_CAMERA_TICKET,
   ROOM_EVENT_CAMERA_VIEW_TICKET,
+  ROOM_EVENT_VOICE_LISTENING,
+  ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
   ROOM_PROTOCOL_VERSION,
@@ -89,7 +91,13 @@ export type RoomTarget =
       // /room/new. A relay without -room-cameras ignores it; the outcome is
       // the camera bit in the first RoomState's caps.
       cameras?: boolean;
-    };
+    }
+  // R91 (docs/95 D2): a call, `call=1` on /room/new. It needs no broadcast:
+  // the relay asks for cameras and voice itself, and this session is the
+  // creator and the first participant. `publishSecret` is the relay's
+  // -publish-secret where it has one (`secret=`, D3 b), `createSecret` its
+  // -room-create-secret (`create=`).
+  | { kind: 'call'; publishSecret?: string; createSecret?: string };
 
 // The grant presented on join: a creator token (dynamic rooms) or an attach
 // secret (static rooms). Shape shared with features/room/grantHandoff.ts.
@@ -395,6 +403,12 @@ export class RoomSession {
     const params = new URLSearchParams();
     if (this.nickname !== '') params.set('name', this.nickname);
     if (this.opts.followOffers) params.set('lr', '1');
+    if (this.target.kind === 'call') {
+      params.set('call', '1');
+      if (this.target.publishSecret) params.set('secret', this.target.publishSecret);
+      if (this.target.createSecret) params.set('create', this.target.createSecret);
+      return `${base}/room/new?${params.toString()}`;
+    }
     if (this.target.kind === 'mint') {
       params.set('broadcast', this.target.broadcastId);
       params.set('resume', this.target.resumeTokenHex);
@@ -565,7 +579,7 @@ export class RoomSession {
         this.attemptNo = 0;
         this.lastSeq = state.seq;
         this.resyncing = false;
-        if (this.target.kind === 'mint') {
+        if (this.target.kind === 'mint' || this.target.kind === 'call') {
           // The mint answered: from here on this is a join, with the creator
           // token as the grant (the token arrives ONLY in this snapshot).
           this.target = { kind: 'join', code: state.code };
@@ -605,6 +619,20 @@ export class RoomSession {
         return;
       }
       if (ev.kind === ROOM_EVENT_VOICE_ROSTER_UPDATED) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        this.cb.onEvent(ev);
+        return;
+      }
+      // R91's VoicePrivacy (docs/95 D13) is the third: a whole answer of one
+      // bit, sent after every RoomState and on every change.
+      if (ev.kind === ROOM_EVENT_VOICE_PRIVACY) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        this.cb.onEvent(ev);
+        return;
+      }
+      // …and R91's VoiceListening (docs/95 OD15) the fourth: the whole set of
+      // listen-only participants, after a RoomState and on every change.
+      if (ev.kind === ROOM_EVENT_VOICE_LISTENING) {
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
         this.cb.onEvent(ev);
         return;

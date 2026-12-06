@@ -1,6 +1,6 @@
 import XCTest
 
-/// R91 (docs/95 IV7): the call in the room player, on `call-fixtures.sh`'s
+/// R93 (docs/97 IV7): the call in the room player, on `call-fixtures.sh`'s
 /// rooms — voice through a real bridge with a native Mumble user speaking,
 /// and a camera. Needs `GAWK_UI_RELAY_URL` and `GAWK_UI_CALL_ROOM` (and
 /// `GAWK_UI_CALL_STREAM_ROOM` for the faces over a stream).

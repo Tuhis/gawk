@@ -90,8 +90,10 @@ export function backToLabel(home: 'column' | 'corner'): string {
   return home === 'column' ? BACK_TO_COLUMN_LABEL : BACK_TO_CORNER_LABEL;
 }
 
-// The join card's camera sentence (D19): the voice notice beside it says the
-// channel is shared with people outside gawk, which is not true of the camera.
+// The camera sentence (D19), in the Camera popover since R91 (the join card
+// it was written for went with the panel's Voice section, docs/95 D15): the
+// voice notice says the channel may be shared with people outside gawk,
+// which is not true of the camera.
 export const CAMERA_NOTICE = 'Your camera is seen only by people in this gawk room.';
 
 // The terms prompt before the first camera start (docs/93 D26): a camera is a

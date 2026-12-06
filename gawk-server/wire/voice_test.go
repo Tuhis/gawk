@@ -53,6 +53,16 @@ const (
 
 	// RoomEvent VoiceRosterUpdated at seq 7: unavailable, empty.
 	goldenRoomEventVoiceRosterEmptyHex = "0115" + "00000007" + "51" + "00" + "0000"
+
+	// RoomEvent VoicePrivacy at seq 7 (R91, docs/95 §5.3): the room's voice
+	// channel is verified private, and is not.
+	goldenRoomEventVoicePrivacyPrivateHex = "0115" + "00000007" + "52" + "01"
+	goldenRoomEventVoicePrivacyOpenHex    = "0115" + "00000007" + "52" + "00"
+
+	// RoomEvent VoiceListening at seq 7 (R91, docs/95 OD15): participants 3
+	// and 9 are in voice listen-only, and nobody is.
+	goldenRoomEventVoiceListeningHex      = "0115" + "00000007" + "53" + "0002" + "0003" + "0009"
+	goldenRoomEventVoiceListeningEmptyHex = "0115" + "00000007" + "53" + "0000"
 )
 
 var goldenVoiceRoster = []VoiceRosterEntry{
@@ -331,6 +341,137 @@ func TestGoldenRoomEventVoiceRoster(t *testing.T) {
 	e, err := ParseRoomEvent(mustHex(t, "011500000009"+"5f"))
 	if !errors.Is(err, ErrUnknownRoomKind) || e.Seq != 9 {
 		t.Fatalf("0x5f event: %+v %v", e, err)
+	}
+}
+
+func TestGoldenRoomEventVoicePrivacy(t *testing.T) {
+	if RoomEventVoicePrivacy != 0x52 || RoomVoicePrivacyFlagPrivate != 0x01 {
+		t.Fatalf("voice privacy kind 0x%02x flag 0x%02x", RoomEventVoicePrivacy, RoomVoicePrivacyFlagPrivate)
+	}
+	for _, tc := range []struct {
+		name string
+		hex  string
+		ev   RoomEvent
+	}{
+		{"private", goldenRoomEventVoicePrivacyPrivateHex, RoomEvent{Seq: 7, Kind: RoomEventVoicePrivacy, VoicePrivacyFlags: RoomVoicePrivacyFlagPrivate}},
+		{"open", goldenRoomEventVoicePrivacyOpenHex, RoomEvent{Seq: 7, Kind: RoomEventVoicePrivacy}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := mustHex(t, tc.hex)
+			got, err := AppendRoomEvent(nil, tc.ev)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("AppendRoomEvent = %x, %v; want %x", got, err, want)
+			}
+			back, err := ParseRoomEvent(want)
+			if err != nil || !reflect.DeepEqual(back, tc.ev) {
+				t.Fatalf("ParseRoomEvent = %+v, %v", back, err)
+			}
+		})
+	}
+	good := mustHex(t, goldenRoomEventVoicePrivacyPrivateHex)
+	// Each reserved bit on its own, and with the private bit.
+	for bit := 1; bit < 8; bit++ {
+		for _, flags := range []byte{1 << bit, 1<<bit | RoomVoicePrivacyFlagPrivate} {
+			if _, err := ParseRoomEvent(patch(good, 7, flags)); !errors.Is(err, ErrBadRoomEvent) {
+				t.Errorf("parse flags 0x%02x: %v", flags, err)
+			}
+			if _, err := AppendRoomEvent(nil, RoomEvent{Kind: RoomEventVoicePrivacy, VoicePrivacyFlags: flags}); !errors.Is(err, ErrBadRoomEvent) {
+				t.Errorf("append flags 0x%02x: %v", flags, err)
+			}
+		}
+	}
+	for name, msg := range map[string][]byte{
+		"no flags byte": good[:len(good)-1],
+		"trailing":      append(append([]byte(nil), good...), 0),
+	} {
+		if _, err := ParseRoomEvent(msg); !errors.Is(err, ErrBadRoomEvent) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// A parser without the kind skips it: this is the default branch every
+	// client released before R91 takes with these exact records, shown here
+	// on the next unallocated kind with the same payload. The header comes
+	// back filled in, and it is the same header a parser that knows the
+	// kind reads (out of sequence: seq 7 on both vectors).
+	e, err := ParseRoomEvent(mustHex(t, "0115"+"00000007"+"54"+"01"))
+	if !errors.Is(err, ErrUnknownRoomKind) || e.Seq != 7 || e.Kind != 0x54 {
+		t.Fatalf("0x54 event: %+v %v", e, err)
+	}
+	for _, h := range []string{goldenRoomEventVoicePrivacyPrivateHex, goldenRoomEventVoicePrivacyOpenHex} {
+		if e, err := ParseRoomEvent(mustHex(t, h)); err != nil || e.Seq != 7 {
+			t.Errorf("%s: seq %d, %v", h, e.Seq, err)
+		}
+	}
+}
+
+func TestGoldenRoomEventVoiceListening(t *testing.T) {
+	if RoomEventVoiceListening != 0x53 {
+		t.Fatalf("voice listening kind 0x%02x", RoomEventVoiceListening)
+	}
+	for _, tc := range []struct {
+		name string
+		hex  string
+		ev   RoomEvent
+	}{
+		{"two", goldenRoomEventVoiceListeningHex, RoomEvent{Seq: 7, Kind: RoomEventVoiceListening, VoiceListening: []uint16{3, 9}}},
+		{"nobody", goldenRoomEventVoiceListeningEmptyHex, RoomEvent{Seq: 7, Kind: RoomEventVoiceListening}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := mustHex(t, tc.hex)
+			got, err := AppendRoomEvent(nil, tc.ev)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("AppendRoomEvent = %x, %v; want %x", got, err, want)
+			}
+			back, err := ParseRoomEvent(want)
+			if err != nil || !reflect.DeepEqual(back, tc.ev) {
+				t.Fatalf("ParseRoomEvent = %+v, %v", back, err)
+			}
+		})
+	}
+	const head = "0115" + "00000007" + "53"
+	for name, h := range map[string]string{
+		"no count":         head,
+		"half a count":     head + "00",
+		"short of its ids": head + "0002" + "0003",
+		"half an id":       head + "0001" + "00",
+		"trailing":         head + "0002" + "0003" + "0009" + "00",
+		"zero id":          head + "0001" + "0000",
+		"repeated id":      head + "0002" + "0003" + "0003",
+		"descending ids":   head + "0002" + "0009" + "0003",
+		"over the cap":     head + "00c9" + strings.Repeat("0001", 201),
+	} {
+		if _, err := ParseRoomEvent(mustHex(t, h)); !errors.Is(err, ErrBadRoomEvent) {
+			t.Errorf("parse %s: %v", name, err)
+		}
+	}
+	for name, ids := range map[string][]uint16{
+		"zero id":     {0},
+		"repeated id": {3, 3},
+		"descending":  {9, 3},
+		"over cap":    make([]uint16, MaxVoiceRosterEntries+1),
+	} {
+		if _, err := AppendRoomEvent(nil, RoomEvent{Kind: RoomEventVoiceListening, VoiceListening: ids}); !errors.Is(err, ErrBadRoomEvent) {
+			t.Errorf("append %s: %v", name, err)
+		}
+	}
+	// The largest set is accepted both ways.
+	full := make([]uint16, MaxVoiceRosterEntries)
+	for i := range full {
+		full[i] = uint16(i + 1)
+	}
+	rec, err := AppendRoomEvent(nil, RoomEvent{Kind: RoomEventVoiceListening, VoiceListening: full})
+	if err != nil {
+		t.Fatalf("a full set: %v", err)
+	}
+	if back, err := ParseRoomEvent(rec); err != nil || len(back.VoiceListening) != MaxVoiceRosterEntries {
+		t.Fatalf("a full set parsed: %d, %v", len(back.VoiceListening), err)
+	}
+	// A parser without the kind skips it, header filled in: shown on the
+	// next unallocated kind with this payload. Every client released before
+	// CL11 takes that branch with these exact records.
+	e, err := ParseRoomEvent(mustHex(t, "0115"+"00000007"+"54"+"0002"+"0003"+"0009"))
+	if !errors.Is(err, ErrUnknownRoomKind) || e.Seq != 7 || e.Kind != 0x54 {
+		t.Fatalf("0x54 event: %+v %v", e, err)
 	}
 }
 

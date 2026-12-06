@@ -308,7 +308,17 @@ async function createRoom(p, { cameras, own }) {
 
 async function joinRoom(p, code) {
   await p.page.goto(`${APP_URL}/#/room/${code}`);
-  await p.page.getByRole('button', { name: 'Leave', exact: true }).waitFor({ state: 'attached', timeout: 20_000 });
+  // A room with cameras opens on the lobby for someone following its link
+  // (R91 CL9, docs/95 §5.10); a room without cameras joins as before. A
+  // tab that left a call stands on the after-call screen at the same URL,
+  // so the goto above is no navigation there and Rejoin is the way back.
+  const leave = p.page.getByRole('button', { name: 'Leave', exact: true });
+  const lobby = p.page.getByRole('button', { name: 'Join call', exact: true });
+  const rejoin = p.page.getByRole('button', { name: 'Rejoin', exact: true });
+  await leave.or(lobby).or(rejoin).first().waitFor({ state: 'attached', timeout: 20_000 });
+  if (await lobby.count()) await lobby.click();
+  else if (await rejoin.count()) await rejoin.click();
+  await leave.waitFor({ state: 'attached', timeout: 20_000 });
 }
 
 // On a window too narrow for the footer to hold the call bar, the bar sits

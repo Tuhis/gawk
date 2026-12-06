@@ -10,13 +10,54 @@ afterEach(cleanup);
 
 // A typed code goes through #/join/, which asks the relay whether it names a
 // room or a broadcast. The landing page itself never decides, and offers no
-// "start a room" (rooms are made from a broadcast).
+// "start a room" (rooms are made from a broadcast; the one thing started
+// here without one is a call, below).
 describe('LandingPage join box (R42)', () => {
   it('routes a completed code through #/join/ and offers no start-a-room action', () => {
     window.location.hash = '';
     render(<LandingPage />);
     fireEvent.change(screen.getByLabelText('Join code'), { target: { value: 'ab2cd3' } });
     expect(window.location.hash).toBe('#/join/AB2CD3');
+    expect(screen.queryByText(/start a room/i)).toBeNull();
+  });
+});
+
+// R91 (docs/95 OD1, D4): the heading, and "Start a call" where the
+// deployment says its relay allows calls.
+describe('LandingPage calls (R91)', () => {
+  afterEach(() => {
+    delete window.__GAWK_CONFIG__;
+    window.location.hash = '';
+  });
+
+  it('heads the code boxes "Join with a code"', () => {
+    render(<LandingPage />);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Join with a code');
+    expect(screen.queryByText('Join a stream')).toBeNull();
+  });
+
+  it('offers no "Start a call" unless config.js says startCalls', () => {
+    render(<LandingPage />);
+    expect(screen.queryByRole('button', { name: /Start a call/ })).toBeNull();
+    cleanup();
+    window.__GAWK_CONFIG__ = { startCalls: false };
+    render(<LandingPage />);
+    expect(screen.queryByRole('button', { name: /Start a call/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Start a stream/ })).toBeTruthy();
+  });
+
+  it('with startCalls, "Start a call" sits before "Start a stream", as quiet, and goes to #/call', () => {
+    window.__GAWK_CONFIG__ = { startCalls: true };
+    render(<LandingPage />);
+    const call = screen.getByRole('button', { name: /Start a call/ });
+    const stream = screen.getByRole('button', { name: /Start a stream/ });
+    expect(call.textContent).toBe('Start a call →');
+    expect(call.className).toBe(stream.className);
+    expect(call.parentElement).toBe(stream.parentElement);
+    expect(call.compareDocumentPosition(stream) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(call);
+    expect(window.location.hash).toBe('#/call');
+    // Still nothing that starts a room.
     expect(screen.queryByText(/start a room/i)).toBeNull();
   });
 });
@@ -118,6 +159,15 @@ describe('LandingPage on a link-named server (R74)', () => {
     expect(window.location.hash).toBe(`#/join/AB2CD3${suffix}`);
     fireEvent.click(screen.getByRole('button', { name: /Start a stream/ }));
     expect(window.location.hash).toBe(`#/broadcast${suffix}`);
+  });
+
+  it('keeps the link’s server on the start-a-call hop (R91)', () => {
+    window.__GAWK_CONFIG__ = { startCalls: true };
+    useTransportStore.getState().setSessionOverride(POP, [H1, H2]);
+    render(<LandingPage />);
+    fireEvent.click(screen.getByRole('button', { name: /Start a call/ }));
+    expect(window.location.hash).toBe(`#/call${suffix}`);
+    delete window.__GAWK_CONFIG__;
   });
 
   it('shows the link note', () => {

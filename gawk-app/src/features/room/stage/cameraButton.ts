@@ -1,5 +1,5 @@
-// The Camera button's two rules (R89, docs/93 §5.6), shared by the call bar
-// and the join card.
+// The Camera button's two rules (R89, docs/93 §5.6), for the call bar
+// (the join card that shared them went with R91, docs/95 D15).
 
 import type { RoomCamera } from '../camera/RoomCamera';
 

@@ -1,4 +1,4 @@
-//! The talk gate (docs/95 D4): what decides, block by block, whether this
+//! The talk gate (docs/97 D4): what decides, block by block, whether this
 //! participant is sending. Voice activity is a level gate on the processed
 //! microphone signal — Apple's voice processing has already suppressed
 //! steady noise — open while a block is at or above the threshold and held
@@ -7,7 +7,7 @@
 
 /// How long the gate stays open after the last loud block.
 pub const HANGOVER_BLOCKS: u32 = 30;
-/// The voice-activity threshold's default and bounds, dBFS (docs/95 D4).
+/// The voice-activity threshold's default and bounds, dBFS (docs/97 D4).
 pub const DEFAULT_THRESHOLD_DB: f32 = -45.0;
 pub const MIN_THRESHOLD_DB: f32 = -60.0;
 pub const MAX_THRESHOLD_DB: f32 = -20.0;

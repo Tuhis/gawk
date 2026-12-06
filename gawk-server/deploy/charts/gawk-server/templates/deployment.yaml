@@ -267,6 +267,12 @@ spec:
             {{- if and .Values.rooms.cameras.enabled .Values.config.clusterMode (not (or .Values.config.resumeTokenKey .Values.config.resumeTokenKeyRef)) }}
             {{- fail "rooms.cameras.enabled with config.clusterMode needs config.resumeTokenKey(Ref): every pod derives the camera ticket key from it, and config.publishSecret is not enough, since every broadcaster holds it (docs/93 D7)" }}
             {{- end }}
+            {{- if and .Values.rooms.calls.enabled (not .Values.rooms.enabled) }}
+            {{- fail "rooms.calls.enabled needs rooms.enabled (a call is a room, docs/95)" }}
+            {{- end }}
+            {{- if and .Values.rooms.calls.enabled (not .Values.rooms.cameras.enabled) }}
+            {{- fail "rooms.calls.enabled needs rooms.cameras.enabled (a call is a room with cameras, docs/95 D1)" }}
+            {{- end }}
             {{- if .Values.rooms.enabled }}
             # R42 (docs/44 §4.10): rooms on, with every limit plumbed — a
             # knob missing here is a knob the relay silently runs at its
@@ -281,6 +287,11 @@ spec:
               value: {{ .Values.rooms.maxBroadcasts | quote }}
             - name: GAWK_MAX_ROOM_PARTICIPANTS
               value: {{ .Values.rooms.maxParticipants | quote }}
+            # R91 CL9 (docs/95 §5.9): looking at a room without joining it.
+            - name: GAWK_ROOM_MAX_PEEKS
+              value: {{ .Values.rooms.peeks.maxPerRoom | quote }}
+            - name: GAWK_ROOM_MAX_PEEKS_PER_IP
+              value: {{ .Values.rooms.peeks.maxPerIP | quote }}
             {{- if or .Values.rooms.createSecretRef .Values.rooms.createSecret }}
             - name: GAWK_ROOM_CREATE_SECRET
               {{- if .Values.rooms.createSecretRef }}
@@ -300,6 +311,13 @@ spec:
               value: {{ .Values.rooms.cameras.maxPerRoom | quote }}
             - name: GAWK_CAMERA_MAX_BANDWIDTH
               value: {{ .Values.rooms.cameras.maxBandwidth | quote }}
+            {{- end }}
+            {{- if .Values.rooms.calls.enabled }}
+            # R91 (docs/95 D2, D3): calls, with both knobs plumbed.
+            - name: GAWK_ROOM_CALLS
+              value: "true"
+            - name: GAWK_MAX_CALLS_PER_IP
+              value: {{ .Values.rooms.calls.maxPerIP | quote }}
             {{- end }}
             {{- if .Values.rooms.voice.enabled }}
             # R79 (docs/80 §11.4): room voice through gawk-mumble-bridge, with

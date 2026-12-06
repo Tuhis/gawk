@@ -28,6 +28,17 @@
 //   gawk:voice-speech-level       the speaker's learned level, dBFS, whole
 //                                 dB: the gain's start in the next session
 
+//
+// and R91's calls (docs/95 D7, §5.4):
+//
+//   gawk:call-mic                 on | off — how the microphone was left in
+//                                 the last call; `on` joins the next call
+//                                 with the microphone, where the browser
+//                                 already allows it
+//   gawk:call-unmuted-once        1 — Unmute has worked on this device once,
+//                                 so the "You’re listening" line is not
+//                                 shown again
+
 import { readStored, writeStored } from '../../../lib/storage';
 
 export type TalkMode = 'vad' | 'ptt';
@@ -122,6 +133,24 @@ export const loadVoiceHintSeen = (): boolean => loadFlag(HINT_SEEN_KEY);
 export const saveVoiceHintSeen = (): void => saveFlag(HINT_SEEN_KEY, true);
 export const loadTalkModeChosen = (): boolean => loadFlag(TALK_CHOSEN_KEY);
 export const saveTalkModeChosen = (): void => saveFlag(TALK_CHOSEN_KEY, true);
+
+const CALL_MIC_KEY = 'gawk:call-mic';
+const CALL_UNMUTED_ONCE_KEY = 'gawk:call-unmuted-once';
+
+export type CallMic = 'on' | 'off';
+
+// Null until a call's microphone was ever unmuted or muted here.
+export function loadCallMic(): CallMic | null {
+  const v = readStored(CALL_MIC_KEY);
+  return v === 'on' || v === 'off' ? v : null;
+}
+
+export function saveCallMic(state: CallMic): void {
+  writeStored(CALL_MIC_KEY, state);
+}
+
+export const loadCallUnmutedOnce = (): boolean => loadFlag(CALL_UNMUTED_ONCE_KEY);
+export const saveCallUnmutedOnce = (): void => saveFlag(CALL_UNMUTED_ONCE_KEY, true);
 
 export function loadNoiseMode(): NoiseMode {
   const v = readStored(NOISE_KEY);

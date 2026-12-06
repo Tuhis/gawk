@@ -18,12 +18,12 @@ Add to it when a new gotcha lands in `docs/`.
 - **`nix-shell -p nasm` sets `AS=as`, and libvpx's configure then
   assembles with GNU `as`** ("can't open elf64 for reading"), so the iOS
   Rust core's host tests fail to build on a NixOS host. Run them as
-  `nix-shell -p nasm --run 'env -u AS cargo test …'`. ([docs/95](95-ios-calls.md))
+  `nix-shell -p nasm --run 'env -u AS cargo test …'`. ([docs/97](97-ios-calls.md))
 - **The macOS CI runners have no Docker, so real murmur can't run there.**
   The iOS app's call tests use `gawk-fakemurmur` (the bridge's
   `mumbletest` fake as a process) behind a real bridge; anything the fake
   doesn't model is the bridge's own integration tests' to catch.
-  ([docs/95](95-ios-calls.md) D17)
+  ([docs/97](97-ios-calls.md) D17)
 
 - **`kind load docker-image` fails for a pulled multi-platform image** under
   Docker's containerd image store ("ctr: content digest … not found"), and
@@ -2727,11 +2727,19 @@ entries still describe code `gawk-pubsim` runs (now
   client that treats that as "voice is down" stops rejoining after every
   rollout; during a rejoin it is another rejoin. Only the two-pod e2e had
   the topology to show it. ([docs/80](80-mumble-bridge.md) §12.3)
-- **The voice room events are out of sequence.** `VoiceTicket` and
-  `VoiceRosterUpdated` carry the room's current `seq` without advancing it,
-  because they go only to the participants that asked for them; a client
-  must handle them before its duplicate check, as it does
-  `CommandRejected`. ([docs/80](80-mumble-bridge.md) §11.1 C2)
+- **The voice room events are out of sequence.** `VoiceTicket`,
+  `VoiceRosterUpdated` and R91's `VoicePrivacy` carry the room's current
+  `seq` without advancing it, because they go only to the participants that
+  asked for them; a client must handle them before its duplicate check, as
+  it does `CommandRejected`. A new one dropped into the sequenced path is
+  discarded as a stale delta, silently. ([docs/80](80-mumble-bridge.md)
+  §11.1 C2, [docs/95](95-calls.md) §5.3)
+- **A room's voice state is created before its camera state.** Mint and
+  adoption call `applyMumbleLocked` and then `applyCamerasLocked` under one
+  hold of the registry lock, so anything that depends on both (whether the
+  room asks the bridge for a private channel) is false if it is recorded
+  when the voice state is built. Compute it from the room when it is read.
+  ([docs/95](95-calls.md) §5.3)
 - **The bridge's Mumble access token is a credential, not a label.** Any
   native client can send it and land in `#<token>`, with every grant the
   bridge has, past a channel's `@all` deny included. The reference
@@ -2845,6 +2853,76 @@ entries still describe code `gawk-pubsim` runs (now
   and an Ice callback to `host-gateway` then fails exactly like a
   blackholed address. The tests' murmur with Ice runs on the host network
   instead. ([docs/89](89-mumble-ice-roster.md) MI1)
+
+**A private Mumble channel for a call (R91)**
+
+- **Anyone on the Mumble server can enter a fresh temporary channel, and
+  can listen to it without entering.** `@all` has Enter by default, and
+  Listen (0x800, the channel listeners of Mumble 1.4) is its own
+  permission: an ACL that denies Enter alone still lets a client outside
+  hear everything. Deny both. ([docs/95](95-calls.md) §10)
+- **An ACL does not remove who is already there.** Someone inside when the
+  ACL is set stays and keeps hearing, and so does a channel listener; a
+  `UserState` from another connection that removes their listening is
+  ignored. The only way to be rid of a listener is to remove the channel.
+  The bridge does not: it lists them in the room's roster instead.
+  ([docs/95](95-calls.md) §10, D12, OD14)
+- **Murmur refuses a temporary channel inside a temporary channel**
+  (`TemporaryChannel`), so "lock one, then make the real one inside it" is
+  not available. ([docs/95](95-calls.md) §10)
+- **`SetACL` replaces the entry that gave the creator Write.** Murmur gives
+  the creator of a temporary channel an entry for its certificate hash
+  (`$<hash>`: Write, Traverse); the ACL message replaces every own entry,
+  that one included. The new ACL must grant Write to a group the
+  connection is in, or the next read is refused. Murmur adds the `$<hash>`
+  entry back only when the setter would otherwise have no Write at all.
+  ([docs/95](95-calls.md) §10)
+- **Murmur gives a new temporary channel the ID of the one just removed.**
+  1.5.939 hands out the lowest free ID and 1.6.1001 numbers a lone
+  temporary channel 2147483647, so on both "the channel ID still exists"
+  does not mean "my channel still exists": a session waiting for its
+  removed channel to disappear can find another pod's new channel under
+  the same ID. The bridge's Mumble client
+  numbers the channels it is told of (`Channel.Instance`) and compares
+  that. The in-process fake numbers them the same way.
+  (`gawk-mumble-bridge/internal/mumble/client.go`)
+- **Murmur announces an ACL change to every connection, in order.** After
+  an ACL is set it sends each client a `ChannelState` with
+  `is_enter_restricted` (field 12), and the login tree carries it too. That
+  is how a connection can tell who was in a channel before its ACL took
+  effect (their `UserState` came first) from who entered after it (and so
+  passed it), and how another pod's connection knows a channel has been
+  locked without being able to read its ACL. `can_enter` (field 13) is
+  missing from the `ChannelState` that announces a new channel, so a fresh
+  channel reads as one you cannot enter: don't use it.
+  ([docs/95](95-calls.md) D12, `gawk-mumble-bridge/internal/bridge/mumbleconn.go`)
+- **A client that "creates" a channel may only have joined one.** Two
+  bridge pods create a room's channel at the same moment; a helper that
+  looks first and joins an existing channel puts the loser inside the
+  winner's channel before its ACL is set, and the winner then has to treat
+  it as a stranger. Where it matters who created the channel, always send
+  the create and read murmur's `ChannelName` refusal
+  (`Client.MakeChannel`), then wait for the restriction before entering.
+  Measured: one removed channel in twelve races before the fix.
+  (`gawk-mumble-bridge/internal/bridge/mumbleconn.go`)
+- **A murmur listener's listening ends with the channel**, also when the
+  next channel gets the same ID: a connection made afterwards is not told
+  of it and the listener hears nothing from the new channel. Measured on
+  1.5.939 and 1.6.1001. ([docs/95](95-calls.md) CL2)
+- **Murmur 1.6.870 (1.6.x RC1) gives every temporary channel the ID
+  2002.** Three temporary channels created one after another, all still
+  occupied, were all 2002, and every client saw only the last. With four
+  alive under one parent, murmur died when the parent was removed. It also
+  keeps its permission cache for the ID when a client removes the channel:
+  the next channel refuses a tokenless client before any ACL is set and
+  refuses its own creator Write, so a call's channel made again after
+  its creator removed one cannot be locked there and is reported not
+  private. A channel that empties by itself leaves nothing behind. This is
+  murmur's, not the lock's: two dynamic voice rooms at once collide on
+  1.6.870 with or without cameras. Measured 2026-12-06; 1.6.1001 does
+  neither. The integration tests never hold two temporary channels at
+  once for this reason.
+  (`gawk-mumble-bridge/internal/bridge/murmur_private_integration_test.go`)
 
 **Real client addresses in Mumble (R88)**
 

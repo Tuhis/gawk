@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import Observation
 
-/// One person in the call (docs/95 D12): everyone in voice — gawk users and
+/// One person in the call (docs/97 D12): everyone in voice — gawk users and
 /// native Mumble users — and everyone with a camera on.
 struct CallPerson: Identifiable, Equatable {
     /// "p<participant>" for a room participant, "m<session>" for a native
@@ -31,13 +31,13 @@ enum FaceState: Equatable {
     case connecting, live, unavailable
 }
 
-/// The call in a room (docs/95 §3.4): voice, this participant's camera, and
+/// The call in a room (docs/97 §3.4): voice, this participant's camera, and
 /// the faces of everyone else's. Owned by the room player's model, which
 /// forwards the core's call callbacks here.
 @MainActor
 @Observable
 final class CallModel {
-    /// docs/95 D12: at most four camera pictures at once; the rest initials.
+    /// docs/97 D12: at most four camera pictures at once; the rest initials.
     static let visibleFaces = 4
 
     private(set) var voice = VoiceStatus(
@@ -52,7 +52,7 @@ final class CallModel {
     private(set) var localError: String?
     private(set) var faceEngines: [String: PlayerEngine] = [:]
     private(set) var faceStates: [String: FaceState] = [:]
-    /// The join sheet (docs/95 D13).
+    /// The join sheet (docs/97 D13).
     var showJoin = false
 
     var talkMode: TalkModeChoice {

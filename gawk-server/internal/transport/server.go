@@ -398,6 +398,11 @@ func New(cfg config.Config, r *hub.Registry, getCert func(*tls.ClientHelloInfo) 
 		// Pod-to-pod room proxying; 404s outright unless -cluster-mode
 		// installed the room store.
 		mux.HandleFunc("CONNECT /internal/room/{code}", s.handleInternalRoom)
+		// R91 CL9 (docs/95 §5.9): looking at a room without joining it. A
+		// path of its own, so a relay without it answers 404 instead of
+		// joining the person (room_peek.go).
+		mux.HandleFunc("CONNECT /room/{code}"+roomPeekSuffix, s.handleRoomPeek)
+		mux.HandleFunc("CONNECT /internal/room/{code}"+roomPeekSuffix, s.handleInternalRoomPeek)
 		// R79 (docs/80 §11.3): the bridge's session links; registered only
 		// with voice configured, so a relay without a bridge has no such
 		// route at all.

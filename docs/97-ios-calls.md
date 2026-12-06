@@ -1,4 +1,4 @@
-# R91 — The iOS app joins the call: room voice and cameras
+# R93 — The iOS app joins the call: room voice and cameras
 
 **Status**: designed and implemented 2026-12-06 (IV1–IV8, §8). Open:
 IV9, the owner's device pass. The owner asked for parity with the web
@@ -135,6 +135,32 @@ soft-limits at −3 dBFS.
   you", dragging individual faces anywhere (the stack moves as one), the
   iPad's Focus columns from docs/93 §5.5 (the iPad uses the phone design
   at a larger size).
+
+### 4.1 The web's R91 call, which landed alongside
+
+R91 (docs/95, "a room with cameras is a call") reached `main` while this
+milestone was in review; it was designed against the web call this
+document adapted, and this document matches the web as it was before it.
+Merged on top of R91, the iOS app behaves as follows, and adopting R91's
+call on iOS is a follow-up milestone, not part of R93:
+
+- **Events.** The iOS app now asks for `RoomCapVoice`, so the relay sends
+  it R91's `VoicePrivacy` (0x52) and `VoiceListening` (0x53). The shared
+  engine skips both, as R91 had it skip them for every native client:
+  the app shows no "only the call can hear you" notice and no Listening
+  mark on others. `RoomPeek` is never sent; the app opens a call link
+  like any room link, with no lobby.
+- **Joining.** R91 joins voice listening on entering a room with cameras
+  and asks for the microphone at Unmute; the iOS app keeps D12's Join
+  sheet (Join voice / Listen only).
+- **Stage and bar.** R91 draws you as a corner circle, lets faces fill the
+  stage edge to edge, adds Leave and a Share screen split to a call bar
+  that fades with the chrome, and drops People's Voice section; the iOS
+  app keeps D10/D11/D13 (a bar that never fades, your face in the stack,
+  People's voice section).
+- **Starting a call** (`CONNECT /room/new?call=1`, behind `-room-calls`)
+  is web-only; the app's create switches (D14) still need a live
+  broadcast.
 
 ## 5. Rejected
 

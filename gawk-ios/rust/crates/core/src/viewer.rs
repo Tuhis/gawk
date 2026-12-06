@@ -73,7 +73,7 @@ pub struct ViewerOptions {
     /// watching on home; leave it off on the PoP the viewer switched to.
     #[uniffi(default)]
     pub follow_offers: bool,
-    /// R91 (docs/95 D6): a room camera's view ticket, lowercase hex
+    /// R93 (docs/97 D6): a room camera's view ticket, lowercase hex
     /// (docs/93 D22). Set, the viewer subscribes to a face: the ticket rides
     /// as `camera=`, there is no audio, and a refusal or a coded close
     /// (camera off, access revoked) ends it so the app can decide. Empty —

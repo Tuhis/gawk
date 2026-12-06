@@ -322,7 +322,7 @@ jobs:
             gawk-server/go.sum
             gawk-mumble-bridge/go.sum
 
-      # R91 (docs/95 D17): the call's voice runs through a real bridge in
+      # R93 (docs/97 D17): the call's voice runs through a real bridge in
       # front of the bridge's fake murmur (no Docker on these runners).
       - name: Build the relay
         run: |
@@ -483,7 +483,7 @@ jobs:
       - name: Publish the room fixtures
         run: ../scripts/room-fixtures.sh https://127.0.0.1:4499 smoke "$RUNNER_TEMP/rooms" >> "$GITHUB_ENV"
 
-      # R91 (docs/95 D17): the call's rooms — voice with a native Mumble
+      # R93 (docs/97 D17): the call's rooms — voice with a native Mumble
       # user speaking, and a camera — as GAWK_UI_CALL_* variables.
       - name: Publish the call fixtures
         if: matrix.device == 'iPhone'

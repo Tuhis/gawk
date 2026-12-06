@@ -1,4 +1,4 @@
-//! Received voice, played (docs/95 §3.3, simplified from docs/94).
+//! Received voice, played (docs/97 §3.3, simplified from docs/94).
 //!
 //! Each speaker's packets go on a timeline keyed by seq. The first packet
 //! of a transmission anchors it: its play time is its arrival plus the

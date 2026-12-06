@@ -17,6 +17,13 @@ export interface VoiceStoreState extends VoiceViewState {
   reset: () => void;
 }
 
+// The microphone is off whoever turned it off: the person (mute, deafen) or
+// the server. One rule for the microphone toggle and for the mark on your
+// own circle in a call.
+export function micOff(s: Pick<VoiceViewState, 'selfMuted' | 'selfDeafened' | 'serverMuted' | 'suppressed' | 'serverDeafened'>): boolean {
+  return s.selfMuted || s.selfDeafened || s.serverMuted || s.suppressed || s.serverDeafened;
+}
+
 function stored(): Partial<VoiceStoreState> {
   return {
     talkMode: loadTalkMode(),

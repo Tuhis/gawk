@@ -21,11 +21,13 @@ import (
 // (D12), and redials with a backoff while it stays voice-live (D4). The
 // bridge pod that accepts opens the room's observer Mumble connection.
 //
-//	relay  → bridge  Observe        first message: which room, which channel
+//	relay  → bridge  Observe        first message: which room, which channel,
+//	                                and whether the channel is to be private
 //	bridge → relay   Roster         the channel's users, on every change;
 //	                                Available false (with Reason) while the
 //	                                observer cannot reach or enter the
-//	                                channel
+//	                                channel; Private when the observer's
+//	                                connection verified the channel's lock
 //
 // Session link — the bridge pod that accepted a browser's voice session
 // dials the relay, CONNECT SessionPath + code + ?psk=…, through the relay's
@@ -36,7 +38,10 @@ import (
 //	                                D17 — the voice client's own address,
 //	                                never a publisher's)
 //	relay  → bridge  Accepted       the home took it; open the Mumble user
+//	                                (Private: in a locked channel)
 //	bridge → relay   Joined         the bridged user is in the channel
+//	                                (Private: it verified the lock;
+//	                                ListenOnly: the browser sends no voice)
 //	bridge → relay   State          its mute/deafen state changed
 //	relay  → bridge  Close          end this voice session with Code
 //	bridge → relay   Left           the Mumble side ended it (a kick, a ban,
@@ -66,8 +71,12 @@ const (
 	TypeAccepted = "accepted"
 	TypeJoined   = "joined"
 	TypeState    = "state"
-	TypeClose    = "close"
-	TypeLeft     = "left"
+	// TypeListeners is a session link's report of who listens to a private
+	// room's channel from outside it (docs/95 OD14); Users carries them. A
+	// relay that does not know the type ignores it.
+	TypeListeners = "listeners"
+	TypeClose     = "close"
+	TypeLeft      = "left"
 )
 
 // Message is one link message. Type says which fields are meaningful.
@@ -88,6 +97,7 @@ type Message struct {
 	Epoch uint64 `json:"epoch,omitempty"`
 
 	// Roster: the channel's users and whether the observer is in it.
+	// Listeners: Users alone, the whole current set (empty clears it).
 	Available bool     `json:"available,omitempty"`
 	Users     []User   `json:"users,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
@@ -104,6 +114,24 @@ type Message struct {
 
 	// Close / Left: the close code (4015, 4016, 4002) and its reason.
 	CloseCode uint32 `json:"closeCode,omitempty"`
+
+	// Private is the room's request for a locked Mumble channel and the
+	// bridge's answer (docs/95 D12, D13). The relay sets it on Observe and
+	// Accepted for a dynamic room with cameras: the room's temporary
+	// channel should let nobody in, or listen, but the bridge's own
+	// users. The bridge sets it on Roster and Joined when that connection
+	// read the channel's lock back from murmur; it is false when the lock
+	// could not be set or verified, and always from a bridge that does
+	// not know the field. Meaningless without Temporary.
+	Private bool `json:"private,omitempty"`
+
+	// ListenOnly is set on Joined when the browser's VoiceHello carried
+	// wire.VoiceHelloFlagListenOnly (docs/95 OD15): this voice session has
+	// no microphone, for its whole life. The relay tells the room so a
+	// listening person is not read as merely muted. A bridge that does not
+	// know the field never sets it, and a relay that does not know it
+	// ignores it.
+	ListenOnly bool `json:"listenOnly,omitempty"`
 }
 
 // User is one Mumble user in a room's channel as the observer sees it.

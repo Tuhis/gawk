@@ -195,7 +195,7 @@ Three kinds of client, and only the first two go in the list:
 | `gawk-pubsim`, the simulated publisher | `gawk-broadcast://native` | **Add it** if you drive this relay with pubsim (the dev stack does). The removed Go Linux app, last released as `gawk-broadcast/v1.15.3`, sent it too |
 | `gawk-broadcast-windows` | `gawk-broadcast://windows` | **Add it** if anyone will broadcast from Windows |
 | `gawk-broadcast-macos` | `gawk-broadcast://macos` | **Add it** if anyone will broadcast from a Mac |
-| `gawk-ios` | `gawk://ios` | **Add it** if anyone will watch or broadcast from an iPhone or iPad: the check covers `/subscribe` and `/echo` too. Since R91 the app joins room voice, so add it to the **bridge's** `allowedOrigins` too ([§15](#15-room-voice-through-mumble-r79)) |
+| `gawk-ios` | `gawk://ios` | **Add it** if anyone will watch or broadcast from an iPhone or iPad: the check covers `/subscribe` and `/echo` too. Since R93 the app joins room voice, so add it to the **bridge's** `allowedOrigins` too ([§15](#15-room-voice-through-mumble-r79)) |
 | Relay pods, in cluster mode | `gawk-server://native-internal-edge` | **Do not add it.** Built in |
 
 The native broadcasters do not send an `https://` origin — they are not
@@ -1315,6 +1315,16 @@ same join box a broadcast code goes in. `-room-create-secret` (chart
 `rooms.createSecret`/`createSecretRef`) makes minting invite-only; static
 rooms are unaffected by it.
 
+**Whoever holds a room's code can see who is in it without joining**
+(R91, [`docs/95`](95-calls.md) §5.9): the app's call lobby and its
+after-call screen look at the room first, through
+`CONNECT /room/{code}/peek`. They are shown the participant count, up to
+24 nicknames, and whether the room has cameras and voice; never a
+broadcast ID. Nobody in the room is told, and a room is not kept open by
+being looked at. It comes with rooms and has no switch; `rooms.peeks`
+bounds it (50 looks at one room, 8 from one address on a pod). An app
+talking to a relay older than this joins directly, as before.
+
 **A static room** is a `Room` CR with a stable slug. The recipe by hand:
 
 ```bash
@@ -2077,6 +2087,24 @@ the channel. It is three things working together: your own Mumble server
     so put the `#<token>` entry on that channel, after the deny.
   - A **Mumble ban of a bridged user bans the bridge pod's address**, and so
     every gawk user on that pod. Kick bridged users; ban them in gawk.
+  - **A call's temporary channel is locked by the bridge itself** (R91,
+    [docs/95](95-calls.md) D12). For a room with cameras, the connection
+    that creates the channel sets an ACL on it: it denies `@all` Enter,
+    Traverse, Speak, Whisper, TextMessage and Listen and grants them back to
+    `#<token>`, so no one else on the Mumble server can walk in or listen
+    from outside. You set nothing up for this. The parent needs what it
+    needed before, **MakeTempChannel** and **Enter** for `#<token>`: murmur
+    gives the creator of a temporary channel Write on it, and that is what
+    the bridge sets the ACL with. It does need `mumble.accessToken`: without
+    one there is no group to let back in, the channel stays open and the
+    bridge logs it once per room. What stays visible to everyone on the
+    server is the channel's name and the names of the people in it, and a
+    murmur admin passes every ACL. The room says "Only people in this call
+    can hear you" only after the bridge read the lock back; `/statusz` shows
+    it per room (`privateRequested`, `privateSessions`). Rooms with voice
+    and no cameras keep the open channel. Don't run calls on murmur
+    1.6.870: it numbers every temporary channel the same, so two dynamic
+    voice rooms at once collide there ([gotchas](gotchas.md)).
 - **Murmur's Ice, recommended** (R85, [docs/89](89-mumble-ice-roster.md)).
   With it the bridge reads the roster from murmur's administration
   interface and no bot sits in your channels. Without it the bridge runs in
@@ -2130,7 +2158,7 @@ relayUrl: https://relay.example.com:4433      # the relay's public URL, or its
                                                # in-cluster Service with
                                                # relayServerName set to the
                                                # certificate's name
-allowedOrigins: [https://gawk.example.com, gawk://ios]   # the iOS app joins voice too (R91)
+allowedOrigins: [https://gawk.example.com, gawk://ios]   # the iOS app joins voice too (R93)
 pskRef: {name: gawk-voice, key: psk}
 ticketSecretRef: {name: gawk-voice, key: ticketSecret}
 certificate:
@@ -2220,6 +2248,16 @@ unset, nothing changes: no voice capability, no voice UI, no new route.
     that found something the push missed, and should stay near zero.
 - **Observer mode**: in Mumble, a user named `gawkBridgeBot` sits in each
   mapped channel: the room's observer. It never speaks.
+- **A call's private channel** (rooms with cameras): each room in the
+  bridge's `/statusz` has `privateRequested`, and `privateSessions` beside
+  `voiceSessions`; in observer mode the room's `observer` has `private`
+  too. The room is private while the two session counts are equal on every
+  pod. Someone on your Mumble server who got into the channel before the
+  lock stays in it; the room's People list shows them, marked "Mumble",
+  including one who only listens from another channel.
+  The relay's `/statusz` row for the room says what the people in it are
+  told: `voicePrivateRequested: true`, and `voicePrivate: true` while at
+  least one of them is in voice and every voice session read the lock back.
 - Metrics: `gawk_bridge_voice_sessions`, `gawk_bridge_observers`,
   `gawk_bridge_mumble_failures_total{reason}` on the bridge;
   `gawk_rooms_voice_live` and `gawk_room_voice_sessions` on the relay. In

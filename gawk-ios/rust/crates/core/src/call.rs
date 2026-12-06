@@ -1,4 +1,4 @@
-//! R91 (docs/95): the call in a room, as Swift sees it — the voice roster
+//! R93 (docs/97): the call in a room, as Swift sees it — the voice roster
 //! and the cameras on the room view, the voice controller's status, the
 //! view tickets faces subscribe with, and the room camera's status. The
 //! room watcher (`rooms.rs`) owns the pieces and forwards the room
@@ -9,7 +9,7 @@ use gawk_voice::call::{CallStatus, Phase};
 use gawk_wire as wire;
 use std::time::{Duration, Instant};
 
-/// One person in the room's voice channel (docs/95 D14).
+/// One person in the room's voice channel (docs/97 D14).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct VoiceMember {
     /// The Mumble session: what [`crate::rooms::RoomWatcher::voice_speaking`]
@@ -99,7 +99,7 @@ pub enum VoicePhase {
     Removed,
 }
 
-/// The voice controller's state (docs/95 §3.2), replaced on every change.
+/// The voice controller's state (docs/97 §3.2), replaced on every change.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct VoiceStatus {
     pub phase: VoicePhase,

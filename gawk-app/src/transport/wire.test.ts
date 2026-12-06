@@ -177,10 +177,19 @@ import {
   MAX_VOICE_TICKET_LEN,
   MAX_VOICE_URL_LEN,
   ROOM_COMMAND_VOICE_JOIN,
+  ROOM_EVENT_VOICE_LISTENING,
+  MAX_ROOM_PEEK_NAMES,
+  ROOM_PEEK_FLAG_ENDED,
+  TYPE_ROOM_PEEK,
+  encodeRoomPeek,
+  parseRoomPeek,
+  type RoomPeek,
+  ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
   ROOM_VOICE_KIND_GAWK,
   ROOM_VOICE_KIND_MUMBLE,
+  ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
   ROOM_VOICE_ROSTER_FLAG_AVAILABLE,
   ROOM_VOICE_USER_DEAF,
   ROOM_VOICE_USER_MUTE,
@@ -1999,6 +2008,13 @@ const GOLDEN_ROOM_EVENT_VOICE_ROSTER_HEX =
   '00' +
   '0b7475686973205b7765625d';
 const GOLDEN_ROOM_EVENT_VOICE_ROSTER_EMPTY_HEX = '0115' + '00000007' + '51' + '00' + '0000';
+// R91 (docs/95 §5.3): VoicePrivacy at seq 7, private and not.
+const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE_HEX = '0115' + '00000007' + '52' + '01';
+const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_OPEN_HEX = '0115' + '00000007' + '52' + '00';
+// RoomEvent VoiceListening at seq 7 (R91, docs/95 OD15): participants 3 and 9
+// are in voice listen-only, and nobody is.
+const GOLDEN_ROOM_EVENT_VOICE_LISTENING_HEX = '0115' + '00000007' + '53' + '0002' + '0003' + '0009';
+const GOLDEN_ROOM_EVENT_VOICE_LISTENING_EMPTY_HEX = '0115' + '00000007' + '53' + '0000';
 
 const goldenVoiceRoster: VoiceRosterEntry[] = [
   { session: 3, kind: ROOM_VOICE_KIND_MUMBLE, participantId: 0, flags: ROOM_VOICE_USER_SELF_MUTE, name: 'bob' },
@@ -2208,6 +2224,76 @@ describe('R79 voice wire', () => {
     const unknown = catchError(() => parseRoomEvent(fromHex('011500000009' + '5f')));
     expect(unknown).toBeInstanceOf(RoomUnknownKindError);
     expect((unknown as RoomUnknownKindError).seq).toBe(9);
+  });
+
+  it.each([
+    [
+      'private',
+      GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE_HEX,
+      { seq: 7, kind: ROOM_EVENT_VOICE_PRIVACY, voicePrivacyFlags: ROOM_VOICE_PRIVACY_FLAG_PRIVATE },
+    ],
+    ['open', GOLDEN_ROOM_EVENT_VOICE_PRIVACY_OPEN_HEX, { seq: 7, kind: ROOM_EVENT_VOICE_PRIVACY, voicePrivacyFlags: 0 }],
+  ] satisfies [string, string, RoomEvent][])('encodes and parses the golden VoicePrivacy (%s)', (_n, hex, ev) => {
+    expect(toHex(encodeRoomEvent(ev))).toBe(hex);
+    expect(parseRoomEvent(fromHex(hex))).toEqual(ev);
+  });
+
+  it('parses VoicePrivacy strictly: reserved bits, a missing flags byte, a trailing byte', () => {
+    expect(ROOM_EVENT_VOICE_PRIVACY).toBe(0x52);
+    expect(ROOM_VOICE_PRIVACY_FLAG_PRIVATE).toBe(0x01);
+    const hex = GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE_HEX;
+    for (let bit = 1; bit < 8; bit++) {
+      for (const flags of [1 << bit, (1 << bit) | ROOM_VOICE_PRIVACY_FLAG_PRIVATE]) {
+        expect(() => parseRoomEvent(patched(hex, 7, flags))).toThrow(/reserved voice privacy flag/);
+        expect(() => encodeRoomEvent({ seq: 0, kind: ROOM_EVENT_VOICE_PRIVACY, voicePrivacyFlags: flags })).toThrow(WireError);
+      }
+    }
+    expect(() => parseRoomEvent(fromHex(hex.slice(0, -2)))).toThrow(WireError);
+    expect(() => parseRoomEvent(fromHex(hex + '00'))).toThrow(/trailing/);
+    // A parser without the kind skips it: the default branch, shown on the
+    // next unallocated kind with the same payload.
+    const unknown = catchError(() => parseRoomEvent(fromHex('0115' + '00000007' + '54' + '01')));
+    expect(unknown).toBeInstanceOf(RoomUnknownKindError);
+    expect((unknown as RoomUnknownKindError).seq).toBe(7);
+  });
+
+  it.each([
+    ['two', GOLDEN_ROOM_EVENT_VOICE_LISTENING_HEX, { seq: 7, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: [3, 9] }],
+    ['nobody', GOLDEN_ROOM_EVENT_VOICE_LISTENING_EMPTY_HEX, { seq: 7, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: [] }],
+  ] satisfies [string, string, RoomEvent][])('encodes and parses the golden VoiceListening (%s)', (_n, hex, ev) => {
+    expect(toHex(encodeRoomEvent(ev))).toBe(hex);
+    expect(parseRoomEvent(fromHex(hex))).toEqual(ev);
+  });
+
+  it('parses VoiceListening strictly: the count, the order, zero, the cap, a trailing byte', () => {
+    expect(ROOM_EVENT_VOICE_LISTENING).toBe(0x53);
+    const head = '0115' + '00000007' + '53';
+    for (const [name, hex] of [
+      ['no count', head],
+      ['half a count', head + '00'],
+      ['short of its ids', head + '0002' + '0003'],
+      ['half an id', head + '0001' + '00'],
+      ['trailing', head + '0002' + '0003' + '0009' + '00'],
+      ['zero id', head + '0001' + '0000'],
+      ['repeated id', head + '0002' + '0003' + '0003'],
+      ['descending ids', head + '0002' + '0009' + '0003'],
+      ['over the cap', head + '00c9' + '0001'.repeat(201)],
+    ]) {
+      expect(() => parseRoomEvent(fromHex(hex)), name).toThrow(WireError);
+      expect(catchError(() => parseRoomEvent(fromHex(hex))), name).not.toBeInstanceOf(RoomUnknownKindError);
+    }
+    const encode = (voiceListening: number[]) => encodeRoomEvent({ seq: 0, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening });
+    for (const ids of [[0], [3, 3], [9, 3], Array.from({ length: 201 }, (_, i) => i + 1)]) {
+      expect(() => encode(ids)).toThrow(WireError);
+    }
+    // The largest set is accepted both ways.
+    const full = Array.from({ length: 200 }, (_, i) => i + 1);
+    expect(parseRoomEvent(encode(full))).toEqual({ seq: 0, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: full });
+    // A parser without the kind skips it: the default branch, shown on the
+    // next unallocated kind with this payload.
+    const unknown = catchError(() => parseRoomEvent(fromHex('0115' + '00000007' + '54' + '0002' + '0003' + '0009')));
+    expect(unknown).toBeInstanceOf(RoomUnknownKindError);
+    expect((unknown as RoomUnknownKindError).seq).toBe(7);
   });
 
   it('truncates a voice name on a character boundary', () => {
@@ -2632,5 +2718,66 @@ describe('KeyframeCarrier (0x1F)', () => {
       ...encodeCarrierRecord(fromHex(GOLDEN_VIDEO_CHUNK_HEX)),
     ]);
     expect(toHex(head)).toBe(GOLDEN_HEAD_HEX);
+  });
+});
+
+// RoomPeek (R91 CL9, docs/95 §5.9). The same bytes are in
+// gawk-server/wire/roompeek_test.go and crates/wire's golden.rs.
+describe('RoomPeek (0x20)', () => {
+  // A call with voice and cameras; Aino, Kimmo and Jussi are in it.
+  const GOLDEN_CALL_HEX =
+    '0120' + '00' + '06' + '0003' + '03' + '04' + '41696e6f' + '05' + '4b696d6d6f' + '05' + '4a75737369';
+  // A room with neither, and nobody in it.
+  const GOLDEN_EMPTY_HEX = '0120' + '00' + '00' + '0000' + '00';
+  // 258 people, cameras only, one name sent: "Ä".
+  const GOLDEN_TRUNCATED_HEX = '0120' + '00' + '04' + '0102' + '01' + '02' + 'c384';
+  // The room ended.
+  const GOLDEN_ENDED_HEX = '0120' + '01' + '00' + '0000' + '00';
+
+  it('pins the type and the constants', () => {
+    expect(TYPE_ROOM_PEEK).toBe(0x20);
+    expect(ROOM_PEEK_FLAG_ENDED).toBe(0x01);
+    expect(MAX_ROOM_PEEK_NAMES).toBe(24);
+  });
+
+  it.each([
+    ['call', GOLDEN_CALL_HEX, { ended: false, caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA, count: 3, names: ['Aino', 'Kimmo', 'Jussi'] }],
+    ['empty', GOLDEN_EMPTY_HEX, { ended: false, caps: 0, count: 0, names: [] }],
+    ['truncated', GOLDEN_TRUNCATED_HEX, { ended: false, caps: ROOM_CAP_CAMERA, count: 258, names: ['Ä'] }],
+    ['ended', GOLDEN_ENDED_HEX, { ended: true, caps: 0, count: 0, names: [] }],
+  ] satisfies [string, string, RoomPeek][])('encodes and parses the golden RoomPeek (%s)', (_n, hex, peek) => {
+    expect(toHex(encodeRoomPeek(peek))).toBe(hex);
+    expect(parseRoomPeek(fromHex(hex))).toEqual(peek);
+  });
+
+  it.each([
+    ['a reserved flag bit', '0120' + '02' + '00' + '0000' + '00'],
+    ['the chat capability bit', '0120' + '00' + '01' + '0000' + '00'],
+    ['an unknown capability bit', '0120' + '00' + '08' + '0000' + '00'],
+    ['more names than people', '0120' + '00' + '00' + '0000' + '01' + '01' + '41'],
+    ['too many names', '0120' + '00' + '00' + '0019' + '19' + '0141'.repeat(25)],
+    ['a nickname too long', '0120' + '00' + '00' + '0001' + '01' + '21' + '41'.repeat(33)],
+    ['a nickname that is not UTF-8', '0120' + '00' + '00' + '0001' + '01' + '01' + 'ff'],
+    ['a nickname that overruns', '0120' + '00' + '00' + '0001' + '01' + '05' + '41'],
+    ['a missing name', '0120' + '00' + '00' + '0002' + '02' + '01' + '41'],
+    ['a trailing byte', '0120' + '00' + '00' + '0000' + '00' + '00'],
+    ['ended with participants', '0120' + '01' + '00' + '0001' + '00'],
+    ['ended with caps', '0120' + '01' + '04' + '0000' + '00'],
+    ['a short record', '0120' + '00' + '00' + '0000'],
+    ['another type', '0114' + '00' + '00' + '0000' + '00'],
+    ['another version', '0220' + '00' + '00' + '0000' + '00'],
+  ])('refuses %s', (_n, hex) => {
+    expect(() => parseRoomPeek(fromHex(hex))).toThrow(WireError);
+  });
+
+  it('refuses to encode what the parser would refuse', () => {
+    const base: RoomPeek = { ended: false, caps: 0, count: 1, names: [] };
+    expect(() => encodeRoomPeek({ ...base, caps: 0x01 })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ...base, count: 100, names: Array<string>(MAX_ROOM_PEEK_NAMES + 1).fill('a') })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ...base, names: ['a', 'b'] })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ...base, names: ['a'.repeat(33)] })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ...base, count: 0x10000 })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ended: true, caps: 0, count: 1, names: [] })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ended: true, caps: ROOM_CAP_CAMERA, count: 0, names: [] })).toThrow(WireError);
   });
 });

@@ -128,7 +128,7 @@ pub struct RoomView {
     pub dynamic: bool,
     /// This participant may attach a stream.
     pub attach_ok: bool,
-    /// R91 (docs/95): the room's voice is live (a watcher started with
+    /// R93 (docs/97): the room's voice is live (a watcher started with
     /// `call` only; always false otherwise).
     #[uniffi(default)]
     pub voice_capable: bool,
@@ -206,13 +206,13 @@ pub trait RoomListener: Send + Sync {
     /// probes it (`probe_local_relay`) and, when a candidate answers,
     /// watches the same room code there: one reconnect, once.
     fn on_local_relay_offer(&self, offer: crate::localrelay::LocalRelayOffer);
-    /// R91 (docs/95): the voice controller's state changed.
+    /// R93 (docs/97): the voice controller's state changed.
     fn on_voice(&self, status: VoiceStatus);
-    /// R91 (docs/93 D22): the room's view ticket for its cameras (hex),
+    /// R93 (docs/93 D22): the room's view ticket for its cameras (hex),
     /// what every face's viewer subscribes with. `fresh_session`: the room
     /// session is new, so faces dialed with the old ticket must dial again.
     fn on_camera_view_ticket(&self, ticket_hex: String, fresh_session: bool);
-    /// R91 (docs/95 D8): this participant's camera changed state.
+    /// R93 (docs/97 D8): this participant's camera changed state.
     fn on_camera(&self, status: CameraStatus);
 }
 
@@ -227,7 +227,7 @@ fn deliver(listener: &dyn RoomListener, e: EngineEvent) {
     }
 }
 
-/// The call's requests to the watcher's loop (R91).
+/// The call's requests to the watcher's loop (R93).
 enum Ctl {
     FacesWanted(bool),
     Camera(bool),
@@ -256,14 +256,14 @@ pub struct RoomWatcher {
     stop: Mutex<Option<watch::Sender<bool>>>,
     /// Held for the session: the room reads a closed channel as a stop.
     requests: mpsc::UnboundedSender<RoomRequest>,
-    /// R91: the call's controls (`call` watchers only).
+    /// R93: the call's controls (`call` watchers only).
     ctl: mpsc::UnboundedSender<Ctl>,
     voice: Arc<Mutex<Option<VoiceCall>>>,
     #[allow(dead_code)]
     pub(crate) camera_slot: camera::Slot,
 }
 
-/// What the watcher's loop keeps between events (R91).
+/// What the watcher's loop keeps between events (R93).
 struct CallLoop {
     listener: Arc<dyn RoomListener>,
     requests: mpsc::UnboundedSender<RoomRequest>,
@@ -388,7 +388,7 @@ impl RoomWatcher {
     /// reaches [`RoomListener::on_local_relay_offer`]. Leave it off on the
     /// PoP the room switched to, and for the join probe.
     ///
-    /// `call` (R91, docs/95 D9): this watcher is the room player, which
+    /// `call` (R93, docs/97 D9): this watcher is the room player, which
     /// joins the call — it asks the relay for voice and cameras, and the
     /// `voice_*` and `camera_*` methods work. Leave it off for the join
     /// probe.
@@ -519,7 +519,7 @@ impl RoomWatcher {
         })
     }
 
-    // --- R91 (docs/95): the call -----------------------------------------
+    // --- R93 (docs/97): the call -----------------------------------------
 
     /// Join voice (`listen_only`: never opens the microphone), or Try
     /// again after a failure. The app opens the microphone first.
@@ -703,6 +703,9 @@ pub fn watch_link(broadcast_id: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gawk_engine::relay::{BoxFuture, SessionClose, StartError, StartPhase};
+    use gawk_wire as wire;
+    use std::time::Duration;
 
     #[test]
     fn links_come_from_the_shared_parser() {
@@ -910,7 +913,7 @@ mod tests {
         }
     }
 
-    /// R91 (docs/93 D22, docs/95 D6): faces on screen keep a view ticket;
+    /// R93 (docs/93 D22, docs/97 D6): faces on screen keep a view ticket;
     /// it reaches Swift, and a new room session drops it, says so, and asks
     /// again.
     #[test]
@@ -954,7 +957,7 @@ mod tests {
         );
     }
 
-    /// R91 (docs/95 D9): a room view carries the call — the capabilities,
+    /// R93 (docs/97 D9): a room view carries the call — the capabilities,
     /// the voice roster without the bridge's suffix, the cameras and the
     /// stream owners.
     #[test]
@@ -1032,6 +1035,194 @@ mod tests {
                 "ended gone".to_owned(),
             ]
         );
+    }
+
+    /// One scripted room control session: the relay's records in, the
+    /// client's records out.
+    struct Pipe {
+        inbox: tokio::sync::Mutex<(mpsc::UnboundedReceiver<Vec<u8>>, Vec<u8>)>,
+        outbox: mpsc::UnboundedSender<Vec<u8>>,
+    }
+
+    impl room::RoomConn for Pipe {
+        fn write(&self, record: &[u8]) -> BoxFuture<'_, Result<(), String>> {
+            let r = self
+                .outbox
+                .send(record.to_vec())
+                .map_err(|_| "closed".to_string());
+            Box::pin(async move { r })
+        }
+        fn read(&self, n: usize) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+            Box::pin(async move {
+                let mut g = self.inbox.lock().await;
+                while g.1.len() < n {
+                    match g.0.recv().await {
+                        Some(chunk) => g.1.extend_from_slice(&chunk),
+                        None => return Err("closed".into()),
+                    }
+                }
+                Ok(g.1.drain(..n).collect())
+            })
+        }
+        fn closed(&self) -> BoxFuture<'_, SessionClose> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// Hands out the one scripted session.
+    struct OneRoom(Mutex<Option<Arc<dyn room::RoomConn>>>);
+
+    impl room::RoomDialer for OneRoom {
+        fn dial(&self, _url: &str) -> BoxFuture<'_, Result<Arc<dyn room::RoomConn>, StartError>> {
+            let conn = self.0.lock().unwrap().take();
+            Box::pin(async move {
+                conn.ok_or(StartError {
+                    phase: StartPhase::Connect,
+                    status: 0,
+                    message: "no scripted room".into(),
+                })
+            })
+        }
+    }
+
+    fn record(msg: &[u8]) -> Vec<u8> {
+        let mut rec = Vec::new();
+        wire::append_room_record(&mut rec, msg).unwrap();
+        rec
+    }
+
+    /// R91 (docs/95 D13, §7): the iOS app shows no private mark and never
+    /// asks for voice, so a relay sends its room watcher no VoicePrivacy.
+    /// The shared wire crate parses the kind since CL3, so this guards
+    /// against a relay bug or a later change: in a call (voice and cameras
+    /// advertised) the event, both ways, at the room's CURRENT seq, reaches
+    /// Swift as nothing at all and is not read as a gap.
+    #[tokio::test]
+    async fn a_calls_voice_privacy_is_skipped_by_the_room_watcher() {
+        let (to_client, inbox) = mpsc::unbounded_channel();
+        let (outbox, mut from_client) = mpsc::unbounded_channel();
+        let conn: Arc<dyn room::RoomConn> = Arc::new(Pipe {
+            inbox: tokio::sync::Mutex::new((inbox, Vec::new())),
+            outbox,
+        });
+        let (events_tx, mut events) = mpsc::unbounded_channel();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (_requests_tx, requests_rx) = mpsc::unbounded_channel();
+        let session = tokio::spawn(room::watch_room_with_requests(
+            RoomConfig {
+                relay_url: "https://relay.test:4433".into(),
+                code: "QX7P2K".into(),
+                nickname: "Sam".into(),
+                ..RoomConfig::default()
+            },
+            Arc::new(OneRoom(Mutex::new(Some(conn)))),
+            events_tx,
+            stop_rx,
+            requests_rx,
+        ));
+        let hello = tokio::time::timeout(Duration::from_secs(5), from_client.recv())
+            .await
+            .expect("a client record")
+            .expect("the stream is open");
+        let hello = wire::parse_room_hello(&hello[wire::ROOM_RECORD_HEADER_SIZE..]).unwrap();
+        assert_eq!(
+            hello.want_caps & wire::ROOM_CAP_VOICE,
+            0,
+            "the iOS room watcher never asks for voice"
+        );
+
+        let send_event = |e: &wire::RoomEvent<'_>| {
+            let mut msg = Vec::new();
+            wire::append_room_event(&mut msg, e).unwrap();
+            to_client.send(record(&msg)).unwrap();
+        };
+        let mut state = Vec::new();
+        wire::append_room_state(
+            &mut state,
+            &wire::RoomState {
+                flags: wire::ROOM_STATE_FLAG_DYNAMIC,
+                caps: wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA,
+                seq: 4,
+                your_id: 7,
+                code: "QX7P2K",
+                participants: vec![wire::RoomParticipant {
+                    id: 7,
+                    nickname: "Sam",
+                    ..wire::RoomParticipant::default()
+                }],
+                ..wire::RoomState::default()
+            },
+        )
+        .unwrap();
+        to_client.send(record(&state)).unwrap();
+        for voice_privacy_flags in [0, wire::ROOM_VOICE_PRIVACY_FLAG_PRIVATE, 0] {
+            send_event(&wire::RoomEvent {
+                seq: 4,
+                kind: wire::ROOM_EVENT_VOICE_PRIVACY,
+                voice_privacy_flags,
+                ..wire::RoomEvent::default()
+            });
+        }
+        // R91 CL11 (docs/95 OD15): the listening mark is the same kind of
+        // event, for the same participants, and is skipped the same way.
+        for voice_listening in [vec![7], vec![]] {
+            send_event(&wire::RoomEvent {
+                seq: 4,
+                kind: wire::ROOM_EVENT_VOICE_LISTENING,
+                voice_listening,
+                ..wire::RoomEvent::default()
+            });
+        }
+        // Seq 5 is the next delta, in sequence.
+        send_event(&wire::RoomEvent {
+            seq: 5,
+            kind: wire::ROOM_EVENT_PARTICIPANT_JOINED,
+            participant: wire::RoomParticipant {
+                id: 9,
+                nickname: "Mika",
+                ..wire::RoomParticipant::default()
+            },
+            ..wire::RoomEvent::default()
+        });
+
+        /// What Swift's listener was handed: the room's head count.
+        #[derive(Default)]
+        struct Counts(Mutex<Vec<u32>>);
+        impl RoomListener for Counts {
+            fn on_room(&self, room: RoomView) {
+                self.0.lock().unwrap().push(room.participants);
+            }
+            fn on_reconnecting(&self, _attempt: u32) {}
+            fn on_ended(&self, _reason: String) {}
+            fn on_local_relay_offer(&self, _offer: crate::localrelay::LocalRelayOffer) {}
+            fn on_voice(&self, _status: VoiceStatus) {}
+            fn on_camera_view_ticket(&self, _ticket_hex: String, _fresh_session: bool) {}
+            fn on_camera(&self, _status: CameraStatus) {}
+        }
+        let heard = Counts::default();
+        while heard.0.lock().unwrap().len() < 2 {
+            let e = tokio::time::timeout(Duration::from_secs(5), events.recv())
+                .await
+                .expect("a room event")
+                .expect("the session is running");
+            deliver(&heard, e);
+        }
+        assert_eq!(
+            *heard.0.lock().unwrap(),
+            [1, 2],
+            "the snapshot, then the join: the privacy events changed nothing"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), from_client.recv())
+                .await
+                .is_err(),
+            "a voice privacy event read as a gap: the watcher wrote a command"
+        );
+        stop_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), session)
+            .await
+            .expect("stops")
+            .unwrap();
     }
 
     /// The room field, the room link and the watch link are the engine's

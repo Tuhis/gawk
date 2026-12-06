@@ -1,12 +1,12 @@
 [package]
 name = "gawk-voice"
-description = "Room voice for the iOS app: the bridge session, the talk gate, the Opus sender and the playout (R91, docs/95 D5)"
+description = "Room voice for the iOS app: the bridge session, the talk gate, the Opus sender and the playout (R93, docs/97 D5)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# Builds and tests on any host (docs/95 D5): no libvpx, no Apple framework.
+# Builds and tests on any host (docs/97 D5): no libvpx, no Apple framework.
 # The core links it into the app; Swift only moves PCM in and out.
 [dependencies]
 gawk-engine.workspace = true

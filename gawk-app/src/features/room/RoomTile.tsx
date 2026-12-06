@@ -66,6 +66,17 @@ interface FrameProps {
   onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
   face?: ReactNode;
   speaking?: boolean;
+  focusOnClick?: boolean;
+}
+
+// A click on one of these inside a tile is theirs, not the tile's: its
+// tools, its own bar, the streamer's face.
+function ownsTileClick(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    target.closest('button, a, input, label, [role="slider"], [data-testid="tile-face"], [data-testid="own-bar"]') !== null ||
+    (styles.tileTools !== undefined && target.closest(`.${styles.tileTools}`) !== null)
+  );
 }
 
 // The tile shell shared by a remote POV and the broadcaster's own preview:
@@ -91,11 +102,15 @@ function TileFrame({
   onContextMenu,
   face,
   speaking = false,
+  focusOnClick = false,
 }: FrameProps) {
   const { broadcastId } = attachment;
   const away = !attachment.live;
   const chromeCls = showChrome ? '' : styles.chromeHidden;
   const small = variant === 'small';
+  // R91 (docs/95 D8): in a room with cameras, a click on a screen among
+  // several makes it the big one.
+  const clickFocuses = focusOnClick && variant === 'grid';
   const style: Record<string, string | number> = {};
   if (stripIndex !== undefined) style['--i'] = stripIndex;
   if (box) {
@@ -128,7 +143,16 @@ function TileFrame({
       role={small ? 'button' : undefined}
       tabIndex={small ? 0 : undefined}
       aria-label={small ? `Focus ${attachment.label || `stream ${index}`}` : undefined}
-      onClick={small ? () => onFocus(broadcastId) : undefined}
+      data-click-focus={clickFocuses ? 'true' : undefined}
+      onClick={
+        small
+          ? () => onFocus(broadcastId)
+          : clickFocuses
+            ? (e) => {
+                if (!ownsTileClick(e.target)) onFocus(broadcastId);
+              }
+            : undefined
+      }
       onContextMenu={onContextMenu}
       onKeyDown={
         small
@@ -226,6 +250,9 @@ interface Props {
   // with cameras.
   face?: ReactNode;
   speaking?: boolean;
+  // R91 (docs/95 D8), a room with cameras only: a click on this screen,
+  // shown among several, makes it the big one.
+  focusOnClick?: boolean;
 }
 
 // What the current attempt's session is doing, as far as retrying goes.
@@ -315,6 +342,7 @@ function RoomTileSession({
   onCloseStats,
   face,
   speaking,
+  focusOnClick,
 }: SessionProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { broadcastId } = attachment;
@@ -488,6 +516,7 @@ function RoomTileSession({
         onContextMenu={onContextMenu}
         face={face}
         speaking={speaking}
+        focusOnClick={focusOnClick}
       />
       {statsOpen &&
         statsHost &&
@@ -526,6 +555,7 @@ interface OwnProps {
   onAspect?: AspectReport;
   face?: ReactNode;
   speaking?: boolean;
+  focusOnClick?: boolean;
 }
 
 // The web broadcaster's own tile paints the LOCAL
@@ -546,6 +576,7 @@ export function OwnPreviewTile({
   onAspect,
   face,
   speaking,
+  focusOnClick,
 }: OwnProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null);
@@ -599,6 +630,7 @@ export function OwnPreviewTile({
       state={attachment.live ? null : <span>Your stream is reconnecting…</span>}
       face={face}
       speaking={speaking}
+      focusOnClick={focusOnClick}
     />
   );
 }

@@ -239,6 +239,7 @@ const (
 
 	// 0x13–0x1D are allocated beside their messages: room.go (0x13–0x16),
 	// closing.go (0x17), localrelay.go (0x18–0x19) and voice.go (0x1A–0x1D).
+	// roompeek.go holds 0x20 the same way.
 
 	// TypeVideoUndeliverable identifies a VideoUndeliverable datagram
 	// (docs/24 finding 19): relay→viewer, "I hold video for you and cannot get it

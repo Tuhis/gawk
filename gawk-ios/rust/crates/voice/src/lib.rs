@@ -1,14 +1,14 @@
-//! Room voice for the iOS app (R91, docs/95 D5).
+//! Room voice for the iOS app (R93, docs/97 D5).
 //!
 //! Everything a participant needs to talk and listen through a room's
 //! `gawk-mumble-bridge` (docs/80), except moving PCM in and out of the
-//! device, which the app does with `AVAudioEngine` (docs/95 D1, D3):
+//! device, which the app does with `AVAudioEngine` (docs/97 D1, D3):
 //!
 //! - [`gate`]: the talk gate — a level gate with a hangover, or push to talk.
 //! - [`sender`]: 10 ms Opus frames on a fresh encoder per talk spurt, the
 //!   seq clock and the end-of-transmission terminator (docs/80 §12.8).
 //! - [`playout`]: per-speaker timelines that conceal late and lost packets
-//!   and adapt their delay (docs/94, simplified as docs/95 §3.3), mixed.
+//!   and adapt their delay (docs/94, simplified as docs/97 §3.3), mixed.
 //! - [`session`]: one bridge session — VoiceHello, VoiceState, VoiceControl,
 //!   VoiceFrame datagrams and SessionClosing — over the [`session::VoiceConn`]
 //!   seam.

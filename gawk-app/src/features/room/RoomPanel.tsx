@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type ReactNode } from 'react';
+import { useState, type MouseEvent } from 'react';
 import styles from './room.module.css';
 import voiceStyles from './voice/voice.module.css';
 import { YouChip } from '../../ui/Chips';
@@ -50,8 +50,13 @@ interface Props {
   // panel has no voice at all.
   voice?: {
     actions: VoiceActions;
-    joinCard?: (onTalkModeChosen: () => void) => ReactNode;
   };
+  // A room with cameras (R91, docs/95 OD9, D15): the call bar covers voice,
+  // sharing and leaving, so the panel leaves those parts out. No Voice
+  // section (the people in voice are still marked on their rows), no kind
+  // line under a name, no "Start streaming here", and the Streaming section
+  // only while something is attached. End room stays.
+  call?: boolean;
 }
 
 function kindLabel(kind: number, flags: number): string {
@@ -80,6 +85,7 @@ export function RoomPanel({
   onStartStreaming,
   desktopAction,
   voice,
+  call = false,
   sheet = false,
 }: Props) {
   const sheetDrag = useSheetDrag(onClose);
@@ -91,11 +97,12 @@ export function RoomPanel({
   // How many are in voice, for the People heading; null until known.
   const inVoiceCount = useRoomStore((s) => s.voiceRoster?.length ?? null);
 
-  const kindLine = (p: RoomParticipant) => (
+  const kindLine = (p: RoomParticipant) =>
+    call ? null : (
     <span className={styles.kind} data-streaming={(p.flags & ROOM_PARTICIPANT_FLAG_STREAMING) !== 0 ? 'true' : 'false'}>
       {kindLabel(p.kind, p.flags)}
     </span>
-  );
+    );
   const ownActions = (p: RoomParticipant) =>
     p.id === snapshot.yourId ? (
       <span className={styles.rowActions}>
@@ -174,8 +181,9 @@ export function RoomPanel({
         </span>
       </div>
 
-      {voice && <VoiceSection actions={voice.actions} joinCard={voice.joinCard} />}
+      {voice && !call && <VoiceSection actions={voice.actions} />}
 
+      {(!call || snapshot.attachments.length > 0) && (
       <section className={styles.section}>
         <h3 className={styles.sectionTitle}>Streaming · {snapshot.attachments.length}</h3>
         {snapshot.attachments.length === 0 ? (
@@ -216,6 +224,7 @@ export function RoomPanel({
           </ul>
         )}
       </section>
+      )}
 
       <section className={styles.section}>
         <h3 className={styles.sectionTitle}>
@@ -271,14 +280,14 @@ export function RoomPanel({
       {/* The foot: only what acts on the room (sharing lives on the header's
           code chip and the More menu). End room is a quiet destructive line
           that asks before it ends anything. */}
-      {(onStartStreaming || (creator && dynamic)) && (
+      {((onStartStreaming && !call) || (creator && dynamic)) && (
       <div className={styles.panelFoot}>
-        {onStartStreaming && (
+        {onStartStreaming && !call && (
           <Button variant="secondary" onClick={onStartStreaming}>
             Start streaming here
           </Button>
         )}
-        {onStartStreaming && desktopAction && (
+        {onStartStreaming && !call && desktopAction && (
           <a href={desktopAction.href} className={styles.handoffLink} onClick={desktopAction.onClick}>
             <ScreenIcon /> …or in the desktop app
           </a>

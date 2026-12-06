@@ -100,3 +100,28 @@ export function noiseStatusText(n: NoiseStatus | null): string | null {
 // R89 (docs/93 D17): not in voice, the call bar's microphone and deafen
 // buttons are this one button.
 export const JOIN_VOICE_LABEL = 'Join voice';
+
+// ---- R91 calls (docs/95 D7, D14, §5.4, §5.7) -------------------------------
+
+// The call bar's green button while this browser only listens.
+export const UNMUTE_LABEL = 'Unmute';
+// Above the call bar until Unmute has worked once on this device.
+export const LISTENING_LINE = 'You’re listening. The others can’t hear you until you unmute.';
+// What the others see of someone who joined voice and has not turned a
+// microphone on (docs/95 OD15): on their tile or circle, and under their
+// name in the People panel.
+export const LISTENING_MARK = 'Listening';
+export const LISTENING_ROW = 'listening';
+// Shown only after the bridge read the channel's lock back (docs/95 OD12).
+export const VOICE_PRIVATE_NOTICE = 'Only people in this call can hear you.';
+
+// Who can hear a call's voice: the private line once the relay said so, the
+// Mumble notice until then and whenever the check failed.
+export function callVoiceNotice(isPrivate: boolean): string {
+  return isPrivate ? VOICE_PRIVATE_NOTICE : VOICE_NOTICE;
+}
+
+// The audio settings' way back: in the voice panel's Audio section, and in a
+// call's Microphone popover (docs/95 D15: that room's panel has no Voice
+// section, so the popover holds what only the section had).
+export const RESET_AUDIO_LABEL = 'Reset to defaults';

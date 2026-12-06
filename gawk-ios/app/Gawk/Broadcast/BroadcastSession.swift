@@ -345,7 +345,7 @@ final class BroadcastSession {
 
     // MARK: Room actions (D16–D18)
 
-    /// R91 (docs/95 D15): the room sheet's two switches for a new room,
+    /// R93 (docs/97 D15): the room sheet's two switches for a new room,
     /// off every time the sheet opens and never remembered.
     var newRoomVoice = false
     var newRoomCameras = false
