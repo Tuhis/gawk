@@ -119,8 +119,10 @@ export function Face({ person, kind, speaking, screen = false, video, onMenu, st
           onClick={(e) => {
             const by = pressedBy.current;
             pressedBy.current = null;
-            // Enter and Space: a click no pointer made.
-            const keyboard = e.detail === 0 && by === null;
+            // Enter and Space: a click no pointer made. Decided by detail
+            // alone: a right click, a long press or a drag leaves a press
+            // recorded with no click after it to clear it.
+            const keyboard = e.detail === 0;
             // A touch screen has no right button, so a tap opens it, except
             // on a tile: that fills the stage, and a tap there is a tap on
             // the stage (a long press still opens it).

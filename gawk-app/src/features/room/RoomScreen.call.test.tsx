@@ -1957,6 +1957,19 @@ describe('a face’s menu (§5.6)', () => {
     expect(within(menuOf('p1')).getByRole('menuitemcheckbox', { name: 'Hide camera for you' })).toBeTruthy();
   });
 
+  // PR #933 review: a right click (and a long press, and a drag) is a
+  // pointerdown with no click after it; the next Enter still opens the menu.
+  it('after a right click, Enter on the face still opens the menu', async () => {
+    await join({ state: { attachments: [] }, cameras: [[1], []] });
+    const picture = within(faceOf('p1')!).getByRole('button', { name: 'Aino' });
+    fireEvent.pointerDown(picture, { button: 2, pointerId: 1, pointerType: 'mouse', clientX: 80, clientY: 80 });
+    fireEvent.contextMenu(picture, { button: 2, clientX: 80, clientY: 80 });
+    fireEvent.keyDown(screen.getByTestId('face-menu'), { key: 'Escape' });
+    expect(screen.queryByTestId('face-menu')).toBeNull();
+    fireEvent.click(picture, { detail: 0 });
+    expect(screen.getByTestId('face-menu')).toBeTruthy();
+  });
+
   it('a left click on a circle does not open the menu either; a tap does, where there is no right click', async () => {
     await join();
     expect(people().dataset.shape).toBe('bubbles');
