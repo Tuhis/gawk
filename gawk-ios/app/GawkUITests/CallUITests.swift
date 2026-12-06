@@ -37,7 +37,7 @@ final class CallUITests: XCTestCase {
     private func allowSystemAlert() {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         for label in ["Allow", "OK", "Allow While Using App"] {
-            let b = springboard.buttons[label]
+            let b = springboard.buttons.matching(identifier: label).firstMatch
             if b.waitForExistence(timeout: 4) {
                 b.tap()
                 return
