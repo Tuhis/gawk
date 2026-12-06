@@ -110,7 +110,7 @@ feature set exists).
 | R90 | [Room voice playout that conceals](#r90--room-voice-playout-that-conceals) | 🔧 **implemented 2026-11-28** (VO0–VO4; owner decision OD1 the same day), open: VO5, the owner's pass by ear — one speaker whose packets arrive in clumps (40–90 ms late, peaks of 160, no loss) broke up in the browser and not in the Mumble app. Voice now plays through an AudioWorklet that buffers Opus packets per speaker, decodes each with libopus (a second wasm built from pinned source, `gawk-app/opus/`) when its turn comes, conceals late and lost packets with Opus PLC, learns each speaker's recurring lateness and takes delay back out a pitch period at a time. The WebCodecs path stays as the fallback, with more headroom, pauses kept and declicked dropouts. Measured on the captured timings: 4 cuts in 99 s become none, with 4 concealments of 10–40 ms at about the same delay ([docs/94](docs/94-voice-playout.md)) |
 | R91 | [Calls: a room with cameras is a call](#r91--calls-a-room-with-cameras-is-a-call) | 🔧 **designed 2026-12-06** with the owner on a design canvas (owner decisions OD1–OD13, 2026-12-05/06); **CL0 ran 2026-12-06** on real murmur 1.5.939 and 1.6.1001: a tokenless Mumble client can enter and listen to a fresh temporary channel, the channel's creator holds Write on it and can lock it, and someone who got in or started listening first keeps hearing until the channel is removed. **CL1 to CL8 built 2026-12-06** and checked in headless Chromium against a real relay, bridge and murmur 1.6.1001; open: CL9 (the lobby), CL10 (the e2e script and the revision notes in docs/44 and docs/93) and the owner's pass — a "Start a call →" link on the start page mints a room with cameras and voice and no broadcast (`-room-calls`, default off), joining it joins voice listening and the browser asks for the microphone only at Unmute, the other people's faces fill the stage edge to edge with you as a circle in the corner, nothing resizes when someone speaks, the call bar gains Leave and a Share screen split, and the bridge locks a call's Mumble channel and reads the lock back before the app says only the call can hear you ([docs/95](docs/95-calls.md)) |
 | R92 | [Room chat](#r92--room-chat) | 🔧 designed 2026-12-06, not started (CH0–CH8; owner decisions OD-A to OD-G open, each with a recommendation) — plain text to everyone in a room, in the People panel's reserved chat slot: one room command and two out-of-sequence room events in the range R42 reserved (0x40, 0x41), behind a relay switch (`-room-chat`, default off) and sent only to clients that ask for the capability, so released web bundles and the native apps see nothing. Messages live in the home pod's memory only, with a short bounded history for late joiners that is dropped when the room empties; per-person and per-room rate limits; a participant that falls behind loses chat, not its place in the room. Not end-to-end encrypted, and no message text in logs, events, webhooks, `/statusz` or telemetry. Not bridged to Mumble text. CH0 measures the fan-out on a real relay before the limits are fixed ([docs/96](docs/96-room-chat.md)) |
-| R93 | [The iOS app joins the call](#r93--the-ios-app-joins-the-call) | 🔧 **implemented 2026-12-06** (IV1–IV8; owner decision OD1 the same day: parity with the web's call, Liquid Glass first), open: IV9, the owner's device pass — the room player shows who is in voice and everyone's camera, joins voice (or listens only) through the room's bridge, turns your camera on and off and switches it, and rooms created from the app can have voice and cameras ([docs/97](docs/97-ios-calls.md)) |
+| R93 | [The iOS app joins the call](#r93--the-ios-app-joins-the-call) | 🔧 **implemented 2026-12-06** (IV1–IV8, and IV10–IV14 for R91's call; owner decisions OD1–OD4 the same day: parity with the web's call, Liquid Glass first, R91 in the same milestone), open: IV9, the owner's device pass — the room player shows who is in voice and everyone's camera, talks and listens through the room's bridge, turns your camera on and off and switches it; a room with cameras is a call as on the web: a lobby before joining, voice joined listening with Unmute, the others edge to edge and you in the corner, Share screen and Leave in the bar, an after-call screen, and Start a call on the Watch tab ([docs/97](docs/97-ios-calls.md)) |
 
 ---
 
@@ -6133,13 +6133,19 @@ per-speaker playout; the core drives voice, keeps the faces' view ticket
 and publishes your camera on a second engine session at a Camera rung;
 Swift moves PCM through `AVAudioEngine` with voice processing and frames
 from `AVCaptureSession`, and draws the call bar, faces and join sheet in
-Liquid Glass.
+Liquid Glass. R91's call (docs/95) came to iOS in the same milestone
+(docs/97 §3.6, D18–D27): the engine reads R91's privacy and listening
+events, mints a call, peeks, and lets a viewer's room session attach a
+screen the phone shares; the app has R91's lobby, listening join and
+Unmute, self-arranging stage, bar, People and after-call screen, and
+Start a call.
 
 **Acceptance**: docs/97 §1 (milestone) and §7 (per chunk).
 
-**Status**: 🔧 implemented 2026-12-06 (IV1–IV8). Open: IV9, the owner's
-pass on a device (talking on the loudspeaker and a headset, the camera
-turned and switched, a web participant seeing and hearing the phone).
+**Status**: 🔧 implemented 2026-12-06 (IV1–IV8, IV10–IV14). Open: IV9,
+the owner's pass on a device (talking on the loudspeaker and a headset,
+the camera turned and switched, a web participant seeing and hearing the
+phone, Share screen and Start a call).
 
 ## Explicitly out of scope (unchanged from CLAUDE.md)
 

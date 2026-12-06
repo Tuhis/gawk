@@ -1,7 +1,9 @@
 # R93 — The iOS app joins the call: room voice and cameras
 
-**Status**: designed and implemented 2026-12-06 (IV1–IV8, §8). Open:
-IV9, the owner's device pass. The owner asked for parity with the web
+**Status**: designed and implemented 2026-12-06 (IV1–IV8, §8). The web's
+R91 (docs/95, "a room with cameras is a call") reached `main` the same
+day; the owner asked for it in this milestone too (OD2), so IV10–IV14
+bring R91's call to iOS (§3.6). Open: IV9, the owner's device pass. The owner asked for parity with the web
 app's user-facing call features — room voice (R79–R82, R90) and cameras
 (R89) — in the iOS app, with the web UX adapted where it fits and
 **Apple's Liquid Glass design guidelines winning where they differ**
@@ -69,6 +71,19 @@ app's call, but the native app is where an iPhone owner watches.
 | D14 | **People** gains the voice: the People sheet lists everyone once, with a speaking ring, mute and deafen icons, a "Mumble" tag for native users, and for others in voice a **Volume** slider (0–200 %) and **Mute for you** in the row's context menu and swipe action. Volumes persist per Mumble name. | The web's room panel (R82), as an iOS list. |
 | D15 | **Room creation**: the room sheet's **Create a new room** gains two switches, **With voice chat, if the server has it** and **With cameras, if the server has it**, off every time. | The web's broadcaster checkboxes (docs/80 C3, docs/93 D25). |
 | D16 | **Origin.** The voice dial sends the app's origin, `gawk://ios`, as the room dial does; a self-hoster's bridge `-allowed-origins` must list it (docs/self-hosting.md says so after this milestone). | The bridge checks Origin like the relay (`server.go:192`). |
+| OD2 | **Owner, 2026-12-06, after R91 merged**: bring the web's new call (docs/95) to iOS in this milestone, not a follow-up. | The request ("as part of this PR"). |
+| OD3 | **Owner, 2026-12-06**: **Start a call** is always on the Watch tab; a server that offers none answers 404 and the app says so. | The app cannot read a deployment's `config.js` (`startCalls`, docs/95 D4). The owner preferred a link that explains a refusal to no link. |
+| OD4 | **Owner, 2026-12-06**: **Share screen** is in the call bar, in this milestone. | docs/95 D10. |
+| D18 | **A room with cameras is a call** (docs/95 D1) and its stage, bar, People and entry follow docs/95; **a room with voice and no cameras keeps D10–D14** (the join sheet, the bar that never fades, the voice section), as on the web. D10, D12, D13 and D14 are revised for calls by D19–D25. | One room model; rooms without cameras look and behave as before (docs/95's last acceptance row). |
+| D19 | **Joining a call joins voice listening**, once per room join, after the first room state; **Unmute** (a green glass capsule) asks for the microphone with the listening session still playing, then restarts voice with it, unmuted. A refusal leaves the listening session and one line above the bar. The last state is remembered on the device (`gawk.call.mic`); on the next join, on plus a microphone iOS already allows joins with it. "You're listening…" stands above the bar until the first Unmute that worked on this device. | docs/95 D6, D7, §5.4. Listen-only is fixed at the voice hello, so Unmute is a new voice session, as on the web. |
+| D20 | **The stage arranges itself** (docs/95 D8): no screen — the others edge to edge, 2 pt gaps, no corners; one screen — big, the faces a column of 64 pt circles at the leading edge (dragged to the other edge as one); two or more — **All screens** (Fit) or **One big** (Focus), All by default and remembered, in place of Grid · Fit · Focus; a tap on a screen in All screens makes it big. A phone held upright with two or more screens shows one at a time under the header (at most 40 % of the height), a tab per screen, and everyone else as tiles below, two to a row; a sideways swipe on the screen switches. Faces keep their order: nothing moves or grows when someone speaks (OD6). | docs/95 D8, OD3, OD6, OD8, OD17, board S3. D12's speaker-first stack moved faces over whatever was being watched. |
+| D21 | **You are one circle in the bottom-right corner**, above the bar, never in the tiles or the column, with "You" and your microphone state; it never fades. While a screen you share is a tile of its own or the big one, the circle rides that screen instead. **A sharer's face rides the top right of their screen** (a fifth of its shorter side, 72–144 pt; 60 pt on the phone's page; small on One big's thumbnails), below the header band where the picture starts under it. | docs/95 OD5, OD18, OD19, D9. |
+| D22 | **A call's bar** is one `GlassEffectContainer`: Unmute or the microphone (or Hold to talk) with a settings chevron, Camera (and Switch camera while on), Share screen, Deafen, and a red Leave. It **fades with the chrome** while a screen is on stage; with no screen the chrome stays. The top-left close is not drawn in a call: Leave is in the bar. The microphone's settings are a sheet: talk mode, sensitivity, and the notice — "Only people in this call can hear you." while the relay says the channel is private (VoicePrivacy), today's Mumble notice otherwise. | docs/95 D10, D14, OD7, OD11. The web's settings arrow, as an iOS sheet. |
+| D23 | **Share screen** starts the Broadcast tab's own capture and publish session (`Capture`, `BroadcastSession`: ScreenCaptureKit on a device, the test source in the Simulator) with **no room of its own**, and the call's room session attaches the broadcast through the engine's identity path once the relay named it (`BroadcastSession.onIdentity` → `RoomWatcher.share_attach`), re-attaching on every resume; Stop sharing detaches and ends the broadcast, and the call goes on. It is offered for a room on the server picked in Settings, and not while the Broadcast tab is already live. | docs/93 D18's web model (`useRoomScreenShare.ts`): one participant, the call never left. The phone's broadcaster already owns capture, the Live Activity and resume. |
+| D24 | **People in a call** (docs/95 D15): everyone once, with no kind line, "listening" under someone who joined listening (VoiceListening, OD15) and no muted icon for them, deafened and muted shown otherwise, a volume button for others in voice (the face's tap opens the same), and the creator's **End call for everyone**. No Voice section. | docs/95 D15, OD9, OD15. |
+| D25 | **The lobby and the after-call screen** (docs/95 §5.10): a room link peeks first (`CONNECT /room/{code}/peek`, the core's `RoomPeeker`); a room with cameras shows the lobby — the code, "Ready to join?", up to three initials and "Aino, Kimmo and 3 others are here", the name, Join call — and anything else (no cameras, no answer within 5 s, an older relay) joins as before. Leave in a call shows "You left the call", who is still there from a new peek, Rejoin (straight in, as the creator again when this screen started the call) and Close. A call that ended says so. | docs/95 D17, OD16. |
+| D26 | **Start a call** (OD3): a quiet row under the Watch tab's join card opens a room player that mints `CONNECT /room/new?call=1` on the server picked in Settings (with its publish secret, docs/95 D3 b); alone, the stage is the invite card — the link, Copy link, Share link, and on an iPad the link as a QR code (Core Image's generator). A refusal says "This server doesn't offer calls." (404) or the cap's line (429). | docs/95 D2, D3, §5.4, CL12. |
+| D27 | **The engine reads R91's two events for a participant that asked for voice**: `VoicePrivacy` sets `RoomSummary.voice_private`, `VoiceListening` the listening set, both cleared by a RoomState (the relay resends them); `RoomView` carries `voice_private` and each gawk `VoiceMember` its `listening`. The desktop shells ask for no voice and still skip both. | docs/95 D13, D16. |
 | D17 | **CI runs the call for real** except murmur: a relay with `-rooms -room-cameras` and the voice flags, `gawk-mumble-bridge` against a **fake murmur** (`cmd/gawk-fakemurmur`, the bridge's `mumbletest` server behind a flag-parsing main), `gawk-mumblesim -play` as a speaking native user, and `gawk-devpub --camera` publishing the recorded H.264 fixture as a camera into a camera room. | The macOS runners have no Docker, so real murmur is out; everything gawk owns is real. The fake is the one the bridge's own unit tests use. |
 
 ## 3. Design
@@ -123,44 +138,45 @@ soft-limits at −3 dBFS.
 - Views: `CallBar`, `JoinSheet`, `FaceView`, `FaceStack`, `PeopleStage`;
   `PeopleSheet` extended.
 
+### 3.6 The web's R91 call on iOS (IV10–IV14)
+
+docs/95 is the design; D18–D27 say how it lands on iOS. The pieces:
+
+- **Engine**: `RoomConfig.mint_call` and `publish_secret`
+  (`room_new_call_url`), R91's two events (D27), a viewer's identity
+  channel (`watch_room_with_identity`) so a room session attaches a
+  broadcast published elsewhere and detaches it without leaving, and the
+  peek (`room_peek_url`, `dial_peek_pinned`, one uni stream of
+  `RoomPeek` records).
+- **Core**: `RoomWatcher.start(…, mint_call, create_secret,
+  publish_secret, creator_token_hex)`, `share_attach` / `share_detach`,
+  `end_room`; `RoomView.voice_private` and `creator_token_hex`,
+  `VoiceMember.listening`; `RoomPeeker` with `PeekListener` (`on_peek`,
+  `on_closed(Unavailable | Lost | Ended)`).
+- **Swift**: `CallModel` (D19), `CallStage.swift` (`CallPeopleTiles`,
+  `SelfCircle`, `FaceColumn`, `SharerFace`, `PhoneScreensPage`,
+  `InviteCard`, `ScreensSwitch`, the microphone and volume sheets),
+  `CallLobby.swift` (`PeekModel`, `CallLobby`, `CallEnded`),
+  `CallCopy.swift` (the web's words), `RoomPlayerScreen` (the entry
+  states and the stage), `PeopleSheet` (D24), `AppRouter.Screen.call` and
+  the Watch tab's row (D26).
+
 ## 4. Out of scope
 
 - **Voice and cameras while broadcasting from the phone.** The
   broadcaster's room session (`Broadcaster`) is separate from the room
   player's; joining the call from the Live screen is a follow-up.
-- **Share screen from the call** (docs/93 D18, #926): the phone shares its
-  screen from the Broadcast tab; doing it from the room player is a
-  follow-up.
 - RNNoise, the learned gate, Hear yourself, per-face "Hide camera for
-  you", dragging individual faces anywhere (the stack moves as one), the
+  you", dragging individual faces anywhere (the column moves as one), the
   iPad's Focus columns from docs/93 §5.5 (the iPad uses the phone design
   at a larger size).
-
-### 4.1 The web's R91 call, which landed alongside
-
-R91 (docs/95, "a room with cameras is a call") reached `main` while this
-milestone was in review; it was designed against the web call this
-document adapted, and this document matches the web as it was before it.
-Merged on top of R91, the iOS app behaves as follows, and adopting R91's
-call on iOS is a follow-up milestone, not part of R93:
-
-- **Events.** The iOS app now asks for `RoomCapVoice`, so the relay sends
-  it R91's `VoicePrivacy` (0x52) and `VoiceListening` (0x53). The shared
-  engine skips both, as R91 had it skip them for every native client:
-  the app shows no "only the call can hear you" notice and no Listening
-  mark on others. `RoomPeek` is never sent; the app opens a call link
-  like any room link, with no lobby.
-- **Joining.** R91 joins voice listening on entering a room with cameras
-  and asks for the microphone at Unmute; the iOS app keeps D12's Join
-  sheet (Join voice / Listen only).
-- **Stage and bar.** R91 draws you as a corner circle, lets faces fill the
-  stage edge to edge, adds Leave and a Share screen split to a call bar
-  that fades with the chrome, and drops People's Voice section; the iOS
-  app keeps D10/D11/D13 (a bar that never fades, your face in the stack,
-  People's voice section).
-- **Starting a call** (`CONNECT /room/new?call=1`, behind `-room-calls`)
-  is web-only; the app's create switches (D14) still need a live
-  broadcast.
+- From the web's R91 (docs/95): "Share from the desktop app" (the iOS
+  share is the phone's own screen), the circles' free-band placement
+  beside several screens (`screenFaces.ts`; the iOS column stands at one
+  edge over the screens) and "Move faces to the side", the remembered
+  spots of dragged faces, the room grant a reloaded tab keeps (the app
+  has no reload; Rejoin keeps the creator grant), and the lobby's
+  microphone and camera toggles (the web has none either).
 
 ## 5. Rejected
 
@@ -192,7 +208,12 @@ call on iOS is a follow-up milestone, not part of R93:
 | **IV6** | Room creation switches (D15) | Core test of the URL; UI test |
 | **IV7** | Swift: audio, camera, call model, the views (D10–D14) | Unit tests (gate copy, layout math); UI tests with screenshots against the CI's call fixtures |
 | **IV8** | CI fixtures (D17) and docs (self-hosting origin note, gotchas, ROADMAP) | The iOS workflow green with the voice and camera rooms; the screenshots artifact holds the call scenes |
-| **IV9** | Owner's device pass | Talk and listen on a device with a headset and on the loudspeaker; camera on, switched, rotated; a web participant sees and hears the phone |
+| **IV10** | Engine and core for R91 (D23, D25–D27): the call mint, the two events, attach and detach from a viewer's session, the peek, `end_room` | Engine tests: the call mint URL and its 404/429 lines; privacy and the listening set reach `RoomSummary`, a RoomState clears them, a session without voice skips them; identity → attach, None → detach with the room session kept. Core tests: `listening` only on gawk members; the peek reader (records, ended, no record in 5 s ⇒ Unavailable, a close after records ⇒ Lost). The env-gated relay test peeks a call room and mints one |
+| **IV11** | Voice in a call (D19) and the bar (D22) | UI test: in the call listening at once, the listening line, Unmute → the microphone toggle, the settings sheet's notice |
+| **IV12** | The stage (D20, D21) and People (D24) | Unit tests: the layout a call picks for 0/1/2+ screens, the phone page and the remembered choice; a tap in All screens makes the screen big; a room without cameras keeps its layout. UI tests: the others edge to edge with you in the corner, the column over one screen, People with no Voice section |
+| **IV13** | Share screen (D23) | UI test: Share screen in a room with one stream makes two, the upright phone's page with tabs; Stop sharing makes one again |
+| **IV14** | The lobby, the after-call screen and Start a call (D25, D26) | Unit test of the "who is here" lines (the web's cases); UI tests: a call link shows the lobby with who is there, Join call; Leave shows who is still there and Rejoin goes back in; Start a call opens the invite card on a relay with `-room-calls` |
+| **IV9** | Owner's device pass | Talk and listen on a device with a headset and on the loudspeaker; camera on, switched, rotated; a web participant sees and hears the phone; a call link's lobby, Unmute's permission prompt, Share screen with ScreenCaptureKit while in the call, and Start a call on a relay with `-room-calls` |
 
 ## 8. Results
 
