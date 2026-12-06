@@ -20,6 +20,7 @@ struct PeopleSheet: View {
         NavigationStack {
             List {
                 if let room = model.room {
+                    if !room.tiles.isEmpty {
                     Section {
                         ForEach(room.tiles, id: \.broadcastId) { tile in
                             Button {
@@ -42,6 +43,7 @@ struct PeopleSheet: View {
                         }
                     } header: {
                         SectionHeader("Streaming")
+                    }
                     }
                     if room.voiceCapable {
                         voiceSection(room)

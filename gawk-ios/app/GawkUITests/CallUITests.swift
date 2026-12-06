@@ -42,7 +42,8 @@ final class CallUITests: XCTestCase {
         XCTAssertTrue(labelled("Mika’s camera, off, Mumble").waitForExistence(timeout: UIWait.media), "Mika")
         // Cam's face plays once its viewer is live.
         XCTAssertTrue(labelled("Cam’s camera").waitForExistence(timeout: UIWait.media), "Cam's face")
-        sleep(3)
+        // Its picture: the face's viewer dials once the view ticket is in.
+        sleep(8)
         shot("call-stage", app)
 
         element("call.join").tap()
