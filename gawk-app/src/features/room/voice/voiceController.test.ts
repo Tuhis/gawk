@@ -31,7 +31,7 @@ import {
 } from './voiceController';
 import type { NoiseMode } from './voicePrefs';
 import { VoiceError, type VoiceSessionCallbacks, type VoiceSessionOptions } from './voiceSession';
-import type { VoiceCaptureCallbacks } from './voiceCapture';
+import type { NoiseStatus, VoiceCaptureCallbacks } from './voiceCapture';
 import type { VoicePlaybackCallbacks } from './voicePlayback';
 import { VAD_THRESHOLD_RMS } from './talkGate';
 
@@ -87,6 +87,8 @@ class FakeCapture {
     this.started++;
     if (captureFail) throw captureFail;
     if (captureHold) await captureHold;
+    // As VoiceCapture.start does: the noise status before it resolves.
+    if (captureNoise) this.cb.onNoise(captureNoise);
   }
   stop() {
     this.stopped++;
@@ -130,6 +132,7 @@ let playbacks: FakePlayback[];
 let sessionFail: Error | null;
 let captureFail: Error | null;
 let captureHold: Promise<void> | null;
+let captureNoise: NoiseStatus | null;
 let busMuted: boolean[];
 let clock: number;
 let states: VoiceViewState[];
@@ -204,6 +207,7 @@ beforeEach(() => {
   sessionHold = null;
   captureFail = null;
   captureHold = null;
+  captureNoise = null;
   busMuted = [];
   clock = 0;
   states = [];
@@ -966,6 +970,40 @@ describe('VoiceController unmuteFromListening', () => {
     c.dispose();
     expect(await c.unmuteFromListening()).toBe(false);
     expect(captures).toHaveLength(1);
+  });
+
+  // Review round 2 of #932: the capture reports its noise status inside
+  // start(), before the session that adopts it exists.
+  const NOISE: NoiseStatus = { requested: 'rnnoise', running: 'browser', loading: false, fallback: 'unsupported', pending: false, offAvailable: false };
+
+  it('keeps the noise status the microphone reported while it was being opened', async () => {
+    captureNoise = NOISE;
+    const c = make();
+    await connected(c, true);
+    const result = c.unmuteFromListening();
+    await flush();
+    expect(await result).toBe(true);
+    expect(c.getState()).toMatchObject({ phase: 'joining', listenOnly: false, noise: NOISE });
+    c.dispose();
+  });
+
+  it('a microphone opened after voice ended reports into nothing', async () => {
+    let release!: () => void;
+    captureHold = new Promise<void>((r) => (release = r));
+    captureNoise = NOISE;
+    const c = make();
+    await connected(c, true);
+    const result = c.unmuteFromListening();
+    await flush();
+    c.leave();
+    release();
+    await flush();
+    expect(await result).toBe(false);
+    expect(c.getState()).toMatchObject({ phase: 'idle', noise: null });
+    // Nor may its late error turn the ended state into a failure.
+    captures[0].cb.onError(new VoiceError('capture', 'track ended'));
+    expect(c.getState()).toMatchObject({ phase: 'idle', error: null });
+    c.dispose();
   });
 
   it('a leave while the microphone prompt is open wins: the capture is released and nothing is joined', async () => {

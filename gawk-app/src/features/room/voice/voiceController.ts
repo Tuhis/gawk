@@ -305,7 +305,26 @@ export class VoiceController {
     // capture is inert until then; anything that ends voice meanwhile
     // moves the generation on and the capture is let go.
     const before = this.gen;
-    const capture = this.deps.createCapture(this.captureCallbacks(before + 1), this.state.noiseMode);
+    // Until begin() adopts it the capture is nobody's: an ending during
+    // the prompt (leave, a failure, 4015) also takes generation before+1,
+    // so the generation alone would let its status and its errors into
+    // that ended state. Its noise status, reported inside start(), is kept
+    // for the session that adopts it (review round 2 of #932).
+    const cbs = this.captureCallbacks(before + 1);
+    let noise: NoiseStatus | null = null;
+    const capture: VoiceCaptureLike = this.deps.createCapture(
+      {
+        ...cbs,
+        onNoise: (status) => {
+          if (this.capture === capture) cbs.onNoise(status);
+          else noise = status;
+        },
+        onError: (err) => {
+          if (this.capture === capture) cbs.onError(err);
+        },
+      },
+      this.state.noiseMode,
+    );
     try {
       await capture.start(this.deps.captureContext);
     } catch (e) {
@@ -322,7 +341,7 @@ export class VoiceController {
       capture.stop();
       return false;
     }
-    return this.begin(false, { selfMuted: false }, true, capture);
+    return this.begin(false, { selfMuted: false, noise }, true, capture);
   }
 
   // One join attempt from scratch. `patch` rides the first state of the new
