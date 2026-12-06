@@ -22,8 +22,8 @@
 #
 #   GAWK_UI_CALL_ROOM         voice (Mika, a native user, speaking) and a
 #                             camera (Cam), nothing streamed: the people stage
-#   GAWK_UI_CALL_STREAM_ROOM  the same with one stream (Streamer): the faces
-#                             over the stream
+#   GAWK_UI_CALL_STREAM_ROOM  one stream (Streamer), a camera and Noa in
+#                             voice: the faces over the stream
 set -euo pipefail
 
 bin="$1"
@@ -63,10 +63,16 @@ wait_for "$out/murmur.out" GAWK_FAKEMURMUR > /dev/null
 for _ in $(seq 60); do curl -sf http://127.0.0.1:4445/readyz > /dev/null && break; sleep 1; done
 curl -sf http://127.0.0.1:4445/readyz > /dev/null || { echo "error: the bridge never got ready" >&2; tail -40 "$out/bridge.log" >&2; exit 1; }
 
-# The native users: one speaking a tone in each room's channel.
-for ch in ios-call ios-call-stream; do
-  "$bin/gawk-mumblesim" -addr 127.0.0.1:64738 -insecure -name Mika -channel "$ch" -play "$tone" -loop \
-    > "$out/mika-$ch.out" 2> "$out/mika-$ch.log" &
+# The native users: one speaking a tone in each room's channel. Names are
+# server-wide in Mumble, so each room's has its own (a second "Mika" is
+# refused with UsernameInUse).
+"$bin/gawk-mumblesim" -addr 127.0.0.1:64738 -insecure -name Mika -channel ios-call -play "$tone" -loop \
+  > "$out/mika.out" 2> "$out/mika.log" &
+"$bin/gawk-mumblesim" -addr 127.0.0.1:64738 -insecure -name Noa -channel ios-call-stream -play "$tone" -loop \
+  > "$out/noa.out" 2> "$out/noa.log" &
+for f in mika noa; do
+  for _ in $(seq 60); do grep -q '"session":[1-9]' "$out/$f.out" 2>/dev/null && break; sleep 0.5; done
+  grep -q '"session":[1-9]' "$out/$f.out" || { echo "error: $f never joined murmur" >&2; cat "$out/$f.log" >&2; exit 1; }
 done
 
 # The cameras, and the stream the faces float over.
