@@ -4277,6 +4277,9 @@ fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, ev: EngineEv
             let mut sh = shell.borrow_mut();
             on_local_offer(ui, &mut sh, offer);
         }
+        // R91 (docs/95 D9): only a room session that asked for voice or
+        // cameras is answered; the desktop shells ask for neither.
+        EngineEvent::RoomCall(_) => {}
     }
 }
 

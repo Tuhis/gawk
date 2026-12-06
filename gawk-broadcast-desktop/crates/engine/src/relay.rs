@@ -257,6 +257,30 @@ pub fn publish_url(
     Ok(url.into())
 }
 
+/// R91 (docs/95 D7): the publish URL of a room camera (docs/93 D7). The
+/// room's single-use camera ticket, lowercase hex, stands in for the
+/// publish secret, and nothing else of a stream's publish applies: no
+/// secret, no reclaim path, no resume token. It still names the client
+/// for the usage metrics, as every dial does.
+pub fn camera_publish_url(relay_url: &str, ticket_hex: &str) -> Result<String, String> {
+    let mut url = url::Url::parse(relay_url).map_err(|e| format!("bad relay URL: {e}"))?;
+    if !matches!(url.scheme(), "https") {
+        return Err(format!("relay URL must be https, got {}", url.scheme()));
+    }
+    if ticket_hex.is_empty() {
+        return Err("a camera publish needs its ticket".into());
+    }
+    url.set_path("/publish");
+    url.set_query(None);
+    {
+        let mut q = url.query_pairs_mut();
+        q.append_pair("camera", &ticket_hex.to_ascii_lowercase());
+        q.append_pair("app", crate::defaults::this().app);
+        q.append_pair("os", CLIENT_OS);
+    }
+    Ok(url.into())
+}
+
 /// The `os` this build reports on its dials, from the relay's closed
 /// vocabulary (docs/61 D1).
 #[cfg(target_os = "windows")]
@@ -307,6 +331,17 @@ mod tests {
         );
         assert!(publish_url("http://localhost:4433", "", "", "").is_err());
         assert!(publish_url("not a url", "", "", "").is_err());
+    }
+
+    #[test]
+    fn a_camera_publish_carries_its_ticket_and_no_secret() {
+        let id = format!("app=desktop&os={CLIENT_OS}");
+        assert_eq!(
+            camera_publish_url("https://api.gawk.ioio.fi:4433/", "A0B1C2").unwrap(),
+            format!("https://api.gawk.ioio.fi:4433/publish?camera=a0b1c2&{id}")
+        );
+        assert!(camera_publish_url("https://localhost:4433", "").is_err());
+        assert!(camera_publish_url("http://localhost:4433", "aa").is_err());
     }
 
     #[test]

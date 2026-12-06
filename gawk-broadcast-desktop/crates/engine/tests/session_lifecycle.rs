@@ -672,3 +672,62 @@ fn publish_and_room_urls_carry_the_r74_parameters_when_asked() {
     cfg.wall_hidden = true;
     assert_eq!(cfg.decorate_publish_url(url), format!("{url}&wall=hidden"));
 }
+
+/// A publish leg the relay drops on its own, at once.
+struct Dropped;
+
+impl RelaySession for Dropped {
+    fn send_datagram(&self, _dgram: &[u8]) -> Result<(), SendDatagramError> {
+        Ok(())
+    }
+    fn open_keyframe_stream(&self) -> BoxFuture<'_, Result<Box<dyn KeyframeWriter>, String>> {
+        Box::pin(async { Ok(Box::new(InstantWriter) as Box<dyn KeyframeWriter>) })
+    }
+    fn accept_uni(&self) -> BoxFuture<'_, Result<Box<dyn ServerStream>, String>> {
+        Box::pin(std::future::pending())
+    }
+    fn receive_datagram(&self) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        Box::pin(std::future::pending())
+    }
+    fn closed(&self) -> BoxFuture<'_, SessionClose> {
+        Box::pin(async { SessionClose::Abrupt("idle timeout".into()) })
+    }
+}
+
+// R91 (docs/95 D7, docs/93 D6): a room camera's session is never reclaimed.
+// The relay refuses `/publish/<id>` for a camera, so a lost leg ends the
+// session at once, with an error, and the room session asks for a fresh
+// ticket. A stream's session in the same spot reclaims.
+#[tokio::test(start_paused = true)]
+async fn a_camera_session_that_loses_its_leg_ends_without_a_reclaim() {
+    let reclaims = Arc::new(Reclaims::default());
+    *reclaims.legs.lock().unwrap() = vec![Arc::new(Leg::default())].into();
+    let cfg = SessionConfig {
+        broadcast_id: "ABC234".into(),
+        resume_token_hex: TOKEN.into(),
+        camera_ticket_hex: "a0b1c2".into(),
+        ..config()
+    };
+    let (_session, mut rx) = Session::start_with_seams(
+        cfg,
+        Arc::new(Dropped),
+        Arc::new(MonotonicClock::new()),
+        Arc::new(NoRooms),
+        reclaims.clone(),
+    );
+    loop {
+        let ev = tokio::time::timeout(Duration::from_secs(60), rx.recv())
+            .await
+            .expect("the camera session ends")
+            .unwrap();
+        assert!(
+            !matches!(ev, EngineEvent::Resuming { .. }),
+            "a camera never reclaims: {ev:?}"
+        );
+        if let EngineEvent::Ended { error } = ev {
+            assert!(error.is_some(), "a lost camera is an error ending");
+            break;
+        }
+    }
+    assert!(reclaims.urls.lock().unwrap().is_empty(), "no reclaim dial");
+}

@@ -48,6 +48,10 @@ pub struct SessionConfig {
     /// Mint a new dynamic room from this broadcast once its identity is
     /// known (`/room/new`).
     pub room_new: bool,
+    /// R91 (docs/95 D15): a `room_new` mint asks for voice (`voice=1`) and
+    /// cameras (`cameras=1`).
+    pub room_mint_voice: bool,
+    pub room_mint_cameras: bool,
     /// A static room's attach key (presented on join).
     pub room_attach_secret: String,
     /// The relay's create secret (presented on a mint).
@@ -72,6 +76,13 @@ pub struct SessionConfig {
     /// wall, so every publish leg carries `wall=hidden` and the broadcast
     /// never flashes onto the wall.
     pub wall_hidden: bool,
+    /// R91 (docs/95 D7): this session publishes a room camera with the
+    /// room's single-use ticket (lowercase hex, docs/93 D7). Set, the first
+    /// dial is `/publish?camera=…` with no secret, and a lost leg is never
+    /// reclaimed (docs/93 D6: the relay refuses `/publish/<id>` for a
+    /// camera); the room session asks for a new ticket instead. A camera
+    /// session joins no room of its own.
+    pub camera_ticket_hex: String,
 }
 
 impl SessionConfig {
@@ -171,6 +182,10 @@ pub enum EngineEvent {
     RoomRejected { reason: String, message: String },
     /// The room control session is being redialed (attempt counter).
     RoomReconnecting { attempt: u32 },
+    /// R91 (docs/95 D9): an answer to one of the call requests (a voice,
+    /// camera or view ticket, or a refusal). Only a room session that asked
+    /// for the voice or camera capability ever sends one.
+    RoomCall(crate::room::RoomCallEvent),
 
     // --- R74 PoP relays (docs/76 §6.12) ---
     /// The relay is a party's local relay (0x18): its name, whether it is
@@ -255,12 +270,16 @@ impl Session {
         cfg: SessionConfig,
         clock: Arc<dyn Clock>,
     ) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<EngineEvent>), StartError> {
-        let url = publish_url(
-            &cfg.relay_url,
-            &cfg.broadcast_id,
-            &cfg.publish_secret,
-            &cfg.resume_token_hex,
-        )
+        let url = if cfg.camera_ticket_hex.is_empty() {
+            publish_url(
+                &cfg.relay_url,
+                &cfg.broadcast_id,
+                &cfg.publish_secret,
+                &cfg.resume_token_hex,
+            )
+        } else {
+            crate::relay::camera_publish_url(&cfg.relay_url, &cfg.camera_ticket_hex)
+        }
         .map(|u| cfg.decorate_publish_url(&u))
         .map_err(|e| StartError {
             phase: StartPhase::Connect,
@@ -415,6 +434,17 @@ impl Session {
         });
     }
 
+    /// [`Session::room_create`] asking for a room with voice and with
+    /// cameras (R91, docs/95 D15); a relay without them ignores both.
+    pub fn room_create_with(&self, voice: bool, cameras: bool) {
+        self.spawn_room(RoomConfig {
+            code: String::new(),
+            mint_voice: voice,
+            mint_cameras: cameras,
+            ..self.room_config()
+        });
+    }
+
     /// Detaches this broadcast (when attached) and leaves the room. A no-op
     /// without a room session.
     pub fn room_detach(&self) {
@@ -474,6 +504,9 @@ impl Session {
             nickname: self.shared.lock().unwrap().nickname.clone(),
             // A live broadcast is never moved (docs/76 item 43.3).
             follow_offers: false,
+            mint_voice: self.cfg.room_mint_voice,
+            mint_cameras: self.cfg.room_mint_cameras,
+            ..RoomConfig::default()
         }
     }
 
@@ -488,6 +521,7 @@ impl Session {
             events: self.events.clone(),
             stop: stop_rx,
             requests: requests_rx,
+            camera_refusals: 0,
         }));
         *self.room.lock().unwrap() = Some(RoomHandle {
             stop,
@@ -964,6 +998,11 @@ async fn resume(
         let sh = ctx.shared.lock().unwrap();
         (sh.broadcast_id.clone(), sh.resume_token_hex.clone())
     };
+    if !ctx.cfg.camera_ticket_hex.is_empty() {
+        // R91 (docs/95 D7, docs/93 D6): a camera is never reclaimed; its
+        // room session starts a new one with a fresh ticket.
+        return Err(Some("the camera's relay session ended".into()));
+    }
     if id.is_empty() {
         // The transport died before the announce arrived: no code to
         // reclaim. Deliberately NOT a mint — the relay may have minted one
