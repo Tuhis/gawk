@@ -229,6 +229,8 @@ export class VoiceController {
   private lastMeter: VoiceMeter = { prob: null, levelDb: -100, open: false, floorDb: null };
   private readonly unsubscribe: () => void;
   private disposed = false;
+  // True while unmuteFromListening has a microphone prompt open.
+  private unmuting = false;
 
   constructor(deps: VoiceControllerDeps, talkMode: TalkMode, audio?: Partial<VoiceAudioPrefs>) {
     this.deps = deps;
@@ -281,8 +283,9 @@ export class VoiceController {
   // there is nothing to upgrade in place: the listening session is left and
   // voice is joined again with the microphone, unmuted. From outside voice
   // it is simply that join (a call's "unmuted last time" start). If the
-  // microphone cannot be opened (refused, no device) voice is joined
-  // listen-only again and `micFailure` says why. Resolves true once the
+  // microphone cannot be opened (refused, no device) the listening session
+  // stays as it was (from outside voice: a listen-only join) and
+  // `micFailure` says why. Resolves true once the
   // microphone is open and the join is on its way; false when this browser
   // is listening instead, when it could already talk, or when a later join
   // or leave overtook this one.
@@ -291,14 +294,49 @@ export class VoiceController {
     const p = this.state.phase;
     const active = p === 'joining' || p === 'connected' || p === 'rejoining';
     if (active && !this.state.listenOnly) return false;
-    return this.begin(false, { selfMuted: false }, true);
+    if (!active) return this.begin(false, { selfMuted: false }, true);
+    // Listening: the microphone is opened first, while the listening
+    // session keeps playing. The browser's permission prompt can stay up
+    // for as long as the person takes, and leaving the session before it
+    // made the call go silent for all of that (review round 1 of #932).
+    if (this.unmuting) return false;
+    this.unmuting = true;
+    // The callbacks answer to the generation begin() takes next, so the
+    // capture is inert until then; anything that ends voice meanwhile
+    // moves the generation on and the capture is let go.
+    const before = this.gen;
+    const capture = this.deps.createCapture(this.captureCallbacks(before + 1), this.state.noiseMode);
+    try {
+      await capture.start(this.deps.captureContext);
+    } catch (e) {
+      capture.stop();
+      if (before !== this.gen || this.disposed) return false;
+      const err = e instanceof VoiceError ? e : new VoiceError('capture', String(e));
+      log.info(`voice: no microphone (${err.message}); still listening`);
+      this.update({ micFailure: { phase: err.phase, message: err.message } });
+      return false;
+    } finally {
+      this.unmuting = false;
+    }
+    if (before !== this.gen || this.disposed) {
+      capture.stop();
+      return false;
+    }
+    return this.begin(false, { selfMuted: false }, true, capture);
   }
 
   // One join attempt from scratch. `patch` rides the first state of the new
   // session. With `listenOnFailure`, a microphone that cannot be opened ends
   // in a listen-only join instead of the failed phase. True when the join
   // went ahead as asked.
-  private async begin(listenOnly: boolean, patch: Partial<VoiceViewState>, listenOnFailure: boolean): Promise<boolean> {
+  // `opened` is a capture already started against the generation this call
+  // takes (unmuteFromListening): it is adopted instead of opening one.
+  private async begin(
+    listenOnly: boolean,
+    patch: Partial<VoiceViewState>,
+    listenOnFailure: boolean,
+    opened?: VoiceCaptureLike,
+  ): Promise<boolean> {
     this.teardown();
     const gen = ++this.gen;
     this.deps.setVoiceMuted(false);
@@ -311,7 +349,9 @@ export class VoiceController {
       phase: 'joining',
       listenOnly,
     });
-    if (!listenOnly) {
+    if (opened) {
+      this.capture = opened;
+    } else if (!listenOnly) {
       const capture = this.deps.createCapture(this.captureCallbacks(gen), this.state.noiseMode);
       this.capture = capture;
       try {

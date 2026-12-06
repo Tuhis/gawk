@@ -435,7 +435,7 @@ describe('Unmute (D7)', () => {
     ]);
   });
 
-  it('a refused microphone rejoins listen-only and shows the microphone’s own failure line above the bar', async () => {
+  it('a refused microphone leaves the listening session up and shows the microphone’s own failure line above the bar', async () => {
     const room = await join();
     await voiceUp(room);
     h.capture.fail = 'Microphone access was refused.';
@@ -443,9 +443,10 @@ describe('Unmute (D7)', () => {
     await flush();
     expect(captures).toHaveLength(1);
     expect(captures[0].stopped).toBe(1);
-    expect(useVoiceStore.getState()).toMatchObject({ phase: 'joining', listenOnly: true });
-    const again = await voiceUp(room, 2);
-    expect(again.opts.helloFlags & VOICE_HELLO_FLAG_LISTEN_ONLY).toBe(VOICE_HELLO_FLAG_LISTEN_ONLY);
+    // The session that was listening is the one still there: no rejoin.
+    expect(useVoiceStore.getState()).toMatchObject({ phase: 'connected', listenOnly: true });
+    expect(voiceJoins(room)).toBe(1);
+    expect(voiceSessions).toHaveLength(1);
     const note = within(screen.getByTestId('call-bar-above')).getByTestId('mic-note');
     expect(note.textContent).toBe('Couldn’t use the microphone. Microphone access was refused.');
     expect(note.getAttribute('role')).toBe('status');
@@ -458,7 +459,7 @@ describe('Unmute (D7)', () => {
     // Allowed the second time: the line goes.
     h.capture.fail = null;
     await unmute();
-    await voiceUp(room, 3);
+    await voiceUp(room, 2);
     expect(screen.queryByTestId('mic-note')).toBeNull();
     expect(useVoiceStore.getState().listenOnly).toBe(false);
   });
@@ -468,7 +469,7 @@ describe('Unmute (D7)', () => {
     await voiceUp(room);
     h.capture.fail = 'No microphone was found.';
     await unmute();
-    await voiceUp(room, 2);
+    await flush();
     expect(screen.getByTestId('mic-note').textContent).toBe('Couldn’t use the microphone. No microphone was found.');
   });
 });
@@ -609,7 +610,7 @@ describe('the listening line (§5.4)', () => {
     await voiceUp(room);
     h.capture.fail = 'Microphone access was refused.';
     await unmute();
-    await voiceUp(room, 2);
+    await flush();
     expect(above()).toContain('Couldn’t use the microphone.');
     expect(above()).not.toContain(LISTENING_LINE);
     expect(localStorage.getItem('gawk:call-unmuted-once')).toBeNull();

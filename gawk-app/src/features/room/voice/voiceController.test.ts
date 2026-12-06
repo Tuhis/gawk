@@ -879,27 +879,52 @@ describe('VoiceController unmuteFromListening', () => {
     c.dispose();
   });
 
-  it('a refused microphone joins listen-only again and says why, without failing voice', async () => {
+  it('keeps the listening session playing while the microphone prompt is open', async () => {
+    let release!: () => void;
+    captureHold = new Promise<void>((r) => (release = r));
     const c = make();
-    await connected(c, true);
+    const listening = await connected(c, true);
+    const result = c.unmuteFromListening();
+    await flush();
+    // The prompt is up: nothing was left, nothing was asked of the room.
+    expect(captures).toHaveLength(1);
+    expect(listening.closed).toBe(0);
+    expect(playbacks[0].disposed).toBe(0);
+    expect(joins).toBe(1);
+    expect(c.getState()).toMatchObject({ phase: 'connected', listenOnly: true });
+    // A second press while it is up starts no second capture.
+    expect(await c.unmuteFromListening()).toBe(false);
+    expect(captures).toHaveLength(1);
+
+    release();
+    await flush();
+    expect(await result).toBe(true);
+    expect(listening.closed).toBe(1);
+    expect(captures[0].stopped).toBe(0);
+    expect(joins).toBe(2);
+    expect(c.getState()).toMatchObject({ phase: 'joining', listenOnly: false, selfMuted: false });
+    c.dispose();
+  });
+
+  it('a refused microphone leaves the listening session as it was and says why', async () => {
+    const c = make();
+    const listening = await connected(c, true);
     captureFail = new VoiceError('capture', 'Microphone access was refused.');
     const result = c.unmuteFromListening();
     await flush();
     expect(await result).toBe(false);
-    // The capture that failed was released, and voice was asked for again.
+    // The capture that failed was released; the session never stopped.
     expect(captures).toHaveLength(1);
     expect(captures[0].stopped).toBe(1);
-    expect(joins).toBe(2);
+    expect(listening.closed).toBe(0);
+    expect(playbacks[0].disposed).toBe(0);
+    expect(joins).toBe(1);
     expect(c.getState()).toMatchObject({
-      phase: 'joining',
+      phase: 'connected',
       listenOnly: true,
       error: null,
       micFailure: { phase: 'capture', message: 'Microphone access was refused.' },
     });
-    c.onTicket('https://bridge.test/voice', TICKET);
-    await flush();
-    expect(sessions[1].opts.helloFlags & VOICE_HELLO_FLAG_LISTEN_ONLY).toBe(VOICE_HELLO_FLAG_LISTEN_ONLY);
-    expect(c.getState()).toMatchObject({ phase: 'connected', listenOnly: true });
 
     // The next Unmute that works clears the line.
     captureFail = null;
