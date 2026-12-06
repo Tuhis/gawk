@@ -116,13 +116,6 @@ type Channel struct {
 	// with the channel at login, and to every connection right after the
 	// channel's ACL is set.
 	EnterRestricted bool
-	// RestrictedWith is the sessions that were in the channel, or
-	// listening to it, when this connection learned it had become
-	// enter-restricted. Murmur handles messages in order and reports each
-	// to everyone, so on a connection that saw the channel created these
-	// are everyone who got in before the ACL, and nobody who came after
-	// it (they passed it). The slice is never written to again.
-	RestrictedWith []uint32
 }
 
 // User is one connected user as murmur reported it.
@@ -494,11 +487,8 @@ func (c *Client) handle(typ uint16, body []byte) error {
 		if cs.temporary != nil {
 			ch.Temporary = *cs.temporary
 		}
-		if cs.enterRestricted != nil && *cs.enterRestricted != ch.EnterRestricted {
-			ch.EnterRestricted, ch.RestrictedWith = *cs.enterRestricted, nil
-			if ch.EnterRestricted {
-				ch.RestrictedWith = c.presentLocked(ch.ID)
-			}
+		if cs.enterRestricted != nil {
+			ch.EnterRestricted = *cs.enterRestricted
 		}
 		c.notifyLocked()
 		c.mu.Unlock()
@@ -618,18 +608,6 @@ func without(ids []uint32, id uint32) []uint32 {
 			out = append(out, x)
 		}
 	}
-	return out
-}
-
-// presentLocked is the sessions in a channel or listening to it, by session.
-func (c *Client) presentLocked(channel uint32) []uint32 {
-	var out []uint32
-	for _, u := range c.users {
-		if u.Channel == channel || slices.Contains(u.Listening, channel) {
-			out = append(out, u.Session)
-		}
-	}
-	slices.Sort(out)
 	return out
 }
 
@@ -765,6 +743,21 @@ func (c *Client) UsersIn(channel uint32) []User {
 	out := all[:0]
 	for _, u := range all {
 		if u.Channel == channel {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// UsersHearing returns the users who hear one channel, by session: those in
+// it and those listening to it from elsewhere (murmur 1.4's channel
+// listeners). A listener is in no channel roster of a Mumble client's own
+// window either; a private room's roster names them (docs/95 OD14).
+func (c *Client) UsersHearing(channel uint32) []User {
+	all := c.Users()
+	out := all[:0]
+	for _, u := range all {
+		if u.Channel == channel || slices.Contains(u.Listening, channel) {
 			out = append(out, u)
 		}
 	}

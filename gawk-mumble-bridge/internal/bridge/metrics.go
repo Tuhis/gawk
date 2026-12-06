@@ -74,7 +74,6 @@ type metrics struct {
 	removals      *prometheus.CounterVec
 	forwarded     *prometheus.CounterVec
 	dropped       *prometheus.CounterVec
-	privateBurns  prometheus.Counter
 
 	// Ice mode (docs/89 D12).
 	iceEvents        *prometheus.CounterVec
@@ -97,7 +96,6 @@ func newMetrics(version string) *metrics {
 	m.removals = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gawk_bridge_mumble_removals_total", Help: "Bridged users Mumble removed, by kind (kick, ban)."}, []string{"kind"})
 	m.forwarded = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gawk_bridge_frames_forwarded_total", Help: "Opus frames forwarded, by direction (to_mumble, to_browser)."}, []string{"direction"})
 	m.dropped = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gawk_bridge_frames_dropped_total", Help: "Opus frames dropped, by direction and reason."}, []string{"direction", "reason"})
-	m.privateBurns = prometheus.NewCounter(prometheus.CounterOpts{Name: "gawk_bridge_private_channels_removed_total", Help: "Private rooms' temporary channels this pod removed and recreated because someone was in them, or listening, before the lock (docs/95 D12)."})
 	m.iceEvents = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gawk_bridge_ice_events_total", Help: "Ice ServerCallback events received, by operation (docs/89 D2)."}, []string{"op"})
 	m.iceReconciles = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gawk_bridge_ice_reconciles_total", Help: "Periodic Ice re-reads, by result (ok, drift, error) (docs/89 D15)."}, []string{"result"})
 	m.iceDrift = prometheus.NewCounter(prometheus.CounterOpts{Name: "gawk_bridge_ice_reconcile_drift_total", Help: "Ice re-reads that differed from the mirror: missed events (docs/89 D15)."})
@@ -106,7 +104,7 @@ func newMetrics(version string) *metrics {
 	build := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "gawk_bridge_build_info", Help: "Build information; always 1."}, []string{"version", "goversion"})
 	build.WithLabelValues(version, runtime.Version()).Set(1)
 	for _, c := range []prometheus.Collector{m.voiceSessions, m.observers, m.tempChannels, m.draining, m.failures, m.refused,
-		m.closed, m.removals, m.forwarded, m.dropped, m.privateBurns, build,
+		m.closed, m.removals, m.forwarded, m.dropped, build,
 		m.iceEvents, m.iceReconciles, m.iceDrift, m.iceRegistrations, m.iceRegistered,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{})} {
 		f(c)

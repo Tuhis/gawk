@@ -61,7 +61,7 @@ func fakeDial(t *testing.T, m *mumbletest.Server, name string, tokens ...string)
 }
 
 func TestLockACLAndItsReadBack(t *testing.T) {
-	want := lockACL(fakeToken, true)
+	want := lockACL(fakeToken)
 	if len(want) != 2 ||
 		want[0] != (mumble.ACLEntry{Group: "all", ApplyHere: true, ApplySubs: true, Deny: 0xb0e}) ||
 		want[1] != (mumble.ACLEntry{Group: "#tok", ApplyHere: true, ApplySubs: true, Grant: 0xb0e | mumble.PermWrite | mumble.PermMove}) {
@@ -105,33 +105,10 @@ func TestLockACLAndItsReadBack(t *testing.T) {
 		{"a deny that leaves Listen", with(weaker...), false},
 		{"a deny for this channel only", with(hereOnly...), false},
 		{"a grant for one user", with(forUser...), false},
-		{"another token's grant", with(lockACL("other", true)...), false},
-		{"the give-up ACL (no Write)", with(lockACL(fakeToken, false)...), false},
+		{"another token's grant", with(lockACL("other")...), false},
 	} {
 		if got := aclLocked(tc.st, fakeToken); got != tc.ok {
 			t.Errorf("%s: aclLocked = %v, want %v", tc.name, got, tc.ok)
-		}
-	}
-	if g := lockACL(fakeToken, false); g[0] != want[0] || g[1].Grant != 0xb0e {
-		t.Fatalf("the give-up ACL %+v", g)
-	}
-}
-
-func TestStrangers(t *testing.T) {
-	for _, tc := range []struct {
-		with []uint32
-		self uint32
-		want int
-	}{
-		{nil, 4, 0},
-		{[]uint32{4}, 4, 0},          // the creator alone
-		{[]uint32{2, 4}, 4, 1},       // someone inside, or listening
-		{[]uint32{2, 4, 9}, 4, 2},    // both
-		{[]uint32{2, 9}, 4, 2},       // the creator itself not counted in
-		{[]uint32{4, 4, 4, 5}, 4, 1}, // (never sent twice; the count is of others)
-	} {
-		if got := strangers(tc.with, tc.self); got != tc.want {
-			t.Errorf("strangers(%v, %d) = %d, want %d", tc.with, tc.self, got, tc.want)
 		}
 	}
 }
@@ -154,7 +131,7 @@ func TestPrivateRoomObserverLocksAndSessionVerifies(t *testing.T) {
 	if !ok {
 		t.Fatal("no channel")
 	}
-	if got := m.ACL(ch); !slices.Equal(got, lockACL(fakeToken, true)) {
+	if got := m.ACL(ch); !slices.Equal(got, lockACL(fakeToken)) {
 		t.Fatalf("the channel's ACL %+v", got)
 	}
 	b := joinVoice(t, tb, "call-a", "alice", 0)
@@ -258,84 +235,73 @@ func TestPrivateWithoutAccessTokenIsNotPrivateAndSaysSoOnce(t *testing.T) {
 	}
 }
 
-// The burn: someone in the channel, or listening to it, between its creation
-// and the lock makes the creator remove it and start again; twice, and the
-// third channel is kept, locked so that nobody reads it as private.
-func TestPrivateBurnsAndGivesUp(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		listen  bool
-		wins    int32 // how many creations the stranger gets into
-		private bool
-		burns   float64
-	}{
-		{"inside once", false, 1, true, 1},
-		{"listening once", true, 1, true, 1},
-		{"inside twice", false, 2, false, 2},
-		{"inside every time", false, 99, false, 2},
-		{"listening every time", true, 99, false, 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tb, fr, m, _ := iceStack(t, withToken)
-			askPrivate(t, fr)
-			stranger := fakeDial(t, m, "stranger")
-			var cmu sync.Mutex
-			var seen []uint32
-			var calls atomic.Int32
-			tb.onTempCreated(func(ch uint32) {
-				cmu.Lock()
-				seen = append(seen, ch)
-				cmu.Unlock()
-				if calls.Add(1) > tc.wins {
-					return
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				var err error
-				if tc.listen {
-					err = stranger.Listen(ctx, ch)
-				} else {
-					err = stranger.JoinChannel(ctx, ch)
-				}
-				if err != nil {
-					t.Errorf("the stranger: %v", err)
-				}
-			})
-			b := joinVoice(t, tb, "call-a", "alice", 0)
-			rs := fr.nextLink(t)
-			if j := rs.next(t, voice.TypeJoined); j.Private != tc.private {
-				t.Fatalf("joined %+v, want private %v", j, tc.private)
-			}
-			st := b.waitState(connected)
-			cmu.Lock()
-			created := slices.Clone(seen)
-			cmu.Unlock()
-			wantCreated := int(min(tc.wins, maxBurns)) + 1
-			if len(created) != wantCreated {
-				t.Fatalf("channels created %v, want %d", created, wantCreated)
-			}
-			last := created[len(created)-1]
-			if u, _ := m.UserByName("alice [web]"); u.Channel != last || u.Session != st.Session {
-				t.Fatalf("alice is in %d, want %d", u.Channel, last)
-			}
-			if got := m.ACL(last); !slices.Equal(got, lockACL(fakeToken, tc.private)) {
-				t.Fatalf("the kept channel's ACL %+v", got)
-			}
-			if got := testCounter(t, tb, "gawk_bridge_private_channels_removed_total"); got != tc.burns {
-				t.Fatalf("burn counter %v, want %v", got, tc.burns)
-			}
-			// A second user, on another connection, reports what the
-			// first did: the give-up ACL cannot be read back.
-			tb.onTempCreated(func(uint32) { t.Error("the second user created a channel") })
-			b2 := joinVoice(t, tb, "call-a", "bob", 0)
-			if j := fr.nextLink(t).next(t, voice.TypeJoined); j.Private != tc.private {
-				t.Fatalf("the second user joined %+v, want private %v", j, tc.private)
-			}
-			b2.waitState(connected)
-			if u, _ := m.UserByName("bob [web]"); u.Channel != last {
-				t.Fatalf("bob is in %d, want %d", u.Channel, last)
-			}
-		})
+// Someone in the channel, or listening to it, between its creation and the
+// lock stays there (docs/95 OD14): the channel is made once, is private, and
+// the observer's roster names both, the listener included.
+func TestPrivateKeepsAChannelSomeoneGotIntoFirst(t *testing.T) {
+	tb, fr, m := fakeStack(t, withToken)
+	askPrivate(t, fr)
+	inside, listener := fakeDial(t, m, "inside"), fakeDial(t, m, "listener")
+	var created atomic.Int32
+	tb.onTempCreated(func(ch uint32) {
+		created.Add(1)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := inside.JoinChannel(ctx, ch); err != nil {
+			t.Errorf("the one inside: %v", err)
+		}
+		if err := listener.Listen(ctx, ch); err != nil {
+			t.Errorf("the listener: %v", err)
+		}
+	})
+	ol, _, err := dialObserver(t, tb.internal, testPSK, voice.Message{Type: voice.TypeObserve, Code: "call-a", Temporary: true, Private: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := ol.waitRoster(t, func(m voice.Message) bool { return rosterHas(m, "inside") && rosterHas(m, "listener") })
+	if !r.Private {
+		t.Fatalf("roster %+v, want private", r)
+	}
+	parent, _ := m.Channel(0, "Gawk")
+	ch, _ := m.Channel(parent, tb.tempChannel("call-a", ""))
+	if got := m.ACL(ch); !slices.Equal(got, lockACL(fakeToken)) {
+		t.Fatalf("the channel's ACL %+v", got)
+	}
+	if u, _ := m.UserByName("inside"); u.Channel != ch {
+		t.Fatalf("the one inside is in %d, want %d", u.Channel, ch)
+	}
+	b := joinVoice(t, tb, "call-a", "alice", 0)
+	if j := fr.nextLink(t).next(t, voice.TypeJoined); !j.Private {
+		t.Fatalf("joined %+v, want private", j)
+	}
+	b.waitState(connected)
+	if n := created.Load(); n != 1 {
+		t.Fatalf("channels created %d, want 1", n)
+	}
+}
+
+// A room that did not ask for a private channel keeps R79's roster: a
+// listener from another channel is not in it.
+func TestNonPrivateRosterLeavesListenersOut(t *testing.T) {
+	tb, _, m := fakeStack(t, withToken)
+	inside, listener := fakeDial(t, m, "inside"), fakeDial(t, m, "listener")
+	ol, _, err := dialObserver(t, tb.internal, testPSK, voice.Message{Type: voice.TypeObserve, Code: "room-a", Temporary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ol.waitRoster(t, func(m voice.Message) bool { return m.Available })
+	parent, _ := m.Channel(0, "Gawk")
+	ch, _ := m.Channel(parent, tb.tempChannel("room-a", ""))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := listener.Listen(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	if err := inside.JoinChannel(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	if r := ol.waitRoster(t, func(m voice.Message) bool { return rosterHas(m, "inside") }); rosterHas(r, "listener") || r.Private {
+		t.Fatalf("roster %+v", r)
 	}
 }
 
@@ -402,7 +368,7 @@ func TestPrivateSessionReentersOnce(t *testing.T) {
 	if second != first {
 		t.Fatalf("the fake gave the new channel ID %d, not the old one's %d: it no longer models murmur's reuse", second, first)
 	}
-	if got := m.ACL(second); !slices.Equal(got, lockACL(fakeToken, true)) {
+	if got := m.ACL(second); !slices.Equal(got, lockACL(fakeToken)) {
 		t.Fatalf("the new channel's ACL %+v", got)
 	}
 	select {
@@ -439,13 +405,24 @@ func TestPrivateSessionRestartsWhenItsChannelIsNoLongerPrivate(t *testing.T) {
 	parent, _ := m.Channel(0, "Gawk")
 	name := tb.tempChannel("call-a", "")
 	first, _ := m.Channel(parent, name)
-	// Someone gets into every channel alice makes from now on.
-	stranger := fakeDial(t, m, "stranger")
+	// The channel alice makes next is replaced, before she locks it, by one
+	// a bridge without the lock made.
+	old := fakeDial(t, m, "old-pod-user", fakeToken)
+	var once atomic.Bool
 	tb.onTempCreated(func(ch uint32) {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if err := stranger.JoinChannel(ctx, ch); err != nil {
-			t.Errorf("the stranger: %v", err)
+		if !once.CompareAndSwap(false, true) {
+			t.Error("created a third channel")
+			return
+		}
+		m.RemoveChannel(ch)
+		// CreateChannel joins a channel it still believes is there.
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if _, ok := old.FindChild(parent, name); !ok {
+				break
+			}
+		}
+		if _, err := old.CreateChannel(context.Background(), parent, name, true); err != nil {
+			t.Errorf("the old pod's user: %v", err)
 		}
 	})
 	m.RemoveChannel(first)
@@ -531,17 +508,14 @@ func TestPrivateAudioIsDroppedOutsideTheLockedChannel(t *testing.T) {
 	if q.Len() != 0 || testCounter(t, tb, forwarded) != 1 {
 		t.Fatalf("someone in the unlocked channel heard %d frames; forwarded %v", q.Len(), testCounter(t, tb, forwarded))
 	}
-	// Released: the native user was inside before the lock, so that
-	// channel is burnt and the next one is alice's alone.
+	// Released: the channel is locked and alice's frames go to it. The
+	// native user was inside before the lock and stays (docs/95 OD14).
 	close(release)
 	a.waitState(connected)
 	eventually(t, "frames forwarded again once inside the locked channel", func() bool {
 		a.sendFrame(100, []byte("opus-after"), false)
 		return testCounter(t, tb, forwarded) > 1
 	})
-	if q.Len() != 0 {
-		t.Fatalf("the user left behind heard %d frames", q.Len())
-	}
 }
 
 // testCounter reads one sample from /metrics; a series not yet created is 0.

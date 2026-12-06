@@ -2854,9 +2854,9 @@ entries still describe code `gawk-pubsim` runs (now
 - **An ACL does not remove who is already there.** Someone inside when the
   ACL is set stays and keeps hearing, and so does a channel listener; a
   `UserState` from another connection that removes their listening is
-  ignored. The only way to be rid of a listener is to remove the channel,
-  which is why the bridge removes and recreates a channel someone got into
-  first. ([docs/95](95-calls.md) §10, D12)
+  ignored. The only way to be rid of a listener is to remove the channel.
+  The bridge does not: it lists them in the room's roster instead.
+  ([docs/95](95-calls.md) §10, D12, OD14)
 - **Murmur refuses a temporary channel inside a temporary channel**
   (`TemporaryChannel`), so "lock one, then make the real one inside it" is
   not available. ([docs/95](95-calls.md) §10)
@@ -2905,8 +2905,8 @@ entries still describe code `gawk-pubsim` runs (now
   alive under one parent, murmur died when the parent was removed. It also
   keeps its permission cache for the ID when a client removes the channel:
   the next channel refuses a tokenless client before any ACL is set and
-  refuses its own creator Write, so a call's channel that the bridge
-  removed and recreated cannot be locked there and is reported not
+  refuses its own creator Write, so a call's channel made again after
+  its creator removed one cannot be locked there and is reported not
   private. A channel that empties by itself leaves nothing behind. This is
   murmur's, not the lock's: two dynamic voice rooms at once collide on
   1.6.870 with or without cameras. Measured 2026-12-06; 1.6.1001 does

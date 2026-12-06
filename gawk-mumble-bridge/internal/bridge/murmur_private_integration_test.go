@@ -157,8 +157,8 @@ func TestMurmurPrivateChannelRefusesStrangers(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s reads the ACL: %v", who, err)
 			}
-			if own := ownEntries(st); !slices.Equal(own, lockACL(murmurToken, true)) {
-				t.Fatalf("%s: the channel's own entries are %+v, want %+v", who, own, lockACL(murmurToken, true))
+			if own := ownEntries(st); !slices.Equal(own, lockACL(murmurToken)) {
+				t.Fatalf("%s: the channel's own entries are %+v, want %+v", who, own, lockACL(murmurToken))
 			}
 			if !aclLocked(st, murmurToken) {
 				t.Fatalf("%s: aclLocked is false for %+v", who, st)
@@ -213,9 +213,6 @@ func TestMurmurPrivateChannelRefusesStrangers(t *testing.T) {
 				t.Fatalf("/statusz room %+v", room)
 			}
 		}
-		if got := testCounter(t, podA, "gawk_bridge_private_channels_removed_total") + testCounter(t, podB, "gawk_bridge_private_channels_removed_total"); got != 0 {
-			t.Fatalf("%v channels were removed with no stranger about", got)
-		}
 	})
 }
 
@@ -252,10 +249,10 @@ func (r *privateRig) strangerAt(tb *testBridge, n *mumble.Client, listen bool, w
 	}
 }
 
-// A stranger inside, or listening, before the lock: the channel is removed
-// and made again, and the result is private. The stranger is out of the new
-// channel and cannot get into it.
-func TestMurmurPrivateStrangerBeforeTheLock(t *testing.T) {
+// A stranger inside, or listening, before the lock stays (docs/95 OD14): the
+// channel is made once and is private, the roster names the stranger, and
+// whoever comes after the lock is refused.
+func TestMurmurPrivateStrangerBeforeTheLockStays(t *testing.T) {
 	for _, how := range []string{"inside", "listening"} {
 		t.Run(how, func(t *testing.T) {
 			privateModes(t, func(t *testing.T, r *privateRig) {
@@ -264,140 +261,41 @@ func TestMurmurPrivateStrangerBeforeTheLock(t *testing.T) {
 				n := r.stranger()
 				created := r.strangerAt(pod, n, how == "listening", 1)
 				ol, first := r.observe(pod, code, true)
-				if want := r.mode == "observer" && !r.staleACLs(); first.Private != want {
+				if want := r.mode == "observer"; first.Private != want {
 					t.Fatalf("the first roster's private is %v, want %v", first.Private, want)
 				}
 				_, j, st := r.join(pod, code, uniq("a"))
-				if r.staleACLs() {
-					// The removal worked and the stranger is out, but
-					// the recreated channel cannot be locked there.
-					if j.Private || len(created()) != 2 {
-						t.Fatalf("on 1.6.870: joined %+v after creating %v, want not private and two channels", j, created())
-					}
-					if n.Self().Channel == created()[1] {
-						t.Fatal("the stranger is in the recreated channel")
-					}
-					return
-				}
 				if !j.Private {
-					t.Fatalf("joined %+v, want private after one removal", j)
+					t.Fatalf("joined %+v, want private", j)
 				}
-				// Murmur gives the second channel the first one's ID (2 on
-				// 1.5.939, 2147483647 on 1.6.1001), so the two are told
-				// apart by count, not by ID.
 				got := created()
-				if len(got) != 2 {
-					t.Fatalf("channels created %v, want two", got)
+				if len(got) != 1 {
+					t.Fatalf("channels created %v, want one", got)
 				}
-				kept := got[1]
-				t.Logf("channel IDs: removed %d, kept %d", got[0], kept)
-				if ch := suChild(t, r.su, r.parent, pod.tempChannel(code, "")); ch != kept {
-					t.Fatalf("the room's channel is %d, want %d", ch, kept)
-				}
+				kept := got[0]
 				suInChannel(t, r.su, st.Session, kept)
-				eventually(t, "the stranger to be out of the channel", func() bool { return n.Self().Channel != kept })
-				if how == "inside" && n.Self().Channel != r.parent {
-					t.Fatalf("the stranger is in %d, want the parent %d", n.Self().Channel, r.parent)
-				}
-				// A connection made now is told by murmur who listens to
-				// what: the stranger's listening went with the channel,
-				// although the new one has its ID.
 				holder := r.tokenHolder()
-				if listensTo(holder, n.Session(), kept) {
-					t.Fatal("murmur still lists the stranger as a listener of the new channel")
+				if how == "inside" {
+					if n.Self().Channel != kept {
+						t.Fatalf("the stranger is in %d, want %d", n.Self().Channel, kept)
+					}
+				} else if !listensTo(holder, n.Session(), kept) {
+					t.Fatal("murmur no longer lists the stranger as a listener")
 				}
-				ctx, cancel := short()
-				defer cancel()
-				refused(t, "the stranger's Enter", n.JoinChannel(ctx, kept), mumble.PermEnter)
-				refused(t, "the stranger's Listen", n.Listen(ctx, kept), mumble.PermListen)
-				if err := holder.JoinChannel(ctx, kept); err != nil {
-					t.Fatal(err)
-				}
-				q := n.AddAudioListener(64)
-				for i := 0; i < 10; i++ {
-					if _, err := holder.WriteAudio(int64(i), []byte{0xf8, 0xff, 0xfe}, i == 9); err != nil {
-						t.Fatal(err)
+				// The roster names them. Ice mode's comes from murmur's
+				// Ice users, which carry no listeners.
+				name := n.Self().Name
+				if r.mode == "observer" || how == "inside" {
+					m := ol.waitRoster(t, func(m voice.Message) bool { return rosterHas(m, name) && rosterHas(m, st.Name) })
+					if want := r.mode == "observer"; m.Private != want {
+						t.Fatalf("roster private %v, want %v", m.Private, want)
 					}
 				}
-				time.Sleep(300 * time.Millisecond)
-				if q.Len() != 0 {
-					t.Fatalf("the stranger received %d audio packets from the new channel", q.Len())
-				}
-				if c := testCounter(t, pod, "gawk_bridge_private_channels_removed_total"); c != 1 {
-					t.Fatalf("removed counter %v, want 1", c)
-				}
-				if r.mode == "observer" {
-					ol.waitRoster(t, func(m voice.Message) bool { return m.Private && rosterHas(m, st.Name) })
-				}
-			})
-		})
-	}
-}
-
-// A stranger who gets in twice: the third channel is kept, the session is
-// joined and says not private, and so does every later one, on any pod. The
-// channel is still locked against whoever comes next.
-func TestMurmurPrivateStrangerWinsTwice(t *testing.T) {
-	for _, how := range []string{"inside", "listening"} {
-		t.Run(how, func(t *testing.T) {
-			privateModes(t, func(t *testing.T, r *privateRig) {
-				if r.staleACLs() {
-					t.Skip("murmur 1.6.870 cannot lock a recreated channel: one removal already ends not private (TestMurmurPrivateStrangerBeforeTheLock)")
-				}
-				podA, podB := r.pod(), r.pod()
-				code := uniq("call-")
-				n := r.stranger()
-				created := r.strangerAt(podA, n, how == "listening", 2)
-				ol, first := r.observe(podA, code, true)
-				if first.Private {
-					t.Fatalf("roster %+v", first)
-				}
-				_, j, st := r.join(podA, code, uniq("a"))
-				if j.Private {
-					t.Fatalf("joined %+v, want not private after two removals", j)
-				}
-				got := created()
-				if len(got) != 3 {
-					t.Fatalf("channels created %v, want three", got)
-				}
-				kept := got[2]
-				suInChannel(t, r.su, st.Session, kept)
-				if c := testCounter(t, podA, "gawk_bridge_private_channels_removed_total"); c != 2 {
-					t.Fatalf("removed counter %v, want 2", c)
-				}
-				// Another pod's user joins it and cannot call it private.
-				_, jb, sb := r.join(podB, code, uniq("b"))
-				if jb.Private {
-					t.Fatalf("the second pod's user joined %+v, want not private", jb)
-				}
-				suInChannel(t, r.su, sb.Session, kept)
-				roster := ol.waitRoster(t, func(m voice.Message) bool { return rosterHas(m, st.Name) && rosterHas(m, sb.Name) })
-				if roster.Private {
-					t.Fatalf("roster %+v", roster)
-				}
-				// Not private, but locked all the same.
 				late := r.stranger()
 				ctx, cancel := short()
 				defer cancel()
 				refused(t, "a later stranger's Enter", late.JoinChannel(ctx, kept), mumble.PermEnter)
 				refused(t, "a later stranger's Listen", late.Listen(ctx, kept), mumble.PermListen)
-				_, err := r.tokenHolder().QueryACL(ctx, kept)
-				refused(t, "a token holder's read of the given-up channel", err, mumble.PermWrite)
-				acl, err := r.su.QueryACL(ctx, kept)
-				if err != nil {
-					t.Fatal(err)
-				}
-				// The given-up lock, and the entry murmur adds back for a
-				// setter that would otherwise have locked itself out.
-				own := ownEntries(acl)
-				if len(own) != 3 || !slices.Equal(own[:2], lockACL(murmurToken, false)) ||
-					own[2].Group == "" || own[2].Group[0] != '$' || own[2].Grant != mumble.PermWrite|mumble.PermTraverse {
-					t.Fatalf("the given-up channel's own entries %+v", own)
-				}
-				room := podA.Status().Rooms[podA.roomKeyOf(code)]
-				if room == nil || !room.PrivateRequested || room.PrivateSessions != 0 {
-					t.Fatalf("/statusz room %+v", room)
-				}
 			})
 		})
 	}
@@ -522,20 +420,17 @@ func TestMurmurPrivateRacingCreators(t *testing.T) {
 				return !ok
 			})
 		}
-		if got := testCounter(t, podA, "gawk_bridge_private_channels_removed_total") + testCounter(t, podB, "gawk_bridge_private_channels_removed_total"); got != 0 {
-			t.Fatalf("%v channels were removed by a race between the bridge's own users", got)
-		}
 	})
 }
 
-// A session whose private channel is removed under it (here by the admin;
-// in production by a creator that found someone inside) re-enters once: all
+// A session whose private channel is removed under it (by an admin)
+// re-enters once: all
 // users are back in one new private channel. A second removal ends the
 // sessions with 4016.
 func TestMurmurPrivateSessionReentersOnce(t *testing.T) {
 	privateModes(t, func(t *testing.T, r *privateRig) {
 		if r.staleACLs() {
-			t.Skip("murmur 1.6.870 cannot lock a recreated channel (TestMurmurPrivateStrangerBeforeTheLock)")
+			t.Skip("murmur 1.6.870 cannot lock a recreated channel (staleACLs)")
 		}
 		podA, podB := r.pod(), r.pod()
 		code := uniq("call-")

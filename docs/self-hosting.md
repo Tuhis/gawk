@@ -2242,10 +2242,9 @@ unset, nothing changes: no voice capability, no voice UI, no new route.
   bridge's `/statusz` has `privateRequested`, and `privateSessions` beside
   `voiceSessions`; in observer mode the room's `observer` has `private`
   too. The room is private while the two session counts are equal on every
-  pod. `gawk_bridge_private_channels_removed_total` counts channels the
-  bridge removed and made again because someone was inside, or listening,
-  before the lock; it should stay at zero unless somebody on your Mumble
-  server follows new channels.
+  pod. Someone on your Mumble server who got into the channel before the
+  lock stays in it; the room's People list shows them, marked "Mumble"
+  (in Ice mode, not one who only listens from another channel).
   The relay's `/statusz` row for the room says what the people in it are
   told: `voicePrivateRequested: true`, and `voicePrivate: true` while at
   least one of them is in voice and every voice session read the lock back.

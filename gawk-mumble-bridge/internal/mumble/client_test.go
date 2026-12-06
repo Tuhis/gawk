@@ -468,7 +468,7 @@ func TestACLSetQueryAndRestriction(t *testing.T) {
 		l, _ := a.User(lis.Session())
 		return u.Channel == id && slices.Contains(l.Listening, id)
 	})
-	if ch, _ := a.Channel(id); ch.EnterRestricted || ch.RestrictedWith != nil {
+	if ch, _ := a.Channel(id); ch.EnterRestricted {
 		t.Fatalf("before the ACL: %+v", ch)
 	}
 	const perms = mumble.PermEnter | mumble.PermListen
@@ -492,21 +492,30 @@ func TestACLSetQueryAndRestriction(t *testing.T) {
 	if !slices.Equal(own, acl) {
 		t.Fatalf("own entries read back %+v, want %+v", own, acl)
 	}
-	// The announcement precedes the reply, and names who was there then.
-	ch, _ := a.Channel(id)
+	// The announcement precedes the reply. Whoever was there stays, and
+	// UsersHearing names them: the one inside and the one listening.
+	sessions := func(us []mumble.User) []uint32 {
+		var out []uint32
+		for _, u := range us {
+			out = append(out, u.Session)
+		}
+		return out
+	}
 	want := []uint32{a.Session(), n.Session(), lis.Session()}
 	slices.Sort(want)
-	if !ch.EnterRestricted || !slices.Equal(ch.RestrictedWith, want) {
-		t.Fatalf("after the ACL: %+v, want RestrictedWith %v", ch, want)
+	if ch, _ := a.Channel(id); !ch.EnterRestricted {
+		t.Fatalf("after the ACL: %+v", ch)
 	}
-	// Someone who enters afterwards is not added to it.
+	if got := sessions(a.UsersHearing(id)); !slices.Equal(got, want) {
+		t.Fatalf("UsersHearing %v, want %v", got, want)
+	}
+	if got := sessions(a.UsersIn(id)); slices.Contains(got, lis.Session()) {
+		t.Fatalf("UsersIn has the listener: %v", got)
+	}
 	if err := b.JoinChannel(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the creator to see b", func() bool { u, _ := a.User(b.Session()); return u.Channel == id })
-	if ch, _ := a.Channel(id); !slices.Equal(ch.RestrictedWith, want) {
-		t.Fatalf("RestrictedWith grew: %v", ch.RestrictedWith)
-	}
 	// The token group now reads the ACL (Write was granted); a tokenless
 	// user does not. A connection made later is told of the restriction.
 	if st, err := b.QueryACL(ctx, id); err != nil || len(st.Entries) != 3 {

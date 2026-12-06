@@ -284,15 +284,12 @@ type tempEntry struct {
 // For a private room (docs/95 D12, §5.2) it also reports whether this
 // connection verified the channel's lock:
 //
-//   - A connection that creates the channel sets lockACL on it, reads it
-//     back and asks who was in the channel, or listening to it, when murmur
-//     announced the restriction. Anyone was: the channel is removed (the
-//     only way to be rid of a listener) and the loop starts again, at most
-//     maxBurns times; after that the channel is created once more, locked
-//     with an ACL nobody else can read back, and reported not private.
+//   - A connection that creates the channel sets lockACL on it and reads
+//     it back. Whoever got in, or started listening, before the ACL stays
+//     (private.go): the roster names them.
 //   - A connection that finds the channel waits LockWait for its creator to
-//     lock it (entering sooner would get the channel removed with us in
-//     it), enters, and reads the ACL back. A channel that was never locked,
+//     lock it (a read before the lock would say "not private" of a channel
+//     about to be), enters, and reads the ACL back. A channel that was never locked,
 //     or whose ACL it may not read, is not private, and not an error.
 //
 // A room that did not ask sends no ACL message at all and enters as before.
@@ -315,8 +312,6 @@ func (s *Server) enterTemp(ctx context.Context, c *mumble.Client, e tempEntry) (
 	if lock {
 		attempts = maxTempAttempts
 	}
-	self := c.Session()
-	burnt := 0
 	for attempt := 0; attempt < attempts; attempt++ {
 		if id, ok := c.FindChild(parent, e.name); ok {
 			if c.Self().Channel != id {
@@ -336,7 +331,7 @@ func (s *Server) enterTemp(ctx context.Context, c *mumble.Client, e tempEntry) (
 			private, err := s.readLock(ctx, c, id)
 			switch {
 			case errors.Is(err, mumble.ErrChannelNotFound):
-				continue // removed under us (burnt by its creator)
+				continue // removed under us
 			case err != nil:
 				return 0, false, fail(classify(err), err)
 			}
@@ -368,16 +363,7 @@ func (s *Server) enterTemp(ctx context.Context, c *mumble.Client, e tempEntry) (
 		if hook := s.testHookTempCreated.Load(); hook != nil {
 			(*hook)(id)
 		}
-		if burnt >= maxBurns {
-			// Still locked against whoever comes next, but nobody may
-			// call it private: see lockACL.
-			if err := c.SetACL(id, lockACL(token, false)); err != nil {
-				return 0, false, fail(classify(err), err)
-			}
-			s.log.Warn("a private room's channel had someone in it before the lock every time; going ahead not private", "room", e.key, "removed", burnt)
-			return id, false, nil
-		}
-		if err := c.SetACL(id, lockACL(token, true)); err != nil {
+		if err := c.SetACL(id, lockACL(token)); err != nil {
 			return 0, false, fail(classify(err), err)
 		}
 		st, err := c.QueryACL(ctx, id)
@@ -391,24 +377,11 @@ func (s *Server) enterTemp(ctx context.Context, c *mumble.Client, e tempEntry) (
 		case err != nil:
 			return 0, false, fail(classify(err), err)
 		}
-		// The reply follows murmur's announcement of the restriction, so
-		// the channel's RestrictedWith is settled by now.
+		// The reply follows murmur's announcement of the restriction.
 		ch, _ := c.Channel(id)
 		if !aclLocked(st, token) || !ch.EnterRestricted {
 			s.log.Warn("a private room's channel did not take the lock; not private", "room", e.key, "restricted", ch.EnterRestricted)
 			return id, false, nil
-		}
-		if n := strangers(ch.RestrictedWith, self); n > 0 {
-			burnt++
-			s.metrics.privateBurns.Inc()
-			s.log.Info("someone was in a private room's channel, or listening, before the lock; removing the channel", "room", e.key, "users", n, "removed", burnt)
-			if err := c.RemoveChannel(id); err != nil {
-				return 0, false, fail(classify(err), err)
-			}
-			if err := waitState(ctx, c, func() bool { now, ok := c.Channel(id); return !ok || now.Instance != ch.Instance }); err != nil {
-				return 0, false, fail(classify(err), err)
-			}
-			continue
 		}
 		return id, true, nil
 	}
@@ -429,8 +402,7 @@ func (s *Server) awaitLock(ctx context.Context, c *mumble.Client, id uint32) boo
 
 // readLock reports whether a channel this connection did not create is
 // locked: murmur says it is enter-restricted and its ACL reads back as
-// lockACL. A refused read is "no": the channel was made without the lock,
-// or by a creator that gave up on it.
+// lockACL. A refused read is "no": the channel was made without the lock.
 func (s *Server) readLock(ctx context.Context, c *mumble.Client, id uint32) (bool, error) {
 	ch, ok := c.Channel(id)
 	if !ok {

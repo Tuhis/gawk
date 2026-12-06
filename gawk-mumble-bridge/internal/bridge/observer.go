@@ -233,7 +233,7 @@ func (ob *observer) observe() error {
 			}
 			continue
 		}
-		users := rosterUsers(c, channel, self.Session)
+		users := rosterUsers(c, channel, self.Session, ob.room.Private)
 		if !sent || !slices.Equal(users, last) || private != sentPrivate {
 			m := voice.Message{Type: voice.TypeRoster, Available: true, Users: users, Private: private}
 			if err := ob.report(m, true, "", len(users)); err != nil {
@@ -259,10 +259,17 @@ func (ob *observer) observe() error {
 	}
 }
 
-// rosterUsers is every user in channel except the observer itself.
-func rosterUsers(c *mumble.Client, channel, self uint32) []voice.User {
+// rosterUsers is every user in channel except the observer itself. A room
+// that asked for a private channel also gets whoever listens to it from
+// another channel (docs/95 OD14): they hear the room, so the room's people
+// list must name them. Other rooms keep the roster of R79.
+func rosterUsers(c *mumble.Client, channel, self uint32, private bool) []voice.User {
+	in := c.UsersIn
+	if private {
+		in = c.UsersHearing
+	}
 	var out []voice.User
-	for _, u := range c.UsersIn(channel) {
+	for _, u := range in(channel) {
 		if u.Session == self {
 			continue
 		}
