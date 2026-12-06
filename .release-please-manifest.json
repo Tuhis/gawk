@@ -1,6 +1,6 @@
 {
   "gawk-server": "0.45.0",
-  "gawk-app": "0.75.0",
+  "gawk-app": "0.75.1",
   "gawk-telemetry": "1.22.1",
   "gawk-broadcast-desktop": "2.21.0",
   "gawk-admin": "1.14.0",
