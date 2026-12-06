@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 //
 // The call in the room view (R89 CM5, docs/93 §5.5, §5.6): one test per row
-// of §5.5's table and per rule under it, the call bar, the face menu and the
-// join card, with the room session, every stream's and every face's media
+// of §5.5's table and per rule under it, the call bar and the face menu, as
+// R91 (docs/95 CL6 to CL8) left them: you are the corner circle and never in
+// the column, no face is larger for speaking, the stage picks its own
+// layout, and the bar has Leave and fades with the chrome. The room session, every stream's and every face's media
 // session, the camera, the publisher and the voice session faked at their
 // seams. A room without the camera capability must show none of it.
 
@@ -227,14 +229,20 @@ vi.mock('./voice/voiceCapture', async (importActual) => ({
   VoiceCapture: h.FakeCapture,
   voiceCaptureSupported: () => true,
 }));
+// The desktop handoff's launch is a spy, as in RoomScreen.test.tsx.
+const { launches } = vi.hoisted(() => ({ launches: [] as string[] }));
+vi.mock('../../lib/desktopLink', async (importActual) => ({
+  ...(await importActual<typeof import('../../lib/desktopLink')>()),
+  launchDesktopLink: (href: string) => launches.push(href),
+}));
 
 import { RoomScreen } from './RoomScreen';
 import { useRoomStore } from '../../state/roomStore';
 import { useCameraStore } from './camera/cameraStore';
 import { CAMERA_NOTICE } from './camera/cameraCopy';
+import { ALL_SCREENS_LABEL, ONE_BIG_LABEL } from './roomCopy';
 import { acceptCurrentTerms, hasAcceptedCurrentTerms } from '../terms/acceptance';
 import { useVoiceStore } from './voice/voiceStore';
-import { VOICE_NOTICE } from './voice/voiceCopy';
 import {
   ROOM_CAP_CAMERA,
   ROOM_CAP_VOICE,
@@ -245,8 +253,9 @@ import {
   ROOM_REJECT_UNAVAILABLE,
   ROOM_EVENT_PARTICIPANT_LEFT,
   ROOM_DETACH_REASON_PUBLISHER,
+  ROOM_STATE_FLAG_ATTACH_OK,
+  ROOM_STATE_FLAG_CREATOR,
   ROOM_STATE_FLAG_DYNAMIC,
-  VOICE_STATE_FLAG_CONNECTED,
   type RoomState,
 } from '../../transport/wire';
 import { STREAMS, VOICE_ROSTER, callState, cameraRoster, faceKeys, faceOf, stubMatchMedia } from './stage/callTestKit';
@@ -278,7 +287,13 @@ const tileOf = (index: number) => tiles().find((t) => t.dataset.broadcastIndex =
 const people = () => screen.getByTestId('stage-people');
 const columnKeys = () => faceKeys(screen.queryByTestId('stage-people') ?? document.createElement('div'));
 const callBar = () => screen.getByTestId('call-bar');
-const layout = (name: 'Grid' | 'Fit' | 'Focus') => fireEvent.click(screen.getByRole('radio', { name }));
+const band = () => screen.getByTestId('call-bar-band');
+// The call's one layout choice (docs/95 D8), offered with two or more
+// screens on the stage: all of them (Fit) or one big (Focus).
+const screens = (name: typeof ALL_SCREENS_LABEL | typeof ONE_BIG_LABEL) => fireEvent.click(screen.getByRole('radio', { name }));
+// The stage's own faces: everyone drawn on it but your corner circle.
+const self = () => screen.getByTestId('self-face');
+const selfMaybe = () => screen.queryByTestId('self-face');
 // "Connected to voice", as the local detection sees it: who is speaking is
 // the voice store's, worked out from the frames this browser receives. With
 // the microphone (R91: joining the room joined voice listening, so the
@@ -291,12 +306,20 @@ interface JoinOptions {
   state?: Partial<RoomState>;
   voice?: boolean;
   cameras?: Parameters<typeof cameraRoster>;
-  mode?: 'grid' | 'fit' | 'focus';
+  // null stores no layout at all: a device that never chose.
+  mode?: 'grid' | 'fit' | 'focus' | null;
 }
 
+// `mode` is the layout the test wants. A room without cameras takes it from
+// gawk:room-mode; a room with cameras (docs/95 D8) has only all screens
+// (drawn as Fit) or one big (Focus), from gawk:call-screens, so 'grid' and
+// 'fit' both mean "all screens" there.
 async function join({ state, voice = true, cameras = [], mode = 'focus' }: JoinOptions = {}) {
   localStorage.setItem('gawk:nickname', 'Sami');
-  localStorage.setItem('gawk:room-mode', mode);
+  if (mode !== null) {
+    localStorage.setItem('gawk:room-mode', mode);
+    localStorage.setItem('gawk:call-screens', mode === 'focus' ? 'one' : 'all');
+  }
   render(<RoomScreen code="AB2CD3" />);
   await waitFor(() => expect(roomSessions).toHaveLength(1));
   const room = roomSessions[0];
@@ -307,17 +330,6 @@ async function join({ state, voice = true, cameras = [], mode = 'focus' }: JoinO
   await act(async () => room.cbs.onCameraViewTicket!(60_000, new Uint8Array([1])));
   await flush();
   return room;
-}
-
-// The People panel's join card. Since R91 (docs/95 D6) joining a room with
-// cameras joins voice, so the card is reached by leaving voice in the panel;
-// the call bar's Join voice no longer opens it. The room's commands so far
-// are forgotten, so a test's own VoiceJoin is the one it waits for.
-function openJoinCard() {
-  fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Leave voice' }));
-  roomSessions[0].sent.length = 0;
-  return within(screen.getByTestId('join-card'));
 }
 
 // Right-click a face and return its menu.
@@ -334,6 +346,7 @@ beforeEach(() => {
   cams.length = 0;
   broadcasts.length = 0;
   pickers.opened = 0;
+  launches.length = 0;
   h.camera.fail = null;
   h.camera.facing = null;
   h.camera.listed = 0;
@@ -350,6 +363,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -359,8 +373,10 @@ describe('§5.5 row 1: no stream', () => {
   it('people fill the stage as tiles: everyone in voice and everyone with a camera on, nobody else', async () => {
     await join({ state: NO_STREAMS, cameras: [[1, 2, 5], []] });
     expect(people().dataset.shape).toBe('tiles');
-    expect(columnKeys()).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'm20']);
-    expect(screen.getAllByTestId('face').every((f) => f.dataset.kind === 'tile')).toBe(true);
+    // docs/95 D9: everyone but you. You are the corner circle.
+    expect(columnKeys()).toEqual(['p1', 'p2', 'p3', 'p5', 'm20']);
+    expect(within(people()).getAllByTestId('face').every((f) => f.dataset.kind === 'tile')).toBe(true);
+    expect(faceKeys(self())).toEqual(['p4']);
     // Otso is only watching: the People panel has him, the stage does not.
     expect(faceOf('p6')).toBeNull();
     expect(tiles()).toHaveLength(0);
@@ -378,9 +394,12 @@ describe('§5.5 row 1: no stream', () => {
     expect(liveFaces()).toEqual(['CAM001', 'CAM002', 'CAM005']);
   });
 
-  it('the layout segment is dimmed, and the empty-room card is not over the people', async () => {
+  // docs/95 OD8: was "the layout segment is dimmed". A room with cameras has
+  // no layout segment at all.
+  it('there is no layout segment, and the empty-room card is not over the people', async () => {
     await join({ state: NO_STREAMS, cameras: [[1], []] });
-    expect(screen.getByRole('radiogroup', { name: 'Layout' }).dataset.dim).toBe('true');
+    expect(screen.queryByRole('radiogroup', { name: 'Layout' })).toBeNull();
+    expect(screen.queryByTestId('call-screens')).toBeNull();
     expect(screen.queryByText('Nobody is streaming yet')).toBeNull();
   });
 
@@ -395,8 +414,8 @@ describe('§5.5 row 2: streams, Focus', () => {
   it('the left column floats over the focused stream: its owner with a screen icon, and everyone not streaming', async () => {
     await join();
     expect(people().dataset.shape).toBe('bubbles');
-    expect(columnKeys()).toEqual(['p1', 'p2', 'p4', 'm20']);
-    expect(screen.getAllByTestId('face').filter((f) => f.dataset.kind === 'bubble')).toHaveLength(4);
+    expect(columnKeys()).toEqual(['p1', 'p2', 'm20']);
+    expect(within(people()).getAllByTestId('face').filter((f) => f.dataset.kind === 'bubble')).toHaveLength(3);
     expect(within(faceOf('p2')!).getByLabelText('Streaming')).toBeTruthy();
     expect(within(faceOf('p1')!).queryByLabelText('Streaming')).toBeNull();
     // The focused stream keeps the whole window: no gutter in Focus.
@@ -433,41 +452,54 @@ describe('§5.5 row 2: streams, Focus', () => {
     expect(tileOf(3).dataset.variant).toBe('focus');
     // Elli's stream is the focused one now: she stands in the column with a
     // screen icon, and Mika's face rides his thumbnail.
-    expect(columnKeys()).toEqual(['p1', 'p4', 'p5', 'm20']);
+    expect(columnKeys()).toEqual(['p1', 'p5', 'm20']);
     expect(within(faceOf('p5')!).getByLabelText('Streaming')).toBeTruthy();
     expect(faceKeys(tileOf(1))).toEqual(['p2']);
   });
 
-  it('the sizes are the ones the design names: 136 and 84 px bubbles, 216×122 thumbnails', async () => {
+  it('the sizes are the ones the design names: 84 px bubbles, 216×122 thumbnails', async () => {
     await join();
     expect(people().style.getPropertyValue('--bubble')).toBe('84px');
-    expect(people().style.getPropertyValue('--speaker-bubble')).toBe('136px');
+    // docs/95 D9: there is no speaker's size any more.
+    expect(people().style.getPropertyValue('--speaker-bubble')).toBe('');
     const root = people().parentElement!;
     expect(root.style.getPropertyValue('--strip-w')).toBe('216px');
     expect(root.style.getPropertyValue('--strip-h')).toBe('122px');
   });
 
-  it('the speaker’s bubble is enlarged, and only the speaker’s (D16, OD19)', async () => {
+  // docs/95 OD6, D9 (revising docs/93 D16, D27): was "the speaker's bubble
+  // is enlarged, and only the speaker's".
+  it('nobody is drawn larger for speaking: the speaker gets the outline, and no face changes size or place', async () => {
+    vi.stubGlobal('innerWidth', 1200);
+    vi.stubGlobal('innerHeight', 800);
     await join();
     hears([]);
-    expect(screen.getAllByTestId('face').some((f) => f.dataset.large === 'true')).toBe(false);
+    const boxes = () => ['p1', 'p2', 'm20'].map((k) => faceOf(k)!.parentElement!.style.cssText);
+    const quiet = boxes();
+    // Every place of the column is one size.
+    expect(new Set(['p1', 'p2', 'm20'].map((k) => faceOf(k)!.parentElement!.style.height))).toEqual(new Set(['84px']));
     hears([11]);
-    expect(faceOf('p1')!.dataset.large).toBe('true');
     expect(faceOf('p1')!.dataset.speaking).toBe('true');
-    expect(faceOf('p4')!.dataset.large).toBeUndefined();
-    expect(faceOf('p4')!.dataset.speaking).toBe('false');
-    // Your own speaking is the local "talking".
+    expect(faceOf('p2')!.dataset.speaking).toBe('false');
+    expect(boxes()).toEqual(quiet);
+    expect(screen.getAllByTestId('face').some((f) => f.dataset.large !== undefined)).toBe(false);
+    // Your own speaking is the local "talking": the outline on your circle.
     hears([], true);
-    expect(faceOf('p4')!.dataset.large).toBe('true');
-    expect(faceOf('p1')!.dataset.large).toBeUndefined();
+    expect(faceOf('p4', self())!.dataset.speaking).toBe('true');
+    expect(faceOf('p1')!.dataset.speaking).toBe('false');
+    expect(boxes()).toEqual(quiet);
+    expect(self().style.getPropertyValue('--bubble')).toBe('84px');
   });
 });
 
 describe('§5.5 row 3: streams, Grid and Fit', () => {
-  for (const mode of ['grid', 'fit'] as const) {
-    it(`${mode}: each streamer’s face sits on their own tile, and everyone else is in a gutter that covers no stream`, async () => {
-      await join({ mode });
-      expect(columnKeys()).toEqual(['p1', 'p4', 'm20']);
+  // docs/95 D8: a room with cameras has one "all screens" layout, drawn as
+  // Fit. Grid is not reachable there.
+  {
+    it('all screens: each streamer’s face sits on their own tile, and everyone else is in a gutter that covers no stream', async () => {
+      await join({ mode: 'fit' });
+      expect(screen.getByTestId('room-footer').parentElement!.dataset.mode).toBe('fit');
+      expect(columnKeys()).toEqual(['p1', 'm20']);
       expect(faceKeys(tileOf(1))).toEqual(['p2']);
       expect(faceKeys(tileOf(3))).toEqual(['p5']);
       expect(faceOf('p2')!.dataset.kind).toBe('corner');
@@ -489,7 +521,9 @@ describe('§5.5 row 3: streams, Grid and Fit', () => {
     await join({ mode: 'grid', voice: false, cameras: [[2, 5]] });
     expect(tileOf(1).parentElement!.dataset.gutter).toBeUndefined();
     expect(screen.queryByTestId('stage-people')).toBeNull();
-    expect(faceKeys()).toEqual(['p2', 'p5']);
+    // The streamers on their tiles, and your own circle.
+    expect(faceKeys()).toEqual(['p2', 'p5', 'p4']);
+    expect(faceKeys(self())).toEqual(['p4']);
   });
 
   it('nobody grows when they speak, and a speaking streamer’s tile is outlined', async () => {
@@ -506,7 +540,7 @@ describe('§5.5 row 3: streams, Grid and Fit', () => {
     await join({ mode: 'grid' });
     fireEvent.click(within(menuOf('p2')).getByRole('menuitem', { name: 'Move faces to the side' }));
     expect(screen.queryAllByTestId('tile-face')).toHaveLength(0);
-    expect(columnKeys()).toEqual(['p1', 'p2', 'p4', 'p5', 'm20']);
+    expect(columnKeys()).toEqual(['p1', 'p2', 'p5', 'm20']);
     expect(within(faceOf('p2')!).getByLabelText('Streaming')).toBeTruthy();
     expect(within(faceOf('p5')!).getByLabelText('Streaming')).toBeTruthy();
     expect(localStorage.getItem('gawk:room-faces-docked')).toBe('1');
@@ -526,17 +560,17 @@ describe('§5.5 row 3: streams, Grid and Fit', () => {
 });
 
 describe('§5.5 rules', () => {
-  it('Grid ⇄ Focus moves only streams: the left column stays, and nothing re-dials', async () => {
+  it('All screens ⇄ One big moves only streams: the left column stays, and nothing re-dials', async () => {
     await join({ mode: 'grid' });
     const aino = faceOf('p1')!;
     const list = aino.parentElement!;
     const streams = [...viewerSessions];
     const ainoSession = faceSessions.find((s) => s.id === 'CAM001')!;
-    layout('Focus');
+    screens(ONE_BIG_LABEL);
     expect(faceOf('p1')).toBe(aino);
     expect(aino.parentElement).toBe(list);
     expect(people().dataset.shape).toBe('bubbles');
-    layout('Grid');
+    screens(ALL_SCREENS_LABEL);
     expect(faceOf('p1')).toBe(aino);
     await flush();
     expect(viewerSessions).toEqual(streams);
@@ -547,7 +581,7 @@ describe('§5.5 rules', () => {
   it('a streamer’s face travels with their stream', async () => {
     await join({ mode: 'grid' });
     expect(faceKeys(tileOf(3))).toEqual(['p5']);
-    layout('Focus');
+    screens(ONE_BIG_LABEL);
     expect(faceKeys(tileOf(3))).toEqual(['p5']);
     expect(tileOf(3).dataset.variant).toBe('small');
   });
@@ -570,10 +604,10 @@ describe('§5.5 rules', () => {
         expect(faceOf('p1')).toBe(aino);
         expect(aino.dataset.kind).toBe('bubble');
         expect(animate).toHaveBeenCalled();
-        // Nothing else animates: a speaker, a layout switch.
+        // Nothing else animates: not a speaker (and with one screen the
+        // stage has no layout to switch, docs/95 D8).
         animate.mockClear();
         hears([11]);
-        layout('Grid');
         expect(animate).not.toHaveBeenCalled();
         act(() => room.cbs.onEvent(removed));
         expect(people().dataset.shape).toBe('tiles');
@@ -605,12 +639,23 @@ describe('§5.5 rules', () => {
   });
 
   describe('overflow', () => {
-    // Room for two bubbles in Grid: one person and "+N".
+    // Room for two bubbles beside the screens: one person and "+N".
     const short = COLUMN_TOP_PX + COLUMN_BOTTOM_PX + 2 * BUBBLE_PX + COLUMN_GAP_PX;
+    // Otso joins voice too, so three people stand in the gutter: Aino, Otso
+    // and Vera. You are not one of them, and "+N" never counts you (docs/95
+    // D9).
+    const withOtso = (room: Awaited<ReturnType<typeof join>>) =>
+      act(() =>
+        room.cbs.onEvent({
+          ...VOICE_ROSTER,
+          seq: 4,
+          voiceRoster: [...VOICE_ROSTER.voiceRoster, { session: 16, kind: VOICE_ROSTER.voiceRoster[0].kind, participantId: 6, flags: 0, name: 'Otso [web]' }],
+        }),
+      );
 
     it('a column shows what fits the stage height; the rest collapse into "+N", which opens the People panel', async () => {
       vi.stubGlobal('innerHeight', short);
-      await join({ mode: 'grid' });
+      withOtso(await join({ mode: 'grid' }));
       expect(columnKeys()).toEqual(['p1']);
       const more = screen.getByTestId('face-more');
       expect(more.textContent).toBe('+2');
@@ -622,7 +667,7 @@ describe('§5.5 rules', () => {
 
     it('a speaker is promoted into the visible set', async () => {
       vi.stubGlobal('innerHeight', short);
-      await join({ mode: 'grid' });
+      withOtso(await join({ mode: 'grid' }));
       hears([20]);
       expect(columnKeys()).toEqual(['m20']);
       expect(screen.getByTestId('face-more').textContent).toBe('+2');
@@ -633,8 +678,8 @@ describe('§5.5 rules', () => {
 
     it('everyone shows when the stage is tall enough', async () => {
       vi.stubGlobal('innerHeight', 2000);
-      await join({ mode: 'grid' });
-      expect(columnKeys()).toEqual(['p1', 'p4', 'm20']);
+      withOtso(await join({ mode: 'grid' }));
+      expect(columnKeys()).toEqual(['p1', 'p6', 'm20']);
       expect(screen.queryByTestId('face-more')).toBeNull();
     });
   });
@@ -658,8 +703,10 @@ describe('§5.5 rules', () => {
       expect(tileOf(2).parentElement!.dataset.chrome).toBeUndefined();
     });
 
-    it('in Grid a face on its tile stays when the tile’s label and controls fade', async () => {
+    it('beside the screens a face on its tile stays when the tile’s label and controls fade', async () => {
       await join({ mode: 'grid' });
+      // Talking, not listening: the listening line holds the chrome (below).
+      hears([]);
       vi.useFakeTimers();
       fireEvent.pointerMove(window);
       idle();
@@ -683,13 +730,72 @@ describe('§5.5 rules', () => {
       expect(screen.getAllByTestId('face').some((f) => f.dataset.keep === 'true')).toBe(false);
     });
 
-    it('the call bar does not fade', async () => {
+    // docs/95 OD7, D10 (revising docs/93 D17): was "the call bar does not
+    // fade".
+    it('the call bar fades with the chrome, and your own circle stays with its microphone mark', async () => {
       await join();
+      hears([]);
+      act(() => useVoiceStore.getState().set({ selfMuted: true }));
+      vi.useFakeTimers();
+      fireEvent.pointerMove(window);
+      expect(band().className).not.toMatch(/barHidden/);
+      idle();
+      expect(screen.getByTestId('room-footer').className).toMatch(/footerHidden/);
+      expect(band().className).toMatch(/barHidden/);
+      // What says the microphone is off now: your circle, which did not fade.
+      expect(self().className).not.toMatch(/Hidden/);
+      expect(within(self()).getByLabelText('Muted')).toBeTruthy();
+      fireEvent.pointerMove(window);
+      expect(band().className).not.toMatch(/barHidden/);
+      // A key reveals it too: keyboard focus never lands in a hidden bar.
+      idle();
+      expect(band().className).toMatch(/barHidden/);
+      fireEvent.keyDown(window, { key: 'Tab' });
+      expect(band().className).not.toMatch(/barHidden/);
+    });
+
+    it('with no screen on the stage the bar never fades', async () => {
+      await join({ state: { attachments: [] }, cameras: [[1], []] });
+      hears([]);
       vi.useFakeTimers();
       fireEvent.pointerMove(window);
       idle();
-      expect(callBar()).toBeTruthy();
-      expect(callBar().closest('[class*="footerHidden"]')).toBeNull();
+      idle();
+      expect(band().className).not.toMatch(/barHidden/);
+      expect(screen.getByTestId('room-footer').className).not.toMatch(/footerHidden/);
+    });
+
+    it('what is open from the bar keeps the chrome up: a popover, and a note above it', async () => {
+      await join();
+      hears([]);
+      fireEvent.click(within(callBar()).getByRole('button', { name: 'Microphone settings' }));
+      vi.useFakeTimers();
+      fireEvent.pointerMove(window);
+      idle();
+      expect(band().className).not.toMatch(/barHidden/);
+      expect(screen.getByTestId('room-footer').className).not.toMatch(/footerHidden/);
+      // Closed, the chrome goes; a camera failure's line above the bar holds
+      // it again for as long as it shows.
+      fireEvent.keyDown(document, { key: 'Escape' });
+      idle();
+      expect(band().className).toMatch(/barHidden/);
+      act(() => useCameraStore.getState().set({ state: 'failed', reason: 'limit' }));
+      expect(band().className).not.toMatch(/barHidden/);
+      idle();
+      expect(band().className).not.toMatch(/barHidden/);
+    });
+
+    it('the listening line above the bar keeps the chrome up until it goes', async () => {
+      await join();
+      act(() => useVoiceStore.getState().set({ phase: 'connected', listenOnly: true, ownSession: 14 }));
+      expect(within(screen.getByTestId('call-bar-above')).getByText(/You’re listening/)).toBeTruthy();
+      vi.useFakeTimers();
+      fireEvent.pointerMove(window);
+      idle();
+      expect(band().className).not.toMatch(/barHidden/);
+      hears([]);
+      idle();
+      expect(band().className).toMatch(/barHidden/);
     });
   });
 
@@ -697,11 +803,13 @@ describe('§5.5 rules', () => {
     const root = () => people().parentElement!;
 
     // CM10 (D28). jsdom has no layout: the stage measures as the window
-    // (1200×800 here), a face's own box as 0×0 at the origin, so a drag that
-    // ends at (x, y) lets the face's centre go at (x, y). Focus's sizes at
-    // 800 px are the design's: 84 and 136 px bubbles. A placed face's box is
-    // the speaker's, 136 px, and its name chip, 148 px tall; the area is the
-    // stage less 24 px at the sides, 72 px above and 96 px below.
+    // (1400×800 here, wide enough for the bar to stay in the footer beside
+    // the screens switch), a face's own box as 0×0 at the origin, so a drag that
+    // ends at (x, y) lets the face's centre go at (x, y). Focus's bubble at
+    // 800 px is the design's 84 px, and since docs/95 D9 a placed face's box
+    // is that bubble (it was the speaker's 136 px) and its name chip, 96 px
+    // tall; the area is the stage less 24 px at the sides, 72 px above and
+    // 96 px below.
     const dragTo = (el: HTMLElement, x: number, y: number) => {
       fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
       fireEvent.pointerMove(el, { pointerId: 1, clientX: x / 2, clientY: y / 2 });
@@ -714,7 +822,7 @@ describe('§5.5 rules', () => {
     };
     const storedSpots = () => JSON.parse(localStorage.getItem('gawk:room-face-spots') ?? '[]');
     const focusStage = async () => {
-      vi.stubGlobal('innerWidth', 1200);
+      vi.stubGlobal('innerWidth', 1400);
       vi.stubGlobal('innerHeight', 800);
       await join();
     };
@@ -723,12 +831,12 @@ describe('§5.5 rules', () => {
       await focusStage();
       const column = boxOf('p1');
       expect(column.x).toBe(24);
-      dragTo(faceOf('p1')!.parentElement!, 600, 400);
-      // Its box's top left is (600 − 68, 400 − 68), inside the area.
-      expect(boxOf('p1')).toEqual({ x: 532, y: 332, w: 136, h: 136 });
-      expect(storedSpots()).toEqual([{ code: 'ab2cd3', spots: [{ name: 'Aino', x: 0.5, y: 260 / 484 }] }]);
+      dragTo(faceOf('p1')!.parentElement!, 700, 400);
+      // Its box's top left is (700 − 42, 400 − 42), inside the area.
+      expect(boxOf('p1')).toEqual({ x: 658, y: 358, w: 84, h: 84 });
+      expect(storedSpots()).toEqual([{ code: 'ab2cd3', spots: [{ name: 'Aino', x: 0.5, y: 286 / 536 }] }]);
       // The column closes up without it.
-      expect(boxOf('p4').x).toBe(24);
+      expect(boxOf('m20').x).toBe(24);
       // It is still a face with a menu, now with the way back.
       expect(within(menuOf('p1')).getByRole('menuitem', { name: 'Back to the column' })).toBeTruthy();
     });
@@ -736,21 +844,37 @@ describe('§5.5 rules', () => {
     it('a face let go near an edge snaps onto it, and never onto the thumbnails', async () => {
       await focusStage();
       // Let go just short of the top-right corner: snapped there…
-      dragTo(faceOf('p1')!.parentElement!, 1170, 90);
+      dragTo(faceOf('p1')!.parentElement!, 1370, 90);
       expect(storedSpots()[0].spots[0]).toMatchObject({ x: 1, y: 0 });
-      // …but the thumbnails hold that corner (216 px wide from 1200 − 16), so
+      // …but the thumbnails hold that corner (216 px wide from 1400 − 16), so
       // the face takes the nearest free place, beside them.
-      expect(boxOf('p1')).toEqual({ x: 1200 - 16 - 216 - 8 - 136, y: 72, w: 136, h: 136 });
+      expect(boxOf('p1')).toEqual({ x: 1400 - 16 - 216 - 8 - 84, y: 72, w: 84, h: 84 });
+    });
+
+    // docs/95 D9: your own circle holds the bottom-right corner, and no
+    // dragged face is placed on it.
+    it('a face let go in the bottom-right corner never lands on your own circle', async () => {
+      await focusStage();
+      dragTo(faceOf('p1')!.parentElement!, 1390, 790);
+      expect(storedSpots()[0].spots[0]).toMatchObject({ x: 1, y: 1 });
+      const a = boxOf('p1');
+      // Your circle: 84 px, 16 px off the right edge, its box 96 + 12 px off
+      // the bottom, its chip 12 px below it.
+      const you = { x: 1400 - 16 - 84, y: 800 - 108 - 84, w: 84, h: 96 };
+      const apart = a.x >= you.x + you.w + 8 || you.x >= a.x + a.w + 8 || a.y >= you.y + you.h + 8 || you.y >= a.y + a.h + 12 + 8;
+      expect(apart).toBe(true);
+      // It is not draggable itself.
+      expect(self().querySelector('[data-testid="face-drag"]')).toBeNull();
     });
 
     it('faces never pile up: a face let go on another takes the nearest free place', async () => {
       await focusStage();
-      dragTo(faceOf('p1')!.parentElement!, 600, 400);
-      dragTo(faceOf('p4')!.parentElement!, 610, 410);
+      dragTo(faceOf('p1')!.parentElement!, 700, 400);
+      dragTo(faceOf('m20')!.parentElement!, 710, 410);
       const a = boxOf('p1');
-      const b = boxOf('p4');
+      const b = boxOf('m20');
       // The first stays where it was put; the chip hangs 12 px below each.
-      expect(a).toMatchObject({ x: 532, y: 332 });
+      expect(a).toMatchObject({ x: 658, y: 358 });
       const apart = b.x >= a.x + a.w + 8 || a.x >= b.x + b.w + 8 || b.y >= a.y + a.h + 12 + 8 || a.y >= b.y + b.h + 12 + 8;
       expect(apart).toBe(true);
     });
@@ -758,10 +882,10 @@ describe('§5.5 rules', () => {
     // Gawk nicknames are unique, but a native Mumble user can take one: a
     // web user is "Aino [web]" in Mumble. The stored spot is by name.
     it('a native Mumble user named like a dragged face takes no place of it: both stay on the stage', async () => {
-      vi.stubGlobal('innerWidth', 1200);
+      vi.stubGlobal('innerWidth', 1400);
       vi.stubGlobal('innerHeight', 800);
       const room = await join();
-      dragTo(faceOf('p1')!.parentElement!, 600, 400);
+      dragTo(faceOf('p1')!.parentElement!, 700, 400);
       act(() =>
         room.cbs.onEvent({
           ...VOICE_ROSTER,
@@ -769,14 +893,14 @@ describe('§5.5 rules', () => {
           voiceRoster: [...VOICE_ROSTER.voiceRoster, { session: 21, kind: VOICE_ROSTER.voiceRoster[3].kind, participantId: 0, flags: 0, name: 'Aino' }],
         }),
       );
-      expect(boxOf('p1')).toEqual({ x: 532, y: 332, w: 136, h: 136 });
+      expect(boxOf('p1')).toEqual({ x: 658, y: 358, w: 84, h: 84 });
       expect(faceOf('m21')).not.toBeNull();
       expect(boxOf('m21').x).toBe(24);
     });
 
     it('Back to the column puts a dragged face back and forgets its place', async () => {
       await focusStage();
-      dragTo(faceOf('p1')!.parentElement!, 600, 400);
+      dragTo(faceOf('p1')!.parentElement!, 700, 400);
       fireEvent.click(within(menuOf('p1')).getByRole('menuitem', { name: 'Back to the column' }));
       expect(boxOf('p1').x).toBe(24);
       expect(localStorage.getItem('gawk:room-face-spots')).toBeNull();
@@ -787,7 +911,7 @@ describe('§5.5 rules', () => {
       await focusStage();
       const before = faceOf('p1');
       const sessions = faceSessions.length;
-      dragTo(faceOf('p1')!.parentElement!, 600, 400);
+      dragTo(faceOf('p1')!.parentElement!, 700, 400);
       expect(faceOf('p1')).toBe(before);
       expect(faceSessions).toHaveLength(sessions);
     });
@@ -823,10 +947,10 @@ describe('§5.5 rules', () => {
       expect(people().dataset.side).toBe('left');
     });
 
-    it('the gutter’s faces stay put in Grid: it is the gutter', async () => {
+    it('the gutter’s faces stay put beside the screens: it is the gutter', async () => {
       await join({ mode: 'grid' });
       const wrapper = faceOf('p1')!.parentElement!;
-      dragTo(wrapper, 600, 400);
+      dragTo(wrapper, 700, 400);
       expect(wrapper.dataset.free).toBeUndefined();
       expect(localStorage.getItem('gawk:room-face-spots')).toBeNull();
     });
@@ -845,9 +969,9 @@ describe('§5.5 rules', () => {
       };
       const storedTile = () => JSON.parse(localStorage.getItem('gawk:room-tile-face-spots') ?? '[]');
 
-      for (const mode of ['grid', 'fit'] as const) {
-        it(`${mode}: can be dragged anywhere on that tile, and is remembered`, async () => {
-          await join({ mode });
+      {
+        it('all screens: can be dragged anywhere on that tile, and is remembered', async () => {
+          await join({ mode: 'fit' });
           const spot = measure();
           dragTo(spot, 150, -100);
           // (250, 178) in a 328×228 travel from (100, 50).
@@ -904,7 +1028,7 @@ describe('§5.5 rules', () => {
       expect(liveFaces()).toEqual([]);
       expect(liveStreams()).toEqual([]);
       // Everyone on the stage is still there, as an initial.
-      expect(columnKeys()).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'm20']);
+      expect(columnKeys()).toEqual(['p1', 'p2', 'p3', 'p5', 'm20']);
       expect(screen.getAllByTestId('face').every((f) => f.dataset.video === 'false')).toBe(true);
       expect(screen.queryAllByTestId('face-video')).toHaveLength(0);
     });
@@ -913,7 +1037,7 @@ describe('§5.5 rules', () => {
       await join({ mode: 'grid' });
       fireEvent.keyDown(window, { key: '!', code: 'Digit1', shiftKey: true });
       await waitFor(() => expect(tiles()).toHaveLength(2));
-      expect(columnKeys()).toEqual(['p1', 'p2', 'p4', 'm20']);
+      expect(columnKeys()).toEqual(['p1', 'p2', 'm20']);
       expect(within(faceOf('p2')!).queryByLabelText('Streaming')).toBeNull();
     });
   });
@@ -922,10 +1046,10 @@ describe('§5.5 rules', () => {
     await join();
     expect(faceOf('p3')).toBeNull();
     expect(tileOf(2).textContent).toContain('Joonas');
-    layout('Grid');
+    screens(ALL_SCREENS_LABEL);
     expect(faceOf('p3')).toBeNull();
     fireEvent.click(tileOf(2));
-    layout('Focus');
+    expect(tileOf(2).dataset.variant).toBe('focus');
     expect(faceOf('p3')).toBeNull();
   });
 });
@@ -950,19 +1074,19 @@ describe('a face appears once (D15)', () => {
         voiceRoster: [...VOICE_ROSTER.voiceRoster, { session: 12, kind: VOICE_ROSTER.voiceRoster[0].kind, participantId: 2, flags: 0, name: 'Mika [web]' }],
       }),
     );
-    // Focus on his stream; Focus on the other; Grid; Fit; docked; None.
+    // One big on his stream; on the other; all screens; docked; None. Your
+    // own circle is the one face of yours in each.
     expect(once()).toContain('p2');
     fireEvent.click(tileOf(2));
     expect(once()).toContain('p2');
     expect(faceOf('p2')!.dataset.kind).toBe('corner');
-    layout('Grid');
+    screens(ALL_SCREENS_LABEL);
     expect(once()).toContain('p2');
-    layout('Fit');
-    expect(once()).toContain('p2');
+    expect(once().filter((k) => k === 'p4')).toEqual(['p4']);
     fireEvent.click(within(menuOf('p2')).getByRole('menuitem', { name: 'Move faces to the side' }));
     expect(once()).toContain('p2');
     expect(faceOf('p2')!.dataset.kind).toBe('bubble');
-    layout('Focus');
+    screens(ONE_BIG_LABEL);
     expect(once()).toContain('p2');
     fireEvent.click(screen.getByRole('button', { name: /^What to show:/ }));
     fireEvent.click(screen.getByRole('radio', { name: /None/ }));
@@ -1058,7 +1182,8 @@ describe('the camera capability (D3, D17, D25, OD16)', () => {
     act(() => room.cbs.onEvent(cameraRoster()));
     expect(callBar()).toBeTruthy();
     expect(within(callBar()).getByRole('button', { name: 'Turn camera on' })).toBeTruthy();
-    expect(columnKeys()).toEqual(['p1', 'p2', 'p4', 'm20']);
+    expect(columnKeys()).toEqual(['p1', 'p2', 'm20']);
+    expect(faceKeys(self())).toEqual(['p4']);
     expect(screen.queryByTestId('voice-invite')).toBeNull();
     act(() => room.cbs.onState(callState({ caps: ROOM_CAP_VOICE, seq: 5 })));
     noCall();
@@ -1069,11 +1194,12 @@ describe('the camera capability (D3, D17, D25, OD16)', () => {
   });
 });
 
-describe('the call bar (D17, D18)', () => {
+describe('the call bar (D17, D18; docs/95 D10)', () => {
   // R91 (docs/95 D6): joining the room joined voice, so "not in voice" is
   // now a voice that could not be joined (or was left), and Join voice joins
   // listening directly instead of opening the panel's join card.
-  it('not in voice: Join voice, Camera with its settings, Share screen — and no dock or invite chip', async () => {
+  // docs/95 OD11, D10: Leave is the bar's last button, in every state.
+  it('not in voice: Join voice, Camera with its settings, Share screen, Leave — and no dock or invite chip', async () => {
     const room = await join();
     act(() =>
       room.cbs.onEvent({
@@ -1091,6 +1217,7 @@ describe('the call bar (D17, D18)', () => {
       'Turn camera on',
       'Camera settings',
       'Share screen',
+      'Leave',
     ]);
     expect(screen.queryByTestId('voice-dock')).toBeNull();
     expect(screen.queryByTestId('voice-invite')).toBeNull();
@@ -1102,7 +1229,7 @@ describe('the call bar (D17, D18)', () => {
     expect(screen.queryByTestId('join-card')).toBeNull();
   });
 
-  it('in voice: Microphone and Camera with their settings, Share screen, Deafen', async () => {
+  it('talking: Microphone and Camera with their settings, Share screen, Deafen, Leave', async () => {
     await join();
     hears([]);
     const bar = within(callBar());
@@ -1113,6 +1240,7 @@ describe('the call bar (D17, D18)', () => {
       'Camera settings',
       'Share screen',
       'Deafen',
+      'Leave',
     ]);
     expect(bar.queryByRole('button', { name: 'Join voice' })).toBeNull();
     fireEvent.click(bar.getByRole('button', { name: 'Microphone settings' }));
@@ -1205,9 +1333,6 @@ describe('the call bar (D17, D18)', () => {
     // (R91: joined with the room, listening).
     expect(useVoiceStore.getState()).toMatchObject({ phase: 'joining', listenOnly: true });
     expect(columnKeys()).toContain('p1');
-    // The join card (reached by leaving voice, since R91) offers them no
-    // camera either.
-    expect(openJoinCard().queryByRole('button', { name: /camera/i })).toBeNull();
   });
 
   it('Camera settings: the camera to use and "Mirror my view"', async () => {
@@ -1224,6 +1349,9 @@ describe('the call bar (D17, D18)', () => {
     expect(useCameraStore.getState().mirror).toBe(false);
     // A desktop webcam does not say which way it faces: nothing to switch.
     expect(pop.queryByRole('button', { name: 'Switch camera' })).toBeNull();
+    // Who sees the camera: the sentence the join card carried (docs/93 D19),
+    // here since the panel's Voice section went (docs/95 D15).
+    expect(screen.getByTestId('camera-notice').textContent).toBe(CAMERA_NOTICE);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('camera-popover')).toBeNull();
   });
@@ -1353,6 +1481,183 @@ describe('Share screen keeps you in the call (D18, 2026-12-05)', () => {
     cleanup();
     expect(b.stops).toEqual([{ end: true }]);
   });
+
+  // ---- R91 CL7 (docs/95 OD10, OD11, D10, D11) ----
+
+  const WINDOWS_UA =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
+  const barNames = () =>
+    within(callBar())
+      .getAllByRole('button')
+      .map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim());
+
+  it('sharing: Stop sharing takes Share screen’s place, with no arrow, and Leave stays last', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(WINDOWS_UA);
+    await sharing();
+    expect(barNames()).toEqual([
+      'Mute microphone',
+      'Microphone settings',
+      'Turn camera on',
+      'Camera settings',
+      'Stop sharing',
+      'Deafen',
+      'Leave',
+    ]);
+  });
+
+  it('listening: Unmute, Camera with its settings, Share screen, Deafen, Leave', async () => {
+    await join();
+    act(() => useVoiceStore.getState().set({ phase: 'connected', listenOnly: true, ownSession: 14 }));
+    expect(barNames()).toEqual(['Unmute', 'Turn camera on', 'Camera settings', 'Share screen', 'Deafen', 'Leave']);
+  });
+
+  it('Leave leaves as the footer’s did: home at once with nothing of ours in the room', async () => {
+    const room = await join();
+    hears([]);
+    const leave = within(callBar()).getByRole('button', { name: 'Leave' });
+    expect(leave.className).toMatch(/danger/);
+    fireEvent.click(leave);
+    expect(room.detached).toEqual([]);
+    expect(window.location.hash).toBe('#/');
+  });
+
+  it('Leave while sharing takes the screen out of the room first, and goes once the relay confirms', async () => {
+    const { room } = await sharing();
+    listed(room);
+    fireEvent.click(within(callBar()).getByRole('button', { name: 'Leave' }));
+    expect(room.detached).toEqual(['SCRN01']);
+    expect(window.location.hash).toBe('');
+    act(() => room.cbs.onState(callState({ seq: 5 })));
+    expect(window.location.hash).toBe('#/');
+  });
+
+  it('the footer has no Leave in a room with cameras, and ⋮ keeps its own', async () => {
+    await join();
+    expect(within(screen.getByTestId('room-footer')).queryByRole('button', { name: 'Leave' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Leave' }));
+    expect(window.location.hash).toBe('#/');
+  });
+
+  it('a room without cameras keeps Leave in its footer', async () => {
+    await join({ state: { caps: ROOM_CAP_VOICE } });
+    fireEvent.click(within(screen.getByTestId('room-footer')).getByRole('button', { name: 'Leave' }));
+    expect(window.location.hash).toBe('#/');
+  });
+
+  describe('the Share arrow (OD10, D11)', () => {
+    beforeEach(() => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(WINDOWS_UA);
+    });
+    const openMenu = () => {
+      fireEvent.click(within(callBar()).getByRole('button', { name: 'More ways to share' }));
+      return within(screen.getByRole('menu'));
+    };
+
+    it('sits beside Share screen and opens a menu of the two ways to share', async () => {
+      await join();
+      hears([]);
+      expect(barNames()).toEqual([
+        'Mute microphone',
+        'Microphone settings',
+        'Turn camera on',
+        'Camera settings',
+        'Share screen',
+        'More ways to share',
+        'Deafen',
+        'Leave',
+      ]);
+      const arrow = within(callBar()).getByRole('button', { name: 'More ways to share' });
+      expect(arrow.getAttribute('aria-expanded')).toBe('false');
+      const menu = openMenu();
+      expect(arrow.getAttribute('aria-expanded')).toBe('true');
+      expect(menu.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Share from this browser', 'Share from the desktop app']);
+      // The arrow closes what it opened.
+      fireEvent.click(arrow);
+      expect(screen.queryByRole('menu')).toBeNull();
+    });
+
+    it('Share from this browser is the main button’s action: the picker, in the room', async () => {
+      await join();
+      hears([]);
+      fireEvent.click(openMenu().getByRole('menuitem', { name: 'Share from this browser' }));
+      expect(pickers.opened).toBe(1);
+      expect(launches).toEqual([]);
+      expect(screen.queryByRole('menu')).toBeNull();
+    });
+
+    it('Share from the desktop app opens the desktop link and stays in the call', async () => {
+      const room = await join();
+      hears([]);
+      fireEvent.click(openMenu().getByRole('menuitem', { name: 'Share from the desktop app' }));
+      expect(launches).toHaveLength(1);
+      expect(launches[0]).toMatch(/^gawk:\/\//);
+      expect(launches[0]).toContain('AB2CD3');
+      // No hop to the broadcaster page, and nothing stashed for one.
+      expect(window.location.hash).toBe('');
+      expect(sessionStorage.getItem('gawk:room-return')).toBeNull();
+      expect(pickers.opened).toBe(0);
+      expect(roomSessions).toHaveLength(1);
+      expect(room.stopped).toBe(false);
+      expect(useVoiceStore.getState().phase).toBe('connected');
+      expect(callBar()).toBeTruthy();
+    });
+
+    it('the open menu keeps the chrome up', async () => {
+      await join();
+      hears([]);
+      openMenu();
+      vi.useFakeTimers();
+      fireEvent.pointerMove(window);
+      act(() => vi.advanceTimersByTime(3100));
+      expect(band().className).not.toMatch(/barHidden/);
+      expect(screen.getByRole('menu')).toBeTruthy();
+    });
+
+    it('is not drawn where the desktop app is not offered: there is no other way to offer', async () => {
+      window.__GAWK_CONFIG__ = { requirePublishSecret: false, desktopHandoff: false };
+      await join();
+      hears([]);
+      expect(within(callBar()).queryByRole('button', { name: 'More ways to share' })).toBeNull();
+      expect(within(callBar()).getByRole('button', { name: 'Share screen' })).toBeTruthy();
+    });
+
+    it('is not on a phone’s bar', async () => {
+      vi.stubGlobal('matchMedia', stubMatchMedia([NARROW_QUERY]));
+      await join();
+      hears([]);
+      expect(within(callBar()).queryByRole('button', { name: 'More ways to share' })).toBeNull();
+      expect(within(callBar()).getByRole('button', { name: 'Share screen' })).toBeTruthy();
+    });
+  });
+
+  // Found in CL4: the person who started a call had no Share screen. The
+  // creator was left out of every "start streaming" for the sake of a
+  // native app's "Open room view" tab (RoomScreen.test.tsx keeps that rule
+  // for rooms without cameras); a call's creator is whoever started it.
+  it('the creator of a room with cameras shares a screen as anyone else does', async () => {
+    const room = await join({
+      state: {
+        flags: ROOM_STATE_FLAG_DYNAMIC | ROOM_STATE_FLAG_ATTACH_OK | ROOM_STATE_FLAG_CREATOR,
+        creatorToken: new Uint8Array(16).fill(7),
+        attachments: [],
+      },
+      cameras: [[], []],
+    });
+    hears([]);
+    fireEvent.click(within(callBar()).getByRole('button', { name: 'Share screen' }));
+    expect(pickers.opened).toBe(1);
+    await flush();
+    const b = broadcasts[0];
+    act(() => {
+      b.cbs.onSourceStream(SCREEN);
+      b.cbs.onBroadcastId!('SCRN01');
+      b.cbs.onResumeToken!('beef');
+    });
+    await flush();
+    expect(room.attached).toEqual([['SCRN01', 'beef', 'Sami']]);
+    expect(shareBtn().textContent).toContain('Stop sharing');
+  });
 });
 
 describe('what sits around the call bar (CM8)', () => {
@@ -1400,13 +1705,28 @@ describe('what sits around the call bar (CM8)', () => {
     expect(root.style.getPropertyValue('--chrome-bottom')).toBe('calc(5rem + 56px)');
   });
 
+  // R91 (docs/95 D8, D10): with several screens the footer also holds the
+  // two-way switch, beside a bar that Leave made wider, so the bar needs a
+  // wider footer there (1400 px) than with one screen or none (1140 px).
   it('the bar is in the footer, and the room says nothing, when the stage has the room', async () => {
-    vi.stubGlobal('innerWidth', 1280);
-    await join({ mode: 'grid' });
+    vi.stubGlobal('innerWidth', 1400);
+    await join({ mode: 'focus' });
+    expect(screen.getByTestId('call-screens')).toBeTruthy();
     expect(callBar().parentElement!.dataset.lifted).toBeUndefined();
     const root = screen.getByTestId('room-footer').parentElement!;
     expect(root.dataset.bar).toBeUndefined();
     expect(root.style.getPropertyValue('--chrome-bottom')).toBe('');
+  });
+
+  it('with the screens switch in the footer the bar lifts below 1400 px, and without it only below 1140 px', async () => {
+    vi.stubGlobal('innerWidth', 1280);
+    const room = await join({ mode: 'focus' });
+    expect(screen.getByTestId('call-screens')).toBeTruthy();
+    expect(callBar().parentElement!.dataset.lifted).toBe('true');
+    // One screen: no switch, and the same window has the room.
+    act(() => room.cbs.onState(callState({ seq: 4, attachments: [STREAMS[0]] })));
+    expect(screen.queryByTestId('call-screens')).toBeNull();
+    expect(callBar().parentElement!.dataset.lifted).toBeUndefined();
   });
 });
 
@@ -1460,107 +1780,459 @@ describe('a face’s menu (§5.6)', () => {
   });
 });
 
-describe('the join card (D19, OD15)', () => {
-  const openCard = openJoinCard;
-  const connect = async (room: (typeof roomSessions)[number]) => {
-    await waitFor(() => expect(room.sent).toContain('voiceJoin'));
-    await act(async () => room.cbs.onVoiceTicket!('https://bridge.test/voice', new Uint8Array([1])));
-    await waitFor(() => expect(voiceSessions).toHaveLength(1));
-    await act(async () => voiceSessions[0].cb.onState({ flags: VOICE_STATE_FLAG_CONNECTED, session: 14, name: 'Sami [web]' }));
+// ---- R91 CL6 (docs/95 OD3, OD5, OD6, OD8, D8, D9) ---------------------------
+
+describe('your own circle (docs/95 D9)', () => {
+  const you = () => faceOf('p4', self())!;
+
+  it('is the one place you are drawn, in every layout: never a tile, never in the column', async () => {
+    const room = await join({ state: { attachments: [] }, cameras: [[1, 4], []] });
+    // No screen: the others are tiles.
+    expect(people().dataset.shape).toBe('tiles');
+    expect(columnKeys()).not.toContain('p4');
+    expect(faceKeys().filter((k) => k === 'p4')).toEqual(['p4']);
+    expect(you().dataset.kind).toBe('bubble');
+    const circle = self();
+    // One screen: Focus.
+    act(() => room.cbs.onState(callState({ seq: 4, attachments: [STREAMS[0]] })));
+    expect(columnKeys()).not.toContain('p4');
+    expect(self()).toBe(circle);
+    // Several, all of them and one big.
+    act(() => room.cbs.onState(callState({ seq: 5 })));
+    for (const choice of [ALL_SCREENS_LABEL, ONE_BIG_LABEL] as const) {
+      screens(choice);
+      expect(columnKeys()).not.toContain('p4');
+      expect(faceKeys().filter((k) => k === 'p4')).toEqual(['p4']);
+      expect(self()).toBe(circle);
+    }
+    // Always the bubble's size.
+    expect(self().style.getPropertyValue('--bubble')).toBe('84px');
+  });
+
+  it('your own stream’s tile carries no face of yours, shown among the screens or big', async () => {
+    // AAAAAA is yours, and your camera is on.
+    await join({ mode: 'fit', cameras: [[1, 4, 5], [['AAAAAA', 4], ['BBBBBB', 3], ['CCCCCC', 5]]] });
+    expect(faceKeys(tileOf(1))).toEqual([]);
+    expect(faceKeys(tileOf(3))).toEqual(['p5']);
+    expect(columnKeys()).toEqual(['p1', 'm20']);
+    screens(ONE_BIG_LABEL);
+    expect(faceKeys(tileOf(1))).toEqual([]);
+    // The focused stream's owner stands in the column, unless it is you.
+    expect(columnKeys()).toEqual(['p1', 'm20']);
+    expect(faceKeys(self())).toEqual(['p4']);
+  });
+
+  it('shows your camera when it is on and your initial otherwise, under a chip that reads "You"', async () => {
+    const room = await join({ cameras: [[1], []] });
+    expect(you().dataset.video).toBe('false');
+    expect(you().textContent).toContain('S');
+    const chip = you().querySelector('[class*="name"]')!;
+    expect(chip.textContent).toBe('You');
+    expect(chip.textContent).not.toContain('Sami');
+    // Named for a screen reader, since the chip does not say who.
+    expect(within(you()).getByRole('img', { name: 'Sami' })).toBeTruthy();
+    // Turn the camera on from the bar: the circle shows the local track.
+    await act(async () => fireEvent.click(screen.getByTestId('camera-button')));
+    await waitFor(() => expect(cams).toHaveLength(1));
+    act(() => room.cbs.onEvent(cameraRoster([1, 4], [])));
+    expect(you().dataset.video).toBe('true');
+    await waitFor(() => expect(within(you()).getByTestId('self-view')).toBeTruthy());
+    expect(liveFaces()).not.toContain('CAM004');
+  });
+
+  it('carries your microphone’s state: off while listening or muted, nothing while it is live, green while you talk', async () => {
+    await join();
+    const mark = () => within(you()).queryByLabelText('Muted');
+    // Joined, listening.
+    act(() => useVoiceStore.getState().set({ phase: 'connected', listenOnly: true, ownSession: 14 }));
+    expect(mark()).not.toBeNull();
+    // Unmuted: the microphone is live.
+    hears([]);
+    expect(mark()).toBeNull();
+    expect(you().dataset.speaking).toBe('false');
+    hears([], true);
+    expect(you().dataset.speaking).toBe('true');
+    // Muted, and deafened (which mutes too).
+    act(() => useVoiceStore.getState().set({ talking: false, selfMuted: true }));
+    expect(mark()).not.toBeNull();
+    act(() => useVoiceStore.getState().set({ selfMuted: false, selfDeafened: true }));
+    expect(mark()).not.toBeNull();
+    // Voice gone: not live either.
+    act(() => useVoiceStore.getState().set({ selfDeafened: false, phase: 'rejoining' }));
+    expect(mark()).not.toBeNull();
+  });
+
+  it('is there in a call with no voice and no camera of yours too, with no microphone mark', async () => {
+    await join({ state: { caps: ROOM_CAP_CAMERA, attachments: [] }, voice: false, cameras: [[1], []] });
+    expect(faceKeys(self())).toEqual(['p4']);
+    expect(you().dataset.video).toBe('false');
+    expect(within(you()).queryByLabelText('Muted')).toBeNull();
+    expect(columnKeys()).toEqual(['p1']);
+  });
+
+  it('has no menu and is not a control, and a room without cameras has none', async () => {
+    const room = await join();
+    hears([]);
+    expect(within(self()).queryByRole('button')).toBeNull();
+    fireEvent.contextMenu(you(), { clientX: 40, clientY: 40 });
+    expect(screen.queryByTestId('face-menu')).toBeNull();
+    act(() => room.cbs.onState(callState({ caps: ROOM_CAP_VOICE, seq: 5 })));
+    expect(selfMaybe()).toBeNull();
+  });
+
+  it('stands clear of the footer, and of the People panel', async () => {
+    vi.stubGlobal('innerWidth', 1400);
+    await join();
+    // 96 px of footer band and 12 px for its own chip.
+    expect(self().style.getPropertyValue('--self-bottom')).toBe('108px');
+    expect(self().style.getPropertyValue('--self-side')).toBe('16px');
+    expect(self().dataset.panel).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+    expect(self().dataset.panel).toBe('true');
+    expect(band().dataset.panel).toBe('true');
+  });
+
+  // Found in a real browser (R91 CL6): on a phone the listening line above
+  // the bar is nearly as wide as the window and covered the circle. The bar
+  // measures the stack above it, and the circle steps above the stack where
+  // the two would meet.
+  describe('and the stack above the call bar', () => {
+    const measureStack = (width: number, height: number) => {
+      const real = Element.prototype.getBoundingClientRect;
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        if (this instanceof HTMLElement && this.dataset.testid === 'call-bar-above') {
+          return { x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON: () => ({}) } as DOMRect;
+        }
+        return real.call(this);
+      });
+    };
+    const listening = () => act(() => useVoiceStore.getState().set({ phase: 'connected', listenOnly: true, ownSession: 14 }));
+
+    it('on a phone the circle, and the speaker’s bubble over it, step above the stack, and back when it goes', async () => {
+      vi.stubGlobal('matchMedia', stubMatchMedia([NARROW_QUERY]));
+      measureStack(360, 66);
+      await join();
+      listening();
+      expect(screen.getByTestId('call-bar-above')).toBeTruthy();
+      expect(self().style.getPropertyValue('--self-lift')).toBe('74px');
+      // The line goes with the microphone: nothing to step over.
+      hears([11]);
+      expect(screen.queryByTestId('call-bar-above')).toBeNull();
+      expect(self().style.getPropertyValue('--self-lift')).toBe('0px');
+      expect(screen.getByTestId('phone-speaker').style.getPropertyValue('--self-lift')).toBe('0px');
+      act(() => useCameraStore.getState().set({ state: 'failed', reason: 'limit' }));
+      expect(self().style.getPropertyValue('--self-lift')).toBe('74px');
+      expect(screen.getByTestId('phone-speaker').style.getPropertyValue('--self-lift')).toBe('74px');
+    });
+
+    it('on a wide stage the stack is nowhere near the corner, and the circle stays', async () => {
+      vi.stubGlobal('innerWidth', 1280);
+      measureStack(420, 66);
+      await join();
+      listening();
+      expect(screen.getByTestId('call-bar-above')).toBeTruthy();
+      expect(self().style.getPropertyValue('--self-lift')).toBe('0px');
+    });
+
+    it('on a stage narrow enough for the stack to reach the corner, it steps above it', async () => {
+      vi.stubGlobal('innerWidth', 760);
+      measureStack(448, 66);
+      await join();
+      listening();
+      // (760 + 448) / 2 + 8 = 612 is not past the circle's left edge, 660.
+      expect(self().style.getPropertyValue('--self-lift')).toBe('0px');
+      cleanup();
+      vi.stubGlobal('innerWidth', 620);
+      // jsdom's media query stub says "wide": a 620 px stage beside a panel.
+      roomSessions.length = 0;
+      await join();
+      listening();
+      // (620 + 448) / 2 + 8 = 542 is past 620 − 16 − 84 = 520.
+      expect(self().style.getPropertyValue('--self-lift')).toBe('74px');
+    });
+  });
+
+  it('steps up with the bar when the bar is lifted', async () => {
+    vi.stubGlobal('innerWidth', 900);
+    await join();
+    expect(band().dataset.lifted).toBe('true');
+    // The lifted bar's top (5rem + 56px) and 12 px for the chip.
+    expect(self().style.getPropertyValue('--self-bottom')).toBe(`${5 * 16 + 56 + 12}px`);
+  });
+});
+
+describe('edge-to-edge tiles (docs/95 OD3)', () => {
+  it('a tile on the bottom row is marked, so its name steps above the footer and the bar', async () => {
+    // Five others: three columns, two rows.
+    await join({ state: { attachments: [] }, cameras: [[1, 2, 5], []] });
+    expect(people().style.getPropertyValue('--cols')).toBe('3');
+    const bottom = columnKeys().filter((k) => faceOf(k)!.dataset.edgeBottom === 'true');
+    expect(bottom).toEqual(['p5', 'm20']);
+  });
+
+  it('one other person is one tile, which is the bottom row too', async () => {
+    await join({ state: { attachments: [], participants: callState().participants.slice(0, 4) }, voice: false, cameras: [[1], []] });
+    expect(columnKeys()).toEqual(['p1']);
+    expect(faceOf('p1')!.dataset.edgeBottom).toBe('true');
+    expect(faceOf('p1')!.dataset.kind).toBe('tile');
+  });
+
+  it('bubbles carry no edge mark', async () => {
+    await join();
+    expect(columnKeys().some((k) => faceOf(k)!.dataset.edgeBottom !== undefined)).toBe(false);
+  });
+});
+
+describe('the stage arranges itself (docs/95 D8)', () => {
+  const mode = () => screen.getByTestId('room-footer').parentElement!.dataset.mode;
+  const segment = () => screen.queryByTestId('call-screens');
+  // A device that never chose a layout, unless the test stores one first.
+  const fresh = (state?: Partial<RoomState>) => join({ state, mode: null });
+
+  it('no screen: the others’ faces as tiles, and no switch', async () => {
+    await fresh({ attachments: [] });
+    expect(people().dataset.shape).toBe('tiles');
+    expect(segment()).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: 'Layout' })).toBeNull();
+  });
+
+  it('one screen: Focus, faces as circles, whatever was stored, and no switch', async () => {
+    localStorage.setItem('gawk:call-screens', 'all');
+    localStorage.setItem('gawk:room-mode', 'grid');
+    await fresh({ attachments: [STREAMS[0]] });
+    expect(mode()).toBe('focus');
+    expect(tileOf(1).dataset.variant).toBe('focus');
+    expect(people().dataset.shape).toBe('bubbles');
+    expect(segment()).toBeNull();
+  });
+
+  it('two or more: all screens by default (Fit, faces in its gutter), with the two-way switch', async () => {
+    await fresh();
+    expect(localStorage.getItem('gawk:call-screens')).toBeNull();
+    expect(mode()).toBe('fit');
+    expect(tiles().every((t) => t.dataset.variant === 'grid')).toBe(true);
+    expect(tileOf(1).parentElement!.dataset.gutter).toBe('true');
+    const radios = within(segment()!).getAllByRole('radio');
+    expect(radios.map((r) => r.textContent?.trim())).toEqual(['All screens', 'One big']);
+    expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+    expect(screen.getByRole('radiogroup', { name: 'Screens' })).toBe(segment());
+    // In the footer, where the layout segment was; no Grid · Fit · Focus.
+    expect(screen.getByTestId('room-footer').contains(segment())).toBe(true);
+    expect(screen.queryByRole('radiogroup', { name: 'Layout' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Grid' })).toBeNull();
+  });
+
+  it('the choice is remembered under gawk:call-screens, and the layout keys of other rooms are left alone', async () => {
+    localStorage.setItem('gawk:room-mode', 'grid');
+    await fresh();
+    screens(ONE_BIG_LABEL);
+    expect(mode()).toBe('focus');
+    expect(localStorage.getItem('gawk:call-screens')).toBe('one');
+    screens(ALL_SCREENS_LABEL);
+    expect(mode()).toBe('fit');
+    expect(localStorage.getItem('gawk:call-screens')).toBe('all');
+    expect(localStorage.getItem('gawk:room-mode')).toBe('grid');
+    expect(localStorage.getItem('gawk:room-grid')).toBeNull();
+  });
+
+  it('a stored layout of a room without cameras does not reach a room with them', async () => {
+    localStorage.setItem('gawk:room-mode', 'focus');
+    await fresh();
+    expect(mode()).toBe('fit');
+    expect(localStorage.getItem('gawk:room-mode')).toBe('focus');
+  });
+
+  it('a stored "one big" is Focus with two or more screens', async () => {
+    localStorage.setItem('gawk:call-screens', 'one');
+    await fresh();
+    expect(mode()).toBe('focus');
+    expect(within(segment()!).getByRole('radio', { name: 'One big' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('clicking a screen among several makes it the big one, and that is the choice now', async () => {
+    await fresh();
+    fireEvent.click(tileOf(2));
+    expect(mode()).toBe('focus');
+    expect(tileOf(2).dataset.variant).toBe('focus');
+    expect(localStorage.getItem('gawk:call-screens')).toBe('one');
+    // 0 returns to all of them, as it returns to Grid or Fit elsewhere.
+    fireEvent.keyDown(window, { key: '0', code: 'Digit0' });
+    expect(mode()).toBe('fit');
+    expect(localStorage.getItem('gawk:call-screens')).toBe('all');
+  });
+
+  it('a click on a tile’s own tools or on the streamer’s face is not a click on the screen', async () => {
+    await fresh();
+    fireEvent.click(within(tileOf(1)).getByRole('link', { name: /full-screen/ }));
+    expect(mode()).toBe('fit');
+    fireEvent.click(faceOf('p2')!);
+    expect(mode()).toBe('fit');
+  });
+
+  it('the switch goes when fewer than two screens are shown, and the one left is big', async () => {
+    await fresh();
+    expect(segment()).not.toBeNull();
+    // Shift+1 and Shift+2 hide the first two streams.
+    fireEvent.keyDown(window, { key: '!', code: 'Digit1', shiftKey: true });
+    fireEvent.keyDown(window, { key: '"', code: 'Digit2', shiftKey: true });
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    expect(segment()).toBeNull();
+    expect(mode()).toBe('focus');
+    expect(tileOf(3).dataset.variant).toBe('focus');
+  });
+
+  it('a room without cameras keeps Grid · Fit · Focus and its own storage', async () => {
+    await fresh({ caps: ROOM_CAP_VOICE });
+    expect(segment()).toBeNull();
+    const group = within(screen.getByRole('radiogroup', { name: 'Layout' }));
+    expect(group.getAllByRole('radio').map((r) => r.textContent?.trim())).toEqual(['Grid', 'Fit', 'Focus']);
+    expect(mode()).toBe('grid');
+    fireEvent.click(group.getByRole('radio', { name: 'Fit' }));
+    expect(mode()).toBe('fit');
+    expect(localStorage.getItem('gawk:room-mode')).toBe('fit');
+    expect(localStorage.getItem('gawk:room-grid')).toBe('fit');
+    expect(localStorage.getItem('gawk:call-screens')).toBeNull();
+    // A click on a tile is not a focus there.
+    fireEvent.click(tileOf(2));
+    expect(mode()).toBe('fit');
+  });
+});
+
+// ---- R91 CL8 (docs/95 OD9, D15) ----------------------------------------------
+
+describe('the People panel in a room with cameras (docs/95 D15)', () => {
+  const open = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+    return within(screen.getByTestId('room-panel'));
   };
 
-  it('has the preview with microphone and camera toggles above the talk-mode choice, and says who sees the camera', async () => {
+  it('has no Voice section: no join, no controls, no Leave voice, no talk mode, no audio settings, no notice', async () => {
     await join();
-    const card = openCard();
-    const el = screen.getByTestId('join-card');
-    const mic = card.getByRole('button', { name: 'Mute microphone' });
-    const cam = card.getByRole('button', { name: 'Turn camera on' });
-    const talk = card.getByRole('radiogroup', { name: 'Talk mode' });
-    expect(card.getByText('How do you want to talk?')).toBeTruthy();
-    expect(mic.compareDocumentPosition(talk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(cam.compareDocumentPosition(talk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(el.textContent).toContain(VOICE_NOTICE);
-    expect(el.textContent).toContain('Your camera is seen only by people in this gawk room.');
-    expect(card.getByRole('button', { name: 'Join voice' })).toBeTruthy();
-    expect(card.getByRole('button', { name: 'Listen only' })).toBeTruthy();
+    hears([]);
+    const panel = open();
+    expect(screen.queryByTestId('voice-panel')).toBeNull();
+    expect(panel.queryByRole('heading', { name: 'Voice' })).toBeNull();
+    expect(panel.queryByRole('button', { name: 'Leave voice' })).toBeNull();
+    expect(panel.queryByRole('button', { name: /Mute microphone|Deafen/ })).toBeNull();
+    expect(panel.queryByRole('radiogroup', { name: 'Talk mode' })).toBeNull();
+    expect(screen.queryByTestId('voice-audio')).toBeNull();
+    expect(screen.getByTestId('room-panel').textContent).not.toContain('Mumble channel');
   });
 
-  it('the camera toggle is off the first time: no camera is opened, and joining starts none', async () => {
+  it('still marks who is in voice and who speaks, on the one list of people', async () => {
     const room = await join();
-    const card = openCard();
-    expect(card.getByRole('button', { name: 'Turn camera on' }).getAttribute('aria-pressed')).toBe('false');
-    expect(cams).toHaveLength(0);
-    expect(screen.queryByTestId('join-preview')).toBeNull();
-    fireEvent.click(card.getByRole('button', { name: 'Join voice' }));
-    await connect(room);
-    expect(room.sent).not.toContain('cameraStart');
-    expect(cams).toHaveLength(0);
-    expect(localStorage.getItem('gawk:camera-on')).toBe('0');
-  });
-
-  it('with the toggle on, the preview is the local camera, and the camera starts after the voice session connects', async () => {
-    const room = await join();
-    const card = openCard();
-    await act(async () => fireEvent.click(card.getByRole('button', { name: 'Turn camera on' })));
-    await waitFor(() => expect(screen.getByTestId('join-preview')).toBeTruthy());
-    expect(cams).toHaveLength(1);
-    // A preview publishes nothing and asks the room for nothing.
-    expect(room.sent).not.toContain('cameraStart');
-    await act(async () => fireEvent.click(card.getByRole('button', { name: 'Join voice' })));
-    expect(localStorage.getItem('gawk:camera-on')).toBe('1');
-    // The preview's camera is released; nothing is sent before voice is up.
-    await waitFor(() => expect(cams[0].stopped).toBe(1));
-    expect(room.sent).not.toContain('cameraStart');
-    await connect(room);
-    await waitFor(() => expect(room.sent).toContain('cameraStart'));
-    expect(cams).toHaveLength(2);
-    expect(screen.getByTestId('camera-button').getAttribute('aria-pressed')).toBe('true');
-  });
-
-  it('afterwards the toggle starts as it was at the last join on this device', async () => {
-    localStorage.setItem('gawk:camera-on', '1');
-    await join();
-    const card = openCard();
-    expect(card.getByRole('button', { name: 'Turn camera off' }).getAttribute('aria-pressed')).toBe('true');
-    await waitFor(() => expect(cams).toHaveLength(1));
-    // Closing the card releases the preview's camera.
-    fireEvent.click(screen.getByRole('button', { name: 'Close panel' }));
-    await waitFor(() => expect(cams[0].stopped).toBe(1));
-  });
-
-  it('a join that never connects starts no camera', async () => {
-    localStorage.setItem('gawk:camera-on', '1');
-    const room = await join();
-    const card = openCard();
-    await act(async () => fireEvent.click(card.getByRole('button', { name: 'Listen only' })));
-    await waitFor(() => expect(room.sent).toContain('voiceJoin'));
-    act(() => useVoiceStore.getState().set({ phase: 'failed' }));
-    act(() => useVoiceStore.getState().set({ phase: 'connected' }));
-    await flush();
-    expect(room.sent).not.toContain('cameraStart');
-  });
-
-  it('the talk mode chosen on the card is not asked for again after the join', async () => {
-    const room = await join();
-    const card = openCard();
-    fireEvent.click(card.getByRole('radio', { name: 'Push to talk' }));
-    fireEvent.click(card.getByRole('button', { name: 'Join voice' }));
-    await connect(room);
-    expect(useVoiceStore.getState().talkMode).toBe('ptt');
-    expect(screen.queryByTestId('voice-first-join')).toBeNull();
-    expect(localStorage.getItem('gawk:voice-talk-chosen')).toBe('1');
-  });
-
-  it('a camera that will not open says why on the card', async () => {
-    h.camera.fail = 'denied';
-    localStorage.setItem('gawk:camera-on', '1');
-    await join();
-    openCard();
-    await waitFor(() =>
-      expect(screen.getByTestId('join-card').textContent).toContain(
-        'Couldn’t use the camera. Allow camera access for this site in your browser, then try again.',
-      ),
+    act(() =>
+      room.cbs.onEvent({
+        ...VOICE_ROSTER,
+        seq: 4,
+        voiceRoster: VOICE_ROSTER.voiceRoster.map((e) => (e.session === 13 ? { ...e, flags: 1 } : e)),
+      }),
     );
+    hears([11]);
+    const panel = open();
+    expect(panel.getByRole('heading', { name: 'People · 6 · 4 in voice' })).toBeTruthy();
+    const rows = panel.getAllByTestId('voice-row');
+    expect(rows).toHaveLength(4);
+    expect(rows[0].dataset.speaking).toBe('true');
+    expect(rows[0].textContent).toContain('Aino');
+    expect(within(rows[1]).getByLabelText('Muted')).toBeTruthy();
+    expect(rows[3].textContent).toContain('Mumble');
+    // The people not in voice keep their plain rows.
+    // (Each starts with the avatar's initial.)
+    expect(panel.getAllByTestId('person-row').map((r) => r.textContent)).toEqual(['MMika', 'EElli', 'OOtso']);
+    // A click on someone in voice is still their volume.
+    fireEvent.click(panel.getByRole('button', { name: 'Aino: volume' }));
+    expect(panel.getByRole('slider', { name: 'Volume of Aino' })).toBeTruthy();
+  });
+
+  it('has no kind line under a name, and keeps the You chip and Edit name on your row', async () => {
+    await join();
+    hears([]);
+    const panel = open();
+    const el = screen.getByTestId('room-panel');
+    expect(el.querySelector('[class*="kind"]')).toBeNull();
+    for (const word of ['viewer', 'streamer', 'native', 'streaming']) {
+      for (const row of [...panel.getAllByTestId('voice-row'), ...panel.getAllByTestId('person-row')]) {
+        expect(row.textContent).not.toContain(word);
+      }
+    }
+    const mine = panel.getAllByTestId('voice-row').find((r) => r.textContent?.includes('Sami'))!;
+    expect(mine.textContent).toContain('You');
+    fireEvent.click(within(mine).getByRole('button', { name: 'Edit name' }));
+    expect(panel.getByRole('textbox', { name: 'New name' })).toBeTruthy();
+  });
+
+  it('has the Streaming section only while something is attached', async () => {
+    const room = await join({ state: { attachments: [] }, cameras: [[1], []] });
+    const panel = open();
+    expect(panel.queryByRole('heading', { name: /^Streaming/ })).toBeNull();
+    expect(panel.queryByText('Nobody is streaming yet.')).toBeNull();
+    act(() => room.cbs.onState(callState({ seq: 4 })));
+    expect(panel.getByRole('heading', { name: 'Streaming · 3' })).toBeTruthy();
+    expect(panel.getAllByTestId('stream-row')).toHaveLength(3);
+  });
+
+  it('has no "Start streaming here" and no "…or in the desktop app", where a room without cameras has both', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',
+    );
+    const room = await join({ state: { attachments: [] }, cameras: [[1], []] });
+    const panel = open();
+    expect(panel.queryByRole('button', { name: 'Start streaming here' })).toBeNull();
+    expect(panel.queryByRole('link', { name: /desktop app/ })).toBeNull();
+    // The same room without the capability: today's panel.
+    act(() => room.cbs.onState(callState({ caps: ROOM_CAP_VOICE, attachments: [], seq: 5 })));
+    expect(panel.getByRole('button', { name: 'Start streaming here' })).toBeTruthy();
+    expect(panel.getByRole('link', { name: /desktop app/ })).toBeTruthy();
+    expect(screen.getByTestId('voice-panel')).toBeTruthy();
+    expect(panel.getByRole('heading', { name: 'Streaming · 0' })).toBeTruthy();
+    expect(screen.getByTestId('room-panel').querySelector('[class*="kind"]')).not.toBeNull();
+  });
+
+  it('keeps End room for the creator, behind its confirm', async () => {
+    await join({ state: { flags: ROOM_STATE_FLAG_DYNAMIC | ROOM_STATE_FLAG_ATTACH_OK | ROOM_STATE_FLAG_CREATOR } });
+    const panel = open();
+    fireEvent.click(panel.getByRole('button', { name: 'End room…' }));
+    expect(panel.getByRole('button', { name: 'End room' })).toBeTruthy();
+  });
+
+  it('the header has People and no Voice button, which had the Voice section to open', async () => {
+    const room = await join();
+    const header = within(screen.getByTestId('room-header'));
+    expect(header.queryByRole('button', { name: /^(Voice|In voice)/ })).toBeNull();
+    expect(header.getByRole('button', { name: 'People and chat' })).toBeTruthy();
+    act(() => room.cbs.onState(callState({ caps: ROOM_CAP_VOICE, seq: 5 })));
+    expect(header.getByRole('button', { name: /^(Voice|In voice)/ })).toBeTruthy();
+  });
+});
+
+describe('the Microphone popover holds what only the Voice section had (docs/95 D15)', () => {
+  const openPopover = () => {
+    fireEvent.click(within(callBar()).getByRole('button', { name: 'Microphone settings' }));
+    return within(screen.getByRole('dialog', { name: 'Microphone' }));
+  };
+
+  it('talk mode, threshold, noise suppression, Hear yourself, and Reset to defaults', async () => {
+    localStorage.setItem('gawk:voice-noise', 'off');
+    await join();
+    hears([]);
+    act(() => useVoiceStore.getState().set({ hearSelf: true }));
+    const pop = openPopover();
+    expect(pop.getByRole('radiogroup', { name: 'Talk mode' })).toBeTruthy();
+    expect(pop.getByRole('slider')).toBeTruthy();
+    expect(pop.getByRole('radio', { name: 'RNNoise' })).toBeTruthy();
+    expect(pop.getByRole('checkbox', { name: 'Hear yourself' })).toBeTruthy();
+    expect(pop.queryByRole('button', { name: 'Voice panel' })).toBeNull();
+    fireEvent.click(pop.getByRole('button', { name: 'Reset to defaults' }));
+    expect(useVoiceStore.getState().hearSelf).toBe(false);
+  });
+
+  it('in push to talk it has the key to hold, which only the panel had', async () => {
+    await join();
+    hears([]);
+    act(() => useVoiceStore.getState().set({ talkMode: 'ptt' }));
+    const pop = openPopover();
+    expect(pop.getByRole('button', { name: 'Change the push-to-talk key' })).toBeTruthy();
   });
 });
 
@@ -1630,17 +2302,31 @@ describe('at phone width', () => {
     once();
   });
 
-  // Mobile review F10: with your camera on and no one talking, the bubble is
-  // your own picture, as FaceTime and Meet keep a self-view; a speaker takes
-  // the bubble while they talk.
-  it('the stream page shows your own camera in the bubble while no one speaks', async () => {
+  // docs/95 D9 (replacing mobile review F10's fallback): was "the stream
+  // page shows your own camera in the bubble while no one speaks". Your own
+  // circle is what shows you yourself now; the floating bubble is only ever
+  // whoever is talking.
+  it('the speaker’s bubble never falls back to you: your own circle is there instead, on both pages', async () => {
     await join({ cameras: [[4]] });
-    const bubble = screen.getByTestId('phone-speaker');
-    expect(faceKeys(bubble)).toEqual(['p4']);
-    expect(bubble.dataset.self).toBe('true');
+    expect(screen.queryByTestId('phone-speaker')).toBeNull();
+    expect(faceKeys(self())).toEqual(['p4']);
+    expect(self().dataset.phone).toBe('true');
+    expect(self().style.getPropertyValue('--bubble')).toBe('60px');
+    expect(faceOf('p4', self())!.dataset.video).toBe('true');
+    // Talking yourself does not put you in the speaker's bubble either.
+    hears([], true);
+    expect(screen.queryByTestId('phone-speaker')).toBeNull();
+    expect(faceOf('p4', self())!.dataset.speaking).toBe('true');
     hears([11]);
     expect(faceKeys(screen.getByTestId('phone-speaker'))).toEqual(['p1']);
-    expect(screen.getByTestId('phone-speaker').dataset.self).toBe('false');
+    expect(faceKeys(self())).toEqual(['p4']);
+    fireEvent.click(tab('People'));
+    expect(faceKeys(self())).toEqual(['p4']);
+    expect(faceKeys(screen.getByTestId('phone-people'))).not.toContain('p4');
+    // Above the bottom sheet while it is open, as the bar is.
+    expect(self().dataset.raised).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+    expect(self().dataset.raised).toBe('true');
   });
 
   // Mobile review F10: the people page's tiles grow into the free height,
@@ -1661,9 +2347,10 @@ describe('at phone width', () => {
     expect(root().dataset.phonePage).toBe('people');
     expect(tab('People').getAttribute('aria-selected')).toBe('true');
     const page = screen.getByTestId('phone-people');
-    // Everyone on the stage is a tile, streamers included, under a screen icon.
-    expect(faceKeys(page)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'm20']);
-    expect(screen.getAllByTestId('face').every((f) => f.dataset.kind === 'tile')).toBe(true);
+    // Everyone else on the stage is a tile, streamers included, under a
+    // screen icon. You are not among them (docs/95 D9).
+    expect(faceKeys(page)).toEqual(['p1', 'p2', 'p3', 'p5', 'm20']);
+    expect(within(page).getAllByTestId('face').every((f) => f.dataset.kind === 'tile')).toBe(true);
     expect(within(faceOf('p2')!).getByLabelText('Streaming')).toBeTruthy();
     expect(within(faceOf('p1')!).queryByLabelText('Streaming')).toBeNull();
     once();
@@ -1719,7 +2406,7 @@ describe('at phone width', () => {
     await join({ state: { attachments: [] }, cameras: [[1], []] });
     expect(root().dataset.phonePage).toBe('people');
     expect(screen.queryByRole('tablist', { name: 'Pages' })).toBeNull();
-    expect(faceKeys(screen.getByTestId('phone-people'))).toEqual(['p1', 'p3', 'p4', 'm20']);
+    expect(faceKeys(screen.getByTestId('phone-people'))).toEqual(['p1', 'p3', 'm20']);
     expect(screen.queryByRole('button', { name: /^Focus / })).toBeNull();
     swipe(60, 320);
     expect(root().dataset.phonePage).toBe('people');
@@ -1739,11 +2426,13 @@ describe('at phone width', () => {
       await flush();
       const page = screen.getByTestId('phone-people');
       expect(page.querySelectorAll('[data-testid="face"][data-video="true"]')).toHaveLength(4);
-      expect(faceKeys(page)).toEqual(['p1', 'p2', 'p3', 'p4', 'm20']);
+      // docs/95 D9: you are not on the page, so the limit's four are other
+      // people's cameras and "+N" does not count you.
+      expect(faceKeys(page)).toEqual(['p1', 'p2', 'p3', 'p5', 'm20']);
       const more = screen.getByTestId('face-more');
-      expect(more.textContent).toBe('EO+2');
-      expect(more.getAttribute('aria-label')).toBe('2 more people: open People');
-      expect(liveFaces()).toHaveLength(3); // p4 is you: the local track
+      expect(more.textContent).toBe('O+1');
+      expect(more.getAttribute('aria-label')).toBe('1 more person: open People');
+      expect(liveFaces()).toHaveLength(4); // your own circle is the local track
       // Otso speaks: his camera comes first, and the last one in makes room.
       act(() =>
         room.cbs.onEvent({
@@ -1780,22 +2469,30 @@ describe('at phone width', () => {
       expect(band.dataset.raised).toBe('true');
     });
 
+    // docs/95 D10: Leave is in the bar, so the fullest bar every phone holds
+    // is the microphone, Camera and its caret, Share screen, Deafen, Leave.
+    // Switch camera, which was the sixth, is drawn only where a seventh
+    // fits; it is in the Camera popover on every phone.
     it('every control is a 44 px target, and the fullest bar fits the narrowest phone', async () => {
       h.camera.facing = 'user';
+      vi.stubGlobal('innerWidth', NARROWEST_PHONE_PX);
       await join();
       hears([]);
       await act(async () => fireEvent.click(screen.getByTestId('camera-button')));
-      await waitFor(() => expect(screen.getByTestId('switch-camera')).toBeTruthy());
+      await waitFor(() => expect(screen.getByTestId('camera-button').getAttribute('aria-pressed')).toBe('true'));
       const controls = within(callBar()).getAllByRole('button');
       expect(controls.map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())).toEqual([
         'Mute microphone',
         'Turn camera off',
         'Camera settings',
-        'Switch camera',
         'Share screen',
         'Deafen',
+        'Leave',
       ]);
       expect(controls.length).toBeLessThanOrEqual(PHONE_BAR_MAX_CONTROLS);
+      // Switch camera is one tap further, in the Camera popover.
+      fireEvent.click(within(callBar()).getByRole('button', { name: 'Camera settings' }));
+      expect(within(screen.getByTestId('camera-popover')).getByRole('button', { name: 'Switch camera' })).toBeTruthy();
       expect(callBar().style.getPropertyValue('--touch-target')).toBe('44px');
       expect(screen.getByTestId('page-dots').style.getPropertyValue('--touch-target')).toBe('44px');
       expect(phoneBarWidthPx(PHONE_BAR_MAX_CONTROLS)).toBeLessThanOrEqual(NARROWEST_PHONE_PX - 2 * BAR_MARGIN_PX);
@@ -1813,6 +2510,48 @@ describe('at phone width', () => {
       expect(rule('.pageTab')).toContain('min-width: var(--touch-target, 44px)');
       expect(rule('.pageTab')).toContain('min-height: var(--touch-target, 44px)');
       expect(rule('.phoneBack')).toContain('min-height: var(--touch-target, 44px)');
+    });
+
+    it('a phone wide enough for a seventh control has Switch camera in the bar', async () => {
+      h.camera.facing = 'user';
+      vi.stubGlobal('innerWidth', 390);
+      await join();
+      hears([]);
+      await act(async () => fireEvent.click(screen.getByTestId('camera-button')));
+      await waitFor(() => expect(screen.getByTestId('switch-camera')).toBeTruthy());
+      expect(within(callBar()).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())).toEqual([
+        'Mute microphone',
+        'Turn camera off',
+        'Camera settings',
+        'Switch camera',
+        'Share screen',
+        'Deafen',
+        'Leave',
+      ]);
+      expect(phoneBarWidthPx(PHONE_BAR_MAX_CONTROLS + 1)).toBeLessThanOrEqual(390 - 2 * BAR_MARGIN_PX);
+    });
+
+    // docs/95 D15: the panel's Voice section, where a phone's microphone
+    // settings were, is gone in a room with cameras; the bar has no room for
+    // the caret, so ⋮ opens the same popover.
+    it('the microphone’s settings open from ⋮, the bar having no room for their caret', async () => {
+      await join();
+      hears([]);
+      expect(within(callBar()).queryByRole('button', { name: 'Microphone settings' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Microphone settings…' }));
+      const pop = screen.getByRole('dialog', { name: 'Microphone' });
+      expect(callBar().contains(pop)).toBe(true);
+      expect(within(pop).getByRole('radiogroup', { name: 'Talk mode' })).toBeTruthy();
+    });
+
+    it('the footer has no Leave and no layout segment; the bar’s Leave is the way out', async () => {
+      await join();
+      const footer = within(screen.getByTestId('room-footer'));
+      expect(footer.queryByRole('button', { name: 'Leave' })).toBeNull();
+      expect(footer.queryByRole('radiogroup')).toBeNull();
+      fireEvent.click(within(callBar()).getByRole('button', { name: 'Leave' }));
+      expect(window.location.hash).toBe('#/');
     });
 
     it('in push to talk the hold button is the microphone', async () => {

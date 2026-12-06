@@ -308,3 +308,25 @@ export function callErrorCard(kind: RoomFailureKind, secretSent: boolean): Card 
       return errorCard(kind);
   }
 }
+
+// ---- R91 calls: the stage, the bar and the footer (docs/95 §5.5 to §5.7) ---
+
+// With two or more screens on the stage, the footer's two-way switch (D8):
+// every screen side by side, or one of them big.
+export const SCREENS_LABEL = 'Screens';
+export const ALL_SCREENS_LABEL = 'All screens';
+export const ONE_BIG_LABEL = 'One big';
+
+// The call bar's Share screen is a split button (OD10, D11): its arrow's
+// name, and the two ways it offers. The desktop one opens the app and stays
+// in the call.
+export const MORE_SHARE_LABEL = 'More ways to share';
+export const SHARE_FROM_BROWSER_LABEL = 'Share from this browser';
+export const SHARE_FROM_DESKTOP_LABEL = 'Share from the desktop app';
+
+// The call bar's exit (OD11). The footer's own, in every other room, says
+// the same.
+export const LEAVE_LABEL = 'Leave';
+
+// A phone's ⋮ in a call: its bar has no room for the microphone's caret.
+export const MIC_SETTINGS_MENU_LABEL = 'Microphone settings…';

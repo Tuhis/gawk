@@ -62,33 +62,34 @@ export function PageDots({ page, onPage, raised }: { page: PhonePage; onPage: (p
   );
 }
 
-// The stream page's one floating face: the current speaker, bottom right of
-// the stream. Everyone else is one swipe away.
+// The stream page's one floating face: whoever is talking, bottom right of
+// the stream, above your own circle (SelfFace.tsx). Nobody talking, nobody
+// here: your own circle is what shows you yourself (docs/95 D9). Everyone
+// else is one swipe away.
 export function PhoneSpeaker({
   face,
   video,
   hasMenu,
   onMenu,
   raised,
-  self = false,
+  liftPx = 0,
 }: {
   face: ColumnFace;
   video: boolean;
   hasMenu: boolean;
   onMenu: FaceMenuOpener;
   raised: boolean;
-  // Your own camera, shown while no one speaks (mobile review F10).
-  self?: boolean;
+  // As your own circle under it: up by the stack above the call bar.
+  liftPx?: number;
 }) {
   return (
     <div
       className={styles.phoneSpeaker}
       data-testid="phone-speaker"
-      data-self={self ? 'true' : 'false'}
       data-raised={raised ? 'true' : 'false'}
-      style={{ '--bubble': `${PHONE_BUBBLE_PX}px`, '--speaker-bubble': `${PHONE_BUBBLE_PX}px` } as CSSProperties}
+      style={{ '--bubble': `${PHONE_BUBBLE_PX}px`, '--self-lift': `${liftPx}px` } as CSSProperties}
     >
-      <Face person={face.person} kind="bubble" speaking={!self} screen={face.screen} video={video} onMenu={hasMenu ? onMenu : undefined} />
+      <Face person={face.person} kind="bubble" speaking screen={face.screen} video={video} onMenu={hasMenu ? onMenu : undefined} />
     </div>
   );
 }
@@ -114,7 +115,7 @@ interface PeoplePageProps {
   tileHeightPx?: number;
 }
 
-// The people page: everyone on the stage as a tile, two to a row.
+// The people page: everyone else on the stage as a tile, two to a row.
 export function PhonePeoplePage({
   visible,
   hidden,

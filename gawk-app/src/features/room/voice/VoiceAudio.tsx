@@ -14,6 +14,7 @@ import type { VoiceMeter } from './voiceController';
 import {
   NOISE_MODE_LABEL,
   PTT_NO_THRESHOLD,
+  RESET_AUDIO_LABEL,
   SPEECH_THRESHOLD_HELP,
   THRESHOLD_HELP,
   noiseCostText,
@@ -199,7 +200,7 @@ export function AudioSettings({ actions }: { actions: VoiceActions }) {
         {ptt ? <p className={styles.audioNote}>{PTT_NO_THRESHOLD}</p> : <ThresholdControl actions={actions} live={open} />}
         <HearSelf actions={actions} />
         <button type="button" className={`${styles.linkBtn} ${styles.audioReset}`} onClick={actions.resetAudio}>
-          Reset to defaults
+          {RESET_AUDIO_LABEL}
         </button>
       </div>
     </details>

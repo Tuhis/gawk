@@ -334,7 +334,7 @@ Where the code is more exact than the paragraph above:
 - Tiles shape: `inset: 0`, 2 px gap, no radius; a name chip in the bottom
   row sits above the bar.
 - `data-large` and `--speaker-bubble` are removed; `focusBubbleSizes`
-  returns one size.
+  became `focusBubbleSize`, which returns one size.
 - `effectiveMode` in a room with cameras: `focus` with fewer than two
   shown streams, else the stored call choice (`gawk:call-screens`, `all`
   or `one`).

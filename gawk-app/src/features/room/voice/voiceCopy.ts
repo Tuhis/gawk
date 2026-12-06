@@ -115,3 +115,8 @@ export const VOICE_PRIVATE_NOTICE = 'Only people in this call can hear you.';
 export function callVoiceNotice(isPrivate: boolean): string {
   return isPrivate ? VOICE_PRIVATE_NOTICE : VOICE_NOTICE;
 }
+
+// The audio settings' way back: in the voice panel's Audio section, and in a
+// call's Microphone popover (docs/95 D15: that room's panel has no Voice
+// section, so the popover holds what only the section had).
+export const RESET_AUDIO_LABEL = 'Reset to defaults';

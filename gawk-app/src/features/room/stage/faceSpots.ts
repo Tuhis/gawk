@@ -142,19 +142,20 @@ export function resolveSpots<K>(
 export interface FocusGeometry {
   // Where a face may be: clear of the header and footer bands and the sides.
   area: Rect;
-  // What one placed face takes: the speaker's size whoever it is, so a face
-  // that starts speaking never pushes its neighbours, and its name chip.
+  // What one placed face takes: a bubble and its name chip.
   box: { w: number; h: number };
   // The column of faces that were not dragged, and the thumbnails.
   column: Rect | null;
   thumbs: Rect | null;
+  // Your own circle in the bottom-right corner (docs/95 D9): no face is
+  // placed on it.
+  self: Rect | null;
 }
 
 export interface FocusInput {
   width: number;
   height: number;
   bubble: number;
-  speaker: number;
   side: 'left' | 'right';
   // Places in the column (its "+N" included), and thumbnails beside the stream.
   columnPlaces: number;
@@ -164,6 +165,9 @@ export interface FocusInput {
   topBand: number;
   bottomBand: number;
   columnGap: number;
+  // Your own circle: its size, and how far its box stands off the stage's
+  // right and bottom edges. Absent where there is none.
+  self?: { size: number; right: number; bottom: number };
 }
 
 export function focusGeometry(g: FocusInput): FocusGeometry {
@@ -173,26 +177,33 @@ export function focusGeometry(g: FocusInput): FocusGeometry {
     w: Math.max(0, g.width - 2 * COLUMN_SIDE_PX),
     h: Math.max(0, g.height - g.topBand - g.bottomBand),
   };
-  const box = { w: g.speaker, h: g.speaker + NAME_CHIP_PX };
+  const box = { w: g.bubble, h: g.bubble + NAME_CHIP_PX };
   let column: Rect | null = null;
   if (g.columnPlaces > 0) {
-    // As the stylesheet draws it: centred on the stage's height, one place
-    // the speaker's.
-    const h = g.columnPlaces * g.bubble + (g.columnPlaces - 1) * g.columnGap + (g.speaker - g.bubble) + NAME_CHIP_PX;
-    const x = g.side === 'left' ? COLUMN_SIDE_PX : g.width - COLUMN_SIDE_PX - g.speaker;
-    column = { x, y: (g.height - h) / 2, w: g.speaker, h };
+    // As the stylesheet draws it: centred on the stage's height, every
+    // place one size (docs/95 D9).
+    const h = g.columnPlaces * g.bubble + (g.columnPlaces - 1) * g.columnGap + NAME_CHIP_PX;
+    const x = g.side === 'left' ? COLUMN_SIDE_PX : g.width - COLUMN_SIDE_PX - g.bubble;
+    column = { x, y: (g.height - h) / 2, w: g.bubble, h };
   }
   let thumbs: Rect | null = null;
   if (g.thumbs > 0) {
     const x = g.side === 'left' ? g.width - STRIP_SIDE_PX - g.thumbWidth : STRIP_SIDE_PX;
     thumbs = { x, y: STRIP_TOP_PX, w: g.thumbWidth, h: g.thumbs * g.thumbHeight + (g.thumbs - 1) * STRIP_GAP_PX };
   }
-  return { area, box, column, thumbs };
+  const self: Rect | null = g.self
+    ? {
+        x: g.width - g.self.right - g.self.size,
+        y: g.height - g.self.bottom - g.self.size,
+        w: g.self.size,
+        h: g.self.size + NAME_CHIP_PX,
+      }
+    : null;
+  return { area, box, column, thumbs, self };
 }
 
 // The column's places, top to bottom, for faces of these sizes: centred on
-// the stage's height, each as wide as the speaker's bubble so a face that
-// grows stays centred on the same line.
+// the stage's height.
 export function columnSlots(sizes: readonly number[], x: number, width: number, stageHeight: number, gap: number): Rect[] {
   const total = sizes.reduce((a, b) => a + b, 0) + Math.max(0, sizes.length - 1) * gap;
   let y = (stageHeight - total) / 2;

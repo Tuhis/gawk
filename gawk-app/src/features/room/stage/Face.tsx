@@ -26,8 +26,6 @@ interface Props {
   // From the local detection (voice/speaking.ts): a ring on a bubble, an
   // outline on a tile.
   speaking: boolean;
-  // Focus only: the current speaker's bubble is the large one.
-  large?: boolean;
   // A streamer standing beside their stream: a screen icon on the name.
   screen?: boolean;
   // Whether their camera may play here at all.
@@ -37,12 +35,19 @@ interface Props {
   // included, so a keyboard user reaches every face's menu the same way.
   onMenu?: FaceMenuOpener;
   style?: CSSProperties;
+  // The stage's bottom edge is this tile's: its name chip steps clear of the
+  // footer and the call bar (stage.module.css).
+  edgeBottom?: boolean;
+  // Your own circle (SelfFace.tsx): the chip reads "You" instead of the
+  // name, and the microphone mark is this browser's own state, not the
+  // roster's word on it.
+  self?: { micOff: boolean };
 }
 
-export function Face({ person, kind, speaking, large = false, screen = false, video, onMenu, style }: Props) {
+export function Face({ person, kind, speaking, screen = false, video, onMenu, style, edgeBottom = false, self }: Props) {
   const facesOff = useRoomCameraContext()?.facesOff ?? false;
   const plays = person.camera && video && !facesOff && person.participantId !== null;
-  const muted = person.voice?.muted ?? false;
+  const muted = self ? self.micOff : (person.voice?.muted ?? false);
 
   const openAt = (e: MouseEvent<HTMLElement>) => {
     if (!onMenu) return;
@@ -75,7 +80,7 @@ export function Face({ person, kind, speaking, large = false, screen = false, vi
       data-person={person.key}
       data-kind={kind}
       data-speaking={speaking ? 'true' : 'false'}
-      data-large={large ? 'true' : undefined}
+      data-edge-bottom={edgeBottom ? 'true' : undefined}
       data-video={plays ? 'true' : 'false'}
       onContextMenu={onMenu ? openAt : undefined}
     >
@@ -95,14 +100,17 @@ export function Face({ person, kind, speaking, large = false, screen = false, vi
           {picture}
         </button>
       ) : (
-        <span className={styles.picture}>{picture}</span>
+        // Named where the chip does not say who it is (your own circle).
+        <span className={styles.picture} role={self ? 'img' : undefined} aria-label={self ? person.name : undefined}>
+          {picture}
+        </span>
       )}
       {kind !== 'corner' && (
         <span className={styles.name} data-speaking={speaking ? 'true' : 'false'}>
           {screen && <ScreenIcon aria-hidden="false" aria-label="Streaming" />}
           {muted && <MicOffIcon aria-hidden="false" aria-label="Muted" />}
-          <span className={styles.nameText}>{person.name}</span>
-          {person.you && <YouChip />}
+          {!self && <span className={styles.nameText}>{person.name}</span>}
+          {(self || person.you) && <YouChip />}
           {person.mumble && <span className={voiceStyles.mumbleMark}>Mumble</span>}
         </span>
       )}

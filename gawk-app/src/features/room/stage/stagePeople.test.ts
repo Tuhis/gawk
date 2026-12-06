@@ -1,5 +1,7 @@
 // The call's layout model (R89, docs/93 §5.5): one test per row of the table
-// and per rule that is a matter of who goes where.
+// and per rule that is a matter of who goes where. Sami is you: since R91
+// (docs/95 D9) you are in `stagePeople` and in no placement, and no bubble
+// has a speaker's size.
 import { describe, expect, it } from 'vitest';
 import { ROOM_CLIENT_WEB_VIEWER, ROOM_VOICE_KIND_GAWK, ROOM_VOICE_KIND_MUMBLE, type RoomParticipant } from '../../../transport/wire';
 import {
@@ -8,18 +10,20 @@ import {
   COLUMN_GAP_PX,
   COLUMN_TOP_PX,
   GUTTER_PX,
+  PHONE_BAR_MAX_CONTROLS,
   PHONE_VISIBLE_FACES,
-  SPEAKER_BUBBLE_PX,
+  NARROWEST_PHONE_PX,
   THUMB_HEIGHT_PX,
   THUMB_WIDTH_PX,
   TILE_FACE_PX,
   TOUCH_TARGET_PX,
   CALL_BAR_FOOTER_MIN_PX,
+  CALL_BAR_FOOTER_SWITCH_MIN_PX,
   callBarLifted,
   cameraBudget,
   columnCapacity,
-  focusBubbleSizes,
-  GUTTER_BUBBLE_SIZES,
+  focusBubbleSize,
+  phoneBarFits,
   tileFaceCss,
   tileFacePx,
   currentSpeaker,
@@ -128,14 +132,48 @@ describe('where each face goes (§5.5)', () => {
   it('no stream: everyone on the stage is a tile, nobody rides anything', () => {
     const nobody = stagePeople(input({ owners: [], attachmentIds: [] }));
     const placed = placeFaces(nobody, { layout: 'tiles', shownIds: [], focusedId: null, docked: false });
-    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Joonas', 'Sami', 'Elli', 'Vera']);
+    // docs/95 D9: everyone but you. The full list still has you.
+    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Joonas', 'Elli', 'Vera']);
+    expect(nobody.map((p) => p.name)).toContain('Sami');
     expect(placed.column.every((f) => !f.screen)).toBe(true);
     expect(placed.onStream.size).toBe(0);
   });
 
+  // docs/95 D9: you are the corner circle, in every layout.
+  it('you are in no placement: not in the column, and not on your own stream’s tile', () => {
+    // You stream AAAAAA with your camera on, and are in voice.
+    const mine = stagePeople(
+      input({
+        cameras: [
+          { participantId: 4, broadcastId: 'CAM004', live: true },
+          { participantId: 5, broadcastId: 'CAM005', live: true },
+        ],
+        owners: [
+          { broadcastId: 'AAAAAA', participantId: 4 },
+          { broadcastId: 'CCCCCC', participantId: 5 },
+        ],
+      }),
+    );
+    expect(mine.find((p) => p.you)).toMatchObject({ name: 'Sami', camera: true, streamIds: ['AAAAAA'] });
+    for (const layout of ['tiles', 'focus', 'all', 'aside'] as const) {
+      for (const docked of [false, true]) {
+        for (const focusedId of [null, 'AAAAAA', 'CCCCCC']) {
+          const shownIds = layout === 'tiles' || layout === 'aside' ? [] : ALL;
+          const placed = placeFaces(mine, { layout, shownIds, focusedId, docked });
+          expect(placed.column.some((f) => f.person.you)).toBe(false);
+          expect([...placed.onStream.values()].some((p) => p.you)).toBe(false);
+          expect(placed.onStream.has('AAAAAA')).toBe(false);
+        }
+      }
+    }
+    // Everyone else is placed as before.
+    const all = placeFaces(mine, { layout: 'all', shownIds: ALL, focusedId: null, docked: false });
+    expect(all.onStream.get('CCCCCC')!.name).toBe('Elli');
+  });
+
   it('Focus: the left column holds the focused stream’s owner with a screen icon and everyone not streaming', () => {
     const placed = placeFaces(people(), { layout: 'focus', shownIds: ALL, focusedId: 'AAAAAA', docked: false });
-    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Sami', 'Vera']);
+    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Vera']);
     expect(placed.column.find((f) => f.person.name === 'Mika')!.screen).toBe(true);
     expect(placed.column.filter((f) => f.screen)).toHaveLength(1);
   });
@@ -148,7 +186,7 @@ describe('where each face goes (§5.5)', () => {
 
   it('Grid and Fit: each streamer’s face sits on their own tile, everyone else in the gutter', () => {
     const placed = placeFaces(people(), { layout: 'all', shownIds: ALL, focusedId: 'AAAAAA', docked: false });
-    expect(names(placed.column)).toEqual(['Aino', 'Sami', 'Vera']);
+    expect(names(placed.column)).toEqual(['Aino', 'Vera']);
     expect(placed.column.every((f) => !f.screen)).toBe(true);
     expect([...placed.onStream].map(([id, p]) => [id, p.name])).toEqual([
       ['AAAAAA', 'Mika'],
@@ -160,7 +198,7 @@ describe('where each face goes (§5.5)', () => {
     const placed = placeFaces(people(), { layout: 'all', shownIds: ALL, focusedId: null, docked: true });
     expect(placed.onStream.size).toBe(0);
     expect(placed.column.filter((f) => f.screen).map((f) => f.person.name)).toEqual(['Mika', 'Elli']);
-    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Sami', 'Elli', 'Vera']);
+    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Elli', 'Vera']);
   });
 
   it('docking does not touch Focus: its thumbnails keep their faces', () => {
@@ -195,7 +233,7 @@ describe('where each face goes (§5.5)', () => {
 
   it('a streamer whose stream is hidden stands in the column like anyone else', () => {
     const placed = placeFaces(people(), { layout: 'all', shownIds: ['BBBBBB', 'CCCCCC'], focusedId: null, docked: false });
-    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Sami', 'Vera']);
+    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Vera']);
     expect(placed.column.find((f) => f.person.name === 'Mika')!.screen).toBe(false);
   });
 
@@ -216,7 +254,7 @@ describe('where each face goes (§5.5)', () => {
 
   it('with streams in the room but none shown, everyone waits in the column', () => {
     const placed = placeFaces(people(), { layout: 'aside', shownIds: [], focusedId: null, docked: false });
-    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Joonas', 'Sami', 'Elli', 'Vera']);
+    expect(names(placed.column)).toEqual(['Aino', 'Mika', 'Joonas', 'Elli', 'Vera']);
     expect(placed.onStream.size).toBe(0);
   });
 
@@ -238,7 +276,7 @@ describe('where each face goes (§5.5)', () => {
 
 describe('the sizes §5.5 names', () => {
   it('are the ones in the design', () => {
-    expect([SPEAKER_BUBBLE_PX, BUBBLE_PX]).toEqual([136, 84]);
+    expect(BUBBLE_PX).toBe(84);
     expect([THUMB_WIDTH_PX, THUMB_HEIGHT_PX]).toEqual([216, 122]);
     expect(TILE_FACE_PX).toBe(72);
     expect(GUTTER_PX).toBe(170);
@@ -255,17 +293,29 @@ describe('the sizes §5.5 names', () => {
     expect(tileFaceCss()).toBe('clamp(72px, 20cqmin, 144px)');
   });
 
-  it('Focus’s bubbles grow a little with the stage: 84 to 112 px, the speaker’s 136 to 184 px', () => {
-    expect(focusBubbleSizes(0)).toEqual({ bubble: 84, speaker: 136 });
-    expect(focusBubbleSizes(800)).toEqual({ bubble: 84, speaker: 136 });
-    expect(focusBubbleSizes(1100)).toEqual({ bubble: 99, speaker: 165 });
-    expect(focusBubbleSizes(2160)).toEqual({ bubble: 112, speaker: 184 });
-    expect(GUTTER_BUBBLE_SIZES).toEqual({ bubble: 84, speaker: 136 });
+  // docs/95 D9 (revising docs/93 D27): was "…the speaker's 136 to 184 px".
+  // There is one size, whoever speaks.
+  it('Focus’s bubbles grow a little with the stage: 84 to 112 px, one size whoever speaks', () => {
+    expect(focusBubbleSize(0)).toBe(84);
+    expect(focusBubbleSize(800)).toBe(84);
+    expect(focusBubbleSize(1100)).toBe(99);
+    expect(focusBubbleSize(2160)).toBe(112);
   });
 
   it('a column of larger bubbles holds fewer', () => {
-    const big = focusBubbleSizes(2160);
-    expect(columnCapacity(2160, true, big)).toBeLessThan(columnCapacity(2160, true));
+    expect(columnCapacity(2160, focusBubbleSize(2160))).toBeLessThan(columnCapacity(2160));
+  });
+
+  // docs/95 D10: Leave joined the bar, so the six every phone holds are the
+  // microphone, Camera and its caret, Share screen, Deafen, Leave; Switch
+  // camera is a seventh where it fits.
+  it('a phone’s bar holds six controls on the narrowest phone, and a seventh from 368 px', () => {
+    expect(phoneBarFits(PHONE_BAR_MAX_CONTROLS, NARROWEST_PHONE_PX)).toBe(true);
+    expect(phoneBarFits(PHONE_BAR_MAX_CONTROLS + 1, NARROWEST_PHONE_PX)).toBe(false);
+    expect(phoneBarFits(PHONE_BAR_MAX_CONTROLS + 1, 367)).toBe(false);
+    expect(phoneBarFits(PHONE_BAR_MAX_CONTROLS + 1, 368)).toBe(true);
+    // Not measured yet: nothing is dropped.
+    expect(phoneBarFits(PHONE_BAR_MAX_CONTROLS + 1, 0)).toBe(true);
   });
 });
 
@@ -273,14 +323,16 @@ describe('overflow', () => {
   const faces = ['a', 'b', 'c', 'd', 'e', 'f'];
   const none = () => false;
 
-  it('a column holds what fits its height, one bubble larger in Focus', () => {
+  // docs/95 D9: was "…one bubble larger in Focus". Every place is one size
+  // in every layout, so the capacity no longer gives one up to the speaker.
+  it('a column holds what fits its height, every place one size', () => {
     const three = COLUMN_TOP_PX + COLUMN_BOTTOM_PX + 3 * BUBBLE_PX + 2 * COLUMN_GAP_PX;
-    expect(columnCapacity(three, false)).toBe(3);
-    expect(columnCapacity(three + BUBBLE_PX - 1, false)).toBe(3);
-    expect(columnCapacity(three, true)).toBe(2);
-    expect(columnCapacity(three + SPEAKER_BUBBLE_PX - BUBBLE_PX, true)).toBe(3);
-    expect(columnCapacity(10, false)).toBe(1);
-    expect(columnCapacity(0, true)).toBe(Number.POSITIVE_INFINITY);
+    expect(columnCapacity(three)).toBe(3);
+    expect(columnCapacity(three + BUBBLE_PX - 1)).toBe(3);
+    expect(columnCapacity(three + BUBBLE_PX + COLUMN_GAP_PX)).toBe(4);
+    expect(columnCapacity(three, 112)).toBe(2);
+    expect(columnCapacity(10)).toBe(1);
+    expect(columnCapacity(0)).toBe(Number.POSITIVE_INFINITY);
   });
 
   it('shows everyone when they fit', () => {
@@ -377,5 +429,16 @@ describe('callBarLifted', () => {
 
   it('is not lifted before the stage has been measured', () => {
     expect(callBarLifted(0)).toBe(false);
+    expect(callBarLifted(0, true)).toBe(false);
+  });
+
+  // R91 (docs/95 D8, D10): the two-way screens switch in the footer, beside
+  // a bar that Leave and the Share arrow made wider.
+  it('needs a wider footer where the footer also holds the screens switch', () => {
+    expect(CALL_BAR_FOOTER_SWITCH_MIN_PX).toBeGreaterThan(CALL_BAR_FOOTER_MIN_PX);
+    expect(callBarLifted(1280, true)).toBe(true);
+    expect(callBarLifted(CALL_BAR_FOOTER_SWITCH_MIN_PX - 1, true)).toBe(true);
+    expect(callBarLifted(CALL_BAR_FOOTER_SWITCH_MIN_PX, true)).toBe(false);
+    expect(callBarLifted(1280, false)).toBe(false);
   });
 });

@@ -263,6 +263,18 @@ describe('#/call mints a call (D2, D5)', () => {
     expect(screen.getByText(/Left room 5UP4XW/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Rejoin' }).getAttribute('href')).toBe('#/room/5UP4XW');
   });
+
+  // Found in CL4, fixed in CL7: the room's creator was offered no "start
+  // streaming" of any kind (a rule for a native app's "Open room view" tab),
+  // so the person who started a call could not share a screen in it.
+  it('the person who started the call has Share screen in the call bar, and Leave last', async () => {
+    const room = await startCall();
+    await answered(room);
+    const bar = within(screen.getByTestId('call-bar'));
+    expect(bar.getByRole('button', { name: 'Share screen' })).toBeTruthy();
+    const names = bar.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim());
+    expect(names[names.length - 1]).toBe('Leave');
+  });
 });
 
 describe('the publish secret (D3 b)', () => {

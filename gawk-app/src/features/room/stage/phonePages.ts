@@ -70,10 +70,9 @@ export interface PhoneCall {
   // one page there is has no indicator and nothing to swipe to.
   twoPages: boolean;
   setPage: (page: PhonePage) => void;
-  // The stream page's one floating bubble: the current speaker, or with no
-  // one speaking your own camera (mobile review F10).
+  // The stream page's one floating bubble: whoever is talking, or nobody.
+  // Never you: your own circle is always there (docs/95 D9).
   speaker: ColumnFace | null;
-  speakerIsSelf: boolean;
   // The people page's tile height (mobile review F10).
   tileHeightPx: number;
   // The people page's tiles and who is behind "+N"; null on the stream page.
@@ -95,19 +94,20 @@ interface Options {
 
 export function usePhoneCall({ phone, call, hasStreams, heightPx }: Options): PhoneCall {
   const [chosen, setPage] = useState<PhonePage>('stream');
-  const twoPages = phone && hasStreams && call.people.length > 0;
-  const page: PhonePage | null = !phone ? null : twoPages ? chosen : hasStreams || call.people.length === 0 ? 'stream' : 'people';
+  // The people page is the others': you are the corner circle on both pages.
+  const others = call.people.filter((p) => !p.you);
+  const twoPages = phone && hasStreams && others.length > 0;
+  const page: PhonePage | null = !phone ? null : twoPages ? chosen : hasStreams || others.length === 0 ? 'stream' : 'people';
 
   if (page === 'people') {
     const available = heightPx > 0 ? Math.max(1, heightPx - PHONE_PAGE_CHROME_PX) : 0;
     const capacity = phoneTileCapacity(available);
-    const people = phonePeople(call.people, capacity, PHONE_VISIBLE_FACES, call.isSpeaking);
+    const people = phonePeople(others, capacity, PHONE_VISIBLE_FACES, call.isSpeaking);
     return {
       page,
       twoPages,
       setPage,
       speaker: null,
-      speakerIsSelf: false,
       tileHeightPx: phoneTileHeight(available, people.visible.length + (people.hidden.length > 0 ? 1 : 0)),
       people,
       plays: (person) => people.video.has(person.key) && call.canPlay(person),
@@ -115,17 +115,13 @@ export function usePhoneCall({ phone, call, hasStreams, heightPx }: Options): Ph
   }
   // The stream page: the speaker's bubble first, then the thumbnails' faces,
   // as far as the limit goes.
-  const talking = page === 'stream' ? currentSpeaker(call.placement.column, (f) => call.isSpeaking(f.person)) : null;
-  // No one talking: your own camera, so you see what you send.
-  const self = page === 'stream' && talking === null ? (call.people.find((p) => p.you && p.camera) ?? null) : null;
-  const speaker: ColumnFace | null = talking ?? (self ? { person: self, screen: false } : null);
+  const speaker = page === 'stream' ? currentSpeaker(call.placement.column, (f) => call.isSpeaking(f.person)) : null;
   const budget = cameraBudget([...(speaker ? [speaker.person] : []), ...call.placement.onStream.values()], PHONE_VISIBLE_FACES);
   return {
     page,
     twoPages,
     setPage,
     speaker,
-    speakerIsSelf: talking === null && self !== null,
     tileHeightPx: PHONE_TILE_HEIGHT_PX,
     people: null,
     plays: (person) => budget.has(person.key) && call.canPlay(person),

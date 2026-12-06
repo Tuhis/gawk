@@ -7,11 +7,10 @@
 // In a room without cameras it returns nobody, and the room view draws
 // nothing of the call (OD16).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useRoomStore } from '../../../state/roomStore';
 import type { RoomState } from '../../../transport/wire';
-import type { CameraActions } from '../camera/RoomCamera';
-import { inVoice, useVoiceStore } from '../voice/voiceStore';
+import { useVoiceStore } from '../voice/voiceStore';
 import {
   loadFaceSpots,
   loadFacesDocked,
@@ -218,29 +217,4 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
     tileSpots,
     setSpot,
   };
-}
-
-// Joining voice with the join card's camera toggle on starts the camera once
-// the voice session has connected (docs/93 §5.6). Armed by the join; fired by
-// the voice store's own change to 'connected', never by a re-render; dropped
-// if the join fails or is left.
-export function useCameraAfterVoice(actions: CameraActions): () => void {
-  const armed = useRef(false);
-  // `actions` is the camera host's, stable for the life of the room view.
-  useEffect(
-    () =>
-      useVoiceStore.subscribe((s, prev) => {
-        if (!armed.current || s.phase === prev.phase) return;
-        if (s.phase === 'connected') {
-          armed.current = false;
-          actions.turnOn();
-        } else if (!inVoice(s.phase)) {
-          armed.current = false;
-        }
-      }),
-    [actions],
-  );
-  return useCallback(() => {
-    armed.current = true;
-  }, []);
 }

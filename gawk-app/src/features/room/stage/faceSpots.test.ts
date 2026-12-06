@@ -103,7 +103,6 @@ describe('Focus geometry', () => {
     width: 1200,
     height: 800,
     bubble: 84,
-    speaker: 136,
     side: 'left' as const,
     columnPlaces: 3,
     thumbs: 2,
@@ -118,18 +117,32 @@ describe('Focus geometry', () => {
     expect(focusGeometry(base).area).toEqual({ x: COLUMN_SIDE_PX, y: 72, w: 1200 - 2 * COLUMN_SIDE_PX, h: 800 - 72 - 96 });
   });
 
-  it('a placed face takes the speaker’s size whoever it is, and its name chip', () => {
-    expect(focusGeometry(base).box).toEqual({ w: 136, h: 136 + NAME_CHIP_PX });
+  // docs/95 D9 (revising docs/93 D28): was "…takes the speaker's size
+  // whoever it is". No face has a speaker's size any more.
+  it('a placed face takes a bubble and its name chip', () => {
+    expect(focusGeometry(base).box).toEqual({ w: 84, h: 84 + NAME_CHIP_PX });
   });
 
-  it('the column is on its side, centred, with room for the speaker; the thumbnails opposite', () => {
+  // docs/95 D9: was "…with room for the speaker".
+  it('the column is on its side, centred, every place one size; the thumbnails opposite', () => {
     const g = focusGeometry(base);
-    const h = 3 * 84 + 2 * 22 + (136 - 84) + NAME_CHIP_PX;
-    expect(g.column).toEqual({ x: COLUMN_SIDE_PX, y: (800 - h) / 2, w: 136, h });
+    const h = 3 * 84 + 2 * 22 + NAME_CHIP_PX;
+    expect(g.column).toEqual({ x: COLUMN_SIDE_PX, y: (800 - h) / 2, w: 84, h });
     expect(g.thumbs).toEqual({ x: 1200 - STRIP_SIDE_PX - 216, y: STRIP_TOP_PX, w: 216, h: 2 * 122 + 8 });
     const right = focusGeometry({ ...base, side: 'right' });
-    expect(right.column!.x).toBe(1200 - COLUMN_SIDE_PX - 136);
+    expect(right.column!.x).toBe(1200 - COLUMN_SIDE_PX - 84);
     expect(right.thumbs!.x).toBe(STRIP_SIDE_PX);
+  });
+
+  // docs/95 D9: your own circle is an obstacle in the bottom-right corner.
+  it('your own circle is an obstacle where it stands, and none where there is none', () => {
+    expect(focusGeometry(base).self).toBeNull();
+    const g = focusGeometry({ ...base, self: { size: 84, right: 16, bottom: 108 } });
+    expect(g.self).toEqual({ x: 1200 - 16 - 84, y: 800 - 108 - 84, w: 84, h: 84 + NAME_CHIP_PX });
+    // A face wanted in that corner takes the nearest free place instead.
+    const got = resolveSpots([{ key: 'a', spot: { x: 1, y: 1 } }], g.box, g.area, [g.self!]).get('a')!;
+    const apart = got.x + got.w + 8 <= g.self!.x || got.y + got.h + 8 <= g.self!.y;
+    expect(apart).toBe(true);
   });
 
   it('an empty column and no thumbnails are no obstacle', () => {
@@ -138,11 +151,12 @@ describe('Focus geometry', () => {
     expect(g.thumbs).toBeNull();
   });
 
-  it('the column’s places are centred on the stage, the speaker’s taller, all as wide as the speaker’s', () => {
-    expect(columnSlots([84, 136, 84], 24, 136, 800, 22)).toEqual([
-      { x: 24, y: (800 - 348) / 2, w: 136, h: 84 },
-      { x: 24, y: (800 - 348) / 2 + 106, w: 136, h: 136 },
-      { x: 24, y: (800 - 348) / 2 + 264, w: 136, h: 84 },
+  // docs/95 D9: was "…the speaker's taller, all as wide as the speaker's".
+  it('the column’s places are centred on the stage, one size each', () => {
+    expect(columnSlots([84, 84, 84], 24, 84, 800, 22)).toEqual([
+      { x: 24, y: (800 - 296) / 2, w: 84, h: 84 },
+      { x: 24, y: (800 - 296) / 2 + 106, w: 84, h: 84 },
+      { x: 24, y: (800 - 296) / 2 + 212, w: 84, h: 84 },
     ]);
   });
 });

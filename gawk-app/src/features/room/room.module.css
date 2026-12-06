@@ -1823,3 +1823,9 @@
   outline: 2px solid var(--accent);
   outline-offset: -4px;
 }
+
+/* R91 (docs/95 D8): among several screens in a room with cameras, a click on
+   one makes it the big one. */
+.tile[data-click-focus='true'] {
+  cursor: pointer;
+}

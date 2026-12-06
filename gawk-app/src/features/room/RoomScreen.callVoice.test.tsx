@@ -57,7 +57,10 @@ const h = vi.hoisted(() => {
 
   class FakeVoiceSession {
     opts: { helloFlags: number };
-    cb: { onState: (s: { flags: number; session: number; name: string }) => void };
+    cb: {
+      onState: (s: { flags: number; session: number; name: string }) => void;
+      onClosed: (info: { code: number | null; reason: string }) => void;
+    };
     closed = 0;
     controls: number[] = [];
     constructor(opts: { helloFlags: number }, cb: FakeVoiceSession['cb']) {
@@ -173,6 +176,7 @@ import {
   VOICE_HELLO_FLAG_SELF_MUTE,
   VOICE_STATE_FLAG_CONNECTED,
   type RoomState,
+  CLOSE_CODE_VOICE_REMOVED,
 } from '../../transport/wire';
 import { VOICE_ROSTER, callState, cameraRoster } from './stage/callTestKit';
 
@@ -303,7 +307,10 @@ describe('joining a call joins voice, listening (D6)', () => {
     expect(voiceJoins(room)).toBe(1);
   });
 
-  it('someone who joined voice themselves while it waited, and then left, is not put back', async () => {
+  // R91 CL8 (docs/95 OD9, D15): these two left voice with the People
+  // panel's Leave voice, which a room with cameras no longer has. Voice
+  // ends there only when it is taken away, so that is what they do now.
+  it('someone who joined voice themselves while it waited is not joined a second time', async () => {
     localStorage.setItem('gawk:nickname', 'Sami');
     render(<RoomScreen code="AB2CD3" />);
     await waitFor(() => expect(roomSessions).toHaveLength(1));
@@ -312,25 +319,22 @@ describe('joining a call joins voice, listening (D6)', () => {
     await flush();
     fireEvent.click(within(callBar()).getByRole('button', { name: 'Join voice' }));
     expect(voiceJoins(room)).toBe(1);
-    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Leave voice' }));
-    expect(useVoiceStore.getState().phase).toBe('idle');
     act(() => room.cbs.onEvent(VOICE_ROSTER));
     await flush();
     expect(voiceJoins(room)).toBe(1);
-    expect(useVoiceStore.getState().phase).toBe('idle');
   });
 
-  it('does not join again when the person left voice and another state arrives', async () => {
+  it('does not join again when the person was removed from voice and another state arrives', async () => {
     const room = await join();
-    await voiceUp(room);
-    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Leave voice' }));
-    expect(useVoiceStore.getState().phase).toBe('idle');
+    const session = await voiceUp(room);
+    act(() => session.cb.onClosed({ code: CLOSE_CODE_VOICE_REMOVED, reason: '' }));
+    expect(useVoiceStore.getState().phase).toBe('removed');
     act(() => room.cbs.onState(callState({ attachments: [], seq: 4 })));
     await flush();
     expect(voiceJoins(room)).toBe(1);
-    expect(useVoiceStore.getState().phase).toBe('idle');
+    expect(useVoiceStore.getState().phase).toBe('removed');
+    // The bar offers the way back.
+    expect(within(callBar()).getByRole('button', { name: 'Join voice' })).toBeTruthy();
   });
 
   it('never in a room without cameras', async () => {
@@ -364,7 +368,7 @@ describe('joining a call joins voice, listening (D6)', () => {
     expect(callBar().textContent).toContain('Voice…');
     expect(within(callBar()).queryByRole('button', { name: 'Unmute' })).toBeNull();
     await voiceUp(room);
-    expect(barButtons()).toEqual(['Unmute', 'Turn camera on', 'Camera settings', 'Share screen', 'Deafen']);
+    expect(barButtons()).toEqual(['Unmute', 'Turn camera on', 'Camera settings', 'Share screen', 'Deafen', 'Leave']);
     expect(within(callBar()).queryByRole('button', { name: 'Microphone settings' })).toBeNull();
   });
 
@@ -391,17 +395,18 @@ describe('joining a call joins voice, listening (D6)', () => {
     h.capture.supported = false;
     const room = await join();
     await voiceUp(room);
-    expect(barButtons()).toEqual(['Turn camera on', 'Camera settings', 'Share screen', 'Deafen']);
+    expect(barButtons()).toEqual(['Turn camera on', 'Camera settings', 'Share screen', 'Deafen', 'Leave']);
   });
 
-  it('with voice joined, the People panel’s Voice section shows its in-voice state, not the join card', async () => {
+  // R91 CL8 (docs/95 OD9, D15): was "the People panel's Voice section shows
+  // its in-voice state". A room with cameras has no Voice section.
+  it('with voice joined, the People panel has no Voice section and no Leave voice: voice is the bar’s', async () => {
     const room = await join();
     await voiceUp(room);
     fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
-    const section = within(screen.getByTestId('voice-panel'));
-    expect(section.getByRole('button', { name: 'Leave voice' })).toBeTruthy();
-    expect(section.getByText('Listening only — your microphone is off.')).toBeTruthy();
-    expect(screen.queryByTestId('join-card')).toBeNull();
+    expect(screen.getByTestId('room-panel')).toBeTruthy();
+    expect(screen.queryByTestId('voice-panel')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Leave voice' })).toBeNull();
   });
 });
 
@@ -426,6 +431,7 @@ describe('Unmute (D7)', () => {
       'Camera settings',
       'Share screen',
       'Deafen',
+      'Leave',
     ]);
   });
 

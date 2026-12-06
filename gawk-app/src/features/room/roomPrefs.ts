@@ -116,6 +116,21 @@ export function saveRoomAllMode(mode: RoomAllMode): void {
   writeStored(GRID_KEY, mode);
 }
 
+// R91 (docs/95 D8): in a room with cameras the stage arranges itself, and
+// the one thing left to choose, with two or more screens on it, is whether
+// they are all shown side by side or one of them is big. A room with
+// cameras neither reads nor writes the layout keys above.
+export type CallScreens = 'all' | 'one';
+const CALL_SCREENS_KEY = 'gawk:call-screens';
+
+export function loadCallScreens(): CallScreens {
+  return readStored(CALL_SCREENS_KEY) === 'one' ? 'one' : 'all';
+}
+
+export function saveCallScreens(choice: CallScreens): void {
+  writeStored(CALL_SCREENS_KEY, choice);
+}
+
 // None: no stream on the stage, in any room.
 export function loadVideosOff(): boolean {
   migrateHiddenMode();

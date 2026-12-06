@@ -6,6 +6,12 @@
 // One rule runs through all of it (D15): a face appears once. A streamer's
 // face rides on their own stream; everyone else on the stage is in the left
 // column.
+//
+// R91 (docs/95 D9) took two things out of it. You are never placed: not in
+// the tiles, not in the column, not on your own stream's tile. You are the
+// one circle in the bottom-right corner (SelfFace.tsx). And no face is drawn
+// larger for speaking: every bubble of a layout is one size, so nothing
+// moves when the speaker changes.
 
 import {
   ROOM_VOICE_KIND_GAWK,
@@ -19,9 +25,8 @@ import { mergeVoiceRoster, type VoiceRosterRow } from '../voice/voiceRoster';
 // ---- Sizes (docs/93 §5.5). One definition: the components hand these to the
 // stylesheet as custom properties, so no number is repeated in CSS. ----------
 
-// A bubble in the left column, and the current speaker's in Focus (D16).
+// A bubble in the left column. The speaker's is the same size (docs/95 D9).
 export const BUBBLE_PX = 84;
-export const SPEAKER_BUBBLE_PX = 136;
 // A streamer's face on their own tile (Grid, Fit) and on their thumbnail's
 // corner (Focus). On a tile it grows with the tile (D27): a share of the
 // tile's shorter side, never under the first number nor over the second.
@@ -30,11 +35,9 @@ export const TILE_FACE_MAX_PX = 144;
 export const TILE_FACE_SHARE = 0.2;
 export const THUMB_FACE_PX = 52;
 // Focus's bubbles grow a little with the stage's height (D27), from the
-// sizes above up to these.
+// size above up to this.
 export const BUBBLE_MAX_PX = 112;
-export const SPEAKER_BUBBLE_MAX_PX = 184;
 export const BUBBLE_SHARE = 0.09;
-export const SPEAKER_BUBBLE_SHARE = 0.15;
 // The gutter Grid and Fit reserve so no face covers a stream.
 export const GUTTER_PX = 170;
 // A Focus thumbnail.
@@ -45,6 +48,17 @@ export const COLUMN_GAP_PX = 22;
 // The header and footer bands a column stays clear of.
 export const COLUMN_TOP_PX = 72;
 export const COLUMN_BOTTOM_PX = 96;
+
+// Your own circle (docs/95 D9): this far off the stage's right edge, and its
+// name chip this far above the bottom band (the footer, or the lifted bar).
+export const SELF_SIDE_PX = 16;
+export const SELF_CHIP_CLEAR_PX = 12;
+
+// Your own circle's size: the column's bubble, a phone's own smaller one.
+// Never larger, whoever speaks.
+export function selfFaceSize(phone: boolean): number {
+  return phone ? PHONE_BUBBLE_PX : BUBBLE_PX;
+}
 
 // What a face on a tile measures, as CSS for the tile's own size (the tile is
 // a size container): the stylesheet resolves it, the drag measures it.
@@ -57,23 +71,13 @@ export function tileFacePx(widthPx: number, heightPx: number): number {
   return clampPx(Math.min(widthPx, heightPx) * TILE_FACE_SHARE, TILE_FACE_PX, TILE_FACE_MAX_PX);
 }
 
-export interface BubbleSizes {
-  bubble: number;
-  speaker: number;
-}
-
-// Focus's bubble and speaker sizes for a stage of that height. Unknown height
-// (0) gets the smallest.
-export function focusBubbleSizes(heightPx: number): BubbleSizes {
+// A Focus bubble's size for a stage of that height: one size, whoever speaks
+// (docs/95 D9). Unknown height (0) gets the smallest. The gutter beside
+// several screens keeps BUBBLE_PX: it is a fixed width.
+export function focusBubbleSize(heightPx: number): number {
   const h = heightPx > 0 ? heightPx : 0;
-  return {
-    bubble: clampPx(h * BUBBLE_SHARE, BUBBLE_PX, BUBBLE_MAX_PX),
-    speaker: clampPx(h * SPEAKER_BUBBLE_SHARE, SPEAKER_BUBBLE_PX, SPEAKER_BUBBLE_MAX_PX),
-  };
+  return clampPx(h * BUBBLE_SHARE, BUBBLE_PX, BUBBLE_MAX_PX);
 }
-
-// Grid and Fit's gutter keeps the design's sizes: it is a fixed width.
-export const GUTTER_BUBBLE_SIZES: BubbleSizes = { bubble: BUBBLE_PX, speaker: SPEAKER_BUBBLE_PX };
 
 function clampPx(v: number, min: number, max: number): number {
   return Math.round(Math.min(max, Math.max(min, v)));
@@ -96,22 +100,33 @@ export const PHONE_THUMB_FACE_PX = 34;
 // The thumb bar's target size (docs/82): every control of the phone's call
 // bar and its page indicator is at least this in both directions.
 export const TOUCH_TARGET_PX = 44;
-// The call bar's own box, and the most controls the phone's bar holds at
-// once: the microphone (or Hold to talk), Camera and its caret, Switch
-// camera, Share screen, Deafen. That many thumb-sized targets have to fit the
-// narrowest phone the app supports.
+// The call bar's own box, and the most controls the phone's bar holds on
+// every phone: the microphone (or Hold to talk), Camera and its caret, Share
+// screen, Deafen, Leave (docs/95 D10). That many thumb-sized targets have to
+// fit the narrowest phone the app supports. Switch camera is a seventh, in
+// the bar only where the window has the width for it (phoneBarFits); it is
+// in the Camera popover on every phone.
 export const BAR_GAP_PX = 4;
 export const BAR_PADDING_PX = 5;
 export const BAR_MARGIN_PX = 12;
 export const PHONE_BAR_MAX_CONTROLS = 6;
 export const NARROWEST_PHONE_PX = 320;
 
-// The call bar is centred in the footer where the stage is at least this
-// wide: below it the footer's own controls (the layout segment, What to
-// show, the volume) leave it no room, and it sits on the band above them.
+// The call bar is centred in the footer where the footer is at least this
+// wide: below it the footer's own controls (What to show, the quality, the
+// volume, the stats) leave it no room, and it sits on the band above them.
 // The room view measures the stage once and tells both the bar and the
 // stage, so what must clear the bar clears it where it is.
-export const CALL_BAR_FOOTER_MIN_PX = 1100;
+//
+// Measured in a browser (R91, 2026-12-06) with the bar at its widest, push
+// to talk: 526 px since Leave and the Share arrow joined it (docs/95 D10),
+// between a left group that ends 223 px in and a right group 294 px wide.
+// docs/93's 1100 was for a bar without them.
+export const CALL_BAR_FOOTER_MIN_PX = 1140;
+// …and this wide where the footer also holds the two-way screens switch
+// (docs/95 D8: two or more screens on the stage), which makes the left
+// group end 418 px in, as the layout segment did.
+export const CALL_BAR_FOOTER_SWITCH_MIN_PX = 1400;
 
 // A lifted bar stands this far off the bottom (the stylesheet's
 // .barBand[data-lifted]) and is this tall: its controls, its padding and its
@@ -123,13 +138,19 @@ export const CALL_BAR_HEIGHT_PX = TOUCH_TARGET_PX + 2 * BAR_PADDING_PX + 2;
 export const LIFTED_CHROME_BOTTOM = { rem: CALL_BAR_LIFT_REM + 0.25, px: CALL_BAR_HEIGHT_PX };
 
 // False until the stage has been measured.
-export function callBarLifted(stageWidthPx: number): boolean {
-  return stageWidthPx > 0 && stageWidthPx < CALL_BAR_FOOTER_MIN_PX;
+export function callBarLifted(footerWidthPx: number, withSwitch = false): boolean {
+  return footerWidthPx > 0 && footerWidthPx < (withSwitch ? CALL_BAR_FOOTER_SWITCH_MIN_PX : CALL_BAR_FOOTER_MIN_PX);
 }
 
 // How wide the phone's bar is with that many controls, its border included.
 export function phoneBarWidthPx(controls: number): number {
   return controls * TOUCH_TARGET_PX + Math.max(0, controls - 1) * BAR_GAP_PX + 2 * BAR_PADDING_PX + 2;
+}
+
+// Whether a window that wide holds a phone's bar of that many controls with
+// its margins. Unknown width (0, as in jsdom) holds it.
+export function phoneBarFits(controls: number, windowWidthPx: number): boolean {
+  return !(windowWidthPx > 0) || phoneBarWidthPx(controls) + 2 * BAR_MARGIN_PX <= windowWidthPx;
 }
 
 // ---- Who is on the stage (D14) ---------------------------------------------
@@ -252,9 +273,10 @@ export interface ColumnFace {
 }
 
 export interface FacePlacement {
-  // The left column (or, with no stream, the tiles), top to bottom.
+  // The left column (or, with no stream, the tiles), top to bottom. Never
+  // you (docs/95 D9).
   column: ColumnFace[];
-  // The face riding each shown stream, by broadcast ID.
+  // The face riding each shown stream, by broadcast ID. Never yours.
   onStream: Map<string, StagePerson>;
 }
 
@@ -264,6 +286,8 @@ export function placeFaces(people: readonly StagePerson[], opts: PlaceOptions): 
   const shown = new Set(opts.shownIds);
   const streamsOnStage = opts.layout === 'focus' || opts.layout === 'all';
   for (const person of people) {
+    // docs/95 D9: you are the corner circle, in every layout.
+    if (person.you) continue;
     // The stream this person's face belongs to: one of theirs that is on the
     // stage. The focused one first, so a streamer with two streams is drawn
     // where the eye is.
@@ -322,13 +346,12 @@ export function faceMenuHasParts(parts: FaceMenuParts): boolean {
 
 // ---- Overflow ---------------------------------------------------------------
 
-// How many bubbles a column of the given height holds. `enlarge`: Focus,
-// where one bubble may be the speaker's larger one. Unknown height (0, as in
-// jsdom) holds everyone.
-export function columnCapacity(heightPx: number, enlarge: boolean, sizes: BubbleSizes = GUTTER_BUBBLE_SIZES): number {
+// How many bubbles of that size a column of the given height holds. Unknown
+// height (0, as in jsdom) holds everyone.
+export function columnCapacity(heightPx: number, bubblePx: number = BUBBLE_PX): number {
   if (!(heightPx > 0)) return Number.POSITIVE_INFINITY;
-  const room = heightPx - COLUMN_TOP_PX - COLUMN_BOTTOM_PX - (enlarge ? sizes.speaker - sizes.bubble : 0);
-  return Math.max(1, Math.floor((room + COLUMN_GAP_PX) / (sizes.bubble + COLUMN_GAP_PX)));
+  const room = heightPx - COLUMN_TOP_PX - COLUMN_BOTTOM_PX;
+  return Math.max(1, Math.floor((room + COLUMN_GAP_PX) / (bubblePx + COLUMN_GAP_PX)));
 }
 
 // How many tiles the phone's people page holds at the given height.
@@ -404,8 +427,9 @@ export function cameraBudget(peopleByPriority: readonly StagePerson[], limit: nu
   return keys;
 }
 
-// The phone's people page: everyone on the stage as a tile, streamers
-// included (they carry a screen icon). People whose camera is past the limit
+// The phone's people page: everyone else on the stage as a tile (the caller
+// leaves you out, docs/95 D9), streamers included (they carry a screen
+// icon). People whose camera is past the limit
 // go behind "+N" first, then whoever the page has no room for.
 export function phonePeople(
   people: readonly StagePerson[],

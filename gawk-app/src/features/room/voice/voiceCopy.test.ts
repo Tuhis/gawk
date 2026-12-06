@@ -95,4 +95,11 @@ describe('call voice copy', () => {
     expect(callVoiceNotice(true)).toBe(VOICE_PRIVATE_NOTICE);
     expect(callVoiceNotice(false)).toBe(VOICE_NOTICE);
   });
+
+  // docs/95 D15: the call's Microphone popover holds the audio settings'
+  // way back, under the words the voice panel's Audio section uses.
+  it('Reset to defaults keeps its words', async () => {
+    const { RESET_AUDIO_LABEL } = await import('./voiceCopy');
+    expect(RESET_AUDIO_LABEL).toBe('Reset to defaults');
+  });
 });

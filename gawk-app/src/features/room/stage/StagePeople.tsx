@@ -22,9 +22,7 @@ import {
   COLUMN_TOP_PX,
   THUMB_HEIGHT_PX,
   THUMB_WIDTH_PX,
-  currentSpeaker,
   splitOverflow,
-  type BubbleSizes,
   type ColumnFace,
   type StagePerson,
 } from './stagePeople';
@@ -44,7 +42,7 @@ function reducedMotion(): boolean {
 // Tiles ⇄ bubbles, animated: each person's element is moved from where it
 // was to where the new shape puts it (first-last-invert-play). Under
 // prefers-reduced-motion the change is instant. Every other change of the
-// list (someone joins, a speaker grows) is left to the stylesheet.
+// list (someone joins) is left to the stylesheet.
 function useShapeChange(ref: RefObject<HTMLElement | null>, shape: PeopleShape): void {
   const before = useRef<{ shape: PeopleShape; rects: Map<string, DOMRect> }>({ shape, rects: new Map() });
   // After every render: the positions have to be the ones just before the
@@ -78,16 +76,19 @@ function useShapeChange(ref: RefObject<HTMLElement | null>, shape: PeopleShape):
 interface Props {
   faces: ColumnFace[];
   shape: PeopleShape;
-  // Focus: the speaker's bubble is the large one, and every bubble can be
-  // dragged anywhere on the stage.
+  // Focus: every bubble can be dragged anywhere on the stage.
   focus: boolean;
   side: FacesSide;
   // A side panel holds the right-hand column; the stage gave it the room.
   panel: boolean;
   // How many places the column has (stagePeople.ts' columnCapacity).
   capacity: number;
-  // The bubbles' sizes: Focus's grow with the stage (D27).
-  sizes: BubbleSizes;
+  // A bubble's size: Focus's grows with the stage (D27). One size, whoever
+  // speaks (docs/95 D9).
+  bubblePx: number;
+  // Your own circle in the corner (SelfFace.tsx), which no dragged face is
+  // placed on: its size and how far it stands off the right and the bottom.
+  self?: { size: number; right: number; bottom: number };
   // Focus: where dragged faces sit (by nickname, in the order placed), the
   // thumbnails beside the stream and the bottom band the call bar may lift.
   spots: readonly NamedSpot[];
@@ -131,7 +132,8 @@ export function StagePeople({
   side,
   panel,
   capacity,
-  sizes,
+  bubblePx,
+  self,
   spots,
   thumbs,
   bottomBand,
@@ -168,8 +170,7 @@ export function StagePeople({
       focusGeometry({
         width: size.width,
         height: size.height,
-        bubble: sizes.bubble,
-        speaker: sizes.speaker,
+        bubble: bubblePx,
         side,
         columnPlaces: places,
         thumbs,
@@ -178,8 +179,11 @@ export function StagePeople({
         topBand: COLUMN_TOP_PX,
         bottomBand,
         columnGap: COLUMN_GAP_PX,
+        self,
       }),
-    [size.width, size.height, sizes.bubble, sizes.speaker, side, places, thumbs, bottomBand],
+    // `self` is rebuilt every render; its content is the three numbers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [size.width, size.height, bubblePx, side, places, thumbs, bottomBand, self?.size, self?.right, self?.bottom],
   );
   const spotsKey = wanted.map((s) => `${s.name}:${s.x}:${s.y}`).join('|');
   const resolved = useMemo(
@@ -188,7 +192,7 @@ export function StagePeople({
         wanted.map((s) => ({ key: s.name, spot: s })),
         geometry.box,
         geometry.area,
-        [geometry.column, geometry.thumbs].filter((r): r is Rect => r !== null),
+        [geometry.column, geometry.thumbs, geometry.self].filter((r): r is Rect => r !== null),
       ),
     // wanted is rebuilt every render; its content is spotsKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -204,20 +208,24 @@ export function StagePeople({
     else homeless.push(f);
   }
   const { visible, hidden } = homeless.length > 0 ? splitOverflow([...inColumn, ...homeless], capacity, speaks) : firstSplit;
-  const speaker = free ? currentSpeaker([...placed.map((p) => p.face), ...visible], speaks) : null;
-  const cols = Math.max(1, Math.ceil(Math.sqrt(visible.length + (hidden.length > 0 ? 1 : 0))));
+  const cells = visible.length + (hidden.length > 0 ? 1 : 0);
+  const cols = Math.max(1, Math.ceil(Math.sqrt(cells)));
+  // Tiles: the first cell of the bottom row. From there on a tile's name
+  // chip steps clear of the footer and the call bar.
+  const bottomRowFrom = (Math.ceil(cells / cols) - 1) * cols;
   // Focus: the column's places, by who is in each (the "+N" last).
   const slots = new Map<string, Rect>();
   if (free) {
     const order = [...visible.map((f) => f.person.key), ...(hidden.length > 0 ? [MORE] : [])];
-    const heights = order.map((k) => (k === speaker?.person.key ? sizes.speaker : sizes.bubble));
-    const x = side === 'left' ? COLUMN_SIDE_PX : size.width - COLUMN_SIDE_PX - sizes.speaker;
-    columnSlots(heights, x, sizes.speaker, size.height, COLUMN_GAP_PX).forEach((r, i) => slots.set(order[i], r));
+    // docs/95 D9: every place is one size, so nothing moves when the
+    // speaker changes.
+    const heights = order.map(() => bubblePx);
+    const x = side === 'left' ? COLUMN_SIDE_PX : size.width - COLUMN_SIDE_PX - bubblePx;
+    columnSlots(heights, x, bubblePx, size.height, COLUMN_GAP_PX).forEach((r, i) => slots.set(order[i], r));
   }
 
-  // A face let go: its box's top left, from the centre of what was dragged
-  // (a column bubble is smaller than a placed face's box), relative to the
-  // stage, snapped into the area.
+  // A face let go: its box's top left, from the centre of what was dragged,
+  // relative to the stage, snapped into the area.
   const dropAt = (person: StagePerson) => (box: DropBox) => {
     const root = rootRef.current?.getBoundingClientRect();
     const cx = box.left + box.width / 2 - (root?.left ?? 0);
@@ -225,13 +233,13 @@ export function StagePeople({
     onSpot(person, snapSpot(cx - geometry.box.w / 2, cy - geometry.box.w / 2, geometry.box, geometry.area));
   };
 
-  const face = ({ person, screen }: ColumnFace) => (
+  const face = ({ person, screen }: ColumnFace, edgeBottom = false) => (
     <Face
       key={person.key}
       person={person}
       kind={bubbles ? 'bubble' : 'tile'}
       speaking={isSpeaking(person)}
-      large={speaker?.person.key === person.key}
+      edgeBottom={edgeBottom}
       screen={screen}
       video={canPlay(person)}
       onMenu={hasMenu(person) ? onMenu : undefined}
@@ -250,8 +258,7 @@ export function StagePeople({
       data-panel={panel ? 'true' : 'false'}
       style={
         {
-          '--bubble': `${sizes.bubble}px`,
-          '--speaker-bubble': `${sizes.speaker}px`,
+          '--bubble': `${bubblePx}px`,
           '--column-gap': `${COLUMN_GAP_PX}px`,
           '--cols': cols,
         } as CSSProperties
@@ -261,9 +268,9 @@ export function StagePeople({
         {[
           // One array, so a face moving between the column and its own spot
           // keeps its element (keys are per array).
-          ...visible.map((f) => (
+          ...visible.map((f, i) => (
             <DragFace key={f.person.key} enabled={free} onDrop={dropAt(f.person)} box={free ? slots.get(f.person.key) : undefined}>
-              {face(f)}
+              {face(f, !bubbles && i >= bottomRowFrom)}
             </DragFace>
           )),
           ...placed.map(({ face: f, box }) => (

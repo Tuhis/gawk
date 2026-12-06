@@ -26,7 +26,7 @@ import { CloseIcon, HeadphonesIcon, HeadphonesOffIcon, MicIcon, MicOffIcon } fro
 import { VolumeControl } from '../../../ui/VolumeControl';
 import { useRoomStore } from '../../../state/roomStore';
 import type { RoomParticipant, RoomState } from '../../../transport/wire';
-import { inVoice, useVoiceStore, type VoiceStoreState } from './voiceStore';
+import { inVoice, micOff, useVoiceStore, type VoiceStoreState } from './voiceStore';
 import { mergeVoiceRoster, type VoiceRosterRow } from './voiceRoster';
 import {
   MAX_SPEAKER_VOLUME,
@@ -44,6 +44,7 @@ import { AudioSettings, HearSelf, NoiseControl, ThresholdControl } from './Voice
 import {
   FIRST_JOIN_TITLE,
   PTT_NO_THRESHOLD,
+  RESET_AUDIO_LABEL,
   VAD_EXPLAIN,
   VOICE_HINT,
   VOICE_NOTICE,
@@ -160,10 +161,6 @@ export function HoldToTalk({
 function micLabel(s: VoiceStoreState): string {
   const forced = s.serverMuted || s.suppressed || s.serverDeafened;
   return forced ? (serverStateNote(s) ?? 'Muted') : s.selfMuted ? 'Unmute microphone' : 'Mute microphone';
-}
-
-function micOff(s: VoiceStoreState): boolean {
-  return s.selfMuted || s.selfDeafened || s.serverMuted || s.suppressed || s.serverDeafened;
 }
 
 export function MicToggle({ actions, s, className }: { actions: VoiceActions; s: VoiceStoreState; className?: string }) {
@@ -457,17 +454,13 @@ function FirstJoinCard({ actions, s, onDone }: { actions: VoiceActions; s: Voice
 
 interface VoiceSectionProps {
   actions: VoiceActions;
-  // R89 (docs/93 D19): in a room with cameras, the join card (JoinCard.tsx)
-  // takes the place of the plain join row while this browser is not in voice.
-  // It is handed what to call once the talk mode was chosen on it, so the
-  // section does not ask again after the join.
-  joinCard?: (onTalkModeChosen: () => void) => ReactNode;
 }
 
 // Voice in the room panel (P4; R81's own panel before): join or listen, then
 // the mic, deafen, Leave voice, the talk mode and Audio. The people in voice
-// are in the panel's list of people (VoicePeople), not here.
-export function VoiceSection({ actions, joinCard }: VoiceSectionProps) {
+// are in the panel's list of people (VoicePeople), not here. Rooms without
+// cameras only: a room with cameras has the call bar instead (docs/95 D15).
+export function VoiceSection({ actions }: VoiceSectionProps) {
   const s = useVoiceStore();
   const roster = useRoomStore((st) => st.voiceRoster);
   const available = useRoomStore((st) => st.voiceAvailable);
@@ -475,9 +468,7 @@ export function VoiceSection({ actions, joinCard }: VoiceSectionProps) {
   const [canSpeak] = useState(voiceCaptureSupported);
   const [chosen, setChosen] = useState(loadTalkModeChosen);
   const serverNote = connected ? serverStateNote(s) : null;
-  // Not in a room with cameras (the join card marks one): a call starts on
-  // Voice activity and its Microphone popover has the switch (docs/95 §5.4).
-  const firstJoin = inVoice(s.phase) && !s.listenOnly && !chosen && !joinCard;
+  const firstJoin = inVoice(s.phase) && !s.listenOnly && !chosen;
 
   const body = (
     <>
@@ -490,23 +481,17 @@ export function VoiceSection({ actions, joinCard }: VoiceSectionProps) {
           )}
           {!available && roster !== null && <p className={styles.status}>{VOICE_ROOM_UNAVAILABLE}</p>}
           {!canSpeak && <p className={styles.status}>This browser can only listen.</p>}
-          {joinCard ? (
-            joinCard(() => setChosen(true))
-          ) : (
-            <>
-              <div className={styles.joinRow}>
-                {canSpeak && (
-                  <Button className={styles.joinBtn} onClick={() => actions.join(false)} disabled={!available}>
-                    <MicIcon /> Join voice
-                  </Button>
-                )}
-                <Button variant="secondary" onClick={() => actions.join(true)} disabled={!available}>
-                  <HeadphonesIcon /> {canSpeak ? 'Listen only' : 'Join listen-only'}
-                </Button>
-              </div>
-              <p className={styles.noticeLine}>{VOICE_NOTICE}</p>
-            </>
-          )}
+          <div className={styles.joinRow}>
+            {canSpeak && (
+              <Button className={styles.joinBtn} onClick={() => actions.join(false)} disabled={!available}>
+                <MicIcon /> Join voice
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => actions.join(true)} disabled={!available}>
+              <HeadphonesIcon /> {canSpeak ? 'Listen only' : 'Join listen-only'}
+            </Button>
+          </div>
+          <p className={styles.noticeLine}>{VOICE_NOTICE}</p>
         </>
       )}
 
@@ -689,22 +674,26 @@ export function VoiceInvite({
 
 // ---- The dock and its Microphone popover -------------------------------------
 
-// `call` (R91, docs/95 D14): in a room with cameras the popover has no
-// Voice panel link and ends with who can hear: the private line once the
+// `call` (R91, docs/95 D14, D15): in a room with cameras the popover has no
+// Voice panel link, because that room's People panel has no Voice section.
+// So it also holds what only the section had, the push-to-talk key and
+// Reset to defaults, and ends with who can hear: the private line once the
 // relay said the channel is locked, the Mumble notice otherwise.
 export function MicPopover({
   actions,
   onOpenPanel,
   call = false,
+  className,
 }: {
   actions: VoiceActions;
   onOpenPanel: () => void;
   call?: boolean;
+  className?: string;
 }) {
   const s = useVoiceStore();
   const isPrivate = useRoomStore((st) => st.voicePrivate);
   return (
-    <div className={styles.popover} role="dialog" aria-label="Microphone" data-testid="voice-mic-popover">
+    <div className={[styles.popover, className].filter(Boolean).join(' ')} role="dialog" aria-label="Microphone" data-testid="voice-mic-popover">
       <strong className={styles.popoverTitle}>Microphone</strong>
       <TalkModeSwitch actions={actions} s={s} />
       {s.talkMode === 'vad' ? (
@@ -712,10 +701,15 @@ export function MicPopover({
       ) : (
         <p className={styles.audioNote}>{PTT_NO_THRESHOLD}</p>
       )}
+      {call && s.talkMode === 'ptt' && <PttKeyPicker actions={actions} pttKey={s.pttKey} />}
       <NoiseControl actions={actions} />
       <div className={styles.popoverFoot}>
         <HearSelf actions={actions} />
-        {!call && (
+        {call ? (
+          <button type="button" className={styles.linkBtn} onClick={actions.resetAudio}>
+            {RESET_AUDIO_LABEL}
+          </button>
+        ) : (
           <button type="button" className={styles.linkBtn} onClick={onOpenPanel}>
             Voice panel
           </button>
