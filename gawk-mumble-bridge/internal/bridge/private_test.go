@@ -280,6 +280,62 @@ func TestPrivateKeepsAChannelSomeoneGotIntoFirst(t *testing.T) {
 	}
 }
 
+// Ice mode's roster has no listeners (murmur's Ice users carry none), so a
+// private room's voice session reports them on its own link, from its own
+// Mumble connection: the whole set each time it changes (docs/95 OD14).
+func TestPrivateSessionReportsOutsideListeners(t *testing.T) {
+	tb, fr, m, _ := iceStack(t, withToken)
+	askPrivate(t, fr)
+	listener, inside := fakeDial(t, m, "listener"), fakeDial(t, m, "inside")
+	tb.onTempCreated(func(ch uint32) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := listener.Listen(ctx, ch); err != nil {
+			t.Errorf("the listener: %v", err)
+		}
+		if err := inside.JoinChannel(ctx, ch); err != nil {
+			t.Errorf("the one inside: %v", err)
+		}
+	})
+	b := joinVoice(t, tb, "call-a", "alice", 0)
+	rs := fr.nextLink(t)
+	if j := rs.next(t, voice.TypeJoined); !j.Private {
+		t.Fatalf("joined %+v", j)
+	}
+	b.waitState(connected)
+	ls := rs.next(t, voice.TypeListeners)
+	if len(ls.Users) != 1 || ls.Users[0].Name != "listener" || ls.Users[0].Session != listener.Session() {
+		t.Fatalf("listeners %+v, want the listener alone (not the one inside)", ls.Users)
+	}
+	m.Kick(listener.Session(), "", false)
+	if ls := rs.next(t, voice.TypeListeners); len(ls.Users) != 0 {
+		t.Fatalf("listeners after the listener left %+v", ls.Users)
+	}
+}
+
+// A room that did not ask sends no Listeners at all.
+func TestNonPrivateSessionReportsNoListeners(t *testing.T) {
+	tb, fr, m, _ := iceStack(t, withToken)
+	b := joinVoice(t, tb, "room-a", "alice", 0)
+	rs := fr.nextLink(t)
+	rs.next(t, voice.TypeJoined)
+	st := b.waitState(connected)
+	u, _ := m.UserByName("alice [web]")
+	listener := fakeDial(t, m, "listener")
+	if err := listener.Listen(context.Background(), u.Channel); err != nil {
+		t.Fatal(err)
+	}
+	// A mute makes the session send a State after the listener appeared.
+	m.SetMute(st.Session, true)
+	rs.next(t, voice.TypeState)
+	_ = b.sess.CloseWithError(0, "")
+	for _, msg := range rs.waitClosed(t) {
+		if msg.Type == voice.TypeListeners {
+			t.Fatalf("a room that did not ask reported listeners: %+v", msg)
+		}
+	}
+}
+
 // A room that did not ask for a private channel keeps R79's roster: a
 // listener from another channel is not in it.
 func TestNonPrivateRosterLeavesListenersOut(t *testing.T) {

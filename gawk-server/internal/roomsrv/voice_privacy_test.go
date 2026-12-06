@@ -367,3 +367,92 @@ func TestVoicePrivacyStaysFalseWithABridgeThatNeverAnswers(t *testing.T) {
 		t.Fatalf("stats row = %+v", row)
 	}
 }
+
+// A voice session's Mumble connection sees who listens to the channel from
+// outside it; in Ice mode the observer's roster cannot (docs/95 OD14). The
+// room's roster names them, once each, for as long as a session that
+// reported them is there, and only in a room that asked for a private
+// channel.
+func TestVoiceRosterNamesTheListenersSessionsReport(t *testing.T) {
+	f := privacyFixture(t, nil)
+	res := f.mintCall(t, callAddrA)
+	v := f.observe(t, res.Code, false)
+	a, ac, _ := f.creatorJoin(t, res, wire.RoomCapVoice)
+	b, bc := f.joinVoice(t, res.Code, "bob", true)
+	bc.nextState(t)
+	va, _ := f.registerVoice(t, res.Code, a, ac)
+	vb, _ := f.registerVoice(t, res.Code, b, bc)
+	va.Joined(11, "alice [web]", true)
+	vb.Joined(12, "bob [web]", true)
+	f.reg.ApplyVoiceRoster(res.Code, v.ID, voice.Message{Type: voice.TypeRoster, Available: true, Users: []voice.User{
+		{Session: 11, Name: "alice [web]"}, {Session: 12, Name: "bob [web]"}, {Session: 30, Name: "inside"}}})
+	names := func() []string {
+		t.Helper()
+		settle(t, a, ac)
+		ev := rosterNow(t, f, res.Code)
+		var out []string
+		for _, e := range ev.VoiceRoster {
+			out = append(out, e.Name)
+			if (e.Name == "lurker" || e.Name == "inside") && e.Kind != wire.RoomVoiceKindMumble {
+				t.Fatalf("%s is not a Mumble user: %+v", e.Name, e)
+			}
+		}
+		return out
+	}
+	eq := func(what string, want ...string) {
+		t.Helper()
+		got := names()
+		if len(got) != len(want) {
+			t.Fatalf("%s: roster %v, want %v", what, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("%s: roster %v, want %v", what, got, want)
+			}
+		}
+	}
+	eq("before", "alice [web]", "bob [web]", "inside")
+	lurker := []voice.User{{Session: 40, Name: "lurker", Flags: wire.RoomVoiceUserSelfMute}}
+	va.Listeners(lurker)
+	eq("one session reports", "alice [web]", "bob [web]", "inside", "lurker")
+	// Both sessions see the same listener; someone in the channel who
+	// also shows up as a listener is listed once.
+	vb.Listeners(append([]voice.User{{Session: 30, Name: "inside"}}, lurker...))
+	eq("both report", "alice [web]", "bob [web]", "inside", "lurker")
+	va.Left()
+	// The observer has not reported alice gone yet; the listener is
+	// still bob's to report.
+	eq("the first reporter left", "alice [web]", "bob [web]", "inside", "lurker")
+	vb.Listeners(nil)
+	eq("the listener stopped", "alice [web]", "bob [web]", "inside")
+}
+
+func TestVoiceRosterIgnoresListenersInARoomThatDidNotAsk(t *testing.T) {
+	f := privacyFixture(t, nil)
+	if err := f.reg.UpsertStatic(StaticRoom{Code: "friends", Cameras: true, Mumble: &rooms.MumbleIntegration{Temporary: true}}); err != nil {
+		t.Fatal(err)
+	}
+	v := f.observe(t, "friends", false)
+	p, c, _ := f.joinCaps(t, "friends", "alice", wire.RoomCapVoice|wire.RoomCapCamera, Grants{AttachOK: true})
+	vs, _ := f.registerVoice(t, "friends", p, c)
+	vs.Joined(11, "alice [web]", false)
+	f.reg.ApplyVoiceRoster("friends", v.ID, voice.Message{Type: voice.TypeRoster, Available: true, Users: []voice.User{{Session: 11, Name: "alice [web]"}}})
+	vs.Listeners([]voice.User{{Session: 40, Name: "lurker"}})
+	settle(t, p, c)
+	if ev := rosterNow(t, f, "friends"); len(ev.VoiceRoster) != 1 {
+		t.Fatalf("roster %+v", ev.VoiceRoster)
+	}
+}
+
+// rosterNow is the voice roster the room would send at this moment.
+func rosterNow(t *testing.T, f *fixture, code string) wire.RoomEvent {
+	t.Helper()
+	f.reg.mu.Lock()
+	defer f.reg.mu.Unlock()
+	norm, _ := rooms.NormalizeCode(code)
+	rm := f.reg.rooms[norm]
+	if rm == nil {
+		t.Fatalf("no room %q", code)
+	}
+	return f.reg.voiceRosterEventLocked(rm, 0)
+}

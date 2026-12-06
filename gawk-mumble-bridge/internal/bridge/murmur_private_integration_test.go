@@ -264,7 +264,9 @@ func TestMurmurPrivateStrangerBeforeTheLockStays(t *testing.T) {
 				if want := r.mode == "observer"; first.Private != want {
 					t.Fatalf("the first roster's private is %v, want %v", first.Private, want)
 				}
-				_, j, st := r.join(pod, code, uniq("a"))
+				b := joinVoice(t, pod, code, uniq("a"), 0)
+				rl := r.fr.nextLink(t)
+				j, st := rl.next(t, voice.TypeJoined), b.waitState(connected)
 				if !j.Private {
 					t.Fatalf("joined %+v, want private", j)
 				}
@@ -289,6 +291,13 @@ func TestMurmurPrivateStrangerBeforeTheLockStays(t *testing.T) {
 					m := ol.waitRoster(t, func(m voice.Message) bool { return rosterHas(m, name) && rosterHas(m, st.Name) })
 					if want := r.mode == "observer"; m.Private != want {
 						t.Fatalf("roster private %v, want %v", m.Private, want)
+					}
+				}
+				// A listener reaches the relay on the session's own link,
+				// in both modes: Ice mode's only source for one.
+				if how == "listening" {
+					if ls := rl.next(t, voice.TypeListeners); len(ls.Users) != 1 || ls.Users[0].Name != name {
+						t.Fatalf("the session's listeners %+v, want %s", ls.Users, name)
 					}
 				}
 				late := r.stranger()

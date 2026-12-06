@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -540,6 +541,7 @@ func (vs *voiceSession) statePump(c *mumble.Client, l *link, name string, channe
 	var sentBrowser uint8 = 0xff
 	wname := wire.TruncateVoiceName(name)
 	lock, reentered := vs.lockAsked(), false
+	var sentListeners []voice.User
 	// Murmur reuses a removed temporary channel's ID for the next one, so
 	// the ID being there does not mean the channel is: mumble.Channel's
 	// Instance does.
@@ -576,12 +578,38 @@ func (vs *voiceSession) statePump(c *mumble.Client, l *link, name string, channe
 				sentRoom = rf
 			}
 		}
+		// A private room's outside listeners (docs/95 OD14): they hear the
+		// room and are in no channel roster, and in Ice mode this
+		// connection is the only one that sees them.
+		if lock && connected {
+			if ls := outsideListeners(c, channel); !slices.Equal(ls, sentListeners) {
+				if l.send(voice.Message{Type: voice.TypeListeners, Users: ls}) == nil {
+					sentListeners = ls
+				}
+			}
+		}
 		select {
 		case <-ch:
 		case <-vs.ending:
 			return
 		}
 	}
+}
+
+// outsideListeners is the users listening to channel without being in it,
+// by session.
+func outsideListeners(c *mumble.Client, channel uint32) []voice.User {
+	var out []voice.User
+	for _, u := range c.UsersHearing(channel) {
+		if u.Channel == channel {
+			continue
+		}
+		out = append(out, voice.User{Session: u.Session, Name: wire.TruncateVoiceName(u.Name), Flags: roomFlags(u)})
+		if len(out) == wire.MaxVoiceRosterEntries {
+			break
+		}
+	}
+	return out
 }
 
 // audioOut forwards every Opus packet this user's connection receives to

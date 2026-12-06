@@ -2243,8 +2243,8 @@ unset, nothing changes: no voice capability, no voice UI, no new route.
   `voiceSessions`; in observer mode the room's `observer` has `private`
   too. The room is private while the two session counts are equal on every
   pod. Someone on your Mumble server who got into the channel before the
-  lock stays in it; the room's People list shows them, marked "Mumble"
-  (in Ice mode, not one who only listens from another channel).
+  lock stays in it; the room's People list shows them, marked "Mumble",
+  including one who only listens from another channel.
   The relay's `/statusz` row for the room says what the people in it are
   told: `voicePrivateRequested: true`, and `voicePrivate: true` while at
   least one of them is in voice and every voice session read the lock back.

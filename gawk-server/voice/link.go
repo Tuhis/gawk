@@ -70,8 +70,12 @@ const (
 	TypeAccepted = "accepted"
 	TypeJoined   = "joined"
 	TypeState    = "state"
-	TypeClose    = "close"
-	TypeLeft     = "left"
+	// TypeListeners is a session link's report of who listens to a private
+	// room's channel from outside it (docs/95 OD14); Users carries them. A
+	// relay that does not know the type ignores it.
+	TypeListeners = "listeners"
+	TypeClose     = "close"
+	TypeLeft      = "left"
 )
 
 // Message is one link message. Type says which fields are meaningful.
@@ -92,6 +96,7 @@ type Message struct {
 	Epoch uint64 `json:"epoch,omitempty"`
 
 	// Roster: the channel's users and whether the observer is in it.
+	// Listeners: Users alone, the whole current set (empty clears it).
 	Available bool     `json:"available,omitempty"`
 	Users     []User   `json:"users,omitempty"`
 	Reason    string   `json:"reason,omitempty"`

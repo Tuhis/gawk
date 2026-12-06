@@ -193,8 +193,13 @@ one (OD14). In observer mode a private room's roster is everyone who
 hears the channel: the users in it and the users listening to it from
 another channel, so the app's People list shows both with its "Mumble"
 mark. In Ice mode the roster comes from murmur's Ice users, which carry
-no listeners: a stranger inside is listed, a stranger who only listens is
-not. A session whose channel disappears under it re-enters once through
+no listeners. So each voice session of a private room also reports the
+outside listeners its own Mumble connection sees, on its session link
+(`voice.TypeListeners`, the whole set on every change, in both modes),
+and the relay adds them to the room's roster once each, as Mumble users,
+while a session that reported them is there. Until the first web user is
+in voice an Ice-mode room lists no listener; nobody is speaking then.
+A session whose channel disappears under it re-enters once through
 `enterTemp`, private rooms only.
 
 The access-token group gets Write on the channel so that any bridge
@@ -372,8 +377,8 @@ can't hear you until you unmute.", "This server doesn't offer calls."
   already treats it as a credential.
 - **A stranger who gets in before the lock stays and hears** (OD14). That
   takes someone on the same Mumble server running a client that follows
-  new channels within milliseconds. They are in the People list; in Ice
-  mode one who only listens is not (§5.2).
+  new channels within milliseconds. They are in the People list in both
+  modes (§5.2).
 - **No voice audio is written, logged or recorded** (CLAUDE.md, docs/80
   D24): CL2 adds none.
 - **`-room-calls` makes publishing cameras possible without a broadcast.**

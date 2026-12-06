@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"time"
 
@@ -153,7 +154,10 @@ type VoiceSession struct {
 	// toward the room's VoicePrivacy.
 	joined  bool
 	private bool
-	closed  bool
+	// listeners is who this session's Mumble connection sees listening to
+	// the channel from outside it (docs/95 OD14), by session.
+	listeners []voice.User
+	closed    bool
 }
 
 // VoiceAccepted is what the home answers a registration with (the session
@@ -371,6 +375,33 @@ func (r *Registry) voiceRosterEventLocked(rm *room, seq uint32) wire.RoomEvent {
 			e.Kind, e.ParticipantID = wire.RoomVoiceKindGawk, pid
 		}
 		ev.VoiceRoster = append(ev.VoiceRoster, e)
+	}
+	// Whoever hears a private room's channel without being in it (docs/95
+	// OD14): what the sessions' own Mumble connections report, once each,
+	// after the observer's users. Always a native Mumble user.
+	if !voicePrivateAskedLocked(rm) {
+		return ev
+	}
+	listed := make(map[uint32]bool, len(ev.VoiceRoster))
+	for _, e := range ev.VoiceRoster {
+		listed[e.Session] = true
+	}
+	var extra []voice.User
+	for _, vs := range vr.sessions {
+		for _, u := range vs.listeners {
+			if _, own := gawk[u.Session]; !own && !listed[u.Session] {
+				listed[u.Session] = true
+				extra = append(extra, u)
+			}
+		}
+	}
+	sort.Slice(extra, func(i, j int) bool { return extra[i].Session < extra[j].Session })
+	for _, u := range extra {
+		if len(ev.VoiceRoster) == wire.MaxVoiceRosterEntries {
+			break
+		}
+		ev.VoiceRoster = append(ev.VoiceRoster, wire.VoiceRosterEntry{Session: u.Session, Kind: wire.RoomVoiceKindMumble,
+			Flags: u.Flags & voiceUserFlagMask, Name: wire.TruncateVoiceName(u.Name)})
 	}
 	return ev
 }
@@ -603,6 +634,23 @@ func (vs *VoiceSession) State(session uint32, flags uint8) {
 			vs.vr.users[i].Flags = flags
 		}
 	}
+	r.pushVoiceRosterLocked(vs.room)
+}
+
+// Listeners replaces what this session reports of the channel's outside
+// listeners (the link's Listeners, docs/95 OD14). The roster uses it only
+// in a room that asked for a private channel.
+func (vs *VoiceSession) Listeners(users []voice.User) {
+	r := vs.reg
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if vs.closed || vs.room.ended || vs.room.voice != vs.vr {
+		return
+	}
+	if len(users) > wire.MaxVoiceRosterEntries {
+		users = users[:wire.MaxVoiceRosterEntries]
+	}
+	vs.listeners = slices.Clone(users)
 	r.pushVoiceRosterLocked(vs.room)
 }
 
