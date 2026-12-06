@@ -320,7 +320,10 @@ struct RoomPlayerScreen: View {
             ZStack {
                 if model.tiles.isEmpty {
                     if others.isEmpty {
+                        // Centred in the space above your circle and the bar.
                         InviteCard(link: roomLink(code: room.code, grant: nil), wide: sizeClass == .regular)
+                            .padding(.top, topInset)
+                            .padding(.bottom, clearance + CallMetrics.selfBubble + 24)
                     } else {
                         CallPeopleTiles(people: others, call: call, landscape: landscape, barClearance: clearance)
                     }
