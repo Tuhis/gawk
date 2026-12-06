@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.75.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.75.0...gawk-app/v0.75.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **app:** a left click on a face does not open its menu ([#933](https://github.com/Tuhis/gawk/issues/933)) ([06194a1](https://github.com/Tuhis/gawk/commit/06194a188da5edaa0f35ba2760fb7ad00130fbb3))
+
 ## [0.75.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.74.0...gawk-app/v0.75.0) (2026-12-06)
 
 
