@@ -16,6 +16,7 @@
 //! roster that stops naming the camera for 2 s restarts it.
 
 use crate::call::{CameraPhase, CameraStatus, camera_copy as copy};
+use crate::rooms::RoomWatcher;
 use gawk_broadcast::pipeline::Pipeline;
 use gawk_broadcast::rung::Quality as RungQuality;
 use gawk_engine::carrier::Delivery;
@@ -527,7 +528,7 @@ impl CameraCtl {
 /// broadcaster's are, into the running camera's pipeline. Dropped while
 /// no camera session is up.
 #[uniffi::export]
-impl crate::rooms::RoomWatcher {
+impl RoomWatcher {
     /// What to make of a `width` × `height` camera frame wanting
     /// `rotation` (`None`: unknown) — the upright size to convert it to.
     pub fn camera_plan(
