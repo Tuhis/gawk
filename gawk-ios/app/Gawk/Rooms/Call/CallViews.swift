@@ -402,7 +402,7 @@ struct FaceView: View {
             PlayerView(layer: engine.displayLayer)
         } else {
             Text(RoomText.initial(person.name))
-                .font(.system(size: max(size * 0.38, 16), weight: .semibold, design: .rounded))
+                .font(.system(size: min(max(size * 0.38, 16), 88), weight: .semibold, design: .rounded))
                 .foregroundStyle(Theme.accentText)
         }
     }

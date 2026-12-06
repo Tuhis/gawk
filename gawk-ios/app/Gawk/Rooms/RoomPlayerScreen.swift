@@ -308,7 +308,11 @@ struct RoomPlayerScreen: View {
             let you = people.first(where: \.isYou) ?? call.selfPerson(in: room)
             let others = people.filter { !$0.isYou }
             let shown = Set(model.tiles.map(\.broadcastId))
-            let clearance = CallMetrics.barClearance(landscape: landscape)
+            // The bar, and the line above it while it says something.
+            let line = model.shareError != nil || call.statusLine(call: true) != nil
+            let clearance = CallMetrics.barClearance(landscape: landscape) + (line ? (landscape ? 52 : 64) : 0)
+            let topInset: CGFloat =
+                (landscape ? 64 : 112) + (AppRouter.chip(for: linkRelay) != nil || model.localRelay != nil ? 52 : 0)
             let ownOnStage = model.sharedId.map { id in
                 shown.contains(id)
                     && (model.layout == .fit || model.focused?.broadcastId == id)
@@ -322,7 +326,8 @@ struct RoomPlayerScreen: View {
                     }
                 } else if model.phoneTabs && model.tiles.count >= 2 {
                     PhoneScreensPage(
-                        model: model, controls: controls, others: others, you: you, barClearance: clearance
+                        model: model, controls: controls, others: others, you: you, barClearance: clearance,
+                        topInset: topInset
                     ) { showPeople = true }
                 } else {
                     content(model, landscape: landscape)
@@ -330,7 +335,7 @@ struct RoomPlayerScreen: View {
                     let column = others.filter { p in p.stream.map { !shown.contains($0) } ?? true }
                     if !column.isEmpty {
                         FaceColumn(
-                            people: column, call: call, topInset: 72, bottomInset: clearance
+                            people: column, call: call, topInset: topInset, bottomInset: clearance
                         ) { showPeople = true }
                     }
                 }

@@ -49,7 +49,7 @@ struct CallPeopleTiles: View {
                         ForEach(Array(people.enumerated()).filter { $0.offset / cols == r }, id: \.element.id) { _, p in
                             FaceView(
                                 person: p, call: call, size: h, tile: true, corner: 0,
-                                chipLift: r == rows - 1 ? barClearance - 50 : 0
+                                chipLift: r == rows - 1 ? barClearance : 0
                             )
                             .frame(width: w, height: h)
                         }
@@ -336,6 +336,8 @@ struct PhoneScreensPage: View {
     let others: [CallPerson]
     let you: CallPerson?
     let barClearance: CGFloat
+    /// Below the chrome's top rows.
+    let topInset: CGFloat
     var openPeople: () -> Void
 
     var body: some View {
@@ -346,13 +348,6 @@ struct PhoneScreensPage: View {
                 if let focused {
                     let shape = model.shapes[focused.broadcastId] ?? FitLayout.defaultAspect
                     RoomTileView(tile: focused, model: model, controls: controls, large: true)
-                        .overlay {
-                            if let you, model.sharedId == focused.broadcastId {
-                                SharerFace(person: you, call: model.call, fixedSize: 60)
-                            } else if let p = others.first(where: { $0.stream == focused.broadcastId }) {
-                                SharerFace(person: p, call: model.call, fixedSize: 60)
-                            }
-                        }
                         .aspectRatio(shape, contentMode: .fit)
                         .frame(maxWidth: .infinity, maxHeight: geo.size.height * 0.4)
                         .gesture(
@@ -396,7 +391,7 @@ struct PhoneScreensPage: View {
                 peopleGrid
                     .padding(.bottom, barClearance)
             }
-            .padding(.top, 64)
+            .padding(.top, topInset)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("call.phoneScreens")
