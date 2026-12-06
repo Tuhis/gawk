@@ -1,6 +1,7 @@
 # R91 — The iOS app joins the call: room voice and cameras
 
-**Status**: designed 2026-12-06. The owner asked for parity with the web
+**Status**: designed and implemented 2026-12-06 (IV1–IV8, §8). Open:
+IV9, the owner's device pass. The owner asked for parity with the web
 app's user-facing call features — room voice (R79–R82, R90) and cameras
 (R89) — in the iOS app, with the web UX adapted where it fits and
 **Apple's Liquid Glass design guidelines winning where they differ**
@@ -169,4 +170,34 @@ soft-limits at −3 dBFS.
 
 ## 8. Results
 
-*To be filled as the chunks land.*
+**2026-12-06, IV1–IV8.**
+
+- **The Rust half was proven against the real thing before any Swift
+  ran.** `gawk-core`'s `tests/call_relay.rs`, against
+  `call-fixtures.sh`'s stack (a real relay with `-room-cameras` and the
+  voice flags, a real `gawk-mumble-bridge`, the fake murmur, Mika speaking a
+  tone through `gawk-mumblesim`, and a `gawk-devpub --camera`): the room
+  view carries both rosters; a listen-only join reaches Connected; Mika's
+  tone lights her session in `voice_speaking` and plays with energy through
+  the playout; a view ticket arrives and a viewer subscribed to the camera
+  with it goes live and decodes; a microphone join sent 100 frames that
+  Mika's report counted under the iOS participant's Mumble name. It runs
+  on any host with `GAWK_IT_CALL_RELAY` set; CI's macOS rust job does not
+  run it (it has no stack), the xcode job's UI tests cover the same path.
+- **The UI tests drive the call in the Simulator** (`CallUITests`): the
+  people stage with Cam's face and Mika (Mumble), the join sheet, Listen
+  only with Mika's speaking ring lit by the playout, People's voice
+  section, the camera turned on (the test pattern, published and listed by
+  the room) and off, and the faces floating over a stream in portrait and
+  landscape. The screenshots are the `ios-screenshots-iPhone` artifact of
+  every run; the "before" set is the same rooms on the app before this
+  milestone (branch `t3/ios-cameras-voice-before`), where a call room with
+  nothing streamed is an empty black stage and the faces and voice are
+  nowhere.
+- **Found on the way**: `gen` is reserved in Rust 2024 (rustfmt caught it
+  in the Apple-only camera module the Linux build never compiles); UniFFI
+  exports no `impl` on a path-qualified self type; the relay wants a voice
+  ticket secret of 16 bytes or more.
+- **Not measured**: echo with stream audio on a loudspeaker (D3), the
+  ducking level, real microphone and camera capture, thermals in a long
+  call. IV9.
