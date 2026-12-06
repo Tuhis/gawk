@@ -111,6 +111,12 @@ func roomOptions(cfg config.Config) roomsrv.Options {
 			Enabled:    cfg.RoomCameras,
 			MaxPerRoom: cfg.MaxRoomCameras,
 		},
+		// R91 (docs/95 D2, D3): calls. The publish-secret gate of a call
+		// mint is the transport's and reads cfg, as /publish does.
+		Calls: roomsrv.CallOptions{
+			Enabled:  cfg.RoomCalls,
+			MaxPerIP: cfg.MaxCallsPerIP,
+		},
 		// R79 (docs/80 §11.4): the registry's half of the voice knobs. The
 		// observer dial's half (address, PSK, TLS name, roots) is the
 		// transport's, mapped by voiceBridgeOptions.
@@ -180,6 +186,10 @@ func limits(cfg config.Config) metrics.Limits {
 	if cfg.RoomCameras {
 		l["max_room_cameras"] = float64(cfg.MaxRoomCameras)
 		l["camera_max_bandwidth_bytes"] = float64(cfg.CameraMaxBandwidthBytes)
+	}
+	// R91's cap only where calls are on.
+	if cfg.RoomCalls {
+		l["max_calls_per_ip"] = float64(cfg.MaxCallsPerIP)
 	}
 	return l
 }

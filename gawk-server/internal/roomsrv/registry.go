@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -67,6 +68,11 @@ var (
 	ErrFull = errors.New("roomsrv: room full")
 	// ErrMaxRooms: -max-rooms reached.
 	ErrMaxRooms = errors.New("roomsrv: room limit reached")
+	// ErrMaxCalls: -max-calls-per-ip reached for the minting address.
+	ErrMaxCalls = errors.New("roomsrv: call limit reached for this address")
+	// ErrCallsDisabled: a call mint on a relay without -room-calls or
+	// without -room-cameras.
+	ErrCallsDisabled = errors.New("roomsrv: calls disabled")
 	// ErrMaxBroadcasts: the room's attachment limit reached.
 	ErrMaxBroadcasts = errors.New("roomsrv: attachment limit reached")
 	// ErrAlreadyAttached: the broadcast is attached to another room (D1).
@@ -203,6 +209,9 @@ type Options struct {
 	// Cameras is R89's room cameras (docs/93); the zero value is the
 	// off-path. The home epoch of a camera ticket is VoiceEpoch's.
 	Cameras CameraOptions
+	// Calls is R91's calls (docs/95): rooms minted with no broadcast. The
+	// zero value is the off-path.
+	Calls CallOptions
 	// CameraConfirm asks the pod that consumed a publish ticket's nonce
 	// whether it published exactly ref.BroadcastID with it, and marks that
 	// camera attached there. ErrNotFound when it did not; any other error
@@ -288,6 +297,12 @@ type room struct {
 	// of that mint can be answered with this room (Mint). Not in the CR: an
 	// adopted room has none, and a repeat there is refused as before.
 	minter string
+	// source is the address a call was minted from (R91, docs/95 D3), for
+	// -max-calls-per-ip; invalid for a room that is not a call, a call
+	// minted from an exempt address, and every adopted room. In memory on
+	// this pod only: never logged with the room, never in the CR, a bus
+	// event, /statusz or the admin API (docs/95 §6).
+	source netip.Addr
 
 	seq          uint32
 	nextPID      uint16
@@ -740,8 +755,8 @@ type MintResult struct {
 // already passed, and a broadcast's resume token is the minter's own
 // credential, so handing back the creator token grants nothing new.
 func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error) {
-	if r.opts.CreateSecret != "" && subtle.ConstantTimeCompare([]byte(req.CreateSecret), []byte(r.opts.CreateSecret)) != 1 {
-		return MintResult{}, fmt.Errorf("%w: create secret", ErrForbidden)
+	if err := r.CheckCreateSecret(req.CreateSecret); err != nil {
+		return MintResult{}, err
 	}
 	id, err := broadcastid.Normalize(req.BroadcastID)
 	if err != nil {
@@ -760,23 +775,100 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 	if !utf8.ValidString(req.Label) || len(req.Label) > wire.MaxRoomLabelLen {
 		req.Label = ""
 	}
-	// Voice over -voice-max-rooms still mints, without voice: refusing the
-	// room would cost the creator their stream room for want of an extra,
-	// and the missing capability tells the client voice is not on. The
-	// fleet count is read before any lock (it walks the CR cache).
-	wantVoice := req.Voice && r.opts.Voice.Enabled
-	// A relay without -room-cameras ignores the request (docs/93 D25): the
-	// room is minted without cameras, and nothing is written to its CR.
-	wantCameras := req.Cameras && r.opts.Cameras.Enabled
+	res, rm, err := r.mintDynamic(ctx, mintPlan{
+		tokens: tokens,
+		// Voice over -voice-max-rooms still mints, without voice: refusing the
+		// room would cost the creator their stream room for want of an extra,
+		// and the missing capability tells the client voice is not on.
+		voice: req.Voice && r.opts.Voice.Enabled,
+		// A relay without -room-cameras ignores the request (docs/93 D25): the
+		// room is minted without cameras, and nothing is written to its CR.
+		cameras: req.Cameras && r.opts.Cameras.Enabled,
+		minter:  id,
+		admit: func(reserved bool) (*MintResult, error) {
+			// A party wall tile does not count (r.walls): the broadcast stays
+			// on its wall and is in the minted room too (docs/76 item 34).
+			other, taken := r.attached[id]
+			if !taken {
+				return nil, nil
+			}
+			// A repeat is answered only before a code is reserved: after it,
+			// the broadcast was attached elsewhere while the lock was free.
+			if own := r.rooms[other]; !reserved && own != nil && own.minter == id {
+				return &MintResult{Code: own.code, Display: own.display, CreatorToken: tokens.MintCreator(own.code), Repeated: true, Voice: own.voice != nil, Cameras: own.cam != nil}, nil
+			}
+			// The other room's code stays out of the error text (D16).
+			return nil, fmt.Errorf("%w: broadcast is in another room", ErrAlreadyAttached)
+		},
+		populate: func(rm *room) { r.attachLocked(rm, id, req.Label, state, 0) },
+	})
+	if err != nil {
+		return MintResult{}, err
+	}
+	if res.Repeated {
+		r.log.Info("room mint repeated", "room_key", r.opts.Obfuscate(res.Code), "broadcast_key", r.opts.Obfuscate(id))
+		return res, nil
+	}
+	r.log.Info("room minted", "room_key", r.opts.Obfuscate(res.Code), "broadcast_key", r.opts.Obfuscate(id), "voice", res.Voice, "cameras", res.Cameras)
+	r.notifyAttachments(rm)
+	return res, nil
+}
+
+// CheckCreateSecret is the -room-create-secret gate of both mints: nil when
+// no secret is configured or the presented one matches, ErrForbidden
+// otherwise. Compared in constant time.
+func (r *Registry) CheckCreateSecret(presented string) error {
+	if r.opts.CreateSecret != "" && subtle.ConstantTimeCompare([]byte(presented), []byte(r.opts.CreateSecret)) != 1 {
+		return fmt.Errorf("%w: create secret", ErrForbidden)
+	}
+	return nil
+}
+
+// mintPlan is what differs between the two ways a dynamic room is minted:
+// from a live broadcast (Mint) and as a call with none (MintCall, call.go).
+type mintPlan struct {
+	tokens Tokens
+	// voice and cameras are what the room gets, already gated on the
+	// relay's own switches. Voice is still subject to -voice-max-rooms.
+	voice, cameras bool
+	// minter is room.minter: the broadcast a repeat is recognised by.
+	minter string
+	// source is room.source: a call's creating address, for
+	// -max-calls-per-ip. Invalid for every other room.
+	source netip.Addr
+	// admit runs under r.mu before a code is spent on the room, and again
+	// with reserved set once a cluster reservation returned (the lock was
+	// free across it). A result answers the mint with an existing room; an
+	// error refuses it. It runs before the -max-rooms check.
+	admit func(reserved bool) (*MintResult, error)
+	// populate runs under r.mu on the inserted room, after voice and
+	// cameras are applied and before the empty grace is armed. Optional.
+	populate func(rm *room)
+}
+
+// mintDynamic is the part of minting every dynamic room shares: a free
+// code, the cluster reservation (Options.Reserve, undone with Unreserve
+// when the mint is lost after it), -max-rooms, voice under
+// -voice-max-rooms, cameras, the empty grace and the room-opened event.
+// The room is nil for a repeat.
+func (r *Registry) mintDynamic(ctx context.Context, plan mintPlan) (MintResult, *room, error) {
+	// The fleet count is read before any lock (it walks the CR cache).
 	fleetVoice := -1
-	if wantVoice && r.opts.VoiceRoomsInUse != nil {
+	if plan.voice && r.opts.VoiceRoomsInUse != nil {
 		fleetVoice = r.opts.VoiceRoomsInUse()
+	}
+	unreserve := func(code string) {
+		// The CR was created and its lease is being renewed; give both back
+		// or the slot counts against -max-rooms forever.
+		if r.opts.Unreserve != nil {
+			r.opts.Unreserve(ctx, code)
+		}
 	}
 
 	for range 10 {
 		raw, err := broadcastid.Mint()
 		if err != nil {
-			return MintResult{}, err
+			return MintResult{}, nil, err
 		}
 		norm := strings.ToLower(raw)
 		// A dynamic code must not name a live broadcast either (docs/44
@@ -790,32 +882,26 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 			r.mu.Unlock()
 			continue
 		}
-		// A party wall tile does not count (r.walls): the broadcast stays
-		// on its wall and is in the minted room too (docs/76 item 34).
-		if other, taken := r.attached[id]; taken {
-			if own := r.rooms[other]; own != nil && own.minter == id {
-				res := MintResult{Code: own.code, Display: own.display, CreatorToken: tokens.MintCreator(own.code), Repeated: true, Voice: own.voice != nil, Cameras: own.cam != nil}
-				r.mu.Unlock()
-				r.log.Info("room mint repeated", "room_key", r.opts.Obfuscate(own.code), "broadcast_key", r.opts.Obfuscate(id))
-				return res, nil
-			}
+		if repeat, err := plan.admit(false); repeat != nil || err != nil {
 			r.mu.Unlock()
-			// The other room's code stays out of the error text (D16).
-			return MintResult{}, fmt.Errorf("%w: broadcast is in another room", ErrAlreadyAttached)
+			if err != nil {
+				return MintResult{}, nil, err
+			}
+			return *repeat, nil, nil
 		}
 		if r.dynamicCountLocked() >= r.opts.MaxRooms {
 			r.mu.Unlock()
-			return MintResult{}, ErrMaxRooms
+			return MintResult{}, nil, ErrMaxRooms
 		}
 		now := r.opts.Now()
-		token := tokens.MintCreator(norm)
+		token := plan.tokens.MintCreator(norm)
 		rm := &room{
 			code: norm, display: raw, kind: rooms.KindDynamic,
-			creatorFP: rooms.Fingerprint(token), createdAt: now, minter: id,
+			creatorFP: rooms.Fingerprint(token), createdAt: now, minter: plan.minter, source: plan.source,
 			nextPID: 1, participants: make(map[uint16]*Participant),
 		}
 		var mumble *rooms.MumbleIntegration
-		if wantVoice {
+		if plan.voice {
 			inUse := fleetVoice
 			if inUse < 0 {
 				inUse = r.voiceDynamicCountLocked()
@@ -830,7 +916,7 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 			// Cluster mode: the CR create is the atomic reservation. Hold
 			// no lock across it; re-check for the local race afterwards.
 			r.mu.Unlock()
-			cr := &rooms.Room{Spec: rooms.RoomSpec{Kind: rooms.KindDynamic, Cameras: wantCameras}}
+			cr := &rooms.Room{Spec: rooms.RoomSpec{Kind: rooms.KindDynamic, Cameras: plan.cameras}}
 			if mumble != nil {
 				// The next home restores the voice from here (AdoptDynamic).
 				m := *mumble
@@ -840,7 +926,7 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 			cr.Status = rooms.RoomStatus{CreatorTokenFingerprint: rm.creatorFP, CreatedAt: metaTime(now)}
 			if err := r.opts.Reserve(ctx, cr); err != nil {
 				if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrMaxRooms) {
-					return MintResult{}, err
+					return MintResult{}, nil, err
 				}
 				r.log.Debug("dynamic code reservation lost, re-minting", "err", err)
 				continue
@@ -848,38 +934,31 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 			r.mu.Lock()
 			if _, taken := r.rooms[norm]; taken {
 				r.mu.Unlock()
-				// The CR was created and its lease is being renewed; give
-				// both back or the slot counts against -max-rooms forever.
-				if r.opts.Unreserve != nil {
-					r.opts.Unreserve(ctx, norm)
-				}
+				unreserve(norm)
 				continue
 			}
-			if _, taken := r.attached[id]; taken {
-				// Attached elsewhere while the lock was free.
+			if _, err := plan.admit(true); err != nil {
 				r.mu.Unlock()
-				if r.opts.Unreserve != nil {
-					r.opts.Unreserve(ctx, norm)
-				}
-				return MintResult{}, fmt.Errorf("%w: broadcast is in another room", ErrAlreadyAttached)
+				unreserve(norm)
+				return MintResult{}, nil, err
 			}
 		}
 		r.rooms[norm] = rm
 		voiceChanged, _ := r.applyMumbleLocked(rm, mumble)
-		r.applyCamerasLocked(rm, wantCameras)
-		r.attachLocked(rm, id, req.Label, state, 0)
+		r.applyCamerasLocked(rm, plan.cameras)
+		if plan.populate != nil {
+			plan.populate(rm)
+		}
 		r.startEmptyGraceLocked(rm)
 		rm.openedPublished = true
 		r.busRoomOpenedLocked(rm)
 		r.mu.Unlock()
-		r.log.Info("room minted", "room_key", r.opts.Obfuscate(norm), "broadcast_key", r.opts.Obfuscate(id), "voice", rm.voice != nil, "cameras", wantCameras)
 		if voiceChanged {
 			r.notifyVoiceChanged()
 		}
-		r.notifyAttachments(rm)
-		return MintResult{Code: norm, Display: raw, CreatorToken: token, Voice: voiceChanged, Cameras: wantCameras}, nil
+		return MintResult{Code: norm, Display: raw, CreatorToken: token, Voice: voiceChanged, Cameras: plan.cameras}, rm, nil
 	}
-	return MintResult{}, errCollision
+	return MintResult{}, nil, errCollision
 }
 
 func (r *Registry) dynamicCountLocked() int {

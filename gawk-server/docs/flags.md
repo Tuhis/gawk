@@ -88,6 +88,8 @@ deployment must not be able to turn TLS verification off by setting one
 | `-room-cameras` | `GAWK_ROOM_CAMERAS` | `false` (R89 cameras in a room; needs `-rooms`) |
 | `-max-room-cameras` | `GAWK_MAX_ROOM_CAMERAS` | `8` (cameras in one room, on or starting; 1 to 255) |
 | `-camera-max-bandwidth` | `GAWK_CAMERA_MAX_BANDWIDTH` | `2mbps` (ingest limit of one camera; `0` disables) |
+| `-room-calls` | `GAWK_ROOM_CALLS` | `false` (R91 calls: a room with cameras created with no broadcast; needs `-rooms` and `-room-cameras`) |
+| `-max-calls-per-ip` | `GAWK_MAX_CALLS_PER_IP` | `2` (call rooms one source address may have open on a pod; `0` disables) |
 | `-pops` | `GAWK_POPS` | `false` (R74 PoP relays; needs `-cluster-mode` or `-pops-file`) |
 | `-pops-file` | `GAWK_POPS_FILE` | (empty; YAML or JSON list of PoPs for non-Kubernetes deployments; no chart value) |
 | `-pop-uplink-linger` | `GAWK_POP_UPLINK_LINGER` | `30s` |
@@ -147,6 +149,25 @@ at ingest above it. Tickets are signed with a key derived from
 secret is configured; in `-cluster-mode` one of the two must be set, or the
 relay refuses to start. In `/statusz`, metrics and the admin responses a
 camera's broadcast is labelled `kind: camera`.
+
+**Calls (R91, [docs/95](../../docs/95-calls.md)) are on only with
+`-room-calls`**, which needs `-rooms` and `-room-cameras`; the relay refuses
+to start otherwise. With it, `CONNECT /room/new?call=1` creates a dynamic
+room with cameras, and with voice where a bridge is configured and
+`-voice-max-rooms` has room, **without a broadcast**: `broadcast`, `resume`
+and `label` are ignored and the session is the room's creator. Without the
+flag the request is a `404`. What a broadcast proved is replaced by:
+`-room-create-secret` as `create=` when set (`403`), `-publish-secret` as
+`secret=` when set (`403`: a call's participants publish cameras),
+`-max-rooms` (`429`), and `-max-calls-per-ip` (`429`), the call rooms one
+source address may have open. That cap is per pod, not fleet-wide, exempts
+loopback and `-trusted-cidrs` as the connection rate limiter does, and a
+room stops counting when it ends. The address is held in memory for the cap
+only: it is not in the Room CR, an event, `/statusz` or a log line that
+names the room. With no publish secret, anyone who reaches the relay can
+hold that many rooms of `-max-room-cameras` cameras each; set the secret.
+A room minted without `call=1` still needs a live broadcast and its resume
+token.
 
 **`-keepalive-period` is what keeps idle viewers connected** while the
 broadcaster is away: QUIC PINGs reset both endpoints' idle timers. Raising

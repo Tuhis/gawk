@@ -228,6 +228,27 @@ rooms:
     # Ingest limit of one camera; what a camera sends above it is dropped.
     # "0" disables the limit.
     maxBandwidth: "2mbps"
+  # R91 calls (docs/95): CONNECT /room/new?call=1 creates a room with
+  # cameras, and with voice where rooms.voice is on, WITHOUT a broadcast:
+  # "Start a call" in the app. Off by default; needs rooms.enabled and
+  # rooms.cameras.enabled, or the render fails as the relay would at start.
+  # What a broadcast proved is replaced by rooms.createSecret(Ref) and
+  # config.publishSecret(Ref), each required when set, rooms.maxRooms, and
+  # maxPerIP below. Without a publish secret anyone who reaches the relay
+  # can hold maxPerIP rooms of cameras.maxPerRoom cameras each: set the
+  # secret on a relay that is not private. The app shows its link only with
+  # the gawk-app chart's startCalls value (docs/95 D4).
+  calls:
+    enabled: false
+    # Call rooms one source address may have open on a pod; a room stops
+    # counting when it ends. Per pod, not fleet-wide (rooms.maxRooms is).
+    # Addresses in config.trustedCidrs are exempt, as from the rate
+    # limiter: with service.externalTrafficPolicy Cluster a cross-node hop
+    # arrives from a node address, and counting those would give every
+    # client behind a node one shared count. So the cap is exact only with
+    # externalTrafficPolicy Local; otherwise rooms.maxRooms is the bound.
+    # 0 disables the cap.
+    maxPerIP: 2
   # Static rooms are Room CRs in this namespace (the CRD ships with the
   # chart when rooms.enabled is on, gawk-admin or kubectl writes them). A
   # file source (-rooms-file) exists for non-Kubernetes deployments and is
