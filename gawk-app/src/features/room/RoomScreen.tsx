@@ -156,6 +156,7 @@ import {
   BUBBLE_PX,
   COLUMN_BOTTOM_PX,
   GUTTER_PX,
+  PHONE_BUBBLE_PX,
   PHONE_THUMB_FACE_PX,
   THUMB_HEIGHT_PX,
   LIFTED_CHROME_BOTTOM,
@@ -743,12 +744,31 @@ export function RoomView({
     },
     phoneScreens !== null ? '[data-testid="room-tile"]' : undefined,
   );
-  const faceOn = (broadcastId: string, thumbnail: boolean): ReactNode =>
-    !phone
+  // docs/95 OD18: your own preview goes to your own screen, and you are on
+  // the stage once. That is where your screen is a tile of its own: among
+  // all screens (not docked), and a phone's one screen under the header.
+  // Everywhere else — your screen fills the window, is a thumbnail, is not
+  // shown, or the faces are docked — it is the corner circle.
+  const selfStreamId = !selfPerson
+    ? null
+    : !phone
+      ? call.selfStream
+      : phoneScreens && focused && call.yourStreams.includes(focused.broadcastId)
+        ? focused.broadcastId
+        : null;
+  const faceOn = (broadcastId: string, thumbnail: boolean): ReactNode => {
+    if (selfPerson && selfStreamId === broadcastId && !thumbnail) {
+      return tileFace(call, broadcastId, false, openFaceMenu, {
+        sizePx: phone ? PHONE_BUBBLE_PX : undefined,
+        self: { person: selfPerson, micOff: hasVoice && !micLive },
+      });
+    }
+    return !phone
       ? tileFace(call, broadcastId, thumbnail, openFaceMenu)
       : phoneCall.page === 'stream'
         ? tileFace(call, broadcastId, thumbnail, openFaceMenu, { sizePx: PHONE_THUMB_FACE_PX, plays: phoneCall.plays })
         : undefined;
+  };
   // A broadcaster's None is "preview only": their own screen full bleed, no
   // /subscribe to anyone (the bandwidth saver), the control session kept.
   // Same persisted None as a viewer's (docs/90 D2).
@@ -1374,7 +1394,8 @@ export function RoomView({
           topBand: COLUMN_TOP_PX,
           bottomBand: bottomBandPx,
           side: call.side,
-          self: selfPerson
+          // The corner is free while your preview is on your own screen.
+          self: selfPerson && selfStreamId === null
             ? {
                 x: stageSize.width - SELF_SIDE_PX - selfFaceSize(false),
                 y: stageSize.height - selfBottomPx - selfFaceSize(false),
@@ -1383,7 +1404,7 @@ export function RoomView({
               }
             : null,
           sharers: fit.rects.flatMap((r, i) =>
-            call.placement.onStream.has(shown[i]?.attachment.broadcastId ?? '')
+            call.placement.onStream.has(shown[i]?.attachment.broadcastId ?? '') || shown[i]?.attachment.broadcastId === selfStreamId
               ? [sharerFaceBox(r, tileFacePx(r.w, r.h), stageSize.height, chromeBottomPx)]
               : [],
           ),
@@ -1688,7 +1709,7 @@ export function RoomView({
           panel={sideOpen && !narrow}
           capacity={call.layout === 'tiles' ? Number.POSITIVE_INFINITY : columnCapacity(rootSize.height, bubblePx)}
           bubblePx={bubblePx}
-          self={selfPerson ? { size: selfFaceSize(false), right: SELF_SIDE_PX, bottom: selfBottomPx + selfLiftPx } : undefined}
+          self={selfPerson && selfStreamId === null ? { size: selfFaceSize(false), right: SELF_SIDE_PX, bottom: selfBottomPx + selfLiftPx } : undefined}
           spots={call.focusSpots}
           thumbs={call.layout === 'focus' ? Math.max(0, shown.length - 1) : 0}
           bottomBand={bottomBandPx}
@@ -1878,8 +1899,9 @@ export function RoomView({
       )}
 
       {/* R91 (docs/95 D9): your own circle, in every layout and on both of a
-          phone's pages. It never fades. */}
-      {selfPerson && (
+          phone's pages. It never fades. Not while your preview is on your
+          own screen (OD18): you are on the stage once. */}
+      {selfPerson && selfStreamId === null && (
         <SelfFace
           person={selfPerson}
           speaking={call.isSpeaking(selfPerson)}

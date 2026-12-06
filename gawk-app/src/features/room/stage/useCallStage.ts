@@ -68,6 +68,12 @@ export interface CallStage {
   toggleDocked: () => void;
   side: FacesSide;
   setSide: (side: FacesSide) => void;
+  // Your own streams in the room, and the one your own preview rides
+  // (docs/95 OD18): a screen of yours that is a tile of its own on the stage,
+  // which is all screens shown and the faces not docked. Null everywhere
+  // else: your preview is the corner circle.
+  yourStreams: readonly string[];
+  selfStream: string | null;
   // CM10 (D28, D29): where dragged faces sit, by nickname. Focus's in the
   // order they were placed.
   focusSpots: readonly NamedSpot[];
@@ -163,6 +169,13 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
     [people, layout, shownIds, focusedId, docked],
   );
 
+  const yourId = capable && snapshot ? snapshot.yourId : null;
+  const yourStreams = useMemo(
+    () => (yourId === null ? [] : attachmentIds.filter((id) => owners.some((o) => o.broadcastId === id && o.participantId === yourId))),
+    [yourId, attachmentIds, owners],
+  );
+  const selfStream = layout === 'all' && !docked ? (shownIds.find((id) => yourStreams.includes(id)) ?? null) : null;
+
   const speakingSet = useMemo(() => new Set(speaking), [speaking]);
   // OD14: speaking is shown only to people in voice, worked out locally.
   const isSpeaking = useCallback(
@@ -215,6 +228,8 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
     toggleHidden,
     docked,
     toggleDocked,
+    yourStreams,
+    selfStream,
     side,
     setSide,
     focusSpots,

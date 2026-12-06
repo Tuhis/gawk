@@ -96,6 +96,9 @@ export function Face({ person, kind, speaking, screen = false, video, onMenu, st
       data-edge-top={edgeTop ? 'true' : undefined}
       data-listening={listening ? 'true' : undefined}
       data-video={plays ? 'true' : 'false'}
+      // Your own preview, wherever it is drawn: the corner circle or the one
+      // on your own screen. There is exactly one (docs/95 OD18).
+      data-self={self ? 'true' : undefined}
       onContextMenu={onMenu ? openAt : undefined}
     >
       {onMenu ? (

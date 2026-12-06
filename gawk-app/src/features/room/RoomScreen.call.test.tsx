@@ -1941,10 +1941,13 @@ describe('your own circle (docs/95 D9)', () => {
     expect(self().style.getPropertyValue('--bubble')).toBe('84px');
   });
 
-  it('your own stream’s tile carries no face of yours, shown among the screens or big', async () => {
+  // docs/95 OD18 (revising D9): was "your own stream's tile carries no face
+  // of yours, shown among the screens or big".
+  it('your own stream’s tile carries your one preview among the screens, and none when it is big: the corner circle is it', async () => {
     // AAAAAA is yours, and your camera is on.
     await join({ mode: 'fit', cameras: [[1, 4, 5], [['AAAAAA', 4], ['BBBBBB', 3], ['CCCCCC', 5]]] });
-    expect(faceKeys(tileOf(1))).toEqual([]);
+    expect(faceKeys(tileOf(1))).toEqual(['p4']);
+    expect(selfMaybe()).toBeNull();
     expect(faceKeys(tileOf(3))).toEqual(['p5']);
     expect(columnKeys()).toEqual(['p1', 'm20']);
     screens(ONE_BIG_LABEL);
@@ -2489,6 +2492,175 @@ describe('nothing the call does re-dials a stream', () => {
     await flush();
     expect(viewerSessions).toEqual(streams);
     expect(streams.every((s) => !s.stopped)).toBe(true);
+  });
+});
+
+// ---- docs/95 OD18: your own preview goes to your own screen, once ------------
+
+describe('you are on the stage once, on your own screen when it is a tile (OD18)', () => {
+  // Sami (you) shares AAAAAA; Joonas and Elli share the other two.
+  const MINE: [string, number][] = [
+    ['AAAAAA', 4],
+    ['BBBBBB', 3],
+    ['CCCCCC', 5],
+  ];
+  const sharing = (opts: JoinOptions = {}) => join({ cameras: [[1, 5], MINE], ...opts });
+  const selves = () => [...document.querySelectorAll<HTMLElement>('[data-testid="face"][data-self="true"]')];
+  // Exactly one preview of you, and you are no other face either.
+  const once = () => {
+    expect(selves()).toHaveLength(1);
+    expect(faceKeys().filter((k) => k === 'p4')).toEqual(['p4']);
+    return selves()[0];
+  };
+  const onTile = (index: number) => {
+    const me = once();
+    expect(tileOf(index).contains(me)).toBe(true);
+    expect(selfMaybe()).toBeNull();
+    return me;
+  };
+  const inCorner = () => {
+    const me = once();
+    expect(self().contains(me)).toBe(true);
+    expect(tiles().some((t) => t.contains(me))).toBe(false);
+    return me;
+  };
+
+  it('all screens: your preview rides your screen where a sharer’s face does, with the You chip and your microphone’s state', async () => {
+    await sharing({ mode: 'fit' });
+    hears([]);
+    act(() => useVoiceStore.getState().set({ selfMuted: true }));
+    const me = onTile(1);
+    const spot = me.parentElement!;
+    expect(spot.dataset.testid).toBe('tile-face-spot');
+    // Elli's face on her screen: the same place, size and drag.
+    const hers = faceOf('p5')!.parentElement!;
+    expect([spot.dataset.x, spot.dataset.y, spot.dataset.movable]).toEqual([hers.dataset.x, hers.dataset.y, hers.dataset.movable]);
+    expect(spot.style.getPropertyValue('--face')).toBe(hers.style.getPropertyValue('--face'));
+    expect(me.textContent).toContain('You');
+    expect(within(me).getByLabelText('Muted')).toBeTruthy();
+    // It is not a control: no menu of its own.
+    expect(within(me).queryByRole('button')).toBeNull();
+    // Nobody else's circle is you, and the column does not hold you.
+    expect(columnKeys()).not.toContain('p4');
+  });
+
+  it('it stays when the controls fade, and nothing moves when someone speaks', async () => {
+    await sharing({ mode: 'fit' });
+    const boxes = () => JSON.stringify([tiles().map((t) => t.style.cssText), onTile(1).parentElement!.style.cssText]);
+    const before = boxes();
+    hears([11, 13]);
+    expect(boxes()).toBe(before);
+    vi.useFakeTimers();
+    fireEvent.pointerMove(window);
+    act(() => vi.advanceTimersByTime(3100));
+    expect(screen.getByTestId('room-footer').className).toMatch(/footerHidden/);
+    expect(boxes()).toBe(before);
+    expect(onTile(1).closest('[class*="chromeHidden"]')).toBeNull();
+  });
+
+  it('one big with your screen big: it fills the window, and you are the corner circle on it', async () => {
+    await sharing({ mode: 'fit' });
+    fireEvent.click(tileOf(1));
+    expect(tileOf(1).dataset.variant).toBe('focus');
+    inCorner();
+  });
+
+  it('one big with someone else’s screen big: yours is a thumbnail, and you are the corner circle', async () => {
+    await sharing({ mode: 'fit' });
+    fireEvent.click(tileOf(2));
+    expect(tileOf(1).dataset.variant).toBe('small');
+    inCorner();
+    screens(ALL_SCREENS_LABEL);
+    onTile(1);
+  });
+
+  it('docked: the sharers’ faces leave their screens, and yours goes back to the corner, not into the column', async () => {
+    await sharing({ mode: 'fit' });
+    fireEvent.click(within(menuOf('p5')).getByRole('menuitem', { name: 'Move faces to the side' }));
+    inCorner();
+    expect(columnKeys()).not.toContain('p4');
+    fireEvent.click(within(menuOf('p5')).getByRole('menuitem', { name: 'Put faces on streams' }));
+    onTile(1);
+  });
+
+  it('you are the only sharer: one screen fills the window, and you are the corner circle', async () => {
+    await sharing({ mode: 'fit', state: { attachments: [STREAMS[0]] } });
+    expect(tileOf(1).dataset.variant).toBe('focus');
+    inCorner();
+  });
+
+  it('your screen is not shown (What to show → None): the corner circle', async () => {
+    await sharing({ mode: 'fit' });
+    fireEvent.click(screen.getByRole('button', { name: /^What to show:/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /None/ }));
+    inCorner();
+  });
+
+  it('you stop sharing: the corner circle is back; you start: it goes to your screen', async () => {
+    const room = await sharing({ mode: 'fit' });
+    onTile(1);
+    act(() => room.cbs.onEvent(cameraRoster([1, 5], [['BBBBBB', 3], ['CCCCCC', 5]])));
+    act(() => room.cbs.onState(callState({ attachments: STREAMS.slice(1), seq: 9 })));
+    inCorner();
+    act(() => room.cbs.onState(callState({ seq: 10 })));
+    act(() => room.cbs.onEvent({ ...cameraRoster([1, 5], MINE), seq: 10 }));
+    onTile(1);
+  });
+
+  it('not sharing, in every layout: the corner circle', async () => {
+    await join({ mode: 'fit' });
+    inCorner();
+    fireEvent.click(tileOf(2));
+    inCorner();
+    act(() => roomSessions[0].cbs.onState(callState({ attachments: [], seq: 9 })));
+    inCorner();
+  });
+
+  it('no circle of someone else is placed where your preview is, and the corner you left is theirs to use', async () => {
+    vi.stubGlobal('innerWidth', 1920);
+    vi.stubGlobal('innerHeight', 1080);
+    // Four screens fill 1920×1080: the circles stand over the left edge.
+    const four = [...STREAMS, { broadcastId: 'DDDDDD', label: 'Otso', live: true, viewerCount: 1 }];
+    await join({ mode: 'fit', state: { attachments: four }, cameras: [[1, 5], [...MINE, ['DDDDDD', 6]]] });
+    const px = (v: string) => parseFloat(v);
+    const mine = tileOf(1);
+    const top = px(mine.style.top) + px(mine.style.height);
+    for (const w of within(people()).getAllByTestId('face-drag')) {
+      const y = px(w.style.top);
+      // Your preview starts in the bottom left of your screen: no circle of
+      // the column reaches into its last 150 px.
+      expect(y + px(w.style.height) <= top - 150 || y >= top).toBe(true);
+    }
+  });
+
+  describe('on a phone held upright with several screens', () => {
+    beforeEach(() => {
+      vi.stubGlobal('matchMedia', stubMatchMedia([NARROW_QUERY]));
+      vi.stubGlobal('innerWidth', 390);
+      vi.stubGlobal('innerHeight', 844);
+    });
+    const tabs = () => within(screen.getByTestId('phone-screen-tabs')).getAllByRole('tab');
+
+    it('your screen’s tab: your preview is on the screen; another’s tab: the corner circle; and back', async () => {
+      await sharing();
+      expect(tiles().map((t) => t.dataset.broadcastIndex)).toEqual(['1']);
+      const me = onTile(1);
+      expect(me.textContent).toContain('You');
+      expect(me.parentElement!.dataset.movable).toBeUndefined();
+      // You are not among the tiles below.
+      expect(faceKeys(screen.getByTestId('phone-people'))).not.toContain('p4');
+      fireEvent.click(tabs()[1]);
+      inCorner();
+      fireEvent.click(tabs()[0]);
+      onTile(1);
+    });
+
+    it('one screen, yours: it fills the window on its page, and you are the corner circle on both pages', async () => {
+      await sharing({ state: { attachments: [STREAMS[0]] } });
+      inCorner();
+      fireEvent.click(screen.getByRole('tab', { name: 'People' }));
+      inCorner();
+    });
   });
 });
 
