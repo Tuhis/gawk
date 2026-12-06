@@ -287,6 +287,11 @@ spec:
               value: {{ .Values.rooms.maxBroadcasts | quote }}
             - name: GAWK_MAX_ROOM_PARTICIPANTS
               value: {{ .Values.rooms.maxParticipants | quote }}
+            # R91 CL9 (docs/95 §5.9): looking at a room without joining it.
+            - name: GAWK_ROOM_MAX_PEEKS
+              value: {{ .Values.rooms.peeks.maxPerRoom | quote }}
+            - name: GAWK_ROOM_MAX_PEEKS_PER_IP
+              value: {{ .Values.rooms.peeks.maxPerIP | quote }}
             {{- if or .Values.rooms.createSecretRef .Values.rooms.createSecret }}
             - name: GAWK_ROOM_CREATE_SECRET
               {{- if .Values.rooms.createSecretRef }}

@@ -29,6 +29,62 @@
   grid-auto-rows: minmax(0, 1fr);
 }
 
+/* Several screens (R91 CL13, docs/95 D8; canvas board S1): the tiles are a
+   row under the screens, down to the stage's bottom edge. Each is placed in
+   the box screensRow.ts worked out, in stage px, so the list covers the
+   stage and takes no clicks itself: the screens under it stay clickable. */
+.people[data-shape='tiles'][data-row='true'] .list {
+  display: block;
+}
+
+.drag[data-cell='true'] {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  transition:
+    left var(--dur) var(--ease),
+    top var(--dur) var(--ease),
+    width var(--dur) var(--ease),
+    height var(--dur) var(--ease);
+}
+
+.drag[data-cell='true'] > .face,
+.drag[data-cell='true'] > .more {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+}
+
+/* Your own circle stands over the row's last tile (.selfFace): that tile's
+   name and "+N" keep to what the circle leaves of it (--self-cut), and its
+   tag moves to the left corner where the circle reaches the right one. */
+.drag[data-cell='true'] .face[data-kind='tile'] .name {
+  max-width: calc(100% - 20px - var(--self-cut, 0px));
+}
+
+/* The call bar floats over the row's bottom: an initial stands in the middle
+   of what is above the bottom band, bar showing or not, so it is never
+   behind the bar. */
+.drag[data-cell='true'] > .face[data-edge-bottom='true'] .initial {
+  translate: 0 calc(var(--chrome-bottom, 4rem) / -2);
+}
+
+.drag[data-cell='true'][data-tag-left='true'] .tag {
+  right: auto;
+  left: 10px;
+}
+
+.drag[data-cell='true'] > .more[data-kind='tile'] {
+  padding: 0 var(--self-cut, 0px) 0 0;
+  border-radius: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drag[data-cell='true'] {
+    transition: none;
+  }
+}
+
 /* Somebody streams: bubbles in a column on the left edge. In Focus it floats
    over the stream; beside several screens the stage reserves a gutter under
    it, and the column stands in the gutter's middle. */
@@ -864,4 +920,89 @@ button.picture:focus-visible {
   .phonePeople {
     animation: none;
   }
+}
+
+/* Several screens on a phone held upright (R91 CL13, docs/95 §5.5; canvas
+   board S3): the faces are under the one screen and its tabs, down to the
+   call bar (4.25rem up, 56px tall), over nothing: no page slides in. */
+.phonePeople[data-under='true'] {
+  top: var(--faces-top, 50%);
+  bottom: calc(4.25rem + 56px + 8px);
+  z-index: 11;
+  padding: 0 0.5rem;
+  background: none;
+  animation: none;
+}
+
+.phonePeople[data-under='true'][data-sheet='true'] {
+  bottom: 55vh;
+  padding-bottom: 4.5rem;
+}
+
+/* Your own circle stands over the last tile's bottom right corner there
+   (.selfFace): "+N" is drawn in the tile's top left, as the board has it. */
+.phonePeople[data-under='true'] .phoneMore.phoneMore {
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 10px;
+}
+
+.screenTabsWrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0 0.5rem;
+  box-sizing: border-box;
+}
+
+.screenTabs {
+  display: inline-flex;
+  max-width: 100%;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+}
+
+.screenTab {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--touch-target, 44px);
+  min-height: var(--touch-target, 44px);
+  max-width: 11rem;
+  padding: 0 0.9rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.screenTab[aria-selected='true'] {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.screenTab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.screenHint {
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.69rem;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
 }

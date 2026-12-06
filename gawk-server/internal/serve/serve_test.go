@@ -109,6 +109,9 @@ func TestRoomOptionsCarryAllKnobs(t *testing.T) {
 		// R91 (docs/95 D3): the call knobs.
 		RoomCalls:     true,
 		MaxCallsPerIP: 19,
+		// R91 CL9 (docs/95 §5.9): the peek caps.
+		RoomMaxPeeks:      23,
+		RoomMaxPeeksPerIP: 29,
 	}
 	want := roomsrv.Options{
 		EmptyGrace:      77 * time.Second,
@@ -125,6 +128,7 @@ func TestRoomOptionsCarryAllKnobs(t *testing.T) {
 		},
 		Cameras: roomsrv.CameraOptions{Enabled: true, MaxPerRoom: 17},
 		Calls:   roomsrv.CallOptions{Enabled: true, MaxPerIP: 19},
+		Peeks:   roomsrv.PeekOptions{MaxPerRoom: 23, MaxPerIP: 29},
 	}
 	if got := roomOptions(cfg); !reflect.DeepEqual(got, want) {
 		t.Errorf("roomOptions(cfg) = %+v, want %+v", got, want)

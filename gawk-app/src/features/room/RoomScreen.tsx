@@ -58,6 +58,9 @@ import { bytesToHex } from '../../transport/connection';
 import { isDynamicRoom, isRoomCreator, mayAttach, roomHasCameras, roomHasVoice, useRoomStore } from '../../state/roomStore';
 import { ServerIndicator } from '../servers/ServerIndicator';
 import { NicknamePrompt } from './NicknamePrompt';
+import { CallGate } from './lobby/CallGate';
+import { CallEnded } from './lobby/CallEnded';
+import { peekSupported } from './lobby/useRoomPeek';
 import { RoomPanel } from './RoomPanel';
 import { CreatorBadge } from './CreatorBadge';
 import { OwnPreviewTile, RoomTile } from './RoomTile';
@@ -143,8 +146,17 @@ import { enterStream, roomStreamKey } from '../pop/switch';
 import { CallBar, type BarPopover } from './stage/CallBar';
 import { useRoomScreenShare } from './screen/useRoomScreenShare';
 import { FaceMenu } from './stage/FaceMenu';
-import { PageDots, PhonePeoplePage, PhoneSpeaker } from './stage/PhoneCall';
+import { PageDots, PhonePeoplePage, PhoneScreenTabs, PhoneSpeaker } from './stage/PhoneCall';
 import { usePageSwipe, usePhoneCall } from './stage/phonePages';
+import {
+  PHONE_SCREENS_GAP_PX,
+  ROW_CHIPS_PX,
+  phoneScreensLayout,
+  placeScreensRow,
+  rowMinHeight,
+  screensBoxHeight,
+  stepScreen,
+} from './stage/screensRow';
 import { SelfFace } from './stage/SelfFace';
 import { StagePeople } from './stage/StagePeople';
 import {
@@ -229,6 +241,11 @@ export interface RoomViewProps {
   // Leaving the room. The route version goes home; the broadcaster returns
   // to its live page with the broadcast still running.
   onLeave?: () => void;
+  // R91 CL9 (docs/95 §5.10): leaving a call by its Leave button, where the
+  // host has an after-call screen to show. Called in place of going home,
+  // with the room's code; never for a room without cameras, never beside
+  // onLeave, and never for an ending the person did not choose.
+  onLeftCall?: (code: string) => void;
   // Viewer only: "start streaming here".
   onStartStreaming?: () => void;
   // The nickname question already answered elsewhere — the broadcaster
@@ -280,6 +297,7 @@ export function RoomView({
   grant = null,
   own: hostedOwn = null,
   onLeave,
+  onLeftCall,
   onStartStreaming,
   presetNickname,
   linkNickname,
@@ -648,12 +666,13 @@ export function RoomView({
   }, []);
   const closeFaceMenu = useCallback(() => setFaceMenu(null), []);
   const faceMenuPerson = faceMenu ? (call.people.find((p) => p.key === faceMenu.key) ?? null) : null;
-  // Grid and Fit give the people who are not streaming a gutter; the column
-  // holds what fits the window's height.
-  const gutter = capable && call.layout === 'all' && call.placement.column.length > 0;
+  // R91 CL13 (docs/95 D8): beside several screens the people who are not
+  // sharing are a row of tiles under the screens (stage/screensRow.ts).
+  const facesRow = capable && !narrow && call.layout === 'all' && call.placement.column.length > 0;
   const rootSize = useElementSize(rootRef, capable);
-  // D27: Focus's bubbles grow a little with the window; the gutter's are
-  // fixed. One size either way, whoever speaks (docs/95 D9).
+  // D27: Focus's bubbles grow a little with the window; the column that
+  // waits beside an empty stage keeps the base size. One size either way,
+  // whoever speaks (docs/95 D9).
   const bubblePx = call.layout === 'focus' ? focusBubbleSize(rootSize.height) : BUBBLE_PX;
   // docs/95 D9: everyone else on the stage. You are the corner circle.
   const othersOnStage = call.people.some((p) => !p.you);
@@ -683,19 +702,6 @@ export function RoomView({
     onDrop: (half) => call.setSide(half === 'left' ? 'right' : 'left'),
   });
 
-  // CM6 (OD23): at phone width the call is two pages, the stream and the
-  // people, with a swipe between them. Only the page that is showing draws
-  // its faces.
-  const phone = capable && narrow;
-  const phoneCall = usePhoneCall({ phone, call, hasStreams: attachments.length > 0, heightPx: rootSize.height });
-  const pageSwipe = usePageSwipe(phoneCall.twoPages, phoneCall.setPage);
-  const faceOn = (broadcastId: string, thumbnail: boolean): ReactNode =>
-    !phone
-      ? tileFace(call, broadcastId, thumbnail, openFaceMenu)
-      : phoneCall.page === 'stream'
-        ? tileFace(call, broadcastId, thumbnail, openFaceMenu, { sizePx: PHONE_THUMB_FACE_PX, plays: phoneCall.plays })
-        : undefined;
-
   // R83 Fit (docs/87): each stream's shape by broadcast ID, from its decoded
   // frames (D7). Kept here, not in the tile, so a tile's retry (a remount) or
   // a mode switch never forgets it; a move under the deadband is ignored.
@@ -705,6 +711,47 @@ export function RoomView({
     const next = clampAspect(width / height);
     setShapes((prev) => (aspectChanged(prev[id], next) ? { ...prev, [id]: next } : prev));
   }, []);
+
+  // CM6 (OD23): at phone width the call is two pages, the stream and the
+  // people, with a swipe between them. Only the page that is showing draws
+  // its faces.
+  const phone = capable && narrow;
+  // R91 CL13 (docs/95 §5.5; canvas board S3): several screens on a phone held
+  // upright are one page instead: one screen at a time under the header, at
+  // its own shape, tabs to switch, and the faces below it down to the bar
+  // (4.25rem up, 56 px tall). A swipe on the screen goes to the next one.
+  const phoneScreens =
+    phone && shown.length >= 2 && rootSize.height > rootSize.width
+      ? phoneScreensLayout(
+          rootSize.width,
+          rootSize.height,
+          (focused && shapes[focused.broadcastId]) || DEFAULT_ASPECT,
+          3.5 * rootFontPx(),
+          4.25 * rootFontPx() + 56 + PHONE_SCREENS_GAP_PX,
+        )
+      : null;
+  const phoneCall = usePhoneCall({
+    phone,
+    call,
+    hasStreams: attachments.length > 0,
+    heightPx: rootSize.height,
+    screensFacesPx: phoneScreens ? phoneScreens.facesHeight : null,
+  });
+  const pageSwipe = usePageSwipe(
+    phoneCall.twoPages || phoneScreens !== null,
+    (to) => {
+      if (phoneScreens === null) return phoneCall.setPage(to);
+      const next = stepScreen(shownIdList, focused?.broadcastId ?? null, to === 'people' ? 1 : -1);
+      if (next !== null) setFocusedId(next);
+    },
+    phoneScreens !== null ? '[data-testid="room-tile"]' : undefined,
+  );
+  const faceOn = (broadcastId: string, thumbnail: boolean): ReactNode =>
+    !phone
+      ? tileFace(call, broadcastId, thumbnail, openFaceMenu)
+      : phoneCall.page === 'stream'
+        ? tileFace(call, broadcastId, thumbnail, openFaceMenu, { sizePx: PHONE_THUMB_FACE_PX, plays: phoneCall.plays })
+        : undefined;
   // A broadcaster's None is "preview only": their own screen full bleed, no
   // /subscribe to anyone (the bandwidth saver), the control session kept.
   // Same persisted None as a viewer's (docs/90 D2).
@@ -953,10 +1000,14 @@ export function RoomView({
 
   const roomKey = snapshot && snapshot.key.length > 0 ? bytesToHex(snapshot.key) : null;
 
+  // Set by leaveRoom when it is a call being left by choice (CL9): the code
+  // the after-call screen is for.
+  const leftCallRef = useRef<string | null>(null);
   const leave = useCallback(() => {
     if (onLeave) onLeave();
+    else if (leftCallRef.current !== null && onLeftCall) onLeftCall(leftCallRef.current);
     else window.location.hash = HOME;
-  }, [onLeave]);
+  }, [onLeave, onLeftCall]);
   const leaveRef = useRef(leave);
   leaveRef.current = leave;
   // The error and ended cards' way out names where `leave` goes: home for a
@@ -976,14 +1027,17 @@ export function RoomView({
     if (leaving) return;
     // A guest lands on the landing page, which offers the way back (mobile
     // review F8). A broadcaster's own room view goes back to its stream.
-    if (!onLeave && code !== '') noteLeft({ kind: 'room', code, href: `#/room/${encodeURIComponent(code)}${relayQuerySuffix()}` });
+    // Out of a call the after-call screen is that way back (docs/95 §5.10),
+    // so no note is left for the landing page.
+    if (!onLeave && onLeftCall && capable && code !== '') leftCallRef.current = code;
+    else if (!onLeave && code !== '') noteLeft({ kind: 'room', code, href: `#/room/${encodeURIComponent(code)}${relayQuerySuffix()}` });
     if (!joined || !ownListed || ownId === null) {
       leave();
       return;
     }
     setLeaving(true);
     commands.detach(ownId);
-  }, [leaving, joined, ownListed, ownId, commands, leave, onLeave, code]);
+  }, [leaving, joined, ownListed, ownId, commands, leave, onLeave, onLeftCall, capable, code]);
   // Keyed on the confirmation alone: the broadcaster page hands a fresh
   // onLeave on every render, which must not restart the wait (leaveRef).
   useEffect(() => {
@@ -1238,9 +1292,9 @@ export function RoomView({
   const { cols, rows } = gridShape(shown.length, stageSize.width, stageSize.height);
   // R91 (docs/95 D8): with two or more screens on the stage the footer holds
   // the two-way screens switch. The bar is centred on the footer, which is
-  // the stage and, beside several screens, the faces' gutter.
+  // as wide as the stage.
   const screensSwitch = capable && !phone && shown.length >= 2;
-  const barLifted = capable && !narrow && callBarLifted(stageSize.width + (gutter ? GUTTER_PX : 0), screensSwitch);
+  const barLifted = capable && !narrow && callBarLifted(stageSize.width, screensSwitch);
   // The band the faces stay clear of at the bottom: the footer, or the
   // lifted bar's top.
   const bottomBandPx = barLifted ? LIFTED_CHROME_BOTTOM.rem * rootFontPx() + LIFTED_CHROME_BOTTOM.px : COLUMN_BOTTOM_PX;
@@ -1253,6 +1307,11 @@ export function RoomView({
     (phone || (stageSize.width > 0 && (stageSize.width + aboveBox.width) / 2 + 8 > stageSize.width - SELF_SIDE_PX - selfFaceSize(false)));
   const selfLiftPx = stackReachesSelf && aboveBox ? Math.ceil(aboveBox.height) + 8 : 0;
   const selfBottomPx = bottomBandPx + SELF_CHIP_CLEAR_PX;
+  // CL13: the faces' row is at least as tall as your circle above the bar
+  // stands, and Fit lays the screens out in what is left above it. Neither
+  // follows the toast's lift, the speaker or the chrome: nothing moves.
+  const rowMinPx = facesRow ? rowMinHeight(stageSize.height, selfBottomPx + selfFaceSize(false)) : 0;
+  const fitHeight = facesRow ? screensBoxHeight(stageSize.height, rowMinPx) : stageSize.height;
 
   // Where the footer row's voice slot sits: centred, between the groups, or
   // on its own row above (voiceFooterFit, measured here).
@@ -1299,15 +1358,37 @@ export function RoomView({
   const aspectsKey = aspects.join(',');
   // D5 needs the previous result: kept in state and recomputed during render
   // when its inputs change (React's "information from previous renders").
-  const fitKey = fitOn ? `${aspectsKey}|${stageSize.width}|${stageSize.height}` : '';
+  const fitKey = fitOn ? `${aspectsKey}|${stageSize.width}|${fitHeight}` : '';
   const [fitState, setFitState] = useState<{ key: string; result: FitResult | null }>({ key: '', result: null });
   let fit = fitState.result;
   if (fitState.key !== fitKey) {
-    fit = fitOn ? fitLayout(aspects, stageSize.width, stageSize.height, { previous: fitState.result }) : null;
+    fit = fitOn ? fitLayout(aspects, stageSize.width, fitHeight, { previous: fitState.result }) : null;
     setFitState({ key: fitKey, result: fit });
   }
+  // CL13: the screens against the top edge and one box per tile of the row.
+  // Your circle's box, with its name chip and a little air, is what the
+  // row's last tile keeps its own name clear of.
+  const selfAir = 8;
+  const screensRow =
+    facesRow && fit
+      ? placeScreensRow(fit.rects, {
+          width: stageSize.width,
+          height: stageSize.height,
+          people: call.placement.column.length,
+          cellMinHeight: (barLifted ? LIFTED_CHROME_BOTTOM.rem * rootFontPx() + LIFTED_CHROME_BOTTOM.px : 4 * rootFontPx()) + ROW_CHIPS_PX,
+          self: selfPerson
+            ? {
+                x: stageSize.width - SELF_SIDE_PX - selfFaceSize(false) - selfAir,
+                y: stageSize.height - selfBottomPx - selfFaceSize(false),
+                w: selfFaceSize(false) + selfAir + SELF_SIDE_PX,
+                h: selfFaceSize(false) + SELF_CHIP_CLEAR_PX,
+              }
+            : null,
+        })
+      : null;
+  const fitRects = screensRow ? screensRow.screens : fit?.rects;
   const fitEdges = (i: number): TileEdges | undefined => {
-    const r = fit?.rects[i];
+    const r = fitRects?.[i];
     if (!r) return undefined;
     // docs/87 D10: the chrome bands (--chrome-top 4.5rem, --chrome-bottom
     // 4rem) and the label's own inset (0.6rem), in px at the root font size.
@@ -1331,6 +1412,9 @@ export function RoomView({
       ? null
       : shown.map(({ attachment: a, index }, i) => {
           const isFocused = effectiveMode === 'focus' && focused?.broadcastId === a.broadcastId;
+          // CL13: a phone's screens page shows one screen at a time; the
+          // others are a tab away and hold no media session meanwhile.
+          if (phoneScreens && !isFocused) return null;
           const variant = effectiveMode === 'grid' || effectiveMode === 'fit' ? 'grid' : isFocused ? 'focus' : 'small';
           const stripIndex = variant === 'small' ? strip++ : undefined;
           // Which stage edges this grid tile touches: its label (top) and
@@ -1343,7 +1427,7 @@ export function RoomView({
               : variant === 'grid'
                 ? { top: Math.floor(i / cols) === 0, bottom: Math.floor(i / cols) === rows - 1 }
                 : undefined;
-          const box = effectiveMode === 'fit' ? fit?.rects[i] : undefined;
+          const box = effectiveMode === 'fit' ? fitRects?.[i] : phoneScreens ? phoneScreens.screen : undefined;
           if (own && own.preview && a.broadcastId === own.broadcastId) {
             return (
               <OwnPreviewTile
@@ -1481,7 +1565,8 @@ export function RoomView({
     ) : null;
 
   // The sizes §5.5 names, for the stylesheet: the Focus thumbnails and the
-  // gutter. A phone keeps its own, smaller strip.
+  // band a column that floats over no stream stands in. A phone keeps its
+  // own, smaller strip.
   const callStyle =
     capable && !narrow
       ? ({
@@ -1565,7 +1650,6 @@ export function RoomView({
         // The preview-only stage's CSS keys on None (docs/90 D2).
         data-vis={visibility}
         data-panel={sideOpen ? 'true' : 'false'}
-        data-gutter={gutter ? 'true' : undefined}
         data-chrome={capable && !showChrome ? 'hidden' : undefined}
         style={{ '--cols': cols } as CSSProperties}
         onPointerDown={(e) => {
@@ -1593,7 +1677,8 @@ export function RoomView({
       {capable && !phone && (
         <StagePeople
           faces={call.placement.column}
-          shape={call.layout === 'tiles' ? 'tiles' : 'bubbles'}
+          shape={call.layout === 'tiles' || facesRow ? 'tiles' : 'bubbles'}
+          row={facesRow ? (screensRow?.cells ?? null) : undefined}
           focus={call.layout === 'focus'}
           side={call.side}
           panel={sideOpen && !narrow}
@@ -1773,9 +1858,18 @@ export function RoomView({
           onBack={() => phoneCall.setPage('stream')}
           sheet={sideOpen}
           tileHeightPx={phoneCall.tileHeightPx}
+          underPx={phoneScreens?.facesTop}
         />
       )}
-      {phone && phoneCall.twoPages && phoneCall.page && (
+      {phoneScreens && (
+        <PhoneScreenTabs
+          screens={shown.map(({ attachment: a }) => ({ id: a.broadcastId, label: a.label || a.broadcastId }))}
+          currentId={focused?.broadcastId ?? null}
+          onPick={setFocusedId}
+          topPx={phoneScreens.tabsTop}
+        />
+      )}
+      {phone && phoneCall.twoPages && phoneCall.page && phoneCall.page !== 'screens' && (
         <PageDots page={phoneCall.page} onPage={phoneCall.setPage} raised={sideOpen} />
       )}
 
@@ -2150,6 +2244,13 @@ export function RoomView({
 // The `#/room/<code>` route: a participant joining by link.
 // The grant, if the link carried one, was moved into session storage by
 // App.tsx before this mounted (grantHandoff.ts).
+//
+// R91 CL9 (docs/95 §5.10): the page looks at the room before joining it
+// (CallGate). A call gets the lobby; anything else, and a relay that has no
+// peek, goes to the room view as before. A tab holding a grant for the room
+// (the person who started the call reloading, a native app's "Open room
+// view") skips the look: it was handed the room. Leaving a call shows the
+// after-call screen, and Rejoin from it joins directly.
 export function RoomScreen({ code, linkNickname = null }: { code: string; linkNickname?: string | null }) {
   const target = useMemo<RoomTarget>(() => ({ kind: 'join', code }), [code]);
   const [grant] = useState(() => readGrant(code));
@@ -2158,11 +2259,43 @@ export function RoomScreen({ code, linkNickname = null }: { code: string; linkNi
   // never name a stream of their own. The room dials a macrotask later, so
   // this runs first.
   useEffect(() => enterStream(roomStreamKey({ kind: 'join', code })), [code]);
+  const [phase, setPhase] = useState<'gate' | 'room' | 'left'>(() => (grant === null && peekSupported() ? 'gate' : 'room'));
+  // The name the lobby settled: a string, null for a guest, or undefined
+  // where the room view asks as it always has.
+  const [preset, setPreset] = useState<string | null | undefined>(undefined);
+  if (phase === 'gate') {
+    return (
+      <CallGate
+        code={code}
+        linkNickname={linkNickname}
+        onDirect={() => setPhase('room')}
+        onJoin={(nickname) => {
+          setPreset(nickname);
+          setPhase('room');
+        }}
+      />
+    );
+  }
+  if (phase === 'left') {
+    return (
+      <CallEnded
+        code={code}
+        onRejoin={() => {
+          // The name in use now: a rename in the call was saved, and a guest
+          // with none stays a guest.
+          setPreset((prev) => (loadNickname() !== null ? undefined : prev === null ? null : undefined));
+          setPhase('room');
+        }}
+      />
+    );
+  }
   return (
     <RoomView
       target={target}
       grant={grant}
+      presetNickname={preset}
       linkNickname={linkNickname}
+      onLeftCall={() => setPhase('left')}
       onStartStreaming={() => {
         // Carry a room link's relay: without it the route drops the override
         // and the broadcast would publish to the default relay.

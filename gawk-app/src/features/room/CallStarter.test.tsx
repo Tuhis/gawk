@@ -254,16 +254,26 @@ describe('#/call mints a call (D2, D5)', () => {
     expect(room.stopped).toBe(false);
   });
 
-  it('a real navigation afterwards leaves the call: Leave goes to the start page, with the way back', async () => {
+  // R91 CL9 (docs/95 §5.10): the person who started the call gets the
+  // after-call screen too. Rejoin joins the room by its code with the
+  // creator grant this tab kept, so they are still the creator; the start
+  // page is a real navigation away.
+  it('Leave shows the after-call screen; Rejoin is the creator again, and Back goes to the start page', async () => {
     const room = await startCall();
     await answered(room);
     fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
-    await waitFor(() => expect(hashChanges).toBe(1));
-    expect(window.location.hash).toBe('#/');
     await waitFor(() => expect(room.stopped).toBe(true));
-    expect(roomSessions).toHaveLength(1);
-    expect(screen.getByText(/Left room 5UP4XW/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Rejoin' }).getAttribute('href')).toBe('#/room/5UP4XW');
+    expect(hashChanges).toBe(0);
+    expect(window.location.hash).toBe('#/room/5UP4XW');
+    const left = within(screen.getByTestId('call-left'));
+    expect(left.getByRole('heading', { name: 'You left the call' })).toBeTruthy();
+    expect(left.getByRole('link', { name: 'Back to the start page' }).getAttribute('href')).toBe('#/');
+
+    fireEvent.click(left.getByRole('button', { name: 'Rejoin' }));
+    await waitFor(() => expect(roomSessions).toHaveLength(2));
+    expect(screen.queryByTestId('call-lobby')).toBeNull();
+    expect(roomSessions[1].opts.target).toEqual({ kind: 'join', code: '5UP4XW' });
+    expect(roomSessions[1].opts.grant).toEqual({ kind: 'creator', tokenHex: TOKEN_HEX });
   });
 
   // Found in CL4, fixed in CL7: the room's creator was offered no "start

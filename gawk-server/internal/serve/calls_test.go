@@ -32,6 +32,22 @@ func TestCallLimitOnlyWithCalls(t *testing.T) {
 	}
 }
 
+// R91 CL9 (docs/95 §5.9): the peek caps are gawk_limit series only where
+// rooms are on.
+func TestPeekLimitsOnlyWithRooms(t *testing.T) {
+	off := limits(config.Config{RoomMaxPeeks: 50, RoomMaxPeeksPerIP: 8})
+	if _, ok := off["room_max_peeks"]; ok {
+		t.Error("a room_max_peeks limit series without rooms")
+	}
+	if _, ok := off["room_max_peeks_per_ip"]; ok {
+		t.Error("a room_max_peeks_per_ip limit series without rooms")
+	}
+	on := limits(config.Config{Rooms: true, RoomMaxPeeks: 31, RoomMaxPeeksPerIP: 5})
+	if on["room_max_peeks"] != 31 || on["room_max_peeks_per_ip"] != 5 {
+		t.Errorf("peek limits = %v", on)
+	}
+}
+
 // runCalls starts the whole relay as main runs it with args and hands probe
 // a dialer for it; probe's error ends the run.
 func runCalls(t *testing.T, args []string, probe func(ctx context.Context, w Wired, dial func(path string) (*webtransport.Session, int, error)) error) {

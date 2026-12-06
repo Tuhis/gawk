@@ -212,6 +212,9 @@ type Options struct {
 	// Calls is R91's calls (docs/95): rooms minted with no broadcast. The
 	// zero value is the off-path.
 	Calls CallOptions
+	// Peeks is R91's look at a room without joining it (docs/95 §5.9,
+	// peek.go). There is no off-path: a relay that serves rooms serves peeks.
+	Peeks PeekOptions
 	// CameraConfirm asks the pod that consumed a publish ticket's nonce
 	// whether it published exactly ref.BroadcastID with it, and marks that
 	// camera attached there. ErrNotFound when it did not; any other error
@@ -254,6 +257,9 @@ type Registry struct {
 	// cameraByID maps a camera broadcast on some room's roster to its owner
 	// (camera.go), for the hub's hooks.
 	cameraByID map[string]cameraOwner
+	// peekAddrs counts this pod's open peeks per source address, for
+	// -room-max-peeks-per-ip (peek.go).
+	peekAddrs map[netip.Addr]int
 }
 
 // slotsLocked is the map rm's attachments are recorded in: walls for a
@@ -355,6 +361,12 @@ type room struct {
 	// (camera.go).
 	cameras bool
 	cam     *cameraRoom
+
+	// peekers are the sessions looking at the room without being in it
+	// (peek.go). Nothing that counts, lists or keeps a room alive reads it.
+	peekers map[*Peeker]struct{}
+	// peekTimer is armed while a RoomPeek is owed to them.
+	peekTimer *time.Timer
 }
 
 type attachment struct {
@@ -405,6 +417,7 @@ func NewRegistry(opts Options) *Registry {
 		opts.Voice.MaxUsersPerRoom = DefaultVoiceMaxUsersPerRoom
 	}
 	opts.Cameras = withCameraDefaults(opts.Cameras)
+	opts.Peeks = withPeekDefaults(opts.Peeks)
 	return &Registry{
 		opts:        opts,
 		log:         opts.Log,
@@ -416,6 +429,7 @@ func NewRegistry(opts Options) *Registry {
 		epoch:       randomEpoch(),
 		voiceNonces: make(map[[voice.NonceSize]byte]time.Time),
 		cameraByID:  make(map[string]cameraOwner),
+		peekAddrs:   make(map[netip.Addr]int),
 	}
 }
 
@@ -1667,6 +1681,9 @@ func (r *Registry) broadcastLocked(rm *room, ev wire.RoomEvent, skip uint16) {
 	// The camera roster carries the stream owners (docs/93 D4), which any
 	// of these events may have changed; unchanged, nothing is sent.
 	r.pushCameraRosterLocked(rm)
+	// Someone came, went or changed their name: what a peeker is shown may
+	// have changed too (peek.go). Unchanged, nothing is sent there either.
+	r.peekDirtyLocked(rm)
 }
 
 func (r *Registry) stateRecordLocked(rm *room, p *Participant) []byte {
@@ -1810,9 +1827,13 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	// Cameras go with the room, ended or moved (docs/93 D6): a new home has
 	// neither the roster nor the nonces, so nothing carries over.
 	cameraFx := r.closeCamerasLocked(rm)
+	peekCloses := r.endPeeksLocked(rm)
 	r.mu.Unlock()
 	runVoiceCloses(voiceCloses)
 	r.runCameraEffects(cameraFx)
+	for _, c := range peekCloses {
+		c()
+	}
 	if hadVoice {
 		r.notifyVoiceChanged()
 	}
@@ -2110,6 +2131,10 @@ type RoomStats struct {
 	CamerasOn       bool `json:"camerasOn,omitempty"`
 	Cameras         int  `json:"cameras,omitempty"`
 	CamerasStarting int  `json:"camerasStarting,omitempty"`
+	// Peeks (R91 CL9, docs/95 §5.9): sessions looking at the room without
+	// being in it, on its home row. A count and nothing else; they are not
+	// in Participants.
+	Peeks int `json:"peeks,omitempty"`
 }
 
 // Stats snapshots every room this pod holds.
@@ -2130,6 +2155,7 @@ func (r *Registry) Stats() map[string]RoomStats {
 			row.CamerasOn = true
 			row.Cameras, row.CamerasStarting = cameraCountsLocked(rm)
 		}
+		row.Peeks = len(rm.peekers)
 		out[r.opts.Obfuscate(code)] = row
 	}
 	return out

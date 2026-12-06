@@ -6,8 +6,9 @@ ran on 2026-12-06 against real murmur 1.5.939 and 1.6.1001 (§10). The
 chunks are in §9. **CL1 to CL8 are built (2026-12-06)**; what the build
 changed is in §12. **CL11 (the Listening mark others see, OD15) is built
 too (2026-12-06)**, §5.8, **and so is CL12 (the invite card's QR code)**,
-§12. CL9 (the lobby) and CL10 (the e2e script and the
-revision notes in docs/44 and docs/93) are not done.
+§12. **CL9 (looking at a room without joining it, the lobby and the
+after-call screen, OD16) is built (2026-12-06)**, §5.9 and §5.10. CL10 (the
+e2e script and the revision notes in docs/44 and docs/93) is not done.
 
 **Design canvas**: <https://claude.ai/artifact/LRHSQSqgJfpX88AVGQoqwd>.
 The canvas is private to the owner until shared from its Share menu. Its
@@ -75,6 +76,7 @@ A call is not a new object. It is a dynamic room with cameras and voice
 | OD13 | Left out for now | **Remembering rooms ("Your rooms"), and raise hand.** Reactions too (2026-12-06, after CL8). |
 | OD14 | Someone on the Mumble server got into a call's channel before the lock | **They stay, and the people list shows them** (2026-12-06, after CL2 was built with a remove-and-recreate step). The bridge does not remove the channel. A proper way for Mumble users to join a call comes later. |
 | OD15 | What do the others see of someone who joined listening? | **That they are listening** (2026-12-06, after CL8): they hear you and have not turned a microphone on. A "Listening" mark on their face and "listening" under their name in the People panel, in place of the muted mark. Before this they looked muted, and people asked "can you hear me?". |
+| OD16 | The lobby and the after-call screen ("5 people are still there") both need to see who is in a room without joining it. The relay had no such peek; joining was the only way to get the roster. | **"Let's add support for such"** (2026-12-06). A peek: a session that is shown who is in a room and is not in it (D17, §5.9). This closes OD-B. |
 
 What changed after the boards were drawn, and is therefore not as the
 canvas shows it:
@@ -83,10 +85,9 @@ canvas shows it:
   before it joined. The line is in the Microphone popover.
 - Deafen stays on the call bar (D10), where it is today, rather than
   moving under ⋮.
-- With two or more screens, faces sit in today's side gutter, not in a row
-  of tiles under the screens (D8).
-- The lobby (CL9), chat, the mini window and the after-call screen are
-  not in this pass (§7, §9).
+- Chat and the mini window are not in this pass (§7, §9).
+- The lobby has no microphone and camera toggles on its preview, and no
+  "By joining you accept the Terms of use" line (§12, CL9).
 - Your own circle does not read "You · Listening": it keeps the muted
   microphone mark it had, and the line above the bar says you are
   listening (§5.8).
@@ -104,7 +105,7 @@ canvas shows it:
 | D5 | **Starting a call is the route `#/call`.** It mounts the room view with a mint target; on the first room state the URL becomes `#/room/<code>` by `history.replaceState` (no remount, so the creator's session lives on) and the creator token is stashed as a room grant in session storage, so a reload of that tab is still the creator. | The broadcaster page already hosts a minted room without a route change. A reload must not turn the person who started the call into a guest who cannot end it. |
 | D6 | **In a room with cameras and voice, joining the room joins voice, listen-only.** One attempt per room join, after the first room state. If voice is unavailable the bar shows "Join voice", which now joins directly instead of opening the panel. | OD4. Listen-only never calls `getUserMedia` (docs/80), so there is no prompt. |
 | D7 | **Unmute from listening restarts the voice session with a microphone.** The call bar shows a green "Unmute" while listening; it leaves voice and joins again with capture, unmuted. If capture fails (refused, no device) the app joins listen-only again and shows one line above the bar. The last state is remembered on the device (`gawk:call-mic`); on the next join, `on` plus a browser permission already `granted` joins with the microphone at once. | Listen-only is fixed at the voice hello on the bridge, and no capture or encoder exists in that session, so there is nothing to upgrade in place. The restart costs a fraction of a second once per call. |
-| D8 | **The stage arranges itself in a room with cameras.** No stream: the others' faces as edge-to-edge tiles. One stream shown: Focus, faces as circles. Two or more: the person's choice between All screens (today's Fit, faces in its gutter) and One big (Focus), All by default; clicking a stream makes it big. The Grid · Fit · Focus segment is not rendered; the two-way segment is, only with two or more streams. | OD3, OD8. This is docs/93's layout model with the choice of mode taken away where there is nothing to choose. |
+| D8 | **The stage arranges itself in a room with cameras.** No stream: the others' faces as edge-to-edge tiles. One stream shown: Focus, faces as circles. Two or more: the person's choice between All screens (today's Fit for the screens, the people who are not sharing as a row of tiles under them, down to the stage's bottom edge) and One big (Focus), All by default; clicking a stream makes it big. On a phone held upright, two or more screens are one page: one screen at a time under the header, tabs to switch, the faces below. *Revised 2026-12-06 (CL13): the first pass put the faces in Fit's side gutter, and a phone kept its two pages.* The Grid · Fit · Focus segment is not rendered; the two-way segment is, only with two or more streams. | OD3, OD8. This is docs/93's layout model with the choice of mode taken away where there is nothing to choose. |
 | D9 | **You are never in the tiles, the column or on your own stream tile; you are one circle in the bottom-right corner**, above the call bar, with your name chip reading "You" and your microphone state. **No face is drawn larger for speaking** in any layout; the speaker's outline and name turn green. *Revises docs/93 D27*: the speaker sizes (15 % of the stage, 136–184 px) are gone and every Focus circle uses the bubble size. | OD5, OD6. One place to check how you look and whether you are muted. A column that reflows every time the speaker changes moves faces over whatever is being read. |
 | D10 | **The call bar**: Unmute or the microphone toggle with its settings arrow, Camera with its arrow, Share screen with its arrow, Deafen, then Leave. It fades with the rest of the chrome (OD7). *Revises docs/93 D17*, which had no Leave and never faded. The footer's own Leave is not rendered in a room with cameras. | OD10, OD11. With your microphone mark on your own circle, the bar is no longer the only sign that the microphone is live. |
 | D11 | **"Share from the desktop app" opens the desktop link and stays in the call.** It does not hop to `#/broadcast`. | The hop unmounts the room view and ends voice and the camera (docs/93 D18's reason). The desktop app joins the room with the link's own room and name. |
@@ -113,6 +114,7 @@ canvas shows it:
 | D14 | **The app's notice follows the event**: "Only people in this call can hear you." while the room is private, today's Mumble notice otherwise, in the Microphone popover. | OD12: never claim it before the check, and say the truth when the check fails. |
 | D15 | **The People panel in a room with cameras** renders its header, a Streaming section only while something is attached, People without the kind line, and the creator's End room. No Voice section and no "Start streaming here". | OD9. |
 | D16 | **Listening is told by the bridge, kept by the relay per voice session, and sent as a new out-of-sequence room event**, `RoomEventVoiceListening` (0x53): the IDs of the participants whose joined voice session is listen-only. The bridge sets `listenOnly` on the session link's Joined from the browser's hello flag. It is not a voice roster flag. | OD15. Listen-only is fixed at the voice hello (D7), so one bit per session is all there is to say. Every shipped parser rejects an unknown voice roster flag bit and skips an unknown event kind (§5.8), so a new kind is the only way that cannot break a deployed client. |
+| D17 | **Looking at a room is its own session on its own route, `CONNECT /room/{code}/peek`, and what it is sent is its own record, `RoomPeek` (0x20).** A peeker is not a participant: it is in no roster or count, publishes nothing, can send nothing, is sent no room state, event, ticket or chat, and does not keep a room open (§5.9). | OD16. A parameter on the join route (`?peek=1`) is ignored by every relay already deployed, which would join the person; a path no older relay has is a 404 there, and the app then joins as before. A record with only a count, names and two capability bits has no field a broadcast ID, the room key or a ticket could ride in. |
 
 ---
 
@@ -352,6 +354,50 @@ Where the code is more exact than the paragraph above:
   shown streams, else the stored call choice (`gawk:call-screens`, `all`
   or `one`).
 
+**Several screens (CL13, revised 2026-12-06; canvas boards S1 and S3).**
+The first pass reused Fit's 170 px side gutter for the faces. They are now
+a row of tiles under the screens, as the canvas draws it. The geometry is
+`stage/screensRow.ts`, a pure function of the stage's size, the screens'
+shapes and how many people there are:
+
+- The faces' band is at least as tall as your own circle above the call
+  bar stands, plus 8 px (200 px with the bar in the footer, 240 px with it
+  lifted), and never more than 45 % of the stage. Your circle therefore
+  covers no screen.
+- Fit lays the screens out in what is left above the band, each at its own
+  shape, and the block is moved up against the stage's top edge.
+- The band takes everything from 2 px under the screens to the stage's
+  bottom edge, the full width. Where the screens are limited by the width
+  (two 16:9 screens at 1280×800) it is taller than the least: 439 px
+  there, as on board S1.
+- The tiles fill the band with 2 px gaps and no radius. One row, or more
+  rows where that shows each face larger (judged by the 4:3 picture a tile
+  holds) and every row is at least the bottom chrome band plus 72 px tall,
+  so a name above the bar and a Listening tag both fit. A shorter last
+  row's tiles are wider: no cell is empty.
+- A tile is at least 200 px wide. With more people than that allows, the
+  last place is "+N", which opens the People panel; a speaker behind it
+  takes the last visible tile's place, as in the circle column.
+- The tile under your circle keeps its name and "+N" out from under it,
+  and its Listening tag moves to the left corner where the circle reaches
+  the right one. A bottom-row tile's name sits above the bar and the
+  footer, and its initial in the middle of what is above that band.
+- None of this reads who is speaking or whether the controls show: a
+  speaker gets the outline and the green name, and the fade moves nothing.
+- A sharer's face stays on their own screen. "Move faces below the
+  screens" (it read "Move faces to the side") puts the sharers in the row
+  with a screen icon.
+
+A phone held upright with two or more screens shown (board S3): the
+focused screen is a box under the header at its own shape, at most 40 % of
+the window's height; under it one tab per screen and the line "Swipe the
+screen to switch. Turn the phone to fill it."; under that everyone else as
+tiles, two to a row, down to the call bar, sharers included, with "+N"
+when they do not fit. A sideways swipe on the screen goes to the next or
+the previous one. Only the screen that shows has a tile and a media
+session. One screen on a phone, and a phone on its side, keep the two
+pages of docs/93 CM6.
+
 ### 5.6 App: the bar, the chrome and the panel (CL7, CL8)
 
 - `CallBar` gains Leave and the Share split; it takes `hidden` from the
@@ -367,7 +413,8 @@ a code", "Start a call", "Invite people", "Unmute", "All screens",
 "One big", "Share from this browser", "Share from the desktop app",
 "Only people in this call can hear you.", "You're listening. The others
 can't hear you until you unmute.", "This server doesn't offer calls.",
-"Listening", "listening"
+"Listening", "listening". CL9's words (the lobby and the after-call
+screen) are in `lobby/lobbyCopy.ts`, pinned the same way.
 
 ### 5.8 The listening mark (CL11)
 
@@ -450,6 +497,151 @@ still shown. Your own circle is unchanged.
 **Mixed versions.** The mark needs the relay and the bridge both at CL11.
 With either older, a listening person looks muted, as before.
 
+### 5.9 Relay: looking at a room without joining it (CL9)
+
+Built 2026-12-06, OD16 and D17.
+
+**The session.** `CONNECT /room/{code}/peek`, a WebTransport session like
+every other route (a browser cannot reach the relay any other way). The
+relay opens **one unidirectional stream** and writes length-prefixed
+`RoomPeek` records on it (the room control stream's framing): one at once,
+and another whenever what it says changed. The peeker sends nothing. No
+session notice is sent on a peek, so its one incoming stream is the peek
+stream.
+
+**The record**, `TypeRoomPeek = 0x20`, a whole snapshot each time:
+
+```
+byte 0    0x01   wire version
+byte 1    0x20   RoomPeek
+byte 2    flags  bit 0 (0x01) the room ended; bits 1-7 must be 0
+byte 3    caps   RoomCapVoice (0x02) and RoomCapCamera (0x04) only; any
+                 other bit is a malformed record
+bytes 4-5 count  uint16 BE: participants in the room, all of them
+byte 6    names  uint8, 0..24 (MaxRoomPeekNames) and never above count
+then      names × (uint8 length + nickname, UTF-8, 0..32 bytes), in
+                 participant ID order
+```
+
+With the ended flag the record is the session's last and says nothing
+else (caps, count and names are 0). It exists because Chrome never reads
+the 4007 behind it (`docs/gotchas.md`), as `RoomEnding` does for a
+participant. The largest record is 799 bytes.
+
+Golden vectors, the same bytes in `gawk-server/wire/roompeek_test.go`,
+`gawk-app/src/transport/wire.test.ts` and
+`gawk-broadcast-desktop/crates/wire/tests/golden.rs`:
+
+| Meaning | Bytes |
+|---|---|
+| a call with voice and cameras; Aino, Kimmo and Jussi are in it | `01 20 00 06 0003 03 04 41696e6f 05 4b696d6d6f 05 4a75737369` |
+| a room with neither, nobody in it | `01 20 00 00 0000 00` |
+| 258 people, cameras only, one name sent ("Ä") | `01 20 00 04 0102 01 02 c384` |
+| the room ended | `01 20 01 00 0000 00` |
+
+**What a peeker gets**: that the room exists; whether it has cameras (so
+it is a call) and voice; how many participants; up to 24 of their
+nicknames. That is what joining to watch shows, to the same people:
+whoever holds the room's code.
+
+**What a peeker does not get, and is not** (`internal/roomsrv/peek.go`).
+It is kept in `room.peekers`, never in `room.participants`, and everything
+a room does for the people in it reads `participants`:
+
+| | |
+|---|---|
+| In a roster, a participant event, a count | No. Nobody in the room is told it came or went; `/statusz`, the admin API, the metrics and the participant limit do not count it. `/statusz` has `peeks`, a number, on the room's home row. |
+| On the event bus | Nothing is published. |
+| A `RoomState`, a `RoomEvent` | Never. So no broadcast ID, room key, participant ID, creator token, voice or camera roster, voice or camera ticket, and no chat when R92 adds it: there is no code path from those to a peeker's stream. A test walks a busy room and checks every byte the peeker got. |
+| A command | It has no stream to send one on. A stream of either kind opened by the peeker is a protocol error: the session closes with 400, nothing on it is read. |
+| Keeping the room open | No. A dynamic room's empty grace is armed and fires with peekers looking; "the call stays open while someone is in it" means participants. A peek of a room in its grace does not disarm it. |
+| When the room ends | The ended record, then 4007 a settle later. When the room only moves to another pod: 4002 and no record, and the app looks again. |
+
+**Gates**, each before the upgrade, in the join route's order: the drain
+(503), the connection rate limiter (429), an address ban (451), no
+registry or `-rooms` off (404), then `-room-max-peeks-per-ip` (429), an
+unknown code (404), `-room-max-peeks` (429), and the Origin allow-list
+(403). **An unknown code is answered as the join route answers it, behind
+the same limiter bucket**, so a peek is no cheaper a way to guess codes
+than a join. A peek takes no credential, as joining to watch takes none;
+an attach secret or creator token in its query is not looked at.
+
+**Bounds.** One record per 250 ms a room, however many people came and
+went in it, and none while nothing changed. A slow peeker skips
+snapshots; nothing queues for it. A peek is closed after ten minutes
+(close code 408), so a tab left on the lobby does not hold a slot; the
+app looks again while the page is in front.
+
+| Flag | Env | Default | Chart value |
+|---|---|---|---|
+| `-room-max-peeks` | `GAWK_ROOM_MAX_PEEKS` | `50` | `rooms.peeks.maxPerRoom` |
+| `-room-max-peeks-per-ip` | `GAWK_ROOM_MAX_PEEKS_PER_IP` | `8` | `rooms.peeks.maxPerIP` |
+
+The room cap is counted on the room's home pod. The address cap is per
+pod, counted where the peeker's address is seen, and exempts loopback and
+`-trusted-cidrs`, as `-max-calls-per-ip` does; 0 turns it off. Both are in
+`roomOptions` (`TestRoomOptionsCarryAllKnobs`), the sanitized config and
+`gawk_limit` (with `-rooms`). There is no switch: a relay that serves
+rooms serves peeks.
+
+**Cluster mode.** A peek that reaches a pod that is not the room's home
+is piped to it: `CONNECT /internal/room/{code}/peek?gen=` with the cluster
+PSK, the home's records copied to the peeker as bytes, the home's close
+code passed on. **A peek adopts nothing.** A room no pod holds (its lease
+released or stale, or a static room nobody has joined) answers 404, where
+a join would adopt it: adopting arms a fresh empty grace, which would be a
+peek keeping a room open. The app then joins as before, and that join
+adopts. A home pod built before peeks answers the internal route 404, and
+the proxying pod passes it on.
+
+**PoP relays (R74).** A linked PoP sends the join of a room it does not
+hold to the home fleet over its link. The link carries no peek, so such a
+room answers 404 to a peek on the PoP. A room the PoP holds itself, a call
+started there, is peeked there.
+
+**Native apps** never peek. The Rust wire crate has the type, its parser
+and the vectors, as every mirror carries every message; nothing in the
+engine or the iOS core reads it.
+
+### 5.10 App: the lobby and the after-call screen (CL9)
+
+**The gate** (`features/room/lobby/CallGate.tsx`). `#/room/<code>` looks
+before it joins: a peek, and no room session until it answers.
+
+| The peek says | The page shows |
+|---|---|
+| a room with cameras | the lobby |
+| a room without cameras | the room view, as before: the name prompt, then the join |
+| nothing: the handshake failed, or no record came in 5 s | the same. A relay built before peeks answers 404, and so does an unknown code, a refused origin or a limit; the browser hides which. The room view then says what it always said |
+| the room ended while the lobby was up | "This call has ended", with the way back |
+
+The decision is taken once, on the peek's own event. A peek lost after
+the lobby is up only takes the "who is here" line away. Two cases skip
+the look: the person who starts a call (`#/call` mounts the room view
+directly; an empty call is its own waiting room), and a tab that holds a
+grant for the room (that person reloading, a native app's "Open room
+view").
+
+**The lobby** (`CallLobby.tsx`): the room's code, "Ready to join?", up to
+three faces and a line naming who is there ("Aino, Kimmo and 3 others are
+here"), the name field prefilled with the remembered name (a `?nick=`
+link's name when there is none), and one button, Join call. An empty name
+joins as a guest. Join goes through the room view's own join with the
+name already answered, and lands in the call listening, as CL5 has it.
+The lobby calls neither `getUserMedia` nor `enumerateDevices`.
+
+**After leaving** (`CallEnded.tsx`): Leave in a call shows "You left the
+call", the faces and count of who is still there from a peek ("5 people
+are still there", "Nobody is in the call now."), Rejoin, and Back to the
+start page. Rejoin joins directly, with no lobby. When the peek says the
+call ended the screen says so and Rejoin is gone; with no peek to be had
+it stands without the line. The person who started the call gets the
+same screen, and Rejoin makes them the creator again from the grant the
+tab kept. A room without cameras leaves as before, to the start page and
+its "Left room · Rejoin" toast.
+
+The words are in `lobby/lobbyCopy.ts`, pinned by its test.
+
 ---
 
 ## 6. Risks and prohibitions
@@ -473,6 +665,14 @@ With either older, a listening person looks muted, as before.
   modes (§5.2).
 - **No voice audio is written, logged or recorded** (CLAUDE.md, docs/80
   D24): CL2 adds none.
+- **A peek shows who is in a room to anyone holding its code** (OD16).
+  Joining already did; a peek does it without the others seeing anyone
+  arrive. A room code is the only secret a room has, and the peek route
+  is behind the same rate limiter and the same 404 as the join route.
+- **A peek must never carry more than `RoomPeek` has fields for.** No
+  broadcast ID (joinable), no chat (docs/96), no ticket. Add a field
+  there only for something every holder of the code may see before
+  joining.
 - **`-room-calls` makes publishing cameras possible without a broadcast.**
   With a publish secret set, D3(b) keeps that behind the secret; without
   one, a relay that allows calls lets anyone who reaches it hold up to
@@ -491,10 +691,11 @@ With either older, a listening person looks muted, as before.
   a relay fan-out; chat is still reserved (docs/44 §4.11). Chat is
   designed as R92 ([docs/96](96-room-chat.md)), not started.
 - **The mini window** (Document Picture-in-Picture).
-- **An after-call screen.** The start page's "Left room · Rejoin" toast
-  stays.
-- **Faces as tiles in the spare room beside several screens.** Today's
-  gutter is used (D8).
+- **Microphone and camera toggles in the lobby**, and a camera preview
+  there (§12, CL9).
+- **Faces as tiles in the spare room beside several screens** (the black
+  bands left and right of screens that are limited by the height). The
+  faces are the row under the screens (D8, CL13).
 - **Dragging your own circle.**
 - **The desktop broadcasters and the iOS app** starting or joining a call
   as a call. Their parser knows the two new event kinds and their room
@@ -549,14 +750,16 @@ With either older, a listening person looks muted, as before.
 | **CL6** | App: the stage. You as the corner circle, edge-to-edge tiles, no speaker size, the self-arranging mode | You are not in `placement.column` nor on your own stream's tile; `SelfFace` renders with your microphone state and the "You" chip in every layout and on a phone; tiles have no inset (CSS test); no face has `data-large` and the Focus column's slots are one size; with cameras: no stream gives tiles, one gives Focus, two give the stored choice and All by default; a room without cameras keeps its modes and segment |
 | **CL7** | App: the call bar (Leave, the Share split, fading) and the footer in a room with cameras | The bar's buttons in order for listening, talking, sharing; Leave leaves as the footer's did (detach first when sharing); the arrow's menu has the two entries and "Share from the desktop app" launches the desktop link without changing the hash; the bar gets the hidden class when the chrome is hidden and not while no screen is on stage; the footer has no Grid · Fit · Focus and no Leave in a room with cameras, and has the two-way segment only with two or more streams |
 | **CL8** | App: the People panel in a room with cameras | No Voice section, no kind line, no "Start streaming here", Streaming only with attachments, End room for the creator; the panel in a room without cameras is unchanged (its existing tests pass untouched) |
-| **CL9** | Lobby for someone opening a call link: who is there, name, preview, Join call. Needs a way to look at a room without joining it | Not started. Designed when CL1 to CL8 are in use |
+| **CL9** | Looking at a room without joining it (OD16, D17): `RoomPeek` in Go, TS and Rust; `CONNECT /room/{code}/peek` and its cluster proxy; `-room-max-peeks`, `-room-max-peeks-per-ip`; the app's gate, lobby and after-call screen | Done 2026-12-06 (§5.9, §5.10). Golden vectors byte-identical in the three copies, and reserved bits, more names than people or than 24, an ended record that says more, and a trailing byte are refused; a peeker is told the caps, the count and the names, and again after a join, a rename and a leave, coalesced; nobody in the room is sent anything because of a peek, a joiner's roster and every count leave the peeker out, the bus hears nothing, and a full room can still be peeked; every record a peeker gets in a busy room is a `RoomPeek` and none contains a broadcast ID, the code, the key, a token or a ticket; the empty grace is armed and fires with a peeker looking, and the peeker gets the ended record and 4007; a re-homed room closes its peeks with 4002 and no record; a stream opened by a peeker closes it with 400 and joins nobody; an unknown code is 404 as on the join route and spends the same rate-limit bucket; drain 503, ban 451, refused origin 403; both caps answer 429 and give the slot back, the address cap whatever the code and not for a trusted source; `TestRoomOptionsCarryAllKnobs`, the flag and env parse test, the limit series and the chart render check cover both knobs; a relay with only the older routes answers the peek path 404 and runs no join handler; cluster: a peek on another pod shows the home's roster, follows a join there, leaves the home when it goes, and gets the ended record and 4007 through the pipe; a room no pod holds is 404 and is not adopted, and the join after it adopts; the internal route answers 401, 404 and 409 in gate order; a linked PoP answers 404 for a room it sends home and opens nothing on its link; in the app a room link peeks and constructs no room session until the answer; a call shows the lobby with the people line, the prefilled name and one Join call, never the words "private" or "only people in this call", and calls neither `getUserMedia` nor `enumerateDevices`; Join call joins under that name, or as a guest when empty, with no prompt; a room without cameras, a refused peek and a browser without WebTransport get exactly the old flow (the existing room suites pass unchanged); a tab with a grant does not peek; Leave in a call shows the after-call screen with the live count, "Nobody is in the call now." at zero, no Rejoin once ended and no line without a peek; Rejoin joins directly; the creator's Rejoin carries the creator grant; in a real browser against a real relay, and against the same relay built from the commit before, where the old flow runs and looking joins nobody |
 | **CL10** | e2e on a real relay: start a call, a second browser joins by the link, both in voice listening, Unmute, a camera, a shared screen; `docs/gotchas.md`, `docs/self-hosting.md`, `docs/44` and `docs/93` notes | `e2e/calls.mjs` passes on one relay with a bridge and murmur; no `getUserMedia` before Unmute (counted in the page); geometry: the others' tiles reach the stage edges and your circle is in the corner; the docs carry the revisions named in D2, D9 and D10 |
 | **CL11** | The Listening mark others see (OD15, D16): `listenOnly` on the link's Joined; `RoomEventVoiceListening` in Go, TS and Rust; the relay's set; the app's tile tag, circle icon and People row | Done 2026-12-06 (§5.8). The bridge's Joined says `listenOnly` for a listen-only hello and for no other, muted or deafened included; golden vectors byte-identical in the three copies, a parser without the kind skips it, and a zero, repeated or descending ID, a count over the cap and a trailing byte are refused; the `gawk-ios` commit; the set names a participant only once their session joined listen-only, is pushed only on a change, and loses a participant when a newer session of theirs registers, when their session leaves and when their room session ends; it follows a `RoomState` only while not empty, behind the roster and the privacy and before the camera roster, at the state's seq; a participant without the voice capability never gets it; a room where nobody listens never sends the kind; a bridge that never sets the field marks nobody; a proxied participant gets it; in the app a RoomState clears the set, a listening person's tile says "Listening" and has no muted icon, a circle carries the labelled icon, the People row says "listening", a native Mumble user is never marked, your own circle is unchanged, and the mark goes when the set no longer names them |
 | **CL12** | App: a QR code of the call link on the invite card. A first-party encoder (`lib/qr.ts`: byte mode, level M, versions 1 to 40, Reed–Solomon, the eight masks and their penalty score) and an SVG component (`ui/QrCode.tsx`) | Done 2026-12-06 (§12). For 22 texts over versions 1 to 11, 14, 21, 27, 32 and 40 the whole symbol equals an independent encoder's with the mask forced the same, for all eight masks on five of them, and the mask it picks itself is the reference's; the byte capacity of versions 1 to 10 is the standard's and a text one byte over takes the next version, for every version; a text past version 40, or past the given largest version, gives null; the component draws one path inside a four-module quiet zone, black on white whatever the theme, every module a whole number of pixels, with `role="img"` and the name "QR code for the call link", and draws nothing for a text past version 10; on the card the code holds exactly the string Copy link writes to the clipboard, on the default relay and with `?relay=`; at phone width the card has no code |
+| **CL13** | App: with several screens, the faces are a row of tiles under them (D8, §5.5), and a phone's one-screen-at-a-time page. `stage/screensRow.ts` and its use in the room view | Done 2026-12-06 (§12). For two, three and four 16:9 screens, two of different shapes and three of mixed shapes, with 1 to 8 people, at 1280×800, 1920×1080, 900×700 and 940×800: every screen is on the stage at its own shape, none overlaps another, the block touches the top edge; the band starts 2 px under the screens, is the stage's width, ends at its bottom edge and is at least the least height; your circle is inside the band and over no screen; every row of tiles runs edge to edge with 2 px gaps and no tile is under 200 px wide; a place is given up to "+N" only where another tile would not fit. Board S1's numbers at 1280×800 (screens 639×359, three tiles 425 px wide and 439 px tall). In the room view: the boxes at 1280×800, no gutter, your circle not in the row, nothing moves when someone speaks or the controls fade, the Listening tag and an initial for a camera that is off, the row goes with One big and returns with All screens. On a phone at 390×844: one tile in a 390×219 box under the header, a tab per screen, a tab and a swipe change the screen, the faces under the tabs with "+N", one screen and a phone on its side unchanged. A room without cameras is unchanged (its tests untouched) |
 
 Order: CL1 and CL2 are independent. CL3 needs both. CL4 needs CL1. CL5
 needs CL3 for the notice only. CL6 to CL8 need nothing from the relay. CL11 needs CL3's event path and
-CL5's listen-only join. CL12 needs CL4's card only.
+CL5's listen-only join. CL12 needs CL4's card only. CL13 needs CL6 and
+CL11's tag.
 
 ---
 
@@ -600,7 +803,7 @@ whether SuperUser passes the ACL (it does by design; not tested).
 | # | Question | State |
 |---|---|---|
 | OD-A | Does the reference deployment turn `-room-calls` on with the publish secret unset? | Open. §6's last bullet. |
-| OD-B | CL9's lobby: is looking at a room without joining it acceptable (it shows who is in a room to anyone holding the code, which joining already does)? | Open |
+| OD-B | CL9's lobby: is looking at a room without joining it acceptable (it shows who is in a room to anyone holding the code, which joining already does)? | **Closed 2026-12-06: yes** (OD16). |
 
 ---
 
@@ -726,3 +929,108 @@ How the encoder was checked, with tools installed outside the project:
 
 Not checked: a real phone's camera pointed at a real monitor, a link
 with `&certHash=` pins on screen, Firefox and Safari.
+
+**CL13 (2026-12-06)**, several screens with the faces in a row under
+them (§5.5), where it differs from the canvas:
+
+- **A sharer's face is in the bottom left of their screen**, where
+  docs/93 put it and where it can be dragged from. Board S1 draws it
+  bottom right.
+- **Screens that are limited by the height have black bands beside
+  them**: four 16:9 screens at 1280×800 are 494 px wide each, with 145 px
+  free on either side. The board shows two screens only, which fill the
+  width. The faces do not use those bands (§7).
+- **Three screens** are laid out as Fit does: one large and two stacked
+  beside it, the large one centred on their height.
+- **A name in the bottom row is where the stack above the bar is** (a
+  toast, the listening line), as in the faces grid with no screen. A
+  tile's name in the middle of the stage is covered while the line shows.
+- **"+N" is its own tile**, on a desktop and on a phone. Board S3 draws it
+  as a tag on the last person's tile.
+- **The tabs carry the stream's label** ("bob"), as its tile does, not
+  "Bob's screen".
+- **A phone has no fullscreen button on the screen**: double tap and ⋮
+  have it, as before.
+- **One screen on a phone keeps its two pages** (docs/93 CM6), so the
+  phone's layout changes when a second screen arrives. No board draws one
+  screen on a phone.
+- **The menu entry reads "Move faces below the screens".**
+- **`GUTTER_PX` stays** for the column that waits beside a stage with
+  streams and none shown; nothing reserves a gutter beside screens.
+
+Checked in headless Chromium against a real relay, bridge and murmur 1.6
+(observer mode) with seven people: two screens and four people at
+1280×800, 1920×1080, 1000×700 and beside the People panel; three screens
+and three people; four screens and two people, and with the sharers
+docked (six tiles); controls shown and faded; a phone at 390×844 and
+360×640. Measured there: the row starts 2 px under the screens, reaches
+the bottom edge and both sides, your circle covers no screen, no name or
+tag is under your circle, the bar or the footer's controls, and no box
+moves when the controls fade or while someone speaks. Not checked:
+Firefox, Safari, a real phone, a swipe by touch, screens that are not
+16:9 (unit tests only), more than seven people (unit tests only).
+
+**CL9 (2026-12-06)**, looking at a room, the lobby and the after-call
+screen, where the code differs from the canvas or from what one would
+expect:
+
+- **No microphone and camera toggles on the lobby's preview, and no
+  camera preview.** The canvas draws two round toggles. The browser may
+  not be asked before Unmute or Camera in the call (OD4), and a toggle
+  that only remembered a wish would look like a switch without being one.
+  The preview is the person's initial and name, which is what the others
+  see until a camera is on. Its line reads "Your microphone and camera
+  are off until you turn them on in the call. Your browser asks the first
+  time you do."
+- **No "Only people in this call can hear you"** (D12), and **no "By
+  joining you accept the Terms of use"**: joining a room accepts nothing
+  today (the terms are accepted before publishing a stream or a camera).
+  The lobby links the terms instead.
+- **An empty name joins as a guest.** The lobby has one button, so there
+  is no "Join as a guest" beside it; the hint under the field says so.
+- **Someone whose microphone was left on and is already allowed** is told
+  "You hear the call straight away, and your microphone is on, as you
+  left it." in place of the listening line (D7 joins them unmuted).
+- **The app cannot tell an unknown or ended call from a relay without
+  peeks** before it has a peek: both are a failed handshake. So a link to
+  a call that is gone shows the room view's own "not found or refused"
+  card, after the name prompt where no name is remembered, as before
+  CL9. "This call has ended" is shown only to someone who was looking
+  when it ended.
+- **A reload inside a call goes through the lobby again** (one tap),
+  except for the person who started it.
+- **A static room with cameras that nobody is in has no lobby in cluster
+  mode**: no pod holds it, the peek is a 404, and the page joins directly.
+- **A peek is not adopted across a home pod's death.** Until someone
+  joins again the lobby loses its people line; the after-call screen
+  keeps Rejoin.
+- **The after-call title uses the start page's small heading**, as the
+  canvas does; the count line has the green dot only while someone is
+  there.
+- **Avatars use the voice panel's six colours**, not the canvas's.
+- **Leave in a call no longer leaves the "Left room · Rejoin" note** for
+  the start page: the after-call screen is that way back. CL7's
+  criterion "Leave leaves as the footer's did" now ends on that screen.
+- **The JoinResolver** (a typed six-character code) still joins to find
+  out whether the code is a room, then hands over to the room route,
+  which peeks. A call entered by code therefore shows the lobby after a
+  join-and-leave nobody but the relay's event bus sees for long. Not
+  changed here.
+- **The peek's words live in `lobby/lobbyCopy.ts`**, not `roomCopy.ts`
+  (§5.7).
+
+Checked in headless Chromium at 1280×800 and 390×844 against a real relay
+with calls and no voice bridge: the creator gets no lobby; a second
+browser sees the lobby naming the creator while the relay reports one
+participant and one peek and the creator's People panel lists one person;
+zero `getUserMedia` and `enumerateDevices` calls in the lobby; a third
+browser sees two names; leaving shows the count, which follows another
+leave and a rejoin; with everyone gone the call ends under three open
+after-call screens and they say so. Against the relay built from the
+commit before CL9: no lobby, the name prompt, the relay still at one
+participant until the join, and the after-call screen without its line.
+
+Not checked: a lobby with voice (the listening and microphone-on lines
+are covered by component tests only), cluster mode and a PoP in a browser
+(Go tests only), Firefox and Safari, a real phone, and the iOS core, which
+does not build on the Linux host (it does not use the new record).

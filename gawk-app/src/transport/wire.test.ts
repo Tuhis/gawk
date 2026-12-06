@@ -178,6 +178,12 @@ import {
   MAX_VOICE_URL_LEN,
   ROOM_COMMAND_VOICE_JOIN,
   ROOM_EVENT_VOICE_LISTENING,
+  MAX_ROOM_PEEK_NAMES,
+  ROOM_PEEK_FLAG_ENDED,
+  TYPE_ROOM_PEEK,
+  encodeRoomPeek,
+  parseRoomPeek,
+  type RoomPeek,
   ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
@@ -2712,5 +2718,66 @@ describe('KeyframeCarrier (0x1F)', () => {
       ...encodeCarrierRecord(fromHex(GOLDEN_VIDEO_CHUNK_HEX)),
     ]);
     expect(toHex(head)).toBe(GOLDEN_HEAD_HEX);
+  });
+});
+
+// RoomPeek (R91 CL9, docs/95 §5.9). The same bytes are in
+// gawk-server/wire/roompeek_test.go and crates/wire's golden.rs.
+describe('RoomPeek (0x20)', () => {
+  // A call with voice and cameras; Aino, Kimmo and Jussi are in it.
+  const GOLDEN_CALL_HEX =
+    '0120' + '00' + '06' + '0003' + '03' + '04' + '41696e6f' + '05' + '4b696d6d6f' + '05' + '4a75737369';
+  // A room with neither, and nobody in it.
+  const GOLDEN_EMPTY_HEX = '0120' + '00' + '00' + '0000' + '00';
+  // 258 people, cameras only, one name sent: "Ä".
+  const GOLDEN_TRUNCATED_HEX = '0120' + '00' + '04' + '0102' + '01' + '02' + 'c384';
+  // The room ended.
+  const GOLDEN_ENDED_HEX = '0120' + '01' + '00' + '0000' + '00';
+
+  it('pins the type and the constants', () => {
+    expect(TYPE_ROOM_PEEK).toBe(0x20);
+    expect(ROOM_PEEK_FLAG_ENDED).toBe(0x01);
+    expect(MAX_ROOM_PEEK_NAMES).toBe(24);
+  });
+
+  it.each([
+    ['call', GOLDEN_CALL_HEX, { ended: false, caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA, count: 3, names: ['Aino', 'Kimmo', 'Jussi'] }],
+    ['empty', GOLDEN_EMPTY_HEX, { ended: false, caps: 0, count: 0, names: [] }],
+    ['truncated', GOLDEN_TRUNCATED_HEX, { ended: false, caps: ROOM_CAP_CAMERA, count: 258, names: ['Ä'] }],
+    ['ended', GOLDEN_ENDED_HEX, { ended: true, caps: 0, count: 0, names: [] }],
+  ] satisfies [string, string, RoomPeek][])('encodes and parses the golden RoomPeek (%s)', (_n, hex, peek) => {
+    expect(toHex(encodeRoomPeek(peek))).toBe(hex);
+    expect(parseRoomPeek(fromHex(hex))).toEqual(peek);
+  });
+
+  it.each([
+    ['a reserved flag bit', '0120' + '02' + '00' + '0000' + '00'],
+    ['the chat capability bit', '0120' + '00' + '01' + '0000' + '00'],
+    ['an unknown capability bit', '0120' + '00' + '08' + '0000' + '00'],
+    ['more names than people', '0120' + '00' + '00' + '0000' + '01' + '01' + '41'],
+    ['too many names', '0120' + '00' + '00' + '0019' + '19' + '0141'.repeat(25)],
+    ['a nickname too long', '0120' + '00' + '00' + '0001' + '01' + '21' + '41'.repeat(33)],
+    ['a nickname that is not UTF-8', '0120' + '00' + '00' + '0001' + '01' + '01' + 'ff'],
+    ['a nickname that overruns', '0120' + '00' + '00' + '0001' + '01' + '05' + '41'],
+    ['a missing name', '0120' + '00' + '00' + '0002' + '02' + '01' + '41'],
+    ['a trailing byte', '0120' + '00' + '00' + '0000' + '00' + '00'],
+    ['ended with participants', '0120' + '01' + '00' + '0001' + '00'],
+    ['ended with caps', '0120' + '01' + '04' + '0000' + '00'],
+    ['a short record', '0120' + '00' + '00' + '0000'],
+    ['another type', '0114' + '00' + '00' + '0000' + '00'],
+    ['another version', '0220' + '00' + '00' + '0000' + '00'],
+  ])('refuses %s', (_n, hex) => {
+    expect(() => parseRoomPeek(fromHex(hex))).toThrow(WireError);
+  });
+
+  it('refuses to encode what the parser would refuse', () => {
+    const base: RoomPeek = { ended: false, caps: 0, count: 1, names: [] };
+    expect(() => encodeRoomPeek({ ...base, caps: 0x01 })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ...base, count: 100, names: Array<string>(MAX_ROOM_PEEK_NAMES + 1).fill('a') })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ...base, names: ['a', 'b'] })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ...base, names: ['a'.repeat(33)] })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ...base, count: 0x10000 })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ended: true, caps: 0, count: 1, names: [] })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ended: true, caps: ROOM_CAP_CAMERA, count: 0, names: [] })).toThrow(WireError);
   });
 });

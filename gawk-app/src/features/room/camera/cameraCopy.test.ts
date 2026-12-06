@@ -146,9 +146,9 @@ describe('the call’s labels', () => {
 
   it('names a face’s menu items, the dock item by what it would do', () => {
     expect(HIDE_CAMERA_LABEL).toBe('Hide camera for you');
-    expect(DOCK_FACES_LABEL).toBe('Move faces to the side');
+    expect(DOCK_FACES_LABEL).toBe('Move faces below the screens');
     expect(UNDOCK_FACES_LABEL).toBe('Put faces on streams');
-    expect(dockFacesLabel(false)).toBe('Move faces to the side');
+    expect(dockFacesLabel(false)).toBe('Move faces below the screens');
     expect(dockFacesLabel(true)).toBe('Put faces on streams');
   });
 

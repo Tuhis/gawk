@@ -3422,3 +3422,142 @@ fn camera_room_parsers_never_panic_and_round_trip_what_they_accept() {
         }
     }
 }
+
+// RoomPeek (R91 CL9, docs/95 §5.9). The same bytes are in
+// gawk-server/wire/roompeek_test.go and gawk-app's wire.test.ts.
+// A call with voice and cameras; Aino, Kimmo and Jussi are in it.
+const GOLDEN_ROOM_PEEK_CALL: &str = concat!(
+    "0120",
+    "00",
+    "06",
+    "0003",
+    "03",
+    "04",
+    "41696e6f",
+    "05",
+    "4b696d6d6f",
+    "05",
+    "4a75737369"
+);
+// A room with neither, and nobody in it.
+const GOLDEN_ROOM_PEEK_EMPTY: &str = concat!("0120", "00", "00", "0000", "00");
+// 258 people, cameras only, one name sent: "Ä".
+const GOLDEN_ROOM_PEEK_TRUNCATED: &str = concat!("0120", "00", "04", "0102", "01", "02", "c384");
+// The room ended.
+const GOLDEN_ROOM_PEEK_ENDED: &str = concat!("0120", "01", "00", "0000", "00");
+
+#[test]
+fn golden_room_peek() {
+    assert_eq!(TYPE_ROOM_PEEK, 0x20);
+    assert_eq!(ROOM_PEEK_FLAG_ENDED, 0x01);
+    assert_eq!(MAX_ROOM_PEEK_NAMES, 24);
+    for (hex, peek) in [
+        (
+            GOLDEN_ROOM_PEEK_CALL,
+            RoomPeek {
+                caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA,
+                count: 3,
+                names: vec!["Aino", "Kimmo", "Jussi"],
+                ..RoomPeek::default()
+            },
+        ),
+        (GOLDEN_ROOM_PEEK_EMPTY, RoomPeek::default()),
+        (
+            GOLDEN_ROOM_PEEK_TRUNCATED,
+            RoomPeek {
+                caps: ROOM_CAP_CAMERA,
+                count: 258,
+                names: vec!["Ä"],
+                ..RoomPeek::default()
+            },
+        ),
+        (
+            GOLDEN_ROOM_PEEK_ENDED,
+            RoomPeek {
+                ended: true,
+                ..RoomPeek::default()
+            },
+        ),
+    ] {
+        let mut got = Vec::new();
+        append_room_peek(&mut got, &peek).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        let bytes = from_hex(hex);
+        assert_eq!(parse_room_peek(&bytes).unwrap(), peek);
+    }
+}
+
+#[test]
+fn room_peek_is_strict() {
+    let too_many = format!("01200000001919{}", "0141".repeat(25));
+    let long_nick = format!("012000000001{}{}", "0121", "41".repeat(33));
+    for (name, hex) in [
+        ("a reserved flag bit", "01200200000000"),
+        ("the chat capability bit", "01200001000000"),
+        ("an unknown capability bit", "01200008000000"),
+        ("more names than people", "012000000000010141"),
+        ("too many names", too_many.as_str()),
+        ("a nickname too long", long_nick.as_str()),
+        ("a nickname that is not UTF-8", "0120000000010101ff"),
+        ("a nickname that overruns", "012000000001010541"),
+        ("a missing name", "012000000002020141"),
+        ("a trailing byte", "0120000000000000"),
+        ("ended with participants", "01200100000100"),
+        ("ended with caps", "01200104000000"),
+    ] {
+        assert_eq!(
+            parse_room_peek(&from_hex(hex)),
+            Err(WireError::BadRoomPeek),
+            "{name}"
+        );
+    }
+    assert!(matches!(
+        parse_room_peek(&from_hex("012000000000")),
+        Err(WireError::ShortDatagram { .. })
+    ));
+    assert!(matches!(
+        parse_room_peek(&from_hex("01140000000000")),
+        Err(WireError::BadType { .. })
+    ));
+
+    let names = vec!["a"; MAX_ROOM_PEEK_NAMES + 1];
+    let long = "a".repeat(MAX_ROOM_NICKNAME_LEN + 1);
+    for peek in [
+        RoomPeek {
+            caps: ROOM_CAP_CHAT,
+            ..RoomPeek::default()
+        },
+        RoomPeek {
+            count: 100,
+            names,
+            ..RoomPeek::default()
+        },
+        RoomPeek {
+            count: 1,
+            names: vec!["a", "b"],
+            ..RoomPeek::default()
+        },
+        RoomPeek {
+            count: 1,
+            names: vec![long.as_str()],
+            ..RoomPeek::default()
+        },
+        RoomPeek {
+            ended: true,
+            count: 1,
+            ..RoomPeek::default()
+        },
+        RoomPeek {
+            ended: true,
+            caps: ROOM_CAP_CAMERA,
+            ..RoomPeek::default()
+        },
+    ] {
+        let mut dst = vec![0xAA];
+        assert_eq!(
+            append_room_peek(&mut dst, &peek),
+            Err(WireError::BadRoomPeek)
+        );
+        assert_eq!(dst, vec![0xAA], "a refused RoomPeek wrote bytes");
+    }
+}

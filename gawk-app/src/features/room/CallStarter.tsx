@@ -13,7 +13,8 @@
 
 import { useEffect, useState } from 'react';
 import styles from './room.module.css';
-import { RoomView } from './RoomScreen';
+import { RoomScreen, RoomView } from './RoomScreen';
+import { CallEnded } from './lobby/CallEnded';
 import { stashGrant } from './grantHandoff';
 import { CALL_SECRET_NOTE, START_CALL_LABEL } from './roomCopy';
 import { needsSecret } from './screen/useRoomScreenShare';
@@ -55,6 +56,18 @@ export function CallStarter() {
     });
   }, []);
 
+  // R91 CL9 (docs/95 §5.10): the person who started the call left it. The
+  // after-call screen, and from Rejoin the room's own route component: this
+  // tab holds the creator grant, so that joins directly, as the creator.
+  const [left, setLeft] = useState<{ code: string; rejoined: boolean } | null>(null);
+  if (left !== null) {
+    return left.rejoined ? (
+      <RoomScreen key={left.code} code={left.code} />
+    ) : (
+      <CallEnded code={left.code} onRejoin={() => setLeft({ code: left.code, rejoined: true })} />
+    );
+  }
+
   if (target === null) {
     return (
       <div className={styles.root}>
@@ -75,6 +88,7 @@ export function CallStarter() {
   return (
     <RoomView
       target={target}
+      onLeftCall={(code) => setLeft({ code, rejoined: false })}
       onStartStreaming={() => (window.location.hash = `#/broadcast${relayQuerySuffix()}`)}
     />
   );

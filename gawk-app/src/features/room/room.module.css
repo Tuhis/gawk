@@ -1707,12 +1707,6 @@
    carries data-call there; nothing below applies to any other room, which
    keeps today's layout exactly (OD16). ── */
 
-/* Grid and Fit reserve a gutter for the people who are not streaming, so no
-   face covers a stream. Not reserved when there are none. */
-.stage[data-gutter='true'] {
-  left: var(--gutter-w, 170px);
-}
-
 /* A streamer's face on their own tile (D15): the area it may sit and be
    dragged in (D29) is the tile less 10px, and less the header and footer
    bands where the tile meets them. The face grows with this area (D27), so
@@ -1778,6 +1772,18 @@
 .root[data-faces-side='right'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileHead {
   left: auto;
   right: 1rem;
+}
+
+/* R91 CL13 (docs/95 §5.5): several screens on a phone held upright. The one
+   screen showing is a box under the header, not the whole window, so its
+   label sits in its own corner. */
+.root[data-phone-page='screens'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileHead {
+  top: 0.4rem;
+  left: 0.5rem;
+}
+
+.root[data-phone-page='screens'] .stage[data-mode='focus'] .tile[data-variant='focus'] .ownBar {
+  bottom: 0.25rem;
 }
 
 /* CM6 (docs/93 OD23): a phone in a call swipes sideways between its two

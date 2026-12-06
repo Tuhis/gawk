@@ -90,6 +90,8 @@ deployment must not be able to turn TLS verification off by setting one
 | `-camera-max-bandwidth` | `GAWK_CAMERA_MAX_BANDWIDTH` | `2mbps` (ingest limit of one camera; `0` disables) |
 | `-room-calls` | `GAWK_ROOM_CALLS` | `false` (R91 calls: a room with cameras created with no broadcast; needs `-rooms` and `-room-cameras`) |
 | `-max-calls-per-ip` | `GAWK_MAX_CALLS_PER_IP` | `2` (call rooms one source address may have open on a pod; `0` disables) |
+| `-room-max-peeks` | `GAWK_ROOM_MAX_PEEKS` | `50` (R91 CL9: sessions looking at one room without joining it, on its home pod) |
+| `-room-max-peeks-per-ip` | `GAWK_ROOM_MAX_PEEKS_PER_IP` | `8` (peeks one source address may have open through a pod; `0` disables) |
 | `-pops` | `GAWK_POPS` | `false` (R74 PoP relays; needs `-cluster-mode` or `-pops-file`) |
 | `-pops-file` | `GAWK_POPS_FILE` | (empty; YAML or JSON list of PoPs for non-Kubernetes deployments; no chart value) |
 | `-pop-uplink-linger` | `GAWK_POP_UPLINK_LINGER` | `30s` |
@@ -168,6 +170,29 @@ names the room. With no publish secret, anyone who reaches the relay can
 hold that many rooms of `-max-room-cameras` cameras each; set the secret.
 A room minted without `call=1` still needs a live broadcast and its resume
 token.
+
+**Peeks (R91 CL9, [docs/95](../../docs/95-calls.md) §5.9) come with
+`-rooms`**; there is no switch of their own. `CONNECT /room/{code}/peek`
+looks at a room without joining it: the relay opens one unidirectional
+stream and writes `RoomPeek` records (0x20) on it, each the participant
+count, up to 24 nicknames, and whether the room has cameras and voice. The
+web app's lobby and its after-call screen use it. A peeker is not a
+participant: it is in no roster and no participant count, publishes no
+event, receives no room state, broadcast ID, ticket or chat, cannot send a
+command (a stream it opens closes the session with `400`), and does not
+keep an empty dynamic room open. The gates are the join route's: the drain
+(`503`), the connection rate limiter (`429`), an address ban (`451`), the
+Origin allow-list (`403`), and `404` for an unknown code, the same answer
+behind the same limiter as a join. On top of them `-room-max-peeks` bounds
+one room's peeks and `-room-max-peeks-per-ip` one address's (`429`, the
+address cap per pod and exempting loopback and `-trusted-cidrs`), and a
+peek is closed after ten minutes. In cluster mode a peek reaching another
+pod is piped to the room's home (`CONNECT /internal/room/{code}/peek`,
+cluster PSK); a room no pod holds answers `404`, since a peek adopts
+nothing. A linked PoP answers `404` for a room it sends home. The app falls
+back to joining directly on every refusal, which is also what it does on a
+relay built before peeks: there the path is a `404`. `/statusz` has a
+`peeks` count on a room's home row.
 
 **`-keepalive-period` is what keeps idle viewers connected** while the
 broadcaster is away: QUIC PINGs reset both endpoints' idle timers. Raising

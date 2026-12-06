@@ -46,6 +46,8 @@ func TestDefaults(t *testing.T) {
 		CameraMaxBandwidthBytes: 2_000_000 / 8,
 		// R91 (docs/95 D3): calls are off, their cap defaulted.
 		MaxCallsPerIP: 2,
+		// R91 CL9 (docs/95 §5.9): the peek caps, defaulted.
+		RoomMaxPeeks: 50, RoomMaxPeeksPerIP: 8,
 		// R79 (docs/80 §11.4): voice is off (no bridge), its caps defaulted.
 		VoiceMaxRooms:        10,
 		VoiceMaxUsersPerRoom: 25,
@@ -1008,6 +1010,46 @@ func TestCameraKnobs(t *testing.T) {
 	for _, single := range [][]string{{}, {"-publish-secret", "s3cret"}} {
 		if _, err := ParseFlags(append([]string{"-rooms", "-room-cameras"}, single...), noEnv); err != nil {
 			t.Errorf("single-pod cameras %v: %v", single, err)
+		}
+	}
+}
+
+// R91 CL9 (docs/95 §5.9): the two peek caps parse from flag and env, default
+// to 50 a room and 8 an address, 0 means "no cap" for the address only, and
+// a value that is no count is a startup error with rooms on or off.
+func TestPeekKnobs(t *testing.T) {
+	cfg, err := ParseFlags([]string{"-rooms", "-room-max-peeks", "7", "-room-max-peeks-per-ip", "3"}, noEnv)
+	if err != nil {
+		t.Fatalf("ParseFlags: %v", err)
+	}
+	if cfg.RoomMaxPeeks != 7 || cfg.RoomMaxPeeksPerIP != 3 {
+		t.Errorf("flags not carried through: %d a room, %d an address", cfg.RoomMaxPeeks, cfg.RoomMaxPeeksPerIP)
+	}
+	cfg, err = ParseFlags(nil, envMap(map[string]string{
+		"GAWK_ROOMS": "true", "GAWK_ROOM_MAX_PEEKS": "9", "GAWK_ROOM_MAX_PEEKS_PER_IP": "0",
+	}))
+	if err != nil {
+		t.Fatalf("ParseFlags(env): %v", err)
+	}
+	if cfg.RoomMaxPeeks != 9 || cfg.RoomMaxPeeksPerIP != 0 {
+		t.Errorf("env fallback not honoured: %d a room, %d an address", cfg.RoomMaxPeeks, cfg.RoomMaxPeeksPerIP)
+	}
+	if cfg, err = ParseFlags(nil, noEnv); err != nil || cfg.RoomMaxPeeks != 50 || cfg.RoomMaxPeeksPerIP != 8 {
+		t.Errorf("defaults: %d a room, %d an address, err=%v; want 50, 8", cfg.RoomMaxPeeks, cfg.RoomMaxPeeksPerIP, err)
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no peeks at all", []string{"-room-max-peeks", "0"}, "room-max-peeks"},
+		{"a negative room cap", []string{"-room-max-peeks", "-1"}, "room-max-peeks"},
+		{"a room cap that is not a number", []string{"-room-max-peeks", "few"}, "room-max-peeks"},
+		{"a negative address cap", []string{"-room-max-peeks-per-ip", "-1"}, "room-max-peeks-per-ip"},
+		{"an address cap that is not a number", []string{"-room-max-peeks-per-ip", "few"}, "room-max-peeks-per-ip"},
+	} {
+		if _, err := ParseFlags(tc.args, noEnv); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want one naming %q", tc.name, err, tc.want)
 		}
 	}
 }

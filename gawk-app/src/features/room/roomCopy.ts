@@ -257,6 +257,10 @@ export const CREATE_WITH_CAMERAS_LABEL = 'With cameras, if the server has them';
 export const PAGES_LABEL = 'Pages';
 export const STREAM_PAGE_LABEL = 'Stream';
 export const PEOPLE_PAGE_LABEL = 'People';
+// Several screens on a phone (docs/95 CL13; canvas board S3): the tabs under
+// the one screen that is showing, and the line under them.
+export const PHONE_SCREENS_LABEL = 'Shared screens';
+export const PHONE_SCREENS_HINT = 'Swipe the screen to switch. Turn the phone to fill it.';
 
 // ---- R91 calls (docs/95 §5.4, §5.7) ----------------------------------------
 

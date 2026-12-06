@@ -126,8 +126,8 @@
 use crate::error::WireError;
 use crate::{
     BROADCAST_ID_ALPHABET, MAX_VOICE_NAME_LEN, MAX_VOICE_ROSTER_ENTRIES, MAX_VOICE_TICKET_LEN,
-    MAX_VOICE_URL_LEN, TYPE_ROOM_COMMAND, TYPE_ROOM_EVENT, TYPE_ROOM_HELLO, TYPE_ROOM_STATE,
-    VERSION,
+    MAX_VOICE_URL_LEN, TYPE_ROOM_COMMAND, TYPE_ROOM_EVENT, TYPE_ROOM_HELLO, TYPE_ROOM_PEEK,
+    TYPE_ROOM_STATE, VERSION,
 };
 
 // --- constants ---------------------------------------------------------------
@@ -1461,4 +1461,97 @@ mod tests {
             Err(WireError::BadRoomState)
         );
     }
+}
+
+// --- RoomPeek (0x20) ---------------------------------------------------------
+//
+// Mirrors gawk-server/wire/roompeek.go byte for byte (R91 CL9, docs/95 §5.9).
+// What someone looking at a room without joining it is told: the only record
+// a peek session carries (CONNECT /room/{code}/peek), length-prefixed like a
+// room record, on one unidirectional stream the relay opens.
+//
+//   byte 2    uint8 flags       ROOM_PEEK_FLAG_* bitmap; bits 1-7 reserved (0)
+//   byte 3    uint8 caps        ROOM_CAP_VOICE and ROOM_CAP_CAMERA only
+//   bytes 4-5 uint16 count      participants in the room, all of them
+//   byte 6    uint8 nameCount   0..MAX_ROOM_PEEK_NAMES and never above count
+//   then nameCount × (uint8 nickLen + nickname), valid UTF-8,
+//                               0..MAX_ROOM_NICKNAME_LEN bytes, in
+//                               participant ID order
+//
+// With ROOM_PEEK_FLAG_ENDED the room is over and the record is the last:
+// caps, count and nameCount are 0.
+
+/// RoomPeek flag: the room ended; nothing follows.
+pub const ROOM_PEEK_FLAG_ENDED: u8 = 0x01;
+const ROOM_PEEK_FLAG_MASK: u8 = ROOM_PEEK_FLAG_ENDED;
+const ROOM_PEEK_CAP_MASK: u8 = ROOM_CAP_VOICE | ROOM_CAP_CAMERA;
+/// The most nicknames one RoomPeek carries; a larger room is told by count.
+pub const MAX_ROOM_PEEK_NAMES: usize = 24;
+const ROOM_PEEK_MIN_SIZE: usize = 7;
+
+/// The parsed contents of a RoomPeek record. Names borrow from the record.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoomPeek<'a> {
+    /// The room is over; every other field is zero or empty.
+    pub ended: bool,
+    /// ROOM_CAP_VOICE and ROOM_CAP_CAMERA as the room has them.
+    pub caps: u8,
+    /// How many participants the room has.
+    pub count: u16,
+    /// The first participants' nicknames: at most MAX_ROOM_PEEK_NAMES, never
+    /// more than `count`.
+    pub names: Vec<&'a str>,
+}
+
+/// Appends a RoomPeek message (relay-originated; mirrored by rule like every
+/// other message).
+pub fn append_room_peek(dst: &mut Vec<u8>, p: &RoomPeek<'_>) -> Result<(), WireError> {
+    if p.caps & !ROOM_PEEK_CAP_MASK != 0
+        || p.names.len() > MAX_ROOM_PEEK_NAMES
+        || p.names.len() > p.count as usize
+        || (p.ended && (p.caps != 0 || p.count != 0))
+    {
+        return Err(WireError::BadRoomPeek);
+    }
+    let flags = if p.ended { ROOM_PEEK_FLAG_ENDED } else { 0 };
+    // Encoded aside so a refused nickname leaves dst untouched.
+    let mut out = vec![VERSION, TYPE_ROOM_PEEK, flags, p.caps];
+    out.extend_from_slice(&p.count.to_be_bytes());
+    out.push(p.names.len() as u8);
+    for n in &p.names {
+        append_str8(&mut out, n, MAX_ROOM_NICKNAME_LEN, WireError::BadRoomPeek)?;
+    }
+    dst.extend_from_slice(&out);
+    Ok(())
+}
+
+/// Parses a RoomPeek message. Strict: exact length, reserved bits zero.
+pub fn parse_room_peek(msg: &[u8]) -> Result<RoomPeek<'_>, WireError> {
+    check_prefix(msg, TYPE_ROOM_PEEK, ROOM_PEEK_MIN_SIZE)?;
+    let mut r = Reader::new(msg, WireError::BadRoomPeek);
+    let flags = r.u8()?;
+    if flags & !ROOM_PEEK_FLAG_MASK != 0 {
+        return r.fail();
+    }
+    let ended = flags & ROOM_PEEK_FLAG_ENDED != 0;
+    let caps = r.u8()?;
+    if caps & !ROOM_PEEK_CAP_MASK != 0 {
+        return r.fail();
+    }
+    let count = r.u16()?;
+    let n = r.u8()? as usize;
+    if n > MAX_ROOM_PEEK_NAMES || n > count as usize || (ended && (caps != 0 || count != 0)) {
+        return r.fail();
+    }
+    let mut names = Vec::with_capacity(n);
+    for _ in 0..n {
+        names.push(r.str8(MAX_ROOM_NICKNAME_LEN)?);
+    }
+    r.done()?;
+    Ok(RoomPeek {
+        ended,
+        caps,
+        count,
+        names,
+    })
 }

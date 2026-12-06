@@ -96,6 +96,12 @@ type Config struct {
 	// MaxCallsPerIP caps the call rooms one source address has open on a
 	// pod (docs/95 D3); 0 is unlimited.
 	MaxCallsPerIP int
+	// RoomMaxPeeks caps the sessions looking at one room without being in
+	// it (R91 CL9, docs/95 §5.9), on the room's home pod.
+	RoomMaxPeeks int
+	// RoomMaxPeeksPerIP caps the peeks one source address has open through
+	// a pod; 0 is unlimited.
+	RoomMaxPeeksPerIP int
 	// RoomCreateSecret, when set, is required to mint a dynamic room — the
 	// hosted "paid / invited" gate. It rations creation, it is not identity,
 	// exactly like PublishSecret.
@@ -591,6 +597,10 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 		"allow CONNECT /room/new?call=1 (R91): a room with cameras, and voice where a bridge is configured, created with no broadcast; requires -rooms and -room-cameras; with -publish-secret set the secret is required to start one")
 	maxCallsPerIP := fs.String("max-calls-per-ip", env("GAWK_MAX_CALLS_PER_IP", "2"),
 		"maximum call rooms one source address may have open on this pod (not fleet-wide; -max-rooms is); loopback and -trusted-cidrs are exempt; 0 disables")
+	roomMaxPeeks := fs.String("room-max-peeks", env("GAWK_ROOM_MAX_PEEKS", "50"),
+		"maximum sessions looking at one room without joining it (CONNECT /room/{code}/peek, R91: the app's lobby and after-call screen), on the room's home pod; a peek over it is refused and the app joins as it did before peeks")
+	roomMaxPeeksPerIP := fs.String("room-max-peeks-per-ip", env("GAWK_ROOM_MAX_PEEKS_PER_IP", "8"),
+		"maximum peeks one source address may have open through this pod (not fleet-wide); loopback and -trusted-cidrs are exempt; 0 disables")
 	roomCreateSecret := fs.String("room-create-secret", env("GAWK_ROOM_CREATE_SECRET", ""),
 		"when set, required (as ?create=) to mint a dynamic room; static rooms are unaffected")
 	voiceBridgeAddr := fs.String("voice-bridge-addr", env("GAWK_VOICE_BRIDGE_ADDR", ""),
@@ -912,6 +922,15 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 	if err != nil || maxCalls < 0 {
 		return Config{}, fmt.Errorf("invalid max-calls-per-ip %q: want a non-negative integer", *maxCallsPerIP)
 	}
+	// Parsed with rooms off too: a bad value is a startup error either way.
+	maxPeeks, err := strconv.Atoi(*roomMaxPeeks)
+	if err != nil || maxPeeks < 1 {
+		return Config{}, fmt.Errorf("invalid room-max-peeks %q: want a positive integer", *roomMaxPeeks)
+	}
+	maxPeeksIP, err := strconv.Atoi(*roomMaxPeeksPerIP)
+	if err != nil || maxPeeksIP < 0 {
+		return Config{}, fmt.Errorf("invalid room-max-peeks-per-ip %q: want a non-negative integer", *roomMaxPeeksPerIP)
+	}
 	if *roomCalls && !*roomsFlag {
 		return Config{}, fmt.Errorf("calls (-room-calls) require -rooms")
 	}
@@ -998,6 +1017,8 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 		CameraMaxBandwidthBytes: cameraBandwidthBytes,
 		RoomCalls:               *roomCalls,
 		MaxCallsPerIP:           maxCalls,
+		RoomMaxPeeks:            maxPeeks,
+		RoomMaxPeeksPerIP:       maxPeeksIP,
 
 		EventBusURL:            strings.TrimSpace(*eventBusURL),
 		EventBusCredsFile:      strings.TrimSpace(*eventBusCredsFile),

@@ -103,9 +103,12 @@ type SanitizedConfig struct {
 	MaxRoomCameras          int   `json:"maxRoomCameras"`
 	CameraMaxBandwidthBytes int64 `json:"cameraMaxBandwidthBytes"`
 	// R91 calls (docs/95).
-	RoomCalls     bool   `json:"roomCalls"`
-	MaxCallsPerIP int    `json:"maxCallsPerIP"`
-	RoomsFile     string `json:"roomsFile"`
+	RoomCalls     bool `json:"roomCalls"`
+	MaxCallsPerIP int  `json:"maxCallsPerIP"`
+	// R91 CL9 peeks (docs/95 §5.9).
+	RoomMaxPeeks      int    `json:"roomMaxPeeks"`
+	RoomMaxPeeksPerIP int    `json:"roomMaxPeeksPerIP"`
+	RoomsFile         string `json:"roomsFile"`
 
 	// Room voice (R79). The PSK and the ticket secret are secrets below.
 	VoiceBridgeAddr       string `json:"voiceBridgeAddr"`
@@ -225,6 +228,8 @@ func (c Config) Sanitized() SanitizedConfig {
 		CameraMaxBandwidthBytes: c.CameraMaxBandwidthBytes,
 		RoomCalls:               c.RoomCalls,
 		MaxCallsPerIP:           c.MaxCallsPerIP,
+		RoomMaxPeeks:            c.RoomMaxPeeks,
+		RoomMaxPeeksPerIP:       c.RoomMaxPeeksPerIP,
 		RoomsFile:               c.RoomsFile,
 
 		VoiceBridgeAddr:       c.VoiceBridgeAddr,

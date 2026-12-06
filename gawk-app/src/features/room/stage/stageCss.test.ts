@@ -114,6 +114,38 @@ describe('stage stylesheet', () => {
     expect(rules(bare).filter((r) => r.selector.includes('.selfFace') && /opacity/.test(r.body))).toEqual([]);
   });
 
+  // ---- R91 CL13 (docs/95 D8): the row of tiles under several screens ----
+
+  it('the row’s list is not a grid, and each of its tiles is a placed box its face fills', () => {
+    const list = ".people[data-shape='tiles'][data-row='true'] .list";
+    expect(decl(rule(list), 'display')).toBe('block');
+    expect(specificity(list)).toBeGreaterThan(specificity(".people[data-shape='tiles'] .list"));
+    const cell = ".drag[data-cell='true']";
+    expect(decl(rule(cell), 'position')).toBe('absolute');
+    expect(decl(rule(cell), 'display')).toBe('block');
+    // The list covers the screens: neither it nor a tile's box takes a click.
+    expect(decl(rule(cell), 'pointer-events')).toBe('none');
+    expect(specificity(cell)).toBeGreaterThan(specificity('.drag'));
+    const fill = rule(".drag[data-cell='true'] > .face");
+    expect(decl(fill, 'width')).toBe('100%');
+    expect(decl(fill, 'height')).toBe('100%');
+    // Square corners and the bottom-row name: the stage tiles' own rules.
+    expect(decl(rule(".drag[data-cell='true'] > .more[data-kind='tile']"), 'border-radius')).toBe('0');
+  });
+
+  it('the tile under your circle keeps its name and "+N" out from under it, and its tag goes left', () => {
+    const name = ".drag[data-cell='true'] .face[data-kind='tile'] .name";
+    expect(decl(rule(name), 'max-width')).toBe('calc(100% - 20px - var(--self-cut, 0px))');
+    expect(specificity(name)).toBeGreaterThan(specificity(".face[data-kind='tile'] .name"));
+    const tag = rule(".drag[data-cell='true'][data-tag-left='true'] .tag");
+    expect(decl(tag, 'left')).toBe('10px');
+    expect(decl(tag, 'right')).toBe('auto');
+    expect(decl(rule(".drag[data-cell='true'] > .more[data-kind='tile']"), 'padding')).toBe('0 var(--self-cut, 0px) 0 0');
+    // An initial stays out from behind the call bar, whether the bar shows
+    // or not: the offset is the band's, not the fade's.
+    expect(decl(rule(".drag[data-cell='true'] > .face[data-edge-bottom='true'] .initial"), 'translate')).toBe('0 calc(var(--chrome-bottom, 4rem) / -2)');
+  });
+
   it('the hidden call bar is transparent and takes no pointer, as the hidden header', () => {
     const hidden = rule('.barHidden .bar');
     expect(decl(hidden, 'opacity')).toBe('0');

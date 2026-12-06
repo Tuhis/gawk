@@ -9,6 +9,9 @@
 // leaves the column and sits where it was let go, snapped to an edge near
 // one, and never on another face, the column or the thumbnails
 // (faceSpots.ts' resolver). Nothing here fades when the pointer rests (D30).
+//
+// Beside several screens (R91 CL13, docs/95 D8) the tiles are a row under
+// the screens: each in the box screensRow.ts worked out for it.
 
 import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import styles from './stage.module.css';
@@ -17,6 +20,7 @@ import { useElementSize } from '../../../lib/useElementSize';
 import { Face, type FaceMenuOpener } from './Face';
 import type { FacesSide, NamedSpot } from './facePrefs';
 import { COLUMN_SIDE_PX, columnSlots, focusGeometry, resolveSpots, snapSpot, type Rect, type Spot } from './faceSpots';
+import type { RowCell } from './screensRow';
 import {
   COLUMN_GAP_PX,
   COLUMN_TOP_PX,
@@ -102,20 +106,45 @@ interface Props {
   onMenu: FaceMenuOpener;
   // The "+N" bubble opens the People panel.
   onMore: () => void;
+  // Tiles under several screens (screensRow.ts): one box per place, in stage
+  // px, and how many places there are. Null while the stage is unmeasured;
+  // absent where the tiles have the whole stage.
+  row?: readonly RowCell[] | null;
 }
 
 // Every face sits in one of these, in every shape, so a face that is dragged
 // out of the column (or a layout switch) moves its element instead of
 // remounting it and its camera. Outside Focus the stylesheet makes it
 // layout-transparent (display: contents) and the drag is off.
-function DragFace({ enabled, onDrop, box, children }: { enabled: boolean; onDrop: (box: DropBox) => void; box?: Rect; children: ReactNode }) {
+function DragFace({
+  enabled,
+  onDrop,
+  box,
+  cell,
+  children,
+}: {
+  enabled: boolean;
+  onDrop: (box: DropBox) => void;
+  box?: Rect;
+  // A tile of the row under several screens: placed like a free face, but
+  // filled by its tile, and never dragged.
+  cell?: RowCell;
+  children: ReactNode;
+}) {
   const drag = useFaceDrag({ enabled, onDrop });
+  const at = cell ?? box;
   return (
     <div
       className={styles.drag}
       data-testid="face-drag"
-      data-free={box ? 'true' : undefined}
-      style={box ? { left: box.x, top: box.y, width: box.w, height: box.h } : undefined}
+      data-free={box && !cell ? 'true' : undefined}
+      data-cell={cell ? 'true' : undefined}
+      data-tag-left={cell?.tagLeft ? 'true' : undefined}
+      style={
+        at
+          ? ({ left: at.x, top: at.y, width: at.w, height: at.h, ...(cell ? { '--self-cut': `${cell.selfCut}px` } : {}) } as CSSProperties)
+          : undefined
+      }
       {...drag}
     >
       {children}
@@ -124,6 +153,10 @@ function DragFace({ enabled, onDrop, box, children }: { enabled: boolean; onDrop
 }
 
 const MORE = '+more';
+// A place of the row under several screens while the stage is unmeasured:
+// every tile waits with no size, so a face keeps its element (and its
+// camera) until its box is known.
+const NO_CELL: RowCell = { x: 0, y: 0, w: 0, h: 0, edgeBottom: false, selfCut: 0, tagLeft: false };
 
 export function StagePeople({
   faces,
@@ -143,6 +176,7 @@ export function StagePeople({
   hasMenu,
   onMenu,
   onMore,
+  row,
 }: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -163,7 +197,10 @@ export function StagePeople({
   const wanted = free ? spots.filter((s) => byKey.has(s.name)) : [];
   const wantedFaces = new Set(wanted.map((s) => byKey.get(s.name)));
   const inColumn = faces.filter((f) => !wantedFaces.has(f));
-  const firstSplit = splitOverflow(inColumn, capacity, speaks);
+  // The row under several screens has as many places as it has boxes.
+  const inRow = !bubbles && row !== undefined;
+  const rowPlaces = inRow && row ? row.length : capacity;
+  const firstSplit = splitOverflow(inColumn, rowPlaces, speaks);
   const places = firstSplit.visible.length + (firstSplit.hidden.length > 0 ? 1 : 0);
   const geometry = useMemo(
     () =>
@@ -207,7 +244,7 @@ export function StagePeople({
     if (box) placed.push({ face: f, box });
     else homeless.push(f);
   }
-  const { visible, hidden } = homeless.length > 0 ? splitOverflow([...inColumn, ...homeless], capacity, speaks) : firstSplit;
+  const { visible, hidden } = homeless.length > 0 ? splitOverflow([...inColumn, ...homeless], rowPlaces, speaks) : firstSplit;
   const cells = visible.length + (hidden.length > 0 ? 1 : 0);
   const cols = Math.max(1, Math.ceil(Math.sqrt(cells)));
   // Tiles: the first cell of the bottom row. From there on a tile's name
@@ -233,6 +270,8 @@ export function StagePeople({
     onSpot(person, snapSpot(cx - geometry.box.w / 2, cy - geometry.box.w / 2, geometry.box, geometry.area));
   };
 
+  const cellAt = (i: number): RowCell | undefined => (inRow ? (row?.[i] ?? NO_CELL) : undefined);
+
   const face = ({ person, screen }: ColumnFace, edgeBottom = false, edgeTop = false) => (
     <Face
       key={person.key}
@@ -254,6 +293,7 @@ export function StagePeople({
       className={styles.people}
       data-testid="stage-people"
       data-shape={shape}
+      data-row={inRow ? 'true' : undefined}
       data-side={free ? side : 'left'}
       data-free={free ? 'true' : undefined}
       data-panel={panel ? 'true' : 'false'}
@@ -270,8 +310,14 @@ export function StagePeople({
           // One array, so a face moving between the column and its own spot
           // keeps its element (keys are per array).
           ...visible.map((f, i) => (
-            <DragFace key={f.person.key} enabled={free} onDrop={dropAt(f.person)} box={free ? slots.get(f.person.key) : undefined}>
-              {face(f, !bubbles && i >= bottomRowFrom, !bubbles && i < cols)}
+            <DragFace
+              key={f.person.key}
+              enabled={free}
+              onDrop={dropAt(f.person)}
+              box={free ? slots.get(f.person.key) : undefined}
+              cell={cellAt(i)}
+            >
+              {inRow ? face(f, cellAt(i)?.edgeBottom) : face(f, !bubbles && i >= bottomRowFrom, !bubbles && i < cols)}
             </DragFace>
           )),
           ...placed.map(({ face: f, box }) => (
@@ -281,7 +327,7 @@ export function StagePeople({
           )),
         ]}
         {hidden.length > 0 && (
-          <DragFace enabled={false} onDrop={() => {}} box={free ? slots.get(MORE) : undefined}>
+          <DragFace enabled={false} onDrop={() => {}} box={free ? slots.get(MORE) : undefined} cell={cellAt(visible.length)}>
             <button
               type="button"
               className={styles.more}

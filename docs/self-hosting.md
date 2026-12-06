@@ -1315,6 +1315,16 @@ same join box a broadcast code goes in. `-room-create-secret` (chart
 `rooms.createSecret`/`createSecretRef`) makes minting invite-only; static
 rooms are unaffected by it.
 
+**Whoever holds a room's code can see who is in it without joining**
+(R91, [`docs/95`](95-calls.md) §5.9): the app's call lobby and its
+after-call screen look at the room first, through
+`CONNECT /room/{code}/peek`. They are shown the participant count, up to
+24 nicknames, and whether the room has cameras and voice; never a
+broadcast ID. Nobody in the room is told, and a room is not kept open by
+being looked at. It comes with rooms and has no switch; `rooms.peeks`
+bounds it (50 looks at one room, 8 from one address on a pod). An app
+talking to a relay older than this joins directly, as before.
+
 **A static room** is a `Room` CR with a stable slug. The recipe by hand:
 
 ```bash

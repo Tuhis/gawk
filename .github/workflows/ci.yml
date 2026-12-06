@@ -2654,6 +2654,16 @@ jobs:
           for env in GAWK_ROOMS GAWK_ROOM_EMPTY_GRACE GAWK_MAX_ROOMS GAWK_MAX_ROOM_BROADCASTS GAWK_MAX_ROOM_PARTICIPANTS; do
             grep -q "name: $env$" <<<"$solo"
           done
+          # R91 CL9 (docs/95 §5.9): the peek caps come with rooms, with their
+          # defaults, and take an override.
+          grep -A1 'name: GAWK_ROOM_MAX_PEEKS$' <<<"$solo" | grep -q 'value: "50"'
+          grep -A1 'name: GAWK_ROOM_MAX_PEEKS_PER_IP$' <<<"$solo" | grep -q 'value: "8"'
+          peeks=$(helm template "$chart" --set rooms.enabled=true --set rooms.peeks.maxPerRoom=7 --set rooms.peeks.maxPerIP=0)
+          grep -A1 'name: GAWK_ROOM_MAX_PEEKS$' <<<"$peeks" | grep -q 'value: "7"'
+          grep -A1 'name: GAWK_ROOM_MAX_PEEKS_PER_IP$' <<<"$peeks" | grep -q 'value: "0"'
+          if helm template "$chart" | grep -q 'GAWK_ROOM_MAX_PEEKS'; then
+            echo "::error::rooms.enabled=false still renders a peek knob"; exit 1
+          fi
           if grep -q 'resources: \["rooms"' <<<"$solo"; then
             echo "::error::rooms RBAC rendered without clusterMode — a single-pod relay needs no k8s client"; exit 1
           fi

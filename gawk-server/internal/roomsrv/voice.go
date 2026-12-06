@@ -312,6 +312,8 @@ func (r *Registry) resendStatesLocked(rm *room) {
 		r.sendVoiceRosterToLocked(rm, p)
 		r.sendCameraRosterToLocked(rm, p)
 	}
+	// Every caller changed the room's capabilities, which a peek carries.
+	r.peekDirtyLocked(rm)
 }
 
 // closeVoiceSessionsLocked ends every voice session of rm with code.
