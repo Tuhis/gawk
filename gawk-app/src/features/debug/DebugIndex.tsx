@@ -4,6 +4,7 @@ const CARDS = [
   ['#/debug/broadcast', 'Broadcast', 'Publish a screen capture; full encoder + transport stats.'],
   ['#/debug/view', 'View', 'Subscribe by code; full decoder + reassembly stats.'],
   ['#/debug/loopback', 'Loopback', 'Local capture → encode → decode, no network.'],
+  ['#/debug/camera', 'Camera', 'What this browser’s camera frames carry: rotation, sizes, canvas copies, a crop.'],
 ] as const;
 
 // The stats-heavy troubleshooting pages, kept alive but off the production

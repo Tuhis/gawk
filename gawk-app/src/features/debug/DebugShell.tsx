@@ -5,6 +5,7 @@ const LINKS = [
   ['#/debug/broadcast', 'Broadcast'],
   ['#/debug/view', 'View'],
   ['#/debug/loopback', 'Loopback'],
+  ['#/debug/camera', 'Camera'],
 ] as const;
 
 // Chrome for the frozen diagnostic pages. Not linked from the production UI:
