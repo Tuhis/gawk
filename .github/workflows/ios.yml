@@ -537,6 +537,16 @@ jobs:
           sleep 1
           cat "$RUNNER_TEMP/udp.txt"
 
+      # The UI tests' screenshots, from every run: the before/after record a
+      # UI change is reviewed against.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-screenshots-${{ matrix.device }}
+          path: ${{ runner.temp }}/ui
+          retention-days: 30
+          if-no-files-found: ignore
+
       # The screenshots and result bundles of a failed run: a CI-only UI
       # failure is otherwise a log line with nothing to look at.
       - uses: actions/upload-artifact@v7
