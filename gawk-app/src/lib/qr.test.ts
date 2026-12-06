@@ -54,8 +54,10 @@ describe('the version', () => {
   it('is the smallest that fits', () => {
     for (let version = 1; version < QR_MAX_VERSION; version++) {
       const full = 'a'.repeat(qrByteCapacity(version));
-      expect(encodeQr(full)?.version).toBe(version);
-      expect(encodeQr(`${full}a`)?.version).toBe(version + 1);
+      // A fixed mask: the version does not depend on it, and scoring all
+      // eight for 78 symbols timed the test out under coverage on CI.
+      expect(encodeQr(full, { mask: 0 })?.version).toBe(version);
+      expect(encodeQr(`${full}a`, { mask: 0 })?.version).toBe(version + 1);
     }
   });
 
