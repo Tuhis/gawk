@@ -71,6 +71,14 @@ pub struct RoomConfig {
     /// and with cameras (`cameras=1`); a relay without them ignores both.
     pub mint_voice: bool,
     pub mint_cameras: bool,
+    /// R93 (docs/97, after docs/95 D2): with `code` empty, mint a call —
+    /// `/room/new?call=1`, a room with cameras (and voice where the relay
+    /// has a bridge) and no broadcast — at once, without waiting for a
+    /// publish identity.
+    pub mint_call: bool,
+    /// The relay's `-publish-secret`, presented as `secret=` on a call
+    /// mint (docs/95 D3 b: a call's participants publish cameras).
+    pub publish_secret: String,
 }
 
 /// The publish identity the attach proof is built from. `generation`
@@ -169,6 +177,14 @@ pub struct RoomSummary {
     /// and who attached each of the room's streams. Kept like the voice.
     pub cameras: Vec<wire::RoomCamera>,
     pub stream_owners: Vec<wire::RoomStreamOwner>,
+    /// R91's VoicePrivacy (docs/95 D13): the room's Mumble channel is
+    /// verified private. Reset by every snapshot: the relay sends it again
+    /// right after each RoomState.
+    pub voice_private: bool,
+    /// R91's VoiceListening (docs/95 D16): the participants whose voice
+    /// session joined listen-only. Reset by every snapshot, as the relay
+    /// sends a non-empty set again after each RoomState.
+    pub voice_listening: Vec<u16>,
 }
 
 impl RoomSummary {
@@ -518,6 +534,40 @@ pub fn room_new_url_with(
     Ok(url.into())
 }
 
+/// Builds the call mint URL (R91, docs/95 D2): `/room/new?call=1`, with
+/// the relay's `-room-create-secret` as `create=` and its
+/// `-publish-secret` as `secret=` when set. A call needs no broadcast.
+pub fn room_new_call_url(
+    relay_url: &str,
+    create_secret: &str,
+    publish_secret: &str,
+) -> Result<String, String> {
+    let mut url = parse_https(relay_url)?;
+    url.set_path("/room/new");
+    {
+        let mut q = url.query_pairs_mut();
+        q.append_pair("call", "1");
+        if !create_secret.is_empty() {
+            q.append_pair("create", create_secret);
+        }
+        if !publish_secret.is_empty() {
+            q.append_pair("secret", publish_secret);
+        }
+    }
+    Ok(url.into())
+}
+
+/// The sentence for a refused call mint (docs/95 §5.4): the relay answers
+/// 404 without `-room-calls`, 429 at its call caps; the rest are a room
+/// dial's.
+pub fn call_dial_message(e: &StartError) -> String {
+    match e.status {
+        404 => "This server doesn't offer calls.".into(),
+        429 => "This server has as many calls open as it allows. Try again in a moment.".into(),
+        _ => room_dial_message(e),
+    }
+}
+
 fn parse_https(relay_url: &str) -> Result<url::Url, String> {
     let url = url::Url::parse(relay_url).map_err(|e| format!("bad relay URL: {e}"))?;
     if url.scheme() != "https" {
@@ -690,7 +740,14 @@ enum Serve {
 /// shell detaches, or the session is stopped.
 pub(crate) async fn run_room(mut ctx: RoomCtx) {
     let minted = ctx.cfg.code.is_empty();
-    let url = if minted {
+    let call = minted && ctx.cfg.mint_call;
+    let url = if call {
+        room_new_call_url(
+            &ctx.cfg.relay_url,
+            &ctx.cfg.create_secret,
+            &ctx.cfg.publish_secret,
+        )
+    } else if minted {
         let Some(id) = wait_identity(&mut ctx).await else {
             return;
         };
@@ -717,7 +774,11 @@ pub(crate) async fn run_room(mut ctx: RoomCtx) {
         Ok(c) => c,
         Err(e) => {
             let _ = ctx.events.send(EngineEvent::RoomEnded {
-                reason: room_dial_message(&e),
+                reason: if call {
+                    call_dial_message(&e)
+                } else {
+                    room_dial_message(&e)
+                },
             });
             return;
         }
@@ -785,6 +846,24 @@ pub async fn watch_room_with_requests(
     // Held for the whole session: a closed identity channel reads as
     // "stopped".
     let (_identity_tx, identity) = watch::channel(None);
+    watch_room_with_identity(cfg, dialer, events, stop, requests, identity).await;
+}
+
+/// [`watch_room_with_requests`] with a publish identity the caller feeds
+/// (R93, docs/97; the web's in-call Share screen, docs/93 D18): while it
+/// holds one, the session attaches that broadcast (labelled with the
+/// nickname, again on each new generation, and after every reconnect);
+/// when it turns back to `None`, the session detaches it and stays in the
+/// room. The caller keeps the identity's sender for the whole session, as
+/// a closed channel reads as "stopped".
+pub async fn watch_room_with_identity(
+    cfg: RoomConfig,
+    dialer: Arc<dyn RoomDialer>,
+    events: mpsc::UnboundedSender<EngineEvent>,
+    stop: watch::Receiver<bool>,
+    requests: mpsc::UnboundedReceiver<RoomRequest>,
+    identity: watch::Receiver<Option<Identity>>,
+) {
     run_room(RoomCtx {
         cfg,
         dialer,
@@ -826,6 +905,9 @@ struct Local {
     last_seq: Option<u32>,
     /// The identity generation the attach was sent for on THIS connection.
     attached_gen: Option<u64>,
+    /// The broadcast that attach named: what a withdrawn identity detaches
+    /// (R93, a screen shared from the call and stopped).
+    attached_id: Option<String>,
     /// Whether the room currently lists our broadcast.
     ours_listed: bool,
     leaving: bool,
@@ -871,6 +953,7 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
         joined: false,
         last_seq: None,
         attached_gen: None,
+        attached_id: None,
         ours_listed: false,
         leaving: false,
         ending_reason: None,
@@ -901,6 +984,9 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
                     break Serve::Stopped;
                 }
                 if maybe_attach(ctx, conn.as_ref(), &mut local).await.is_err() {
+                    break Serve::Lost;
+                }
+                if maybe_withdraw(ctx, conn.as_ref(), &mut local).await.is_err() {
                     break Serve::Lost;
                 }
             }
@@ -1089,7 +1175,7 @@ async fn maybe_attach(ctx: &RoomCtx, conn: &dyn RoomConn, local: &mut Local) -> 
     }
     let rec = command_record(&wire::RoomCommand {
         kind: wire::ROOM_COMMAND_ATTACH,
-        broadcast_id: id.broadcast_id,
+        broadcast_id: id.broadcast_id.clone(),
         resume_token: &id.resume_token,
         label: truncate_utf8(&ctx.cfg.nickname, wire::MAX_ROOM_LABEL_LEN),
         ..wire::RoomCommand::default()
@@ -1097,7 +1183,30 @@ async fn maybe_attach(ctx: &RoomCtx, conn: &dyn RoomConn, local: &mut Local) -> 
     .map_err(|_| ())?;
     conn.write(&rec).await.map_err(|_| ())?;
     local.attached_gen = Some(id.generation);
+    local.attached_id = Some(id.broadcast_id);
     Ok(())
+}
+
+/// R93 (docs/97): the identity was withdrawn — a viewer stopped sharing its
+/// screen into the room — so the broadcast this connection attached is
+/// detached, and the session stays in the room. A broadcaster's identity
+/// is never withdrawn, so this never runs for one. `Err` = a write failed.
+async fn maybe_withdraw(ctx: &RoomCtx, conn: &dyn RoomConn, local: &mut Local) -> Result<(), ()> {
+    if ctx.identity.borrow().is_some() {
+        return Ok(());
+    }
+    local.attached_gen = None;
+    local.ours_listed = false;
+    let Some(id) = local.attached_id.take() else {
+        return Ok(());
+    };
+    let rec = command_record(&wire::RoomCommand {
+        kind: wire::ROOM_COMMAND_DETACH,
+        broadcast_id: id,
+        ..wire::RoomCommand::default()
+    })
+    .map_err(|_| ())?;
+    conn.write(&rec).await.map_err(|_| ())
 }
 
 /// Applies a live rename: the config (every later hello and mint), the
@@ -1321,9 +1430,21 @@ fn handle_event(
                 }));
             return Ok(None);
         }
-        // R91 web calls (docs/95 §7): VoicePrivacy and VoiceListening go to
-        // voice participants only; the native clients draw neither yet.
-        wire::ROOM_EVENT_VOICE_PRIVACY | wire::ROOM_EVENT_VOICE_LISTENING => return Ok(None),
+        // R91 (docs/95 D13, D16): sent only to participants that asked for
+        // voice; a session that did not (the desktop broadcasters) skips
+        // them, as it skips the roster.
+        wire::ROOM_EVENT_VOICE_PRIVACY | wire::ROOM_EVENT_VOICE_LISTENING
+            if ctx.cfg.want_caps & wire::ROOM_CAP_VOICE == 0 =>
+        {
+            return Ok(None);
+        }
+        wire::ROOM_EVENT_VOICE_PRIVACY => {
+            local.summary.voice_private =
+                ev.voice_privacy_flags & wire::ROOM_VOICE_PRIVACY_FLAG_PRIVATE != 0;
+        }
+        wire::ROOM_EVENT_VOICE_LISTENING => {
+            local.summary.voice_listening = ev.voice_listening.clone();
+        }
         // R89 cameras (docs/93 §7): the same. A session that never set
         // ROOM_CAP_CAMERA is sent none of the three events.
         wire::ROOM_EVENT_CAMERA_TICKET
@@ -2246,6 +2367,19 @@ mod tests {
             voice_ticket: &[0xaa, 0xbb],
             ..wire::RoomEvent::default()
         });
+        // R91's two (docs/95 D13, D16): skipped the same way.
+        relay.send_event(&wire::RoomEvent {
+            seq: 10,
+            kind: wire::ROOM_EVENT_VOICE_PRIVACY,
+            voice_privacy_flags: wire::ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
+            ..wire::RoomEvent::default()
+        });
+        relay.send_event(&wire::RoomEvent {
+            seq: 10,
+            kind: wire::ROOM_EVENT_VOICE_LISTENING,
+            voice_listening: vec![3, 9],
+            ..wire::RoomEvent::default()
+        });
         // The next delta is 11: in sequence, so neither voice event moved
         // the seq, and the first state we hear is this one (the voice events
         // produced none).
@@ -2391,6 +2525,284 @@ mod tests {
         assert_eq!(s.cameras.len(), 1);
         h.stop.send(true).unwrap();
         let _ = h.task.await;
+    }
+
+    /// R91's VoicePrivacy and VoiceListening (docs/95 D13, D16) reach a
+    /// call client's summary, and every snapshot resets both: the relay
+    /// sends them again right after each RoomState.
+    #[tokio::test]
+    async fn a_call_client_keeps_the_privacy_and_listening_marks_until_a_snapshot() {
+        let (conn, mut relay) = scripted();
+        let mut h = Harness::start(call_cfg(), vec![Ok(conn)]);
+        let _ = relay.next().await;
+        let caps = wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA;
+        relay.send_state(&wire::RoomState {
+            caps,
+            ..snapshot(10, vec![])
+        });
+        let s = next_summary(&mut h).await;
+        assert!(!s.voice_private && s.voice_listening.is_empty());
+
+        relay.send_event(&wire::RoomEvent {
+            seq: 10,
+            kind: wire::ROOM_EVENT_VOICE_PRIVACY,
+            voice_privacy_flags: wire::ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
+            ..wire::RoomEvent::default()
+        });
+        assert!(next_summary(&mut h).await.voice_private);
+        relay.send_event(&wire::RoomEvent {
+            seq: 10,
+            kind: wire::ROOM_EVENT_VOICE_LISTENING,
+            voice_listening: vec![3, 9],
+            ..wire::RoomEvent::default()
+        });
+        let s = next_summary(&mut h).await;
+        assert_eq!(s.voice_listening, [3, 9]);
+        assert!(s.voice_private, "the listening set leaves privacy alone");
+
+        relay.send_event(&wire::RoomEvent {
+            seq: 10,
+            kind: wire::ROOM_EVENT_VOICE_PRIVACY,
+            ..wire::RoomEvent::default()
+        });
+        assert!(!next_summary(&mut h).await.voice_private);
+
+        // A snapshot clears what the events said; the relay re-sends.
+        relay.send_event(&wire::RoomEvent {
+            seq: 10,
+            kind: wire::ROOM_EVENT_VOICE_PRIVACY,
+            voice_privacy_flags: wire::ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
+            ..wire::RoomEvent::default()
+        });
+        assert!(next_summary(&mut h).await.voice_private);
+        relay.send_state(&wire::RoomState {
+            caps,
+            ..snapshot(11, vec![])
+        });
+        let s = next_summary(&mut h).await;
+        assert!(!s.voice_private && s.voice_listening.is_empty());
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    #[test]
+    fn a_call_mint_url_needs_no_broadcast() {
+        assert_eq!(
+            room_new_call_url("https://relay.example:4433", "", "").unwrap(),
+            "https://relay.example:4433/room/new?call=1"
+        );
+        assert_eq!(
+            room_new_call_url("https://relay.example:4433", "c r", "p&s").unwrap(),
+            "https://relay.example:4433/room/new?call=1&create=c+r&secret=p%26s"
+        );
+        assert!(room_new_call_url("http://relay.example", "", "").is_err());
+        let refused = |status| StartError {
+            phase: StartPhase::Connect,
+            status,
+            message: format!("status {status}"),
+        };
+        assert_eq!(
+            call_dial_message(&refused(404)),
+            "This server doesn't offer calls."
+        );
+        assert_eq!(
+            call_dial_message(&refused(429)),
+            "This server has as many calls open as it allows. Try again in a moment."
+        );
+        assert_eq!(
+            call_dial_message(&refused(403)),
+            room_dial_message(&refused(403))
+        );
+    }
+
+    fn call_mint_cfg() -> RoomConfig {
+        RoomConfig {
+            relay_url: "https://relay.example:4433".into(),
+            nickname: "Sam".into(),
+            mint_call: true,
+            publish_secret: "pub".into(),
+            ..call_cfg_base()
+        }
+    }
+
+    fn call_cfg_base() -> RoomConfig {
+        RoomConfig {
+            want_caps: wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA,
+            ..RoomConfig::default()
+        }
+    }
+
+    /// R93 (docs/97, docs/95 D2): a call mint dials `/room/new?call=1` at
+    /// once — no publish identity is waited for — and after the first
+    /// snapshot its redials join the minted code as its creator.
+    #[tokio::test]
+    async fn a_call_is_minted_without_an_identity_and_rejoined_as_creator() {
+        let (conn, mut relay) = scripted();
+        let (conn2, mut relay2) = scripted();
+        let mut h = Harness::start(call_mint_cfg(), vec![Ok(conn), Ok(conn2)]);
+        let hello = wire::parse_room_hello(&relay.next().await)
+            .unwrap()
+            .want_caps;
+        assert_eq!(hello, wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA);
+        assert_eq!(
+            h.dialer.urls.lock().unwrap()[0],
+            "https://relay.example:4433/room/new?call=1&secret=pub"
+        );
+        relay.send_state(&wire::RoomState {
+            flags: wire::ROOM_STATE_FLAG_CREATOR | wire::ROOM_STATE_FLAG_DYNAMIC,
+            seq: 1,
+            your_id: 1,
+            code: "K7XQ2M",
+            creator_token: &[0xab; 16],
+            caps: wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA,
+            ..wire::RoomState::default()
+        });
+        assert_eq!(
+            h.event().await,
+            EngineEvent::RoomCreated {
+                code: "K7XQ2M".into(),
+                creator_token_hex: "ab".repeat(16),
+            }
+        );
+        let s = next_summary(&mut h).await;
+        assert!(s.creator && s.code == "K7XQ2M");
+        relay.close(SessionClose::Abrupt("gone".into()));
+        let _ = relay2.next().await;
+        let urls = h.dialer.urls.lock().unwrap().clone();
+        assert_eq!(
+            urls[1],
+            format!(
+                "https://relay.example:4433/room/K7XQ2M?creator={}",
+                "ab".repeat(16)
+            )
+        );
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    /// A relay without `-room-calls` answers 404: the call ends with the
+    /// web's sentence, and is not retried.
+    #[tokio::test]
+    async fn a_refused_call_mint_says_the_server_offers_no_calls() {
+        let mut h = Harness::start(call_mint_cfg(), vec![Err(404)]);
+        loop {
+            match h.event().await {
+                EngineEvent::RoomEnded { reason } => {
+                    assert_eq!(reason, "This server doesn't offer calls.");
+                    break;
+                }
+                EngineEvent::RoomReconnecting { .. } => panic!("a refused mint is not retried"),
+                _ => {}
+            }
+        }
+        let _ = h.task.await;
+        assert_eq!(h.dialer.urls.lock().unwrap().len(), 1);
+    }
+
+    /// R93 (docs/97; the web's in-call Share screen, docs/93 D18): a
+    /// viewer's room session attaches the broadcast its shell publishes,
+    /// detaches it when the identity is withdrawn, and stays in the room
+    /// throughout — no RoomDetached, no hang-up.
+    #[tokio::test]
+    async fn a_shared_screen_attaches_and_detaches_and_the_session_stays() {
+        let (conn, mut relay) = scripted();
+        let dialer = Arc::new(FakeDialer {
+            conns: Mutex::new(VecDeque::from([Ok(conn)])),
+            urls: Mutex::new(Vec::new()),
+        });
+        let (events_tx, mut events) = mpsc::unbounded_channel();
+        let (stop, stop_rx) = watch::channel(false);
+        let (_requests, requests_rx) = mpsc::unbounded_channel();
+        let (identity, identity_rx) = watch::channel(None);
+        let task = tokio::spawn(watch_room_with_identity(
+            RoomConfig {
+                relay_url: "https://relay.example:4433".into(),
+                code: "lan-party".into(),
+                nickname: "Sam".into(),
+                ..call_cfg_base()
+            },
+            dialer.clone(),
+            events_tx,
+            stop_rx,
+            requests_rx,
+            identity_rx,
+        ));
+        // The next picture; a RoomAttached on the way is expected, a
+        // RoomDetached or an end is not.
+        let mut state = async || loop {
+            match tokio::time::timeout(Duration::from_secs(5), events.recv()).await {
+                Ok(Some(EngineEvent::RoomState(s))) => return s,
+                Ok(Some(EngineEvent::RoomAttached)) => {}
+                other => panic!("{other:?}"),
+            }
+        };
+        let _ = relay.next().await;
+        relay.send_state(&snapshot(1, vec![]));
+        let _ = state().await;
+
+        identity.send_replace(Some(Identity {
+            broadcast_id: "K7XQ2M".into(),
+            resume_token: vec![7; 16],
+            generation: 1,
+        }));
+        let c = relay.next_command().await;
+        assert_eq!(c.kind, wire::ROOM_COMMAND_ATTACH);
+        assert_eq!(c.broadcast_id, "K7XQ2M");
+        assert_eq!(c.label, "Sam");
+        relay.send_event(&wire::RoomEvent {
+            seq: 2,
+            kind: wire::ROOM_EVENT_ATTACHMENT_ADDED,
+            attachment: ours(true),
+            ..wire::RoomEvent::default()
+        });
+        assert_eq!(state().await.attachments.len(), 1);
+
+        identity.send_replace(None);
+        let c = relay.next_command().await;
+        assert_eq!(c.kind, wire::ROOM_COMMAND_DETACH);
+        assert_eq!(c.broadcast_id, "K7XQ2M");
+        relay.send_event(&wire::RoomEvent {
+            seq: 3,
+            kind: wire::ROOM_EVENT_ATTACHMENT_REMOVED,
+            attachment: ours(true),
+            reason: wire::ROOM_DETACH_REASON_PUBLISHER,
+            ..wire::RoomEvent::default()
+        });
+        // Only the picture changes: no RoomDetached, the session serves on.
+        assert!(state().await.attachments.is_empty());
+        relay.send_event(&wire::RoomEvent {
+            seq: 4,
+            kind: wire::ROOM_EVENT_PARTICIPANT_JOINED,
+            participant: wire::RoomParticipant {
+                id: 9,
+                nickname: "Mika",
+                ..wire::RoomParticipant::default()
+            },
+            ..wire::RoomEvent::default()
+        });
+        assert_eq!(state().await.participants, 1);
+
+        // Sharing again attaches the new broadcast.
+        identity.send_replace(Some(Identity {
+            broadcast_id: "ABCDEF".into(),
+            resume_token: vec![8; 16],
+            generation: 2,
+        }));
+        let c = relay.next_command().await;
+        assert_eq!(
+            (c.kind, c.broadcast_id.as_str()),
+            (wire::ROOM_COMMAND_ATTACH, "ABCDEF")
+        );
+        assert_eq!(
+            dialer.urls.lock().unwrap().len(),
+            1,
+            "one connection throughout"
+        );
+        stop.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("stops")
+            .unwrap();
     }
 
     /// R93 (docs/97 D9): each call request writes its command, and each

@@ -550,6 +550,63 @@ impl WtVoiceConn {
     }
 }
 
+/// R91's peek session (docs/95 §5.9), for the iOS app (R93): the
+/// server's one uni stream of `RoomPeek` records, accepted on the first
+/// read. The client opens nothing and sends nothing.
+pub struct WtPeekConn {
+    _endpoint: Endpoint<Client>,
+    conn: wtransport::Connection,
+    recv: tokio::sync::Mutex<Option<wtransport::RecvStream>>,
+}
+
+/// Dials a room's peek route (`/room/{code}/peek`), pinned to `pins` when
+/// it is non-empty ([`dial_pinned`]). Statuses surface as for [`dial`]: a
+/// relay built before peeks, an unknown code and a refused origin all
+/// answer 404 or 403.
+pub async fn dial_peek_pinned(
+    url: &str,
+    origin: &str,
+    insecure: bool,
+    pins: &[CertHash],
+) -> Result<WtPeekConn, StartError> {
+    let trust = Trust::new(insecure, pins);
+    let (endpoint, conn) = connect(url, origin, trust, "peek", Congestion::Cubic).await?;
+    Ok(WtPeekConn {
+        _endpoint: endpoint,
+        conn,
+        recv: tokio::sync::Mutex::new(None),
+    })
+}
+
+impl crate::peek::PeekConn for WtPeekConn {
+    fn read(&self, n: usize) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        Box::pin(async move {
+            let mut recv = self.recv.lock().await;
+            if recv.is_none() {
+                *recv = Some(self.conn.accept_uni().await.map_err(|e| e.to_string())?);
+            }
+            let mut buf = vec![0u8; n];
+            recv.as_mut()
+                .expect("accepted above")
+                .read_exact(&mut buf)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(buf)
+        })
+    }
+
+    fn closed(&self) -> BoxFuture<'_, SessionClose> {
+        Box::pin(async { close_cause(&self.conn).await })
+    }
+}
+
+impl WtPeekConn {
+    /// Leaves the peek: closes the session.
+    pub fn close(&self) {
+        self.conn.close(VarInt::from_u32(0), b"");
+    }
+}
+
 /// The transport-backed [`RoomDialer`]: the seam's production side.
 pub struct WtRoomDialer {
     pub origin: String,
