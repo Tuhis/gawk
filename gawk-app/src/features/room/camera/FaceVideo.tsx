@@ -2,7 +2,7 @@
 // is somebody else's camera, played from the relay at the live edge; SelfView
 // is your own, drawn from the local track and never a round trip.
 //
-// Both fill the box they are given and crop to it ("cover"), so the layout
+// Both fill the box they are given and crop to it (object-fit: cover), so the layout
 // can make the box a circle bubble or a tile without the picture knowing.
 // Neither draws a name, a ring or a placeholder: FaceVideo reports its state
 // (onState, data-state) and the layout decides what stands in for a face
@@ -15,64 +15,17 @@ import { useCameraStore } from './cameraStore';
 import { FacePlayer, type FaceState } from './facePlayer';
 import { useRoomCameraContext } from './RoomCamera';
 
-// The part of a w×h source that fills a box of the given shape, centred.
-export function coverCrop(
-  srcWidth: number,
-  srcHeight: number,
-  boxWidth: number,
-  boxHeight: number,
-): { sx: number; sy: number; sw: number; sh: number } {
-  if (srcWidth <= 0 || srcHeight <= 0 || boxWidth <= 0 || boxHeight <= 0) {
-    return { sx: 0, sy: 0, sw: Math.max(0, srcWidth), sh: Math.max(0, srcHeight) };
-  }
-  const boxAspect = boxWidth / boxHeight;
-  if (srcWidth / srcHeight > boxAspect) {
-    const sw = srcHeight * boxAspect;
-    return { sx: (srcWidth - sw) / 2, sy: 0, sw, sh: srcHeight };
-  }
-  const sh = srcWidth / boxAspect;
-  return { sx: 0, sy: (srcHeight - sh) / 2, sw: srcWidth, sh };
+// A frame's own pixel size: the canvas takes it, so the frame is drawn whole
+// with no source rectangle, and the stylesheet crops the canvas to its box
+// (object-fit: cover). Owner report 2026-12-07: an iPhone squeezed a 16:9
+// face into its tile when the crop was a nine-argument drawImage of the
+// VideoFrame against a canvas sized to the box.
+export function framePixels(frame: VideoFrame): { width: number; height: number } {
+  const r = frame.visibleRect;
+  return r ? { width: r.width, height: r.height } : { width: frame.displayWidth, height: frame.displayHeight };
 }
 
-// Gives a canvas a new backing size and keeps what it showed. Setting a
-// canvas's width or height clears it, and a face's box changes size while it
-// plays (the speaker's bubble grows, tiles reflow): without this the initial
-// behind the canvas shows until the next frame arrives. The old picture is
-// put back cropped to the new shape, as a frame would be.
-export function resizeKeepingPicture(
-  canvas: HTMLCanvasElement,
-  width: number,
-  height: number,
-  makeScratch: () => HTMLCanvasElement = () => document.createElement('canvas'),
-): void {
-  if (canvas.width === width && canvas.height === height) return;
-  let kept: HTMLCanvasElement | null = null;
-  try {
-    if (canvas.width > 0 && canvas.height > 0) {
-      const scratch = makeScratch();
-      scratch.width = canvas.width;
-      scratch.height = canvas.height;
-      const c2d = scratch.getContext('2d');
-      if (c2d) {
-        c2d.drawImage(canvas, 0, 0);
-        kept = scratch;
-      }
-    }
-  } catch {
-    // Nothing to keep: the next frame draws the face.
-  }
-  canvas.width = width;
-  canvas.height = height;
-  if (kept === null) return;
-  try {
-    const { sx, sy, sw, sh } = coverCrop(kept.width, kept.height, width, height);
-    canvas.getContext('2d')?.drawImage(kept, sx, sy, sw, sh, 0, 0, width, height);
-  } catch {
-    // As above.
-  }
-}
-
-const FILL: CSSProperties = { display: 'block', width: '100%', height: '100%' };
+const FILL: CSSProperties = { display: 'block', width: '100%', height: '100%', objectFit: 'cover' };
 
 // True while the tab is in the background. Driven by the document's own
 // event, so a face closes and reopens on a real visibility change only.
@@ -134,23 +87,6 @@ function RemoteFace({ participantId, broadcastId, paused = false, name = '', onS
   const explicitRef = useRef(broadcastId ?? null);
   explicitRef.current = broadcastId ?? null;
 
-  // The canvas's backing size follows its box, so the crop is computed
-  // against what is on screen.
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || typeof ResizeObserver === 'undefined') return;
-    const fit = () => {
-      const ratio = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
-      const w = Math.max(1, Math.round(canvas.clientWidth * ratio));
-      const h = Math.max(1, Math.round(canvas.clientHeight * ratio));
-      resizeKeepingPicture(canvas, w, h);
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(canvas);
-    return () => ro.disconnect();
-  }, []);
-
   // One player per mount. It dials nothing until it has a target.
   useEffect(() => {
     if (host === null) return;
@@ -165,10 +101,12 @@ function RemoteFace({ participantId, broadcastId, paused = false, name = '', onS
       onFrame: (frame) => {
         try {
           const canvas = canvasRef.current;
-          const c2d = canvas?.getContext('2d') ?? null;
-          if (canvas && c2d) {
-            const { sx, sy, sw, sh } = coverCrop(frame.displayWidth, frame.displayHeight, canvas.width, canvas.height);
-            c2d.drawImage(frame, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+          if (canvas) {
+            const { width, height } = framePixels(frame);
+            // Only a new size clears the canvas, and this frame covers it.
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
+            canvas.getContext('2d')?.drawImage(frame, 0, 0, width, height);
           }
         } finally {
           frame.close();
