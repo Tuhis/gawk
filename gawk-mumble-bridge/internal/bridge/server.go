@@ -77,6 +77,16 @@ type Server struct {
 	tempChannels   int
 	failureCounts  map[string]uint64
 	lastFailure    *FailureStatus
+	noLockWarned   map[string]struct{} // rooms warnNoLock spoke of
+
+	// testHookTempCreated, nil in production, runs after a private room's
+	// channel was created and before its ACL is set: the instant a
+	// stranger can still get in (docs/95 D12).
+	testHookTempCreated atomic.Pointer[func(channel uint32)]
+	// testHookEntered, nil in production, runs after a voice session
+	// entered and verified its private room's channel and before it
+	// starts watching that channel.
+	testHookEntered atomic.Pointer[func(channel uint32)]
 
 	wg sync.WaitGroup
 }
@@ -97,6 +107,7 @@ func New(opts Options) (*Server, error) {
 		sessions:      map[*voiceSession]struct{}{},
 		observers:     map[*observer]struct{}{},
 		failureCounts: map[string]uint64{},
+		noLockWarned:  map[string]struct{}{},
 	}
 	switch {
 	case opts.DevCert:

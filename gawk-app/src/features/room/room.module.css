@@ -928,6 +928,43 @@
   justify-content: center;
 }
 
+/* R91 (docs/95 §5.4): the room link on the invite card, selectable whole. */
+.inviteLink {
+  margin: 0;
+  max-width: 100%;
+  padding: 0.45rem 0.7rem;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+/* R91 CL12 (docs/95 §5.4): the link as a QR code with its two lines, under
+   a rule. The picture is white in every theme (ui/QrCode). */
+.inviteScan {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  text-align: left;
+}
+
+.inviteScanTitle {
+  font-size: var(--fs-sm);
+}
+
+.inviteScanText {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
 /* R67 (docs/69 D1): "…or in the desktop app", a quiet line beside or
    under "Start streaming here", never a second button. */
 .handoffLink {
@@ -1670,12 +1707,6 @@
    carries data-call there; nothing below applies to any other room, which
    keeps today's layout exactly (OD16). ── */
 
-/* Grid and Fit reserve a gutter for the people who are not streaming, so no
-   face covers a stream. Not reserved when there are none. */
-.stage[data-gutter='true'] {
-  left: var(--gutter-w, 170px);
-}
-
 /* A streamer's face on their own tile (D15): the area it may sit and be
    dragged in (D29) is the tile less 10px, and less the header and footer
    bands where the tile meets them. The face grows with this area (D27), so
@@ -1702,6 +1733,38 @@
 
 .stage[data-mode='fit'] .tile[data-edge-top='true'] .tileFace {
   top: calc(var(--edge-top, var(--chrome-top)) + 10px);
+}
+
+/* docs/95 OD19: a big screen carries its sharer's face too. The screen is
+   the whole stage there and its picture may be letterboxed in it, so the
+   area is the picture's rectangle (--ar is the frame's height / width, as
+   for the label above), less the header and footer bands where the picture
+   reaches them: the header fades and the face does not, and nothing may
+   move when it does, so the offset is permanent. Beside the thumbnails
+   (--face-right), and under the label where that is on the right
+   (--face-drop). */
+.root[data-call='true'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileFace {
+  --lb-x: max(0px, (100cqw - 100cqh / var(--ar, 0.5625)) / 2);
+  --lb-y: max(0px, (100cqh - 100cqw * var(--ar, 0.5625)) / 2);
+  left: calc(var(--lb-x) + 10px);
+  right: max(calc(var(--lb-x) + 10px), var(--face-right, 0px));
+  top: calc(max(var(--lb-y), var(--chrome-top)) + 10px + var(--face-drop, 0px));
+  bottom: calc(max(var(--lb-y), var(--chrome-bottom)) + 10px);
+}
+
+.root[data-call='true'][data-thumbs='right'] {
+  --face-right: calc(1rem + var(--strip-w) + 12px);
+}
+
+.root[data-call='true'][data-faces-side='right'] {
+  --face-drop: 2.5rem;
+}
+
+/* A phone's one screen under the header (CL13) is a box of its own: no band
+   of the room's chrome reaches into it. */
+.root[data-call='true'][data-phone-page='screens'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileFace {
+  top: calc(var(--lb-y) + 10px);
+  bottom: calc(var(--lb-y) + 10px);
 }
 
 /* …and on the corner of their thumbnail in Focus. */
@@ -1741,6 +1804,18 @@
 .root[data-faces-side='right'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileHead {
   left: auto;
   right: 1rem;
+}
+
+/* R91 CL13 (docs/95 §5.5): several screens on a phone held upright. The one
+   screen showing is a box under the header, not the whole window, so its
+   label sits in its own corner. */
+.root[data-phone-page='screens'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileHead {
+  top: 0.4rem;
+  left: 0.5rem;
+}
+
+.root[data-phone-page='screens'] .stage[data-mode='focus'] .tile[data-variant='focus'] .ownBar {
+  bottom: 0.25rem;
 }
 
 /* CM6 (docs/93 OD23): a phone in a call swipes sideways between its two
@@ -1808,4 +1883,10 @@
 .grabber:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -4px;
+}
+
+/* R91 (docs/95 D8): among several screens in a room with cameras, a click on
+   one makes it the big one. */
+.tile[data-click-focus='true'] {
+  cursor: pointer;
 }

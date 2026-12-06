@@ -100,6 +100,10 @@ export interface VoiceViewState {
   levelThresholdDb: number;
   // Hear yourself (D16): this session only, never saved.
   hearSelf: boolean;
+  // R91 (docs/95 D7): why the last Unmute left this browser listening (the
+  // microphone was refused, or there is none). Voice itself is fine, so this
+  // is not `error`; the next join of any kind clears it.
+  micFailure: { phase: VoiceFailurePhase; message: string } | null;
 }
 
 // The Audio section's live meter (docs/81 D15), read on animation frames
@@ -147,6 +151,7 @@ export const INITIAL_VOICE_STATE: VoiceViewState = {
   speechThreshold: DEFAULT_SPEECH_THRESHOLD,
   levelThresholdDb: DEFAULT_LEVEL_THRESHOLD_DB,
   hearSelf: false,
+  micFailure: null,
 };
 
 // Whether the room session can carry a VoiceJoin right now: 'ready' (joined,
@@ -224,6 +229,8 @@ export class VoiceController {
   private lastMeter: VoiceMeter = { prob: null, levelDb: -100, open: false, floorDb: null };
   private readonly unsubscribe: () => void;
   private disposed = false;
+  // True while unmuteFromListening has a microphone prompt open.
+  private unmuting = false;
 
   constructor(deps: VoiceControllerDeps, talkMode: TalkMode, audio?: Partial<VoiceAudioPrefs>) {
     this.deps = deps;
@@ -268,6 +275,87 @@ export class VoiceController {
   async join(listenOnly: boolean): Promise<void> {
     if (this.disposed) return;
     if (this.state.phase === 'joining' || this.state.phase === 'connected' || this.state.phase === 'rejoining') return;
+    await this.begin(listenOnly, {}, false);
+  }
+
+  // R91 (docs/95 D7): Unmute in a call. Listen-only is fixed at the voice
+  // hello on the bridge and such a session has no capture or encoder, so
+  // there is nothing to upgrade in place: the listening session is left and
+  // voice is joined again with the microphone, unmuted. From outside voice
+  // it is simply that join (a call's "unmuted last time" start). If the
+  // microphone cannot be opened (refused, no device) the listening session
+  // stays as it was (from outside voice: a listen-only join) and
+  // `micFailure` says why. Resolves true once the
+  // microphone is open and the join is on its way; false when this browser
+  // is listening instead, when it could already talk, or when a later join
+  // or leave overtook this one.
+  async unmuteFromListening(): Promise<boolean> {
+    if (this.disposed) return false;
+    const p = this.state.phase;
+    const active = p === 'joining' || p === 'connected' || p === 'rejoining';
+    if (active && !this.state.listenOnly) return false;
+    if (!active) return this.begin(false, { selfMuted: false }, true);
+    // Listening: the microphone is opened first, while the listening
+    // session keeps playing. The browser's permission prompt can stay up
+    // for as long as the person takes, and leaving the session before it
+    // made the call go silent for all of that (review round 1 of #932).
+    if (this.unmuting) return false;
+    this.unmuting = true;
+    // The callbacks answer to the generation begin() takes next, so the
+    // capture is inert until then; anything that ends voice meanwhile
+    // moves the generation on and the capture is let go.
+    const before = this.gen;
+    // Until begin() adopts it the capture is nobody's: an ending during
+    // the prompt (leave, a failure, 4015) also takes generation before+1,
+    // so the generation alone would let its status and its errors into
+    // that ended state. Its noise status, reported inside start(), is kept
+    // for the session that adopts it (review round 2 of #932).
+    const cbs = this.captureCallbacks(before + 1);
+    let noise: NoiseStatus | null = null;
+    const capture: VoiceCaptureLike = this.deps.createCapture(
+      {
+        ...cbs,
+        onNoise: (status) => {
+          if (this.capture === capture) cbs.onNoise(status);
+          else noise = status;
+        },
+        onError: (err) => {
+          if (this.capture === capture) cbs.onError(err);
+        },
+      },
+      this.state.noiseMode,
+    );
+    try {
+      await capture.start(this.deps.captureContext);
+    } catch (e) {
+      capture.stop();
+      if (before !== this.gen || this.disposed) return false;
+      const err = e instanceof VoiceError ? e : new VoiceError('capture', String(e));
+      log.info(`voice: no microphone (${err.message}); still listening`);
+      this.update({ micFailure: { phase: err.phase, message: err.message } });
+      return false;
+    } finally {
+      this.unmuting = false;
+    }
+    if (before !== this.gen || this.disposed) {
+      capture.stop();
+      return false;
+    }
+    return this.begin(false, { selfMuted: false, noise }, true, capture);
+  }
+
+  // One join attempt from scratch. `patch` rides the first state of the new
+  // session. With `listenOnFailure`, a microphone that cannot be opened ends
+  // in a listen-only join instead of the failed phase. True when the join
+  // went ahead as asked.
+  // `opened` is a capture already started against the generation this call
+  // takes (unmuteFromListening): it is adopted instead of opening one.
+  private async begin(
+    listenOnly: boolean,
+    patch: Partial<VoiceViewState>,
+    listenOnFailure: boolean,
+    opened?: VoiceCaptureLike,
+  ): Promise<boolean> {
     this.teardown();
     const gen = ++this.gen;
     this.deps.setVoiceMuted(false);
@@ -276,25 +364,36 @@ export class VoiceController {
     this.update({
       ...INITIAL_VOICE_STATE,
       ...this.kept(),
+      ...patch,
       phase: 'joining',
       listenOnly,
     });
-    if (!listenOnly) {
+    if (opened) {
+      this.capture = opened;
+    } else if (!listenOnly) {
       const capture = this.deps.createCapture(this.captureCallbacks(gen), this.state.noiseMode);
       this.capture = capture;
       try {
         await capture.start(this.deps.captureContext);
       } catch (e) {
-        if (gen !== this.gen) return;
-        this.fail(e instanceof VoiceError ? e : new VoiceError('capture', String(e)));
-        return;
+        if (gen !== this.gen) return false;
+        const err = e instanceof VoiceError ? e : new VoiceError('capture', String(e));
+        if (listenOnFailure) {
+          log.info(`voice: no microphone (${err.message}); listening instead`);
+          // begin() tears the failed capture down before anything else.
+          await this.begin(true, { micFailure: { phase: err.phase, message: err.message } }, false);
+          return false;
+        }
+        this.fail(err);
+        return false;
       }
       if (gen !== this.gen) {
         capture.stop();
-        return;
+        return false;
       }
     }
     this.requestTicket(gen);
+    return true;
   }
 
   retry(): void {

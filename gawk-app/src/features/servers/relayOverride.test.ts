@@ -53,6 +53,14 @@ describe('applyRouteRelay', () => {
     expect(localStorage.getItem('gawk.selectedServer') ?? 'default').toBe('default');
   });
 
+  // R91 (docs/95 D5): a call started from a link-named server is minted there.
+  it('applies a link relay on the call route', async () => {
+    const { store, applyRouteRelay, parseRoute } = await load();
+    applyRouteRelay(parseRoute('#/call?relay=https://link.example:4433'));
+    expect(store.getState().sessionOverrideUrl).toBe('https://link.example:4433');
+    expect(store.getState().serverUrl).toBe('https://link.example:4433');
+  });
+
   it('clears the override when navigating to a route without one', async () => {
     const { store, applyRouteRelay, parseRoute } = await load();
     applyRouteRelay(parseRoute('#/view/AB2CD3?relay=https://link.example:4433'));

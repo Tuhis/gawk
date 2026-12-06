@@ -79,3 +79,90 @@ describe('the call’s room words', () => {
     expect([PAGES_LABEL, STREAM_PAGE_LABEL, PEOPLE_PAGE_LABEL]).toEqual(['Pages', 'Stream', 'People']);
   });
 });
+
+// R91 (docs/95 §5.4, §5.7): the words of starting a call.
+describe('the call’s words (R91)', () => {
+  it('pins the start page’s heading and link, and the invite card', async () => {
+    const c = await import('./roomCopy');
+    expect(c.JOIN_WITH_CODE_HEADING).toBe('Join with a code');
+    expect(c.START_CALL_LABEL).toBe('Start a call');
+    expect(c.INVITE_CARD).toEqual({
+      title: 'Invite people',
+      body: 'Anyone with the link can join. The call stays open while someone is in it.',
+    });
+    expect(c.COPY_LINK_LABEL).toBe('Copy link');
+    expect(c.SHARE_LINK_LABEL).toBe('Share link');
+  });
+
+  it('a readable 404 and 429 each have their line', async () => {
+    const { callErrorCard } = await import('./roomCopy');
+    expect(callErrorCard('notFound', false).body).toBe('This server doesn’t offer calls.');
+    expect(callErrorCard('full', false).body).toBe(
+      'This server has as many calls open as it allows. Try again in a moment.',
+    );
+  });
+
+  // A browser hides the status of a refused WebTransport CONNECT, and the
+  // relay refuses a call before the upgrade: 404 and 429 arrive as one kind.
+  it('a hidden refusal names both causes instead of guessing one, and the secret when one was sent', async () => {
+    const { callErrorCard } = await import('./roomCopy');
+    expect(callErrorCard('refused', false).body).toBe(
+      'Couldn’t start a call on this server. It may not offer calls, or it has as many open as it allows.',
+    );
+    expect(callErrorCard('refused', true).body).toBe(
+      'Couldn’t start a call on this server. It may not offer calls, or it has as many open as it allows. The secret may also be wrong.',
+    );
+    expect(callErrorCard('forbidden', true).body).toMatch(/secret may also be wrong/);
+    expect(callErrorCard('refused', false).title).toBe(callErrorCard('notFound', false).title);
+  });
+
+  it('an unreachable server or a lost call keeps the room’s own card', async () => {
+    const { callErrorCard } = await import('./roomCopy');
+    expect(callErrorCard('unreachable', false)).toEqual(errorCard('unreachable'));
+    expect(callErrorCard('lost', false)).toEqual(errorCard('lost'));
+  });
+
+  it('no call line carries a straight apostrophe', async () => {
+    const c = await import('./roomCopy');
+    for (const line of [c.CALLS_NOT_OFFERED, c.CALLS_AT_LIMIT, c.CALL_REFUSED, c.CALL_REFUSED_WITH_SECRET, c.CALL_SECRET_NOTE, c.CALL_STARTING, c.INVITE_CARD.body]) {
+      expect(line).not.toContain("'");
+    }
+  });
+
+  // R91 CL6 to CL8 (docs/95 §5.7): the stage's switch, the Share split and
+  // the bar's exit.
+  it('pins the call’s stage and bar words', async () => {
+    const c = await import('./roomCopy');
+    expect(c.ALL_SCREENS_LABEL).toBe('All screens');
+    expect(c.ONE_BIG_LABEL).toBe('One big');
+    expect(c.SCREENS_LABEL).toBe('Screens');
+    expect(c.MORE_SHARE_LABEL).toBe('More ways to share');
+    expect(c.SHARE_FROM_BROWSER_LABEL).toBe('Share from this browser');
+    expect(c.SHARE_FROM_DESKTOP_LABEL).toBe('Share from the desktop app');
+    expect(c.LEAVE_LABEL).toBe('Leave');
+    expect(c.MIC_SETTINGS_MENU_LABEL).toBe('Microphone settings…');
+  });
+
+  it('the two ways to share are told apart, and neither is the main button’s label', async () => {
+    const c = await import('./roomCopy');
+    expect(new Set([c.SHARE_SCREEN_LABEL, c.SHARE_FROM_BROWSER_LABEL, c.SHARE_FROM_DESKTOP_LABEL]).size).toBe(3);
+    expect(c.ALL_SCREENS_LABEL).not.toBe(c.ONE_BIG_LABEL);
+  });
+
+  it('no new call word carries a straight apostrophe or three dots for an ellipsis', async () => {
+    const c = await import('./roomCopy');
+    for (const line of [
+      c.ALL_SCREENS_LABEL,
+      c.ONE_BIG_LABEL,
+      c.SCREENS_LABEL,
+      c.MORE_SHARE_LABEL,
+      c.SHARE_FROM_BROWSER_LABEL,
+      c.SHARE_FROM_DESKTOP_LABEL,
+      c.LEAVE_LABEL,
+      c.MIC_SETTINGS_MENU_LABEL,
+    ]) {
+      expect(line).not.toContain("'");
+      expect(line).not.toContain('...');
+    }
+  });
+});

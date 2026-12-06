@@ -24,8 +24,11 @@ import {
   ROOM_EVENT_CAMERA_TICKET,
   ROOM_EVENT_CAMERA_VIEW_TICKET,
   ROOM_COMMAND_VOICE_JOIN,
+  ROOM_EVENT_VOICE_LISTENING,
+  ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
+  ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
   ROOM_VOICE_ROSTER_FLAG_AVAILABLE,
   ROOM_CLIENT_WEB_BROADCASTER,
   ROOM_CLIENT_WEB_VIEWER,
@@ -816,6 +819,44 @@ describe('RoomSession voice', () => {
     s.stop();
   });
 
+  // R91 (docs/95 D13): VoicePrivacy takes the roster's path.
+  it('VoicePrivacy is out of sequence: delivered at the current seq, twice, without a gap', async () => {
+    const { s, wt, events } = await connectedVoice(true);
+    wt.push(encodeRoomState(baseState({ seq: 10, caps: ROOM_CAP_VOICE })));
+    wt.push(encodeRoomEvent({ seq: 10, kind: ROOM_EVENT_VOICE_PRIVACY, voicePrivacyFlags: ROOM_VOICE_PRIVACY_FLAG_PRIVATE }));
+    wt.push(encodeRoomEvent(joined(11, 3)));
+    wt.push(encodeRoomEvent({ seq: 11, kind: ROOM_EVENT_VOICE_PRIVACY, voicePrivacyFlags: 0 }));
+    wt.push(encodeRoomEvent(joined(12, 4)));
+    await flush();
+    expect(events.map((e) => e.kind)).toEqual([
+      ROOM_EVENT_VOICE_PRIVACY,
+      ROOM_EVENT_PARTICIPANT_JOINED,
+      ROOM_EVENT_VOICE_PRIVACY,
+      ROOM_EVENT_PARTICIPANT_JOINED,
+    ]);
+    expect(commandsOf(wt).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);
+    s.stop();
+  });
+
+  // R91 CL11 (docs/95 OD15): VoiceListening takes the same path.
+  it('VoiceListening is out of sequence: delivered at the current seq, twice, without a gap', async () => {
+    const { s, wt, events } = await connectedVoice(true);
+    wt.push(encodeRoomState(baseState({ seq: 10, caps: ROOM_CAP_VOICE })));
+    wt.push(encodeRoomEvent({ seq: 10, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: [3] }));
+    wt.push(encodeRoomEvent(joined(11, 3)));
+    wt.push(encodeRoomEvent({ seq: 11, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: [] }));
+    wt.push(encodeRoomEvent(joined(12, 4)));
+    await flush();
+    expect(events.map((e) => e.kind)).toEqual([
+      ROOM_EVENT_VOICE_LISTENING,
+      ROOM_EVENT_PARTICIPANT_JOINED,
+      ROOM_EVENT_VOICE_LISTENING,
+      ROOM_EVENT_PARTICIPANT_JOINED,
+    ]);
+    expect(commandsOf(wt).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);
+    s.stop();
+  });
+
   it('a voice event past a missed delta still notes the gap', async () => {
     const { s, wt } = await connectedVoice(true);
     wt.push(encodeRoomState(baseState({ seq: 10, caps: ROOM_CAP_VOICE })));
@@ -1093,5 +1134,90 @@ describe('RoomSession cameras', () => {
     expect(viewTickets).toEqual([{ ttl: 60000, ticket: new Uint8Array([9]) }]);
     expect(commandsOf(wt).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);
     s.stop();
+  });
+});
+
+// R91 (docs/95 D2, D5): a call is minted with no broadcast.
+describe('RoomSession call mint', () => {
+  it('a call dials /room/new?call=1 with the name, then becomes a join holding the creator token', async () => {
+    const { cb, states } = makeCallbacks();
+    const s = new RoomSession(
+      { serverUrl: 'https://relay.test:4433/', target: { kind: 'call' }, nickname: 'tuhis', clientKind: ROOM_CLIENT_WEB_VIEWER },
+      cb,
+    );
+    await s.start();
+    await flush();
+    expect(fakes[0].url).toBe('https://relay.test:4433/room/new?name=tuhis&call=1');
+    const token = new Uint8Array(16).map((_, i) => i);
+    fakes[0].push(
+      encodeRoomState(
+        baseState({ flags: ROOM_STATE_FLAG_DYNAMIC | ROOM_STATE_FLAG_CREATOR, code: '5UP4XW', creatorToken: token }),
+      ),
+    );
+    await flush();
+    expect(states).toHaveLength(1);
+    expect(s.code).toBe('5UP4XW');
+
+    // A reconnect dials the call's code with the creator token: no second mint.
+    fakes[0].crash();
+    await flush();
+    await vi.advanceTimersByTimeAsync(ABRUPT_DROP_RETRY_DELAY_MS);
+    await flush();
+    expect(fakes).toHaveLength(2);
+    expect(fakes[1].url).toBe('https://relay.test:4433/room/5UP4XW?name=tuhis&creator=000102030405060708090a0b0c0d0e0f');
+    s.stop();
+  });
+
+  it('carries the publish secret as secret= and the create secret as create=, and lr=1 like every dial', async () => {
+    const { cb } = makeCallbacks();
+    const s = new RoomSession(
+      {
+        serverUrl: 'https://relay.test:4433',
+        target: { kind: 'call', publishSecret: 'p s', createSecret: 'c&s' },
+        nickname: '',
+        clientKind: ROOM_CLIENT_WEB_VIEWER,
+        followOffers: true,
+      },
+      cb,
+    );
+    await s.start();
+    await flush();
+    expect(fakes[0].url).toBe('https://relay.test:4433/room/new?lr=1&call=1&secret=p+s&create=c%26s');
+    s.stop();
+  });
+
+  it('never sends a broadcast, a resume token or a label', async () => {
+    const { cb } = makeCallbacks();
+    const s = new RoomSession(
+      {
+        serverUrl: 'https://relay.test:4433',
+        target: { kind: 'call' },
+        nickname: 'tuhis',
+        clientKind: ROOM_CLIENT_WEB_VIEWER,
+        proof: { broadcastId: 'AB2CD3', resumeTokenHex: 'a0'.repeat(16) },
+      },
+      cb,
+    );
+    await s.start();
+    await flush();
+    const q = new URL(fakes[0].url).searchParams;
+    expect([...q.keys()].sort()).toEqual(['call', 'name']);
+    s.stop();
+  });
+
+  it('a refused mint is a "refused" failure: the browser hides whether it was 404 or 429', async () => {
+    refuseNext = true;
+    const { cb } = makeCallbacks();
+    const s = new RoomSession(
+      { serverUrl: 'https://relay.test:4433', target: { kind: 'call' }, nickname: 'tuhis', clientKind: ROOM_CLIENT_WEB_VIEWER },
+      cb,
+    );
+    const err = await s.start().then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(RoomConnectError);
+    expect((err as RoomConnectError).kind).toBe('refused');
+    expect(fakes).toHaveLength(1);
   });
 });

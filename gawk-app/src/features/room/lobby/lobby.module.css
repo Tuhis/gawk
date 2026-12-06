@@ -1,0 +1,389 @@
+/* The call lobby and the after-call screen (R91 CL9, docs/95 §5.10): full
+   pages on the start page's canvas, a glass card over the drifting gradient. */
+
+.root {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  overflow: auto;
+  background: var(--bg);
+}
+
+/* The start page's own backdrop (landing.module.css). */
+.bg {
+  position: absolute;
+  inset: -25%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(38% 42% at 30% 32%, rgba(107, 138, 254, 0.14), transparent 70%),
+    radial-gradient(34% 40% at 72% 68%, rgba(134, 59, 255, 0.12), transparent 70%),
+    radial-gradient(30% 36% at 60% 20%, rgba(71, 191, 255, 0.08), transparent 70%);
+  filter: blur(30px);
+  animation: drift 26s ease-in-out infinite alternate;
+}
+
+@keyframes drift {
+  from {
+    transform: translate3d(-3%, -2%, 0) scale(1.05);
+  }
+  to {
+    transform: translate3d(4%, 3%, 0) scale(1.12);
+  }
+}
+
+/* ── The lobby ── */
+
+.lobby {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 860px;
+  margin: auto;
+  padding: 2rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2rem;
+  align-items: center;
+}
+
+/* The phone's top row: the brand and the room's code. Wider, the code sits
+   above the title instead and the brand is not drawn. */
+.phoneHead {
+  display: none;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.brand {
+  font-weight: 700;
+  font-size: 1.1rem;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+
+.previewCol {
+  flex: 999 1 380px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+/* How you will look in the call until you turn the camera on: your initial
+   and your name. Nothing is captured here. */
+.preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.previewInitial {
+  font-size: 2.5rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.previewName {
+  position: absolute;
+  left: 0.6rem;
+  top: 0.6rem;
+  max-width: calc(100% - 1.2rem);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.previewCol .hint {
+  text-align: center;
+}
+
+.side {
+  flex: 1 1 300px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.title {
+  margin: 0;
+  font-size: 2rem;
+  line-height: 1.15;
+  font-weight: 700;
+}
+
+/* Who is there: up to three faces and one line. */
+.people {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  min-height: 2rem;
+  font-size: var(--fs-sm);
+}
+
+.peopleText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.avatars {
+  display: inline-flex;
+  flex: none;
+}
+
+/* The voice panel's avatar colours (voice.module.css), at the lobby's size. */
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: #86a0ff;
+  color: #0a0b0d;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.avatar[data-hue='1'] { background: #e5a36b; }
+.avatar[data-hue='2'] { background: #9be0b8; }
+.avatar[data-hue='3'] { background: #d4b4ff; }
+.avatar[data-hue='4'] { background: #ffd27a; }
+.avatar[data-hue='5'] { background: #8fd3e8; }
+
+.avatar + .avatar {
+  margin-left: -0.5rem;
+  box-shadow: 0 0 0 2px var(--surface-1);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.nameField {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.nameLabel {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.nameInput {
+  width: 100%;
+  min-width: 0;
+  height: 2.75rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 0 0.75rem;
+}
+
+.nameInput:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.join {
+  min-height: 2.75rem;
+}
+
+.notices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.6rem 0.75rem;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: var(--r-md);
+}
+
+.noticeLead {
+  color: var(--text);
+}
+
+.notices a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+/* ── After leaving, and a call that is over ── */
+
+.ended {
+  position: relative;
+  z-index: 1;
+  width: min(92vw, 400px);
+  margin: auto;
+  padding: 2rem 1.5rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.ended .brand {
+  margin-bottom: 1.5rem;
+}
+
+/* The start page's own heading look (landing.module.css .prompt). */
+.endedTitle {
+  margin: 0 0 1rem;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ended .people {
+  justify-content: center;
+  margin-bottom: 1.25rem;
+}
+
+.endedText {
+  margin: 0 0 1.25rem;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.endedStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.rejoin {
+  width: 100%;
+  min-height: 3rem;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  margin-top: 0.5rem;
+  padding: 0 0.9rem;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  text-decoration: none;
+  transition: color var(--dur-fast) var(--ease);
+}
+
+.back:hover {
+  color: var(--text);
+}
+
+.spinner {
+  width: 34px;
+  height: 34px;
+  margin-bottom: 0.75rem;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── Phones: one column, the brand and the code on top (canvas P1). ── */
+@media (max-width: 719px) {
+  .root {
+    padding: 1rem 0.75rem;
+  }
+
+  .lobby {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 1rem;
+    padding: 1.25rem;
+  }
+
+  .phoneHead {
+    display: flex;
+  }
+
+  .head .codeSlot {
+    display: none;
+  }
+
+  .previewCol,
+  .side {
+    flex: none;
+  }
+
+  .side,
+  .form {
+    gap: 1rem;
+  }
+
+  .preview {
+    aspect-ratio: 16 / 10;
+  }
+
+  .head {
+    gap: 0.6rem;
+  }
+
+  .title {
+    font-size: 1.6rem;
+  }
+
+  /* 16 px keeps iOS from zooming the page when the field is focused. */
+  .nameInput {
+    height: 3rem;
+    font-size: 16px;
+  }
+
+  .join {
+    min-height: 3rem;
+  }
+}

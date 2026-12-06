@@ -4,7 +4,8 @@ import { CodeInput } from './CodeInput';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { isValidBroadcastId } from '../../lib/broadcastId';
-import { SITE_DOWNLOAD_URL, SITE_URL, SOURCE_URL } from '../../config';
+import { SITE_DOWNLOAD_URL, SITE_URL, SOURCE_URL, startCallsEnabled } from '../../config';
+import { JOIN_WITH_CODE_HEADING, START_CALL_LABEL } from '../room/roomCopy';
 import { ServerChip } from '../servers/ServerChip';
 import { relayQuerySuffix } from '../../lib/shareLink';
 import { useTransportStore } from '../../state/transportStore';
@@ -30,9 +31,10 @@ function saveAndUseOverride(): void {
   if (id !== null) useTransportStore.getState().selectServer(id);
 }
 
-// The front door. Segmented code entry is the hero; a smaller
-// "start a stream" affordance sits below. A friend handed a #/view/<id> link
-// never sees this page.
+// The front door. Segmented code entry is the hero; the quiet "start a
+// stream" link sits below, with "start a call" beside it where the deployment
+// offers calls (R91, docs/95 OD1). A friend handed a #/view/<id> link never
+// sees this page.
 export function LandingPage() {
   const [code, setCode] = useState('');
   const valid = isValidBroadcastId(code);
@@ -49,8 +51,10 @@ export function LandingPage() {
   }, []);
 
   // A typed code may name a room or a broadcast; the #/join/ resolver asks
-  // the relay and lands on whichever it is. No "start a room" here on
-  // purpose: rooms are made from a running broadcast.
+  // the relay and lands on whichever it is. A room is still made from a
+  // running broadcast; the one thing started here without one is a call
+  // (docs/95 D2), and only where config.js says the relay allows it (D4).
+  const [calls] = useState(startCallsEnabled);
   const join = (id: string = code) => {
     // The hops carry a link-named server on (the override is route-scoped).
     if (isValidBroadcastId(id)) window.location.hash = `#/join/${id}${relayQuerySuffix()}`;
@@ -61,7 +65,7 @@ export function LandingPage() {
       <div className={styles.bg} aria-hidden="true" />
       <GlassPanel className={styles.card}>
         <div className={styles.brand}>gawk</div>
-        <h1 className={styles.prompt}>Join a stream</h1>
+        <h1 className={styles.prompt}>{JOIN_WITH_CODE_HEADING}</h1>
 
         <CodeInput
           value={code}
@@ -80,12 +84,19 @@ export function LandingPage() {
           <span>or</span>
         </div>
 
-        <button
-          className={styles.startLink}
-          onClick={() => (window.location.hash = `#/broadcast${relayQuerySuffix()}`)}
-        >
-          Start a stream <span aria-hidden="true">→</span>
-        </button>
+        <div className={styles.startRow}>
+          {calls && (
+            <button className={styles.startLink} onClick={() => (window.location.hash = `#/call${relayQuerySuffix()}`)}>
+              {START_CALL_LABEL} <span aria-hidden="true">→</span>
+            </button>
+          )}
+          <button
+            className={styles.startLink}
+            onClick={() => (window.location.hash = `#/broadcast${relayQuerySuffix()}`)}
+          >
+            Start a stream <span aria-hidden="true">→</span>
+          </button>
+        </div>
       </GlassPanel>
 
       {/* The server chip: quiet on the default relay, hidden when the

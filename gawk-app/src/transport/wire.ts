@@ -1377,6 +1377,11 @@ function validateTelemetryEndpointUrl(url: string): void {
 //                          uint16 ticketLen + ticket (opaque here)
 //       VoiceRosterUpdated (R79): uint8 flags (ROOM_VOICE_ROSTER_FLAG_*),
 //                          uint16 count, then that many VoiceRosterEntry records
+//       VoicePrivacy (R91): uint8 flags (ROOM_VOICE_PRIVACY_FLAG_*); bits
+//                          1-7 reserved (0)
+//       VoiceListening (R91): uint16 count (0..MAX_VOICE_ROSTER_ENTRIES),
+//                          then that many uint16 participantIds, none 0,
+//                          strictly ascending
 //       CameraTicket (R89): uint8 nonceLen (CAMERA_NONCE_SIZE) + nonce,
 //                          uint16 ticketLen + publish ticket (opaque here)
 //       CameraRosterUpdated (R89): uint8 cameraCount, then that many
@@ -1391,10 +1396,10 @@ function validateTelemetryEndpointUrl(url: string): void {
 //       uint16 participantId (0 for a native Mumble user), uint8 flags
 //       (ROOM_VOICE_USER_*), uint8 nameLen + Mumble name
 //
-//     The two voice events are OUT OF SEQUENCE, like CommandRejected: they
+//     The four voice events are OUT OF SEQUENCE, like CommandRejected: they
 //     carry the room's CURRENT seq without advancing it, because the relay
 //     sends them only to participants that asked for ROOM_CAP_VOICE (a
-//     VoiceTicket only to the one that asked for it). Older clients skip both
+//     VoiceTicket only to the one that asked for it). Older clients skip them
 //     as unknown kinds.
 //
 //     RoomCamera record (R89, docs/93 §5.1):
@@ -1543,6 +1548,22 @@ export const ROOM_EVENT_VOICE_TICKET = 0x50;
 // after every RoomState and on every change, only to participants that asked
 // for ROOM_CAP_VOICE. Out of sequence, like VoiceTicket.
 export const ROOM_EVENT_VOICE_ROSTER_UPDATED = 0x51;
+// R91 (docs/95 D13): whether the room's Mumble channel is verified private —
+// locked to the bridge's users and read back by every joined voice session.
+// A snapshot of one bit. Sent after every RoomState and on every change, only
+// to participants that asked for ROOM_CAP_VOICE and only in rooms that asked
+// the bridge for a private channel; a room that never sends it is not
+// private. Out of sequence, like VoiceTicket.
+export const ROOM_EVENT_VOICE_PRIVACY = 0x52;
+// R91 CL11 (docs/95 OD15): the participants whose voice session is
+// listen-only — in the channel and hearing it, with no microphone in that
+// session. A snapshot of the whole set, replace never merge. Sent after a
+// RoomState while the set is not empty (a RoomState clears what a client
+// holds) and on every change, only to participants that asked for
+// ROOM_CAP_VOICE. Out of sequence, like VoiceTicket. A new kind and not a
+// ROOM_VOICE_USER_* bit, because every shipped parser rejects an unknown bit
+// there and skips an unknown kind.
+export const ROOM_EVENT_VOICE_LISTENING = 0x53;
 // R89 (docs/93 D7): answers one participant's CameraStart — the ticket that
 // opens CONNECT /publish?camera=<ticket>, and its nonce, which the participant
 // returns in CameraAttach. Out of sequence, like VoiceTicket.
@@ -1592,6 +1613,12 @@ const ROOM_CAMERA_FLAG_MASK = ROOM_CAMERA_FLAG_LIVE;
 // roster is then empty).
 export const ROOM_VOICE_ROSTER_FLAG_AVAILABLE = 0x01;
 const ROOM_VOICE_ROSTER_FLAG_MASK = ROOM_VOICE_ROSTER_FLAG_AVAILABLE;
+
+// VoicePrivacy flags. Private is set while the room's voice channel is
+// verified private: at least one voice session is joined and every joined
+// session read the channel's lock back (docs/95 D13).
+export const ROOM_VOICE_PRIVACY_FLAG_PRIVATE = 0x01;
+const ROOM_VOICE_PRIVACY_FLAG_MASK = ROOM_VOICE_PRIVACY_FLAG_PRIVATE;
 
 // Voice roster entry kinds: a native Mumble user (not a participant), or a
 // bridged gawk participant (participantId says which).
@@ -1736,6 +1763,16 @@ export type RoomEvent =
       kind: typeof ROOM_EVENT_VOICE_ROSTER_UPDATED;
       voiceFlags: number; // ROOM_VOICE_ROSTER_FLAG_* bitmap
       voiceRoster: VoiceRosterEntry[];
+    }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_VOICE_PRIVACY;
+      voicePrivacyFlags: number; // ROOM_VOICE_PRIVACY_FLAG_* bitmap
+    }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_VOICE_LISTENING;
+      voiceListening: number[]; // participant IDs, strictly ascending
     }
   | {
       seq: number;
@@ -2293,6 +2330,24 @@ export function encodeRoomEvent(e: RoomEvent): Uint8Array<ArrayBuffer> {
       w.u16(e.voiceRoster.length);
       for (const v of e.voiceRoster) w.voiceRosterEntry(v);
       break;
+    case ROOM_EVENT_VOICE_PRIVACY:
+      if ((e.voicePrivacyFlags & ~ROOM_VOICE_PRIVACY_FLAG_MASK) !== 0) {
+        w.fail(`reserved voice privacy flag bits set (0x${e.voicePrivacyFlags.toString(16)})`);
+      }
+      w.u8(e.voicePrivacyFlags);
+      break;
+    case ROOM_EVENT_VOICE_LISTENING:
+      if (e.voiceListening.length > MAX_VOICE_ROSTER_ENTRIES) {
+        w.fail(`${e.voiceListening.length} listening participants, max ${MAX_VOICE_ROSTER_ENTRIES}`);
+      }
+      w.u16(e.voiceListening.length);
+      e.voiceListening.forEach((id, i) => {
+        if (id === 0 || (i > 0 && id <= e.voiceListening[i - 1])) {
+          w.fail(`listening participant ${id} out of order or zero`);
+        }
+        w.u16(id);
+      });
+      break;
     case ROOM_EVENT_CAMERA_TICKET:
       if (e.cameraNonce.length !== CAMERA_NONCE_SIZE) {
         w.fail(`camera nonce ${e.cameraNonce.length} bytes, want ${CAMERA_NONCE_SIZE}`);
@@ -2399,6 +2454,32 @@ export function parseRoomEvent(msg: Uint8Array): RoomEvent {
       const voiceRoster: VoiceRosterEntry[] = [];
       for (let i = 0; i < n; i++) voiceRoster.push(r.voiceRosterEntry());
       e = { seq, kind, voiceFlags, voiceRoster };
+      break;
+    }
+    case ROOM_EVENT_VOICE_PRIVACY: {
+      const voicePrivacyFlags = r.u8();
+      if ((voicePrivacyFlags & ~ROOM_VOICE_PRIVACY_FLAG_MASK) !== 0) {
+        throw new WireError(
+          `invalid room event: reserved voice privacy flag bits set (0x${voicePrivacyFlags.toString(16)})`,
+        );
+      }
+      e = { seq, kind, voicePrivacyFlags };
+      break;
+    }
+    case ROOM_EVENT_VOICE_LISTENING: {
+      const n = r.u16();
+      if (n > MAX_VOICE_ROSTER_ENTRIES) {
+        throw new WireError(`invalid room event: ${n} listening participants, max ${MAX_VOICE_ROSTER_ENTRIES}`);
+      }
+      const voiceListening: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const id = r.u16();
+        if (id === 0 || (i > 0 && id <= voiceListening[i - 1])) {
+          throw new WireError(`invalid room event: listening participant ${id} out of order or zero`);
+        }
+        voiceListening.push(id);
+      }
+      e = { seq, kind, voiceListening };
       break;
     }
     case ROOM_EVENT_CAMERA_TICKET: {
@@ -2545,6 +2626,82 @@ export function parseRoomCommand(msg: Uint8Array): RoomCommand {
   }
   r.done();
   return c;
+}
+
+// --- RoomPeek (0x20) --------------------------------------------------------
+// Mirrors gawk-server/wire/roompeek.go byte for byte (R91 CL9, docs/95 §5.9).
+//
+// What someone looking at a room without joining it is told. It is the only
+// record a peek session carries (`CONNECT /room/{code}/peek`): the relay
+// opens one unidirectional stream and writes length-prefixed RoomPeek
+// records on it (the room control stream's framing, RoomRecordReader), one
+// whole snapshot per record. The peeker sends nothing.
+//
+//   byte 2    uint8 flags       ROOM_PEEK_FLAG_* bitmap; bits 1-7 reserved (0)
+//   byte 3    uint8 caps        ROOM_CAP_VOICE and ROOM_CAP_CAMERA only
+//   bytes 4-5 uint16 count      participants in the room, all of them
+//   byte 6    uint8 nameCount   0..MAX_ROOM_PEEK_NAMES and never above count
+//   then nameCount × (uint8 nickLen + nickname), valid UTF-8,
+//                               0..MAX_ROOM_NICKNAME_LEN bytes, in
+//                               participant ID order
+//
+// With ROOM_PEEK_FLAG_ENDED the room is over and the record is the last:
+// caps, count and nameCount are 0. A browser reads this record, never the
+// 4007 that follows it (docs/gotchas.md).
+export const TYPE_ROOM_PEEK = 0x20;
+export const ROOM_PEEK_FLAG_ENDED = 0x01;
+const ROOM_PEEK_FLAG_MASK = ROOM_PEEK_FLAG_ENDED;
+const ROOM_PEEK_CAP_MASK = ROOM_CAP_VOICE | ROOM_CAP_CAMERA;
+export const MAX_ROOM_PEEK_NAMES = 24;
+const ROOM_PEEK_MIN_SIZE = 7;
+
+export interface RoomPeek {
+  // The room is over; every other field is zero or empty.
+  ended: boolean;
+  caps: number; // ROOM_CAP_VOICE | ROOM_CAP_CAMERA as the room has them
+  // How many participants the room has.
+  count: number;
+  // The first participants' nicknames: at most MAX_ROOM_PEEK_NAMES, never
+  // more than count.
+  names: string[];
+}
+
+export function encodeRoomPeek(p: RoomPeek): Uint8Array<ArrayBuffer> {
+  const w = new RoomWriter('room peek');
+  if ((p.caps & ~ROOM_PEEK_CAP_MASK) !== 0) w.fail(`reserved capability bits set (0x${p.caps.toString(16)})`);
+  if (!Number.isInteger(p.count) || p.count < 0 || p.count > 0xffff) w.fail(`count ${p.count}`);
+  if (p.names.length > MAX_ROOM_PEEK_NAMES) w.fail(`${p.names.length} names, max ${MAX_ROOM_PEEK_NAMES}`);
+  if (p.names.length > p.count) w.fail(`${p.names.length} names for ${p.count} participants`);
+  if (p.ended && (p.caps !== 0 || p.count !== 0)) w.fail('an ended room says nothing else');
+  w.u8(WIRE_VERSION, TYPE_ROOM_PEEK, p.ended ? ROOM_PEEK_FLAG_ENDED : 0, p.caps);
+  w.u16(p.count);
+  w.u8(p.names.length);
+  for (const n of p.names) w.str8(n, MAX_ROOM_NICKNAME_LEN, 'nickname');
+  return w.finish();
+}
+
+// Strict: exact length, reserved bits zero.
+export function parseRoomPeek(msg: Uint8Array): RoomPeek {
+  checkRoomPrefix(msg, TYPE_ROOM_PEEK, ROOM_PEEK_MIN_SIZE, 'room peek');
+  const r = new RoomReader(msg, 'room peek');
+  const flags = r.u8();
+  if ((flags & ~ROOM_PEEK_FLAG_MASK) !== 0) {
+    throw new WireError(`invalid room peek: reserved flag bits set (0x${flags.toString(16)})`);
+  }
+  const ended = (flags & ROOM_PEEK_FLAG_ENDED) !== 0;
+  const caps = r.u8();
+  if ((caps & ~ROOM_PEEK_CAP_MASK) !== 0) {
+    throw new WireError(`invalid room peek: reserved capability bits set (0x${caps.toString(16)})`);
+  }
+  const count = r.u16();
+  const n = r.u8();
+  if (n > MAX_ROOM_PEEK_NAMES) throw new WireError(`invalid room peek: ${n} names, max ${MAX_ROOM_PEEK_NAMES}`);
+  if (n > count) throw new WireError(`invalid room peek: ${n} names for ${count} participants`);
+  if (ended && (caps !== 0 || count !== 0)) throw new WireError('invalid room peek: an ended room says nothing else');
+  const names: string[] = [];
+  for (let i = 0; i < n; i++) names.push(r.str8('nickname', MAX_ROOM_NICKNAME_LEN));
+  r.done();
+  return { ended, caps, count, names };
 }
 
 // --- R74 PoP relays: LocalRelayInfo (0x18) and LocalRelayOffer (0x19) --------

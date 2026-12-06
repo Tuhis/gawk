@@ -42,6 +42,10 @@ export type Route =
   // nickname to prefill the prompt with (`?nick=`, e.g. a chat bot's link
   // carrying the user's chat name), sanitized; null when absent or blank.
   | ({ view: 'room'; code: string; grant: string | null; nick: string | null } & RouteQuery)
+  // R91 (docs/95 D5): starting a call. The room view mounts with a call
+  // target; once the relay answers, the URL becomes the room's own by
+  // history.replaceState, so nothing remounts.
+  | ({ view: 'call' } & RouteQuery)
   // A typed six-character code naming a room or a broadcast; the relay
   // decides. Broadcast-alphabet codes only: static room slugs are link-only.
   | ({ view: 'join'; code: string } & RouteQuery)
@@ -248,6 +252,8 @@ export function parseRoute(hash: string): Route {
     }
     return { view: 'redirect', to: HOME };
   }
+
+  if (path === 'call') return { view: 'call', ...parseQuery(query) };
 
   if (path === 'join' || path.startsWith('join/')) {
     const code = path.slice('join/'.length).toUpperCase();

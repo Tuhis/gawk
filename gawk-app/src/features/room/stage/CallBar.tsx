@@ -1,20 +1,29 @@
-// The call bar (R89, docs/93 D17, D18, §5.6): one place for "what am I
-// sending". Microphone with its settings caret, Camera with its settings
-// caret, Share screen, Deafen — centred in the footer, where the voice dock
-// would otherwise sit. Only a room with cameras has it (OD16); every other
-// room keeps today's dock, so the room view never mounts this there.
+// The call bar (R89, docs/93 D17, D18, §5.6; R91, docs/95 D10): one place for
+// "what am I sending", and the way out. Microphone with its settings caret,
+// Camera with its settings caret, Share screen with its arrow, Deafen, then
+// Leave, set apart — centred in the footer, where the voice dock would
+// otherwise sit. Only a room with cameras has it (OD16); every other room
+// keeps today's dock, so the room view never mounts this there.
 //
-// Not in voice, the microphone and deafen buttons are one Join voice button,
-// which opens the join card (D19). Like the dock, the bar does not fade with
-// the chrome: it is the visible sign of what is live.
+// Joining the room joined voice, listening (docs/95 D6): while this browser
+// only listens, the microphone's place holds a green Unmute, which restarts
+// voice with the microphone (D7). Outside voice (it failed, is unavailable,
+// or was left) the place holds Join voice, which joins listening directly.
+//
+// The bar fades with the room's chrome (docs/95 OD7), which docs/93 D17's
+// bar never did: your own circle (SelfFace.tsx) carries the microphone's
+// state and never fades. Whatever is open from the bar or drawn above it
+// keeps the chrome up (onBusyChange).
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import styles from './stage.module.css';
 import voiceStyles from '../voice/voice.module.css';
+import { ContextMenu, type MenuItem } from '../../../ui/ContextMenu';
 import { IconButton } from '../../../ui/IconButton';
-import { CameraIcon, CameraOffIcon, MicIcon, ScreenIcon, SwitchCameraIcon } from '../../../ui/Icons';
+import { CameraIcon, CameraOffIcon, LeaveIcon, MicIcon, MicOffIcon, ScreenIcon, SwitchCameraIcon } from '../../../ui/Icons';
 import {
   CAMERA_LABEL,
+  CAMERA_NOTICE,
   CAMERA_SETTINGS_LABEL,
   MIRROR_LABEL,
   SWITCH_CAMERA_LABEL,
@@ -23,15 +32,28 @@ import {
   cameraToggleLabel,
 } from '../camera/cameraCopy';
 import { useRoomCamera, type RoomCamera } from '../camera/RoomCamera';
-import { SHARE_SCREEN_LABEL, SHARING_STARTING_LABEL, STOP_SHARING_LABEL } from '../roomCopy';
+import {
+  LEAVE_LABEL,
+  MORE_SHARE_LABEL,
+  SHARE_FROM_BROWSER_LABEL,
+  SHARE_FROM_DESKTOP_LABEL,
+  SHARE_SCREEN_LABEL,
+  SHARING_STARTING_LABEL,
+  STOP_SHARING_LABEL,
+} from '../roomCopy';
 import type { VoiceActions } from '../voice/useRoomVoice';
-import { JOIN_VOICE_LABEL } from '../voice/voiceCopy';
+import { JOIN_VOICE_LABEL, UNMUTE_LABEL, failureText } from '../voice/voiceCopy';
 import { useTouch } from '../../../lib/touch';
 import { DeafenToggle, HoldToTalk, MicPopover, MicToggle } from '../voice/VoicePanel';
 import { holdToTalkLabel } from '../voice/voicePrefs';
 import { inVoice, useVoiceStore } from '../voice/voiceStore';
 import { cameraIsOn, pressCamera } from './cameraButton';
-import { BAR_GAP_PX, BAR_PADDING_PX, TOUCH_TARGET_PX } from './stagePeople';
+import { BAR_GAP_PX, BAR_PADDING_PX, PHONE_BAR_MAX_CONTROLS, TOUCH_TARGET_PX, phoneBarFits } from './stagePeople';
+
+// What is open from the bar: the Microphone or the Camera popover, or the
+// Share arrow's menu. One at a time; the room view holds it, so its ⋮ can
+// open the microphone's on a phone, whose bar has no room for that caret.
+export type BarPopover = 'mic' | 'camera' | 'share';
 
 // The Camera caret's popover: the camera to use and "Mirror my view". Voice
 // has no microphone picker; the camera needs one from day one, because a
@@ -66,6 +88,11 @@ function CameraPopover({ camera }: { camera: RoomCamera }) {
         <input type="checkbox" role="switch" checked={camera.mirror} onChange={(e) => camera.setMirror(e.target.checked)} />
         {MIRROR_LABEL}
       </label>
+      {/* Who sees the camera: the sentence the join card carried, where the
+          camera's settings are now that there is no join card (docs/95 D15). */}
+      <p className={voiceStyles.noticeLine} data-testid="camera-notice">
+        {CAMERA_NOTICE}
+      </p>
     </div>
   );
 }
@@ -74,14 +101,35 @@ interface Props {
   actions: VoiceActions;
   // The room has voice at all (a room may have cameras and no voice, D9).
   hasVoice: boolean;
-  // Join voice: opens the join card.
+  // Join voice: joins listening, directly (docs/95 D6).
   onJoinVoice: () => void;
-  // The Microphone popover's "Voice panel" link.
-  onOpenVoicePanel: () => void;
+  // Unmute, while listening (docs/95 D7): voice again, with the microphone.
+  // Null where this browser cannot capture: it can only listen.
+  onUnmute: (() => void) | null;
   // Share screen (D18, shared from the room itself since 2026-12-05); null
-  // where it is not offered (already streaming, or the room's creator from a
-  // native app).
+  // where it is not offered (already streaming).
   onShareScreen: (() => void) | null;
+  // The Share arrow's "Share from the desktop app" (docs/95 D11): opens the
+  // desktop link and stays in the call. Null where the desktop handoff is
+  // not offered; the arrow then has nothing more to offer and is not drawn.
+  onShareDesktop: (() => void) | null;
+  // Leave (docs/95 OD11): the room view's own leave, which takes a shared
+  // screen out of the room first.
+  onLeave: () => void;
+  // The room's chrome is hidden (docs/95 OD7): the bar fades with it.
+  hidden?: boolean;
+  popover: BarPopover | null;
+  onPopover: (popover: BarPopover | null) => void;
+  // Something is open from the bar or drawn above it (a popover, the share
+  // menu, a toast, a note): the room keeps its chrome up meanwhile.
+  onBusyChange?: (busy: boolean) => void;
+  // The window's width, or 0 where it is unknown: a phone's bar holds
+  // Switch camera only where it fits beside the rest.
+  windowWidthPx?: number;
+  // The measured box of the stack above the bar (a toast, a note), or null
+  // while there is none: your own circle steps above it where the two would
+  // meet (a phone, a narrow stage).
+  onAboveBox?: (box: { width: number; height: number } | null) => void;
   // A screen shared from this room: 'busy' while the picker is open or the
   // share is connecting or ending, 'on' while live. The button becomes Stop
   // sharing; null is not sharing.
@@ -90,9 +138,10 @@ interface Props {
   // A side panel holds the right-hand column.
   panel: boolean;
   // CM6 (OD23, canvas P3): a phone. The bar sits on the band above the
-  // footer; the microphone's settings are in the voice sheet, as they are
-  // for today's thumb bar, so its caret goes, and Switch camera comes out of
-  // the Camera popover into the bar. `raised`: the bottom sheet is open.
+  // footer. It has no room for the microphone's caret or the Share arrow:
+  // the Microphone popover opens from the room's ⋮ there, and Switch camera
+  // comes out of the Camera popover into the bar where the window is wide
+  // enough for a seventh control. `raised`: the bottom sheet is open.
   narrow?: boolean;
   raised?: boolean;
   // The footer has no room for the bar (callBarLifted): it sits on the band
@@ -108,8 +157,16 @@ export function CallBar({
   actions,
   hasVoice,
   onJoinVoice,
-  onOpenVoicePanel,
+  onUnmute,
   onShareScreen,
+  onShareDesktop,
+  onLeave,
+  hidden = false,
+  popover,
+  onPopover,
+  onBusyChange,
+  windowWidthPx = 0,
+  onAboveBox,
   sharing = null,
   onStopSharing,
   panel,
@@ -123,16 +180,31 @@ export function CallBar({
   const camera = useRoomCamera();
   const live = hasVoice && inVoice(s.phase);
   const canTalk = live && !s.listenOnly;
-  const [popover, setPopover] = useState<'mic' | 'camera' | null>(null);
+  const setPopover = onPopover;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const micCaretRef = useRef<HTMLButtonElement | null>(null);
   const cameraCaretRef = useRef<HTMLButtonElement | null>(null);
+  const shareCaretRef = useRef<HTMLButtonElement | null>(null);
+  // Where the Share arrow's menu opens: the arrow's top right, measured in
+  // its click.
+  const [shareAt, setShareAt] = useState<{ x: number; y: number } | null>(null);
+  // The Share arrow: only while not sharing, only where there is another
+  // way to offer, and not on a phone's bar.
+  const shareSplit = sharing === null && onShareScreen !== null && onShareDesktop !== null && !narrow;
   // A popover left open never outlives what it belongs to.
-  const shown = popover === 'mic' && (!canTalk || narrow) ? null : popover === 'camera' && !camera.canSend ? null : popover;
+  const shown =
+    popover === 'mic' && !canTalk
+      ? null
+      : popover === 'camera' && !camera.canSend
+        ? null
+        : popover === 'share' && (!shareSplit || shareAt === null)
+          ? null
+          : popover;
 
   // A press anywhere outside closes it; Escape closes back onto its caret.
+  // The share menu is a ContextMenu, which does both itself.
   useEffect(() => {
-    if (shown === null) return;
+    if (shown === null || shown === 'share') return;
     const onDown = (e: PointerEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) setPopover(null);
     };
@@ -148,15 +220,66 @@ export function CallBar({
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('keydown', onKey);
     };
-  }, [shown]);
+  }, [shown, setPopover]);
 
   const on = cameraIsOn(camera);
   const failure = cameraFailureText(camera);
+  // Why the last Unmute left this browser listening, in the microphone's
+  // own failure words (voiceCopy's failureText).
+  const micFailure = live && s.listenOnly && s.micFailure ? failureText({ error: s.micFailure }) : null;
   const cb = [styles.cb, styles.sq].join(' ');
+
+  const busy = shown !== null || !!above || failure !== null || micFailure !== null;
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+  // Gone with the bar: nothing of it holds the chrome any more, and
+  // nothing of it is open when it comes back.
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+  useEffect(() => () => setPopover(null), [setPopover]);
+
+  // The stack above the bar, measured: it grows with what it says.
+  const aboveRef = useRef<HTMLDivElement | null>(null);
+  const hasAbove = !!above || failure !== null || micFailure !== null;
+  useLayoutEffect(() => {
+    if (!onAboveBox) return;
+    const el = aboveRef.current;
+    if (!hasAbove || !el) {
+      onAboveBox(null);
+      return;
+    }
+    const report = () => {
+      const r = el.getBoundingClientRect();
+      onAboveBox({ width: r.width, height: r.height });
+    };
+    report();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasAbove, onAboveBox]);
+  useEffect(() => () => onAboveBox?.(null), [onAboveBox]);
+
+  const shareItems: MenuItem[] =
+    onShareScreen && onShareDesktop
+      ? [
+          { label: SHARE_FROM_BROWSER_LABEL, onSelect: onShareScreen },
+          { label: SHARE_FROM_DESKTOP_LABEL, onSelect: onShareDesktop },
+        ]
+      : [];
+  // A phone's bar: Switch camera is the one control past what every phone
+  // holds, so it is drawn only where the window has the width.
+  const switchFits = phoneBarFits(PHONE_BAR_MAX_CONTROLS + 1, windowWidthPx);
+  const shareButton = onShareScreen && (
+    <button type="button" className={[styles.cb, styles.share].join(' ')} data-testid="share-button" onClick={onShareScreen}>
+      <ScreenIcon /> <span className={styles.cbLabel}>{SHARE_SCREEN_LABEL}</span>
+    </button>
+  );
 
   return (
     <div
-      className={styles.barBand}
+      className={[styles.barBand, hidden ? styles.barHidden : ''].filter(Boolean).join(' ')}
+      data-testid="call-bar-band"
       data-panel={panel ? 'true' : 'false'}
       data-narrow={narrow ? 'true' : undefined}
       data-raised={raised ? 'true' : undefined}
@@ -170,13 +293,17 @@ export function CallBar({
         data-testid="call-bar"
         style={{ '--touch-target': `${TOUCH_TARGET_PX}px`, '--bar-gap': `${BAR_GAP_PX}px`, '--bar-pad': `${BAR_PADDING_PX}px` } as CSSProperties}
       >
-        {/* The stack above the bar: the room's toast, then the camera's one
-            line saying why it is not on (permission denied, no camera, the
-            room's cap), as the microphone's failure has (voiceCopy.ts'
-            failureText). */}
-        {(above || failure) && (
-          <div className={styles.barAbove} data-testid="call-bar-above">
+        {/* The stack above the bar: the room's toast, then one line each for
+            why the microphone and the camera are not on (permission denied,
+            no device, the room's cap). */}
+        {hasAbove && (
+          <div ref={aboveRef} className={styles.barAbove} data-testid="call-bar-above">
             {above}
+            {micFailure && (
+              <p className={styles.barNote} role="status" data-testid="mic-note">
+                {micFailure}
+              </p>
+            )}
             {failure && (
               <p className={styles.barNote} role="status" data-testid="camera-note">
                 {failure}
@@ -190,6 +317,11 @@ export function CallBar({
           </button>
         )}
         {live && s.phase !== 'connected' && <span className={voiceStyles.dockLabel}>Voice…</span>}
+        {s.phase === 'connected' && live && s.listenOnly && onUnmute && (
+          <button type="button" className={[styles.cb, styles.join].join(' ')} data-testid="unmute-button" onClick={onUnmute}>
+            <MicOffIcon /> {UNMUTE_LABEL}
+          </button>
+        )}
         {s.phase === 'connected' && canTalk && s.talkMode === 'ptt' && (
           <HoldToTalk
             actions={actions}
@@ -216,13 +348,7 @@ export function CallBar({
           </span>
         )}
         {shown === 'mic' && (
-          <MicPopover
-            actions={actions}
-            onOpenPanel={() => {
-              setPopover(null);
-              onOpenVoicePanel();
-            }}
-          />
+          <MicPopover actions={actions} onOpenPanel={() => setPopover(null)} call className={styles.micPopover} />
         )}
         {/* No Camera button without the attach grant (D24) or in a browser
             that cannot capture and encode. */}
@@ -253,7 +379,7 @@ export function CallBar({
         {shown === 'camera' && <CameraPopover camera={camera} />}
         {/* Front ⇄ back. The controller swaps the track inside the one
             publisher session, so the broadcast and the roster entry stay. */}
-        {narrow && camera.canSend && on && camera.canSwitchFacing && (
+        {narrow && switchFits && camera.canSend && on && camera.canSwitchFacing && (
           <IconButton label={SWITCH_CAMERA_LABEL} className={cb} data-testid="switch-camera" onClick={camera.switchFacing}>
             <SwitchCameraIcon />
           </IconButton>
@@ -270,13 +396,51 @@ export function CallBar({
             <ScreenIcon />{' '}
             <span className={styles.cbLabel}>{sharing === 'on' ? STOP_SHARING_LABEL : SHARING_STARTING_LABEL}</span>
           </button>
-        ) : onShareScreen && (
-          <button type="button" className={[styles.cb, styles.share].join(' ')} data-testid="share-button" onClick={onShareScreen}>
-            <ScreenIcon /> <span className={styles.cbLabel}>{SHARE_SCREEN_LABEL}</span>
-          </button>
+        ) : shareSplit ? (
+          <span className={styles.split} data-open={shown === 'share' ? 'true' : 'false'}>
+            {shareButton}
+            <IconButton
+              ref={shareCaretRef}
+              label={MORE_SHARE_LABEL}
+              className={styles.caret}
+              aria-haspopup="menu"
+              aria-expanded={shown === 'share'}
+              onClick={(e) => {
+                if (shown === 'share') {
+                  setPopover(null);
+                  return;
+                }
+                const r = e.currentTarget.getBoundingClientRect();
+                setShareAt({ x: r.right, y: r.top - 6 });
+                setPopover('share');
+              }}
+            >
+              <span aria-hidden="true">▴</span>
+            </IconButton>
+          </span>
+        ) : (
+          shareButton
         )}
         {live && <DeafenToggle actions={actions} s={s} className={cb} />}
+        {/* The way out, last and apart (docs/95 OD11). A phone's bar has no
+            width for the rule: the exit's colour sets it apart there. */}
+        {!narrow && <span className={styles.barSep} aria-hidden="true" />}
+        <IconButton label={LEAVE_LABEL} tone="danger" className={[cb, styles.leave].join(' ')} data-testid="leave-button" onClick={onLeave}>
+          <LeaveIcon />
+        </IconButton>
       </div>
+      {/* Outside the bar's own box: the bar is transformed, and the menu is
+          placed in the window's coordinates. */}
+      {shown === 'share' && shareAt && (
+        <ContextMenu
+          items={shareItems}
+          x={shareAt.x}
+          y={shareAt.y}
+          anchor="bottom-right"
+          anchorRef={shareCaretRef}
+          onClose={() => setPopover(null)}
+        />
+      )}
     </div>
   );
 }

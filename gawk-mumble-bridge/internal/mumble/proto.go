@@ -177,6 +177,11 @@ type userStateUpdate struct {
 	SelfDeaf *bool
 	Mute     *bool
 	Deaf     *bool
+	// ListenAdd asks to listen to these channels without entering them
+	// (Mumble 1.4's channel listeners; needs Listen on each).
+	ListenAdd []uint32
+	// ListenRemove ends listening to these channels.
+	ListenRemove []uint32
 }
 
 func encodeUserState(u userStateUpdate) []byte {
@@ -195,6 +200,12 @@ func encodeUserState(u userStateUpdate) []byte {
 	}
 	if u.SelfDeaf != nil {
 		b = pbBool(b, 10, *u.SelfDeaf)
+	}
+	for _, ch := range u.ListenAdd {
+		b = pbUint(b, 21, uint64(ch))
+	}
+	for _, ch := range u.ListenRemove {
+		b = pbUint(b, 22, uint64(ch))
 	}
 	return b
 }
@@ -359,6 +370,7 @@ const (
 	PermWhisper         = 0x100
 	PermTextMessage     = 0x200
 	PermMakeTempChannel = 0x400
+	PermListen          = 0x800
 	PermKick            = 0x10000
 	PermBan             = 0x20000
 )
@@ -428,6 +440,11 @@ type channelState struct {
 	parent    *uint32
 	name      *string
 	temporary *bool
+	// enterRestricted is murmur 1.4's is_enter_restricted: whether an ACL
+	// restricts Enter on the channel. (can_enter, field 13, is not read:
+	// murmur leaves it out of the ChannelState that announces a new
+	// channel, so a fresh channel would read as one we cannot enter.)
+	enterRestricted *bool
 }
 
 func decodeChannelState(msg []byte) (channelState, error) {
@@ -449,6 +466,9 @@ func decodeChannelState(msg []byte) (channelState, error) {
 		case 8:
 			v := f.u != 0
 			c.temporary = &v
+		case 12:
+			v := f.u != 0
+			c.enterRestricted = &v
 		}
 	}
 	return c, nil
@@ -481,6 +501,8 @@ type userState struct {
 	suppress   *bool
 	selfMute   *bool
 	selfDeaf   *bool
+	listenAdd  []uint32
+	listenDel  []uint32
 }
 
 func decodeUserState(msg []byte) (userState, error) {
@@ -517,6 +539,10 @@ func decodeUserState(msg []byte) (userState, error) {
 			u.selfMute = b(f)
 		case 10:
 			u.selfDeaf = b(f)
+		case 21:
+			u.listenAdd = append(u.listenAdd, uint32(f.u))
+		case 22:
+			u.listenDel = append(u.listenDel, uint32(f.u))
 		}
 	}
 	return u, nil
@@ -551,9 +577,10 @@ func decodeUserRemove(msg []byte) (userRemove, error) {
 	return r, nil
 }
 
-// ACLEntry is one channel ACL entry for SetACL (an operator action: the
-// bridge itself never edits ACLs; tests and gawk-mumblesim set up the
-// temporary-channel parent with it, docs/80 §5).
+// ACLEntry is one channel ACL entry. The bridge sets one ACL only: the lock
+// on a private room's temporary channel, which it created (docs/95 D12).
+// Every other ACL is the operator's; tests and gawk-mumblesim set up the
+// temporary-channel parent with SetACL (docs/80 §5).
 type ACLEntry struct {
 	// Group is the group the entry applies to ("all", "auth", "#token").
 	Group     string
@@ -561,6 +588,68 @@ type ACLEntry struct {
 	ApplySubs bool
 	Grant     uint32
 	Deny      uint32
+	// Inherited and UserID are set on entries murmur reports (QueryACL):
+	// an entry that comes from a parent channel, and an entry for one
+	// registered user instead of a group. SetACL ignores them.
+	Inherited bool
+	UserID    uint32
+	HasUserID bool
+}
+
+// ACLState is a channel's ACL as murmur reports it to a client with Write
+// on the channel: every entry in effect there, inherited ones included.
+type ACLState struct {
+	Channel uint32
+	// Inherit is whether the channel inherits its parent's entries.
+	Inherit bool
+	Entries []ACLEntry
+}
+
+func decodeACL(msg []byte) (ACLState, error) {
+	fs, err := fields(msg)
+	if err != nil {
+		return ACLState{}, err
+	}
+	var st ACLState
+	for _, f := range fs {
+		switch f.num {
+		case 1:
+			st.Channel = uint32(f.u)
+		case 2:
+			st.Inherit = f.u != 0
+		case 4:
+			es, err := fields(f.b)
+			if err != nil {
+				return ACLState{}, err
+			}
+			var e ACLEntry
+			for _, x := range es {
+				switch x.num {
+				case 1:
+					e.ApplyHere = x.u != 0
+				case 2:
+					e.ApplySubs = x.u != 0
+				case 3:
+					e.Inherited = x.u != 0
+				case 4:
+					e.UserID, e.HasUserID = uint32(x.u), true
+				case 5:
+					e.Group = string(x.b)
+				case 6:
+					e.Grant = uint32(x.u)
+				case 7:
+					e.Deny = uint32(x.u)
+				}
+			}
+			st.Entries = append(st.Entries, e)
+		}
+	}
+	return st, nil
+}
+
+// encodeACLQuery is an ACL message that asks for a channel's ACL.
+func encodeACLQuery(channel uint32) []byte {
+	return pbBool(pbUint(nil, 1, uint64(channel)), 5, true)
 }
 
 func encodeACL(channel uint32, entries []ACLEntry) []byte {

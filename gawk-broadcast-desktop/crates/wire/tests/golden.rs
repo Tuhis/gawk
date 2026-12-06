@@ -1817,6 +1817,17 @@ const GOLDEN_ROOM_EVENT_VOICE_ROSTER: &str = concat!(
 // RoomEvent VoiceRosterUpdated at seq 7: unavailable, empty.
 const GOLDEN_ROOM_EVENT_VOICE_ROSTER_EMPTY: &str = concat!("0115", "00000007", "51", "00", "0000");
 
+// R91 (docs/95 §5.3): RoomEvent VoicePrivacy at seq 7, private and not.
+// Byte-identical to gawk-server/wire voice_test.go and wire.test.ts.
+const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE: &str = concat!("0115", "00000007", "52", "01");
+const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_OPEN: &str = concat!("0115", "00000007", "52", "00");
+
+// RoomEvent VoiceListening at seq 7 (R91, docs/95 OD15): participants 3 and
+// 9 are in voice listen-only, and nobody is.
+const GOLDEN_ROOM_EVENT_VOICE_LISTENING: &str =
+    concat!("0115", "00000007", "53", "0002", "0003", "0009");
+const GOLDEN_ROOM_EVENT_VOICE_LISTENING_EMPTY: &str = concat!("0115", "00000007", "53", "0000");
+
 fn golden_voice_roster() -> Vec<VoiceRosterEntry<'static>> {
     vec![
         VoiceRosterEntry {
@@ -2384,6 +2395,164 @@ fn golden_room_event_voice_roster() {
     assert_eq!(
         parse_room_event(&from_hex(concat!("011500000009", "5f"))),
         Err(WireError::UnknownRoomKind { seq: 9, kind: 0x5f })
+    );
+}
+
+#[test]
+fn golden_room_event_voice_privacy() {
+    assert_eq!(ROOM_EVENT_VOICE_PRIVACY, 0x52);
+    assert_eq!(ROOM_VOICE_PRIVACY_FLAG_PRIVATE, 0x01);
+    for (hex, ev) in [
+        (
+            GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE,
+            RoomEvent {
+                seq: 7,
+                kind: ROOM_EVENT_VOICE_PRIVACY,
+                voice_privacy_flags: ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
+                ..RoomEvent::default()
+            },
+        ),
+        (
+            GOLDEN_ROOM_EVENT_VOICE_PRIVACY_OPEN,
+            RoomEvent {
+                seq: 7,
+                kind: ROOM_EVENT_VOICE_PRIVACY,
+                ..RoomEvent::default()
+            },
+        ),
+    ] {
+        let mut got = Vec::new();
+        append_room_event(&mut got, &ev).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        let bytes = from_hex(hex);
+        assert_eq!(parse_room_event(&bytes).unwrap(), ev);
+    }
+    let good = from_hex(GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE);
+    // Each reserved bit on its own, and with the private bit.
+    for bit in 1..8 {
+        for flags in [1u8 << bit, 1u8 << bit | ROOM_VOICE_PRIVACY_FLAG_PRIVATE] {
+            assert_eq!(
+                parse_room_event(&patch(&good, 7, flags)),
+                Err(WireError::BadRoomEvent),
+                "parse flags {flags:#04x}"
+            );
+            let mut dst = vec![0xaa];
+            assert_eq!(
+                append_room_event(
+                    &mut dst,
+                    &RoomEvent {
+                        kind: ROOM_EVENT_VOICE_PRIVACY,
+                        voice_privacy_flags: flags,
+                        ..RoomEvent::default()
+                    }
+                ),
+                Err(WireError::BadRoomEvent),
+                "append flags {flags:#04x}"
+            );
+            assert_eq!(dst, vec![0xaa], "flags {flags:#04x}: dst untouched");
+        }
+    }
+    for (name, msg) in [
+        ("no flags byte", good[..good.len() - 1].to_vec()),
+        ("trailing", with_trailing(&good)),
+    ] {
+        assert_eq!(
+            parse_room_event(&msg),
+            Err(WireError::BadRoomEvent),
+            "{name}"
+        );
+    }
+    // A parser without the kind skips it: the default branch, shown on the
+    // next unallocated kind with the same payload.
+    assert_eq!(
+        parse_room_event(&from_hex(concat!("0115", "00000007", "54", "01"))),
+        Err(WireError::UnknownRoomKind { seq: 7, kind: 0x54 })
+    );
+}
+
+#[test]
+fn golden_room_event_voice_listening() {
+    assert_eq!(ROOM_EVENT_VOICE_LISTENING, 0x53);
+    for (hex, ev) in [
+        (
+            GOLDEN_ROOM_EVENT_VOICE_LISTENING,
+            RoomEvent {
+                seq: 7,
+                kind: ROOM_EVENT_VOICE_LISTENING,
+                voice_listening: vec![3, 9],
+                ..RoomEvent::default()
+            },
+        ),
+        (
+            GOLDEN_ROOM_EVENT_VOICE_LISTENING_EMPTY,
+            RoomEvent {
+                seq: 7,
+                kind: ROOM_EVENT_VOICE_LISTENING,
+                ..RoomEvent::default()
+            },
+        ),
+    ] {
+        let mut got = Vec::new();
+        append_room_event(&mut got, &ev).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        let bytes = from_hex(hex);
+        assert_eq!(parse_room_event(&bytes).unwrap(), ev);
+    }
+    let over = format!("011500000007{}{}", "5300c9", "0001".repeat(201));
+    for (name, hex) in [
+        ("no count", "01150000000753"),
+        ("half a count", "0115000000075300"),
+        ("short of its ids", "0115000000075300020003"),
+        ("half an id", "01150000000753000100"),
+        ("trailing", "0115000000075300020003000900"),
+        ("zero id", "0115000000075300010000"),
+        ("repeated id", "01150000000753000200030003"),
+        ("descending ids", "01150000000753000200090003"),
+        ("over the cap", over.as_str()),
+    ] {
+        assert_eq!(
+            parse_room_event(&from_hex(hex)),
+            Err(WireError::BadRoomEvent),
+            "{name}"
+        );
+    }
+    for (name, ids) in [
+        ("zero id", vec![0u16]),
+        ("repeated id", vec![3, 3]),
+        ("descending", vec![9, 3]),
+        ("over the cap", (1..=201).collect()),
+    ] {
+        let mut dst = vec![0xaa];
+        assert_eq!(
+            append_room_event(
+                &mut dst,
+                &RoomEvent {
+                    kind: ROOM_EVENT_VOICE_LISTENING,
+                    voice_listening: ids,
+                    ..RoomEvent::default()
+                }
+            ),
+            Err(WireError::BadRoomEvent),
+            "append {name}"
+        );
+        assert_eq!(dst, vec![0xaa], "{name}: dst untouched");
+    }
+    // The largest set is accepted both ways.
+    let full = RoomEvent {
+        kind: ROOM_EVENT_VOICE_LISTENING,
+        voice_listening: (1..=200).collect(),
+        ..RoomEvent::default()
+    };
+    let mut rec = Vec::new();
+    append_room_event(&mut rec, &full).unwrap();
+    assert_eq!(parse_room_event(&rec).unwrap(), full);
+    // A parser without the kind skips it: the default branch, shown on the
+    // next unallocated kind with this payload.
+    assert_eq!(
+        parse_room_event(&from_hex(concat!(
+            "0115", "00000007", "54", "0002", "0003", "0009"
+        ))),
+        Err(WireError::UnknownRoomKind { seq: 7, kind: 0x54 })
     );
 }
 
@@ -3251,5 +3420,144 @@ fn camera_room_parsers_never_panic_and_round_trip_what_they_accept() {
         for v in 0..=255u8 {
             check(&patch(&seed, at, v));
         }
+    }
+}
+
+// RoomPeek (R91 CL9, docs/95 §5.9). The same bytes are in
+// gawk-server/wire/roompeek_test.go and gawk-app's wire.test.ts.
+// A call with voice and cameras; Aino, Kimmo and Jussi are in it.
+const GOLDEN_ROOM_PEEK_CALL: &str = concat!(
+    "0120",
+    "00",
+    "06",
+    "0003",
+    "03",
+    "04",
+    "41696e6f",
+    "05",
+    "4b696d6d6f",
+    "05",
+    "4a75737369"
+);
+// A room with neither, and nobody in it.
+const GOLDEN_ROOM_PEEK_EMPTY: &str = concat!("0120", "00", "00", "0000", "00");
+// 258 people, cameras only, one name sent: "Ä".
+const GOLDEN_ROOM_PEEK_TRUNCATED: &str = concat!("0120", "00", "04", "0102", "01", "02", "c384");
+// The room ended.
+const GOLDEN_ROOM_PEEK_ENDED: &str = concat!("0120", "01", "00", "0000", "00");
+
+#[test]
+fn golden_room_peek() {
+    assert_eq!(TYPE_ROOM_PEEK, 0x20);
+    assert_eq!(ROOM_PEEK_FLAG_ENDED, 0x01);
+    assert_eq!(MAX_ROOM_PEEK_NAMES, 24);
+    for (hex, peek) in [
+        (
+            GOLDEN_ROOM_PEEK_CALL,
+            RoomPeek {
+                caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA,
+                count: 3,
+                names: vec!["Aino", "Kimmo", "Jussi"],
+                ..RoomPeek::default()
+            },
+        ),
+        (GOLDEN_ROOM_PEEK_EMPTY, RoomPeek::default()),
+        (
+            GOLDEN_ROOM_PEEK_TRUNCATED,
+            RoomPeek {
+                caps: ROOM_CAP_CAMERA,
+                count: 258,
+                names: vec!["Ä"],
+                ..RoomPeek::default()
+            },
+        ),
+        (
+            GOLDEN_ROOM_PEEK_ENDED,
+            RoomPeek {
+                ended: true,
+                ..RoomPeek::default()
+            },
+        ),
+    ] {
+        let mut got = Vec::new();
+        append_room_peek(&mut got, &peek).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        let bytes = from_hex(hex);
+        assert_eq!(parse_room_peek(&bytes).unwrap(), peek);
+    }
+}
+
+#[test]
+fn room_peek_is_strict() {
+    let too_many = format!("01200000001919{}", "0141".repeat(25));
+    let long_nick = format!("012000000001{}{}", "0121", "41".repeat(33));
+    for (name, hex) in [
+        ("a reserved flag bit", "01200200000000"),
+        ("the chat capability bit", "01200001000000"),
+        ("an unknown capability bit", "01200008000000"),
+        ("more names than people", "012000000000010141"),
+        ("too many names", too_many.as_str()),
+        ("a nickname too long", long_nick.as_str()),
+        ("a nickname that is not UTF-8", "0120000000010101ff"),
+        ("a nickname that overruns", "012000000001010541"),
+        ("a missing name", "012000000002020141"),
+        ("a trailing byte", "0120000000000000"),
+        ("ended with participants", "01200100000100"),
+        ("ended with caps", "01200104000000"),
+    ] {
+        assert_eq!(
+            parse_room_peek(&from_hex(hex)),
+            Err(WireError::BadRoomPeek),
+            "{name}"
+        );
+    }
+    assert!(matches!(
+        parse_room_peek(&from_hex("012000000000")),
+        Err(WireError::ShortDatagram { .. })
+    ));
+    assert!(matches!(
+        parse_room_peek(&from_hex("01140000000000")),
+        Err(WireError::BadType { .. })
+    ));
+
+    let names = vec!["a"; MAX_ROOM_PEEK_NAMES + 1];
+    let long = "a".repeat(MAX_ROOM_NICKNAME_LEN + 1);
+    for peek in [
+        RoomPeek {
+            caps: ROOM_CAP_CHAT,
+            ..RoomPeek::default()
+        },
+        RoomPeek {
+            count: 100,
+            names,
+            ..RoomPeek::default()
+        },
+        RoomPeek {
+            count: 1,
+            names: vec!["a", "b"],
+            ..RoomPeek::default()
+        },
+        RoomPeek {
+            count: 1,
+            names: vec![long.as_str()],
+            ..RoomPeek::default()
+        },
+        RoomPeek {
+            ended: true,
+            count: 1,
+            ..RoomPeek::default()
+        },
+        RoomPeek {
+            ended: true,
+            caps: ROOM_CAP_CAMERA,
+            ..RoomPeek::default()
+        },
+    ] {
+        let mut dst = vec![0xAA];
+        assert_eq!(
+            append_room_peek(&mut dst, &peek),
+            Err(WireError::BadRoomPeek)
+        );
+        assert_eq!(dst, vec![0xAA], "a refused RoomPeek wrote bytes");
     }
 }

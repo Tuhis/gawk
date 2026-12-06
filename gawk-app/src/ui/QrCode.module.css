@@ -1,0 +1,7 @@
+/* The corners are rounded inside the quiet zone: at two pixels a module it
+   is eight pixels wide, and a 6px radius cuts under two of them. */
+.qr {
+  display: block;
+  flex: none;
+  border-radius: 6px;
+}

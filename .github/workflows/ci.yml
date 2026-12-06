@@ -2654,6 +2654,16 @@ jobs:
           for env in GAWK_ROOMS GAWK_ROOM_EMPTY_GRACE GAWK_MAX_ROOMS GAWK_MAX_ROOM_BROADCASTS GAWK_MAX_ROOM_PARTICIPANTS; do
             grep -q "name: $env$" <<<"$solo"
           done
+          # R91 CL9 (docs/95 §5.9): the peek caps come with rooms, with their
+          # defaults, and take an override.
+          grep -A1 'name: GAWK_ROOM_MAX_PEEKS$' <<<"$solo" | grep -q 'value: "50"'
+          grep -A1 'name: GAWK_ROOM_MAX_PEEKS_PER_IP$' <<<"$solo" | grep -q 'value: "8"'
+          peeks=$(helm template "$chart" --set rooms.enabled=true --set rooms.peeks.maxPerRoom=7 --set rooms.peeks.maxPerIP=0)
+          grep -A1 'name: GAWK_ROOM_MAX_PEEKS$' <<<"$peeks" | grep -q 'value: "7"'
+          grep -A1 'name: GAWK_ROOM_MAX_PEEKS_PER_IP$' <<<"$peeks" | grep -q 'value: "0"'
+          if helm template "$chart" | grep -q 'GAWK_ROOM_MAX_PEEKS'; then
+            echo "::error::rooms.enabled=false still renders a peek knob"; exit 1
+          fi
           if grep -q 'resources: \["rooms"' <<<"$solo"; then
             echo "::error::rooms RBAC rendered without clusterMode — a single-pod relay needs no k8s client"; exit 1
           fi
@@ -2684,6 +2694,21 @@ jobs:
           fi
           helm template "$chart" --set rooms.enabled=true --set rooms.cameras.enabled=true \
             --set config.clusterMode=true --set config.resumeTokenKeyRef.name=k --set config.resumeTokenKeyRef.key=v >/dev/null
+          # R91 (docs/95 D2, D3): calls are off unless asked for, on they
+          # carry both knobs, and a call is a room with cameras.
+          if grep -q 'GAWK_ROOM_CALLS\|GAWK_MAX_CALLS_PER_IP' <<<"$cams"; then
+            echo "::error::rooms.calls.enabled=false still renders a call knob"; exit 1
+          fi
+          calls=$(helm template "$chart" --set rooms.enabled=true --set rooms.cameras.enabled=true \
+                    --set rooms.calls.enabled=true --set rooms.calls.maxPerIP=5)
+          grep -A1 'name: GAWK_ROOM_CALLS$' <<<"$calls" | grep -q 'value: "true"'
+          grep -A1 'name: GAWK_MAX_CALLS_PER_IP$' <<<"$calls" | grep -q 'value: "5"'
+          if helm template "$chart" --set rooms.enabled=true --set rooms.calls.enabled=true >/dev/null 2>&1; then
+            echo "::error::rooms.calls.enabled rendered without rooms.cameras.enabled"; exit 1
+          fi
+          if helm template "$chart" --set rooms.calls.enabled=true >/dev/null 2>&1; then
+            echo "::error::rooms.calls.enabled rendered without rooms.enabled"; exit 1
+          fi
           # Rooms + cluster mode: the relay WRITES rooms and their status
           # (mint = CR create, lease = status CAS, end = delete), reads the
           # attach Secret it is pointed at, and still cannot write bans.

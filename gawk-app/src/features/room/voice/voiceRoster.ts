@@ -3,6 +3,11 @@
 // their gawk nickname (from the participant roster, by participant ID); a
 // native Mumble user shows their Mumble name and a "Mumble" marker. Mute and
 // deafen state is everyone's; speaking is only ever local (speaking.ts).
+//
+// R91 CL11 (docs/95 OD15): a gawk participant the relay names in its
+// VoiceListening set is listening: in voice, hearing the room, with no
+// microphone in that session. The bridge holds such a user self-muted, so
+// without the set they read as merely muted.
 
 import {
   ROOM_VOICE_KIND_GAWK,
@@ -31,6 +36,9 @@ export interface VoiceRosterRow {
   serverMuted: boolean;
   serverDeafened: boolean;
   suppressed: boolean;
+  // Listen-only (docs/95 OD15): they hear the room and have not turned a
+  // microphone on. Only ever a gawk participant. `muted` is true as well.
+  listening: boolean;
 }
 
 export function mergeVoiceRoster(
@@ -39,7 +47,10 @@ export function mergeVoiceRoster(
   yourId: number,
   // The own Mumble session from VoiceState, once this browser is in voice.
   ownSession: number | null,
+  // The participant IDs of the last VoiceListening event.
+  listening: readonly number[] = [],
 ): VoiceRosterRow[] {
+  const listens = new Set(listening);
   const byId = new Map(participants.map((p) => [p.id, p]));
   return entries.map((e) => {
     const gawk = e.kind === ROOM_VOICE_KIND_GAWK;
@@ -58,6 +69,7 @@ export function mergeVoiceRoster(
       serverMuted,
       serverDeafened,
       suppressed: (e.flags & ROOM_VOICE_USER_SUPPRESSED) !== 0,
+      listening: gawk && listens.has(e.participantId),
     };
   });
 }

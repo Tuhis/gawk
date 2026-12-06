@@ -124,6 +124,9 @@ mumble:
   password: ""
   passwordRef: {}
   # Access token every bridged connection sends (ACL group #<token>, D10).
+  # A room with cameras (a call, docs/95 D12) needs it for more than getting
+  # in: the bridge locks the call's temporary channel to this group. Without
+  # a token such a channel stays open to the Mumble server.
   accessToken: ""
   accessTokenRef: {}
   # How to trust murmur's certificate — at most one of the three. murmur
@@ -144,6 +147,8 @@ mumble:
   observerName: gawkBridgeBot
   # Path of the channel dynamic rooms' temporary channels go under; empty is
   # the root. Its ACL must grant #<accessToken> MakeTempChannel and Enter.
+  # Nothing more is needed for a call's locked channel (docs/95 D12): the
+  # bridge sets that ACL on the temporary channel itself, as its creator.
   tempParent: ""
   # OD32: {key} is a keyed hash of the room code, {code} the code itself.
   tempChannelTemplate: "gawk {key}"

@@ -79,4 +79,37 @@ describe('mergeVoiceRoster', () => {
     expect(rows[0].you).toBe(true);
     expect(mergeVoiceRoster([{ session: 0, kind: 0, participantId: 0, flags: 0, name: 'n' }], [], 2, 0)[0].you).toBe(false);
   });
+
+  // R91 CL11 (docs/95 OD15): the relay names the participants whose voice
+  // session is listen-only.
+  it('marks a bridged participant the relay names as listening, and nobody else', () => {
+    const entries = [
+      { session: 3, kind: ROOM_VOICE_KIND_MUMBLE, participantId: 0, flags: ROOM_VOICE_USER_SELF_MUTE, name: 'bob' },
+      { session: 9, kind: ROOM_VOICE_KIND_GAWK, participantId: 2, flags: ROOM_VOICE_USER_SELF_MUTE, name: 'tuhis [web]' },
+      { session: 11, kind: ROOM_VOICE_KIND_GAWK, participantId: 5, flags: ROOM_VOICE_USER_SELF_MUTE, name: 'other [web]' },
+    ];
+    // Without the set (a relay before CL11) a listening person is merely muted.
+    expect(mergeVoiceRoster(entries, participants, 2, null).map((r) => [r.muted, r.listening])).toEqual([
+      [true, false],
+      [true, false],
+      [true, false],
+    ]);
+    const rows = mergeVoiceRoster(entries, participants, 2, null, [5]);
+    expect(rows.map((r) => r.listening)).toEqual([false, false, true]);
+    // Still muted underneath: the mark changes how it is drawn, not the fact.
+    expect(rows[2].muted).toBe(true);
+    // You too, when the relay says so.
+    expect(mergeVoiceRoster(entries, participants, 2, null, [2, 5])[1]).toMatchObject({ you: true, listening: true });
+  });
+
+  it('never marks a native Mumble user, whatever ID the set holds', () => {
+    const [row] = mergeVoiceRoster(
+      [{ session: 3, kind: ROOM_VOICE_KIND_MUMBLE, participantId: 0, flags: ROOM_VOICE_USER_SELF_MUTE, name: 'bob' }],
+      participants,
+      2,
+      null,
+      [0, 3],
+    );
+    expect(row.listening).toBe(false);
+  });
 });

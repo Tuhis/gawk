@@ -111,6 +111,19 @@ func roomOptions(cfg config.Config) roomsrv.Options {
 			Enabled:    cfg.RoomCameras,
 			MaxPerRoom: cfg.MaxRoomCameras,
 		},
+		// R91 (docs/95 D2, D3): calls. The publish-secret gate of a call
+		// mint is the transport's and reads cfg, as /publish does.
+		Calls: roomsrv.CallOptions{
+			Enabled:  cfg.RoomCalls,
+			MaxPerIP: cfg.MaxCallsPerIP,
+		},
+		// R91 CL9 (docs/95 §5.9): the peek caps. Both are the registry's:
+		// the per-address count is kept on the pod the peeker reached, the
+		// per-room one on the room's home.
+		Peeks: roomsrv.PeekOptions{
+			MaxPerRoom: cfg.RoomMaxPeeks,
+			MaxPerIP:   cfg.RoomMaxPeeksPerIP,
+		},
 		// R79 (docs/80 §11.4): the registry's half of the voice knobs. The
 		// observer dial's half (address, PSK, TLS name, roots) is the
 		// transport's, mapped by voiceBridgeOptions.
@@ -180,6 +193,16 @@ func limits(cfg config.Config) metrics.Limits {
 	if cfg.RoomCameras {
 		l["max_room_cameras"] = float64(cfg.MaxRoomCameras)
 		l["camera_max_bandwidth_bytes"] = float64(cfg.CameraMaxBandwidthBytes)
+	}
+	// R91's cap only where calls are on.
+	if cfg.RoomCalls {
+		l["max_calls_per_ip"] = float64(cfg.MaxCallsPerIP)
+	}
+	// The peek caps only where rooms are on: without them there is no peek
+	// route, and a relay without rooms exports the series it always did.
+	if cfg.Rooms {
+		l["room_max_peeks"] = float64(cfg.RoomMaxPeeks)
+		l["room_max_peeks_per_ip"] = float64(cfg.RoomMaxPeeksPerIP)
 	}
 	return l
 }

@@ -138,6 +138,7 @@ import {
   ROOM_CLIENT_WEB_VIEWER,
   ROOM_COMMAND_VOICE_JOIN,
   ROOM_EVENT_COMMAND_REJECTED,
+  ROOM_EVENT_VOICE_LISTENING,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_REJECT_UNAVAILABLE,
   ROOM_STATE_FLAG_DYNAMIC,
@@ -571,6 +572,24 @@ describe('room voice UI, R81', () => {
     expect(people[2].textContent).toContain('bob');
     // No separate voice roster.
     expect(within(panel).queryByRole('heading', { name: /^In voice/ })).toBeNull();
+  });
+
+  // R91 CL11 (docs/95 OD15): the mark is not a call's alone.
+  it('a listen-only person says listening beside their kind, in a room without cameras too', async () => {
+    const room = await join(ROOM_CAP_VOICE, {
+      ...ROSTER,
+      voiceRoster: ROSTER.voiceRoster.map((e) => (e.session === 9 ? { ...e, flags: ROOM_VOICE_USER_SELF_MUTE } : e)),
+    });
+    const panel = openPanel();
+    const alice = () => within(panel).getAllByTestId('voice-row').find((r) => r.textContent?.includes('alice'))!;
+    expect(within(alice()).getByLabelText('Muted')).toBeTruthy();
+    expect(within(panel).queryByTestId('voice-row-listening')).toBeNull();
+    act(() => room.cbs.onEvent({ seq: 3, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: [8] }));
+    expect(within(alice()).getByTestId('voice-row-listening').textContent).toBe('listening');
+    expect(alice().textContent).toContain('viewer');
+    expect(within(alice()).queryByLabelText('Muted')).toBeNull();
+    // bob is a native Mumble user, muted: never marked.
+    expect(within(panel).getAllByTestId('voice-row-listening')).toHaveLength(1);
   });
 
   it('closing the panel does not leave voice', async () => {

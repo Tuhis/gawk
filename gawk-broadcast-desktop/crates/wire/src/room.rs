@@ -13,7 +13,7 @@
 //! purpose: an unknown RoomEvent kind or RoomCommand kind parses to
 //! [`WireError::UnknownRoomKind`] with the header fields filled in so a reader
 //! can skip the record (chat 0x40–0x4F is reserved; voice is 0x50–0x5F, of
-//! which R79 allocates 0x50 and 0x51; cameras are 0x60–0x6F, of which R89
+//! which R79 allocates 0x50 and 0x51 and R91 0x52 and 0x53; cameras are 0x60–0x6F, of which R89
 //! allocates 0x60 to 0x63), and the capability bitmaps are the
 //! advertise/request mechanism for those later features.
 //!
@@ -70,6 +70,11 @@
 //!     VoiceRosterUpdated (R79): uint8 flags (ROOM_VOICE_ROSTER_FLAG_*),
 //!                        uint16 count, then that many VoiceRosterEntry
 //!                        records
+//!     VoicePrivacy (R91): uint8 flags (ROOM_VOICE_PRIVACY_FLAG_*); bits 1-7
+//!                        reserved (0)
+//!     VoiceListening (R91): uint16 count (0..MAX_VOICE_ROSTER_ENTRIES), then
+//!                        that many uint16 participantIDs, none 0, strictly
+//!                        ascending
 //!     CameraTicket (R89): uint8 nonceLen (CAMERA_NONCE_SIZE) + nonce,
 //!                        uint16 ticketLen + publish ticket (opaque here)
 //!     CameraRosterUpdated (R89): uint8 cameraCount, then that many
@@ -84,12 +89,12 @@
 //!     uint16 participantID (0 for a native Mumble user), uint8 flags
 //!     (ROOM_VOICE_USER_*), uint8 nameLen + Mumble name
 //!
-//!   The two voice events are OUT OF SEQUENCE, like CommandRejected: they
+//!   The four voice events are OUT OF SEQUENCE, like CommandRejected: they
 //!   carry the room's CURRENT seq without advancing it, because the relay
 //!   sends them only to participants that asked for ROOM_CAP_VOICE (a
 //!   VoiceTicket only to the one that asked for it). A participant that did
 //!   not ask never sees them, so they must not occupy a sequence number it
-//!   would read as a gap. Older clients skip both as unknown kinds.
+//!   would read as a gap. Older clients skip them as unknown kinds.
 //!
 //!   RoomCamera record (R89, docs/93 §5.1):
 //!     uint16 participantID (whose camera), uint8 idLen + broadcast ID,
@@ -121,8 +126,8 @@
 use crate::error::WireError;
 use crate::{
     BROADCAST_ID_ALPHABET, MAX_VOICE_NAME_LEN, MAX_VOICE_ROSTER_ENTRIES, MAX_VOICE_TICKET_LEN,
-    MAX_VOICE_URL_LEN, TYPE_ROOM_COMMAND, TYPE_ROOM_EVENT, TYPE_ROOM_HELLO, TYPE_ROOM_STATE,
-    VERSION,
+    MAX_VOICE_URL_LEN, TYPE_ROOM_COMMAND, TYPE_ROOM_EVENT, TYPE_ROOM_HELLO, TYPE_ROOM_PEEK,
+    TYPE_ROOM_STATE, VERSION,
 };
 
 // --- constants ---------------------------------------------------------------
@@ -238,8 +243,8 @@ const ROOM_PARTICIPANT_FLAG_MASK: u8 =
     ROOM_PARTICIPANT_FLAG_SPEAKING | ROOM_PARTICIPANT_FLAG_STREAMING;
 
 // RoomEvent kinds. 0x40–0x4F (chat) is reserved, 0x50–0x5F is voice (R79
-// allocates 0x50 and 0x51) and 0x60–0x6F is cameras (R89 allocates 0x60 to
-// 0x62); the parser returns UnknownRoomKind for any kind it does not know.
+// allocates 0x50 and 0x51, R91 0x52 and 0x53) and 0x60–0x6F is cameras (R89
+// allocates 0x60 to 0x62); the parser returns UnknownRoomKind for any kind it does not know.
 pub const ROOM_EVENT_PARTICIPANT_JOINED: u8 = 0x01;
 pub const ROOM_EVENT_PARTICIPANT_LEFT: u8 = 0x02;
 pub const ROOM_EVENT_PARTICIPANT_UPDATED: u8 = 0x03;
@@ -257,6 +262,20 @@ pub const ROOM_EVENT_VOICE_TICKET: u8 = 0x50;
 /// every RoomState and on every change, to participants that asked for
 /// ROOM_CAP_VOICE. Out of sequence.
 pub const ROOM_EVENT_VOICE_ROSTER_UPDATED: u8 = 0x51;
+/// Whether the room's Mumble channel is verified private (R91, docs/95 D13):
+/// locked to the bridge's users, and read back by every joined voice session.
+/// A snapshot of one bit. Sent after every RoomState and on every change, to
+/// participants that asked for ROOM_CAP_VOICE, and only in rooms that asked
+/// the bridge for a private channel. Out of sequence.
+pub const ROOM_EVENT_VOICE_PRIVACY: u8 = 0x52;
+/// The participants whose voice session is listen-only (R91, docs/95 OD15):
+/// in the channel and hearing it, with no microphone in that session. A
+/// snapshot of the whole set, replace never merge. Sent after a RoomState
+/// while the set is not empty (a RoomState clears what a client holds) and on
+/// every change, to participants that asked for ROOM_CAP_VOICE. Out of
+/// sequence. A new kind and not a ROOM_VOICE_USER_* bit, because every
+/// shipped parser rejects an unknown bit there and skips an unknown kind.
+pub const ROOM_EVENT_VOICE_LISTENING: u8 = 0x53;
 /// Answers one participant's CameraStart (R89, docs/93 D7): the ticket that
 /// opens `CONNECT /publish?camera=<ticket>`, and its nonce, which the
 /// participant returns in CameraAttach. Out of sequence (see the module
@@ -310,6 +329,13 @@ const ROOM_CAMERA_FLAG_MASK: u8 = ROOM_CAMERA_FLAG_LIVE;
 /// roster is then empty.
 pub const ROOM_VOICE_ROSTER_FLAG_AVAILABLE: u8 = 0x01;
 const ROOM_VOICE_ROSTER_FLAG_MASK: u8 = ROOM_VOICE_ROSTER_FLAG_AVAILABLE;
+
+// VoicePrivacy flags (R91).
+/// Set while the room's voice channel is verified private: at least one
+/// voice session is joined and every joined session read the channel's lock
+/// back (docs/95 D13).
+pub const ROOM_VOICE_PRIVACY_FLAG_PRIVATE: u8 = 0x01;
+const ROOM_VOICE_PRIVACY_FLAG_MASK: u8 = ROOM_VOICE_PRIVACY_FLAG_PRIVATE;
 
 // Voice roster entry kinds (R79).
 /// A native Mumble user (not a participant).
@@ -451,6 +477,10 @@ pub struct RoomEvent<'a> {
     pub voice_flags: u8,
     /// A VoiceRosterUpdated event's entries (R79).
     pub voice_roster: Vec<VoiceRosterEntry<'a>>,
+    /// A VoicePrivacy event's `ROOM_VOICE_PRIVACY_FLAG_*` bitmap (R91).
+    pub voice_privacy_flags: u8,
+    /// A VoiceListening event's participant IDs, strictly ascending (R91).
+    pub voice_listening: Vec<u16>,
     /// A CameraTicket event's publish ticket nonce (R89), exactly
     /// [`CAMERA_NONCE_SIZE`] bytes; borrows the input on parse.
     pub camera_nonce: &'a [u8],
@@ -1011,6 +1041,15 @@ pub fn append_room_event(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), Wir
         }
         ROOM_EVENT_VOICE_TICKET => append_voice_ticket(dst, e),
         ROOM_EVENT_VOICE_ROSTER_UPDATED => append_voice_roster(dst, e),
+        ROOM_EVENT_VOICE_PRIVACY => {
+            if e.voice_privacy_flags & !ROOM_VOICE_PRIVACY_FLAG_MASK != 0 {
+                Err(WireError::BadRoomEvent)
+            } else {
+                dst.push(e.voice_privacy_flags);
+                Ok(())
+            }
+        }
+        ROOM_EVENT_VOICE_LISTENING => append_voice_listening(dst, e),
         ROOM_EVENT_CAMERA_TICKET => append_camera_ticket(dst, e),
         ROOM_EVENT_CAMERA_ROSTER_UPDATED => append_camera_roster(dst, e),
         ROOM_EVENT_CAMERA_VIEW_TICKET => append_camera_view_ticket(dst, e),
@@ -1063,6 +1102,23 @@ fn append_voice_roster(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), WireE
         dst.extend_from_slice(&v.participant_id.to_be_bytes());
         dst.push(v.flags);
         append_str8(dst, v.name, MAX_VOICE_NAME_LEN, WireError::BadRoomEvent)?;
+    }
+    Ok(())
+}
+
+fn append_voice_listening(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), WireError> {
+    if e.voice_listening.len() > MAX_VOICE_ROSTER_ENTRIES {
+        return Err(WireError::BadRoomEvent);
+    }
+    dst.extend_from_slice(&(e.voice_listening.len() as u16).to_be_bytes());
+    let mut prev = 0u16;
+    for &id in &e.voice_listening {
+        // None 0 and strictly ascending: each ID is above the one before.
+        if id <= prev {
+            return Err(WireError::BadRoomEvent);
+        }
+        prev = id;
+        dst.extend_from_slice(&id.to_be_bytes());
     }
     Ok(())
 }
@@ -1175,6 +1231,27 @@ pub fn parse_room_event(msg: &[u8]) -> Result<RoomEvent<'_>, WireError> {
             e.voice_roster = Vec::with_capacity(n.min(msg.len() / 9));
             for _ in 0..n {
                 e.voice_roster.push(r.voice_roster_entry()?);
+            }
+        }
+        ROOM_EVENT_VOICE_PRIVACY => {
+            e.voice_privacy_flags = r.u8()?;
+            if e.voice_privacy_flags & !ROOM_VOICE_PRIVACY_FLAG_MASK != 0 {
+                return r.fail();
+            }
+        }
+        ROOM_EVENT_VOICE_LISTENING => {
+            let n = r.u16()? as usize;
+            if n > MAX_VOICE_ROSTER_ENTRIES {
+                return r.fail();
+            }
+            let mut prev = 0u16;
+            for _ in 0..n {
+                let id = r.u16()?;
+                if id <= prev {
+                    return r.fail();
+                }
+                prev = id;
+                e.voice_listening.push(id);
             }
         }
         ROOM_EVENT_CAMERA_TICKET => {
@@ -1384,4 +1461,97 @@ mod tests {
             Err(WireError::BadRoomState)
         );
     }
+}
+
+// --- RoomPeek (0x20) ---------------------------------------------------------
+//
+// Mirrors gawk-server/wire/roompeek.go byte for byte (R91 CL9, docs/95 §5.9).
+// What someone looking at a room without joining it is told: the only record
+// a peek session carries (CONNECT /room/{code}/peek), length-prefixed like a
+// room record, on one unidirectional stream the relay opens.
+//
+//   byte 2    uint8 flags       ROOM_PEEK_FLAG_* bitmap; bits 1-7 reserved (0)
+//   byte 3    uint8 caps        ROOM_CAP_VOICE and ROOM_CAP_CAMERA only
+//   bytes 4-5 uint16 count      participants in the room, all of them
+//   byte 6    uint8 nameCount   0..MAX_ROOM_PEEK_NAMES and never above count
+//   then nameCount × (uint8 nickLen + nickname), valid UTF-8,
+//                               0..MAX_ROOM_NICKNAME_LEN bytes, in
+//                               participant ID order
+//
+// With ROOM_PEEK_FLAG_ENDED the room is over and the record is the last:
+// caps, count and nameCount are 0.
+
+/// RoomPeek flag: the room ended; nothing follows.
+pub const ROOM_PEEK_FLAG_ENDED: u8 = 0x01;
+const ROOM_PEEK_FLAG_MASK: u8 = ROOM_PEEK_FLAG_ENDED;
+const ROOM_PEEK_CAP_MASK: u8 = ROOM_CAP_VOICE | ROOM_CAP_CAMERA;
+/// The most nicknames one RoomPeek carries; a larger room is told by count.
+pub const MAX_ROOM_PEEK_NAMES: usize = 24;
+const ROOM_PEEK_MIN_SIZE: usize = 7;
+
+/// The parsed contents of a RoomPeek record. Names borrow from the record.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoomPeek<'a> {
+    /// The room is over; every other field is zero or empty.
+    pub ended: bool,
+    /// ROOM_CAP_VOICE and ROOM_CAP_CAMERA as the room has them.
+    pub caps: u8,
+    /// How many participants the room has.
+    pub count: u16,
+    /// The first participants' nicknames: at most MAX_ROOM_PEEK_NAMES, never
+    /// more than `count`.
+    pub names: Vec<&'a str>,
+}
+
+/// Appends a RoomPeek message (relay-originated; mirrored by rule like every
+/// other message).
+pub fn append_room_peek(dst: &mut Vec<u8>, p: &RoomPeek<'_>) -> Result<(), WireError> {
+    if p.caps & !ROOM_PEEK_CAP_MASK != 0
+        || p.names.len() > MAX_ROOM_PEEK_NAMES
+        || p.names.len() > p.count as usize
+        || (p.ended && (p.caps != 0 || p.count != 0))
+    {
+        return Err(WireError::BadRoomPeek);
+    }
+    let flags = if p.ended { ROOM_PEEK_FLAG_ENDED } else { 0 };
+    // Encoded aside so a refused nickname leaves dst untouched.
+    let mut out = vec![VERSION, TYPE_ROOM_PEEK, flags, p.caps];
+    out.extend_from_slice(&p.count.to_be_bytes());
+    out.push(p.names.len() as u8);
+    for n in &p.names {
+        append_str8(&mut out, n, MAX_ROOM_NICKNAME_LEN, WireError::BadRoomPeek)?;
+    }
+    dst.extend_from_slice(&out);
+    Ok(())
+}
+
+/// Parses a RoomPeek message. Strict: exact length, reserved bits zero.
+pub fn parse_room_peek(msg: &[u8]) -> Result<RoomPeek<'_>, WireError> {
+    check_prefix(msg, TYPE_ROOM_PEEK, ROOM_PEEK_MIN_SIZE)?;
+    let mut r = Reader::new(msg, WireError::BadRoomPeek);
+    let flags = r.u8()?;
+    if flags & !ROOM_PEEK_FLAG_MASK != 0 {
+        return r.fail();
+    }
+    let ended = flags & ROOM_PEEK_FLAG_ENDED != 0;
+    let caps = r.u8()?;
+    if caps & !ROOM_PEEK_CAP_MASK != 0 {
+        return r.fail();
+    }
+    let count = r.u16()?;
+    let n = r.u8()? as usize;
+    if n > MAX_ROOM_PEEK_NAMES || n > count as usize || (ended && (caps != 0 || count != 0)) {
+        return r.fail();
+    }
+    let mut names = Vec::with_capacity(n);
+    for _ in 0..n {
+        names.push(r.str8(MAX_ROOM_NICKNAME_LEN)?);
+    }
+    r.done()?;
+    Ok(RoomPeek {
+        ended,
+        caps,
+        count,
+        names,
+    })
 }

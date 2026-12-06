@@ -1,8 +1,8 @@
 /* R89 (docs/93 §5.5, §5.6): the call's faces, its bar and its join card, in
    the room view's language (room.module.css, voice.module.css). The sizes the
-   design names — 84 and 136 px bubbles, the 170 px gutter — live in
+   design names — the 84 px bubble, the 170 px gutter — live in
    stagePeople.ts and reach here as custom properties. Focus's grow with the
-   stage (D27). */
+   stage (D27). No face is larger for speaking (R91, docs/95 D9). */
 
 /* ── The people who are not riding a stream ── */
 .people {
@@ -16,27 +16,28 @@
   right: var(--panel-w, 340px);
 }
 
-/* Nobody streams: tiles in a grid, between the header and the footer. */
+/* Nobody streams: the others' faces as tiles, edge to edge (R91, docs/95
+   OD3), laid out as stream tiles are (room.module.css' grid): no band is
+   reserved for the header, the footer or the call bar, and a tile's name
+   chip steps clear of them instead (below). */
 .people[data-shape='tiles'] .list {
   position: absolute;
-  left: 1rem;
-  right: 1rem;
-  top: var(--chrome-top, 4.5rem);
-  bottom: 5.25rem;
+  inset: 0;
   display: grid;
-  gap: 10px;
+  gap: 2px;
   grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
   grid-auto-rows: minmax(0, 1fr);
 }
 
 /* Somebody streams: bubbles in a column on the left edge. In Focus it floats
-   over the stream; in Grid and Fit the stage reserves a gutter under it. */
+   over the stream; beside several screens the stage reserves a gutter under
+   it, and the column stands in the gutter's middle. */
 .people[data-shape='bubbles'] .list {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 1.5rem;
-  width: var(--speaker-bubble);
+  left: calc((var(--gutter-w, 170px) - var(--bubble)) / 2);
+  width: var(--bubble);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -46,7 +47,7 @@
 
 .people[data-shape='bubbles'][data-side='right'] .list {
   left: auto;
-  right: 1.5rem;
+  right: calc((var(--gutter-w, 170px) - var(--bubble)) / 2);
 }
 
 .face {
@@ -62,12 +63,6 @@
 .face[data-kind='bubble'] {
   width: var(--bubble);
   height: var(--bubble);
-}
-
-/* D16: in Focus the current speaker's bubble is the large one. */
-.face[data-kind='bubble'][data-large='true'] {
-  width: var(--speaker-bubble);
-  height: var(--speaker-bubble);
 }
 
 .face[data-kind='tile'] {
@@ -129,6 +124,16 @@
   width: var(--face);
   height: var(--face);
   translate: var(--drag-dx, 0px) var(--drag-dy, 0px);
+}
+
+/* docs/95 OD19: a face starts in the top right of its screen, the label
+   chips are in the top left. On a screen too narrow for both side by side
+   the face stands under the label (screenFaces.ts' sharerFaceBox is the
+   same rule in px). A face someone dragged is where they left it. */
+@container (max-width: 349.9px) {
+  .tileSpot[data-home='true'] {
+    margin-top: 40px;
+  }
 }
 
 .tileSpot[data-movable='true'] {
@@ -196,6 +201,12 @@ button.picture:focus-visible {
   box-shadow: none;
 }
 
+/* Edge to edge (docs/95 OD3): the stage's tiles have square corners, as
+   stream tiles do. The phone's people page keeps its rounded ones. */
+.people[data-shape='tiles'] .face[data-kind='tile'] .picture {
+  border-radius: 0;
+}
+
 .initial {
   font-size: 1.65rem;
   font-weight: 600;
@@ -241,6 +252,81 @@ button.picture:focus-visible {
   bottom: 10px;
   transform: none;
   max-width: calc(100% - 20px);
+}
+
+/* A tile on the stage's bottom edge: its name steps above the footer and the
+   call bar, the lifted bar included (the room sets --chrome-bottom to the
+   bar's top there), as a stream tile's own bar does. */
+.people[data-shape='tiles'] .face[data-kind='tile'][data-edge-bottom='true'] .name {
+  bottom: calc(var(--chrome-bottom, 4rem) + 0.6rem);
+}
+
+/* "Listening" (docs/95 OD15): someone in voice who has not turned a
+   microphone on. A tag in the tile's top-right corner, drawn as the name
+   chip is. A circle carries the headphones on its name chip instead. */
+.tag {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  font-size: 0.69rem;
+  white-space: nowrap;
+  color: var(--text);
+  pointer-events: none;
+}
+
+/* A tile on the stage's top edge: the tag steps below the header, as the
+   bottom row's name steps above the footer. */
+.people[data-shape='tiles'] .face[data-kind='tile'][data-edge-top='true'] .tag {
+  top: calc(var(--chrome-top, 4.5rem) + 0.6rem);
+}
+
+/* ── Your own circle (R91, docs/95 D9; SelfFace.tsx): the stage's bottom-right
+   corner, above the footer and the call bar, in every layout. Above the
+   phone's people page, below the room's chrome. It never fades (D30), takes
+   no clicks and does not move. ── */
+.selfFace {
+  position: absolute;
+  right: var(--self-side, 16px);
+  /* --self-lift: the stack above the call bar (a toast, the listening
+     line), where it reaches this corner; the room measures it. */
+  bottom: calc(var(--self-bottom, 108px) + var(--self-lift, 0px));
+  z-index: 17;
+  pointer-events: none;
+  transition:
+    right var(--dur) var(--ease),
+    bottom var(--dur) var(--ease);
+}
+
+.selfFace .face {
+  pointer-events: none;
+}
+
+/* A side panel holds the right-hand column: the corner is the stage's. */
+.selfFace[data-panel='true'] {
+  right: calc(var(--panel-w, 340px) + var(--self-side, 16px));
+}
+
+/* A phone: above the phone's bar (4.25rem up, 56px tall), its chip clear of
+   it; above the bottom sheet's bar while the sheet is open. */
+.selfFace[data-phone='true'] {
+  right: 0.75rem;
+  bottom: calc(8.7rem + var(--self-lift, 0px));
+}
+
+.selfFace[data-phone='true'][data-raised='true'] {
+  bottom: calc(55vh + 4.95rem + var(--self-lift, 0px));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selfFace {
+    transition: none;
+  }
 }
 
 .nameText {
@@ -357,6 +443,27 @@ button.picture:focus-visible {
   backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
   border-radius: 999px;
+  transition:
+    opacity var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+
+/* R91 (docs/95 OD7): the bar fades with the room's chrome, as the header
+   does. Your own circle stays, with the microphone's state on it. */
+.barHidden .bar {
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  pointer-events: none;
+}
+
+.barHidden .bar * {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    transition: none;
+  }
 }
 
 /* The footer has no room for the bar (stagePeople.ts' callBarLifted). */
@@ -416,6 +523,20 @@ button.picture:focus-visible {
 
 .hold.hold {
   min-height: var(--touch-target, 44px);
+}
+
+/* Leave (docs/95 OD11): the exit's colour, as the footer's Leave has in
+   every other room, and a rule that sets it apart from what you send. */
+.cb.cb.leave {
+  color: var(--danger);
+}
+
+.barSep {
+  flex: none;
+  width: 1px;
+  height: 1.5rem;
+  margin: 0 4px;
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .split {
@@ -528,98 +649,6 @@ button.picture:focus-visible {
   border-color: var(--accent);
 }
 
-/* ── The join card (D19) ── */
-.joinCard {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-}
-
-.preview {
-  position: relative;
-  display: grid;
-  place-items: center;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-
-.previewVideo {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.previewInitial {
-  font-size: 2.5rem;
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.previewName {
-  position: absolute;
-  left: 0.6rem;
-  top: 0.6rem;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.6);
-  font-size: var(--fs-xs);
-}
-
-.previewToggles {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0.6rem;
-  display: flex;
-  justify-content: center;
-  gap: 0.75rem;
-}
-
-.round.round {
-  width: 3rem;
-  height: 3rem;
-  color: var(--text);
-  background: rgba(18, 19, 23, 0.7);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 50%;
-}
-
-.round.round[data-on='true'] {
-  color: #0a0b0d;
-  background: var(--text);
-  border-color: var(--text);
-}
-
-.round.round[data-off='true'] {
-  color: var(--danger);
-}
-
-.joinTalk {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.joinNotices {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.6rem 0.75rem;
-  font-size: var(--fs-xs);
-  line-height: 1.4;
-  color: var(--muted);
-  background: rgba(255, 255, 255, 0.04);
-  border-radius: var(--r-md);
-}
-
-.cameraNotice {
-  color: var(--text);
-}
-
 /* ── Phones (CM6, docs/93 OD23, canvas board P3): Focus only, as two pages.
    The call bar sits on the band above the footer, where the thumb bar would
    be, and every control of it is a thumb-sized target (--touch-target). ── */
@@ -675,6 +704,15 @@ button.picture:focus-visible {
   transform: none;
 }
 
+/* The Microphone popover on a phone (opened from the room's ⋮): as wide as
+   the bar it stands on. */
+.barBand[data-narrow='true'] .micPopover.micPopover {
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+}
+
 /* The page indicator: two dots, each inside a thumb-sized tab, drawn at the
    tabs' meeting edges so they read as one indicator. */
 .pageDots {
@@ -728,16 +766,17 @@ button.picture:focus-visible {
   outline-offset: 3px;
 }
 
-/* The stream page's one floating face: the speaker, bottom right. */
+/* The stream page's one floating face: whoever is talking, bottom right,
+   above your own circle (.selfFace). */
 .phoneSpeaker {
   position: absolute;
   right: 0.75rem;
-  bottom: 11rem;
+  bottom: calc(13.6rem + var(--self-lift, 0px));
   z-index: 11;
 }
 
 .phoneSpeaker[data-raised='true'] {
-  bottom: calc(55vh + 4.5rem);
+  bottom: calc(55vh + 9.85rem + var(--self-lift, 0px));
 }
 
 /* The people page lies over the stream page, which keeps playing. Above the
@@ -835,4 +874,89 @@ button.picture:focus-visible {
   .phonePeople {
     animation: none;
   }
+}
+
+/* Several screens on a phone held upright (R91 CL13, docs/95 §5.5; canvas
+   board S3): the faces are under the one screen and its tabs, down to the
+   call bar (4.25rem up, 56px tall), over nothing: no page slides in. */
+.phonePeople[data-under='true'] {
+  top: var(--faces-top, 50%);
+  bottom: calc(4.25rem + 56px + 8px);
+  z-index: 11;
+  padding: 0 0.5rem;
+  background: none;
+  animation: none;
+}
+
+.phonePeople[data-under='true'][data-sheet='true'] {
+  bottom: 55vh;
+  padding-bottom: 4.5rem;
+}
+
+/* Your own circle stands over the last tile's bottom right corner there
+   (.selfFace): "+N" is drawn in the tile's top left, as the board has it. */
+.phonePeople[data-under='true'] .phoneMore.phoneMore {
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 10px;
+}
+
+.screenTabsWrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0 0.5rem;
+  box-sizing: border-box;
+}
+
+.screenTabs {
+  display: inline-flex;
+  max-width: 100%;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+}
+
+.screenTab {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--touch-target, 44px);
+  min-height: var(--touch-target, 44px);
+  max-width: 11rem;
+  padding: 0 0.9rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.screenTab[aria-selected='true'] {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.screenTab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.screenHint {
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.69rem;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
 }

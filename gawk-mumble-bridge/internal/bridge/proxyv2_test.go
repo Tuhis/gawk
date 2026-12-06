@@ -249,7 +249,7 @@ func TestProxySourceRefusalDialsNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	vs := &voiceSession{s: tb.Server, remote: "garbage", ctx: ctx, cancel: cancel, ending: make(chan struct{})}
-	_, _, _, err := vs.connect("alice", false, false, "room-a", voice.Message{})
+	_, _, _, _, err := vs.connect("alice", false, false, "room-a", voice.Message{})
 	if failureReason(err) != ReasonProxySource {
 		t.Fatalf("reason %q (%v), want %s", failureReason(err), err, ReasonProxySource)
 	}

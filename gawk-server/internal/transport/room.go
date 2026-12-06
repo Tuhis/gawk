@@ -2,11 +2,14 @@ package transport
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -120,7 +123,8 @@ func (s *Server) roomRejectBanned(w http.ResponseWriter, r *http.Request, route 
 	return true
 }
 
-// handleRoomNew mints a dynamic room (docs/44 §4.4 step 1). Query params:
+// handleRoomNew mints a dynamic room (docs/44 §4.4 step 1). With call=1 it
+// mints a call instead, which needs no broadcast (handleCallNew). Query params:
 // broadcast (the live broadcast to attach), resume (its resume token, hex),
 // label (tile label), create (the -room-create-secret), name (nickname
 // fallback), voice (=1 asks for a voice-live room, R79 docs/80 C3; granted
@@ -148,6 +152,10 @@ func (s *Server) handleRoomNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	if q.Get("call") == "1" {
+		s.handleCallNew(w, r, reg)
+		return
+	}
 	token, _ := hex.DecodeString(q.Get("resume"))
 	res, err := reg.Mint(r.Context(), roomsrv.MintRequest{
 		BroadcastID:  q.Get("broadcast"),
@@ -188,8 +196,95 @@ func (s *Server) handleRoomNew(w http.ResponseWriter, r *http.Request) {
 	s.serveRoomSession(r, sess, reg, res.Code, roomsrv.Grants{Creator: true, AttachOK: true}, res.CreatorToken)
 }
 
+// handleCallNew is /room/new?call=1 (R91, docs/95 D2, §5.1): a dynamic
+// room with cameras, and voice where the relay has a bridge, minted with no
+// broadcast. broadcast, resume, label, voice and cameras are ignored. The
+// drain, the rate limiter and the IP ban have already answered; the rest,
+// in order and each before the upgrade: 404 without -room-calls and
+// -room-cameras, 403 wrong or missing create secret, 403 wrong or missing
+// publish secret (a call's participants publish cameras, D3), 429
+// -max-calls-per-ip, 429 -max-rooms, 503 store unavailable.
+func (s *Server) handleCallNew(w http.ResponseWriter, r *http.Request, reg *roomsrv.Registry) {
+	const route = "room"
+	q := r.URL.Query()
+	err := s.checkCallGates(reg, q.Get("create"), q.Get("secret"))
+	var res roomsrv.MintResult
+	if err == nil {
+		res, err = reg.MintCall(r.Context(), roomsrv.MintCallRequest{CreateSecret: q.Get("create"), Source: s.callSource(r)})
+	}
+	if err != nil {
+		status, outcome := roomMintStatus(err)
+		s.metrics.Connection(route, outcome)
+		// No room exists on this path, so the address is not next to a code.
+		s.log.Warn("call mint rejected", "remote", r.RemoteAddr, "origin", r.Header.Get("Origin"), "status", status, "err", err)
+		w.WriteHeader(status)
+		return
+	}
+	// Counted as every minted room is: it exists whether or not the upgrade
+	// succeeds.
+	s.metrics.RoomMinted()
+	sess, err := s.wt.Upgrade(w, r)
+	if err != nil {
+		// End it now rather than hold a -max-calls-per-ip slot for the empty
+		// grace: a refused origin would otherwise lock its address out.
+		reg.EndRoom(res.Code, wire.RoomEndReasonEmpty)
+		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
+		// The room and the address are never in one line (docs/95 §6).
+		s.log.Warn("call mint upgrade failed", "err", err)
+		w.WriteHeader(http.StatusForbidden) // never an implicit 200
+		return
+	}
+	s.serveRoomSession(r, sess, reg, res.Code, roomsrv.Grants{Creator: true, AttachOK: true}, res.CreatorToken)
+}
+
+// errCallPublishSecret is the publish-secret refusal of a call mint; it
+// wraps ErrForbidden so the route answers 403, as the design fixes
+// (docs/95 §5.1), where /publish itself answers 401.
+var errCallPublishSecret = fmt.Errorf("%w: publish secret", roomsrv.ErrForbidden)
+
+// checkCallGates runs the call mint's gates that precede the caps, in the
+// design's order: enabled, create secret, publish secret. The registry
+// checks the first two again in MintCall; they are asked here so the
+// publish secret, which is the transport's, is answered between them and
+// the caps.
+func (s *Server) checkCallGates(reg *roomsrv.Registry, create, secret string) error {
+	if !reg.CallsEnabled() {
+		return roomsrv.ErrCallsDisabled
+	}
+	if err := reg.CheckCreateSecret(create); err != nil {
+		return err
+	}
+	if s.cfg.PublishSecret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(s.cfg.PublishSecret)) != 1 {
+		return errCallPublishSecret
+	}
+	return nil
+}
+
+// callSource is the address a call room is counted against for
+// -max-calls-per-ip, or the zero address for a request the cap does not
+// apply to. The exemptions are the connection rate limiter's (rateLimited):
+// loopback, and -trusted-cidrs. A remote address that does not parse (QUIC
+// never produces one) shares one bucket rather than going uncounted.
+func (s *Server) callSource(r *http.Request) netip.Addr {
+	addr := remoteIP(r.RemoteAddr)
+	if !addr.IsValid() {
+		return netip.IPv6Unspecified()
+	}
+	if addr.IsLoopback() && !s.testHookRateLimitLoopback.Load() {
+		return netip.Addr{}
+	}
+	if addrInCIDRs(addr, s.cfg.TrustedCIDRs) {
+		return netip.Addr{}
+	}
+	return addr
+}
+
 func roomMintStatus(err error) (int, string) {
 	switch {
+	case errors.Is(err, roomsrv.ErrCallsDisabled):
+		return http.StatusNotFound, metrics.OutcomeNotFound
+	case errors.Is(err, roomsrv.ErrMaxCalls):
+		return http.StatusTooManyRequests, metrics.OutcomeLimitRejected
 	case errors.Is(err, roomsrv.ErrForbidden):
 		return http.StatusForbidden, metrics.OutcomeUnauthorized
 	case errors.Is(err, roomsrv.ErrNotFound):

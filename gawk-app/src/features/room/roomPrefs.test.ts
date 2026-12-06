@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  loadCallScreens,
   loadNickname,
   loadRoomAllMode,
   loadRoomMasterMuted,
@@ -13,6 +14,7 @@ import {
   MAX_HIDDEN_PER_ROOM,
   MAX_PICK_ROOMS,
   sanitizeNickname,
+  saveCallScreens,
   saveNickname,
   saveRoomAllMode,
   saveRoomMasterMuted,
@@ -216,5 +218,52 @@ describe('room prefs', () => {
     expect(loadTileVolume('AB2CD3')).toBe(1);
     localStorage.setItem('gawk:room-volume:AB2CD3', 'loud');
     expect(loadTileVolume('AB2CD3')).toBe(1);
+  });
+});
+
+// R91 (docs/95 D8): the one layout choice of a room with cameras.
+describe('the call’s screens choice', () => {
+  it('is all screens with nothing stored, and for anything that is not "one"', () => {
+    expect(loadCallScreens()).toBe('all');
+    for (const junk of ['', 'grid', 'fit', 'focus', 'ONE', '1']) {
+      localStorage.setItem('gawk:call-screens', junk);
+      expect(loadCallScreens()).toBe('all');
+    }
+  });
+
+  it('is kept under gawk:call-screens', () => {
+    saveCallScreens('one');
+    expect(localStorage.getItem('gawk:call-screens')).toBe('one');
+    expect(loadCallScreens()).toBe('one');
+    saveCallScreens('all');
+    expect(localStorage.getItem('gawk:call-screens')).toBe('all');
+    expect(loadCallScreens()).toBe('all');
+  });
+
+  it('is its own key: it neither reads nor writes the layout of rooms without cameras', () => {
+    saveRoomMode('focus');
+    saveRoomAllMode('fit');
+    expect(loadCallScreens()).toBe('all');
+    saveCallScreens('one');
+    expect(localStorage.getItem('gawk:room-mode')).toBe('focus');
+    expect(localStorage.getItem('gawk:room-grid')).toBe('fit');
+    expect(loadRoomMode()).toBe('focus');
+    expect(loadRoomAllMode()).toBe('fit');
+  });
+
+  it('a storage that refuses is all screens, and saving does not throw', () => {
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    try {
+      expect(loadCallScreens()).toBe('all');
+      expect(() => saveCallScreens('one')).not.toThrow();
+    } finally {
+      get.mockRestore();
+      set.mockRestore();
+    }
   });
 });

@@ -16,8 +16,11 @@ import {
   ROOM_EVENT_CAMERA_ROSTER_UPDATED,
   ROOM_CLIENT_WEB_VIEWER,
   ROOM_COMMAND_ATTACH,
+  ROOM_EVENT_VOICE_LISTENING,
+  ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
+  ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
   ROOM_VOICE_ROSTER_FLAG_AVAILABLE,
   ROOM_DETACH_REASON_CREATOR,
   ROOM_END_REASON_EMPTY,
@@ -223,6 +226,41 @@ describe('room store voice roster', () => {
   });
 });
 
+// R91 (docs/95 D13, D14): the private mark follows the VoicePrivacy event.
+describe('room store voice privacy', () => {
+  beforeEach(() => useRoomStore.getState().reset());
+  const privacy = (voicePrivacyFlags: number) => ({ seq: 5, kind: ROOM_EVENT_VOICE_PRIVACY, voicePrivacyFlags }) as const;
+
+  it('is false until an event says private, and false again when one says not', () => {
+    const st = useRoomStore.getState();
+    st.replaceState(state({ caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA }));
+    expect(useRoomStore.getState().voicePrivate).toBe(false);
+    st.applyEvent(privacy(ROOM_VOICE_PRIVACY_FLAG_PRIVATE));
+    expect(useRoomStore.getState().voicePrivate).toBe(true);
+    // The snapshot (and its seq) is untouched: the event is out of sequence.
+    expect(useRoomStore.getState().snapshot?.seq).toBe(5);
+    st.applyEvent(privacy(0));
+    expect(useRoomStore.getState().voicePrivate).toBe(false);
+  });
+
+  it('a RoomState clears it until the event that follows says so again', () => {
+    const st = useRoomStore.getState();
+    st.replaceState(state({ caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA }));
+    st.applyEvent(privacy(ROOM_VOICE_PRIVACY_FLAG_PRIVATE));
+    st.replaceState(state({ caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA, seq: 9 }));
+    expect(useRoomStore.getState().voicePrivate).toBe(false);
+    st.applyEvent(privacy(ROOM_VOICE_PRIVACY_FLAG_PRIVATE));
+    expect(useRoomStore.getState().voicePrivate).toBe(true);
+    st.reset();
+    expect(useRoomStore.getState().voicePrivate).toBe(false);
+  });
+
+  it('applyRoomEvent leaves the snapshot alone', () => {
+    const s = state();
+    expect(applyRoomEvent(s, privacy(ROOM_VOICE_PRIVACY_FLAG_PRIVATE))).toBe(s);
+  });
+});
+
 // R89 (docs/93 D2–D4): the camera roster and the stream owners.
 describe('room store cameras', () => {
   const cameraRoster = (cameras: { participantId: number; broadcastId: string; live: boolean }[], owners: { broadcastId: string; participantId: number }[] = []) =>
@@ -291,5 +329,52 @@ describe('room store cameras', () => {
     expect(useRoomStore.getState().states).toBe(before + 2);
     useRoomStore.getState().reset();
     expect(useRoomStore.getState().states).toBe(before + 2);
+  });
+});
+
+// R91 CL11 (docs/95 OD15): who is in voice listen-only, from the
+// VoiceListening event.
+describe('room store voice listening', () => {
+  beforeEach(() => useRoomStore.getState().reset());
+  const listening = (voiceListening: number[]) => ({ seq: 5, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening }) as const;
+
+  it('is empty until an event names someone, and is replaced whole by the next', () => {
+    const st = useRoomStore.getState();
+    st.replaceState(state({ caps: ROOM_CAP_VOICE }));
+    expect(useRoomStore.getState().voiceListening).toEqual([]);
+    st.applyEvent(listening([2, 7]));
+    expect(useRoomStore.getState().voiceListening).toEqual([2, 7]);
+    // The snapshot (and its seq) is untouched: the event is out of sequence.
+    expect(useRoomStore.getState().snapshot?.seq).toBe(5);
+    st.applyEvent(listening([7]));
+    expect(useRoomStore.getState().voiceListening).toEqual([7]);
+    st.applyEvent(listening([]));
+    expect(useRoomStore.getState().voiceListening).toEqual([]);
+  });
+
+  // The relay sends the set after a RoomState only while someone is in it.
+  it('a RoomState clears it until an event that follows names someone again', () => {
+    const st = useRoomStore.getState();
+    st.replaceState(state({ caps: ROOM_CAP_VOICE }));
+    st.applyEvent(listening([2]));
+    st.replaceState(state({ caps: ROOM_CAP_VOICE, seq: 9 }));
+    expect(useRoomStore.getState().voiceListening).toEqual([]);
+    st.applyEvent(listening([2]));
+    expect(useRoomStore.getState().voiceListening).toEqual([2]);
+    st.reset();
+    expect(useRoomStore.getState().voiceListening).toEqual([]);
+  });
+
+  it('keeps the same empty array across RoomStates, so nothing re-renders for it', () => {
+    const st = useRoomStore.getState();
+    st.replaceState(state({ caps: ROOM_CAP_VOICE }));
+    const before = useRoomStore.getState().voiceListening;
+    st.replaceState(state({ caps: ROOM_CAP_VOICE, seq: 9 }));
+    expect(useRoomStore.getState().voiceListening).toBe(before);
+  });
+
+  it('applyRoomEvent leaves the snapshot alone', () => {
+    const s = state();
+    expect(applyRoomEvent(s, listening([2]))).toBe(s);
   });
 });

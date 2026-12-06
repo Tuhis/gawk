@@ -174,7 +174,9 @@ One const gauge per configured cap, from the same `config.Config` the
 registry is built from: `max_broadcasts`, `max_subscribers` (per broadcast),
 `max_total_subscribers`, `max_bandwidth_bytes` (bytes per second), `dvr_max_bytes`, `max_rooms`,
 `max_room_broadcasts`, `max_room_participants`, `conn_rate_limit`,
-`conn_burst_limit`. `0` means unlimited, as in the flags. No new knob, so
+`conn_burst_limit`. `0` means unlimited, as in the flags. With `-rooms`
+there are also `room_max_peeks` and `room_max_peeks_per_ip` (R91 CL9,
+docs/95 §5.9). No new knob, so
 nothing new to plumb through `registryOptions`.
 
 ### D8 — Dynamic room mints are counted
