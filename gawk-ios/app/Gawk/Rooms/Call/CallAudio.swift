@@ -21,6 +21,11 @@ enum CallAudioSession {
 /// to the core in blocks. Received voice is pulled from the core's mixer by
 /// a source node in the same engine, so the echo canceller hears it. Listen
 /// only never opens the microphone.
+/// The converter's input block runs synchronously inside `convert`.
+private final class Once: @unchecked Sendable {
+    var fed = false
+}
+
 final class CallAudio: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let watcher: RoomWatcher
@@ -94,16 +99,17 @@ final class CallAudio: @unchecked Sendable {
         let ratio = Self.voiceFormat.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 16)
         guard let out = AVAudioPCMBuffer(pcmFormat: Self.voiceFormat, frameCapacity: capacity) else { return }
-        var fed = false
+        let once = Once()
+        nonisolated(unsafe) let input = buffer
         var error: NSError?
         converter.convert(to: out, error: &error) { _, status in
-            if fed {
+            if once.fed {
                 status.pointee = .noDataNow
                 return nil
             }
-            fed = true
+            once.fed = true
             status.pointee = .haveData
-            return buffer
+            return input
         }
         guard error == nil, let data = out.floatChannelData?[0], out.frameLength > 0 else { return }
         let samples = Array(UnsafeBufferPointer(start: data, count: Int(out.frameLength)))

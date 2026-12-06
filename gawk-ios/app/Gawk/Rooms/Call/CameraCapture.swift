@@ -131,22 +131,23 @@ final class CameraCapture: NSObject, @unchecked Sendable, AVCaptureVideoDataOutp
         s.commitConfiguration()
         // Upright pixels, whatever way the phone is held (docs/93 D32).
         let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
-        let apply: @Sendable (CGFloat) -> Void = { [weak out] angle in
-            guard let connection = out?.connection(with: .video),
-                connection.isVideoRotationAngleSupported(angle)
-            else { return }
-            connection.videoRotationAngle = angle
-        }
-        apply(coordinator.videoRotationAngleForHorizonLevelCapture)
+        output = out
+        applyRotation(coordinator.videoRotationAngleForHorizonLevelCapture)
         rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) {
-            [queue] c, _ in
+            [weak self] c, _ in
             let angle = c.videoRotationAngleForHorizonLevelCapture
-            queue.async { apply(angle) }
+            self?.queue.async { [weak self] in self?.applyRotation(angle) }
         }
         self.coordinator = coordinator
         session = s
-        output = out
         s.startRunning()
+    }
+
+    /// On `queue`: the capture connection turns its frames upright.
+    private func applyRotation(_ angle: CGFloat) {
+        guard let connection = output?.connection(with: .video), connection.isVideoRotationAngleSupported(angle)
+        else { return }
+        connection.videoRotationAngle = angle
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {

@@ -376,7 +376,7 @@ struct JoinSheet: View {
                                 toggle(
                                     on: call.joinWithCamera, onImage: "video.fill", offImage: "video.slash.fill",
                                     label: call.joinWithCamera ? "Turn camera off" : "Turn camera on", id: "join.camera"
-                                ) { call.joinWithCamera.toggle() }
+                                ) { model.call.joinWithCamera.toggle() }
                             }
                         }
                     }
