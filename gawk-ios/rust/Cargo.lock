@@ -751,6 +751,7 @@ version = "1.11.0"
 dependencies = [
  "gawk-encode",
  "gawk-engine",
+ "gawk-wire",
  "tokio",
 ]
 

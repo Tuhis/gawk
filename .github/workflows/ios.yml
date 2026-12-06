@@ -42,6 +42,8 @@ on:
       - "gawk-broadcast-desktop/crates/audio/**"
       - "gawk-broadcast-desktop/vendor/**"
       - "gawk-server/wire/**"
+      - "gawk-mumble-bridge/cmd/gawk-fakemurmur/**"
+      - "gawk-mumble-bridge/internal/mumble/mumbletest/**"
       - "assets/icon/**"
       - "gawk-app/src/styles/global.css"
       - "gawk-broadcast-desktop/crates/ui/main.slint"
@@ -57,6 +59,8 @@ on:
       - "gawk-broadcast-desktop/crates/audio/**"
       - "gawk-broadcast-desktop/vendor/**"
       - "gawk-server/wire/**"
+      - "gawk-mumble-bridge/cmd/gawk-fakemurmur/**"
+      - "gawk-mumble-bridge/internal/mumble/mumbletest/**"
       - "assets/icon/**"
       - "gawk-app/src/styles/global.css"
       - "gawk-broadcast-desktop/crates/ui/main.slint"
@@ -316,12 +320,16 @@ jobs:
           go-version-file: gawk-server/go.mod
           cache-dependency-path: |
             gawk-server/go.sum
+            gawk-mumble-bridge/go.sum
 
+      # R91 (docs/95 D17): the call's voice runs through a real bridge in
+      # front of the bridge's fake murmur (no Docker on these runners).
       - name: Build the relay
         run: |
           bin="$RUNNER_TEMP/relay"
           mkdir -p "$bin"
           go -C ../../gawk-server build -o "$bin/" ./cmd/gawk-server ./cmd/gawk-devcert ./cmd/gawk-loadgen
+          go -C ../../gawk-mumble-bridge build -o "$bin/" ./cmd/gawk-mumble-bridge ./cmd/gawk-fakemurmur ./cmd/gawk-mumblesim
           "$bin/gawk-devcert" -out "$bin/cert"
 
       - name: Rust toolchain and crates
@@ -448,7 +456,10 @@ jobs:
             -publish-secret smoke -rooms -rooms-file ../scripts/static-rooms.json \
             -max-broadcasts 120 -max-room-broadcasts 10 -max-subscribers 40 \
             -max-total-subscribers 200 -conn-rate-limit 0 -broadcast-grace 60m \
-            -room-empty-grace 60m \
+            -room-empty-grace 60m -room-cameras \
+            -voice-bridge-addr 127.0.0.1:4444 -voice-bridge-public-url https://127.0.0.1:4443/voice \
+            -voice-bridge-psk gawkci-bridge-psk-0001 -voice-ticket-secret gawkci-ticket-secret-0001 \
+            -voice-bridge-ca-file "$bin/cert/cert.pem" \
             > "$RUNNER_TEMP/relay.log" 2>&1 &
           for i in $(seq 60); do curl -sf http://127.0.0.1:4498/healthz && break; sleep 1; done
 
@@ -471,6 +482,12 @@ jobs:
       # GAWK_UI_* variables (scripts/room-fixtures.sh says which is which).
       - name: Publish the room fixtures
         run: ../scripts/room-fixtures.sh https://127.0.0.1:4499 smoke "$RUNNER_TEMP/rooms" >> "$GITHUB_ENV"
+
+      # R91 (docs/95 D17): the call's rooms — voice with a native Mumble
+      # user speaking, and a camera — as GAWK_UI_CALL_* variables.
+      - name: Publish the call fixtures
+        if: matrix.device == 'iPhone'
+        run: ../scripts/call-fixtures.sh "$RUNNER_TEMP/relay" "$RUNNER_TEMP/relay/cert" "$RUNNER_TEMP/call" >> "$GITHUB_ENV"
 
       # The broadcast loop's first QUIC dial sometimes never reaches the
       # relay on a fresh runner (2026-10-04); the relay logs nothing for a
@@ -518,6 +535,8 @@ jobs:
           TEST_RUNNER_GAWK_UI_AWAY_ROOM="$GAWK_UI_AWAY_ROOM" \
           TEST_RUNNER_GAWK_UI_CREATOR_ROOM="$GAWK_UI_CREATOR_ROOM" \
           TEST_RUNNER_GAWK_UI_CREATOR_TOKEN="$GAWK_UI_CREATOR_TOKEN" \
+          TEST_RUNNER_GAWK_UI_CALL_ROOM="${GAWK_UI_CALL_ROOM:-}" \
+          TEST_RUNNER_GAWK_UI_CALL_STREAM_ROOM="${GAWK_UI_CALL_STREAM_ROOM:-}" \
           xcodebuild test-without-building -project Gawk.xcodeproj -scheme Gawk \
             -destination "id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/dd" \
             -collect-test-diagnostics never -resultBundlePath "$RUNNER_TEMP/results/tests.xcresult" \
@@ -529,6 +548,8 @@ jobs:
           cat "$RUNNER_TEMP/relay.log"
           echo "--- fixtures"
           tail -n 20 "$RUNNER_TEMP"/devpub.log "$RUNNER_TEMP"/rooms/*.log || true
+          echo "--- the call's bridge, murmur and fixtures"
+          tail -n 40 "$RUNNER_TEMP"/call/*.log || true
           echo "--- the fixtures after the tests"
           ../scripts/fixtures-streaming.sh https://127.0.0.1:4499 "$RUNNER_TEMP/relay/gawk-loadgen" \
             ${SMOKE_ID:+"$SMOKE_ID"} $(sed -n 's/^GAWK_DEVPUB_ID=//p' "$RUNNER_TEMP"/rooms/{P1,P2,P3,P4,P5,Keeper,Guest}.out) || true
@@ -556,5 +577,6 @@ jobs:
           path: |
             ${{ runner.temp }}/ui
             ${{ runner.temp }}/results
+            ${{ runner.temp }}/call
           retention-days: 7
           if-no-files-found: ignore
