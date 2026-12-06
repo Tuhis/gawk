@@ -308,9 +308,10 @@ Linux arrival-stamping model and its measured bias gate (R14 Decision 6:
 `AUDIOCLIENT_ACTIVATION_PARAMS{PROCESS_LOOPBACK, TargetProcessId,
 PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE}`. This is the
 Windows-only capability the whole milestone exists for. Two properties to
-note: the capture format is **ours to specify** (the mix is rendered into the
-requested format — 48 kHz / stereo / f32 directly, no resampler dependency),
-and capture follows the *process*, not an endpoint, so a headphone/speaker
+note: the capture format is **ours to specify** (48 kHz / stereo / f32, no
+resampler dependency of our own — but the engine still converts from the
+device rate, so mode 1 asks for `AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` like
+mode 2, with plain `LOOPBACK` as a logged fallback; F-15), and capture follows the *process*, not an endpoint, so a headphone/speaker
 switch should be a non-event (verify: V-3b). The open question the ROADMAP
 already flags — **does the process tree actually cover games that route audio
 through launcher/anti-cheat helpers outside their own tree?** — is V-3a, the
@@ -1345,6 +1346,26 @@ exists for. The library is now **vendored with five small patches**
   A marker constant in the patch is named by `gawk-engine`, so a workspace
   that resolves stock quinn-proto fails to compile. docs/75 F17's BBR
   figures predate it.
+- **F-15 (2026-12-06, field + probe)**: viewers of a process-loopback
+  broadcast heard the game clearly under a constant "fire" crackle.
+  Telemetry was clean (no clipping, 2 of 1,500 packets lost in 30 s), so a
+  listen-only probe decoded the Opus in memory: a waveform discontinuity
+  **every 480 samples (10 ms), at a fixed phase**, 10–70× the median
+  second difference in every second, quiet ones included. Opus and the
+  framer both work in 960-sample frames, so the 10 ms period is the WASAPI
+  packet. Mode 1 asked for 48 kHz without `AUTOCONVERTPCM` or
+  `SRC_DEFAULT_QUALITY`, and the broadcaster's output device ran at
+  44.1 kHz; switching the device to 48 kHz stopped the noise. Microsoft's
+  ApplicationLoopback sample passes `AUTOCONVERTPCM` on this path (its
+  February 2026 update moved it out of the `hnsPeriodicity` slot it had
+  been passed in) and names `SRC_DEFAULT_QUALITY` as the better
+  resampler. Fix: mode 1 initializes with
+  `LOOPBACK | AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` first, and a fresh
+  client with plain `LOOPBACK` only if Windows rejects that, logged. The
+  flag choice is `crates/audio/src/streamflags.rs`, portable so its tests
+  run on the Linux CI hosts; `wasapi.rs` asserts its constants at compile
+  time. On-hardware check: a 44.1 kHz output device, game-audio mode, no
+  10 ms click train in the probe.
 
 ## 12. References
 

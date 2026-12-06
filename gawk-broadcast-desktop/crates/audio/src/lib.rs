@@ -17,6 +17,7 @@ pub mod opusenc;
 pub mod pcm;
 pub mod pwgraph;
 pub mod registration;
+pub mod streamflags;
 
 #[cfg(target_os = "linux")]
 pub mod gstsrc;
