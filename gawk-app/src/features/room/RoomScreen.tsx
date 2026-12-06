@@ -148,15 +148,8 @@ import { useRoomScreenShare } from './screen/useRoomScreenShare';
 import { FaceMenu } from './stage/FaceMenu';
 import { PageDots, PhonePeoplePage, PhoneScreenTabs, PhoneSpeaker } from './stage/PhoneCall';
 import { usePageSwipe, usePhoneCall } from './stage/phonePages';
-import {
-  PHONE_SCREENS_GAP_PX,
-  ROW_CHIPS_PX,
-  phoneScreensLayout,
-  placeScreensRow,
-  rowMinHeight,
-  screensBoxHeight,
-  stepScreen,
-} from './stage/screensRow';
+import { PHONE_SCREENS_GAP_PX, phoneScreensLayout, stepScreen } from './stage/phoneScreens';
+import { labelBox, screenFacesPlan, sharerFaceBox } from './stage/screenFaces';
 import { SelfFace } from './stage/SelfFace';
 import { StagePeople } from './stage/StagePeople';
 import {
@@ -169,7 +162,10 @@ import {
   THUMB_WIDTH_PX,
   SELF_CHIP_CLEAR_PX,
   SELF_SIDE_PX,
+  COLUMN_GAP_PX,
+  COLUMN_TOP_PX,
   callBarLifted,
+  tileFacePx,
   columnCapacity,
   faceMenuHasParts,
   focusBubbleSize,
@@ -666,14 +662,15 @@ export function RoomView({
   }, []);
   const closeFaceMenu = useCallback(() => setFaceMenu(null), []);
   const faceMenuPerson = faceMenu ? (call.people.find((p) => p.key === faceMenu.key) ?? null) : null;
-  // R91 CL13 (docs/95 D8): beside several screens the people who are not
-  // sharing are a row of tiles under the screens (stage/screensRow.ts).
-  const facesRow = capable && !narrow && call.layout === 'all' && call.placement.column.length > 0;
+  // R91 CL13 as revised (docs/95 OD17, D8): with several screens all shown,
+  // Fit has the whole stage and the people who are not sharing are circles
+  // where the screens leave room (stage/screenFaces.ts).
+  const facesBeside = capable && !narrow && call.layout === 'all' && call.placement.column.length > 0;
   const rootSize = useElementSize(rootRef, capable);
-  // D27: Focus's bubbles grow a little with the window; the column that
-  // waits beside an empty stage keeps the base size. One size either way,
-  // whoever speaks (docs/95 D9).
-  const bubblePx = call.layout === 'focus' ? focusBubbleSize(rootSize.height) : BUBBLE_PX;
+  // D27: Focus's bubbles grow a little with the window, and so do the ones
+  // beside several screens; the column that waits beside an empty stage
+  // keeps the base size. One size either way, whoever speaks (docs/95 D9).
+  const bubblePx = call.layout === 'focus' || call.layout === 'all' ? focusBubbleSize(rootSize.height) : BUBBLE_PX;
   // docs/95 D9: everyone else on the stage. You are the corner circle.
   const othersOnStage = call.people.some((p) => !p.you);
   // Dragging the thumbnails to the left puts the faces on the right.
@@ -1307,11 +1304,6 @@ export function RoomView({
     (phone || (stageSize.width > 0 && (stageSize.width + aboveBox.width) / 2 + 8 > stageSize.width - SELF_SIDE_PX - selfFaceSize(false)));
   const selfLiftPx = stackReachesSelf && aboveBox ? Math.ceil(aboveBox.height) + 8 : 0;
   const selfBottomPx = bottomBandPx + SELF_CHIP_CLEAR_PX;
-  // CL13: the faces' row is at least as tall as your circle above the bar
-  // stands, and Fit lays the screens out in what is left above it. Neither
-  // follows the toast's lift, the speaker or the chrome: nothing moves.
-  const rowMinPx = facesRow ? rowMinHeight(stageSize.height, selfBottomPx + selfFaceSize(false)) : 0;
-  const fitHeight = facesRow ? screensBoxHeight(stageSize.height, rowMinPx) : stageSize.height;
 
   // Where the footer row's voice slot sits: centred, between the groups, or
   // on its own row above (voiceFooterFit, measured here).
@@ -1358,37 +1350,49 @@ export function RoomView({
   const aspectsKey = aspects.join(',');
   // D5 needs the previous result: kept in state and recomputed during render
   // when its inputs change (React's "information from previous renders").
-  const fitKey = fitOn ? `${aspectsKey}|${stageSize.width}|${fitHeight}` : '';
+  const fitKey = fitOn ? `${aspectsKey}|${stageSize.width}|${stageSize.height}` : '';
   const [fitState, setFitState] = useState<{ key: string; result: FitResult | null }>({ key: '', result: null });
   let fit = fitState.result;
   if (fitState.key !== fitKey) {
-    fit = fitOn ? fitLayout(aspects, stageSize.width, fitHeight, { previous: fitState.result }) : null;
+    fit = fitOn ? fitLayout(aspects, stageSize.width, stageSize.height, { previous: fitState.result }) : null;
     setFitState({ key: fitKey, result: fit });
   }
-  // CL13: the screens against the top edge and one box per tile of the row.
-  // Your circle's box, with its name chip and a little air, is what the
-  // row's last tile keeps its own name clear of.
-  const selfAir = 8;
-  const screensRow =
-    facesRow && fit
-      ? placeScreensRow(fit.rects, {
+  // CL13 (docs/95 OD17): where the circles of the people who are not sharing
+  // stand beside the screens Fit placed: in a band the screens leave free,
+  // else over the video on the Focus column's edge, off the screens' labels
+  // and their sharers' own faces. It follows neither the toast's lift, the
+  // speaker nor the chrome: nothing moves.
+  const chromeBottomPx = barLifted ? LIFTED_CHROME_BOTTOM.rem * rootFontPx() + LIFTED_CHROME_BOTTOM.px : 4 * rootFontPx();
+  const facesPlan =
+    facesBeside && fit
+      ? screenFacesPlan({
           width: stageSize.width,
           height: stageSize.height,
-          people: call.placement.column.length,
-          cellMinHeight: (barLifted ? LIFTED_CHROME_BOTTOM.rem * rootFontPx() + LIFTED_CHROME_BOTTOM.px : 4 * rootFontPx()) + ROW_CHIPS_PX,
+          screens: fit.rects,
+          bubble: bubblePx,
+          gap: COLUMN_GAP_PX,
+          topBand: COLUMN_TOP_PX,
+          bottomBand: bottomBandPx,
+          side: call.side,
           self: selfPerson
             ? {
-                x: stageSize.width - SELF_SIDE_PX - selfFaceSize(false) - selfAir,
+                x: stageSize.width - SELF_SIDE_PX - selfFaceSize(false),
                 y: stageSize.height - selfBottomPx - selfFaceSize(false),
-                w: selfFaceSize(false) + selfAir + SELF_SIDE_PX,
+                w: selfFaceSize(false),
                 h: selfFaceSize(false) + SELF_CHIP_CLEAR_PX,
               }
             : null,
+          sharers: fit.rects.flatMap((r, i) =>
+            call.placement.onStream.has(shown[i]?.attachment.broadcastId ?? '')
+              ? [sharerFaceBox(r, tileFacePx(r.w, r.h), stageSize.height, chromeBottomPx)]
+              : [],
+          ),
+          labels: fit.rects.map((r) => labelBox(r, COLUMN_TOP_PX)),
+          people: call.placement.column.length,
         })
       : null;
-  const fitRects = screensRow ? screensRow.screens : fit?.rects;
   const fitEdges = (i: number): TileEdges | undefined => {
-    const r = fitRects?.[i];
+    const r = fit?.rects[i];
     if (!r) return undefined;
     // docs/87 D10: the chrome bands (--chrome-top 4.5rem, --chrome-bottom
     // 4rem) and the label's own inset (0.6rem), in px at the root font size.
@@ -1396,7 +1400,7 @@ export function RoomView({
     const topBand = 4.5 * rem;
     // …and with the call bar lifted onto the band above the footer, the
     // bottom band reaches the bar's top.
-    const bottomBand = barLifted ? LIFTED_CHROME_BOTTOM.rem * rem + LIFTED_CHROME_BOTTOM.px : 4 * rem;
+    const bottomBand = chromeBottomPx;
     const inset = 0.6 * rem;
     const below = stageSize.height - (r.y + r.h);
     return {
@@ -1427,7 +1431,7 @@ export function RoomView({
               : variant === 'grid'
                 ? { top: Math.floor(i / cols) === 0, bottom: Math.floor(i / cols) === rows - 1 }
                 : undefined;
-          const box = effectiveMode === 'fit' ? fitRects?.[i] : phoneScreens ? phoneScreens.screen : undefined;
+          const box = effectiveMode === 'fit' ? fit?.rects[i] : phoneScreens ? phoneScreens.screen : undefined;
           if (own && own.preview && a.broadcastId === own.broadcastId) {
             return (
               <OwnPreviewTile
@@ -1677,8 +1681,8 @@ export function RoomView({
       {capable && !phone && (
         <StagePeople
           faces={call.placement.column}
-          shape={call.layout === 'tiles' || facesRow ? 'tiles' : 'bubbles'}
-          row={facesRow ? (screensRow?.cells ?? null) : undefined}
+          shape={call.layout === 'tiles' ? 'tiles' : 'bubbles'}
+          screens={facesBeside ? facesPlan : undefined}
           focus={call.layout === 'focus'}
           side={call.side}
           panel={sideOpen && !narrow}

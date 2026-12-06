@@ -77,6 +77,7 @@ A call is not a new object. It is a dynamic room with cameras and voice
 | OD14 | Someone on the Mumble server got into a call's channel before the lock | **They stay, and the people list shows them** (2026-12-06, after CL2 was built with a remove-and-recreate step). The bridge does not remove the channel. A proper way for Mumble users to join a call comes later. |
 | OD15 | What do the others see of someone who joined listening? | **That they are listening** (2026-12-06, after CL8): they hear you and have not turned a microphone on. A "Listening" mark on their face and "listening" under their name in the People panel, in place of the muted mark. Before this they looked muted, and people asked "can you hear me?". |
 | OD16 | The lobby and the after-call screen ("5 people are still there") both need to see who is in a room without joining it. The relay had no such peek; joining was the only way to get the roster. | **"Let's add support for such"** (2026-12-06). A peek: a session that is shown who is in a room and is not in it (D17, §5.9). This closes OD-B. |
+| OD17 | Several screens, all shown, on a desktop: where do the faces go? | **Fit over the whole stage, and the faces as circles** (2026-12-06, after CL13's first pass was seen): "we should use the 'fill' logic when more than one screen is being shared (and none is focused). That'd work best with circles." The row of tiles under the screens, built that morning from board S1, squeezed the screens and left black bands beside them (four 16:9 screens at 1280×800 were 494 px wide with 145 px free on either side). A phone keeps CL13's one screen with tabs and tiles below. |
 
 What changed after the boards were drawn, and is therefore not as the
 canvas shows it:
@@ -86,6 +87,9 @@ canvas shows it:
 - Deafen stays on the call bar (D10), where it is today, rather than
   moving under ⋮.
 - Chat and the mini window are not in this pass (§7, §9).
+- Several screens on a desktop are not as board S1 draws them, on purpose
+  (OD17): the screens have the whole stage and the faces are circles
+  beside them, not a row of tiles under them.
 - The lobby has no microphone and camera toggles on its preview, and no
   "By joining you accept the Terms of use" line (§12, CL9).
 - Your own circle does not read "You · Listening": it keeps the muted
@@ -105,7 +109,7 @@ canvas shows it:
 | D5 | **Starting a call is the route `#/call`.** It mounts the room view with a mint target; on the first room state the URL becomes `#/room/<code>` by `history.replaceState` (no remount, so the creator's session lives on) and the creator token is stashed as a room grant in session storage, so a reload of that tab is still the creator. | The broadcaster page already hosts a minted room without a route change. A reload must not turn the person who started the call into a guest who cannot end it. |
 | D6 | **In a room with cameras and voice, joining the room joins voice, listen-only.** One attempt per room join, after the first room state. If voice is unavailable the bar shows "Join voice", which now joins directly instead of opening the panel. | OD4. Listen-only never calls `getUserMedia` (docs/80), so there is no prompt. |
 | D7 | **Unmute from listening restarts the voice session with a microphone.** The call bar shows a green "Unmute" while listening; it leaves voice and joins again with capture, unmuted. If capture fails (refused, no device) the app joins listen-only again and shows one line above the bar. The last state is remembered on the device (`gawk:call-mic`); on the next join, `on` plus a browser permission already `granted` joins with the microphone at once. | Listen-only is fixed at the voice hello on the bridge, and no capture or encoder exists in that session, so there is nothing to upgrade in place. The restart costs a fraction of a second once per call. |
-| D8 | **The stage arranges itself in a room with cameras.** No stream: the others' faces as edge-to-edge tiles. One stream shown: Focus, faces as circles. Two or more: the person's choice between All screens (today's Fit for the screens, the people who are not sharing as a row of tiles under them, down to the stage's bottom edge) and One big (Focus), All by default; clicking a stream makes it big. On a phone held upright, two or more screens are one page: one screen at a time under the header, tabs to switch, the faces below. *Revised 2026-12-06 (CL13): the first pass put the faces in Fit's side gutter, and a phone kept its two pages.* The Grid · Fit · Focus segment is not rendered; the two-way segment is, only with two or more streams. | OD3, OD8. This is docs/93's layout model with the choice of mode taken away where there is nothing to choose. |
+| D8 | **The stage arranges itself in a room with cameras.** No stream: the others' faces as edge-to-edge tiles. One stream shown: Focus, faces as circles. Two or more: the person's choice between All screens (today's Fit over the whole stage, the people who are not sharing as circles where the screens leave room) and One big (Focus), All by default; clicking a stream makes it big. On a phone held upright, two or more screens are one page: one screen at a time under the header, tabs to switch, the faces below. *Revised twice on 2026-12-06. CL6 put the faces in Fit's side gutter and a phone kept its two pages. CL13 first made the faces a row of tiles under the screens, as board S1 draws; the owner withdrew that the same day (OD17): the row squeezed the screens and left black bands beside them.* The Grid · Fit · Focus segment is not rendered; the two-way segment is, only with two or more streams. | OD3, OD8, OD17. This is docs/93's layout model with the choice of mode taken away where there is nothing to choose. |
 | D9 | **You are never in the tiles, the column or on your own stream tile; you are one circle in the bottom-right corner**, above the call bar, with your name chip reading "You" and your microphone state. **No face is drawn larger for speaking** in any layout; the speaker's outline and name turn green. *Revises docs/93 D27*: the speaker sizes (15 % of the stage, 136–184 px) are gone and every Focus circle uses the bubble size. | OD5, OD6. One place to check how you look and whether you are muted. A column that reflows every time the speaker changes moves faces over whatever is being read. |
 | D10 | **The call bar**: Unmute or the microphone toggle with its settings arrow, Camera with its arrow, Share screen with its arrow, Deafen, then Leave. It fades with the rest of the chrome (OD7). *Revises docs/93 D17*, which had no Leave and never faded. The footer's own Leave is not rendered in a room with cameras. | OD10, OD11. With your microphone mark on your own circle, the bar is no longer the only sign that the microphone is live. |
 | D11 | **"Share from the desktop app" opens the desktop link and stays in the call.** It does not hop to `#/broadcast`. | The hop unmounts the room view and ends voice and the camera (docs/93 D18's reason). The desktop app joins the room with the link's own room and name. |
@@ -354,39 +358,48 @@ Where the code is more exact than the paragraph above:
   shown streams, else the stored call choice (`gawk:call-screens`, `all`
   or `one`).
 
-**Several screens (CL13, revised 2026-12-06; canvas boards S1 and S3).**
-The first pass reused Fit's 170 px side gutter for the faces. They are now
-a row of tiles under the screens, as the canvas draws it. The geometry is
-`stage/screensRow.ts`, a pure function of the stage's size, the screens'
-shapes and how many people there are:
+**Several screens (CL13, as revised 2026-12-06 by OD17).** The first pass
+reused Fit's 170 px side gutter for the faces. CL13 then built board S1: a
+band under the screens with the faces as a row of tiles. The owner
+withdrew it the same day: the band took a third of the stage from the
+screens and left black bands beside them. What is built now:
 
-- The faces' band is at least as tall as your own circle above the call
-  bar stands, plus 8 px (200 px with the bar in the footer, 240 px with it
-  lifted), and never more than 45 % of the stage. Your circle therefore
-  covers no screen.
-- Fit lays the screens out in what is left above the band, each at its own
-  shape, and the block is moved up against the stage's top edge.
-- The band takes everything from 2 px under the screens to the stage's
-  bottom edge, the full width. Where the screens are limited by the width
-  (two 16:9 screens at 1280×800) it is taller than the least: 439 px
-  there, as on board S1.
-- The tiles fill the band with 2 px gaps and no radius. One row, or more
-  rows where that shows each face larger (judged by the 4:3 picture a tile
-  holds) and every row is at least the bottom chrome band plus 72 px tall,
-  so a name above the bar and a Listening tag both fit. A shorter last
-  row's tiles are wider: no cell is empty.
-- A tile is at least 200 px wide. With more people than that allows, the
-  last place is "+N", which opens the People panel; a speaker behind it
-  takes the last visible tile's place, as in the circle column.
-- The tile under your circle keeps its name and "+N" out from under it,
-  and its Listening tag moves to the left corner where the circle reaches
-  the right one. A bottom-row tile's name sits above the bar and the
-  footer, and its initial in the middle of what is above that band.
-- None of this reads who is speaking or whether the controls show: a
-  speaker gets the outline and the green name, and the fade moves nothing.
-- A sharer's face stays on their own screen. "Move faces below the
-  screens" (it read "Move faces to the side") puts the sharers in the row
-  with a screen icon.
+- Fit lays the screens out over the whole stage. Nothing is reserved
+  under or beside them.
+- The people who are not sharing are circles, the same ones as beside one
+  big screen: the same size (it grows a little with the stage), the same
+  drag, the same remembered spots, "+N" and speaker promotion, and
+  "Back to the column".
+- Where the circles nobody dragged stand is `stage/screenFaces.ts`, a pure
+  function of the stage, the screens' boxes, your own circle and the two
+  chrome bands. Fit centres its block, so the stage's spare room is two
+  equal bands. In order:
+  1. **Beside the screens**: a band at least the circle plus 24 px wide
+     holds a column, centred in the band and between the header and the
+     bar (two 16:9 screens at 1280×800 are stacked, 709 px wide, with
+     285 px on either side). The band is the left one, or the right one
+     where the faces are kept on the right; there the column ends above
+     your own circle.
+  2. **Above the screens**, under the header: a row from the left (two
+     16:9 screens at 1920×1080 are side by side with 270 px above and
+     under).
+  3. **Under the screens**, above the bar and the footer: a row from the
+     left, short of your own circle.
+  4. **Over the video**, where the screens leave no band: the Focus
+     column's own edge. The stretches of that edge no screen reaches (a
+     corner beside a screen that is shorter than its neighbours) are
+     taken first. Over video the circles keep off each sharer's own face
+     and, while everyone still has a place, off the screens' label chips;
+     the labels fade with the controls, so they are given up before
+     anyone goes behind "+N".
+- No circle is placed on your own circle, under the bar or in the header.
+- None of this reads who is speaking or whether the controls show.
+- With nobody beside the screens (everyone on the stage is sharing) there
+  is only Fit: the screens, each with its sharer's face on it, and your
+  circle.
+- "Move faces to the side" is the menu entry again (CL13's first pass
+  renamed it): it takes the sharers' faces off their screens and puts
+  them with the other circles, with a screen icon.
 
 A phone held upright with two or more screens shown (board S3): the
 focused screen is a box under the header at its own shape, at most 40 % of
@@ -693,9 +706,7 @@ The words are in `lobby/lobbyCopy.ts`, pinned by its test.
 - **The mini window** (Document Picture-in-Picture).
 - **Microphone and camera toggles in the lobby**, and a camera preview
   there (§12, CL9).
-- **Faces as tiles in the spare room beside several screens** (the black
-  bands left and right of screens that are limited by the height). The
-  faces are the row under the screens (D8, CL13).
+- **Faces as tiles beside several screens.** They are circles (OD17).
 - **Dragging your own circle.**
 - **The desktop broadcasters and the iOS app** starting or joining a call
   as a call. Their parser knows the two new event kinds and their room
@@ -754,7 +765,7 @@ The words are in `lobby/lobbyCopy.ts`, pinned by its test.
 | **CL10** | e2e on a real relay: start a call, a second browser joins by the link, both in voice listening, Unmute, a camera, a shared screen; `docs/gotchas.md`, `docs/self-hosting.md`, `docs/44` and `docs/93` notes | `e2e/calls.mjs` passes on one relay with a bridge and murmur; no `getUserMedia` before Unmute (counted in the page); geometry: the others' tiles reach the stage edges and your circle is in the corner; the docs carry the revisions named in D2, D9 and D10 |
 | **CL11** | The Listening mark others see (OD15, D16): `listenOnly` on the link's Joined; `RoomEventVoiceListening` in Go, TS and Rust; the relay's set; the app's tile tag, circle icon and People row | Done 2026-12-06 (§5.8). The bridge's Joined says `listenOnly` for a listen-only hello and for no other, muted or deafened included; golden vectors byte-identical in the three copies, a parser without the kind skips it, and a zero, repeated or descending ID, a count over the cap and a trailing byte are refused; the `gawk-ios` commit; the set names a participant only once their session joined listen-only, is pushed only on a change, and loses a participant when a newer session of theirs registers, when their session leaves and when their room session ends; it follows a `RoomState` only while not empty, behind the roster and the privacy and before the camera roster, at the state's seq; a participant without the voice capability never gets it; a room where nobody listens never sends the kind; a bridge that never sets the field marks nobody; a proxied participant gets it; in the app a RoomState clears the set, a listening person's tile says "Listening" and has no muted icon, a circle carries the labelled icon, the People row says "listening", a native Mumble user is never marked, your own circle is unchanged, and the mark goes when the set no longer names them |
 | **CL12** | App: a QR code of the call link on the invite card. A first-party encoder (`lib/qr.ts`: byte mode, level M, versions 1 to 40, Reed–Solomon, the eight masks and their penalty score) and an SVG component (`ui/QrCode.tsx`) | Done 2026-12-06 (§12). For 22 texts over versions 1 to 11, 14, 21, 27, 32 and 40 the whole symbol equals an independent encoder's with the mask forced the same, for all eight masks on five of them, and the mask it picks itself is the reference's; the byte capacity of versions 1 to 10 is the standard's and a text one byte over takes the next version, for every version; a text past version 40, or past the given largest version, gives null; the component draws one path inside a four-module quiet zone, black on white whatever the theme, every module a whole number of pixels, with `role="img"` and the name "QR code for the call link", and draws nothing for a text past version 10; on the card the code holds exactly the string Copy link writes to the clipboard, on the default relay and with `?relay=`; at phone width the card has no code |
-| **CL13** | App: with several screens, the faces are a row of tiles under them (D8, §5.5), and a phone's one-screen-at-a-time page. `stage/screensRow.ts` and its use in the room view | Done 2026-12-06 (§12). For two, three and four 16:9 screens, two of different shapes and three of mixed shapes, with 1 to 8 people, at 1280×800, 1920×1080, 900×700 and 940×800: every screen is on the stage at its own shape, none overlaps another, the block touches the top edge; the band starts 2 px under the screens, is the stage's width, ends at its bottom edge and is at least the least height; your circle is inside the band and over no screen; every row of tiles runs edge to edge with 2 px gaps and no tile is under 200 px wide; a place is given up to "+N" only where another tile would not fit. Board S1's numbers at 1280×800 (screens 639×359, three tiles 425 px wide and 439 px tall). In the room view: the boxes at 1280×800, no gutter, your circle not in the row, nothing moves when someone speaks or the controls fade, the Listening tag and an initial for a camera that is off, the row goes with One big and returns with All screens. On a phone at 390×844: one tile in a 390×219 box under the header, a tab per screen, a tab and a swipe change the screen, the faces under the tabs with "+N", one screen and a phone on its side unchanged. A room without cameras is unchanged (its tests untouched) |
+| **CL13** | App: several screens all shown. Fit over the whole stage with the faces as circles where the screens leave room (`stage/screenFaces.ts`, OD17), and a phone's one-screen-at-a-time page (`stage/phoneScreens.ts`). *Revised 2026-12-06: the row of tiles under the screens was built and withdrawn the same day* | Done 2026-12-06 (§12). For two, three and four 16:9 screens, two of different shapes and three of mixed shapes, with 1 to 8 people, at 1280×800, 1920×1080, 900×700 and 940×800: every circle is on the stage between the header's band and the bar's, off your own circle and off every other; where the stage has a band it covers no screen; over video it is off every sharer's face and label while everyone has a place. Two screens at 1280×800 give a column centred in the left band, and in the right band above your circle when the faces are kept right; screens with room above give a row under the header; with room only under them, a row short of your circle; four screens at 1920×1080 give the Focus column's edge with every label and sharer's face kept off; three screens at 1920×1080 fill the free corners first; a crowded stage gives up labels before a place. In the room view at 1280×800: the screens reach the top and bottom edges, no gutter, the faces are draggable bubbles in the band, your circle is not among them, nothing moves when someone speaks or the controls fade, a dragged circle is remembered and "Back to the column" returns it, everyone sharing leaves no other circle, "+N" and speaker promotion follow the plan's places. On a phone at 390×844: one tile in a 390×219 box under the header, a tab per screen, a tab and a swipe change the screen, the faces under the tabs with "+N", one screen and a phone on its side unchanged. A room without cameras is unchanged (its tests untouched) |
 
 Order: CL1 and CL2 are independent. CL3 needs both. CL4 needs CL1. CL5
 needs CL3 for the notice only. CL6 to CL8 need nothing from the relay. CL11 needs CL3's event path and
@@ -930,45 +941,57 @@ How the encoder was checked, with tools installed outside the project:
 Not checked: a real phone's camera pointed at a real monitor, a link
 with `&certHash=` pins on screen, Firefox and Safari.
 
-**CL13 (2026-12-06)**, several screens with the faces in a row under
-them (§5.5), where it differs from the canvas:
+**CL13 (2026-12-06, as revised the same day by OD17)**, several screens
+all shown (§5.5). The first pass, a row of tiles under the screens as
+board S1 draws, was committed in 5fc66940 and withdrawn: its geometry
+(`stage/screensRow.ts`) and stylesheet rules are gone, and the phone's
+part moved to `stage/phoneScreens.ts`. Where what is built differs from
+the canvas or from what one would expect:
 
+- **A desktop is not board S1** (OD17): Fit over the whole stage, the
+  faces as circles.
+- **Where the circles are changes with the window.** Two 16:9 screens are
+  stacked at 1280×800 (a column on the left) and side by side at
+  1920×1080 (a row above them): Fit picks whichever shows more video, and
+  the circles follow the band that leaves.
+- **With no band the circles are over video.** Four 16:9 screens fill
+  1920×1080 exactly, and nearly fill 1280×800: the circles stand on the
+  left edge between each left-hand screen's label and its sharer's face.
+  They can be dragged anywhere.
+- **A sharer's face that was dragged is not kept off**: the plan knows
+  where a sharer's face starts (the bottom left of the screen), not where
+  it was moved to.
+- **The dragged spots are shared with one big screen**: a face dragged in
+  one layout is where it was left in the other, by the same fractions of
+  the stage.
+- **The circles' size** is the one-big size (84 to 112 px with the
+  stage's height); the gutter's was a fixed 84 px.
 - **A sharer's face is in the bottom left of their screen**, where
-  docs/93 put it and where it can be dragged from. Board S1 draws it
-  bottom right.
-- **Screens that are limited by the height have black bands beside
-  them**: four 16:9 screens at 1280×800 are 494 px wide each, with 145 px
-  free on either side. The board shows two screens only, which fill the
-  width. The faces do not use those bands (§7).
-- **Three screens** are laid out as Fit does: one large and two stacked
-  beside it, the large one centred on their height.
-- **A name in the bottom row is where the stack above the bar is** (a
-  toast, the listening line), as in the faces grid with no screen. A
-  tile's name in the middle of the stage is covered while the line shows.
-- **"+N" is its own tile**, on a desktop and on a phone. Board S3 draws it
-  as a tag on the last person's tile.
-- **The tabs carry the stream's label** ("bob"), as its tile does, not
-  "Bob's screen".
-- **A phone has no fullscreen button on the screen**: double tap and ⋮
-  have it, as before.
-- **One screen on a phone keeps its two pages** (docs/93 CM6), so the
-  phone's layout changes when a second screen arrives. No board draws one
-  screen on a phone.
-- **The menu entry reads "Move faces below the screens".**
+  docs/93 put it. Board S1 draws it bottom right.
+- **A phone**: "+N" is its own tile where board S3 draws a tag; the tabs
+  carry the stream's label ("bob"), as its tile does; there is no
+  fullscreen button on the screen (double tap and ⋮ have it); and one
+  screen on a phone keeps its two pages (docs/93 CM6), so the phone's
+  layout changes when a second screen arrives.
 - **`GUTTER_PX` stays** for the column that waits beside a stage with
   streams and none shown; nothing reserves a gutter beside screens.
 
 Checked in headless Chromium against a real relay, bridge and murmur 1.6
-(observer mode) with seven people: two screens and four people at
+(observer mode) with up to seven people: everyone sharing (two of two,
+four of four) at 1280×800 and 1920×1080; two screens and four people at
 1280×800, 1920×1080, 1000×700 and beside the People panel; three screens
-and three people; four screens and two people, and with the sharers
-docked (six tiles); controls shown and faded; a phone at 390×844 and
-360×640. Measured there: the row starts 2 px under the screens, reaches
-the bottom edge and both sides, your circle covers no screen, no name or
-tag is under your circle, the bar or the footer's controls, and no box
-moves when the controls fade or while someone speaks. Not checked:
-Firefox, Safari, a real phone, a swipe by touch, screens that are not
-16:9 (unit tests only), more than seven people (unit tests only).
+and three people; four screens and two people at 1280×800, 1920×1080 and
+900×700, and with the sharers docked; controls shown and faded; a phone
+at 390×844. Measured there: the screens reach both sides or the top and
+bottom of the stage, no circle is on another, on your own, on a sharer's
+face, under the bar, the footer's controls or the header's chips, no
+circle is over video where the stage has a band, and no box moves when
+the controls fade. At 900×700 with four screens the two circles stand on
+the left-hand screens' labels, and docked at 1280×800 one of five does:
+the give-up §5.5 describes. Not checked: Firefox, Safari, a real phone,
+a swipe by touch, screens that are not 16:9 (unit tests only; the
+headless screen source is 16:9), more than seven people (unit tests
+only), the faces kept on the right in a browser.
 
 **CL9 (2026-12-06)**, looking at a room, the lobby and the after-call
 screen, where the code differs from the canvas or from what one would

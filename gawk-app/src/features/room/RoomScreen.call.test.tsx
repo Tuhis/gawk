@@ -263,6 +263,9 @@ import { STREAMS, VOICE_ROSTER, callState, cameraRoster, faceKeys, faceOf, stubM
 import {
   BAR_MARGIN_PX,
   BUBBLE_PX,
+  COLUMN_GAP_PX,
+  COLUMN_TOP_PX,
+  LIFTED_CHROME_BOTTOM,
   NARROWEST_PHONE_PX,
   PHONE_BAR_MAX_CONTROLS,
   PHONE_TILE_HEIGHT_PX,
@@ -270,7 +273,6 @@ import {
   phoneBarWidthPx,
   tileFaceCss,
 } from './stage/stagePeople';
-import { ROW_TILE_MIN_PX } from './stage/screensRow';
 import { NARROW_QUERY } from '../../lib/useMediaMatch';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -491,60 +493,57 @@ describe('§5.5 row 2: streams, Focus', () => {
   });
 });
 
-// R91 CL13 (docs/95 D8, §5.5; canvas board S1): with several screens the
-// people who are not sharing are a row of tiles under the screens, from edge
-// to edge and down to the bottom of the stage.
-describe('several screens: the faces are a row of tiles under them (CL13)', () => {
+// R91 CL13 as revised 2026-12-06 (docs/95 OD17, D8, §5.5): with several
+// screens all shown, Fit has the whole stage and the people who are not
+// sharing are circles where the screens leave room.
+describe('several screens: Fit over the whole stage, the faces as circles beside them (CL13)', () => {
   const px = (v: string) => parseFloat(v);
   const boxOf = (el: HTMLElement) => ({ x: px(el.style.left), y: px(el.style.top), w: px(el.style.width), h: px(el.style.height) });
   const screensBoxes = () => tiles().map(boxOf);
-  const cells = () => within(people()).getAllByTestId('face-drag');
+  const circles = () => within(people()).getAllByTestId('face-drag');
+  const hit = (a: ReturnType<typeof boxOf>, b: ReturnType<typeof boxOf>) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   const at1280 = () => {
     vi.stubGlobal('innerWidth', 1280);
     vi.stubGlobal('innerHeight', 800);
   };
 
-  it('1280×800: the screens keep the top, the row takes the rest to the bottom edge, with no gutter and no dead band', async () => {
+  const TWO = { attachments: STREAMS.slice(0, 2) };
+
+  it('1280×800: the screens are what Fit makes of the whole stage, and the circles stand in the band beside them', async () => {
     at1280();
-    await join({ mode: 'fit' });
+    await join({ mode: 'fit', state: TWO });
     const boxes = screensBoxes();
-    expect(boxes).toHaveLength(3);
-    expect(Math.min(...boxes.map((b) => b.y))).toBe(0);
-    const screensBottom = Math.max(...boxes.map((b) => b.y + b.h));
-    // Aino and Vera: two tiles, the full width, 2 px apart.
-    expect(columnKeys()).toEqual(['p1', 'm20']);
-    const row = cells().map(boxOf);
-    expect(row.map((c) => [c.x, c.w])).toEqual([
-      [0, 639],
-      [641, 639],
-    ]);
-    for (const c of row) {
-      expect(c.y + c.h).toBe(800);
-      expect(c.y - screensBottom).toBeGreaterThan(1.4);
-      expect(c.y - screensBottom).toBeLessThan(2.6);
+    expect(boxes).toHaveLength(2);
+    // The whole height: nothing is reserved under or beside the screens.
+    expect(Math.min(...boxes.map((b) => b.y))).toBeCloseTo(0, 3);
+    expect(Math.max(...boxes.map((b) => b.y + b.h))).toBeCloseTo(800, 3);
+    expect(tileOf(1).parentElement!.dataset.gutter).toBeUndefined();
+    // Aino, Elli (her screen is not in this room) and Vera: circles, as
+    // beside one big screen.
+    expect(people().dataset.shape).toBe('bubbles');
+    expect(people().dataset.free).toBe('true');
+    expect(columnKeys()).toEqual(['p1', 'p5', 'm20']);
+    expect(within(people()).getAllByTestId('face').every((f) => f.dataset.kind === 'bubble')).toBe(true);
+    const left = Math.min(...boxes.map((b) => b.x));
+    expect(left).toBeGreaterThan(BUBBLE_PX + 24);
+    for (const c of circles().map(boxOf)) {
+      expect(c.w).toBe(BUBBLE_PX);
+      expect(c.x).toBeCloseTo((left - BUBBLE_PX) / 2, 3);
+      expect(boxes.some((b) => hit(b, c))).toBe(false);
     }
-    // Their names step above the call bar; no screen's chrome is pushed up.
-    expect(within(people()).getAllByTestId('face').every((f) => f.dataset.edgeBottom === 'true')).toBe(true);
-    expect(tiles().every((t) => t.dataset.edgeBottom !== 'true')).toBe(true);
   });
 
-  it('your circle stays in the corner, over the last tile and no screen, and is not in the row', async () => {
+  it('your circle stays in the corner and is not among them', async () => {
     at1280();
     await join({ mode: 'fit' });
     expect(faceKeys(self())).toEqual(['p4']);
     expect(columnKeys()).not.toContain('p4');
-    const last = cells().at(-1)!;
-    expect(last.style.getPropertyValue('--self-cut')).toBe('108px');
-    expect(cells()[0].style.getPropertyValue('--self-cut')).toBe('0px');
-    // The row is at least as tall as the circle above the lifted bar stands.
-    const bottom = px(self().style.getPropertyValue('--self-bottom'));
-    expect(boxOf(last).h).toBeGreaterThanOrEqual(bottom + BUBBLE_PX + 8);
   });
 
   it('nothing moves when someone speaks or when the controls fade', async () => {
     at1280();
     await join({ mode: 'fit' });
-    const all = () => JSON.stringify([screensBoxes(), cells().map(boxOf), self().style.cssText]);
+    const all = () => JSON.stringify([screensBoxes(), circles().map(boxOf), self().style.cssText]);
     const before = all();
     hears([11, 13]);
     expect(faceOf('p1')!.dataset.speaking).toBe('true');
@@ -558,25 +557,41 @@ describe('several screens: the faces are a row of tiles under them (CL13)', () =
     expect(people().dataset.chrome).toBeUndefined();
   });
 
-  it('someone listening is tagged in the row; a camera that is off is an initial; a camera plays', async () => {
-    const room = await join({ mode: 'fit', cameras: [[1, 2, 5]] });
-    act(() => room.cbs.onEvent({ seq: 4, kind: ROOM_EVENT_VOICE_LISTENING, voiceListening: [1] }));
-    expect(within(faceOf('p1')!).getByTestId('face-listening').textContent).toBe('Listening');
-    expect(faceOf('p1')!.dataset.video).toBe('true');
-    expect(faceOf('m20')!.dataset.video).toBe('false');
-    expect(faceOf('m20')!.textContent).toContain('V');
+  it('a circle is dragged and remembered as beside one big screen, and "Back to the column" returns it', async () => {
+    at1280();
+    await join({ mode: 'fit' });
+    const home = boxOf(faceOf('p1')!.parentElement!);
+    fireEvent.pointerDown(faceOf('p1')!.parentElement!, { button: 0, pointerId: 1, clientX: home.x + 10, clientY: home.y + 10 });
+    fireEvent.pointerMove(faceOf('p1')!.parentElement!, { pointerId: 1, clientX: 700, clientY: 400 });
+    fireEvent.pointerUp(faceOf('p1')!.parentElement!, { pointerId: 1, clientX: 700, clientY: 400 });
+    expect(localStorage.getItem('gawk:room-face-spots')).not.toBeNull();
+    expect(boxOf(faceOf('p1')!.parentElement!).x).not.toBeCloseTo(home.x, 0);
+    fireEvent.click(within(menuOf('p1')).getByRole('menuitem', { name: 'Back to the column' }));
+    expect(localStorage.getItem('gawk:room-face-spots')).toBeNull();
   });
 
-  it('the row goes when one screen is made big, and comes back with all screens', async () => {
+  it('everyone on the stage is sharing: the screens edge to edge, each with its sharer’s face, and no other circle', async () => {
+    at1280();
+    // Nobody in voice; only the sharers have cameras.
+    await join({ mode: 'fit', state: TWO, voice: false, cameras: [[2]] });
+    expect(screen.queryByTestId('stage-people')).toBeNull();
+    expect(faceKeys(tileOf(1))).toEqual(['p2']);
+    const boxes = screensBoxes();
+    expect(Math.min(...boxes.map((b) => b.y))).toBeCloseTo(0, 3);
+    expect(Math.max(...boxes.map((b) => b.y + b.h))).toBeCloseTo(800, 3);
+    expect(faceKeys(self())).toEqual(['p4']);
+  });
+
+  it('the circles stay circles when one screen is made big, and when all are shown again', async () => {
     await join({ mode: 'fit' });
     fireEvent.click(tileOf(2));
     expect(people().dataset.shape).toBe('bubbles');
-    expect(people().dataset.row).toBeUndefined();
     expect(faceOf('p1')!.dataset.kind).toBe('bubble');
     expect(tileOf(2).style.top).toBe('');
     screens(ALL_SCREENS_LABEL);
-    expect(people().dataset.row).toBe('true');
-    expect(faceOf('p1')!.dataset.kind).toBe('tile');
+    expect(people().dataset.shape).toBe('bubbles');
+    expect(faceOf('p1')!.dataset.kind).toBe('bubble');
+    expect(tileOf(2).style.top).not.toBe('');
   });
 });
 
@@ -584,12 +599,12 @@ describe('§5.5 row 3: streams, Grid and Fit', () => {
   // docs/95 D8: a room with cameras has one "all screens" layout, drawn as
   // Fit. Grid is not reachable there.
   {
-    // R91 CL13: was "everyone else is in a gutter that covers no stream".
-    it('all screens: each streamer’s face sits on their own tile, and everyone else is a row of tiles under the screens', async () => {
+    // R91 CL13 (docs/95 OD17): was "everyone else is in a gutter that
+    // covers no stream".
+    it('all screens: each streamer’s face sits on their own tile, and everyone else is a circle beside the screens', async () => {
       await join({ mode: 'fit' });
-      expect(people().dataset.shape).toBe('tiles');
-      expect(people().dataset.row).toBe('true');
-      expect(within(people()).getAllByTestId('face').every((f) => f.dataset.kind === 'tile')).toBe(true);
+      expect(people().dataset.shape).toBe('bubbles');
+      expect(within(people()).getAllByTestId('face').every((f) => f.dataset.kind === 'bubble')).toBe(true);
       expect(screen.getByTestId('room-footer').parentElement!.dataset.mode).toBe('fit');
       expect(columnKeys()).toEqual(['p1', 'm20']);
       expect(faceKeys(tileOf(1))).toEqual(['p2']);
@@ -606,7 +621,7 @@ describe('§5.5 row 3: streams, Grid and Fit', () => {
     });
   }
 
-  it('there is no row when nobody on the stage is not streaming', async () => {
+  it('there are no circles beside the screens when nobody on the stage is not streaming', async () => {
     // Nobody in voice; only the streamers have cameras. Otso is watching.
     await join({ mode: 'grid', voice: false, cameras: [[2, 5]] });
     expect(tileOf(1).parentElement!.dataset.gutter).toBeUndefined();
@@ -626,9 +641,11 @@ describe('§5.5 row 3: streams, Grid and Fit', () => {
     expect(tileOf(1).dataset.speaking).toBeUndefined();
   });
 
-  it('docked (OD4): one switch moves every streamer’s face to the row with a screen icon, remembered per device', async () => {
+  it('docked (OD4): one switch moves every streamer’s face to the others’ circles with a screen icon, remembered per device', async () => {
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('innerHeight', 800);
     await join({ mode: 'grid' });
-    fireEvent.click(within(menuOf('p2')).getByRole('menuitem', { name: 'Move faces below the screens' }));
+    fireEvent.click(within(menuOf('p2')).getByRole('menuitem', { name: 'Move faces to the side' }));
     expect(screen.queryAllByTestId('tile-face')).toHaveLength(0);
     expect(columnKeys()).toEqual(['p1', 'p2', 'p5', 'm20']);
     expect(within(faceOf('p2')!).getByLabelText('Streaming')).toBeTruthy();
@@ -729,14 +746,14 @@ describe('§5.5 rules', () => {
   });
 
   describe('overflow', () => {
-    // R91 CL13: the row under the screens holds what the stage's width has
-    // room for (it was the gutter's height). Room for two tiles in a band
-    // with no height for a second row: one person and "+N".
+    // R91 CL13 (docs/95 OD17): three stacked screens leave a band on either
+    // side, and the column in it has the height between the header and the
+    // lifted bar: room for two circles here, one person and "+N".
     const slim = () => {
-      vi.stubGlobal('innerWidth', 2 * ROW_TILE_MIN_PX + 40);
-      vi.stubGlobal('innerHeight', 520);
+      vi.stubGlobal('innerWidth', 500);
+      vi.stubGlobal('innerHeight', COLUMN_TOP_PX + LIFTED_CHROME_BOTTOM.rem * 16 + LIFTED_CHROME_BOTTOM.px + 2 * BUBBLE_PX + COLUMN_GAP_PX + 12);
     };
-    // Otso joins voice too, so three people are in the row: Aino, Otso
+    // Otso joins voice too, so three people are beside the screens: Aino, Otso
     // and Vera. You are not one of them, and "+N" never counts you (docs/95
     // D9).
     const withOtso = (room: Awaited<ReturnType<typeof join>>) =>
@@ -748,14 +765,14 @@ describe('§5.5 rules', () => {
         }),
       );
 
-    it('the row shows who fits the stage’s width; the rest collapse into "+N", which opens the People panel', async () => {
+    it('the column shows who fits its band; the rest collapse into "+N", which opens the People panel', async () => {
       slim();
       withOtso(await join({ mode: 'grid' }));
       expect(columnKeys()).toEqual(['p1']);
       const more = screen.getByTestId('face-more');
       expect(more.textContent).toBe('+2');
       expect(more.getAttribute('aria-label')).toBe('2 more people: open People');
-      expect(more.dataset.kind).toBe('tile');
+      expect(more.dataset.kind).toBe('bubble');
       expect(screen.queryByTestId('room-panel-wrap')).toBeNull();
       fireEvent.click(more);
       expect(screen.getByTestId('room-panel-wrap')).toBeTruthy();
@@ -772,8 +789,8 @@ describe('§5.5 rules', () => {
       expect(liveFaces()).not.toContain('CAM001');
     });
 
-    it('everyone shows when the stage is wide enough', async () => {
-      vi.stubGlobal('innerWidth', 2000);
+    it('everyone shows when the stage is tall enough', async () => {
+      vi.stubGlobal('innerHeight', 2000);
       withOtso(await join({ mode: 'grid' }));
       expect(columnKeys()).toEqual(['p1', 'p6', 'm20']);
       expect(screen.queryByTestId('face-more')).toBeNull();
@@ -813,8 +830,8 @@ describe('§5.5 rules', () => {
     });
 
     // docs/93 §5.5: the idle rule is about what floats over a stream. The
-    // row under several screens covers none.
-    it('beside several screens the faces in the row stay: they cover no stream', async () => {
+    // circles beside several screens stay too.
+    it('beside several screens the faces stay when the chrome fades', async () => {
       await join({ mode: 'grid' });
       hears([11]);
       vi.useFakeTimers();
@@ -1043,14 +1060,6 @@ describe('§5.5 rules', () => {
       expect(people().dataset.side).toBe('left');
     });
 
-    it('the row’s faces stay put under the screens: a tile is not dragged', async () => {
-      await join({ mode: 'grid' });
-      const wrapper = faceOf('p1')!.parentElement!;
-      dragTo(wrapper, 700, 400);
-      expect(wrapper.dataset.free).toBeUndefined();
-      expect(localStorage.getItem('gawk:room-face-spots')).toBeNull();
-    });
-
     describe('a streamer’s face on their own tile (D29)', () => {
       // The tile's face area and the face's box, as a browser would measure
       // them: a 400×300 area at (100, 50), the face 72 px in its bottom left.
@@ -1179,9 +1188,9 @@ describe('a face appears once (D15)', () => {
     screens(ALL_SCREENS_LABEL);
     expect(once()).toContain('p2');
     expect(once().filter((k) => k === 'p4')).toEqual(['p4']);
-    fireEvent.click(within(menuOf('p2')).getByRole('menuitem', { name: 'Move faces below the screens' }));
+    fireEvent.click(within(menuOf('p2')).getByRole('menuitem', { name: 'Move faces to the side' }));
     expect(once()).toContain('p2');
-    expect(faceOf('p2')!.dataset.kind).toBe('tile');
+    expect(faceOf('p2')!.dataset.kind).toBe('bubble');
     screens(ONE_BIG_LABEL);
     expect(once()).toContain('p2');
     fireEvent.click(screen.getByRole('button', { name: /^What to show:/ }));
@@ -2129,12 +2138,13 @@ describe('the stage arranges itself (docs/95 D8)', () => {
     expect(segment()).toBeNull();
   });
 
-  it('two or more: all screens by default (Fit, faces in a row under them), with the two-way switch', async () => {
+  it('two or more: all screens by default (Fit over the whole stage, faces as circles), with the two-way switch', async () => {
     await fresh();
     expect(localStorage.getItem('gawk:call-screens')).toBeNull();
     expect(mode()).toBe('fit');
     expect(tiles().every((t) => t.dataset.variant === 'grid')).toBe(true);
-    expect(people().dataset.row).toBe('true');
+    expect(people().dataset.shape).toBe('bubbles');
+    expect(tileOf(1).parentElement!.dataset.gutter).toBeUndefined();
     const radios = within(segment()!).getAllByRole('radio');
     expect(radios.map((r) => r.textContent?.trim())).toEqual(['All screens', 'One big']);
     expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false']);
@@ -2472,7 +2482,7 @@ describe('nothing the call does re-dials a stream', () => {
     hears([11, 13]);
     act(() => room.cbs.onEvent({ seq: 4, kind: ROOM_EVENT_PARTICIPANT_LEFT, participant: callState().participants[0] }));
     expect(faceOf('p1')).toBeNull();
-    fireEvent.click(within(menuOf('p2')).getByRole('menuitem', { name: 'Move faces below the screens' }));
+    fireEvent.click(within(menuOf('p2')).getByRole('menuitem', { name: 'Move faces to the side' }));
     fireEvent.click(within(menuOf('p2')).getByRole('menuitemcheckbox', { name: 'Hide camera for you' }));
     await act(async () => fireEvent.click(screen.getByTestId('camera-button')));
     await act(async () => fireEvent.click(screen.getByTestId('camera-button')));

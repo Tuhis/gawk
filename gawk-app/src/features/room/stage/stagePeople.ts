@@ -40,8 +40,8 @@ export const BUBBLE_MAX_PX = 112;
 export const BUBBLE_SHARE = 0.09;
 // The band a column of bubbles stands in the middle of where it floats over
 // no stream (the room has streams, none is shown). It was the gutter beside
-// several screens until R91 CL13 made those faces a row of tiles under the
-// screens (screensRow.ts).
+// several screens until R91 CL13: Fit has the whole stage there now, and the
+// faces stand where the screens leave room (screenFaces.ts).
 export const GUTTER_PX = 170;
 // A Focus thumbnail.
 export const THUMB_WIDTH_PX = 216;
@@ -254,8 +254,9 @@ export function stagePeople(input: StageInput): StagePerson[] {
 // What is on the stage:
 //   'tiles' — nobody streams: people fill it as tiles (canvas C3);
 //   'focus' — streams, Focus: one stream full-bleed (C, C2);
-//   'all'   — streams, all of them (C4; docs/95 D8): the people who are not
-//             sharing are a row of tiles under the screens (screensRow.ts);
+//   'all'   — streams, all of them (C4; docs/95 D8, OD17): the people who are
+//             not sharing are bubbles where the screens leave room
+//             (screenFaces.ts);
 //   'aside' — the room has streams but none is shown (What to show → None, or
 //             every stream unticked): people wait in the column as bubbles.
 export type StageLayout = 'tiles' | 'focus' | 'all' | 'aside';
@@ -267,21 +268,20 @@ export interface PlaceOptions {
   // Focus: the stream that fills the window.
   focusedId: string | null;
   // All screens: the streamers' faces are docked (OD4): off their screens,
-  // in the row under them.
+  // with the other bubbles.
   docked: boolean;
 }
 
 export interface ColumnFace {
   person: StagePerson;
-  // A streamer standing in the column (or the row under several screens)
-  // instead of on their stream: the focused stream's owner, or a docked
+  // A streamer standing in the column instead of on their stream: the focused stream's owner, or a docked
   // face. Drawn with a screen icon.
   screen: boolean;
 }
 
 export interface FacePlacement {
-  // The left column (or the tiles: with no stream, and under several
-  // screens), in order. Never you (docs/95 D9).
+  // The left column (or, with no stream, the tiles), in order. Never you
+  // (docs/95 D9).
   column: ColumnFace[];
   // The face riding each shown stream, by broadcast ID. Never yours.
   onStream: Map<string, StagePerson>;

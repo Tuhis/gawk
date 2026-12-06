@@ -181,7 +181,9 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
   const movedFrom = useCallback(
     (person: StagePerson): FaceHome | null => {
       const named = (list: readonly NamedSpot[]) => list.some((s) => s.name === person.name);
-      if (layout === 'focus' && placement.column.some((f) => f.person.key === person.key)) {
+      // The circles beside several screens are dragged as Focus's are, and
+      // keep the same spots (docs/95 OD17).
+      if ((layout === 'focus' || layout === 'all') && placement.column.some((f) => f.person.key === person.key)) {
         return named(focusSpots) ? 'column' : null;
       }
       if (layout === 'all' && [...placement.onStream.values()].some((p) => p.key === person.key)) {

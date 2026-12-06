@@ -74,9 +74,7 @@ export function cameraDeviceLabel(label: string, index: number): string {
 
 // A face's context menu (§5.6, OD4).
 export const HIDE_CAMERA_LABEL = 'Hide camera for you';
-// R91 CL13: the faces of several screens' sharers move off their screens
-// into the row of tiles under them (it was a side gutter).
-export const DOCK_FACES_LABEL = 'Move faces below the screens';
+export const DOCK_FACES_LABEL = 'Move faces to the side';
 export const UNDOCK_FACES_LABEL = 'Put faces on streams';
 
 export function dockFacesLabel(docked: boolean): string {

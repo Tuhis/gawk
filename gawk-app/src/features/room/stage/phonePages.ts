@@ -104,7 +104,7 @@ interface Options {
   // The window's height, or 0 where it is unknown.
   heightPx: number;
   // Several screens on a phone held upright: the height the faces have under
-  // the screen and its tabs (screensRow.ts' phoneScreensLayout). Null
+  // the screen and its tabs (phoneScreens.ts' phoneScreensLayout). Null
   // everywhere else.
   screensFacesPx?: number | null;
 }
