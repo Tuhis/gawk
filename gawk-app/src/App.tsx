@@ -7,6 +7,7 @@ import { ViewerScreen } from './features/viewer/ViewerScreen';
 import { TermsPage } from './features/terms/TermsPage';
 import { DebugShell } from './features/debug/DebugShell';
 import { DebugIndex } from './features/debug/DebugIndex';
+import { CameraProbe } from './features/debug/CameraProbe';
 import { BroadcastPage } from './features/stream/BroadcastPage';
 import { ViewPage } from './features/stream/ViewPage';
 import { LoopbackPage } from './features/loopback/LoopbackPage';
@@ -91,6 +92,12 @@ function renderRoute(route: Route): ReactElement | null {
       return (
         <DebugShell active="#/debug/loopback">
           <LoopbackPage />
+        </DebugShell>
+      );
+    case 'debug-camera':
+      return (
+        <DebugShell active="#/debug/camera">
+          <CameraProbe />
         </DebugShell>
       );
     case 'redirect':

@@ -54,6 +54,7 @@ export type Route =
   | { view: 'debug-broadcast' }
   | { view: 'debug-view' }
   | { view: 'debug-loopback' }
+  | { view: 'debug-camera' }
   // #/view with no/invalid id, or anything unknown, sends the user to the
   // landing page (which owns code entry).
   | { view: 'redirect'; to: string };
@@ -269,6 +270,7 @@ export function parseRoute(hash: string): Route {
   // hash sync never collides with the production viewer's #/view/<id>.
   if (path === 'debug/view' || path.startsWith('debug/view/')) return { view: 'debug-view' };
   if (path === 'debug/loopback') return { view: 'debug-loopback' };
+  if (path === 'debug/camera') return { view: 'debug-camera' };
 
   return { view: 'redirect', to: HOME };
 }
