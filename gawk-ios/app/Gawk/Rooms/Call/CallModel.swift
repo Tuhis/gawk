@@ -224,7 +224,7 @@ final class CallModel {
         guard let watcher else { return }
         var listenOnly = listenOnly
         if !listenOnly {
-            guard await CallAudio.requestMicrophone() else {
+            if !(await CallAudio.requestMicrophone()) {
                 if quiet {
                     // The remembered microphone went: listen instead.
                     listenOnly = true
