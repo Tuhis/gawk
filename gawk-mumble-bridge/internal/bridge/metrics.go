@@ -24,6 +24,9 @@ const (
 	ReasonConnectionLost   = "connection_lost"
 	ReasonReplaced         = "replaced"
 	ReasonTimeout          = "timeout"
+	// docs/95 D12: a private room's channel was removed under a voice user
+	// more than once, or could not be entered again.
+	ReasonChannelRemoved = "channel_removed"
 	// R88 (docs/92 D8): the session's address can't be sent to gawk-mmproxy.
 	ReasonProxySource = "proxy_source"
 	// Ice mode (docs/89 D11).
@@ -50,6 +53,7 @@ var failureText = map[string]string{
 	ReasonConnectionLost:     "the Mumble connection was lost",
 	ReasonReplaced:           "a newer Mumble login took this name",
 	ReasonTimeout:            "the Mumble server did not answer in time",
+	ReasonChannelRemoved:     "the room's Mumble channel was removed",
 	ReasonProxySource:        "the bridge can't pass this connection's address to the Mumble server",
 	ReasonIceUnavailable:     "the Mumble server's Ice interface is unreachable",
 	ReasonIceSecret:          "the Mumble server refused the bridge's Ice secret",
@@ -70,6 +74,7 @@ type metrics struct {
 	removals      *prometheus.CounterVec
 	forwarded     *prometheus.CounterVec
 	dropped       *prometheus.CounterVec
+	privateBurns  prometheus.Counter
 
 	// Ice mode (docs/89 D12).
 	iceEvents        *prometheus.CounterVec
@@ -92,6 +97,7 @@ func newMetrics(version string) *metrics {
 	m.removals = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gawk_bridge_mumble_removals_total", Help: "Bridged users Mumble removed, by kind (kick, ban)."}, []string{"kind"})
 	m.forwarded = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gawk_bridge_frames_forwarded_total", Help: "Opus frames forwarded, by direction (to_mumble, to_browser)."}, []string{"direction"})
 	m.dropped = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gawk_bridge_frames_dropped_total", Help: "Opus frames dropped, by direction and reason."}, []string{"direction", "reason"})
+	m.privateBurns = prometheus.NewCounter(prometheus.CounterOpts{Name: "gawk_bridge_private_channels_removed_total", Help: "Private rooms' temporary channels this pod removed and recreated because someone was in them, or listening, before the lock (docs/95 D12)."})
 	m.iceEvents = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gawk_bridge_ice_events_total", Help: "Ice ServerCallback events received, by operation (docs/89 D2)."}, []string{"op"})
 	m.iceReconciles = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gawk_bridge_ice_reconciles_total", Help: "Periodic Ice re-reads, by result (ok, drift, error) (docs/89 D15)."}, []string{"result"})
 	m.iceDrift = prometheus.NewCounter(prometheus.CounterOpts{Name: "gawk_bridge_ice_reconcile_drift_total", Help: "Ice re-reads that differed from the mirror: missed events (docs/89 D15)."})
@@ -100,7 +106,7 @@ func newMetrics(version string) *metrics {
 	build := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "gawk_bridge_build_info", Help: "Build information; always 1."}, []string{"version", "goversion"})
 	build.WithLabelValues(version, runtime.Version()).Set(1)
 	for _, c := range []prometheus.Collector{m.voiceSessions, m.observers, m.tempChannels, m.draining, m.failures, m.refused,
-		m.closed, m.removals, m.forwarded, m.dropped, build,
+		m.closed, m.removals, m.forwarded, m.dropped, m.privateBurns, build,
 		m.iceEvents, m.iceReconciles, m.iceDrift, m.iceRegistrations, m.iceRegistered,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{})} {
 		f(c)

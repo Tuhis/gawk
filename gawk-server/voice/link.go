@@ -21,11 +21,13 @@ import (
 // (D12), and redials with a backoff while it stays voice-live (D4). The
 // bridge pod that accepts opens the room's observer Mumble connection.
 //
-//	relay  → bridge  Observe        first message: which room, which channel
+//	relay  → bridge  Observe        first message: which room, which channel,
+//	                                and whether the channel is to be private
 //	bridge → relay   Roster         the channel's users, on every change;
 //	                                Available false (with Reason) while the
 //	                                observer cannot reach or enter the
-//	                                channel
+//	                                channel; Private when the observer's
+//	                                connection verified the channel's lock
 //
 // Session link — the bridge pod that accepted a browser's voice session
 // dials the relay, CONNECT SessionPath + code + ?psk=…, through the relay's
@@ -36,7 +38,9 @@ import (
 //	                                D17 — the voice client's own address,
 //	                                never a publisher's)
 //	relay  → bridge  Accepted       the home took it; open the Mumble user
+//	                                (Private: in a locked channel)
 //	bridge → relay   Joined         the bridged user is in the channel
+//	                                (Private: it verified the lock)
 //	bridge → relay   State          its mute/deafen state changed
 //	relay  → bridge  Close          end this voice session with Code
 //	bridge → relay   Left           the Mumble side ended it (a kick, a ban,
@@ -104,6 +108,16 @@ type Message struct {
 
 	// Close / Left: the close code (4015, 4016, 4002) and its reason.
 	CloseCode uint32 `json:"closeCode,omitempty"`
+
+	// Private is the room's request for a locked Mumble channel and the
+	// bridge's answer (docs/95 D12, D13). The relay sets it on Observe and
+	// Accepted for a dynamic room with cameras: the room's temporary
+	// channel should let nobody in, or listen, but the bridge's own
+	// users. The bridge sets it on Roster and Joined when that connection
+	// read the channel's lock back from murmur; it is false when the lock
+	// could not be set or verified, and always from a bridge that does
+	// not know the field. Meaningless without Temporary.
+	Private bool `json:"private,omitempty"`
 }
 
 // User is one Mumble user in a room's channel as the observer sees it.

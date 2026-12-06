@@ -2077,6 +2077,24 @@ the channel. It is three things working together: your own Mumble server
     so put the `#<token>` entry on that channel, after the deny.
   - A **Mumble ban of a bridged user bans the bridge pod's address**, and so
     every gawk user on that pod. Kick bridged users; ban them in gawk.
+  - **A call's temporary channel is locked by the bridge itself** (R91,
+    [docs/95](95-calls.md) D12). For a room with cameras, the connection
+    that creates the channel sets an ACL on it: it denies `@all` Enter,
+    Traverse, Speak, Whisper, TextMessage and Listen and grants them back to
+    `#<token>`, so no one else on the Mumble server can walk in or listen
+    from outside. You set nothing up for this. The parent needs what it
+    needed before, **MakeTempChannel** and **Enter** for `#<token>`: murmur
+    gives the creator of a temporary channel Write on it, and that is what
+    the bridge sets the ACL with. It does need `mumble.accessToken`: without
+    one there is no group to let back in, the channel stays open and the
+    bridge logs it once per room. What stays visible to everyone on the
+    server is the channel's name and the names of the people in it, and a
+    murmur admin passes every ACL. The room says "Only people in this call
+    can hear you" only after the bridge read the lock back; `/statusz` shows
+    it per room (`privateRequested`, `privateSessions`). Rooms with voice
+    and no cameras keep the open channel. Don't run calls on murmur
+    1.6.870: it numbers every temporary channel the same, so two dynamic
+    voice rooms at once collide there ([gotchas](gotchas.md)).
 - **Murmur's Ice, recommended** (R85, [docs/89](89-mumble-ice-roster.md)).
   With it the bridge reads the roster from murmur's administration
   interface and no bot sits in your channels. Without it the bridge runs in
@@ -2220,6 +2238,14 @@ unset, nothing changes: no voice capability, no voice UI, no new route.
     that found something the push missed, and should stay near zero.
 - **Observer mode**: in Mumble, a user named `gawkBridgeBot` sits in each
   mapped channel: the room's observer. It never speaks.
+- **A call's private channel** (rooms with cameras): each room in the
+  bridge's `/statusz` has `privateRequested`, and `privateSessions` beside
+  `voiceSessions`; in observer mode the room's `observer` has `private`
+  too. The room is private while the two session counts are equal on every
+  pod. `gawk_bridge_private_channels_removed_total` counts channels the
+  bridge removed and made again because someone was inside, or listening,
+  before the lock; it should stay at zero unless somebody on your Mumble
+  server follows new channels.
 - Metrics: `gawk_bridge_voice_sessions`, `gawk_bridge_observers`,
   `gawk_bridge_mumble_failures_total{reason}` on the bridge;
   `gawk_rooms_voice_live` and `gawk_room_voice_sessions` on the relay. In

@@ -121,6 +121,10 @@ type Timings struct {
 	MumbleDial time.Duration
 	// ChannelEnter bounds joining or creating the room's channel.
 	ChannelEnter time.Duration
+	// LockWait is how long a connection that finds a private room's
+	// channel not yet locked waits for its creator to lock it before
+	// entering (docs/95 D12).
+	LockWait time.Duration
 }
 
 func (t Timings) withDefaults() Timings {
@@ -139,6 +143,7 @@ func (t Timings) withDefaults() Timings {
 	def(&t.MumblePing, mumble.DefaultPingInterval)
 	def(&t.MumbleDial, mumble.DefaultDialTimeout)
 	def(&t.ChannelEnter, 10*time.Second)
+	def(&t.LockWait, 2*time.Second)
 	return t
 }
 

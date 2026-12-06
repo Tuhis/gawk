@@ -260,53 +260,214 @@ func (s *Server) tempChannel(code, displayCode string) string {
 	return voice.TempChannelName(s.opts.Mumble.TempChannelTemplate, s.opts.TicketSecret, code, displayCode)
 }
 
+// tempEntry is one connection's request to be in a room's temporary channel.
+type tempEntry struct {
+	// name is the channel's name under -mumble-temp-parent, key the room's
+	// RoomKey for the log.
+	name, key string
+	// wait is how long to wait for the channel to appear before creating
+	// it (the observer creates it in observer mode).
+	wait time.Duration
+	// beforeCreate, when set, may refuse a create (never a join): Ice
+	// mode's -max-temp-channels (docs/89 D6).
+	beforeCreate func(parent uint32) error
+	// private is the room asking for a locked channel (docs/95 D12).
+	private bool
+}
+
 // enterTemp joins the room's temporary channel under the parent, waiting up
-// to wait for it to appear (the observer creates it) and creating it itself
-// when it does not (D11: a redialled observer, or a user's pod that got
-// there first, finds the existing channel by name). beforeCreate, when set,
-// may refuse a create (never a join): Ice mode's -max-temp-channels
-// (docs/89 D6).
-func enterTemp(ctx context.Context, c *mumble.Client, parentPath, name string, wait time.Duration, beforeCreate func(parent uint32) error) (uint32, error) {
-	parent, ok := c.FindPath(voice.ChannelPath(parentPath))
+// to e.wait for it to appear and creating it itself when it does not (D11: a
+// redialled observer, or a user's pod that got there first, finds the
+// existing channel by name). It is the one place both modes create or join a
+// temporary channel.
+//
+// For a private room (docs/95 D12, §5.2) it also reports whether this
+// connection verified the channel's lock:
+//
+//   - A connection that creates the channel sets lockACL on it, reads it
+//     back and asks who was in the channel, or listening to it, when murmur
+//     announced the restriction. Anyone was: the channel is removed (the
+//     only way to be rid of a listener) and the loop starts again, at most
+//     maxBurns times; after that the channel is created once more, locked
+//     with an ACL nobody else can read back, and reported not private.
+//   - A connection that finds the channel waits LockWait for its creator to
+//     lock it (entering sooner would get the channel removed with us in
+//     it), enters, and reads the ACL back. A channel that was never locked,
+//     or whose ACL it may not read, is not private, and not an error.
+//
+// A room that did not ask sends no ACL message at all and enters as before.
+func (s *Server) enterTemp(ctx context.Context, c *mumble.Client, e tempEntry) (uint32, bool, error) {
+	parent, ok := c.FindPath(voice.ChannelPath(s.opts.Mumble.TempParent))
 	if !ok {
-		return 0, fail(ReasonChannelNotFound, fmt.Errorf("%w: temporary-channel parent", mumble.ErrChannelNotFound))
+		return 0, false, fail(ReasonChannelNotFound, fmt.Errorf("%w: temporary-channel parent", mumble.ErrChannelNotFound))
 	}
-	if wait > 0 {
-		wctx, cancel := context.WithTimeout(ctx, wait)
-		_ = waitState(wctx, c, func() bool { _, ok := c.FindChild(parent, name); return ok })
+	token := s.opts.Mumble.AccessToken
+	lock := e.private && token != ""
+	if e.private && !lock {
+		s.warnNoLock(e.key)
+	}
+	if e.wait > 0 {
+		wctx, cancel := context.WithTimeout(ctx, e.wait)
+		_ = waitState(wctx, c, func() bool { _, ok := c.FindChild(parent, e.name); return ok })
 		cancel()
 	}
-	for attempt := 0; attempt < 3; attempt++ {
-		if id, ok := c.FindChild(parent, name); ok {
-			if c.Self().Channel == id {
-				return id, nil
-			}
-			err := c.JoinChannel(ctx, id)
-			if err == nil {
-				return id, nil
-			}
-			if _, still := c.FindChild(parent, name); still || !isDenied(err) {
-				return 0, fail(classify(err), err)
-			}
-			continue // it went away under us: create it
-		}
-		if beforeCreate != nil {
-			if err := beforeCreate(parent); err != nil {
-				return 0, err
-			}
-		}
-		id, err := c.CreateChannel(ctx, parent, name, true)
-		if err == nil {
-			return id, nil
-		}
-		var den *mumble.DeniedError
-		if errors.As(err, &den) && den.Type == mumble.DenyChannelName {
-			continue // someone created it first: join theirs
-		}
-		return 0, fail(classify(err), err)
+	attempts := 3
+	if lock {
+		attempts = maxTempAttempts
 	}
-	return 0, fail(ReasonPermissionDenied, errors.New("the temporary channel kept changing"))
+	self := c.Session()
+	burnt := 0
+	for attempt := 0; attempt < attempts; attempt++ {
+		if id, ok := c.FindChild(parent, e.name); ok {
+			if c.Self().Channel != id {
+				if lock && !s.awaitLock(ctx, c, id) {
+					continue // it went away under us: create it
+				}
+				if err := c.JoinChannel(ctx, id); err != nil {
+					if _, still := c.FindChild(parent, e.name); still || !isDenied(err) {
+						return 0, false, fail(classify(err), err)
+					}
+					continue // it went away under us: create it
+				}
+			}
+			if !lock {
+				return id, false, nil
+			}
+			private, err := s.readLock(ctx, c, id)
+			switch {
+			case errors.Is(err, mumble.ErrChannelNotFound):
+				continue // removed under us (burnt by its creator)
+			case err != nil:
+				return 0, false, fail(classify(err), err)
+			}
+			return id, private, nil
+		}
+		if e.beforeCreate != nil {
+			if err := e.beforeCreate(parent); err != nil {
+				return 0, false, err
+			}
+		}
+		// A private room must know the channel is its own: CreateChannel
+		// would join one that appeared since the look above, before its
+		// creator locked it.
+		create := c.CreateChannel
+		if lock {
+			create = c.MakeChannel
+		}
+		id, err := create(ctx, parent, e.name, true)
+		if err != nil {
+			var den *mumble.DeniedError
+			if errors.As(err, &den) && den.Type == mumble.DenyChannelName {
+				continue // someone created it first: join theirs
+			}
+			return 0, false, fail(classify(err), err)
+		}
+		if !lock {
+			return id, false, nil
+		}
+		if hook := s.testHookTempCreated.Load(); hook != nil {
+			(*hook)(id)
+		}
+		if burnt >= maxBurns {
+			// Still locked against whoever comes next, but nobody may
+			// call it private: see lockACL.
+			if err := c.SetACL(id, lockACL(token, false)); err != nil {
+				return 0, false, fail(classify(err), err)
+			}
+			s.log.Warn("a private room's channel had someone in it before the lock every time; going ahead not private", "room", e.key, "removed", burnt)
+			return id, false, nil
+		}
+		if err := c.SetACL(id, lockACL(token, true)); err != nil {
+			return 0, false, fail(classify(err), err)
+		}
+		st, err := c.QueryACL(ctx, id)
+		var den *mumble.DeniedError
+		switch {
+		case errors.Is(err, mumble.ErrChannelNotFound):
+			continue
+		case errors.As(err, &den):
+			s.log.Warn("a private room's channel could not be read back by its creator; not private", "room", e.key)
+			return id, false, nil
+		case err != nil:
+			return 0, false, fail(classify(err), err)
+		}
+		// The reply follows murmur's announcement of the restriction, so
+		// the channel's RestrictedWith is settled by now.
+		ch, _ := c.Channel(id)
+		if !aclLocked(st, token) || !ch.EnterRestricted {
+			s.log.Warn("a private room's channel did not take the lock; not private", "room", e.key, "restricted", ch.EnterRestricted)
+			return id, false, nil
+		}
+		if n := strangers(ch.RestrictedWith, self); n > 0 {
+			burnt++
+			s.metrics.privateBurns.Inc()
+			s.log.Info("someone was in a private room's channel, or listening, before the lock; removing the channel", "room", e.key, "users", n, "removed", burnt)
+			if err := c.RemoveChannel(id); err != nil {
+				return 0, false, fail(classify(err), err)
+			}
+			if err := waitState(ctx, c, func() bool { now, ok := c.Channel(id); return !ok || now.Instance != ch.Instance }); err != nil {
+				return 0, false, fail(classify(err), err)
+			}
+			continue
+		}
+		return id, true, nil
+	}
+	return 0, false, fail(ReasonPermissionDenied, errors.New("the temporary channel kept changing"))
 }
+
+// awaitLock waits, up to LockWait, for an existing channel of a private room
+// to become enter-restricted, and reports whether the channel is still
+// there. A channel nobody locks (made by a bridge without the lock) is
+// entered after the wait and read as not private.
+func (s *Server) awaitLock(ctx context.Context, c *mumble.Client, id uint32) bool {
+	wctx, cancel := context.WithTimeout(ctx, s.timings.LockWait)
+	defer cancel()
+	_ = waitState(wctx, c, func() bool { ch, ok := c.Channel(id); return !ok || ch.EnterRestricted })
+	_, ok := c.Channel(id)
+	return ok
+}
+
+// readLock reports whether a channel this connection did not create is
+// locked: murmur says it is enter-restricted and its ACL reads back as
+// lockACL. A refused read is "no": the channel was made without the lock,
+// or by a creator that gave up on it.
+func (s *Server) readLock(ctx context.Context, c *mumble.Client, id uint32) (bool, error) {
+	ch, ok := c.Channel(id)
+	if !ok {
+		return false, mumble.ErrChannelNotFound
+	}
+	if !ch.EnterRestricted {
+		return false, nil
+	}
+	st, err := c.QueryACL(ctx, id)
+	if isDenied(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return aclLocked(st, s.opts.Mumble.AccessToken), nil
+}
+
+// warnNoLock says, once per room, that a private room cannot be locked
+// without -mumble-access-token: there is no group to let back in.
+func (s *Server) warnNoLock(key string) {
+	s.mu.Lock()
+	_, seen := s.noLockWarned[key]
+	if !seen {
+		if len(s.noLockWarned) >= maxNoLockWarned {
+			clear(s.noLockWarned)
+		}
+		s.noLockWarned[key] = struct{}{}
+	}
+	s.mu.Unlock()
+	if !seen {
+		s.log.Warn("a room asked for a private Mumble channel, but -mumble-access-token is unset: its channel is open to the Mumble server", "room", key)
+	}
+}
+
+// maxNoLockWarned bounds warnNoLock's memory; past it the set starts over.
+const maxNoLockWarned = 4096
 
 func isDenied(err error) bool {
 	var den *mumble.DeniedError

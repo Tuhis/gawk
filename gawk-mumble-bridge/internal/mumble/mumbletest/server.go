@@ -7,6 +7,15 @@
 // channels that vanish when empty, kicks, bans and server mutes, and voice
 // relayed to the other users of the speaker's channel. It holds no audio
 // beyond relaying it.
+//
+// ACLs are stored, not enforced. A SetACL from a user with Write on the
+// channel (its creator, or a token holder an earlier ACL granted Write)
+// replaces the channel's entries and is announced the way murmur announces
+// it (is_enter_restricted); an ACL query is answered from the store, or
+// refused without Write; a channel listener is recorded and announced. None
+// of it keeps anyone out: every user can still enter and listen to every
+// channel, DenyEnter aside. What an ACL does to a stranger is tested on
+// real murmur (docs/95 CL2), never here.
 package mumbletest
 
 import (
@@ -82,6 +91,7 @@ type Server struct {
 	channels map[uint32]*channel
 	users    map[uint32]*user
 	versions []uint64
+	aclMsgs  int
 	closed   bool
 	wg       sync.WaitGroup
 	ice      *Ice
@@ -91,12 +101,46 @@ type channel struct {
 	id, parent uint32
 	name       string
 	temp       bool
+	creator    uint32 // the session that created it; 0 for AddChannel's
+	acl        []mumble.ACLEntry
+}
+
+// restricted is murmur's is_enter_restricted: an entry denies Enter.
+func (ch *channel) restricted() bool {
+	for _, e := range ch.acl {
+		if e.Deny&mumble.PermEnter != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// canWrite is murmur's Write on a channel as far as the fake models it: the
+// creator until the ACL is replaced (murmur's own entry for the creator's
+// certificate does not survive SetACL, docs/95 §10), and afterwards whoever
+// holds a token the ACL grants Write.
+func (ch *channel) canWrite(u *user) bool {
+	if len(ch.acl) == 0 {
+		return ch.creator != 0 && ch.creator == u.session
+	}
+	for _, e := range ch.acl {
+		if e.Grant&mumble.PermWrite == 0 {
+			continue
+		}
+		for _, t := range u.tokens {
+			if e.Group == "#"+t {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type user struct {
 	session                         uint32
 	name                            string
 	channel                         uint32
+	listening                       []uint32
 	tokens                          []string
 	mute, deaf, suppress, smute, sd bool
 	conn                            net.Conn
@@ -112,6 +156,8 @@ type User struct {
 	Deaf     bool
 	SelfMute bool
 	SelfDeaf bool
+	// Listening is the channels the user listens to without being in them.
+	Listening []uint32
 }
 
 // Start runs a fake murmur on 127.0.0.1 until the test ends.
@@ -189,7 +235,8 @@ func (s *Server) Users() []User {
 	defer s.mu.Unlock()
 	var out []User
 	for _, u := range s.users {
-		out = append(out, User{Session: u.session, Name: u.name, Channel: u.channel, Mute: u.mute, Deaf: u.deaf, SelfMute: u.smute, SelfDeaf: u.sd})
+		out = append(out, User{Session: u.session, Name: u.name, Channel: u.channel, Mute: u.mute, Deaf: u.deaf, SelfMute: u.smute, SelfDeaf: u.sd,
+			Listening: append([]uint32(nil), u.listening...)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Session < out[j].Session })
 	return out
@@ -203,6 +250,48 @@ func (s *Server) UserByName(name string) (User, bool) {
 		}
 	}
 	return User{}, false
+}
+
+// ACLMessages counts the ACL messages clients sent, sets and queries alike.
+func (s *Server) ACLMessages() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.aclMsgs
+}
+
+// ACL is a channel's stored entries.
+func (s *Server) ACL(id uint32) []mumble.ACLEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ch := s.channels[id]; ch != nil {
+		return append([]mumble.ACLEntry(nil), ch.acl...)
+	}
+	return nil
+}
+
+// RemoveChannel removes a channel as an admin would: everyone in it lands
+// in its parent.
+func (s *Server) RemoveChannel(id uint32) {
+	s.mu.Lock()
+	ch := s.channels[id]
+	if ch == nil || id == 0 {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.channels, id)
+	var moved []uint32
+	for _, u := range s.users {
+		if u.channel == id {
+			u.channel = ch.parent
+			moved = append(moved, u.session)
+		}
+	}
+	s.mu.Unlock()
+	sort.Slice(moved, func(i, j int) bool { return moved[i] < moved[j] })
+	for _, sess := range moved {
+		s.broadcast(tUserState, pbUint(pbUint(nil, 1, uint64(sess)), 5, uint64(ch.parent)))
+	}
+	s.broadcast(tChannelRemove, pbUint(nil, 1, uint64(id)))
 }
 
 // Versions are the version_v2 values clients reported, in login order.
@@ -426,7 +515,9 @@ func (s *Server) serve(conn net.Conn) {
 		// murmur's login tree leaves `temporary` out: only clients that
 		// were connected when a temporary channel was created know it is
 		// one (measured 2026-11-15 on 1.5.939 and 1.6.1001, docs/89 F18).
+		s.mu.Lock()
 		login := *ch
+		s.mu.Unlock()
 		login.temp = false
 		s.send(u, tChannelState, channelState(&login))
 	}
@@ -451,6 +542,10 @@ func (s *Server) serve(conn net.Conn) {
 			s.userState(u, body)
 		case tChannelState:
 			s.channelCreate(u, body)
+		case tChannelRemove:
+			s.channelRemove(u, body)
+		case tACL:
+			s.acl(u, body)
 		case tUserRemove:
 			var target uint32
 			var ban bool
@@ -494,6 +589,9 @@ func (s *Server) fullUserState(u *user) []byte {
 	b = pbBool(b, 7, u.deaf)
 	b = pbBool(b, 9, u.smute)
 	b = pbBool(b, 10, u.sd)
+	for _, l := range u.listening {
+		b = pbUint(b, 21, uint64(l))
+	}
 	return b
 }
 
@@ -506,7 +604,111 @@ func channelState(ch *channel) []byte {
 	if ch.temp {
 		b = pbBool(b, 8, true)
 	}
+	if ch.restricted() {
+		b = pbBool(b, 12, true)
+	}
 	return b
+}
+
+// channelRemove is a client removing a channel: Write is needed.
+func (s *Server) channelRemove(u *user, body []byte) {
+	var id uint32
+	for _, f := range fields(body) {
+		if f.num == 1 {
+			id = uint32(f.u)
+		}
+	}
+	s.mu.Lock()
+	ch := s.channels[id]
+	ok := ch != nil && ch.canWrite(u)
+	s.mu.Unlock()
+	switch {
+	case ch == nil:
+	case !ok:
+		s.deny(u, uint64(mumble.DenyPermission), "")
+	default:
+		s.RemoveChannel(id)
+	}
+}
+
+// acl is a client's ACL message: a query, or a set (see the package
+// comment: stored and announced, never enforced).
+func (s *Server) acl(u *user, body []byte) {
+	var id uint32
+	var query bool
+	var entries []mumble.ACLEntry
+	for _, f := range fields(body) {
+		switch f.num {
+		case 1:
+			id = uint32(f.u)
+		case 4:
+			var e mumble.ACLEntry
+			for _, x := range fields(f.b) {
+				switch x.num {
+				case 1:
+					e.ApplyHere = x.u != 0
+				case 2:
+					e.ApplySubs = x.u != 0
+				case 5:
+					e.Group = string(x.b)
+				case 6:
+					e.Grant = uint32(x.u)
+				case 7:
+					e.Deny = uint32(x.u)
+				}
+			}
+			entries = append(entries, e)
+		case 5:
+			query = f.u != 0
+		}
+	}
+	s.mu.Lock()
+	s.aclMsgs++
+	ch := s.channels[id]
+	if ch == nil {
+		s.mu.Unlock()
+		return // murmur answers nothing for a channel that is gone
+	}
+	if !ch.canWrite(u) {
+		s.mu.Unlock()
+		b := pbUint(nil, 5, uint64(mumble.DenyPermission))
+		b = pbUint(b, 1, mumble.PermWrite)
+		b = pbUint(b, 2, uint64(id))
+		s.send(u, tPermissionDenied, b)
+		return
+	}
+	if query {
+		own := append([]mumble.ACLEntry(nil), ch.acl...)
+		s.mu.Unlock()
+		// One inherited entry first, as murmur lists the parent's.
+		b := pbBool(pbUint(nil, 1, uint64(id)), 2, true)
+		b = appendACLEntry(b, mumble.ACLEntry{Group: "all", ApplyHere: true, ApplySubs: true, Grant: mumble.PermEnter | mumble.PermTraverse, Inherited: true})
+		for _, e := range own {
+			b = appendACLEntry(b, e)
+		}
+		s.send(u, tACL, b)
+		return
+	}
+	was := ch.restricted()
+	ch.acl = entries
+	now, snap := ch.restricted(), *ch
+	s.mu.Unlock()
+	if was != now {
+		st := pbUint(nil, 1, uint64(id))
+		s.broadcast(tChannelState, pbBool(st, 12, snap.restricted()))
+	}
+}
+
+func appendACLEntry(b []byte, e mumble.ACLEntry) []byte {
+	var a []byte
+	a = pbBool(a, 1, e.ApplyHere)
+	a = pbBool(a, 2, e.ApplySubs)
+	a = pbBool(a, 3, e.Inherited)
+	a = pbString(a, 5, e.Group)
+	a = pbUint(a, 6, uint64(e.Grant))
+	a = pbUint(a, 7, uint64(e.Deny))
+	b = protowire.AppendTag(b, 4, protowire.BytesType)
+	return protowire.AppendBytes(b, a)
 }
 
 func (s *Server) deny(u *user, typ uint64, reason string) {
@@ -519,9 +721,12 @@ func (s *Server) userState(u *user, body []byte) {
 	target := u.session
 	var move *uint32
 	var smute, sdeaf, mute *bool
+	var listen []uint32
 	for _, f := range fields(body) {
 		v := f.u != 0
 		switch f.num {
+		case 21:
+			listen = append(listen, uint32(f.u))
 		case 1:
 			target = uint32(f.u)
 		case 5:
@@ -558,6 +763,12 @@ func (s *Server) userState(u *user, body []byte) {
 	if mute != nil {
 		t.mute = *mute
 		out = pbBool(out, 6, *mute)
+	}
+	for _, l := range listen {
+		if _, ok := s.channels[l]; ok && t == u {
+			t.listening = append(t.listening, l)
+			out = pbUint(out, 21, uint64(l))
+		}
 	}
 	if smute != nil {
 		t.smute = *smute
@@ -612,8 +823,20 @@ func (s *Server) channelCreate(u *user, body []byte) {
 			return
 		}
 	}
-	ch := &channel{id: s.nextChan, parent: parent, name: name, temp: temp}
-	s.nextChan++
+	ch := &channel{id: s.nextChan, parent: parent, name: name, temp: temp, creator: u.session}
+	if temp {
+		// Murmur gives a new temporary channel the ID of the one just
+		// removed: 2147483647 for a lone one on 1.6.1001, the lowest
+		// free ID on 1.5.939 (measured, docs/95 CL2). The fake numbers
+		// them 1.6's way; either way an ID that is still there is not
+		// the channel that was.
+		ch.id = maxTempID
+		for s.channels[ch.id] != nil {
+			ch.id--
+		}
+	} else {
+		s.nextChan++
+	}
 	s.channels[ch.id] = ch
 	old := u.channel
 	if temp {
@@ -626,6 +849,9 @@ func (s *Server) channelCreate(u *user, body []byte) {
 		s.reapTemp(old)
 	}
 }
+
+// maxTempID is the first temporary channel's ID.
+const maxTempID = 1<<31 - 1
 
 // reapTemp removes an empty temporary channel (murmur's rule).
 func (s *Server) reapTemp(id uint32) {

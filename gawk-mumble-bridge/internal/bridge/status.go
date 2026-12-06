@@ -39,8 +39,15 @@ type Status struct {
 
 // RoomStatus is one room, keyed by RoomKey.
 type RoomStatus struct {
-	VoiceSessions int             `json:"voiceSessions"`
-	Observer      *ObserverStatus `json:"observer,omitempty"`
+	VoiceSessions int `json:"voiceSessions"`
+	// PrivateRequested is whether the room asked for a locked channel
+	// (docs/95 D12: a dynamic room with cameras), as a voice session or
+	// the observer link on this pod heard it. PrivateSessions is how many
+	// of this pod's voice sessions verified the lock: the room's app says
+	// "private" only while every session, on every pod, did.
+	PrivateRequested bool            `json:"privateRequested"`
+	PrivateSessions  int             `json:"privateSessions"`
+	Observer         *ObserverStatus `json:"observer,omitempty"`
 }
 
 // ObserverStatus is a room's observer as this pod runs it.
@@ -49,6 +56,9 @@ type ObserverStatus struct {
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
 	Users     int    `json:"users"`
+	// Private is whether the observer's connection verified the channel's
+	// lock. Always false in Ice mode, where the link has no connection.
+	Private bool `json:"private"`
 }
 
 // FailureStatus is the most recent Mumble failure.
@@ -85,15 +95,22 @@ func (s *Server) Status() Status {
 	s.mu.Lock()
 	st.VoiceSessions = s.activeSessions
 	for vs := range s.sessions {
-		if k := vs.roomKey(); k != "" {
-			room(k).VoiceSessions++
+		if k, asked, private := vs.roomStatus(); k != "" {
+			r := room(k)
+			r.VoiceSessions++
+			r.PrivateRequested = r.PrivateRequested || asked
+			if private {
+				r.PrivateSessions++
+			}
 		}
 	}
 	st.Observers = len(s.observers)
 	st.TempChannels = s.tempChannels
 	for ob := range s.observers {
 		os := ob.status()
-		room(ob.key).Observer = &os
+		r := room(ob.key)
+		r.Observer = &os
+		r.PrivateRequested = r.PrivateRequested || (ob.room.Temporary && ob.room.Private)
 	}
 	for r, n := range s.failureCounts {
 		st.MumbleFailures[r] = n

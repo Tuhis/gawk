@@ -172,6 +172,11 @@ func TestLinkMessagesRoundTrip(t *testing.T) {
 		{Type: TypeState, Session: 9, Flags: wire.RoomVoiceUserMute},
 		{Type: TypeClose, CloseCode: wire.CloseCodeVoiceRemoved, Reason: "removed"},
 		{Type: TypeLeft, CloseCode: wire.CloseCodeVoiceUnavailable, Reason: "murmur full"},
+		// docs/95 D13: the relay asks for a private channel, the bridge answers.
+		{Type: TypeObserve, Code: "callroom", Temporary: true, Private: true},
+		{Type: TypeAccepted, Temporary: true, Private: true},
+		{Type: TypeRoster, Available: true, Private: true},
+		{Type: TypeJoined, Session: 9, Name: "tuhis [web]", Private: true},
 	}
 	var buf bytes.Buffer
 	for _, m := range msgs {
@@ -203,5 +208,31 @@ func TestReadMessageBounds(t *testing.T) {
 	}
 	if err := WriteMessage(&bytes.Buffer{}, Message{Type: TypeRoster, Reason: strings.Repeat("x", MaxMessageSize)}); !errors.Is(err, ErrMessageTooLarge) {
 		t.Fatalf("oversize write: %v", err)
+	}
+}
+
+// docs/95 §5.2: `private` is left out when false, so a message from a relay
+// or a bridge that asks for nothing is byte-identical to one from before the
+// field existed, and one that lacks the field reads as false.
+func TestLinkMessagePrivateIsOmittedWhenFalse(t *testing.T) {
+	var buf bytes.Buffer
+	if err := WriteMessage(&buf, Message{Type: TypeJoined, Session: 9}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String()[4:], `{"type":"joined","session":9}`; got != want {
+		t.Fatalf("not private: %s, want %s", got, want)
+	}
+	buf.Reset()
+	if err := WriteMessage(&buf, Message{Type: TypeJoined, Session: 9, Private: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String()[4:], `{"type":"joined","session":9,"private":true}`; got != want {
+		t.Fatalf("private: %s, want %s", got, want)
+	}
+	old := []byte(`{"type":"accepted","temporary":true}`)
+	frame := append([]byte{0, 0, 0, byte(len(old))}, old...)
+	m, err := ReadMessage(bytes.NewReader(frame))
+	if err != nil || m.Private || !m.Temporary {
+		t.Fatalf("a message without the field: %+v %v", m, err)
 	}
 }

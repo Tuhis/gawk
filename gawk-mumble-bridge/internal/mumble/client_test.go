@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -386,4 +387,188 @@ func TestRemoveChannelSends(t *testing.T) {
 	if err := a.RemoveChannel(1); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// docs/95 D12: channel listeners as murmur reports them, to every
+// connection and to one made later, and gone with their channel.
+func TestListeningIsTracked(t *testing.T) {
+	srv := mumbletest.Start(t)
+	ch := srv.AddChannel(0, "Gawk")
+	other := srv.AddChannel(0, "Other")
+	ctx := context.Background()
+	a := mustDial(t, srv, "a")
+	l := mustDial(t, srv, "l")
+	if err := l.Listen(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Listen(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	listens := func(c *mumble.Client, want ...uint32) func() bool {
+		return func() bool {
+			u, ok := c.User(l.Session())
+			return ok && slices.Equal(u.Listening, want)
+		}
+	}
+	eventually(t, "the other connection to see the listener", listens(a, ch, other))
+	if u := l.Self(); !slices.Equal(u.Listening, []uint32{ch, other}) || u.Channel != 0 {
+		t.Fatalf("listener's own state %+v", u)
+	}
+	late := mustDial(t, srv, "late")
+	eventually(t, "a later connection to see the listener", listens(late, ch, other))
+	// A copy handed out earlier is not changed by what follows.
+	before, _ := a.User(l.Session())
+	srv.RemoveChannel(ch)
+	eventually(t, "the removed channel to leave the listening list", listens(a, other))
+	if !slices.Equal(before.Listening, []uint32{ch, other}) {
+		t.Fatalf("an earlier copy changed: %v", before.Listening)
+	}
+	// Listening to a channel that does not exist never succeeds.
+	short, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	if err := l.Listen(short, 9999); err == nil {
+		t.Fatal("listening to a missing channel succeeded")
+	}
+}
+
+// docs/95 D12: SetACL, the read-back, who may read, and the snapshot of who
+// was there when the restriction was announced.
+func TestACLSetQueryAndRestriction(t *testing.T) {
+	srv := mumbletest.Start(t)
+	parent := srv.AddChannel(0, "Gawk")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tok := func(c *mumble.Config) { c.Tokens = []string{"tok"} }
+	a := mustDial(t, srv, "a", tok)
+	b := mustDial(t, srv, "b", tok)
+	n := mustDial(t, srv, "native")
+	lis := mustDial(t, srv, "listener")
+	id, err := a.CreateChannel(ctx, parent, "gawk ABC", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The creator reads a fresh channel's ACL; nobody else may.
+	st, err := a.QueryACL(ctx, id)
+	if err != nil || st.Channel != id || !st.Inherit || len(st.Entries) != 1 || !st.Entries[0].Inherited {
+		t.Fatalf("creator's read: %+v %v", st, err)
+	}
+	var den *mumble.DeniedError
+	if _, err := b.QueryACL(ctx, id); !errors.As(err, &den) || den.Type != mumble.DenyPermission {
+		t.Fatalf("another user's read: %v", err)
+	}
+	// Someone inside and someone listening before the ACL.
+	if err := n.JoinChannel(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := lis.Listen(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the creator to see both", func() bool {
+		u, _ := a.User(n.Session())
+		l, _ := a.User(lis.Session())
+		return u.Channel == id && slices.Contains(l.Listening, id)
+	})
+	if ch, _ := a.Channel(id); ch.EnterRestricted || ch.RestrictedWith != nil {
+		t.Fatalf("before the ACL: %+v", ch)
+	}
+	const perms = mumble.PermEnter | mumble.PermListen
+	acl := []mumble.ACLEntry{
+		{Group: "all", ApplyHere: true, ApplySubs: true, Deny: perms},
+		{Group: "#tok", ApplyHere: true, ApplySubs: true, Grant: perms | mumble.PermWrite},
+	}
+	if err := a.SetACL(id, acl); err != nil {
+		t.Fatal(err)
+	}
+	st, err = a.QueryACL(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var own []mumble.ACLEntry
+	for _, e := range st.Entries {
+		if !e.Inherited {
+			own = append(own, e)
+		}
+	}
+	if !slices.Equal(own, acl) {
+		t.Fatalf("own entries read back %+v, want %+v", own, acl)
+	}
+	// The announcement precedes the reply, and names who was there then.
+	ch, _ := a.Channel(id)
+	want := []uint32{a.Session(), n.Session(), lis.Session()}
+	slices.Sort(want)
+	if !ch.EnterRestricted || !slices.Equal(ch.RestrictedWith, want) {
+		t.Fatalf("after the ACL: %+v, want RestrictedWith %v", ch, want)
+	}
+	// Someone who enters afterwards is not added to it.
+	if err := b.JoinChannel(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the creator to see b", func() bool { u, _ := a.User(b.Session()); return u.Channel == id })
+	if ch, _ := a.Channel(id); !slices.Equal(ch.RestrictedWith, want) {
+		t.Fatalf("RestrictedWith grew: %v", ch.RestrictedWith)
+	}
+	// The token group now reads the ACL (Write was granted); a tokenless
+	// user does not. A connection made later is told of the restriction.
+	if st, err := b.QueryACL(ctx, id); err != nil || len(st.Entries) != 3 {
+		t.Fatalf("token holder's read: %+v %v", st, err)
+	}
+	if _, err := n.QueryACL(ctx, id); !errors.As(err, &den) {
+		t.Fatalf("tokenless read: %v", err)
+	}
+	late := mustDial(t, srv, "late", tok)
+	if ch, ok := late.Channel(id); !ok || !ch.EnterRestricted {
+		t.Fatalf("a later connection's view: %+v", ch)
+	}
+	if srv.ACLMessages() != 6 {
+		t.Fatalf("ACL messages %d, want 6 (one set, five queries)", srv.ACLMessages())
+	}
+	// A channel removed while a read is pending, or before it: no answer
+	// will come, and the read says so instead of waiting for ctx.
+	if err := b.RemoveChannel(id); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the channel to go", func() bool { _, ok := a.Channel(id); return !ok })
+	if _, err := a.QueryACL(ctx, id); !errors.Is(err, mumble.ErrChannelNotFound) {
+		t.Fatalf("read of a removed channel: %v", err)
+	}
+	if a.Self().Channel != parent {
+		t.Fatalf("after the removal the creator is in %d, want the parent %d", a.Self().Channel, parent)
+	}
+}
+
+// MakeChannel never joins a channel someone else made: the duplicate is
+// murmur's ChannelName refusal, and the caller stays where it was.
+func TestMakeChannelDoesNotJoinAnExistingOne(t *testing.T) {
+	srv := mumbletest.Start(t)
+	parent := srv.AddChannel(0, "Gawk")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	a := mustDial(t, srv, "a")
+	b := mustDial(t, srv, "b")
+	id, err := a.MakeChannel(ctx, parent, "gawk ABC", true)
+	if err != nil || a.Self().Channel != id {
+		t.Fatalf("make: %d %v", id, err)
+	}
+	eventually(t, "b to see the channel", func() bool { _, ok := b.FindChild(parent, "gawk ABC"); return ok })
+	var den *mumble.DeniedError
+	if _, err := b.MakeChannel(ctx, parent, "gawk ABC", true); !errors.As(err, &den) || den.Type != mumble.DenyChannelName {
+		t.Fatalf("duplicate: %v, want ChannelName", err)
+	}
+	if b.Self().Channel == id {
+		t.Fatal("MakeChannel joined the existing channel")
+	}
+	// CreateChannel is the one that joins it.
+	if got, err := b.CreateChannel(ctx, parent, "gawk ABC", true); err != nil || got != id || b.Self().Channel != id {
+		t.Fatalf("CreateChannel: %d %v", got, err)
+	}
+	// A new temporary channel takes the removed one's ID, and Instance
+	// tells the two apart.
+	was, _ := b.Channel(id)
+	srv.RemoveChannel(id)
+	eventually(t, "the channel to go", func() bool { _, ok := b.Channel(id); return !ok })
+	again, err := a.MakeChannel(ctx, parent, "gawk ABC", true)
+	if err != nil || again != id {
+		t.Fatalf("made again: %d %v, want the old ID %d", again, err, id)
+	}
+	eventually(t, "b to see the new channel", func() bool { c, ok := b.Channel(id); return ok && c.Instance != was.Instance })
 }
