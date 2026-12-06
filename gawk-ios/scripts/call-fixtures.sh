@@ -10,7 +10,7 @@
 # (scripts/static-rooms.json: `ios-call` and `ios-call-stream` have voice
 # and cameras) and these flags, which the voice pieces here must match:
 #
-#   -room-cameras
+#   -room-cameras -room-calls
 #   -voice-bridge-addr 127.0.0.1:4444
 #   -voice-bridge-public-url https://127.0.0.1:4443/voice
 #   -voice-bridge-psk gawkci-bridge-psk-0001 -voice-ticket-secret gawkci-ticket-secret-0001

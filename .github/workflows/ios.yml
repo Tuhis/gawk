@@ -447,7 +447,10 @@ jobs:
       # (docs/70 §8): the UI tests go live a few dozen times, a room holds
       # five fixture streams plus the tests', the away tile must outlast the
       # run, and a fixture room must outlast its publishers' room sessions
-      # going quiet through a stall (gawk-devpub joins it again).
+      # going quiet through a stall (gawk-devpub joins it again). Calls are
+      # on (R91's -room-calls) for the call tests' Start a call (docs/97);
+      # the call mint presents the publish secret, as a call publishes
+      # cameras.
       - name: Start a local relay
         run: |
           bin="$RUNNER_TEMP/relay"
@@ -456,7 +459,7 @@ jobs:
             -publish-secret smoke -rooms -rooms-file ../scripts/static-rooms.json \
             -max-broadcasts 120 -max-room-broadcasts 10 -max-subscribers 40 \
             -max-total-subscribers 200 -conn-rate-limit 0 -broadcast-grace 60m \
-            -room-empty-grace 60m -room-cameras \
+            -room-empty-grace 60m -room-cameras -room-calls \
             -voice-bridge-addr 127.0.0.1:4444 -voice-bridge-public-url https://127.0.0.1:4443/voice \
             -voice-bridge-psk gawkci-bridge-psk-0001 -voice-ticket-secret gawkci-ticket-secret-0001 \
             -voice-bridge-ca-file "$bin/cert/cert.pem" \
