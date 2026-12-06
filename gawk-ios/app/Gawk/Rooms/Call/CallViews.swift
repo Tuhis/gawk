@@ -20,15 +20,16 @@ struct CallCircle: View {
     var tint: Color?
     let id: String
     let namespace: Namespace.ID
+    var size: CGFloat = 52
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: size * 0.38, weight: .semibold))
                 .foregroundStyle(Theme.text)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 52, height: 52)
+                .frame(width: size, height: size)
                 .glassEffect(tint.map { Glass.regular.tint($0) } ?? .regular, in: .circle)
                 .glassEffectID(id, in: namespace)
                 .contentShape(.circle)
@@ -40,11 +41,17 @@ struct CallCircle: View {
 }
 
 /// The call bar (D10): one glass container whose shapes morph between the
-/// Join state and the in-call controls. It never fades with the chrome.
+/// Join state and the in-call controls. In a room with voice and no
+/// cameras it never fades with the chrome; in a call (a room with cameras,
+/// docs/95 D10) it is Unmute or the microphone with its settings, Camera,
+/// Share screen, Deafen and Leave, and fades with the chrome.
 struct CallBar: View {
     let model: RoomPlayerModel
+    var onShare: () -> Void = {}
+    var onLeave: () -> Void = {}
     @Namespace private var glass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var micSettings = false
 
     private var call: CallModel { model.call }
 
@@ -52,13 +59,16 @@ struct CallBar: View {
         let room = model.room
         let voiceCapable = room?.voiceCapable == true
         let camerasCapable = room?.camerasCapable == true && room?.attachOk == true
+        let isCall = room?.camerasCapable == true
         VStack(spacing: 10) {
-            if let line = call.statusLine {
+            if let line = model.shareError ?? call.statusLine(call: isCall) {
                 statusLine(line)
             }
-            GlassEffectContainer(spacing: 12) {
-                HStack(spacing: 12) {
-                    if call.inVoice {
+            GlassEffectContainer(spacing: isCall ? 8 : 12) {
+                HStack(spacing: isCall ? 8 : 12) {
+                    if isCall {
+                        callControls(voiceCapable: voiceCapable, camerasCapable: camerasCapable)
+                    } else if call.inVoice {
                         inCall(camerasCapable: camerasCapable)
                     } else {
                         if voiceCapable {
@@ -72,9 +82,143 @@ struct CallBar: View {
             }
             .animation(reduceMotion ? nil : .bouncy(duration: 0.35), value: call.inVoice)
             .animation(reduceMotion ? nil : .bouncy(duration: 0.35), value: call.cameraOn)
+            .animation(reduceMotion ? nil : .bouncy(duration: 0.35), value: call.voice.listenOnly)
+            .animation(reduceMotion ? nil : .bouncy(duration: 0.35), value: model.share)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Call controls")
+        .sheet(isPresented: $micSettings) { MicSettingsSheet(model: model) }
+    }
+
+    // MARK: A call's bar (docs/95 D10)
+
+    private static let size: CGFloat = 48
+
+    @ViewBuilder private func callControls(voiceCapable: Bool, camerasCapable: Bool) -> some View {
+        if voiceCapable {
+            if !call.inVoice {
+                // D6: voice is joined on the way in; this is the way back
+                // when it was unavailable or left.
+                capsule(CallCopy.joinVoice, systemImage: "headphones", tint: Theme.accent, id: "join") {
+                    Task { await call.join(listenOnly: !call.joinsWithMicrophone, withCamera: false) }
+                }
+                .disabled(model.room?.voiceAvailable != true)
+                .opacity(model.room?.voiceAvailable == true ? 1 : 0.5)
+            } else if call.voice.listenOnly {
+                // D7: the green Unmute while listening.
+                capsule(CallCopy.unmute, systemImage: "mic.fill", tint: Theme.ok, id: "unmute") {
+                    Task { await call.unmute() }
+                }
+            } else if call.talkMode == .pushToTalk {
+                pushToTalk
+            } else {
+                CallCircle(
+                    systemImage: call.voice.muted ? "mic.slash.fill" : "mic.fill",
+                    label: call.voice.muted ? "Unmute microphone" : "Mute microphone",
+                    tint: call.voice.muted ? Theme.live.opacity(0.55) : (call.sending ? Theme.ok.opacity(0.55) : nil),
+                    id: "mic", namespace: glass, size: Self.size
+                ) { call.toggleMute() }
+            }
+            if call.inVoice {
+                Button {
+                    micSettings = true
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 30, height: Self.size)
+                        .glassEffect(.regular, in: .capsule)
+                        .glassEffectID("micSettings", in: glass)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(CallPressStyle())
+                .accessibilityLabel(CallCopy.micSettings)
+                .accessibilityIdentifier("call.micSettings")
+            }
+        }
+        if camerasCapable {
+            CallCircle(
+                systemImage: call.cameraOn ? "video.fill" : "video.slash.fill",
+                label: call.cameraOn ? "Turn camera off" : "Turn camera on",
+                id: "camera", namespace: glass, size: Self.size
+            ) {
+                Task { await call.setCamera(!call.cameraOn) }
+            }
+            if call.cameraOn, CameraCapture.canSwitch {
+                CallCircle(
+                    systemImage: "arrow.triangle.2.circlepath.camera.fill", label: "Switch camera",
+                    id: "switch", namespace: glass, size: Self.size
+                ) { call.switchCamera() }
+            }
+        }
+        shareButton
+        if call.inVoice {
+            CallCircle(
+                systemImage: call.voice.deafened ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                label: call.voice.deafened ? "Undeafen" : "Deafen",
+                tint: call.voice.deafened ? Theme.live.opacity(0.55) : nil,
+                id: "deafen", namespace: glass, size: Self.size
+            ) { call.toggleDeafen() }
+        }
+        CallCircle(
+            systemImage: "phone.down.fill", label: CallCopy.leave, tint: Theme.live.opacity(0.85),
+            id: "leave", namespace: glass, size: Self.size, action: onLeave)
+    }
+
+    @ViewBuilder private var shareButton: some View {
+        switch model.share {
+        case .idle:
+            CallCircle(
+                systemImage: "rectangle.on.rectangle", label: CallCopy.shareScreen,
+                id: "share", namespace: glass, size: Self.size, action: onShare)
+        case .starting, .stopping:
+            ProgressView()
+                .tint(Theme.text)
+                .frame(width: Self.size, height: Self.size)
+                .glassEffect(.regular, in: .circle)
+                .glassEffectID("share", in: glass)
+                .accessibilityLabel(CallCopy.sharingStarting)
+                .accessibilityIdentifier("call.share")
+        case .sharing:
+            CallCircle(
+                systemImage: "rectangle.on.rectangle.slash", label: CallCopy.stopSharing,
+                tint: Theme.accent.opacity(0.7), id: "share", namespace: glass, size: Self.size
+            ) { model.stopShare() }
+        }
+    }
+
+    private func capsule(
+        _ title: String, systemImage: String, tint: Color, id: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+                .frame(height: Self.size)
+                .glassEffect(.regular.tint(tint), in: .capsule)
+                .glassEffectID("mic", in: glass)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(CallPressStyle())
+        .accessibilityIdentifier("call.\(id)")
+    }
+
+    private var pushToTalk: some View {
+        Text(call.sending ? "Talking…" : "Hold to talk")
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 18)
+            .frame(height: Self.size)
+            .glassEffect(call.sending ? .regular.tint(Theme.ok) : .regular, in: .capsule)
+            .glassEffectID("mic", in: glass)
+            .contentShape(.capsule)
+            .onLongPressGesture(minimumDuration: 0, maximumDistance: .infinity, perform: {}) { pressing in
+                call.setTalking(pressing)
+            }
+            .accessibilityLabel("Hold to talk")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("call.ptt")
     }
 
     private func statusLine(_ line: String) -> some View {
@@ -85,7 +229,13 @@ struct CallBar: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if call.voice.phase == .failed {
-                Button("Try again") { call.showJoin = true }
+                Button("Try again") {
+                    if model.isCall {
+                        Task { await call.join(listenOnly: !call.joinsWithMicrophone, withCamera: false) }
+                    } else {
+                        call.showJoin = true
+                    }
+                }
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.accentText)
             }
@@ -191,10 +341,14 @@ struct FaceView: View {
     let call: CallModel
     let size: CGFloat
     var tile = false
+    /// A tile's corners: 0 edge to edge on a call's stage (docs/95 OD3).
+    var corner: CGFloat = 22
+    /// Lifts a tile's name chip above the call bar (bottom row).
+    var chipLift: CGFloat = 0
 
     var body: some View {
         let speaking = call.isSpeaking(person)
-        let shape = tile ? AnyShape(RoundedRectangle(cornerRadius: 22, style: .continuous)) : AnyShape(Circle())
+        let shape = tile ? AnyShape(RoundedRectangle(cornerRadius: corner, style: .continuous)) : AnyShape(Circle())
         ZStack {
             Theme.s3
             picture
@@ -207,11 +361,24 @@ struct FaceView: View {
         }
         .overlay(alignment: tile ? .bottomLeading : .bottom) {
             if tile {
-                nameChip.padding(8)
+                nameChip
+                    .padding(8)
+                    .padding(.bottom, chipLift)
             }
         }
         .overlay(alignment: .topTrailing) {
-            if person.muted || person.deafened {
+            if person.listening && tile {
+                // docs/95 OD15: they hear you and have no microphone on.
+                Label(CallCopy.listeningMark, systemImage: "headphones")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.text)
+                    .padding(.horizontal, 9)
+                    .frame(height: 26)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(8)
+                    .padding(.top, corner == 0 ? 56 : 0)
+                    .accessibilityHidden(true)
+            } else if (person.muted || person.deafened) && !person.listening {
                 Image(systemName: person.deafened ? "speaker.slash.fill" : "mic.slash.fill")
                     .font(.system(size: tile ? 13 : 10, weight: .bold))
                     .foregroundStyle(Theme.text)
@@ -245,6 +412,9 @@ struct FaceView: View {
             if person.streaming {
                 Image(systemName: "rectangle.on.rectangle").font(.caption2.weight(.bold))
             }
+            if person.listening {
+                Image(systemName: "headphones").font(.caption2.weight(.bold))
+            }
             Text(person.isYou ? "\(person.name) (you)" : person.name).lineLimit(1)
             if person.native {
                 Text("Mumble").font(.caption2.weight(.bold)).foregroundStyle(Theme.muted)
@@ -261,7 +431,11 @@ struct FaceView: View {
         var s = person.isYou ? "Your camera" : "\(person.name)’s camera"
         if person.camera == nil && !(person.isYou && call.cameraOn) { s += ", off" }
         if person.native { s += ", Mumble" }
-        if person.muted { s += ", muted" }
+        if person.listening {
+            s += ", listening"
+        } else if person.muted {
+            s += ", muted"
+        }
         if speaking { s += ", speaking" }
         return s
     }

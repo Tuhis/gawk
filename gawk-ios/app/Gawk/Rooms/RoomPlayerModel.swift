@@ -20,7 +20,17 @@ final class RoomPlayerModel {
     /// docs/67 D21's decode budget.
     static let maxPlaying = 4
 
-    let code: String
+    /// The room's code; empty while a call this player started is minted
+    /// (docs/95 D2), then the code the relay gave it.
+    private(set) var code: String
+    /// docs/95 D2: this player starts a call — `/room/new?call=1` — on its
+    /// first start; every later start joins the code it got.
+    private(set) var mintCall: Bool
+    /// The relay's publish secret, which a call's mint presents (D3 b).
+    @ObservationIgnored private let publishSecret: String
+    /// The creator grant of a call this player started, so Rejoin is the
+    /// creator again (docs/95 §5.10).
+    private(set) var creatorToken = ""
     /// The relay dialed: the server picked in Settings, or a link's, or
     /// the party's local relay the room switched to (R74).
     private(set) var relayUrl: String
@@ -91,9 +101,13 @@ final class RoomPlayerModel {
 
     init(
         code: String, relayUrl: String, insecure: Bool, nickname: String, certHashes: [String] = [],
-        followOffers: Bool = false, localRelay: LocalRelaySwitcher.Held? = nil, home: WatchModel.Endpoint? = nil
+        followOffers: Bool = false, localRelay: LocalRelaySwitcher.Held? = nil, home: WatchModel.Endpoint? = nil,
+        mintCall: Bool = false, publishSecret: String = "", creatorToken: String = ""
     ) {
         self.code = code
+        self.mintCall = mintCall
+        self.publishSecret = publishSecret
+        self.creatorToken = creatorToken
         self.relayUrl = relayUrl
         self.insecure = insecure
         self.certHashes = certHashes
@@ -120,8 +134,10 @@ final class RoomPlayerModel {
         watcherGeneration += 1
         let listener = Listener(model: self, generation: watcherGeneration)
         watcher = RoomWatcher.start(
-            relayUrl: relayUrl, code: code, nickname: nickname, insecure: insecure, listener: listener,
-            certHashes: certHashes, followOffers: followOffers, call: true)
+            relayUrl: relayUrl, code: mintCall ? "" : code, nickname: nickname, insecure: insecure,
+            listener: listener, certHashes: certHashes, followOffers: followOffers, call: true,
+            mintCall: mintCall, createSecret: "", publishSecret: mintCall ? publishSecret : "",
+            creatorTokenHex: creatorToken)
         call.attach(watcher)
         call.faceOptions = { [weak self] id, ticket in
             ViewerOptions(
@@ -158,8 +174,10 @@ final class RoomPlayerModel {
         if followOffers { onOffer?(offer) }
     }
 
-    /// Leaves the room: the roster session and every player stop.
+    /// Leaves the room: the roster session and every player stop, and a
+    /// screen shared into it ends.
     func stop() {
+        if share != .idle { stopShare() }
         call.stop()
         watcher?.stop()
         watcher = nil
@@ -173,6 +191,12 @@ final class RoomPlayerModel {
     /// (the focused stream, a playing tile): the tap was on the video.
     @discardableResult
     func tap(_ id: String) -> Bool {
+        if isCall, layout == .fit {
+            // docs/95 D8: in a call, a tap on a screen makes it the big one.
+            focusedId = id
+            setScreens(.one)
+            return true
+        }
         switch layout {
         case .focus:
             guard focused?.broadcastId != id else { return false }
@@ -194,6 +218,11 @@ final class RoomPlayerModel {
         watcher?.setNickname(nickname: name)
     }
 
+    /// People's End (docs/95 D15): the creator ends the call for everyone.
+    func endRoom() {
+        watcher?.endRoom()
+    }
+
     /// People's tap on a stream: Focus on it.
     func focus(_ id: String) {
         focusedId = id
@@ -202,12 +231,120 @@ final class RoomPlayerModel {
 
     func apply(_ room: RoomView) {
         let first = self.room == nil
+        if !room.code.isEmpty, room.code != code {
+            // docs/95 D2: the call this player started has its code; every
+            // later start (a reconnect of the model, Rejoin) joins it.
+            code = room.code
+        }
+        if !room.code.isEmpty { mintCall = false }
+        if !room.creatorTokenHex.isEmpty { creatorToken = room.creatorTokenHex }
         self.room = room
         reconnectAttempt = nil
         if localRelay != nil { joinedOnLocalRelay = true }
         onRoom?(room, first)
+        applyCallLayout()
         reconcile()
         call.showFaces(call.pictured(call.people(in: room)))
+        call.roomChanged(room)
+    }
+
+    // MARK: The call's stage (docs/95 D8)
+
+    /// A room with cameras is a call: its stage arranges itself.
+    var isCall: Bool { room?.camerasCapable == true }
+
+    /// The room view's portrait phone with two or more screens: one screen
+    /// at a time, tabs, faces below (board S3).
+    var phoneTabs = false {
+        didSet { if phoneTabs != oldValue { applyCallLayout() } }
+    }
+
+    /// docs/95 D8: no layout to pick in a call. Focus with fewer than two
+    /// screens, and on the phone's tabs page; else the remembered choice,
+    /// All screens (Fit) or One big (Focus).
+    func applyCallLayout() {
+        guard isCall else { return }
+        let next: Layout = tiles.count >= 2 && !phoneTabs && call.screens == .all ? .fit : .focus
+        if layout != next { layout = next }
+    }
+
+    func setScreens(_ choice: ScreensChoice) {
+        call.screens = choice
+        applyCallLayout()
+    }
+
+    // MARK: Share screen (docs/93 D18 as docs/95 D10 has it)
+
+    enum SharePhase: Equatable {
+        case idle, starting, sharing, stopping
+    }
+
+    private(set) var share: SharePhase = .idle
+    /// Why the last share did not start or ended early.
+    private(set) var shareError: String?
+    /// The broadcast this player shares, once the relay named it.
+    private(set) var sharedId: String?
+    @ObservationIgnored private weak var shareSession: BroadcastSession?
+    @ObservationIgnored private weak var shareCapture: Capture?
+
+    /// Whether this room can take a share from here: it is on the server
+    /// picked in Settings, where the Broadcast tab's broadcast goes.
+    func canShare(settingsRelay: String) -> Bool {
+        localRelay == nil && relayUrl == settingsRelay
+    }
+
+    /// The call bar's Share screen: the Broadcast tab's own capture and
+    /// publish session, with no room of its own; this room's session
+    /// attaches it once the relay named it. The call goes on.
+    func startShare(session: BroadcastSession, capture: Capture, settings: AppSettings) {
+        guard share == .idle, watcher != nil else { return }
+        shareError = nil
+        if session.isActive {
+            shareError = CallCopy.shareBusy
+            return
+        }
+        guard canShare(settingsRelay: settings.relayURL) else {
+            shareError = CallCopy.shareOtherServer
+            return
+        }
+        session.clearPendingRoom()
+        session.onIdentity = { [weak self] id, token in self?.shared(id, token: token) }
+        shareSession = session
+        shareCapture = capture
+        share = .starting
+        capture.start(session: session, settings: settings)
+    }
+
+    /// The relay named the broadcast (on every start and resume): attach it.
+    private func shared(_ id: String, token: String) {
+        guard share == .starting || share == .sharing else { return }
+        sharedId = id
+        share = .sharing
+        watcher?.shareAttach(broadcastId: id, resumeTokenHex: token)
+    }
+
+    /// Stop sharing: the room lets go of it and the broadcast ends; the
+    /// room, voice and camera stay.
+    func stopShare() {
+        guard share != .idle else { return }
+        share = .stopping
+        watcher?.shareDetach()
+        if let session = shareSession, let capture = shareCapture {
+            capture.end(session)
+        }
+    }
+
+    /// The broadcast is over (Stop sharing, the Live Activity, iOS's own
+    /// stop, or a failure).
+    func shareEnded(failure: String?) {
+        guard share != .idle else { return }
+        if share != .stopping, let failure, !failure.isEmpty {
+            shareError = "\(CallCopy.shareFailed): \(failure)"
+        }
+        watcher?.shareDetach()
+        shareSession?.onIdentity = nil
+        share = .idle
+        sharedId = nil
     }
 
     func reconnecting(_ attempt: UInt32) {

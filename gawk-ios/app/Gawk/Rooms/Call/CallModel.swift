@@ -20,6 +20,15 @@ struct CallPerson: Identifiable, Equatable {
     let deafened: Bool
     /// They own one of the room's streams.
     let streaming: Bool
+    /// docs/95 OD15: they joined voice listening (never a native user).
+    var listening = false
+    /// The stream they share, whose top right carries their face (OD19).
+    var stream: String?
+}
+
+/// docs/95 D8: with two or more screens, all of them or one big.
+enum ScreensChoice: String {
+    case all, one
 }
 
 enum TalkModeChoice: String, CaseIterable {
@@ -52,8 +61,22 @@ final class CallModel {
     private(set) var localError: String?
     private(set) var faceEngines: [String: PlayerEngine] = [:]
     private(set) var faceStates: [String: FaceState] = [:]
-    /// The join sheet (docs/97 D13).
+    /// The join sheet (docs/97 D13): rooms with voice and no cameras.
     var showJoin = false
+    /// docs/95 D6: voice was joined (listening) for this room join, once.
+    private(set) var autoJoined = false
+    /// docs/95 §5.4: "You're listening…" stands until the first Unmute
+    /// that worked on this device.
+    private(set) var unmutedOnce: Bool
+    /// An Unmute is restarting voice with the microphone (D7): the old
+    /// session's end is not the call's.
+    @ObservationIgnored private var rejoining = false
+    /// The face whose volume is open (docs/95 FaceMenu).
+    var volumeFor: CallPerson?
+    /// docs/95 D8: All screens or One big, remembered.
+    var screens: ScreensChoice {
+        didSet { defaults.set(screens.rawValue, forKey: "gawk.call.screens") }
+    }
 
     var talkMode: TalkModeChoice {
         didSet {
@@ -94,6 +117,22 @@ final class CallModel {
         threshold = t ?? -45
         mirror = UserDefaults.standard.object(forKey: "gawk.camera.mirror") as? Bool ?? true
         joinWithCamera = UserDefaults.standard.bool(forKey: "gawk.camera.joinOn")
+        unmutedOnce = UserDefaults.standard.bool(forKey: "gawk.call.unmutedOnce")
+        screens = ScreensChoice(rawValue: UserDefaults.standard.string(forKey: "gawk.call.screens") ?? "") ?? .all
+    }
+
+    /// docs/95 D7: the microphone was on when this device last left a call.
+    var micRemembered: Bool {
+        get { defaults.bool(forKey: "gawk.call.mic") }
+        set { defaults.set(newValue, forKey: "gawk.call.mic") }
+    }
+
+    /// The next join starts with the microphone: it was on last time and
+    /// iOS already allows it (no prompt on the way in).
+    var joinsWithMicrophone: Bool { Self.wouldJoinWithMicrophone }
+
+    static var wouldJoinWithMicrophone: Bool {
+        UserDefaults.standard.bool(forKey: "gawk.call.mic") && AVAudioApplication.shared.recordPermission == .granted
     }
 
     func attach(_ watcher: RoomWatcher?) {
@@ -111,7 +150,8 @@ final class CallModel {
     var cameraOn: Bool { camera.phase == .on || camera.phase == .starting }
 
     /// The line over the call bar: progress, a failure, or nothing.
-    var statusLine: String? {
+    /// `call`: a room with cameras, where joining listens (docs/95 §5.4).
+    func statusLine(call: Bool) -> String? {
         if let localError { return localError }
         switch voice.phase {
         case .joining: return "Joining voice…"
@@ -125,20 +165,75 @@ final class CallModel {
         if voice.serverMute { return "A Mumble admin muted you." }
         if voice.suppressed { return "You can’t speak in this Mumble channel." }
         if camera.phase == .failed || camera.phase == .moderated { return camera.message }
+        if call, voice.phase == .connected, voice.listenOnly, !unmutedOnce { return CallCopy.listeningLine }
         return nil
+    }
+
+    // MARK: The call (docs/95 D6, D7)
+
+    /// docs/95 D6: in a room with cameras and voice, joining the room joins
+    /// voice, listening (or with the microphone, D7), once per room join.
+    func roomChanged(_ room: RoomView) {
+        guard room.camerasCapable, room.voiceCapable, room.voiceAvailable, !autoJoined, watcher != nil else { return }
+        guard voice.phase == .idle else { return }
+        autoJoined = true
+        Task { await join(listenOnly: !joinsWithMicrophone, withCamera: false, quiet: true) }
+    }
+
+    /// Unmute from listening (D7): the microphone first, with the
+    /// listening session still playing; then voice again with it, unmuted.
+    /// A refusal leaves the listening session as it was.
+    func unmute() async {
+        localError = nil
+        guard let watcher else { return }
+        guard await CallAudio.requestMicrophone() else {
+            localError = CallCopy.micRefused
+            return
+        }
+        let next = CallAudio(watcher: watcher)
+        rejoining = true
+        audio?.stop()
+        do {
+            try next.start(microphone: true)
+        } catch {
+            rejoining = false
+            next.stop()
+            localError = CallCopy.micBusy
+            // Back to listening as it was.
+            try? audio?.start(microphone: false)
+            return
+        }
+        audio = next
+        applyMode()
+        watcher.voiceLeave()
+        watcher.voiceJoin(listenOnly: false)
+        startPolling()
+        micRemembered = true
+        if !unmutedOnce {
+            unmutedOnce = true
+            defaults.set(true, forKey: "gawk.call.unmutedOnce")
+        }
     }
 
     // MARK: Voice
 
     /// Join voice, or Listen only (never opens the microphone). The
     /// microphone is asked for first: a prompt can outlast the ticket.
-    func join(listenOnly: Bool, withCamera: Bool) async {
+    func join(listenOnly: Bool, withCamera: Bool, quiet: Bool = false) async {
         localError = nil
         guard let watcher else { return }
+        var listenOnly = listenOnly
         if !listenOnly {
             guard await CallAudio.requestMicrophone() else {
-                localError = "Couldn’t use the microphone. Allow microphone access for gawk in Settings, then try again."
-                return
+                if quiet {
+                    // The remembered microphone went: listen instead.
+                    listenOnly = true
+                    micRemembered = false
+                } else {
+                    localError =
+                        "Couldn’t use the microphone. Allow microphone access for gawk in Settings, then try again."
+                    return
+                }
             }
         }
         if audio == nil { audio = CallAudio(watcher: watcher) }
@@ -160,7 +255,12 @@ final class CallModel {
         stopAudio()
     }
 
-    func toggleMute() { watcher?.voiceSetMuted(muted: !voice.muted) }
+    func toggleMute() {
+        let muted = !voice.muted
+        watcher?.voiceSetMuted(muted: muted)
+        // D7: the state the next call starts in.
+        micRemembered = !muted
+    }
 
     func toggleDeafen() { watcher?.voiceSetDeafened(deafened: !voice.deafened) }
 
@@ -204,6 +304,12 @@ final class CallModel {
     }
 
     func voiceChanged(_ status: VoiceStatus) {
+        if rejoining {
+            // D7's restart: the listening session's end is not the call's,
+            // and the bar keeps its place until the new one reports.
+            if status.phase == .idle { return }
+            rejoining = false
+        }
         let was = inVoice
         voice = status
         if was && !inVoice { stopAudio() }
@@ -242,13 +348,17 @@ final class CallModel {
 
     // MARK: Faces
 
-    /// The people in the call, you first, then speakers, then by name.
+    /// The people in the call: you first, then everyone else in the order
+    /// they came (participants by ID, then Mumble users by session). Nothing
+    /// moves when someone speaks (docs/95 OD6, D9).
     func people(in room: RoomView) -> [CallPerson] {
         var out: [CallPerson] = []
         var seen = Set<UInt16>()
         let cameraOf = Dictionary(
             room.cameras.filter(\.live).map { ($0.participantId, $0.broadcastId) }, uniquingKeysWith: { a, _ in a })
         let owners = Set(room.streamOwners.map(\.participantId))
+        let streamOf = Dictionary(
+            room.streamOwners.map { ($0.participantId, $0.broadcastId) }, uniquingKeysWith: { a, _ in a })
         func nick(_ id: UInt16) -> String? { room.people.first { $0.id == id }?.nickname }
         for m in room.voice {
             if m.native {
@@ -264,30 +374,63 @@ final class CallModel {
                     id: "p\(pid)", name: nick(pid) ?? m.name, participantId: pid, session: m.session,
                     camera: cameraOf[pid], isYou: you, native: false,
                     muted: you ? (voice.muted || voice.listenOnly) : (m.selfMute || m.serverMute),
-                    deafened: m.selfDeaf || m.serverDeaf, streaming: owners.contains(pid)))
+                    deafened: m.selfDeaf || m.serverDeaf, streaming: owners.contains(pid),
+                    // OD15: your own circle keeps its muted mark.
+                    listening: !you && m.listening, stream: streamOf[pid]))
             }
         }
         for (pid, cam) in cameraOf where !seen.contains(pid) {
             out.append(CallPerson(
                 id: "p\(pid)", name: nick(pid) ?? "Camera", participantId: pid, session: nil, camera: cam,
                 isYou: pid == room.yourId, native: false, muted: false, deafened: false,
-                streaming: owners.contains(pid)))
+                streaming: owners.contains(pid), stream: streamOf[pid]))
         }
         // You show while your camera is on even before the roster says so.
         if cameraOn, !out.contains(where: \.isYou) {
             out.append(CallPerson(
                 id: "p\(room.yourId)", name: nick(room.yourId) ?? "You", participantId: room.yourId,
                 session: nil, camera: nil, isYou: true, native: false, muted: false, deafened: false,
-                streaming: owners.contains(room.yourId)))
+                streaming: owners.contains(room.yourId), stream: streamOf[room.yourId]))
         }
-        let speaking = self.speaking
         return out.sorted { a, b in
             if a.isYou != b.isYou { return a.isYou }
-            let sa = a.session.map(speaking.contains) ?? false
-            let sb = b.session.map(speaking.contains) ?? false
-            if sa != sb { return sa }
-            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            if a.native != b.native { return !a.native }
+            if let pa = a.participantId, let pb = b.participantId { return pa < pb }
+            return (a.session ?? 0) < (b.session ?? 0)
         }
+    }
+
+    /// A call's stage (docs/95 D9): everyone in the room — in voice or
+    /// not, with a camera or not — and the room's Mumble users, in
+    /// `people(in:)`'s order, participants not in voice after them.
+    func stagePeople(in room: RoomView) -> [CallPerson] {
+        var out = people(in: room)
+        let listed = Set(out.compactMap(\.participantId))
+        let owners = Dictionary(
+            room.streamOwners.map { ($0.participantId, $0.broadcastId) }, uniquingKeysWith: { a, _ in a })
+        for p in room.people where !listed.contains(p.id) {
+            if p.id == room.yourId {
+                out.insert(selfPerson(in: room), at: 0)
+            } else {
+                out.append(CallPerson(
+                    id: "p\(p.id)", name: p.nickname, participantId: p.id, session: nil, camera: nil,
+                    isYou: false, native: false, muted: false, deafened: false, streaming: p.streaming,
+                    stream: owners[p.id]))
+            }
+        }
+        return out
+    }
+
+    /// You, as your corner circle draws you: your name, your microphone's
+    /// state (muted while listening, OD15), your camera when it is on.
+    func selfPerson(in room: RoomView) -> CallPerson {
+        if let you = people(in: room).first(where: \.isYou) { return you }
+        let name = room.people.first { $0.id == room.yourId }?.nickname ?? "You"
+        let stream = room.streamOwners.first { $0.participantId == room.yourId }?.broadcastId
+        return CallPerson(
+            id: "p\(room.yourId)", name: name, participantId: room.yourId, session: nil, camera: nil,
+            isYou: true, native: false, muted: !inVoice || voice.muted || voice.listenOnly,
+            deafened: voice.deafened, streaming: stream != nil, stream: stream)
     }
 
     func isSpeaking(_ p: CallPerson) -> Bool {
@@ -295,8 +438,8 @@ final class CallModel {
         return p.session.map(speaking.contains) ?? false
     }
 
-    /// The faces that get a picture: up to four cameras, speakers first,
-    /// never your own (the self view is local).
+    /// The faces that get a picture: the first four cameras in the stage's
+    /// order, never your own (the self view is local).
     func pictured(_ people: [CallPerson]) -> Set<String> {
         Set(people.filter { !$0.isYou && $0.camera != nil }.prefix(Self.visibleFaces).compactMap(\.camera))
     }
@@ -346,6 +489,9 @@ final class CallModel {
     }
 
     func stop() {
+        autoJoined = false
+        rejoining = false
+        localError = nil
         leave()
         watcher?.cameraSetOn(on: false)
         capture?.stop()

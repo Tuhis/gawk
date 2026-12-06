@@ -157,6 +157,10 @@ final class BroadcastSession {
                 certHashes: pop.certHashes)
         }
     }
+    /// The broadcast's ID and resume token, on every start and resume: the
+    /// room player's Share screen attaches it to its call with them
+    /// (docs/97 §3.7).
+    @ObservationIgnored var onIdentity: (@MainActor (_ code: String, _ resumeTokenHex: String) -> Void)?
     /// The Live Activity's hooks (D15).
     @ObservationIgnored var activity: BroadcastActivity?
     @ObservationIgnored private let identity: IdentityStore
@@ -628,6 +632,7 @@ final class BroadcastSession {
 
         func onIdentity(code: String, resumeTokenHex: String) {
             identity.save(relay: relay, code: code, token: resumeTokenHex)
+            current { $0.onIdentity?(code, resumeTokenHex) }
         }
 
         func onViewerCount(count: UInt32) {

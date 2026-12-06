@@ -12,6 +12,7 @@ struct PeopleSheet: View {
     @State private var newName = ""
     /// The voice row whose volume is open (docs/97 D14).
     @State private var volumeOpen: String?
+    @State private var confirmEnd = false
 
     /// The wire's `MaxRoomNicknameLen`, in UTF-8 bytes.
     static let maxNicknameBytes = 32
@@ -45,6 +46,9 @@ struct PeopleSheet: View {
                         SectionHeader("Streaming")
                     }
                     }
+                    if room.camerasCapable {
+                        callPeople(room)
+                    } else {
                     if room.voiceCapable {
                         voiceSection(room)
                     }
@@ -81,6 +85,7 @@ struct PeopleSheet: View {
                     } header: {
                         SectionHeader("People")
                     }
+                    }
                 }
             }
             .gawkList()
@@ -113,6 +118,86 @@ struct PeopleSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationSizing(.form)
+    }
+
+    /// A call's people (docs/95 D15, OD9): no Voice section (the bar has
+    /// it), no kind line under a name, "listening" for someone who has no
+    /// microphone on (OD15), and the creator's End.
+    @ViewBuilder private func callPeople(_ room: RoomView) -> some View {
+        let call = model.call
+        let people = call.stagePeople(in: room)
+        Section {
+            ForEach(people) { p in
+                HStack(spacing: 12) {
+                    HStack(spacing: 12) {
+                        Text(RoomText.initial(p.name))
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Theme.accentText)
+                            .frame(width: 30, height: 30)
+                            .background(Theme.s3, in: .circle)
+                            .overlay(Circle().stroke(call.isSpeaking(p) ? Theme.ok : .clear, lineWidth: 2))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.isYou ? "\(p.name) (you)" : p.name)
+                                .foregroundStyle(call.isSpeaking(p) ? Theme.ok : Theme.text)
+                            if p.listening {
+                                Text(CallCopy.listeningRow)
+                                    .font(.footnote)
+                                    .foregroundStyle(Theme.muted)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        if p.deafened {
+                            Image(systemName: "speaker.slash.fill").foregroundStyle(Theme.muted)
+                                .accessibilityLabel("Deafened")
+                        } else if p.muted && !p.listening && p.session != nil {
+                            Image(systemName: "mic.slash.fill").foregroundStyle(Theme.muted)
+                                .accessibilityLabel("Muted")
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    if p.isYou {
+                        Button("Edit") {
+                            newName = p.name
+                            editing = true
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(Theme.accentText)
+                        .accessibilityLabel("Edit your nickname")
+                        .accessibilityIdentifier("people.edit")
+                    } else if p.session != nil, call.inVoice {
+                        Button {
+                            dismiss()
+                            call.volumeFor = p
+                        } label: {
+                            Image(systemName: "speaker.wave.2")
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(Theme.accentText)
+                        .accessibilityLabel("Volume of \(p.name)")
+                    }
+                }
+                .accessibilityIdentifier("people.person.\(p.id)")
+                .gawkRow()
+            }
+        } header: {
+            SectionHeader("People · \(people.count)")
+        }
+        if room.creator {
+            Section {
+                Button(CallCopy.endRoom, role: .destructive) { confirmEnd = true }
+                    .foregroundStyle(Theme.dangerText)
+                    .accessibilityIdentifier("people.endRoom")
+                    .gawkRow()
+                    .confirmationDialog(CallCopy.endRoom, isPresented: $confirmEnd, titleVisibility: .visible) {
+                        Button(CallCopy.endRoom, role: .destructive) {
+                            model.endRoom()
+                            dismiss()
+                        }
+                    } message: {
+                        Text(CallCopy.endRoomConfirm)
+                    }
+            }
+        }
     }
 
     /// R93 (docs/97 D14): who is in voice, with their speaking ring and

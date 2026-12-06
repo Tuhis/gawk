@@ -20,11 +20,15 @@ final class AppRouter {
     enum Screen: Identifiable, Equatable {
         case player(code: String, relay: String?)
         case room(code: String, relay: String?, nick: String?)
+        /// docs/95 D2 (docs/97 §3.6): a call started from the Watch tab, on
+        /// the server picked in Settings.
+        case call
 
         var id: String {
             switch self {
             case .player(let code, let relay): "player \(code) \(relay ?? "")"
             case .room(let code, let relay, _): "room \(code) \(relay ?? "")"
+            case .call: "call"
             }
         }
     }
