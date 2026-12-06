@@ -8,9 +8,15 @@
 //!   the bridge, the playout took them).
 //! - **Faces**: with faces wanted the room hands over a view ticket, and a
 //!   viewer subscribed to the room's camera with it goes live and decodes.
+//! - **Peek and calls** (R91 brought to iOS): a peek sees a call room's
+//!   people without joining it; a call minted with no broadcast
+//!   (`/room/new?call=1`, the relay runs `-room-calls`) is peeked with its
+//!   one person, and ending it ends the peek. `GAWK_IT_CALL_PUBLISH_SECRET`
+//!   is the relay's `-publish-secret` (CI's is `smoke`).
 
 use gawk_core::call::{CameraStatus, VoicePhase, VoiceStatus};
 use gawk_core::localrelay::LocalRelayOffer;
+use gawk_core::peek::{PeekEnd, PeekInfo, PeekListener, RoomPeeker};
 use gawk_core::rooms::{RoomListener, RoomView, RoomWatcher};
 use gawk_core::viewer::{
     H264Sample, Nv12Frame, PcmBlock, Preset, Viewer, ViewerListener, ViewerOptions, ViewerStats,
@@ -95,6 +101,10 @@ fn the_room_player_joins_voice_hears_the_room_and_sees_its_camera() {
         Vec::new(),
         false,
         true,
+        false,
+        String::new(),
+        String::new(),
+        String::new(),
     );
     until("the room with voice and cameras", 20, || {
         heard.room.lock().unwrap().as_ref().is_some_and(|r| {
@@ -205,5 +215,142 @@ fn the_room_player_joins_voice_hears_the_room_and_sees_its_camera() {
         });
         w.voice_leave();
     }
+    w.stop();
+}
+
+#[derive(Default)]
+struct Looked {
+    peeks: Mutex<Vec<PeekInfo>>,
+    end: Mutex<Option<PeekEnd>>,
+}
+
+impl PeekListener for Looked {
+    fn on_peek(&self, peek: PeekInfo) {
+        self.peeks.lock().unwrap().push(peek);
+    }
+    fn on_closed(&self, end: PeekEnd) {
+        *self.end.lock().unwrap() = Some(end);
+    }
+}
+
+/// A call's watcher: its room views and how it ended.
+#[derive(Default)]
+struct Caller {
+    room: Mutex<Option<RoomView>>,
+    ended: Mutex<Option<String>>,
+}
+
+impl RoomListener for Caller {
+    fn on_room(&self, room: RoomView) {
+        *self.room.lock().unwrap() = Some(room);
+    }
+    fn on_reconnecting(&self, _attempt: u32) {}
+    fn on_ended(&self, reason: String) {
+        *self.ended.lock().unwrap() = Some(reason);
+    }
+    fn on_local_relay_offer(&self, _offer: LocalRelayOffer) {}
+    fn on_voice(&self, _status: VoiceStatus) {}
+    fn on_camera_view_ticket(&self, _ticket_hex: String, _fresh: bool) {}
+    fn on_camera(&self, _status: CameraStatus) {}
+}
+
+#[test]
+fn a_peek_sees_a_call_and_a_call_is_started_with_no_broadcast() {
+    let Ok(relay) = std::env::var("GAWK_IT_CALL_RELAY") else {
+        eprintln!("GAWK_IT_CALL_RELAY not set: skipped");
+        return;
+    };
+    let secret = std::env::var("GAWK_IT_CALL_PUBLISH_SECRET").unwrap_or_else(|_| "smoke".into());
+    gawk_core::initialize_core();
+
+    // The fixture call: Cam's camera is in it, nobody joined to look.
+    let looked = Arc::new(Looked::default());
+    let p = RoomPeeker::start(
+        relay.clone(),
+        "ios-call".into(),
+        true,
+        looked.clone(),
+        Vec::new(),
+    );
+    until("a peek of the fixture call", 10, || {
+        !looked.peeks.lock().unwrap().is_empty()
+    });
+    let first = looked.peeks.lock().unwrap()[0].clone();
+    assert!(first.cameras && first.voice && !first.ended, "{first:?}");
+    assert!(first.names.iter().any(|n| n == "Cam"), "{first:?}");
+    assert_eq!(first.count as usize, first.names.len());
+    p.stop();
+
+    // An unknown code: nothing to be had.
+    let nothing = Arc::new(Looked::default());
+    let _q = RoomPeeker::start(
+        relay.clone(),
+        "ZZZZZZ".into(),
+        true,
+        nothing.clone(),
+        Vec::new(),
+    );
+    until("an unknown code to be unavailable", 10, || {
+        nothing.end.lock().unwrap().is_some()
+    });
+    assert_eq!(*nothing.end.lock().unwrap(), Some(PeekEnd::Unavailable));
+
+    // Start a call: no broadcast, the starter is its creator.
+    let caller = Arc::new(Caller::default());
+    let w = RoomWatcher::start(
+        relay.clone(),
+        String::new(),
+        "Starter".into(),
+        true,
+        caller.clone(),
+        Vec::new(),
+        false,
+        true,
+        true,
+        String::new(),
+        secret,
+        String::new(),
+    );
+    until("the minted call", 20, || {
+        caller.room.lock().unwrap().is_some() || caller.ended.lock().unwrap().is_some()
+    });
+    assert_eq!(
+        *caller.ended.lock().unwrap(),
+        None,
+        "the relay refused the call"
+    );
+    let room = caller.room.lock().unwrap().clone().unwrap();
+    assert!(
+        room.creator && room.dynamic && room.cameras_capable,
+        "{room:?}"
+    );
+    assert_eq!(
+        room.creator_token_hex.len(),
+        32,
+        "the creator grant rides the view"
+    );
+    assert!(room.tiles.is_empty(), "no broadcast");
+
+    let call = Arc::new(Looked::default());
+    let _c = RoomPeeker::start(
+        relay.clone(),
+        room.code.clone(),
+        true,
+        call.clone(),
+        Vec::new(),
+    );
+    until("a peek of the new call", 10, || {
+        call.peeks.lock().unwrap().iter().any(|p| p.count == 1)
+    });
+    let seen = call.peeks.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(seen.names, ["Starter"]);
+    assert!(seen.cameras);
+
+    w.end_room();
+    until("the peek to see the call end", 10, || {
+        call.end.lock().unwrap().is_some()
+    });
+    assert_eq!(*call.end.lock().unwrap(), Some(PeekEnd::Ended));
+    assert!(call.peeks.lock().unwrap().last().unwrap().ended);
     w.stop();
 }

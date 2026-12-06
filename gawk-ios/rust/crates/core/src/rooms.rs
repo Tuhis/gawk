@@ -10,7 +10,7 @@ use crate::call::{
 };
 use crate::camera::{self, Act, CamMsg, CameraCfg, CameraCtl};
 use gawk_engine::link::{self, Link};
-use gawk_engine::room::{self, RoomCallEvent, RoomConfig, RoomRequest, RoomSummary};
+use gawk_engine::room::{self, Identity, RoomCallEvent, RoomConfig, RoomRequest, RoomSummary};
 use gawk_engine::session::EngineEvent;
 use gawk_engine::transport::WtRoomDialer;
 use gawk_engine::{RoomGrant as EngineGrant, RoomInput as EngineInput};
@@ -18,6 +18,7 @@ use gawk_voice::call::{CallHost, CallStatus, VoiceCall};
 use gawk_voice::gate::TalkMode;
 use gawk_voice::session::WtVoiceDialer;
 use gawk_wire as wire;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::{mpsc, watch};
@@ -148,6 +149,15 @@ pub struct RoomView {
     /// Who attached each stream.
     #[uniffi(default)]
     pub stream_owners: Vec<StreamOwner>,
+    /// R91 (docs/95 D13, D14): the bridge locked the call's Mumble channel
+    /// and read the lock back — "Only people in this call can hear you."
+    #[uniffi(default)]
+    pub voice_private: bool,
+    /// The creator grant (hex) this watcher holds — from its own call
+    /// mint, or the one it was started with — so leaving and Rejoin keeps
+    /// the person who started a call its creator. Empty otherwise.
+    #[uniffi(default)]
+    pub creator_token_hex: String,
 }
 
 /// The engine's room summary as Swift sees it, for the viewer's room and
@@ -160,6 +170,8 @@ pub(crate) fn room_view(s: RoomSummary) -> RoomView {
         voice_capable: s.caps & wire::ROOM_CAP_VOICE != 0,
         cameras_capable: s.caps & wire::ROOM_CAP_CAMERA != 0,
         voice_available: s.voice_available,
+        voice_private: s.voice_private,
+        creator_token_hex: String::new(),
         voice,
         cameras,
         stream_owners,
@@ -261,6 +273,12 @@ pub struct RoomWatcher {
     voice: Arc<Mutex<Option<VoiceCall>>>,
     #[allow(dead_code)]
     pub(crate) camera_slot: camera::Slot,
+    /// R93 (docs/97): the screen this participant shares into the room,
+    /// which its room session attaches; held for the session (a closed
+    /// channel reads as a stop).
+    share: watch::Sender<Option<Identity>>,
+    /// Bumped on every share attach, so a publish resume re-attaches.
+    share_generation: AtomicU64,
 }
 
 /// What the watcher's loop keeps between events (R93).
@@ -273,6 +291,9 @@ struct CallLoop {
     last: Option<RoomSummary>,
     /// A reconnect is under way: the next snapshot is a new session.
     reconnecting: bool,
+    /// The creator grant this watcher holds (its start parameter, or its
+    /// own call mint's), shown on every room view.
+    creator_token_hex: String,
 }
 
 impl CallLoop {
@@ -314,8 +335,17 @@ impl CallLoop {
                 let acts = self.camera.on_room(&s, new_session, now);
                 self.acts(acts);
                 self.last = Some(s.clone());
-                self.listener.on_room(room_view(s));
+                self.listener.on_room(RoomView {
+                    creator_token_hex: self.creator_token_hex.clone(),
+                    ..room_view(s)
+                });
                 self.faces_due();
+            }
+            EngineEvent::RoomCreated {
+                creator_token_hex, ..
+            } => {
+                // The first snapshot of a call this watcher minted follows.
+                self.creator_token_hex = creator_token_hex;
             }
             EngineEvent::RoomReconnecting { attempt } => {
                 self.reconnecting = true;
@@ -392,7 +422,22 @@ impl RoomWatcher {
     /// joins the call — it asks the relay for voice and cameras, and the
     /// `voice_*` and `camera_*` methods work. Leave it off for the join
     /// probe.
-    #[uniffi::constructor(default(cert_hashes = [], follow_offers = false, call = false))]
+    ///
+    /// `mint_call` (R93, docs/95 D2): start a call — `code` is "" and the
+    /// relay mints a room with cameras (and voice where it has a bridge)
+    /// and no broadcast, presenting `create_secret` and `publish_secret`
+    /// when set. A relay without `-room-calls` ends it at once with "This
+    /// server doesn't offer calls." `creator_token_hex`: join `code` with
+    /// this creator grant (Rejoin after leaving a call you started).
+    #[uniffi::constructor(default(
+        cert_hashes = [],
+        follow_offers = false,
+        call = false,
+        mint_call = false,
+        create_secret = "",
+        publish_secret = "",
+        creator_token_hex = ""
+    ))]
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         relay_url: String,
@@ -403,6 +448,10 @@ impl RoomWatcher {
         cert_hashes: Vec<String>,
         follow_offers: bool,
         call: bool,
+        mint_call: bool,
+        create_secret: String,
+        publish_secret: String,
+        creator_token_hex: String,
     ) -> Arc<Self> {
         let pins = gawk_engine::transport::cert_hashes_from_hex(&cert_hashes);
         let (stop_tx, stop_rx) = watch::channel(false);
@@ -410,6 +459,8 @@ impl RoomWatcher {
         let (ctl, mut ctl_rx) = mpsc::unbounded_channel();
         let voice: Arc<Mutex<Option<VoiceCall>>> = Arc::default();
         let (cam_tx, mut cam_rx) = mpsc::unbounded_channel::<CamMsg>();
+        let (share, share_rx) = watch::channel(None);
+        let start_token = creator_token_hex.clone();
         let camera = CameraCtl::new(
             CameraCfg {
                 relay_url: relay_url.clone(),
@@ -436,9 +487,13 @@ impl RoomWatcher {
                         relay_url,
                         origin: origin.clone(),
                         insecure,
-                        code,
+                        code: if mint_call { String::new() } else { code },
                         nickname,
                         follow_offers,
+                        mint_call,
+                        create_secret,
+                        publish_secret,
+                        creator_token_hex,
                         want_caps: if call {
                             wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA
                         } else {
@@ -466,12 +521,13 @@ impl RoomWatcher {
                         insecure,
                         pins,
                     });
-                    let session = tokio::spawn(room::watch_room_with_requests(
+                    let session = tokio::spawn(room::watch_room_with_identity(
                         cfg,
                         dialer,
                         tx,
                         stop_rx,
                         requests_rx,
+                        share_rx,
                     ));
                     let mut lp = CallLoop {
                         listener: listener.clone(),
@@ -481,6 +537,7 @@ impl RoomWatcher {
                         camera,
                         last: None,
                         reconnecting: false,
+                        creator_token_hex: start_token,
                     };
                     loop {
                         let wake = lp.next_wake();
@@ -516,6 +573,8 @@ impl RoomWatcher {
             ctl,
             voice,
             camera_slot,
+            share,
+            share_generation: AtomicU64::new(0),
         })
     }
 
@@ -624,6 +683,36 @@ impl RoomWatcher {
     /// joined goes out with the join.
     pub fn set_nickname(&self, nickname: String) {
         let _ = self.requests.send(RoomRequest::SetNickname(nickname));
+    }
+
+    /// Ends the room for everyone (docs/95 D15's End room). The relay
+    /// accepts it from the creator only; anyone else's is refused and
+    /// changes nothing.
+    pub fn end_room(&self) {
+        let _ = self.requests.send(RoomRequest::EndRoom);
+    }
+
+    /// R93 (docs/97; the web's in-call Share screen, docs/93 D18): attach
+    /// the broadcast this app publishes (its ID and its resume token, hex)
+    /// to the room, as a stream of this participant's, labelled with its
+    /// nickname. Call it again after a publish resume, or for a new
+    /// broadcast; the room session re-attaches after every reconnect. A
+    /// token that is not hex is ignored.
+    pub fn share_attach(&self, broadcast_id: String, resume_token_hex: String) {
+        let Some(resume_token) = room::hex_decode(&resume_token_hex) else {
+            return;
+        };
+        let generation = self.share_generation.fetch_add(1, Ordering::Relaxed) + 1;
+        self.share.send_replace(Some(Identity {
+            broadcast_id,
+            resume_token,
+            generation,
+        }));
+    }
+
+    /// Stop sharing: detach the shared broadcast and stay in the room.
+    pub fn share_detach(&self) {
+        self.share.send_replace(None);
     }
 
     pub fn stop(&self) {
@@ -836,7 +925,11 @@ mod tests {
 
     impl RoomListener for Heard {
         fn on_room(&self, room: RoomView) {
-            self.0.lock().unwrap().push(format!("room {}", room.code));
+            let mut line = format!("room {}", room.code);
+            if !room.creator_token_hex.is_empty() {
+                line += &format!(" creator {}", room.creator_token_hex);
+            }
+            self.0.lock().unwrap().push(line);
         }
         fn on_reconnecting(&self, attempt: u32) {
             self.0
@@ -898,6 +991,7 @@ mod tests {
                 camera,
                 last: None,
                 reconnecting: false,
+                creator_token_hex: String::new(),
             },
             rx,
         )
@@ -953,6 +1047,71 @@ mod tests {
                 "reconnecting 1",
                 "room QX7P2K",
                 "view cd true",
+            ]
+        );
+    }
+
+    /// R91's marks on the room view (docs/95 D13, D16): the channel's
+    /// privacy, and listening on a gawk member in the listening set —
+    /// never on a native Mumble user, whose participant ID is 0.
+    #[test]
+    fn the_room_view_marks_privacy_and_listening_gawk_members_only() {
+        let s = RoomSummary {
+            voice_private: true,
+            voice_listening: vec![7],
+            voice: vec![
+                room::VoiceUser {
+                    session: 3,
+                    kind: wire::ROOM_VOICE_KIND_GAWK,
+                    participant_id: 7,
+                    name: "Mika [web]".into(),
+                    ..Default::default()
+                },
+                room::VoiceUser {
+                    session: 5,
+                    kind: wire::ROOM_VOICE_KIND_GAWK,
+                    participant_id: 9,
+                    name: "Noa [web]".into(),
+                    ..Default::default()
+                },
+                room::VoiceUser {
+                    session: 4,
+                    kind: wire::ROOM_VOICE_KIND_MUMBLE,
+                    name: "bob".into(),
+                    ..Default::default()
+                },
+            ],
+            ..camera_room(8)
+        };
+        let v = room_view(s);
+        assert!(v.voice_private);
+        let listening: Vec<_> = v
+            .voice
+            .iter()
+            .map(|m| (m.name.as_str(), m.listening))
+            .collect();
+        assert_eq!(listening, [("Mika", true), ("Noa", false), ("bob", false)]);
+        assert!(v.creator_token_hex.is_empty(), "the watcher fills it in");
+    }
+
+    /// R93 (docs/97): the creator grant a watcher was started with, or the
+    /// one its own call mint got, rides every room view, so Rejoin after
+    /// leaving keeps the person who started the call its creator.
+    #[test]
+    fn the_watcher_shows_its_creator_grant_on_every_view() {
+        let heard = Arc::new(Heard::default());
+        let (mut lp, _rx) = call_loop(heard.clone());
+        lp.event(EngineEvent::RoomState(camera_room(7)));
+        lp.event(EngineEvent::RoomCreated {
+            code: "QX7P2K".into(),
+            creator_token_hex: "ab".repeat(16),
+        });
+        lp.event(EngineEvent::RoomState(camera_room(7)));
+        assert_eq!(
+            *heard.0.lock().unwrap(),
+            [
+                "room QX7P2K".to_owned(),
+                format!("room QX7P2K creator {}", "ab".repeat(16))
             ]
         );
     }

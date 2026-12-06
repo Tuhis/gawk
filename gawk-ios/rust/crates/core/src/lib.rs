@@ -26,6 +26,7 @@ mod camera;
 pub mod identity;
 pub mod localrelay;
 pub mod notices;
+pub mod peek;
 pub mod rooms;
 pub mod servers;
 pub mod viewer;

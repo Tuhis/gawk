@@ -26,6 +26,10 @@ pub struct VoiceMember {
     pub server_mute: bool,
     pub server_deaf: bool,
     pub suppressed: bool,
+    /// R91's listening mark (docs/95 D16, OD15): a gawk user whose voice
+    /// session joined listen-only. Never set on a native Mumble user.
+    #[uniffi(default)]
+    pub listening: bool,
 }
 
 /// One camera in the room (docs/93 D4).
@@ -63,6 +67,9 @@ pub(crate) fn voice_members(s: &RoomSummary) -> Vec<VoiceMember> {
             server_mute: v.flags & wire::ROOM_VOICE_USER_MUTE != 0,
             server_deaf: v.flags & wire::ROOM_VOICE_USER_DEAF != 0,
             suppressed: v.flags & wire::ROOM_VOICE_USER_SUPPRESSED != 0,
+            listening: v.kind != wire::ROOM_VOICE_KIND_MUMBLE
+                && v.participant_id != 0
+                && s.voice_listening.contains(&v.participant_id),
         })
         .collect()
 }
