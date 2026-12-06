@@ -467,6 +467,89 @@ impl RoomConn for WtRoomConn {
     }
 }
 
+/// R91 (docs/95 D5): a room voice session to a `gawk-mumble-bridge`
+/// (`CONNECT /voice` on the URL the room's VoiceTicket names, docs/80 D7):
+/// the room record framing on one client-opened bidirectional stream (the
+/// VoiceHello, VoiceState and VoiceControl records), Opus frames as
+/// datagrams both ways, and the bridge's SessionClosing on a uni stream.
+/// The room connection's shape plus datagrams.
+pub struct WtVoiceConn {
+    room: WtRoomConn,
+}
+
+/// Dials a bridge's voice route and opens the record stream, pinned to
+/// `pins` when it is non-empty ([`dial_pinned`]).
+pub async fn dial_voice_pinned(
+    url: &str,
+    origin: &str,
+    insecure: bool,
+    pins: &[CertHash],
+) -> Result<WtVoiceConn, StartError> {
+    let trust = Trust::new(insecure, pins);
+    let (endpoint, conn) = connect(url, origin, trust, "voice", Congestion::Cubic).await?;
+    let stream_err = |e: String| StartError {
+        phase: StartPhase::Connect,
+        status: 0,
+        message: format!("could not open the voice stream: {e}"),
+    };
+    let (send, recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| stream_err(e.to_string()))?
+        .await
+        .map_err(|e| stream_err(e.to_string()))?;
+    Ok(WtVoiceConn {
+        room: WtRoomConn {
+            _endpoint: endpoint,
+            conn,
+            send: tokio::sync::Mutex::new(send),
+            recv: tokio::sync::Mutex::new(recv),
+        },
+    })
+}
+
+impl WtVoiceConn {
+    /// Writes one complete framed record.
+    pub fn write(&self, record: &[u8]) -> BoxFuture<'_, Result<(), String>> {
+        self.room.write(record)
+    }
+    /// Reads exactly `n` bytes of the record stream.
+    pub fn read(&self, n: usize) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        self.room.read(n)
+    }
+    /// The bridge's next uni stream (its SessionClosing).
+    pub fn accept_uni(&self) -> BoxFuture<'_, Result<Box<dyn ServerStream>, String>> {
+        self.room.accept_uni()
+    }
+    /// The session's close cause, once it is dead.
+    pub fn closed(&self) -> BoxFuture<'_, SessionClose> {
+        self.room.closed()
+    }
+    /// Queues one datagram (an Opus frame). Best effort: a full send buffer
+    /// evicts its oldest datagram, which is what a voice frame wants.
+    pub fn send_datagram(&self, dgram: &[u8]) -> Result<(), String> {
+        self.room
+            .conn
+            .send_datagram(dgram)
+            .map_err(|e| e.to_string())
+    }
+    /// The next datagram from the bridge.
+    pub fn receive_datagram(&self) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        Box::pin(async {
+            self.room
+                .conn
+                .receive_datagram()
+                .await
+                .map(|d| d.payload().to_vec())
+                .map_err(|e| e.to_string())
+        })
+    }
+    /// Leaves voice: closes the session (docs/80: there is no leave message).
+    pub fn close(&self) {
+        self.room.conn.close(VarInt::from_u32(0), b"");
+    }
+}
+
 /// The transport-backed [`RoomDialer`]: the seam's production side.
 pub struct WtRoomDialer {
     pub origin: String,

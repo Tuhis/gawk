@@ -801,6 +801,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gawk-voice"
+version = "1.11.0"
+dependencies = [
+ "gawk-engine",
+ "gawk-wire",
+ "opus",
+ "tokio",
+]
+
+[[package]]
 name = "gawk-wire"
 version = "2.20.0"
 
