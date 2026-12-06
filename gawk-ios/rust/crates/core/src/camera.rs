@@ -388,6 +388,11 @@ impl CameraCtl {
                     Err(_) => self.retry(now, copy::NO_PUBLISH, &mut acts),
                 }
             }
+            // A session that came up for an attempt since abandoned (the
+            // camera was turned off while it dialed): end it.
+            CamMsg::Dialed(_, Ok((session, _))) => {
+                tokio::spawn(async move { session.end().await });
+            }
             CamMsg::Event(attempt_id, e) if attempt_id == self.attempt_id => match e {
                 EngineEvent::Announce { broadcast_id } => {
                     if let St::Minting { id, .. } = &mut self.st {
