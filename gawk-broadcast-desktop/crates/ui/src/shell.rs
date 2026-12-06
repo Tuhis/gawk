@@ -3173,6 +3173,11 @@ fn start_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, resume: bool) {
         nickname: sh.cfg.nickname.clone(),
         uplink_delivery: sh.cfg.resolve_uplink_delivery(),
         congestion: sh.cfg.resolve_congestion(),
+        // R91 (docs/95): the desktop broadcasters publish no room camera
+        // and mint rooms without voice or cameras.
+        camera_ticket_hex: String::new(),
+        room_mint_voice: false,
+        room_mint_cameras: false,
     };
     sh.nick_sent = sh.cfg.nickname.clone();
     let clock: Arc<dyn gawk_engine::clock::Clock> = sh.clock.clone();
