@@ -1067,12 +1067,12 @@ describe('§5.5 rules', () => {
       expect(tileOf(2).dataset.variant).toBe('focus');
     });
 
-    it('a press that does not move is a click: the face’s menu opens', async () => {
+    it('a tap that does not move is a tap: the face’s menu opens', async () => {
       await join();
       const picture = within(faceOf('p1')!).getByRole('button', { name: 'Aino' });
-      fireEvent.pointerDown(picture, { button: 0, pointerId: 1, clientX: 80 });
-      fireEvent.pointerUp(picture, { pointerId: 1, clientX: 80 });
-      fireEvent.click(picture);
+      fireEvent.pointerDown(picture, { button: 0, pointerId: 1, pointerType: 'touch', clientX: 80 });
+      fireEvent.pointerUp(picture, { pointerId: 1, pointerType: 'touch', clientX: 80 });
+      fireEvent.click(picture, { detail: 1 });
       expect(screen.getByTestId('face-menu')).toBeTruthy();
       expect(people().dataset.side).toBe('left');
     });
@@ -1926,6 +1926,45 @@ describe('a face’s menu (§5.6)', () => {
   it('your own face has no menu of its own in Focus: nothing in it would apply', async () => {
     await join();
     expect(within(faceOf('p4')!).queryByRole('button')).toBeNull();
+  });
+
+  // Owner report 2026-12-06: in a call the other person's tile fills the
+  // stage, so a left click anywhere opened their volume. The menu is a
+  // context menu (§5.6): a mouse's left button never opens it.
+  const mouseClick = (el: HTMLElement) => {
+    fireEvent.pointerDown(el, { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 80, clientY: 80 });
+    fireEvent.pointerUp(el, { button: 0, pointerId: 1, pointerType: 'mouse', clientX: 80, clientY: 80 });
+    fireEvent.click(el, { button: 0, detail: 1, clientX: 80, clientY: 80 });
+  };
+  const tap = (el: HTMLElement) => {
+    fireEvent.pointerDown(el, { button: 0, pointerId: 1, pointerType: 'touch', clientX: 80, clientY: 80 });
+    fireEvent.pointerUp(el, { button: 0, pointerId: 1, pointerType: 'touch', clientX: 80, clientY: 80 });
+    fireEvent.click(el, { button: 0, detail: 1, clientX: 80, clientY: 80 });
+  };
+
+  it('a left click on an edge-to-edge tile does not open the menu; a right click and the keyboard do', async () => {
+    await join({ state: { attachments: [] }, cameras: [[1], []] });
+    const picture = within(faceOf('p1')!).getByRole('button', { name: 'Aino' });
+    mouseClick(picture);
+    expect(screen.queryByTestId('face-menu')).toBeNull();
+    // A tap on a tile is a tap on the stage, too.
+    tap(picture);
+    expect(screen.queryByTestId('face-menu')).toBeNull();
+    // Enter or Space: a click with no pointer and detail 0.
+    fireEvent.click(picture, { detail: 0 });
+    expect(screen.getByTestId('face-menu')).toBeTruthy();
+    fireEvent.keyDown(screen.getByTestId('face-menu'), { key: 'Escape' });
+    expect(within(menuOf('p1')).getByRole('menuitemcheckbox', { name: 'Hide camera for you' })).toBeTruthy();
+  });
+
+  it('a left click on a circle does not open the menu either; a tap does, where there is no right click', async () => {
+    await join();
+    expect(people().dataset.shape).toBe('bubbles');
+    const picture = within(faceOf('p1')!).getByRole('button', { name: 'Aino' });
+    mouseClick(picture);
+    expect(screen.queryByTestId('face-menu')).toBeNull();
+    tap(picture);
+    expect(screen.getByTestId('face-menu')).toBeTruthy();
   });
 });
 

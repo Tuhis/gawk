@@ -690,7 +690,11 @@ and the people, with a swipe between them.
   by the person's nickname, so it follows a rename to someone else; a
   known limitation, not a decision. A dragged face's menu also has
   "Back to the column" (Focus) or "Back to the corner" (its tile)
-  (CM10).
+  (CM10). It opens on the right button, a long press, or Enter and
+  Space on the focused face, and on a touch tap except on an
+  edge-to-edge tile; **never on a mouse's left click** (owner,
+  2026-12-06: in a call the other person's tile fills the stage, so
+  every click on the stage opened their volume).
 - **Permission denied or no camera**: the Camera button stays, and
   pressing it shows one line saying why, as the microphone does
   (`failureText` in `voiceCopy.ts`).
