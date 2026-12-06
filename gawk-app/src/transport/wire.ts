@@ -1377,6 +1377,8 @@ function validateTelemetryEndpointUrl(url: string): void {
 //                          uint16 ticketLen + ticket (opaque here)
 //       VoiceRosterUpdated (R79): uint8 flags (ROOM_VOICE_ROSTER_FLAG_*),
 //                          uint16 count, then that many VoiceRosterEntry records
+//       VoicePrivacy (R91): uint8 flags (ROOM_VOICE_PRIVACY_FLAG_*); bits
+//                          1-7 reserved (0)
 //       CameraTicket (R89): uint8 nonceLen (CAMERA_NONCE_SIZE) + nonce,
 //                          uint16 ticketLen + publish ticket (opaque here)
 //       CameraRosterUpdated (R89): uint8 cameraCount, then that many
@@ -1391,10 +1393,10 @@ function validateTelemetryEndpointUrl(url: string): void {
 //       uint16 participantId (0 for a native Mumble user), uint8 flags
 //       (ROOM_VOICE_USER_*), uint8 nameLen + Mumble name
 //
-//     The two voice events are OUT OF SEQUENCE, like CommandRejected: they
+//     The three voice events are OUT OF SEQUENCE, like CommandRejected: they
 //     carry the room's CURRENT seq without advancing it, because the relay
 //     sends them only to participants that asked for ROOM_CAP_VOICE (a
-//     VoiceTicket only to the one that asked for it). Older clients skip both
+//     VoiceTicket only to the one that asked for it). Older clients skip them
 //     as unknown kinds.
 //
 //     RoomCamera record (R89, docs/93 §5.1):
@@ -1543,6 +1545,13 @@ export const ROOM_EVENT_VOICE_TICKET = 0x50;
 // after every RoomState and on every change, only to participants that asked
 // for ROOM_CAP_VOICE. Out of sequence, like VoiceTicket.
 export const ROOM_EVENT_VOICE_ROSTER_UPDATED = 0x51;
+// R91 (docs/95 D13): whether the room's Mumble channel is verified private —
+// locked to the bridge's users and read back by every joined voice session.
+// A snapshot of one bit. Sent after every RoomState and on every change, only
+// to participants that asked for ROOM_CAP_VOICE and only in rooms that asked
+// the bridge for a private channel; a room that never sends it is not
+// private. Out of sequence, like VoiceTicket.
+export const ROOM_EVENT_VOICE_PRIVACY = 0x52;
 // R89 (docs/93 D7): answers one participant's CameraStart — the ticket that
 // opens CONNECT /publish?camera=<ticket>, and its nonce, which the participant
 // returns in CameraAttach. Out of sequence, like VoiceTicket.
@@ -1592,6 +1601,12 @@ const ROOM_CAMERA_FLAG_MASK = ROOM_CAMERA_FLAG_LIVE;
 // roster is then empty).
 export const ROOM_VOICE_ROSTER_FLAG_AVAILABLE = 0x01;
 const ROOM_VOICE_ROSTER_FLAG_MASK = ROOM_VOICE_ROSTER_FLAG_AVAILABLE;
+
+// VoicePrivacy flags. Private is set while the room's voice channel is
+// verified private: at least one voice session is joined and every joined
+// session read the channel's lock back (docs/95 D13).
+export const ROOM_VOICE_PRIVACY_FLAG_PRIVATE = 0x01;
+const ROOM_VOICE_PRIVACY_FLAG_MASK = ROOM_VOICE_PRIVACY_FLAG_PRIVATE;
 
 // Voice roster entry kinds: a native Mumble user (not a participant), or a
 // bridged gawk participant (participantId says which).
@@ -1736,6 +1751,11 @@ export type RoomEvent =
       kind: typeof ROOM_EVENT_VOICE_ROSTER_UPDATED;
       voiceFlags: number; // ROOM_VOICE_ROSTER_FLAG_* bitmap
       voiceRoster: VoiceRosterEntry[];
+    }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_VOICE_PRIVACY;
+      voicePrivacyFlags: number; // ROOM_VOICE_PRIVACY_FLAG_* bitmap
     }
   | {
       seq: number;
@@ -2293,6 +2313,12 @@ export function encodeRoomEvent(e: RoomEvent): Uint8Array<ArrayBuffer> {
       w.u16(e.voiceRoster.length);
       for (const v of e.voiceRoster) w.voiceRosterEntry(v);
       break;
+    case ROOM_EVENT_VOICE_PRIVACY:
+      if ((e.voicePrivacyFlags & ~ROOM_VOICE_PRIVACY_FLAG_MASK) !== 0) {
+        w.fail(`reserved voice privacy flag bits set (0x${e.voicePrivacyFlags.toString(16)})`);
+      }
+      w.u8(e.voicePrivacyFlags);
+      break;
     case ROOM_EVENT_CAMERA_TICKET:
       if (e.cameraNonce.length !== CAMERA_NONCE_SIZE) {
         w.fail(`camera nonce ${e.cameraNonce.length} bytes, want ${CAMERA_NONCE_SIZE}`);
@@ -2399,6 +2425,16 @@ export function parseRoomEvent(msg: Uint8Array): RoomEvent {
       const voiceRoster: VoiceRosterEntry[] = [];
       for (let i = 0; i < n; i++) voiceRoster.push(r.voiceRosterEntry());
       e = { seq, kind, voiceFlags, voiceRoster };
+      break;
+    }
+    case ROOM_EVENT_VOICE_PRIVACY: {
+      const voicePrivacyFlags = r.u8();
+      if ((voicePrivacyFlags & ~ROOM_VOICE_PRIVACY_FLAG_MASK) !== 0) {
+        throw new WireError(
+          `invalid room event: reserved voice privacy flag bits set (0x${voicePrivacyFlags.toString(16)})`,
+        );
+      }
+      e = { seq, kind, voicePrivacyFlags };
       break;
     }
     case ROOM_EVENT_CAMERA_TICKET: {

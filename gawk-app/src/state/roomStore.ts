@@ -20,10 +20,12 @@ import {
   ROOM_EVENT_CAMERA_ROSTER_UPDATED,
   ROOM_EVENT_CAMERA_TICKET,
   ROOM_EVENT_CAMERA_VIEW_TICKET,
+  ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
   ROOM_CAP_CAMERA,
   ROOM_CAP_VOICE,
+  ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
   ROOM_VOICE_ROSTER_FLAG_AVAILABLE,
   ROOM_STATE_FLAG_ATTACH_OK,
   ROOM_STATE_FLAG_CREATOR,
@@ -144,6 +146,7 @@ export function applyRoomEvent(state: RoomState, ev: RoomEvent): RoomState {
     case ROOM_EVENT_COMMAND_REJECTED:
     case ROOM_EVENT_VOICE_TICKET:
     case ROOM_EVENT_VOICE_ROSTER_UPDATED:
+    case ROOM_EVENT_VOICE_PRIVACY:
     case ROOM_EVENT_CAMERA_TICKET:
     case ROOM_EVENT_CAMERA_ROSTER_UPDATED:
     case ROOM_EVENT_CAMERA_VIEW_TICKET:
@@ -239,6 +242,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
         voiceRoster: ev.voiceRoster,
         voiceAvailable: (ev.voiceFlags & ROOM_VOICE_ROSTER_FLAG_AVAILABLE) !== 0,
       });
+      return;
+    }
+    if (ev.kind === ROOM_EVENT_VOICE_PRIVACY) {
+      set({ voicePrivate: (ev.voicePrivacyFlags & ROOM_VOICE_PRIVACY_FLAG_PRIVATE) !== 0 });
       return;
     }
     if (ev.kind === ROOM_EVENT_CAMERA_ROSTER_UPDATED) {

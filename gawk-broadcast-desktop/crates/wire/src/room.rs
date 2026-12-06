@@ -13,7 +13,7 @@
 //! purpose: an unknown RoomEvent kind or RoomCommand kind parses to
 //! [`WireError::UnknownRoomKind`] with the header fields filled in so a reader
 //! can skip the record (chat 0x40–0x4F is reserved; voice is 0x50–0x5F, of
-//! which R79 allocates 0x50 and 0x51; cameras are 0x60–0x6F, of which R89
+//! which R79 allocates 0x50 and 0x51 and R91 0x52; cameras are 0x60–0x6F, of which R89
 //! allocates 0x60 to 0x63), and the capability bitmaps are the
 //! advertise/request mechanism for those later features.
 //!
@@ -70,6 +70,8 @@
 //!     VoiceRosterUpdated (R79): uint8 flags (ROOM_VOICE_ROSTER_FLAG_*),
 //!                        uint16 count, then that many VoiceRosterEntry
 //!                        records
+//!     VoicePrivacy (R91): uint8 flags (ROOM_VOICE_PRIVACY_FLAG_*); bits 1-7
+//!                        reserved (0)
 //!     CameraTicket (R89): uint8 nonceLen (CAMERA_NONCE_SIZE) + nonce,
 //!                        uint16 ticketLen + publish ticket (opaque here)
 //!     CameraRosterUpdated (R89): uint8 cameraCount, then that many
@@ -84,12 +86,12 @@
 //!     uint16 participantID (0 for a native Mumble user), uint8 flags
 //!     (ROOM_VOICE_USER_*), uint8 nameLen + Mumble name
 //!
-//!   The two voice events are OUT OF SEQUENCE, like CommandRejected: they
+//!   The three voice events are OUT OF SEQUENCE, like CommandRejected: they
 //!   carry the room's CURRENT seq without advancing it, because the relay
 //!   sends them only to participants that asked for ROOM_CAP_VOICE (a
 //!   VoiceTicket only to the one that asked for it). A participant that did
 //!   not ask never sees them, so they must not occupy a sequence number it
-//!   would read as a gap. Older clients skip both as unknown kinds.
+//!   would read as a gap. Older clients skip them as unknown kinds.
 //!
 //!   RoomCamera record (R89, docs/93 §5.1):
 //!     uint16 participantID (whose camera), uint8 idLen + broadcast ID,
@@ -238,8 +240,8 @@ const ROOM_PARTICIPANT_FLAG_MASK: u8 =
     ROOM_PARTICIPANT_FLAG_SPEAKING | ROOM_PARTICIPANT_FLAG_STREAMING;
 
 // RoomEvent kinds. 0x40–0x4F (chat) is reserved, 0x50–0x5F is voice (R79
-// allocates 0x50 and 0x51) and 0x60–0x6F is cameras (R89 allocates 0x60 to
-// 0x62); the parser returns UnknownRoomKind for any kind it does not know.
+// allocates 0x50 and 0x51, R91 0x52) and 0x60–0x6F is cameras (R89
+// allocates 0x60 to 0x62); the parser returns UnknownRoomKind for any kind it does not know.
 pub const ROOM_EVENT_PARTICIPANT_JOINED: u8 = 0x01;
 pub const ROOM_EVENT_PARTICIPANT_LEFT: u8 = 0x02;
 pub const ROOM_EVENT_PARTICIPANT_UPDATED: u8 = 0x03;
@@ -257,6 +259,12 @@ pub const ROOM_EVENT_VOICE_TICKET: u8 = 0x50;
 /// every RoomState and on every change, to participants that asked for
 /// ROOM_CAP_VOICE. Out of sequence.
 pub const ROOM_EVENT_VOICE_ROSTER_UPDATED: u8 = 0x51;
+/// Whether the room's Mumble channel is verified private (R91, docs/95 D13):
+/// locked to the bridge's users, and read back by every joined voice session.
+/// A snapshot of one bit. Sent after every RoomState and on every change, to
+/// participants that asked for ROOM_CAP_VOICE, and only in rooms that asked
+/// the bridge for a private channel. Out of sequence.
+pub const ROOM_EVENT_VOICE_PRIVACY: u8 = 0x52;
 /// Answers one participant's CameraStart (R89, docs/93 D7): the ticket that
 /// opens `CONNECT /publish?camera=<ticket>`, and its nonce, which the
 /// participant returns in CameraAttach. Out of sequence (see the module
@@ -310,6 +318,13 @@ const ROOM_CAMERA_FLAG_MASK: u8 = ROOM_CAMERA_FLAG_LIVE;
 /// roster is then empty.
 pub const ROOM_VOICE_ROSTER_FLAG_AVAILABLE: u8 = 0x01;
 const ROOM_VOICE_ROSTER_FLAG_MASK: u8 = ROOM_VOICE_ROSTER_FLAG_AVAILABLE;
+
+// VoicePrivacy flags (R91).
+/// Set while the room's voice channel is verified private: at least one
+/// voice session is joined and every joined session read the channel's lock
+/// back (docs/95 D13).
+pub const ROOM_VOICE_PRIVACY_FLAG_PRIVATE: u8 = 0x01;
+const ROOM_VOICE_PRIVACY_FLAG_MASK: u8 = ROOM_VOICE_PRIVACY_FLAG_PRIVATE;
 
 // Voice roster entry kinds (R79).
 /// A native Mumble user (not a participant).
@@ -451,6 +466,8 @@ pub struct RoomEvent<'a> {
     pub voice_flags: u8,
     /// A VoiceRosterUpdated event's entries (R79).
     pub voice_roster: Vec<VoiceRosterEntry<'a>>,
+    /// A VoicePrivacy event's `ROOM_VOICE_PRIVACY_FLAG_*` bitmap (R91).
+    pub voice_privacy_flags: u8,
     /// A CameraTicket event's publish ticket nonce (R89), exactly
     /// [`CAMERA_NONCE_SIZE`] bytes; borrows the input on parse.
     pub camera_nonce: &'a [u8],
@@ -1011,6 +1028,14 @@ pub fn append_room_event(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), Wir
         }
         ROOM_EVENT_VOICE_TICKET => append_voice_ticket(dst, e),
         ROOM_EVENT_VOICE_ROSTER_UPDATED => append_voice_roster(dst, e),
+        ROOM_EVENT_VOICE_PRIVACY => {
+            if e.voice_privacy_flags & !ROOM_VOICE_PRIVACY_FLAG_MASK != 0 {
+                Err(WireError::BadRoomEvent)
+            } else {
+                dst.push(e.voice_privacy_flags);
+                Ok(())
+            }
+        }
         ROOM_EVENT_CAMERA_TICKET => append_camera_ticket(dst, e),
         ROOM_EVENT_CAMERA_ROSTER_UPDATED => append_camera_roster(dst, e),
         ROOM_EVENT_CAMERA_VIEW_TICKET => append_camera_view_ticket(dst, e),
@@ -1175,6 +1200,12 @@ pub fn parse_room_event(msg: &[u8]) -> Result<RoomEvent<'_>, WireError> {
             e.voice_roster = Vec::with_capacity(n.min(msg.len() / 9));
             for _ in 0..n {
                 e.voice_roster.push(r.voice_roster_entry()?);
+            }
+        }
+        ROOM_EVENT_VOICE_PRIVACY => {
+            e.voice_privacy_flags = r.u8()?;
+            if e.voice_privacy_flags & !ROOM_VOICE_PRIVACY_FLAG_MASK != 0 {
+                return r.fail();
             }
         }
         ROOM_EVENT_CAMERA_TICKET => {

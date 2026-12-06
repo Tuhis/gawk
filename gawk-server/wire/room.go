@@ -80,6 +80,8 @@ import (
 //	    VoiceRosterUpdated (R79): uint8 flags (RoomVoiceRosterFlag*),
 //	                       uint16 count, then that many VoiceRosterEntry
 //	                       records
+//	    VoicePrivacy (R91): uint8 flags (RoomVoicePrivacyFlag*); bits 1-7
+//	                       reserved (0)
 //	    CameraTicket (R89): uint8 nonceLen (CameraNonceSize) + nonce,
 //	                       uint16 ticketLen + publish ticket (opaque here)
 //	    CameraRosterUpdated (R89): uint8 cameraCount, then that many
@@ -94,12 +96,12 @@ import (
 //	    uint16 participantID (0 for a native Mumble user), uint8 flags
 //	    (RoomVoiceUserFlag*), uint8 nameLen + Mumble name
 //
-//	  The two voice events are OUT OF SEQUENCE, like CommandRejected: they
+//	  The three voice events are OUT OF SEQUENCE, like CommandRejected: they
 //	  carry the room's CURRENT seq without advancing it, because the relay
 //	  sends them only to participants that asked for RoomCapVoice (a
 //	  VoiceTicket only to the one that asked for it). A participant that did
 //	  not ask never sees them, so they must not occupy a sequence number it
-//	  would read as a gap. Older clients skip both as unknown kinds.
+//	  would read as a gap. Older clients skip them as unknown kinds.
 //
 //	  RoomCamera record (R89, docs/93 §5.1):
 //	    uint16 participantID (whose camera), uint8 idLen + broadcast ID,
@@ -276,8 +278,8 @@ const (
 )
 
 // RoomEvent kinds. 0x40–0x4F (chat) is reserved, 0x50–0x5F is voice (R79
-// allocates 0x50 and 0x51) and 0x60–0x6F is cameras (R89 allocates 0x60 to
-// 0x62); a parser returns ErrUnknownRoomKind for any kind it does not know.
+// allocates 0x50 and 0x51, R91 0x52) and 0x60–0x6F is cameras (R89
+// allocates 0x60 to 0x62); a parser returns ErrUnknownRoomKind for any kind it does not know.
 const (
 	RoomEventParticipantJoined  = 0x01
 	RoomEventParticipantLeft    = 0x02
@@ -296,6 +298,13 @@ const (
 	// replace never merge. Sent after every RoomState and on every change,
 	// to participants that asked for RoomCapVoice. Out of sequence.
 	RoomEventVoiceRosterUpdated = 0x51
+	// RoomEventVoicePrivacy says whether the room's Mumble channel is
+	// verified private (docs/95 D13): locked to the bridge's users, and read
+	// back by every joined voice session. A snapshot of one bit. Sent after
+	// every RoomState and on every change, to participants that asked for
+	// RoomCapVoice, and only in rooms that asked the bridge for a private
+	// channel; a room that never sends it is not private. Out of sequence.
+	RoomEventVoicePrivacy = 0x52
 	// RoomEventCameraTicket answers one participant's CameraStart (docs/93
 	// D7): the ticket that opens CONNECT /publish?camera=<ticket>, and its
 	// nonce, which the participant returns in CameraAttach. Out of sequence
@@ -355,6 +364,15 @@ const (
 	// means voice is unavailable right now; the roster is then empty.
 	RoomVoiceRosterFlagAvailable = 0x01
 	roomVoiceRosterFlagMask      = RoomVoiceRosterFlagAvailable
+)
+
+// VoicePrivacy flags.
+const (
+	// RoomVoicePrivacyFlagPrivate is set while the room's voice channel is
+	// verified private: at least one voice session is joined and every
+	// joined session read the channel's lock back (docs/95 D13).
+	RoomVoicePrivacyFlagPrivate = 0x01
+	roomVoicePrivacyFlagMask    = RoomVoicePrivacyFlagPrivate
 )
 
 // Voice roster entry kinds.
@@ -512,6 +530,9 @@ type RoomEvent struct {
 	// RoomVoiceRosterFlag* bitmap and entries.
 	VoiceFlags  uint8
 	VoiceRoster []VoiceRosterEntry
+	// VoicePrivacyFlags is a VoicePrivacy event's RoomVoicePrivacyFlag*
+	// bitmap.
+	VoicePrivacyFlags uint8
 	// CameraNonce and CameraTicket are a CameraTicket event's publish
 	// ticket nonce (exactly CameraNonceSize bytes) and ticket. Both alias
 	// the input record on parse.
@@ -1046,6 +1067,11 @@ func AppendRoomEvent(dst []byte, e RoomEvent) ([]byte, error) {
 		dst = append(dst, e.CameraNonce...)
 		dst = binary.BigEndian.AppendUint16(dst, uint16(len(e.CameraTicket)))
 		dst = append(dst, e.CameraTicket...)
+	case RoomEventVoicePrivacy:
+		if e.VoicePrivacyFlags&^roomVoicePrivacyFlagMask != 0 {
+			return nil, fmt.Errorf("%w: reserved voice privacy flag bits set (0x%02x)", ErrBadRoomEvent, e.VoicePrivacyFlags)
+		}
+		dst = append(dst, e.VoicePrivacyFlags)
 	case RoomEventCameraRosterUpdated:
 		if len(e.Cameras) > MaxRoomCameras {
 			return nil, fmt.Errorf("%w: %d cameras, max %d", ErrBadRoomEvent, len(e.Cameras), MaxRoomCameras)
@@ -1158,6 +1184,11 @@ func ParseRoomEvent(msg []byte) (RoomEvent, error) {
 			}
 			v.Name = r.str8(ErrBadRoomEvent, "voice name", MaxVoiceNameLen)
 			e.VoiceRoster = append(e.VoiceRoster, v)
+		}
+	case RoomEventVoicePrivacy:
+		e.VoicePrivacyFlags = r.u8(ErrBadRoomEvent)
+		if r.err == nil && e.VoicePrivacyFlags&^roomVoicePrivacyFlagMask != 0 {
+			r.fail(ErrBadRoomEvent, "reserved voice privacy flag bits set (0x%02x)", e.VoicePrivacyFlags)
 		}
 	case RoomEventCameraTicket:
 		e.CameraNonce = r.bytes8(ErrBadRoomEvent, "camera nonce", CameraNonceSize)

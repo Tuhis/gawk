@@ -1817,6 +1817,11 @@ const GOLDEN_ROOM_EVENT_VOICE_ROSTER: &str = concat!(
 // RoomEvent VoiceRosterUpdated at seq 7: unavailable, empty.
 const GOLDEN_ROOM_EVENT_VOICE_ROSTER_EMPTY: &str = concat!("0115", "00000007", "51", "00", "0000");
 
+// R91 (docs/95 §5.3): RoomEvent VoicePrivacy at seq 7, private and not.
+// Byte-identical to gawk-server/wire voice_test.go and wire.test.ts.
+const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE: &str = concat!("0115", "00000007", "52", "01");
+const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_OPEN: &str = concat!("0115", "00000007", "52", "00");
+
 fn golden_voice_roster() -> Vec<VoiceRosterEntry<'static>> {
     vec![
         VoiceRosterEntry {
@@ -2384,6 +2389,78 @@ fn golden_room_event_voice_roster() {
     assert_eq!(
         parse_room_event(&from_hex(concat!("011500000009", "5f"))),
         Err(WireError::UnknownRoomKind { seq: 9, kind: 0x5f })
+    );
+}
+
+#[test]
+fn golden_room_event_voice_privacy() {
+    assert_eq!(ROOM_EVENT_VOICE_PRIVACY, 0x52);
+    assert_eq!(ROOM_VOICE_PRIVACY_FLAG_PRIVATE, 0x01);
+    for (hex, ev) in [
+        (
+            GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE,
+            RoomEvent {
+                seq: 7,
+                kind: ROOM_EVENT_VOICE_PRIVACY,
+                voice_privacy_flags: ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
+                ..RoomEvent::default()
+            },
+        ),
+        (
+            GOLDEN_ROOM_EVENT_VOICE_PRIVACY_OPEN,
+            RoomEvent {
+                seq: 7,
+                kind: ROOM_EVENT_VOICE_PRIVACY,
+                ..RoomEvent::default()
+            },
+        ),
+    ] {
+        let mut got = Vec::new();
+        append_room_event(&mut got, &ev).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        let bytes = from_hex(hex);
+        assert_eq!(parse_room_event(&bytes).unwrap(), ev);
+    }
+    let good = from_hex(GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE);
+    // Each reserved bit on its own, and with the private bit.
+    for bit in 1..8 {
+        for flags in [1u8 << bit, 1u8 << bit | ROOM_VOICE_PRIVACY_FLAG_PRIVATE] {
+            assert_eq!(
+                parse_room_event(&patch(&good, 7, flags)),
+                Err(WireError::BadRoomEvent),
+                "parse flags {flags:#04x}"
+            );
+            let mut dst = vec![0xaa];
+            assert_eq!(
+                append_room_event(
+                    &mut dst,
+                    &RoomEvent {
+                        kind: ROOM_EVENT_VOICE_PRIVACY,
+                        voice_privacy_flags: flags,
+                        ..RoomEvent::default()
+                    }
+                ),
+                Err(WireError::BadRoomEvent),
+                "append flags {flags:#04x}"
+            );
+            assert_eq!(dst, vec![0xaa], "flags {flags:#04x}: dst untouched");
+        }
+    }
+    for (name, msg) in [
+        ("no flags byte", good[..good.len() - 1].to_vec()),
+        ("trailing", with_trailing(&good)),
+    ] {
+        assert_eq!(
+            parse_room_event(&msg),
+            Err(WireError::BadRoomEvent),
+            "{name}"
+        );
+    }
+    // A parser without the kind skips it: the default branch, shown on the
+    // next unallocated kind with the same payload.
+    assert_eq!(
+        parse_room_event(&from_hex(concat!("0115", "00000007", "53", "01"))),
+        Err(WireError::UnknownRoomKind { seq: 7, kind: 0x53 })
     );
 }
 

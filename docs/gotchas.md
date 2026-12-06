@@ -2717,11 +2717,19 @@ entries still describe code `gawk-pubsim` runs (now
   client that treats that as "voice is down" stops rejoining after every
   rollout; during a rejoin it is another rejoin. Only the two-pod e2e had
   the topology to show it. ([docs/80](80-mumble-bridge.md) §12.3)
-- **The voice room events are out of sequence.** `VoiceTicket` and
-  `VoiceRosterUpdated` carry the room's current `seq` without advancing it,
-  because they go only to the participants that asked for them; a client
-  must handle them before its duplicate check, as it does
-  `CommandRejected`. ([docs/80](80-mumble-bridge.md) §11.1 C2)
+- **The voice room events are out of sequence.** `VoiceTicket`,
+  `VoiceRosterUpdated` and R91's `VoicePrivacy` carry the room's current
+  `seq` without advancing it, because they go only to the participants that
+  asked for them; a client must handle them before its duplicate check, as
+  it does `CommandRejected`. A new one dropped into the sequenced path is
+  discarded as a stale delta, silently. ([docs/80](80-mumble-bridge.md)
+  §11.1 C2, [docs/95](95-calls.md) §5.3)
+- **A room's voice state is created before its camera state.** Mint and
+  adoption call `applyMumbleLocked` and then `applyCamerasLocked` under one
+  hold of the registry lock, so anything that depends on both (whether the
+  room asks the bridge for a private channel) is false if it is recorded
+  when the voice state is built. Compute it from the room when it is read.
+  ([docs/95](95-calls.md) §5.3)
 - **The bridge's Mumble access token is a credential, not a label.** Any
   native client can send it and land in `#<token>`, with every grant the
   bridge has, past a channel's `@all` deny included. The reference

@@ -251,6 +251,61 @@ The golden vectors are computed by hand in CL3 from the record framing in
 `room.go` and restated in `wire.test.ts` and `golden.rs`; a parser without
 the kind skips it.
 
+**As built (CL3, 2026-12-06).** The message is eight bytes, the common
+RoomEvent header and one payload byte:
+
+```
+byte 0    0x01   wire version
+byte 1    0x15   RoomEvent
+bytes 2-5 seq    uint32 BE: the room's current seq, not advanced
+byte 6    0x52   RoomEventVoicePrivacy
+byte 7    flags  bit 0 (0x01) private; bits 1-7 must be 0
+```
+
+Golden vectors, at seq 7, the same bytes in `gawk-server/wire/voice_test.go`,
+`gawk-app/src/transport/wire.test.ts` and
+`gawk-broadcast-desktop/crates/wire/tests/golden.rs`:
+
+| Meaning | Bytes |
+|---|---|
+| private | `01 15 00000007 52 01` |
+| not private | `01 15 00000007 52 00` |
+
+A flags byte with any of bits 1–7 set, a missing flags byte and a trailing
+byte are all a malformed record (the encoders refuse the same flags).
+
+Where the code is more exact than the paragraph above:
+
+- **Which rooms ask.** `rooms.KindDynamic`, cameras on (the room's setting
+  and `-room-cameras`), and a temporary channel. That covers a call and a
+  room minted from a broadcast with `?cameras=1&voice=1`. A static room
+  never asks, whatever its mapping. The answer is constant for a room's
+  life on a pod, so it is computed from the room and not stored.
+- **Which sessions count.** A session counts from its `Joined`. One that
+  has registered and not joined yet is in no channel and counts neither
+  way, so a second person connecting does not flicker the mark off.
+- **Order after a `RoomState`**: the voice roster, then `VoicePrivacy`,
+  then the camera roster. The app clears its mark on every `RoomState`
+  and takes the event that follows.
+- **On a change** the event goes out only when the value differs from the
+  last one pushed. Every path that adds or removes a voice session
+  recomputes it: register (a newer session replaces the older one's
+  answer), `Joined`, `Left`, the session link closing, the participant's
+  control session ending, a kill or ban. The observer link going down
+  changes nothing: it is not counted.
+- **A room ending or moving** sends nothing: the sessions close with the
+  room, and the new home starts from "not private" and says so after its
+  first `RoomState`.
+- **Other pods and PoPs** never read the event. The `/internal/room` proxy
+  and a PoP's room link both pipe the home's records as bytes, so a pod or
+  PoP built before CL3 carries it untouched (a test covers the proxy).
+- **`/statusz`**: the home row of a room that asked has
+  `voicePrivateRequested: true`, and `voicePrivate: true` while the mark
+  is on.
+- **Native apps** (desktop, iOS) never ask for the voice capability and so
+  are never sent the event. Their shared parser knows the kind, and their
+  room clients skip it.
+
 ### 5.4 App: starting and joining (CL4, CL5)
 
 - Landing: heading "Join with a code"; under the divider, "Start a call →"

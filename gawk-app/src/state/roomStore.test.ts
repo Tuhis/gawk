@@ -16,8 +16,10 @@ import {
   ROOM_EVENT_CAMERA_ROSTER_UPDATED,
   ROOM_CLIENT_WEB_VIEWER,
   ROOM_COMMAND_ATTACH,
+  ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
+  ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
   ROOM_VOICE_ROSTER_FLAG_AVAILABLE,
   ROOM_DETACH_REASON_CREATOR,
   ROOM_END_REASON_EMPTY,
@@ -220,6 +222,41 @@ describe('room store voice roster', () => {
     expect(
       applyRoomEvent(s, { seq: 5, kind: ROOM_EVENT_VOICE_TICKET, voiceUrl: 'https://b', voiceTicket: new Uint8Array([1]) }),
     ).toBe(s);
+  });
+});
+
+// R91 (docs/95 D13, D14): the private mark follows the VoicePrivacy event.
+describe('room store voice privacy', () => {
+  beforeEach(() => useRoomStore.getState().reset());
+  const privacy = (voicePrivacyFlags: number) => ({ seq: 5, kind: ROOM_EVENT_VOICE_PRIVACY, voicePrivacyFlags }) as const;
+
+  it('is false until an event says private, and false again when one says not', () => {
+    const st = useRoomStore.getState();
+    st.replaceState(state({ caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA }));
+    expect(useRoomStore.getState().voicePrivate).toBe(false);
+    st.applyEvent(privacy(ROOM_VOICE_PRIVACY_FLAG_PRIVATE));
+    expect(useRoomStore.getState().voicePrivate).toBe(true);
+    // The snapshot (and its seq) is untouched: the event is out of sequence.
+    expect(useRoomStore.getState().snapshot?.seq).toBe(5);
+    st.applyEvent(privacy(0));
+    expect(useRoomStore.getState().voicePrivate).toBe(false);
+  });
+
+  it('a RoomState clears it until the event that follows says so again', () => {
+    const st = useRoomStore.getState();
+    st.replaceState(state({ caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA }));
+    st.applyEvent(privacy(ROOM_VOICE_PRIVACY_FLAG_PRIVATE));
+    st.replaceState(state({ caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA, seq: 9 }));
+    expect(useRoomStore.getState().voicePrivate).toBe(false);
+    st.applyEvent(privacy(ROOM_VOICE_PRIVACY_FLAG_PRIVATE));
+    expect(useRoomStore.getState().voicePrivate).toBe(true);
+    st.reset();
+    expect(useRoomStore.getState().voicePrivate).toBe(false);
+  });
+
+  it('applyRoomEvent leaves the snapshot alone', () => {
+    const s = state();
+    expect(applyRoomEvent(s, privacy(ROOM_VOICE_PRIVACY_FLAG_PRIVATE))).toBe(s);
   });
 });
 

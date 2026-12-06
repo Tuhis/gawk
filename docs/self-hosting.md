@@ -2246,6 +2246,9 @@ unset, nothing changes: no voice capability, no voice UI, no new route.
   bridge removed and made again because someone was inside, or listening,
   before the lock; it should stay at zero unless somebody on your Mumble
   server follows new channels.
+  The relay's `/statusz` row for the room says what the people in it are
+  told: `voicePrivateRequested: true`, and `voicePrivate: true` while at
+  least one of them is in voice and every voice session read the lock back.
 - Metrics: `gawk_bridge_voice_sessions`, `gawk_bridge_observers`,
   `gawk_bridge_mumble_failures_total{reason}` on the bridge;
   `gawk_rooms_voice_live` and `gawk_room_voice_sessions` on the relay. In

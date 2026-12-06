@@ -39,6 +39,11 @@ import (
 // registry, nothing here does I/O under r.mu: every Close a decision causes
 // is collected under the lock and run after it (voiceClose).
 //
+// A dynamic room with cameras (a call, docs/95 D13) also asks the bridge to
+// lock its temporary channel, hears from each voice session whether that
+// session read the lock back, and tells the same participants with an
+// out-of-sequence VoicePrivacy (the last section of this file).
+//
 // With voice unconfigured (Options.Voice.Enabled false) no room is ever
 // voice-live, so none of this runs: no capability, no voice event, and
 // VoiceJoin is the RoomRejectUnsupported every relay before R79 answered.
@@ -125,6 +130,10 @@ type voiceRoom struct {
 	// lastRoster is the last pushed roster (encoded at seq 0), so a report
 	// that changes nothing visible pushes nothing.
 	lastRoster []byte
+	// lastPrivate is the last pushed VoicePrivacy value (docs/95 D13).
+	// False is also what a participant holds before any push: the event
+	// that follows every RoomState carries the value of that moment.
+	lastPrivate bool
 }
 
 // VoiceSession is one participant's registered voice session (docs/80 D5),
@@ -139,7 +148,12 @@ type VoiceSession struct {
 	// mumble is the bridged user's Mumble session once Joined; 0 before.
 	mumble uint32
 	name   string
-	closed bool
+	// joined is set by the link's Joined; private is what that message
+	// said of the channel's lock (docs/95 D13). Only joined sessions count
+	// toward the room's VoicePrivacy.
+	joined  bool
+	private bool
+	closed  bool
 }
 
 // VoiceAccepted is what the home answers a registration with (the session
@@ -150,6 +164,9 @@ type VoiceAccepted struct {
 	DisplayCode string
 	Channel     string
 	Temporary   bool
+	// Private asks the bridge to verify the temporary channel's lock
+	// (docs/95 D13): a dynamic room with cameras only.
+	Private bool
 }
 
 // VoiceRoom is one voice-live room as the observer link needs it.
@@ -158,6 +175,9 @@ type VoiceRoom struct {
 	DisplayCode string
 	Channel     string
 	Temporary   bool
+	// Private asks the bridge to lock the temporary channel (docs/95 D12,
+	// D13): a dynamic room with cameras only.
+	Private bool
 	// ID is the voice state's identity; pass it back with every report.
 	ID uint64
 }
@@ -257,13 +277,18 @@ func (r *Registry) applyMumbleLocked(rm *room, m *rooms.MumbleIntegration) (bool
 		return false, nil
 	}
 	closes = r.closeVoiceSessionsLocked(rm, wire.CloseCodeVoiceUnavailable, voiceReasonRemapped)
+	wasPrivate := rm.voice.lastPrivate
 	rm.voice = r.newVoiceRoomLocked(m)
+	// What participants last heard carries over, so the push below takes
+	// back a private mark the old channel earned.
+	rm.voice.lastPrivate = wasPrivate
 	r.pushVoiceRosterLocked(rm)
 	return true, closes
 }
 
 // resendStatesLocked sends every participant a fresh snapshot (and, to the
-// ones that asked, the roster after it). Replace-never-merge makes a second
+// ones that asked, the voice roster, the voice privacy and the camera roster
+// after it, in that order). Replace-never-merge makes a second
 // RoomState safe; it carries the current seq.
 func (r *Registry) resendStatesLocked(rm *room) {
 	for _, p := range rm.participants {
@@ -361,6 +386,8 @@ func (r *Registry) voiceRosterRecordLocked(rm *room, seq uint32) []byte {
 
 // sendVoiceRosterToLocked sends p the roster, out of sequence, when p asked
 // for voice and the room is voice-live: right after every RoomState p gets.
+// The room's VoicePrivacy follows it, in a room that asked for a private
+// channel (docs/95 D13), so every RoomState is followed by both.
 func (r *Registry) sendVoiceRosterToLocked(rm *room, p *Participant) {
 	if !p.wantVoice || rm.voice == nil {
 		return
@@ -368,14 +395,18 @@ func (r *Registry) sendVoiceRosterToLocked(rm *room, p *Participant) {
 	if rec := r.voiceRosterRecordLocked(rm, rm.seq); rec != nil {
 		p.enqueueLocked(rec)
 	}
+	r.sendVoicePrivacyToLocked(rm, p)
 }
 
 // pushVoiceRosterLocked sends the roster to every participant that asked
-// for voice, unless nothing visible changed since the last push.
+// for voice, unless nothing visible changed since the last push. Every
+// change to a room's voice sessions comes through here, so it is also where
+// the room's VoicePrivacy is recomputed and pushed (docs/95 D13).
 func (r *Registry) pushVoiceRosterLocked(rm *room) {
 	if rm.voice == nil {
 		return
 	}
+	r.pushVoicePrivacyLocked(rm)
 	key := r.voiceRosterRecordLocked(rm, 0)
 	if key == nil || bytes.Equal(key, rm.voice.lastRoster) {
 		return
@@ -516,7 +547,8 @@ func (r *Registry) RegisterVoice(code string, raw []byte, remote netip.Addr, lin
 	}
 	vs := &VoiceSession{reg: r, room: rm, vr: vr, pid: t.Participant, link: link, remote: remote}
 	vr.sessions[t.Participant] = vs
-	acc := VoiceAccepted{Code: rm.code, DisplayCode: rm.display, Channel: vr.channel, Temporary: vr.temporary}
+	acc := VoiceAccepted{Code: rm.code, DisplayCode: rm.display, Channel: vr.channel, Temporary: vr.temporary,
+		Private: voicePrivateAskedLocked(rm)}
 	r.pushVoiceRosterLocked(rm)
 	r.mu.Unlock()
 	runVoiceCloses(closes)
@@ -537,8 +569,11 @@ func (r *Registry) pruneNoncesLocked(now time.Time) {
 func (vs *VoiceSession) Participant() uint16 { return vs.pid }
 
 // Joined records the bridged user's Mumble session (the link's Joined): the
-// observer's entry with that session is now this participant's.
-func (vs *VoiceSession) Joined(session uint32, name string) {
+// observer's entry with that session is now this participant's. private is
+// the message's own field: whether this session's Mumble connection read the
+// channel's lock back (docs/95 D13). A bridge that does not know the field
+// never sets it.
+func (vs *VoiceSession) Joined(session uint32, name string, private bool) {
 	r := vs.reg
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -546,6 +581,7 @@ func (vs *VoiceSession) Joined(session uint32, name string) {
 		return
 	}
 	vs.mumble, vs.name = session, name
+	vs.joined, vs.private = true, private
 	r.pushVoiceRosterLocked(vs.room)
 }
 
@@ -661,7 +697,8 @@ func (r *Registry) VoiceRooms() []VoiceRoom {
 		if rm.ended || rm.voice == nil {
 			continue
 		}
-		out = append(out, VoiceRoom{Code: code, DisplayCode: rm.display, Channel: rm.voice.channel, Temporary: rm.voice.temporary, ID: rm.voice.id})
+		out = append(out, VoiceRoom{Code: code, DisplayCode: rm.display, Channel: rm.voice.channel, Temporary: rm.voice.temporary,
+			Private: voicePrivateAskedLocked(rm), ID: rm.voice.id})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Code < out[j].Code })
 	return out
@@ -720,5 +757,92 @@ func voiceObserverState(vr *voiceRoom) string {
 		return "unavailable"
 	default:
 		return "down"
+	}
+}
+
+// --- the private mark (R91, docs/95 D13) --------------------------------
+
+// voicePrivateAskedLocked reports whether rm asks the bridge for a private
+// channel: a dynamic room with cameras whose voice is a temporary channel.
+// Never a static room (its channel is the operator's, with the operator's
+// ACL) and never a room without cameras.
+//
+// It is computed, not stored, and it is constant for a room's life on this
+// pod: a dynamic room's mapping and camera setting are both applied once,
+// under one hold of r.mu, when the room is minted or adopted, and
+// -room-cameras is fixed for the process. An observer link is dialled for a
+// voice state's id and would not hear of a change.
+func voicePrivateAskedLocked(rm *room) bool {
+	return rm.kind == rooms.KindDynamic && rm.cam != nil && rm.voice != nil && rm.voice.temporary
+}
+
+// voicePrivateLocked is the room's VoicePrivacy value: true while the room
+// asked, at least one voice session is joined, and every joined session
+// said its connection read the lock back. A registered session that has not
+// joined yet is in no channel and counts neither way. The observer's
+// Roster.Private is deliberately not counted (docs/95 §5.3): in Ice mode
+// the observer link has no Mumble connection and can verify nothing.
+func voicePrivateLocked(rm *room) bool {
+	if !voicePrivateAskedLocked(rm) {
+		return false
+	}
+	joined := 0
+	for _, vs := range rm.voice.sessions {
+		if !vs.joined {
+			continue
+		}
+		if !vs.private {
+			return false
+		}
+		joined++
+	}
+	return joined > 0
+}
+
+func (r *Registry) voicePrivacyRecordLocked(rm *room, private bool) []byte {
+	ev := wire.RoomEvent{Seq: rm.seq, Kind: wire.RoomEventVoicePrivacy}
+	if private {
+		ev.VoicePrivacyFlags = wire.RoomVoicePrivacyFlagPrivate
+	}
+	rec, err := wire.AppendRoomEvent(nil, ev)
+	if err != nil {
+		r.log.Error("voice privacy encode failed", "err", err)
+		return nil
+	}
+	return frame(rec)
+}
+
+// sendVoicePrivacyToLocked sends p the room's VoicePrivacy, out of sequence
+// (the current seq, not advanced): after every RoomState p gets, behind the
+// voice roster. Only to a participant that asked for voice, and only in a
+// room that asked for a private channel.
+func (r *Registry) sendVoicePrivacyToLocked(rm *room, p *Participant) {
+	if !p.wantVoice || !voicePrivateAskedLocked(rm) {
+		return
+	}
+	if rec := r.voicePrivacyRecordLocked(rm, voicePrivateLocked(rm)); rec != nil {
+		p.enqueueLocked(rec)
+	}
+}
+
+// pushVoicePrivacyLocked sends the room's VoicePrivacy to every participant
+// that asked for voice when the value changed since the last push.
+func (r *Registry) pushVoicePrivacyLocked(rm *room) {
+	if !voicePrivateAskedLocked(rm) {
+		return
+	}
+	private := voicePrivateLocked(rm)
+	if private == rm.voice.lastPrivate {
+		return
+	}
+	rec := r.voicePrivacyRecordLocked(rm, private)
+	if rec == nil {
+		return
+	}
+	rm.voice.lastPrivate = private
+	for _, p := range rm.participants {
+		if p.wantVoice {
+			p.enqueueLocked(rec)
+		}
 	}
 }

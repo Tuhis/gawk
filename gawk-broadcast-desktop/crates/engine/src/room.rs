@@ -934,9 +934,10 @@ async fn handle_record(
                 Err(wire::WireError::UnknownRoomKind { seq, .. }) => (seq, None),
                 Err(_) => return Ok(None),
             };
-            // Gap detection (docs/44 §4.6): CommandRejected and R79's voice
-            // events (VoiceTicket, VoiceRosterUpdated) carry the current seq
-            // without advancing it, so they never read as a gap.
+            // Gap detection (docs/44 §4.6): CommandRejected and the voice
+            // events (R79's VoiceTicket and VoiceRosterUpdated, R91's
+            // VoicePrivacy) carry the current seq without advancing it, so
+            // they never read as a gap.
             if let Some(last) = local.last_seq
                 && seq > last.wrapping_add(1)
             {
@@ -1014,8 +1015,11 @@ fn handle_event(
         }
         // R79 voice (docs/80 OD11): the native clients implement no voice
         // and never set ROOM_CAP_VOICE, so the relay sends them neither
-        // event; should one arrive, it is skipped and changes nothing.
-        wire::ROOM_EVENT_VOICE_TICKET | wire::ROOM_EVENT_VOICE_ROSTER_UPDATED => return Ok(None),
+        // event; should one arrive, it is skipped and changes nothing. R91's
+        // VoicePrivacy (docs/95 §7) goes to the same participants only.
+        wire::ROOM_EVENT_VOICE_TICKET
+        | wire::ROOM_EVENT_VOICE_ROSTER_UPDATED
+        | wire::ROOM_EVENT_VOICE_PRIVACY => return Ok(None),
         // R89 cameras (docs/93 §7): the same. The native clients never set
         // ROOM_CAP_CAMERA, so the relay sends them none of the three events.
         wire::ROOM_EVENT_CAMERA_TICKET
@@ -2062,6 +2066,15 @@ mod tests {
             voice_ticket: &[1],
             ..wire::RoomEvent::default()
         });
+        // R91 (docs/95 §7): the private mark, both ways, is skipped too.
+        for voice_privacy_flags in [wire::ROOM_VOICE_PRIVACY_FLAG_PRIVATE, 0] {
+            relay.send_event(&wire::RoomEvent {
+                seq: 4,
+                kind: wire::ROOM_EVENT_VOICE_PRIVACY,
+                voice_privacy_flags,
+                ..wire::RoomEvent::default()
+            });
+        }
         relay.send_event(&wire::RoomEvent {
             seq: 5,
             kind: wire::ROOM_EVENT_PARTICIPANT_JOINED,

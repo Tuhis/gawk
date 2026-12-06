@@ -210,7 +210,7 @@ func (s *Server) serveVoiceSession(ctx context.Context, sess *webtransport.Sessi
 	defer vs.Left()
 	s.metrics.Connection("voice-register", metrics.OutcomeAccepted)
 	if err := link.send(voice.Message{Type: voice.TypeAccepted, Code: acc.Code, DisplayCode: acc.DisplayCode,
-		Channel: acc.Channel, Temporary: acc.Temporary}); err != nil {
+		Channel: acc.Channel, Temporary: acc.Temporary, Private: acc.Private}); err != nil {
 		log.Warn("voice link: accepted not delivered", "err", err)
 		_ = sess.CloseWithError(0, "")
 		return
@@ -233,7 +233,7 @@ func (s *Server) pumpVoiceLink(log *slog.Logger, stream io.Reader, vs *roomsrv.V
 		}
 		switch msg.Type {
 		case voice.TypeJoined:
-			vs.Joined(msg.Session, msg.Name)
+			vs.Joined(msg.Session, msg.Name, msg.Private)
 		case voice.TypeState:
 			vs.State(msg.Session, msg.Flags)
 		case voice.TypeLeft:

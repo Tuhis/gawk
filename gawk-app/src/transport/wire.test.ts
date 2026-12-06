@@ -177,10 +177,12 @@ import {
   MAX_VOICE_TICKET_LEN,
   MAX_VOICE_URL_LEN,
   ROOM_COMMAND_VOICE_JOIN,
+  ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
   ROOM_VOICE_KIND_GAWK,
   ROOM_VOICE_KIND_MUMBLE,
+  ROOM_VOICE_PRIVACY_FLAG_PRIVATE,
   ROOM_VOICE_ROSTER_FLAG_AVAILABLE,
   ROOM_VOICE_USER_DEAF,
   ROOM_VOICE_USER_MUTE,
@@ -1999,6 +2001,9 @@ const GOLDEN_ROOM_EVENT_VOICE_ROSTER_HEX =
   '00' +
   '0b7475686973205b7765625d';
 const GOLDEN_ROOM_EVENT_VOICE_ROSTER_EMPTY_HEX = '0115' + '00000007' + '51' + '00' + '0000';
+// R91 (docs/95 §5.3): VoicePrivacy at seq 7, private and not.
+const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE_HEX = '0115' + '00000007' + '52' + '01';
+const GOLDEN_ROOM_EVENT_VOICE_PRIVACY_OPEN_HEX = '0115' + '00000007' + '52' + '00';
 
 const goldenVoiceRoster: VoiceRosterEntry[] = [
   { session: 3, kind: ROOM_VOICE_KIND_MUMBLE, participantId: 0, flags: ROOM_VOICE_USER_SELF_MUTE, name: 'bob' },
@@ -2208,6 +2213,37 @@ describe('R79 voice wire', () => {
     const unknown = catchError(() => parseRoomEvent(fromHex('011500000009' + '5f')));
     expect(unknown).toBeInstanceOf(RoomUnknownKindError);
     expect((unknown as RoomUnknownKindError).seq).toBe(9);
+  });
+
+  it.each([
+    [
+      'private',
+      GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE_HEX,
+      { seq: 7, kind: ROOM_EVENT_VOICE_PRIVACY, voicePrivacyFlags: ROOM_VOICE_PRIVACY_FLAG_PRIVATE },
+    ],
+    ['open', GOLDEN_ROOM_EVENT_VOICE_PRIVACY_OPEN_HEX, { seq: 7, kind: ROOM_EVENT_VOICE_PRIVACY, voicePrivacyFlags: 0 }],
+  ] satisfies [string, string, RoomEvent][])('encodes and parses the golden VoicePrivacy (%s)', (_n, hex, ev) => {
+    expect(toHex(encodeRoomEvent(ev))).toBe(hex);
+    expect(parseRoomEvent(fromHex(hex))).toEqual(ev);
+  });
+
+  it('parses VoicePrivacy strictly: reserved bits, a missing flags byte, a trailing byte', () => {
+    expect(ROOM_EVENT_VOICE_PRIVACY).toBe(0x52);
+    expect(ROOM_VOICE_PRIVACY_FLAG_PRIVATE).toBe(0x01);
+    const hex = GOLDEN_ROOM_EVENT_VOICE_PRIVACY_PRIVATE_HEX;
+    for (let bit = 1; bit < 8; bit++) {
+      for (const flags of [1 << bit, (1 << bit) | ROOM_VOICE_PRIVACY_FLAG_PRIVATE]) {
+        expect(() => parseRoomEvent(patched(hex, 7, flags))).toThrow(/reserved voice privacy flag/);
+        expect(() => encodeRoomEvent({ seq: 0, kind: ROOM_EVENT_VOICE_PRIVACY, voicePrivacyFlags: flags })).toThrow(WireError);
+      }
+    }
+    expect(() => parseRoomEvent(fromHex(hex.slice(0, -2)))).toThrow(WireError);
+    expect(() => parseRoomEvent(fromHex(hex + '00'))).toThrow(/trailing/);
+    // A parser without the kind skips it: the default branch, shown on the
+    // next unallocated kind with the same payload.
+    const unknown = catchError(() => parseRoomEvent(fromHex('0115' + '00000007' + '53' + '01')));
+    expect(unknown).toBeInstanceOf(RoomUnknownKindError);
+    expect((unknown as RoomUnknownKindError).seq).toBe(7);
   });
 
   it('truncates a voice name on a character boundary', () => {

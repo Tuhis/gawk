@@ -2098,6 +2098,11 @@ type RoomStats struct {
 	VoiceLive     bool   `json:"voiceLive,omitempty"`
 	VoiceSessions int    `json:"voiceSessions,omitempty"`
 	VoiceObserver string `json:"voiceObserver,omitempty"`
+	// VoicePrivateRequested and VoicePrivate are R91's (docs/95 D13): the
+	// room asked the bridge for a locked channel, and what participants
+	// are told right now. Both absent in every other room.
+	VoicePrivateRequested bool `json:"voicePrivateRequested,omitempty"`
+	VoicePrivate          bool `json:"voicePrivate,omitempty"`
 	// Cameras (R89, docs/93): set only on the home row of a room that has
 	// cameras, so a relay without them serves exactly the earlier rows.
 	// Counts only: a camera's broadcast is a row of its own under
@@ -2116,6 +2121,7 @@ func (r *Registry) Stats() map[string]RoomStats {
 		row := RoomStats{Kind: rm.kind, Participants: len(rm.participants), Attachments: len(rm.attachments), Role: "home"}
 		if rm.voice != nil {
 			row.VoiceLive, row.VoiceSessions, row.VoiceObserver = true, len(rm.voice.sessions), voiceObserverState(rm.voice)
+			row.VoicePrivateRequested, row.VoicePrivate = voicePrivateAskedLocked(rm), voicePrivateLocked(rm)
 		}
 		if !rm.emptySince.IsZero() {
 			row.EmptySince = rm.emptySince.UTC().Format(time.RFC3339)
