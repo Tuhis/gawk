@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.76.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.75.1...gawk-app/v0.76.0) (2026-12-06)
+
+
+### Features
+
+* **app:** a camera probe at #/debug/camera ([#937](https://github.com/Tuhis/gawk/issues/937)) ([146f694](https://github.com/Tuhis/gawk/commit/146f694271bc66fc3b80964d2a1597c293fcefbd))
+
+
+### Bug Fixes
+
+* **app:** crop a face with CSS instead of squeezing it on iPhone ([#938](https://github.com/Tuhis/gawk/issues/938)) ([7bdb04d](https://github.com/Tuhis/gawk/commit/7bdb04dd67fe0a84add8a7ed2009af42314705be))
+
 ## [0.75.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.75.0...gawk-app/v0.75.1) (2026-12-06)
 
 
