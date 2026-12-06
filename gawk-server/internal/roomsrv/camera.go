@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -458,6 +459,10 @@ func (p *Participant) cameraStart() {
 	}
 	if reason != 0 {
 		r.mu.Unlock()
+		// Logged, as the ticket below is: a camera that never reached a
+		// publish leaves its only relay-side trace here.
+		r.log.Info("camera start refused", "room_key", r.opts.Obfuscate(rm.code), "participant", p.id,
+			"reason", rejectReasonName(reason))
 		p.reject(cmd, reason, msg)
 		return
 	}
@@ -482,6 +487,28 @@ func (p *Participant) cameraStart() {
 	cam.tickets[nonce] = t
 	p.enqueueLocked(frame(rec))
 	r.mu.Unlock()
+	r.log.Info("camera ticket issued", "room_key", r.opts.Obfuscate(rm.code), "participant", p.id)
+}
+
+// rejectReasonName names a CommandRejected reason for the logs.
+func rejectReasonName(reason uint8) string {
+	switch reason {
+	case wire.RoomRejectLimit:
+		return "limit"
+	case wire.RoomRejectBadProof:
+		return "bad-proof"
+	case wire.RoomRejectNotFound:
+		return "not-found"
+	case wire.RoomRejectForbidden:
+		return "forbidden"
+	case wire.RoomRejectAlreadyAttached:
+		return "already-attached"
+	case wire.RoomRejectUnsupported:
+		return "unsupported"
+	case wire.RoomRejectUnavailable:
+		return "unavailable"
+	}
+	return fmt.Sprintf("0x%02x", reason)
 }
 
 // cameraTicketExpired releases an unattached ticket's slot at its expiry.
