@@ -84,6 +84,8 @@ final class RoomPlayerModel {
     }
 
     @ObservationIgnored private var watcher: RoomWatcher?
+    /// R91 (docs/95): the call — voice, your camera, everyone's faces.
+    let call = CallModel()
     /// Called with each new room picture, and whether it's the first.
     @ObservationIgnored var onRoom: ((_ room: RoomView, _ first: Bool) -> Void)?
 
@@ -119,7 +121,14 @@ final class RoomPlayerModel {
         let listener = Listener(model: self, generation: watcherGeneration)
         watcher = RoomWatcher.start(
             relayUrl: relayUrl, code: code, nickname: nickname, insecure: insecure, listener: listener,
-            certHashes: certHashes, followOffers: followOffers)
+            certHashes: certHashes, followOffers: followOffers, call: true)
+        call.attach(watcher)
+        call.faceOptions = { [weak self] id, ticket in
+            ViewerOptions(
+                relayUrl: self?.relayUrl ?? "", broadcastId: id, preset: .lowestLatency,
+                insecure: self?.insecure ?? false, certHashes: self?.certHashes ?? [], followOffers: false,
+                cameraTicket: ticket)
+        }
     }
 
     /// R74 (docs/76 item 43.3): a party's local relay answered, so the
@@ -151,6 +160,7 @@ final class RoomPlayerModel {
 
     /// Leaves the room: the roster session and every player stop.
     func stop() {
+        call.stop()
         watcher?.stop()
         watcher = nil
         engines.values.forEach { $0.stop() }
@@ -197,6 +207,7 @@ final class RoomPlayerModel {
         if localRelay != nil { joinedOnLocalRelay = true }
         onRoom?(room, first)
         reconcile()
+        call.showFaces(call.pictured(call.people(in: room)))
     }
 
     func reconnecting(_ attempt: UInt32) {
@@ -232,6 +243,9 @@ final class RoomPlayerModel {
     /// The roster session and every playing stream again, on the current
     /// relay: one reconnect. The roster on screen stays until the new one.
     private func restart() {
+        // The call belongs to the old room session (a new participant on
+        // the new relay): it ends with it.
+        call.stop()
         watcher?.stop()
         watcher = nil
         engines.values.forEach { $0.stop() }
@@ -333,6 +347,30 @@ final class RoomPlayerModel {
             Task { @MainActor [weak model] in
                 guard let model, model.watcherGeneration == gen else { return }
                 model.offered(offer)
+            }
+        }
+
+        func onVoice(status: VoiceStatus) {
+            let gen = generation
+            Task { @MainActor [weak model] in
+                guard let model, model.watcherGeneration == gen else { return }
+                model.call.voiceChanged(status)
+            }
+        }
+
+        func onCameraViewTicket(ticketHex: String, freshSession: Bool) {
+            let gen = generation
+            Task { @MainActor [weak model] in
+                guard let model, model.watcherGeneration == gen else { return }
+                model.call.viewTicketChanged(ticketHex, freshSession: freshSession)
+            }
+        }
+
+        func onCamera(status: CameraStatus) {
+            let gen = generation
+            Task { @MainActor [weak model] in
+                guard let model, model.watcherGeneration == gen else { return }
+                model.call.cameraChanged(status)
             }
         }
     }

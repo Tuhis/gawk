@@ -420,6 +420,8 @@ final class PlayerEngine: ViewerListener, @unchecked Sendable {
     // MARK: Audio session (D22)
 
     private static func activateAudioSession() {
+        // R91 (docs/95 D2): a call holds the session in `.playAndRecord`.
+        guard !CallAudioSession.isHeld else { return }
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .moviePlayback)

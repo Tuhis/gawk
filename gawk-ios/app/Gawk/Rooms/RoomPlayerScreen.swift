@@ -23,7 +23,17 @@ struct RoomPlayerScreen: View {
                 Color.black.ignoresSafeArea()
                 if let model {
                     content(model, landscape: landscape)
+                    callLayer(model, landscape: landscape)
                     chrome(model, landscape: landscape)
+                    if model.room != nil, model.endedReason == nil,
+                        model.room?.voiceCapable == true || model.room?.camerasCapable == true
+                    {
+                        // docs/95 D10: above the chrome's bottom row, and
+                        // never faded with it.
+                        CallBar(model: model)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                            .padding(.bottom, landscape ? 12 : 72)
+                    }
                     if let reason = model.endedReason {
                         PlayerCard(
                             card: .init(systemImage: "square.grid.2x2", title: "Room closed", body: reason, canRetry: true),
@@ -53,6 +63,12 @@ struct RoomPlayerScreen: View {
         }
         .sheet(isPresented: $showPeople) {
             if let model { PeopleSheet(model: model) }
+        }
+        .sheet(isPresented: Binding(
+            get: { model?.call.showJoin ?? false },
+            set: { model?.call.showJoin = $0 }
+        )) {
+            if let model { JoinSheet(model: model) }
         }
     }
 
@@ -104,6 +120,25 @@ struct RoomPlayerScreen: View {
     private func close() {
         model?.stop()
         router.screen = nil
+    }
+
+    // MARK: The call (docs/95 D12)
+
+    /// The people in the call: the stage when nothing is streamed, a column
+    /// of faces over the streams otherwise.
+    @ViewBuilder private func callLayer(_ model: RoomPlayerModel, landscape: Bool) -> some View {
+        if let room = model.room {
+            let people = model.call.people(in: room)
+            if !people.isEmpty {
+                if model.tiles.isEmpty {
+                    PeopleStage(people: people, call: model.call, landscape: landscape)
+                } else {
+                    FaceStack(people: people, call: model.call) { showPeople = true }
+                        .padding(.top, 120)
+                        .padding(.bottom, 150)
+                }
+            }
+        }
     }
 
     // MARK: Layout (D19, D26)

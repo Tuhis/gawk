@@ -10,6 +10,8 @@ struct PeopleSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     @State private var newName = ""
+    /// The voice row whose volume is open (docs/95 D14).
+    @State private var volumeOpen: String?
 
     /// The wire's `MaxRoomNicknameLen`, in UTF-8 bytes.
     static let maxNicknameBytes = 32
@@ -40,6 +42,9 @@ struct PeopleSheet: View {
                         }
                     } header: {
                         SectionHeader("Streaming")
+                    }
+                    if room.voiceCapable {
+                        voiceSection(room)
                     }
                     Section {
                         // You first, where Edit is in reach; then the
@@ -106,6 +111,93 @@ struct PeopleSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationSizing(.form)
+    }
+
+    /// R91 (docs/95 D14): who is in voice, with their speaking ring and
+    /// icons; a tap on someone else opens their volume.
+    @ViewBuilder private func voiceSection(_ room: RoomView) -> some View {
+        let call = model.call
+        let inVoice = call.people(in: room).filter { $0.session != nil }
+        Section {
+            ForEach(inVoice) { p in
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        guard !p.isYou, call.inVoice else { return }
+                        volumeOpen = volumeOpen == p.id ? nil : p.id
+                    } label: {
+                        HStack(spacing: 12) {
+                            Text(RoomText.initial(p.name))
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(Theme.accentText)
+                                .frame(width: 30, height: 30)
+                                .background(Theme.s3, in: .circle)
+                                .overlay(Circle().stroke(call.isSpeaking(p) ? Theme.ok : .clear, lineWidth: 2))
+                            Text(p.isYou ? "\(p.name) (you)" : p.name)
+                                .foregroundStyle(Theme.text)
+                            if p.native {
+                                Text("Mumble")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(Theme.muted)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Theme.s3, in: .capsule)
+                            }
+                            Spacer(minLength: 8)
+                            if p.deafened {
+                                Image(systemName: "speaker.slash.fill").foregroundStyle(Theme.muted)
+                                    .accessibilityLabel("Deafened")
+                            } else if p.muted {
+                                Image(systemName: "mic.slash.fill").foregroundStyle(Theme.muted)
+                                    .accessibilityLabel("Muted")
+                            }
+                            if let session = p.session, !p.isYou, call.volume(of: p.name) != 1 {
+                                Text("\(Int((call.volume(of: p.name) * 100).rounded()))%")
+                                    .font(.footnote.monospacedDigit())
+                                    .foregroundStyle(call.volume(of: p.name) > 1 ? Theme.warnText : Theme.muted)
+                                    .id(session)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(p.isYou ? "\(p.name), you" : "\(p.name): volume")
+                    if volumeOpen == p.id, let session = p.session {
+                        HStack(spacing: 10) {
+                            Image(systemName: "speaker.fill").foregroundStyle(Theme.muted)
+                            Slider(
+                                value: Binding(
+                                    get: { call.volume(of: p.name) },
+                                    set: { call.setVolume($0, session: session, name: p.name) }),
+                                in: 0...2
+                            )
+                            .tint(call.volume(of: p.name) > 1 ? Theme.warn : Theme.accent)
+                            .accessibilityLabel("Volume of \(p.name)")
+                            .accessibilityValue("\(Int((call.volume(of: p.name) * 100).rounded())) percent")
+                            Image(systemName: "speaker.wave.3.fill").foregroundStyle(Theme.muted)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("people.voice.\(p.id)")
+                .gawkRow()
+            }
+            if call.inVoice {
+                Button("Leave voice", role: .destructive) { call.leave() }
+                    .foregroundStyle(Theme.dangerText)
+                    .accessibilityIdentifier("people.voice.leave")
+                    .gawkRow()
+            } else {
+                Button {
+                    dismiss()
+                    call.showJoin = true
+                } label: {
+                    ListRow(systemImage: "headphones", title: "Join voice", subtitle: room.voiceAvailable ? nil : "Voice is unavailable right now.", action: true)
+                }
+                .disabled(!room.voiceAvailable)
+                .accessibilityIdentifier("people.voice.join")
+                .gawkRow()
+            }
+        } header: {
+            SectionHeader("Voice · \(inVoice.count)")
+        }
     }
 
     /// The room hears it at once (SetNickname, 0x03), and it becomes

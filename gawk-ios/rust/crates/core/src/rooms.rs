@@ -130,17 +130,23 @@ pub struct RoomView {
     pub attach_ok: bool,
     /// R91 (docs/95): the room's voice is live (a watcher started with
     /// `call` only; always false otherwise).
+    #[uniffi(default)]
     pub voice_capable: bool,
     /// The room has cameras (a `call` watcher only).
+    #[uniffi(default)]
     pub cameras_capable: bool,
     /// Voice can be joined right now (the bridge's observer is in the
     /// channel); false shows "Voice is unavailable right now."
+    #[uniffi(default)]
     pub voice_available: bool,
     /// Who is in voice, gawk users and native Mumble users alike.
+    #[uniffi(default)]
     pub voice: Vec<VoiceMember>,
     /// Every camera in the room.
+    #[uniffi(default)]
     pub cameras: Vec<RoomCameraInfo>,
     /// Who attached each stream.
+    #[uniffi(default)]
     pub stream_owners: Vec<StreamOwner>,
 }
 

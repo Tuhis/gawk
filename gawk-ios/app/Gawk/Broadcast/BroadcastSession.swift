@@ -215,7 +215,9 @@ final class BroadcastSession {
             roomCreatorTokenHex: joining.creatorToken,
             certHashes: certHashes,
             followOffers: followOffers,
-            wallHidden: wallHidden
+            wallHidden: wallHidden,
+            roomVoice: joining.new && newRoomVoice,
+            roomCameras: joining.new && newRoomCameras
         )
         failure = nil
         refusal = nil
@@ -343,6 +345,11 @@ final class BroadcastSession {
 
     // MARK: Room actions (D16–D18)
 
+    /// R91 (docs/95 D15): the room sheet's two switches for a new room,
+    /// off every time the sheet opens and never remembered.
+    var newRoomVoice = false
+    var newRoomCameras = false
+
     /// A room chosen in the sheet: the next start joins it, and a live
     /// broadcast joins it now.
     func chooseRoom(_ choice: RoomChoice) {
@@ -358,7 +365,7 @@ final class BroadcastSession {
             let o = roomOptions(choice, relay: relay)
             broadcaster.roomJoin(code: o.code, attachSecret: o.attachKey, creatorTokenHex: o.creatorToken)
         case .create:
-            broadcaster.roomCreate()
+            broadcaster.roomCreate(voice: newRoomVoice, cameras: newRoomCameras)
         }
     }
 
