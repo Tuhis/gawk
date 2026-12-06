@@ -11,6 +11,9 @@ pub enum Quality {
     Standard,
     /// 1280 on the long edge, 30 fps, 3 Mbps peak.
     Cellular,
+    /// R91 (docs/95 D7, docs/93 D5): a room camera — 1280 on the long edge,
+    /// 30 fps, 1.2 Mbit/s, under the relay's 2 Mbit/s per-camera cap.
+    Camera,
 }
 
 /// The encoder's settings for one orientation.
@@ -26,14 +29,14 @@ impl Quality {
     pub fn long_edge(self) -> u32 {
         match self {
             Quality::Standard => 1920,
-            Quality::Cellular => 1280,
+            Quality::Cellular | Quality::Camera => 1280,
         }
     }
 
     pub fn fps(self) -> u32 {
         match self {
             Quality::Standard => 60,
-            Quality::Cellular => 30,
+            Quality::Cellular | Quality::Camera => 30,
         }
     }
 
@@ -42,6 +45,7 @@ impl Quality {
         match self {
             Quality::Standard => 8_000_000,
             Quality::Cellular => 3_000_000,
+            Quality::Camera => 1_200_000,
         }
     }
 
@@ -67,6 +71,19 @@ impl Quality {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_camera_streams_at_720p30_and_1_2_mbit() {
+        let r = Quality::Camera.rung(1920, 1080);
+        assert_eq!(
+            (r.width, r.height, r.fps, r.peak_bitrate_bps),
+            (1280, 720, 30, 1_200_000)
+        );
+        let p = Quality::Camera.rung(1080, 1920);
+        assert_eq!((p.width, p.height), (720, 1280), "portrait stays portrait");
+        let small = Quality::Camera.rung(640, 480);
+        assert_eq!((small.width, small.height), (640, 480), "never upscaled");
+    }
 
     #[test]
     fn a_pro_max_panel_streams_at_884_by_1920_portrait_and_1920_by_884_landscape() {

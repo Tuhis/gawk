@@ -121,6 +121,7 @@ fn cfg() -> ViewerConfig {
         broadcast_id: "K7XQ2M".into(),
         preset: PlayoutPreset::Balanced,
         follow_offers: false,
+        camera_ticket: String::new(),
     }
 }
 
@@ -131,6 +132,40 @@ async fn run_with(
     let (tx, rx) = mpsc::unbounded_channel();
     let reason = run(cfg(), dialer, sink.clone(), ViewerClock::new(), rx).await;
     (reason, sink, tx)
+}
+
+#[test]
+fn a_face_subscribes_with_its_view_ticket_and_nothing_else() {
+    let os = gawk_engine::relay::CLIENT_OS;
+    let app = gawk_engine::defaults::this().app;
+    assert_eq!(
+        camera_subscribe_url("https://relay.example:4433", "CAM234", "AB01").unwrap(),
+        format!("https://relay.example:4433/subscribe/CAM234?camera=ab01&app={app}&os={os}")
+    );
+}
+
+/// R91 (docs/95 D6): a face whose camera was turned off (4014) ends at
+/// once, where a stream would wait for its broadcaster to come back.
+#[tokio::test(start_paused = true)]
+async fn a_face_ends_when_its_camera_is_turned_off() {
+    let dialer = FakeDialer::new(vec![closes_with(
+        Some(gawk_wire::CLOSE_CODE_BROADCASTER_STOPPED),
+        0,
+    )]);
+    let sink = Arc::new(Sink::default());
+    let (_tx, rx) = mpsc::unbounded_channel();
+    let cfg = ViewerConfig {
+        camera_ticket: "ab01".into(),
+        ..cfg()
+    };
+    let reason = run(cfg, dialer.clone(), sink, ViewerClock::new(), rx).await;
+    assert_eq!(
+        reason,
+        EndReason::Closed(gawk_wire::CLOSE_CODE_BROADCASTER_STOPPED)
+    );
+    let dials = dialer.dials.lock().unwrap().clone();
+    assert_eq!(dials.len(), 1);
+    assert!(dials[0].0.contains("camera=ab01"), "{dials:?}");
 }
 
 #[test]

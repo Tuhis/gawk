@@ -52,6 +52,43 @@ pub fn subscribe_url(
     Ok(url.into())
 }
 
+/// R91 (docs/95 D6, docs/93 D22): a room camera's subscribe URL. The
+/// room's view ticket (lowercase hex) is the only credential and nothing
+/// else of a stream's subscribe applies; the R59 labels ride as on every
+/// dial.
+pub fn camera_subscribe_url(
+    relay_url: &str,
+    broadcast_id: &str,
+    ticket_hex: &str,
+) -> Result<String, String> {
+    let mut url = url::Url::parse(relay_url).map_err(|e| format!("bad relay URL: {e}"))?;
+    if url.scheme() != "https" {
+        return Err(format!("relay URL must be https, got {}", url.scheme()));
+    }
+    url.set_path(&format!("/subscribe/{broadcast_id}"));
+    {
+        let mut q = url.query_pairs_mut();
+        q.append_pair("camera", &ticket_hex.to_ascii_lowercase());
+        q.append_pair("app", gawk_engine::defaults::this().app);
+        q.append_pair("os", gawk_engine::relay::CLIENT_OS);
+    }
+    Ok(url.into())
+}
+
+/// The close codes that end a face for the app to decide (docs/93 §5.2):
+/// the camera ended (4014), access revoked (4000), an operator kill (4006),
+/// a full stream or relay (4018, 4019).
+fn camera_terminal(code: u32) -> bool {
+    matches!(
+        code,
+        gawk_wire::CLOSE_CODE_BROADCASTER_STOPPED
+            | gawk_wire::CLOSE_CODE_BROADCAST_ENDED
+            | gawk_wire::CLOSE_CODE_TERMINATED_BY_OPERATOR
+            | gawk_wire::CLOSE_CODE_BROADCAST_FULL
+            | gawk_wire::CLOSE_CODE_RELAY_FULL
+    )
+}
+
 /// 16 hex chars, fresh per attempt: the SPA's `mintStripeOwnerToken`.
 fn mint_owner() -> String {
     use std::hash::{BuildHasher, Hasher};
@@ -158,6 +195,9 @@ pub struct ViewerConfig {
     /// local-relay offer, so every subscribe carries `lr=1`. Cleared when
     /// it watches on the PoP it switched to.
     pub follow_offers: bool,
+    /// R91 (docs/95 D6): subscribe to a room camera with this view ticket
+    /// (hex) instead of a stream. Empty for a stream.
+    pub camera_ticket: String,
 }
 
 /// Milliseconds on the viewer's monotonic clock, the one every
@@ -240,8 +280,16 @@ pub async fn run(
                 return end(&*sink, EndReason::Stopped);
             }
         }
-        let url = match subscribe_url(&cfg.relay_url, &cfg.broadcast_id, &mint_owner(), rejoin) {
-            Ok(u) if cfg.follow_offers => gawk_engine::localrelay::with_follow_offers(&u),
+        let camera = !cfg.camera_ticket.is_empty();
+        let url = if camera {
+            camera_subscribe_url(&cfg.relay_url, &cfg.broadcast_id, &cfg.camera_ticket)
+        } else {
+            subscribe_url(&cfg.relay_url, &cfg.broadcast_id, &mint_owner(), rejoin)
+        };
+        let url = match url {
+            Ok(u) if cfg.follow_offers && !camera => {
+                gawk_engine::localrelay::with_follow_offers(&u)
+            }
             Ok(u) => u,
             // A malformed relay URL never heals.
             Err(_) => return end(&*sink, EndReason::GaveUp),
@@ -252,6 +300,11 @@ pub async fn run(
             // Waiting on a stopped broadcast: a 404 (no broadcast on the code
             // yet) or any other failure keeps waiting, budget untouched.
             Err(_) if stopped => continue,
+            // A face's ticket refused (403) or its camera unknown (404):
+            // the app asks for a fresh ticket, the viewer can't.
+            Err(e) if camera && matches!(e.status, 403 | 404) => {
+                return end(&*sink, EndReason::NotFound);
+            }
             Err(e) if e.status == 404 && !ever_connected => {
                 return end(&*sink, EndReason::NotFound);
             }
@@ -287,6 +340,9 @@ pub async fn run(
                 // A close without a code may still have been announced in-band
                 // (SessionClosing, 0x17; R57).
                 let code = code.or(pipeline.session_closing());
+                if camera && let Some(c) = code.filter(|&c| camera_terminal(c)) {
+                    return end(&*sink, EndReason::Closed(c));
+                }
                 if let Some(c) = code.filter(|&c| gawk_wire::terminal_for_viewer(c)) {
                     return end(&*sink, EndReason::Closed(c));
                 }

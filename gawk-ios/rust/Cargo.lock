@@ -738,6 +738,7 @@ dependencies = [
  "gawk-encode",
  "gawk-engine",
  "gawk-viewer",
+ "gawk-voice",
  "gawk-wire",
  "objc2-core-video",
  "thiserror",

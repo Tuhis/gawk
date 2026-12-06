@@ -17,6 +17,12 @@ static ALLOC: gawk_engine::memory::CountingAlloc = gawk_engine::memory::Counting
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod broadcast;
+pub mod call;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod camera;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[path = "camera_stub.rs"]
+mod camera;
 pub mod identity;
 pub mod localrelay;
 pub mod notices;

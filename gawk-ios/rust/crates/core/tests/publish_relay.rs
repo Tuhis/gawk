@@ -159,6 +159,8 @@ fn a_quality_change_keeps_the_code_and_the_viewer_re_primes() {
             cert_hashes: Vec::new(),
             follow_offers: false,
             wall_hidden: false,
+            room_voice: false,
+            room_cameras: false,
         },
         heard.clone(),
     );
@@ -187,6 +189,7 @@ fn a_quality_change_keeps_the_code_and_the_viewer_re_primes() {
                     broadcast_id: code,
                     preset: PlayoutPreset::LowestLatency,
                     follow_offers: false,
+                    camera_ticket: String::new(),
                 },
                 Arc::new(WtSubscribeDialer {
                     origin: "gawk://ios".into(),
