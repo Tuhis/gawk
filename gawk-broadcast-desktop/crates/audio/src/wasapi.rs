@@ -2,10 +2,12 @@
 //!
 //! - **Mode 1** — process loopback via `ActivateAudioInterfaceAsync` with
 //!   `PROCESS_LOOPBACK` activation params, include-target-process-tree.
-//!   The capture format is OURS to specify: the mix is rendered into
-//!   48 kHz / stereo / f32 directly, no resampler dependency. Capture
-//!   follows the *process*, so a headphone/speaker switch is a non-event
-//!   (V-3b verifies on hardware).
+//!   The capture format is OURS to specify (48 kHz / stereo / f32), but the
+//!   engine still converts from the device rate to it, so mode 1 asks for
+//!   `AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` exactly like mode 2: without
+//!   them a 44.1 kHz device put a click on every 10 ms packet boundary
+//!   (`streamflags`, docs/gotchas.md). Capture follows the *process*, so a
+//!   headphone/speaker switch is a non-event (V-3b verifies on hardware).
 //! - **Mode 2** — endpoint loopback on the default render device with
 //!   `AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` requesting the same format.
 //!   Default-device changes are followed via `IMMNotificationClient`:
@@ -17,6 +19,7 @@
 
 use crate::AudioMode;
 use crate::registration::Registration;
+use crate::streamflags;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use windows::Win32::Foundation::WAIT_OBJECT_0;
@@ -38,6 +41,11 @@ use windows::Win32::System::Com::{
     BLOB, CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
 use windows::core::{Interface, PCWSTR, Result, implement};
+
+// `streamflags` restates these so its tests run off Windows; it must not drift.
+const _: () = assert!(streamflags::LOOPBACK == AUDCLNT_STREAMFLAGS_LOOPBACK);
+const _: () = assert!(streamflags::AUTOCONVERTPCM == AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM);
+const _: () = assert!(streamflags::SRC_DEFAULT_QUALITY == AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY);
 
 use gawk_engine::media::{AUDIO_CHANNELS, AUDIO_SAMPLE_RATE};
 
@@ -128,7 +136,57 @@ fn open_client(mode: AudioMode) -> std::result::Result<IAudioClient, String> {
     }
 }
 
+/// Initializes a fresh client with each of `mode`'s flag sets in turn
+/// (`streamflags::initialize_attempts`) and returns the first that takes.
+/// Every attempt activates its own client: a client whose `Initialize`
+/// failed is not documented as safe to initialize again.
+fn initialize_first(
+    mode: AudioMode,
+    what: &str,
+    mut activate: impl FnMut() -> std::result::Result<IAudioClient, String>,
+) -> std::result::Result<IAudioClient, String> {
+    let fmt = capture_format();
+    let attempts = streamflags::initialize_attempts(mode);
+    let mut last = format!("{what}: no initialize attempts");
+    for (i, &flags) in attempts.iter().enumerate() {
+        let client = activate()?;
+        match unsafe {
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                flags,
+                2_000_000, // 200 ms device buffer
+                0,
+                &fmt,
+                None,
+            )
+        } {
+            Ok(()) => {
+                if i > 0 {
+                    log::warn!(
+                        "{what}: initialized with fallback stream flags {flags:#x}; \
+                         the engine's default conversion may click on non-48 kHz devices"
+                    );
+                }
+                return Ok(client);
+            }
+            Err(e) => {
+                log::warn!("{what} initialize with stream flags {flags:#x} failed: {e}");
+                last = format!("{what} initialize: {e}");
+            }
+        }
+    }
+    Err(last)
+}
+
 fn open_process_loopback(pid: u32) -> std::result::Result<IAudioClient, String> {
+    initialize_first(
+        AudioMode::ProcessLoopback { pid },
+        "process-loopback",
+        || activate_process_loopback(pid),
+    )
+}
+
+fn activate_process_loopback(pid: u32) -> std::result::Result<IAudioClient, String> {
     let params = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
@@ -189,53 +247,23 @@ fn open_process_loopback(pid: u32) -> std::result::Result<IAudioClient, String> 
     }
     hr.ok()
         .map_err(|e| format!("process-loopback activation failed: {e}"))?;
-    let client: IAudioClient = unk
-        .ok_or("activation returned no interface")?
+    unk.ok_or("activation returned no interface")?
         .cast()
-        .map_err(|e| format!("activation interface cast: {e}"))?;
-
-    let fmt = capture_format();
-    unsafe {
-        client
-            .Initialize(
-                AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK,
-                2_000_000, // 200 ms device buffer
-                0,
-                &fmt,
-                None,
-            )
-            .map_err(|e| format!("process-loopback initialize: {e}"))?;
-    }
-    Ok(client)
+        .map_err(|e| format!("activation interface cast: {e}"))
 }
 
 fn open_endpoint_loopback() -> std::result::Result<IAudioClient, String> {
-    unsafe {
+    initialize_first(AudioMode::SystemLoopback, "endpoint loopback", || unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                 .map_err(|e| format!("device enumerator: {e}"))?;
         let device: IMMDevice = enumerator
             .GetDefaultAudioEndpoint(eRender, eConsole)
             .map_err(|e| format!("no default render device: {e}"))?;
-        let client: IAudioClient = device
+        device
             .Activate(CLSCTX_ALL, None)
-            .map_err(|e| format!("audio client activate: {e}"))?;
-        let fmt = capture_format();
-        client
-            .Initialize(
-                AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK
-                    | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-                    | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-                2_000_000,
-                0,
-                &fmt,
-                None,
-            )
-            .map_err(|e| format!("endpoint loopback initialize: {e}"))?;
-        Ok(client)
-    }
+            .map_err(|e| format!("audio client activate: {e}"))
+    })
 }
 
 /// A running capture: one pump thread polling the capture client, packets

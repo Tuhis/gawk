@@ -1463,6 +1463,12 @@ entries still describe code `gawk-pubsim` runs (now
   creation with `D3D11_CREATE_DEVICE_VIDEO_SUPPORT` fails
   `DXGI_ERROR_UNSUPPORTED`, so GPU-conversion tests must self-skip there
   and run on real hardware. ([docs/38](38-windows-native-broadcaster.md) F-6)
+- **Process loopback needs `AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` too** —
+  its capture format is yours to pick, but the engine still converts from
+  the device rate to it, and without the flags a 44.1 kHz output device
+  left a click on every 10 ms packet boundary: a constant crackle over
+  clean game audio, invisible to every packet counter.
+  ([docs/38](38-windows-native-broadcaster.md) F-15)
 - **The system `GraphicsCapturePicker` is structurally unusable** for
   per-app audio: it returns an item with no HWND and no PID, and process-
   loopback capture needs the PID — hence the in-app picker.
