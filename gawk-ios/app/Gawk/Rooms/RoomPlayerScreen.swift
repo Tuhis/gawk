@@ -106,11 +106,12 @@ struct RoomPlayerScreen: View {
     }
 
     /// The controls stay while there is nothing to fade them over: no room
-    /// yet, People open, or a call with no screen on its stage (docs/95 OD7).
+    /// yet, People open, a call with no screen on its stage (docs/95 OD7),
+    /// or Hold to talk held (the bar must not fade from under a finger).
     private var pinnedKey: Bool {
         guard let model else { return true }
         return model.room == nil || model.endedReason != nil || showPeople
-            || (model.isCall && model.tiles.isEmpty)
+            || (model.isCall && model.tiles.isEmpty) || model.call.talkHeld
     }
 
     @ViewBuilder private func joined(_ model: RoomPlayerModel, landscape: Bool, size: CGSize) -> some View {

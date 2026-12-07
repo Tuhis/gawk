@@ -73,6 +73,8 @@ final class CallModel {
     @ObservationIgnored private var rejoining = false
     /// The face whose volume is open (docs/95 FaceMenu).
     var volumeFor: CallPerson?
+    /// Hold to talk is held: the chrome stays up until it is let go.
+    private(set) var talkHeld = false
     /// docs/95 D8: All screens or One big, remembered.
     var screens: ScreensChoice {
         didSet { defaults.set(screens.rawValue, forKey: "gawk.call.screens") }
@@ -107,6 +109,13 @@ final class CallModel {
     @ObservationIgnored private var viewTicket: String?
     /// The faces on screen, kept for when the ticket they wait on arrives.
     @ObservationIgnored private var wantedFaces: Set<String> = []
+    /// The voice roster last seen, and the gain each session was last given
+    /// (docs/98 D14: volumes persist per Mumble name; the core's playout
+    /// starts every voice session at 1).
+    @ObservationIgnored private var voiceMembers: [VoiceMember] = []
+    @ObservationIgnored private var gainsApplied: [UInt32: Double] = [:]
+    /// Where a gain goes; the watcher unless a test listens.
+    @ObservationIgnored var applyGain: ((_ session: UInt32, _ gain: Float) -> Void)?
     /// Builds a face's viewer options from its broadcast and ticket.
     @ObservationIgnored var faceOptions: ((_ id: String, _ ticket: String) -> ViewerOptions)?
 
@@ -179,6 +188,8 @@ final class CallModel {
     /// docs/95 D6: in a room with cameras and voice, joining the room joins
     /// voice, listening (or with the microphone, D7), once per room join.
     func roomChanged(_ room: RoomView) {
+        voiceMembers = room.voice
+        applyVolumes()
         guard room.camerasCapable, room.voiceCapable, room.voiceAvailable, !autoJoined, watcher != nil else { return }
         guard voice.phase == .idle else { return }
         autoJoined = true
@@ -273,7 +284,10 @@ final class CallModel {
     func toggleDeafen() { watcher?.voiceSetDeafened(deafened: !voice.deafened) }
 
     /// Push to talk: the button is held.
-    func setTalking(_ held: Bool) { watcher?.voiceSetTalking(held: held) }
+    func setTalking(_ held: Bool) {
+        talkHeld = held
+        watcher?.voiceSetTalking(held: held)
+    }
 
     func volume(of name: String) -> Double {
         defaults.object(forKey: "gawk.voice.volume.\(name)") as? Double ?? 1
@@ -282,7 +296,29 @@ final class CallModel {
     /// A person's volume, 0–2, kept per Mumble name (the web's rule).
     func setVolume(_ gain: Double, session: UInt32, name: String) {
         defaults.set(gain, forKey: "gawk.voice.volume.\(name)")
-        watcher?.voiceSetVolume(session: session, gain: Float(gain))
+        gainsApplied[session] = gain
+        send(gain: gain, to: session)
+    }
+
+    private func send(gain: Double, to session: UInt32) {
+        if let applyGain {
+            applyGain(session, Float(gain))
+        } else {
+            watcher?.voiceSetVolume(session: session, gain: Float(gain))
+        }
+    }
+
+    /// Gives each person in voice the volume remembered for their name,
+    /// once per voice session of ours and theirs.
+    private func applyVolumes() {
+        guard voice.phase == .connected else { return }
+        for m in voiceMembers where m.session != voice.session {
+            let gain = volume(of: m.name)
+            let had = gainsApplied[m.session] ?? 1
+            guard gain != had else { continue }
+            gainsApplied[m.session] = gain
+            send(gain: gain, to: m.session)
+        }
     }
 
     private func applyMode() {
@@ -319,7 +355,12 @@ final class CallModel {
             rejoining = false
         }
         let was = inVoice
+        if status.session != voice.session || (status.phase == .connected) != (voice.phase == .connected) {
+            // A new voice session of ours: its playout starts every gain at 1.
+            gainsApplied = [:]
+        }
         voice = status
+        applyVolumes()
         if was && !inVoice { stopAudio() }
         if status.phase == .connected { localError = nil }
     }
@@ -508,6 +549,17 @@ final class CallModel {
         faceStates = [:]
         dropDevices()
         watcher = nil
+        // The old watcher's Idle and Off arrive after a new one started and
+        // are dropped, so the mirror resets here, as a fresh model has it.
+        voice = VoiceStatus(
+            phase: .idle, message: "", listenOnly: false, muted: false, deafened: false,
+            serverMute: false, serverDeaf: false, suppressed: false, session: 0)
+        camera = CameraStatus(phase: .off, message: "")
+        speaking = []
+        sending = false
+        talkHeld = false
+        voiceMembers = []
+        gainsApplied = [:]
     }
 
     /// The audio engine this call plays from (for tests).

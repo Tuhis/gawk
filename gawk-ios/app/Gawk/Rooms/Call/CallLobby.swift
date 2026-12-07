@@ -3,7 +3,9 @@ import SwiftUI
 
 /// A look at a room without joining it (docs/95 D17, §5.9): the core's
 /// `RoomPeeker`, which is in no roster and keeps no room open. A peek lost
-/// after it answered (the room moved, ten minutes passed) is started again.
+/// after it answered (the room moved, ten minutes passed) is started again,
+/// after 1, 2, 4 and then 8 s between tries; a record resets that. Four
+/// refusals in a row with no record between them read as unavailable.
 @MainActor
 @Observable
 final class PeekModel {
@@ -21,17 +23,29 @@ final class PeekModel {
     @ObservationIgnored private var peeker: RoomPeeker?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var target: (relay: String, code: String, insecure: Bool, pins: [String])?
+    /// Tries since the last record, and the wait before the next one.
+    @ObservationIgnored private(set) var failures = 0
+    @ObservationIgnored private var redial: Task<Void, Never>?
+    /// Dials made (for tests).
+    @ObservationIgnored private(set) var dials = 0
+    /// The wait before redial number `n` (1-based); tests shorten it.
+    @ObservationIgnored var backoff: (Int) -> Duration = { n in .seconds(min(8, 1 << min(n - 1, 3))) }
+    static let refusalsBeforeUnavailable = 4
 
     func start(relay: String, code: String, insecure: Bool, certHashes: [String]) {
         target = (relay, code, insecure, certHashes)
         state = .looking
+        failures = 0
         dial()
     }
 
     private func dial() {
         guard let target else { return }
+        redial?.cancel()
+        redial = nil
         peeker?.stop()
         generation += 1
+        dials += 1
         peeker = RoomPeeker.start(
             relayUrl: target.relay, code: target.code, insecure: target.insecure,
             listener: Listener(model: self, generation: generation), certHashes: target.pins)
@@ -39,27 +53,54 @@ final class PeekModel {
 
     func stop() {
         target = nil
+        redial?.cancel()
+        redial = nil
         generation += 1
         peeker?.stop()
         peeker = nil
     }
 
-    fileprivate func peeked(_ info: PeekInfo, generation: Int) {
+    func peeked(_ info: PeekInfo, generation: Int) {
         guard generation == self.generation else { return }
+        failures = 0
         state = info.ended ? .ended : .seen(info)
     }
 
-    fileprivate func closed(_ end: PeekEnd, generation: Int) {
+    func closed(_ end: PeekEnd, generation: Int) {
         guard generation == self.generation else { return }
         switch end {
         case .ended:
             state = .ended
         case .unavailable:
-            if case .seen = state { dial() } else { state = .unavailable }
+            guard case .seen = state else {
+                state = .unavailable
+                return
+            }
+            failures += 1
+            if failures >= Self.refusalsBeforeUnavailable {
+                state = .unavailable
+            } else {
+                scheduleRedial()
+            }
         case .lost:
             // docs/95 §5.9: the room moved (4002) or the peek timed out
-            // (408): look again.
-            dial()
+            // (408): look again, backing off while it keeps failing.
+            failures += 1
+            scheduleRedial()
+        }
+    }
+
+    /// The current generation, for tests that play the listener's part.
+    var currentGeneration: Int { generation }
+
+    private func scheduleRedial() {
+        redial?.cancel()
+        let wait = backoff(failures)
+        let gen = generation
+        redial = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self, self.generation == gen, self.target != nil else { return }
+            self.dial()
         }
     }
 
