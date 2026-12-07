@@ -10,7 +10,8 @@
 
 use crate::d3d::GpuDevice;
 use crate::picker::{
-    IconRgba, MonitorCandidate, WindowCandidate, WindowProps, alt_tab_eligible, known_icon,
+    IconRgba, MonitorCandidate, WindowCandidate, WindowProps, alt_tab_eligible, app_label,
+    known_app, known_icon,
 };
 use windows::Foundation::Metadata::ApiInformation;
 use windows::Foundation::TypedEventHandler;
@@ -20,12 +21,18 @@ use windows::Graphics::Capture::{
 };
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW,
     HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+};
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
@@ -33,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, HSTRING, Interface, Result};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, Result};
 
 /// What the picker captured about a chosen target; the audio side reads the
 /// PID off the window variant.
@@ -60,6 +67,72 @@ unsafe impl Send for CapturedFrame {}
 /// properties from the Win32 APIs, judgment from the portable filter.
 /// Icons already read in `prev` (the last enumeration) are reused, so the
 /// picker's 1 s poll costs `EnumWindows` and a few property reads.
+/// The name the Sound row gives a process's app (`picker::app_label`):
+/// its executable's FileDescription, else the file name. Empty when the
+/// process can't be opened (an elevated game from an unelevated gawk).
+fn process_app_name(pid: u32) -> String {
+    let Ok(h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return String::new();
+    };
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let ok = unsafe {
+        QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
+    }
+    .is_ok();
+    let _ = unsafe { CloseHandle(h) };
+    if !ok {
+        return String::new();
+    }
+    let path = &buf[..len as usize];
+    app_label(
+        file_description(path).as_deref(),
+        &String::from_utf16_lossy(path),
+    )
+}
+
+/// The executable's version-resource FileDescription ("Rocket League"), in
+/// its first listed language, else US English / Unicode.
+fn file_description(path: &[u16]) -> Option<String> {
+    let mut z = path.to_vec();
+    z.push(0);
+    let file = PCWSTR(z.as_ptr());
+    let size = unsafe { GetFileVersionInfoSizeW(file, None) };
+    if size == 0 {
+        return None;
+    }
+    let mut data = vec![0u8; size as usize];
+    unsafe { GetFileVersionInfoW(file, None, size, data.as_mut_ptr().cast()) }.ok()?;
+    let query = |key: &str| -> Option<(*const u8, u32)> {
+        let key: Vec<u16> = key.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        let found = unsafe {
+            VerQueryValueW(
+                data.as_ptr().cast(),
+                PCWSTR(key.as_ptr()),
+                &mut ptr,
+                &mut len,
+            )
+        };
+        (found.as_bool() && !ptr.is_null() && len > 0).then_some((ptr as *const u8, len))
+    };
+    let (lang, cp) = match query("\\VarFileInfo\\Translation") {
+        Some((p, n)) if n >= 4 => unsafe {
+            let w = p as *const u16;
+            (w.read_unaligned(), w.add(1).read_unaligned())
+        },
+        _ => (0x0409, 0x04b0),
+    };
+    let (p, n) = query(&format!(
+        "\\StringFileInfo\\{lang:04x}{cp:04x}\\FileDescription"
+    ))?;
+    // `n` counts UTF-16 units, with the terminating NUL.
+    let units = unsafe { std::slice::from_raw_parts(p as *const u16, n as usize) };
+    let s = String::from_utf16_lossy(units);
+    Some(s.trim_end_matches('\0').to_string())
+}
+
 pub fn enumerate_windows(prev: &[WindowCandidate]) -> Vec<WindowCandidate> {
     struct EnumState<'a> {
         out: Vec<WindowCandidate>,
@@ -103,10 +176,15 @@ pub fn enumerate_windows(prev: &[WindowCandidate]) -> Vec<WindowCandidate> {
                 Some(icon) => Some(icon.clone()),
                 None => window_icon(hwnd),
             };
+            let app = match known_app(state.prev, pid) {
+                Some(app) => app.to_string(),
+                None => process_app_name(pid),
+            };
             state.out.push(WindowCandidate {
                 hwnd: hwnd.0 as isize,
                 pid,
                 title,
+                app,
                 icon,
             });
         }

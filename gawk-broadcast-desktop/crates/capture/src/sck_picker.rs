@@ -28,6 +28,9 @@ pub struct Picked {
     /// shows. Names need macOS 15.2's `included*` accessors; on older
     /// systems this is the generic "A window" / "An app" / "A display".
     pub summary: String,
+    /// The app whose sound a window or app share carries ("Safari"), for
+    /// the Sound line. `None` for a display, and before macOS 15.2.
+    pub app: Option<String>,
     /// The picked content's size in pixels (`contentRect` ×
     /// `pointPixelScale`) — the source the rung box is fitted to (D9).
     pub width: u32,
@@ -44,6 +47,7 @@ impl std::fmt::Debug for Picked {
         f.debug_struct("Picked")
             .field("style", &self.style)
             .field("summary", &self.summary)
+            .field("app", &self.app)
             .field("width", &self.width)
             .field("height", &self.height)
             .finish_non_exhaustive()
@@ -227,6 +231,7 @@ fn describe(filter: &SCContentFilter) -> PickerEvent {
             filter: filter.retain(),
             style,
             summary: summary(filter, style),
+            app: app_name(filter, style),
             width: px(rect.size.width),
             height: px(rect.size.height),
         })
@@ -264,6 +269,27 @@ unsafe fn summary(filter: &SCContentFilter, style: ShareStyle) -> String {
             ShareStyle::Display => "A display".into(),
         }
     }
+}
+
+/// The owning app of a picked window, or the picked app: what the Sound
+/// line names. Needs macOS 15.2's `included*` accessors, as `summary` does.
+unsafe fn app_name(filter: &SCContentFilter, style: ShareStyle) -> Option<String> {
+    let answers = |s| filter.respondsToSelector(s);
+    let name = unsafe {
+        match style {
+            ShareStyle::Window if answers(sel!(includedWindows)) => filter
+                .includedWindows()
+                .firstObject()
+                .and_then(|w| w.owningApplication())
+                .map(|a| a.applicationName().to_string()),
+            ShareStyle::Application if answers(sel!(includedApplications)) => filter
+                .includedApplications()
+                .firstObject()
+                .map(|a| a.applicationName().to_string()),
+            _ => None,
+        }
+    };
+    name.filter(|n| !n.trim().is_empty())
 }
 
 fn join_nonempty(title: &str, app: &str, fallback: &str) -> String {

@@ -6767,6 +6767,7 @@ mod tests {
             hwnd: 1,
             pid: 1,
             title: title.into(),
+            app: "".into(),
             icon: slint::Image::default(),
             has_icon: false,
         }
@@ -6809,6 +6810,40 @@ mod tests {
             label: "Display 1".into(),
         }])));
         ui
+    }
+
+    // The Sound row names the app being shared. "Only this app's sound"
+    // read as gawk's own sound (owner, 2026-12-07).
+    #[test]
+    fn the_sound_row_names_the_shared_app() {
+        let ui = window();
+        let mut game = window_row("Rocket League (64-bit, DX11)");
+        game.app = "Rocket League".into();
+        ui.set_windows(ModelRc::new(VecModel::from(vec![
+            window_row("Untitled - Notepad"),
+            game,
+        ])));
+        ui.set_picker_tab(0);
+        ui.set_selected_window(1);
+        assert_eq!(
+            ui.get_sound_line(),
+            "Only Rocket League's sound · follows what you share"
+        );
+        // A window whose app has no name.
+        ui.set_selected_window(0);
+        assert_eq!(
+            ui.get_sound_line(),
+            "Only the shared app's sound · follows what you share"
+        );
+        // Nothing chosen yet.
+        ui.set_selected_window(-1);
+        assert_eq!(
+            ui.get_sound_line(),
+            "Only the shared app's sound · follows what you share"
+        );
+        ui.set_picker_tab(1);
+        assert_eq!(ui.get_sound_line(), "Everything you hear on this computer");
+        assert!(!ui.get_sound_line().contains("this app"));
     }
 
     // The picker opens on Apps and games until the user has looked at a

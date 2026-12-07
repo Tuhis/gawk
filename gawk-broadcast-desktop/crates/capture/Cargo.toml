@@ -35,7 +35,11 @@ windows = { version = "0.101", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    # The Sound row's app name: the window's executable and its
+    # FileDescription (picker::app_label).
+    "Win32_Storage_FileSystem",
     "Win32_System_Performance",
+    "Win32_System_Threading",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
     "Win32_UI_WindowsAndMessaging",

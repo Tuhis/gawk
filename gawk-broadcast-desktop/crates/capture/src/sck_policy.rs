@@ -176,11 +176,16 @@ pub enum AudioScope {
 }
 
 impl AudioScope {
-    /// The Share card's mode label (docs/54 D11).
-    pub fn label(self) -> &'static str {
+    /// The Share card's mode label (docs/54 D11). A window or app share
+    /// names the shared app (`app`, the picked content's owning
+    /// application), never "this app", which reads as gawk itself.
+    pub fn label(self, app: Option<&str>) -> String {
         match self {
-            Self::ThisApp => "this app's audio",
-            Self::WholeSystem => "whole-system audio",
+            Self::ThisApp => match app.map(str::trim).filter(|a| !a.is_empty()) {
+                Some(a) => format!("{a}'s audio"),
+                None => "the shared app's audio".into(),
+            },
+            Self::WholeSystem => "whole-system audio".into(),
         }
     }
 }
@@ -403,11 +408,16 @@ mod tests {
         assert_eq!(app, ShareStyle::Application);
         for s in [win, app] {
             assert_eq!(s.audio_scope(), AudioScope::ThisApp);
-            assert_eq!(s.audio_scope().label(), "this app's audio");
+            assert_eq!(s.audio_scope().label(Some("Safari")), "Safari's audio");
+            assert_eq!(s.audio_scope().label(None), "the shared app's audio");
+            assert_eq!(s.audio_scope().label(Some(" ")), "the shared app's audio");
             assert_eq!(s.capture_mode(), "app");
         }
         assert_eq!(disp.audio_scope(), AudioScope::WholeSystem);
-        assert_eq!(disp.audio_scope().label(), "whole-system audio");
+        assert_eq!(
+            disp.audio_scope().label(Some("Safari")),
+            "whole-system audio"
+        );
         assert_eq!(disp.capture_mode(), "screen");
     }
 

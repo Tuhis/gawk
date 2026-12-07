@@ -263,6 +263,7 @@ impl Windows {
                         hwnd: w.hwnd as i32,
                         pid: w.pid as i32,
                         title: w.title.clone().into(),
+                        app: w.app.clone().into(),
                         icon,
                         has_icon,
                     }
