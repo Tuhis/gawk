@@ -4,7 +4,7 @@
 # own Cargo.lock and release unit, and depend on these crates by path (D2).
 #
 # Not a release-please component: it ships nothing of its own. A change here
-# is a change to every app it reaches, and ci.yml's `core-coupling` job makes
+# is a change to every app it reaches, and the core-coupling workflow makes
 # the PR say so (D5, CONTRIBUTING.md).
 [workspace]
 resolver = "2"

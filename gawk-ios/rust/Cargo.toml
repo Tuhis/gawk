@@ -3,7 +3,7 @@
 # engine, capture, encode, audio, viewer and client crates by path (docs/99
 # D1) rather than copying them: there is no fifth wire mirror. A change to
 # one of those crates is a `gawk-ios` change too, and its PR carries a
-# commit touching gawk-ios/ (CONTRIBUTING.md, ci.yml's `core-coupling`).
+# commit touching gawk-ios/ (CONTRIBUTING.md, core-coupling.yml).
 [workspace]
 resolver = "2"
 members = [
