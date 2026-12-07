@@ -1082,42 +1082,45 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
         t.abort();
     }
 
+    let Serve::Lost = end else { return end };
+    let close = conn.closed().await;
     let hello_had_camera = ctx.cfg.want_caps & wire::ROOM_CAP_CAMERA != 0;
-    match end {
-        Serve::Lost if hello_had_camera && !local.joined => match conn.closed().await {
+    if hello_had_camera && !local.joined {
+        // A relay older than R89 refuses the camera bit before any
+        // RoomState: with a 400, or by dropping the session. Every other
+        // code (4007, the post-upgrade 404) means what it always means.
+        match close {
             SessionClose::Code(400) => {
                 ctx.cfg.want_caps &= !wire::ROOM_CAP_CAMERA;
-                Serve::Refused
+                return Serve::Refused;
             }
-            SessionClose::Code(_) => Serve::Lost,
+            SessionClose::Code(_) => {}
             _ => {
                 ctx.camera_refusals += 1;
                 if ctx.camera_refusals >= 2 {
                     ctx.cfg.want_caps &= !wire::ROOM_CAP_CAMERA;
-                    Serve::Refused
-                } else {
-                    Serve::Lost
+                    return Serve::Refused;
                 }
+                return Serve::Lost;
             }
-        },
-        Serve::Lost => match conn.closed().await {
-            SessionClose::Code(wire::CLOSE_CODE_ROOM_ENDED) => {
-                let _ = ctx.events.send(EngineEvent::RoomEnded {
-                    reason: room_end_message(local.ending_reason),
-                });
-                Serve::Done
-            }
-            // Post-upgrade refusals (400 malformed, 404 ended meanwhile):
-            // a redial would only collect the same answer.
-            SessionClose::Code(code @ (400 | 404)) => {
-                let _ = ctx.events.send(EngineEvent::RoomEnded {
-                    reason: format!("the relay closed the room session (code {code})"),
-                });
-                Serve::Done
-            }
-            _ => Serve::Lost,
-        },
-        other => other,
+        }
+    }
+    match close {
+        SessionClose::Code(wire::CLOSE_CODE_ROOM_ENDED) => {
+            let _ = ctx.events.send(EngineEvent::RoomEnded {
+                reason: room_end_message(local.ending_reason),
+            });
+            Serve::Done
+        }
+        // Post-upgrade refusals (400 malformed, 404 ended meanwhile):
+        // a redial would only collect the same answer.
+        SessionClose::Code(code @ (400 | 404)) => {
+            let _ = ctx.events.send(EngineEvent::RoomEnded {
+                reason: format!("the relay closed the room session (code {code})"),
+            });
+            Serve::Done
+        }
+        _ => Serve::Lost,
     }
 }
 
@@ -3137,6 +3140,38 @@ mod tests {
             .await
             .expect("stops")
             .unwrap();
+    }
+
+    /// PR #947 review: a call client's hello carries the camera bit, and a
+    /// room that ends between the upgrade and the first RoomState (4007, or
+    /// the post-upgrade 404 "ended meanwhile") ends the session at once.
+    /// Only a 400 or a code-less close is read as a camera refusal.
+    #[tokio::test]
+    async fn a_call_room_ended_before_its_first_state_is_not_redialed() {
+        for (code, reason) in [
+            (wire::CLOSE_CODE_ROOM_ENDED, room_end_message(None)),
+            (
+                404,
+                "the relay closed the room session (code 404)".to_owned(),
+            ),
+        ] {
+            let (conn, mut relay) = scripted();
+            let (spare, _spare_relay) = scripted();
+            let mut h = Harness::start(call_cfg(), vec![Ok(conn), Ok(spare)]);
+            relay.next().await;
+            relay.close(SessionClose::Code(code));
+            assert_eq!(
+                h.event_not_state().await,
+                EngineEvent::RoomEnded { reason },
+                "code {code}"
+            );
+            let _ = h.task.await;
+            assert_eq!(
+                h.dialer.urls.lock().unwrap().len(),
+                1,
+                "no redial after {code}"
+            );
+        }
     }
 
     #[tokio::test]
