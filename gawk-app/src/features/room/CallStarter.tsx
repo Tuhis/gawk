@@ -10,11 +10,19 @@
 // the creator's session lives on. The creator token goes to the tab's grant
 // stash at the same moment, so a reload of the tab (now #/room/<code>) is
 // still the creator.
+//
+// R93 (docs/97 OD3): the start card (lobby/CallStart.tsx) comes first: the
+// name and the diagnostics box, then Start call. Only then is the target
+// built (or the publish secret asked for), so nothing is minted before the
+// person has answered. The room view takes the name as given and does not
+// ask again.
 
 import { useEffect, useState } from 'react';
 import styles from './room.module.css';
 import { RoomScreen, RoomView } from './RoomScreen';
 import { CallEnded } from './lobby/CallEnded';
+import { CallStart } from './lobby/CallStart';
+import { saveNickname } from './roomPrefs';
 import { stashGrant } from './grantHandoff';
 import { CALL_SECRET_NOTE, START_CALL_LABEL } from './roomCopy';
 import { needsSecret } from './screen/useRoomScreenShare';
@@ -32,9 +40,12 @@ function callTarget(): RoomTarget {
 }
 
 export function CallStarter() {
-  // Decided once, on arrival: the target is a dial input, and a new object
-  // would be a second mint.
-  const [target, setTarget] = useState<RoomTarget | null>(() => (needsSecret() ? null : callTarget()));
+  // The start card's answer, null while the card is up: the name to start
+  // under, or a null nickname for a guest.
+  const [started, setStarted] = useState<{ nickname: string | null } | null>(null);
+  // Decided once, on Start call: the target is a dial input, and a new
+  // object would be a second mint.
+  const [target, setTarget] = useState<RoomTarget | null>(null);
   const [secretDraft, setSecretDraft] = useState(() => useTransportStore.getState().publishSecret);
 
   // The call's first room state: the one event that names the room. Read
@@ -68,6 +79,18 @@ export function CallStarter() {
     );
   }
 
+  if (started === null) {
+    return (
+      <CallStart
+        onStart={(nickname) => {
+          if (nickname !== null) saveNickname(nickname);
+          setStarted({ nickname });
+          if (!needsSecret()) setTarget(callTarget());
+        }}
+      />
+    );
+  }
+
   if (target === null) {
     return (
       <div className={styles.root}>
@@ -88,6 +111,7 @@ export function CallStarter() {
   return (
     <RoomView
       target={target}
+      presetNickname={started.nickname}
       onLeftCall={(code) => setLeft({ code, rejoined: false })}
       onStartStreaming={() => (window.location.hash = `#/broadcast${relayQuerySuffix()}`)}
     />

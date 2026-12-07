@@ -178,6 +178,8 @@ import { tileFace } from './stage/TileFace';
 import { useCallStage } from './stage/useCallStage';
 import { useEdgeDrag } from './stage/useEdgeDrag';
 import { voiceFooterFit, type VoiceFooterFit } from './footerFit';
+import { useCallTelemetryGate } from './telemetryConsent';
+import { useCallTelemetry } from './useCallTelemetry';
 
 // The viewer's idle period (ViewerScreen CONTROL_IDLE_MS): the dock fades
 // after the same 3 s.
@@ -403,6 +405,14 @@ export function RoomView({
   // R89 room cameras (docs/93): the camera and the view ticket live with the
   // room view too. The layout reads them through RoomCameraProvider below.
   const camera = useRoomCameraHost({ commandsRef });
+  // R93 (docs/97 D4, D8): the room view's telemetry gate, read by every
+  // collector it owns, and the call session that reports a call whole.
+  const telemetryAllowed = useCallTelemetryGate();
+  const streamsShownRef = useRef(0);
+  const callTelemetry = useCallTelemetry({
+    playoutStats: roomVoice.playoutStats,
+    streamsShown: () => streamsShownRef.current,
+  });
 
   const commands = useRoomSession({
     target: ready ? target : null,
@@ -412,6 +422,7 @@ export function RoomView({
     dialNonce,
     voiceEvents: voice.events,
     cameraEvents: camera.events,
+    telemetryEvents: callTelemetry.events,
   });
   commandsRef.current = commands;
 
@@ -556,6 +567,7 @@ export function RoomView({
   const numbered = useMemo(() => numberStreams(attachments), [attachments]);
   const roomIds = useMemo(() => new Set(attachments.map((a) => a.broadcastId)), [attachments]);
   const shown = useMemo(() => shownStreams(numbered, vis), [numbered, vis]);
+  streamsShownRef.current = shown.length;
   const shownIds = useMemo(() => new Set(shown.map((s) => s.attachment.broadcastId)), [shown]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   // D9: focus skips hidden streams.
@@ -1505,6 +1517,7 @@ export function RoomView({
               ownControls={ownControls}
               showChrome={showChrome}
               roomKey={roomKey}
+              telemetryAllowed={telemetryAllowed}
               onFocus={focus}
               box={box}
               onAspect={onAspect}

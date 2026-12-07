@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   BACK_TO_START_LABEL,
   CALL_OVER_CARD,
+  DIAGNOSTICS_LABEL,
+  DIAGNOSTICS_INFO,
+  DIAGNOSTICS_LINK,
+  DIAGNOSTICS_TERMS_LINK,
   LEFT_CALL_ENDED,
   LEFT_NOBODY,
   LEFT_TITLE,
@@ -9,9 +13,14 @@ import {
   LOBBY_JOIN_LABEL,
   LOBBY_LISTENING_NOTICE,
   LOBBY_MIC_ON_NOTICE,
+  LOBBY_NAME_HINT,
   LOBBY_NAME_LABEL,
   LOBBY_TITLE,
   REJOIN_LABEL,
+  START_LABEL,
+  START_LINE,
+  START_NAME_HINT,
+  START_TITLE,
   stillThere,
   whoIsHere,
 } from './lobbyCopy';
@@ -28,6 +37,23 @@ describe('lobby copy (R91 CL9)', () => {
     expect(BACK_TO_START_LABEL).toBe('Back to the start page');
     expect(CALL_OVER_CARD.title).toBe('This call has ended');
     expect(LEFT_CALL_ENDED).toBe('The call has ended.');
+  });
+
+  // R93 (docs/97 D2, OD3): the box and the start card, word for word.
+  it('pins the diagnostics box and the start card', () => {
+    expect(DIAGNOSTICS_LABEL).toBe('Send anonymous diagnostics');
+    expect(DIAGNOSTICS_LINK).toBe('What is sent');
+    expect(DIAGNOSTICS_INFO).toEqual([
+      'How the call is running for you: picture and sound quality, lag, dropouts and errors, whether your mic and camera are on, and your browser and system.',
+      'Never what you say or show, your name or your IP address.',
+    ]);
+    expect(DIAGNOSTICS_TERMS_LINK).toBe('Full terms of use');
+    expect(START_TITLE).toBe('Start a call');
+    expect(START_LINE).toBe('You get a link to send. The call stays open while someone is in it.');
+    expect(START_LABEL).toBe('Start call');
+    expect(START_NAME_HINT).toMatch(/Leave it empty to start as a guest\.$/);
+    // The same sentence as the lobby's, up to its ending.
+    expect(START_NAME_HINT.replace('start as a guest', 'join as a guest')).toBe(LOBBY_NAME_HINT);
   });
 
   it('never claims the call is private: the app cannot know before it joined (docs/95 D12)', () => {

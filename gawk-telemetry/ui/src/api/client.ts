@@ -3,6 +3,7 @@ import type {
   Annotation,
   BroadcastDetail,
   BroadcastPage,
+  CallsPage,
   Cohort,
   Comparison,
   DiagnoseTrace,
@@ -212,6 +213,14 @@ export function fetchHistorySessions(p: HistoryParams, signal?: AbortSignal): Pr
 
 export function fetchHistoryBroadcasts(p: HistoryParams, signal?: AbortSignal): Promise<BroadcastPage> {
   return getJSON<BroadcastPage>(`v1/history/broadcasts${historyQuery(p)}`, signal);
+}
+
+/** R93 (docs/97 D12): calls — rooms with a call, camera or face session. */
+export function fetchHistoryCalls(
+  p: Pick<HistoryParams, 'fromMs' | 'toMs' | 'cursor' | 'limit'>,
+  signal?: AbortSignal,
+): Promise<CallsPage> {
+  return getJSON<CallsPage>(`v1/history/calls${historyQuery(p)}`, signal);
 }
 
 // --- TH4: broadcast timeline ------------------------------------------------

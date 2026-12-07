@@ -45,8 +45,11 @@ type HistoryQuery struct {
 	// broadcast attached to it, every viewer that watched from inside it.
 	// This filter plus client-side grouping by broadcastKey IS the rooms
 	// view; no separate rooms endpoint exists.
-	RoomKey      string
-	Role         string
+	RoomKey string
+	Role    string
+	// Media (R93) keeps rows whose media tag is this: "call", "camera", or
+	// "stream" for rows with none.
+	Media        string
 	Verdict      string
 	Browser      string
 	OS           string
@@ -73,7 +76,10 @@ type HistoryRow struct {
 	SessionSummary
 	// RoomKey (R42, RM8) is on the HISTORY row, not on SessionSummary: the
 	// summary is `/v1/sessions`' MCP default and UD1 keeps that byte-identical.
-	RoomKey      string `json:"roomKey,omitempty"`
+	RoomKey string `json:"roomKey,omitempty"`
+	// ChainID (R93, docs/97 D12) is the client's page handle: the room view
+	// groups a call's sessions by it, one participant per chain.
+	ChainID      string `json:"chainId,omitempty"`
 	AppVersion   string `json:"appVersion,omitempty"`
 	EndedAtMs    int64  `json:"endedAtMs,omitempty"`
 	DeliveryMode string `json:"deliveryMode,omitempty"`
@@ -84,6 +90,15 @@ type HistoryRow struct {
 	// Findings is how many rules fired, so a row can show "3 findings" without
 	// the page fetching every report.
 	Findings int `json:"findings"`
+	// TopFinding is the rule ID of the worst stored finding, beside Verdict,
+	// so a call's participant card can name the rule (docs/97 board 4).
+	TopFinding string `json:"topFinding,omitempty"`
+	// Metrics and Labels are the per-session summary a room's call view
+	// draws its participant cells from (docs/97 D12): only on rows that
+	// carry a room key, and each key only when it was measured. See
+	// roomRowSummary for the keys.
+	Metrics map[string]float64 `json:"metrics,omitempty"`
+	Labels  map[string]string  `json:"labels,omitempty"`
 	// ComputedAtMs is when the stored verdict was computed — UD2 again: a
 	// verdict is a claim made at a time, under the thresholds of that day.
 	ComputedAtMs int64 `json:"computedAtMs,omitempty"`
@@ -181,6 +196,10 @@ func (a *API) historyRow(r rollup.Row, q HistoryQuery, rawFromMs int64, live map
 	if q.Role != "" && r.Role != q.Role {
 		return HistoryRow{}, false
 	}
+	// R93: "stream" is the explicit spelling of an absent media tag.
+	if q.Media != "" && r.Media != q.Media && (q.Media != "stream" || r.Media != "") {
+		return HistoryRow{}, false
+	}
 	if q.Browser != "" && r.Browser != q.Browser {
 		return HistoryRow{}, false
 	}
@@ -222,9 +241,10 @@ func (a *API) historyRow(r rollup.Row, q HistoryQuery, rawFromMs int64, live map
 			SessionID: r.SessionID, BroadcastKey: r.BroadcastKey, Role: r.Role,
 			Browser: r.Browser, OS: r.OS, StartedAtMs: r.StartedAt, DurationMs: r.DurationMs,
 			Severity: sev, Stalls: r.Stalls, Reconnects: r.Reconnects,
-			RelayCoverage: r.RelayCoverage, Distrust: distrust,
+			RelayCoverage: r.RelayCoverage, Media: r.Media, Distrust: distrust,
 		},
 		RoomKey:    r.RoomKey,
+		ChainID:    r.ChainID,
 		AppVersion: r.AppVersion, EndedAtMs: r.EndedAt, DeliveryMode: delivery,
 		Findings: len(rep.Findings), Live: live[r.SessionID],
 		// A session that started before the boundary has no raw window left,
@@ -234,6 +254,10 @@ func (a *API) historyRow(r rollup.Row, q HistoryQuery, rawFromMs int64, live map
 	}
 	if len(rep.Findings) > 0 {
 		hr.Verdict = rep.Findings[0].Verdict
+		hr.TopFinding = rep.Findings[0].ID
+	}
+	if r.RoomKey != "" {
+		hr.Metrics, hr.Labels = roomRowSummary(r)
 	}
 	return hr, true
 }
@@ -312,6 +336,10 @@ func (a *API) SearchBroadcasts(q HistoryQuery) (*BroadcastPage, error) {
 			continue
 		}
 		if q.AppVersion != "" && r.AppVersion != q.AppVersion {
+			continue
+		}
+		// A call session is keyed by its room, not a broadcast (docs/97 §7).
+		if r.Role == "participant" {
 			continue
 		}
 		b, ok := byKey[r.BroadcastKey]

@@ -97,8 +97,13 @@ var broadcasterDipCounters = []string{
 // delivered. One series per role — more would multiply verdicts without adding
 // information, since the counter deltas are what localize the cause.
 func PrimarySeries(role string) (field string, counters []string) {
-	if role == "broadcaster" {
+	switch role {
+	case "broadcaster":
 		return "sentFps", broadcasterDipCounters
+	case "participant":
+		// A call session carries no frame rate at all (docs/97 §5.3): it has
+		// no primary series, so no episodes — absent, never a guess.
+		return "", nil
 	}
 	return "receivedFps", viewerDipCounters
 }

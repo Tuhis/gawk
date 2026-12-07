@@ -170,6 +170,15 @@ var ViewerFields = map[string]Kind{
 	"presentationSurface": KindObject,
 	"featureGates":        KindAny,
 
+	// R93 (docs/97 §5.4): a face — a viewer with media "camera" — reports
+	// its own small shape. receivedFps above is shared; the rest is typed
+	// here so a face's samples are not counted as unknowns. firstFrameMs is
+	// absent until there is a picture.
+	"decodedFps":    KindNumber,
+	"framesDecoded": KindNumber,
+	"droppedFrames": KindNumber,
+	"firstFrameMs":  KindNumber,
+
 	// D16: the worst reading the client saw between two emitted samples. Typed
 	// so a wrongly-typed member cannot reach the dip detector — which decides
 	// whether a stream is reported as stuttering, so a string "2" arriving
@@ -395,6 +404,50 @@ var BroadcasterFields = map[string]Kind{
 	"targetBitrateBps": KindNumber,
 	"codec":            KindString,
 	"acceleration":     KindString,
+
+	// R93 (docs/97 §5.4): a call's camera — a broadcaster with media
+	// "camera" — once a second. codec, sentFps and keyframes above are
+	// shared with a stream; encodeLatencyMs is the median over the last 10
+	// frames, held is the encoder's queue now, swaps counts codec swaps
+	// since the session started (each is also a camera-codec-swap event).
+	"encodeLatencyMs": KindNumber,
+	"held":            KindNumber,
+	"encodedFps":      KindNumber,
+	"width":           KindNumber,
+	"height":          KindNumber,
+	"swaps":           KindNumber,
+}
+
+// ParticipantFields types what a call session reports (R93, docs/97 §5.3):
+// role `participant`, one per room connection of a call. heardMs,
+// concealedMs, stallMs and latePackets are the change since the previous
+// sample summed over speakers — deltas, not cumulative counters;
+// bufferedMsMax and targetMsMax are the largest over speakers now. No name,
+// no participant id and no audio ever rides here (D14).
+var ParticipantFields = map[string]Kind{
+	"voice":         KindString,
+	"deafened":      KindBool,
+	"speakers":      KindNumber,
+	"heardMs":       KindNumber,
+	"concealedMs":   KindNumber,
+	"stallMs":       KindNumber,
+	"latePackets":   KindNumber,
+	"bufferedMsMax": KindNumber,
+	"targetMsMax":   KindNumber,
+	"facesShown":    KindNumber,
+	"facesLive":     KindNumber,
+	"cameraOn":      KindBool,
+	"streamsShown":  KindNumber,
+	// The tab-visibility pair every collector adds.
+	"documentHidden":   KindBool,
+	"documentHiddenMs": KindNumber,
+}
+
+// FieldTables is every role's table, for the readers that span all roles'
+// samples (the `sessions` view, the SQL shadow catalogue). One list, so a
+// role added here reaches all of them.
+func FieldTables() []map[string]Kind {
+	return []map[string]Kind{ViewerFields, BroadcasterFields, ParticipantFields}
 }
 
 // FieldsForRole returns the table for a role. An unrecognized role yields nil,
@@ -407,6 +460,8 @@ func FieldsForRole(role string) map[string]Kind {
 		return ViewerFields
 	case "broadcaster":
 		return BroadcasterFields
+	case "participant":
+		return ParticipantFields
 	default:
 		return nil
 	}

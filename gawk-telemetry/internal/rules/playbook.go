@@ -115,6 +115,20 @@ const (
 	// leak (BUGS.md, the quinn waiter) costs under 1 MiB an hour; this is
 	// what ten hours of it, or one real leak, would show.
 	memoryGrowthWarnBytes = 32 << 20
+	// R93 (docs/97 D13, §5.5): a call participant's concealed share of the
+	// voice timeline it played (heard plus concealed). Over 2 % is voice
+	// people notice breaking up; over 8 % is a call they cannot follow.
+	voiceConcealWarnRatio = 0.02
+	voiceConcealBadRatio  = 0.08
+	// ...judged only once a minute of voice was heard, so a few lost packets
+	// in the first seconds cannot read as a bad call.
+	voiceMinHeardMs = 60_000
+	// A face whose median decoded rate over its live samples is under this
+	// is visibly choppy; the cameras send ~30.
+	faceLowFpsThreshold = 15
+	// ...over at least this many live samples (a minute at the 1 s cadence
+	// of docs/97 §5.4 is 60; 30 is half of that, and enough for a median).
+	faceMinLiveSamples = 30
 )
 
 // Playbook returns the full rule set.
@@ -146,6 +160,142 @@ func Playbook() []Rule {
 		deliveredBelowTarget(),
 		memoryOverBudget(),
 		memoryGrowth(),
+		// R93 (docs/97 D13): the call rules. Each runs on one kind of call
+		// session only, and no stream rule above runs on any of them.
+		voiceConcealment(),
+		cameraCodecSwap(),
+		faceLowFps(),
+	}
+}
+
+// R93 (docs/97 D13, §5.5): too much of the voice a call participant heard was
+// concealment. Points at the listener's side: the speakers' packets did not
+// reach THIS participant in time.
+func voiceConcealment() Rule {
+	return Rule{
+		ID:       "voice-concealment",
+		Scope:    "participant",
+		Media:    "call",
+		Requires: []string{"client.voiceHeardMs", "client.voiceConcealedMs"},
+		Verdict:  "Voice broke up for this participant: too much of what they heard was concealment",
+		Action: "Look at the other participants of the same call on the room page. If they heard the " +
+			"same speakers cleanly, the loss is on this listener's path (Wi-Fi, a busy uplink, the " +
+			"bridge's distance); if everyone heard it, look at the speaker's side. Late packets beside " +
+			"the concealment mean the voice arrived, too late (docs/94).",
+		Why: "Voice rides the Mumble bridge, which reports nothing, so the listener's own playout is " +
+			"the only witness. Its concealment — voice the decoder made up for a packet that was lost " +
+			"or late — is what a person hears as a robotic or broken voice. The share is taken over " +
+			"the whole session's voice timeline (heard plus concealed), and only once a minute of " +
+			"voice was heard, so a few lost packets while joining cannot read as a bad call.",
+		Thresholds: []Threshold{
+			{Name: "voiceConcealWarnRatio", Value: voiceConcealWarnRatio, Unit: "ratio", Note: "concealed share of the voice timeline that is degraded"},
+			{Name: "voiceConcealBadRatio", Value: voiceConcealBadRatio, Unit: "ratio", Note: "concealed share that is a call people cannot follow"},
+			{Name: "voiceMinHeardMs", Value: voiceMinHeardMs, Unit: "ms", Note: "voice heard before the share is judged"},
+		},
+		Eval: func(f *Facts) *Finding {
+			heard, _ := f.Client("voiceHeardMs")
+			concealed, _ := f.Client("voiceConcealedMs")
+			if heard < voiceMinHeardMs || heard+concealed <= 0 {
+				return nil
+			}
+			ratio := concealed / (heard + concealed)
+			if ratio <= voiceConcealWarnRatio {
+				return nil
+			}
+			sev := SeverityWarn
+			if ratio > voiceConcealBadRatio {
+				sev = SeverityBad
+			}
+			ev := []Evidence{
+				{Signal: "voiceConcealedRatio", Value: ratio, Unit: "ratio", From: FromDerived,
+					Comparison: "concealed share of the voice this participant heard"},
+				{Signal: "voiceHeardMs", Value: heard, Unit: "ms", From: FromClient},
+				{Signal: "voiceConcealedMs", Value: concealed, Unit: "ms", From: FromClient},
+			}
+			if late, ok := f.Client("voiceLatePackets"); ok && late > 0 {
+				ev = append(ev, Evidence{Signal: "voiceLatePackets", Value: late, From: FromClient,
+					Comparison: "packets that arrived after their place was concealed"})
+			}
+			if stall, ok := f.Client("voiceStallMs"); ok && stall > 0 {
+				ev = append(ev, Evidence{Signal: "voiceStallMs", Value: stall, Unit: "ms", From: FromClient,
+					Comparison: "silence after concealment ran out"})
+			}
+			return &Finding{Severity: sev, Confidence: 0.6, Evidence: ev}
+		},
+	}
+}
+
+// R93 (docs/97 D13, §5.5): a call camera's encoder was replaced mid-call.
+// Points at the camera's own browser: its encoder failed and the next codec
+// family took over (docs/93 D31).
+func cameraCodecSwap() Rule {
+	return Rule{
+		ID:       "camera-codec-swap",
+		Scope:    "broadcaster",
+		Media:    "camera",
+		Requires: []string{"client.cameraCodecSwaps"},
+		Verdict:  "The camera's encoder was replaced during the call",
+		Action: "The evidence names each swap. A swap away from avc1 is usually a browser whose " +
+			"hardware H.264 encoder stalled (Firefox, docs/93 D31): the call went on, on a codec the " +
+			"faces had to reconfigure for. Repeated swaps on one browser are worth a bug against " +
+			"its encoder path.",
+		Why: "The camera watches its own encoder: when frames are held too long it replaces the " +
+			"encoder with the next codec family and says so in a camera-codec-swap event. Each swap " +
+			"is a keyframe and a decoder reconfigure at every face, which people see as a freeze, " +
+			"so even one is worth naming. Never worse than a warning: the camera recovered.",
+		Eval: func(f *Facts) *Finding {
+			n, _ := f.Client("cameraCodecSwaps")
+			if n <= 0 {
+				return nil
+			}
+			ev := []Evidence{
+				{Signal: "cameraCodecSwaps", Value: n, From: FromClient, Comparison: "encoder replacements in the session"},
+			}
+			verdict := "The camera's encoder was replaced during the call"
+			if names, ok := f.Text("codecSwaps"); ok && names != "" {
+				ev = append(ev, Evidence{Signal: "codecSwaps", Text: names, From: FromClient,
+					Comparison: "from->to, in order"})
+				verdict = "The camera's encoder was replaced during the call: " + names
+			}
+			return &Finding{Severity: SeverityWarn, Verdict: verdict, Confidence: 0.6, Evidence: ev}
+		},
+	}
+}
+
+// R93 (docs/97 D13, §5.5): a face decoded too few frames while frames were
+// arriving. Points at the watcher's side: the camera's frames reached it.
+func faceLowFps() Rule {
+	return Rule{
+		ID:       "face-low-fps",
+		Scope:    "viewer",
+		Media:    "camera",
+		Requires: []string{"client.faceLiveSamples", "client.faceDecodedFpsMedian"},
+		Verdict:  "A face played choppily: it decoded too few frames while they were arriving",
+		Action: "Compare the camera's own session (camera sent on the room page): if it sent ~30 fps, " +
+			"this watcher's device could not decode its faces in time — many faces on a slow device, " +
+			"or a codec it decodes in software. If the camera sent few frames, the face only shows " +
+			"what it got.",
+		Why: "A face is a small stream with no playout controller to hide anything, so its decoded " +
+			"rate is what the watcher sees. Only live samples count — ones where frames were " +
+			"arriving — so a camera that was switched off, or a face still dialling, does not read " +
+			"as choppy. The median over at least half a minute of such samples keeps one bad moment " +
+			"from reading as a bad face.",
+		Thresholds: []Threshold{
+			{Name: "faceLowFps", Value: faceLowFpsThreshold, Unit: "fps", Note: "median decoded rate under this over live samples"},
+			{Name: "faceMinLiveSamples", Value: faceMinLiveSamples, Unit: "samples", Note: "live samples (receivedFps > 0) the median needs"},
+		},
+		Eval: func(f *Facts) *Finding {
+			n, _ := f.Client("faceLiveSamples")
+			fps, _ := f.Client("faceDecodedFpsMedian")
+			if n < faceMinLiveSamples || fps >= faceLowFpsThreshold {
+				return nil
+			}
+			ev := []Evidence{
+				{Signal: "faceDecodedFpsMedian", Value: fps, Unit: "fps", From: FromClient, Comparison: "median over live samples"},
+				{Signal: "faceLiveSamples", Value: n, Unit: "samples", From: FromClient},
+			}
+			return &Finding{Severity: SeverityWarn, Confidence: 0.6, Evidence: ev}
+		},
 	}
 }
 

@@ -2058,6 +2058,9 @@ Automated criteria are per-chunk above. Manual verify (the usual posture):
 - **No hosted SaaS export.** Viewer telemetry stays in the homelab.
 - **No sampling or opt-in gating** — always-on was the owner's decision, and
   opt-in reliably lacks data from the one viewer having the problem.
+  *Revised for calls only by R93 (2026-12-07, [docs/97](97-call-telemetry.md)):
+  a room with cameras reports only while a box, ticked by default, stays ticked; streams
+  keep this rule.*
 - **No new measurements.** If a chunk needs a counter that does not exist, it
   belongs to the milestone that owns that subsystem.
 

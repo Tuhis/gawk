@@ -60,11 +60,11 @@ export function Nav() {
   // a missing tab reads as a feature nobody enabled.
   const sqlFailed = useMetaStore((s) => s.meta?.sqlFailed);
   const items = NAV.filter((n) => n.view !== 'sql' || sql !== false || sqlFailed);
-  // `session`, `broadcast` and `room` are reached FROM the sections rather
+  // `session`, `broadcast`, `room` and `calls` are reached FROM the sections rather
   // than from the nav, but they still have to light one up — landing on a
   // permalink and seeing no section selected reads as being lost.
   const active: ViewName =
-    route.view === 'session' || route.view === 'broadcast' || route.view === 'room'
+    route.view === 'session' || route.view === 'broadcast' || route.view === 'room' || route.view === 'calls'
       ? 'history'
       : route.view;
 

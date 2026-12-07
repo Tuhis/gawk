@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import type { SessionView, Sparks } from '../api/types.ts';
+import { mediaTag } from '../lib/calls.ts';
 import { EMPTY, fps, ms, shortId } from '../lib/format.ts';
 import { rank } from '../lib/severity.ts';
 import { href } from '../router/router.ts';
@@ -40,7 +41,7 @@ export function PhoneSessions({ sessions, sparks }: { sessions: SessionView[]; s
               <span>
                 <span className={styles.id}>{shortId(s.sessionId)}</span>{' '}
                 <span className={styles.who}>
-                  {s.role} · {s.browser ?? EMPTY}
+                  {[s.role, mediaTag(s.role, s.media), s.browser ?? EMPTY].filter(Boolean).join(' · ')}
                 </span>
               </span>
               <span className={styles.facts}>{facts.join(' · ')}</span>

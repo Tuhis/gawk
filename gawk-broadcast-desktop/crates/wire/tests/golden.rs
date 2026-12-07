@@ -3423,6 +3423,189 @@ fn camera_room_parsers_never_panic_and_round_trip_what_they_accept() {
     }
 }
 
+// RoomEvent TelemetryHello (R93, docs/97 D9, §5.2). The same bytes are in
+// gawk-server/wire/telemetry_room_test.go and gawk-app's
+// wire.telemetryRoom.test.ts. Seq 7, enabled, every 2000 ms, token
+// 01..18, room key a1..a6, with the URL "https://t.example/v1/ingest" and
+// without one.
+const GOLDEN_ROOM_EVENT_TELEMETRY_HELLO_URL: &str = concat!(
+    "0115",
+    "00000007",
+    "70",
+    "01",
+    "07d0",
+    "0102030405060708090a0b0c0d0e0f101112131415161718",
+    "a1a2a3a4a5a6",
+    "001b",
+    "68747470733a2f2f742e6578616d706c652f76312f696e67657374"
+);
+const GOLDEN_ROOM_EVENT_TELEMETRY_HELLO_BARE: &str = concat!(
+    "0115",
+    "00000007",
+    "70",
+    "01",
+    "07d0",
+    "0102030405060708090a0b0c0d0e0f101112131415161718",
+    "a1a2a3a4a5a6",
+    "0000"
+);
+const GOLDEN_TELEMETRY_ROOM_TOKEN: [u8; 24] = [
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
+    0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+];
+const GOLDEN_TELEMETRY_ROOM_KEY: [u8; 6] = [0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6];
+
+fn golden_telemetry_room_hello() -> TelemetryHello<'static> {
+    TelemetryHello {
+        enabled: true,
+        report_interval_ms: 2000,
+        token: &GOLDEN_TELEMETRY_ROOM_TOKEN,
+        broadcast_key: &GOLDEN_TELEMETRY_ROOM_KEY,
+    }
+}
+
+#[test]
+fn golden_room_event_telemetry_hello() {
+    assert_eq!(ROOM_EVENT_TELEMETRY_HELLO, 0x70);
+    for (name, hex, url) in [
+        (
+            "url",
+            GOLDEN_ROOM_EVENT_TELEMETRY_HELLO_URL,
+            "https://t.example/v1/ingest",
+        ),
+        ("bare", GOLDEN_ROOM_EVENT_TELEMETRY_HELLO_BARE, ""),
+    ] {
+        let ev = RoomEvent {
+            seq: 7,
+            kind: ROOM_EVENT_TELEMETRY_HELLO,
+            telemetry_hello: golden_telemetry_room_hello(),
+            telemetry_url: url,
+            ..RoomEvent::default()
+        };
+        let mut got = Vec::new();
+        append_room_event(&mut got, &ev).unwrap();
+        assert_eq!(to_hex(&got), hex, "{name}");
+        let want = from_hex(hex);
+        assert_eq!(parse_room_event(&want).unwrap(), ev, "{name}");
+    }
+}
+
+#[test]
+fn room_event_telemetry_hello_rejects() {
+    let good = from_hex(GOLDEN_ROOM_EVENT_TELEMETRY_HELLO_URL);
+    let bare = from_hex(GOLDEN_ROOM_EVENT_TELEMETRY_HELLO_BARE);
+    for bit in 1..8 {
+        assert_eq!(
+            parse_room_event(&patch(&good, 7, (1u8 << bit) | 1)),
+            Err(WireError::BadRoomEvent),
+            "reserved flag bit {bit}"
+        );
+    }
+    let mut long = bare[..bare.len() - 2].to_vec();
+    long.extend_from_slice(&[0x02, 0x01]);
+    long.extend_from_slice(&[b'a'; 513]);
+    let mut bad_utf8 = bare[..bare.len() - 2].to_vec();
+    bad_utf8.extend_from_slice(&[0x00, 0x01, 0xff]);
+    for (name, msg) in [
+        ("short token", good[..7 + 3 + 10].to_vec()),
+        ("no url length", bare[..bare.len() - 1].to_vec()),
+        ("url overruns", good[..good.len() - 1].to_vec()),
+        ("trailing", with_trailing(&good)),
+        ("url too long", long),
+        ("url not utf-8", bad_utf8),
+    ] {
+        assert_eq!(
+            parse_room_event(&msg),
+            Err(WireError::BadRoomEvent),
+            "parse {name}"
+        );
+    }
+    let h = golden_telemetry_room_hello();
+    let long_url = format!("https://{}", "a".repeat(512));
+    for (name, telemetry_hello, telemetry_url) in [
+        (
+            "short token",
+            TelemetryHello {
+                token: &GOLDEN_TELEMETRY_ROOM_TOKEN[..23],
+                ..h
+            },
+            "",
+        ),
+        (
+            "short key",
+            TelemetryHello {
+                broadcast_key: &GOLDEN_TELEMETRY_ROOM_KEY[..5],
+                ..h
+            },
+            "",
+        ),
+        ("long url", h, long_url.as_str()),
+    ] {
+        let mut dst = vec![0xaa];
+        assert_eq!(
+            append_room_event(
+                &mut dst,
+                &RoomEvent {
+                    kind: ROOM_EVENT_TELEMETRY_HELLO,
+                    telemetry_hello,
+                    telemetry_url,
+                    ..RoomEvent::default()
+                }
+            ),
+            Err(WireError::BadRoomEvent),
+            "append {name}"
+        );
+        assert_eq!(dst, vec![0xaa], "{name}: dst untouched");
+    }
+    // A URL of exactly the bound is fine.
+    let max_url = "a".repeat(MAX_TELEMETRY_ENDPOINT_URL_LEN);
+    let max = RoomEvent {
+        kind: ROOM_EVENT_TELEMETRY_HELLO,
+        telemetry_hello: h,
+        telemetry_url: &max_url,
+        ..RoomEvent::default()
+    };
+    let mut got = Vec::new();
+    append_room_event(&mut got, &max).unwrap();
+    assert_eq!(parse_room_event(&got).unwrap(), max);
+    // The rest of the range stays unknown and skippable, with its header
+    // filled in: what a client released before R93 does with 0x70.
+    for kind in [0x71u8, 0x7f] {
+        let mut msg = from_hex(concat!("0115", "00000007"));
+        msg.extend_from_slice(&[kind, 0x01]);
+        assert_eq!(
+            parse_room_event(&msg),
+            Err(WireError::UnknownRoomKind { seq: 7, kind }),
+            "event {kind:#04x}"
+        );
+    }
+}
+
+// Every truncation and every single-byte corruption of both vectors: no
+// panic, and whatever the parser accepts re-encodes byte for byte.
+#[test]
+fn room_event_telemetry_hello_never_panics_and_round_trips() {
+    for hex in [
+        GOLDEN_ROOM_EVENT_TELEMETRY_HELLO_URL,
+        GOLDEN_ROOM_EVENT_TELEMETRY_HELLO_BARE,
+    ] {
+        let seed = from_hex(hex);
+        let mut inputs: Vec<Vec<u8>> = (0..=seed.len()).map(|n| seed[..n].to_vec()).collect();
+        for i in 0..seed.len() {
+            for v in [0x00, 0x01, 0x02, 0x7f, 0x80, 0xff] {
+                inputs.push(patch(&seed, i, v));
+            }
+        }
+        for data in inputs {
+            if let Ok(e) = parse_room_event(&data) {
+                let mut enc = Vec::new();
+                append_room_event(&mut enc, &e).unwrap();
+                assert_eq!(enc, data);
+            }
+        }
+    }
+}
+
 // RoomPeek (R91 CL9, docs/95 §5.9). The same bytes are in
 // gawk-server/wire/roompeek_test.go and gawk-app's wire.test.ts.
 // A call with voice and cameras; Aino, Kimmo and Jussi are in it.

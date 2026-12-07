@@ -4,6 +4,14 @@
   `viewer` or `broadcaster`. A broadcast is identified by `broadcastKey`; a
   viewer's row carries the key of the broadcast it watched. `reconnects`
   counts the reconnects within that session.
+- Calls (R93): `media` is set only on a call's sessions — "call" on a
+  `participant` row (one per room connection, its `broadcastKey` is the
+  room's key, never a broadcast), "camera" on a camera (`broadcaster`) or a
+  face (`viewer`). A stream row has no `media` (filter streams on
+  `media` being null). A call is the `roomKey` its sessions share. A
+  participant's voice is `voice.concealedPct` (concealed share of the voice
+  it played) over `voice.heardMs`; only people who ticked the call's
+  diagnostics box report.
 - `browser` holds a browser family and its major version, as the web app's
   `describeClient` reduces the user agent: `Edge`, `Opera`, `Firefox`,
   `Chrome` or `Safari`, then the number (`Firefox 159`), or `unknown`.

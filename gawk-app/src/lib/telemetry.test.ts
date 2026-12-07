@@ -760,3 +760,69 @@ describe('TelemetryCollector — chain ID', () => {
     expect(a.batches()[0].chainId).not.toBe(b.batches()[0].chainId);
   });
 });
+
+// R93 (docs/97 D5, D10, D12): a call's sessions say what they were, carry the
+// page's chain, and the call session reports under its own role.
+describe('TelemetryCollector — calls (R93)', () => {
+  const NEXT_HELLO: TelemetryHelloMessage = {
+    ...HELLO,
+    token: '00012345ffeeddccbbaa99887766554433221100a1a2a3a4',
+    broadcastKey: 'ffeeddccbbaa',
+  };
+
+  it('stamps media on every batch only when it is set: a stream batch has none', () => {
+    const h = harness();
+    h.begin();
+    h.collector.event('x');
+    h.collector.flush();
+    expect('media' in h.batches()[0]).toBe(false);
+    h.collector.setMedia('camera');
+    h.collector.event('y');
+    h.collector.flush();
+    expect(h.batches()[1].media).toBe('camera');
+    h.collector.setMedia(null);
+    h.collector.event('z');
+    h.collector.flush(true);
+    expect('media' in h.batches()[2]).toBe(false);
+  });
+
+  it('takes media from its options, and keeps app.surface the role', () => {
+    const sent: string[] = [];
+    const c = new TelemetryCollector<Record<string, unknown>>({
+      url: '/ingest',
+      role: 'participant',
+      media: 'call',
+      transport: async (_u, body) => (sent.push(body), true),
+      setTimer: () => 0,
+      clearTimer: () => {},
+    });
+    c.begin(HELLO);
+    c.finish();
+    const b = JSON.parse(sent[0]) as TelemetryBatch<unknown>;
+    expect(b.role).toBe('participant');
+    expect(b.media).toBe('call');
+    expect(b.app.surface).toBe('participant');
+  });
+
+  it('a pinned chain rides every session, across broadcasts too', () => {
+    const h = harness();
+    h.collector.setChainId('0a0b0c0d0e0f');
+    h.begin();
+    h.collector.flush(true);
+    h.begin(NEXT_HELLO);
+    h.collector.flush(true);
+    expect(new Set(h.batches().map((b) => b.chainId))).toEqual(new Set(['0a0b0c0d0e0f']));
+  });
+
+  it('sample() says whether the object was kept', () => {
+    const h = harness();
+    expect(h.collector.sample({ a: 1 })).toBe(false); // no session
+    h.begin();
+    expect(h.collector.sample({ a: 1 })).toBe(true);
+    h.advance(500);
+    expect(h.collector.sample({ a: 2 })).toBe(false); // decimated
+    h.advance(1500);
+    expect(h.collector.sample({ a: 3 })).toBe(true);
+    expect(h.collector.reportInterval).toBe(2000);
+  });
+});

@@ -14,7 +14,8 @@
 //! [`WireError::UnknownRoomKind`] with the header fields filled in so a reader
 //! can skip the record (chat 0x40–0x4F is reserved; voice is 0x50–0x5F, of
 //! which R79 allocates 0x50 and 0x51 and R91 0x52 and 0x53; cameras are 0x60–0x6F, of which R89
-//! allocates 0x60 to 0x63), and the capability bitmaps are the
+//! allocates 0x60 to 0x63; telemetry is 0x70–0x7F, of which R93 allocates
+//! 0x70), and the capability bitmaps are the
 //! advertise/request mechanism for those later features.
 //!
 //! Borrowing: nicknames, labels, codes, messages and tokens borrow the input
@@ -83,6 +84,12 @@
 //!     CameraViewTicket (R89): uint32 ttlMillis (how long the ticket stays
 //!                        valid, counted from when the relay sent it; never
 //!                        0), uint16 ticketLen + view ticket (opaque here)
+//!     TelemetryHello (R93): uint8 flags (bit 0 enabled; bits 1-7 reserved,
+//!                        0), uint16 reportIntervalMs, the
+//!                        TELEMETRY_SESSION_TOKEN_SIZE-byte token (role
+//!                        participant), the ROOM_KEY_SIZE-byte room key,
+//!                        uint16 urlLen (0..MAX_TELEMETRY_ENDPOINT_URL_LEN) +
+//!                        the fleet's advertised ingest URL (0: none)
 //!
 //!   VoiceRosterEntry record:
 //!     uint32 session (Mumble session ID), uint8 kind (ROOM_VOICE_KIND_*),
@@ -108,6 +115,12 @@
 //!   ROOM_CAP_CAMERA, and each ticket only to the one that asked for it.
 //!   Older clients skip all three as unknown kinds.
 //!
+//!   TelemetryHello (R93, docs/97 D9) is OUT OF SEQUENCE too: it goes only
+//!   to a participant of a room with cameras whose hello asked for
+//!   ROOM_CAP_CAMERA, once per join, when the fleet collects telemetry. Older
+//!   clients skip it as an unknown kind; the native apps report no call
+//!   telemetry (docs/97 OD5) and skip it knowingly.
+//!
 //! 0x16 RoomCommand (client → relay):
 //!   byte 2   uint8 kind          ROOM_COMMAND_* kind
 //!   3+       payload by kind:
@@ -124,10 +137,12 @@
 //! ```
 
 use crate::error::WireError;
+use crate::messages::TelemetryHello;
 use crate::{
-    BROADCAST_ID_ALPHABET, MAX_VOICE_NAME_LEN, MAX_VOICE_ROSTER_ENTRIES, MAX_VOICE_TICKET_LEN,
-    MAX_VOICE_URL_LEN, TYPE_ROOM_COMMAND, TYPE_ROOM_EVENT, TYPE_ROOM_HELLO, TYPE_ROOM_PEEK,
-    TYPE_ROOM_STATE, VERSION,
+    BROADCAST_ID_ALPHABET, FLAG_TELEMETRY_ENABLED, MAX_TELEMETRY_ENDPOINT_URL_LEN,
+    MAX_VOICE_NAME_LEN, MAX_VOICE_ROSTER_ENTRIES, MAX_VOICE_TICKET_LEN, MAX_VOICE_URL_LEN,
+    TELEMETRY_SESSION_TOKEN_SIZE, TYPE_ROOM_COMMAND, TYPE_ROOM_EVENT, TYPE_ROOM_HELLO,
+    TYPE_ROOM_PEEK, TYPE_ROOM_STATE, VERSION,
 };
 
 // --- constants ---------------------------------------------------------------
@@ -243,8 +258,9 @@ const ROOM_PARTICIPANT_FLAG_MASK: u8 =
     ROOM_PARTICIPANT_FLAG_SPEAKING | ROOM_PARTICIPANT_FLAG_STREAMING;
 
 // RoomEvent kinds. 0x40–0x4F (chat) is reserved, 0x50–0x5F is voice (R79
-// allocates 0x50 and 0x51, R91 0x52 and 0x53) and 0x60–0x6F is cameras (R89
-// allocates 0x60 to 0x62); the parser returns UnknownRoomKind for any kind it does not know.
+// allocates 0x50 and 0x51, R91 0x52 and 0x53), 0x60–0x6F is cameras (R89
+// allocates 0x60 to 0x62) and 0x70–0x7F is telemetry (R93 allocates 0x70);
+// the parser returns UnknownRoomKind for any kind it does not know.
 pub const ROOM_EVENT_PARTICIPANT_JOINED: u8 = 0x01;
 pub const ROOM_EVENT_PARTICIPANT_LEFT: u8 = 0x02;
 pub const ROOM_EVENT_PARTICIPANT_UPDATED: u8 = 0x03;
@@ -290,6 +306,12 @@ pub const ROOM_EVENT_CAMERA_ROSTER_UPDATED: u8 = 0x61;
 /// opens `/subscribe/<id>?camera=<ticket>` for the room's cameras, and how
 /// long it stays valid. Out of sequence.
 pub const ROOM_EVENT_CAMERA_VIEW_TICKET: u8 = 0x62;
+/// Gives one participant of a call its own telemetry identity (R93, docs/97
+/// D8, D9): a TelemetryHello whose token's role is participant and whose key
+/// is the room key, plus the fleet's advertised ingest URL, because a room
+/// session gets no TelemetryEndpoint record. Out of sequence (see the module
+/// layout comment).
+pub const ROOM_EVENT_TELEMETRY_HELLO: u8 = 0x70;
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
 pub const ROOM_COMMAND_ATTACH: u8 = 0x01;
@@ -495,6 +517,11 @@ pub struct RoomEvent<'a> {
     /// How long a CameraViewTicket event's ticket stays valid, in
     /// milliseconds from when the relay sent it (R89). Never 0.
     pub camera_view_ttl_millis: u32,
+    /// A TelemetryHello event's hello (R93): `broadcast_key` holds the room
+    /// key, [`ROOM_KEY_SIZE`] bytes. Token and key borrow the input on parse.
+    pub telemetry_hello: TelemetryHello<'a>,
+    /// A TelemetryHello event's advertised ingest URL (R93); empty for none.
+    pub telemetry_url: &'a str,
 }
 
 /// One camera on a room's camera roster (R89, CameraRosterUpdated).
@@ -1053,6 +1080,7 @@ pub fn append_room_event(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), Wir
         ROOM_EVENT_CAMERA_TICKET => append_camera_ticket(dst, e),
         ROOM_EVENT_CAMERA_ROSTER_UPDATED => append_camera_roster(dst, e),
         ROOM_EVENT_CAMERA_VIEW_TICKET => append_camera_view_ticket(dst, e),
+        ROOM_EVENT_TELEMETRY_HELLO => append_room_telemetry_hello(dst, e),
         kind => Err(WireError::UnknownRoomKind { seq: e.seq, kind }),
     };
     // Every kind is bounded by one record (R79 added the check on the Go
@@ -1152,6 +1180,24 @@ fn append_camera_roster(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), Wire
         append_broadcast_id(dst, &o.broadcast_id, WireError::BadRoomEvent)?;
         dst.extend_from_slice(&o.participant_id.to_be_bytes());
     }
+    Ok(())
+}
+
+/// A TelemetryHello event's payload (R93, docs/97 §5.2).
+fn append_room_telemetry_hello(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), WireError> {
+    let h = &e.telemetry_hello;
+    if h.token.len() != TELEMETRY_SESSION_TOKEN_SIZE
+        || h.broadcast_key.len() != ROOM_KEY_SIZE
+        || e.telemetry_url.len() > MAX_TELEMETRY_ENDPOINT_URL_LEN
+    {
+        return Err(WireError::BadRoomEvent);
+    }
+    dst.push(if h.enabled { FLAG_TELEMETRY_ENABLED } else { 0 });
+    dst.extend_from_slice(&h.report_interval_ms.to_be_bytes());
+    dst.extend_from_slice(h.token);
+    dst.extend_from_slice(h.broadcast_key);
+    dst.extend_from_slice(&(e.telemetry_url.len() as u16).to_be_bytes());
+    dst.extend_from_slice(e.telemetry_url.as_bytes());
     Ok(())
 }
 
@@ -1286,6 +1332,23 @@ pub fn parse_room_event(msg: &[u8]) -> Result<RoomEvent<'_>, WireError> {
             if e.camera_view_ticket.is_empty() {
                 return r.fail();
             }
+        }
+        ROOM_EVENT_TELEMETRY_HELLO => {
+            let flags = r.u8()?;
+            if flags & !FLAG_TELEMETRY_ENABLED != 0 {
+                return r.fail();
+            }
+            e.telemetry_hello = TelemetryHello {
+                enabled: flags & FLAG_TELEMETRY_ENABLED != 0,
+                report_interval_ms: r.u16()?,
+                token: r.take(TELEMETRY_SESSION_TOKEN_SIZE)?,
+                broadcast_key: r.take(ROOM_KEY_SIZE)?,
+            };
+            let url = r.bytes16(MAX_TELEMETRY_ENDPOINT_URL_LEN)?;
+            e.telemetry_url = match std::str::from_utf8(url) {
+                Ok(s) => s,
+                Err(_) => return r.fail(),
+            };
         }
         kind => return Err(WireError::UnknownRoomKind { seq, kind }),
     }

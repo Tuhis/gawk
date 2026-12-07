@@ -20,6 +20,7 @@ import { loadCameraDeviceId, saveCameraDeviceId, saveCameraOn, saveMirror } from
 import { useCameraStore } from './cameraStore';
 import { cameraSendSupported } from './cameraSupport';
 import { CameraWatch, type CameraWatchLike } from './cameraWatch';
+import { reportingCameraPublishers } from './cameraTelemetry';
 import { facePipelineFactory } from './facePipeline';
 import type { FacePipelineFactory } from './facePlayer';
 
@@ -114,7 +115,9 @@ export function useRoomCameraHost({ commandsRef }: { commandsRef: RefObject<Room
           room: cameraRoomInfo,
           openCamera,
           listCameras,
-          createPublisher: (ticketHex, cb) => new CameraPublisher({ ...relay(), ticketHex }, cb),
+          // R93 (docs/97 D6): each publisher session reports behind the
+          // room view's gate.
+          createPublisher: reportingCameraPublishers((ticketHex, cb) => new CameraPublisher({ ...relay(), ticketHex }, cb)),
           onChange: (st) => useCameraStore.getState().set(st),
           forgetDevice: () => saveCameraDeviceId(null),
         },

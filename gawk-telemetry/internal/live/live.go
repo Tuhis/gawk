@@ -89,6 +89,9 @@ const (
 	// interval holds two or three keyframes, so a bitrate over it alone
 	// swings with where they fell.
 	IngressHistoryRounds = 24
+	// CallLiveSamples bounds a face's decoded-rate window (R93): two minutes
+	// at the 1 s cadence of docs/97 §5.4, twice what face-low-fps needs.
+	CallLiveSamples = 120
 )
 
 // SessionView is one row in the broadcast detail table — a broadcaster or a
@@ -103,6 +106,9 @@ type SessionView struct {
 	// ChainID is the client's reconnect-chain handle, or empty: every
 	// session one screen opened carries the same one. A hint, like RoomKey.
 	ChainID string `json:"chainId,omitempty"`
+	// Media (R93, docs/97 D5) is "call" or "camera", empty for a stream.
+	// The client's to state, like ChainID.
+	Media string `json:"media,omitempty"`
 	// Issuer is the issuer key of the PoP that served the session (docs/78
 	// D3, from its token or from the PoP's observations), empty for home's.
 	Issuer string `json:"issuer,omitempty"`
@@ -224,6 +230,10 @@ type sessionState struct {
 	// spark is the two-minute fps tail GET /live/sparks serves (R36 TU7):
 	// the other bounded history this projection keeps.
 	spark sparkRing
+	// calls accumulates a call session's rule inputs (R93, docs/97 D13):
+	// voice sums and swap counts over the session, a face's decoded rates
+	// over the newest CallLiveSamples live samples. Unused for a stream.
+	calls rollup.CallFacts
 	// Hysteresis state.
 	pendingSeverity rules.Severity
 	pendingCount    int
@@ -353,6 +363,9 @@ func (p *Projection) ObserveClient(a ingest.Accepted, browser, os, appVersion st
 	if s.view.ChainID == "" && a.ChainID != "" {
 		s.view.ChainID = a.ChainID
 	}
+	if s.view.Media == "" && a.Media != "" {
+		s.view.Media = a.Media
+	}
 	if a.Issuer != "" {
 		s.view.Issuer = a.Issuer
 	}
@@ -423,6 +436,9 @@ func (p *Projection) ObserveClient(a ingest.Accepted, browser, os, appVersion st
 	}
 	if a.Role == "viewer" {
 		s.foldGoodputLocked(a.Samples)
+	}
+	if s.view.Role == "participant" || s.view.Media != "" {
+		s.foldCallsLocked(a)
 	}
 
 	// The LAST sample in the batch is "now" for this session.
@@ -1135,6 +1151,30 @@ func (p *Projection) Snapshot() Snapshot {
 	return out
 }
 
+// foldCallsLocked folds a call session's batch into its rule inputs (R93) and
+// refreshes the facts they give, through the accumulator the stored session
+// uses too, so the live page and diagnose() agree.
+func (s *sessionState) foldCallsLocked(a ingest.Accepted) {
+	s.calls.MaxLive = CallLiveSamples
+	samples := make([]rollup.Sample, len(a.Samples))
+	for i, smp := range a.Samples {
+		samples[i] = rollup.Sample{TMs: smp.TMs, Stats: smp.Stats}
+	}
+	events := make([]rollup.Event, len(a.Events))
+	for i, e := range a.Events {
+		events[i] = rollup.Event{TMs: e.TMs, Kind: e.Kind, Detail: e.Detail}
+	}
+	s.calls.Fold(samples, events)
+	facts := s.calls.Facts(s.view.Role, s.view.Media)
+	for _, k := range rollup.CallFactNames {
+		if v, ok := facts[k]; ok {
+			s.clientFacts[k] = v
+		} else {
+			delete(s.clientFacts, k)
+		}
+	}
+}
+
 // factsLocked assembles the broadcast-scope fact set: the relay's broadcast
 // facts, plus the one broadcaster fact a broadcast rule reads — its uplink's
 // own packet loss, which tells the uplink's loss from the relay intake's
@@ -1266,6 +1306,7 @@ func (p *Projection) renderSession(s *sessionState, now time.Time) SessionView {
 // requiring a signal nobody produces (review finding 5).
 func (s *sessionState) facts(v SessionView) *rules.Facts {
 	f := rules.NewFacts(v.SessionID, "session", v.Role)
+	f.Media = v.Media
 	for k, val := range s.clientFacts {
 		f.SetClient(k, val)
 	}

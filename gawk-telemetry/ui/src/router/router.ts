@@ -27,6 +27,7 @@ export type ViewName =
   | 'broadcast'
   | 'room'
   | 'history'
+  | 'calls'
   | 'explore'
   | 'fleet'
   | 'rules'
@@ -74,6 +75,8 @@ export function parseHash(hash: string): Route {
       // room view, which says so.
       return { view: 'room', id: second ?? '', params, raw };
     case 'history':
+    // R93 (docs/97 D12): the list of calls, a sub-list of History.
+    case 'calls':
     case 'explore':
     case 'fleet':
     case 'rules':

@@ -26,6 +26,30 @@ export const LOBBY_LISTENING_NOTICE =
 export const LOBBY_MIC_ON_NOTICE = 'You hear the call straight away, and your microphone is on, as you left it.';
 export const LOBBY_LOOKING = 'Opening the room…';
 
+// ---- Diagnostics (R93, docs/97 D2) ------------------------------------------
+
+// The quiet line under the button, in the lobby and on the start card.
+// Ticked unless the person unticked it before; what it covers is every
+// report the page makes while it is in the call (OD2).
+export const DIAGNOSTICS_LABEL = 'Send anonymous diagnostics';
+export const DIAGNOSTICS_LINK = 'What is sent';
+// The panel "What is sent" opens (D15): what the collectors send, in two
+// sentences, and the full terms behind a link for everything else.
+export const DIAGNOSTICS_INFO = [
+  'How the call is running for you: picture and sound quality, lag, dropouts and errors, whether your mic and camera are on, and your browser and system.',
+  'Never what you say or show, your name or your IP address.',
+] as const;
+export const DIAGNOSTICS_TERMS_LINK = 'Full terms of use';
+
+// ---- Starting a call (R93, docs/97 OD3) -------------------------------------
+
+export const START_TITLE = 'Start a call';
+export const START_LINE = 'You get a link to send. The call stays open while someone is in it.';
+export const START_LABEL = 'Start call';
+// The lobby's sentence, with the start card's own ending.
+export const START_NAME_HINT =
+  'Shown to the others in the room. Remembered in this browser; no account needed. Leave it empty to start as a guest.';
+
 // Who is in the room, for the line beside the faces. Up to three names are
 // said; past that the rest are counted.
 export function whoIsHere(peek: Pick<RoomPeek, 'count' | 'names'>): string {

@@ -591,7 +591,10 @@ mod tests {
     /// The shared wire crate parses the kind since CL3, so this guards
     /// against a relay bug or a later change: in a call (voice and cameras
     /// advertised) the event, both ways, at the room's CURRENT seq, reaches
-    /// Swift as nothing at all and is not read as a gap.
+    /// Swift as nothing at all and is not read as a gap. R93's call
+    /// TelemetryHello (docs/97 D9) is held to the same: the iOS app reports
+    /// no call telemetry (docs/97 OD5) and never asks for cameras, so a
+    /// relay sends it none, and one that arrives anyway is skipped.
     #[tokio::test]
     async fn a_calls_voice_privacy_is_skipped_by_the_room_watcher() {
         let (to_client, inbox) = mpsc::unbounded_channel();
@@ -668,6 +671,21 @@ mod tests {
                 ..wire::RoomEvent::default()
             });
         }
+        // R93 (docs/97 D9, OD5): the call session's identity, out of
+        // sequence like the voice events. The shared wire crate parses it;
+        // the watcher must still ignore it.
+        send_event(&wire::RoomEvent {
+            seq: 4,
+            kind: wire::ROOM_EVENT_TELEMETRY_HELLO,
+            telemetry_hello: wire::TelemetryHello {
+                enabled: true,
+                report_interval_ms: 2000,
+                token: &[0x5a; wire::TELEMETRY_SESSION_TOKEN_SIZE],
+                broadcast_key: &[0xa1; wire::ROOM_KEY_SIZE],
+            },
+            telemetry_url: "https://t.example/v1/ingest",
+            ..wire::RoomEvent::default()
+        });
         // Seq 5 is the next delta, in sequence.
         send_event(&wire::RoomEvent {
             seq: 5,
@@ -702,7 +720,7 @@ mod tests {
         assert_eq!(
             *heard.0.lock().unwrap(),
             [1, 2],
-            "the snapshot, then the join: the privacy events changed nothing"
+            "the snapshot, then the join: the privacy and telemetry events changed nothing"
         );
         assert!(
             tokio::time::timeout(Duration::from_millis(100), from_client.recv())

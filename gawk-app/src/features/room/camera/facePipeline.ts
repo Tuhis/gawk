@@ -14,6 +14,11 @@
 // (setStripe is never called).
 //
 // Single-shot, like ViewerPipeline: facePlayer.ts builds a new one per dial.
+//
+// R93 (docs/97 D7, §5.4): each attempt is one telemetry session, as the relay
+// sees it: a viewer with `media: "camera"`, begun on the session's hello
+// behind the room view's gate, sampled once a second (FaceStats) and ended
+// with the pipeline.
 
 import { log } from '../../../lib/logger';
 import { getMaxDecoderQueueSize } from '../../../config';
@@ -30,10 +35,27 @@ import {
   type ViewerTransportFactory,
 } from '../../../transport/viewer-transport';
 import type { DecoderConfigMessage } from '../../../transport/wire';
+import { CallReporter, type CallReporterDeps } from '../callReporter';
 import type { FacePipelineCallbacks, FacePipelineFactory, FacePipelineHandle } from './facePlayer';
 
 // How often the reorder buffer's time-bounded waits are re-evaluated.
 const REORDER_TICK_MS = 16;
+// How often a reporting face samples its FaceStats.
+export const FACE_STATS_MS = 1000;
+
+// What a face reports once a second (docs/97 §5.4).
+export interface FaceStats {
+  // Frames received (whole, into the reorder buffer) and decoded, per second.
+  receivedFps: number;
+  decodedFps: number;
+  // Since the session started.
+  framesDecoded: number;
+  // Frames the reorder buffer dropped: stale or evicted deltas, frames that
+  // waited for a keyframe in vain, a GOP that came after its deadline.
+  droppedFrames: number;
+  // From the dial to the first picture; absent until there is one.
+  firstFrameMs?: number;
+}
 
 // `/subscribe/<id>?camera=<ticket>`: the view ticket is the camera's gate
 // (docs/93 D22). Nothing else of a stream's subscribe applies.
@@ -71,21 +93,37 @@ export class FacePipeline implements FacePipelineHandle {
   // GPU's hardware decoder sessions.
   private preferSoftware = false;
 
+  // Telemetry (FaceStats): null when this face does not report at all.
+  private readonly reporter: CallReporter<FaceStats> | null;
+  private statsTimer: ReturnType<typeof setInterval> | null = null;
+  private dialAt = 0;
+  private firstFrameMs: number | null = null;
+  private framesReceived = 0;
+  private framesDecoded = 0;
+  private statsAt = 0;
+  private statsReceived = 0;
+  private statsDecoded = 0;
+
   constructor(
     url: string,
     connectOpts: ConnectOptions,
     cb: FacePipelineCallbacks,
     transportFactory: ViewerTransportFactory = (u, o) => new LocalViewerTransport(u, o),
+    // Given, the face reports behind the room view's gate (docs/97 D7).
+    telemetry: CallReporterDeps<FaceStats> | null = null,
   ) {
     this.url = url;
     this.connectOpts = connectOpts;
     this.cb = cb;
     this.transportFactory = transportFactory;
+    this.reporter = telemetry === null ? null : new CallReporter<FaceStats>('viewer', 'camera', telemetry);
   }
 
   // Rejects when the session never connected; everything built is released
   // first, and onEnded does not fire for it.
   async start(): Promise<void> {
+    this.dialAt = performance.now();
+    this.statsAt = this.dialAt;
     // The stages exist before the transport connects: the relay primes a
     // joining viewer with the cached keyframe at once.
     this.decoder = this.newDecoder();
@@ -100,6 +138,7 @@ export class FacePipeline implements FacePipelineHandle {
     this.reassembler = new Reassembler({
       onConfig: (config) => this.maybeApplyConfig(config),
       onFrame: (frame) => {
+        this.framesReceived++;
         if (frame.keyframe) {
           this.reorder?.pushKeyframe({ frameId: frame.frameId, timestampUs: frame.timestampUs, config: null, data: frame.data });
         } else {
@@ -119,19 +158,26 @@ export class FacePipeline implements FacePipelineHandle {
           // Keyframes bypass the reassembler: keep its late-delta watermark in
           // step, or a restarted camera's deltas would all read as late.
           this.reassembler?.noteStreamKeyframe(kf.frameId);
+          this.framesReceived++;
           this.reorder?.pushKeyframe({ frameId: kf.frameId, timestampUs: kf.timestampUs, config: kf.config, data: kf.data });
         },
         // The one signal that carries the close code.
         onClosed: (info: TransportClosedInfo) => this.end(info.closeCode ?? null, false),
+        onTelemetryHello: (hello) => {
+          if (!this.ended) this.reporter?.hello(hello);
+        },
+        onTelemetryEndpoint: (url) => this.reporter?.endpoint(url),
       });
     } catch (e) {
       this.ended = true;
       this.release();
+      this.reporter?.end();
       throw e;
     }
     // The session can end inside connect() (accepted, then closed).
     if (this.ended) return;
     this.tick = setInterval(() => this.onTick(), REORDER_TICK_MS);
+    if (this.reporter !== null) this.statsTimer = setInterval(() => this.reportStats(), FACE_STATS_MS);
   }
 
   // Closes the session and the decoder. Fires onEnded once, as every ending
@@ -144,12 +190,35 @@ export class FacePipeline implements FacePipelineHandle {
     if (this.ended) return;
     this.ended = true;
     this.release();
+    this.reporter?.end(fatal ? 'not playable' : closeCode === null ? 'closed' : String(closeCode));
     this.cb.onEnded({ closeCode, fatal });
+  }
+
+  // The once-a-second FaceStats. Rates are over the time since the last one.
+  private reportStats(): void {
+    if (this.ended || this.reporter === null || !this.reporter.active) return;
+    const now = performance.now();
+    const elapsed = (now - this.statsAt) / 1000 || FACE_STATS_MS / 1000;
+    const rate = (n: number) => Math.round((n / elapsed) * 10) / 10;
+    const r = this.reorder?.getStats();
+    const stats: FaceStats = {
+      receivedFps: rate(this.framesReceived - this.statsReceived),
+      decodedFps: rate(this.framesDecoded - this.statsDecoded),
+      framesDecoded: this.framesDecoded,
+      droppedFrames: r ? r.deltasDropped + r.keyframeWaitDrops + r.lateFramesDropped : 0,
+      ...(this.firstFrameMs === null ? {} : { firstFrameMs: this.firstFrameMs }),
+    };
+    this.statsAt = now;
+    this.statsReceived = this.framesReceived;
+    this.statsDecoded = this.framesDecoded;
+    this.reporter.sample(stats);
   }
 
   private release(): void {
     if (this.tick !== null) clearInterval(this.tick);
     this.tick = null;
+    if (this.statsTimer !== null) clearInterval(this.statsTimer);
+    this.statsTimer = null;
     this.transport?.close();
     this.transport = null;
     const decoder = this.decoder;
@@ -174,8 +243,13 @@ export class FacePipeline implements FacePipelineHandle {
     const generation = this.decoderGeneration;
     return new Decoder({
       onDecoded: (decoded) => {
-        if (this.ended || generation !== this.decoderGeneration) decoded.frame.close();
-        else this.cb.onFrame(decoded.frame);
+        if (this.ended || generation !== this.decoderGeneration) {
+          decoded.frame.close();
+          return;
+        }
+        this.framesDecoded++;
+        if (this.firstFrameMs === null) this.firstFrameMs = Math.round(performance.now() - this.dialAt);
+        this.cb.onFrame(decoded.frame);
       },
       onError: (e) => this.failDecode(e, generation),
     });
@@ -264,12 +338,20 @@ export class FacePipeline implements FacePipelineHandle {
 }
 
 // The real FacePipelineFactory. `server` is read at every dial, so a face
-// dialled after the relay changed follows the room session to it.
+// dialled after the relay changed follows the room session to it. Every
+// attempt reports behind the room view's gate (docs/97 D7).
 export function facePipelineFactory(
   server: () => { serverUrl: string; connectOpts: Pick<ConnectOptions, 'certHashHex' | 'certHashes'> },
+  telemetry: CallReporterDeps<FaceStats> = {},
 ): FacePipelineFactory {
   return (broadcastId, ticketHex, cb) => {
     const { serverUrl, connectOpts } = server();
-    return new FacePipeline(faceSubscribeUrl(serverUrl, broadcastId, ticketHex), connectOpts, cb);
+    return new FacePipeline(
+      faceSubscribeUrl(serverUrl, broadcastId, ticketHex),
+      connectOpts,
+      cb,
+      (u, o) => new LocalViewerTransport(u, o),
+      telemetry,
+    );
   };
 }
