@@ -374,6 +374,13 @@ fn ios_tls() -> Result<wtransport::tls::rustls::ClientConfig, String> {
     use std::sync::Arc;
     use wtransport::tls::rustls;
 
+    // rustls 0.23.48 deprecates `ring::default_provider` (no post-quantum
+    // key exchange). It is the provider the vendored wtransport builds its
+    // configs on (vendor/wtransport/src/tls.rs), so the verifier must use
+    // the same one; moving off it is a transport decision for both, not a
+    // lint fix. Unlinted until R95 made the engine a workspace member that
+    // ios.yml lints for the iOS target.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = rustls_platform_verifier::Verifier::new(provider)
         .map_err(|e| format!("could not set up certificate verification: {e}"))?;
