@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.23.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.22.0...gawk-broadcast-desktop/v2.23.0) (2026-12-07)
+
+
+### Features
+
+* **ios:** the room player joins the call — voice, cameras and R91's call (R94) ([#947](https://github.com/Tuhis/gawk/issues/947)) ([1e2a7f7](https://github.com/Tuhis/gawk/commit/1e2a7f7a874741770b08a23a84262bbfd8a251fb))
+
+
+### Bug Fixes
+
+* **broadcast-desktop:** name the shared app on the Sound line, and design R97 Ask to join ([#955](https://github.com/Tuhis/gawk/issues/955)) ([4f3e5b3](https://github.com/Tuhis/gawk/commit/4f3e5b36b8969df1bba638a9f395ea3cb658c546))
+
 ## [2.22.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.21.0...gawk-broadcast-desktop/v2.22.0) (2026-12-07)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/Tuhis/gawk/compare/gawk-sampler/v1.2.0...gawk-sampler/v1.2.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **sampler:** retry fetch-model on a dropped connection, a 5xx or a 429 ([#956](https://github.com/Tuhis/gawk/issues/956)) ([f7cc0f0](https://github.com/Tuhis/gawk/commit/f7cc0f0796261232ed44f93b96e8bd0506acda2d))
+
 ## [1.2.0](https://github.com/Tuhis/gawk/compare/gawk-sampler/v1.1.2...gawk-sampler/v1.2.0) (2026-11-29)
 
 
