@@ -9,6 +9,10 @@
 // the browser must not ask before the person taps Unmute or Camera in the
 // call (OD4), and a toggle here that only remembered a wish would look like
 // a switch and be a promise.
+//
+// R93 (docs/97 D2, OD1): the diagnostics box is one quiet line under Join
+// call, ticked the first time and prefilled from the remembered answer after
+// that. Join saves the answer, ticked or not.
 
 import { useEffect, useId, useState } from 'react';
 import styles from './lobby.module.css';
@@ -36,6 +40,8 @@ import {
   whoIsHere,
 } from './lobbyCopy';
 import { PeopleLine } from './PeopleLine';
+import { DiagnosticsBox } from './DiagnosticsBox';
+import { loadCallDiagnostics, saveCallDiagnostics } from '../telemetryConsent';
 
 interface Props {
   code: string;
@@ -55,6 +61,7 @@ const GUEST = 'Guest';
 export function CallLobby({ code, peek, voice, linkNickname = null, onJoin }: Props) {
   const [draft, setDraft] = useState(() => loadNickname() ?? linkNickname ?? '');
   const [copied, setCopied] = useState(false);
+  const [diagnostics, setDiagnostics] = useState(() => loadCallDiagnostics() !== false);
   const fieldId = useId();
   const hintId = useId();
   const clean = sanitizeNickname(draft);
@@ -112,6 +119,7 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin }: Pr
             className={styles.form}
             onSubmit={(e) => {
               e.preventDefault();
+              saveCallDiagnostics(diagnostics);
               onJoin(clean === '' ? null : clean);
             }}
           >
@@ -138,6 +146,8 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin }: Pr
             <Button type="submit" className={styles.join}>
               {LOBBY_JOIN_LABEL}
             </Button>
+
+            <DiagnosticsBox checked={diagnostics} onChange={setDiagnostics} />
           </form>
 
           <div className={styles.notices}>

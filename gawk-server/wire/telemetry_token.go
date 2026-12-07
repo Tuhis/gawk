@@ -65,7 +65,7 @@ const (
 	TelemetryKeySize = 32
 )
 
-// TelemetryRole distinguishes the two session shapes a token may authorize.
+// TelemetryRole distinguishes the session shapes a token may authorize.
 // Bound into the tag, so a viewer's token cannot submit broadcaster records.
 type TelemetryRole string
 
@@ -74,13 +74,18 @@ const (
 	TelemetryRoleViewer TelemetryRole = "viewer"
 	// TelemetryRoleBroadcaster is a /publish or /publish/{id} session.
 	TelemetryRoleBroadcaster TelemetryRole = "broadcaster"
+	// TelemetryRoleParticipant is one participant's room control session
+	// in a call (R93, docs/97 D8, D10). Its "broadcast key" is the room key:
+	// the role in the tag keeps its token from ever passing as a viewer's
+	// or a broadcaster's for a broadcast whose key happened to match.
+	TelemetryRoleParticipant TelemetryRole = "participant"
 )
 
 // ValidTelemetryRole reports whether r is a role this build knows. The ingest
 // checks it before verifying, so an unknown role is a 400 rather than a
 // mysterious tag mismatch.
 func ValidTelemetryRole(r TelemetryRole) bool {
-	return r == TelemetryRoleViewer || r == TelemetryRoleBroadcaster
+	return r == TelemetryRoleViewer || r == TelemetryRoleBroadcaster || r == TelemetryRoleParticipant
 }
 
 // Sentinel errors from the token functions. Check with errors.Is.

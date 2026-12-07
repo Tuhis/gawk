@@ -170,6 +170,12 @@ func (a *API) ListBroadcasts(since time.Time, limit int) ([]BroadcastSummary, er
 	}
 	byKey := map[string]*BroadcastSummary{}
 	for _, r := range rows {
+		// R93 (docs/97 §7): a call session's broadcastKey is its ROOM key,
+		// not a broadcast; filing it as one is what the participant role
+		// exists to avoid.
+		if r.Role == "participant" {
+			continue
+		}
 		s, ok := byKey[r.BroadcastKey]
 		if !ok {
 			s = &BroadcastSummary{BroadcastKey: r.BroadcastKey, WorstVerdict: rules.SeverityOK}
@@ -191,6 +197,9 @@ func (a *API) ListBroadcasts(since time.Time, limit int) ([]BroadcastSummary, er
 	}
 	if a.live != nil {
 		for _, b := range a.live.Snapshot().Live {
+			if callOnly(b) {
+				continue
+			}
 			s, ok := byKey[b.BroadcastKey]
 			if !ok {
 				s = &BroadcastSummary{BroadcastKey: b.BroadcastKey, WorstVerdict: rules.SeverityOK}
@@ -237,6 +246,9 @@ type SessionSummary struct {
 	Stalls        int            `json:"stalls"`
 	Reconnects    int            `json:"reconnects"`
 	RelayCoverage string         `json:"relayCoverage"`
+	// Media (R93, docs/97 D12) is "call" or "camera"; absent for a stream,
+	// so a stream row is byte-identical to before (UD1).
+	Media string `json:"media,omitempty"`
 	// Distrust is set when the row's own data quality makes its verdict
 	// unreliable — a high anomaly count, a truncated session, dropped batches.
 	Distrust string `json:"distrust,omitempty"`
@@ -274,7 +286,7 @@ func (a *API) ListSessions(q ListSessionsQuery) ([]SessionSummary, error) {
 			SessionID: r.SessionID, BroadcastKey: r.BroadcastKey, Role: r.Role,
 			Browser: r.Browser, OS: r.OS, StartedAtMs: r.StartedAt, DurationMs: r.DurationMs,
 			Severity: sev, Stalls: r.Stalls, Reconnects: r.Reconnects,
-			RelayCoverage: r.RelayCoverage, Distrust: distrustReason(r),
+			RelayCoverage: r.RelayCoverage, Media: r.Media, Distrust: distrustReason(r),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].StartedAtMs > out[j].StartedAtMs })
@@ -637,6 +649,9 @@ func (a *API) DiagnoseRow(row rollup.Row, in rollup.Input, relayObs [][]byte) ru
 // should be believed.
 func (a *API) factsFor(row rollup.Row, in rollup.Input, relayLines [][]byte) *rules.Facts {
 	f := rules.NewFacts(row.SessionID, "session", row.Role)
+	f.Media = row.Media
+	// R93 (docs/97 D13): the call facts, over the whole session.
+	setCallFacts(f, row, in)
 	// docs/78 D8: a session reads the relay that served it — a PoP's
 	// observations for a session that PoP issued, the home fleet's for a
 	// home session — never the other's, even for the same broadcast.
@@ -1143,7 +1158,10 @@ func (a *API) FleetSummary(since time.Time, groupBy string) (*FleetSummary, erro
 	byGroup := map[string][]rollup.Row{}
 
 	for _, r := range rows {
-		if r.Role != "viewer" {
+		// The stream fleet only: a face is a viewer of a call camera (R93),
+		// a smaller stream with no playout controller, and folding it in
+		// would move the average every stream viewer is judged against.
+		if r.Role != "viewer" || r.Media != "" {
 			continue
 		}
 		overall.Sessions++
@@ -1600,6 +1618,13 @@ func (a *API) mountR31(mux *http.ServeMux) {
 		out, err := a.SearchBroadcasts(historyQueryOf(r, a.now()))
 		writeJSON(w, out, err)
 	})
+	// R93 (docs/97 D12, §5.5) — the calls: one row per room key with any
+	// call or camera session. Same range, limit and cursor as the other
+	// history lists, over the same rollup scan.
+	mux.HandleFunc("GET /v1/history/calls", func(w http.ResponseWriter, r *http.Request) {
+		out, err := a.SearchCalls(historyQueryOf(r, a.now()))
+		writeJSON(w, out, err)
+	})
 	// R42 (RM8) — one room's sessions. This is `/v1/history/sessions?room=`
 	// with the key in the path: the same page, filter, sort and coverage
 	// note, so a room is addressable by URL (curl, MCP prompts, the chip in
@@ -1763,7 +1788,7 @@ func historyQueryOf(r *http.Request, now time.Time) HistoryQuery {
 	return HistoryQuery{
 		From: sinceOf(r, now), To: untilOf(r),
 		BroadcastKey: q.Get("broadcast"), RoomKey: q.Get("room"),
-		Role: q.Get("role"), Verdict: q.Get("verdict"),
+		Role: q.Get("role"), Media: q.Get("media"), Verdict: q.Get("verdict"),
 		Browser: q.Get("browser"), OS: q.Get("os"), AppVersion: q.Get("appVersion"),
 		DeliveryMode: q.Get("deliveryMode"),
 		HasFindings:  triBoolOf(r, "hasFindings"), Distrusted: triBoolOf(r, "distrusted"),

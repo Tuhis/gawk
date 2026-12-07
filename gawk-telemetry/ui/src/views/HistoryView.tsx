@@ -10,7 +10,7 @@ import { HISTORY_COLUMNS, useSessionGrid } from '../components/sessionGridColumn
 import { VirtualRows } from '../components/VirtualRows.tsx';
 import { useWidth } from '../lib/columns.ts';
 import { shortId } from '../lib/format.ts';
-import { useDocumentTitle, useUrlState } from '../router/router.ts';
+import { href, useDocumentTitle, useUrlState } from '../router/router.ts';
 import { useUiStore } from '../state/uiStore.ts';
 import t from '../components/tables.module.css';
 import view from './view.module.css';
@@ -146,6 +146,9 @@ export function HistoryView() {
           )}
         </span>
         <span className={view.spacer} />
+        <a className={view.button} href={href('calls')}>
+          Calls →
+        </a>
         <FindStream />
       </header>
 
@@ -164,6 +167,7 @@ export function HistoryView() {
             <option value="">any</option>
             <option value="viewer">viewer</option>
             <option value="broadcaster">broadcaster</option>
+            <option value="participant">participant</option>
           </select>
         </label>
         <label className={view.chip}>

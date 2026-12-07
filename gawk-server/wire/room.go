@@ -93,6 +93,12 @@ import (
 //	    CameraViewTicket (R89): uint32 ttlMillis (how long the ticket stays
 //	                       valid, counted from when the relay sent it; never
 //	                       0), uint16 ticketLen + view ticket (opaque here)
+//	    TelemetryHello (R93): uint8 flags (bit 0 enabled; bits 1-7 reserved,
+//	                       0), uint16 reportIntervalMs, the
+//	                       TelemetrySessionTokenSize-byte token (role
+//	                       participant), the RoomKeySize-byte room key,
+//	                       uint16 urlLen (0..MaxTelemetryEndpointURLLen) +
+//	                       the fleet's advertised ingest URL (0: none)
 //
 //	  VoiceRosterEntry record:
 //	    uint32 session (Mumble session ID), uint8 kind (RoomVoiceKind*),
@@ -117,6 +123,11 @@ import (
 //	  the same reason: the roster goes only to participants that asked for
 //	  RoomCapCamera, and each ticket only to the one that asked for it.
 //	  Older clients skip all three as unknown kinds.
+//
+//	  TelemetryHello (R93, docs/97 D9) is OUT OF SEQUENCE too: it goes only
+//	  to a participant of a room with cameras whose hello asked for
+//	  RoomCapCamera, once per join, when the fleet collects telemetry. Older
+//	  clients skip it as an unknown kind.
 //
 //	0x16 RoomCommand (client → relay):
 //	  byte 2   uint8 kind          RoomCommand* kind
@@ -281,8 +292,9 @@ const (
 )
 
 // RoomEvent kinds. 0x40–0x4F (chat) is reserved, 0x50–0x5F is voice (R79
-// allocates 0x50 and 0x51, R91 0x52 and 0x53) and 0x60–0x6F is cameras (R89
-// allocates 0x60 to 0x62); a parser returns ErrUnknownRoomKind for any kind it does not know.
+// allocates 0x50 and 0x51, R91 0x52 and 0x53), 0x60–0x6F is cameras (R89
+// allocates 0x60 to 0x62) and 0x70–0x7F is telemetry (R93 allocates 0x70);
+// a parser returns ErrUnknownRoomKind for any kind it does not know.
 const (
 	RoomEventParticipantJoined  = 0x01
 	RoomEventParticipantLeft    = 0x02
@@ -332,6 +344,12 @@ const (
 	// (docs/93 D22): the ticket that opens /subscribe/<id>?camera=<ticket>
 	// for the room's cameras, and how long it stays valid. Out of sequence.
 	RoomEventCameraViewTicket = 0x62
+	// RoomEventTelemetryHello gives one participant of a call its own
+	// telemetry identity (docs/97 D8, D9): a TelemetryHello whose token's
+	// role is TelemetryRoleParticipant and whose key is the room key, plus
+	// the fleet's advertised ingest URL, because a room session gets no
+	// TelemetryEndpoint record. Out of sequence (see the layout comment).
+	RoomEventTelemetryHello = 0x70
 )
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
@@ -563,6 +581,12 @@ type RoomEvent struct {
 	// parse.
 	CameraViewTicket    []byte
 	CameraViewTTLMillis uint32
+	// TelemetryHello and TelemetryURL are a TelemetryHello event's hello
+	// (BroadcastKey holds the room key, RoomKeySize bytes) and advertised
+	// ingest URL ("" for none). Token and BroadcastKey alias the input
+	// record on parse.
+	TelemetryHello TelemetryHello
+	TelemetryURL   string
 }
 
 // RoomCamera is one camera on a room's camera roster.
@@ -695,6 +719,20 @@ func (r *roomReader) bytes8(sentinel error, what string, max int) []byte {
 	}
 	if n > max {
 		r.fail(sentinel, "%s %d bytes, max %d", what, n, max)
+		return nil
+	}
+	if r.off+n > len(r.buf) {
+		r.fail(sentinel, "%s overruns record", what)
+		return nil
+	}
+	v := r.buf[r.off : r.off+n]
+	r.off += n
+	return v
+}
+
+// fixed reads an n-byte field with no length prefix.
+func (r *roomReader) fixed(sentinel error, what string, n int) []byte {
+	if r.err != nil {
 		return nil
 	}
 	if r.off+n > len(r.buf) {
@@ -1135,6 +1173,27 @@ func AppendRoomEvent(dst []byte, e RoomEvent) ([]byte, error) {
 		dst = binary.BigEndian.AppendUint32(dst, e.CameraViewTTLMillis)
 		dst = binary.BigEndian.AppendUint16(dst, uint16(len(e.CameraViewTicket)))
 		dst = append(dst, e.CameraViewTicket...)
+	case RoomEventTelemetryHello:
+		h := e.TelemetryHello
+		if len(h.Token) != TelemetrySessionTokenSize {
+			return nil, fmt.Errorf("%w: telemetry token %d bytes, want %d", ErrBadRoomEvent, len(h.Token), TelemetrySessionTokenSize)
+		}
+		if len(h.BroadcastKey) != RoomKeySize {
+			return nil, fmt.Errorf("%w: telemetry room key %d bytes, want %d", ErrBadRoomEvent, len(h.BroadcastKey), RoomKeySize)
+		}
+		if len(e.TelemetryURL) > MaxTelemetryEndpointURLLen || !utf8.ValidString(e.TelemetryURL) {
+			return nil, fmt.Errorf("%w: telemetry url %d bytes, want 0-%d of UTF-8", ErrBadRoomEvent, len(e.TelemetryURL), MaxTelemetryEndpointURLLen)
+		}
+		var flags uint8
+		if h.Enabled {
+			flags |= flagTelemetryEnabled
+		}
+		dst = append(dst, flags)
+		dst = binary.BigEndian.AppendUint16(dst, h.ReportIntervalMs)
+		dst = append(dst, h.Token...)
+		dst = append(dst, h.BroadcastKey...)
+		dst = binary.BigEndian.AppendUint16(dst, uint16(len(e.TelemetryURL)))
+		dst = append(dst, e.TelemetryURL...)
 	default:
 		return nil, fmt.Errorf("%w: event 0x%02x", ErrUnknownRoomKind, e.Kind)
 	}
@@ -1267,6 +1326,20 @@ func ParseRoomEvent(msg []byte) (RoomEvent, error) {
 		if r.err == nil && len(e.CameraViewTicket) == 0 {
 			r.fail(ErrBadRoomEvent, "empty camera view ticket")
 		}
+	case RoomEventTelemetryHello:
+		flags := r.u8(ErrBadRoomEvent)
+		if r.err == nil && flags&^flagTelemetryEnabled != 0 {
+			r.fail(ErrBadRoomEvent, "reserved telemetry flag bits set (0x%02x)", flags)
+		}
+		e.TelemetryHello.Enabled = flags&flagTelemetryEnabled != 0
+		e.TelemetryHello.ReportIntervalMs = r.u16(ErrBadRoomEvent)
+		e.TelemetryHello.Token = r.fixed(ErrBadRoomEvent, "telemetry token", TelemetrySessionTokenSize)
+		e.TelemetryHello.BroadcastKey = r.fixed(ErrBadRoomEvent, "telemetry room key", RoomKeySize)
+		url := r.bytes16(ErrBadRoomEvent, "telemetry url", MaxTelemetryEndpointURLLen)
+		if r.err == nil && !utf8.Valid(url) {
+			r.fail(ErrBadRoomEvent, "telemetry url is not valid UTF-8")
+		}
+		e.TelemetryURL = string(url)
 	default:
 		return e, fmt.Errorf("%w: event 0x%02x", ErrUnknownRoomKind, e.Kind)
 	}

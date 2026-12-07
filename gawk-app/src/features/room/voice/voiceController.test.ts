@@ -33,6 +33,7 @@ import type { NoiseMode } from './voicePrefs';
 import { VoiceError, type VoiceSessionCallbacks, type VoiceSessionOptions } from './voiceSession';
 import type { NoiseStatus, VoiceCaptureCallbacks } from './voiceCapture';
 import type { VoicePlaybackCallbacks } from './voicePlayback';
+import type { PlayoutSpeakerStats } from './voicePlayout';
 import { VAD_THRESHOLD_RMS } from './talkGate';
 
 // When set, every new FakeSession's start() waits on it (a dial in flight).
@@ -119,6 +120,10 @@ class FakePlayback {
   }
   dispose() {
     this.disposed++;
+  }
+  speakerStats: PlayoutSpeakerStats[] = [];
+  stats() {
+    return this.speakerStats;
   }
 }
 
@@ -284,6 +289,22 @@ describe('VoiceController join', () => {
     await flush();
     expect(sessions).toHaveLength(1);
     c.dispose();
+  });
+});
+
+// R93 (docs/97 D8): the call session's telemetry reads the live playout's
+// counters through the controller.
+describe('VoiceController playoutStats', () => {
+  it('is the playing path\'s counters while in voice, and empty before and after', async () => {
+    const c = make();
+    expect(c.playoutStats()).toEqual([]);
+    await connected(c, true);
+    const p = playbacks[playbacks.length - 1];
+    expect(p).toBeTruthy();
+    p.speakerStats = [{ key: 3, decodedMs: 100 } as PlayoutSpeakerStats];
+    expect(c.playoutStats()).toEqual(p.speakerStats);
+    c.leave();
+    expect(c.playoutStats()).toEqual([]);
   });
 });
 

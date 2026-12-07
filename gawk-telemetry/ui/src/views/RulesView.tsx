@@ -134,6 +134,11 @@ function RuleCard({
         </button>
         <span className={styles.id}>{rule.id}</span>
         <span className={styles.scope}>{rule.scope}</span>
+        {rule.media && (
+          <span className={styles.scope} title="The media this rule applies to (docs/97 D13)">
+            {rule.media}
+          </span>
+        )}
         {rule.clientOnly && (
           <span
             className={styles.cap}

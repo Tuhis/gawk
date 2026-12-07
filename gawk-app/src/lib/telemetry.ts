@@ -32,7 +32,13 @@ declare const __GAWK_APP_VERSION__: string;
 export const APP_VERSION: string =
   typeof __GAWK_APP_VERSION__ === 'string' ? __GAWK_APP_VERSION__ : '0.0.0-dev';
 
-export type TelemetryRole = 'viewer' | 'broadcaster';
+// 'participant' (R93, docs/97 D8, D10): one connection to a call, the room
+// session's own report. Minted only by the relay's room route.
+export type TelemetryRole = 'viewer' | 'broadcaster' | 'participant';
+
+// What a session's broadcast was (docs/97 D5): a call's room session, or a
+// room camera (its publisher or a face). Absent for a stream.
+export type TelemetryMedia = 'call' | 'camera';
 
 // How often a batch is flushed. ~10 s of ~2 s samples is ~7.5 KB uncompressed,
 // comfortably under the 64 KB keepalive/sendBeacon body cap.
@@ -119,6 +125,8 @@ export interface TelemetryBatch<T> {
   // draws one viewer's reconnects as one participant. Random and memory-only:
   // it names a page load, nothing about the user or device.
   chainId?: string;
+  // docs/97 D5: present only on a call's sessions; a stream's batch has none.
+  media?: TelemetryMedia;
 }
 
 // What one delivery attempt concluded. `retryable` separates "later" from
@@ -152,6 +160,8 @@ export interface TelemetryCollectorOptions<T> {
   // Serialized-batch hook, for the privacy assertions.
   onBatch?: (body: string) => void;
   redact?: (stats: T) => T;
+  // docs/97 D5: stamped on every batch while set.
+  media?: TelemetryMedia;
 }
 
 export class TelemetryCollector<T> {
@@ -195,6 +205,10 @@ export class TelemetryCollector<T> {
   // where no CSPRNG exists, and then batches simply carry none (the dashboard
   // falls back to inferring the chain).
   private chainId: string | null = mintChainId();
+  // Set by setChainId(): the chain is the page's in this room (docs/97 D12),
+  // shared by its call session, camera and faces, and begin() keeps it.
+  private chainPinned = false;
+  private media: TelemetryMedia | null;
 
   constructor(options: TelemetryCollectorOptions<T>) {
     this.opts = {
@@ -204,6 +218,7 @@ export class TelemetryCollector<T> {
       clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
       ...options,
     };
+    this.media = options.media ?? null;
   }
 
   // True once a hello has enabled collection. Everything else no-ops until
@@ -247,7 +262,9 @@ export class TelemetryCollector<T> {
       return;
     }
     if (this.token !== null) this.flush(true);
-    if (this.broadcastKey !== '' && hello.broadcastKey !== this.broadcastKey) this.chainId = mintChainId();
+    if (!this.chainPinned && this.broadcastKey !== '' && hello.broadcastKey !== this.broadcastKey) {
+      this.chainId = mintChainId();
+    }
 
     this.token = hello.token;
     // Derived once, defensively: the token has already been strict-parsed off
@@ -276,6 +293,12 @@ export class TelemetryCollector<T> {
     this.arm();
   }
 
+  // The cadence samples are kept at, from the hello (floored), for a caller
+  // that builds its samples on a clock of its own.
+  get reportInterval(): number {
+    return this.reportIntervalMs;
+  }
+
   // Record one stats object. Decimated to the relay-requested cadence: the
   // overlay keeps its 500 ms tick, and telemetry does not need every one of
   // them. Cheap enough to call from the stats handler.
@@ -288,11 +311,15 @@ export class TelemetryCollector<T> {
   //
   // Deliberately NOT done by emitting the worst tick as the sample: that would
   // bias every median downward and break the funnel ratios.
-  sample(stats: T): void {
-    if (!this.active || this.truncated) return;
+  //
+  // True when this object was kept as a sample: a caller whose fields are
+  // changes since the previous sample (the call session's voice counters)
+  // moves its baseline only then, so a decimated tick loses nothing.
+  sample(stats: T): boolean {
+    if (!this.active || this.truncated) return false;
     const t = perfNow();
     this.trackMinima(stats);
-    if (t - this.lastSampleAt < this.reportIntervalMs) return;
+    if (t - this.lastSampleAt < this.reportIntervalMs) return false;
     this.lastSampleAt = t;
     const value = this.opts.redact ? this.opts.redact(stats) : stats;
     const withMin = this.attachMinima(value);
@@ -304,6 +331,7 @@ export class TelemetryCollector<T> {
     if (this.samples.length > MAX_PENDING_SAMPLES) {
       this.samples.splice(0, this.samples.length - MAX_PENDING_SAMPLES);
     }
+    return true;
   }
 
   // Fold this tick's rates into the running interval minimum. Runs on EVERY
@@ -381,6 +409,7 @@ export class TelemetryCollector<T> {
       ...(this.truncated ? { truncated: true as const } : {}),
       ...(this.roomKey === null ? {} : { roomKey: this.roomKey }),
       ...(this.chainId === null ? {} : { chainId: this.chainId }),
+      ...(this.media === null ? {} : { media: this.media }),
     };
     this.samples = [];
     this.events = [];
@@ -437,6 +466,21 @@ export class TelemetryCollector<T> {
   // tile's media session race — and null clears it.
   setRoomKey(hex: string | null): void {
     this.roomKey = hex === null || hex === '' ? null : hex;
+  }
+
+  // Pin the reconnect chain to one the caller holds: in a call every session
+  // of the page (the call session, the camera, each face) carries the same
+  // one, so the dashboard draws them as one participant (docs/97 D12).
+  // Once pinned, begin() never mints another. Null leaves the collector's own.
+  setChainId(hex: string | null): void {
+    if (hex === null || hex === '') return;
+    this.chainId = hex;
+    this.chainPinned = true;
+  }
+
+  // docs/97 D5: what the session's broadcast is; null removes the tag.
+  setMedia(media: TelemetryMedia | null): void {
+    this.media = media;
   }
 
   // True while batches are actually leaving for a relay-advertised (foreign)
@@ -593,7 +637,7 @@ const defaultTransport: TelemetryTransport = async (url, body, beacon) => {
 // shape as the broadcast and room keys.
 const CHAIN_ID_BYTES = 6;
 
-function mintChainId(): string | null {
+export function mintChainId(): string | null {
   const c = globalThis.crypto;
   if (!c?.getRandomValues) return null;
   const b = c.getRandomValues(new Uint8Array(CHAIN_ID_BYTES));

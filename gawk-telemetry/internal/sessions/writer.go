@@ -59,7 +59,10 @@ type Record struct {
 	// ChainID is the client's reconnect-chain handle (ingest.Batch.ChainID):
 	// one fact about the session, so it rides the meta line alone rather than
 	// repeating on every sample. Omitted for an unchained session.
-	ChainID     string          `json:"chainId,omitempty"`
+	ChainID string `json:"chainId,omitempty"`
+	// Media (R93, docs/97 D5) is "call" or "camera", omitted for a stream:
+	// one fact about the session, so it rides the meta line like ChainID.
+	Media       string          `json:"media,omitempty"`
 	App         *ingest.AppInfo `json:"app,omitempty"`
 	StartedAtMs int64           `json:"startedAtMs,omitempty"`
 
@@ -83,7 +86,9 @@ type Live struct {
 	// Issuer is the serving PoP's issuer key, or empty (docs/78 D3).
 	Issuer string
 	// ChainID is the client's reconnect-chain handle, or empty.
-	ChainID      string
+	ChainID string
+	// Media is "call", "camera" or empty for a stream (docs/97 D5).
+	Media        string
 	Role         string
 	App          ingest.AppInfo
 	StartedAtMs  int64
@@ -194,6 +199,7 @@ func (w *Writer) Accept(a ingest.Accepted) error {
 			RoomKey:     a.RoomKey,
 			Issuer:      a.Issuer,
 			ChainID:     a.ChainID,
+			Media:       a.Media,
 			Role:        a.Role,
 			App:         a.App,
 			StartedAtMs: a.StartedAtMs,
@@ -209,6 +215,9 @@ func (w *Writer) Accept(a ingest.Accepted) error {
 	}
 	if s.ChainID == "" && a.ChainID != "" {
 		s.ChainID = a.ChainID
+	}
+	if s.Media == "" && a.Media != "" {
+		s.Media = a.Media
 	}
 	// Ingest is at-least-once: a POST the service processed but whose response
 	// was lost is retried by both collectors, and appending it again would
@@ -260,6 +269,7 @@ func (w *Writer) Accept(a ingest.Accepted) error {
 			Issuer:       snapshot.Issuer,
 			Role:         a.Role,
 			ChainID:      snapshot.ChainID,
+			Media:        snapshot.Media,
 			App:          &app,
 			StartedAtMs:  a.StartedAtMs,
 			ReceivedAtMs: recvMs,

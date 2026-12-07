@@ -7,6 +7,7 @@ import type { KeyframeStreamFrame } from '../../../transport/connection';
 import type { ViewerTransport, ViewerTransportCallbacks } from '../../../transport/viewer-transport';
 import { CLOSE_CODE_BROADCASTER_STOPPED } from '../../../transport/wire';
 import { FacePipeline, faceSubscribeUrl } from './facePipeline';
+import { TelemetryCollector, type TelemetryBatch } from '../../../lib/telemetry';
 import type { FacePipelineEnd } from './facePlayer';
 
 interface FakeDecoder {
@@ -242,5 +243,97 @@ describe('FacePipeline', () => {
     expect(ends).toEqual([{ closeCode: null, fatal: true }]);
     expect(decoders[1].closed).toBe(true);
     expect(transport().closed).toBe(1);
+  });
+});
+
+// R93 (docs/97 D4, D7, §5.4): one telemetry session per face attempt, as a
+// viewer with media "camera", behind the room view's gate.
+describe('FacePipeline telemetry', () => {
+  const HELLO = {
+    enabled: true,
+    reportIntervalMs: 1000,
+    token: '00012345000102030405060708090a0ba1a2a3a4a5a6a7a8',
+    broadcastKey: '1a2b3c4d5e6f',
+  };
+
+  function reporting(allowed: boolean) {
+    const bodies: string[] = [];
+    let built = 0;
+    const { p, transport } = (() => {
+      let t!: FakeTransport;
+      const pipe = new FacePipeline(
+        faceSubscribeUrl('https://relay.test:4433', 'CAM001', 'abcd'),
+        { certHashHex: 'ab' },
+        { onFrame: (f) => f.close(), onEnded: () => {} },
+        (url) => (t = new FakeTransport(url)),
+        {
+          allowed: () => allowed,
+          roomKey: () => '0a0b0c0d0e0f',
+          newCollector: (role, media) => {
+            built++;
+            return new TelemetryCollector({
+              url: '/ingest',
+              role,
+              media,
+              transport: async (_u, body) => (bodies.push(body), true),
+            });
+          },
+        },
+      );
+      return { p: pipe, transport: () => t };
+    })();
+    const batches = () => bodies.map((b) => JSON.parse(b) as TelemetryBatch<Record<string, unknown>>);
+    return { p, transport, batches, built: () => built };
+  }
+
+  it('begins on the hello, samples FaceStats once a second, and ends with the pipeline', async () => {
+    const { p, transport, batches } = reporting(true);
+    await p.start();
+    transport().cb!.onTelemetryHello!(HELLO);
+    transport().cb!.onKeyframe(keyframe(0, 1_000n));
+    await vi.advanceTimersByTimeAsync(1_000);
+    await p.stop();
+    await settle();
+    const all = batches();
+    expect(all).toHaveLength(1);
+    const b = all[0];
+    expect(b).toMatchObject({ role: 'viewer', media: 'camera', roomKey: '0a0b0c0d0e0f', final: true, broadcastKey: HELLO.broadcastKey });
+    expect(b.chainId).toMatch(/^[0-9a-f]{12}$/);
+    expect(b.samples).toHaveLength(1);
+    expect(b.samples[0].stats).toMatchObject({ receivedFps: 1, decodedFps: 1, framesDecoded: 1, droppedFrames: 0 });
+    expect(typeof b.samples[0].stats.firstFrameMs).toBe('number');
+    expect(b.samples[0].stats).toHaveProperty('documentHidden');
+    expect(b.events.map((e) => e.kind)).toEqual(['ended']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a face with no picture yet reports no firstFrameMs', async () => {
+    const { p, transport, batches } = reporting(true);
+    await p.start();
+    transport().cb!.onTelemetryHello!(HELLO);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await p.stop();
+    expect(batches()[0].samples[0].stats).not.toHaveProperty('firstFrameMs');
+  });
+
+  it('behind a closed gate builds no collector and sends nothing', async () => {
+    const { p, transport, batches, built } = reporting(false);
+    await p.start();
+    transport().cb!.onTelemetryHello!(HELLO);
+    transport().cb!.onTelemetryEndpoint!('https://telemetry.example/v1/ingest');
+    transport().cb!.onKeyframe(keyframe(0, 1_000n));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await p.stop();
+    await settle();
+    expect(built()).toBe(0);
+    expect(batches()).toEqual([]);
+  });
+
+  it('a pipeline built without telemetry has no stats timer and never reports', async () => {
+    const { p, transport } = pipeline();
+    await p.start();
+    transport().cb!.onTelemetryHello?.(HELLO);
+    expect(vi.getTimerCount()).toBe(1); // the reorder tick only
+    await p.stop();
   });
 });

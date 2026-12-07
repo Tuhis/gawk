@@ -61,7 +61,14 @@ vi.mock('../media/encoder', () => ({
   },
 }));
 
-import { CameraPublishError, CameraPublisher, resetHeldCodecs, type CameraPublisherGone } from './camera-publisher';
+import {
+  CameraPublishError,
+  CameraPublisher,
+  resetHeldCodecs,
+  type CameraPublisherCallbacks,
+  type CameraPublisherGone,
+  type CameraStats,
+} from './camera-publisher';
 import { DEFAULT_CODEC_PREFERENCES } from '../media/types';
 import { buildPublishUrl } from './broadcaster';
 import {
@@ -71,6 +78,8 @@ import {
   CLOSE_CODE_TERMINATED_BY_OPERATOR,
   encodeResumeToken,
   encodeSessionClosing,
+  encodeTelemetryEndpoint,
+  encodeTelemetryHello,
   peekType,
   TYPE_STREAM_FRAME,
   TYPE_VIDEO_CHUNK,
@@ -659,5 +668,131 @@ describe('CameraPublisher', () => {
     encoders[0].cb.onError(new Error('encoder died'));
     expect(gone).toEqual([{ kind: 'encoder', message: 'encoder died' }]);
     expect(fake.close).toHaveBeenCalled();
+  });
+});
+
+// R93 (docs/97 D6, §5.4): what the camera hands its owner for telemetry.
+describe('CameraPublisher telemetry', () => {
+  const HELLO = {
+    enabled: true,
+    reportIntervalMs: 2000,
+    token: '00012345000102030405060708090a0ba1a2a3a4a5a6a7a8',
+    broadcastKey: '1a2b3c4d5e6f',
+  };
+
+  function reporting(now: () => number = () => performance.now()) {
+    const hellos: unknown[] = [];
+    const urls: string[] = [];
+    const stats: CameraStats[] = [];
+    const swaps: [string, string][] = [];
+    const cb: CameraPublisherCallbacks = {
+      onMinted: () => {},
+      onGone: () => {},
+      onTelemetryHello: (h) => hellos.push(h),
+      onTelemetryEndpoint: (u) => urls.push(u),
+      onStats: (s) => stats.push(s),
+      onCodecSwap: (from, to) => swaps.push([from, to]),
+    };
+    const p = new CameraPublisher(
+      { serverUrl: 'https://relay.test:4433', connectOpts: { certHashHex: 'ab' }, ticketHex: 'abcd01', now },
+      cb,
+    );
+    return { p, hellos, urls, stats, swaps };
+  }
+
+  const output = (i: number, latencyMs: number) => ({
+    chunk: { type: i === 0 ? 'key' : 'delta', timestamp: i * 33_333, byteLength: 3, copyTo: (d: Uint8Array) => d.set([1, 2, 3]) },
+    meta: i === 0 ? { decoderConfig: { codec: 'avc1.4D4034' } } : undefined,
+    encodeStartMs: 1_000 + i * 33,
+    encodeEndMs: 1_000 + i * 33 + latencyMs,
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('hands over the telemetry hello and the advertised endpoint', async () => {
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, hellos, urls } = reporting();
+    await p.start();
+    fake.push(encodeTelemetryHello(HELLO));
+    fake.push(encodeTelemetryEndpoint('https://telemetry.example/v1/ingest'));
+    await tick();
+    await tick();
+    expect(hellos).toEqual([HELLO]);
+    expect(urls).toEqual(['https://telemetry.example/v1/ingest']);
+    p.close(true);
+  });
+
+  it('reports CameraStats once a second: codec, median latency, rates, size and counters', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let clock = 0;
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, stats } = reporting(() => clock);
+    await p.start();
+    p.pushFrame(frame(1280, 720, 0) as unknown as VideoFrame);
+    await tick();
+    for (let i = 0; i < 30; i++) encoders[0].cb.onEncoded(output(i, i < 20 ? 40 : 12));
+    encoders[0].held = 2;
+    clock = 1_000;
+    vi.advanceTimersByTime(1_000);
+    expect(stats).toHaveLength(1);
+    expect(stats[0]).toEqual({
+      codec: encoders[0].config.codecPreferences[0],
+      encodeLatencyMs: 12, // the last ten frames, not the thirty
+      held: 2,
+      encodedFps: 30,
+      sentFps: 30,
+      width: 1280,
+      height: 720,
+      keyframes: 1,
+      swaps: 0,
+    });
+    // The next second counts only its own frames.
+    for (let i = 30; i < 45; i++) encoders[0].cb.onEncoded(output(i, 12));
+    clock = 2_000;
+    vi.advanceTimersByTime(1_000);
+    expect(stats[1]).toMatchObject({ encodedFps: 15, sentFps: 15, keyframes: 1 });
+    p.close(true);
+    vi.advanceTimersByTime(5_000);
+    expect(stats).toHaveLength(2); // nothing after close
+  });
+
+  it('leaves out the codec and the latency before there is an encoder', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let clock = 0;
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, stats } = reporting(() => clock);
+    await p.start();
+    clock = 1_000;
+    vi.advanceTimersByTime(1_000);
+    expect(stats[0]).toEqual({ held: 0, encodedFps: 0, sentFps: 0, width: 0, height: 0, keyframes: 0, swaps: 0 });
+    p.close(true);
+  });
+
+  it('names a codec swap by families when the replacement is configured, and counts it', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const fake = fakeWT();
+    connectWebTransport.mockResolvedValue(fake.wt);
+    const { p, swaps, stats } = reporting(() => 0);
+    await p.start();
+    p.pushFrame(frame(1280, 720, 0) as unknown as VideoFrame);
+    await tick();
+    encoders[0].held = 7;
+    p.pushFrame(frame(1280, 720, 33_334) as unknown as VideoFrame);
+    expect(swaps).toEqual([]); // the replacement is not known yet
+    p.pushFrame(frame(1280, 720, 66_667) as unknown as VideoFrame);
+    await tick();
+    expect(swaps).toEqual([['avc1', 'vp09']]);
+    vi.advanceTimersByTime(1_000);
+    expect(stats[0]).toMatchObject({ swaps: 1, codec: encoders[1].config.codecPreferences[0] });
+    // A new size is not a swap.
+    p.pushFrame(frame(640, 480, 100_000) as unknown as VideoFrame);
+    await tick();
+    expect(swaps).toHaveLength(1);
+    p.close(true);
   });
 });

@@ -61,7 +61,12 @@ type Row struct {
 	// the session, authenticated by its token; absent for a session the home
 	// fleet served. The PoP's name comes from home's PoP observations
 	// (docs/78 D7), never from the client.
-	Issuer     string `json:"issuer,omitempty"`
+	Issuer string `json:"issuer,omitempty"`
+	// Media (R93, docs/97 D5) is what the session carried: "call" for a call
+	// session, "camera" for a camera publisher or a face. Absent on every
+	// stream session and on every older row, and a reader must treat both the
+	// same: as a stream.
+	Media      string `json:"media,omitempty"`
 	Role       string `json:"role"`
 	AppVersion string `json:"appVersion,omitempty"`
 	Browser    string `json:"browser,omitempty"`
@@ -128,6 +133,12 @@ type Row struct {
 	// session that reported no memory.
 	Memory *Memory `json:"memory,omitempty"`
 
+	// --- Voice (R93, docs/97 §5.3) ---
+	// A call session's voice over the whole session: its per-sample deltas
+	// summed. Absent for every other role and for a call session that
+	// reported no voice field at all.
+	Voice *Voice `json:"voice,omitempty"`
+
 	// --- Verdict (TM6) ---
 	// diagnose()'s ranked output at session end. Storing it is what makes
 	// "has this got better since the R15 fix?" a single query over rollups
@@ -191,6 +202,9 @@ var viewerSeries = []string{
 	"stripeLargeChunks",
 	// R87 (docs/91 SG3): the deep-buffer stripe width over the session.
 	"dvrStripeWidth", "dvrLiveRateBps", "dvrGoodputBps",
+	// R93 (docs/97 §5.4): a face's decoded rate and its time to first
+	// picture. Only a face reports either, so a stream row never has them.
+	"decodedFps", "firstFrameMs",
 }
 
 var broadcasterSeries = []string{
@@ -211,11 +225,25 @@ var broadcasterSeries = []string{
 	"memCaptureBytes", "memEncodeBytes", "memSendBytes", "memPreviewBytes", "memTelemetryBytes",
 	// docs/83 WG11: the WHIP gateway's reorder window and what it needed.
 	"whipRttMs", "whipWindowMs", "whipRetransmitMaxMs", "whipGopMs",
+	// R93 (docs/97 §5.4): a call camera's encode side.
+	"encodedFps", "encodeLatencyMs", "held",
 }
+
+// participantSeries are a call session's gauges (R93, docs/97 §5.3). Its
+// per-sample voice deltas are not here: a percentile of a delta says nothing,
+// and their sums are the row's Voice.
+var participantSeries = []string{
+	"speakers", "bufferedMsMax", "targetMsMax", "facesShown", "facesLive", "streamsShown",
+}
+
+// participantConfig is what a call session WAS: its voice state at the end.
+var participantConfig = []string{"voice"}
 
 var viewerCounters = []string{
 	"framesAssembled", "framesDroppedIncomplete", "framesDroppedLate",
 	"reorderGapResyncs", "reorderKeyframeWaitDrops", "framesDiscardedAwaitingKey",
+	// R93 (docs/97 §5.4): a face's decoded and dropped frames.
+	"framesDecoded", "droppedFrames",
 	// R29 (docs/34 §7.3): what parity bought this viewer, and what the
 	// allowance absorbed.
 	"parityChunksReceived", "framesRecoveredByParity", "parityRecoveryFailures",
@@ -277,6 +305,8 @@ var broadcasterCounters = []string{
 	"whipPacketsExpected", "whipPacketsLost", "whipBytesReceived", "whipNacksSent",
 	"whipRetransmitsRecovered", "whipRetransmitsLate",
 	"whipFramesWindowDropped", "whipFramesIdrWaitDropped", "whipFramesBackpressureDropped",
+	// R93 (docs/97 §5.4): a call camera's codec swaps so far.
+	"swaps",
 	// Recorded for a broadcaster too, but for the opposite purpose: here it
 	// EXPLAINS a real collapse rather than excusing one. A hidden broadcaster
 	// tab is throttled by the browser, so it genuinely sends fewer frames and
@@ -324,28 +354,34 @@ var broadcasterConfig = []string{
 // lists. The returned slices are copies: a caller must not be able to reach in
 // and change what the rollup summarizes.
 func CounterFields(role string) []string {
-	if role == "broadcaster" {
-		return append([]string(nil), broadcasterCounters...)
-	}
-	return append([]string(nil), viewerCounters...)
+	_, counters, _ := fieldsFor(role)
+	return append([]string(nil), counters...)
 }
 
 // SeriesFields returns the gauge series a rollup summarizes for a role.
 func SeriesFields(role string) []string {
-	if role == "broadcaster" {
-		return append([]string(nil), broadcasterSeries...)
+	series, _, _ := fieldsFor(role)
+	return append([]string(nil), series...)
+}
+
+// fieldsFor is the one place a role picks its lists. Anything that is not a
+// broadcaster or a participant reads as a viewer, as it always has.
+func fieldsFor(role string) (series, counters, config []string) {
+	switch role {
+	case "broadcaster":
+		return broadcasterSeries, broadcasterCounters, broadcasterConfig
+	case "participant":
+		return participantSeries, nil, participantConfig
 	}
-	return append([]string(nil), viewerSeries...)
+	return viewerSeries, viewerCounters, viewerConfig
 }
 
 // ConfigFields returns the fields that describe what a session WAS rather than
 // how it went. The history browser filters on these, so it needs the same list
 // the rollup projects.
 func ConfigFields(role string) []string {
-	if role == "broadcaster" {
-		return append([]string(nil), broadcasterConfig...)
-	}
-	return append([]string(nil), viewerConfig...)
+	_, _, config := fieldsFor(role)
+	return append([]string(nil), config...)
 }
 
 // Input is one session's stored timeline, as the finalizer hands it over.
@@ -355,6 +391,7 @@ type Input struct {
 	RoomKey      string
 	ChainID      string
 	Issuer       string
+	Media        string
 	Role         string
 	AppVersion   string
 	Browser      string
@@ -393,6 +430,7 @@ func Compute(in Input) Row {
 		RoomKey:         in.RoomKey,
 		ChainID:         in.ChainID,
 		Issuer:          in.Issuer,
+		Media:           in.Media,
 		Role:            in.Role,
 		AppVersion:      in.AppVersion,
 		Browser:         in.Browser,
@@ -411,15 +449,12 @@ func Compute(in Input) Row {
 		r.DurationMs = in.EndedAtMs - in.StartedAtMs
 	}
 
-	seriesNames, counterNames, configNames := viewerSeries, viewerCounters, viewerConfig
-	if in.Role == "broadcaster" {
-		seriesNames, counterNames, configNames = broadcasterSeries, broadcasterCounters, broadcasterConfig
-	}
+	seriesNames, counterNames, configNames := fieldsFor(in.Role)
 
 	r.Series = map[string]*Stat{}
 	for _, name := range seriesNames {
 		var values []float64
-		if in.Role != "broadcaster" && presentationSeries[name] {
+		if in.Role == "viewer" && presentationSeries[name] {
 			values = collectVisible(in.Samples, name)
 		} else {
 			values = collect(in.Samples, name)
@@ -468,9 +503,16 @@ func Compute(in Input) Row {
 		{"targetWidth", "targetHeight"}, // browser broadcaster (D17)
 		{"Width", "Height"},             // native engine's fixed rung
 		{"frameWidth", "frameHeight"},   // viewer, decoded
+		{"width", "height"},             // a call camera (docs/97 §5.4)
 	} {
 		w, okW := lastValue(in.Samples, dims[0])
 		h, okH := lastValue(in.Samples, dims[1])
+		if dims[0] == "width" {
+			// A call camera reports 0x0 between encoders (docs/97 §5.4):
+			// the resolution is the last one it actually encoded at.
+			w, okW = lastPositive(in.Samples, dims[0])
+			h, okH = lastPositive(in.Samples, dims[1])
+		}
 		if okW && okH {
 			r.Config["resolution"] = formatDims(w, h)
 			break
@@ -496,12 +538,20 @@ func Compute(in Input) Row {
 			break
 		}
 	}
+	// R93 (docs/97 D6): a call camera's swaps, named, so a stored row says
+	// which families it went through after the raw window is gone.
+	if in.Media == "camera" && in.Role == "broadcaster" {
+		if swaps := CodecSwaps(in.Events); len(swaps) > 0 {
+			r.Config[CodecSwapsConfig] = strings.Join(swaps, ", ")
+		}
+	}
 	if len(r.Config) == 0 {
 		r.Config = nil
 	}
 
 	r.Stalls, r.TotalStallMs, r.LongestStallMs = stalls(in.Samples)
 	r.Memory = computeMemory(in)
+	r.Voice = computeVoice(in)
 
 	// Episodes (D16). Absent rather than zeroed when the window cannot support
 	// the judgement — the same rule the Stat pointers follow.
@@ -560,6 +610,15 @@ func collectVisible(samples []Sample, field string) []float64 {
 func lastValue(samples []Sample, field string) (float64, bool) {
 	for i := len(samples) - 1; i >= 0; i-- {
 		if v, ok := schema.Number(samples[i].Stats, field); ok {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+func lastPositive(samples []Sample, field string) (float64, bool) {
+	for i := len(samples) - 1; i >= 0; i-- {
+		if v, ok := schema.Number(samples[i].Stats, field); ok && v > 0 {
 			return v, true
 		}
 	}

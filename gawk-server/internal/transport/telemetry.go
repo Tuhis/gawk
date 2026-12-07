@@ -14,6 +14,7 @@ import (
 	"github.com/quic-go/webtransport-go"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
+	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -88,6 +89,30 @@ func (s *Server) sendTelemetryHello(sess *webtransport.Session, broadcastID stri
 		return
 	}
 	s.telemetryHelloSent(broadcastID, role)
+}
+
+// callTelemetry is the room registry's minting hook for a call session's
+// identity (R93, docs/97 D8–D10): a token of role participant over the room
+// key, the fleet's report interval and its advertised ingest URL. Nil when
+// this relay holds no telemetry key — a PoP never does (docs/78 D1), and a
+// participant whose room stream a PoP proxies is served by home's registry
+// anyway. The token is never logged.
+func (s *Server) callTelemetry() roomsrv.CallTelemetryFunc {
+	if !s.telemetryEnabled() {
+		return nil
+	}
+	key, interval, url := s.cfg.TelemetryKey, s.telemetryReportIntervalMs(), s.cfg.TelemetryAdvertiseURL
+	return func(roomKey []byte) (wire.TelemetryHello, string, bool) {
+		if len(roomKey) != wire.RoomKeySize {
+			return wire.TelemetryHello{}, "", false
+		}
+		token, err := wire.MintTelemetrySessionToken(key, roomKey, wire.TelemetryRoleParticipant, time.Now())
+		if err != nil {
+			s.log.Warn("call telemetry hello skipped: token mint failed", "err", err)
+			return wire.TelemetryHello{}, "", false
+		}
+		return wire.TelemetryHello{Enabled: true, ReportIntervalMs: interval, Token: token, BroadcastKey: roomKey}, url, true
+	}
 }
 
 // sendTelemetryEndpoint advertises the fleet's ingest URL (docs/40 §4.10) on

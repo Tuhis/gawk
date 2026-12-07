@@ -16,6 +16,7 @@ import {
   ROOM_COMMAND_CAMERA_WATCH,
   ROOM_COMMAND_VOICE_JOIN,
   ROOM_EVENT_COMMAND_REJECTED,
+  type TelemetryHelloMessage,
 } from '../../transport/wire';
 import { voicePlaybackSupported } from './voice/voicePlayback';
 import { roomCamerasSupported } from './camera/cameraSupport';
@@ -79,6 +80,13 @@ export interface RoomVoiceEvents {
   onRejected: (reason: number, message: string) => void;
 }
 
+// R93 (docs/97 D8, D9): where the room session hands its telemetry hello, the
+// call session's identity (useCallTelemetry.ts). The token is a bearer
+// credential: it goes from here to a collector, never into the room store.
+export interface RoomTelemetryEvents {
+  onHello: (hello: TelemetryHelloMessage, url: string) => void;
+}
+
 export interface UseRoomSessionArgs {
   target: RoomTarget | null; // null ⇒ no session (e.g. waiting for a nickname)
   nickname: string;
@@ -90,6 +98,7 @@ export interface UseRoomSessionArgs {
   dialNonce?: number;
   voiceEvents?: RoomVoiceEvents | null;
   cameraEvents?: RoomCameraEvents | null;
+  telemetryEvents?: RoomTelemetryEvents | null;
 }
 
 export function useRoomSession({
@@ -100,6 +109,7 @@ export function useRoomSession({
   dialNonce = 0,
   voiceEvents = null,
   cameraEvents = null,
+  telemetryEvents = null,
 }: UseRoomSessionArgs): RoomCommands {
   // Same subscription discipline as useViewerConnection: a server change is
   // a deliberate re-dial, and the room's tiles re-dial with it.
@@ -116,6 +126,8 @@ export function useRoomSession({
   voiceEventsRef.current = voiceEvents;
   const cameraEventsRef = useRef(cameraEvents);
   cameraEventsRef.current = cameraEvents;
+  const telemetryEventsRef = useRef(telemetryEvents);
+  telemetryEventsRef.current = telemetryEvents;
 
   // A stable identity for the target so a re-created object with the same
   // content does not re-dial.
@@ -176,6 +188,7 @@ export function useRoomSession({
           onVoiceTicket: (url, ticket) => voiceEventsRef.current?.onTicket(url, ticket),
           onCameraTicket: (nonce, ticket) => cameraEventsRef.current?.onTicket(nonce, ticket),
           onCameraViewTicket: (ttl, ticket) => cameraEventsRef.current?.onViewTicket(ttl, ticket),
+          onTelemetryHello: (hello, url) => telemetryEventsRef.current?.onHello(hello, url),
           onReconnecting: (info) => {
             log.info('room reconnecting:', info.reason);
             useRoomStore

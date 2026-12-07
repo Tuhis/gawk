@@ -54,6 +54,7 @@
 import { log } from '../../../lib/logger';
 import type { AudioBufferProfile, AudioChunk } from '../../../transport/audio-buffer';
 import type { VoiceFrameHeader } from '../../../transport/wire';
+import type { PlayoutSpeakerStats } from './voicePlayout';
 import { AudioSink, type AudioOutput } from '../../viewer/audioSink';
 import { SpeakingTracker } from './speaking';
 import { VOICE_SAMPLE_RATE, VOICE_SEQ_UNIT_US } from './voiceCapture';
@@ -125,6 +126,10 @@ export interface VoicePlaybackLike {
   stopSelf(): void;
   setSpeakerVolume(session: number, volume: number): void;
   dispose(): void;
+  // The playout's per-speaker counters (docs/94 D12), where the path keeps
+  // them: the worklet does, the WebCodecs fallback does not. The call
+  // session's telemetry reads them (docs/97 D8).
+  stats?(): PlayoutSpeakerStats[];
 }
 
 // The self speaker's key; Mumble sessions are unsigned.

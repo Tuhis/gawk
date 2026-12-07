@@ -110,6 +110,7 @@ feature set exists).
 | R90 | [Room voice playout that conceals](#r90--room-voice-playout-that-conceals) | 🔧 **implemented 2026-11-28** (VO0–VO4; owner decision OD1 the same day), open: VO5, the owner's pass by ear — one speaker whose packets arrive in clumps (40–90 ms late, peaks of 160, no loss) broke up in the browser and not in the Mumble app. Voice now plays through an AudioWorklet that buffers Opus packets per speaker, decodes each with libopus (a second wasm built from pinned source, `gawk-app/opus/`) when its turn comes, conceals late and lost packets with Opus PLC, learns each speaker's recurring lateness and takes delay back out a pitch period at a time. The WebCodecs path stays as the fallback, with more headroom, pauses kept and declicked dropouts. Measured on the captured timings: 4 cuts in 99 s become none, with 4 concealments of 10–40 ms at about the same delay ([docs/94](docs/94-voice-playout.md)) |
 | R91 | [Calls: a room with cameras is a call](#r91--calls-a-room-with-cameras-is-a-call) | 🔧 **designed 2026-12-06** with the owner on a design canvas (owner decisions OD1–OD13, 2026-12-05/06); **CL0 ran 2026-12-06** on real murmur 1.5.939 and 1.6.1001: a tokenless Mumble client can enter and listen to a fresh temporary channel, the channel's creator holds Write on it and can lock it, and someone who got in or started listening first keeps hearing until the channel is removed. **CL1 to CL8 built 2026-12-06** and checked in headless Chromium against a real relay, bridge and murmur 1.6.1001; open: CL9 (the lobby), CL10 (the e2e script and the revision notes in docs/44 and docs/93) and the owner's pass — a "Start a call →" link on the start page mints a room with cameras and voice and no broadcast (`-room-calls`, default off), joining it joins voice listening and the browser asks for the microphone only at Unmute, the other people's faces fill the stage edge to edge with you as a circle in the corner, nothing resizes when someone speaks, the call bar gains Leave and a Share screen split, and the bridge locks a call's Mumble channel and reads the lock back before the app says only the call can hear you ([docs/95](docs/95-calls.md)) |
 | R92 | [Room chat](#r92--room-chat) | 🔧 designed 2026-12-06, not started (CH0–CH8; owner decisions OD-A to OD-G open, each with a recommendation) — plain text to everyone in a room, in the People panel's reserved chat slot: one room command and two out-of-sequence room events in the range R42 reserved (0x40, 0x41), behind a relay switch (`-room-chat`, default off) and sent only to clients that ask for the capability, so released web bundles and the native apps see nothing. Messages live in the home pod's memory only, with a short bounded history for late joiners that is dropped when the room empties; per-person and per-room rate limits; a participant that falls behind loses chat, not its place in the room. Not end-to-end encrypted, and no message text in logs, events, webhooks, `/statusz` or telemetry. Not bridged to Mumble text. CH0 measures the fan-out on a real relay before the limits are fixed ([docs/96](docs/96-room-chat.md)) |
+| R93 | [Calls in telemetry, asked first](#r93--calls-in-telemetry-asked-first) | 🔧 **designed and built 2026-12-07** (CT1–CT5; owner decisions OD1–OD5 recommended and built as recommended, open for the owner's pass), open: CT6's e2e step and the owner's pass — calls reported nothing: the relay already sent camera and face sessions a telemetry hello and the app dropped it, voice has no telemetry, and the week before held 217 viewer and 31 broadcaster sessions and no camera, face or voice one. Now a call asks first: the lobby and a new start card at `#/call` carry a quiet, ticked-by-default, remembered "Send anonymous diagnostics" box, and unticking it means no telemetry request from the page while in the call, stream tiles included; rooms without cameras keep always-on collection. Ticked, the camera and each face report (`media: camera`) and each participant gets a call session of its own (new role `participant`, keyed by the room key, its hello a new out-of-sequence room event 0x70) carrying voice concealment, stalls and delay from the voice playout. gawk-telemetry lists calls (`#/calls`, `/v1/history/calls`, MCP `list_calls`), shows a call by participant, and diagnoses voice concealment, camera codec swaps and slow faces ([docs/97](docs/97-call-telemetry.md)) |
 
 ---
 
@@ -6111,6 +6112,34 @@ relay, runs first and fixes the limits. Open owner decisions: docs/96
 moderation, links, one switch or per room, a preview over the stage).
 Not in this pass: chat in the native apps, Mumble text, removing a
 person, system lines (docs/96 §7).
+
+---
+
+## R93 — Calls in telemetry, asked first
+
+**Goal**: when a call goes wrong, the people who agreed to it can be
+diagnosed like a stream's viewers; nobody in a call reports without being
+asked.
+
+**Why**: calls (R89, R91) sent no telemetry at all, and a call is more
+personal than a stream. The owner asked for a checkbox before a call is
+started or joined.
+
+**Design**: [docs/97](docs/97-call-telemetry.md), with the design canvas
+linked from its header. One remembered box in the lobby and on a new start
+card; a closed gate means the room view's collectors never begin. The
+camera and faces use the hellos the relay already sends; each participant
+gets a call session keyed by the room key for voice and the call's own
+state, through a new room event and telemetry role. The service stores a
+`media` tag, lists calls, groups a call by participant and adds three
+rules.
+
+**Acceptance**: docs/97 §1 (milestone) and §9 (per chunk).
+
+**Status**: 🔧 designed and built 2026-12-07 (CT1–CT5). Open: CT6's e2e
+step and the owner's pass; OD1–OD5 were built as recommended. Not in this
+pass: a mid-call switch, screen shares started from a call, the native
+apps (docs/97 §6).
 
 ---
 
