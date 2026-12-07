@@ -34,9 +34,12 @@ images, and a **[self-hosting guide](docs/self-hosting.md)**.
 - **Join by code** — no accounts, no installs for broadcasters or viewers
 - **Scales horizontally** — a self-federating relay fleet carries hundreds
   of broadcasts and ~1,000 viewers on a single hot broadcast
-- **Native broadcasters** for Linux, Windows and macOS with true hardware
+- **Native broadcasters** for Linux, Windows, macOS and iOS with true hardware
   encode (the browser cannot hardware-encode on Linux — [why](docs/19-linux-native-broadcaster.md))
 - **System and per-application audio**, Opus, synchronized off a shared clock
+- **Rooms** — several streams watched side by side, with optional voice
+  through your own Mumble server and optional cameras
+- **OBS ingest** — an optional WHIP gateway ([setup](docs/obs-setup.md))
 - **Resilience** — reliable carrier streams (the default uplink of the
   native and Chromium broadcasters, and a viewer's choice), a relay-side DVR buffer, and
   forward parity for lossy viewer links
