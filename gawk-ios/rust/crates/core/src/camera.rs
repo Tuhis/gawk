@@ -195,6 +195,8 @@ impl CameraCtl {
 
     fn fail(&mut self, reason: &str, acts: &mut Vec<Act>) {
         self.close_publisher();
+        // The caller sets it again when this failure is the relay's 4000.
+        self.relay_ended = false;
         self.st = St::Failed;
         self.set(CameraPhase::Failed, reason, acts);
     }
@@ -653,6 +655,34 @@ mod tests {
         let acts = c.on_room(&room(), true, now);
         assert!(asks_for_a_ticket(&acts), "started again: {acts:?}");
         assert!(matches!(c.status.phase, CameraPhase::Starting));
+    }
+
+    /// PR #947 round 3: the flag means "the last failure was the relay's
+    /// 4000". A later refusal of another kind (the room no longer lets you
+    /// attach) clears it, so a new session doesn't retry a forbidden camera.
+    #[test]
+    fn a_later_refusal_clears_the_4000_restart() {
+        let now = Instant::now();
+        let mut c = ctl();
+        c.want(true, Some(&room()), now);
+        let ended = gawk_engine::resume::close_code_message(wire::CLOSE_CODE_BROADCAST_ENDED);
+        let attempt = c.attempt_id;
+        c.on_msg(
+            CamMsg::Event(
+                attempt,
+                EngineEvent::Ended {
+                    error: Some(ended.to_owned()),
+                },
+            ),
+            now,
+        );
+        let forbidden = RoomSummary {
+            attach_ok: false,
+            ..room()
+        };
+        c.want(true, Some(&forbidden), now);
+        assert!(matches!(c.status.phase, CameraPhase::Failed));
+        assert!(!asks_for_a_ticket(&c.on_room(&room(), true, now)));
     }
 
     /// The same 4000 with no new session after it (the relay ended the

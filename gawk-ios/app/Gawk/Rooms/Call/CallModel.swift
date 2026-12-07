@@ -75,6 +75,12 @@ final class CallModel {
     var volumeFor: CallPerson?
     /// Hold to talk is held: the chrome stays up until it is let go.
     private(set) var talkHeld = false
+    /// The camera in use: the self view mirrors only the front one (D11).
+    /// Kept here, on the main actor, so the view observes a switch.
+    private(set) var cameraPosition: AVCaptureDevice.Position = .front
+    /// Volumes by Mumble name (D14), as stored; observed so a row's label
+    /// follows its slider.
+    private var volumes: [String: Double] = [:]
     /// docs/95 D8: All screens or One big, remembered.
     var screens: ScreensChoice {
         didSet { defaults.set(screens.rawValue, forKey: "gawk.call.screens") }
@@ -109,9 +115,11 @@ final class CallModel {
     @ObservationIgnored private var viewTicket: String?
     /// The faces on screen, kept for when the ticket they wait on arrives.
     @ObservationIgnored private var wantedFaces: Set<String> = []
-    /// The voice roster last seen, and the gain each session was last given
-    /// (docs/98 D14: volumes persist per Mumble name; the core's playout
-    /// starts every voice session at 1).
+    /// The voice roster last seen, and the gain last sent for each session
+    /// in it. The core keeps one playout, and its gains, for the watcher's
+    /// life; a session not in this map has an unknown gain, so it is sent,
+    /// and a session that leaves the roster is forgotten, because Mumble
+    /// gives its ID to the next person (docs/98 D14).
     @ObservationIgnored private var voiceMembers: [VoiceMember] = []
     @ObservationIgnored private var gainsApplied: [UInt32: Double] = [:]
     /// Where a gain goes; the watcher unless a test listens.
@@ -222,6 +230,7 @@ final class CallModel {
         audio = next
         applyMode()
         watcher.voiceLeave()
+        setTalking(false)
         watcher.voiceJoin(listenOnly: false)
         startPolling()
         micRemembered = true
@@ -264,6 +273,7 @@ final class CallModel {
             return
         }
         applyMode()
+        setTalking(false)
         watcher.voiceJoin(listenOnly: listenOnly)
         startPolling()
         if withCamera { await setCamera(true) }
@@ -290,12 +300,25 @@ final class CallModel {
     }
 
     func volume(of name: String) -> Double {
-        defaults.object(forKey: "gawk.voice.volume.\(name)") as? Double ?? 1
+        volumes[name] ?? defaults.object(forKey: "gawk.voice.volume.\(name)") as? Double ?? 1
+    }
+
+    /// Someone's volume, by their Mumble name when they are in voice: the
+    /// room nickname can change after joining, the Mumble name doesn't.
+    func volume(session: UInt32?, name: String) -> Double {
+        volume(of: mumbleName(session: session, fallback: name))
+    }
+
+    private func mumbleName(session: UInt32?, fallback: String) -> String {
+        guard let session else { return fallback }
+        return voiceMembers.first { $0.session == session }?.name ?? fallback
     }
 
     /// A person's volume, 0–2, kept per Mumble name (the web's rule).
     func setVolume(_ gain: Double, session: UInt32, name: String) {
-        defaults.set(gain, forKey: "gawk.voice.volume.\(name)")
+        let key = mumbleName(session: session, fallback: name)
+        defaults.set(gain, forKey: "gawk.voice.volume.\(key)")
+        volumes[key] = gain
         gainsApplied[session] = gain
         send(gain: gain, to: session)
     }
@@ -308,14 +331,14 @@ final class CallModel {
         }
     }
 
-    /// Gives each person in voice the volume remembered for their name,
-    /// once per voice session of ours and theirs.
+    /// Gives each person in voice the volume remembered for their name.
     private func applyVolumes() {
+        let present = Set(voiceMembers.map(\.session))
+        gainsApplied = gainsApplied.filter { present.contains($0.key) }
         guard voice.phase == .connected else { return }
         for m in voiceMembers where m.session != voice.session {
             let gain = volume(of: m.name)
-            let had = gainsApplied[m.session] ?? 1
-            guard gain != had else { continue }
+            guard gainsApplied[m.session] != gain else { continue }
             gainsApplied[m.session] = gain
             send(gain: gain, to: m.session)
         }
@@ -340,6 +363,10 @@ final class CallModel {
     }
 
     private func stopAudio() {
+        // A Hold to talk press whose view went away (voice failed, Leave
+        // with another finger) never says it ended: let it go here, or the
+        // next join transmits from its first block.
+        setTalking(false)
         poll?.cancel()
         poll = nil
         speaking = []
@@ -355,10 +382,6 @@ final class CallModel {
             rejoining = false
         }
         let was = inVoice
-        if status.session != voice.session || (status.phase == .connected) != (voice.phase == .connected) {
-            // A new voice session of ours: its playout starts every gain at 1.
-            gainsApplied = [:]
-        }
         voice = status
         applyVolumes()
         if was && !inVoice { stopAudio() }
@@ -378,7 +401,7 @@ final class CallModel {
                 return
             }
             if capture == nil { capture = CameraCapture(watcher: watcher) }
-            capture?.start()
+            capture?.start(position: cameraPosition)
             watcher.cameraSetOn(on: true)
         } else {
             watcher.cameraSetOn(on: false)
@@ -386,7 +409,10 @@ final class CallModel {
         }
     }
 
-    func switchCamera() { capture?.switchCamera() }
+    func switchCamera() {
+        cameraPosition = cameraPosition == .front ? .back : .front
+        capture?.switchCamera(to: cameraPosition)
+    }
 
     func cameraChanged(_ status: CameraStatus) {
         camera = status

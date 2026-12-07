@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 
 @testable import Gawk
@@ -96,26 +97,52 @@ final class CallModelTests: XCTestCase {
         XCTAssertTrue(m.call.autoJoined, "voice joined again on the new session")
     }
 
-    /// PR #947 round 2 (docs/98 D14): a volume remembered for a name reaches
-    /// the playout for that person's session, and again for each new voice
-    /// session of ours (an Unmute's rejoin), whose playout starts at 1.
-    func testRememberedVolumesReachEachVoiceSession() {
+    /// PR #947 rounds 2 and 3 (docs/98 D14): a volume remembered for a
+    /// Mumble name reaches the playout for that person's session. The core
+    /// keeps its gains for the watcher's life, so a session it has not been
+    /// told about gets its gain sent even at 1, and a session that left is
+    /// forgotten: Mumble hands its ID to the next person, who must not keep
+    /// the last one's 50 %. The slider stores under the Mumble name, not
+    /// the room nickname, which can change.
+    func testRememberedVolumesFollowTheMumbleSession() {
         let name = "VolumeTest-\(UUID().uuidString)"
         UserDefaults.standard.set(0.5, forKey: "gawk.voice.volume.\(name)")
         defer { UserDefaults.standard.removeObject(forKey: "gawk.voice.volume.\(name)") }
         let c = CallModel()
-        var applied: [(UInt32, Float)] = []
-        c.applyGain = { applied.append(($0, $1)) }
-        let room = callRoom(voice: [member(5, name), member(6, "someone-at-full-volume"), member(3, "me")])
-        c.roomChanged(room)
-        XCTAssertTrue(applied.isEmpty, "not in voice yet")
+        var applied: [UInt32: Float] = [:]
+        var sends = 0
+        c.applyGain = { applied[$0] = $1; sends += 1 }
+        c.roomChanged(callRoom(voice: [member(5, name)]))
+        XCTAssertEqual(sends, 0, "not in voice yet")
         c.voiceChanged(status(.connected, session: 3))
-        XCTAssertEqual(applied.map(\.0), [5])
-        XCTAssertEqual(applied.first?.1, 0.5)
-        c.roomChanged(room)
-        XCTAssertEqual(applied.count, 1, "once per session")
+        XCTAssertEqual(applied, [5: 0.5])
+        c.roomChanged(callRoom(voice: [member(5, name)]))
         c.voiceChanged(status(.connected, session: 4))
-        XCTAssertEqual(applied.map(\.0), [5, 5], "a new voice session of ours gets it again")
+        XCTAssertEqual(sends, 1, "the core still has it: once is enough")
+
+        // They leave; someone else gets session 5.
+        let other = "VolumeOther-\(UUID().uuidString)"
+        c.roomChanged(callRoom(voice: []))
+        c.roomChanged(callRoom(voice: [member(5, other)]))
+        XCTAssertEqual(applied[5], 1, "the newcomer on a reused ID plays at full volume")
+
+        // The slider stores under the Mumble name of the session.
+        c.setVolume(0.25, session: 5, name: "Room nickname")
+        defer { UserDefaults.standard.removeObject(forKey: "gawk.voice.volume.\(other)") }
+        XCTAssertEqual(c.volume(of: other), 0.25)
+        XCTAssertEqual(c.volume(session: 5, name: "Room nickname"), 0.25)
+        XCTAssertNil(UserDefaults.standard.object(forKey: "gawk.voice.volume.Room nickname"))
+    }
+
+    /// PR #947 round 3: the self view mirrors only the front camera, and
+    /// the model, which the view observes, knows which one is in use.
+    func testSwitchCameraFlipsTheObservedPosition() {
+        let c = CallModel()
+        XCTAssertEqual(c.cameraPosition, .front)
+        c.switchCamera()
+        XCTAssertEqual(c.cameraPosition, .back)
+        c.switchCamera()
+        XCTAssertEqual(c.cameraPosition, .front)
     }
 }
 

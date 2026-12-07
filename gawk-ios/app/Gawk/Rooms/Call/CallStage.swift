@@ -525,7 +525,7 @@ struct FaceVolumeSheet: View {
             }
         }
         .padding(22)
-        .onAppear { gain = call.volume(of: person.name) }
+        .onAppear { gain = call.volume(session: person.session, name: person.name) }
         .presentationDetents([.height(170)])
         .accessibilityIdentifier("call.volume")
     }

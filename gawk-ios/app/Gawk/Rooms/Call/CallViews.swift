@@ -397,7 +397,7 @@ struct FaceView: View {
     @ViewBuilder private var picture: some View {
         if person.isYou, call.cameraOn, let capture = call.capture {
             PlayerView(layer: capture.previewLayer)
-                .scaleEffect(x: call.mirror && capture.position == .front ? -1 : 1, y: 1)
+                .scaleEffect(x: call.mirror && call.cameraPosition == .front ? -1 : 1, y: 1)
         } else if let cam = person.camera, let engine = call.faceEngines[cam], call.faceStates[cam] == .live {
             PlayerView(layer: engine.displayLayer)
         } else {

@@ -237,10 +237,10 @@ struct PeopleSheet: View {
                                 Image(systemName: "mic.slash.fill").foregroundStyle(Theme.muted)
                                     .accessibilityLabel("Muted")
                             }
-                            if let session = p.session, !p.isYou, call.volume(of: p.name) != 1 {
-                                Text("\(Int((call.volume(of: p.name) * 100).rounded()))%")
+                            if let session = p.session, !p.isYou, call.volume(session: p.session, name: p.name) != 1 {
+                                Text("\(Int((call.volume(session: p.session, name: p.name) * 100).rounded()))%")
                                     .font(.footnote.monospacedDigit())
-                                    .foregroundStyle(call.volume(of: p.name) > 1 ? Theme.warnText : Theme.muted)
+                                    .foregroundStyle(call.volume(session: p.session, name: p.name) > 1 ? Theme.warnText : Theme.muted)
                                     .id(session)
                             }
                         }
@@ -252,13 +252,13 @@ struct PeopleSheet: View {
                             Image(systemName: "speaker.fill").foregroundStyle(Theme.muted)
                             Slider(
                                 value: Binding(
-                                    get: { call.volume(of: p.name) },
+                                    get: { call.volume(session: p.session, name: p.name) },
                                     set: { call.setVolume($0, session: session, name: p.name) }),
                                 in: 0...2
                             )
-                            .tint(call.volume(of: p.name) > 1 ? Theme.warn : Theme.accent)
+                            .tint(call.volume(session: p.session, name: p.name) > 1 ? Theme.warn : Theme.accent)
                             .accessibilityLabel("Volume of \(p.name)")
-                            .accessibilityValue("\(Int((call.volume(of: p.name) * 100).rounded())) percent")
+                            .accessibilityValue("\(Int((call.volume(session: p.session, name: p.name) * 100).rounded())) percent")
                             Image(systemName: "speaker.wave.3.fill").foregroundStyle(Theme.muted)
                         }
                     }

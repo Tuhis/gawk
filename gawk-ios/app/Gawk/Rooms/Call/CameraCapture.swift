@@ -68,10 +68,15 @@ final class CameraCapture: NSObject, @unchecked Sendable, AVCaptureVideoDataOutp
             && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil
     }
 
-    func start() {
+    /// Starts the camera at `position`. A second start while running does
+    /// nothing: a quick double tap must not open a second session.
+    func start(position: AVCaptureDevice.Position) {
         queue.async { [self] in
+            guard session == nil else { return }
+            self.position = position
             #if DEBUG
             if Self.usesTestSource {
+                guard testTimer == nil else { return }
                 startTestSource()
                 return
             }
@@ -98,9 +103,9 @@ final class CameraCapture: NSObject, @unchecked Sendable, AVCaptureVideoDataOutp
     /// Front ⇄ back (docs/93 §4.6). The old camera stops first: a phone
     /// can't hold both. The broadcast and its roster entry stay; the core
     /// rebuilds the encoder from the first frame of the new size.
-    func switchCamera() {
+    func switchCamera(to next: AVCaptureDevice.Position) {
         queue.async { [self] in
-            position = position == .front ? .back : .front
+            position = next
             guard session != nil else { return }
             session?.stopRunning()
             session = nil
