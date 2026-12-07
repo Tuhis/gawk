@@ -4,7 +4,7 @@
 measured. Owner decisions OD1–OD16 (§2) were taken the same day in an
 interview. Two milestones, in order:
 
-- **R95 — `gawk-rust-core`** (chunks CX1–CX4): every Rust crate more than
+- **R95 — `gawk-rust-core`** (chunks CX0–CX4): every Rust crate more than
   one app uses moves into a new top-level Cargo workspace. It's a move, with
   no change to behaviour or to the wire, and it ships on its own before any
   Android code.
@@ -13,7 +13,7 @@ interview. Two milestones, in order:
   native broadcaster and a native viewer. Work runs **emulator first**
   (OD4): phase E builds and tests everything an emulator can run, and
   phase D starts once the owner has picked an acceptance device. Its first
-  step is **AN0**, a throwaway spike whose pre-registered verdict (§9.1)
+  step is **AN0**, a throwaway spike whose pre-registered verdict (§9.2)
   gates the device acceptance of the broadcast pipeline.
 
 Decisions marked *provisional* are confirmed or revised in §12 once AN0
@@ -60,7 +60,7 @@ has run. Status lives in [`ROADMAP.md`](../ROADMAP.md).
 | C3 | No behaviour change: the Windows, macOS and Linux desktop artifacts and the iOS app build, and the desktop and iOS suites pass unchanged. No wire change | CI |
 | C4 | Every consumer builds against the patched `wtransport` and `quinn-proto` | the engine's existing build guard (docs/38 F-14); CX1 |
 | C5 | A change under `gawk-rust-core/` can't merge with a releasing title unless each app it reaches releases, or the PR says which app it deliberately skips | CX3's coupling check, with tests |
-| C6 | Every workspace pins the same Rust toolchain | CX3's toolchain check |
+| C6 | Every workspace pins the same Rust toolchain | CX1's toolchain check |
 | C7 | No live reference to a moved path remains outside `docs/` and changelogs | CX4's path gate in CI |
 
 ### R96 milestone acceptance criteria
@@ -98,12 +98,12 @@ milestone, the device criteria decide whether R96 works.
 | OD4 | **No acceptance device yet: emulator first.** Phase E needs none. Phase D starts when the owner names one, and that device is written into §1 and §12 before AN0 runs. |
 | OD5 | **The shared workspace is a new top-level `gawk-rust-core/`.** |
 | OD6 | **Minimum Android 14 (API 34).** One MediaProjection model (per-session consent, typed foreground services, `MediaProjectionConfig`, `onCapturedContentResize`) and no older code paths. |
-| OD7 | **Distributed as sideloaded APKs** to the owner's devices. Play Store distribution is a later milestone (§5). No self-update. |
+| OD7 | **Distributed as sideloaded APKs** to the owner's devices. Play Store distribution is a later milestone (§6). No self-update. |
 | OD8 | **MediaCodec is driven from Rust through the NDK** (`AMediaCodec`), for encode and decode, next to `vt.rs`, `mft.rs` and `gst.rs`. |
 | OD9 | **`gawk-rust-core` holds every shared crate**: `wire`, `engine`, `capture`, `encode` and `audio` leave `gawk-broadcast-desktop`, and `viewer` and the platform-neutral client core leave `gawk-ios`. |
 | OD10 | **No microphone in v1.** App audio only, as on iOS (docs/67 OD8). |
 | OD11 | **Package `fi.ioio.gawk`, the `gawk://` scheme**, Origin `gawk://android`, telemetry kind `gawk-android`, metrics `app=android`. |
-| OD12 | **Android CI runs on the self-hosted Linux runners.** If those runners have no `/dev/kvm`, only the emulator job falls back to GitHub-hosted `ubuntu-latest` (D25). |
+| OD12 | **Android CI runs on the self-hosted Linux runners.** If those runners have no `/dev/kvm`, only the emulator job falls back to GitHub-hosted `ubuntu-latest` (D22). |
 | OD13 | **R95 is its own milestone, before R96**, with one document covering both. |
 | OD14 | **The viewer decodes VP8 and VP9 with MediaCodec only.** No libvpx on Android. |
 | OD15 | **Core changes release the apps through CI-enforced coupling** (D5), unless the pinned release-please can attribute a second path to a component, in which case that is used instead. |
@@ -125,7 +125,7 @@ milestone, the device criteria decide whether R96 works.
 | **libvpx on Android** | Android's compatibility definition requires VP8 and VP9 decoders on every device, and nobody has verified that `shiguredo_libvpx` cross-builds for the NDK (OD14). |
 | **`MediaSync`** for A/V sync | Little used, and its behaviour under a flush and a re-anchor is unknown. Releasing codec output buffers at a timestamp against an AAudio clock is the documented pattern, and we own every part of it (D16). |
 | **Microphone or camera broadcast** | OD10. Camera broadcasting is a different product (docs/67 OD1). |
-| **A Play Store build in v1** | It pulls store policy into this milestone (foreground-service justification, the privacy form, UGC report and block). §5. |
+| **A Play Store build in v1** | It pulls store policy into this milestone (foreground-service justification, the privacy form, UGC report and block). §6. |
 | **Debug-signed APKs only** | Android installs an update only when the signing key matches, so a key that arrives later forces every device to uninstall, losing settings and resume tokens (OD16). |
 | **QUIC connection migration** | Same reason as docs/67 D12: the UDP load balancer's conntrack keys on the 5-tuple (docs/22). |
 
@@ -182,13 +182,25 @@ was the alternative, and the owner placed the apps as separate components
 ### D3 — The client crate: the platform-neutral half of the iOS core
 
 `gawk-client` takes the modules of `gawk-ios/rust/crates/core` that compile
-on every host today: `servers`, `rooms`, `notices`, `localrelay` and
-`viewer` (the UniFFI viewer surface). They keep their `uniffi` derives.
+on every host today and depend on nothing else in `gawk-ios`: `servers`,
+`notices`, `localrelay` and `viewer` (the UniFFI viewer surface). They
+keep their `uniffi` derives.
 UniFFI's library mode generates bindings for every crate linked into the
 final library, so the iOS `core` crate links `gawk-client` and Swift sees
 the same types. `broadcast.rs` (the `Broadcaster` controller, gated to
 Apple today) and `identity.rs` stay in `gawk-ios` for R95. AN2 splits the
 controller along an encoder seam.
+
+**`rooms` stays in `gawk-ios` for R95**, with `call`, `camera`,
+`camera_stub` and `peek`. `rooms.rs` imports `gawk_voice` and the core's
+`call` and `camera` modules, and `camera.rs` imports `rooms` and
+`gawk_broadcast`. Moving it would make `gawk-rust-core` depend by path on
+`gawk-ios` crates, which is the coupling R95 exists to remove, or need a
+seam, which is a refactor and not a move (C3). AN2 does that split for
+Android: the watch-and-attach half of `rooms` (the room session, the grid
+and focus model, attach) moves to `gawk-client` behind a `RoomExtras`
+seam that iOS implements with its call and camera code, and Android
+leaves empty (§6). Swift doesn't change.
 
 - **The Swift-specific doc comments** ("as Swift sees it") are generalised
   to "as the app sees it". The code is unchanged.
@@ -355,7 +367,7 @@ as a host test, as `vt_policy` does.
 | Low latency | `KEY_LATENCY = 1` (or 0 where the encoder allows it), `KEY_PRIORITY = 0` (realtime), `KEY_OPERATING_RATE` = 60, no B-frames (`KEY_MAX_B_FRAMES = 0`), Baseline or Constrained High as the cascade finds |
 | Forced 500 ms GOP | `KEY_I_FRAME_INTERVAL = 0.5` (a float since API 25), **plus** an app-side timer that sends `PARAMETER_KEY_REQUEST_SYNC_FRAME` when 500 ms pass without an IDR, because vendor encoders treat the interval as a hint |
 | On-demand IDR | `PARAMETER_KEY_REQUEST_SYNC_FRAME` |
-| SPS/PPS before every IDR, Annex-B, empty extradata (docs/38 D9) | `KEY_PREPEND_HEADER_TO_SYNC_FRAMES = 1`. If the encoder ignores it, the backend prepends the stored `csd-0`/`csd-1` itself. The `codec-config` buffer is never sent alone |
+| SPS/PPS before every IDR, Annex-B, empty extradata (docs/38 D10) | `KEY_PREPEND_HEADER_TO_SYNC_FRAMES = 1`. If the encoder ignores it, the backend prepends the stored `csd-0`/`csd-1` itself. The `codec-config` buffer is never sent alone |
 | Rate control | CBR where `isBitrateModeSupported(CBR)`, else VBR at D11's mean, with peak = D11's peak. `PARAMETER_KEY_VIDEO_BITRATE` changes the rate live |
 | Trial gate before going live | A trial session built like the live one encodes synthetic frames before the code is shown. A cascade step that fails configure or emits nothing in 1 s is refused and the next tried |
 
@@ -433,14 +445,20 @@ device takes (V-2).
 | 4001–4003, transport loss | The engine's resume loop, unchanged |
 
 The broadcast's notification (required for the foreground service) shows
-the code and a **Stop** action, and opens the app when tapped. On API 34
-it can't be dismissed while the service runs.
+the code and a **Stop** action, and opens the app when tapped. On API 34+
+the user can swipe it away (only media-session, CallStyle and DPC
+notifications are exempt). That doesn't stop the service, and a
+`deleteIntent` re-posts it, so the code stays one pull-down away (D19).
 
 ### D15 — The viewer core: the shared one
 
 `gawk-viewer` and `gawk-client`'s viewer surface, as moved by R95, with
-one change in AN2: **libvpx becomes a cargo feature (`vpx`) that iOS turns
-on**. Android builds without it (OD14) and receives VP8 and VP9 frames
+one change in AN2: **libvpx becomes a cargo feature (`vpx`)**, on
+`gawk-viewer` and on `gawk-client`, which forwards it to `gawk-viewer/vpx`.
+`gawk-client`'s viewer surface uses libvpx directly (`VpxDecoder`, the
+`Video::Vpx` variant, the NV12 conversion and its tests), so those get
+`cfg(feature = "vpx")` too, and iOS turns the feature on through
+`gawk-client`. Android builds without it (OD14) and receives VP8 and VP9 frames
 compressed, as iOS receives H.264. For the decoder's config, the H.264
 helpers already give an `avcC` record or SPS/PPS lists. MediaCodec wants
 `csd-0`/`csd-1` (or in-band Annex-B), and AN2 adds that shape beside the
@@ -495,7 +513,7 @@ helpers already give an `avcC` record or SPS/PPS lists. MediaCodec wants
 | Selected server, room to attach, quality, playout preset, telemetry opt-in | Jetpack DataStore |
 | Per-server secrets (R37), R17 resume tokens | A file encrypted with an AES-GCM key in Android Keystore. The key requires no user authentication and no unlocked device, so a broadcast resumes behind a locked screen (iOS: `AfterFirstUnlock`). Not `EncryptedSharedPreferences`, which is deprecated |
 | Path changes, metered networks | `ConnectivityManager.NetworkCallback`: a change of the default network tells the engine to reconnect with its token. `NET_CAPABILITY_NOT_METERED` absent selects Cellular (D11) |
-| Links | An intent filter for `gawk://watch/<CODE>`, `gawk://room/<CODE>` and `relay=` (docs/67 D20, parsed by `gawk-client`). Verified `https://gawk.ioio.fi` App Links need `/.well-known/assetlinks.json` from `gawk-app`'s nginx, and belong with distribution (§5) |
+| Links | An intent filter for `gawk://watch/<CODE>`, `gawk://room/<CODE>` and `relay=` (docs/67 D20, parsed by `gawk-client`). Verified `https://gawk.ioio.fi` App Links need `/.well-known/assetlinks.json` from `gawk-app`'s nginx, and belong with distribution (§6) |
 
 R67's "open in the desktop app" offer stays off on Android (docs/69 G3).
 Offering the Android app from `gawk-app` belongs with distribution.
@@ -611,9 +629,12 @@ All in AN2 or AN7, each carrying the coupling commits D5 asks for:
   controller split out of `gawk-ios` core into `gawk-client` behind an
   `EncoderBackend` seam (VideoToolbox pushed frames on iOS, Surface input
   on Android), with the rung table and resampler moved alongside; the
-  viewer's `vpx` feature and the MediaCodec config shape.
-- **`gawk-ios`**: turns on `vpx`, and implements the controller seam with
-  its existing `pipeline.rs`. Swift doesn't change.
+  `vpx` feature on `gawk-viewer` and `gawk-client` (D15) and the
+  MediaCodec config shape; the watch-and-attach half of `rooms` moved
+  into `gawk-client` behind the `RoomExtras` seam (D3).
+- **`gawk-ios`**: turns on `gawk-client`'s `vpx`, implements the
+  controller seam with its existing `pipeline.rs` and the `RoomExtras`
+  seam with its call and camera code. Swift doesn't change.
 - **`gawk-server`**: `app=android` in `clientinfo`.
 - **`gawk-telemetry`**: accepts the `gawk-android` kind.
 - **Reference deployment (`Tuhis/ioio`)**: `gawk://android` in the relay's
@@ -689,7 +710,7 @@ then AN8.
 |---|---|---|
 | **AN0** (phase D, first) | **Spike (a throwaway branch, never merged).** A minimal app linking the engine and a first `mediacodec.rs`: whole-display projection at 1080p60 with app audio to the fleet, with a 3D game in front. Log capture gaps over 2 s, PSS every second, thermal status, dropped frames and IDR spacing; photograph glass-to-glass. Walk the encoder cascade and record which steps the device's encoder accepts and honours (V-2). Record V-1, V-3–V-8 | §9.2's verdict and the V-items are recorded in §12 |
 | **AN1** | Scaffolding: D8, D20's identity, D22's CI (Rust, Gradle, emulator, licences), D23's component, signing key and conventions, D24 | CI green on a PR touching only `gawk-android`; on a PR touching only `gawk-rust-core`, `android.yml` runs; the release-signed APK installs over the previous one in the emulator; the key's offline backup confirmed by the owner; KVM availability recorded |
-| **AN2** | D25's shared changes: the controller seam, `mediacodec.rs` and its policy, the verifier `cfg`, the viewer's `vpx` feature and the MediaCodec config shape | Host tests for the new policy and config shape pass; iOS and desktop suites unchanged (G13's CI half); D5's check passes with the coupling commits |
+| **AN2** | D25's shared changes: the controller seam, `mediacodec.rs` and its policy, the verifier `cfg`, the `vpx` feature, the `rooms` split and the MediaCodec config shape | Host tests for the new policy and config shape pass; `gawk-client` builds for `aarch64-linux-android` without `vpx`; iOS and desktop suites unchanged (G13's CI half); D5's check passes with the coupling commits |
 | **AN3** | The broadcast pipeline: D9–D14, D18's path handling | **Emulator**: the synthetic broadcast (and real projection, if V-9) plays in a desktop Chrome viewer, rotations included, and survives a relay restart in CI (G6's CI half); G12 on the emulator. **Device**: G1 (with settings seeded), G2, G3, G4, G5, G6 |
 | **AN4** | The broadcaster UI: D19's Broadcast tab, D18's secrets, the server picker, room attach, the notification | **Emulator**, then device: the code shows within 2 s of the first frame; a non-default server with a secret works; an attach shows in the room's web view (G11's first half) |
 | **AN5** | The native player: D15–D17 | **Emulator**: G7 (all three codecs), G9 functionally, G10 with the emulator's network controls, drop-to-live tested in Rust. **Device**: G7–G10, G8 included |
