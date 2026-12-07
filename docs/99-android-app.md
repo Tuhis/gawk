@@ -896,9 +896,10 @@ coupling enforced in CI.
 **D5 — the coupling check is its own workflow, `core-coupling.yml`, not a
 `ci.yml` job.** Its verdict depends on the PR's title and labels, so it
 must re-run on `edited`, `labeled` and `unlabeled`; putting those triggers
-on `ci.yml` would re-run every job for a one-second check. This repository
-has no required checks (`ci.yml`'s header), so a path-filtered workflow
-loses nothing. Its logic is `tools/rustcore/rustcore.py coupling`, with
+on `ci.yml` would re-run every job for a one-second check. It is not
+path-filtered: `main`'s ruleset has required checks, and a filtered-out
+workflow reports no check run, so only an unfiltered one can be made
+required. On a PR with no shipped core change it passes at once. Its logic is `tools/rustcore/rustcore.py coupling`, with
 unit tests for every branch. Three refinements of D5's sketch:
 
 - **It reads the PR's diff, not its individual commits.** Under squash

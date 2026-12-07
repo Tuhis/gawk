@@ -6,8 +6,10 @@
 # a second path to a component (docs/99 §12, CX0), so before R95 an engine fix
 # released the desktop apps because the engine lived under
 # gawk-broadcast-desktop/, and after it nothing would. This puts that back by
-# rule: a PR whose title releases (feat, fix, perf, or `!`) and that changes
-# what an app ships from gawk-rust-core must also touch that app's directory —
+# rule: a PR whose title releases (feat, fix, perf, revert, or a breaking
+# `!` on a hidden type; rustcore.py's RELEASING has release-please's exact
+# rule) and that changes what an app ships from gawk-rust-core must also
+# touch that app's directory —
 # so the squash commit is attributed to it — or carry a
 # `core-no-release:<app>` label saying it deliberately doesn't.
 #
@@ -18,16 +20,18 @@
 # Its own workflow rather than a ci.yml job (D5 drafted it there): the
 # decision depends on the PR's title and labels, so it must re-run on
 # `edited`, `labeled` and `unlabeled`, and those events re-running all of
-# ci.yml would be minutes of runner time for a one-second check. There are no
-# required checks on this repository (ci.yml's header), so a path-filtered
-# workflow loses nothing.
+# ci.yml would be minutes of runner time for a one-second check.
+#
+# Deliberately NOT path-filtered, so it can be a required check on main's
+# ruleset: a filtered-out workflow reports no check run at all, which wedges
+# a required check forever (ci.yml's `changes` comment). On a PR that
+# touches no shipped core path the check passes at once ("No shipped
+# gawk-rust-core change").
 name: core-coupling
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
-    paths:
-      - "gawk-rust-core/**"
 
 permissions:
   contents: read

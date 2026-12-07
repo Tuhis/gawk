@@ -9,13 +9,14 @@
 # skipped-vs-required check semantics" and because the matrix is only a few
 # minutes. Both halves were re-examined and neither survived:
 #
-#  * There are no required checks to break. Branch protection and rulesets are
-#    not available on this repository's plan (the API answers 403 "Upgrade to
-#    GitHub Pro" for both), so nothing can block on a skipped check. The gating
-#    is done with `needs: changes` + `if:` rather than `on: paths:` anyway,
-#    precisely so that it keeps reporting a check run and stays correct if that
-#    ever changes — a skipped JOB still reports; a filtered-out WORKFLOW does
-#    not, and that is the shape that wedges a required check forever.
+#  * Required checks don't break. When this was written, branch protection
+#    and rulesets weren't available on this repository's plan; `main` has a
+#    ruleset with required checks now (`changes`, `app`, `server`,
+#    `server-coverage`, `common-ts-lock`, read 2026-12-07). The gating is
+#    done with `needs: changes` + `if:` rather than `on: paths:` precisely so
+#    that it keeps reporting a check run: a skipped JOB still reports; a
+#    filtered-out WORKFLOW does not, and that is the shape that wedges a
+#    required check forever.
 #  * "A few minutes" is per job, not per run. Measured over 53 runs the matrix
 #    costs ~20 job-minutes and a median 5.7 min of wall clock, of which a median
 #    1.3 min (p90 3.3) is jobs queueing for a slot in a min-7/max-10 pool. Over
