@@ -360,7 +360,7 @@ jobs:
           # same reason: the file it writes is what the site's Download
           # buttons point at, and the attach job only runs it on a release
           # commit — a PR is the only place a broken writer can fail early.
-          release_tool=$(decide release_tool '^tools/releases/')
+          release_tool=$(decide release_tool '^tools/releases/|^gawk-rust-core/crates/engine/src/update\.rs$')
           rustcore_tool=$(decide rustcore_tool '^(tools/rustcore/|release-please-config\.json$|\.github/workflows/core-coupling\.yml$)|(^|/)Cargo\.toml$')
           # R74 PP4 (docs/76 §11): what `relay-macos` packages on a pull
           # request. That job runs on a hosted macOS runner, so it is held to
