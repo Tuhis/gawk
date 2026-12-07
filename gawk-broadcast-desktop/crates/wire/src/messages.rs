@@ -346,7 +346,9 @@ pub fn parse_video_undeliverable(dgram: &[u8]) -> Result<VideoUndeliverable, Wir
 // --- TelemetryHello (0x0D) ---------------------------------------------------
 
 /// The parsed contents of a TelemetryHello message, borrowing the input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Also the body of a room's TelemetryHello event (R93), whose
+/// `broadcast_key` is the room key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TelemetryHello<'a> {
     /// False means: collect nothing, ignore the other fields — identical to a
     /// relay predating R28 sending no hello at all.
