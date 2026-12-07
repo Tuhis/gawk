@@ -267,3 +267,109 @@ describe('acquireDisplayStream and this page’s own sound', () => {
     expect('restrictOwnAudio' in audio).toBe(false);
   });
 });
+
+// Owner probe on an iPhone (iOS 18.7, Safari, 2026-12-07, #/debug/camera):
+// held upright, the camera's <video> is portrait while `new VideoFrame(video)`
+// is the landscape sensor picture with no `rotation` (VideoFrame has no such
+// member there), so the face reached every viewer on its side. The <video>
+// drawn into a 2D canvas is upright, and a VideoFrame made from that canvas
+// is upright and not black. Held sideways, the two agree.
+describe('the <video> path draws a frame upright when the frame does not say it is turned', () => {
+  it('needsUprightFromVideo: only a quarter turn the frame does not report', async () => {
+    const { needsUprightFromVideo } = await import('./capture');
+    const frame = (w: number, h: number, extra: Record<string, unknown> = {}) =>
+      ({ visibleRect: { x: 0, y: 0, width: w, height: h }, codedWidth: w, codedHeight: h, ...extra }) as unknown as VideoFrame;
+    // iPhone upright: portrait <video>, landscape frame, no rotation member.
+    expect(needsUprightFromVideo(720, 1280, frame(1280, 720))).toBe(true);
+    // Held sideways, or a desktop camera, or a screen: the shapes agree.
+    expect(needsUprightFromVideo(1280, 720, frame(1280, 720))).toBe(false);
+    expect(needsUprightFromVideo(720, 1280, frame(720, 1280))).toBe(false);
+    // A frame that reports its rotation is FramePreprocessor's to draw.
+    expect(needsUprightFromVideo(720, 1280, frame(1280, 720, { rotation: 90 }))).toBe(false);
+    // A square picture, or a <video> that has no size yet, says nothing.
+    expect(needsUprightFromVideo(720, 720, frame(1280, 720))).toBe(false);
+    expect(needsUprightFromVideo(0, 0, frame(1280, 720))).toBe(false);
+  });
+
+  it('hands out a frame drawn from the <video> at its own size, and closes the sideways one', async () => {
+    vi.resetModules();
+    const made: { src: unknown; closed: boolean }[] = [];
+    class FakeVideoFrame {
+      visibleRect: { x: number; y: number; width: number; height: number };
+      codedWidth: number;
+      codedHeight: number;
+      displayWidth: number;
+      displayHeight: number;
+      timestamp: number;
+      closed = false;
+      src: unknown;
+      constructor(src: unknown, init: { timestamp: number }) {
+        this.src = src;
+        const fromCanvas = src instanceof FakeCanvas;
+        const w = fromCanvas ? (src as FakeCanvas).width : 1280;
+        const h = fromCanvas ? (src as FakeCanvas).height : 720;
+        this.visibleRect = { x: 0, y: 0, width: w, height: h };
+        this.codedWidth = this.displayWidth = w;
+        this.codedHeight = this.displayHeight = h;
+        this.timestamp = init.timestamp;
+        made.push(this);
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+    const draws: unknown[][] = [];
+    class FakeCanvas {
+      width: number;
+      height: number;
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+      }
+      getContext() {
+        return { drawImage: (...a: unknown[]) => draws.push(a) };
+      }
+    }
+    vi.stubGlobal('VideoFrame', FakeVideoFrame);
+    vi.stubGlobal('OffscreenCanvas', FakeCanvas);
+    let tick: ((now: number, meta: { presentationTime: number }) => void) | null = null;
+    const video = {
+      videoWidth: 720,
+      videoHeight: 1280,
+      play: async () => {},
+      requestVideoFrameCallback: (cb: typeof tick) => {
+        tick = cb;
+        return 1;
+      },
+      cancelVideoFrameCallback: () => {},
+      srcObject: null as unknown,
+      muted: false,
+      playsInline: false,
+    };
+    vi.stubGlobal('document', { createElement: () => video });
+    const { startCapture } = await import('./capture');
+    const stream = { getTracks: () => [] } as unknown as MediaStream;
+    const handle = await startCapture(DEFAULT_CAPTURE_CONFIG, Promise.resolve({ stream, track: {} as MediaStreamTrack, audioUnavailable: false }));
+    const got: FakeVideoFrame[] = [];
+    await handle.startFrames((f) => got.push(f as unknown as FakeVideoFrame));
+
+    tick!(0, { presentationTime: 1000 });
+    expect(got).toHaveLength(1);
+    expect(got[0].src).toBeInstanceOf(FakeCanvas);
+    expect([got[0].displayWidth, got[0].displayHeight]).toEqual([720, 1280]);
+    expect(got[0].timestamp).toBe(1_000_000);
+    expect(draws).toEqual([[video, 0, 0, 720, 1280]]);
+    // The sideways frame from the <video> is closed, not handed out.
+    const sideways = made.find((m) => m.src === video)!;
+    expect(sideways.closed).toBe(true);
+
+    // Turned sideways: the <video> is landscape too, the frame passes as is.
+    video.videoWidth = 1280;
+    video.videoHeight = 720;
+    tick!(0, { presentationTime: 1033 });
+    expect(got).toHaveLength(2);
+    expect(got[1].src).toBe(video);
+    expect(draws).toHaveLength(1);
+    handle.stop();
+  });
+});

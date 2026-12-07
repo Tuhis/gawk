@@ -1,5 +1,6 @@
 import { log } from '../lib/logger';
 import type { CaptureConfig } from './types';
+import { frameOrientation } from './preprocess';
 
 export type FrameHandler = (frame: VideoFrame) => void;
 // 'mstp-worker': a transferred track pumped by an MSTP created inside the
@@ -309,6 +310,23 @@ export function trackMediaSource(
 // Fallback: hidden <video> + requestVideoFrameCallback. Works in Firefox
 // (and any browser where MediaStreamTrackProcessor isn't exposed) but pays
 // the compositor cost and is subject to tab-visibility throttling.
+// docs/93 D32 (revised 2026-12-07): iPhone Safari held upright shows its
+// camera's <video> in portrait, but `new VideoFrame(video)` is the landscape
+// sensor picture with no `rotation` member to say so (measured on iOS 18.7
+// with #/debug/camera; VideoFrame has no rotation there). The <video> drawn
+// into a 2D canvas is upright, and a VideoFrame made from that canvas is
+// upright and not black. True when this frame is that case: a quarter turn
+// the frame does not report. A frame that reports its rotation is
+// FramePreprocessor's to draw upright.
+export function needsUprightFromVideo(videoWidth: number, videoHeight: number, frame: VideoFrame): boolean {
+  if (videoWidth <= 0 || videoHeight <= 0 || videoWidth === videoHeight) return false;
+  const { rotation, flip } = frameOrientation(frame);
+  if (rotation !== 0 || flip) return false;
+  const px = frame.visibleRect ?? { width: frame.codedWidth, height: frame.codedHeight };
+  if (px.width === px.height) return false;
+  return videoWidth > videoHeight !== px.width > px.height;
+}
+
 function createVideoRvfcHandle(
   stream: MediaStream,
   track: MediaStreamTrack,
@@ -321,6 +339,23 @@ function createVideoRvfcHandle(
 
   let stopped = false;
   let rvfcId: number | undefined;
+  // The canvas an unreported quarter turn is drawn upright on, reused.
+  let upright: OffscreenCanvas | null = null;
+  let uprightCtx: OffscreenCanvasRenderingContext2D | null = null;
+  const drawnUpright = (frame: VideoFrame, timestamp: number): VideoFrame => {
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    if (typeof OffscreenCanvas === 'undefined') return frame;
+    if (!upright || upright.width !== w || upright.height !== h) {
+      upright = new OffscreenCanvas(w, h);
+      uprightCtx = upright.getContext('2d', { alpha: false });
+    }
+    if (!uprightCtx) return frame;
+    uprightCtx.drawImage(video, 0, 0, w, h);
+    const out = new VideoFrame(upright, { timestamp, alpha: 'discard' });
+    frame.close();
+    return out;
+  };
 
   return {
     stream,
@@ -337,7 +372,8 @@ function createVideoRvfcHandle(
         if (video.videoWidth > 0 && video.videoHeight > 0) {
           try {
             const timestampUs = Math.round(meta.presentationTime * 1000);
-            const frame = new VideoFrame(video, { timestamp: timestampUs });
+            let frame = new VideoFrame(video, { timestamp: timestampUs });
+            if (needsUprightFromVideo(video.videoWidth, video.videoHeight, frame)) frame = drawnUpright(frame, timestampUs);
             onFrame(frame);
           } catch {
             // Frame construction can fail during teardown or dimension changes.
