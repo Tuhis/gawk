@@ -248,3 +248,26 @@ docs/95 is the design; D18–D27 say how it lands on iOS. The pieces:
 - **Not measured**: echo with stream audio on a loudspeaker (D3), the
   ducking level, real microphone and camera capture, thermals in a long
   call. IV9.
+
+**2026-12-07, IV10–IV14 (R91's call on iOS).**
+
+- **The Rust half ran against a real relay first**: `call_relay.rs` peeks
+  the fixture call (count, names, caps), sees an unknown code come back
+  Unavailable, starts a call with `call=1`, peeks it with its one person,
+  ends it and sees the peek end.
+- **The UI tests drive every scene in the Simulator** (`CallUITests`): the
+  lobby with "Cam is here"; the call joined listening with the listening
+  line and Mika's ring lit; Unmute through iOS's permission alert to the
+  microphone toggle; the microphone settings' notice; People with no Voice
+  section; Leave to "1 person is still there" and Rejoin; the camera on;
+  one screen big with the faces in a column and the sharer's face on it;
+  Share screen (the test source) to two screens on the upright phone's
+  page; Start a call to the invite card. Screenshots: the
+  `ios-screenshots-iPhone` artifact.
+- **Found on the way**: a `guard` around an awaited call that could fall
+  through; the Simulator's permission alert has two "Allow" buttons; the
+  first stage layout let the listening line cover your circle and the
+  bottom row's chips, and drew a sharer's face twice on the phone's page.
+- **Not measured**: Share screen with ScreenCaptureKit on a device while
+  voice runs, and Start a call against a production relay (the reference
+  deployment has calls off). IV9.
