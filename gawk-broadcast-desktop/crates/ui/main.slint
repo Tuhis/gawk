@@ -27,6 +27,9 @@ export struct WindowRow {
     hwnd: int,
     pid: int,
     title: string,
+    // The owning app's name ("Rocket League"), empty when unknown: the
+    // Sound row names it.
+    app: string,
     icon: image,
     has-icon: bool,
 }
@@ -2300,7 +2303,7 @@ export component MainWindow inherits Window {
     // replaces the Windows picker page and lists nothing itself.
     in property <bool> system-picker: false;
     in property <string> share-summary: "";      // what was picked; empty = nothing yet
-    in property <string> share-mode-label: "";   // "this app's audio" / "whole-system audio"
+    in property <string> share-mode-label: "";   // "Safari's audio" / "whole-system audio"
     in property <bool> share-window: false;       // the pick was one window (the card's icon)
     in property <bool> share-picker-available: true;
     // What the Share card says before anything is picked: the platform's
@@ -2454,6 +2457,15 @@ export component MainWindow inherits Window {
         : root.has-monitor ? root.monitors[root.selected-monitor].label
         : root.has-pick ? root.share-summary : "";
     property <bool> next-is-window: root.has-window || (root.has-pick && root.share-window);
+    // The Ready page's Sound line. It names the shared app, never "this
+    // app", which reads as gawk itself (owner, 2026-12-07). Out for tests.
+    out property <string> sound-line: root.system-picker
+        ? (root.share-mode-label != "" ? root.share-mode-label : "A window shares its app's sound. A display shares everything.")
+        : root.picker-tab == 0
+            ? (root.has-window && root.windows[root.selected-window].app != ""
+                ? "Only " + root.windows[root.selected-window].app + "'s sound · follows what you share"
+                : "Only the shared app's sound · follows what you share")
+            : "Everything you hear on this computer";
     property <bool> can-change-source: !root.system-picker || root.share-picker-available;
 
     property <LiveView> lv: {
@@ -3112,8 +3124,7 @@ export component MainWindow inherits Window {
                                     }
                                     RowText {
                                         title: "Sound";
-                                        sub: root.system-picker ? (root.share-mode-label != "" ? root.share-mode-label : "A window shares its app's sound. A display shares everything.")
-                                            : root.picker-tab == 0 ? "Only this app's sound · follows what you share" : "Everything you hear on this computer";
+                                        sub: root.sound-line;
                                     }
                                     if root.whose-audio: RowLink {
                                         text: "Change";

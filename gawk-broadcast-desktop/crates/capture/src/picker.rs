@@ -70,6 +70,9 @@ pub struct WindowCandidate {
     pub hwnd: isize,
     pub pid: u32,
     pub title: String,
+    /// The app that owns the window, as the Sound row names it ("Rocket
+    /// League"): see [`app_label`]. Empty when unknown.
+    pub app: String,
     pub icon: Option<IconRgba>,
 }
 
@@ -105,6 +108,29 @@ pub fn known_icon<'a>(
     prev.iter()
         .find(|w| w.hwnd == hwnd && w.pid == pid && w.title == title)
         .and_then(|w| w.icon.as_ref())
+}
+
+/// The name the Sound row gives a window's app: the executable's
+/// `FileDescription` when it has one, else its file name without the
+/// extension, else empty (the row then says "the shared app"). Never "this
+/// app", which reads as gawk itself.
+pub fn app_label(description: Option<&str>, exe_path: &str) -> String {
+    if let Some(d) = description.map(str::trim).filter(|d| !d.is_empty()) {
+        return d.to_string();
+    }
+    let file = exe_path.rsplit(['\\', '/']).next().unwrap_or("");
+    match file.rsplit_once('.') {
+        Some((stem, ext)) if ext.eq_ignore_ascii_case("exe") => stem.to_string(),
+        _ => file.to_string(),
+    }
+}
+
+/// The app name an earlier enumeration already read for this process, so a
+/// poll does not open every process again.
+pub fn known_app(prev: &[WindowCandidate], pid: u32) -> Option<&str> {
+    prev.iter()
+        .find(|w| w.pid == pid && !w.app.is_empty())
+        .map(|w| w.app.as_str())
 }
 
 /// One pickable monitor.
@@ -147,12 +173,40 @@ mod tests {
             hwnd,
             pid: 7,
             title: title.into(),
+            app: String::new(),
             icon: icon.then(|| IconRgba {
                 width: 1,
                 height: 1,
                 rgba: vec![hwnd as u8, 0, 0, 0xff],
             }),
         }
+    }
+
+    // The Sound row names the shared app, never "this app" (which reads as
+    // gawk itself): the executable's FileDescription, else its file name
+    // without the extension, else nothing (the row falls back to "the
+    // shared app").
+    #[test]
+    fn app_label_names_the_shared_app() {
+        let exe = r"C:\Program Files\Epic Games\rocketleague\Binaries\Win64\RocketLeague.exe";
+        assert_eq!(app_label(Some("Rocket League"), exe), "Rocket League");
+        assert_eq!(app_label(Some("  Rocket League  "), exe), "Rocket League");
+        assert_eq!(app_label(None, exe), "RocketLeague");
+        assert_eq!(app_label(Some(""), exe), "RocketLeague");
+        assert_eq!(app_label(None, r"C:\Tools\obs64.EXE"), "obs64");
+        assert_eq!(app_label(None, "Discord"), "Discord");
+        assert_eq!(app_label(None, ""), "");
+    }
+
+    // A poll does not open every process again: a pid seen before keeps
+    // the name it had.
+    #[test]
+    fn known_app_reuses_the_name_for_the_same_process() {
+        let mut a = win(1, "Steam", false);
+        a.app = "Steam".into();
+        let prev = vec![a];
+        assert_eq!(known_app(&prev, 7), Some("Steam"));
+        assert_eq!(known_app(&prev, 8), None);
     }
 
     // The 1 s poll leaves the list alone unless a row would draw differently.

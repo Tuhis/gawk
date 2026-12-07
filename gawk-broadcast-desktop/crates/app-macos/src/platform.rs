@@ -177,7 +177,13 @@ impl Platform for Mac {
                 PickerEvent::Picked(picked) => {
                     log::info!("picked {picked:?}");
                     ui.set_share_summary(picked.summary.clone().into());
-                    ui.set_share_mode_label(picked.style.audio_scope().label().into());
+                    ui.set_share_mode_label(
+                        picked
+                            .style
+                            .audio_scope()
+                            .label(picked.app.as_deref())
+                            .into(),
+                    );
                     ui.set_error_text("".into());
                     if let Some(p) = media.and_then(|m| m.as_any().downcast_ref::<Pipeline>()) {
                         // Live: the running capture switches in place

@@ -361,7 +361,7 @@ Cards, with the delta from docs/38 D12 named:
 2. **Share card** — replaces the Windows picker card. A **"Choose what to
    share…"** button opens the system picker; after a pick it shows what
    was chosen (window title + app name, app name, or display name), the
-   mode label ("this app's audio" / "whole-system audio"), a 1 Hz thumbnail
+   mode label ("Safari's audio", naming the shared app since 2026-12-07, / "whole-system audio"), a 1 Hz thumbnail
    rendered from the live stream's own frames (downscaled off the capture
    queue via `vImage` — no second stream, no second permission), and a
    **"Change…"** button (re-pick). No thumbnails-before-picking: the system
