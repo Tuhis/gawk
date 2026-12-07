@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFetch(t *testing.T) {
@@ -105,5 +106,65 @@ func TestRunRequiresFlags(t *testing.T) {
 	var out bytes.Buffer
 	if err := Run(context.Background(), []string{"-url", "http://x.invalid/m"}, &out); err == nil {
 		t.Fatal("Run without -sha256 and -out succeeded")
+	}
+}
+
+// A dropped connection or a 5xx is retried: CI lost a whole job to one TLS
+// handshake timeout against GitHub's asset storage (2026-12-07), and an
+// init container that fails waits out the kubelet's back-off instead.
+func TestFetchRetriesATransientFailure(t *testing.T) {
+	defer func(d []time.Duration) { retryDelays = d }(retryDelays)
+	retryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	body := []byte("pretend weights")
+	sum := sha256.Sum256(body)
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		switch hits {
+		case 1: // the connection drops before an answer
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				conn.Close()
+			}
+		case 2:
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+		default:
+			w.Write(body)
+		}
+	}))
+	defer srv.Close()
+	out := filepath.Join(t.TempDir(), "nudenet.onnx")
+	fetched, err := Fetch(context.Background(), srv.Client(), srv.URL+"/model.onnx", hex.EncodeToString(sum[:]), out, 1<<20)
+	if err != nil || !fetched || hits != 3 {
+		t.Fatalf("Fetch = %v, %v after %d requests, want the third to install it", fetched, err, hits)
+	}
+}
+
+// A definite answer is not retried: a 4xx, a file over -max-bytes and,
+// above all, a hash mismatch (a swapped file is not a network blip).
+func TestFetchDoesNotRetryADefiniteAnswer(t *testing.T) {
+	defer func(d []time.Duration) { retryDelays = d }(retryDelays)
+	retryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	sum := sha256.Sum256([]byte("pretend weights"))
+	good := hex.EncodeToString(sum[:])
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Path == "/missing.onnx" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte("different weights"))
+	}))
+	defer srv.Close()
+	out := filepath.Join(t.TempDir(), "nudenet.onnx")
+	for _, c := range []struct {
+		path     string
+		maxBytes int64
+	}{{"/missing.onnx", 1 << 20}, {"/swapped.onnx", 1 << 20}, {"/swapped.onnx", 4}} {
+		hits = 0
+		if _, err := Fetch(context.Background(), srv.Client(), srv.URL+c.path, good, out, c.maxBytes); err == nil || hits != 1 {
+			t.Errorf("%s (max %d): err=%v after %d requests, want one failed request", c.path, c.maxBytes, err, hits)
+		}
 	}
 }
