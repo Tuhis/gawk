@@ -62,12 +62,12 @@ script for what counts as a dependency here and why.
 | `ab_glyph` | 0.2.32 | `Apache-2.0` | — |
 | `ab_glyph_rasterizer` | 0.1.10 | `Apache-2.0` | — |
 | `accesskit` | 0.25.2 | `MIT OR Apache-2.0` | Copyright 2021 The AccessKit Authors. All rights reserved |
-| `accesskit_atspi_common` | 0.21.1 | `MIT OR Apache-2.0` | Copyright 2022 The AccessKit Authors. All rights reserved |
-| `accesskit_consumer` | 0.39.2 | `MIT OR Apache-2.0` | Copyright 2021 The AccessKit Authors. All rights reserved |
-| `accesskit_unix` | 0.24.1 | `MIT OR Apache-2.0` | Copyright 2022 The AccessKit Authors. All rights reserved |
-| `accesskit_winit` | 0.34.2 | `Apache-2.0` | Copyright 2022 The AccessKit Authors. All rights reserved |
+| `accesskit_atspi_common` | 0.21.2 | `MIT OR Apache-2.0` | Copyright 2022 The AccessKit Authors. All rights reserved |
+| `accesskit_consumer` | 0.39.3 | `MIT OR Apache-2.0` | Copyright 2021 The AccessKit Authors. All rights reserved |
+| `accesskit_unix` | 0.24.2 | `MIT OR Apache-2.0` | Copyright 2022 The AccessKit Authors. All rights reserved |
+| `accesskit_winit` | 0.34.3 | `Apache-2.0` | Copyright 2022 The AccessKit Authors. All rights reserved |
 | `adler2` | 2.0.1 | `0BSD OR MIT OR Apache-2.0` | Copyright (C) Jonas Schievink <jonasschievink@gmail.com> |
-| `ahash` | 0.8.15 | `MIT OR Apache-2.0` | Copyright (c) 2018 Tom Kaitchuck |
+| `ahash` | 0.8.16 | `MIT OR Apache-2.0` | Copyright (c) 2018 Tom Kaitchuck |
 | `allocator-api2` | 0.2.22 | `MIT OR Apache-2.0` | — |
 | `arboard` | 3.7.0 | `MIT OR Apache-2.0` | Copyright (c) 2022 The Arboard contributors |
 | `arc-swap` | 1.9.5 | `MIT OR Apache-2.0` | Copyright (c) 2017 arc-swap developers |
@@ -81,9 +81,9 @@ script for what counts as a dependency here and why.
 | `async-executor` | 1.14.1 | `Apache-2.0 OR MIT` | — |
 | `async-io` | 2.6.0 | `Apache-2.0 OR MIT` | — |
 | `async-lock` | 3.5.0 | `Apache-2.0 OR MIT` | — |
-| `async-process` | 2.5.0 | `Apache-2.0 OR MIT` | — |
-| `async-signal` | 0.2.14 | `Apache-2.0 OR MIT` | — |
-| `async-task` | 4.7.1 | `Apache-2.0 OR MIT` | — |
+| `async-process` | 2.6.0 | `Apache-2.0 OR MIT` | — |
+| `async-signal` | 0.2.15 | `Apache-2.0 OR MIT` | — |
+| `async-task` | 4.8.0 | `Apache-2.0 OR MIT` | — |
 | `atomic-waker` | 1.1.2 | `Apache-2.0 OR MIT` | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
 | `atomic_refcell` | 0.1.14 | `Apache-2.0 OR MIT` | Copyright (c) 2022 Bobby Holley |
 | `atspi` | 0.29.0 | `Apache-2.0 OR MIT` | Copyright (c) 2022 Tait Hoyem <tait@tait.tech> |
@@ -155,7 +155,7 @@ script for what counts as a dependency here and why.
 | `futures-core` | 0.3.34 | `MIT OR Apache-2.0` | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
 | `futures-executor` | 0.3.34 | `MIT OR Apache-2.0` | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
 | `futures-io` | 0.3.34 | `MIT OR Apache-2.0` | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
-| `futures-lite` | 2.6.1 | `Apache-2.0 OR MIT` | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
+| `futures-lite` | 2.7.0 | `Apache-2.0 OR MIT` | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
 | `futures-sink` | 0.3.34 | `MIT OR Apache-2.0` | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
 | `futures-task` | 0.3.34 | `MIT OR Apache-2.0` | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
 | `futures-util` | 0.3.34 | `MIT OR Apache-2.0` | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
@@ -186,7 +186,7 @@ script for what counts as a dependency here and why.
 | `hex` | 0.4.3 | `MIT OR Apache-2.0` | Copyright (c) 2013-2014 The Rust Project Developers<br>Copyright (c) 2015-2020 The rust-hex Developers |
 | `htmlparser` | 0.2.1 | `MIT OR Apache-2.0` | Copyright (c) 2018 Reizner Evgeniy |
 | `httlib-huffman` | 0.3.4 | `MIT` | — |
-| `http` | 1.5.0 | `MIT OR Apache-2.0` | Copyright 2017 http-rs authors<br>Copyright (c) 2017 http-rs authors |
+| `http` | 1.6.0 | `MIT OR Apache-2.0` | Copyright 2017 http-rs authors<br>Copyright (c) 2017 http-rs authors |
 | `httparse` | 1.10.1 | `MIT OR Apache-2.0` | Copyright (c) 2015-2025 Sean McArthur |
 | `hybrid-array` | 0.4.15 | `MIT OR Apache-2.0` | Copyright (c) 2022-2026 The RustCrypto Project Developers |
 | `i-slint-backend-selector` | 1.19.1 | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` | Copyright © SixtyFPS GmbH <info@slint.dev> |
@@ -212,7 +212,7 @@ script for what counts as a dependency here and why.
 | `idna` | 1.1.0 | `MIT OR Apache-2.0` | Copyright (c) 2013-2025 The rust-url developers |
 | `idna_adapter` | 1.2.2 | `Apache-2.0 OR MIT` | Copyright (c) The rust-url developers |
 | `image` | 0.25.10 | `MIT OR Apache-2.0` | — |
-| `image-webp` | 0.2.4 | `MIT OR Apache-2.0` | — |
+| `image-webp` | 0.2.5 | `MIT OR Apache-2.0` | — |
 | `imagesize` | 0.15.0 | `MIT` | Copyright (c) 2017 Maiddog |
 | `imgref` | 1.12.3 | `CC0-1.0 OR Apache-2.0` | — |
 | `itertools` | 0.15.0 | `MIT OR Apache-2.0` | Copyright (c) 2015 |
@@ -238,7 +238,7 @@ script for what counts as a dependency here and why.
 | `lyon_extra` | 1.1.0 | `MIT OR Apache-2.0` | — |
 | `lyon_geom` | 1.0.20 | `MIT OR Apache-2.0` | — |
 | `lyon_path` | 1.0.19 | `MIT OR Apache-2.0` | — |
-| `memchr` | 2.8.3 | `Unlicense OR MIT` | Copyright (c) 2015 Andrew Gallant |
+| `memchr` | 2.8.4 | `Unlicense OR MIT` | Copyright (c) 2015 Andrew Gallant |
 | `memmap2` | 0.9.12 | `MIT OR Apache-2.0` | Copyright (c) 2020 Yevhenii Reizner<br>Copyright (c) 2015 Dan Burkert |
 | `memoffset` | 0.9.1 | `MIT` | Copyright (c) 2017 Gilad Naaman |
 | `minimal-lexical` | 0.2.1 | `MIT/Apache-2.0` | Copyright (c) 2009 The Go Authors. All rights reserved |
@@ -267,7 +267,7 @@ script for what counts as a dependency here and why.
 | `parking` | 2.2.1 | `Apache-2.0 OR MIT` | Copyright 2014-2020 The Rust Project Developers |
 | `parking_lot` | 0.12.5 | `MIT OR Apache-2.0` | Copyright (c) 2016 The Rust Project Developers |
 | `parking_lot_core` | 0.9.12 | `MIT OR Apache-2.0` | Copyright (c) 2016 The Rust Project Developers |
-| `parlance` | 0.1.1 | `Apache-2.0 OR MIT` | Copyright 2020 the Parley Authors |
+| `parlance` | 0.1.2 | `Apache-2.0 OR MIT` | Copyright 2020 the Parley Authors |
 | `parley` | 0.12.0 | `Apache-2.0 OR MIT` | Copyright 2020 the Parley Authors |
 | `parley_data` | 0.12.0 | `Apache-2.0 OR MIT` | Copyright 2020 the Parley Authors |
 | `parley_emoji` | 0.12.0 | `MIT` | Copyright 2020 the Parley Authors<br>Copyright (c) 2026 Christian Hansen <chansen@cpan.org> |
@@ -278,13 +278,13 @@ script for what counts as a dependency here and why.
 | `phf_shared` | 0.14.0 | `MIT` | Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi |
 | `pico-args` | 0.5.0 | `MIT` | Copyright (c) 2019 Yevhenii Reizner |
 | `pin-project` | 1.2.0 | `Apache-2.0 OR MIT` | — |
-| `pin-project-lite` | 0.2.18 | `Apache-2.0 OR MIT` | — |
+| `pin-project-lite` | 0.2.19 | `Apache-2.0 OR MIT` | — |
 | `pin-weak` | 1.1.0 | `MIT` | Copyright (c) 2020 Olivier Goffart <ogoffart@sixtyfps.io> |
 | `piper` | 0.2.5 | `MIT OR Apache-2.0` | — |
 | `pipewire` | 0.10.1 | `MIT` | — |
 | `pipewire-sys` | 0.10.1 | `MIT` | — |
 | `png` | 0.18.1 | `MIT OR Apache-2.0` | Copyright (c) 2015 nwin |
-| `polling` | 3.11.0 | `Apache-2.0 OR MIT` | — |
+| `polling` | 3.12.0 | `Apache-2.0 OR MIT` | — |
 | `polycool` | 0.4.0 | `MIT OR Apache-2.0` | Copyright (c) 2018 Raph Levien |
 | `portable-atomic` | 1.15.0 | `Apache-2.0 OR MIT` | — |
 | `potential_utf` | 0.1.6 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
@@ -301,13 +301,13 @@ script for what counts as a dependency here and why.
 | `rand_core` | 0.10.1 | `MIT OR Apache-2.0` | Copyright (c) 2018-2026 The Rand Project Developers |
 | `rand_pcg` | 0.10.3 | `MIT OR Apache-2.0` | Copyright (c) 2014-2017 Melissa O'Neill and PCG Project contributors<br>Copyright 2018 Developers of the Rand project |
 | `raw-window-handle` | 0.6.2 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) 2019 Osspial<br>Copyright (c) 2020 Osspial |
-| `rcgen` | 0.14.10 | `MIT OR Apache-2.0` | Copyright (c) 2019-2026 est31 <MTest31@outlook.com> and contributors |
+| `rcgen` | 0.14.11 | `MIT OR Apache-2.0` | Copyright (c) 2019-2026 est31 <MTest31@outlook.com> and contributors |
 | `read-fonts` | 0.41.0 | `MIT OR Apache-2.0` | Copyright 2019 Fontations Developers<br>Copyright (c) 2019 Fontations Developers |
 | `resvg` | 0.49.0 | `Apache-2.0 OR MIT` | Copyright 2017 the Resvg Authors |
 | `rgb` | 0.8.53 | `MIT` | Copyright (c) 2019 Kornel |
 | `ring` | 0.17.14 | `Apache-2.0 AND ISC` | Copyright (c) 2009 The Go Authors. All rights reserved<br>Copyright 2015 The Chromium Authors. All rights reserved<br>Copyright 2015-2025 Brian Smith |
 | `roxmltree` | 0.21.2 | `MIT OR Apache-2.0` | Copyright (c) 2018 Yevhenii Reizner |
-| `rustc-hash` | 2.1.3 | `Apache-2.0 OR MIT` | — |
+| `rustc-hash` | 2.1.4 | `Apache-2.0 OR MIT` | — |
 | `rusticata-macros` | 4.1.0 | `MIT/Apache-2.0` | Copyright (c) 2017 Pierre Chifflier |
 | `rustix` | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | — |
 | `rustix` | 0.38.44 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | — |
@@ -323,7 +323,7 @@ script for what counts as a dependency here and why.
 | `serde_core` | 1.0.229 | `MIT OR Apache-2.0` | — |
 | `serde_json` | 1.0.156 | `MIT OR Apache-2.0` | — |
 | `sha2` | 0.11.3 | `MIT OR Apache-2.0` | Copyright (c) 2016-2026 The RustCrypto Project Developers<br>Copyright (c) 2016 Artyom Pavlov<br>Copyright (c) 2009-2013 Mozilla Foundation<br>Copyright (c) 2006-2009 Graydon Hoare |
-| `signal-hook-registry` | 1.4.8 | `MIT OR Apache-2.0` | Copyright (c) 2017 tokio-jsonrpc developers |
+| `signal-hook-registry` | 1.4.9 | `MIT OR Apache-2.0` | Copyright (c) 2017 tokio-jsonrpc developers |
 | `simd-adler32` | 0.3.10 | `MIT` | — |
 | `simplecss` | 0.2.2 | `Apache-2.0 OR MIT` | Copyright (c) 2018 Reizner Evgeniy |
 | `siphasher` | 1.0.4 | `MIT OR Apache-2.0` | Copyright 2012-2016 The Rust Project Developers<br>Copyright 2016-2026 Frank Denis |
@@ -405,7 +405,7 @@ script for what counts as a dependency here and why.
 | `x11rb` | 0.13.2 | `MIT OR Apache-2.0` | Copyright 2019 x11rb Contributers |
 | `x11rb-protocol` | 0.13.2 | `MIT OR Apache-2.0` | Copyright 2019 x11rb Contributers |
 | `x509-parser` | 0.18.1 | `MIT OR Apache-2.0` | Copyright (c) 2017 Pierre Chifflier |
-| `xcursor` | 0.3.11 | `MIT` | Copyright (c) 2020 Samuele Esposito |
+| `xcursor` | 0.3.12 | `MIT` | Copyright (c) 2020 Samuele Esposito |
 | `xkbcommon-dl` | 0.4.2 | `MIT` | Copyright (c) 2023 Kirill Chibisov |
 | `xkeysym` | 0.2.1 | `MIT OR Apache-2.0 OR Zlib` | Copyright 2022-2023 John Nunley<br>Copyright (c) 2022-2023 John Nunley |
 | `xmlwriter` | 0.1.0 | `MIT` | Copyright (c) 2019 Reizner Evgeniy |
