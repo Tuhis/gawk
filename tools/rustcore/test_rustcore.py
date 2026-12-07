@@ -231,8 +231,17 @@ class Coupling(FixtureTest):
             self.assertTrue(v.ok, (path, v.lines))
 
     def test_which_titles_release(self) -> None:
-        releasing = ["feat: a", "fix(x): b", "perf(engine): c", "feat(r95)!: d", "refactor!: e", "chore(deps)!: f"]
-        quiet = ["refactor: a", "docs(r95): b", "ci: c", "feature: d", "fixup: e", "Fix: f", "revert: g"]
+        # release-please 17.x (util/filter-commits.js): a visible default
+        # section, or a breaking commit of a hidden one. Anything else,
+        # breaking or not, is no section at all and releases nothing.
+        releasing = [
+            "feat: a", "fix(x): b", "perf(engine): c", "revert: d", "revert(engine): e",
+            "feat(r95)!: f", "refactor!: g", "chore(deps)!: h", "test!: i", "build!: j",
+        ]
+        quiet = [
+            "refactor: a", "docs(r95): b", "ci: c", "feature: d", "fixup: e", "Fix: f",
+            "deps: g", "feature!: h", "deps(x)!: i", "wip!: j",
+        ]
         for t in releasing:
             self.assertTrue(rc.RELEASING.match(t), t)
         for t in quiet:

@@ -75,8 +75,9 @@ but must pin the same `channel`; `rust-core.yml` fails on a mismatch
 
 release-please attributes a change by path, and this directory is no
 release component, so a fix here releases nothing by itself. A PR whose
-title releases (`feat`, `fix`, `perf` or `!`) and that changes what an app
-ships from here must also touch that app's directory, or carry the label
+title releases (`feat`, `fix`, `perf`, `revert`, or a breaking `!`) and
+that changes what an app ships from here must also touch that app's
+directory, or carry the label
 `core-no-release:<app>` saying it deliberately doesn't. The
 `core-coupling` workflow checks it, and `tools/rustcore/rustcore.py apps`
 prints which crates each app ships. CONTRIBUTING.md has the rule.

@@ -39,9 +39,17 @@ CORE = "gawk-rust-core"
 # shells reach in practice.
 SKIP_LABEL = "core-no-release:"
 
-# A title release-please releases on (CONTRIBUTING.md): feat, fix and perf,
-# or any type marked breaking with `!`.
-RELEASING = re.compile(r"^(?:(?:feat|fix|perf)(?:\([^)]*\))?!?|[a-z]+(?:\([^)]*\))?!):")
+# A title release-please releases on. Its 17.x default changelog sections
+# (util/filter-commits.js, which this repo doesn't override) make a commit
+# releasable when its type is a visible section, or when it is breaking and
+# its type is a hidden one; a type in neither list never releases, `!` or
+# not. A `BREAKING CHANGE:` footer in the squash body also counts there, and
+# this title check can't see it: say `!` in the title.
+VISIBLE = ("feat", "fix", "perf", "revert")
+HIDDEN = ("chore", "docs", "style", "refactor", "test", "build", "ci")
+RELEASING = re.compile(
+    rf"^(?:(?:{'|'.join(VISIBLE)})(?:\([^)]*\))?!?|(?:{'|'.join(HIDDEN)})(?:\([^)]*\))?!):"
+)
 
 
 # --- the tree ------------------------------------------------------------------
