@@ -352,4 +352,5 @@ document left open, or adds to it.
   tiles already reporting** (round 1 review of #942). Such a room becomes a
   call; with `off` stored, a tile that began under the stream rule finishes
   its session at once (its samples so far go out once) and begins nothing
-  more while the room is a call.
+  more until a hello arrives with the gate open (in practice, the tile's
+  next reconnect after the room stops being a call).

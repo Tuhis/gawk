@@ -203,6 +203,8 @@ describe('the room view telemetry gate (D4)', () => {
     act(() => roomSessions[0].cbs.onState(state(ROOM_CAP_CAMERA)));
     act(() => roomSessions[0].cbs.onEvent(cameraRoster([], [])));
     await act(async () => {});
+    // The samples taken under the stream rule went out once, as the last batch.
+    expect(JSON.parse(posted.at(-1)!).final).toBe(true);
     const sent = posted.length;
     act(() => viewerSessions[0].cbs.onStats({ receivedFps: 30 }));
     await leave(view);
