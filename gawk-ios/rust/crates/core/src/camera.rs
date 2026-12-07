@@ -113,6 +113,9 @@ pub(crate) struct CameraCtl {
     pub slot: Slot,
     st: St,
     wanted: bool,
+    /// The last failure was the relay's 4000 (docs/93 §5.2): what a
+    /// dropped room session does to its camera. A new session restarts it.
+    relay_ended: bool,
     attempts: usize,
     /// The attempt the tasks' messages must carry to count.
     attempt_id: u64,
@@ -130,6 +133,7 @@ impl CameraCtl {
             slot: Arc::default(),
             st: St::Off,
             wanted: false,
+            relay_ended: false,
             attempts: 0,
             attempt_id: 0,
             session: None,
@@ -164,6 +168,7 @@ impl CameraCtl {
 
     fn start_attempt(&mut self, now: Instant, acts: &mut Vec<Act>) {
         self.close_publisher();
+        self.relay_ended = false;
         self.st = St::Ticketing {
             deadline: now + TICKET_TIMEOUT,
         };
@@ -314,7 +319,14 @@ impl CameraCtl {
                 self.st = St::Off;
                 self.set(CameraPhase::Off, "", &mut acts);
             }
-            if self.wanted && !matches!(self.st, St::Failed | St::Off) {
+            // docs/98 D8, "4000 restart-if-new": a camera the relay ended
+            // with the old session starts again with the new one.
+            let restart = match self.st {
+                St::Off => false,
+                St::Failed => self.relay_ended,
+                _ => true,
+            };
+            if self.wanted && restart {
                 self.attempts = 0;
                 self.start_attempt(now, &mut acts);
             }
@@ -418,7 +430,10 @@ impl CameraCtl {
                             self.st = St::Moderated;
                             self.set(CameraPhase::Moderated, copy::MODERATED, &mut acts);
                         }
-                        Some(m) if m == relay => self.fail(copy::RELAY_ENDED, &mut acts),
+                        Some(m) if m == relay => {
+                            self.fail(copy::RELAY_ENDED, &mut acts);
+                            self.relay_ended = true;
+                        }
                         _ if self.wanted => self.retry(now, copy::LOST, &mut acts),
                         _ => {}
                     }
@@ -572,5 +587,93 @@ impl RoomWatcher {
         // for the call; it is only borrowed, and VideoToolbox retains it.
         let pixels = unsafe { &*(pixel_buffer as *const objc2_core_video::CVPixelBuffer) };
         p.push_video(pixels, Some(pts_100ns), 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctl() -> CameraCtl {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let connect: Connect = Arc::new(
+            |_: SessionConfig, _: Arc<dyn Clock>| -> BoxFuture<'static, Started> {
+                Box::pin(std::future::pending::<Started>())
+            },
+        );
+        CameraCtl::new(
+            CameraCfg {
+                relay_url: "https://relay.example:4433".into(),
+                origin: "gawk://ios".into(),
+                insecure: false,
+                cert_hashes: Vec::new(),
+            },
+            connect,
+            tx,
+        )
+    }
+
+    fn room() -> RoomSummary {
+        RoomSummary {
+            code: "QX7P2K".into(),
+            your_id: 7,
+            attach_ok: true,
+            caps: wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA,
+            ..Default::default()
+        }
+    }
+
+    fn asks_for_a_ticket(acts: &[Act]) -> bool {
+        acts.iter()
+            .any(|a| matches!(a, Act::Request(RoomRequest::CameraStart)))
+    }
+
+    /// PR #947 round 2 (docs/93 §5.2, docs/98 D8): a room session that drops
+    /// makes the participant someone new, and the relay closes its camera
+    /// with 4000 at once, usually before the new session's snapshot. The
+    /// camera the person still wants starts again on that snapshot instead
+    /// of staying "turned off by the server".
+    #[test]
+    fn a_4000_before_a_new_room_session_starts_the_camera_again() {
+        let now = Instant::now();
+        let mut c = ctl();
+        assert!(asks_for_a_ticket(&c.want(true, Some(&room()), now)));
+        let ended = gawk_engine::resume::close_code_message(wire::CLOSE_CODE_BROADCAST_ENDED);
+        let attempt = c.attempt_id;
+        c.on_msg(
+            CamMsg::Event(
+                attempt,
+                EngineEvent::Ended {
+                    error: Some(ended.to_owned()),
+                },
+            ),
+            now,
+        );
+        assert!(matches!(c.status.phase, CameraPhase::Failed));
+        let acts = c.on_room(&room(), true, now);
+        assert!(asks_for_a_ticket(&acts), "started again: {acts:?}");
+        assert!(matches!(c.status.phase, CameraPhase::Starting));
+    }
+
+    /// The same 4000 with no new session after it (the relay ended the
+    /// camera on its own) stays failed until the person presses the button.
+    #[test]
+    fn a_4000_in_the_same_room_session_stays_failed() {
+        let now = Instant::now();
+        let mut c = ctl();
+        c.want(true, Some(&room()), now);
+        let ended = gawk_engine::resume::close_code_message(wire::CLOSE_CODE_BROADCAST_ENDED);
+        let attempt = c.attempt_id;
+        c.on_msg(
+            CamMsg::Event(
+                attempt,
+                EngineEvent::Ended {
+                    error: Some(ended.to_owned()),
+                },
+            ),
+            now,
+        );
+        assert!(!asks_for_a_ticket(&c.on_room(&room(), false, now)));
+        assert!(matches!(c.status.phase, CameraPhase::Failed));
     }
 }
