@@ -218,16 +218,26 @@ impl Playout {
         sp.note_lateness(now_ms, late);
     }
 
-    /// `n` mixed samples at `now_ms`, 48 kHz mono.
+    /// `n` mixed samples at `now_ms`, 48 kHz mono. A callback larger than a
+    /// block (512 or 1024 frames are common) needs several. They are built
+    /// 10 ms apart, the last at `now_ms`. If they were all built at
+    /// `now_ms`, only the first would find its packet due and the rest
+    /// would be silent; building ahead of `now_ms` would ask for packets
+    /// that haven't arrived yet.
     pub fn render(&mut self, n: usize, now_ms: u64) -> Vec<f32> {
-        while self.fifo.len() < n {
-            let block = self.block(now_ms);
+        let need = n.saturating_sub(self.fifo.len()).div_ceil(BLOCK) as u64;
+        for k in 0..need {
+            let back = (need - 1 - k) * SEQ_UNIT_MS;
+            let block = self.block(now_ms.saturating_sub(back), back);
             self.fifo.extend(block);
         }
         self.fifo.drain(..n).collect()
     }
 
-    fn block(&mut self, now_ms: u64) -> [f32; BLOCK] {
+    /// One block at `now_ms`. `slack_ms`: how far before the callback's
+    /// own time this block is built, so packets that arrived since are not
+    /// counted as a queue to catch up.
+    fn block(&mut self, now_ms: u64, slack_ms: u64) -> [f32; BLOCK] {
         let mut mix = [0f32; BLOCK];
         let pcm = &mut self.pcm;
         let mut forget = Vec::new();
@@ -248,7 +258,7 @@ impl Playout {
             // Catch up a queue that outgrew its target by more than 60 ms.
             if let Some((&last, _)) = tx.buf.iter().next_back() {
                 let queued = u64::from(last.wrapping_sub(tx.next_seq)) * SEQ_UNIT_MS;
-                if queued > sp.target_ms + 60
+                if queued > sp.target_ms + 60 + slack_ms
                     && let Some((&oldest, _)) = tx.buf.iter().next()
                 {
                     tx.buf.remove(&oldest);
@@ -464,6 +474,44 @@ mod tests {
         run(&mut p, &frames, &arrivals, 500);
         assert_eq!(p.played, 29, "the rest of the spurt plays: {}", p.played);
         assert_eq!(p.target_ms(7), Some(SEED_TARGET_MS), "lateness kept sane");
+    }
+
+    /// PR #947 round 1: an `AVAudioSourceNode` callback is often 512 or
+    /// 1024 frames, not 480. Every block a callback needs gets its own
+    /// time, so speech plays whole, without holes or drift, whatever the
+    /// callback size.
+    #[test]
+    fn a_spurt_plays_whole_at_any_callback_size() {
+        for frames_per_call in [480usize, 512, 1024, 4096] {
+            let frames = spurt(200);
+            let mut p = Playout::new();
+            let mut next = 0;
+            let mut rendered = 0u64;
+            let mut blocks = Vec::new();
+            while rendered < 48 * 3_000 {
+                let now = rendered * 1000 / u64::from(SAMPLE_RATE);
+                while next < frames.len() && next as u64 * 10 <= now {
+                    let (seq, payload, end) = &frames[next];
+                    p.push(7, *seq, *end, payload, next as u64 * 10);
+                    next += 1;
+                }
+                let out = p.render(frames_per_call, now);
+                blocks.extend(out.chunks(BLOCK).map(|b| energy(b) > 0.001));
+                rendered += frames_per_call as u64;
+            }
+            assert_eq!(
+                (p.played, p.concealed),
+                (200, 0),
+                "{frames_per_call} frames per callback"
+            );
+            let first = blocks.iter().position(|&b| b).unwrap();
+            let last = blocks.iter().rposition(|&b| b).unwrap();
+            let holes = blocks[first..=last].iter().filter(|&&b| !b).count();
+            assert_eq!(
+                holes, 0,
+                "{frames_per_call}: silent blocks inside the speech"
+            );
+        }
     }
 
     #[test]
