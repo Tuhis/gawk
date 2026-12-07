@@ -109,10 +109,11 @@ call something telemetry can see whole.
   `CallStarter.tsx` before it builds the call target.
 - **Camera**: `transport/camera-publisher.ts` parses the hello and the
   endpoint and calls `onTelemetryHello`, `onTelemetryEndpoint` and
-  `onStats` once a second; `camera/cameraController.ts` owns a collector.
+  `onStats` once a second; `camera/cameraTelemetry.ts` wraps the publisher
+  factory so each publisher session gets a collector (`callReporter.ts`).
 - **Face**: `camera/facePipeline.ts` passes `onTelemetryHello` and
-  `onTelemetryEndpoint` to the transport and keeps counters; `facePlayer.ts`
-  owns one collector per face.
+  `onTelemetryEndpoint` to the transport, keeps counters and owns one
+  collector (`callReporter.ts`) per pipeline attempt.
 - **Call session**: `features/room/useCallTelemetry.ts`, fed by the room
   session's `onTelemetryHello` and sampling voice
   (`VoicePlayout.stats()`) and the stage every report interval.
@@ -346,3 +347,9 @@ document left open, or adds to it.
   lobby, so a broadcaster who never answered the box reports from the
   call's faces, camera and call session too (D3), and one who unticked it
   in an earlier call reports none of them.
+
+- **A room that turns its cameras on mid-life closes the gate for stream
+  tiles already reporting** (round 1 review of #942). Such a room becomes a
+  call; with `off` stored, a tile that began under the stream rule finishes
+  its session at once (its samples so far go out once) and begins nothing
+  more while the room is a call.

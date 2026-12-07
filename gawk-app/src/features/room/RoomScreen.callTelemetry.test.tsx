@@ -193,6 +193,22 @@ describe('the room view telemetry gate (D4)', () => {
     expect(begin).toHaveBeenCalledTimes(2);
   });
 
+  // Round 1 finding on #942: a room that turns its cameras on mid-life
+  // becomes a call, and a stored untick must stop a tile that already began
+  // under the stream rule.
+  it('a room that becomes a call closes the gate for a tile already reporting', async () => {
+    localStorage.setItem('gawk:call-diagnostics', 'off');
+    const view = await join(0);
+    expect(begin).toHaveBeenCalledTimes(1);
+    act(() => roomSessions[0].cbs.onState(state(ROOM_CAP_CAMERA)));
+    act(() => roomSessions[0].cbs.onEvent(cameraRoster([], [])));
+    await act(async () => {});
+    const sent = posted.length;
+    act(() => viewerSessions[0].cbs.onStats({ receivedFps: 30 }));
+    await leave(view);
+    expect(posted.length).toBe(sent);
+  });
+
   it('a call answered no: the same', async () => {
     localStorage.setItem('gawk:call-diagnostics', 'off');
     const view = await join(ROOM_CAP_CAMERA);

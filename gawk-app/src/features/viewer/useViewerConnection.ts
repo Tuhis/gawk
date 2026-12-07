@@ -451,6 +451,14 @@ export function useViewerConnection(
   }, [telemetry, roomKey]);
   const telemetryAllowedRef = useRef(options.telemetryAllowed !== false);
   telemetryAllowedRef.current = options.telemetryAllowed !== false;
+  // docs/97 D3, D4: a room that turns its cameras on becomes a call, and a
+  // stored untick closes the gate for a session that began under the stream
+  // rule. finish(), not stop(): the samples already taken were the stream's
+  // and go out once, and a later hello may begin again if the gate reopens.
+  const telemetryAllowed = options.telemetryAllowed !== false;
+  useEffect(() => {
+    if (!telemetryAllowed && telemetry.active) telemetry.finish();
+  }, [telemetry, telemetryAllowed]);
 
   // The collector's own id, mirrored into render state so the overlay can
   // show it. Deliberately NOT cleared when the session ends — a viewer reading

@@ -10,9 +10,9 @@
 // call (OD4), and a toggle here that only remembered a wish would look like
 // a switch and be a promise.
 //
-// R93 (docs/97 D2, OD1): the diagnostics box sits between the name and Join
-// call, unticked the first time and prefilled from the remembered answer
-// after that. Join saves the answer, ticked or not.
+// R93 (docs/97 D2, OD1): the diagnostics box is one quiet line under Join
+// call, ticked the first time and prefilled from the remembered answer after
+// that. Join saves the answer, ticked or not.
 
 import { useEffect, useId, useState } from 'react';
 import styles from './lobby.module.css';
