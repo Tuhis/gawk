@@ -4346,7 +4346,9 @@ jobs:
           # edge dialer deliberately never skips TLS verification.
           # connBurstLimit is raised because every session arrives SNAT'd from
           # one host IP through the kind port mapping.
-          # R89 (docs/93): rooms.cameras.enabled for cameras-assert.sh; the
+          # R89 (docs/93): rooms.cameras.enabled for cameras-assert.sh, and
+          # rooms.calls.enabled since its browser starts the camera room as a
+          # call (docs/95 D18); the
           # resumeTokenKey above is what every pod derives the camera ticket
           # key from. maxBroadcasts is raised from the chart's 5 for the same
           # reason as the subscriber caps: the cap is cluster-wide, a camera
@@ -4375,6 +4377,7 @@ jobs:
             --set moderation.adminApi.token="$ADMIN_API_TOKEN" \
             --set rooms.enabled=true \
             --set rooms.cameras.enabled=true \
+            --set rooms.calls.enabled=true \
             --set pops.enabled=true \
             --set pops.uplinkLinger=2s \
             --set-json 'extraEnv=[{"name":"SSL_CERT_FILE","value":"/tls/tls.crt"}]' \

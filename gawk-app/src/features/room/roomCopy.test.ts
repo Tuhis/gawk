@@ -69,11 +69,6 @@ describe('the call’s room words', () => {
     expect(shareFailedNote('')).toEqual({ text: 'Couldn’t share your screen' });
   });
 
-  it('the create checkbox says the server may not have cameras', async () => {
-    const { CREATE_WITH_CAMERAS_LABEL } = await import('./roomCopy');
-    expect(CREATE_WITH_CAMERAS_LABEL).toBe('With cameras, if the server has them');
-  });
-
   it('names the phone’s two pages', async () => {
     const { PAGES_LABEL, PEOPLE_PAGE_LABEL, STREAM_PAGE_LABEL } = await import('./roomCopy');
     expect([PAGES_LABEL, STREAM_PAGE_LABEL, PEOPLE_PAGE_LABEL]).toEqual(['Pages', 'Stream', 'People']);
