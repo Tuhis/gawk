@@ -100,8 +100,8 @@ enum Cmd {
     Control,
 }
 
+/// The sending side: the mic thread encodes and sends under this lock.
 struct Audio {
-    playout: Playout,
     sender: SpurtSender,
     gate: TalkGate,
     pending: Vec<f32>,
@@ -112,6 +112,10 @@ struct Audio {
 struct Inner {
     host: Arc<dyn CallHost>,
     audio: Mutex<Audio>,
+    /// The receiving side, apart from `audio` so the real-time render
+    /// thread never waits for an Opus encode or a datagram send; it only
+    /// contends with a packet's push.
+    playout: Mutex<Playout>,
     status: Mutex<CallStatus>,
     epoch: Instant,
 }
@@ -131,8 +135,8 @@ impl Inner {
             }
             st.clone()
         };
+        self.playout.lock().unwrap().deafened = s.deafened;
         let mut a = self.audio.lock().unwrap();
-        a.playout.deafened = s.deafened;
         a.can_send = s.phase == Phase::Connected
             && !s.muted
             && !s.deafened
@@ -206,10 +210,9 @@ impl SessionSink for Sink {
     fn frame(&self, h: wire::VoiceFrameHeader, payload: &[u8]) {
         let now = self.inner.now_ms();
         self.inner
-            .audio
+            .playout
             .lock()
             .unwrap()
-            .playout
             .push(h.speaker, h.seq, h.end, payload, now);
     }
 }
@@ -231,8 +234,8 @@ impl VoiceCall {
     ) -> Self {
         let inner = Arc::new(Inner {
             host,
+            playout: Mutex::new(Playout::new()),
             audio: Mutex::new(Audio {
-                playout: Playout::new(),
                 sender: SpurtSender::new(),
                 gate: TalkGate::default(),
                 pending: Vec::with_capacity(BLOCK * 4),
@@ -299,12 +302,7 @@ impl VoiceCall {
 
     /// A speaker's volume, 0–2 (the roster's session ID).
     pub fn set_gain(&self, speaker: u32, gain: f32) {
-        self.inner
-            .audio
-            .lock()
-            .unwrap()
-            .playout
-            .set_gain(speaker, gain);
+        self.inner.playout.lock().unwrap().set_gain(speaker, gain);
     }
 
     /// Microphone samples, 48 kHz mono, any length. Encoded and sent in
@@ -331,13 +329,13 @@ impl VoiceCall {
     /// `n` samples of received voice, 48 kHz mono.
     pub fn render(&self, n: usize) -> Vec<f32> {
         let now = self.inner.now_ms();
-        self.inner.audio.lock().unwrap().playout.render(n, now)
+        self.inner.playout.lock().unwrap().render(n, now)
     }
 
     /// The Mumble sessions speaking now.
     pub fn speaking(&self) -> Vec<u32> {
         let now = self.inner.now_ms();
-        self.inner.audio.lock().unwrap().playout.speaking(now)
+        self.inner.playout.lock().unwrap().speaking(now)
     }
 
     /// Whether this participant is being sent (the gate is open).
