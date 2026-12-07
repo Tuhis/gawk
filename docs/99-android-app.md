@@ -191,16 +191,33 @@ the same types. `broadcast.rs` (the `Broadcaster` controller, gated to
 Apple today) and `identity.rs` stay in `gawk-ios` for R95. AN2 splits the
 controller along an encoder seam.
 
-**`rooms` stays in `gawk-ios` for R95**, with `call`, `camera`,
-`camera_stub` and `peek`. `rooms.rs` imports `gawk_voice` and the core's
+**`rooms` stays in `gawk-ios` for R95**, with `call`, `camera` and
+`camera_stub`. `peek` would move on its own terms (it imports only
+`gawk_engine`), but its only consumer is R94's call screen and Android v1
+has no calls (§6), so it stays until a second consumer appears. `rooms.rs` imports `gawk_voice` and the core's
 `call` and `camera` modules, and `camera.rs` imports `rooms` and
 `gawk_broadcast`. Moving it would make `gawk-rust-core` depend by path on
 `gawk-ios` crates, which is the coupling R95 exists to remove, or need a
-seam, which is a refactor and not a move (C3). AN2 does that split for
-Android: the watch-and-attach half of `rooms` (the room session, the grid
-and focus model, attach) moves to `gawk-client` behind a `RoomExtras`
-seam that iOS implements with its call and camera code, and Android
-leaves empty (§6). Swift doesn't change.
+seam, which is a refactor and not a move (C3).
+
+**AN2 splits it for Android, and iOS keeps its own room surface.** Voice
+and cameras run through the UniFFI types themselves: `RoomWatcher` is one
+`uniffi::Object` with the `voice_*` and `camera_*` methods, `RoomListener`
+is a foreign trait with `on_voice`, `on_camera` and `on_camera_view_ticket`,
+and `RoomView` carries `voice`, `cameras` and `stream_owners`. The orphan
+rule stops `gawk-ios` from adding exported methods to a `gawk-client`
+type, and a client type carrying call fields would show Kotlin a voice
+and camera API that Android leaves empty. So:
+
+- `gawk-client` gains a **`RoomSession`** with the watch-and-attach half:
+  the room control session, the grid and focus model, attach, and a view
+  with no call fields. It also gains the link parsing now in `rooms.rs`
+  (`GawkLink`, `ParsedLink`, `LinkError`, `parse_gawk_link`,
+  `parse_room_input`, `room_link`, `watch_link`), which touches neither
+  `call` nor `camera`. Kotlin sees these types directly.
+- **iOS keeps `RoomWatcher`, `RoomListener` and `RoomView` as they are**,
+  in `gawk-ios`. `RoomWatcher` wraps a `RoomSession` and adds voice and
+  cameras around it. Swift doesn't change, and AN2's acceptance says so.
 
 - **The Swift-specific doc comments** ("as Swift sees it") are generalised
   to "as the app sees it". The code is unchanged.
@@ -458,8 +475,29 @@ one change in AN2: **libvpx becomes a cargo feature (`vpx`)**, on
 `gawk-client`'s viewer surface uses libvpx directly (`VpxDecoder`, the
 `Video::Vpx` variant, the NV12 conversion and its tests), so those get
 `cfg(feature = "vpx")` too, and iOS turns the feature on through
-`gawk-client`. Android builds without it (OD14) and receives VP8 and VP9 frames
-compressed, as iOS receives H.264. For the decoder's config, the H.264
+`gawk-client` (the import, `Video::Vpx`, its decode arm, the
+`VpxCodec::from_codec_string` / `VpxDecoder::new` arm in the
+`VideoConfig` match, `nv12()` and the test planes). `Nv12Frame` and
+`on_nv12` don't touch libvpx and stay ungated.
+
+Gating alone would leave a VP8 or VP9 `VideoConfig` falling through to
+`Video::Unsupported` on Android, which fails G7. On iOS `on_h264` hands
+Swift Apple-shaped samples, but Android decodes in Rust (OD8, D16), so no
+frame should cross to Kotlin at all. AN2 adds:
+
+- **`gawk-viewer/decode/mediacodec.rs`** (`cfg(target_os = "android")`):
+  one `AMediaCodec` decoder per stream for H.264, VP9 and VP8, output to
+  the `ANativeWindow` the player hands over (D16).
+- **A `Video::MediaCodec` variant in `gawk-client`'s viewer bridge**,
+  `cfg(target_os = "android")`, chosen for all three codecs. No method is
+  added to `ViewerListener`: it's a foreign trait, so a new method would
+  have to be implemented in Swift.
+- **Codec dispatch as a pure function** (codec string, the `vpx` feature
+  and the target → which decoder), so a host test can check Android's
+  configuration: with `vpx` off, a VP8 or VP9 `VideoConfig` selects
+  MediaCodec and never reaches `on_unsupported_codec`.
+
+For the decoder's config, the H.264
 helpers already give an `avcC` record or SPS/PPS lists. MediaCodec wants
 `csd-0`/`csd-1` (or in-band Annex-B), and AN2 adds that shape beside the
 `AVSampleBufferDisplayLayer` one, tested on the same vectors.
@@ -513,7 +551,7 @@ helpers already give an `avcC` record or SPS/PPS lists. MediaCodec wants
 | Selected server, room to attach, quality, playout preset, telemetry opt-in | Jetpack DataStore |
 | Per-server secrets (R37), R17 resume tokens | A file encrypted with an AES-GCM key in Android Keystore. The key requires no user authentication and no unlocked device, so a broadcast resumes behind a locked screen (iOS: `AfterFirstUnlock`). Not `EncryptedSharedPreferences`, which is deprecated |
 | Path changes, metered networks | `ConnectivityManager.NetworkCallback`: a change of the default network tells the engine to reconnect with its token. `NET_CAPABILITY_NOT_METERED` absent selects Cellular (D11) |
-| Links | An intent filter for `gawk://watch/<CODE>`, `gawk://room/<CODE>` and `relay=` (docs/67 D20, parsed by `gawk-client`). Verified `https://gawk.ioio.fi` App Links need `/.well-known/assetlinks.json` from `gawk-app`'s nginx, and belong with distribution (§6) |
+| Links | An intent filter for `gawk://watch/<CODE>`, `gawk://room/<CODE>` and `relay=` (docs/67 D20, parsed by `gawk-client` from AN2, D3). Verified `https://gawk.ioio.fi` App Links need `/.well-known/assetlinks.json` from `gawk-app`'s nginx, and belong with distribution (§6) |
 
 R67's "open in the desktop app" offer stays off on Android (docs/69 G3).
 Offering the Android app from `gawk-app` belongs with distribution.
@@ -629,12 +667,13 @@ All in AN2 or AN7, each carrying the coupling commits D5 asks for:
   controller split out of `gawk-ios` core into `gawk-client` behind an
   `EncoderBackend` seam (VideoToolbox pushed frames on iOS, Surface input
   on Android), with the rung table and resampler moved alongside; the
-  `vpx` feature on `gawk-viewer` and `gawk-client` (D15) and the
-  MediaCodec config shape; the watch-and-attach half of `rooms` moved
-  into `gawk-client` behind the `RoomExtras` seam (D3).
+  `vpx` feature on `gawk-viewer` and `gawk-client`, the MediaCodec
+  decoder and codec dispatch (D15), and the MediaCodec config shape;
+  `RoomSession` and the link parsing moved into `gawk-client` (D3).
 - **`gawk-ios`**: turns on `gawk-client`'s `vpx`, implements the
-  controller seam with its existing `pipeline.rs` and the `RoomExtras`
-  seam with its call and camera code. Swift doesn't change.
+  controller seam with its existing `pipeline.rs`, and keeps
+  `RoomWatcher`, `RoomListener` and `RoomView`, now wrapping a
+  `RoomSession` (D3). Swift doesn't change.
 - **`gawk-server`**: `app=android` in `clientinfo`.
 - **`gawk-telemetry`**: accepts the `gawk-android` kind.
 - **Reference deployment (`Tuhis/ioio`)**: `gawk://android` in the relay's
@@ -710,7 +749,7 @@ then AN8.
 |---|---|---|
 | **AN0** (phase D, first) | **Spike (a throwaway branch, never merged).** A minimal app linking the engine and a first `mediacodec.rs`: whole-display projection at 1080p60 with app audio to the fleet, with a 3D game in front. Log capture gaps over 2 s, PSS every second, thermal status, dropped frames and IDR spacing; photograph glass-to-glass. Walk the encoder cascade and record which steps the device's encoder accepts and honours (V-2). Record V-1, V-3–V-8 | §9.2's verdict and the V-items are recorded in §12 |
 | **AN1** | Scaffolding: D8, D20's identity, D22's CI (Rust, Gradle, emulator, licences), D23's component, signing key and conventions, D24 | CI green on a PR touching only `gawk-android`; on a PR touching only `gawk-rust-core`, `android.yml` runs; the release-signed APK installs over the previous one in the emulator; the key's offline backup confirmed by the owner; KVM availability recorded |
-| **AN2** | D25's shared changes: the controller seam, `mediacodec.rs` and its policy, the verifier `cfg`, the `vpx` feature, the `rooms` split and the MediaCodec config shape | Host tests for the new policy and config shape pass; `gawk-client` builds for `aarch64-linux-android` without `vpx`; iOS and desktop suites unchanged (G13's CI half); D5's check passes with the coupling commits |
+| **AN2** | D25's shared changes: the controller seam, `mediacodec.rs` and its policy, the verifier `cfg`, the `vpx` feature, D15's MediaCodec decoder and dispatch, D3's `RoomSession` and link parsing, and the MediaCodec config shape | Host tests for the new policy and config shape pass; `gawk-client` builds for `aarch64-linux-android` without `vpx`; the D15 dispatch test shows a VP8/VP9 `VideoConfig` selecting MediaCodec with `vpx` off; the iOS `RoomWatcher`/`RoomListener`/`RoomView` UniFFI surface is unchanged and Swift compiles unchanged; iOS and desktop suites unchanged (G13's CI half); D5's check passes with the coupling commits |
 | **AN3** | The broadcast pipeline: D9–D14, D18's path handling | **Emulator**: the synthetic broadcast (and real projection, if V-9) plays in a desktop Chrome viewer, rotations included, and survives a relay restart in CI (G6's CI half); G12 on the emulator. **Device**: G1 (with settings seeded), G2, G3, G4, G5, G6 |
 | **AN4** | The broadcaster UI: D19's Broadcast tab, D18's secrets, the server picker, room attach, the notification | **Emulator**, then device: the code shows within 2 s of the first frame; a non-default server with a secret works; an attach shows in the room's web view (G11's first half) |
 | **AN5** | The native player: D15–D17 | **Emulator**: G7 (all three codecs), G9 functionally, G10 with the emulator's network controls, drop-to-live tested in Rust. **Device**: G7–G10, G8 included |
