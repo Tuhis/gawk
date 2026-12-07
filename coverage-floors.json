@@ -12,16 +12,16 @@
     "33665181055 on 2026-09-02, in the race-free coverage configuration docs/43 D9",
     "describes: 81.9 / 79.7 / 64.4 / 80.3 / 67.3 / 18.7 / 78.9 / 91.5.",
     "gawk-mmproxy's floor (R88, 2026-11-26): 88.6% in mmproxy-coverage's own configuration (a privileged container, the namespaced tests in-process so their coverage counts, race-free), rounded down and dropped by one.",
-    "R95 (docs/99 D4) split the Rust number: the shared crates left gawk-broadcast-desktop for gawk-rust-core, so neither component's baseline is the old 79. Both are null until the R95 PR's own CI run measures them in the real configuration (rust-core.yml and broadcast-desktop.yml `test`), and that PR sets them by the rule above."
+    "R95 (docs/99 D4) split the Rust number: the shared crates left gawk-broadcast-desktop for gawk-rust-core, so neither component's baseline is the old 79. Both were measured by the R95 PR's own CI (rust-core.yml and broadcast-desktop.yml `test`, PR #953): gawk-rust-core 92.9% (17742/19092 lines), gawk-broadcast-desktop 76.1% (8145/10697), set by the rule above."
   ],
   "floors": {
     "gawk-admin": 78,
     "gawk-admin-ui": 90,
     "gawk-app": 78,
-    "gawk-broadcast-desktop": null,
+    "gawk-broadcast-desktop": 75,
     "gawk-mmproxy": 87,
     "gawk-mumble-bridge": 85,
-    "gawk-rust-core": null,
+    "gawk-rust-core": 91,
     "gawk-server": 81,
     "gawk-telemetry": 66,
     "gawk-telemetry-ui": 17,

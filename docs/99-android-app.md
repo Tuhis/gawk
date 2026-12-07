@@ -965,6 +965,13 @@ inside a module (`crates/wire` in a Go comment) still read correctly from
 the core and are left alone.
 
 **Coverage**: `gawk-broadcast-desktop`'s floor of 79 covered the shared
-crates. Both it and the new `gawk-rust-core` were reset to `null` until the
-R95 PR's own CI measured them in the real configuration, and set there by
-`coverage-floors.json`'s rule.
+crates. The R95 PR's own CI measured both halves in the real configuration:
+`gawk-rust-core` 92.9% of lines, `gawk-broadcast-desktop` (the window and
+the shells) 76.1%. By `coverage-floors.json`'s rule the floors are 91 and
+75; the desktop's drop from 79 is the split, not lost coverage.
+
+**C2 — test parity, from CI logs.** On Linux, the 26 test binaries that
+`broadcast-desktop.yml`'s `test` ran before the move (main, run
+47856559440) are exactly the 26 that its `test` and `rust-core.yml`'s
+`test` run after it, each with the same passed and ignored counts. Both
+relay tiers are included.
