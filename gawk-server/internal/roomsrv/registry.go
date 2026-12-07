@@ -229,6 +229,12 @@ type Options struct {
 	// sessions and refuse their view tickets (or everyone's, participant
 	// 0). Outside the lock; it must not block for long.
 	OnCameraRevoked func(CameraRevocation)
+
+	// CallTelemetry mints a call session's telemetry identity (R93,
+	// docs/97 D8, D9; telemetry.go). Nil means the fleet collects no
+	// telemetry and no participant gets a RoomEventTelemetryHello. The
+	// transport installs it with SetCallTelemetry, since it owns the key.
+	CallTelemetry CallTelemetryFunc
 }
 
 // Registry is the single-pod room registry.
@@ -1087,6 +1093,7 @@ func (r *Registry) Join(code string, hello wire.RoomHello, grants Grants, creato
 	p.enqueueLocked(r.stateRecordLocked(rm, p))
 	r.sendVoiceRosterToLocked(rm, p)
 	r.sendCameraRosterToLocked(rm, p)
+	r.sendTelemetryHelloToLocked(rm, p)
 	p.firstState = nil
 	rm.voiceOnly = false
 	r.mu.Unlock()

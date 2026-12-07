@@ -44,9 +44,13 @@ const (
 
 // SetRooms installs the room registry. Call once from main, before Run; nil
 // (or never calling it) is -rooms off. Stored atomically, like SetModeration.
+// It also hands the registry what the transport owns: the resume-token
+// credentials and, when the fleet collects telemetry, the call session's
+// minting hook (R93, docs/97 D9).
 func (s *Server) SetRooms(reg *roomsrv.Registry) {
 	if reg != nil {
 		reg.SetTokens(s.resume)
+		reg.SetCallTelemetry(s.callTelemetry())
 	}
 	s.rooms.Store(reg)
 }
