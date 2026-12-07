@@ -300,8 +300,7 @@ func (s *Server) proxyRoom(w http.ResponseWriter, r *http.Request, rc *roomClust
 		default:
 		}
 		code, reason := uint32(wire.CloseCodeServerDraining), "room home lost"
-		var se *webtransport.SessionError
-		if errors.As(upErr, &se) {
+		if se := upstreamSessionError(upErr, func() error { return sessionCloseError(up.sess, time.Second) }); se != nil {
 			code, reason = uint32(se.ErrorCode), "room home closed"
 		}
 		log.Info("room proxy upstream ended", "close_code", code, "err", upErr)
