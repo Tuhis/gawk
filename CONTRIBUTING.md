@@ -113,7 +113,7 @@ it. Every rule in `CODE-REVIEW.md` exists because its absence cost a real bug;
 this one most of all.
 
 **The wire format has three copies.** `gawk-server/wire/wire.go` is the source
-of truth. `gawk-app`'s `wire.ts` and `gawk-broadcast-desktop/crates/wire` each
+of truth. `gawk-app`'s `wire.ts` and `gawk-rust-core/crates/wire` each
 restate it, with golden vectors kept **byte-identical** across all three —
 deliberately restated, never imported or generated, because a shared fixture
 could be edited once and stay green everywhere. A new wire type or close code
@@ -140,19 +140,26 @@ one that releases (`feat`/`fix`), or the touched paths bump nothing. The `Ban` C
 (additive-only, docs/42 §4.2) and upgrade ordering (relay chart first,
 docs/self-hosting.md §9).
 
-**A shared desktop crate change is a `gawk-ios` change too.** The iOS app's
-Rust core (`gawk-ios/rust`, R65) uses `gawk-broadcast-desktop`'s `wire`,
-`engine`, `capture`, `encode` and `audio` crates by path (docs/67 OD9), and
-release-please attributes by path, so a semantic change to one of them
-releases the desktop broadcasters and never the iOS app. Treat it as the
-`gawk-admin` rule above treats the relay's public packages: carry a commit
-**touching `gawk-ios/`** in the same PR (scope `ios`, e.g.
-`feat(ios): …`), with a releasing PR title. CI runs both sides on either
-path: `ios.yml` watches the shared crates and `broadcast-desktop.yml` watches
-`gawk-ios/rust/`. Leave the engine's `self-update` feature out of anything
-the iOS core reaches: the shared crates depend on the engine with
-`default-features = false`, and `ios.yml` fails if the iOS graph turns it on
-(docs/67 D4).
+**A `gawk-rust-core` change is a change to every app it reaches.** The
+shared Rust crates (`wire`, `engine`, `capture`, `encode`, `audio`, the
+viewer, `gawk-client` and the vendored patches, R95, docs/99) live in
+`gawk-rust-core/`, which is no release component: the desktop broadcasters
+and the iOS app depend on them by path, and release-please attributes by
+path, so a fix there releases **nothing** on its own. Treat it as the
+`gawk-admin` rule above treats the relay's public packages: with a
+releasing PR title, carry a commit **touching each app's directory** that
+ships the changed crate (`gawk-broadcast-desktop/`, `gawk-ios/`), e.g. a
+line in the app's code or docs that the change explains, or label the PR
+`core-no-release:<app>` (for example `core-no-release:gawk-ios`) when that
+app deliberately shouldn't release. The `core-coupling` workflow checks
+this on every PR that touches `gawk-rust-core/`, re-running when the title
+or labels change; tests, test data and Markdown under the core don't count,
+and `python3 tools/rustcore/rustcore.py apps` prints which crates each app
+ships. CI runs every side on a core change: `rust-core.yml` (the crates'
+own gates), `broadcast-desktop.yml` and `ios.yml`. Leave the engine's
+`self-update` feature out of anything the iOS core reaches: the shared
+crates depend on the engine with `default-features = false`, and `ios.yml`
+fails if the iOS graph turns it on (docs/67 D4).
 
 **`gawk-server/oidcauth/` has three consumers.** The one OIDC verifier (R53,
 docs/55 D2) is compiled into the relay's ops listener, `gawk-admin` and
@@ -224,6 +231,10 @@ cd gawk-mumble-bridge     && go vet ./... && CGO_ENABLED=1 go test -race ./...  
 cd gawk-mmproxy           && go vet ./... && CGO_ENABLED=1 go test -race ./...  # namespaced tests SKIP
                                                              # without user namespaces; real-murmur
                                                              # tests until testdata/topology.sh up
+cd gawk-rust-core        && cargo test --workspace --exclude gawk-viewer --exclude gawk-client && \
+                             cargo xwin clippy --workspace --exclude gawk-viewer --exclude gawk-client \
+                               --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+                             # on a Mac: cargo test --workspace (the viewer and client link libvpx)
 cd gawk-broadcast-desktop && cargo test --workspace && \
                              cargo xwin clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 cd gawk-ios/rust          && cargo test --workspace && cargo clippy --all-targets -- -D warnings
@@ -264,7 +275,8 @@ at a pool you control.
 Dependencies are held to gawk's license policy, and CI enforces it: the
 `licenses` job fails on anything outside the permissive, notice-only set
 (`tools/licenses/gen-notices.py` for Go and npm; for Rust, `deny.toml` in
-`gawk-broadcast-desktop/` and in `gawk-ios/rust/`).
+`gawk-broadcast-desktop/` and in `gawk-ios/rust/`, which judge what each app
+ships, `gawk-rust-core`'s crates included).
 Copyleft dependencies — GPL, LGPL, AGPL — cannot be linked into what this
 project redistributes. If you believe an exception is warranted, raise it in
 the issue *before* writing the code; it is a licensing decision, not a build
