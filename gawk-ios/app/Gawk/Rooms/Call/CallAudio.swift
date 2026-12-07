@@ -15,12 +15,6 @@ enum CallAudioSession {
     }
 }
 
-/// Room voice's audio I/O (docs/98 D1, D3): one `AVAudioEngine`. With the
-/// microphone, the input has voice processing on — Apple's echo canceller,
-/// noise suppressor and AGC — and its processed signal, as 48 kHz mono, goes
-/// to the core in blocks. Received voice is pulled from the core's mixer by
-/// a source node in the same engine, so the echo canceller hears it. Listen
-/// only never opens the microphone.
 /// What the audio needs from the core: the mixed voice to play and the
 /// microphone's blocks to send. The core's `RoomWatcher` is one; tests use
 /// their own.
@@ -36,6 +30,13 @@ private final class Once: @unchecked Sendable {
     var fed = false
 }
 
+/// Room voice's audio I/O (docs/98 D1, D3): one `AVAudioEngine`. With the
+/// microphone, the input has voice processing on — Apple's echo canceller,
+/// noise suppressor and AGC — and its processed signal, as 48 kHz mono, goes
+/// to the core in blocks. Received voice is pulled from the core's mixer by
+/// a source node in the same engine, so the echo canceller hears it. Listen
+/// only never opens the microphone. One instance serves one join on one
+/// watcher: `CallModel` builds a fresh one each time.
 final class CallAudio: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let watcher: any VoiceIO
@@ -145,6 +146,9 @@ final class CallAudio: @unchecked Sendable {
         guard running else { return }
         tearDown()
     }
+
+    /// The core this instance plays from and sends to.
+    var io: any VoiceIO { watcher }
 
     /// Whether a source node is attached (for tests).
     var hasSource: Bool { source != nil }

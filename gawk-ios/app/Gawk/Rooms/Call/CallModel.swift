@@ -136,6 +136,11 @@ final class CallModel {
     }
 
     func attach(_ watcher: RoomWatcher?) {
+        if watcher !== self.watcher {
+            // Audio and the camera push to the watcher they were built
+            // with; a new room session needs new ones.
+            dropDevices()
+        }
         self.watcher = watcher
         applyMode()
     }
@@ -236,7 +241,10 @@ final class CallModel {
                 }
             }
         }
-        if audio == nil { audio = CallAudio(watcher: watcher) }
+        // A fresh engine each join: one left from an Unmute has voice
+        // processing on its input, which records even when listening.
+        audio?.stop()
+        audio = CallAudio(watcher: watcher)
         do {
             try audio?.start(microphone: !listenOnly)
         } catch {
@@ -498,6 +506,17 @@ final class CallModel {
         faceEngines.values.forEach { $0.stop() }
         faceEngines = [:]
         faceStates = [:]
+        dropDevices()
         watcher = nil
+    }
+
+    /// The audio engine this call plays from (for tests).
+    var audioIO: (any VoiceIO)? { audio?.io }
+
+    private func dropDevices() {
+        audio?.stop()
+        audio = nil
+        capture?.stop()
+        capture = nil
     }
 }

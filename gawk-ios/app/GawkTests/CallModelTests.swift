@@ -35,4 +35,25 @@ final class CallModelTests: XCTestCase {
         c.showFaces(["CAM567"])
         XCTAssertEqual(Set(c.faceEngines.keys), ["CAM567"])
     }
+
+    /// PR #947 round 1: a room session started again (the PlayerCard's
+    /// Retry, a relay switch) is a new watcher. The call's audio must play
+    /// from and send to that one, not the stopped one it was first built on.
+    func testAJoinAfterTheRoomRestartsUsesTheNewWatcher() async throws {
+        initializeCore()
+        let m = RoomPlayerModel(code: "CALL22", relayUrl: "https://127.0.0.1:9", insecure: true, nickname: "t")
+        defer { m.stop() }
+        m.start()
+        let first = try XCTUnwrap(m.call.watcher)
+        await m.call.join(listenOnly: true, withCamera: false)
+        XCTAssertTrue((m.call.audioIO as AnyObject?) === first)
+
+        m.stop()
+        XCTAssertNil(m.call.audioIO, "the stopped session's audio is let go")
+        m.start()
+        let second = try XCTUnwrap(m.call.watcher)
+        XCTAssertFalse(first === second)
+        await m.call.join(listenOnly: true, withCamera: false)
+        XCTAssertTrue((m.call.audioIO as AnyObject?) === second, "audio follows the new watcher")
+    }
 }
