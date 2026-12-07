@@ -72,7 +72,7 @@ targets:
         # The broadcast's Live Activity (docs/70 D15), drawn by the
         # GawkLiveActivity extension.
         NSSupportsLiveActivities: true
-        # R93 (docs/97): room voice and the room camera, asked for only when
+        # R94 (docs/98): room voice and the room camera, asked for only when
         # the user joins voice or turns the camera on.
         NSMicrophoneUsageDescription: gawk uses the microphone when you join a room's voice chat.
         NSCameraUsageDescription: gawk uses the camera when you turn your camera on in a room.

@@ -127,7 +127,9 @@ func (t *Telemetry) mint(pop string, r poplink.TelemetryMint) {
 		return
 	}
 	role := wire.TelemetryRole(r.Role)
-	if !wire.ValidTelemetryRole(role) || r.ID == "" || !t.inScope(pop, r.ID, role) {
+	// A PoP mints for the media sessions it serves; a call session's token
+	// (docs/97 D11) is minted by home's room registry only.
+	if !wire.ValidTelemetryRole(role) || role == wire.TelemetryRoleParticipant || r.ID == "" || !t.inScope(pop, r.ID, role) {
 		refuse(poplink.TelemetryRefusedScope)
 		return
 	}

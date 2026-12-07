@@ -44,7 +44,7 @@ struct WatchView: View {
         }
     }
 
-    /// docs/95 OD1 (docs/97 §3.6): as quiet as the web's "Start a call →".
+    /// docs/95 OD1 (docs/98 §3.6): as quiet as the web's "Start a call →".
     /// A server that offers none says so when it is tried (D4).
     private var startCall: some View {
         Button {

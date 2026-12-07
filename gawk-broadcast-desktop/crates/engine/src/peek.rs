@@ -1,4 +1,4 @@
-//! R91's peek (docs/95 §5.9, D17), for the iOS app (R93, docs/97): looking
+//! R91's peek (docs/95 §5.9, D17), for the iOS app (R94, docs/98): looking
 //! at a room without joining it. `CONNECT /room/{code}/peek` opens one
 //! server uni stream of length-prefixed `RoomPeek` records — a whole
 //! snapshot each, one at once and another on each change — and the client

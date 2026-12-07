@@ -54,6 +54,18 @@ describe('TermsPage', () => {
     expect(screen.getByText(/does not persistently record or store broadcast media/i)).toBeTruthy();
   });
 
+  // R93 (docs/97 D14): calls report only while the box is ticked, it starts
+  // ticked, and the terms say both in the telemetry paragraph itself.
+  it('says calls report only while Send anonymous diagnostics is ticked, and how to untick it', () => {
+    render(<TermsPage />);
+    const p = screen.getByText(/technical performance measurements/i).closest('p')!;
+    expect(p.textContent).toMatch(/In calls \(rooms where people can turn on\s+their cameras\)/);
+    expect(p.textContent).toMatch(/including voice and camera playback statistics/);
+    expect(p.textContent).toMatch(/only while “Send anonymous diagnostics” is ticked\s+when\s+you join or start the call/);
+    expect(p.textContent).toMatch(/It is ticked unless you untick it/);
+    expect(p.textContent).toMatch(/if you untick it, none are\s+collected from your browser while you are in the call/);
+  });
+
   // R89 (docs/93 §6): the terms cover room cameras before cameras are on
   // anywhere, and say plainly that cameras are screened.
   it('covers room cameras and says they are screened', () => {

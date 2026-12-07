@@ -1,5 +1,6 @@
 import type { HistoryRow } from '../api/types.ts';
 import type { Columns } from '../lib/columns.ts';
+import { mediaTag } from '../lib/calls.ts';
 import { compactTime, dur, EMPTY, shortId } from '../lib/format.ts';
 import { href } from '../router/router.ts';
 import { Grip } from './Columns.tsx';
@@ -45,7 +46,10 @@ export function GridRow({ row, columns }: { row: HistoryRow; columns: Columns })
       </span>
       <span className={styles.td}>{compactTime(row.startedAtMs)}</span>
       <span className={`${styles.td} ${styles.r}`}>{dur(row.durationMs)}</span>
-      <span className={`${styles.td} ${row.role === 'broadcaster' ? styles.strong : styles.dim}`}>{row.role}</span>
+      <span className={`${styles.td} ${row.role === 'broadcaster' ? styles.strong : styles.dim}`}>
+        {row.role}
+        <MediaTag role={row.role} media={row.media} />
+      </span>
       <span className={`${styles.td} ${styles.id}`}>
         {shortId(row.sessionId)}
         {/* UD10's boundary, drawn on the row itself: this one has a permanent
@@ -73,4 +77,10 @@ export function GridRow({ row, columns }: { row: HistoryRow; columns: Columns })
       </span>
     </a>
   );
+}
+
+/** R93: what a call's session was — `call`, `camera` or `face`. Nothing for a stream. */
+function MediaTag({ role, media }: { role: string; media?: string }) {
+  const tag = mediaTag(role, media);
+  return tag ? <span className={`${styles.tag} ${styles.media}`}>{tag}</span> : null;
 }

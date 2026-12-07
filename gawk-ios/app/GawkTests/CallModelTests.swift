@@ -2,7 +2,7 @@ import XCTest
 
 @testable import Gawk
 
-/// R93 (docs/97 D6): the faces a call shows dial once the room's view
+/// R94 (docs/98 D6): the faces a call shows dial once the room's view
 /// ticket is in, whether they were wanted before it arrived or after.
 @MainActor
 final class CallModelTests: XCTestCase {

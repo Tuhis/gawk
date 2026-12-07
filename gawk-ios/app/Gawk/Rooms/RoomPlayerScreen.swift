@@ -3,7 +3,7 @@ import SwiftUI
 /// The room player (docs/70 C1, C2, C1b, C2b; D19): the single-stream
 /// player with more tiles, laid out like the web room screen (OD9). Black,
 /// tiles edge to edge with 2 pt gaps, and the same glass controls that hide
-/// after 3 s. A room with cameras is a call (docs/95, docs/97 §3.6): a call
+/// after 3 s. A room with cameras is a call (docs/95, docs/98 §3.6): a call
 /// link looks before it joins (the lobby), the stage arranges itself, and
 /// Leave ends on the after-call screen.
 struct RoomPlayerScreen: View {
@@ -125,7 +125,7 @@ struct RoomPlayerScreen: View {
         if model.room != nil, model.endedReason == nil,
             model.room?.voiceCapable == true || isCall
         {
-            // docs/97 D10: above the chrome's bottom row. A call's bar fades
+            // docs/98 D10: above the chrome's bottom row. A call's bar fades
             // with the chrome (docs/95 OD7); a voice room's never does.
             CallBar(
                 model: model,
@@ -299,7 +299,7 @@ struct RoomPlayerScreen: View {
         router.screen = nil
     }
 
-    // MARK: The call's stage (docs/95 D8, D9; docs/97 §3.6)
+    // MARK: The call's stage (docs/95 D8, D9; docs/98 §3.6)
 
     @ViewBuilder private func callStage(_ model: RoomPlayerModel, landscape: Bool) -> some View {
         if let room = model.room {
@@ -352,7 +352,7 @@ struct RoomPlayerScreen: View {
         }
     }
 
-    // MARK: The call in a room with voice and no cameras (docs/97 D12)
+    // MARK: The call in a room with voice and no cameras (docs/98 D12)
 
     /// The people in the call: the stage when nothing is streamed, a column
     /// of faces over the streams otherwise.

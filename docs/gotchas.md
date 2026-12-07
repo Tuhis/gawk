@@ -18,12 +18,12 @@ Add to it when a new gotcha lands in `docs/`.
 - **`nix-shell -p nasm` sets `AS=as`, and libvpx's configure then
   assembles with GNU `as`** ("can't open elf64 for reading"), so the iOS
   Rust core's host tests fail to build on a NixOS host. Run them as
-  `nix-shell -p nasm --run 'env -u AS cargo test …'`. ([docs/97](97-ios-calls.md))
+  `nix-shell -p nasm --run 'env -u AS cargo test …'`. ([docs/98](98-ios-calls.md))
 - **The macOS CI runners have no Docker, so real murmur can't run there.**
   The iOS app's call tests use `gawk-fakemurmur` (the bridge's
   `mumbletest` fake as a process) behind a real bridge; anything the fake
   doesn't model is the bridge's own integration tests' to catch.
-  ([docs/97](97-ios-calls.md) D17)
+  ([docs/98](98-ios-calls.md) D17)
 
 - **`kind load docker-image` fails for a pulled multi-platform image** under
   Docker's containerd image store ("ctr: content digest … not found"), and
@@ -3002,12 +3002,19 @@ entries still describe code `gawk-pubsim` runs (now
   differs" would end live ones on a stale replay. `HandleRoomObserved`
   compares with `<`, as `leaseTakenFromUs` does for the lease itself.
   ([docs/93](93-room-cameras.md) §5.2 step 6)
-- **An encoder drops a `VideoFrame`'s orientation.** iPhone Safari
-  delivers a portrait camera as landscape pixels with `rotation: 90`;
-  `VideoEncoder` encodes the pixels, and the wire carries no rotation, so
-  viewers saw the face on its side. `FramePreprocessor` draws any frame
-  with a rotation or a flip upright first. Don't make the passthrough skip
-  it on "the size already fits". ([docs/93](93-room-cameras.md) D32)
+- **An encoder drops a `VideoFrame`'s orientation.** `VideoEncoder`
+  encodes the pixels, and the wire carries no rotation, so a turned frame
+  reaches viewers on its side. `FramePreprocessor` draws any frame with a
+  rotation or a flip upright first. Don't make the passthrough skip it on
+  "the size already fits". ([docs/93](93-room-cameras.md) D32)
+- **iPhone Safari's camera frames don't say they are turned.** Held
+  upright, the camera's `<video>` is portrait but `new VideoFrame(video)`
+  is the landscape sensor picture, and Safari's `VideoFrame` has no
+  `rotation` at all (iOS 18.7, measured with `#/debug/camera`). The
+  `<video>` drawn into a 2D canvas is upright, and a frame made from that
+  canvas is not black (unlike a WebGL canvas, docs/21), so `capture.ts`'
+  `<video>` path draws through one when the shapes disagree
+  (`needsUprightFromVideo`). ([docs/93](93-room-cameras.md) D32)
 - **A relay-ended camera closes its publisher with 4000, never 4014.** The
   hub's forced removal closes a live publisher with the same code as the
   viewers, so the transport detaches the publisher first

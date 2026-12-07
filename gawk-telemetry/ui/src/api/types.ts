@@ -63,7 +63,9 @@ export interface SessionView {
   broadcastKey: string;
   /** R42: the HMAC'd room the client said it was in. Absent outside a room. */
   roomKey?: string;
-  role: 'broadcaster' | 'viewer' | string;
+  role: 'broadcaster' | 'viewer' | 'participant' | string;
+  /** R93 (docs/97 D5): `call` or `camera`; absent for a stream. */
+  media?: Media;
   browser?: string;
   os?: string;
   appVersion?: string;
@@ -256,10 +258,19 @@ export interface Comparison {
 
 // --- history (TH3) ----------------------------------------------------------
 
+/**
+ * R93 (docs/97 D5): what a session's broadcast was. `call` is a call's own
+ * session (role `participant`); `camera` is a camera publisher (role
+ * `broadcaster`) or a face (role `viewer`). Absent: an ordinary stream.
+ */
+export type Media = 'call' | 'camera';
+
 export interface SessionSummary {
   sessionId: string;
   broadcastKey: string;
+  /** `viewer | broadcaster | participant` (R93's call session). */
   role: string;
+  media?: Media;
   browser?: string;
   os?: string;
   startedAtMs?: number;
@@ -279,8 +290,19 @@ export interface HistoryRow extends SessionSummary {
   deliveryMode?: string;
   verdict?: string;
   findings: number;
+  /** The worst stored finding's rule ID, beside `verdict` (R93, board 4). */
+  topFinding?: string;
   rollupOnly?: boolean;
   live?: boolean;
+  /** R93: the page load (person) that opened the session; absent = unchained. */
+  chainId?: string;
+  /**
+   * R93 (docs/97 D12): a room session's headline numbers, on rows with a
+   * `roomKey` only. A key is present only when it was measured — absent is
+   * "not measured", never zero.
+   */
+  metrics?: Record<string, number>;
+  labels?: Record<string, string>;
 }
 
 export interface HistoryPage {
@@ -308,6 +330,31 @@ export interface BroadcastRow {
 
 export interface BroadcastPage {
   rows: BroadcastRow[];
+  total: number;
+  nextCursor?: string;
+  coverage: Coverage;
+}
+
+/** R93 (docs/97 D12, §5.5): one call — a room with a call, camera or face session. */
+export interface CallRow {
+  roomKey: string;
+  startedAtMs: number;
+  endedAtMs?: number;
+  live?: boolean;
+  /** People who reported (distinct chains of call sessions), never the room's size. */
+  participants: number;
+  /** Camera publisher sessions. */
+  cameras: number;
+  sessions: number;
+  /** Worst participant's concealed share of heard voice, 0..100; absent when no voice was heard. */
+  voiceConcealedPct?: number;
+  severity: Severity;
+  /** Distinct rule IDs that fired on the call's sessions. */
+  findings: string[];
+}
+
+export interface CallsPage {
+  rows: CallRow[];
   total: number;
   nextCursor?: string;
   coverage: Coverage;
@@ -492,6 +539,8 @@ export interface Threshold {
 export interface RuleDoc {
   id: string;
   scope: string;
+  /** R93: the media a rule applies to (`call`, `camera`), when it is narrower than its scope. */
+  media?: string;
   verdict: string;
   action?: string;
   why?: string;

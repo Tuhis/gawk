@@ -322,7 +322,7 @@ jobs:
             gawk-server/go.sum
             gawk-mumble-bridge/go.sum
 
-      # R93 (docs/97 D17): the call's voice runs through a real bridge in
+      # R94 (docs/98 D17): the call's voice runs through a real bridge in
       # front of the bridge's fake murmur (no Docker on these runners).
       - name: Build the relay
         run: |
@@ -448,7 +448,7 @@ jobs:
       # five fixture streams plus the tests', the away tile must outlast the
       # run, and a fixture room must outlast its publishers' room sessions
       # going quiet through a stall (gawk-devpub joins it again). Calls are
-      # on (R91's -room-calls) for the call tests' Start a call (docs/97);
+      # on (R91's -room-calls) for the call tests' Start a call (docs/98);
       # the call mint presents the publish secret, as a call publishes
       # cameras.
       - name: Start a local relay
@@ -486,7 +486,7 @@ jobs:
       - name: Publish the room fixtures
         run: ../scripts/room-fixtures.sh https://127.0.0.1:4499 smoke "$RUNNER_TEMP/rooms" >> "$GITHUB_ENV"
 
-      # R93 (docs/97 D17): the call's rooms — voice with a native Mumble
+      # R94 (docs/98 D17): the call's rooms — voice with a native Mumble
       # user speaking, and a camera — as GAWK_UI_CALL_* variables.
       - name: Publish the call fixtures
         if: matrix.device == 'iPhone'

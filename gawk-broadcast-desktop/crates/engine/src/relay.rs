@@ -257,7 +257,7 @@ pub fn publish_url(
     Ok(url.into())
 }
 
-/// R93 (docs/97 D7): the publish URL of a room camera (docs/93 D7). The
+/// R94 (docs/98 D7): the publish URL of a room camera (docs/93 D7). The
 /// room's single-use camera ticket, lowercase hex, stands in for the
 /// publish secret, and nothing else of a stream's publish applies: no
 /// secret, no reclaim path, no resume token. It still names the client

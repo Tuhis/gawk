@@ -1,6 +1,6 @@
 import Foundation
 
-/// The call's words (docs/97 §3.6), the web's own where the web has them
+/// The call's words (docs/98 §3.6), the web's own where the web has them
 /// (`roomCopy.ts`, `voiceCopy.ts`, `lobby/lobbyCopy.ts`, docs/95 §5.7), so
 /// a call reads the same on both.
 enum CallCopy {

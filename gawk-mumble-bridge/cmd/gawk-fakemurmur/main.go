@@ -1,6 +1,6 @@
 // Command gawk-fakemurmur runs the bridge's in-process stand-in for murmur
-// (internal/mumble/mumbletest) as a process, for the iOS app's CI (R93,
-// docs/97 D17): the macOS runners have no Docker, so the real murmur the
+// (internal/mumble/mumbletest) as a process, for the iOS app's CI (R94,
+// docs/98 D17): the macOS runners have no Docker, so the real murmur the
 // bridge's integration tests and e2e use can't run there. It speaks what
 // the bridge and gawk-mumblesim need — login, channels, temporary
 // channels, voice relayed within a channel — and nothing more. Never a

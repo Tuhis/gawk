@@ -1,5 +1,5 @@
 #!/bin/bash
-# R93 (docs/97 D17): the call the iOS UI tests join — room voice through a
+# R94 (docs/98 D17): the call the iOS UI tests join — room voice through a
 # real gawk-mumble-bridge in front of the bridge's fake murmur (the macOS
 # runners have no Docker for real murmur), a native Mumble user speaking a
 # tone, and a room camera published by gawk-devpub.

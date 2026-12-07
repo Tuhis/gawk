@@ -181,8 +181,13 @@ export function BundledTerms() {
           follows you between sessions or between broadcasts
         </strong>
         . These measurements are retained in full for a short period (currently 14 days) and
-        thereafter only as aggregate per-session summaries. Like Section 6, this paragraph describes
-        present operation rather than a warranty.
+        thereafter only as aggregate per-session summaries. In calls (rooms where people can turn on
+        their cameras), these measurements, including voice and camera playback statistics, are
+        collected <strong>only while &ldquo;Send anonymous diagnostics&rdquo; is ticked</strong> when
+        you join or start the call. It is ticked unless you untick it; if you untick it, none are
+        collected from your browser while you are in the call. Your answer is remembered in your
+        browser for the next call. Like Section 6, this
+        paragraph describes present operation rather than a warranty.
       </p>
       <p>
         The native broadcaster applications may fetch a small static release-manifest file from

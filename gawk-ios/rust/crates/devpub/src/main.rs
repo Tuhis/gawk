@@ -28,7 +28,7 @@
 //! it lost is joined again, unless the room's creator removed it. Only a
 //! refusal (a wrong secret, a reclaim the relay won't take) ends the process.
 //!
-//! `--camera` (R93, docs/97 D17) publishes the fixture as a room camera in
+//! `--camera` (R94, docs/98 D17) publishes the fixture as a room camera in
 //! `--room` instead of a stream (`camera.rs`); `GAWK_DEVPUB_CAMERA=<ID>` is
 //! printed once the room lists it. The room must have cameras.
 //!
@@ -109,7 +109,7 @@ struct Args {
     nick: String,
     /// Exit after this many seconds without a clean stop.
     quit_after: Option<u64>,
-    /// R93: publish a room camera in `room` instead of a stream.
+    /// R94: publish a room camera in `room` instead of a stream.
     camera: bool,
 }
 

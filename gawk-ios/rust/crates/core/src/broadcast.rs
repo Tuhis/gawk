@@ -133,7 +133,7 @@ pub struct BroadcastOptions {
     /// wall; every publish leg carries `wall=hidden`.
     #[uniffi(default)]
     pub wall_hidden: bool,
-    /// R93 (docs/97 D15): a `room_new` mint asks for a room with voice and
+    /// R94 (docs/98 D15): a `room_new` mint asks for a room with voice and
     /// with cameras; a relay without them ignores both.
     #[uniffi(default)]
     pub room_voice: bool,
@@ -535,7 +535,7 @@ impl Broadcaster {
 
     /// Mints a new room from this broadcast (docs/70 D16), replacing any
     /// current one: [`BroadcastRoomEvent::Created`] follows.
-    /// `voice`, `cameras` (R93, docs/97 D15): ask for a room with voice
+    /// `voice`, `cameras` (R94, docs/98 D15): ask for a room with voice
     /// and with cameras.
     #[uniffi::method(default(voice = false, cameras = false))]
     pub fn room_create(&self, voice: bool, cameras: bool) {
@@ -2264,7 +2264,7 @@ mod live_tests {
         h.stop().await;
     }
 
-    /// R93 (docs/97 D15): a room created with voice and cameras asks the
+    /// R94 (docs/98 D15): a room created with voice and cameras asks the
     /// relay for both on its mint.
     #[tokio::test(start_paused = true)]
     async fn a_new_room_with_voice_and_cameras_asks_for_both() {
@@ -2347,7 +2347,7 @@ mod live_tests {
     }
 
     /// R79 (docs/80 OD11, §11.1 C2): the iOS broadcaster's room session
-    /// asks for no voice (R93 put the call in the room player only, docs/97
+    /// asks for no voice (R94 put the call in the room player only, docs/98
     /// §4), but a voice room must not break its broadcaster.
     /// A RoomState advertising ROOM_CAP_VOICE reaches Swift like any other,
     /// and the out-of-sequence voice events, which carry the CURRENT seq

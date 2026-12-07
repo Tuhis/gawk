@@ -1577,6 +1577,11 @@ export const ROOM_EVENT_CAMERA_ROSTER_UPDATED = 0x61;
 // opens /subscribe/<id>?camera=<ticket> for the room's cameras, and how long
 // it stays valid. Out of sequence.
 export const ROOM_EVENT_CAMERA_VIEW_TICKET = 0x62;
+// R93 (docs/97 D8, D9): one participant of a call's own telemetry identity —
+// a TelemetryHello whose token's role is "participant" and whose key is the
+// room key — and the fleet's advertised ingest URL ("" for none). 0x70–0x7F
+// is the telemetry range. Out of sequence.
+export const ROOM_EVENT_TELEMETRY_HELLO = 0x70;
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
 export const ROOM_COMMAND_ATTACH = 0x01;
@@ -1793,6 +1798,15 @@ export type RoomEvent =
       // How long the ticket stays valid, in milliseconds from when the relay
       // sent it. uint32, never 0.
       cameraViewTtlMillis: number;
+    }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_TELEMETRY_HELLO;
+      // broadcastKey holds the room key (ROOM_KEY_SIZE bytes, hex). The
+      // token is a bearer credential: it goes to the collector, never into a
+      // store or a log.
+      telemetryHello: TelemetryHelloMessage;
+      telemetryUrl: string; // "" when the fleet advertises none
     };
 
 // One camera on a room's camera roster (CameraRosterUpdated).
@@ -2386,6 +2400,22 @@ export function encodeRoomEvent(e: RoomEvent): Uint8Array<ArrayBuffer> {
       w.u16(e.cameraViewTicket.length);
       w.raw(e.cameraViewTicket);
       break;
+    case ROOM_EVENT_TELEMETRY_HELLO: {
+      const h = e.telemetryHello;
+      const token = hexToBytes(h.token, TELEMETRY_SESSION_TOKEN_SIZE, 'telemetry token');
+      const key = hexToBytes(h.broadcastKey, ROOM_KEY_SIZE, 'telemetry room key');
+      const url = new TextEncoder().encode(e.telemetryUrl);
+      if (url.length > TELEMETRY_ENDPOINT_MAX_URL_LEN) {
+        w.fail(`telemetry url ${url.length} bytes, want 0-${TELEMETRY_ENDPOINT_MAX_URL_LEN}`);
+      }
+      w.u8(h.enabled ? TELEMETRY_FLAG_ENABLED : 0);
+      w.u16(h.reportIntervalMs);
+      w.raw(token);
+      w.raw(key);
+      w.u16(url.length);
+      w.raw(url);
+      break;
+    }
     default:
       throw new RoomUnknownKindError('event', kind, seq);
   }
@@ -2519,6 +2549,34 @@ export function parseRoomEvent(msg: Uint8Array): RoomEvent {
       const cameraViewTicket = r.bytes16('camera view ticket', MAX_CAMERA_TICKET_LEN);
       if (cameraViewTicket.length === 0) throw new WireError('invalid room event: empty camera view ticket');
       e = { seq, kind, cameraViewTicket, cameraViewTtlMillis };
+      break;
+    }
+    case ROOM_EVENT_TELEMETRY_HELLO: {
+      const flags = r.u8();
+      if ((flags & ~TELEMETRY_FLAG_ENABLED) !== 0) {
+        throw new WireError(`invalid room event: reserved telemetry flag bits set (0x${flags.toString(16)})`);
+      }
+      const reportIntervalMs = r.u16();
+      const token = r.raw(TELEMETRY_SESSION_TOKEN_SIZE, 'telemetry token');
+      const key = r.raw(ROOM_KEY_SIZE, 'telemetry room key');
+      const url = r.bytes16('telemetry url', TELEMETRY_ENDPOINT_MAX_URL_LEN);
+      let telemetryUrl: string;
+      try {
+        telemetryUrl = utf8Strict.decode(url);
+      } catch {
+        throw new WireError('invalid room event: telemetry url is not valid UTF-8');
+      }
+      e = {
+        seq,
+        kind,
+        telemetryHello: {
+          enabled: (flags & TELEMETRY_FLAG_ENABLED) !== 0,
+          reportIntervalMs,
+          token: bytesToHex(token),
+          broadcastKey: bytesToHex(key),
+        },
+        telemetryUrl,
+      };
       break;
     }
     default:

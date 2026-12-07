@@ -8,14 +8,16 @@
 import { useEffect, useRef } from 'react';
 
 import { getTelemetryUrl } from '../config';
-import { TelemetryCollector, type TelemetryRole } from './telemetry';
+import { TelemetryCollector, type TelemetryMedia, type TelemetryRole } from './telemetry';
 
-export function useTelemetryCollector<T>(role: TelemetryRole): TelemetryCollector<T> {
+// `media` (docs/97 D5) tags every batch of a call's sessions; a stream's
+// collector has none. Read once, with the role.
+export function useTelemetryCollector<T>(role: TelemetryRole, opts: { media?: TelemetryMedia } = {}): TelemetryCollector<T> {
   const ref = useRef<TelemetryCollector<T> | null>(null);
   if (ref.current === null) {
     // The configured URL is the fallback on any relay; a relay-advertised
     // endpoint wins when it arrives (collector.setAdvertisedUrl).
-    ref.current = new TelemetryCollector<T>({ url: getTelemetryUrl(), role });
+    ref.current = new TelemetryCollector<T>({ url: getTelemetryUrl(), role, media: opts.media });
   }
   const collector = ref.current;
 

@@ -167,6 +167,11 @@ export function timeOfDay(atMs: number | undefined | null): string {
   });
 }
 
+/** "20:32" — a call's span (R93), where the seconds are noise. */
+export function hhmm(atMs: number): string {
+  return new Date(atMs).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', ...H24 });
+}
+
 /**
  * A chart axis label. Coarser than `absoluteTime` because an axis has to stay
  * readable at any zoom: the date appears only when the tick IS midnight, so a

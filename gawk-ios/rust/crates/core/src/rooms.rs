@@ -129,7 +129,7 @@ pub struct RoomView {
     pub dynamic: bool,
     /// This participant may attach a stream.
     pub attach_ok: bool,
-    /// R93 (docs/97): the room's voice is live (a watcher started with
+    /// R94 (docs/98): the room's voice is live (a watcher started with
     /// `call` only; always false otherwise).
     #[uniffi(default)]
     pub voice_capable: bool,
@@ -218,13 +218,13 @@ pub trait RoomListener: Send + Sync {
     /// probes it (`probe_local_relay`) and, when a candidate answers,
     /// watches the same room code there: one reconnect, once.
     fn on_local_relay_offer(&self, offer: crate::localrelay::LocalRelayOffer);
-    /// R93 (docs/97): the voice controller's state changed.
+    /// R94 (docs/98): the voice controller's state changed.
     fn on_voice(&self, status: VoiceStatus);
-    /// R93 (docs/93 D22): the room's view ticket for its cameras (hex),
+    /// R94 (docs/93 D22): the room's view ticket for its cameras (hex),
     /// what every face's viewer subscribes with. `fresh_session`: the room
     /// session is new, so faces dialed with the old ticket must dial again.
     fn on_camera_view_ticket(&self, ticket_hex: String, fresh_session: bool);
-    /// R93 (docs/97 D8): this participant's camera changed state.
+    /// R94 (docs/98 D8): this participant's camera changed state.
     fn on_camera(&self, status: CameraStatus);
 }
 
@@ -239,7 +239,7 @@ fn deliver(listener: &dyn RoomListener, e: EngineEvent) {
     }
 }
 
-/// The call's requests to the watcher's loop (R93).
+/// The call's requests to the watcher's loop (R94).
 enum Ctl {
     FacesWanted(bool),
     Camera(bool),
@@ -268,12 +268,12 @@ pub struct RoomWatcher {
     stop: Mutex<Option<watch::Sender<bool>>>,
     /// Held for the session: the room reads a closed channel as a stop.
     requests: mpsc::UnboundedSender<RoomRequest>,
-    /// R93: the call's controls (`call` watchers only).
+    /// R94: the call's controls (`call` watchers only).
     ctl: mpsc::UnboundedSender<Ctl>,
     voice: Arc<Mutex<Option<VoiceCall>>>,
     #[allow(dead_code)]
     pub(crate) camera_slot: camera::Slot,
-    /// R93 (docs/97): the screen this participant shares into the room,
+    /// R94 (docs/98): the screen this participant shares into the room,
     /// which its room session attaches; held for the session (a closed
     /// channel reads as a stop).
     share: watch::Sender<Option<Identity>>,
@@ -281,7 +281,7 @@ pub struct RoomWatcher {
     share_generation: AtomicU64,
 }
 
-/// What the watcher's loop keeps between events (R93).
+/// What the watcher's loop keeps between events (R94).
 struct CallLoop {
     listener: Arc<dyn RoomListener>,
     requests: mpsc::UnboundedSender<RoomRequest>,
@@ -418,12 +418,12 @@ impl RoomWatcher {
     /// reaches [`RoomListener::on_local_relay_offer`]. Leave it off on the
     /// PoP the room switched to, and for the join probe.
     ///
-    /// `call` (R93, docs/97 D9): this watcher is the room player, which
+    /// `call` (R94, docs/98 D9): this watcher is the room player, which
     /// joins the call — it asks the relay for voice and cameras, and the
     /// `voice_*` and `camera_*` methods work. Leave it off for the join
     /// probe.
     ///
-    /// `mint_call` (R93, docs/95 D2): start a call — `code` is "" and the
+    /// `mint_call` (R94, docs/95 D2): start a call — `code` is "" and the
     /// relay mints a room with cameras (and voice where it has a bridge)
     /// and no broadcast, presenting `create_secret` and `publish_secret`
     /// when set. A relay without `-room-calls` ends it at once with "This
@@ -578,7 +578,7 @@ impl RoomWatcher {
         })
     }
 
-    // --- R93 (docs/97): the call -----------------------------------------
+    // --- R94 (docs/98): the call -----------------------------------------
 
     /// Join voice (`listen_only`: never opens the microphone), or Try
     /// again after a failure. The app opens the microphone first.
@@ -692,7 +692,7 @@ impl RoomWatcher {
         let _ = self.requests.send(RoomRequest::EndRoom);
     }
 
-    /// R93 (docs/97; the web's in-call Share screen, docs/93 D18): attach
+    /// R94 (docs/98; the web's in-call Share screen, docs/93 D18): attach
     /// the broadcast this app publishes (its ID and its resume token, hex)
     /// to the room, as a stream of this participant's, labelled with its
     /// nickname. Call it again after a publish resume, or for a new
@@ -1007,7 +1007,7 @@ mod tests {
         }
     }
 
-    /// R93 (docs/93 D22, docs/97 D6): faces on screen keep a view ticket;
+    /// R94 (docs/93 D22, docs/98 D6): faces on screen keep a view ticket;
     /// it reaches Swift, and a new room session drops it, says so, and asks
     /// again.
     #[test]
@@ -1094,7 +1094,7 @@ mod tests {
         assert!(v.creator_token_hex.is_empty(), "the watcher fills it in");
     }
 
-    /// R93 (docs/97): the creator grant a watcher was started with, or the
+    /// R94 (docs/98): the creator grant a watcher was started with, or the
     /// one its own call mint got, rides every room view, so Rejoin after
     /// leaving keeps the person who started the call its creator.
     #[test]
@@ -1116,7 +1116,7 @@ mod tests {
         );
     }
 
-    /// R93 (docs/97 D9): a room view carries the call — the capabilities,
+    /// R94 (docs/98 D9): a room view carries the call — the capabilities,
     /// the voice roster without the bridge's suffix, the cameras and the
     /// stream owners.
     #[test]
@@ -1255,7 +1255,12 @@ mod tests {
     /// The shared wire crate parses the kind since CL3, so this guards
     /// against a relay bug or a later change: in a call (voice and cameras
     /// advertised) the event, both ways, at the room's CURRENT seq, reaches
-    /// Swift as nothing at all and is not read as a gap.
+    /// Swift as nothing at all and is not read as a gap. R93's call
+    /// TelemetryHello (docs/97 D9) is held to the same: the iOS app reports
+    /// no call telemetry (docs/97 OD5). This plain watcher asks for no
+    /// cameras, so a relay sends it none, and one that arrives anyway is
+    /// skipped; the call watcher (R94) is sent one and skips it too
+    /// (the engine's `a_call_client_keeps_the_privacy_and_listening_marks…`).
     #[tokio::test]
     async fn a_calls_voice_privacy_is_skipped_by_the_room_watcher() {
         let (to_client, inbox) = mpsc::unbounded_channel();
@@ -1332,6 +1337,21 @@ mod tests {
                 ..wire::RoomEvent::default()
             });
         }
+        // R93 (docs/97 D9, OD5): the call session's identity, out of
+        // sequence like the voice events. The shared wire crate parses it;
+        // the watcher must still ignore it.
+        send_event(&wire::RoomEvent {
+            seq: 4,
+            kind: wire::ROOM_EVENT_TELEMETRY_HELLO,
+            telemetry_hello: wire::TelemetryHello {
+                enabled: true,
+                report_interval_ms: 2000,
+                token: &[0x5a; wire::TELEMETRY_SESSION_TOKEN_SIZE],
+                broadcast_key: &[0xa1; wire::ROOM_KEY_SIZE],
+            },
+            telemetry_url: "https://t.example/v1/ingest",
+            ..wire::RoomEvent::default()
+        });
         // Seq 5 is the next delta, in sequence.
         send_event(&wire::RoomEvent {
             seq: 5,
@@ -1369,7 +1389,7 @@ mod tests {
         assert_eq!(
             *heard.0.lock().unwrap(),
             [1, 2],
-            "the snapshot, then the join: the privacy events changed nothing"
+            "the snapshot, then the join: the privacy and telemetry events changed nothing"
         );
         assert!(
             tokio::time::timeout(Duration::from_millis(100), from_client.recv())

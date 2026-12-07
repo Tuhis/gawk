@@ -173,7 +173,7 @@ func Start(t testing.TB) *Server {
 
 // Listen runs a fake murmur on addr outside a test, with a self-signed
 // certificate valid for `validity` (cmd/gawk-fakemurmur: the iOS CI, whose
-// macOS runners have no Docker for real murmur, docs/97 D17). Close stops
+// macOS runners have no Docker for real murmur, docs/98 D17). Close stops
 // it.
 func Listen(addr string, validity time.Duration) (*Server, error) {
 	cert, err := newCert(validity)

@@ -7,10 +7,13 @@ import { DragLine, WidthsNote } from '../components/Columns.tsx';
 import { GridHead, GridRow } from '../components/SessionGrid.tsx';
 import { HISTORY_COLUMNS, useSessionGrid } from '../components/sessionGridColumns.ts';
 import { SeverityBadge } from '../components/SeverityBadge.tsx';
+import { callSpan, groupByParticipant, isCallRoom } from '../lib/calls.ts';
+import { dur, hhmm } from '../lib/format.ts';
 import { groupByBroadcast } from '../lib/rooms.ts';
 import { rank } from '../lib/severity.ts';
 import { href, isRoomKey, useDocumentTitle, useUrlState } from '../router/router.ts';
 import t from '../components/tables.module.css';
+import { CallParticipants } from './CallParticipants.tsx';
 import styles from './RoomView.module.css';
 import view from './view.module.css';
 
@@ -77,6 +80,9 @@ export function RoomView({ roomKey }: Props) {
   }, [roomKey, rangeMs, valid]);
 
   const groups = useMemo(() => groupByBroadcast(page?.rows ?? []), [page]);
+  // R93 (docs/97 D12): a call's room groups by participant instead.
+  const call = useMemo(() => isCallRoom(page?.rows ?? []), [page]);
+  const participants = useMemo(() => (call ? groupByParticipant(page?.rows ?? []) : []), [call, page]);
   // One set of widths for every group on the page, measured over all of
   // them, so the groups' columns line up with each other.
   const allRows = useMemo(() => page?.rows ?? [], [page]);
@@ -103,15 +109,25 @@ export function RoomView({ roomKey }: Props) {
       <div className={view.crumbs}>
         <a href={href('history')}>History</a>
         <span>/</span>
-        <span>room</span>
+        {call && (
+          <>
+            <a href={href('calls')}>Calls</a>
+            <span>/</span>
+          </>
+        )}
+        <span>{call ? 'call' : 'room'}</span>
       </div>
       <header className={view.head}>
         <SeverityBadge severity={worst} />
         <h1 className={view.title}>
-          Room <span className={view.titleId}>{roomKey}</span>
+          {call ? 'Call' : 'Room'} <span className={view.titleId}>{roomKey}</span>
         </h1>
         <span className={view.subtitle}>
-          {page ? `${groups.length} broadcast${groups.length === 1 ? '' : 's'} · ${page.total} sessions` : '…'}
+          {!page
+            ? '…'
+            : call
+              ? callSubtitle(participants.length, page)
+              : `${groups.length} broadcast${groups.length === 1 ? '' : 's'} · ${page.total} sessions`}
         </span>
         <span className={view.spacer} />
         <DataSince coverage={page?.coverage} fromMs={fromMs} />
@@ -124,11 +140,20 @@ export function RoomView({ roomKey }: Props) {
         </div>
       </header>
 
-      <p className={view.note}>
-        Every session that reported from inside this room, grouped by the broadcast it was on. The
-        room key is the relay’s HMAC of the room code — a session’s own statement of where it was,
-        not a relay-verified fact.
-      </p>
+      {call ? (
+        <p className={view.note}>
+          Every session that reported from inside this call, grouped by the person (one page load) that
+          opened it. Only people who ticked “Send anonymous diagnostics” report: the room’s other
+          participants are not counted here. No names: participants are numbered in the order they
+          joined.
+        </p>
+      ) : (
+        <p className={view.note}>
+          Every session that reported from inside this room, grouped by the broadcast it was on. The
+          room key is the relay’s HMAC of the room code — a session’s own statement of where it was,
+          not a relay-verified fact.
+        </p>
+      )}
 
       {page?.coverage && <CoverageNote coverage={page.coverage} />}
       {error && <p className={view.error}>{error}</p>}
@@ -142,6 +167,8 @@ export function RoomView({ roomKey }: Props) {
               ? 'Nothing is missing: the service has only been collecting since the date beside the range.'
               : 'The range is fully covered — nothing reported, rather than nothing kept.'}
         </p>
+      ) : call ? (
+        <CallParticipants participants={participants} />
       ) : (
         groups.map((g) => (
           <section key={g.broadcastKey} className={`${view.panel} ${view.panelClip}`} aria-label={`broadcast ${g.broadcastKey}`}>
@@ -169,7 +196,7 @@ export function RoomView({ roomKey }: Props) {
           </section>
         ))
       )}
-      {groups.length > 0 && (
+      {!call && groups.length > 0 && (
         <p className={`${t.foot} ${styles.widths}`}>
           <span className={view.spacer} />
           <WidthsNote columns={columns} cols={HISTORY_COLUMNS} />
@@ -178,4 +205,19 @@ export function RoomView({ roomKey }: Props) {
       {loading && <p className={view.loading}>Loading…</p>}
     </div>
   );
+}
+
+/** "3 participants reporting · 9 sessions · 42m 00s · ended 21:14" (board 4). */
+function callSubtitle(participants: number, page: HistoryPage): string {
+  const span = callSpan(page.rows);
+  const end = span.live ? Date.now() : span.toMs;
+  const length = span.fromMs && end ? dur(end - span.fromMs) : '';
+  return [
+    `${participants} participant${participants === 1 ? '' : 's'} reporting`,
+    `${page.total} session${page.total === 1 ? '' : 's'}`,
+    length,
+    span.live ? 'live' : span.toMs ? `ended ${hhmm(span.toMs)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }

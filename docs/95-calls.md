@@ -332,7 +332,7 @@ Where the code is more exact than the paragraph above:
   is on.
 - **Native apps**: the desktop broadcasters never ask for the voice
   capability and so are never sent the event. The iOS room player asks
-  for it since R93 and shows it (docs/97 D27). Their shared parser knows
+  for it since R94 and shows it (docs/98 D27). Their shared parser knows
   the kind.
 
 ### 5.4 App: starting and joining (CL4, CL5)
@@ -693,7 +693,7 @@ room answers 404 to a peek on the PoP. A room the PoP holds itself, a call
 started there, is peeked there.
 
 **Native apps**: the desktop broadcasters never peek. The iOS app peeks
-for its lobby and after-call screen since R93 (docs/97 D25), through the
+for its lobby and after-call screen since R94 (docs/98 D25), through the
 shared engine; the Rust wire crate has the type, its parser and the
 vectors.
 
@@ -791,7 +791,7 @@ The words are in `lobby/lobbyCopy.ts`, pinned by its test.
 - **Dragging your own circle.**
 - **The desktop broadcasters** starting or joining a call as a call.
   Their parser knows the two new event kinds and their room clients skip
-  both. The iOS app does both since R93 (docs/97 §3.6).
+  both. The iOS app does both since R94 (docs/98 §3.6).
 - **Changing docs/93's camera cap or per-viewer adaptation.**
 
 ---

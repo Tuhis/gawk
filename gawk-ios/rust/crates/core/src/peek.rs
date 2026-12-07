@@ -1,4 +1,4 @@
-//! R93 (docs/97; R91's peek, docs/95 §5.9, §5.10): looking at a room
+//! R94 (docs/98; R91's peek, docs/95 §5.9, §5.10): looking at a room
 //! without joining it, for the lobby and the after-call screen. A peeker is
 //! in no roster or count, sends nothing, and does not keep a room open.
 

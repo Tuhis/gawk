@@ -207,6 +207,23 @@ var ProducibleFacts = map[string]string{
 	"text.presentation":      readapi,
 	"text.avMaster":          readapi,
 
+	// --- calls (R93, docs/97 D13) --------------------------------------------
+	// Each is a question about the whole call session — voice summed over
+	// it, every swap event, a median over its live samples — derived by one
+	// accumulator (rollup.CallFacts): over the stored timeline for readapi,
+	// batch by batch for live (a face's median over its newest samples).
+	"client.voiceHeardMs":         both,
+	"client.voiceConcealedMs":     both,
+	"client.voiceLatePackets":     both,
+	"client.voiceStallMs":         both,
+	"client.cameraCodecSwaps":     both,
+	"client.faceLiveSamples":      both,
+	"client.faceDecodedFpsMedian": both,
+	// The swaps' names and a call session's voice state, from the stored
+	// row's config like every stored-only text fact.
+	"text.codecSwaps": readapi,
+	"text.voice":      readapi,
+
 	// --- broadcast scope, stored only ----------------------------------------
 	// The reconnect loop (viewer-reconnect-loop) needs every session of a
 	// participant at once, which only the stored broadcast verdict assembles:

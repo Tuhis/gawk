@@ -60,7 +60,7 @@ interface FrameOrientation {
   flip: boolean;
 }
 
-function frameOrientation(frame: VideoFrame): FrameOrientation {
+export function frameOrientation(frame: VideoFrame): FrameOrientation {
   const f = frame as VideoFrame & { rotation?: unknown; flip?: unknown };
   const rotation = typeof f.rotation === 'number' ? ((f.rotation % 360) + 360) % 360 : 0;
   return { rotation, flip: f.flip === true };

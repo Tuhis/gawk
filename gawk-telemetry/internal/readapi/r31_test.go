@@ -480,7 +480,7 @@ func TestEveryTypedFieldIsInTheCatalogue(t *testing.T) {
 	for _, f := range cat {
 		byName[f.Name] = f
 	}
-	for _, table := range []map[string]schema.Kind{schema.ViewerFields, schema.BroadcasterFields} {
+	for _, table := range schema.FieldTables() {
 		for name := range table {
 			f, ok := byName[name]
 			if !ok {
@@ -505,7 +505,7 @@ func TestCatalogueAgreesWithTheRollupAboutCounters(t *testing.T) {
 	for _, f := range schema.Catalogue() {
 		byName[f.Name] = f
 	}
-	for _, role := range []string{"viewer", "broadcaster"} {
+	for _, role := range []string{"viewer", "broadcaster", "participant"} {
 		for _, name := range rollup.CounterFields(role) {
 			f, ok := byName[name]
 			if !ok {

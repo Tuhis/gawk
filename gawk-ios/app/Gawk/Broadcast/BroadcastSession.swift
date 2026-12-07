@@ -159,7 +159,7 @@ final class BroadcastSession {
     }
     /// The broadcast's ID and resume token, on every start and resume: the
     /// room player's Share screen attaches it to its call with them
-    /// (docs/97 §3.7).
+    /// (docs/98 §3.7).
     @ObservationIgnored var onIdentity: (@MainActor (_ code: String, _ resumeTokenHex: String) -> Void)?
     /// The Live Activity's hooks (D15).
     @ObservationIgnored var activity: BroadcastActivity?
@@ -349,7 +349,7 @@ final class BroadcastSession {
 
     // MARK: Room actions (D16–D18)
 
-    /// R93 (docs/97 D15): the room sheet's two switches for a new room,
+    /// R94 (docs/98 D15): the room sheet's two switches for a new room,
     /// off every time the sheet opens and never remembered.
     var newRoomVoice = false
     var newRoomCameras = false

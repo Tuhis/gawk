@@ -94,7 +94,7 @@ final class RoomPlayerModel {
     }
 
     @ObservationIgnored private var watcher: RoomWatcher?
-    /// R93 (docs/97): the call — voice, your camera, everyone's faces.
+    /// R94 (docs/98): the call — voice, your camera, everyone's faces.
     let call = CallModel()
     /// Called with each new room picture, and whether it's the first.
     @ObservationIgnored var onRoom: ((_ room: RoomView, _ first: Bool) -> Void)?

@@ -3173,7 +3173,7 @@ fn start_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, resume: bool) {
         nickname: sh.cfg.nickname.clone(),
         uplink_delivery: sh.cfg.resolve_uplink_delivery(),
         congestion: sh.cfg.resolve_congestion(),
-        // R93 (docs/97): the desktop broadcasters publish no room camera
+        // R94 (docs/98): the desktop broadcasters publish no room camera
         // and mint rooms without voice or cameras.
         camera_ticket_hex: String::new(),
         room_mint_voice: false,
@@ -4282,7 +4282,7 @@ fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, ev: EngineEv
             let mut sh = shell.borrow_mut();
             on_local_offer(ui, &mut sh, offer);
         }
-        // R93 (docs/97 D9): only a room session that asked for voice or
+        // R94 (docs/98 D9): only a room session that asked for voice or
         // cameras is answered; the desktop shells ask for neither.
         EngineEvent::RoomCall(_) => {}
     }

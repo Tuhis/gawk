@@ -2,7 +2,7 @@ import XCTest
 
 @testable import Gawk
 
-/// docs/97 §3.6 (the web's R91 on iOS): a call's words and the stage that
+/// docs/98 §3.6 (the web's R91 on iOS): a call's words and the stage that
 /// arranges itself.
 @MainActor
 final class CallStageTests: XCTestCase {

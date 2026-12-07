@@ -467,7 +467,7 @@ impl RoomConn for WtRoomConn {
     }
 }
 
-/// R93 (docs/97 D5): a room voice session to a `gawk-mumble-bridge`
+/// R94 (docs/98 D5): a room voice session to a `gawk-mumble-bridge`
 /// (`CONNECT /voice` on the URL the room's VoiceTicket names, docs/80 D7):
 /// the room record framing on one client-opened bidirectional stream (the
 /// VoiceHello, VoiceState and VoiceControl records), Opus frames as
@@ -550,7 +550,7 @@ impl WtVoiceConn {
     }
 }
 
-/// R91's peek session (docs/95 §5.9), for the iOS app (R93): the
+/// R91's peek session (docs/95 §5.9), for the iOS app (R94): the
 /// server's one uni stream of `RoomPeek` records, accepted on the first
 /// read. The client opens nothing and sends nothing.
 pub struct WtPeekConn {

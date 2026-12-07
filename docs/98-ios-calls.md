@@ -1,4 +1,4 @@
-# R93 — The iOS app joins the call: room voice and cameras
+# R94 — The iOS app joins the call: room voice and cameras
 
 **Status**: designed and implemented 2026-12-06 (IV1–IV8, §8). The web's
 R91 (docs/95, "a room with cameras is a call") reached `main` the same
@@ -177,6 +177,11 @@ docs/95 is the design; D18–D27 say how it lands on iOS. The pieces:
   spots of dragged faces, the room grant a reloaded tab keeps (the app
   has no reload; Rejoin keeps the creator grant), and the lobby's
   microphone and camera toggles (the web has none either).
+- R93's call telemetry ([docs/97](97-call-telemetry.md)): the lobby's
+  "Send anonymous diagnostics" box and the per-participant call session.
+  The native apps report no call telemetry (docs/97 OD5); the iOS call
+  watcher asks for cameras, so the relay sends it the TelemetryHello
+  (0x70), and the engine skips it at the current seq without a resync.
 
 ## 5. Rejected
 

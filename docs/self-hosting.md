@@ -195,7 +195,7 @@ Three kinds of client, and only the first two go in the list:
 | `gawk-pubsim`, the simulated publisher | `gawk-broadcast://native` | **Add it** if you drive this relay with pubsim (the dev stack does). The removed Go Linux app, last released as `gawk-broadcast/v1.15.3`, sent it too |
 | `gawk-broadcast-windows` | `gawk-broadcast://windows` | **Add it** if anyone will broadcast from Windows |
 | `gawk-broadcast-macos` | `gawk-broadcast://macos` | **Add it** if anyone will broadcast from a Mac |
-| `gawk-ios` | `gawk://ios` | **Add it** if anyone will watch or broadcast from an iPhone or iPad: the check covers `/subscribe` and `/echo` too. Since R93 the app joins room voice, so add it to the **bridge's** `allowedOrigins` too ([§15](#15-room-voice-through-mumble-r79)) |
+| `gawk-ios` | `gawk://ios` | **Add it** if anyone will watch or broadcast from an iPhone or iPad: the check covers `/subscribe` and `/echo` too. Since R94 the app joins room voice, so add it to the **bridge's** `allowedOrigins` too ([§15](#15-room-voice-through-mumble-r79)) |
 | Relay pods, in cluster mode | `gawk-server://native-internal-edge` | **Do not add it.** Built in |
 
 The native broadcasters do not send an `https://` origin — they are not
@@ -2158,7 +2158,7 @@ relayUrl: https://relay.example.com:4433      # the relay's public URL, or its
                                                # in-cluster Service with
                                                # relayServerName set to the
                                                # certificate's name
-allowedOrigins: [https://gawk.example.com, gawk://ios]   # the iOS app joins voice too (R93)
+allowedOrigins: [https://gawk.example.com, gawk://ios]   # the iOS app joins voice too (R94)
 pskRef: {name: gawk-voice, key: psk}
 ticketSecretRef: {name: gawk-voice, key: ticketSecret}
 certificate:

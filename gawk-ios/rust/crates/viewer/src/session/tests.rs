@@ -144,7 +144,7 @@ fn a_face_subscribes_with_its_view_ticket_and_nothing_else() {
     );
 }
 
-/// R93 (docs/97 D6): a face whose camera was turned off (4014) ends at
+/// R94 (docs/98 D6): a face whose camera was turned off (4014) ends at
 /// once, where a stream would wait for its broadcaster to come back.
 #[tokio::test(start_paused = true)]
 async fn a_face_ends_when_its_camera_is_turned_off() {

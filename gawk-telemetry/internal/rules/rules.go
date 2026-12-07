@@ -148,6 +148,11 @@ type Facts struct {
 	Subject string
 	Scope   string
 	Role    string
+	// Media is the session's media tag (R93, docs/97 D5): "call", "camera",
+	// or empty for a stream. A role-scoped rule runs only on sessions of its
+	// own Media, so a stream rule never judges a face or a call camera on
+	// premises (GOP cadence, the stream funnel) that do not hold for them.
+	Media string
 
 	client map[string]float64
 	relay  map[string]float64
@@ -257,7 +262,12 @@ type Rule struct {
 	// "has this got better since the R15 fix?" query the rollups exist for.
 	ID string
 	// Scope limits a rule to sessions of one role, or to a broadcast.
-	Scope string // "viewer" | "broadcaster" | "broadcast" | "any"
+	Scope string // "viewer" | "broadcaster" | "participant" | "broadcast" | "any"
+	// Media narrows a role scope to sessions carrying this media tag (R93,
+	// docs/97 D5). Empty is a stream: every docs/13 playbook row is a stream
+	// rule, and stays out of a camera or call session, whose premises differ.
+	// Ignored for the "broadcast" and "any" scopes.
+	Media string
 	// Requires are the QUALIFIED signals the predicate reads. A rule whose
 	// requirements are not all present does not run, and says so.
 	Requires []string
@@ -298,8 +308,11 @@ type Threshold struct {
 // RuleDoc is one catalogue entry — a Rule without its closure, so it can be
 // serialized.
 type RuleDoc struct {
-	ID       string   `json:"id"`
-	Scope    string   `json:"scope"`
+	ID    string `json:"id"`
+	Scope string `json:"scope"`
+	// Media is the media tag a role-scoped rule runs on (R93); absent for a
+	// stream rule.
+	Media    string   `json:"media,omitempty"`
 	Verdict  string   `json:"verdict"`
 	Action   string   `json:"action,omitempty"`
 	Why      string   `json:"why,omitempty"`
@@ -322,7 +335,7 @@ func Catalogue(rs []Rule) []RuleDoc {
 	out := make([]RuleDoc, 0, len(rs))
 	for _, r := range rs {
 		doc := RuleDoc{
-			ID: r.ID, Scope: r.Scope, Verdict: r.Verdict, Action: r.Action,
+			ID: r.ID, Scope: r.Scope, Media: r.Media, Verdict: r.Verdict, Action: r.Action,
 			Why: r.Why, Requires: r.Requires, Thresholds: r.Thresholds,
 			MaxConfidence: 1,
 		}
@@ -383,7 +396,7 @@ func EvaluateTrace(f *Facts, rs []Rule) (Report, []Trace) {
 	rep := Report{Subject: f.Subject, Scope: f.Scope, Caveats: f.Caveats}
 	for _, r := range rs {
 		t := Trace{ID: r.ID, Scope: r.Scope}
-		if !scopeMatches(r.Scope, f) {
+		if !ruleApplies(r, f) {
 			t.Outcome = "out-of-scope"
 			traces = append(traces, t)
 			continue
@@ -466,7 +479,7 @@ func (f *Facts) readAll(requires []string) (map[string]float64, map[string]strin
 func Evaluate(f *Facts, rs []Rule) Report {
 	rep := Report{Subject: f.Subject, Scope: f.Scope, Caveats: f.Caveats}
 	for _, r := range rs {
-		if !scopeMatches(r.Scope, f) {
+		if !ruleApplies(r, f) {
 			continue
 		}
 		var missing []string
@@ -548,6 +561,20 @@ func capConfidence(c float64, ev []Evidence) float64 {
 		return clientOnlyConfidenceCap
 	}
 	return c
+}
+
+// ruleApplies is the scope check plus R93's media check: a role-scoped rule
+// runs only on sessions whose media tag is its own (empty, a stream, for every
+// docs/13 row).
+func ruleApplies(r Rule, f *Facts) bool {
+	if !scopeMatches(r.Scope, f) {
+		return false
+	}
+	switch r.Scope {
+	case "", "any", "broadcast":
+		return true
+	}
+	return r.Media == f.Media
 }
 
 func scopeMatches(scope string, f *Facts) bool {

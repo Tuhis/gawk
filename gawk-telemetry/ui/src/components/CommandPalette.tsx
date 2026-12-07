@@ -104,7 +104,7 @@ export function CommandPalette() {
       });
     }
 
-    for (const v of ['live', 'history', 'fleet', 'explore', 'rules', 'sql'] as const) {
+    for (const v of ['live', 'history', 'calls', 'fleet', 'explore', 'rules', 'sql'] as const) {
       if (!lower || v.startsWith(lower)) {
         out.push({ label: v, hint: 'go to section', go: () => navigate(href(v)) });
       }

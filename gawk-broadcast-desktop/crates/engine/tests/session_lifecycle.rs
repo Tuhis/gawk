@@ -694,7 +694,7 @@ impl RelaySession for Dropped {
     }
 }
 
-// R93 (docs/97 D7, docs/93 D6): a room camera's session is never reclaimed.
+// R94 (docs/98 D7, docs/93 D6): a room camera's session is never reclaimed.
 // The relay refuses `/publish/<id>` for a camera, so a lost leg ends the
 // session at once, with an error, and the room session asks for a fresh
 // ticket. A stream's session in the same spot reclaims.

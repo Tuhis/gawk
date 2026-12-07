@@ -1,4 +1,4 @@
-//! R93 (docs/97 D7, D8): this participant's room camera, published.
+//! R94 (docs/98 D7, D8): this participant's room camera, published.
 //!
 //! docs/93 §5.3's flow, driven by the room watcher's loop: CameraStart
 //! (the app opened the camera first: a permission prompt can outlast the
@@ -529,7 +529,7 @@ impl CameraCtl {
     }
 }
 
-/// Swift's camera frames (docs/97 D7): planned and pushed as the
+/// Swift's camera frames (docs/98 D7): planned and pushed as the
 /// broadcaster's are, into the running camera's pipeline. Dropped while
 /// no camera session is up.
 #[uniffi::export]

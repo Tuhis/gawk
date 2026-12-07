@@ -1,4 +1,4 @@
-//! R93: room cameras are published only by the Apple builds (the encoder is
+//! R94: room cameras are published only by the Apple builds (the encoder is
 //! VideoToolbox). Elsewhere — the host tests — the camera is unsupported,
 //! with the same shape so the room watcher compiles everywhere.
 

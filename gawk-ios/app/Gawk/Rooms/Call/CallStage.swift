@@ -1,7 +1,7 @@
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-// docs/97 §3.6: a call's stage as the web's R91 has it (docs/95 D8, D9,
+// docs/98 §3.6: a call's stage as the web's R91 has it (docs/95 D8, D9,
 // §5.5), drawn in Liquid Glass. You are one circle in the corner; the
 // others fill the stage edge to edge when nobody shares, and are circles
 // beside the screens when someone does. Nothing moves when someone speaks.

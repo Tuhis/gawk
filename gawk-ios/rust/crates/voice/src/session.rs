@@ -51,7 +51,7 @@ impl VoiceConn for WtVoiceConn {
     }
 }
 
-/// The production dialer: the app's origin (`gawk://ios`, docs/97 D16) and
+/// The production dialer: the app's origin (`gawk://ios`, docs/98 D16) and
 /// the room's trust (insecure for a dev relay, or its certificate pins).
 pub struct WtVoiceDialer {
     pub origin: String,

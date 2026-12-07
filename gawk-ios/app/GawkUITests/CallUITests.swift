@@ -1,6 +1,6 @@
 import XCTest
 
-/// R93 (docs/97 IV7, IV10–IV14): the call in the room player, on
+/// R94 (docs/98 IV7, IV10–IV14): the call in the room player, on
 /// `call-fixtures.sh`'s rooms — voice through a real bridge with a native
 /// Mumble user speaking, and a camera — as the web's R91 has it: the lobby,
 /// voice joined listening, Unmute, the stage, the bar's Leave and the
@@ -101,7 +101,7 @@ final class CallUITests: XCTestCase {
         XCTAssertTrue(element("call.self").waitForExistence(timeout: UIWait.media), "back in, no lobby")
     }
 
-    /// docs/97 D7: the camera button turns your camera on (the test pattern
+    /// docs/98 D7: the camera button turns your camera on (the test pattern
     /// here): your corner circle shows it.
     func testTurnTheCameraOn() throws {
         openAndJoin(try UIEnv.require("GAWK_UI_CALL_ROOM")[0])

@@ -63,7 +63,7 @@ struct RoomPickerSheet: View {
                     }
                     .accessibilityIdentifier("room.create")
                     .gawkRow()
-                    // R93 (docs/97 D15): the web broadcaster's two
+                    // R94 (docs/98 D15): the web broadcaster's two
                     // checkboxes, off every time.
                     Toggle("With voice chat, if the server has it", isOn: $withVoice)
                         .tint(Theme.accent)
