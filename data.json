@@ -2,9 +2,9 @@
   "components": {
     "gawk-admin": {
       "component": "gawk-admin",
-      "covered": 5011,
+      "covered": 5018,
       "label": "admin",
-      "pct": 80.8,
+      "pct": 80.9,
       "total": 6202,
       "unit": "statements"
     },
@@ -58,9 +58,9 @@
     },
     "gawk-telemetry": {
       "component": "gawk-telemetry",
-      "covered": 6318,
+      "covered": 6317,
       "label": "telemetry",
-      "pct": 82.1,
+      "pct": 82.0,
       "total": 7700,
       "unit": "statements"
     },
