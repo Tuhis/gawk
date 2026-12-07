@@ -981,22 +981,8 @@ func (u *webtransportUpstream) AcceptUniStream(ctx context.Context) (io.Reader, 
 const closeErrorWait = 100 * time.Millisecond
 
 func (u *webtransportUpstream) CloseError() error {
-	t := time.NewTimer(closeErrorWait)
-	defer t.Stop()
-	select {
-	case <-u.sess.Context().Done():
-	case <-t.C:
-		return nil // still open: our own cancel ended the pump
-	}
-	// A closed session's stream map holds its close error; any streams
-	// still queued ahead of it are accepted and dropped.
-	ctx, cancel := context.WithTimeout(context.Background(), closeErrorWait)
-	defer cancel()
-	for {
-		if _, err := u.sess.AcceptUniStream(ctx); err != nil {
-			return err
-		}
-	}
+	// nil while still open: our own cancel ended the pump.
+	return sessionCloseError(u.sess, closeErrorWait)
 }
 
 func (u *webtransportUpstream) Close() error {

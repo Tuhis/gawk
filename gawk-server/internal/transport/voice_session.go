@@ -298,19 +298,11 @@ func (s *Server) proxyVoice(w http.ResponseWriter, r *http.Request, rc *roomClus
 		up.close(0, "bridge left")
 	case upErr := <-fromHome:
 		cc, reason := uint32(wire.CloseCodeServerDraining), "room home lost"
-		var se *webtransport.SessionError
-		if errors.As(upErr, &se) {
+		// The home closed the stream cleanly after its Close message, or
+		// its session close reset the stream: either way the code is on
+		// the session, a moment later.
+		if se := upstreamSessionError(upErr, func() error { return sessionCloseError(up.sess, time.Second) }); se != nil {
 			cc, reason = uint32(se.ErrorCode), se.Message
-		} else {
-			// The home closed the stream cleanly after its Close message:
-			// its session close carries the code, a moment later.
-			select {
-			case <-up.sess.Context().Done():
-				if errors.As(context.Cause(up.sess.Context()), &se) {
-					cc, reason = uint32(se.ErrorCode), se.Message
-				}
-			case <-time.After(time.Second):
-			}
 		}
 		// The home's Close message is on its way to the bridge; let it be
 		// read before this session's close discards it.
