@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.78.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.77.0...gawk-app/v0.78.0) (2026-12-07)
+
+
+### Features
+
+* **app:** drop the cameras checkbox from stream room creation ([#954](https://github.com/Tuhis/gawk/issues/954)) ([af0d2ef](https://github.com/Tuhis/gawk/commit/af0d2efaa44202e13dabf53f22a1748e87f72c30))
+* **app:** show the tile's CSS crop in the camera probe ([#950](https://github.com/Tuhis/gawk/issues/950)) ([24e3ba6](https://github.com/Tuhis/gawk/commit/24e3ba6c8dbbebf37de8bb4e67700ea4a498f655))
+
 ## [0.77.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.76.1...gawk-app/v0.77.0) (2026-12-07)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.13.0...gawk-ios/v1.14.0) (2026-12-07)
+
+
+### Features
+
+* **ios:** the room player joins the call — voice, cameras and R91's call (R94) ([#947](https://github.com/Tuhis/gawk/issues/947)) ([1e2a7f7](https://github.com/Tuhis/gawk/commit/1e2a7f7a874741770b08a23a84262bbfd8a251fb))
+
 ## [1.13.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.12.0...gawk-ios/v1.13.0) (2026-12-07)
 
 

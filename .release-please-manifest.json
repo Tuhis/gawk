@@ -1,12 +1,12 @@
 {
-  "gawk-server": "0.47.0",
-  "gawk-app": "0.77.0",
+  "gawk-server": "0.47.1",
+  "gawk-app": "0.78.0",
   "gawk-telemetry": "1.23.0",
-  "gawk-broadcast-desktop": "2.22.0",
+  "gawk-broadcast-desktop": "2.23.0",
   "gawk-admin": "1.14.0",
-  "gawk-ios": "1.13.0",
-  "gawk-sampler": "1.2.0",
-  "gawk-mumble-bridge": "1.4.0",
+  "gawk-ios": "1.14.0",
+  "gawk-sampler": "1.2.1",
+  "gawk-mumble-bridge": "1.5.0",
   "gawk-whip-gateway": "1.2.0",
   "gawk-mmproxy": "1.0.0"
 }

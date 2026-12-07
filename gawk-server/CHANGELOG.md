@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.47.0...gawk-server/v0.47.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **relay:** pass the home's close code through a room proxy whose stream ended first ([#958](https://github.com/Tuhis/gawk/issues/958)) ([ffdd891](https://github.com/Tuhis/gawk/commit/ffdd8914bd7a52e8635a1cab5b9bbfb15e6066b6))
+
 ## [0.47.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.46.0...gawk-server/v0.47.0) (2026-12-07)
 
 
