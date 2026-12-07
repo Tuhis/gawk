@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.76.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.76.0...gawk-app/v0.76.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **app:** send an upright iPhone camera from Safari ([#940](https://github.com/Tuhis/gawk/issues/940)) ([e3bf2b8](https://github.com/Tuhis/gawk/commit/e3bf2b8efe905c78c94ad567496a6d24360f7518))
+
 ## [0.76.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.75.1...gawk-app/v0.76.0) (2026-12-06)
 
 
