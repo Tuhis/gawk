@@ -23,6 +23,7 @@ struct WatchView: View {
                         }
                         ServerNotices()
                         joinCard
+                        startCall
                     }
                     .readableWidth()
                     .listRowBackground(Color.clear)
@@ -41,6 +42,41 @@ struct WatchView: View {
             .navigationTitle("Watch")
             .scrollDismissesKeyboard(.interactively)
         }
+    }
+
+    /// docs/95 OD1 (docs/98 §3.6): as quiet as the web's "Start a call →".
+    /// A server that offers none says so when it is tried (D4).
+    private var startCall: some View {
+        Button {
+            router.open(.call)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "video.badge.plus")
+                    .font(.title3)
+                    .foregroundStyle(Theme.accentText)
+                    .frame(width: 40, height: 40)
+                    .glassEffect(.regular, in: .circle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(CallCopy.startCall)
+                        .font(.headline)
+                        .foregroundStyle(Theme.text)
+                    Text(CallCopy.startCallHint)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .background(Theme.s1.opacity(0.92), in: .rect(cornerRadius: 22, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .accessibilityIdentifier("watch.startCall")
     }
 
     private var joinCard: some View {

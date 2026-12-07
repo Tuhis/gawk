@@ -73,6 +73,13 @@ pub struct ViewerOptions {
     /// watching on home; leave it off on the PoP the viewer switched to.
     #[uniffi(default)]
     pub follow_offers: bool,
+    /// R94 (docs/98 D6): a room camera's view ticket, lowercase hex
+    /// (docs/93 D22). Set, the viewer subscribes to a face: the ticket rides
+    /// as `camera=`, there is no audio, and a refusal or a coded close
+    /// (camera off, access revoked) ends it so the app can decide. Empty —
+    /// the default — is an ordinary stream.
+    #[uniffi(default)]
+    pub camera_ticket: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -429,6 +436,7 @@ impl Viewer {
             broadcast_id: options.broadcast_id,
             preset: options.preset.into(),
             follow_offers: options.follow_offers,
+            camera_ticket: options.camera_ticket,
         };
         let dialer = Arc::new(WtSubscribeDialer {
             origin: gawk_engine::defaults::origin().to_owned(),

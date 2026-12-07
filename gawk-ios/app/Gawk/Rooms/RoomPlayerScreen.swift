@@ -3,65 +3,253 @@ import SwiftUI
 /// The room player (docs/70 C1, C2, C1b, C2b; D19): the single-stream
 /// player with more tiles, laid out like the web room screen (OD9). Black,
 /// tiles edge to edge with 2 pt gaps, and the same glass controls that hide
-/// after 3 s.
+/// after 3 s. A room with cameras is a call (docs/95, docs/98 §3.6): a call
+/// link looks before it joins (the lobby), the stage arranges itself, and
+/// Leave ends on the after-call screen.
 struct RoomPlayerScreen: View {
     let code: String
     let linkRelay: String?
     let linkNick: String?
+    /// docs/95 D2: this screen starts a call on the server picked in
+    /// Settings (`code` is empty).
+    var startCall = false
     @Environment(AppSettings.self) private var settings
     @Environment(AppRouter.self) private var router
     @Environment(LocalRelaySwitcher.self) private var switcher
+    @Environment(BroadcastSession.self) private var broadcast
+    @Environment(Capture.self) private var capture
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model: RoomPlayerModel?
     @State private var controls = ControlsVisibility()
     @State private var showPeople = false
+    /// docs/95 §5.10: where this screen is in a call's life.
+    @State private var entry: Entry = .joined
+    @State private var peek = PeekModel()
+    @State private var lobbyName = ""
+    /// A phone held upright: a call with two or more screens shows them
+    /// one at a time (docs/95 D8).
+    @State private var portraitPhone = false
+
+    enum Entry: Equatable {
+        /// The peek has not answered yet.
+        case looking
+        case lobby
+        case joined
+        /// Leave in a call: who is still there, Rejoin.
+        case left
+        /// The lobby saw the call end.
+        case over
+    }
 
     var body: some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
             ZStack {
                 Color.black.ignoresSafeArea()
-                if let model {
-                    content(model, landscape: landscape)
-                    chrome(model, landscape: landscape)
-                    if let reason = model.endedReason {
-                        PlayerCard(
-                            card: .init(systemImage: "square.grid.2x2", title: "Room closed", body: reason, canRetry: true),
-                            close: close, retry: model.start)
-                    } else if model.room == nil {
-                        VStack(spacing: 14) {
-                            ProgressView().controlSize(.large).tint(Theme.text)
-                            Text("Joining \(code)…").font(.subheadline).foregroundStyle(Theme.muted)
-                        }
-                        .accessibilityElement(children: .combine)
+                switch entry {
+                case .looking:
+                    VStack(spacing: 14) {
+                        ProgressView().controlSize(.large).tint(Theme.text)
+                        Text(CallCopy.lobbyLooking).font(.subheadline).foregroundStyle(Theme.muted)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .overlay(alignment: .topLeading) { closeButton }
+                case .lobby:
+                    CallLobby(
+                        code: code, peek: peek, micOn: CallModel.wouldJoinWithMicrophone,
+                        name: $lobbyName, join: joinFromLobby, close: close)
+                case .left:
+                    CallEnded(peek: peek, left: true, rejoin: rejoin, close: close)
+                case .over:
+                    CallEnded(peek: peek, left: false, rejoin: {}, close: close)
+                case .joined:
+                    if let model {
+                        joined(model, landscape: landscape, size: geo.size)
                     }
                 }
             }
+            .onChange(of: geo.size, initial: true) { _, size in
+                portraitPhone = size.width < size.height && sizeClass == .compact
+                model?.phoneTabs = portraitPhone
+            }
         }
-        .statusBarHidden(!controls.visible)
-        .persistentSystemOverlays(controls.visible ? .automatic : .hidden)
-        .onAppear(perform: start)
+        .statusBarHidden(entry == .joined && !controls.visible)
+        .persistentSystemOverlays(entry == .joined && !controls.visible ? .hidden : .automatic)
+        .onAppear(perform: appear)
         .onDisappear {
             model?.stop()
+            peek.stop()
             switcher.onSwitch = nil
         }
-        .onChange(of: model?.room == nil || model?.endedReason != nil) { _, waiting in
-            controls.pinned = waiting || showPeople
+        .onChange(of: pinnedKey) { _, pinned in
+            controls.pinned = pinned
         }
-        .onChange(of: showPeople) { _, open in
-            controls.pinned = open || model?.room == nil
+        .onChange(of: peek.state) { _, state in peekAnswered(state) }
+        .onChange(of: broadcast.isActive) { _, active in
+            if !active { model?.shareEnded(failure: broadcast.failure) }
         }
         .sheet(isPresented: $showPeople) {
             if let model { PeopleSheet(model: model) }
         }
+        .sheet(isPresented: Binding(
+            get: { model?.call.showJoin ?? false },
+            set: { model?.call.showJoin = $0 }
+        )) {
+            if let model { JoinSheet(model: model) }
+        }
+        .sheet(item: Binding(
+            get: { model?.call.volumeFor },
+            set: { model?.call.volumeFor = $0 }
+        )) { person in
+            if let model { FaceVolumeSheet(person: person, call: model.call) }
+        }
     }
 
-    private func start() {
-        guard model == nil else { return }
+    /// The controls stay while there is nothing to fade them over: no room
+    /// yet, People open, a call with no screen on its stage (docs/95 OD7),
+    /// or Hold to talk held (the bar must not fade from under a finger).
+    private var pinnedKey: Bool {
+        guard let model else { return true }
+        return model.room == nil || model.endedReason != nil || showPeople
+            || (model.isCall && model.tiles.isEmpty) || model.call.talkHeld
+    }
+
+    @ViewBuilder private func joined(_ model: RoomPlayerModel, landscape: Bool, size: CGSize) -> some View {
+        let isCall = model.isCall
+        if isCall {
+            callStage(model, landscape: landscape)
+        } else {
+            content(model, landscape: landscape)
+            callLayer(model, landscape: landscape)
+        }
+        chrome(model, landscape: landscape)
+        if model.room != nil, model.endedReason == nil,
+            model.room?.voiceCapable == true || isCall
+        {
+            // docs/98 D10: above the chrome's bottom row. A call's bar fades
+            // with the chrome (docs/95 OD7); a voice room's never does.
+            CallBar(
+                model: model,
+                onShare: {
+                    controls.touch()
+                    model.startShare(session: broadcast, capture: capture, settings: settings)
+                },
+                onLeave: leaveCall
+            )
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .padding(.bottom, landscape ? 12 : 72)
+            .opacity(isCall && !controls.visible ? 0 : 1)
+            .allowsHitTesting(!isCall || controls.visible)
+            .animation(.easeOut(duration: 0.25), value: controls.visible)
+            .simultaneousGesture(TapGesture().onEnded { controls.touch() })
+        }
+        if let reason = model.endedReason {
+            PlayerCard(
+                card: .init(
+                    systemImage: "square.grid.2x2",
+                    title: startCall && model.room == nil ? CallCopy.callFailedTitle : "Room closed",
+                    body: reason, canRetry: true),
+                close: close, retry: model.start)
+        } else if model.room == nil {
+            VStack(spacing: 14) {
+                ProgressView().controlSize(.large).tint(Theme.text)
+                Text(startCall && model.code.isEmpty ? CallCopy.callStarting : "Joining \(model.code)…")
+                    .font(.subheadline).foregroundStyle(Theme.muted)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var closeButton: some View {
+        GlassCircleButton(systemImage: "xmark", label: "Close", action: close)
+            .padding(16)
+            .accessibilityIdentifier("room.close")
+    }
+
+    // MARK: Entering and leaving (docs/95 §5.10)
+
+    private func appear() {
+        guard model == nil, entry == .joined || entry == .looking else { return }
+        if startCall {
+            // An empty call is its own waiting room: no look first.
+            startModel(nickname: settings.nickname, mintCall: true)
+            return
+        }
         let relay = linkRelay ?? settings.relayURL
-        let nickname = linkNick ?? settings.nickname
+        lobbyName = linkNick ?? settings.nickname
+        entry = .looking
+        peek.start(
+            relay: relay, code: code, insecure: settings.insecure, certHashes: settings.certHashes(for: relay))
+    }
+
+    /// The look decides once (§5.10): a call shows the lobby; anything else
+    /// — a room without cameras, no answer, an older relay — joins as before.
+    private func peekAnswered(_ state: PeekModel.State) {
+        switch entry {
+        case .looking:
+            switch state {
+            case .looking: break
+            case .seen(let info) where info.cameras:
+                entry = .lobby
+            case .seen, .unavailable:
+                peek.stop()
+                entry = .joined
+                startModel(nickname: lobbyName)
+            case .ended:
+                entry = .over
+            }
+        case .lobby:
+            if state == .ended { entry = .over }
+        default:
+            break
+        }
+    }
+
+    private func joinFromLobby() {
+        let name = PeopleSheet.clamp(lobbyName.trimmingCharacters(in: .whitespacesAndNewlines))
+        if !name.isEmpty, name != settings.nickname { settings.nickname = name }
+        peek.stop()
+        entry = .joined
+        startModel(nickname: name)
+    }
+
+    /// The bar's Leave in a call: the room is left (voice, camera and a
+    /// shared screen with it), and the after-call screen looks at who is
+    /// still there.
+    private func leaveCall() {
+        guard let model else { return close() }
+        guard model.isCall else { return close() }
+        let relay = model.relayUrl, code = model.code, insecure = model.insecure, pins = model.certHashes
+        model.stop()
+        entry = .left
+        peek.start(relay: relay, code: code, insecure: insecure, certHashes: pins)
+    }
+
+    /// Rejoin: straight back in, no lobby, as the creator again when this
+    /// screen started the call.
+    private func rejoin() {
+        guard let old = model else { return }
+        peek.stop()
+        entry = .joined
+        let m = RoomPlayerModel(
+            code: old.code, relayUrl: old.relayUrl, insecure: old.insecure, nickname: old.nickname,
+            certHashes: old.certHashes, creatorToken: old.creatorToken)
+        wire(m, relay: old.relayUrl)
+        model = m
+        controls.pinned = true
+        m.start()
+    }
+
+    private func startModel(nickname: String, mintCall: Bool = false) {
+        guard model == nil else { return }
+        let relay = mintCall ? settings.relayURL : (linkRelay ?? settings.relayURL)
         let m: RoomPlayerModel
-        if relay == settings.relayURL {
+        if mintCall {
+            m = RoomPlayerModel(
+                code: "", relayUrl: settings.relayURL, insecure: settings.insecure, nickname: nickname,
+                certHashes: settings.relayCertHashes, mintCall: true,
+                publishSecret: capture.publishSecret(settings))
+        } else if relay == settings.relayURL {
             // R74 (docs/76 §6.12): on home, a held party relay takes the
             // room at once; otherwise it is watched on home with lr=1, and
             // a fresh offer on its room session switches it, once, as the
@@ -87,8 +275,16 @@ struct RoomPlayerScreen: View {
                 code: code, relayUrl: relay, insecure: settings.insecure,
                 nickname: nickname, certHashes: settings.certHashes(for: relay))
         }
-        // Your rooms (K12): the room moves to the front once, then keeps
-        // the name the relay gives it.
+        wire(m, relay: relay)
+        model = m
+        controls.pinned = true
+        m.start()
+    }
+
+    /// Your rooms (K12): the room moves to the front once, then keeps the
+    /// name the relay gives it.
+    private func wire(_ m: RoomPlayerModel, relay: String) {
+        m.phoneTabs = portraitPhone
         m.onRoom = { [settings] room, first in
             if first {
                 settings.noteRoom(room.code, name: room.displayName, server: relay)
@@ -96,14 +292,84 @@ struct RoomPlayerScreen: View {
                 settings.nameRoom(room.code, name: room.displayName, server: relay)
             }
         }
-        model = m
-        controls.pinned = true
-        m.start()
     }
 
     private func close() {
         model?.stop()
+        peek.stop()
         router.screen = nil
+    }
+
+    // MARK: The call's stage (docs/95 D8, D9; docs/98 §3.6)
+
+    @ViewBuilder private func callStage(_ model: RoomPlayerModel, landscape: Bool) -> some View {
+        if let room = model.room {
+            let call = model.call
+            let people = call.stagePeople(in: room)
+            let you = people.first(where: \.isYou) ?? call.selfPerson(in: room)
+            let others = people.filter { !$0.isYou }
+            let shown = Set(model.tiles.map(\.broadcastId))
+            // The bar, and the line above it while it says something.
+            let line = model.shareError != nil || call.statusLine(call: true) != nil
+            let clearance = CallMetrics.barClearance(landscape: landscape) + (line ? (landscape ? 52 : 64) : 0)
+            let topInset: CGFloat =
+                (landscape ? 64 : 112) + (AppRouter.chip(for: linkRelay) != nil || model.localRelay != nil ? 52 : 0)
+            let ownOnStage = model.sharedId.map { id in
+                shown.contains(id)
+                    && (model.layout == .fit || model.focused?.broadcastId == id)
+            } ?? false
+            ZStack {
+                if model.tiles.isEmpty {
+                    if others.isEmpty {
+                        // Centred in the space above your circle and the bar.
+                        InviteCard(link: roomLink(code: room.code, grant: nil), wide: sizeClass == .regular)
+                            .padding(.top, topInset)
+                            .padding(.bottom, clearance + CallMetrics.selfBubble + 24)
+                    } else {
+                        CallPeopleTiles(people: others, call: call, landscape: landscape, barClearance: clearance)
+                    }
+                } else if model.phoneTabs && model.tiles.count >= 2 {
+                    PhoneScreensPage(
+                        model: model, controls: controls, others: others, you: you, barClearance: clearance,
+                        topInset: topInset
+                    ) { showPeople = true }
+                } else {
+                    content(model, landscape: landscape)
+                    // The people not riding a screen of their own.
+                    let column = others.filter { p in p.stream.map { !shown.contains($0) } ?? true }
+                    if !column.isEmpty {
+                        FaceColumn(
+                            people: column, call: call, topInset: topInset, bottomInset: clearance
+                        ) { showPeople = true }
+                    }
+                }
+                if !ownOnStage {
+                    SelfCircle(person: you, call: call)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .padding(.trailing, 14)
+                        .padding(.bottom, clearance)
+                }
+            }
+        }
+    }
+
+    // MARK: The call in a room with voice and no cameras (docs/98 D12)
+
+    /// The people in the call: the stage when nothing is streamed, a column
+    /// of faces over the streams otherwise.
+    @ViewBuilder private func callLayer(_ model: RoomPlayerModel, landscape: Bool) -> some View {
+        if let room = model.room {
+            let people = model.call.people(in: room)
+            if !people.isEmpty {
+                if model.tiles.isEmpty {
+                    PeopleStage(people: people, call: model.call, landscape: landscape)
+                } else {
+                    FaceStack(people: people, call: model.call) { showPeople = true }
+                        .padding(.top, 120)
+                        .padding(.bottom, 150)
+                }
+            }
+        }
     }
 
     // MARK: Layout (D19, D26)
@@ -210,7 +476,7 @@ struct RoomPlayerScreen: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 2) {
                         ForEach(others, id: \.broadcastId) { tile in
-                            RoomTileView(tile: tile, model: model, controls: controls)
+                            RoomTileView(tile: tile, model: model, controls: controls, thumb: true)
                                 .aspectRatio(16 / 9, contentMode: .fit)
                                 .frame(height: landscape ? 72 : 96)
                         }
@@ -229,8 +495,11 @@ struct RoomPlayerScreen: View {
 
     private func chrome(_ model: RoomPlayerModel, landscape: Bool) -> some View {
         PlayerChrome(controls: controls) {
-            GlassCircleButton(systemImage: "xmark", label: "Leave the room", action: close)
-                .accessibilityIdentifier("room.close")
+            // docs/95 D10: a call's Leave is in its bar.
+            if !model.isCall {
+                GlassCircleButton(systemImage: "xmark", label: "Leave the room", action: close)
+                    .accessibilityIdentifier("room.close")
+            }
             if model.reconnectAttempt != nil {
                 ReconnectingChip()
             } else if model.room != nil {
@@ -266,7 +535,13 @@ struct RoomPlayerScreen: View {
                 .accessibilityIdentifier("room.localRelay")
             }
         } bottomLeading: {
-            if model.room != nil {
+            if model.isCall {
+                // docs/95 D8, OD8: the stage arranges itself; with two or
+                // more screens, All screens or One big.
+                if model.tiles.count >= 2 && !model.phoneTabs {
+                    ScreensSwitch(choice: model.call.screens) { model.setScreens($0); controls.touch() }
+                }
+            } else if model.room != nil {
                 LayoutToggle(layout: Binding(get: { model.layout }, set: { model.layout = $0; controls.touch() }))
             }
         } bottomTrailing: {
@@ -395,6 +670,18 @@ struct RoomTileView: View {
     let model: RoomPlayerModel
     let controls: ControlsVisibility
     var large = false
+    /// A thumbnail in One big's strip: its sharer's face is small.
+    var thumb = false
+
+    /// Who shares this screen, in a call: you on your own (not on a
+    /// thumbnail, where the corner circle stands for you), else its owner.
+    private var sharer: CallPerson? {
+        guard let room = model.room else { return nil }
+        if model.sharedId == tile.broadcastId {
+            return thumb ? nil : model.call.selfPerson(in: room)
+        }
+        return model.call.stagePeople(in: room).first { !$0.isYou && $0.stream == tile.broadcastId }
+    }
 
     /// The tile's label, or its code when the broadcaster gave no name.
     private var name: String { tile.label.isEmpty ? tile.broadcastId : tile.label }
@@ -431,6 +718,13 @@ struct RoomTileView: View {
             }
             nameChip
                 .padding(6)
+        }
+        .overlay {
+            // docs/95 OD19, OD18: in a call, the sharer's face rides the top
+            // right of their screen; yours is your self view, never twice.
+            if model.isCall, let p = sharer {
+                SharerFace(person: p, call: model.call, fixedSize: thumb ? 28 : nil)
+            }
         }
         .clipped()
         .contentShape(.rect)

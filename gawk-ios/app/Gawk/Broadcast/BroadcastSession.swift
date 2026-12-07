@@ -157,6 +157,10 @@ final class BroadcastSession {
                 certHashes: pop.certHashes)
         }
     }
+    /// The broadcast's ID and resume token, on every start and resume: the
+    /// room player's Share screen attaches it to its call with them
+    /// (docs/98 §3.7).
+    @ObservationIgnored var onIdentity: (@MainActor (_ code: String, _ resumeTokenHex: String) -> Void)?
     /// The Live Activity's hooks (D15).
     @ObservationIgnored var activity: BroadcastActivity?
     @ObservationIgnored private let identity: IdentityStore
@@ -215,7 +219,9 @@ final class BroadcastSession {
             roomCreatorTokenHex: joining.creatorToken,
             certHashes: certHashes,
             followOffers: followOffers,
-            wallHidden: wallHidden
+            wallHidden: wallHidden,
+            roomVoice: joining.new && newRoomVoice,
+            roomCameras: joining.new && newRoomCameras
         )
         failure = nil
         refusal = nil
@@ -343,6 +349,11 @@ final class BroadcastSession {
 
     // MARK: Room actions (D16–D18)
 
+    /// R94 (docs/98 D15): the room sheet's two switches for a new room,
+    /// off every time the sheet opens and never remembered.
+    var newRoomVoice = false
+    var newRoomCameras = false
+
     /// A room chosen in the sheet: the next start joins it, and a live
     /// broadcast joins it now.
     func chooseRoom(_ choice: RoomChoice) {
@@ -358,7 +369,7 @@ final class BroadcastSession {
             let o = roomOptions(choice, relay: relay)
             broadcaster.roomJoin(code: o.code, attachSecret: o.attachKey, creatorTokenHex: o.creatorToken)
         case .create:
-            broadcaster.roomCreate()
+            broadcaster.roomCreate(voice: newRoomVoice, cameras: newRoomCameras)
         }
     }
 
@@ -621,6 +632,7 @@ final class BroadcastSession {
 
         func onIdentity(code: String, resumeTokenHex: String) {
             identity.save(relay: relay, code: code, token: resumeTokenHex)
+            current { $0.onIdentity?(code, resumeTokenHex) }
         }
 
         func onViewerCount(count: UInt32) {

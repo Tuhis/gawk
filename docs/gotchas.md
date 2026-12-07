@@ -15,6 +15,16 @@ Add to it when a new gotcha lands in `docs/`.
 
 **Environment**
 
+- **`nix-shell -p nasm` sets `AS=as`, and libvpx's configure then
+  assembles with GNU `as`** ("can't open elf64 for reading"), so the iOS
+  Rust core's host tests fail to build on a NixOS host. Run them as
+  `nix-shell -p nasm --run 'env -u AS cargo test …'`. ([docs/98](98-ios-calls.md))
+- **The macOS CI runners have no Docker, so real murmur can't run there.**
+  The iOS app's call tests use `gawk-fakemurmur` (the bridge's
+  `mumbletest` fake as a process) behind a real bridge; anything the fake
+  doesn't model is the bridge's own integration tests' to catch.
+  ([docs/98](98-ios-calls.md) D17)
+
 - **`kind load docker-image` fails for a pulled multi-platform image** under
   Docker's containerd image store ("ctr: content digest … not found"), and
   `docker save --platform` can refuse the same image. Let the kind node pull

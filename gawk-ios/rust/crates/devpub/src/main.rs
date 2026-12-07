@@ -28,8 +28,14 @@
 //! it lost is joined again, unless the room's creator removed it. Only a
 //! refusal (a wrong secret, a reclaim the relay won't take) ends the process.
 //!
+//! `--camera` (R94, docs/98 D17) publishes the fixture as a room camera in
+//! `--room` instead of a stream (`camera.rs`); `GAWK_DEVPUB_CAMERA=<ID>` is
+//! printed once the room lists it. The room must have cameras.
+//!
 //! The fixtures are `crates/viewer/tests/fixtures/` (their README says how
 //! they were made): 320×240, 30 frames, keyframes at 0 and 15.
+
+mod camera;
 
 use gawk_engine::clock::{Clock, MonotonicClock};
 use gawk_engine::media::AccessUnit;
@@ -103,6 +109,8 @@ struct Args {
     nick: String,
     /// Exit after this many seconds without a clean stop.
     quit_after: Option<u64>,
+    /// R94: publish a room camera in `room` instead of a stream.
+    camera: bool,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -115,6 +123,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         room_new: false,
         nick: String::new(),
         quit_after: None,
+        camera: false,
     };
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
@@ -127,6 +136,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--room" => parsed.room = value("--room <code>")?,
             "--room-new" => parsed.room_new = true,
             "--nick" => parsed.nick = value("--nick <name>")?,
+            "--camera" => parsed.camera = true,
             "--quit-after" => {
                 let v = value("--quit-after <seconds>")?;
                 parsed.quit_after = Some(
@@ -136,6 +146,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             }
             other => return Err(format!("unknown argument {other}")),
         }
+    }
+    if parsed.camera && parsed.room.is_empty() {
+        return Err("--camera needs --room <code>: a camera belongs to a room".into());
     }
     if parsed.room_new && !parsed.room.is_empty() {
         return Err("--room and --room-new: join a room or mint one, not both".into());
@@ -339,6 +352,22 @@ async fn main() {
             std::process::exit(0);
         });
     }
+    if args.camera {
+        camera::run(
+            args.url.clone(),
+            args.insecure,
+            args.room.clone(),
+            args.nick.clone(),
+            camera::Fixture {
+                codec: codec_string,
+                units,
+                keyframes,
+                fps: FPS,
+            },
+        )
+        .await;
+        return;
+    }
     let clock: Arc<dyn Clock> = Arc::new(MonotonicClock::new());
     let mut held = Held::new(&args);
     let mut tick = tokio::time::interval(Duration::from_micros(1_000_000 / FPS));
@@ -442,8 +471,11 @@ mod tests {
                 room_new: false,
                 nick: "Ben".into(),
                 quit_after: None,
+                camera: false,
             }
         );
+        assert!(parse(&["--camera", "--room", "QX7P2K"]).unwrap().camera);
+        assert!(parse(&["--camera"]).is_err(), "a camera needs its room");
         assert_eq!(parse(&["--quit-after", "20"]).unwrap().quit_after, Some(20));
         assert!(parse(&["--quit-after", "soon"]).is_err());
         assert!(parse(&["--room-new", "--nick", "Ann"]).unwrap().room_new);

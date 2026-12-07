@@ -24,6 +24,7 @@ pub mod lossnotice;
 pub mod media;
 pub mod memory;
 pub mod notices;
+pub mod peek;
 pub mod probe;
 pub mod relay;
 pub mod resume;

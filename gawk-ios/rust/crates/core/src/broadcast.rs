@@ -133,6 +133,12 @@ pub struct BroadcastOptions {
     /// wall; every publish leg carries `wall=hidden`.
     #[uniffi(default)]
     pub wall_hidden: bool,
+    /// R94 (docs/98 D15): a `room_new` mint asks for a room with voice and
+    /// with cameras; a relay without them ignores both.
+    #[uniffi(default)]
+    pub room_voice: bool,
+    #[uniffi(default)]
+    pub room_cameras: bool,
 }
 
 /// One audio buffer's `AudioStreamBasicDescription` fields (D11).
@@ -529,9 +535,12 @@ impl Broadcaster {
 
     /// Mints a new room from this broadcast (docs/70 D16), replacing any
     /// current one: [`BroadcastRoomEvent::Created`] follows.
-    pub fn room_create(&self) {
+    /// `voice`, `cameras` (R94, docs/98 D15): ask for a room with voice
+    /// and with cameras.
+    #[uniffi::method(default(voice = false, cameras = false))]
+    pub fn room_create(&self, voice: bool, cameras: bool) {
         if let Some(session) = self.session_for_a_new_room() {
-            session.room_create();
+            session.room_create_with(voice, cameras);
         }
     }
 
@@ -657,6 +666,8 @@ async fn run<C, F>(
         nickname: options.nickname.clone(),
         follow_offers: options.follow_offers,
         wall_hidden: options.wall_hidden,
+        room_mint_voice: options.room_voice,
+        room_mint_cameras: options.room_cameras,
         ..SessionConfig::default()
     };
     // A stop while the dial is still out (a slow relay, a lost handshake:
@@ -1455,6 +1466,8 @@ mod stop_tests {
             cert_hashes: Vec::new(),
             follow_offers: false,
             wall_hidden: false,
+            room_voice: false,
+            room_cameras: false,
         }
     }
 
@@ -2251,6 +2264,39 @@ mod live_tests {
         h.stop().await;
     }
 
+    /// R94 (docs/98 D15): a room created with voice and cameras asks the
+    /// relay for both on its mint.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_room_with_voice_and_cameras_asks_for_both() {
+        let (rooms, _relay) = Rooms::with_one();
+        let mut h = Harness::start(
+            BroadcastOptions {
+                room_new: true,
+                room_voice: true,
+                room_cameras: true,
+                nickname: "Sam".into(),
+                ..options()
+            },
+            Leg::announcing(),
+            Arc::new(Reclaims::default()),
+            rooms.clone(),
+        );
+        h.live().await;
+        for _ in 0..200 {
+            if !rooms.urls.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            *rooms.urls.lock().unwrap(),
+            [format!(
+                "https://127.0.0.1:9/room/new?broadcast={CODE}&resume={TOKEN}&label=Sam&voice=1&cameras=1"
+            )]
+        );
+        h.stop().await;
+    }
+
     /// docs/70 D16's "Create a new room": minted once the broadcast has its
     /// code, and the code and creator token reach Swift.
     #[tokio::test(start_paused = true)]
@@ -2300,8 +2346,9 @@ mod live_tests {
         h.stop().await;
     }
 
-    /// R79 (docs/80 OD11, §11.1 C2): the iOS app implements no voice and
-    /// never asks for it, but a voice room must not break its broadcaster.
+    /// R79 (docs/80 OD11, §11.1 C2): the iOS broadcaster's room session
+    /// asks for no voice (R94 put the call in the room player only, docs/98
+    /// §4), but a voice room must not break its broadcaster.
     /// A RoomState advertising ROOM_CAP_VOICE reaches Swift like any other,
     /// and the out-of-sequence voice events, which carry the CURRENT seq
     /// without advancing it, are skipped: no resync and no room change. The

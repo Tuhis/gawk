@@ -224,7 +224,8 @@ const ROOM_CLIENT_KIND_MAX: u8 = ROOM_CLIENT_NATIVE;
 //       client that cannot parse the bit never receives it;
 //   (b) a relay older than R89 closes the control session on a hello that
 //       carries the bit, so a client retries the hello once without it.
-// The native clients implement no cameras (docs/93 §7) and never ask for it.
+// The desktop broadcasters never ask for it; since R94 the iOS room player
+// does, and applies (b) in the engine's room session (docs/98 D9).
 pub const ROOM_CAP_CHAT: u8 = 0x01;
 pub const ROOM_CAP_VOICE: u8 = 0x02;
 pub const ROOM_CAP_CAMERA: u8 = 0x04;

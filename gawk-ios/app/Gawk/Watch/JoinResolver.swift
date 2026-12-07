@@ -108,4 +108,9 @@ private final class ProbeListener: RoomListener, @unchecked Sendable {
 
     /// The probe follows no offer (it is started without `followOffers`).
     func onLocalRelayOffer(offer: LocalRelayOffer) {}
+
+    /// The probe joins no call (it is started without `call`).
+    func onVoice(status: VoiceStatus) {}
+    func onCameraViewTicket(ticketHex: String, freshSession: Bool) {}
+    func onCamera(status: CameraStatus) {}
 }

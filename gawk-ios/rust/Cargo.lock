@@ -775,6 +775,7 @@ dependencies = [
  "gawk-encode",
  "gawk-engine",
  "gawk-viewer",
+ "gawk-voice",
  "gawk-wire",
  "objc2-core-video",
  "thiserror",
@@ -788,6 +789,7 @@ version = "1.13.0"
 dependencies = [
  "gawk-encode",
  "gawk-engine",
+ "gawk-wire",
  "tokio",
 ]
 
@@ -835,6 +837,16 @@ dependencies = [
  "shiguredo_libvpx",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "gawk-voice"
+version = "1.13.0"
+dependencies = [
+ "gawk-engine",
+ "gawk-wire",
+ "opus",
+ "tokio",
 ]
 
 [[package]]

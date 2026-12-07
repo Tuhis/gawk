@@ -10,6 +10,8 @@ struct RoomPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
     @State private var invalid = false
+    @State private var withVoice = false
+    @State private var withCameras = false
 
     var body: some View {
         NavigationStack {
@@ -52,6 +54,8 @@ struct RoomPickerSheet: View {
                 }
                 Section {
                     Button {
+                        session.newRoomVoice = withVoice
+                        session.newRoomCameras = withCameras
                         session.chooseRoom(.create)
                         dismiss()
                     } label: {
@@ -59,6 +63,18 @@ struct RoomPickerSheet: View {
                     }
                     .accessibilityIdentifier("room.create")
                     .gawkRow()
+                    // R94 (docs/98 D15): the web broadcaster's two
+                    // checkboxes, off every time.
+                    Toggle("With voice chat, if the server has it", isOn: $withVoice)
+                        .tint(Theme.accent)
+                        .foregroundStyle(Theme.text)
+                        .accessibilityIdentifier("room.create.voice")
+                        .gawkRow()
+                    Toggle("With cameras, if the server has it", isOn: $withCameras)
+                        .tint(Theme.accent)
+                        .foregroundStyle(Theme.text)
+                        .accessibilityIdentifier("room.create.cameras")
+                        .gawkRow()
                 }
                 let rooms = settings.yourRooms
                 if !rooms.isEmpty {
