@@ -112,6 +112,8 @@ feature set exists).
 | R92 | [Room chat](#r92--room-chat) | 🔧 designed 2026-12-06, not started (CH0–CH8; owner decisions OD-A to OD-G open, each with a recommendation) — plain text to everyone in a room, in the People panel's reserved chat slot: one room command and two out-of-sequence room events in the range R42 reserved (0x40, 0x41), behind a relay switch (`-room-chat`, default off) and sent only to clients that ask for the capability, so released web bundles and the native apps see nothing. Messages live in the home pod's memory only, with a short bounded history for late joiners that is dropped when the room empties; per-person and per-room rate limits; a participant that falls behind loses chat, not its place in the room. Not end-to-end encrypted, and no message text in logs, events, webhooks, `/statusz` or telemetry. Not bridged to Mumble text. CH0 measures the fan-out on a real relay before the limits are fixed ([docs/96](docs/96-room-chat.md)) |
 | R93 | [Calls in telemetry, asked first](#r93--calls-in-telemetry-asked-first) | 🔧 **designed and built 2026-12-07** (CT1–CT5; owner decisions OD1–OD5 recommended and built as recommended, open for the owner's pass), open: CT6's e2e step and the owner's pass — calls reported nothing: the relay already sent camera and face sessions a telemetry hello and the app dropped it, voice has no telemetry, and the week before held 217 viewer and 31 broadcaster sessions and no camera, face or voice one. Now a call asks first: the lobby and a new start card at `#/call` carry a quiet, ticked-by-default, remembered "Send anonymous diagnostics" box, and unticking it means no telemetry request from the page while in the call, stream tiles included; rooms without cameras keep always-on collection. Ticked, the camera and each face report (`media: camera`) and each participant gets a call session of its own (new role `participant`, keyed by the room key, its hello a new out-of-sequence room event 0x70) carrying voice concealment, stalls and delay from the voice playout. gawk-telemetry lists calls (`#/calls`, `/v1/history/calls`, MCP `list_calls`), shows a call by participant, and diagnoses voice concealment, camera codec swaps and slow faces ([docs/97](docs/97-call-telemetry.md)) |
 | R94 | [The iOS app joins the call](#r94--the-ios-app-joins-the-call) | 🔧 **implemented 2026-12-06** (IV1–IV8, and IV10–IV14 for R91's call; owner decisions OD1–OD4 the same day: parity with the web's call, Liquid Glass first, R91 in the same milestone), open: IV9, the owner's device pass — the room player shows who is in voice and everyone's camera, talks and listens through the room's bridge, turns your camera on and off and switches it; a room with cameras is a call as on the web: a lobby before joining, voice joined listening with Unmute, the others edge to edge and you in the corner, Share screen and Leave in the bar, an after-call screen, and Start a call on the Watch tab ([docs/98](docs/98-ios-calls.md)) |
+| R95 | [`gawk-rust-core`: one home for the shared Rust](#r95--gawk-rust-core-one-home-for-the-shared-rust) | 🔧 designed 2026-12-07, not started (CX0–CX4; owner decisions in docs/99 §2, taken the same day) — every Rust crate more than one app uses moves into a new top-level Cargo workspace: `wire`, `engine`, `capture`, `encode`, `audio` and the vendored `wtransport`/`quinn-proto` from `gawk-broadcast-desktop`, and the viewer core and the platform-neutral half of the iOS core (`gawk-client`) from `gawk-ios`. A move with no behaviour or wire change, gated on test parity (every test and lint that ran on a moved crate runs after it), a new `rust-core.yml`, one pinned toolchain, and a CI check that a core change can't merge with a releasing title unless each app it reaches releases too. Ahead of the Android app, R96 ([docs/99](docs/99-android-app.md)) |
+| R96 | [Android app: native broadcaster and viewer](#r96--android-app-native-broadcaster-and-viewer) | 🔧 designed 2026-12-07, not started (AN0–AN8; owner decisions OD1–OD16 the same day), after R95 — the iOS app's design on Android 14+: a new `gawk-android` module, Jetpack Compose over the shared Rust core through UniFFI. Broadcasts the whole display through MediaProjection into a persistent encoder Surface, H.264 hardware encode through NDK `AMediaCodec` in Rust (a new `encode/mediacodec.rs` holding docs/54 D7's invariants), and app audio through playback capture. A native viewer decodes H.264, VP9 and VP8 with MediaCodec (no libvpx) and presents against an AAudio clock at the shared adaptive offset, with PiP and background audio. Rooms, the server picker and opt-in telemetry as on iOS. Sideloaded APKs signed with a release key from day one. Emulator first: no acceptance device is named yet, and phase D opens with AN0, a measuring spike with a pre-registered verdict ([docs/99](docs/99-android-app.md)) |
 
 ---
 
@@ -6175,6 +6177,61 @@ Start a call.
 the owner's pass on a device (talking on the loudspeaker and a headset,
 the camera turned and switched, a web participant seeing and hearing the
 phone, Share screen and Start a call).
+
+---
+
+## R95 — `gawk-rust-core`: one home for the shared Rust
+
+**Goal**: every Rust crate that more than one app uses lives in one
+neutral workspace, so a third app (R96) depends on it rather than on
+another app's crates.
+
+**Why**: the engine and the wire mirror live in the desktop workspace,
+and the only Rust viewer lives in `gawk-ios`. docs/67 §3 deferred the
+extraction "if a third consumer appears", and Android is that consumer.
+
+**Design**: [docs/99](docs/99-android-app.md) §4. A new top-level
+`gawk-rust-core/` workspace holds `wire`, `engine`, `capture`, `encode`,
+`audio`, `viewer`, `client` and the vendored patches, moved with `git mv`
+and keeping their package names. Desktop, iOS and later Android stay
+separate workspaces that depend on it by path. A new `rust-core.yml`
+runs the moved crates' tests and lints. A CI check (or release-please,
+if it can attribute a second path) makes a core change release every
+app it reaches.
+
+**Acceptance**: docs/99 §1 (C1–C7) and §9.0.
+
+**Status**: 🔧 designed 2026-12-07, not started. CX0 checks
+release-please first.
+
+---
+
+## R96 — Android app: native broadcaster and viewer
+
+**Goal**: broadcast an Android phone's screen and app audio, and watch
+gawk natively with PiP and background audio, as the iOS app does.
+
+**Why**: no Android browser has `getDisplayMedia`, so Android can't
+broadcast at all today. Watching works in Chrome but has no PiP and stops
+in the background.
+
+**Design**: [docs/99](docs/99-android-app.md) §5. `gawk-android`
+(Compose over a UniFFI Kotlin binding, API 34+): MediaProjection of the
+whole display into a persistent `AMediaCodec` input surface; a Rust
+MediaCodec encode backend under docs/54 D7's invariants; playback-capture
+audio through the shared Opus encoder; the shared engine for transport
+and resume. The viewer is the shared viewer core, with MediaCodec decode
+for all three codecs, timed against an AAudio master clock at docs/17's
+adaptive offset. PiP, a `mediaPlayback` service, rooms, links, the server
+picker and opt-in telemetry. Sideloaded APKs, release-signed from AN1.
+
+**Acceptance**: docs/99 §1 (G1–G13), §9.1, and AN0's pre-registered
+verdict (§9.2).
+
+**Status**: 🔧 designed 2026-12-07, not started; after R95. Emulator
+first (phase E). Phase D waits for the owner to name an acceptance
+device. Not in this pass: Play Store distribution, microphone, camera
+(docs/99 §6).
 
 ---
 
