@@ -389,6 +389,13 @@ func (h *Handler) Validate(body []byte) (Accepted, int, error) {
 		// rule, so it is rejected rather than guessed at.
 		return Accepted{}, http.StatusBadRequest, fmt.Errorf("unknown media %q", b.Media)
 	}
+	// The token does not cover media, so the envelope ties it to the role
+	// (docs/97 D5, D10): a call session is participant with "call" and
+	// participant is always one; viewer and broadcaster are a stream or a
+	// camera. Any other pair would be filed under the wrong rules.
+	if (b.Role == string(wire.TelemetryRoleParticipant)) != (b.Media == MediaCall) {
+		return Accepted{}, http.StatusBadRequest, fmt.Errorf("media %q does not fit role %q", b.Media, b.Role)
+	}
 	token, err := hex.DecodeString(b.Token)
 	if err != nil || len(token) != wire.TelemetrySessionTokenSize {
 		return Accepted{}, http.StatusUnauthorized, errors.New("invalid token encoding")

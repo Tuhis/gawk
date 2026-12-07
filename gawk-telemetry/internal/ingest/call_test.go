@@ -53,8 +53,9 @@ func TestIngestRejectsAParticipantWhoseSurfaceDisagrees(t *testing.T) {
 func TestIngestRejectsAParticipantBatchOnAViewerToken(t *testing.T) {
 	h := newHandler(t, &recordingSink{})
 	_, status, err := h.Validate(body(t, map[string]any{
-		"role": "participant",
-		"app":  map[string]any{"version": "0.90.0", "surface": "participant"},
+		"role":  "participant",
+		"media": "call",
+		"app":   map[string]any{"version": "0.90.0", "surface": "participant"},
 	}))
 	if err == nil || status != http.StatusUnauthorized {
 		t.Errorf("status = %d, err = %v; want 401", status, err)
@@ -74,7 +75,7 @@ func TestIngestValidatesMedia(t *testing.T) {
 			t.Errorf("%s: media = %q, want empty", name, a.Media)
 		}
 	}
-	for _, m := range []string{"call", "camera"} {
+	for _, m := range []string{"camera"} {
 		a, status, err := h.Validate(body(t, map[string]any{"media": m}))
 		if err != nil {
 			t.Fatalf("%s: Validate: %v (status %d)", m, err, status)
@@ -120,5 +121,43 @@ func TestIngestTypesCameraAndFaceFields(t *testing.T) {
 	}
 	if face.Anomalies.Unknown != 0 {
 		t.Errorf("face anomalies = %+v", face.Anomalies)
+	}
+}
+
+// Round 1 finding on #942: the token does not cover media, so the envelope
+// ties it to the role. A call session is participant with media "call", and
+// participant is always one; viewer and broadcaster are a stream or a camera.
+// Any other pair would be filed under the wrong rules, so it is a 400.
+func TestIngestTiesMediaToRole(t *testing.T) {
+	h := newHandler(t, &recordingSink{})
+	batch := func(role wire.TelemetryRole, media any) map[string]any {
+		return map[string]any{
+			"token": mintToken(t, testKey, role),
+			"role":  string(role),
+			"media": media,
+			"app":   map[string]any{"version": "0.90.0", "surface": string(role)},
+		}
+	}
+	for _, tc := range []struct {
+		role  wire.TelemetryRole
+		media any
+		ok    bool
+	}{
+		{wire.TelemetryRoleParticipant, "call", true},
+		{wire.TelemetryRoleParticipant, nil, false},
+		{wire.TelemetryRoleParticipant, "", false},
+		{wire.TelemetryRoleParticipant, "camera", false},
+		{wire.TelemetryRoleViewer, "call", false},
+		{wire.TelemetryRoleBroadcaster, "call", false},
+		{wire.TelemetryRoleViewer, "camera", true},
+		{wire.TelemetryRoleBroadcaster, nil, true},
+	} {
+		_, status, err := h.Validate(body(t, batch(tc.role, tc.media)))
+		if tc.ok && err != nil {
+			t.Errorf("%s/%v: rejected (%d %v), want accepted", tc.role, tc.media, status, err)
+		}
+		if !tc.ok && (err == nil || status != http.StatusBadRequest) {
+			t.Errorf("%s/%v: status %d err %v, want 400", tc.role, tc.media, status, err)
+		}
 	}
 }
