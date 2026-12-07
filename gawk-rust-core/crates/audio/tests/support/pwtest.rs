@@ -230,12 +230,16 @@ pub fn wait_until(limit: Duration, mut pred: impl FnMut() -> bool) -> bool {
     false
 }
 
+/// How long a test waits for the graph to settle. Generous on purpose: CI
+/// runs this on shared nodes whose pods request one CPU and can find the
+/// node saturated (PR #953: both failures ran at 99-100% node CPU), and a
+/// wait returns as soon as its condition holds, so a healthy run pays
+/// nothing for the headroom.
+pub const SETTLE: Duration = Duration::from_secs(30);
+
 #[track_caller]
 pub fn wait_for(what: &str, pred: impl FnMut() -> bool) {
-    assert!(
-        wait_until(Duration::from_secs(10), pred),
-        "timed out waiting for {what}"
-    );
+    assert!(wait_until(SETTLE, pred), "timed out waiting for {what}");
 }
 
 #[derive(Debug, Clone)]
@@ -390,6 +394,23 @@ impl Daemon {
             self.streams_of(binary) > before
         });
         e
+    }
+
+    /// Whether `serial`'s monitor carries signal (peak > 0.05): short
+    /// captures, retried until one hears it or [`SETTLE`] runs out. One
+    /// fixed window was a race on a starved node: `pw-record` must start,
+    /// connect and be linked inside it, and a window that closes first
+    /// reads as silence.
+    pub fn hears(&self, serial: u32) -> bool {
+        let t = Instant::now();
+        loop {
+            if self.capture_peak(serial, Duration::from_millis(700)) > 0.05 {
+                return true;
+            }
+            if t.elapsed() >= SETTLE {
+                return false;
+            }
+        }
     }
 
     /// Peak |sample| of a capture of `serial`'s monitor over `dur`, 0..1.

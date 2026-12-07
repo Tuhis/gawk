@@ -13,7 +13,7 @@ use gawk_audio::pwctl::{Notice, PwCtl};
 use gawk_audio::pwgraph::Event;
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use support::pwtest::{daemon, wait_for, wait_until};
+use support::pwtest::{SETTLE, daemon, wait_for, wait_until};
 
 fn apps_seen(ctl: &PwCtl, binary: &str) -> bool {
     ctl.drain().iter().any(|n| {
@@ -82,14 +82,8 @@ fn capture_is_a_tee_not_a_reroute() {
         d.links_into(ours.id) >= 2
     });
     let speakers = d.find_node(|n| n.name == "speakers").unwrap();
-    assert!(
-        d.capture_peak(serial, Duration::from_millis(700)) > 0.05,
-        "our sink hears it"
-    );
-    assert!(
-        d.capture_peak(speakers.serial, Duration::from_millis(700)) > 0.05,
-        "the speakers still hear it"
-    );
+    assert!(d.hears(serial), "our sink hears it");
+    assert!(d.hears(speakers.serial), "the speakers still hear it");
     ctl.stop();
 }
 
@@ -133,7 +127,7 @@ fn retargeting_and_the_system_switch_keep_the_same_sink() {
     wait_for("the speakers' monitors linked in", || {
         d.links_into(sink.id) >= 2
     });
-    assert!(d.capture_peak(s3, Duration::from_millis(700)) > 0.05);
+    assert!(d.hears(s3));
     ctl.stop();
 }
 
@@ -158,7 +152,9 @@ fn capturing_a_silent_application_yields_no_links_and_no_error() {
 
 /// Runs in a CHILD process (the parent re-executes this test binary): starts
 /// the control plane, captures, reports the serial, then ends the way
-/// `GAWK_PWCTL_CHILD` says.
+/// `GAWK_PWCTL_CHILD` says — once the parent has seen its links and closed
+/// the child's stdin. It used to end 500 ms after reporting, so on a starved
+/// node the links could come and go before the parent looked (PR #953).
 #[test]
 #[ignore = "child process of the kill matrix; run by kill_matrix_* below"]
 fn kill_matrix_child() {
@@ -168,15 +164,19 @@ fn kill_matrix_child() {
     let ctl = PwCtl::start().expect("control plane");
     let serial = ctl.capture(Some("kill-game")).expect("capture");
     println!("SERIAL {serial}");
-    use std::io::Write;
+    use std::io::{Read, Write};
     std::io::stdout().flush().unwrap();
+    // The parent's go-ahead: EOF on stdin.
+    let go = || {
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    };
     match mode.as_str() {
         "clean" => {
-            std::thread::sleep(Duration::from_millis(500));
+            go();
             ctl.stop();
         }
         "panic" => {
-            std::thread::sleep(Duration::from_millis(500));
+            go();
             panic!("injected panic with the control plane live");
         }
         _ => loop {
@@ -198,6 +198,7 @@ fn kill_matrix(mode: &str) {
         ])
         .env("GAWK_PWCTL_CHILD", mode)
         .envs(d.env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -224,9 +225,11 @@ fn kill_matrix(mode: &str) {
     if mode == "sigkill" {
         child.kill().unwrap();
     }
+    // The go-ahead for `clean` and `panic`: they end once stdin closes.
+    drop(child.stdin.take());
     let _ = child.wait();
     assert!(
-        wait_until(Duration::from_secs(10), || d.gawk_objects().is_empty()
+        wait_until(SETTLE, || d.gawk_objects().is_empty()
             && d.links_into(sink.id) == 0),
         "{mode}: gawk objects survived: {:?}",
         d.gawk_objects()

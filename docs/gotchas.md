@@ -1740,6 +1740,14 @@ entries still describe code `gawk-pubsim` runs (now
   comes before `/usr/share`, so an earlier `install-desktop.sh` entry keeps
   launching the tarball binary. Run `install-desktop.sh --uninstall` first.
   ([docs/63](63-linux-deb-package.md) D9)
+- **A headless-PipeWire test may not bet on a fixed window.** CI's
+  desktop-pool pods request one CPU on shared nodes, and a node can sit at
+  100% (both `pwctl_daemon` failures on PR #953 did, while the same suite
+  passed at 94%). Starved, a 700 ms `pw-record` window closes before any
+  sample arrives, and a child that tears down 500 ms after reporting takes
+  its links with it before the parent looks. Poll for the condition up to
+  `pwtest::SETTLE` (`hears`, `wait_for`) and hand off with a signal, never
+  a sleep.
 - **Never build zbus with its `tokio` feature in the desktop workspace**
   (or in `gawk-rust-core`, whose `capture` crate links ashpd, since R95).
   ashpd's *default* feature is `tokio`, which turns on `zbus/tokio`. Cargo
