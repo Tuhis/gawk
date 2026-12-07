@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.46.0...gawk-server/v0.47.0) (2026-12-07)
+
+
+### Features
+
+* **r93:** calls in telemetry, asked first ([#942](https://github.com/Tuhis/gawk/issues/942)) ([b2c450d](https://github.com/Tuhis/gawk/commit/b2c450d4631bd06c0f7aa35047dea4fd458e1a3b))
+
 ## [0.46.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.45.0...gawk-server/v0.46.0) (2026-12-06)
 
 

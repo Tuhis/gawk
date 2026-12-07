@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.12.0...gawk-ios/v1.13.0) (2026-12-07)
+
+
+### Features
+
+* **r93:** calls in telemetry, asked first ([#942](https://github.com/Tuhis/gawk/issues/942)) ([b2c450d](https://github.com/Tuhis/gawk/commit/b2c450d4631bd06c0f7aa35047dea4fd458e1a3b))
+
 ## [1.12.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.11.0...gawk-ios/v1.12.0) (2026-12-06)
 
 
