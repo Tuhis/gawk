@@ -240,7 +240,7 @@ docs/95 is the design; D18–D27 say how it lands on iOS. The pieces:
 | **IV12** | The stage (D20, D21) and People (D24) | Unit tests: the layout a call picks for 0/1/2+ screens, the phone page and the remembered choice; a tap in All screens makes the screen big; a room without cameras keeps its layout. UI tests: the others edge to edge with you in the corner, the column over one screen, People with no Voice section |
 | **IV13** | Share screen (D23) | UI test: Share screen in a room with one stream makes two, the upright phone's page with tabs; Stop sharing makes one again |
 | **IV14** | The lobby, the after-call screen and Start a call (D25, D26) | Unit test of the "who is here" lines (the web's cases); UI tests: a call link shows the lobby with who is there, Join call; Leave shows who is still there and Rejoin goes back in; Start a call opens the invite card on a relay with `-room-calls` |
-| **IV9** | Owner's device pass | Talk and listen on a device with a headset and on the loudspeaker; camera on, switched, rotated; a web participant sees and hears the phone; a call link's lobby, Unmute's permission prompt, Share screen with ScreenCaptureKit while in the call, and Start a call on a relay with `-room-calls` |
+| **IV9** | Owner's device pass | Talk and listen on a device with a headset and on the loudspeaker; camera on, switched, rotated; a web participant sees and hears the phone; a call link's lobby, Unmute's permission prompt, Share screen with ScreenCaptureKit while in the call, and Start a call on a relay with `-room-calls`; Hold to talk held while voice fails or Leave is tapped with another finger stops transmitting, and the bar fades again |
 
 ## 8. Results
 
