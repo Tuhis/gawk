@@ -3068,11 +3068,15 @@ entries still describe code `gawk-pubsim` runs (now
   joins the room. And the exemption of docs/71 D11 is over a room's
   attachments, which a camera is not, so an exempt room's cameras are still
   sampled. ([docs/93](93-room-cameras.md) D12, D23)
-- **Setting a canvas's width or height clears it.** A face's canvas takes
-  the size of its box, and the box changes while it plays (the speaker's
-  bubble grows, tiles reflow), so the person's initial flashed through
-  until the next frame. `resizeKeepingPicture` in `FaceVideo.tsx` redraws
-  what the canvas showed; resize a face's canvas through it.
+- **A face's canvas is the frame's size, never its box's, and CSS crops
+  it.** Two bugs came from sizing it to the box: setting a canvas's width
+  or height clears it, so the person's initial flashed through whenever a
+  bubble grew or tiles reflowed; and iPhone Safari squeezed a 16:9 face
+  into its tile instead of cropping it when the crop was a nine-argument
+  `drawImage` of the `VideoFrame` (owner, 2026-12-07). `FaceVideo.tsx`
+  sizes the canvas to the frame's `visibleRect`, draws the frame whole
+  with no source rectangle, and crops with `object-fit: cover`. Don't
+  bring a box-sized canvas or a source-rectangle crop back.
   ([docs/93](93-room-cameras.md) §11.2)
 - **The cluster-wide broadcast cap refuses a camera after its ticket is
   spent.** The pod checks its own `-max-broadcasts` before the upgrade, but

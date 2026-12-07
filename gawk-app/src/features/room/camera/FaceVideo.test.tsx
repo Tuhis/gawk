@@ -17,7 +17,7 @@ import {
 } from '../../../transport/wire';
 import { useCameraStore } from './cameraStore';
 import { CameraWatch } from './cameraWatch';
-import { FaceVideo, SelfView, coverCrop, resizeKeepingPicture } from './FaceVideo';
+import { FaceVideo, SelfView } from './FaceVideo';
 import type { FacePipelineCallbacks, FacePipelineHandle, FaceState } from './facePlayer';
 import { RoomCameraProvider, cameraRoomInfo, type RoomCameraHost } from './RoomCamera';
 
@@ -43,7 +43,12 @@ class FakePipeline implements FacePipelineHandle {
     this.cb.onEnded({ closeCode, fatal: false });
   }
   frame(width = 1280, height = 720) {
-    const f = { displayWidth: width, displayHeight: height, close: vi.fn() } as unknown as VideoFrame;
+    const f = {
+      displayWidth: width,
+      displayHeight: height,
+      visibleRect: { x: 0, y: 0, width, height },
+      close: vi.fn(),
+    } as unknown as VideoFrame;
     this.cb.onFrame(f);
     return f;
   }
@@ -138,17 +143,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('coverCrop', () => {
-  it('crops the sides of a wide picture for a square box, and the top and bottom for a wide one', () => {
-    expect(coverCrop(1280, 720, 100, 100)).toEqual({ sx: 280, sy: 0, sw: 720, sh: 720 });
-    expect(coverCrop(720, 1280, 160, 90)).toEqual({ sx: 0, sy: 437.5, sw: 720, sh: 405 });
-    expect(coverCrop(1280, 720, 160, 90)).toEqual({ sx: 0, sy: 0, sw: 1280, sh: 720 });
-  });
-
-  it('does not divide by a box that has no size yet', () => {
-    expect(coverCrop(1280, 720, 0, 0)).toEqual({ sx: 0, sy: 0, sw: 1280, sh: 720 });
-  });
-});
 
 describe('FaceVideo', () => {
   it('gets the room ticket first, then opens one session per face on screen', async () => {
@@ -175,19 +169,30 @@ describe('FaceVideo', () => {
     expect(screen.getAllByTestId('face-video')[0].getAttribute('aria-label')).toBe('p2’s camera');
   });
 
-  it('draws the frame cropped to its box and closes it', async () => {
+  // Owner report 2026-12-07: an iPhone squeezed a 16:9 face into its tile.
+  // The frame is drawn whole, at its own pixel size, with no source
+  // rectangle (WebKit's nine-argument drawImage of a VideoFrame is not to be
+  // trusted), and the canvas is cropped to its box by object-fit: cover, as
+  // the self view's <video> is.
+  it('draws the whole frame at its own size, lets CSS crop it to the box, and closes it', async () => {
     roster([{ participantId: 2, broadcastId: 'CAM002', live: true }]);
     render(<Stage faces={[2]} />);
     await grant(1);
     const canvas = screen.getByTestId('face-video') as HTMLCanvasElement;
-    canvas.width = 100;
-    canvas.height = 100;
+    expect(canvas.style.objectFit).toBe('cover');
     let f!: VideoFrame;
     act(() => {
       f = pipelines[0].frame(1280, 720);
     });
-    expect(drawn).toEqual([[f, 280, 0, 720, 720, 0, 0, 100, 100]]);
+    expect([canvas.width, canvas.height]).toEqual([1280, 720]);
+    expect(drawn).toEqual([[f, 0, 0, 1280, 720]]);
     expect(f.close).toHaveBeenCalledTimes(1);
+    // A phone turned: the next frame resizes the canvas to itself.
+    act(() => {
+      f = pipelines[0].frame(720, 1280);
+    });
+    expect([canvas.width, canvas.height]).toEqual([720, 1280]);
+    expect(drawn[1]).toEqual([f, 0, 0, 720, 1280]);
   });
 
   it('a face that leaves the screen closes its session, and the others keep theirs', async () => {
@@ -423,46 +428,3 @@ describe('the self view', () => {
 // Found in a real browser (docs/93 CM8): setting a canvas's width or height
 // clears it, so a face whose box changed size (the speaker's bubble growing,
 // tiles reflowing) showed the initial behind it until the next frame came.
-describe('resizeKeepingPicture', () => {
-  interface Draw {
-    on: string;
-    args: unknown[];
-  }
-  const fakeCanvas = (name: string, width: number, height: number, draws: Draw[]) => ({
-    name,
-    width,
-    height,
-    getContext: () => ({ drawImage: (...args: unknown[]) => draws.push({ on: name, args }) }),
-  });
-
-  it('redraws what the canvas showed, cropped to the new shape, after the size change cleared it', () => {
-    const draws: Draw[] = [];
-    const canvas = fakeCanvas('face', 80, 80, draws);
-    const scratch = fakeCanvas('scratch', 0, 0, draws);
-    resizeKeepingPicture(canvas as unknown as HTMLCanvasElement, 160, 80, () => scratch as unknown as HTMLCanvasElement);
-    expect([canvas.width, canvas.height]).toEqual([160, 80]);
-    // The old picture is saved at its own size first…
-    expect([scratch.width, scratch.height]).toEqual([80, 80]);
-    expect(draws[0]).toEqual({ on: 'scratch', args: [canvas, 0, 0] });
-    // …and put back filling the new box: an 80×80 picture in a 2:1 box shows
-    // its middle 80×40.
-    expect(draws[1]).toEqual({ on: 'face', args: [scratch, 0, 20, 80, 40, 0, 0, 160, 80] });
-  });
-
-  it('touches nothing when the size is the same', () => {
-    const draws: Draw[] = [];
-    const canvas = fakeCanvas('face', 80, 80, draws);
-    resizeKeepingPicture(canvas as unknown as HTMLCanvasElement, 80, 80, () => {
-      throw new Error('no scratch canvas is needed');
-    });
-    expect(draws).toEqual([]);
-  });
-
-  it('still resizes where the picture cannot be copied', () => {
-    const canvas = { width: 80, height: 80, getContext: () => null };
-    resizeKeepingPicture(canvas as unknown as HTMLCanvasElement, 132, 132, () => {
-      throw new Error('no canvas here');
-    });
-    expect([canvas.width, canvas.height]).toEqual([132, 132]);
-  });
-});

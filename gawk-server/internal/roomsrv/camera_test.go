@@ -8,7 +8,9 @@ package roomsrv
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -942,5 +944,49 @@ func TestCameraRevocationOutlivesAnExpiredTicket(t *testing.T) {
 	revs = f.hooks.revocations()
 	if last := revs[len(revs)-1]; last.Participant != 0 || last.Until.Before(clock().Add(cameraRevocationLinger)) {
 		t.Fatalf("room end revoked %+v", last)
+	}
+}
+
+// Owner report 2026-12-06: a camera that never reached the relay left no
+// trace on it, because neither a ticket nor a refused CameraStart was
+// logged. Each now is, with the room's obfuscated key and the participant,
+// and a refusal with its reason.
+func TestCameraStartIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	f := newCamFixture(t, func(o *Options) {
+		o.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+		o.Obfuscate = func(s string) string { return "key-" + s }
+	})
+	alice, ac := f.joinCam(t, "alice")
+	startCam(t, alice, ac)
+	p, c, _ := f.joinCaps(t, "faces", "old", 0, Grants{AttachOK: true})
+	p.HandleCommand(wire.RoomCommand{Kind: wire.RoomCommandCameraStart})
+	wantReject(t, c, wire.RoomCommandCameraStart, wire.RoomRejectUnsupported)
+
+	var issued, refused map[string]any
+	for _, line := range bytes.Split(bytes.TrimSpace(buf.Bytes()), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal(line, &m); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		switch m["msg"] {
+		case "camera ticket issued":
+			issued = m
+		case "camera start refused":
+			refused = m
+		}
+		if bytes.Contains(line, []byte(`"faces"`)) {
+			t.Fatalf("a raw room code was logged: %s", line)
+		}
+	}
+	if issued == nil || issued["room_key"] != "key-faces" || issued["participant"] != float64(alice.ID()) {
+		t.Fatalf("issued = %v\nlog:\n%s", issued, buf.String())
+	}
+	if refused == nil || refused["room_key"] != "key-faces" || refused["participant"] != float64(p.ID()) ||
+		refused["reason"] != "unsupported" {
+		t.Fatalf("refused = %v\nlog:\n%s", refused, buf.String())
 	}
 }

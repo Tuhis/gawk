@@ -690,7 +690,11 @@ and the people, with a swipe between them.
   by the person's nickname, so it follows a rename to someone else; a
   known limitation, not a decision. A dragged face's menu also has
   "Back to the column" (Focus) or "Back to the corner" (its tile)
-  (CM10).
+  (CM10). It opens on the right button, a long press, or Enter and
+  Space on the focused face, and on a touch tap except on an
+  edge-to-edge tile; **never on a mouse's left click** (owner,
+  2026-12-06: in a call the other person's tile fills the stage, so
+  every click on the stage opened their volume).
 - **Permission denied or no camera**: the Camera button stays, and
   pressing it shows one line saying why, as the microphone does
   (`failureText` in `voiceCopy.ts`).
@@ -1036,7 +1040,7 @@ the first time it was tried. Nothing in the wire or in §5.2 changed.
 | Found | Cause | Fix |
 |---|---|---|
 | On a fleet at its broadcast cap, pressing Camera left camera hubs with no publisher on the pod for five minutes each, three a press, and they filled the pod's own cap | The cluster-wide cap binds at the origin Lease's creation, after the upgrade; a refused mint leaves its hub to the broadcast grace, and a camera took that path too | The camera's hub is removed with the refusal (`claimMint`; `TestCameraRefusedAtTheClusterCapLeavesNoHub`) |
-| A person's initial flashed through their face whenever the bubble or tile changed size, and stayed until the next frame | A face's canvas takes its box's size, and setting a canvas's size clears it | The canvas keeps its picture across the change (`resizeKeepingPicture`) |
+| A person's initial flashed through their face whenever the bubble or tile changed size, and stayed until the next frame | A face's canvas takes its box's size, and setting a canvas's size clears it | The canvas keeps its picture across the change (`resizeKeepingPicture`). *Superseded 2026-12-07: the canvas is now the frame's size and CSS crops it (`object-fit: cover`), so a box change never touches it; this also fixed iPhone Safari squeezing a face into its tile instead of cropping it.* |
 | Below 1100 px a toast and "Tap for sound" were drawn over the call bar, and at full width over the camera's failure line | All three had fixed heights over the footer, and the bar's lift was a container query nothing else could see | One stack above the bar, wherever it is (`CallBar`'s `above`) |
 | Below 1100 px a streamer's face on a bottom-row tile in Grid and Fit, and that tile's volume and pop-out, were drawn under the call bar | Tile chrome cleared the footer's band only | The room view measures the stage, tells the bar and the stage where the bar is, and raises the bottom chrome band to the bar's top |
 

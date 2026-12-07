@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.11.0...gawk-ios/v1.12.0) (2026-12-06)
+
+
+### Features
+
+* **r91:** calls: a room with cameras is a call ([#932](https://github.com/Tuhis/gawk/issues/932)) ([a4468b1](https://github.com/Tuhis/gawk/commit/a4468b1622631e9a109eeb2b5e90d8553325bc5a))
+
 ## [1.11.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.10.0...gawk-ios/v1.11.0) (2026-11-29)
 
 
