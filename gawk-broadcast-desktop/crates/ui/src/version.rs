@@ -160,6 +160,29 @@ mod tests {
             .collect()
     }
 
+    /// Every `toml` extra-file, in any package, that resolves to `lock`
+    /// (repo-relative): (package, jsonpath). A path starting with `/` is
+    /// release-please's repo-root form; any other is relative to its package.
+    fn lock_bumps(config: &serde_json::Value, lock: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (package, spec) in config["packages"].as_object().expect("packages") {
+            for f in spec["extra-files"].as_array().into_iter().flatten() {
+                let Some(path) = f["path"].as_str() else {
+                    continue;
+                };
+                let resolved = match path.strip_prefix('/') {
+                    Some(root) => root.to_string(),
+                    None => format!("{package}/{path}"),
+                };
+                if resolved == lock {
+                    let jsonpath = f["jsonpath"].as_str().unwrap_or_default();
+                    out.push((package.clone(), jsonpath.to_string()));
+                }
+            }
+        }
+        out
+    }
+
     /// The `gawk-*` packages `Cargo.lock` lists from gawk-rust-core: path
     /// dependencies outside this workspace.
     fn core_crates_in_lock() -> Vec<String> {
@@ -213,14 +236,20 @@ mod tests {
         // And the other way round: gawk-rust-core's crates stay at their
         // own, never-bumped version (docs/99 D1). Bumping them here would
         // leave the lock disagreeing with their manifests, and every
-        // `--locked` step of the release PR red.
+        // `--locked` step of the release PR red. Every package's entries are
+        // read, root-relative ones included: before R95 the desktop package
+        // itself bumped the shared crates in /gawk-ios/rust/Cargo.lock.
         let core = core_crates_in_lock();
         assert!(core.len() >= 5, "found only {core:?}");
-        for name in core {
-            assert!(
-                !jsonpath.contains(&format!("@.name.value==\"{name}\"")),
-                "{name} is a gawk-rust-core crate: it must not be in the Cargo.lock jsonpath"
-            );
+        let bumps = lock_bumps(&config, "gawk-broadcast-desktop/Cargo.lock");
+        assert!(!bumps.is_empty(), "no extra-file bumps this lock");
+        for (package, path) in bumps {
+            for name in &core {
+                assert!(
+                    !path.contains(&format!("@.name.value==\"{name}\"")),
+                    "{name} is a gawk-rust-core crate: {package}'s Cargo.lock jsonpath must not bump it"
+                );
+            }
         }
     }
 }
