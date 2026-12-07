@@ -109,12 +109,23 @@ describe('summary cells', () => {
         sessionId: 'a',
         role: 'participant',
         media: 'call',
-        stalls: 4,
-        metrics: { voiceConcealedPct: 6.2, voiceDelayMs: 148, voiceHeardMs: 500_000 },
+        // As the backend builds a call row: stalls is a video counter and
+        // reads 0; voice stalls come as a total in milliseconds.
+        stalls: 0,
+        metrics: { voiceConcealedPct: 6.2, voiceDelayMs: 148, voiceHeardMs: 500_000, voiceStallMs: 1240 },
         labels: { voice: 'listening' },
       }),
     ]);
-    expect(c).toEqual({ value: '6.2 % concealed', sub: 'delay p50 148 ms · 4 stalls · listening only', tone: 'warn' });
+    expect(c).toEqual({ value: '6.2 % concealed', sub: 'delay p50 148 ms · 1.2 s stalled · listening only', tone: 'warn' });
+  });
+
+  it('voice: stall time under a second in ms, and none said plainly', () => {
+    const at = (voiceStallMs: number) =>
+      voiceCell([
+        row({ sessionId: 'a', role: 'participant', media: 'call', metrics: { voiceConcealedPct: 0.1, voiceStallMs } }),
+      ]).sub;
+    expect(at(320)).toBe('320 ms stalled');
+    expect(at(0)).toBe('no stalls');
   });
 
   it('voice: a dash with no call session, off when the voice was off', () => {

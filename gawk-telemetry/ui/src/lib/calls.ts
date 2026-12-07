@@ -150,8 +150,12 @@ export function voiceCell(rows: HistoryRow[]): SummaryCell {
   }
   const worst = Math.max(...pcts);
   const delay = median(metric(calls, 'voiceDelayMs'));
-  const stalls = sum(calls.map((r) => r.stalls));
-  const sub = [delay !== undefined ? `delay p50 ${ms(delay)}` : '', plural(stalls, 'stall'), stateText]
+  // Voice stalls arrive as a total in milliseconds (metrics.voiceStallMs);
+  // the row's `stalls` counts video freezes and is always 0 for a call session.
+  const stallMs = sum(metric(calls, 'voiceStallMs'));
+  const stalled =
+    stallMs <= 0 ? 'no stalls' : stallMs < 1000 ? `${Math.round(stallMs)} ms stalled` : `${(stallMs / 1000).toFixed(1)} s stalled`;
+  const sub = [delay !== undefined ? `delay p50 ${ms(delay)}` : '', stalled, stateText]
     .filter(Boolean)
     .join(' · ');
   // docs/97 §5.5: voice-concealment warns over 2 %.
