@@ -268,6 +268,12 @@ RETIRED = [
 ]
 
 
+# A path built from quoted segments — `ROOT / "a" / "b"` (pathlib),
+# `filepath.Join(root, "a", "b")`, `join("a", "b")` — reads as `a/b` once the
+# separators between adjacent string literals are collapsed.
+SEGMENTS = re.compile(r"""["']\s*(?:/|,)\s*["']""")
+
+
 def historical(path: str) -> bool:
     """History records where files were then; it is not rewritten (D7)."""
     name = PurePosixPath(path).name
@@ -289,8 +295,9 @@ def stale_paths(root: Path, files: list[str]) -> list[str]:
         except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
             continue
         for n, line in enumerate(text.splitlines(), 1):
+            joined = SEGMENTS.sub("/", line)
             for pat in RETIRED:
-                m = pat.search(line)
+                m = pat.search(line) or pat.search(joined)
                 if m:
                     hits.append(f"{f}:{n}: {m.group(0)}")
     return hits

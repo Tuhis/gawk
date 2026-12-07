@@ -256,6 +256,17 @@ class Paths(FixtureTest):
         hits = rc.stale_paths(self.root, files)
         self.assertEqual(len(hits), 5, hits)
 
+    def test_a_path_built_from_segments_is_found(self) -> None:
+        # tools/releases/test_sign_sums.py read the engine's update.rs this
+        # way and went red only when its own job ran (PR #953).
+        live = {
+            "tools/x/test_x.py": 'ROOT / "gawk-broadcast-desktop" / "crates" / "engine" / "src" / "update.rs"\n',
+            "x/y_test.go": 'filepath.Join(root, "gawk-ios", "rust", "crates", "viewer", "src")\n',
+        }
+        files = self.files + write(self.root, live)
+        hits = rc.stale_paths(self.root, files)
+        self.assertEqual(len(hits), 2, hits)
+
     def test_what_stayed_is_not_stale(self) -> None:
         stayed = {
             "a.md": (
