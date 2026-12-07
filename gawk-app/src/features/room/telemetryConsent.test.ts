@@ -9,6 +9,7 @@ import {
   callTelemetryAllowed,
   currentRoomKey,
   loadCallDiagnostics,
+  resetCallDiagnosticsForTests,
   resetCallChainForTests,
   saveCallDiagnostics,
   telemetryAllowedIn,
@@ -49,6 +50,24 @@ describe('the stored choice (§5.1)', () => {
       localStorage.setItem(CALL_DIAGNOSTICS_KEY, junk);
       expect(loadCallDiagnostics()).toBeNull();
     }
+  });
+
+  // Review finding on #942: an untick this page could not save must still
+  // hold for the page's life, or a blocked store turns "no" into yes.
+  it('an answer the store refused holds for the page', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    saveCallDiagnostics(false);
+    expect(loadCallDiagnostics()).toBe(false);
+    expect(telemetryAllowedIn(room(ROOM_CAP_CAMERA))).toBe(false);
+    saveCallDiagnostics(true);
+    expect(loadCallDiagnostics()).toBe(true);
+    vi.restoreAllMocks();
+    resetCallDiagnosticsForTests();
   });
 
   it('a store that cannot be read is not chosen', () => {

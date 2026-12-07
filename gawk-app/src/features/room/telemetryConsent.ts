@@ -25,13 +25,25 @@ export function loadCallDiagnostics(): boolean | null {
   const v = readStored(CALL_DIAGNOSTICS_KEY);
   if (v === 'on') return true;
   if (v === 'off') return false;
-  return null;
+  return unsaved;
 }
+
+// An answer given on this page that the store refused (blocked site data, a
+// private mode): it holds for the page's life, so an untick that could not be
+// saved still closes the gate instead of reading as never answered.
+let unsaved: boolean | null = null;
 
 // Written when the lobby's or the start card's form is submitted, ticked or
 // not (D2).
 export function saveCallDiagnostics(on: boolean): void {
-  writeStored(CALL_DIAGNOSTICS_KEY, on ? 'on' : 'off');
+  const value = on ? 'on' : 'off';
+  writeStored(CALL_DIAGNOSTICS_KEY, value);
+  unsaved = readStored(CALL_DIAGNOSTICS_KEY) === value ? null : on;
+}
+
+// For tests: forget an answer the store refused.
+export function resetCallDiagnosticsForTests(): void {
+  unsaved = null;
 }
 
 // Pure: the room view may report in this room. Rooms without cameras never

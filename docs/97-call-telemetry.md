@@ -134,7 +134,8 @@ call something telemetry can see whole.
 
 `gawk:call-diagnostics` holds `on` or `off`; anything else, an unreadable
 store or nothing at all reads as not chosen, which the gate treats as yes
-(D3), as the box starts ticked. The lobby and the start card prefill the box from it and write it
+(D3), as the box starts ticked. An answer the store refuses to save is kept in
+memory for the page's life, so an untick still closes the gate there. The lobby and the start card prefill the box from it and write it
 when their form is submitted.
 
 ### 5.2 `RoomEventTelemetryHello` (0x70)
