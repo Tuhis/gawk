@@ -136,6 +136,10 @@ func (a *API) FleetTimelineOf(q HistoryQuery) (*FleetTimeline, error) {
 	if a.live != nil {
 		now := a.now().UnixMilli()
 		for _, b := range a.live.Snapshot().Live {
+			// A call session's key is its room's, not a broadcast (docs/97 §7).
+			if callOnly(b) {
+				continue
+			}
 			row, ok := byKey[b.BroadcastKey]
 			if !ok {
 				row = &FleetTimelineRow{

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/ingest"
+	"github.com/Tuhis/gawk/gawk-telemetry/internal/live"
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/rollup"
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/rules"
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/sessions"
@@ -390,4 +391,32 @@ func (f *fixture) maximalCallFacts(t *testing.T) []*rules.Facts {
 		out = append(out, f.api.factsFor(rollup.Compute(in), in, nil))
 	}
 	return out
+}
+
+// A live call session is no broadcast either (docs/97 §7): the fleet
+// timeline's live pass must skip it as its stored pass does, or a running
+// call shows as a live "broadcast" keyed by its room.
+func TestFleetTimelineLeavesOutLiveCallSessions(t *testing.T) {
+	f := newFixture(t)
+	proj := live.New(func() time.Time { return f.now })
+	proj.ObserveClient(ingest.Accepted{
+		SessionID: "ca11ca11ca11ca11ca11ca11", BroadcastKey: callRoom, Role: "participant", Media: "call",
+		RoomKey:     callRoom,
+		App:         ingest.AppInfo{Version: "0.99.0", Surface: "participant"},
+		StartedAtMs: f.now.Add(-time.Minute).UnixMilli(), ReceivedAt: f.now,
+		Samples: samplesOf([]map[string]any{{"voice": "mic", "heardMs": 2000.0, "concealedMs": 0.0}}),
+	}, "Chrome 158", "Windows", "0.99.0")
+	api, err := New(Options{Store: f.store, Live: proj, Now: func() time.Time { return f.now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl, err := api.FleetTimelineOf(HistoryQuery{From: f.now.Add(-time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range tl.Rows {
+		if r.BroadcastKey == callRoom {
+			t.Errorf("the fleet timeline lists a live call's room key as a broadcast: %+v", r)
+		}
+	}
 }
