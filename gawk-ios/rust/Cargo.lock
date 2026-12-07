@@ -841,7 +841,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-voice"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "gawk-engine",
  "gawk-wire",
