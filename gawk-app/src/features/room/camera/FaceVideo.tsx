@@ -13,6 +13,7 @@ import { cameraOf, useRoomStore } from '../../../state/roomStore';
 import { SELF_VIEW_LABEL, faceLabel } from './cameraCopy';
 import { useCameraStore } from './cameraStore';
 import { FacePlayer, type FaceState } from './facePlayer';
+import { forgetFace, noteFace } from './faceCensus';
 import { useRoomCameraContext } from './RoomCamera';
 
 // A frame's own pixel size: the canvas takes it, so the frame is drawn whole
@@ -78,6 +79,10 @@ function RemoteFace({ participantId, broadcastId, paused = false, name = '', onS
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerRef = useRef<FacePlayer | null>(null);
   const [state, setState] = useState<FaceState>('off');
+  // This face in the page's census (faceCensus.ts), for the call session's
+  // telemetry.
+  const [censusKey] = useState(() => ({}));
+  useEffect(() => () => forgetFace(censusKey), [censusKey]);
   const onStateRef = useRef(onState);
   onStateRef.current = onState;
   // Read by the player when a session ends with 4014: the roster's ID for
@@ -114,6 +119,7 @@ function RemoteFace({ participantId, broadcastId, paused = false, name = '', onS
       },
       onState: (s) => {
         setState(s);
+        noteFace(censusKey, s);
         onStateRef.current?.(s);
       },
     });
@@ -122,7 +128,7 @@ function RemoteFace({ participantId, broadcastId, paused = false, name = '', onS
       if (playerRef.current === player) playerRef.current = null;
       player.dispose();
     };
-  }, [host]);
+  }, [host, censusKey]);
 
   // The dial input. A change is a deliberate (re)dial or a close: the camera
   // this face shows, and whether it is on screen at all.

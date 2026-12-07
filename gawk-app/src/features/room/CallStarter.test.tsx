@@ -127,10 +127,16 @@ function minted(over: Partial<RoomState> = {}): RoomState {
 
 const flush = () => act(async () => {});
 
+// R93 (docs/97 OD3): #/call opens on the start card; Start call goes on.
+function pressStart() {
+  fireEvent.click(within(screen.getByTestId('call-start')).getByRole('button', { name: 'Start call' }));
+}
+
 async function startCall(hash = '#/call') {
   localStorage.setItem('gawk:nickname', 'Sami');
   window.history.replaceState(null, '', `/${hash}`);
   render(<App />);
+  pressStart();
   await waitFor(() => expect(roomSessions).toHaveLength(1));
   return roomSessions[0];
 }
@@ -185,17 +191,21 @@ describe('#/call mints a call (D2, D5)', () => {
     expect(screen.queryByTestId('room-header')).toBeNull();
   });
 
-  it('asks for the nickname first, as any room does, and mints only once it is answered', async () => {
+  it('asks for the name on the start card, and mints only once Start call is pressed', async () => {
     window.history.replaceState(null, '', '/#/call');
     render(<App />);
-    const prompt = screen.getByRole('dialog', { name: 'Your name' });
+    const card = within(screen.getByTestId('call-start'));
+    expect(card.getByRole('heading', { name: 'Start a call' })).toBeTruthy();
     await new Promise((r) => setTimeout(r, 20));
     expect(roomSessions).toHaveLength(0);
-    fireEvent.change(within(prompt).getByRole('textbox'), { target: { value: 'Sami' } });
-    fireEvent.click(within(prompt).getByRole('button', { name: 'Join' }));
+    fireEvent.change(card.getByRole('textbox', { name: 'What should we call you?' }), { target: { value: 'Sami' } });
+    pressStart();
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.target).toEqual({ kind: 'call' });
     expect(roomSessions[0].opts.nickname).toBe('Sami');
+    // Remembered, as the lobby remembers it, and not asked again in the room.
+    expect(localStorage.getItem('gawk:nickname')).toBe('Sami');
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
   });
 
   it('after the first state the address is the room’s, by replaceState: one session, never stopped, no hashchange', async () => {
@@ -242,6 +252,7 @@ describe('#/call mints a call (D2, D5)', () => {
     window.history.replaceState(null, '', '/#/call?relay=https://relay.example.com:4433');
     render(<App />);
     expect(useTransportStore.getState().serverUrl).toBe('https://relay.example.com:4433');
+    pressStart();
     // A server this browser holds no secret for is asked about, as the
     // broadcaster asks; it has none, so the field is left empty.
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Publish secret' })).getByRole('button', { name: 'Start a call' }));
@@ -289,12 +300,74 @@ describe('#/call mints a call (D2, D5)', () => {
   });
 });
 
+// R93 (docs/97 OD3, D2): the start card, before anything is minted.
+describe('the start card (R93)', () => {
+  const open = () => {
+    window.history.replaceState(null, '', '/#/call');
+    render(<App />);
+    return within(screen.getByTestId('call-start'));
+  };
+  const box = (card: ReturnType<typeof open>) =>
+    card.getByRole('checkbox', { name: /Send anonymous diagnostics/ }) as HTMLInputElement;
+
+  it('says what starting does, with the name, the box ticked, Start call and the notices', async () => {
+    localStorage.setItem('gawk:nickname', 'Sami');
+    const card = open();
+    expect(card.getByRole('heading', { name: 'Start a call' })).toBeTruthy();
+    expect(card.getByText('You get a link to send. The call stays open while someone is in it.')).toBeTruthy();
+    expect((card.getByRole('textbox', { name: 'What should we call you?' }) as HTMLInputElement).value).toBe('Sami');
+    expect(card.getByText(/Leave it empty to start as a guest\.$/)).toBeTruthy();
+    expect(box(card).checked).toBe(true);
+    fireEvent.click(card.getByRole('button', { name: 'What is sent' }));
+    expect(card.getByRole('link', { name: 'Full terms of use' }).getAttribute('href')).toBe('#/terms');
+    expect(card.getByText('Your camera is seen only by people in this gawk room.')).toBeTruthy();
+    expect(card.getByRole('link', { name: 'Terms of use' }).getAttribute('href')).toBe('#/terms');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(roomSessions).toHaveLength(0);
+  });
+
+  it('Start call saves the answer, ticked or not, and the next card is prefilled with it', async () => {
+    let card = open();
+    pressStart();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(localStorage.getItem('gawk:call-diagnostics')).toBe('on');
+
+    cleanup();
+    roomSessions.length = 0;
+    useRoomStore.getState().reset();
+    card = open();
+    expect(box(card).checked).toBe(true);
+    fireEvent.click(box(card));
+    pressStart();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(localStorage.getItem('gawk:call-diagnostics')).toBe('off');
+
+    cleanup();
+    roomSessions.length = 0;
+    card = open();
+    expect(box(card).checked).toBe(false);
+  });
+
+  it('with the field empty starts as a guest, and the room view does not ask for a name', async () => {
+    const card = open();
+    expect((card.getByRole('textbox', { name: 'What should we call you?' }) as HTMLInputElement).value).toBe('');
+    pressStart();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.nickname).toBe('');
+    expect(localStorage.getItem('gawk:nickname')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Your name' })).toBeNull();
+  });
+});
+
 describe('the publish secret (D3 b)', () => {
   it('where the server requires one, the broadcaster’s modal precedes the mint', async () => {
     window.__GAWK_CONFIG__ = { requirePublishSecret: true };
     localStorage.setItem('gawk:nickname', 'Sami');
     window.history.replaceState(null, '', '/#/call');
     render(<App />);
+    // The start card first: nothing is asked of the server before it.
+    expect(screen.queryByRole('dialog', { name: 'Publish secret' })).toBeNull();
+    pressStart();
     const modal = screen.getByRole('dialog', { name: 'Publish secret' });
     expect(modal.textContent).toContain('This server requires a secret to start a call.');
     await new Promise((r) => setTimeout(r, 20));
@@ -315,6 +388,7 @@ describe('the publish secret (D3 b)', () => {
     localStorage.setItem('gawk:nickname', 'Sami');
     window.history.replaceState(null, '', '/#/call');
     render(<App />);
+    pressStart();
     const modal = screen.getByRole('dialog', { name: 'Publish secret' });
     expect((modal.querySelector('input') as HTMLInputElement).value).toBe('kept');
     fireEvent.click(within(modal).getByRole('button', { name: 'Cancel' }));

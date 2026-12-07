@@ -5,7 +5,7 @@
 // effect rule); the room session's commands and the mixer are read through
 // refs.
 
-import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
 import { isEditable } from '../../../lib/useHotkey';
 import { webTransportInit } from '../../../transport/connection';
 import { selectCertHashList, useTransportStore } from '../../../state/transportStore';
@@ -16,6 +16,7 @@ import { VoiceController, type RoomVoiceReadiness, type VoiceMeter } from './voi
 import { VoiceCapture } from './voiceCapture';
 import { VoicePlayback, realPlaybackDeps } from './voicePlayback';
 import { VoicePlayout, realPlayoutDeps } from './voicePlayoutEngine';
+import type { PlayoutSpeakerStats } from './voicePlayout';
 import { VoiceSession } from './voiceSession';
 import { useVoiceStore } from './voiceStore';
 import {
@@ -94,7 +95,7 @@ export function useRoomVoice({
 }: {
   mixerRef: RefObject<RoomAudioMixer | null>;
   commandsRef: RefObject<RoomCommands | null>;
-}): { actions: VoiceActions; events: RoomVoiceEvents } {
+}): { actions: VoiceActions; events: RoomVoiceEvents; playoutStats: () => PlayoutSpeakerStats[] } {
   const ctrlRef = useRef<VoiceController | null>(null);
   // This visit's per-person mutes, by Mumble name. Never saved (D22 persists
   // the volume, not the mute), and read by every speaker as it is built, so
@@ -265,5 +266,9 @@ export function useRoomVoice({
     [],
   );
 
-  return { actions, events };
+  // R93 (docs/97 D8): the live playout's per-speaker counters, read by the
+  // call session's telemetry; never stored.
+  const playoutStats = useCallback(() => ctrlRef.current?.playoutStats() ?? [], []);
+
+  return { actions, events, playoutStats };
 }

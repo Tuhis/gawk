@@ -107,6 +107,10 @@ export interface ViewerConnectionOptions {
   // The room's HMAC'd key (hex), stamped on this session's telemetry batches
   // — never the code.
   roomKey?: string | null;
+  // R93 (docs/97 D4): false while the room view may not report (a call whose
+  // diagnostics box was not ticked). Read when the hello arrives: closed, the
+  // collector never begins and makes no request at all. Absent means allowed.
+  telemetryAllowed?: boolean;
 }
 
 export interface ViewerConnectionState {
@@ -445,6 +449,8 @@ export function useViewerConnection(
   useEffect(() => {
     telemetry.setRoomKey(roomKey);
   }, [telemetry, roomKey]);
+  const telemetryAllowedRef = useRef(options.telemetryAllowed !== false);
+  telemetryAllowedRef.current = options.telemetryAllowed !== false;
 
   // The collector's own id, mirrored into render state so the overlay can
   // show it. Deliberately NOT cleared when the session ends — a viewer reading
@@ -678,6 +684,8 @@ export function useViewerConnection(
         noteLocalRelay(ev.ev, 'viewer');
         break;
       case 'telemetryHello':
+        // docs/97 D4: a closed gate never begins a session.
+        if (!telemetryAllowedRef.current) break;
         telemetry.begin(ev.hello);
         // Read back from the collector rather than derived from the hello, so
         // the overlay can only ever show an id that is actually being reported
@@ -689,6 +697,8 @@ export function useViewerConnection(
       // the disclosure flag flips only for a non-default resolution.
       case 'telemetryEndpoint':
         telemetry.setAdvertisedUrl(ev.url);
+        // Nothing reports behind a closed gate, so nothing is disclosed.
+        if (!telemetryAllowedRef.current) break;
         // URL-keyed, not id-keyed: a saved duplicate of the deployment's own
         // relay is not foreign.
         if (!resolvedUrlIsDefault()) {

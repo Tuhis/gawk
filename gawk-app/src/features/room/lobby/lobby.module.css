@@ -387,3 +387,105 @@
     min-height: 3rem;
   }
 }
+
+/* ── The diagnostics box (R93, docs/97 D2): one quiet line under the
+   button, the size and colour of the hints, no border or panel. ── */
+
+.diag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  margin-top: -0.4rem;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.diagLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+
+.diagCheck {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--muted);
+  cursor: pointer;
+}
+
+.diag a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.diag a:hover {
+  color: var(--text);
+}
+
+/* "What is sent" (D15): a button that reads like the line's link, and the
+   small panel it opens above the line, in the call bar's popover style. */
+.diagInfoWrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.diagInfoButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.diagInfoButton:hover,
+.diagInfoButton[aria-expanded='true'] {
+  color: var(--text);
+}
+
+.diagInfo {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: -0.5rem;
+  z-index: 2;
+  width: min(300px, calc(100vw - 2rem));
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  text-align: left;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--text);
+  background: rgba(18, 19, 23, 0.96);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
+
+.diagInfo p {
+  margin: 0;
+}
+
+.diagInfo a {
+  color: var(--muted);
+}
+
+/* The start card's sentence under its title. */
+.lead {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+@media (max-width: 719px) {
+  /* Still small to the eye, but a thumb-sized target on a phone. */
+  .diagLabel {
+    min-height: 2.75rem;
+  }
+}

@@ -7,7 +7,8 @@
 //
 // It is a small controller, not a ViewerSession: that class's policy is a
 // stream's (it waits on a stopped broadcast's code for a restart, it retries
-// a full relay every 20 s, it reports to telemetry). A face's is this:
+// a full relay every 20 s, it reports every session to telemetry). A face's
+// is this:
 //   - it dials while it has a target and closes when the target is null
 //     (the face left the screen, What to show is None, the tab is hidden);
 //   - a session the relay refuses gets ONE fresh ticket and ONE more dial,
@@ -30,6 +31,10 @@
 //     new ticket.
 // Each attempt is one single-shot FacePipeline (facePipeline.ts), built by
 // the FacePipelineFactory, which is the seam the tests fake.
+//
+// Telemetry: until R93 a face did not report at all. Now each attempt is one
+// telemetry session, owned by its FacePipeline, and only in a call whose
+// diagnostics box was ticked (docs/97 D4, D7); the policy above is unchanged.
 
 import { log } from '../../../lib/logger';
 import { isBroadcasterStopped, isCapacityRefusal, isTerminalViewerClose, reconnectDelayMs } from '../../../transport/reconnect';

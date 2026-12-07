@@ -234,6 +234,8 @@ interface Props {
   ownControls?: ReactNode;
   showChrome: boolean;
   roomKey: string | null;
+  // R93 (docs/97 D4): the room view's telemetry gate.
+  telemetryAllowed?: boolean;
   onFocus: (broadcastId: string) => void;
   box?: Rect;
   onAspect?: AspectReport;
@@ -331,6 +333,7 @@ function RoomTileSession({
   ownControls,
   showChrome,
   roomKey,
+  telemetryAllowed = true,
   onFocus,
   box,
   onAspect,
@@ -364,6 +367,7 @@ function RoomTileSession({
       initialMuted: own,
       initialVolume,
       roomKey,
+      telemetryAllowed,
     },
   );
 

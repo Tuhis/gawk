@@ -59,6 +59,7 @@ import {
 } from './voiceSession';
 import type { CaptureContext, NoiseStatus, VoiceCaptureCallbacks, VoiceCaptureLike } from './voiceCapture';
 import type { VoicePlaybackCallbacks, VoicePlaybackLike } from './voicePlayback';
+import type { PlayoutSpeakerStats } from './voicePlayout';
 
 export type VoicePhase =
   | 'idle'
@@ -255,6 +256,12 @@ export class VoiceController {
   // The last block's probability, level and gate decision (docs/81 D15).
   meter(): VoiceMeter {
     return this.lastMeter;
+  }
+
+  // The playing speakers' counters, for the call session's telemetry
+  // (docs/97 D8): empty while not in voice or on the fallback path.
+  playoutStats(): PlayoutSpeakerStats[] {
+    return this.playback?.stats?.() ?? [];
   }
 
   // The settings that outlive a voice session: what join() and leave() keep.

@@ -40,11 +40,16 @@ import {
   parseBroadcastAnnounce,
   parseResumeToken,
   parseSessionClosing,
+  parseTelemetryEndpoint,
+  parseTelemetryHello,
   peekType,
   TYPE_BROADCAST_ANNOUNCE,
   TYPE_RELAY_CAPABILITIES,
   TYPE_RESUME_TOKEN,
   TYPE_SESSION_CLOSING,
+  TYPE_TELEMETRY_ENDPOINT,
+  TYPE_TELEMETRY_HELLO,
+  type TelemetryHelloMessage,
 } from './wire';
 
 // docs/93 D31: an encoder holding more frames than this is buffering on
@@ -119,6 +124,27 @@ export type CameraPublisherGone =
   | { kind: 'closed'; closeCode: number | null; cause: CameraCloseCause; reason: string }
   | { kind: 'encoder'; message: string };
 
+// What the camera reports to telemetry once a second (R93, docs/97 D6,
+// §5.4): what the D31 rule measures, plus counters.
+export interface CameraStats {
+  // The codec the running encoder negotiated; absent between encoders.
+  codec?: string;
+  // Median encode latency over the last CAMERA_LATENCY_FRAMES frames (the
+  // D31 window); absent before the encoder's first frame.
+  encodeLatencyMs?: number;
+  // Frames inside the encoder now (Encoder.held).
+  held: number;
+  // Frames encoded, and frames handed to the session, per second.
+  encodedFps: number;
+  sentFps: number;
+  // The encoder's size; 0 between encoders.
+  width: number;
+  height: number;
+  // Keyframes and codec swaps since the session started.
+  keyframes: number;
+  swaps: number;
+}
+
 export interface CameraPublisherCallbacks {
   // The relay minted the broadcast: both the ID and its resume token are in.
   // Fired once; the owner answers with CameraAttach.
@@ -126,6 +152,16 @@ export interface CameraPublisherCallbacks {
   // Fired at most once, and never after close().
   onGone: (gone: CameraPublisherGone) => void;
   onEncoderConfigured?: (info: EncoderConfigured) => void;
+  // R93 (docs/97 D6): this session's telemetry identity and the fleet's
+  // advertised ingest URL, as the relay sends every publisher. The token is
+  // a bearer credential: it goes to a collector, never to a store or a log.
+  onTelemetryHello?: (hello: TelemetryHelloMessage) => void;
+  onTelemetryEndpoint?: (url: string) => void;
+  // Once a second while the session is up.
+  onStats?: (stats: CameraStats) => void;
+  // A codec family that held frames back was replaced (D31), by families,
+  // e.g. ('avc1', 'vp09'). Fired when the new encoder is configured.
+  onCodecSwap?: (from: string, to: string) => void;
 }
 
 // start() failed: the relay refused the ticket, or could not be reached. The
@@ -176,6 +212,19 @@ export class CameraPublisher implements CameraPublisherLike {
   // latencies (ms), newest last.
   private encoderCodec: string | null = null;
   private latencies: number[] = [];
+  // The family dropIfHolding() gave up on, until the next encoder names its
+  // replacement (onCodecSwap).
+  private swapFrom: string | null = null;
+
+  // Telemetry counters (CameraStats): since the session started, and at the
+  // last stats report.
+  private encodedFrames = 0;
+  private sentFrames = 0;
+  private keyframeCount = 0;
+  private swapCount = 0;
+  private statsAt: number | null = null;
+  private statsEncoded = 0;
+  private statsSent = 0;
 
   private closed = false;
   // close(true) was asked for: every close from then on, including a dial
@@ -271,7 +320,11 @@ export class CameraPublisher implements CameraPublisherLike {
     void readDatagrams(wt, (dgram) => {
       this.timeSync?.handleDatagram(dgram);
     }).catch(() => {});
-    this.clockMappingTimer = setInterval(() => this.maybeSendClockMapping(), 1000);
+    this.statsAt = this.now();
+    this.clockMappingTimer = setInterval(() => {
+      this.maybeSendClockMapping();
+      this.reportStats();
+    }, 1000);
   }
 
   private async readServerMessages(wt: WebTransport): Promise<void> {
@@ -316,8 +369,16 @@ export class CameraPublisher implements CameraPublisherLike {
         case TYPE_SESSION_CLOSING:
           this.closingNotice = parseSessionClosing(data);
           break;
+        // R93 (docs/97 D6): the camera reports as a broadcaster; its owner
+        // decides whether a collector begins.
+        case TYPE_TELEMETRY_HELLO:
+          this.cb.onTelemetryHello?.(parseTelemetryHello(data));
+          break;
+        case TYPE_TELEMETRY_ENDPOINT:
+          this.cb.onTelemetryEndpoint?.(parseTelemetryEndpoint(data));
+          break;
         default:
-          // Telemetry, relay identity, PoP offers: not a camera's business.
+          // Relay identity, PoP offers: not a camera's business.
           break;
       }
     } catch (e) {
@@ -376,6 +437,7 @@ export class CameraPublisher implements CameraPublisherLike {
     const offered = cameraCodecPreferences(DEFAULT_CODEC_PREFERENCES);
     if (offered.every((c) => codecFamily(c) === family)) return;
     heldFamilies.add(family);
+    this.swapFrom = family;
     log.info(
       `Camera encoder reset: ${this.encoderCodec} held ${held} frames back, median encode ${Math.round(slow)} ms; trying without ${family}.`,
     );
@@ -440,6 +502,12 @@ export class CameraPublisher implements CameraPublisherLike {
         this.latencies = [];
         this.encoderDims = { width: config.width, height: config.height };
         this.encoderIniting = false;
+        if (this.swapFrom !== null) {
+          const from = this.swapFrom;
+          this.swapFrom = null;
+          this.swapCount++;
+          this.cb.onCodecSwap?.(from, codecFamily(chosen.codec));
+        }
         this.cb.onEncoderConfigured?.(chosen);
         enc.encode(firstFrame);
         firstFrame.close();
@@ -464,8 +532,12 @@ export class CameraPublisher implements CameraPublisherLike {
     if (this.closed || !this.sender) return;
     this.latencies.push(encoded.encodeEndMs - encoded.encodeStartMs);
     if (this.latencies.length > CAMERA_LATENCY_FRAMES) this.latencies.shift();
+    this.encodedFrames++;
     const chunk = encoded.chunk;
-    if (chunk.type === 'key') this.gop++;
+    if (chunk.type === 'key') {
+      this.gop++;
+      this.keyframeCount++;
+    }
 
     const decoderConfig = encoded.meta?.decoderConfig;
     try {
@@ -483,6 +555,7 @@ export class CameraPublisher implements CameraPublisherLike {
         // lost datagram cannot strand a GOP. Never a GOP carrier (§5.3).
         const msg = packetizeStreamKeyframe({ frameId, timestampUs }, this.configDatagram ?? new Uint8Array(0), data);
         this.keyframes.produce(this.gop, msg);
+        this.sentFrames++;
         return;
       }
       const { datagrams, parity } = packetizeFrameWithParity(
@@ -494,6 +567,7 @@ export class CameraPublisher implements CameraPublisherLike {
       const all = parity.length > 0 ? [...datagrams, ...parity] : datagrams;
       // A failed send means the session is dying: wt.closed reports it.
       this.sender.send(all, { kind: 'delta', gop: this.gop }).catch(() => {});
+      this.sentFrames++;
     } catch (e) {
       this.failEncoder(e instanceof Error ? e : new Error(String(e)));
     }
@@ -507,6 +581,30 @@ export class CameraPublisher implements CameraPublisherLike {
     if (this.lastMappingSentAt !== null && now - this.lastMappingSentAt < CLOCK_MAPPING_INTERVAL_MS) return;
     this.lastMappingSentAt = now;
     this.sender.send([encodeClockMapping(sync.offsetUs)], { kind: 'control' }).catch(() => {});
+  }
+
+  // The once-a-second CameraStats (docs/97 §5.4). Rates are over the time
+  // since the last report, by the publisher's own clock.
+  private reportStats(): void {
+    if (this.closed || !this.cb.onStats) return;
+    const now = this.now();
+    const elapsed = this.statsAt === null ? 0 : (now - this.statsAt) / 1000;
+    const rate = (n: number) => (elapsed > 0 ? Math.round((n / elapsed) * 10) / 10 : 0);
+    const stats: CameraStats = {
+      ...(this.encoderCodec === null ? {} : { codec: this.encoderCodec }),
+      ...(this.latencies.length > 0 ? { encodeLatencyMs: Math.round(median(this.latencies)) } : {}),
+      held: this.encoder?.held ?? 0,
+      encodedFps: rate(this.encodedFrames - this.statsEncoded),
+      sentFps: rate(this.sentFrames - this.statsSent),
+      width: this.encoderDims?.width ?? 0,
+      height: this.encoderDims?.height ?? 0,
+      keyframes: this.keyframeCount,
+      swaps: this.swapCount,
+    };
+    this.statsAt = now;
+    this.statsEncoded = this.encodedFrames;
+    this.statsSent = this.sentFrames;
+    this.cb.onStats(stats);
   }
 
   // ---- Endings -------------------------------------------------------------

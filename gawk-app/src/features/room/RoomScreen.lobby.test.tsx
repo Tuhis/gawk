@@ -285,6 +285,89 @@ describe('Join call', () => {
   });
 });
 
+// R93 (docs/97 D2, OD1, §5.1): the diagnostics box, one quiet line under
+// Join call, ticked by default.
+describe('the diagnostics box', () => {
+  const box = () => within(screen.getByTestId('call-lobby')).getByRole('checkbox', { name: /Send anonymous diagnostics/ }) as HTMLInputElement;
+
+  it('is ticked the first time and sits under the button', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    expect(box().checked).toBe(true);
+    // After the button: the name, then Join call, then the box.
+    const form = screen.getByRole('button', { name: 'Join call' }).closest('form')!;
+    const order = Array.from(form.querySelectorAll('input, button')).map((el) => (el as HTMLInputElement).type);
+    expect(order).toEqual(['text', 'submit', 'checkbox', 'button']);
+  });
+
+  // D15: "What is sent" opens two sentences in place and changes nothing.
+  it('What is sent opens in place, links to the full terms, and closes on a second press, Escape or outside', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    const lobby = within(screen.getByTestId('call-lobby'));
+    const button = lobby.getByRole('button', { name: 'What is sent' });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(lobby.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(button);
+    const panel = lobby.getByRole('dialog', { name: 'What is sent' });
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(panel.textContent).toContain('How the call is running for you');
+    expect(panel.textContent).toContain('Never what you say or show, your name or your IP address.');
+    expect(within(panel).getByRole('link', { name: 'Full terms of use' }).getAttribute('href')).toBe('#/terms');
+    // Nothing else changed: still in the lobby, the box as it was, nothing saved.
+    expect(screen.getByTestId('call-lobby')).toBeTruthy();
+    expect(box().checked).toBe(true);
+    expect(localStorage.getItem('gawk:call-diagnostics')).toBeNull();
+
+    fireEvent.click(button);
+    expect(lobby.queryByRole('dialog')).toBeNull();
+    fireEvent.click(button);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(lobby.queryByRole('dialog')).toBeNull();
+    fireEvent.click(button);
+    fireEvent.pointerDown(document.body);
+    expect(lobby.queryByRole('dialog')).toBeNull();
+  });
+
+  it('Join saves the answer left ticked as on', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    fireEvent.click(screen.getByRole('button', { name: 'Join call' }));
+    await tick();
+    expect(localStorage.getItem('gawk:call-diagnostics')).toBe('on');
+  });
+
+  it('Join saves an untick as off, and the next lobby is prefilled with it', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    fireEvent.click(box());
+    expect(box().checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Join call' }));
+    await tick();
+    expect(localStorage.getItem('gawk:call-diagnostics')).toBe('off');
+
+    cleanup();
+    const again = await open();
+    act(() => again.cbs.onPeek(CALL));
+    expect(box().checked).toBe(false);
+    // Ticking it again is saved the same way.
+    fireEvent.click(box());
+    fireEvent.click(screen.getByRole('button', { name: 'Join call' }));
+    await tick();
+    expect(localStorage.getItem('gawk:call-diagnostics')).toBe('on');
+  });
+
+  it('a room without cameras shows no box and saves nothing', async () => {
+    const peek = await open();
+    act(() => peek.cbs.onPeek({ ended: false, caps: ROOM_CAP_VOICE, count: 1, names: ['Aino'] }));
+    await tick();
+    expect(screen.queryByTestId('diagnostics-box')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /diagnostics/ })).toBeNull();
+    expect(localStorage.getItem('gawk:call-diagnostics')).toBeNull();
+  });
+});
+
 describe('everything else joins as before', () => {
   it('a room without cameras: the name prompt, then the join', async () => {
     const peek = await open();

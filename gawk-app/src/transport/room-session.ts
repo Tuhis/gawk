@@ -54,6 +54,7 @@ import {
   ROOM_EVENT_CAMERA_ROSTER_UPDATED,
   ROOM_EVENT_CAMERA_TICKET,
   ROOM_EVENT_CAMERA_VIEW_TICKET,
+  ROOM_EVENT_TELEMETRY_HELLO,
   ROOM_EVENT_VOICE_LISTENING,
   ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
@@ -72,6 +73,7 @@ import {
   type RoomCommand,
   type RoomEvent,
   type RoomState,
+  type TelemetryHelloMessage,
 } from './wire';
 
 // Where the session dials. A mint becomes a join once the first RoomState
@@ -202,6 +204,11 @@ export interface RoomSessionCallbacks {
   // R89: the answer to sendCameraWatch() (docs/93 D22): the room's view
   // ticket and how long it stays valid, counted from now.
   onCameraViewTicket?: (ttlMillis: number, ticket: Uint8Array) => void;
+  // R93 (docs/97 D8, D9): this connection's call session identity, once per
+  // join, in a room with cameras when the fleet collects telemetry. The
+  // token is a bearer credential: hand it to a collector, never to a store.
+  // Out of sequence; never through onEvent.
+  onTelemetryHello?: (hello: TelemetryHelloMessage, url: string) => void;
   onReconnecting: (info: ReconnectInfo) => void;
   // 4007: the room ended. `reason` is the ROOM_END_REASON_* the preceding
   // RoomEnding event carried, or null when the close arrived without one.
@@ -648,6 +655,11 @@ export class RoomSession {
       if (ev.kind === ROOM_EVENT_CAMERA_VIEW_TICKET) {
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
         this.cb.onCameraViewTicket?.(ev.cameraViewTtlMillis, ev.cameraViewTicket.slice());
+        return;
+      }
+      if (ev.kind === ROOM_EVENT_TELEMETRY_HELLO) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        this.cb.onTelemetryHello?.(ev.telemetryHello, ev.telemetryUrl);
         return;
       }
       if (ev.kind === ROOM_EVENT_CAMERA_ROSTER_UPDATED) {
