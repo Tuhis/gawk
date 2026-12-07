@@ -92,14 +92,17 @@ app's call, but the native app is where an iPhone owner watches.
 
 - `RoomConfig` gains `want_caps: u8` (default 0), `mint_voice` and
   `mint_cameras` (`/room/new?…&voice=1&cameras=1`).
-- `RoomSummary` gains `caps`, `voice: Option<VoiceRoster>` (available +
-  entries), `cameras: Vec<RoomCamera>` and `stream_owners`. A RoomState
-  replaces the rest and keeps these until the relay's next roster.
+- `RoomSummary` gains `caps`, `voice_available: bool`,
+  `voice: Vec<VoiceUser>`, `cameras: Vec<RoomCamera>` and
+  `stream_owners`. A RoomState replaces the rest and keeps these until the
+  relay's next roster. R91's `voice_private` and `voice_listening` (D27)
+  are reset by every snapshot instead, because the relay sends them again
+  right after it.
 - `RoomRequest` gains `VoiceJoin`, `CameraStart`, `CameraAttach { broadcast_id,
   resume_token, nonce }`, `CameraStop`, `CameraWatch`.
 - `EngineEvent::RoomCall(RoomCallEvent)`: `VoiceTicket { url, ticket }`,
   `CameraTicket { nonce, ticket }`, `CameraViewTicket { ttl_ms, ticket }`,
-  `Rejected { command, reason }` (for the five call commands only; others
+  `Rejected { command, reason, message }` (for the call commands only; others
   keep `RoomRejected`).
 - `SessionConfig.camera_ticket_hex`: the publish URL is
   `/publish?camera=<hex>&app=…&os=…`; `resume` gives up at once.
@@ -107,11 +110,15 @@ app's call, but the native app is where an iPhone owner watches.
 ### 3.2 Voice crate (`gawk-ios/rust/crates/voice`)
 
 `gate` (level gate, PTT), `sender` (spurt encoder and seq clock),
-`playout` (per speaker), `mixer` (gains, deafen, speaking tracker:
-on at the first frame, held 250 ms, off at End), `session` (one bridge
-session over a `VoiceConn` seam; the real one is wtransport),
-`controller` (the state machine: idle → requesting ticket → connecting →
-connected; rejoin ladder; failure reasons with the web's copy).
+`playout` (per speaker, and the mix: gains, deafen, the speaking tracker,
+which turns on at the first frame, holds 250 ms and turns off at End),
+`session` (one bridge session over a `VoiceConn` seam; the real one is
+wtransport), and `call` (the controller: the state machine idle →
+requesting ticket → connecting → connected, the rejoin ladder, and failure
+reasons in the web's words). The sending side (gate, sender, the mic's
+pending samples, the connection) and the playout are behind separate locks.
+The audio thread's `render` therefore waits only on a packet's push, never
+on an Opus encode or a datagram send.
 
 ### 3.3 Playout, simplified from docs/94
 
@@ -119,11 +126,15 @@ Per speaker: packets keyed by seq; the first packet of a transmission
 anchors `play_at = arrival + target`; each 10 ms tick takes the packet
 whose seq is due, decodes it, or — missing — conceals with Opus PLC up
 to 120 ms, then silence. Target = 20 ms + the 0.98 quantile of lateness
-over the last 2 s, clamped 30–400 ms, seeded 60 ms; it only moves at a
-transmission start or after a concealment (no pitch-period cutting). A
+over the last 2 s, clamped 30–400 ms, seeded 60 ms. It is fixed for a
+transmission, so a change lands in the pause before the next one (no
+pitch-period cutting). A
 seq that restarts (native Mumble) re-anchors by arrival. A fresh decoder
 per transmission (docs/80 §12.8). The mixer sums speakers × gain and
-soft-limits at −3 dBFS.
+soft-limits at −1 dBFS. An audio callback rarely asks for exactly one
+10 ms block: 512 and 1024 frames are common, and a Bluetooth route
+changes the size. When a callback needs several blocks, they are built
+10 ms apart, the last one at the callback's time.
 
 ### 3.4 Swift
 
@@ -137,6 +148,15 @@ soft-limits at −3 dBFS.
   `RoomPlayerModel`; voice state, speaking set, faces, camera state.
 - Views: `CallBar`, `JoinSheet`, `FaceView`, `FaceStack`, `PeopleStage`;
   `PeopleSheet` extended.
+
+### 3.5 One room session, one set of devices
+
+`CallAudio` and `CameraCapture` each push to the `RoomWatcher` they were
+built with. A room session started again (the PlayerCard's Retry, a relay
+switch, Start a call's mint) is a new watcher, so `CallModel` drops both
+when its watcher changes or stops. It also builds a fresh `CallAudio` for
+every join, because an engine left over from an Unmute has voice
+processing on its input and would record while listening.
 
 ### 3.6 The web's R91 call on iOS (IV10–IV14)
 
@@ -195,8 +215,10 @@ docs/95 is the design; D18–D27 say how it lands on iOS. The pieces:
 - Stream audio is outside the echo canceller (D3).
 - Voice processing changes the output route's volume and ducks other
   audio; the ducking is set to its minimum and measured in IV9.
-- Real-time rendering calls into Rust from the audio thread: the mixer
-  takes no lock that the network side holds for longer than a copy.
+- Real-time rendering calls into Rust from the audio thread. `render`
+  takes only the playout's lock, which a received packet's push holds
+  briefly. The mic's encode and send run under the sending side's own
+  lock (§3.2).
 - The Simulator has no camera or microphone; the UI tests run the camera
   test source and a silent mic, so the owner's device pass (IV9) is the
   first real capture.
