@@ -9,23 +9,36 @@ import (
 // Review finding 2: a sender (or attacker) advancing the sequence number by
 // just under MaxJump per packet must not grow the hole table or the work
 // per packet without bound.
+//
+// The work per Push and Deadline is a walk over the span from the head to
+// the newest packet, the pending NACK queue, the buffer and the late table,
+// so bounding all four bounds the work. That is checked by size, not by wall
+// clock: a one-second limit on the loop failed on a busy CI runner (1.058 s,
+// where an idle machine takes about 0.15 s) without anything being unbounded.
 func TestD6AdversarialSequenceJumpsStayBounded(t *testing.T) {
 	cfg := DefaultReorderConfig()
 	r := NewReorder(cfg)
 	seq := uint16(0)
-	start := time.Now()
 	for i := 0; i < 2000; i++ {
-		r.Push(Packet{Seq: seq, Timestamp: uint32(i), Payload: []byte{0x41, 0x80}}, t0.Add(time.Duration(i)*time.Millisecond))
+		now := t0.Add(time.Duration(i) * time.Millisecond)
+		r.Push(Packet{Seq: seq, Timestamp: uint32(i), Payload: []byte{0x41, 0x80}}, now)
+		r.Deadline()
 		seq += uint16(cfg.MaxJump - 1)
 		if len(r.holes) > cfg.MaxNACK {
 			t.Fatalf("packet %d: %d holes, bound %d", i, len(r.holes), cfg.MaxNACK)
 		}
+		if len(r.pending) > cfg.MaxNACK {
+			t.Fatalf("packet %d: %d pending NACKs, bound %d", i, len(r.pending), cfg.MaxNACK)
+		}
 		if span := r.highest - r.next; span > int64(cfg.MaxPackets) {
 			t.Fatalf("packet %d: span %d, bound %d", i, span, cfg.MaxPackets)
 		}
-	}
-	if took := time.Since(start); took > time.Second {
-		t.Fatalf("2000 adversarial packets took %v", took)
+		if len(r.buf) > cfg.MaxPackets {
+			t.Fatalf("packet %d: %d buffered, bound %d", i, len(r.buf), cfg.MaxPackets)
+		}
+		if len(r.late) > 2048 {
+			t.Fatalf("packet %d: %d late entries, bound 2048", i, len(r.late))
+		}
 	}
 }
 
