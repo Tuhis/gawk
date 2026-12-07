@@ -51,15 +51,15 @@ done)
      build: { outDir: process.env.OUTD, emptyOutDir: true,
               rollupOptions: { input: process.env.HERE + '/carrier-inline.html' } } });")
 # The sender is only faithful while it runs the engine's exact QUIC stack, so
-# it has no lockfile of its own: it builds from a copy of the desktop
-# workspace's (git-ignored), which cargo only trims and extends; then the stack
+# it has no lockfile of its own: it builds from a copy of gawk-rust-core's
+# (git-ignored), which cargo only trims and extends; then the stack
 # it resolved is checked against the workspace's.
-LAB="$ROOT/gawk-broadcast-desktop/tools/uplinklab"
-cp "$ROOT/gawk-broadcast-desktop/Cargo.lock" "$LAB/Cargo.lock"
+LAB="$ROOT/gawk-rust-core/tools/uplinklab"
+cp "$ROOT/gawk-rust-core/Cargo.lock" "$LAB/Cargo.lock"
 cargo build --release --manifest-path "$LAB/Cargo.toml" --target-dir "$OUT/target"
 lockver() { awk -v n="$2" '$0 == "name = \"" n "\"" {getline; print; exit}' "$1"; }
 for crate in quinn quinn-proto quinn-udp wtransport; do
-  ws=$(lockver "$ROOT/gawk-broadcast-desktop/Cargo.lock" "$crate")
+  ws=$(lockver "$ROOT/gawk-rust-core/Cargo.lock" "$crate")
   lab=$(lockver "$LAB/Cargo.lock" "$crate")
   if [ "$ws" != "$lab" ]; then
     echo "uplinklab: the sender resolved $crate $lab but the workspace pins $ws" >&2
@@ -70,7 +70,7 @@ done
 # package it resolved must be one the workspace pins, at the workspace's
 # version, so what it measures is the dependency set that ships.
 pkgs() { awk '/^name = /{n=$3} /^version = /{print n, $3}' "$1" | sort -u; }
-extra=$(comm -23 <(pkgs "$LAB/Cargo.lock") <(pkgs "$ROOT/gawk-broadcast-desktop/Cargo.lock") | grep -v '^"gawk-uplinklab" ' || true)
+extra=$(comm -23 <(pkgs "$LAB/Cargo.lock") <(pkgs "$ROOT/gawk-rust-core/Cargo.lock") | grep -v '^"gawk-uplinklab" ' || true)
 if [ -n "$extra" ]; then
   echo "uplinklab: the sender resolved packages the workspace does not pin:" >&2
   echo "$extra" >&2

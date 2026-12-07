@@ -11,7 +11,7 @@ import (
 
 // Golden vectors for RoomPeek (R91 CL9, docs/95 §5.9). The same bytes are
 // restated in gawk-app/src/transport/wire.test.ts and
-// gawk-broadcast-desktop/crates/wire/tests/golden.rs.
+// gawk-rust-core/crates/wire/tests/golden.rs.
 const (
 	// A call with voice and cameras; Aino, Kimmo and Jussi are in it.
 	goldenRoomPeekCallHex = "0120" + "00" + "06" + "0003" + "03" +

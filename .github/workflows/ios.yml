@@ -8,8 +8,10 @@
 # path, so `Select Xcode` pins by the version `xcodebuild` reports, not by
 # the app's file name.
 #
-# `rust`  — the core's host tests, the shared desktop crates' tests in the
-#           iOS configuration (`self-update` off, docs/67 D4), a check that the
+# `rust`  — the core's host tests, gawk-rust-core's viewer and client (R95,
+#           docs/99 D4: they left this workspace, and macOS is the host they
+#           have always been tested on), the shared crates' tests in the iOS
+#           configuration (`self-update` off, docs/67 D4), a check that the
 #           resolved graph really has it off, both iOS cross-builds, and the
 #           app's unsigned device build on top of the device one. Phase S
 #           needs no team (OD14); signing belongs to the distribution
@@ -21,9 +23,9 @@
 #           Everything is built before the Simulator boots, and nothing is
 #           published or tested until the boot has settled.
 #
-# Triggers follow the path dependencies (OD9): a change to a shared desktop
-# crate or to the canonical wire runs this workflow as well as the desktop
-# one, which in turn watches gawk-ios/rust/**. assets/icon/** is here
+# Triggers follow the path dependencies (docs/99 D1): a change to
+# gawk-rust-core or to the canonical wire runs this workflow as well as the
+# desktop and rust-core ones. assets/icon/** is here
 # because the app builds the icon catalogs tools/icon writes there
 # (docs/70 K13), and global.css and main.slint because Theme.swift copies
 # their tokens (K10's drift check). release-please-config.json is watched
@@ -35,12 +37,7 @@ on:
     branches: [main]
     paths:
       - "gawk-ios/**"
-      - "gawk-broadcast-desktop/crates/wire/**"
-      - "gawk-broadcast-desktop/crates/engine/**"
-      - "gawk-broadcast-desktop/crates/capture/**"
-      - "gawk-broadcast-desktop/crates/encode/**"
-      - "gawk-broadcast-desktop/crates/audio/**"
-      - "gawk-broadcast-desktop/vendor/**"
+      - "gawk-rust-core/**"
       - "gawk-server/wire/**"
       - "gawk-mumble-bridge/cmd/gawk-fakemurmur/**"
       - "gawk-mumble-bridge/internal/mumble/mumbletest/**"
@@ -52,12 +49,7 @@ on:
   pull_request:
     paths:
       - "gawk-ios/**"
-      - "gawk-broadcast-desktop/crates/wire/**"
-      - "gawk-broadcast-desktop/crates/engine/**"
-      - "gawk-broadcast-desktop/crates/capture/**"
-      - "gawk-broadcast-desktop/crates/encode/**"
-      - "gawk-broadcast-desktop/crates/audio/**"
-      - "gawk-broadcast-desktop/vendor/**"
+      - "gawk-rust-core/**"
       - "gawk-server/wire/**"
       - "gawk-mumble-bridge/cmd/gawk-fakemurmur/**"
       - "gawk-mumble-bridge/internal/mumble/mumbletest/**"
@@ -139,7 +131,7 @@ jobs:
           prefix-key: v0-rust-${{ hashFiles('gawk-ios/rust/rust-toolchain.toml') }}
           workspaces: |
             gawk-ios/rust
-            gawk-broadcast-desktop
+            gawk-rust-core
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # docs/70 K10: Theme.swift's colours are copies of gawk-app's and the
@@ -167,6 +159,21 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      # R95 (docs/99 D3, D4): the viewer and the platform-neutral half of
+      # the core moved to gawk-rust-core, so this workspace's clippy and
+      # tests above no longer reach them. Run from here with the core's
+      # manifest, so the toolchain is this directory's (the iOS targets,
+      # llvm-tools for libvpx); the target dir is the core's own. Formatting
+      # is rust-core.yml's.
+      - name: Clippy (host) — gawk-rust-core's viewer and client
+        run: cargo clippy --manifest-path ../../gawk-rust-core/Cargo.toml -p gawk-viewer -p gawk-client --all-targets -- -D warnings
+
+      - name: Clippy (iOS) — gawk-client
+        run: cargo clippy --manifest-path ../../gawk-rust-core/Cargo.toml --target aarch64-apple-ios -p gawk-client -- -D warnings
+
+      - name: Test — gawk-rust-core's viewer and client
+        run: cargo test --manifest-path ../../gawk-rust-core/Cargo.toml -p gawk-viewer -p gawk-client
+
       # docs/67 D4: App Store apps must not update themselves. Features unify
       # across the graph, so one dependency line that takes the engine's
       # default would quietly turn `self-update` back on; this reads the
@@ -185,8 +192,7 @@ jobs:
       # (IO1's acceptance: "the iOS host tests pass with it off"). They are
       # path dependencies, not members, so they run from their workspace.
       - name: Test the shared crates with self-update off
-        working-directory: gawk-broadcast-desktop
-        run: cargo test -p gawk-wire -p gawk-engine --no-default-features
+        run: cargo test --manifest-path ../../gawk-rust-core/Cargo.toml -p gawk-wire -p gawk-engine --no-default-features
 
       - name: Build (device and simulator)
         env:
@@ -229,11 +235,11 @@ jobs:
           echo "GAWK_IT_RELAY_BIN_DIR=$bin" >> "$GITHUB_ENV"
           echo "GAWK_IT_PUBSIM_BIN=$bin/gawk-pubsim" >> "$GITHUB_ENV"
 
-      # `--workspace` with `--test`, not `-p`: features resolve per selected
-      # package, so `-p gawk-viewer` resolved a narrower graph than `Test`
-      # did and rebuilt all of it (3m 38s, for an 11 s test).
+      # The same `-p` selection as the viewer's `Test` step above: features
+      # resolve per selected package, and a narrower selection rebuilt the
+      # whole graph (3m 38s, for an 11 s test).
       - name: Integration — the viewer through loss and a relay restart
-        run: cargo test --workspace --test relay_viewer -- --ignored --test-threads=1
+        run: cargo test --manifest-path ../../gawk-rust-core/Cargo.toml -p gawk-viewer -p gawk-client --test relay_viewer -- --ignored --test-threads=1
 
       # docs/67 D24 (IO2): the broadcast pipeline on real VideoToolbox
       # through a rotation and a relay restart. It needs a hardware H.264

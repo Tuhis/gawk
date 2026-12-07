@@ -1,0 +1,10 @@
+# The one pinned compiler (R95, docs/99 D6). Every consumer workspace's
+# rust-toolchain.toml (gawk-broadcast-desktop, gawk-ios/rust) keeps its own
+# components and targets, but its `channel` must equal this one:
+# rust-core.yml's toolchain step fails on a mismatch, and Renovate bumps
+# them together. `llvm-tools` is the viewer's: shiguredo_libvpx's source
+# build prefixes every libvpx symbol with the host's llvm-nm and
+# llvm-objcopy (docs/67 OD12).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "llvm-tools"]

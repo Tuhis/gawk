@@ -8,7 +8,7 @@
 //	gawk-uplinklab legsend --url https://127.0.0.1:4600/lab --out send.csv --mode carrier
 //	gawk-uplinklab ttff  -url https://127.0.0.1:4433 -id ABC123 -hold 3s
 //
-// The sender is the Rust tool in gawk-broadcast-desktop/tools/uplinklab,
+// The sender is the Rust tool in gawk-rust-core/tools/uplinklab,
 // which dials with the engine's quinn configuration. legsend is the R74 PoP's own sender:
 // the hub's leg writer (docs/76 item 18), driven by a synthetic publisher. ttff is one viewer's time to first frame
 // (R74 PP8). Every timestamp is the

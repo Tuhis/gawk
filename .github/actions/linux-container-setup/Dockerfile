@@ -35,7 +35,8 @@ RUN bash /tmp/install-deps.sh \
 ENV RUSTUP_HOME=/opt/rustup
 ENV PATH=/opt/cargo/bin:$PATH
 COPY .github/actions/linux-container-setup/install-toolchain.sh /tmp/install-toolchain.sh
-COPY gawk-broadcast-desktop/rust-toolchain.toml /tmp/toolchain/rust-toolchain.toml
+# The one pinned compiler (docs/99 D6); every workspace's channel equals it.
+COPY gawk-rust-core/rust-toolchain.toml /tmp/toolchain/rust-toolchain.toml
 RUN bash /tmp/install-toolchain.sh /tmp/toolchain \
     && rm -rf /tmp/toolchain /tmp/install-toolchain.sh
 
@@ -73,7 +74,8 @@ RUN bash /tmp/install-deps.sh \
 ENV RUSTUP_HOME=/opt/rustup
 ENV PATH=/opt/cargo/bin:$PATH
 COPY .github/actions/linux-container-setup/install-toolchain.sh /tmp/install-toolchain.sh
-COPY gawk-broadcast-desktop/rust-toolchain.toml /tmp/toolchain/rust-toolchain.toml
+# The one pinned compiler (docs/99 D6); every workspace's channel equals it.
+COPY gawk-rust-core/rust-toolchain.toml /tmp/toolchain/rust-toolchain.toml
 # Writable by `runner`: a PR that bumps rust-toolchain.toml installs the new
 # toolchain at job time (action.yml), into this same RUSTUP_HOME.
 RUN bash /tmp/install-toolchain.sh /tmp/toolchain \

@@ -53,7 +53,7 @@ func codeValues(t *testing.T) map[string]bool {
 	lit := regexp.MustCompile(`["']([A-Za-z][A-Za-z0-9 -]*)["']`)
 	for _, src := range []string{
 		"gawk-app/src/lib/telemetry.ts",
-		"gawk-broadcast-desktop/crates/engine/src/lib.rs",
+		"gawk-rust-core/crates/engine/src/lib.rs",
 		"gawk-ios/rust/crates/core/src/identity.rs",
 	} {
 		b, err := os.ReadFile(filepath.Join("..", "..", "..", src))

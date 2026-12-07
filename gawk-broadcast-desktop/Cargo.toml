@@ -1,20 +1,14 @@
 # The native desktop broadcasters: Windows (R34, docs/38), macOS (R52,
 # docs/54) and Linux (R56, docs/58). One Cargo workspace, deliberately a
 # separate top-level component with its own toolchain, CI and release unit
-# (docs/38 D1, docs/54 D1, docs/58 OD1). Three binaries, one per shell crate;
-# everything below the shells is shared.
+# (docs/38 D1, docs/54 D1, docs/58 OD1). Three binaries, one per shell crate,
+# over the shared window (`ui`). Everything below that — wire, engine,
+# capture, encode, audio and the vendored patches — lives in gawk-rust-core
+# (R95, docs/99 D1), which every app depends on by path; a change there is a
+# change to this component too (CONTRIBUTING.md).
 [workspace]
 resolver = "2"
-# vendor/ holds the patched wtransport and quinn-proto (see each one's
-# GAWK-PATCH.md); they are [patch.crates-io] path dependencies, not
-# workspace members.
-exclude = ["vendor"]
 members = [
-    "crates/wire",
-    "crates/engine",
-    "crates/capture",
-    "crates/encode",
-    "crates/audio",
     "crates/ui",
     "crates/app-windows",
     "crates/app-macos",
@@ -45,13 +39,13 @@ strip = true
 inherits = "release"
 lto = false
 
-# docs/38 D2 gate 2a: stock wtransport discards the HTTP status of a rejected
-# CONNECT; the vendored copy carries a one-variant patch exposing it.
+# A `[patch]` applies only inside the workspace that declares it, so
+# gawk-rust-core's patched crates are named again here (each one's
+# GAWK-PATCH.md says why): docs/38 D2 gate 2a's wtransport, which exposes the
+# HTTP status of a rejected CONNECT, and docs/38 F-14's quinn-proto, whose
+# BBR estimate can fall again. gawk-engine refuses to build without the
+# latter.
 [patch.crates-io]
-wtransport = { path = "vendor/wtransport" }
-wtransport-proto = { path = "vendor/wtransport-proto" }
-# docs/38 F-14: quinn's BBR bandwidth estimate could never fall, so one
-# ack-compression spike paced the rest of the connection. Upstream plus
-# vendor/quinn-proto/gawk.patch, re-derived by gawk-derive.sh beside it;
-# bumping quinn-proto means re-deriving it (GAWK-PATCH.md there).
-quinn-proto = { path = "vendor/quinn-proto" }
+wtransport = { path = "../gawk-rust-core/vendor/wtransport" }
+wtransport-proto = { path = "../gawk-rust-core/vendor/wtransport-proto" }
+quinn-proto = { path = "../gawk-rust-core/vendor/quinn-proto" }

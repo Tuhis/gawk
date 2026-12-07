@@ -1,0 +1,17 @@
+[package]
+name = "gawk-client"
+description = "The platform-neutral half of the native apps' UniFFI core: servers, notices, the local relay and the viewer surface (docs/99 D3)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "gawk_client"
+
+[dependencies]
+gawk-engine.workspace = true
+gawk-viewer = { path = "../viewer" }
+gawk-wire.workspace = true
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+uniffi.workspace = true

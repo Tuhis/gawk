@@ -19,8 +19,8 @@ fn fixture(name: &str) -> Vec<u8> {
 }
 
 fn repo_root() -> PathBuf {
-    // crates/viewer → rust → gawk-ios → the repo.
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..")
+    // crates/viewer → gawk-rust-core → the repo.
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
 // --- IVF ---------------------------------------------------------------------

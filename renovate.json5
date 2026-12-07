@@ -109,13 +109,13 @@
       enabled: false,
     },
     {
-      description: "The uplink lab's Rust sender (docs/75) is its own Cargo workspace but keeps no versions of its own: tools/uplinklab/build.sh builds it from a copy of the desktop workspace's Cargo.lock, and CI never builds it, so a bump here would only drift it off the stack it measures.",
-      matchFileNames: ["gawk-broadcast-desktop/tools/uplinklab/**"],
+      description: "The uplink lab's Rust sender (docs/75) is its own Cargo workspace but keeps no versions of its own: tools/uplinklab/build.sh builds it from a copy of gawk-rust-core's Cargo.lock, and CI never builds it, so a bump here would only drift it off the stack it measures.",
+      matchFileNames: ["gawk-rust-core/tools/uplinklab/**"],
       enabled: false,
     },
     {
-      description: "gawk-broadcast-desktop/vendor holds patched copies of quinn-proto, wtransport and wtransport-proto (each one's GAWK-PATCH.md), excluded from the workspace. Their Cargo.toml files are upstream's published manifests, so an edit there is never right, and Renovate runs `cargo update --manifest-path vendor/<crate>/Cargo.toml` outside the workspace, which fails or commits nothing. Their dependencies resolve through the workspaces' Cargo.lock and move with lock file maintenance; a new upstream version of a copy is re-derived by hand.",
-      matchFileNames: ["gawk-broadcast-desktop/vendor/**"],
+      description: "gawk-rust-core/vendor holds patched copies of quinn-proto, wtransport and wtransport-proto (each one's GAWK-PATCH.md), excluded from the workspace. Their Cargo.toml files are upstream's published manifests, so an edit there is never right, and Renovate runs `cargo update --manifest-path vendor/<crate>/Cargo.toml` outside the workspace, which fails or commits nothing. Their dependencies resolve through the workspaces' Cargo.lock and move with lock file maintenance; a new upstream version of a copy is re-derived by hand.",
+      matchFileNames: ["gawk-rust-core/vendor/**"],
       enabled: false,
     },
     {

@@ -1,4 +1,4 @@
-//! The viewer, as Swift sees it (docs/67 D3, D15, D16): one [`Viewer`] per
+//! The viewer, as the app sees it (docs/67 D3, D15, D16): one [`Viewer`] per
 //! watched broadcast, running the Rust session on a thread of its own and
 //! handing a [`ViewerListener`] everything already decoded or ready to
 //! enqueue:
@@ -11,10 +11,10 @@
 //! - Opus decoded to interleaved `f32` PCM.
 //!
 //! Every item carries `present_at_ms` on the clock [`viewer_clock_ms`]
-//! reads, which Swift maps onto the host clock its
-//! `AVSampleBufferRenderSynchronizer` runs on.
+//! reads, which the app maps onto its own clock (on iOS, the host clock its
+//! `AVSampleBufferRenderSynchronizer` runs on).
 //!
-//! Callbacks run on the viewer's thread: Swift hops to its own queues.
+//! Callbacks run on the viewer's thread: the app hops to its own queues.
 
 use gawk_viewer::decode::h264::H264Stream;
 use gawk_viewer::decode::opus::AudioDecoder;
@@ -33,7 +33,7 @@ fn clock() -> ViewerClock {
     *CLOCK.get_or_init(ViewerClock::new)
 }
 
-/// Milliseconds on the clock every `present_at_ms` is on. Swift samples it
+/// Milliseconds on the clock every `present_at_ms` is on. The app samples it
 /// beside the host clock once to map one onto the other.
 #[uniffi::export]
 pub fn viewer_clock_ms() -> f64 {
@@ -64,7 +64,7 @@ pub struct ViewerOptions {
     /// Skip certificate verification: a local dev relay only.
     pub insecure: bool,
     /// R74 (docs/76 §6.1 item 5): the server's pinned certificate hashes,
-    /// lowercase hex. Empty — the default, so Swift may leave it out — is
+    /// lowercase hex. Empty — the default, so the app may leave it out — is
     /// the system store.
     #[uniffi(default)]
     pub cert_hashes: Vec<String>,
@@ -222,7 +222,7 @@ impl From<PipelineStats> for ViewerStats {
     }
 }
 
-/// Implemented in Swift.
+/// Implemented by the app (Swift on iOS).
 #[uniffi::export(with_foreign)]
 pub trait ViewerListener: Send + Sync {
     fn on_status(&self, status: ViewerStatus);
@@ -253,10 +253,10 @@ struct Bridge {
 }
 
 /// R74: what the subscribe sessions said about a party's local relay, for
-/// Swift to read (the listener is Swift's; these ride beside it).
+/// the app to read (the listener is the app's; these ride beside it).
 #[derive(Debug, Default)]
 struct LocalSeen {
-    /// The latest fresh offer, until Swift takes it.
+    /// The latest fresh offer, until the app takes it.
     offer: Option<crate::localrelay::LocalRelayOffer>,
     info: Option<crate::localrelay::LocalRelayInfo>,
 }

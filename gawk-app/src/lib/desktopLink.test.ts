@@ -14,7 +14,7 @@ import {
 } from './desktopLink';
 import { parseRoute } from '../routing';
 
-// R66's broadcast vectors (gawk-broadcast-desktop/crates/engine/tests/
+// R66's broadcast vectors (gawk-rust-core/crates/engine/tests/
 // link-vectors.json), restated, never imported (docs/69 G5): each parsed
 // link and the canonical `gawk://` form the desktop engine's `to_gawk`
 // builds from it. Distinct pairs only; the file has more inputs per pair.

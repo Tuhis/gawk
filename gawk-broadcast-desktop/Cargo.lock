@@ -1667,16 +1667,14 @@ dependencies = [
 
 [[package]]
 name = "gawk-audio"
-version = "2.23.0"
+version = "0.0.0"
 dependencies = [
  "gawk-engine",
  "gstreamer",
  "gstreamer-app",
- "libc",
  "log",
  "opus",
  "pipewire",
- "serde_json",
  "windows 0.101.0",
  "windows-core 0.101.0",
 ]
@@ -1742,7 +1740,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-capture"
-version = "2.23.0"
+version = "0.0.0"
 dependencies = [
  "ashpd",
  "block2 0.6.2",
@@ -1764,7 +1762,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-encode"
-version = "2.23.0"
+version = "0.0.0"
 dependencies = [
  "gawk-engine",
  "gstreamer",
@@ -1775,13 +1773,12 @@ dependencies = [
  "objc2-core-media",
  "objc2-core-video",
  "objc2-video-toolbox",
- "tokio",
  "windows 0.101.0",
 ]
 
 [[package]]
 name = "gawk-engine"
-version = "2.23.0"
+version = "0.0.0"
 dependencies = [
  "flate2",
  "gawk-wire",
@@ -1791,7 +1788,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tar",
- "tempfile",
  "tokio",
  "ureq",
  "url",
@@ -1817,7 +1813,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-wire"
-version = "2.23.0"
+version = "0.0.0"
 
 [[package]]
 name = "gbm"

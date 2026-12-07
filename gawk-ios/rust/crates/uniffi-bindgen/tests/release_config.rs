@@ -52,10 +52,31 @@ fn every_workspace_crate_is_in_the_lockfile_bump() {
         .expect("a rust/Cargo.lock extra-file with a jsonpath");
     let crates = workspace_crates();
     assert!(crates.len() >= 5, "found only {crates:?}");
-    for name in crates {
+    for name in &crates {
         assert!(
             jsonpath.contains(&format!("@.name.value==\"{name}\"")),
             "{name} is missing from the gawk-ios rust/Cargo.lock jsonpath in release-please-config.json"
+        );
+    }
+    // And the other way round: gawk-rust-core's crates (path dependencies
+    // with no `source` in the lock, but not members) stay at their own,
+    // never-bumped version (docs/99 D1). Bumping them would leave the lock
+    // disagreeing with their manifests.
+    let lock =
+        std::fs::read_to_string(Path::new(WORKSPACE).join("Cargo.lock")).expect("Cargo.lock");
+    let core: Vec<String> = lock
+        .split("[[package]]")
+        .skip(1)
+        .filter(|block| !block.contains("\nsource = "))
+        .filter_map(|block| block.lines().find_map(|l| l.strip_prefix("name = ")))
+        .map(|name| name.trim_matches('"').to_string())
+        .filter(|name| name.starts_with("gawk-") && !crates.contains(name))
+        .collect();
+    assert!(core.len() >= 7, "found only {core:?}");
+    for name in core {
+        assert!(
+            !jsonpath.contains(&format!("@.name.value==\"{name}\"")),
+            "{name} is a gawk-rust-core crate: it must not be in the gawk-ios rust/Cargo.lock jsonpath"
         );
     }
 }

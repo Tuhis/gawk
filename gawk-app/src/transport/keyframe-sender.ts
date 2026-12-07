@@ -1,5 +1,5 @@
 // The browser broadcaster's keyframe streams (docs/75 RU9): the engine's F-12
-// rule (gawk-broadcast-desktop/crates/engine/src/sender.rs, docs/38 F-12)
+// rule (gawk-rust-core/crates/engine/src/sender.rs, docs/38 F-12)
 // with the browser's two clocks. A keyframe stream is
 //
 //   opening     createUnidirectionalStream() not yet resolved — not in

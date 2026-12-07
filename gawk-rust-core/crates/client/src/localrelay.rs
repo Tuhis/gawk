@@ -1,4 +1,4 @@
-//! A party's local relay, as Swift sees it (R74 PP14, docs/76 §6.12): home's
+//! A party's local relay, as the app sees it (R74 PP14, docs/76 §6.12): home's
 //! offer (`0x19`), a PoP's info (`0x18`), the parallel pinned probe of an
 //! offer's candidates, the party wall's Hide and Show, and the one retry
 //! iOS owes its local-network prompt (TN3179, item 44). The decisions are
@@ -257,7 +257,7 @@ impl From<lr::DialStep> for LocalRelayDialStep {
 /// TN3179 (docs/76 item 44): the first dial to a LAN address may be refused
 /// before the user answers the local-network prompt, so one offer's switch
 /// is retried **once**, after the prompt; and while the app is not active it
-/// never dials. Swift feeds it the scene phase and the probe's outcomes,
+/// never dials. The app feeds it the scene phase and the probe's outcomes,
 /// and dials only on [`LocalRelayDialStep::Dial`].
 #[derive(uniffi::Object)]
 pub struct LocalRelayPrompt {

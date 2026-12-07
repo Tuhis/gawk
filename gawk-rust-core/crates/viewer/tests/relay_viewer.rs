@@ -7,7 +7,7 @@
 //! `cargo test -p gawk-viewer --test relay_viewer -- --ignored`; CI sets
 //! `GAWK_IT_RELAY_BIN_DIR` and `GAWK_IT_PUBSIM_BIN` to prebuilt binaries.
 
-#[path = "../../../../../gawk-broadcast-desktop/crates/engine/tests/support/relay.rs"]
+#[path = "../../engine/tests/support/relay.rs"]
 mod relay;
 
 use gawk_viewer::pipeline::{PipelineStats, ViewerEvent};

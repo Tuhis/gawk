@@ -14,8 +14,12 @@ name = "gawk_core"
 
 [dependencies]
 gawk-broadcast = { path = "../broadcast" }
+# The platform-neutral half of this core (docs/99 D3): servers, notices,
+# the local relay and the viewer surface. UniFFI's library mode generates its
+# bindings beside this crate's, so Swift sees its types unchanged.
+gawk-client.workspace = true
 gawk-engine.workspace = true
-gawk-viewer = { path = "../viewer" }
+gawk-viewer.workspace = true
 gawk-voice = { path = "../voice" }
 gawk-wire.workspace = true
 thiserror = "2"

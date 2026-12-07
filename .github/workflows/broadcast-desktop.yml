@@ -13,6 +13,13 @@
 # workspace compiles the GStreamer and PipeWire bindings (see "THE LINUX
 # CONTAINER" below).
 #
+# SINCE R95 (docs/99 D1, D4) this workflow gates the desktop workspace's own
+# crates only: the window (`ui`) and the three shells. wire, engine, capture,
+# encode, audio and the vendored patches moved to gawk-rust-core, and their
+# tests, lints, coverage, quinn-proto checks and real-relay tiers moved with
+# them to rust-core.yml, which runs the same commands on the same hosts. A
+# core change still runs this workflow, because the shells build on it.
+#
 # Runs on the SELF-HOSTED Linux runners, cross-compiling to
 # x86_64-pc-windows-msvc with cargo-xwin. The component is Windows-only; the
 # CI for it does not have to be, and the reasons it used to be no longer hold:
@@ -177,11 +184,14 @@ on:
     branches: [main]
     paths:
       - "gawk-broadcast-desktop/**"
-      - "gawk-server/wire/**"
-      # R65 (docs/67 D24): the iOS core path-depends on the shared crates,
-      # so an iOS-side change runs the desktop gates too (and ios.yml runs
-      # on a shared-crate change).
-      - "gawk-ios/rust/**"
+      # R95 (docs/99 D4): the shells build on gawk-rust-core's crates, so a
+      # core change builds and tests them too. The wire mirror's own gates
+      # (the gawk-server/wire/** trigger this file used to carry) run in
+      # rust-core.yml.
+      - "gawk-rust-core/**"
+      # The window's licence test parses the iOS app's committed notices
+      # (crates/ui/src/licences.rs).
+      - "gawk-ios/THIRD-PARTY-NOTICES.md"
       # R44 (docs/53 D7/D8): the EXE links assets/icon/gawk.res and the
       # build job verifies the resource landed with tools/icon.
       - "assets/icon/**"
@@ -204,11 +214,14 @@ on:
   pull_request:
     paths:
       - "gawk-broadcast-desktop/**"
-      - "gawk-server/wire/**"
-      # R65 (docs/67 D24): the iOS core path-depends on the shared crates,
-      # so an iOS-side change runs the desktop gates too (and ios.yml runs
-      # on a shared-crate change).
-      - "gawk-ios/rust/**"
+      # R95 (docs/99 D4): the shells build on gawk-rust-core's crates, so a
+      # core change builds and tests them too. The wire mirror's own gates
+      # (the gawk-server/wire/** trigger this file used to carry) run in
+      # rust-core.yml.
+      - "gawk-rust-core/**"
+      # The window's licence test parses the iOS app's committed notices
+      # (crates/ui/src/licences.rs).
+      - "gawk-ios/THIRD-PARTY-NOTICES.md"
       # R44 (docs/53 D7/D8): the EXE links assets/icon/gawk.res and the
       # build job verifies the resource landed with tools/icon.
       - "assets/icon/**"
@@ -362,8 +375,9 @@ jobs:
         if: always() && env.RUSTC_WRAPPER != ''
         run: '"$RUSTC_WRAPPER" --show-stats'
 
-  # The whole workspace's tests and coverage, and the real-relay integration
-  # tiers — in the ubuntu:24.04 container (docs/58 D12).
+  # The workspace's tests and coverage, in the ubuntu:24.04 container
+  # (docs/58 D12). Until R95 this job also ran the shared crates' real-relay
+  # integration tiers; rust-core.yml's `test` runs them now.
   test:
     # THE DESKTOP POOL — see "THE LINUX CONTAINER" above.
     runs-on: ${{ vars.RUNNER_LABEL_DESKTOP || vars.RUNNER_LABEL || 'ubuntu-latest' }}
@@ -405,25 +419,6 @@ jobs:
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
 
-      # The relay integration tiers run the real gawk-server and gawk-devcert.
-      # The container has no Go cache, so building them is a cold module
-      # download and compile: 37 s inside the first integration test in run
-      # 36938371064, with every later test relinking both binaries again.
-      # They are built here instead, in the background while cargo compiles
-      # the tests, and handed to the harness via GAWK_IT_RELAY_BIN_DIR
-      # (crates/engine/tests/support/relay.rs). Collected before the tiers.
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: gawk-server/go.mod
-          cache: false
-      - name: Build the relay and devcert (in the background)
-        run: |
-          mkdir -p "$RUNNER_TEMP/relay-bin"
-          ( rc=0
-            go -C ../gawk-server build -o "$RUNNER_TEMP/relay-bin/" ./cmd/gawk-server ./cmd/gawk-devcert \
-              > "$RUNNER_TEMP/relay-bin.log" 2>&1 || rc=$?
-            echo "$rc" > "$RUNNER_TEMP/relay-bin.rc" ) &
-
       # R41 (docs/43): coverage for the Rust workspace. A prebuilt binary
       # pinned by version and fetched from its release, exactly as the
       # `licenses` job in ci.yml installs cargo-deny and for the same reason —
@@ -439,76 +434,14 @@ jobs:
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
           "${RUNNER_TEMP}/bin/cargo-llvm-cov" llvm-cov --version
 
-      # Wire golden vectors, the engine, the encoder cascade policy and the
-      # gst plan, the SPS parser — and, from R56, the Linux platform against
-      # a real GStreamer and a real, headless PipeWire: the trial runner and
-      # live pipeline with a test-only x264enc (tests/gst_plumbing.rs), the
-      # app-audio control plane's tee, churn, re-targeting and SIGKILL/panic/
-      # clean kill matrix (tests/pwctl_daemon.rs). The three cfg(windows)
-      # WARP tests compile away; they remain on the on-hardware register.
-      #
-      # `--no-report` here and on the integration step, with one `report` at
-      # the end: the steps run different test binaries over the same crates,
-      # and reporting per step would publish whichever ran last instead of what
-      # the job as a whole covered.
+      # The window and the shells — and, on Linux, the shell against a real
+      # GStreamer, a real headless PipeWire (the audio crate's harness,
+      # included by path) and a private dbus-daemon. The shared crates' suite
+      # and the real-relay tiers are rust-core.yml's since R95 (docs/99 D4).
       - name: Test
         run: cargo llvm-cov --workspace --no-report
 
-      # docs/38 F-14: BBR runs on a vendored quinn-proto carrying one patch.
-      # Re-deriving it from the version Cargo.lock lists must change nothing,
-      # so the copy is never hand-edited and a version bump cannot leave the
-      # old copy behind. Its regression tests live in the patch, outside the
-      # workspace, so they run here.
-      - name: The vendored quinn-proto is upstream plus gawk.patch
-        run: |
-          vendor/quinn-proto/gawk-derive.sh
-          if [ -n "$(git status --porcelain -- vendor/quinn-proto)" ]; then
-            git status --short -- vendor/quinn-proto
-            echo "::error::vendor/quinn-proto is not upstream quinn-proto plus gawk.patch at the version Cargo.lock lists; see its GAWK-PATCH.md"
-            exit 1
-          fi
-      - name: The quinn-proto patch's regression tests
-        run: cargo test --manifest-path vendor/quinn-proto/Cargo.toml --no-default-features --lib congestion
-
-      - name: Collect the relay and devcert
-        run: |
-          for i in $(seq 300); do [ -s "$RUNNER_TEMP/relay-bin.rc" ] && break; sleep 1; done
-          cat "$RUNNER_TEMP/relay-bin.log"
-          rc=$(cat "$RUNNER_TEMP/relay-bin.rc" 2>/dev/null || echo "timeout")
-          if [ "$rc" != 0 ]; then
-            echo "::error::go build of gawk-server/gawk-devcert did not succeed (exit: $rc)"
-            exit 1
-          fi
-          ls -l "$RUNNER_TEMP/relay-bin"
-          echo "GAWK_IT_RELAY_BIN_DIR=$RUNNER_TEMP/relay-bin" >> "$GITHUB_ENV"
-
-      # quic-go wants larger UDP buffers than a default kernel allows. In a
-      # container the sysctl may not be ours to set; quic-go then logs a
-      # warning and runs anyway, which is all these tests need.
-      - name: Ensure UDP buffer limits for quic-go
-        run: |
-          need=7340032
-          if [ "$(sysctl -n net.core.rmem_max 2>/dev/null || echo 0)" -lt "$need" ]; then
-            sysctl -w net.core.rmem_max="$need" net.core.wmem_max="$need" 2>/dev/null ||
-              echo "::notice::cannot raise UDP buffer limits in this container; quic-go will warn and continue"
-          fi
-
-      # WB2 integration: the engine against the REAL gawk-server binary —
-      # "a hand-written fake would only assert the engine against our belief
-      # about the relay, which is the belief most worth doubting in a second
-      # implementation of a protocol" (docs/38 D18). Serialized: each test
-      # runs its own relay. Includes the cfg(unix) drain-restart test.
-      - name: Integration — publish, reject, resume, supersede vs the real relay
-        run: cargo llvm-cov --no-report -p gawk-engine --test relay_integration -- --ignored --test-threads=1
-
-      # R56 (docs/58 D12, LX3's G10 row): the live GStreamer pipeline through
-      # the gate and the send pump to the real relay, a rolling restart, and
-      # the forced IDR that re-primes the resumed broadcast — new on Linux.
-      - name: Integration — the Linux pipeline to the real relay, resume re-prime
-        run: cargo llvm-cov --no-report -p gawk-encode --test gst_to_relay -- --ignored
-
-      # One report over both tiers. --summary-only drops the per-file arrays:
-      # the badge needs the totals.
+      # --summary-only drops the per-file arrays: the badge needs the totals.
       - name: Coverage report
         run: cargo llvm-cov report --summary-only --json --output-path coverage-llvm.json
       - name: Reclaim the instrumented target tree
@@ -656,9 +589,9 @@ jobs:
   # (median 14.8 min over 19 runs, 17 min by R56). Its steps ran strictly one
   # after another, and nothing forced that order: the release build consumes
   # nothing the checks produce, and clippy's check-only tree is not the
-  # release tree. `macos-check` (fmt, clippy, test, the relay integration
-  # tier) and `macos` (release build, sign, bundle, upload) now run side by
-  # side. They are free on a public repository, so the extra runner costs
+  # release tree. `macos-check` (fmt, clippy, test; the relay integration
+  # tier moved to rust-core.yml in R95) and `macos` (release build, sign,
+  # bundle, upload) now run side by side. They are free on a public repository, so the extra runner costs
   # nothing but a slot in the 5-job macOS concurrency.
   #
   # Both jobs use Swatinem/rust-cache. Those 19 runs were the "measure first"
@@ -686,23 +619,6 @@ jobs:
         with:
           ref: ${{ inputs.attach_to || github.sha }}
 
-      # The relay integration suite shells out to `go build` of gawk-server,
-      # and the hosted image's Go predates gawk-server/go.mod's floor.
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: gawk-server/go.mod
-          cache-dependency-path: gawk-server/go.sum
-
-      # Built in the background while clippy and the tests compile, as in
-      # `test`, and handed to the harness via GAWK_IT_RELAY_BIN_DIR.
-      - name: Build the relay and devcert (in the background)
-        run: |
-          mkdir -p "$RUNNER_TEMP/relay-bin"
-          ( rc=0
-            go -C ../gawk-server build -o "$RUNNER_TEMP/relay-bin/" ./cmd/gawk-server ./cmd/gawk-devcert \
-              > "$RUNNER_TEMP/relay-bin.log" 2>&1 || rc=$?
-            echo "$rc" > "$RUNNER_TEMP/relay-bin.rc" ) &
-
       # rust-toolchain.toml pins the compiler; the hosted image's rustup
       # installs it (with rustfmt and clippy) on first use. Printed so the
       # log names the compiler that built the artifact.
@@ -728,25 +644,9 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
-      - name: Collect the relay and devcert
-        run: |
-          for i in $(seq 300); do [ -s "$RUNNER_TEMP/relay-bin.rc" ] && break; sleep 1; done
-          cat "$RUNNER_TEMP/relay-bin.log"
-          rc=$(cat "$RUNNER_TEMP/relay-bin.rc" 2>/dev/null || echo "timeout")
-          if [ "$rc" != 0 ]; then
-            echo "::error::go build of gawk-server/gawk-devcert did not succeed (exit: $rc)"
-            exit 1
-          fi
-          ls -l "$RUNNER_TEMP/relay-bin"
-          echo "GAWK_IT_RELAY_BIN_DIR=$RUNNER_TEMP/relay-bin" >> "$GITHUB_ENV"
-
-      # docs/54 MB1: "wtransport works on macOS" is a claim the transport
-      # gates should prove, not the crate's README. The same suite `test`
-      # runs on Linux — Origin honoured by an allowlisting relay, rejection
-      # status and close code visible, kill-and-restart resume — against the
-      # real gawk-server binary, built on this runner.
-      - name: Integration — publish, reject, resume, supersede vs the real relay
-        run: cargo test -p gawk-engine --test relay_integration -- --ignored --test-threads=1
+      # The shared crates' Darwin tests and the relay tier that proves
+      # wtransport on macOS (docs/54 MB1) are rust-core.yml's `macos` job
+      # since R95 (docs/99 D4).
 
   macos:
     runs-on: macos-latest

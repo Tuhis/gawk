@@ -5,12 +5,13 @@ device screen, and watch any broadcast in a native player with fullscreen,
 Picture-in-Picture and background audio. The design is
 [docs/67](../docs/67-ios-app.md).
 
-It is SwiftUI over a Rust core. The core reuses the desktop broadcasters'
-`wire`, `engine`, `capture`, `encode` and `audio` crates by path, so the iOS
-app speaks the same wire code and resume logic as the desktop apps.
+It is SwiftUI over a Rust core. The core reuses
+[`gawk-rust-core`](../gawk-rust-core/README.md)'s `wire`, `engine`,
+`capture`, `encode`, `audio`, `viewer` and `client` crates by path, so the
+iOS app speaks the same wire code and resume logic as the desktop apps.
 
 ```
-rust/                    Rust workspace: core (the UniFFI surface), broadcast, viewer, devpub
+rust/                    Rust workspace: core (the UniFFI surface), broadcast, voice, devpub
 app/project.yml          XcodeGen spec; the Xcode project is generated from it
 app/Gawk/                the SwiftUI app; Design/ holds the tokens and primitives (docs/70)
 app/GawkLiveActivity/    the Live Activity's widget extension (docs/70 D15)
@@ -65,9 +66,10 @@ xcodebuild -project Gawk.xcodeproj -scheme Gawk \
 The app's first build phase runs `scripts/build-core.sh`. It builds
 `gawk-core` for the platform Xcode is building (`aarch64-apple-ios-sim` or
 `aarch64-apple-ios`; dev profile for Debug, release otherwise) and
-regenerates the Swift bindings from that library with UniFFI. The library,
-the C module and the bindings land in `app/Build/` and `app/Generated/`;
-both are git-ignored.
+regenerates the Swift bindings from that library with UniFFI: one Swift
+file, C header and module per exporting crate, `gawk_core` and
+`gawk-rust-core`'s `gawk_client`. The library, the C modules and the
+bindings land in `app/Build/` and `app/Generated/`; both are git-ignored.
 
 Running on a device needs a signing team, which phase D of the milestone
 adds (docs/67 OD14). The Simulator needs none.
@@ -78,12 +80,14 @@ adds (docs/67 OD14). The Simulator needs none.
 cd gawk-ios/rust && cargo test --workspace     # the core, on the Mac
 ```
 
-The shared desktop crates are path dependencies, not members, so their own
-tests run from their workspace. CI also runs them the way this app links
-them, with the engine's `self-update` feature off:
+The shared crates are path dependencies, not members, so their own tests
+run from `gawk-rust-core`. The viewer and `gawk-client` link libvpx, which
+only builds on the Mac. CI also runs the wire and engine tests the way this
+app links them, with the engine's `self-update` feature off:
 
 ```sh
-cd gawk-broadcast-desktop && cargo test -p gawk-wire -p gawk-engine --no-default-features
+cd gawk-rust-core && cargo test -p gawk-viewer -p gawk-client
+cd gawk-rust-core && cargo test -p gawk-wire -p gawk-engine --no-default-features
 ```
 
 The tests that need a relay skip without one. To run them all, start a dev

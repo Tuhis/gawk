@@ -22,10 +22,10 @@ path = "src/lib.rs"
 # msvc cross-build and the macOS job pay nothing for it; the `linux` container
 # job is where it is built, linted and tested (docs/58 D12).
 [target.'cfg(target_os = "linux")'.dependencies]
-gawk-audio = { path = "../audio" }
-gawk-capture = { path = "../capture" }
-gawk-encode = { path = "../encode" }
-gawk-engine = { path = "../engine" }
+gawk-audio = { path = "../../../gawk-rust-core/crates/audio" }
+gawk-capture = { path = "../../../gawk-rust-core/crates/capture" }
+gawk-encode = { path = "../../../gawk-rust-core/crates/encode" }
+gawk-engine = { path = "../../../gawk-rust-core/crates/engine" }
 gawk-ui = { path = "../ui" }
 log = "0.4"
 # winit's monitor, for window fit's launch clamp (R64, docs/66 D14). The
@@ -36,12 +36,13 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 # Notifications over org.freedesktop.Notifications (docs/58 D9) and the
 # single-instance name (docs/68 D8). zbus 6, on its default runtime
 # (`default-rt`, zruntime — the successor of 5's async-io executor), never its
-# `tokio` feature (see ../capture/Cargo.toml for why). Since ashpd 0.14 the
-# portal shares this one zbus 6, so its features unify with ours.
+# `tokio` feature (see gawk-rust-core/crates/capture/Cargo.toml for why).
+# Since ashpd 0.14 the portal shares this one zbus 6, so its features unify
+# with ours.
 zbus = "6"
 
 # The audio tests reuse the audio crate's headless-PipeWire harness
-# (../audio/tests/support/pwtest.rs, included by path).
+# (gawk-rust-core/crates/audio/tests/support/pwtest.rs, included by path).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = "0.2"
 serde_json = "1"

@@ -11,12 +11,12 @@ name = "gawk-broadcast"
 path = "src/main.rs"
 
 [dependencies]
-gawk-audio = { path = "../audio" }
-gawk-capture = { path = "../capture" }
-gawk-encode = { path = "../encode" }
-gawk-engine = { path = "../engine" }
+gawk-audio = { path = "../../../gawk-rust-core/crates/audio" }
+gawk-capture = { path = "../../../gawk-rust-core/crates/capture" }
+gawk-encode = { path = "../../../gawk-rust-core/crates/encode" }
+gawk-engine = { path = "../../../gawk-rust-core/crates/engine" }
 gawk-ui = { path = "../ui" }
-gawk-wire = { path = "../wire" }
+gawk-wire = { path = "../../../gawk-rust-core/crates/wire" }
 arboard = "3"
 log = { version = "0.4", features = ["std"] }
 serde_json = "1"

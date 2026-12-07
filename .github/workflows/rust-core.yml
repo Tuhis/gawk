@@ -1,0 +1,352 @@
+# R95 (docs/99 D4): the shared Rust crates' own gates.
+#
+# gawk-rust-core holds every crate more than one app uses: wire, engine,
+# capture, encode, audio, the viewer and gawk-client, plus the vendored
+# wtransport and quinn-proto. Before R95 they were members of the desktop
+# workspace (and the viewer of the iOS one), so `cargo test --workspace`
+# there ran them. They are path dependencies of those workspaces now, and
+# cargo tests and lints only a workspace's members, so their tests and lints
+# run here instead: the same commands, from this workspace, on the same hosts
+# (docs/99 C2).
+#
+#   lint       the msvc clippy, every cfg(windows) block (was
+#              broadcast-desktop.yml `lint`), on the runner image
+#   lint-host  host clippy in the ubuntu:24.04 container (was `lint-host`)
+#   test       the tests, coverage, the quinn-proto patch's checks and the
+#              real-relay tiers in the container (was `test`)
+#   macos      Darwin clippy, tests and the relay tier on macos-latest
+#              (was `macos-check`; formatting is `lint`'s)
+#   toolchain  every rust-toolchain.toml pins this workspace's channel (D6)
+#
+# On Linux and Windows the viewer and gawk-client are excluded: they link
+# libvpx from source, which neither host has ever built (the viewer came from
+# the iOS workspace, built only on macOS). ios.yml lints and tests both on
+# its macOS runner, as it did before the move; R96's AN2 adds the `vpx`
+# feature that lets them build without it.
+#
+# Everything below copies its job's environment from broadcast-desktop.yml,
+# whose header explains the runner pools, the container, sccache and the
+# tmpfs budget. Read it there; it is not restated here.
+name: rust-core
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "gawk-rust-core/**"
+      # The wire mirror's golden vectors are restated from wire.go: a wire
+      # change runs the mirror's gates in the same PR (CLAUDE.md).
+      - "gawk-server/wire/**"
+      # D6: a consumer's toolchain bump must match this one.
+      - "**/rust-toolchain.toml"
+      # R47: the engine's tests pin the compiled-in release key.
+      - "tools/releases/keys/**"
+      # The notices tests parse the apps' committed files (engine/notices.rs).
+      - "gawk-broadcast-desktop/THIRD-PARTY-NOTICES*.md"
+      - "gawk-ios/THIRD-PARTY-NOTICES.md"
+      - "tools/rustcore/**"
+      - ".github/actions/rust-windows-preflight/**"
+      - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/linux-container-setup/**"
+      - ".github/actions/coverage/**"
+      - "coverage-floors.json"
+      - ".github/workflows/rust-core.yml"
+  pull_request:
+    paths:
+      - "gawk-rust-core/**"
+      - "gawk-server/wire/**"
+      - "**/rust-toolchain.toml"
+      - "tools/releases/keys/**"
+      - "gawk-broadcast-desktop/THIRD-PARTY-NOTICES*.md"
+      - "gawk-ios/THIRD-PARTY-NOTICES.md"
+      - "tools/rustcore/**"
+      - ".github/actions/rust-windows-preflight/**"
+      - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/linux-container-setup/**"
+      - ".github/actions/coverage/**"
+      - "coverage-floors.json"
+      - ".github/workflows/rust-core.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-core-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+  WINDOWS_TARGET: x86_64-pc-windows-msvc
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # D6: one compiler. Renovate bumps every rust-toolchain.toml in one PR;
+  # this is what notices a hand edit that moved only one.
+  toolchain:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Every workspace pins gawk-rust-core's channel
+        run: python3 tools/rustcore/rustcore.py toolchain
+
+  lint:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: gawk-rust-core
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-windows-preflight
+        with:
+          working-directory: gawk-rust-core
+      - uses: ./.github/actions/rust-shared-cache
+        with:
+          password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy (Windows target)
+        run: cargo xwin clippy --workspace --exclude gawk-viewer --exclude gawk-client --all-targets --target "$WINDOWS_TARGET" -- -D warnings
+      - name: sccache stats
+        if: always() && env.RUSTC_WRAPPER != ''
+        run: '"$RUSTC_WRAPPER" --show-stats'
+
+  lint-host:
+    runs-on: ${{ vars.RUNNER_LABEL_DESKTOP || vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    container:
+      image: ${{ !vars.RUNNER_LABEL_DESKTOP && (vars.DESKTOP_CI_IMAGE || 'ghcr.io/tuhis/gawk-desktop-ci:latest') || '' }}
+    defaults:
+      run:
+        working-directory: gawk-rust-core
+        shell: bash
+    env:
+      CARGO_TARGET_DIR: /tmp/target
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/linux-container-setup
+        with:
+          working-directory: gawk-rust-core
+      - uses: ./.github/actions/rust-shared-cache
+        with:
+          password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
+
+      # `--locked`: this workspace's Cargo.lock is what the shared crates'
+      # own tests resolve against; the apps' locks are checked by their own
+      # workflows.
+      - name: Clippy (host)
+        run: cargo clippy --locked --workspace --exclude gawk-viewer --exclude gawk-client --all-targets -- -D warnings
+      - name: sccache stats
+        if: always() && env.RUSTC_WRAPPER != ''
+        run: '"$RUSTC_WRAPPER" --show-stats'
+
+  # What broadcast-desktop.yml's `test` ran for these crates before R95:
+  # the suite under coverage, the vendored quinn-proto's checks, and the
+  # real-relay tiers.
+  test:
+    runs-on: ${{ vars.RUNNER_LABEL_DESKTOP || vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    container:
+      image: ${{ !vars.RUNNER_LABEL_DESKTOP && (vars.DESKTOP_CI_IMAGE || 'ghcr.io/tuhis/gawk-desktop-ci:latest') || '' }}
+    defaults:
+      run:
+        working-directory: gawk-rust-core
+        shell: bash
+    env:
+      CARGO_TARGET_DIR: /tmp/target
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
+      # The skip gates (docs/39 F11): a missing PipeWire daemon, GStreamer
+      # element or dbus-daemon is a failure here, never a silent skip.
+      GAWK_REQUIRE_PIPEWIRE: "1"
+      GAWK_REQUIRE_GST: "1"
+      GAWK_REQUIRE_DBUS: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/linux-container-setup
+        with:
+          working-directory: gawk-rust-core
+      - uses: ./.github/actions/rust-shared-cache
+        with:
+          password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
+
+      # The relay integration tiers run the real gawk-server and
+      # gawk-devcert, built in the background while cargo compiles and
+      # handed to the harness (crates/engine/tests/support/relay.rs).
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: gawk-server/go.mod
+          cache: false
+      - name: Build the relay and devcert (in the background)
+        run: |
+          mkdir -p "$RUNNER_TEMP/relay-bin"
+          ( rc=0
+            go -C ../gawk-server build -o "$RUNNER_TEMP/relay-bin/" ./cmd/gawk-server ./cmd/gawk-devcert \
+              > "$RUNNER_TEMP/relay-bin.log" 2>&1 || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/relay-bin.rc" ) &
+
+      - name: Install cargo-llvm-cov
+        env:
+          CARGO_LLVM_COV_VERSION: "0.9.0"
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin"
+          curl -fsSL "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz" \
+            | tar -xz -C "${RUNNER_TEMP}/bin" cargo-llvm-cov
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          "${RUNNER_TEMP}/bin/cargo-llvm-cov" llvm-cov --version
+
+      # Wire golden vectors, the engine, the encoder cascade policy and the
+      # gst plan, the SPS parser, and the Linux platform against a real
+      # GStreamer and a real, headless PipeWire (tests/gst_plumbing.rs,
+      # tests/pwctl_daemon.rs). The cfg(windows) WARP tests compile away.
+      - name: Test
+        run: cargo llvm-cov --workspace --exclude gawk-viewer --exclude gawk-client --no-report
+
+      # docs/38 F-14: re-deriving the vendored quinn-proto from the version
+      # Cargo.lock lists must change nothing.
+      - name: The vendored quinn-proto is upstream plus gawk.patch
+        run: |
+          vendor/quinn-proto/gawk-derive.sh
+          if [ -n "$(git status --porcelain -- vendor/quinn-proto)" ]; then
+            git status --short -- vendor/quinn-proto
+            echo "::error::vendor/quinn-proto is not upstream quinn-proto plus gawk.patch at the version Cargo.lock lists; see its GAWK-PATCH.md"
+            exit 1
+          fi
+      - name: The quinn-proto patch's regression tests
+        run: cargo test --manifest-path vendor/quinn-proto/Cargo.toml --no-default-features --lib congestion
+
+      - name: Collect the relay and devcert
+        run: |
+          for i in $(seq 300); do [ -s "$RUNNER_TEMP/relay-bin.rc" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/relay-bin.log"
+          rc=$(cat "$RUNNER_TEMP/relay-bin.rc" 2>/dev/null || echo "timeout")
+          if [ "$rc" != 0 ]; then
+            echo "::error::go build of gawk-server/gawk-devcert did not succeed (exit: $rc)"
+            exit 1
+          fi
+          ls -l "$RUNNER_TEMP/relay-bin"
+          echo "GAWK_IT_RELAY_BIN_DIR=$RUNNER_TEMP/relay-bin" >> "$GITHUB_ENV"
+
+      - name: Ensure UDP buffer limits for quic-go
+        run: |
+          need=7340032
+          if [ "$(sysctl -n net.core.rmem_max 2>/dev/null || echo 0)" -lt "$need" ]; then
+            sysctl -w net.core.rmem_max="$need" net.core.wmem_max="$need" 2>/dev/null ||
+              echo "::notice::cannot raise UDP buffer limits in this container; quic-go will warn and continue"
+          fi
+
+      # WB2 (docs/38 D18): the engine against the REAL gawk-server binary.
+      # Serialized: each test runs its own relay.
+      - name: Integration — publish, reject, resume, supersede vs the real relay
+        run: cargo llvm-cov --no-report -p gawk-engine --test relay_integration -- --ignored --test-threads=1
+
+      # R56 (docs/58 D12, LX3's G10 row): the live GStreamer pipeline to the
+      # real relay through a rolling restart and the forced IDR re-prime.
+      - name: Integration — the Linux pipeline to the real relay, resume re-prime
+        run: cargo llvm-cov --no-report -p gawk-encode --test gst_to_relay -- --ignored
+
+      - name: Coverage report
+        run: cargo llvm-cov report --summary-only --json --output-path coverage-llvm.json
+      - name: Reclaim the instrumented target tree
+        run: |
+          du -sh "$CARGO_TARGET_DIR" 2>/dev/null || true
+          rm -rf "$CARGO_TARGET_DIR"
+          df -h /tmp | tail -1
+      # docs/99 D4: the floors follow the crates.
+      - uses: ./.github/actions/coverage
+        with:
+          format: llvm-cov
+          report: gawk-rust-core/coverage-llvm.json
+          component: gawk-rust-core
+          label: rust-core
+      - name: sccache stats
+        if: always() && env.RUSTC_WRAPPER != ''
+        run: '"$RUSTC_WRAPPER" --show-stats'
+
+  # The Darwin host: what broadcast-desktop.yml's `macos-check` ran for these
+  # crates before R95. Host = Darwin is what type-checks every
+  # cfg(target_os = "macos") block in capture, encode and audio, and the
+  # relay tier proves wtransport on macOS (docs/54 MB1). The viewer and
+  # gawk-client are ios.yml's, as before.
+  macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: gawk-rust-core
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: gawk-server/go.mod
+          cache-dependency-path: gawk-server/go.sum
+
+      - name: Build the relay and devcert (in the background)
+        run: |
+          mkdir -p "$RUNNER_TEMP/relay-bin"
+          ( rc=0
+            go -C ../gawk-server build -o "$RUNNER_TEMP/relay-bin/" ./cmd/gawk-server ./cmd/gawk-devcert \
+              > "$RUNNER_TEMP/relay-bin.log" 2>&1 || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/relay-bin.rc" ) &
+
+      - name: Toolchain
+        run: |
+          rustc --version
+          cargo --version
+          echo "macOS $(sw_vers -productVersion), SDK $(xcrun --show-sdk-version)"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gawk-rust-core
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Clippy (Darwin)
+        run: cargo clippy --workspace --exclude gawk-viewer --exclude gawk-client --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --exclude gawk-viewer --exclude gawk-client
+
+      - name: Collect the relay and devcert
+        run: |
+          for i in $(seq 300); do [ -s "$RUNNER_TEMP/relay-bin.rc" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/relay-bin.log"
+          rc=$(cat "$RUNNER_TEMP/relay-bin.rc" 2>/dev/null || echo "timeout")
+          if [ "$rc" != 0 ]; then
+            echo "::error::go build of gawk-server/gawk-devcert did not succeed (exit: $rc)"
+            exit 1
+          fi
+          ls -l "$RUNNER_TEMP/relay-bin"
+          echo "GAWK_IT_RELAY_BIN_DIR=$RUNNER_TEMP/relay-bin" >> "$GITHUB_ENV"
+
+      - name: Integration — publish, reject, resume, supersede vs the real relay
+        run: cargo test -p gawk-engine --test relay_integration -- --ignored --test-threads=1
+
+  # R41 (docs/43): this component's half of the badges branch, as
+  # broadcast-desktop.yml's `coverage-badges` (whose comment explains the
+  # merge and the shared concurrency group).
+  coverage-badges:
+    needs: test
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+    concurrency:
+      group: coverage-badges
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/records
+        continue-on-error: true
+      - uses: ./.github/actions/publish-coverage-badges
+        with:
+          records-dir: ${{ runner.temp }}/records
+          token: ${{ secrets.GITHUB_TOKEN }}

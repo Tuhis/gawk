@@ -1,4 +1,4 @@
-//! R37's server picker, as Swift sees it (docs/67 D23, docs/40): the
+//! R37's server picker, as the app sees it (docs/67 D23, docs/40): the
 //! shared `/echo` probe and RelayIdentity read, never re-implemented.
 
 use gawk_engine::probe::{self, ProbeResult};

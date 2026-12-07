@@ -256,6 +256,7 @@ class TestFloorsFileItself(unittest.TestCase):
                 "gawk-broadcast-desktop",
                 "gawk-mmproxy",
                 "gawk-mumble-bridge",
+                "gawk-rust-core",
                 "gawk-server",
                 "gawk-telemetry",
                 "gawk-telemetry-ui",

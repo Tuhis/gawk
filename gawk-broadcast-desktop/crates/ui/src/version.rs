@@ -131,10 +131,38 @@ mod tests {
         );
     }
 
-    /// The names of the workspace's own crates as `Cargo.lock` lists them:
-    /// the `gawk-*` packages with no `source` (registry and git crates have
-    /// one; the vendored wtransport crates are not `gawk-*`).
-    fn lock_members() -> Vec<String> {
+    /// The names of the workspace's own crates, from its `members` list.
+    /// Not every `gawk-*` package `Cargo.lock` lists without a `source`:
+    /// since R95 (docs/99 D1) that also takes in gawk-rust-core's crates,
+    /// which are path dependencies here and never follow this release.
+    fn workspace_crates() -> Vec<String> {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let manifest = std::fs::read_to_string(format!("{root}/Cargo.toml"))
+            .expect("the workspace Cargo.toml");
+        let members = manifest
+            .split_once("members = [")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .map(|(list, _)| list)
+            .expect("a members list");
+        members
+            .split(',')
+            .map(|m| m.trim().trim_matches('"'))
+            .filter(|m| !m.is_empty())
+            .map(|member| {
+                let raw = std::fs::read_to_string(format!("{root}/{member}/Cargo.toml"))
+                    .unwrap_or_else(|e| panic!("{member}/Cargo.toml: {e}"));
+                raw.lines()
+                    .find_map(|l| l.strip_prefix("name = "))
+                    .unwrap_or_else(|| panic!("{member} has no package name"))
+                    .trim_matches('"')
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// The `gawk-*` packages `Cargo.lock` lists from gawk-rust-core: path
+    /// dependencies outside this workspace.
+    fn core_crates_in_lock() -> Vec<String> {
         let raw = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
             .expect("the workspace Cargo.lock");
         raw.split("[[package]]")
@@ -142,9 +170,10 @@ mod tests {
             .filter(|block| !block.contains("\nsource = "))
             .filter_map(|block| {
                 let name = block.lines().find_map(|l| l.strip_prefix("name = "))?;
-                let name = name.trim_matches('"');
-                name.starts_with("gawk-").then(|| name.to_string())
+                Some(name.trim_matches('"').to_string())
             })
+            .filter(|name| name.starts_with("gawk-"))
+            .filter(|name| !workspace_crates().contains(name))
             .collect()
     }
 
@@ -173,12 +202,24 @@ mod tests {
             .find(|f| f["path"] == "Cargo.lock")
             .and_then(|f| f["jsonpath"].as_str())
             .expect("a Cargo.lock extra-file with a jsonpath");
-        let members = lock_members();
-        assert!(members.len() >= 9, "found only {members:?}");
+        let members = workspace_crates();
+        assert!(members.len() >= 4, "found only {members:?}");
         for name in members {
             assert!(
                 jsonpath.contains(&format!("@.name.value==\"{name}\"")),
                 "{name} is missing from the Cargo.lock jsonpath in release-please-config.json"
+            );
+        }
+        // And the other way round: gawk-rust-core's crates stay at their
+        // own, never-bumped version (docs/99 D1). Bumping them here would
+        // leave the lock disagreeing with their manifests, and every
+        // `--locked` step of the release PR red.
+        let core = core_crates_in_lock();
+        assert!(core.len() >= 5, "found only {core:?}");
+        for name in core {
+            assert!(
+                !jsonpath.contains(&format!("@.name.value==\"{name}\"")),
+                "{name} is a gawk-rust-core crate: it must not be in the Cargo.lock jsonpath"
             );
         }
     }

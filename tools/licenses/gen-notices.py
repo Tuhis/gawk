@@ -412,8 +412,8 @@ def collect_cargo(workspace: str, target: str, package: str | None = None) -> li
         if name.lower() in workspace_members and "(proc-macro)" not in line:
             # First-party crates AND the vendored path deps: the vendored ones
             # stay, with their real upstream licences. By path, not by this
-            # workspace's own vendor/: the iOS workspace patches in the
-            # desktop's vendored wtransport (gawk-ios/rust/Cargo.toml).
+            # workspace's own vendor/: every app workspace patches in
+            # gawk-rust-core's vendored wtransport and quinn-proto (R95).
             root = roots.get(key)
             if not (root and root.parent.name == "vendor"):
                 continue
