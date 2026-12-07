@@ -441,7 +441,7 @@ device takes (V-2).
 | `onCapturedContentVisibilityChanged(false)` (API 34: the captured content is hidden) | Nothing: the display is captured, so it is always visible. Logged for V-1 |
 | The user's Stop: the app's **Stop**, the projection notification's action, the status-bar chip, or `MediaProjection.Callback.onStop` from a revocation (G12) | Close the session cleanly. Keep the resume token for the grace period |
 | Process death (low-memory killer, crash, an OEM battery manager) | Nothing runs. The relay holds the slot through the GC grace, and the next start (with new consent: API 34 requires it every session) reclaims it with the stored token (G6) |
-| Close code 4000, 4004 or 4006, or a `SessionClosing` naming one | Stop the projection and show the engine's sentence for that code, from `engine::resume::terminal_for_publisher`, never restated |
+| Close code 4000, 4004 or 4006, or a `SessionClosing` naming one (`engine::resume::terminal_for_publisher`) | Stop the projection and show the engine's sentence for that code, from `engine::resume::close_code_message`, never restated |
 | 4001–4003, transport loss | The engine's resume loop, unchanged |
 
 The broadcast's notification (required for the foreground service) shows
