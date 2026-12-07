@@ -58,7 +58,12 @@ type Batch struct {
 	// reconnect is a new relay session with a new token, so without it one
 	// viewer's reconnect loop reads as a crowd of short-lived viewers.
 	// Absent or empty means "unchained".
-	ChainID     string  `json:"chainId"`
+	ChainID string `json:"chainId"`
+	// Media is R93's optional media tag (docs/97 D5): "call" for a call
+	// session, "camera" for a camera publisher or a face, absent for a
+	// stream. Not covered by the token (the role is), so like RoomKey it is
+	// a validated label, never an identity.
+	Media       string  `json:"media"`
 	Seq         *int    `json:"seq"`
 	Final       *bool   `json:"final"`
 	App         AppInfo `json:"app"`
@@ -79,6 +84,19 @@ type Batch struct {
 		Detail string   `json:"detail"`
 	} `json:"events"`
 	Truncated bool `json:"truncated"`
+}
+
+// The media tags a batch may carry (docs/97 D5). Absent means a stream, so a
+// released app that never sends the field is unchanged.
+const (
+	MediaCall   = "call"
+	MediaCamera = "camera"
+)
+
+// ValidMedia reports whether m is a media tag the envelope accepts; the empty
+// string (a stream) is valid.
+func ValidMedia(m string) bool {
+	return m == "" || m == MediaCall || m == MediaCamera
 }
 
 // ChainIDSize is the byte length of a client's chain ID: random, minted on
@@ -109,6 +127,9 @@ type Accepted struct {
 	// ChainID is empty for an unchained session, else 12 hex chars. Like
 	// RoomKey it is shape-checked but not authenticated: a grouping hint.
 	ChainID string
+	// Media is empty for a stream session, else MediaCall or MediaCamera
+	// (docs/97 D5).
+	Media string
 	// Issuer is the hex issuer key of the PoP that served this session
 	// (docs/78 D3), read from the verified token — authentic, unlike
 	// RoomKey — and empty for a session the home fleet served itself.
@@ -362,6 +383,12 @@ func (h *Handler) Validate(body []byte) (Accepted, int, error) {
 			return Accepted{}, http.StatusBadRequest, errors.New("invalid chainId")
 		}
 	}
+	if !ValidMedia(b.Media) {
+		// The envelope is protocol (D15): a media tag this build does not
+		// know would be filed as a stream and mis-diagnosed by every stream
+		// rule, so it is rejected rather than guessed at.
+		return Accepted{}, http.StatusBadRequest, fmt.Errorf("unknown media %q", b.Media)
+	}
 	token, err := hex.DecodeString(b.Token)
 	if err != nil || len(token) != wire.TelemetrySessionTokenSize {
 		return Accepted{}, http.StatusUnauthorized, errors.New("invalid token encoding")
@@ -430,6 +457,7 @@ func (h *Handler) Validate(body []byte) (Accepted, int, error) {
 		BroadcastKey: b.BroadcastKey,
 		RoomKey:      b.RoomKey,
 		ChainID:      b.ChainID,
+		Media:        b.Media,
 		Role:         b.Role,
 		Seq:          *b.Seq,
 		Final:        *b.Final,

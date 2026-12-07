@@ -166,7 +166,7 @@ const (
 // statsObjects the ones whose members a client chooses.
 var statsFields, statsObjects = func() (fields, objects map[string]bool) {
 	fields, objects = map[string]bool{}, map[string]bool{}
-	for _, table := range []map[string]schema.Kind{schema.ViewerFields, schema.BroadcasterFields} {
+	for _, table := range schema.FieldTables() {
 		for name, k := range table {
 			fields[name] = true
 			if k == schema.KindObject || k == schema.KindAny {

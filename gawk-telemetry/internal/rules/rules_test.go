@@ -457,6 +457,51 @@ func TestEveryPlaybookRowFiresAndDoesNot(t *testing.T) {
 				return f
 			},
 		},
+		// R93 (docs/97 D13): the call rules, each on its own kind of session.
+		{
+			id: "voice-concealment",
+			fires: func() *Facts {
+				f := participantFacts()
+				f.SetClient("voiceHeardMs", 120_000)
+				f.SetClient("voiceConcealedMs", 6_000)
+				return f
+			},
+			quiet: func() *Facts {
+				f := participantFacts()
+				f.SetClient("voiceHeardMs", 120_000)
+				f.SetClient("voiceConcealedMs", 600)
+				return f
+			},
+		},
+		{
+			id: "camera-codec-swap",
+			fires: func() *Facts {
+				f := cameraFacts()
+				f.SetClient("cameraCodecSwaps", 1)
+				f.SetText("codecSwaps", "avc1->vp09")
+				return f
+			},
+			quiet: func() *Facts {
+				f := cameraFacts()
+				f.SetClient("cameraCodecSwaps", 0)
+				return f
+			},
+		},
+		{
+			id: "face-low-fps",
+			fires: func() *Facts {
+				f := faceFacts()
+				f.SetClient("faceLiveSamples", 60)
+				f.SetClient("faceDecodedFpsMedian", 9)
+				return f
+			},
+			quiet: func() *Facts {
+				f := faceFacts()
+				f.SetClient("faceLiveSamples", 60)
+				f.SetClient("faceDecodedFpsMedian", 29)
+				return f
+			},
+		},
 	}
 
 	covered := map[string]bool{}

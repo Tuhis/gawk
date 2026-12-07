@@ -80,3 +80,17 @@
 .grow {
   flex: 1;
 }
+
+/* R93: a call session's media tag (call, camera, face), beside its role. */
+.tagMedia {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-3);
+}

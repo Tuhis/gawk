@@ -97,6 +97,10 @@ func (a *API) FleetTimelineOf(q HistoryQuery) (*FleetTimeline, error) {
 		if r.StartedAt > out.ToMs {
 			continue
 		}
+		// A call session's key is its room's, not a broadcast (docs/97 §7).
+		if r.Role == "participant" {
+			continue
+		}
 		row, ok := byKey[r.BroadcastKey]
 		if !ok {
 			row = &FleetTimelineRow{
@@ -306,7 +310,9 @@ func (a *API) Trends(q TrendQuery) (*Trend, error) {
 	grouped := map[string]map[int64][]float64{}
 	totals := map[string]int{}
 	for _, r := range rows {
-		if q.Role != "any" && r.Role != q.Role {
+		// A role names its stream sessions: a call's cameras and faces
+		// (R93) are only in "any".
+		if q.Role != "any" && (r.Role != q.Role || r.Media == "camera") {
 			continue
 		}
 		at := r.EndedAt
@@ -416,7 +422,9 @@ func (a *API) Cohorts(q CohortQuery) (*Cohort, error) {
 	arm := func(from, to time.Time, value, label string) CohortArm {
 		var vals []float64
 		for _, r := range rows {
-			if q.Role != "any" && r.Role != q.Role {
+			// A role names its stream sessions: a call's cameras and faces
+			// (R93) are only in "any".
+			if q.Role != "any" && (r.Role != q.Role || r.Media == "camera") {
 				continue
 			}
 			at := r.EndedAt

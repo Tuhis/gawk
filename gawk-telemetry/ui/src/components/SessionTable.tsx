@@ -1,6 +1,7 @@
 import { Fragment, useMemo } from 'react';
 
 import type { LegView, SessionView, Sparks } from '../api/types.ts';
+import { mediaTag } from '../lib/calls.ts';
 import { membershipKey, useColumns, useWidth, type ColumnSpec } from '../lib/columns.ts';
 import { ago, bitrate, EMPTY, fps, ms, shortId } from '../lib/format.ts';
 import { freshnessTone } from '../lib/severity.ts';
@@ -64,7 +65,16 @@ function deliveryCell(s: SessionView): string {
 const COLUMNS: ColumnSpec<SessionView>[] = [
   { key: 'state', label: 'state', samples: ['? UNKNOWN'], extra: 22 },
   // Broadcaster renders at weight 500; the canvas measures at 400.
-  { key: 'role', label: 'role', text: (s) => s.role, samples: ['broadcaster'], extra: 8 },
+  {
+    key: 'role',
+    label: 'role',
+    text: (s) => {
+      const tag = mediaTag(s.role, s.media);
+      return tag ? `${s.role}  ${tag}` : s.role;
+    },
+    samples: ['broadcaster'],
+    extra: 8,
+  },
   {
     key: 'session',
     label: 'session',
@@ -144,13 +154,17 @@ export function SessionTable({ sessions, sparks }: Props) {
 
 function Row({ s, spark }: { s: SessionView; spark?: Array<number | null> }) {
   const isBroadcaster = s.role === 'broadcaster';
+  const media = mediaTag(s.role, s.media);
   const pods = new Set((s.legs ?? []).map((l) => l.pod)).size;
   return (
     <tr>
       <td>
         <SeverityBadge severity={s.severity} />
       </td>
-      <td className={isBroadcaster ? styles.roleBroadcaster : t.dim}>{s.role}</td>
+      <td className={isBroadcaster ? styles.roleBroadcaster : t.dim}>
+        {s.role}
+        {media && <span className={styles.tagMedia}>{media}</span>}
+      </td>
       <td>
         <span className={t.mono} title={s.sessionId}>
           {shortId(s.sessionId)}

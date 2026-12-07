@@ -47,6 +47,14 @@ describe('the dead permalink (TH1, UD6)', () => {
     expect(isRoomKey(undefined)).toBe(false);
   });
 
+  it('resolves the list of calls (R93, docs/97 D12)', () => {
+    const url = href('calls', undefined, { range: '14d' });
+    expect(url).toBe('#/calls?range=14d');
+    const route = parseHash(url);
+    expect(route.view).toBe('calls');
+    expect(route.params.get('range')).toBe('14d');
+  });
+
   it('routes a MALFORMED session id to the session view, not to the fleet page', () => {
     // The failure this guards is subtle: falling through to `live` would look
     // like a working router while reproducing the original defect exactly. The

@@ -132,7 +132,7 @@ func TestInitializeAndToolsList(t *testing.T) {
 			t.Errorf("tool %v has no input schema", tm["name"])
 		}
 	}
-	for _, want := range []string{"list_broadcasts", "list_sessions", "diagnose", "get_session", "compare", "fleet_summary", "live"} {
+	for _, want := range []string{"list_broadcasts", "list_sessions", "list_calls", "diagnose", "get_session", "compare", "fleet_summary", "live"} {
 		if !names[want] {
 			t.Errorf("tool %q missing", want)
 		}
@@ -174,6 +174,7 @@ func TestEveryToolRoundTripsAgainstASeededStore(t *testing.T) {
 	}{
 		{"list_broadcasts", nil},
 		{"list_sessions", nil},
+		{"list_calls", nil},
 		{"diagnose", map[string]any{"sessionId": testSession}},
 		{"get_session", map[string]any{"sessionId": testSession}},
 		{"compare", map[string]any{"sessionId": testSession}},
@@ -329,6 +330,7 @@ func TestStructuredContentIsAlwaysAnObject(t *testing.T) {
 	}{
 		{"list_broadcasts", nil},
 		{"list_sessions", nil},
+		{"list_calls", nil},
 		{"diagnose", map[string]any{"sessionId": testSession}},
 		{"get_session", map[string]any{"sessionId": testSession}},
 		{"compare", map[string]any{"sessionId": testSession}},

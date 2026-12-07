@@ -121,3 +121,9 @@
   border-radius: 50%;
   background: var(--text);
 }
+
+/* R93: a call session's media tag, beside its role. */
+.media {
+  margin-left: 6px;
+  font-weight: 400;
+}

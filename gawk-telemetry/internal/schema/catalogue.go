@@ -166,7 +166,7 @@ var fieldMeta = map[string]meta{
 	"encodedFrames":       counter("frames", "Cumulative frames encoded."),
 	"sentFrames":          counter("frames", "Cumulative frames sent."),
 	"keyframes":           counter("frames", "Cumulative keyframes produced."),
-	"droppedFrames":       counter("frames", "Frames dropped before the encoder."),
+	"droppedFrames":       counter("frames", "Frames dropped: a broadcaster's before the encoder, a face's by its reorder (docs/97 §5.4)."),
 	"fpsGateDropped":      counter("frames", "Frames dropped by the frame-rate gate — intentional, not a fault."),
 	"framesDroppedAtSend": counter("frames", "Frames dropped at the send stage."),
 	"staleFramesDropped": counter("frames",
@@ -264,6 +264,30 @@ var fieldMeta = map[string]meta{
 	"audioEncodedPerSec":   gauge("packets/s", "Audio packets encoded per second."),
 	"audioSentPerSec":      gauge("packets/s", "Audio packets sent per second."),
 	"audioBitrateBps":      gauge("bps", "Audio bitrate."),
+
+	// --- calls (R93, docs/97 §5.3–§5.4) -------------------------------------
+	"decodedFps":      gauge("fps", "A face's decoded frames per second (a viewer with media camera). face-low-fps reads its median over live samples."),
+	"framesDecoded":   counter("frames", "A face's frames decoded since the session started."),
+	"firstFrameMs":    gauge("ms", "A face's time from dial to its first picture; absent until there is one."),
+	"encodeLatencyMs": gauge("ms", "A call camera's median encode latency over its last 10 frames (the docs/93 D31 window)."),
+	"held":            gauge("frames", "Frames a call camera's encoder holds now."),
+	"encodedFps":      gauge("fps", "Frames a call camera encoded per second."),
+	"width":           gauge("px", "A call camera's encoded width."),
+	"height":          gauge("px", "A call camera's encoded height."),
+	"swaps":           counter("swaps", "Codec swaps a call camera made since the session started; each is also a camera-codec-swap event."),
+	"speakers":        gauge("speakers", "Voices a call participant was hearing at the sample."),
+	"heardMs":         gauge("ms", "Voice decoded since the previous sample, summed over speakers. A delta, so its sum over a session is the voice heard."),
+	"concealedMs":     gauge("ms", "Voice concealed since the previous sample (lost plus expanded), summed over speakers. voice-concealment reads its share."),
+	"stallMs":         gauge("ms", "Silence inside a transmission after concealment ran out, since the previous sample, summed over speakers."),
+	"latePackets":     gauge("packets", "Voice packets that arrived after their place had been concealed, since the previous sample, summed over speakers."),
+	"bufferedMsMax":   gauge("ms", "The deepest voice buffer over speakers now: the delay voice is played at."),
+	"targetMsMax":     gauge("ms", "The largest delay the speakers' lateness asks for now."),
+	"facesShown":      gauge("faces", "Faces a call participant had on screen."),
+	"facesLive":       gauge("faces", "Faces on screen that were showing a picture."),
+	"streamsShown":    gauge("streams", "Stream tiles a call participant had on screen."),
+	"voice":           {SemText, "", "A call participant's voice state: off, listening or mic."},
+	"deafened":        {SemBool, "", "Whether the call participant had deafened themselves."},
+	"cameraOn":        {SemBool, "", "Whether the call participant's own camera was on."},
 
 	// --- text/config fields worth a sentence -------------------------------
 	"deliveryMode":     {SemText, "", "How this viewer is being fed: datagrams, or a resilient carrier-stream mode."},
@@ -397,6 +421,7 @@ func Catalogue() []Field {
 	}
 	add("viewer", ViewerFields)
 	add("broadcaster", BroadcasterFields)
+	add("participant", ParticipantFields)
 
 	out := make([]Field, 0, len(byName))
 	for _, f := range byName {

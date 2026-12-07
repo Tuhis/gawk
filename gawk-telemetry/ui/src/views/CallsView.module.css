@@ -1,0 +1,70 @@
+/* R93 (docs/97 board 5): the list of calls. Tokens only. */
+
+/* Few, short columns: let them size to their content rather than split the
+   width evenly as `table-layout: fixed` would. Findings take the rest. */
+.tbl {
+  table-layout: auto;
+}
+
+.health {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.live i {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+/* Phone width (UD17): one tappable row per call. */
+.list {
+  border-top: 1px solid var(--line);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+}
+
+.item:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.key {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+
+.facts {
+  font-size: 11.5px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}

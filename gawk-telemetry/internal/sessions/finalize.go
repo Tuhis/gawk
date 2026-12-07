@@ -74,6 +74,7 @@ func ParseTimeline(live Live, lines [][]byte) rollup.Input {
 		BroadcastKey: live.Ref.BroadcastKey,
 		RoomKey:      live.RoomKey,
 		ChainID:      live.ChainID,
+		Media:        live.Media,
 		Issuer:       live.Issuer,
 		Role:         live.Role,
 		AppVersion:   live.App.Version,
@@ -116,6 +117,9 @@ func ParseTimeline(live Live, lines [][]byte) rollup.Input {
 		}
 		if in.ChainID == "" && rec.ChainID != "" {
 			in.ChainID = rec.ChainID
+		}
+		if in.Media == "" && rec.Media != "" {
+			in.Media = rec.Media
 		}
 		if in.SessionID == "" && rec.SessionID != "" {
 			in.SessionID = rec.SessionID

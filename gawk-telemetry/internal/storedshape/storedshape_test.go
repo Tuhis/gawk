@@ -67,7 +67,7 @@ func current(t *testing.T) map[string]string {
 	add(storedshape.Of("annotations", reflect.TypeOf(annotations.Annotation{})))
 	// The typed stats fields. Both roles' samples land in the one `sessions`
 	// view, so they share one namespace (checked below).
-	for _, table := range []map[string]schema.Kind{schema.ViewerFields, schema.BroadcasterFields} {
+	for _, table := range schema.FieldTables() {
 		for name, k := range table {
 			typ, ok := kindType[k]
 			if !ok {
@@ -149,6 +149,14 @@ func TestStatsFieldsAgreeAcrossRoles(t *testing.T) {
 	for name, vk := range schema.ViewerFields {
 		if bk, ok := schema.BroadcasterFields[name]; ok && bk != vk {
 			t.Errorf("stats field %q is Kind %v for viewers and %v for broadcasters; the sessions view unions both", name, vk, bk)
+		}
+	}
+	// R93: a call session's samples land in the same view.
+	for name, pk := range schema.ParticipantFields {
+		for role, table := range map[string]map[string]schema.Kind{"viewers": schema.ViewerFields, "broadcasters": schema.BroadcasterFields} {
+			if k, ok := table[name]; ok && k != pk {
+				t.Errorf("stats field %q is Kind %v for participants and %v for %s; the sessions view unions them", name, pk, k, role)
+			}
 		}
 	}
 }

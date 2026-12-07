@@ -582,6 +582,12 @@ func TestReadPathEmitsExactlyItsShareOfTheInventory(t *testing.T) {
 	for _, n := range f.maximalBroadcasterFacts(t).Names() {
 		emitted[n] = true
 	}
+	// R93: and the call sessions — a participant, a call camera and a face.
+	for _, cf := range f.maximalCallFacts(t) {
+		for _, n := range cf.Names() {
+			emitted[n] = true
+		}
+	}
 
 	want := rules.ProducedBy("readapi")
 	for n := range emitted {

@@ -135,13 +135,15 @@ func (s *Server) buildTools(opts Options) []Tool {
 		{
 			Name:  "list_sessions",
 			Title: "List sessions",
-			Description: "Per-session summaries (one row per viewer or broadcaster), newest first. " +
+			Description: "Per-session summaries (one row per viewer, broadcaster or call participant), " +
+				"newest first. A call's sessions carry `media`: `call` for the participant's call " +
+				"session, `camera` for a camera (broadcaster) or a face (viewer); a stream row has none. " +
 				"Each row carries its severity, stall count and relay coverage, plus a `distrust` " +
 				"note when the session's own data quality makes its verdict unreliable. Finished " +
 				"sessions only: one still reporting appears once it ends — until then it is in `live`.",
 			InputSchema: obj(map[string]any{
 				"broadcast": str("Filter to one obfuscated broadcast key (12 hex chars)."),
-				"role":      str("\"viewer\" or \"broadcaster\"."),
+				"role":      str("\"viewer\", \"broadcaster\" or \"participant\"."),
 				"verdict":   str("Filter by severity: ok, warn, bad, unknown."),
 				"since":     str("How far back. Default 24h."),
 				"limit":     num("Maximum rows. Default 50."),
@@ -156,6 +158,30 @@ func (s *Server) buildTools(opts Options) []Tool {
 				})
 			},
 			listKey: "sessions",
+		},
+		{
+			// R93 (docs/97 D12): the calls, mirroring GET /v1/history/calls.
+			// One summary row per call — never its sessions (D10): the room's
+			// sessions are list_sessions' job, a session's verdict diagnose's.
+			Name:  "list_calls",
+			Title: "List calls",
+			Description: "Recent calls (rooms with cameras), live first then newest first: one summary " +
+				"row per call with its room key, span, how many participants REPORTED (only people " +
+				"who ticked the call's diagnostics box do — never the room's size), camera count, " +
+				"the worst participant's concealed-voice percentage and the rule IDs that fired. " +
+				"Participants are never named. diagnose() a session for the evidence behind a " +
+				"finding; list_sessions rows carry `media` (call | camera) to find them.",
+			InputSchema: obj(map[string]any{
+				"since": str("How far back, as a Go duration (\"24h\") or RFC3339 timestamp. Default 24h."),
+				"limit": num("Maximum rows. Default 50."),
+			}),
+			call: func(a map[string]any) (any, error) {
+				limit := intArg(a, "limit")
+				if limit <= 0 {
+					limit = readapi.DefaultRowLimit
+				}
+				return s.api.SearchCalls(readapi.HistoryQuery{From: s.since(a), Limit: limit})
+			},
 		},
 		{
 			Name:  "diagnose",
@@ -291,7 +317,8 @@ func (s *Server) dispatch(req request) response {
 			"serverInfo":      map[string]any{"name": "gawk-telemetry", "version": "1"},
 			"instructions": "Per-session diagnostics for a gawk relay fleet. Start with diagnose() " +
 				"on a session id — it returns ranked verdicts with evidence and costs a fraction of " +
-				"a raw timeline. Fall back to get_session only when a shape needs looking at.",
+				"a raw timeline. Fall back to get_session only when a shape needs looking at. " +
+				"For calls (rooms with cameras), list_calls finds them and list_sessions rows carry `media`.",
 		}
 	case "tools/list":
 		list := make([]map[string]any, 0, len(s.tools))

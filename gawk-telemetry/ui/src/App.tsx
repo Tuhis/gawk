@@ -6,6 +6,7 @@ import { href, useRoute } from './router/router.ts';
 import { useLiveStore } from './state/liveStore.ts';
 import { useMetaStore } from './state/metaStore.ts';
 import { BroadcastView } from './views/BroadcastView.tsx';
+import { CallsView } from './views/CallsView.tsx';
 import { ExploreView } from './views/ExploreView.tsx';
 import { FleetView } from './views/FleetView.tsx';
 import { HistoryView } from './views/HistoryView.tsx';
@@ -85,6 +86,8 @@ function Route({ route }: { route: ReturnType<typeof useRoute> }) {
       return <RoomView roomKey={route.id ?? ''} />;
     case 'history':
       return <HistoryView />;
+    case 'calls':
+      return <CallsView />;
     case 'explore':
       return <ExploreView />;
     case 'fleet':

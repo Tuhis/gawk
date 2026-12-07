@@ -1171,6 +1171,8 @@ func TestLiveEmitsExactlyItsShareOfTheInventory(t *testing.T) {
 		obs[0].Broadcast.KeyframeBytesIn = uint64(2_000_000 * (i + 1))
 		p.ObserveRelay(round(obs))
 	}
+	// R93: the call sessions' share — a participant, a call camera, a face.
+	observeCallSessions(p)
 
 	emitted := map[string]bool{}
 	p.mu.Lock()
