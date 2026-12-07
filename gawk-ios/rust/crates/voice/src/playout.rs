@@ -188,10 +188,16 @@ impl Playout {
         }
         let Some(tx) = sp.tx.as_mut() else { return };
         // Lateness against the transmission's on-time line; an early packet
-        // moves the line itself.
-        let on_time = tx.origin_ms + u64::from(seq.wrapping_sub(tx.base_seq)) * SEQ_UNIT_MS;
+        // moves the line itself. One from before the anchor (reordered) is
+        // measured backwards from it and is never early.
+        let on_time = if seq >= tx.base_seq {
+            tx.origin_ms + u64::from(seq - tx.base_seq) * SEQ_UNIT_MS
+        } else {
+            tx.origin_ms
+                .saturating_sub(u64::from(tx.base_seq - seq) * SEQ_UNIT_MS)
+        };
         let late = now_ms.saturating_sub(on_time);
-        if now_ms < on_time {
+        if now_ms < on_time && seq >= tx.base_seq {
             tx.origin_ms -= on_time - now_ms;
         }
         if seq < tx.next_seq {
@@ -442,6 +448,22 @@ mod tests {
         assert_eq!((p.played, p.concealed), (19, 1));
         let audible = e.iter().filter(|&&x| x > 0.0005).count();
         assert!(audible >= 20, "the gap is filled: {audible}");
+    }
+
+    /// PR #947 review: a packet from before the one that anchored the
+    /// transmission (plain datagram reordering) is late, not early, and
+    /// must not move the on-time line by the whole u32 range.
+    #[test]
+    fn a_packet_from_before_the_anchor_is_late_and_moves_nothing() {
+        let frames = spurt(30);
+        let mut arrivals: Vec<_> = (0..=30).map(|i| (i, i as u64 * 10 + 10)).collect();
+        arrivals.swap(0, 1);
+        arrivals[0].1 = 10;
+        arrivals[1].1 = 10;
+        let mut p = Playout::new();
+        run(&mut p, &frames, &arrivals, 500);
+        assert_eq!(p.played, 29, "the rest of the spurt plays: {}", p.played);
+        assert_eq!(p.target_ms(7), Some(SEED_TARGET_MS), "lateness kept sane");
     }
 
     #[test]
