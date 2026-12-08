@@ -565,6 +565,10 @@ pub enum ShareEndReason {
     MovedToDesktop,
     /// Closed with 4022 without a ShareEnded record first.
     Unknown,
+    /// The room session dropped before the relay's companion key arrived,
+    /// and the redial on the (already spent, single-use) ticket was
+    /// refused: the share can't rejoin the call (review of #965).
+    Lost,
 }
 
 impl ShareEndReason {
@@ -590,6 +594,9 @@ impl ShareEndReason {
             ShareEndReason::Replaced => "You started sharing from the desktop app again.",
             ShareEndReason::MovedToDesktop => "Sharing moved to the desktop app.",
             ShareEndReason::Unknown => "The call ended this share.",
+            ShareEndReason::Lost => {
+                "The connection to the call dropped as sharing started. Share from the call again."
+            }
         }
     }
 }
@@ -1117,6 +1124,19 @@ pub(crate) async fn run_room(mut ctx: RoomCtx) {
         match reconnect(&mut ctx).await {
             Ok(next) => conn = next,
             Err(None) => return,
+            // Review of #965 (finding 5): still holding the ticket means
+            // the companion key never arrived, and the relay spent the
+            // ticket at its pre-upgrade gate, so no redial can rejoin. The
+            // share is over: end it like ShareEnded, so the publish session
+            // ends the broadcast instead of leaving it outside the call.
+            Err(Some(_)) if ctx.cfg.share_ticket.is_some() => {
+                let reason = ShareEndReason::Lost;
+                let _ = ctx.events.send(EngineEvent::RoomShareEnded { reason });
+                if let Some(tx) = &ctx.share_ended {
+                    let _ = tx.send(reason);
+                }
+                return;
+            }
             Err(Some(reason)) => {
                 let _ = ctx.events.send(EngineEvent::RoomEnded { reason });
                 return;
@@ -4266,6 +4286,60 @@ mod tests {
             .expect("the session ends")
             .unwrap();
         assert_eq!(h.dialer.urls.lock().unwrap().len(), 1);
+    }
+
+    /// Review of #965 (finding 5): the relay spends the ticket at its
+    /// pre-upgrade gate, so a drop before the companion key arrives leaves
+    /// a redial that presents a spent ticket. Its refusal is a share end
+    /// (the publish session ends the broadcast), not a room failure that
+    /// leaves the broadcast running outside the call.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_ticket_redial_before_the_key_ends_the_share() {
+        let (tx, mut ended) = mpsc::unbounded_channel();
+        let (conn, mut relay) = scripted();
+        let dialer = Arc::new(FakeDialer {
+            conns: Mutex::new(VecDeque::from([Ok(conn), Err(403)])),
+            urls: Mutex::new(Vec::new()),
+        });
+        let (events_tx, mut events) = mpsc::unbounded_channel();
+        let (_stop, stop_rx) = watch::channel(false);
+        let (_req, requests) = mpsc::unbounded_channel();
+        let (_id, identity) = watch::channel(None);
+        let task = tokio::spawn(run_room(RoomCtx {
+            cfg: companion_cfg(),
+            dialer: dialer.clone(),
+            identity,
+            events: events_tx,
+            stop: stop_rx,
+            requests,
+            cap_refusals: 0,
+            share_ended: Some(tx),
+        }));
+        relay.next().await;
+        relay.send_state(&owner_state(1));
+        // Drained before the key.
+        relay.close(SessionClose::Code(wire::CLOSE_CODE_SERVER_DRAINING));
+        let got = loop {
+            match tokio::time::timeout(Duration::from_secs(60), events.recv()).await {
+                Ok(Some(EngineEvent::RoomState(_) | EngineEvent::RoomReconnecting { .. })) => {}
+                Ok(Some(e)) => break e,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            got,
+            EngineEvent::RoomShareEnded {
+                reason: ShareEndReason::Lost
+            }
+        );
+        assert_eq!(ended.recv().await, Some(ShareEndReason::Lost));
+        tokio::time::timeout(Duration::from_secs(60), task)
+            .await
+            .expect("the session ends")
+            .unwrap();
+        let urls = dialer.urls.lock().unwrap();
+        assert_eq!(urls.len(), 2);
+        assert!(urls[1].contains("share="), "the redial was the ticket's");
     }
 
     /// Without `share=` nothing changes: the join URL, and a 4022 or a
