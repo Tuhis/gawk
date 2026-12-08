@@ -697,14 +697,11 @@ func (p *Participant) remove(cmd wire.RoomCommand) {
 	for _, a := range gone {
 		r.removeAttachmentLocked(rm, a, wire.RoomDetachReasonRemoved)
 	}
-	companionCloses := r.endCompanionsOfLocked(rm, target.id, wire.RoomShareEndedRemoved)
+	sharesGone := r.endCompanionsOfLocked(rm, target.id, wire.RoomShareEndedRemoved)
 	r.mu.Unlock()
 	runVoiceCloses(voiceCloses)
-	for _, c := range companionCloses {
-		c()
-	}
 	target.closeAfterDrain(wire.CloseCodeRoomRemoved, "removed")
-	if len(gone) > 0 {
+	if len(gone) > 0 || sharesGone {
 		r.notifyAttachments(rm)
 	}
 	r.log.Info("room participant removed", "room_key", r.opts.Obfuscate(code), "participant", target.id, "by", p.id)

@@ -309,10 +309,12 @@ func (r *Registry) JoinCompanion(code string, grants Grants, conn Conn) (*Partic
 	if err != nil || grants.Companion == nil {
 		return nil, ErrNotFound
 	}
-	var closes []func()
+	// A replaced share's tiles leave the room: the CR's attachment list is
+	// told once the lock is free (notifyAttachments takes it).
+	var replaced *room
 	defer func() {
-		for _, c := range closes {
-			c()
+		if replaced != nil {
+			r.notifyAttachments(replaced)
 		}
 	}()
 	r.mu.Lock()
@@ -341,7 +343,9 @@ func (r *Registry) JoinCompanion(code string, grants Grants, conn Conn) (*Partic
 			// app" replaces the first (D24).
 			for _, old := range rm.shares {
 				if old.owner == b.owner {
-					closes = append(closes, r.endShareLocked(rm, old, wire.RoomShareEndedReplaced)...)
+					if r.endShareLocked(rm, old, wire.RoomShareEndedReplaced) {
+						replaced = rm
+					}
 				}
 			}
 		} else {
@@ -410,15 +414,12 @@ func (r *Registry) companionOwnerGoneLocked(rm *room, pid uint16) {
 
 func (r *Registry) shareGraceExpired(rm *room, b *shareBinding) {
 	r.mu.Lock()
-	var closes []func()
+	changed := false
 	if rm.shares[b.nonce] == b && b.grace != nil {
-		closes = r.endShareLocked(rm, b, wire.RoomShareEndedLeft)
+		changed = r.endShareLocked(rm, b, wire.RoomShareEndedLeft)
 	}
 	r.mu.Unlock()
-	for _, c := range closes {
-		c()
-	}
-	if len(closes) > 0 {
+	if changed {
 		r.notifyAttachments(rm)
 	}
 }
@@ -498,11 +499,12 @@ func (r *Registry) bindShareLocked(rm *room, b *shareBinding, pid uint16) {
 
 // endShareLocked ends a desktop share: its attachments are detached, the
 // companion is told why and closed with 4022 (terminal), and its key stops
-// working. Returns nothing to run later today; the slice keeps callers
-// uniform.
-func (r *Registry) endShareLocked(rm *room, b *shareBinding, reason uint8) []func() {
+// working. It reports whether attachments were removed: the caller then
+// calls notifyAttachments once the lock is free, so the CR's
+// status.attachments (what a re-homed room is rebuilt from) loses them too.
+func (r *Registry) endShareLocked(rm *room, b *shareBinding, reason uint8) bool {
 	if rm.shares[b.nonce] != b {
-		return nil
+		return false
 	}
 	delete(rm.shares, b.nonce)
 	if rm.endedShares == nil {
@@ -530,18 +532,19 @@ func (r *Registry) endShareLocked(rm *room, b *shareBinding, reason uint8) []fun
 		r.sendToLocked(rm, s, wire.RoomEvent{Kind: wire.RoomEventShareEnded, Reason: reason})
 		s.closeAfterDrain(companionCloseCode, "share ended")
 	}
-	return nil
+	return len(gone) > 0
 }
 
-// endCompanionsOfLocked ends every share pid owns (Remove, D24).
-func (r *Registry) endCompanionsOfLocked(rm *room, pid uint16, reason uint8) []func() {
-	var out []func()
+// endCompanionsOfLocked ends every share pid owns (Remove, D24), and reports
+// whether attachments were removed.
+func (r *Registry) endCompanionsOfLocked(rm *room, pid uint16, reason uint8) bool {
+	changed := false
 	for _, b := range rm.shares {
-		if b.owner == pid {
-			out = append(out, r.endShareLocked(rm, b, reason)...)
+		if b.owner == pid && r.endShareLocked(rm, b, reason) {
+			changed = true
 		}
 	}
-	return out
+	return changed
 }
 
 // endCompanionsLocked closes every companion with the room (EndRoom): they

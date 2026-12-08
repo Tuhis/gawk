@@ -3,8 +3,11 @@ package roomsrv
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/Tuhis/gawk/gawk-server/rooms"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -340,4 +343,91 @@ func TestCompanionRemovedAndReplaced(t *testing.T) {
 		t.Fatalf("the second companion is told %+v", e)
 	}
 	_ = context.Background
+}
+
+// attachmentWrites records what OnAttachmentsChanged was told, as the
+// cluster store writes it to the CR's status.attachments.
+type attachmentWrites struct {
+	mu   sync.Mutex
+	last []rooms.Attachment
+	n    int
+}
+
+func (w *attachmentWrites) hook(o *Options) {
+	o.OnAttachmentsChanged = func(_ string, list []rooms.Attachment) {
+		w.mu.Lock()
+		w.last, w.n = list, w.n+1
+		w.mu.Unlock()
+	}
+}
+
+func (w *attachmentWrites) waitFor(t *testing.T, ok func([]rooms.Attachment) bool, what string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		w.mu.Lock()
+		last, n := w.last, w.n
+		w.mu.Unlock()
+		if n > 0 && ok(last) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: the CR's attachments were last told %+v", what, last)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func noAttachment(id string) func([]rooms.Attachment) bool {
+	return func(l []rooms.Attachment) bool {
+		for _, a := range l {
+			if a.BroadcastID == id {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// Review of #965: a share that ends when its claim grace runs out detaches
+// its tile, and the CR must be told, or a re-homed room brings it back.
+func TestCompanionGraceEndUpdatesTheCRAttachments(t *testing.T) {
+	timers := make(chan func(), 4)
+	w := &attachmentWrites{}
+	s := newShareFixture(t, func(o *Options) {
+		w.hook(o)
+		o.AfterFunc = func(d time.Duration, fn func()) *time.Timer {
+			if d == ShareClaimGrace {
+				timers <- fn
+				return time.NewTimer(time.Hour)
+			}
+			return time.AfterFunc(d, fn)
+		}
+	})
+	comp, _, err := s.companion(t, s.res.Code, JoinCreds{ShareTicket: hexOf(s.ticket)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.attachAs(t, comp, "DESKTP", "")
+	w.waitFor(t, func(l []rooms.Attachment) bool { return !noAttachment("DESKTP")(l) }, "after the attach")
+	s.owner.Leave()
+	(<-timers)()
+	w.waitFor(t, noAttachment("DESKTP"), "after the claim grace")
+}
+
+// The same for a second "Share from the desktop app" replacing the first.
+func TestCompanionReplaceUpdatesTheCRAttachments(t *testing.T) {
+	w := &attachmentWrites{}
+	s := newShareFixture(t, w.hook)
+	comp, _, err := s.companion(t, s.res.Code, JoinCreds{ShareTicket: hexOf(s.ticket)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.attachAs(t, comp, "DESKTP", "")
+	w.waitFor(t, func(l []rooms.Attachment) bool { return !noAttachment("DESKTP")(l) }, "after the attach")
+	t2, _ := handoffFor(t, s.owner, s.oc)
+	if _, _, err := s.companion(t, s.res.Code, JoinCreds{ShareTicket: hexOf(t2)}); err != nil {
+		t.Fatal(err)
+	}
+	w.waitFor(t, noAttachment("DESKTP"), "after the replace")
 }
