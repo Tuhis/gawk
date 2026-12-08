@@ -354,7 +354,9 @@ func (s *Server) handleInternalRoom(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
-	grants, err := reg.CheckJoin(norm, q.Get("creator"), q.Get("attach"), q.Has("attach"))
+	// The home's verdict is the gate (docs/100 D26): the pass is checked
+	// here, against this pod's epoch and revocations, never a proxy's copy.
+	grants, err := reg.CheckJoinWith(norm, joinCreds(q))
 	if err != nil {
 		status, outcome := roomJoinStatus(err)
 		s.metrics.Connection(route, outcome)

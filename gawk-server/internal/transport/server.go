@@ -403,6 +403,8 @@ func New(cfg config.Config, r *hub.Registry, getCert func(*tls.ClientHelloInfo) 
 		// joining the person (room_peek.go).
 		mux.HandleFunc("CONNECT /room/{code}"+roomPeekSuffix, s.handleRoomPeek)
 		mux.HandleFunc("CONNECT /internal/room/{code}"+roomPeekSuffix, s.handleInternalRoomPeek)
+		mux.HandleFunc("CONNECT /room/{code}"+roomKnockSuffix, s.handleRoomKnock)
+		mux.HandleFunc("CONNECT /internal/room/{code}"+roomKnockSuffix, s.handleInternalRoomKnock)
 		// R79 (docs/80 §11.3): the bridge's session links; registered only
 		// with voice configured, so a relay without a bridge has no such
 		// route at all.

@@ -23,6 +23,8 @@ func (callTokens) MintCreator(code string) []byte {
 func (callTokens) VerifyCreator(string, []byte) bool { return true }
 func (callTokens) VerifyResume(string, []byte) bool  { return false }
 func (callTokens) CameraKey() []byte                 { return []byte("camera-key") }
+func (callTokens) PassKey() []byte                   { return []byte("pass-key-pass-key") }
+func (callTokens) ShareKey() []byte                  { return []byte("share-key-share-key") }
 
 type noBroadcasts struct{}
 

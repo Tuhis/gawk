@@ -265,6 +265,17 @@ rooms:
     # addresses in config.trustedCidrs are exempt, as for calls.maxPerIP
     # above. 0 disables the cap.
     maxPerIP: 8
+  # R97 (docs/100 §5.8): people asking to be let into a room that asks
+  # before people join (Ask to join). There is no switch: a relay with
+  # rooms serves it, and the app offers it only with the app chart's
+  # askToJoin.
+  knocks:
+    # People waiting at one room at a time, on its home pod (at most 32).
+    maxPerRoom: 10
+    # Knocks one source address may have open through a pod; 0 disables.
+    maxPerIP: 4
+    # A knock nobody answers ends after this long.
+    timeout: 10m
   # Static rooms are Room CRs in this namespace (the CRD ships with the
   # chart when rooms.enabled is on, gawk-admin or kubectl writes them). A
   # file source (-rooms-file) exists for non-Kubernetes deployments and is

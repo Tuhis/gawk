@@ -444,7 +444,7 @@ func (s *Server) ServeRoomStream(ctx context.Context, pop, path, rawQuery string
 		}
 	}
 
-	grants, err := reg.CheckJoin(norm, q.Get("creator"), q.Get("attach"), q.Has("attach"))
+	grants, err := reg.CheckJoinWith(norm, joinCreds(q))
 	if err != nil {
 		status, outcome := roomJoinStatus(err)
 		s.metrics.Connection(route, outcome)

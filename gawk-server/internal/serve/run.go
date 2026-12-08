@@ -331,6 +331,8 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	// R89 (docs/93 D12): the room camera series, only with cameras on.
 	if roomReg != nil && cfg.RoomCameras {
 		promReg.MustRegister(metrics.NewCameraCollector(roomStats))
+		// R97 (docs/100 §5.9): Ask to join needs cameras, so it rides the same switch.
+		promReg.MustRegister(metrics.NewAskCollector(roomStats))
 	}
 	if roomReg != nil {
 		// The refresh poll turns "no lease" into an expiry in cluster mode

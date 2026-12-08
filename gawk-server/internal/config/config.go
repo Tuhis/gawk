@@ -102,6 +102,14 @@ type Config struct {
 	// RoomMaxPeeksPerIP caps the peeks one source address has open through
 	// a pod; 0 is unlimited.
 	RoomMaxPeeksPerIP int
+	// RoomMaxKnocks caps the knocks waiting at one room (R97, docs/100
+	// §5.8), on its home pod; at most 32 (wire.MaxRoomKnocks).
+	RoomMaxKnocks int
+	// RoomMaxKnocksPerIP caps the knocks one source address has open
+	// through a pod; 0 is unlimited.
+	RoomMaxKnocksPerIP int
+	// RoomKnockTimeout ends a knock nobody answered (docs/100 D8).
+	RoomKnockTimeout time.Duration
 	// RoomCreateSecret, when set, is required to mint a dynamic room — the
 	// hosted "paid / invited" gate. It rations creation, it is not identity,
 	// exactly like PublishSecret.
@@ -601,6 +609,12 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 		"maximum sessions looking at one room without joining it (CONNECT /room/{code}/peek, R91: the app's lobby and after-call screen), on the room's home pod; a peek over it is refused and the app joins as it did before peeks")
 	roomMaxPeeksPerIP := fs.String("room-max-peeks-per-ip", env("GAWK_ROOM_MAX_PEEKS_PER_IP", "8"),
 		"maximum peeks one source address may have open through this pod (not fleet-wide); loopback and -trusted-cidrs are exempt; 0 disables")
+	roomMaxKnocks := fs.String("room-max-knocks", env("GAWK_ROOM_MAX_KNOCKS", "10"),
+		"maximum people waiting to be let into one room that asks before people join (R97 Ask to join, CONNECT /room/{code}/knock), on the room's home pod; at most 32")
+	roomMaxKnocksPerIP := fs.String("room-max-knocks-per-ip", env("GAWK_ROOM_MAX_KNOCKS_PER_IP", "4"),
+		"maximum knocks one source address may have open through this pod (not fleet-wide); loopback and -trusted-cidrs are exempt; 0 disables")
+	roomKnockTimeout := fs.String("room-knock-timeout", env("GAWK_ROOM_KNOCK_TIMEOUT", "10m"),
+		"how long a knock waits for someone in the room to answer before it ends as unanswered (R97)")
 	roomCreateSecret := fs.String("room-create-secret", env("GAWK_ROOM_CREATE_SECRET", ""),
 		"when set, required (as ?create=) to mint a dynamic room; static rooms are unaffected")
 	voiceBridgeAddr := fs.String("voice-bridge-addr", env("GAWK_VOICE_BRIDGE_ADDR", ""),
@@ -931,6 +945,18 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 	if err != nil || maxPeeksIP < 0 {
 		return Config{}, fmt.Errorf("invalid room-max-peeks-per-ip %q: want a non-negative integer", *roomMaxPeeksPerIP)
 	}
+	maxKnocks, err := strconv.Atoi(*roomMaxKnocks)
+	if err != nil || maxKnocks < 1 || maxKnocks > 32 {
+		return Config{}, fmt.Errorf("invalid room-max-knocks %q: want an integer from 1 to 32", *roomMaxKnocks)
+	}
+	maxKnocksIP, err := strconv.Atoi(*roomMaxKnocksPerIP)
+	if err != nil || maxKnocksIP < 0 {
+		return Config{}, fmt.Errorf("invalid room-max-knocks-per-ip %q: want a non-negative integer", *roomMaxKnocksPerIP)
+	}
+	knockTimeout, err := time.ParseDuration(*roomKnockTimeout)
+	if err != nil || knockTimeout <= 0 {
+		return Config{}, fmt.Errorf("invalid room-knock-timeout %q: want a positive duration", *roomKnockTimeout)
+	}
 	if *roomCalls && !*roomsFlag {
 		return Config{}, fmt.Errorf("calls (-room-calls) require -rooms")
 	}
@@ -1019,6 +1045,9 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 		MaxCallsPerIP:           maxCalls,
 		RoomMaxPeeks:            maxPeeks,
 		RoomMaxPeeksPerIP:       maxPeeksIP,
+		RoomMaxKnocks:           maxKnocks,
+		RoomMaxKnocksPerIP:      maxKnocksIP,
+		RoomKnockTimeout:        knockTimeout,
 
 		EventBusURL:            strings.TrimSpace(*eventBusURL),
 		EventBusCredsFile:      strings.TrimSpace(*eventBusCredsFile),

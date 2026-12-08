@@ -102,7 +102,12 @@ type Room struct {
 	CreatedAt   time.Time `json:"createdAt"`
 	// EmptySince is set while the room has no participants and its empty
 	// grace is running.
-	EmptySince   *time.Time        `json:"emptySince,omitempty"`
+	EmptySince *time.Time `json:"emptySince,omitempty"`
+	// AskToJoin is true while the room asks before people join (R97,
+	// docs/100 D1); Knocks is how many people are waiting to be let in.
+	// Their names and addresses are never here.
+	AskToJoin    bool              `json:"askToJoin,omitempty"`
+	Knocks       int               `json:"knocks,omitempty"`
 	Attachments  []RoomAttachment  `json:"attachments"`
 	Participants []RoomParticipant `json:"participants"`
 }

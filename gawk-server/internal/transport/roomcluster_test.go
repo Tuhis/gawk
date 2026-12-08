@@ -374,6 +374,8 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 		OnRoomEnded:          func(code string, reason uint8) { store.RoomEnded(code, reason) },
 		OnRoomEmpty:          func(code string, empty bool) { store.RoomEmpty(code, empty) },
 		OnAttachmentsChanged: func(code string, list []rooms.Attachment) { store.AttachmentsChanged(code, list) },
+		// R97 (docs/100 D26): as serve wires it.
+		Ask: roomsrv.AskOptions{Store: lateAskStore{&store}, Coalesce: 20 * time.Millisecond},
 	})
 	store, err = roomcluster.New(roomcluster.Options{
 		Client: f.client, Namespace: "gawk", PodName: podName, AdvertiseAddr: cfg.Addr,
@@ -381,6 +383,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 		OnLeaseLost:       srv.HandleRoomLeaseLost,
 		OnStaticVoiceRoom: onStaticVoice,
 		OnRoomObserved:    onRoomObserved,
+		Occupied:          reg.Occupied,
 		RenewInterval:     50 * time.Millisecond, LeaseDuration: 2 * time.Second, SyncTimeout: 5 * time.Second,
 	})
 	if err != nil {

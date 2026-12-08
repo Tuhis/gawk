@@ -117,6 +117,8 @@ func buildRoomStore(cfg config.Config, reg *roomsrv.Registry, obfuscate func(str
 		OnStaticVoiceRoom: onStaticVoiceRoom,
 		// R89: nil without -room-cameras.
 		OnRoomObserved: onRoomObserved,
+		// R97 (docs/100 D26): the open period's heartbeat.
+		Occupied: reg.Occupied,
 	})
 	if err != nil {
 		return nil, "", err
