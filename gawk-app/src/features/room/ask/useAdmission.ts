@@ -67,8 +67,19 @@ export function useAdmission({ commandsRef, mixerRef }: Options): Admission {
   const lastAnswer = useRoomStore((s) => s.lastKnockAnswer);
   const snapshot = useRoomStore((s) => s.snapshot);
 
-  // Knock IDs answered from this page and not yet gone from the queue.
+  // Knock IDs answered from this page and not yet gone from the queue. An ID
+  // that leaves the queue leaves this set too: knock IDs are the home pod's
+  // and start again from 1 after a re-home, so a stale one would hide a new
+  // knocker (review of #965, finding 7).
   const [answered, setAnswered] = useState<ReadonlySet<number>>(() => new Set());
+  useEffect(() => {
+    setAnswered((prev) => {
+      if (prev.size === 0) return prev;
+      const ids = new Set(queue.map((k) => k.knockId));
+      const kept = [...prev].filter((id) => ids.has(id));
+      return kept.length === prev.size ? prev : new Set(kept);
+    });
+  }, [queue]);
   const knocks = useMemo(
     () => (answered.size === 0 ? queue : queue.filter((k) => !answered.has(k.knockId))),
     [queue, answered],
@@ -107,13 +118,14 @@ export function useAdmission({ commandsRef, mixerRef }: Options): Admission {
 
   // The chime: on the store's own change, once per knock ID.
   useEffect(() => {
-    const seen = new Set<number>(useRoomStore.getState().knocks.map((k) => k.knockId));
+    // Keyed by ID and name: a RoomState clears the list and the same knock
+    // comes back without a chime (D16), but after a re-home the new home
+    // numbers from 1 again and someone else's knock 1 must chime.
+    const key = (k: RoomKnockEntry) => `${k.knockId}\u0000${k.nickname}`;
+    const seen = new Set<string>(useRoomStore.getState().knocks.map(key));
     return useRoomStore.subscribe((s, prev) => {
       if (s.knocks === prev.knocks) return;
-      const fresh = newKnockIds(
-        seen,
-        s.knocks.map((k) => k.knockId),
-      );
+      const fresh = newKnockIds(seen, s.knocks.map(key));
       if (fresh.length === 0) return;
       const v = useVoiceStore.getState();
       if (v.selfDeafened || v.serverDeafened) return;

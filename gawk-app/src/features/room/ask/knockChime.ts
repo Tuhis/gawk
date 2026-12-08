@@ -29,7 +29,7 @@ export function playKnockChime(ctx: AudioContext | null): void {
 
 // Which knocks are new since the last look: each knock ID chimes once.
 // `seen` is updated in place.
-export function newKnockIds(seen: Set<number>, ids: readonly number[]): number[] {
+export function newKnockIds<K>(seen: Set<K>, ids: readonly K[]): K[] {
   const fresh = ids.filter((id) => !seen.has(id));
   for (const id of fresh) seen.add(id);
   return fresh;
