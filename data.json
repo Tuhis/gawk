@@ -2,10 +2,10 @@
   "components": {
     "gawk-admin": {
       "component": "gawk-admin",
-      "covered": 5010,
+      "covered": 5013,
       "label": "admin",
       "pct": 80.8,
-      "total": 6202,
+      "total": 6203,
       "unit": "statements"
     },
     "gawk-admin-ui": {
@@ -58,10 +58,10 @@
     },
     "gawk-server": {
       "component": "gawk-server",
-      "covered": 19681,
+      "covered": 20825,
       "label": "relay",
-      "pct": 84.7,
-      "total": 23235,
+      "pct": 84.5,
+      "total": 24638,
       "unit": "statements"
     },
     "gawk-telemetry": {
@@ -82,9 +82,9 @@
     },
     "gawk-whip-gateway": {
       "component": "gawk-whip-gateway",
-      "covered": 2074,
+      "covered": 2072,
       "label": "WHIP gateway",
-      "pct": 87.6,
+      "pct": 87.5,
       "total": 2367,
       "unit": "statements"
     }
