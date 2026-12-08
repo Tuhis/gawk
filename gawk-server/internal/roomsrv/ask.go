@@ -165,9 +165,6 @@ type askRoom struct {
 	// advancing: an advance write is in flight; retrying: the background
 	// retry loop is running.
 	advancing, retrying bool
-	// used: a pass was minted or presented in this epoch, so the epoch
-	// matters even if the room does not ask right now.
-	used bool
 	// passBase and passNext make pass IDs: the home's generation in the
 	// high half, so a re-homed room never reissues an ID.
 	passBase uint32
@@ -291,7 +288,6 @@ func (r *Registry) mintPassLocked(rm *room) ([]byte, uint32) {
 		rm.ask.passNext = 1
 	}
 	id := rm.ask.passBase | uint32(rm.ask.passNext)
-	rm.ask.used = true
 	return MintPass(key, rm.code, rm.ask.epoch, id), id
 }
 
@@ -399,7 +395,6 @@ func (r *Registry) askGateLocked(rm *room, g *Grants, pass string) error {
 		if err == nil && key != nil && !r.dueLocked(rm) {
 			if id, ok := VerifyPass(key, rm.code, rm.ask.epoch, raw); ok && !rm.ask.revoked[id] {
 				g.PassID, g.HasPass, g.PassEpoch = id, true, rm.ask.epoch
-				rm.ask.used = true
 			}
 		}
 	}
@@ -470,7 +465,6 @@ func (r *Registry) applyAdvanceLocked(rm *room, epoch uint32) {
 	// The new period starts now: with the old stamp an empty room would be
 	// due again at once and advance a second time.
 	rm.ask.lastOccupied = r.opts.Now()
-	rm.ask.used = false
 	rm.ask.revoked = nil
 	rm.ask.override = nil
 	rm.ask.declines = nil
@@ -765,7 +759,6 @@ func (r *Registry) seedAskLocked(rm *room, st AskState) {
 		}
 		rm.ask.revoked[id] = true
 	}
-	rm.ask.used = len(rm.ask.revoked) > 0
 	rm.ask.lastOccupied = r.opts.Now()
 	if st.LastOccupied != nil {
 		rm.ask.lastOccupied = *st.LastOccupied
