@@ -46,7 +46,38 @@ struct WatchView: View {
 
     /// docs/95 OD1 (docs/98 §3.6): as quiet as the web's "Start a call →".
     /// A server that offers none says so when it is tried (D4).
+    ///
+    /// R97 (docs/100 §5.1, OD1): "Ask before people join" rides under it,
+    /// unticked until ticked once, then remembered. The web draws it only
+    /// where `config.js` says the deployment's relay knows the setting; the
+    /// app can't read that (docs/98 OD3), so it always offers it and says
+    /// so on the invite card when the relay turns out not to (D15).
     private var startCall: some View {
+        VStack(spacing: 0) {
+            startCallRow
+            Divider().overlay(Theme.borderSoft).padding(.leading, 68)
+            Toggle(isOn: Binding(get: { settings.callAsk }, set: { settings.callAsk = $0 })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(CallCopy.startAskLabel)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.text)
+                    Text(CallCopy.startAskLine)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .tint(Theme.accent)
+            .padding(.leading, 68)
+            .padding(.trailing, 16)
+            .padding(.vertical, 12)
+            .accessibilityIdentifier("watch.startCall.ask")
+        }
+        .background(Theme.s1.opacity(0.92), in: .rect(cornerRadius: 22, style: .continuous))
+        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+    }
+
+    private var startCallRow: some View {
         Button {
             router.open(.call)
         } label: {
@@ -74,8 +105,6 @@ struct WatchView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .background(Theme.s1.opacity(0.92), in: .rect(cornerRadius: 22, style: .continuous))
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
         .accessibilityIdentifier("watch.startCall")
     }
 

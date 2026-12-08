@@ -207,6 +207,9 @@ struct SharerFace: View {
 struct InviteCard: View {
     let link: String
     let wide: Bool
+    /// R97 (docs/100 D15): what the relay made of "Ask before people join"
+    /// (`CallCopy.inviteAskLine`); nil when it wasn't asked for.
+    var askLine: String?
     @State private var copied = false
 
     var body: some View {
@@ -215,11 +218,23 @@ struct InviteCard: View {
                 Text(CallCopy.inviteTitle)
                     .font(.title3.bold())
                     .foregroundStyle(Theme.text)
-                Text(CallCopy.inviteBody)
+                // A call that asks: the link alone no longer lets anyone in,
+                // so "Anyone with the link can join" would be wrong.
+                Text(askLine == CallCopy.inviteAskOn ? CallCopy.inviteAskOn : CallCopy.inviteBody)
                     .font(.subheadline)
                     .foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("call.invite.body")
+                if askLine == CallCopy.inviteAskUnsupported {
+                    // Fail loud (D15): an older relay minted an open call.
+                    Label(CallCopy.inviteAskUnsupported, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.warnText)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("call.invite.askUnsupported")
+                }
             }
             Text(link)
                 .font(.footnote.monospaced())

@@ -80,6 +80,10 @@ final class AppSettings {
     var insecure: Bool { didSet { save() } }
     /// The Quality menu's choice (docs/70 D12).
     var quality: QualityChoice { didSet { save() } }
+    /// R97 (docs/100 OD1, §5.1): Start a call's "Ask before people join",
+    /// unticked until ticked once, then remembered on this device (the
+    /// web's `gawk:call-ask`).
+    var callAsk: Bool { didSet { save() } }
 
     init(defaults: UserDefaults = .standard, now: Date = .now) {
         self.defaults = defaults
@@ -93,6 +97,7 @@ final class AppSettings {
         sawCaptureNote = defaults.bool(forKey: "sawCaptureNote")
         insecure = defaults.bool(forKey: "insecure")
         quality = defaults.string(forKey: "quality").flatMap(QualityChoice.init(rawValue:)) ?? .auto
+        callAsk = defaults.bool(forKey: "callAsk")
         // A pre-R68 list is rewritten as records at once (K12).
         if defaults.data(forKey: "recentRooms") == nil, defaults.object(forKey: "recentRooms") != nil {
             save()
@@ -244,5 +249,6 @@ final class AppSettings {
         defaults.set(sawCaptureNote, forKey: "sawCaptureNote")
         defaults.set(insecure, forKey: "insecure")
         defaults.set(quality.rawValue, forKey: "quality")
+        defaults.set(callAsk, forKey: "callAsk")
     }
 }

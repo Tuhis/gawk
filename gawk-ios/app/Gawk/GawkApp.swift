@@ -97,9 +97,9 @@ struct RootView: View {
                 case .player(let code, let relay):
                     PlayerScreen(code: code, linkRelay: relay)
                 case .room(let code, let relay, let nick):
-                    RoomPlayerScreen(code: code, linkRelay: relay, linkNick: nick)
+                    RoomPlayerScreen(code: code, linkRelay: relay, linkNick: nick, identity: identity)
                 case .call:
-                    RoomPlayerScreen(code: "", linkRelay: nil, linkNick: nil, startCall: true)
+                    RoomPlayerScreen(code: "", linkRelay: nil, linkNick: nil, startCall: true, identity: identity)
                 }
             }
             .preferredColorScheme(.dark)

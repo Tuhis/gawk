@@ -31,6 +31,18 @@ final class RoomPlayerModel {
     /// The creator grant of a call this player started, so Rejoin is the
     /// creator again (docs/95 §5.10).
     private(set) var creatorToken = ""
+    /// R97 (docs/100 D4, D26): the room's grants this player joins with —
+    /// an Ask to join pass (from a Let in, or kept from an earlier join)
+    /// and a static room's attach key, which walks in and makes you one of
+    /// its keepers. Credentials: never logged.
+    @ObservationIgnored private(set) var passHex: String
+    @ObservationIgnored let attachKey: String
+    /// R97 (docs/100 D1, D15): this player's call mint asked for Ask to
+    /// join, so the invite card says what the relay made of it.
+    let askRequested: Bool
+    /// The pass this player was started with: a refusal before any room
+    /// means it is spent (a new open period, a removal).
+    @ObservationIgnored private let startedWithPass: Bool
     /// The relay dialed: the server picked in Settings, or a link's, or
     /// the party's local relay the room switched to (R74).
     private(set) var relayUrl: String
@@ -102,12 +114,17 @@ final class RoomPlayerModel {
     init(
         code: String, relayUrl: String, insecure: Bool, nickname: String, certHashes: [String] = [],
         followOffers: Bool = false, localRelay: LocalRelaySwitcher.Held? = nil, home: WatchModel.Endpoint? = nil,
-        mintCall: Bool = false, publishSecret: String = "", creatorToken: String = ""
+        mintCall: Bool = false, publishSecret: String = "", creatorToken: String = "",
+        passHex: String = "", attachKey: String = "", askRequested: Bool = false
     ) {
         self.code = code
         self.mintCall = mintCall
         self.publishSecret = publishSecret
         self.creatorToken = creatorToken
+        self.passHex = passHex
+        self.attachKey = attachKey
+        self.askRequested = mintCall && askRequested
+        self.startedWithPass = !passHex.isEmpty
         self.relayUrl = relayUrl
         self.insecure = insecure
         self.certHashes = certHashes
@@ -137,7 +154,8 @@ final class RoomPlayerModel {
             relayUrl: relayUrl, code: mintCall ? "" : code, nickname: nickname, insecure: insecure,
             listener: listener, certHashes: certHashes, followOffers: followOffers, call: true,
             mintCall: mintCall, createSecret: "", publishSecret: mintCall ? publishSecret : "",
-            creatorTokenHex: creatorToken)
+            creatorTokenHex: creatorToken, attachSecret: mintCall ? "" : attachKey,
+            passHex: mintCall ? "" : passHex, mintAsk: mintCall && askRequested)
         call.attach(watcher)
         call.faceOptions = { [weak self] id, ticket in
             ViewerOptions(
@@ -241,11 +259,102 @@ final class RoomPlayerModel {
         self.room = room
         reconnectAttempt = nil
         if localRelay != nil { joinedOnLocalRelay = true }
+        knocksChanged(room.knocks)
         onRoom?(room, first)
         applyCallLayout()
         reconcile()
         call.showFaces(call.pictured(call.people(in: room)))
         call.roomChanged(room)
+    }
+
+    // MARK: Ask to join (R97, docs/100 §5.4–§5.6)
+
+    /// A keeper removed you (D13); `endedReason` follows.
+    private(set) var removed = false
+    /// Joined with a pass that the relay refused before any room: it is
+    /// spent, and the screen asks again.
+    private(set) var passRefused = false
+    /// The line under the prompt and People's Waiting list for a few
+    /// seconds: who answered a knock, or why a command was refused.
+    private(set) var askNote: String?
+    /// Knocks this player answered, hidden until the queue drops them.
+    private(set) var answering: Set<UInt16> = []
+    @ObservationIgnored private var tracker = KnockTracker()
+    @ObservationIgnored private var noteGeneration = 0
+    /// A pass arrived (the room grant a later join presents): the screen
+    /// keeps it for this relay and room.
+    @ObservationIgnored var onPass: ((String) -> Void)?
+    /// Plays the chime; tests count it instead.
+    @ObservationIgnored var chime: () -> Void = { KnockChime.play() }
+
+    /// Who waits to be let in, oldest first, without the ones this player
+    /// just answered.
+    var waiting: [Knocker] {
+        (room?.knocks ?? []).filter { !answering.contains($0.knockId) }
+    }
+
+    /// D16: one chime when a knock ID first appears, not while deafened.
+    private func knocksChanged(_ knocks: [Knocker]) {
+        answering.formIntersection(knocks.map(\.knockId))
+        let new = tracker.arrived(knocks)
+        if !new.isEmpty, !call.voice.deafened { chime() }
+    }
+
+    /// Let in (0: everyone waiting). The first answer wins (D5).
+    func letIn(_ knockId: UInt16) {
+        if knockId == 0 {
+            answering.formUnion(waiting.map(\.knockId))
+        } else {
+            answering.insert(knockId)
+        }
+        watcher?.knockAdmit(knockId: knockId)
+    }
+
+    func decline(_ knockId: UInt16) {
+        answering.insert(knockId)
+        watcher?.knockDecline(knockId: knockId)
+    }
+
+    /// The keepers' switch (D12, D26). Off lets in everyone waiting.
+    func setAskToJoin(_ on: Bool) {
+        watcher?.setAskToJoin(on: on)
+    }
+
+    /// A keeper's Remove from call (D13).
+    func remove(_ participantId: UInt16) {
+        watcher?.removeParticipant(participantId: participantId)
+    }
+
+    func knockAnswered(_ answer: KnockAnswered) {
+        if let line = CallCopy.knockAnswerLine(answer) { note(line) }
+    }
+
+    func passArrived(_ pass: String) {
+        passHex = pass
+        onPass?(pass)
+    }
+
+    func wasRemoved() {
+        removed = true
+        passHex = ""
+    }
+
+    func askRefused(_ action: AskAction, gone: Bool) {
+        // Gone: someone else answered first. The queue says the rest.
+        guard !gone else { return }
+        answering = []
+        note(CallCopy.askRefused(action))
+    }
+
+    private func note(_ line: String) {
+        askNote = line
+        noteGeneration += 1
+        let gen = noteGeneration
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, self.noteGeneration == gen else { return }
+            self.askNote = nil
+        }
     }
 
     // MARK: The call's stage (docs/95 D8)
@@ -360,6 +469,9 @@ final class RoomPlayerModel {
             goHome(home)
             return
         }
+        // R97: a pass refused before any room is spent (a new open period,
+        // or a removal): the screen forgets it and asks again.
+        if room == nil, startedWithPass, !removed { passRefused = true }
         endedReason = reason
         stop()
     }
@@ -508,6 +620,38 @@ final class RoomPlayerModel {
             Task { @MainActor [weak model] in
                 guard let model, model.watcherGeneration == gen else { return }
                 model.call.cameraChanged(status)
+            }
+        }
+
+        func onKnockAnswered(answer: KnockAnswered) {
+            let gen = generation
+            Task { @MainActor [weak model] in
+                guard let model, model.watcherGeneration == gen else { return }
+                model.knockAnswered(answer)
+            }
+        }
+
+        func onPass(passHex: String) {
+            let gen = generation
+            Task { @MainActor [weak model] in
+                guard let model, model.watcherGeneration == gen else { return }
+                model.passArrived(passHex)
+            }
+        }
+
+        func onRemoved() {
+            let gen = generation
+            Task { @MainActor [weak model] in
+                guard let model, model.watcherGeneration == gen else { return }
+                model.wasRemoved()
+            }
+        }
+
+        func onAskRefused(action: AskAction, gone: Bool) {
+            let gen = generation
+            Task { @MainActor [weak model] in
+                guard let model, model.watcherGeneration == gen else { return }
+                model.askRefused(action, gone: gone)
             }
         }
     }

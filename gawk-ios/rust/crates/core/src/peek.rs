@@ -25,8 +25,15 @@ pub struct PeekInfo {
     pub cameras: bool,
     /// How many people are in it.
     pub count: u32,
-    /// Up to 24 of their names, in the order they came.
+    /// Up to 24 of their names, in the order they came. Always empty in a
+    /// call that asks (R97, docs/100 OD5): the count is all a stranger is
+    /// told.
     pub names: Vec<String>,
+    /// R97 (docs/100 D14, AJ8): the call asks before people join, so the
+    /// lobby offers Ask to join instead of Join call. This app always
+    /// peeks with `ask=1`; a relay before R97 never sets it.
+    #[uniffi(default)]
+    pub asks: bool,
 }
 
 impl From<RoomPeekInfo> for PeekInfo {
@@ -37,6 +44,7 @@ impl From<RoomPeekInfo> for PeekInfo {
             cameras: p.caps & wire::ROOM_CAP_CAMERA != 0,
             count: u32::from(p.count),
             names: p.names,
+            asks: p.asks,
         }
     }
 }
@@ -95,11 +103,15 @@ impl RoomPeeker {
                     .expect("a tokio runtime");
                 rt.block_on(async move {
                     let dial = async move {
+                        // R97 (docs/100 D14): this app understands Ask
+                        // to join, so the relay may say the call asks.
                         let url =
-                            peek::room_peek_url(&relay_url, &code).map_err(|e| StartError {
-                                phase: gawk_engine::relay::StartPhase::Connect,
-                                status: 0,
-                                message: e,
+                            peek::room_peek_url_with(&relay_url, &code, true).map_err(|e| {
+                                StartError {
+                                    phase: gawk_engine::relay::StartPhase::Connect,
+                                    status: 0,
+                                    message: e,
+                                }
                             })?;
                         let conn = gawk_engine::transport::dial_peek_pinned(
                             &url,
@@ -277,6 +289,48 @@ mod tests {
                 "peek ended=false voice=true cameras=true 3 Aino,Kimmo,Jussi",
                 "closed Lost"
             ]
+        );
+    }
+
+    /// R97 AJ8 (docs/100 D14, OD5): a call that asks says so, with the
+    /// count and no names; the lobby shows Ask to join.
+    #[tokio::test]
+    async fn a_call_that_asks_says_so_with_the_count_only() {
+        let (_stop, stop_rx) = watch::channel(false);
+        let asks = record(&wire::RoomPeek {
+            caps: wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA,
+            count: 3,
+            asks: true,
+            ..Default::default()
+        });
+        let c = conn(&[asks], true);
+        let seen: Arc<Mutex<Vec<PeekInfo>>> = Arc::default();
+        struct Keep(Arc<Mutex<Vec<PeekInfo>>>);
+        impl PeekListener for Keep {
+            fn on_peek(&self, p: PeekInfo) {
+                self.0.lock().unwrap().push(p);
+            }
+            fn on_closed(&self, _end: PeekEnd) {}
+        }
+        let keep = Keep(seen.clone());
+        let run = drive(async { Ok(c) }, &keep, stop_rx, Duration::from_millis(50));
+        let _ = tokio::time::timeout(Duration::from_millis(200), run).await;
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(
+            seen,
+            [PeekInfo {
+                ended: false,
+                voice: true,
+                cameras: true,
+                count: 3,
+                names: vec![],
+                asks: true,
+            }]
+        );
+        // The peek this app dials always asks for the flag.
+        assert_eq!(
+            peek::room_peek_url_with("https://relay.test:4433", "K7XQ2P", true).unwrap(),
+            "https://relay.test:4433/room/K7XQ2P/peek?ask=1"
         );
     }
 
