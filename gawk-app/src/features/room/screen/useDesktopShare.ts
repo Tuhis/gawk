@@ -33,7 +33,7 @@ import {
 import { launchDesktopLink } from '../../../lib/desktopLink';
 import type { RoomCommands } from '../useRoomSession';
 import { shareEndedNote } from '../roomCopy';
-import { readShareClaim, saveShareClaim } from './shareClaim';
+import { clearShareClaim, readShareClaim, saveShareClaim } from './shareClaim';
 
 // How long Share from the desktop app waits for the ticket.
 export const SHARE_HANDOFF_TIMEOUT_MS = 2000;
@@ -143,15 +143,24 @@ export function useDesktopShare({ commandsRef, capable, buildLink, ownIds, onMov
     [launchPlain],
   );
 
+  // The share is over once its tile leaves (or this page stops it): its
+  // claim key goes, so no later reconnect claims it again.
+  const forgetClaim = () => {
+    const code = useRoomStore.getState().snapshot?.code;
+    if (code) clearShareClaim(code);
+  };
+
   const stopCompanion = useCallback(() => {
     if (companionId === null) return;
     stoppedRef.current.add(companionId);
     commandsRef.current?.detach(companionId);
+    forgetClaim();
   }, [companionId, commandsRef]);
 
   const onRemoval = useCallback((broadcastId: string) => {
     if (!companionsRef.current.has(broadcastId)) return false;
     companionsRef.current.delete(broadcastId);
+    forgetClaim();
     if (stoppedRef.current.delete(broadcastId)) return true;
     cbRef.current.showToast(shareEndedNote(ROOM_SHARE_ENDED_BROWSER));
     return true;

@@ -742,8 +742,12 @@ describe('Share from the desktop app, as you (AJ11)', () => {
     expect(stop.textContent).toContain('Stop sharing');
     expect(stop.getAttribute('aria-label')).toBe('Sharing from the desktop app');
     expect(stop.getAttribute('title')).toBe('Sharing from the desktop app');
+    sessionStorage.setItem('gawk:share-claim:ab2cd3', CLAIM_HEX);
     fireEvent.click(stop);
     expect(room.detached).toEqual(['DESK01']);
+    // The share is over: its claim key goes too, so no later reconnect
+    // claims it again (review of #965, minor).
+    expect(sessionStorage.getItem('gawk:share-claim:ab2cd3')).toBeNull();
     // Its removal is ours: no toast.
     act(() =>
       room.cbs.onEvent({ seq: 4, kind: ROOM_EVENT_ATTACHMENT_REMOVED, attachment: DESK, reason: ROOM_DETACH_REASON_PUBLISHER }),
@@ -763,6 +767,7 @@ describe('Share from the desktop app, as you (AJ11)', () => {
   });
 
   it('Share from this browser while the desktop app shares: the relay ends it, and the page says so', async () => {
+    sessionStorage.setItem('gawk:share-claim:ab2cd3', CLAIM_HEX);
     const room = await join({ state: { caps: ASK_CAPS, attachments: [...STREAMS, DESK] }, cameras: [[1, 2, 5], [['AAAAAA', 2], ['BBBBBB', 3], ['CCCCCC', 5], ['DESK01', 4]]] });
     hears([]);
     fireEvent.click(within(callBar()).getByRole('button', { name: 'More ways to share' }));
@@ -781,6 +786,7 @@ describe('Share from the desktop app, as you (AJ11)', () => {
     );
     await flush();
     expect(screen.getByText('Your desktop app stopped sharing.')).toBeTruthy();
+    expect(sessionStorage.getItem('gawk:share-claim:ab2cd3')).toBeNull();
   });
 
   it('"moved to the desktop app" ends the browser’s capture', async () => {

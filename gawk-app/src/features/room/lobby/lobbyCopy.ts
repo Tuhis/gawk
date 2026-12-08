@@ -104,6 +104,12 @@ export function askAgainLabel(secondsLeft: number): string {
 // Removed from the call (OD4, D13). A static room has no person who started
 // it: its keepers hold the room's secret (D26).
 export const REMOVED_TITLE = 'You were removed from the call';
+// A tab's pass refused on its first dial while the server could not be
+// reached either: it may be the network, so the pass is kept (review of
+// #965, finding 9).
+export const PASS_CHECK_TITLE = 'Couldn’t reach the call';
+export const PASS_CHECK_BODY = 'The server didn’t answer. If you’re offline, try again once you’re back.';
+export const RETRY_LABEL = 'Retry';
 export function removedBody(staticRoom: boolean): string {
   return staticRoom
     ? "Someone with the room's secret took you out. To come back, ask to join again."

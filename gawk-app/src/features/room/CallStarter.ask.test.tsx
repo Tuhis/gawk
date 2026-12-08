@@ -274,6 +274,18 @@ describe('the invite card trusts the setting only once the relay confirms it (D1
     expect(screen.queryByText(/doesn't support Ask to join/)).toBeNull();
   });
 
+  // Review of #965 round 1: D15 is the answer at mint. The creator turning
+  // it off later is the setting, not an older relay.
+  it('turned off by its creator after the relay confirmed it, the card does not blame the server', async () => {
+    const room = await askedCall();
+    await answered(room, minted({ caps: ROOM_CAP_CAMERA | ROOM_CAP_VOICE | ROOM_CAP_ASK }));
+    act(() =>
+      room.cbs.onEvent({ seq: 1, kind: ROOM_EVENT_ASK_TO_JOIN, askFlags: ROOM_ASK_FLAG_ON | ROOM_ASK_FLAG_KEEPER }),
+    );
+    act(() => room.cbs.onEvent({ seq: 2, kind: ROOM_EVENT_ASK_TO_JOIN, askFlags: ROOM_ASK_FLAG_KEEPER }));
+    expect(screen.queryByText(/doesn't support Ask to join/)).toBeNull();
+  });
+
   it('an open call that never asked shows today’s card', async () => {
     const room = await startCall();
     await answered(room);

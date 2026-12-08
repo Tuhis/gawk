@@ -57,7 +57,7 @@ import { useAdmission } from './ask/useAdmission';
 import askStyles from './ask/ask.module.css';
 import { useDesktopShare } from './screen/useDesktopShare';
 import { OutcomeCard } from './lobby/KnockFlow';
-import { LOBBY_ASK_LABEL, REMOVED_TITLE, removedBody } from './lobby/lobbyCopy';
+import { LOBBY_ASK_LABEL, PASS_CHECK_BODY, PASS_CHECK_TITLE, REMOVED_TITLE, RETRY_LABEL, removedBody } from './lobby/lobbyCopy';
 import { CodeChip, RoomCountChip } from '../../ui/Chips';
 import type { RoomFailureKind, RoomTarget } from '../../transport/room-session';
 import { bytesToHex } from '../../transport/connection';
@@ -74,7 +74,7 @@ import { ServerIndicator } from '../servers/ServerIndicator';
 import { NicknamePrompt } from './NicknamePrompt';
 import { CallGate } from './lobby/CallGate';
 import { CallEnded } from './lobby/CallEnded';
-import { peekSupported } from './lobby/useRoomPeek';
+import { peekSupported, useRoomPeek } from './lobby/useRoomPeek';
 import { RoomPanel } from './RoomPanel';
 import { CreatorBadge } from './CreatorBadge';
 import { OwnPreviewTile, RoomTile } from './RoomTile';
@@ -1299,9 +1299,14 @@ export function RoomView({
   // the invite card. Trusted only once confirmed: a relay that does not know
   // the setting ignores `ask=1` and mints an open call.
   const askRequested = target.kind === 'call' && target.ask === true;
+  // Once the relay has said the call asks, a later "off" is its creator's
+  // setting, not an older relay: the unsupported line is D15's answer at
+  // mint only (review of #965 round 1).
+  const [askConfirmed, setAskConfirmed] = useState(false);
+  if (admission.on && !askConfirmed) setAskConfirmed(true);
   const inviteAskLine = admission.on
     ? INVITE_ASK_ON
-    : askRequested && snapshot !== null && (!roomUnderstandsAsk(snapshot) || admission.known)
+    : askRequested && !askConfirmed && snapshot !== null && (!roomUnderstandsAsk(snapshot) || admission.known)
       ? INVITE_ASK_UNSUPPORTED
       : null;
   // The People button's count of who waits (D16).
@@ -2500,7 +2505,7 @@ export function RoomScreen({ code, linkNickname = null }: { code: string; linkNi
   // never name a stream of their own. The room dials a macrotask later, so
   // this runs first.
   useEffect(() => enterStream(roomStreamKey({ kind: 'join', code })), [code]);
-  const [phase, setPhase] = useState<'gate' | 'room' | 'left' | 'removed'>(() =>
+  const [phase, setPhase] = useState<'gate' | 'room' | 'left' | 'removed' | 'passCheck' | 'passUnreachable'>(() =>
     grant === null && peekSupported() ? 'gate' : 'room',
   );
   // A static room's removed card names its keepers, not a creator.
@@ -2525,6 +2530,35 @@ export function RoomScreen({ code, linkNickname = null }: { code: string; linkNi
           setPhase('room');
         }}
       />
+    );
+  }
+  if (phase === 'passCheck') {
+    // The pass was refused on the first dial. A peek tells the network from
+    // the relay: an answer means the refusal was the pass's own.
+    const dropPass = () => {
+      clearGrant(code);
+      setGrant(null);
+      setPreset(undefined);
+      setPhase('gate');
+    };
+    return <PassCheck code={code} onAnswered={dropPass} onUnreachable={() => setPhase('passUnreachable')} />;
+  }
+  if (phase === 'passUnreachable') {
+    return (
+      <OutcomeCard title={PASS_CHECK_TITLE} body={PASS_CHECK_BODY} testId="pass-unreachable">
+        <Button onClick={() => setPhase('room')}>{RETRY_LABEL}</Button>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            clearGrant(code);
+            setGrant(null);
+            setPreset(undefined);
+            setPhase('gate');
+          }}
+        >
+          {LOBBY_ASK_LABEL}
+        </Button>
+      </OutcomeCard>
     );
   }
   if (phase === 'removed') {
@@ -2562,11 +2596,8 @@ export function RoomScreen({ code, linkNickname = null }: { code: string; linkNi
       linkNickname={linkNickname}
       onLeftCall={() => setPhase('left')}
       onPassRefused={() => {
-        // Not this tab's way in any more: ask again from the lobby.
-        clearGrant(code);
-        setGrant(null);
-        setPreset(undefined);
-        setPhase(peekSupported() ? 'gate' : 'room');
+        // Check before dropping it: a network blip fails the first dial too.
+        if (peekSupported()) setPhase('passCheck');
       }}
       onRemoved={(staticRoom) => {
         // The pass is revoked (D13): the next way in is asking again.
@@ -2582,4 +2613,12 @@ export function RoomScreen({ code, linkNickname = null }: { code: string; linkNi
       }}
     />
   );
+}
+
+// The pass check: one peek of the room. Any answer (the room, or its end)
+// means the relay is reachable and refused the pass; no answer is the
+// network's, and the pass is kept.
+function PassCheck({ code, onAnswered, onUnreachable }: { code: string; onAnswered: () => void; onUnreachable: () => void }) {
+  useRoomPeek(code, { onPeek: onAnswered, onEnded: onAnswered, onUnavailable: onUnreachable }, true);
+  return null;
 }

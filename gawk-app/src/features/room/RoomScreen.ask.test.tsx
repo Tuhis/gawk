@@ -417,10 +417,34 @@ describe('after being let in (AJ6, D4)', () => {
     const onError = (room.cbs as unknown as { onError: (e: unknown) => void }).onError;
     act(() => onError(new RoomConnectError('refused', REFUSED_MESSAGE)));
     await tick();
-    expect(readGrant('K7M2QX')).toBeNull();
+    // The page looks first: the relay answering proves the refusal was the
+    // pass's, not the network's (review of #965, finding 9).
     expect(peeks).toHaveLength(1);
+    expect(readGrant('K7M2QX')).not.toBeNull();
     act(() => peeks[0].cbs.onPeek(ASKS));
+    await tick();
+    expect(readGrant('K7M2QX')).toBeNull();
+    const lobby = peeks[peeks.length - 1];
+    act(() => lobby.cbs.onPeek(ASKS));
     expect(screen.getByRole('button', { name: 'Ask to join' })).toBeTruthy();
+  });
+
+  // Finding 9: a reload during a network blip fails its first dial too; the
+  // pass is not thrown away for it.
+  it('a first dial that fails while the relay cannot be reached keeps the pass, and Retry joins with it', async () => {
+    window.sessionStorage.setItem('gawk:room-grant:k7m2qx', JSON.stringify({ kind: 'pass', passHex: PASS_HEX }));
+    localStorage.setItem('gawk:nickname', 'Mikko');
+    render(<RoomScreen code="K7M2QX" />);
+    await tick();
+    const onError = (rooms[0].cbs as unknown as { onError: (e: unknown) => void }).onError;
+    act(() => onError(new RoomConnectError('refused', REFUSED_MESSAGE)));
+    await tick();
+    act(() => peeks[0].cbs.onUnavailable());
+    await tick();
+    expect(readGrant('K7M2QX')).toEqual({ kind: 'pass', passHex: PASS_HEX });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await tick();
+    expect(rooms[rooms.length - 1].opts.grant).toEqual({ kind: 'pass', passHex: PASS_HEX });
   });
 
   it('removed by a keeper: the card, the pass gone, and Ask to join is the lobby again', async () => {
