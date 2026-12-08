@@ -549,6 +549,12 @@ func (p *Participant) setAskToJoin(cmd wire.RoomCommand) {
 		r.mu.Unlock()
 		p.reject(cmd.Kind, wire.RoomRejectForbidden, "only a keeper can change this")
 		return
+	case rm.ask.due:
+		// An override from now would be cleared by the pending advance, and
+		// turning it off would admit with passes of the ending period (D26).
+		r.mu.Unlock()
+		p.reject(cmd.Kind, wire.RoomRejectUnavailable, "try again in a moment")
+		return
 	}
 	o := &rooms.AskToJoinOverride{On: on, Spec: rm.ask.spec}
 	code := rm.code

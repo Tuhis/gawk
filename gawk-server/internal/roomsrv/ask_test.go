@@ -845,3 +845,41 @@ func TestAskStalePassCannotSlipBetweenGateAndJoin(t *testing.T) {
 		t.Fatalf("a stale pass joined after the advance: %v", err)
 	}
 }
+
+// Review of #965 round 2: while an epoch advance is due and its write keeps
+// failing, a Let in would sign the pass under the ending epoch and the
+// knocker's join would be refused anyway. Admit, and the keeper's switch,
+// are refused retryably instead, and the knock stays queued.
+func TestAskNoAdmitWhileAnAdvanceIsDue(t *testing.T) {
+	st := &fakeAskStore{}
+	f, clk := staticAskFixture(t, st, func(o *Options) { o.Ask.AdvanceBackoff = time.Hour })
+	keeper, kc, err := f.joinAs(t, "family", "keeper", askCaps, JoinCreds{AttachSecret: "s3cret", HaveAttach: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kc.nextState(t)
+	keeper.Leave()
+	clk.add(f.reg.EmptyAfter() + time.Second)
+	st.setFail(true)
+	keeper, kc, err = f.joinAs(t, "family", "keeper", askCaps, JoinCreds{AttachSecret: "s3cret", HaveAttach: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kc.nextState(t)
+	_, knc := f.knock(t, "family", "Mikko", knockAddrA)
+	q := queueUntil(t, kc, 1)
+	keeper.HandleCommand(wire.RoomCommand{Kind: wire.RoomCommandAdmit, KnockID: q.Knocks[0].KnockID})
+	if e := kc.nextEvent(t, wire.RoomEventCommandRejected); e.Command != wire.RoomCommandAdmit || e.Reason != wire.RoomRejectUnavailable {
+		t.Fatalf("Admit while due = %+v", e)
+	}
+	keeper.HandleCommand(wire.RoomCommand{Kind: wire.RoomCommandSetAskToJoin})
+	if e := kc.nextEvent(t, wire.RoomEventCommandRejected); e.Command != wire.RoomCommandSetAskToJoin || e.Reason != wire.RoomRejectUnavailable {
+		t.Fatalf("SetAskToJoin while due = %+v", e)
+	}
+	if k := nextKnock(t, knc); k.State != wire.RoomKnockWaiting {
+		t.Fatalf("the knock was answered: %+v", k)
+	}
+	if info := f.reg.Stats()["family"]; info.Knocks != 1 {
+		t.Fatalf("knocks = %d, want the knock still queued", info.Knocks)
+	}
+}

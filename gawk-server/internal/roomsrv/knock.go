@@ -434,6 +434,14 @@ func (p *Participant) admit(cmd wire.RoomCommand) {
 		p.reject(cmd.Kind, wire.RoomRejectGone, "already answered")
 		return
 	}
+	if rm.ask.due {
+		// The open period is ending and its advance has not landed (D26): a
+		// pass signed now would be refused at the knocker's join. The knock
+		// stays queued; the advance retries in the background.
+		r.mu.Unlock()
+		p.reject(cmd.Kind, wire.RoomRejectUnavailable, "try again in a moment")
+		return
+	}
 	r.admitLocked(rm, cmd.KnockID, p.id)
 	r.mu.Unlock()
 }
