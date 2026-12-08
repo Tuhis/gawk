@@ -319,41 +319,11 @@ func (s *Server) handleInternalRoom(w http.ResponseWriter, r *http.Request) {
 	if s.rejectedDraining(w, route) {
 		return
 	}
-	rc := s.roomClusterWiring()
-	reg := s.roomRegistry()
-	if rc == nil || reg == nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
+	reg, norm, ok := s.internalHomeGate(w, r, route, "internal room")
+	if !ok {
 		return
 	}
 	q := r.URL.Query()
-	if subtle.ConstantTimeCompare([]byte(q.Get("psk")), []byte(s.cfg.InternalPSK)) != 1 {
-		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-		s.log.Warn("internal room unauthorized: bad PSK", "remote", r.RemoteAddr)
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	norm, err := rooms.NormalizeCode(r.PathValue("code"))
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	heldGen, held := rc.store.Holding(norm)
-	if !held {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		s.log.Warn("internal room rejected: not home", "room_key", s.broadcastKey(norm), "remote", r.RemoteAddr)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	gen, err := strconv.ParseInt(q.Get("gen"), 10, 64)
-	if err != nil || gen != heldGen {
-		s.metrics.Connection(route, metrics.OutcomeConflict)
-		s.log.Warn("internal room rejected: stale generation", "room_key", s.broadcastKey(norm),
-			"remote", r.RemoteAddr, "got", q.Get("gen"), "held", heldGen)
-		w.WriteHeader(http.StatusConflict)
-		return
-	}
 	// The home's verdict is the gate (docs/100 D26): the pass is checked
 	// here, against this pod's epoch and revocations, never a proxy's copy.
 	grants, err := reg.CheckJoinWith(norm, joinCreds(q))
@@ -508,4 +478,52 @@ func (s *Server) RoomStatsSource() metrics.RoomStatsSource {
 		return nil
 	}
 	return roomStatsSource{s}
+}
+
+// internalHomeGate is the fence every pod-to-pod room route passes before it
+// does anything for the caller (docs/44 §4.5): the cluster wiring and the
+// registry exist, the fleet PSK matches, the code is one, this pod holds
+// the room's home lease, and the caller dialled the generation it holds, so
+// a pod that lost the lease a moment ago answers nothing for the room. It
+// writes the refusal and reports ok=false, or returns the registry and the
+// normalized code. what names the route in the logs.
+//
+// It was written out in each of the five handlers, and the copies had
+// drifted in which refusals they counted and logged.
+func (s *Server) internalHomeGate(w http.ResponseWriter, r *http.Request, route, what string) (reg *roomsrv.Registry, code string, ok bool) {
+	rc := s.roomClusterWiring()
+	reg = s.roomRegistry()
+	if rc == nil || reg == nil {
+		s.metrics.Connection(route, metrics.OutcomeNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		return nil, "", false
+	}
+	q := r.URL.Query()
+	if subtle.ConstantTimeCompare([]byte(q.Get("psk")), []byte(s.cfg.InternalPSK)) != 1 {
+		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
+		s.log.Warn(what+" unauthorized: bad PSK", "remote", r.RemoteAddr)
+		w.WriteHeader(http.StatusUnauthorized)
+		return nil, "", false
+	}
+	norm, err := rooms.NormalizeCode(r.PathValue("code"))
+	if err != nil {
+		s.metrics.Connection(route, metrics.OutcomeNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		return nil, "", false
+	}
+	heldGen, held := rc.store.Holding(norm)
+	if !held {
+		s.metrics.Connection(route, metrics.OutcomeNotFound)
+		s.log.Warn(what+" rejected: not home", "room_key", s.broadcastKey(norm), "remote", r.RemoteAddr)
+		w.WriteHeader(http.StatusNotFound)
+		return nil, "", false
+	}
+	if gen, err := strconv.ParseInt(q.Get("gen"), 10, 64); err != nil || gen != heldGen {
+		s.metrics.Connection(route, metrics.OutcomeConflict)
+		s.log.Warn(what+" rejected: stale generation", "room_key", s.broadcastKey(norm),
+			"remote", r.RemoteAddr, "got", q.Get("gen"), "held", heldGen)
+		w.WriteHeader(http.StatusConflict)
+		return nil, "", false
+	}
+	return reg, norm, true
 }

@@ -2,7 +2,6 @@ package transport
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -169,38 +168,11 @@ func (s *Server) handleInternalRoomKnock(w http.ResponseWriter, r *http.Request)
 	if s.rejectedDraining(w, route) {
 		return
 	}
-	rc := s.roomClusterWiring()
-	reg := s.roomRegistry()
-	if rc == nil || reg == nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
+	reg, norm, ok := s.internalHomeGate(w, r, route, "internal room knock")
+	if !ok {
 		return
 	}
 	q := r.URL.Query()
-	if subtle.ConstantTimeCompare([]byte(q.Get("psk")), []byte(s.cfg.InternalPSK)) != 1 {
-		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-		s.log.Warn("internal room knock unauthorized: bad PSK", "remote", r.RemoteAddr)
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	norm, err := rooms.NormalizeCode(r.PathValue("code"))
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	heldGen, held := rc.store.Holding(norm)
-	if !held {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	gen, err := strconv.ParseInt(q.Get("gen"), 10, 64)
-	if err != nil || gen != heldGen {
-		s.metrics.Connection(route, metrics.OutcomeConflict)
-		w.WriteHeader(http.StatusConflict)
-		return
-	}
 	src, _ := netip.ParseAddr(q.Get("src"))
 	if err := reg.CheckKnock(norm, q.Get("name"), src); err != nil {
 		s.refuseKnock(w, r, route, norm, err)

@@ -2,7 +2,6 @@ package transport
 
 import (
 	"context"
-	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
@@ -679,34 +678,8 @@ func newRoomVoucher(serverName, psk string, rootCAs *x509.CertPool) roomVoucher 
 // home, 409 stale generation. Then the op's own status (vouchStatus).
 func (s *Server) handleInternalRoomVouch(w http.ResponseWriter, r *http.Request) {
 	const route = "internal-roomvouch"
-	rc := s.roomClusterWiring()
-	reg := s.roomRegistry()
-	if rc == nil || reg == nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	q := r.URL.Query()
-	if subtle.ConstantTimeCompare([]byte(q.Get("psk")), []byte(s.cfg.InternalPSK)) != 1 {
-		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-		s.log.Warn("internal room vouch unauthorized: bad PSK", "remote", r.RemoteAddr)
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	norm, err := rooms.NormalizeCode(r.PathValue("code"))
-	if err != nil {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	heldGen, held := rc.store.Holding(norm)
-	if !held {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	if gen, err := strconv.ParseInt(q.Get("gen"), 10, 64); err != nil || gen != heldGen {
-		s.metrics.Connection(route, metrics.OutcomeConflict)
-		w.WriteHeader(http.StatusConflict)
+	reg, norm, ok := s.internalHomeGate(w, r, route, "internal room vouch")
+	if !ok {
 		return
 	}
 	var req roomVouchRequest
@@ -714,7 +687,7 @@ func (s *Server) handleInternalRoomVouch(w http.ResponseWriter, r *http.Request)
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	err = vouchLocal(reg, norm, req)
+	err := vouchLocal(reg, norm, req)
 	s.metrics.Connection(route, metrics.OutcomeAccepted)
 	if err != nil {
 		s.log.Info("internal room vouch refused", "room_key", s.broadcastKey(norm), "pop", req.Pop,
