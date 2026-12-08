@@ -338,3 +338,45 @@ func TestCompanionOverQUIC(t *testing.T) {
 		t.Fatal("a share ticket or companion key reached the log")
 	}
 }
+
+// docs/100 §6: a knocker's address is never in a log line with the room.
+// Review of #965 round 1, finding 3: the refusal and session lines carried
+// both. No log call (or logger built with With) in the knock route takes the
+// remote address together with room_key.
+func TestKnockAddressNeverLoggedWithTheRoom(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "room_knock.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || !(isLogMethod(sel.Sel.Name) || sel.Sel.Name == "With") {
+			return true
+		}
+		var roomKey, remote bool
+		for _, arg := range call.Args {
+			ast.Inspect(arg, func(m ast.Node) bool {
+				switch x := m.(type) {
+				case *ast.BasicLit:
+					if x.Value == `"room_key"` {
+						roomKey = true
+					}
+				case *ast.Ident:
+					if x.Name == "RemoteAddr" {
+						remote = true
+					}
+				}
+				return true
+			})
+		}
+		if roomKey && remote {
+			t.Errorf("%s: a knock log line carries the knocker's address and the room", fset.Position(call.Pos()))
+		}
+		return true
+	})
+}

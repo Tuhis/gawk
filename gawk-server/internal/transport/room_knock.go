@@ -97,8 +97,9 @@ func (s *Server) handleRoomKnock(w http.ResponseWriter, r *http.Request) {
 func (s *Server) refuseKnock(w http.ResponseWriter, r *http.Request, route, code string, err error) {
 	status, outcome := roomKnockStatus(err)
 	s.metrics.Connection(route, outcome)
-	// Never the name: it is shown to the people inside, not logged.
-	s.log.Warn("room knock rejected pre-upgrade", "remote", r.RemoteAddr, "origin", r.Header.Get("Origin"),
+	// Never the name (it is shown to the people inside, not logged), and
+	// never the knocker's address beside the room (docs/100 §6).
+	s.log.Warn("room knock rejected pre-upgrade", "origin", r.Header.Get("Origin"),
 		"room_key", s.broadcastKey(code), "status", status, "err", err)
 	w.WriteHeader(status)
 }
@@ -222,7 +223,8 @@ func (s *Server) serveKnockSession(sess *webtransport.Session, reg *roomsrv.Regi
 	// again wherever the room lands (docs/100 §5.3).
 	defer s.trackRoomSession(code, sess)()
 	s.metrics.Connection(route, metrics.OutcomeAccepted)
-	log := s.log.With("remote", sess.RemoteAddr(), "route", route, "room_key", s.broadcastKey(code))
+	// No knocker address beside the room (docs/100 §6).
+	log := s.log.With("route", route, "room_key", s.broadcastKey(code))
 
 	ctx := sess.Context()
 	openCtx, cancel := context.WithTimeout(ctx, roomHelloTimeout)
