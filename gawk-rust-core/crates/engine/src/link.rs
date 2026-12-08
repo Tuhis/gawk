@@ -1,7 +1,7 @@
 //! `gawk://` links (R66, docs/68 D1, D2): one grammar for every native app.
 //!
 //! ```text
-//! gawk://broadcast[/][?room=<code>][&nick=<nickname>][&relay=<https-origin>]
+//! gawk://broadcast[/][?room=<code>][&nick=<nickname>][&relay=<https-origin>][&share=<hex>]
 //! gawk://watch/<BROADCAST-ID>[?relay=<https-origin>]
 //! gawk://room/<code>[?nick=<nickname>][&relay=<https-origin>]
 //! gawk://server?relay=<https-origin>[&certHash=<hex>[,<hex>]][&label=<name>]
@@ -13,9 +13,18 @@
 //! relay whose host is a private IP literal (RFC 1918, `fc00::/7`), the
 //! same rule gawk-app applies to its `?certHash=`.
 //!
+//! `share` (R97, docs/100 D18–D20, AJ12) is the one credential a link may
+//! carry: a single-use, two-minute share ticket the browser asked its relay
+//! for, so the desktop app joins the call as a companion of the person who
+//! clicked. It is kept as a [`ShareTicket`], whose `Debug` never prints it,
+//! only on `broadcast`, and only for the server the link names: the shell
+//! never saves it to recents, its config or a log (docs/100 §5.11, docs/68
+//! D5a). [`Link::to_https`] never carries it.
+//!
 //! A link is untrusted input from any web page (D13), so this module only
 //! reads it: what the app does with it is the shell's business, and nothing
-//! here can start, capture or carry a secret. The golden vectors in
+//! here can start or capture, and the share ticket is the only secret it
+//! carries. The golden vectors in
 //! `tests/link-vectors.json` pin the parser and both builders; gawk-app's
 //! builder (R67) and the iOS app (R65) restate them, never import them.
 
@@ -48,6 +57,11 @@ pub enum Link {
         room: Option<String>,
         nick: Option<String>,
         relay: Option<String>,
+        /// R97 (docs/100 D18): the share ticket of "Share from the desktop
+        /// app", for `relay` (or the default fleet when that is `None`)
+        /// only. Never saved, logged or shown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        share: Option<ShareTicket>,
     },
     Watch {
         id: String,
@@ -67,6 +81,39 @@ pub enum Link {
         cert_hashes: Vec<String>,
         label: Option<String>,
     },
+}
+
+/// A share ticket from a `gawk://broadcast` link (R97, docs/100 D19): the
+/// lowercase hex of the relay's opaque ticket, at most
+/// `MAX_SHARE_TICKET_LEN` bytes. A credential: its `Debug` prints only its
+/// length, and [`ShareTicket::expose`] is the one way to read it, for the
+/// join URL.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ShareTicket(String);
+
+impl ShareTicket {
+    /// Validates `hex` (either case, even length, 1 to
+    /// `MAX_SHARE_TICKET_LEN` bytes) and keeps it in lowercase, so one link
+    /// has one spelling.
+    pub fn parse(hex: &str) -> Option<ShareTicket> {
+        let ok = !hex.is_empty()
+            && hex.len().is_multiple_of(2)
+            && hex.len() <= 2 * gawk_wire::MAX_SHARE_TICKET_LEN
+            && hex.bytes().all(|b| b.is_ascii_hexdigit());
+        ok.then(|| ShareTicket(hex.to_ascii_lowercase()))
+    }
+
+    /// The ticket's hex, for the companion join's `share=` and nothing else.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ShareTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ShareTicket({} hex chars)", self.0.len())
+    }
 }
 
 /// Why a parameter was left out. The link still applies without it.
@@ -164,7 +211,7 @@ pub fn parse(raw: &str) -> Result<Parsed, LinkError> {
     };
     let kind = kind.to_ascii_lowercase();
     let allowed: &[&str] = match (kind.as_str(), arg) {
-        ("broadcast", None) => &["room", "nick", "relay"],
+        ("broadcast", None) => &["room", "nick", "relay", "share"],
         ("watch", Some(_)) => &["relay"],
         ("room", Some(_)) => &["nick", "relay"],
         ("server", None) => &["relay", "certHash", "label"],
@@ -195,6 +242,7 @@ pub fn parse(raw: &str) -> Result<Parsed, LinkError> {
             room: params.room,
             nick,
             relay,
+            share: params.share,
         },
         "watch" => {
             let id = arg
@@ -229,6 +277,7 @@ struct Params {
     relay: Option<String>,
     cert_hashes: Option<Vec<String>>,
     label: Option<String>,
+    share: Option<ShareTicket>,
 }
 
 fn read_query(query: &str, allowed: &[&str], dropped: &mut Vec<Dropped>) -> Params {
@@ -275,6 +324,7 @@ fn read_query(query: &str, allowed: &[&str], dropped: &mut Vec<Dropped>) -> Para
                 (!clean.is_empty()).then(|| out.nick = Some(clean))
             }
             "certHash" => parse_cert_hashes(&value).map(|h| out.cert_hashes = Some(h)),
+            "share" => ShareTicket::parse(&value).map(|t| out.share = Some(t)),
             "label" => {
                 let clean = sanitize_label(&value);
                 (!clean.is_empty()).then(|| out.label = Some(clean))
@@ -475,16 +525,37 @@ impl Link {
             Link::Server {
                 relay, cert_hashes, ..
             } => format!("{base}/#/{}", server_query(relay, cert_hashes, &None)),
+            // The share ticket is for the desktop app alone (docs/100
+            // §5.11): the web page gets the link without it.
+            Link::Broadcast {
+                room, nick, relay, ..
+            } => format!(
+                "{base}/#/broadcast{}",
+                query(&[("room", room), ("nick", nick), ("relay", relay)])
+            ),
             _ => format!("{base}/#/{}", self.path_and_query()),
         }
     }
 
     fn path_and_query(&self) -> String {
         match self {
-            Link::Broadcast { room, nick, relay } => format!(
-                "broadcast{}",
-                query(&[("room", room), ("nick", nick), ("relay", relay)])
-            ),
+            Link::Broadcast {
+                room,
+                nick,
+                relay,
+                share,
+            } => {
+                let share = share.as_ref().map(|t| t.expose().to_owned());
+                format!(
+                    "broadcast{}",
+                    query(&[
+                        ("room", room),
+                        ("nick", nick),
+                        ("relay", relay),
+                        ("share", &share)
+                    ])
+                )
+            }
             Link::Watch { id, relay } => format!("watch/{id}{}", query(&[("relay", relay)])),
             Link::Room { code, nick, relay } => {
                 format!("room/{code}{}", query(&[("nick", nick), ("relay", relay)]))
@@ -599,6 +670,8 @@ mod tests {
             "case", "alphabet", "slug", "nick", "relay", "secret", "unknown", "length",
             // R74 (docs/76 §6.1 item 5): the gawk://server form.
             "server", "certhash", "label",
+            // R97 (docs/100 D18): the share ticket on gawk://broadcast.
+            "share",
         ] {
             for side in ["accept", "reject"] {
                 let tag = format!("{rule}/{side}");
@@ -666,6 +739,23 @@ mod tests {
         );
         assert!(!is_gawk_link("gawk-broadcast://windows"));
         assert!(is_gawk_link(" gawk:x"));
+    }
+
+    /// R97 (docs/100 §5.11): the share ticket is a credential. Neither
+    /// the ticket nor a link holding it prints it, and the https form never
+    /// carries it.
+    #[test]
+    fn a_share_ticket_never_prints() {
+        let p = parse("gawk://broadcast?room=abc&share=C0FFEE00").unwrap();
+        let Link::Broadcast { share, .. } = &p.link else {
+            panic!("a broadcast link");
+        };
+        assert_eq!(share.as_ref().map(ShareTicket::expose), Some("c0ffee00"));
+        for printed in [format!("{:?}", p.link), format!("{p:?}")] {
+            assert!(!printed.to_lowercase().contains("c0ffee"), "{printed}");
+        }
+        assert!(!p.link.to_https("https://gawk.ioio.fi").contains("share"));
+        assert_eq!(ShareTicket::parse(""), None);
     }
 
     #[test]

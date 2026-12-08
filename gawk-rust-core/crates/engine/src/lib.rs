@@ -18,6 +18,7 @@ pub mod drain;
 pub mod gate;
 #[cfg(feature = "self-update")]
 pub mod install;
+pub mod knock;
 pub mod link;
 pub mod localrelay;
 pub mod lossnotice;

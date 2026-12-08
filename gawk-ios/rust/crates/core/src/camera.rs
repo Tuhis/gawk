@@ -52,7 +52,9 @@ pub(crate) fn real_connect() -> Connect {
 /// What the camera's own tasks tell the loop, tagged with the attempt.
 pub(crate) enum CamMsg {
     Dialed(u64, Started),
-    Event(u64, EngineEvent),
+    // Boxed: an EngineEvent is far larger than the other variant (R97's
+    // room events grew it), and this rides a channel.
+    Event(u64, Box<EngineEvent>),
 }
 
 /// What the loop must do for the camera.
@@ -384,7 +386,7 @@ impl CameraCtl {
                         let tx = self.tx.clone();
                         tokio::spawn(async move {
                             while let Some(e) = events.recv().await {
-                                if tx.send(CamMsg::Event(attempt_id, e)).is_err() {
+                                if tx.send(CamMsg::Event(attempt_id, Box::new(e))).is_err() {
                                     return;
                                 }
                             }
@@ -407,7 +409,7 @@ impl CameraCtl {
             CamMsg::Dialed(_, Ok((session, _))) => {
                 tokio::spawn(async move { session.end().await });
             }
-            CamMsg::Event(attempt_id, e) if attempt_id == self.attempt_id => match e {
+            CamMsg::Event(attempt_id, e) if attempt_id == self.attempt_id => match *e {
                 EngineEvent::Announce { broadcast_id } => {
                     if let St::Minting { id, .. } = &mut self.st {
                         *id = Some(broadcast_id);
@@ -645,9 +647,9 @@ mod tests {
         c.on_msg(
             CamMsg::Event(
                 attempt,
-                EngineEvent::Ended {
+                Box::new(EngineEvent::Ended {
                     error: Some(ended.to_owned()),
-                },
+                }),
             ),
             now,
         );
@@ -670,9 +672,9 @@ mod tests {
         c.on_msg(
             CamMsg::Event(
                 attempt,
-                EngineEvent::Ended {
+                Box::new(EngineEvent::Ended {
                     error: Some(ended.to_owned()),
-                },
+                }),
             ),
             now,
         );
@@ -697,9 +699,9 @@ mod tests {
         c.on_msg(
             CamMsg::Event(
                 attempt,
-                EngineEvent::Ended {
+                Box::new(EngineEvent::Ended {
                     error: Some(ended.to_owned()),
-                },
+                }),
             ),
             now,
         );

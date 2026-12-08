@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { applyRouteGrant, clearGrant, formatGrant, parseGrant, readGrant, stashGrant } from './grantHandoff';
+import { applyRouteGrant, clearGrant, formatGrant, parseGrant, readGrant, stashGrant, stashPass } from './grantHandoff';
 import { parseRoute } from '../../routing';
 
 const TOKEN = 'a'.repeat(32);
@@ -74,5 +74,44 @@ describe('applyRouteGrant (the rewrite before first render)', () => {
     window.location.hash = '#/view/AB2CD3';
     applyRouteGrant(parseRoute(window.location.hash));
     expect(window.location.hash).toBe('#/view/AB2CD3');
+  });
+});
+
+// R97 (docs/100 D4): the pass, a p: grant beside c: and a:.
+describe('the pass grant (R97 AJ6)', () => {
+  const PASS = 'b'.repeat(32);
+
+  it('parses, formats and round-trips p:<hex32>', () => {
+    expect(parseGrant(`p:${PASS.toUpperCase()}`)).toEqual({ kind: 'pass', passHex: PASS });
+    expect(parseGrant('p:1234')).toBeNull();
+    expect(formatGrant({ kind: 'pass', passHex: PASS })).toBe(`p:${PASS}`);
+    expect(parseGrant(formatGrant({ kind: 'pass', passHex: PASS }))).toEqual({ kind: 'pass', passHex: PASS });
+  });
+
+  it('is stashed and read back per room', () => {
+    stashGrant('K7XQ2P', { kind: 'pass', passHex: PASS });
+    expect(readGrant('k7xq2p')).toEqual({ kind: 'pass', passHex: PASS });
+    sessionStorage.setItem('gawk:room-grant:k7xq2p', JSON.stringify({ kind: 'pass', passHex: 'zz' }));
+    expect(readGrant('K7XQ2P')).toBeNull();
+  });
+
+  it('a room’s Pass never replaces a creator token or an attach secret', () => {
+    stashGrant('K7XQ2P', { kind: 'creator', tokenHex: TOKEN });
+    stashPass('K7XQ2P', PASS);
+    expect(readGrant('K7XQ2P')).toEqual({ kind: 'creator', tokenHex: TOKEN });
+    stashGrant('ROOM2', { kind: 'attach', secret: 's' });
+    stashPass('ROOM2', PASS);
+    expect(readGrant('ROOM2')).toEqual({ kind: 'attach', secret: 's' });
+    stashPass('ROOM3', PASS);
+    expect(readGrant('ROOM3')).toEqual({ kind: 'pass', passHex: PASS });
+    stashPass('ROOM3', 'c'.repeat(32));
+    expect(readGrant('ROOM3')).toEqual({ kind: 'pass', passHex: 'c'.repeat(32) });
+  });
+
+  it('is stripped from a room link like the creator token', () => {
+    window.history.replaceState(null, '', `/#/room/K7XQ2P?rt=p:${PASS}`);
+    applyRouteGrant(parseRoute(window.location.hash));
+    expect(window.location.hash).toBe('#/room/K7XQ2P');
+    expect(readGrant('K7XQ2P')).toEqual({ kind: 'pass', passHex: PASS });
   });
 });

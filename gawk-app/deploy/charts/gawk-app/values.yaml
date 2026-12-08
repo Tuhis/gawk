@@ -133,6 +133,13 @@ config:
   # FALSE, as the relay's -room-calls is.
   startCalls: false
 
+  # R97 (docs/100 D15): whether the start card of a call offers "Ask before
+  # people join" (someone in the call lets each new person in). Set true only
+  # with startCalls and a gawk-server that knows Ask to join (R97 or later):
+  # an older relay ignores the request and mints an open call, which the app
+  # then says on the invite card. Default FALSE.
+  askToJoin: false
+
   # R37 (docs/40 D9): optional URL of a server-directory JSON (schema v1) the
   # picker offers. Fetched when the picker opens, never at boot. Host it
   # same-origin (the terms.html ConfigMap pattern) or with CORS for this

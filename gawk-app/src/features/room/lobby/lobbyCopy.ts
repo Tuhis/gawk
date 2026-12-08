@@ -50,6 +50,72 @@ export const START_LABEL = 'Start call';
 export const START_NAME_HINT =
   'Shown to the others in the room. Remembered in this browser; no account needed. Leave it empty to start as a guest.';
 
+// ---- Ask to join (R97, docs/100 §5.1-§5.3; canvas boards 1, 3-6) ----------
+
+// The start card's box (OD1: unticked, remembered on the device).
+export const START_ASK_LABEL = 'Ask before people join';
+export const START_ASK_LINE =
+  'Someone already in the call lets each new person in. Without it, anyone with the link walks straight in.';
+
+// The lobby of a call that asks: count only, one line, a required name.
+export const LOBBY_ASK_LINE = 'Someone in the call lets you in. They see the name you give.';
+export const LOBBY_ASK_NAME_HINT =
+  'Shown to the others in the room. Remembered in this browser; no account needed. A name is needed to ask.';
+export const LOBBY_ASK_LABEL = 'Ask to join';
+export const LOBBY_ASK_LISTENING_NOTICE =
+  "Once you're in, you hear the call straight away. The others see you as listening until you unmute.";
+
+// The waiting page.
+export const KNOCK_WAITING_TITLE = 'Asking to be let in…';
+export function knockWaitingLine(count: number | null): string {
+  if (count === null || count <= 0) return 'You join as soon as someone lets you in.';
+  if (count === 1) return '1 person is here. You join as soon as they let you in.';
+  return `${count} people are here. You join as soon as one of them lets you in.`;
+}
+export const KNOCK_SEEN_AS = 'They see you as';
+export const KNOCK_CANCEL_LABEL = 'Cancel';
+export const KNOCK_KEEP_OPEN = 'Keep this page open. The request ends after 10 minutes without an answer.';
+// The tab's title while waiting.
+export const KNOCK_TAB_TITLE = 'Waiting · gawk';
+
+// How a knock ends. No card names who declined (docs/100 §8).
+export const KNOCK_DECLINED_CARD = {
+  title: "You weren't let in",
+  body: 'Someone in the call said no. You can ask once more in a moment.',
+};
+export const KNOCK_EXPIRED_CARD = {
+  title: 'Nobody answered',
+  body: 'Your request ended after 10 minutes. The people in the call may have stepped away.',
+};
+export const KNOCK_NOBODY_CARD = {
+  title: 'Nobody is in the call yet',
+  body: "Your request stays open. You're let in when someone arrives who can answer it.",
+};
+export const KNOCK_REFUSED_TITLE = "This call isn't taking requests from you";
+export const ASK_AGAIN_LABEL = 'Ask again';
+// Ask again, counted down while the cooldown runs.
+export function askAgainLabel(secondsLeft: number): string {
+  if (secondsLeft <= 0) return ASK_AGAIN_LABEL;
+  const m = Math.floor(secondsLeft / 60);
+  const s = Math.floor(secondsLeft % 60);
+  return `${ASK_AGAIN_LABEL} · ${m}:${String(s).padStart(2, '0')}`;
+}
+
+// Removed from the call (OD4, D13). A static room has no person who started
+// it: its keepers hold the room's secret (D26).
+export const REMOVED_TITLE = 'You were removed from the call';
+// A tab's pass refused on its first dial while the server could not be
+// reached either: it may be the network, so the pass is kept (review of
+// #965, finding 9).
+export const PASS_CHECK_TITLE = 'Couldn’t reach the call';
+export const PASS_CHECK_BODY = 'The server didn’t answer. If you’re offline, try again once you’re back.';
+export const RETRY_LABEL = 'Retry';
+export function removedBody(staticRoom: boolean): string {
+  return staticRoom
+    ? "Someone with the room's secret took you out. To come back, ask to join again."
+    : 'The person who started it took you out. To come back, ask to join again.';
+}
+
 // Who is in the room, for the line beside the faces. Up to three names are
 // said; past that the rest are counted.
 export function whoIsHere(peek: Pick<RoomPeek, 'count' | 'names'>): string {

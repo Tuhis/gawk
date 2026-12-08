@@ -13,6 +13,8 @@ struct PeopleSheet: View {
     /// The voice row whose volume is open (docs/98 D14).
     @State private var volumeOpen: String?
     @State private var confirmEnd = false
+    /// R97 (docs/100 D13): the person Remove from call asks about.
+    @State private var removing: CallPerson?
 
     /// The wire's `MaxRoomNicknameLen`, in UTF-8 bytes.
     static let maxNicknameBytes = 32
@@ -126,6 +128,16 @@ struct PeopleSheet: View {
     @ViewBuilder private func callPeople(_ room: RoomView) -> some View {
         let call = model.call
         let people = call.stagePeople(in: room)
+        if room.keeper && room.askCapable {
+            askSwitch(room)
+        }
+        if !model.waiting.isEmpty {
+            waitingSection(model.waiting)
+        } else if let note = model.askNote {
+            Section {
+                answerNote(note)
+            }
+        }
         Section {
             ForEach(people) { p in
                 HStack(spacing: 12) {
@@ -175,12 +187,44 @@ struct PeopleSheet: View {
                         .foregroundStyle(Theme.accentText)
                         .accessibilityLabel("Volume of \(p.name)")
                     }
+                    if canRemove(p, in: room) {
+                        // D13: a keeper's Remove, in the row's menu, in a
+                        // call that asks only.
+                        Menu {
+                            Button(CallCopy.removeLabel, systemImage: "person.fill.xmark", role: .destructive) {
+                                removing = p
+                            }
+                            .accessibilityIdentifier("people.remove.\(p.id)")
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .frame(width: 44, height: 44)
+                                .contentShape(.rect)
+                        }
+                        .foregroundStyle(Theme.accentText)
+                        .accessibilityLabel(CallCopy.personMenu(p.name))
+                        .accessibilityIdentifier("people.menu.\(p.id)")
+                    }
                 }
                 .accessibilityIdentifier("people.person.\(p.id)")
                 .gawkRow()
             }
         } header: {
             SectionHeader("People · \(people.count)")
+        }
+        .confirmationDialog(
+            removing.map { CallCopy.removeConfirmTitle($0.name) } ?? CallCopy.removeLabel,
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            titleVisibility: .visible,
+            presenting: removing
+        ) { p in
+            Button(CallCopy.removeConfirm, role: .destructive) {
+                if let id = p.participantId { model.remove(id) }
+                removing = nil
+            }
+            .accessibilityIdentifier("people.remove.confirm")
+            Button(CallCopy.knockCancel, role: .cancel) { removing = nil }
+        } message: { _ in
+            Text(CallCopy.removeLine)
         }
         if room.creator {
             Section {
@@ -198,6 +242,105 @@ struct PeopleSheet: View {
                     }
             }
         }
+    }
+
+    // MARK: Ask to join (R97, docs/100 §5.4, D26)
+
+    /// Remove is a keeper's, in a call that asks, for someone else in the
+    /// room (never a native Mumble user, who is not a participant).
+    private func canRemove(_ p: CallPerson, in room: RoomView) -> Bool {
+        room.keeper && room.askToJoin && !p.isYou && p.participantId != nil
+    }
+
+    /// The keepers' switch at the top of People: drawn exactly while the
+    /// room's latest AskToJoin has the keeper bit.
+    private func askSwitch(_ room: RoomView) -> some View {
+        Section {
+            Toggle(isOn: Binding(get: { room.askToJoin }, set: { model.setAskToJoin($0) })) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(CallCopy.askSwitchLabel)
+                        .foregroundStyle(Theme.text)
+                    Text(CallCopy.askSwitchLine(staticRoom: !room.dynamic))
+                        .font(.footnote)
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .tint(Theme.accent)
+            .accessibilityIdentifier("people.askToJoin")
+            .gawkRow()
+        }
+    }
+
+    /// Waiting · N (board PanelSetting): oldest first, each with how long
+    /// they waited, "asked before", Decline and Let in; Let everyone in in
+    /// the head; the answer line under the list.
+    private func waitingSection(_ waiting: [Knocker]) -> some View {
+        Section {
+            ForEach(waiting, id: \.knockId) { k in
+                HStack(spacing: 12) {
+                    HStack(spacing: 12) {
+                        Text(RoomText.initial(k.nickname))
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Theme.accentText)
+                            .frame(width: 30, height: 30)
+                            .background(Theme.s3, in: .circle)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(k.nickname)
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                            Text(
+                                [CallCopy.waitedLabel(seconds: Int(k.waitedSecs)), k.askedBefore ? CallCopy.askedBefore : nil]
+                                    .compactMap { $0 }.joined(separator: " · ")
+                            )
+                            .font(.footnote)
+                            .foregroundStyle(k.askedBefore ? Theme.warnText : Theme.muted)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    Spacer(minLength: 8)
+                    Button {
+                        model.decline(k.knockId)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Theme.muted)
+                    .accessibilityLabel(CallCopy.declineName(k.nickname))
+                    .accessibilityIdentifier("people.knock.decline.\(k.knockId)")
+                    Button(CallCopy.letIn) { model.letIn(k.knockId) }
+                        .buttonStyle(.glassProminent)
+                        .tint(Theme.accent)
+                        .accessibilityLabel(CallCopy.letInName(k.nickname))
+                        .accessibilityIdentifier("people.knock.letIn.\(k.knockId)")
+                }
+                .accessibilityIdentifier("people.knock.\(k.knockId)")
+                .gawkRow()
+            }
+            if let note = model.askNote {
+                answerNote(note)
+            }
+        } header: {
+            HStack {
+                SectionHeader(CallCopy.waitingTitle(waiting.count))
+                Spacer(minLength: 8)
+                Button(CallCopy.letEveryoneIn) { model.letIn(0) }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.accentText)
+                    .accessibilityIdentifier("people.knock.letEveryoneIn")
+            }
+        }
+        .accessibilityIdentifier("people.waiting")
+    }
+
+    private func answerNote(_ note: String) -> some View {
+        Text(note)
+            .font(.footnote)
+            .foregroundStyle(Theme.muted)
+            .accessibilityIdentifier("people.askNote")
+            .gawkRow()
     }
 
     /// R94 (docs/98 D14): who is in voice, with their speaking ring and

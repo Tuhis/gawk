@@ -38,6 +38,16 @@ Add to it when a new gotcha lands in `docs/`.
   script's own handler runs. A script that is told to stop with a signal and
   then reads the page once more must launch with `handleSIGTERM: false`
   (`e2e/cameras.mjs --hold-camera`). ([docs/93](93-room-cameras.md) §11.2)
+- **A Playwright page is never a hidden tab.** Playwright gives every page
+  its own window and turns on focus emulation, so `document.visibilityState`
+  stays `visible` even for a page behind another, headless or headed, and
+  its default flags (`--disable-background-timer-throttling`,
+  `--disable-renderer-backgrounding`, …) switch off the throttling a hidden
+  tab gets. Minimizing the window over CDP does nothing under Xvfb with no
+  window manager. A hidden-tab test drives a plain Chrome over raw CDP
+  (`--remote-debugging-port`), headed under `xvfb-run`, and opens the
+  hidden page with `Target.createTarget({background: true})` in the visible
+  page's window. ([docs/100](100-ask-to-join.md) AJ0)
 - **Chromium's fake screen capture is not a 1080p60 stream.** Under
   `--use-fake-ui-for-media-stream`, headless, `getSettings()` reports
   3840×2160 (or 3840×2280) at 60 fps, and the frames arrive at about

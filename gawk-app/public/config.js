@@ -23,6 +23,10 @@
 //                                    page. Set it only where the relay runs
 //                                    -room-calls and -room-cameras. Default
 //                                    false.
+//   askToJoin: boolean             — R97: offer "Ask before people join" on
+//                                    the start card of a call. Set it only
+//                                    where the relay is R97 or later.
+//                                    Default false.
 //   whipGatewayUrl: string         — R33: base URL of this deployment's
 //                                    gawk-whip-gateway; enables the OBS page
 //                                    (#/broadcast/obs). Empty ⇒ no OBS ingest.

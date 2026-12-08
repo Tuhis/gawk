@@ -20,7 +20,8 @@ import styles from './stage.module.css';
 import voiceStyles from '../voice/voice.module.css';
 import { ContextMenu, type MenuItem } from '../../../ui/ContextMenu';
 import { IconButton } from '../../../ui/IconButton';
-import { CameraIcon, CameraOffIcon, LeaveIcon, MicIcon, MicOffIcon, ScreenIcon, SwitchCameraIcon } from '../../../ui/Icons';
+import { CameraIcon, CameraOffIcon, LeaveIcon, MicIcon, MicOffIcon, PeopleIcon, ScreenIcon, SwitchCameraIcon } from '../../../ui/Icons';
+import askStyles from '../ask/ask.module.css';
 import {
   CAMERA_LABEL,
   CAMERA_NOTICE,
@@ -40,6 +41,7 @@ import {
   SHARE_SCREEN_LABEL,
   SHARING_STARTING_LABEL,
   STOP_SHARING_LABEL,
+  peopleWaitingLabel,
 } from '../roomCopy';
 import type { VoiceActions } from '../voice/useRoomVoice';
 import { JOIN_VOICE_LABEL, UNMUTE_LABEL, failureText } from '../voice/voiceCopy';
@@ -135,6 +137,15 @@ interface Props {
   // sharing; null is not sharing.
   sharing?: 'busy' | 'on' | null;
   onStopSharing?: () => void;
+  // R97 (docs/100 D22): the screen is shared from elsewhere — the desktop
+  // app, as this person. The button still reads Stop sharing; this is its
+  // tooltip and accessible name. The Share arrow stays, so Share from this
+  // browser can take the screen over (D21).
+  sharingFrom?: string;
+  // R97 (docs/100 D16, canvas board 9): how many wait to be let in. On a
+  // phone the bar then holds People with the count, which opens the panel.
+  waiting?: number;
+  onOpenPeople?: () => void;
   // A side panel holds the right-hand column.
   panel: boolean;
   // CM6 (OD23, canvas P3): a phone. The bar sits on the band above the
@@ -169,6 +180,9 @@ export function CallBar({
   onAboveBox,
   sharing = null,
   onStopSharing,
+  sharingFrom,
+  waiting = 0,
+  onOpenPeople,
   panel,
   narrow = false,
   raised = false,
@@ -190,7 +204,8 @@ export function CallBar({
   const [shareAt, setShareAt] = useState<{ x: number; y: number } | null>(null);
   // The Share arrow: only while not sharing, only where there is another
   // way to offer, and not on a phone's bar.
-  const shareSplit = sharing === null && onShareScreen !== null && onShareDesktop !== null && !narrow;
+  const shareSplit =
+    (sharing === null || sharingFrom !== undefined) && onShareScreen !== null && onShareDesktop !== null && !narrow;
   // A popover left open never outlives what it belongs to.
   const shown =
     popover === 'mic' && !canTalk
@@ -273,6 +288,22 @@ export function CallBar({
   const shareButton = onShareScreen && (
     <button type="button" className={[styles.cb, styles.share].join(' ')} data-testid="share-button" onClick={onShareScreen}>
       <ScreenIcon /> <span className={styles.cbLabel}>{SHARE_SCREEN_LABEL}</span>
+    </button>
+  );
+
+  const stopButton = (
+    <button
+      type="button"
+      className={[styles.cb, styles.share].join(' ')}
+      data-on={sharing === 'on' ? 'true' : 'false'}
+      disabled={sharing === 'busy'}
+      data-testid="share-button"
+      title={sharingFrom}
+      aria-label={sharingFrom}
+      onClick={onStopSharing}
+    >
+      <ScreenIcon />{' '}
+      <span className={styles.cbLabel}>{sharing === 'on' ? STOP_SHARING_LABEL : SHARING_STARTING_LABEL}</span>
     </button>
   );
 
@@ -384,21 +415,11 @@ export function CallBar({
             <SwitchCameraIcon />
           </IconButton>
         )}
-        {sharing !== null ? (
-          <button
-            type="button"
-            className={[styles.cb, styles.share].join(' ')}
-            data-on={sharing === 'on' ? 'true' : 'false'}
-            disabled={sharing === 'busy'}
-            data-testid="share-button"
-            onClick={onStopSharing}
-          >
-            <ScreenIcon />{' '}
-            <span className={styles.cbLabel}>{sharing === 'on' ? STOP_SHARING_LABEL : SHARING_STARTING_LABEL}</span>
-          </button>
+        {sharing !== null && !shareSplit ? (
+          stopButton
         ) : shareSplit ? (
           <span className={styles.split} data-open={shown === 'share' ? 'true' : 'false'}>
-            {shareButton}
+            {sharing !== null ? stopButton : shareButton}
             <IconButton
               ref={shareCaretRef}
               label={MORE_SHARE_LABEL}
@@ -420,6 +441,18 @@ export function CallBar({
           </span>
         ) : (
           shareButton
+        )}
+        {/* A phone's way to who waits: the header's People is up there,
+            the bar is where the thumb is. Only while someone waits. */}
+        {narrow && waiting > 0 && onOpenPeople && (
+          <span className={askStyles.badged}>
+            <IconButton label={peopleWaitingLabel('People', waiting)} className={cb} data-testid="bar-people" onClick={onOpenPeople}>
+              <PeopleIcon />
+            </IconButton>
+            <span className={askStyles.badge} aria-hidden="true">
+              {waiting}
+            </span>
+          </span>
         )}
         {live && <DeafenToggle actions={actions} s={s} className={cb} />}
         {/* The way out, last and apart (docs/95 OD11). A phone's bar has no

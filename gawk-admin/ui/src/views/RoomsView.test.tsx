@@ -594,6 +594,20 @@ describe('room voice (R79, docs/80 D13, D14)', () => {
     expect(dy.queryByRole('button', { name: 'Voice and cameras…' })).toBeNull();
   });
 
+  // R97 (docs/100 §7): a room that asks is shown with how many wait; the
+  // portal never switches it.
+  it('shows which rooms ask before people join', async () => {
+    mount([
+      { ...STATIC, cameras: true, askToJoin: true, counts: { ...STATIC.counts, knocks: 2 } },
+      { ...DYNAMIC, cameras: true },
+    ]);
+    await screen.findByText('TuhisRoom');
+    const st = within(rowFor('TuhisRoom'));
+    expect(st.getByText('asks')).toBeTruthy();
+    expect(st.getByText(/2 waiting/)).toBeTruthy();
+    expect(within(rowFor('R7K3MX')).queryByText('asks')).toBeNull();
+  });
+
   it('creates a room with cameras only when the box is ticked', async () => {
     const session = mount([], (path, init) =>
       path === 'api/v1/rooms' && init.method === 'POST' ? json({ room: OPEN_KUBECTL }, 201) : json({}),

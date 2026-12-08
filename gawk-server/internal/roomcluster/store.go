@@ -112,6 +112,10 @@ type Options struct {
 	// ended, moved, turned cameras off or denied a participant. Optional;
 	// must not block.
 	OnRoomObserved func(r *rooms.Room, deleted bool)
+	// Occupied tells the lease renewal whether a room this pod holds has a
+	// participant and no due epoch advance, so it stamps
+	// status.lastOccupied (R97, docs/100 D26). Nil stamps nothing.
+	Occupied func(code string) bool
 
 	// Test seams. Zero values mean production defaults.
 	LeaseDuration   time.Duration
@@ -757,6 +761,10 @@ func (s *Store) Claim(ctx context.Context, code string, force bool) (int64, erro
 		}
 		gen := home.Generation + 1
 		now := metav1.NewTime(s.now())
+		// A static room's open period ends in this same write when it is
+		// due (docs/100 D26): read against the lease as it was before this
+		// claim, since the adopting pod starts with nobody in the room.
+		s.advanceOnClaim(r)
 		r.Status.Lease = &rooms.Lease{Holder: s.opts.PodName, Addr: s.opts.AdvertiseAddr, Generation: gen, RenewedAt: &now}
 		r.Status.Key = s.opts.Obfuscate(norm)
 		if r.Status.CreatedAt == nil {
@@ -778,6 +786,128 @@ func (s *Store) Claim(ctx context.Context, code string, force bool) (int64, erro
 		return gen, nil
 	}
 	return 0, fmt.Errorf("roomcluster: claim retries exhausted for room: %w", apiError{lastErr})
+}
+
+// advanceOnClaim advances a static camera room's pass epoch in the claim's
+// own write when its open period has ended: lastOccupied, or the pre-claim
+// lease's renewedAt when it was never set, older than the empty grace plus
+// the lease duration. Claim writes lastOccupied only here, as the start of
+// the new period.
+func (s *Store) advanceOnClaim(r *rooms.Room) {
+	if r.Spec.Kind != rooms.KindStatic || !r.Spec.Cameras {
+		return
+	}
+	var last *metav1.Time
+	if r.Status.LastOccupied != nil {
+		last = r.Status.LastOccupied
+	} else if l := r.Status.Lease; l != nil {
+		last = l.RenewedAt
+	}
+	if last != nil && s.now().Sub(last.Time) <= s.opts.EmptyGrace+s.opts.LeaseDuration {
+		return
+	}
+	advanceStatus(&r.Status, s.now())
+}
+
+// advanceStatus is the open period's end, as one status change: a new
+// epoch, and the revocations and the keeper's override of the old one gone.
+func advanceStatus(st *rooms.RoomStatus, now time.Time) {
+	st.PassEpoch++
+	// The new period starts now (see roomsrv's applyAdvanceLocked): a home
+	// that adopts or advances must not find it due again at once.
+	stamp := metav1.NewTime(now)
+	st.LastOccupied = &stamp
+	st.PassesRevoked = nil
+	st.AskToJoin = nil
+}
+
+// SetOverride is roomsrv.AskStore: write status.askToJoin (R97).
+func (s *Store) SetOverride(ctx context.Context, code string, o *rooms.AskToJoinOverride) error {
+	return s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+		if o == nil {
+			st.AskToJoin = nil
+			return
+		}
+		c := *o
+		st.AskToJoin = &c
+	})
+}
+
+// errRevokedFull refuses a removal the revocation list cannot hold.
+var errRevokedFull = errors.New("roomcluster: passesRevoked is full")
+
+// Revoke is roomsrv.AskStore: add a pass ID to status.passesRevoked for
+// epoch (R97, docs/100 D13). A revocation for an epoch that has already
+// ended is moot and succeeds.
+func (s *Store) Revoke(ctx context.Context, code string, epoch uint32, passID uint32) error {
+	var full bool
+	err := s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+		full = false
+		if st.PassEpoch != epoch {
+			return
+		}
+		for _, id := range st.PassesRevoked {
+			if id == passID {
+				return
+			}
+		}
+		if len(st.PassesRevoked) >= rooms.MaxPassesRevoked {
+			full = true
+			return
+		}
+		st.PassesRevoked = append(st.PassesRevoked, passID)
+	})
+	if err == nil && full {
+		return errRevokedFull
+	}
+	return err
+}
+
+// Advance is roomsrv.AskStore: end the open period from `from` when due
+// holds on the fresh CR (R97, docs/100 D26). patchStatus re-runs the check
+// on every attempt, against the lastOccupied it just read.
+func (s *Store) Advance(ctx context.Context, code string, from uint32, due func(*time.Time) bool) (uint32, bool, error) {
+	var (
+		epoch    uint32
+		advanced bool
+	)
+	err := s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+		epoch, advanced = st.PassEpoch, false
+		if st.PassEpoch != from {
+			// Already advanced (by a claim, or an earlier attempt that
+			// landed): nothing to do, and the epoch is what it is.
+			return
+		}
+		var last *time.Time
+		if st.LastOccupied != nil {
+			t := st.LastOccupied.Time
+			last = &t
+		}
+		if !due(last) {
+			return
+		}
+		advanceStatus(st, s.now())
+		epoch, advanced = st.PassEpoch, true
+	})
+	if err != nil {
+		return from, false, err
+	}
+	return epoch, advanced, nil
+}
+
+// Occupied is roomsrv.AskStore: the join that filled an empty room stamps
+// status.lastOccupied now (R97, docs/100 D26). Best effort: the next lease
+// renewal stamps it too.
+func (s *Store) Occupied(code string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+		now := metav1.NewTime(s.now())
+		st.LastOccupied = &now
+	})
+	if err != nil && !errors.Is(err, errLost) && !errors.Is(err, ErrNotFound) {
+		s.opts.Log.Warn("room lastOccupied write failed", "room_key", s.opts.Obfuscate(code), "err", err)
+	}
 }
 
 // Adopt takes the room over (docs/44 §4.5 "Adoption"): claim the lease
@@ -833,6 +963,9 @@ func (s *Store) adopt(ctx context.Context, code string, voiceOnly bool) error {
 		// registry ignores them on a plain refresh of a room it holds.
 		def.Attachments = append([]rooms.Attachment(nil), r.Status.Attachments...)
 		def.VoiceOnly = voiceOnly
+		// The admission state as the claim left it: it may have advanced the
+		// pass epoch (docs/100 D26).
+		def.Ask = roomsrv.AskStateFromCR(r)
 		if err := s.opts.Registry.UpsertStatic(def); err != nil {
 			s.stopRenew(norm)
 			return err
@@ -848,7 +981,7 @@ func (s *Store) adopt(ctx context.Context, code string, voiceOnly bool) error {
 func (s *Store) staticDef(ctx context.Context, r *rooms.Room) (roomsrv.StaticRoom, error) {
 	def := roomsrv.StaticRoom{Code: r.Name, DisplayCode: r.Spec.DisplayCode, DisplayName: r.Spec.DisplayName,
 		MaxBroadcasts: r.Spec.MaxBroadcasts, MaxParticipants: r.Spec.MaxParticipants, Pop: r.Spec.Pop,
-		Mumble: r.Spec.Integrations.Mumble, Cameras: r.Spec.Cameras}
+		Mumble: r.Spec.Integrations.Mumble, Cameras: r.Spec.Cameras, Ask: roomsrv.AskStateFromCR(r)}
 	if r.Spec.Kind == rooms.KindDynamic || r.Spec.AttachSecretRef == nil {
 		return def, nil
 	}
@@ -956,6 +1089,11 @@ func (s *Store) renewOnce(ctx context.Context, code string, h *heldLease) error 
 	}
 	now := metav1.NewTime(s.now())
 	r.Status.Lease.RenewedAt = &now
+	// The open period's heartbeat rides the renewal (docs/100 D26): one
+	// write, and a renewal that failed heals at the next one.
+	if s.opts.Occupied != nil && s.opts.Occupied(code) {
+		r.Status.LastOccupied = &now
+	}
 	if _, err := s.updateStatus(opCtx, r); err != nil {
 		return unavailable(err)
 	}

@@ -614,6 +614,45 @@ impl WtPeekConn {
     }
 }
 
+/// R97's knock session (docs/100 §5.3), for the iOS app (AJ8): the same
+/// shape as a peek, the server's one uni stream of `RoomKnock` records, so
+/// it is a [`WtPeekConn`]. Statuses surface as for [`dial`]: 409 when the
+/// room does not ask, 403 a refused address, 400 an empty name, 404 an
+/// unknown code or a relay built before R97. Closing it is Cancel.
+pub async fn dial_knock_pinned(
+    url: &str,
+    origin: &str,
+    insecure: bool,
+    pins: &[CertHash],
+) -> Result<WtPeekConn, StartError> {
+    let trust = Trust::new(insecure, pins);
+    let (endpoint, conn) = connect(url, origin, trust, "knock", Congestion::Cubic).await?;
+    Ok(WtPeekConn {
+        _endpoint: endpoint,
+        conn,
+        recv: tokio::sync::Mutex::new(None),
+    })
+}
+
+/// The transport-backed [`crate::knock::KnockDialer`].
+pub struct WtKnockDialer {
+    pub origin: String,
+    pub insecure: bool,
+    /// The server's pinned certificate hashes; empty trusts the system
+    /// store ([`dial_pinned`]).
+    pub pins: Vec<CertHash>,
+}
+
+impl crate::knock::KnockDialer for WtKnockDialer {
+    fn dial(&self, url: &str) -> BoxFuture<'_, Result<Box<dyn crate::peek::PeekConn>, StartError>> {
+        let url = url.to_owned();
+        Box::pin(async move {
+            let conn = dial_knock_pinned(&url, &self.origin, self.insecure, &self.pins).await?;
+            Ok(Box::new(conn) as Box<dyn crate::peek::PeekConn>)
+        })
+    }
+}
+
 /// The transport-backed [`RoomDialer`]: the seam's production side.
 pub struct WtRoomDialer {
     pub origin: String,

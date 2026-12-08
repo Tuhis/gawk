@@ -185,6 +185,14 @@ type RoomSpec struct {
 	// static room an operator may change it, and the home pod applies the
 	// change at once.
 	Cameras bool `json:"cameras,omitempty"`
+	// AskToJoin says the room asks before people join (R97, docs/100 D1,
+	// D26): the link alone no longer lets anyone in, someone inside lets
+	// them in. Only in a room with cameras; ignored without. A call gets it
+	// from `?ask=1` at creation. On a static room the operator sets it; its
+	// keepers (whoever joined with the attach secret) may override it
+	// mid-call (status.askToJoin) until the room's open period ends, and an
+	// operator edit of this field clears their override at once.
+	AskToJoin bool `json:"askToJoin,omitempty"`
 }
 
 // ScreeningExempt is the one non-empty RoomSpec.Screening value.
@@ -303,6 +311,54 @@ type RoomStatus struct {
 	// Until has passed. A camera never appears here, only who may no longer
 	// watch one.
 	CameraDenied []CameraDenial `json:"cameraDenied,omitempty"`
+	// AskToJoin is a keeper's mid-call override of spec.askToJoin (R97,
+	// docs/100 D26), written by the home pod on SetAskToJoin. It holds
+	// while Spec matches spec.askToJoin: an operator edit of the spec
+	// field voids it. A static room's epoch advance clears it.
+	AskToJoin *AskToJoinOverride `json:"askToJoin,omitempty"`
+	// PassEpoch is the room's open period (docs/100 D26): every pass is
+	// bound to it, and the home pod increments it when the room has been
+	// empty for longer than the empty grace plus the lease duration. A
+	// call never advances it (0 for a call's life).
+	PassEpoch uint32 `json:"passEpoch,omitempty"`
+	// LastOccupied is the home pod's heartbeat (docs/100 D26): written in
+	// every lease renewal while the room has a participant, and by the join
+	// that fills an empty room. When it is older than the empty grace plus
+	// the lease duration and the room is empty, the epoch is due to
+	// advance. An advance stamps it too (the new period starts then); Claim
+	// writes it only for an advance it makes.
+	LastOccupied *metav1.Time `json:"lastOccupied,omitempty"`
+	// PassesRevoked lists the pass IDs a keeper removed from the room in
+	// the current epoch (docs/100 D13): every pod refuses them. Cleared
+	// when the epoch advances. A pass is a credential: only its ID is
+	// here, never the pass.
+	PassesRevoked []uint32 `json:"passesRevoked,omitempty"`
+}
+
+// AskToJoinOverride is RoomStatus.AskToJoin.
+type AskToJoinOverride struct {
+	// On is the keeper's setting.
+	On bool `json:"on"`
+	// Spec is spec.askToJoin as it was when the keeper set On; the override
+	// is void once the spec field differs (an operator edit wins).
+	Spec bool `json:"spec"`
+}
+
+// MaxPassesRevoked bounds RoomStatus.PassesRevoked (the CRD's maxItems): a
+// removal that would exceed it is refused rather than forgetting an
+// earlier one.
+const MaxPassesRevoked = 256
+
+// AskToJoinOn reports whether a room asks: its cameras are on and its
+// spec, or a keeper's override still valid against it, says so.
+func (r *Room) AskToJoinOn() bool {
+	if r == nil || !r.Spec.Cameras {
+		return false
+	}
+	if o := r.Status.AskToJoin; o != nil && o.Spec == r.Spec.AskToJoin {
+		return o.On
+	}
+	return r.Spec.AskToJoin
 }
 
 // CameraDenial is one RoomStatus.CameraDenied entry. It is keyed by the home
@@ -373,6 +429,9 @@ type FileRoom struct {
 	// Cameras gives the room cameras (R89, docs/93 D25), the CR's
 	// spec.cameras. Inert on a relay without -room-cameras.
 	Cameras bool `json:"cameras,omitempty"`
+	// AskToJoin makes the room ask before people join (R97, docs/100
+	// D26), the CR's spec.askToJoin. Ignored without cameras.
+	AskToJoin bool `json:"askToJoin,omitempty"`
 }
 
 // --- deepcopy ---------------------------------------------------------
@@ -447,6 +506,16 @@ func (in *RoomStatus) DeepCopyInto(out *RoomStatus) {
 			out.CameraDenied[i] = in.CameraDenied[i]
 			out.CameraDenied[i].Until = *in.CameraDenied[i].Until.DeepCopy()
 		}
+	}
+	if in.AskToJoin != nil {
+		o := *in.AskToJoin
+		out.AskToJoin = &o
+	}
+	if in.LastOccupied != nil {
+		out.LastOccupied = in.LastOccupied.DeepCopy()
+	}
+	if in.PassesRevoked != nil {
+		out.PassesRevoked = append([]uint32(nil), in.PassesRevoked...)
 	}
 }
 

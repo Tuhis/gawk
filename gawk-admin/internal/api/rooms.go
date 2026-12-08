@@ -161,6 +161,11 @@ type roomJSON struct {
 	// created with cameras, absent otherwise. Like Screening and Mumble it
 	// reports what the CR says; a relay without -room-cameras ignores it.
 	Cameras bool `json:"cameras,omitempty"`
+	// AskToJoin is true while the room asks before people join (R97,
+	// docs/100 D1, D26): from the CR's spec and a keeper's override still
+	// valid against it, or, on a live row, what the home pod applies. The
+	// portal shows it and never switches it (docs/100 §7).
+	AskToJoin bool `json:"askToJoin,omitempty"`
 }
 
 type roomLinksJSON struct {
@@ -177,6 +182,9 @@ type roomCountsJSON struct {
 	Streaming   int `json:"streaming"`
 	Watching    int `json:"watching"`
 	Attachments int `json:"attachments"`
+	// Knocks counts the people waiting to be let into a room that asks
+	// (R97); 0 when the room is not live. Never who they are.
+	Knocks int `json:"knocks,omitempty"`
 }
 
 // roomAttachmentJSON is one attached broadcast. Live and Viewers are absent
@@ -232,6 +240,7 @@ func renderRoom(obj kube.RoomObject) roomJSON {
 		Managed:         obj.Managed,
 		Screening:       r.Spec.Screening,
 		Cameras:         r.Spec.Cameras,
+		AskToJoin:       r.AskToJoinOn(),
 	}
 	if m := r.Spec.Integrations.Mumble; m != nil {
 		cp := *m

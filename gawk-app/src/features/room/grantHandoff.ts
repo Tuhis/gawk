@@ -14,9 +14,15 @@
 // broadcasters and the web broadcaster's link field both produce it):
 //   c:<hex32>   a creator token (dynamic rooms)       — also accepted bare
 //   a:<secret>  a static room's attach secret
+//   p:<hex32>   R97 (docs/100 D4): an Ask to join pass, the room's answer to
+//               a Let in (or its RoomEvent Pass). Stashed by the app itself;
+//               a credential like the others, never logged.
 import { hashWithoutGrant, type Route } from '../../routing';
 
-export type RoomGrant = { kind: 'creator'; tokenHex: string } | { kind: 'attach'; secret: string };
+export type RoomGrant =
+  | { kind: 'creator'; tokenHex: string }
+  | { kind: 'attach'; secret: string }
+  | { kind: 'pass'; passHex: string };
 
 const STORAGE_PREFIX = 'gawk:room-grant:';
 
@@ -35,11 +41,16 @@ export function parseGrant(raw: string): RoomGrant | null {
     const secret = v.slice(2);
     return secret === '' ? null : { kind: 'attach', secret };
   }
+  if (v.startsWith('p:') || v.startsWith('p.')) {
+    const hex = v.slice(2);
+    return HEX32.test(hex) ? { kind: 'pass', passHex: hex.toLowerCase() } : null;
+  }
   const hex = v.startsWith('c:') || v.startsWith('c.') ? v.slice(2) : v;
   return HEX32.test(hex) ? { kind: 'creator', tokenHex: hex.toLowerCase() } : null;
 }
 
 export function formatGrant(grant: RoomGrant): string {
+  if (grant.kind === 'pass') return `p:${grant.passHex}`;
   return grant.kind === 'creator' ? `c:${grant.tokenHex}` : `a:${grant.secret}`;
 }
 
@@ -62,10 +73,22 @@ export function readGrant(code: string): RoomGrant | null {
     if (parsed.kind === 'attach' && typeof parsed.secret === 'string' && parsed.secret !== '') {
       return { kind: 'attach', secret: parsed.secret };
     }
+    if (parsed.kind === 'pass' && typeof parsed.passHex === 'string' && HEX32.test(parsed.passHex)) {
+      return { kind: 'pass', passHex: parsed.passHex };
+    }
     return null;
   } catch {
     return null;
   }
+}
+
+// R97 (docs/100 §5.5): a pass the room handed this tab (a Let in, or the
+// Pass event every participant of a room that asks gets). It never replaces
+// a creator token or an attach secret, each already a pass and more.
+export function stashPass(code: string, passHex: string): void {
+  const held = readGrant(code);
+  if (held !== null && held.kind !== 'pass') return;
+  stashGrant(code, { kind: 'pass', passHex: passHex.toLowerCase() });
 }
 
 export function clearGrant(code: string): void {

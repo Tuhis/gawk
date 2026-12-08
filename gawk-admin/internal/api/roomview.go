@@ -144,7 +144,10 @@ func (a *API) applyLive(row *roomJSON, l relayscan.RoomAggregate, detail bool) {
 	if row.Key == "" {
 		row.Key = l.Key
 	}
-	row.Counts = roomCountsJSON{Participants: len(l.Participants), Attachments: len(l.Attachments)}
+	row.Counts = roomCountsJSON{Participants: len(l.Participants), Attachments: len(l.Attachments), Knocks: l.Knocks}
+	// The home pod's answer is the setting as it applies right now (a
+	// rooms-file room has no CR at all).
+	row.AskToJoin = l.AskToJoin
 	for _, p := range l.Participants {
 		if p.Streaming {
 			row.Counts.Streaming++

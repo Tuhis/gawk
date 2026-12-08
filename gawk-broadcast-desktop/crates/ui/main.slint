@@ -46,6 +46,15 @@ export struct AudioAppRow {
     streams: int,
 }
 
+// One row of a call share's "Whose audio?" (R97, docs/100 D25): built by the
+// shell (`sound::rows`), so every platform shows the same rows.
+export struct SoundRow {
+    title: string,
+    sub: string,
+    // The sub line is Everything's warning.
+    warn: bool,
+}
+
 export struct StatRow {
     label: string,
     value: string,
@@ -101,6 +110,10 @@ struct LiveView {
     sharing-can-change: bool,
     audio-line: string,
     audio-level: float,
+    // R97 (docs/100 D25): a call share's Sound row warns when the call goes
+    // back out, and can be changed while live.
+    audio-warn: string,
+    sound-can-change: bool,
     quality-title: string,
     quality-detail: string,
     upload-title: string,
@@ -1940,6 +1953,7 @@ component LiveSide inherits VerticalLayout {
     callback open-link(string);
     callback change-source();
     callback change-quality();
+    callback change-sound();
     callback open-room-sheet();
     callback room-key-submit();
     callback open-details();
@@ -2010,9 +2024,17 @@ component LiveSide inherits VerticalLayout {
             }
             RowText {
                 title: root.v.audio-line != "" ? root.v.audio-line : "Sound";
+                sub: root.v.audio-warn;
+                sub-color: T.warn-text;
             }
             Meter {
                 level: root.v.paused ? 0 : root.v.audio-level;
+            }
+            if root.v.sound-can-change: RowLink {
+                text: "Change";
+                clicked => {
+                    root.change-sound();
+                }
             }
         }
         Row {
@@ -2322,6 +2344,18 @@ export component MainWindow inherits Window {
     in-out property <int> audio-choice: -1;
     in-out property <bool> show-audio-sheet: false;
 
+    // ----- a call share's sound (R97, docs/100 D25) -----
+    // Opened from a call's "Share from the desktop app" link (share=). The
+    // shell draws the Sound row and the "Whose audio?" rows on every
+    // platform; an ordinary broadcast leaves all of this empty.
+    in property <bool> call-share: false;
+    in property <[SoundRow]> sound-rows: [];
+    in property <int> sound-selected: -1;
+    in property <string> call-sound-line: "";
+    in property <bool> call-sound-warn: false;
+    // Windows: "Firefox is still heard: only one browser can be left out."
+    in property <string> sound-note: "";
+
     // The code face. Consolas is a Windows font; macOS sets Menlo.
     in property <string> mono-font: "Consolas";
 
@@ -2459,7 +2493,8 @@ export component MainWindow inherits Window {
     property <bool> next-is-window: root.has-window || (root.has-pick && root.share-window);
     // The Ready page's Sound line. It names the shared app, never "this
     // app", which reads as gawk itself (owner, 2026-12-07). Out for tests.
-    out property <string> sound-line: root.system-picker
+    out property <string> sound-line: root.call-share && root.call-sound-line != "" ? root.call-sound-line
+        : root.system-picker
         ? (root.share-mode-label != "" ? root.share-mode-label : "A window shares its app's sound. A display shares everything.")
         : root.picker-tab == 0
             ? (root.has-window && root.windows[root.selected-window].app != ""
@@ -2484,6 +2519,8 @@ export component MainWindow inherits Window {
         sharing-can-change: root.can-change-source && !(root.busy && !root.live && !root.paused),
         audio-line: root.paused ? "Sound" : root.audio-line,
         audio-level: root.audio-level,
+        audio-warn: root.call-share && root.call-sound-warn && !root.paused ? "Includes the call: people will hear themselves twice" : "",
+        sound-can-change: root.call-share && root.live && !root.paused && root.sound-rows.length > 0,
         quality-title: root.paused || root.live-quality == "" ? root.quality-title : root.live-quality,
         quality-detail: root.paused || root.live-quality == "" ? root.quality-detail : root.live-quality-detail,
         upload-title: root.paused ? "Paused" : root.resuming ? "Reconnecting" : !root.live ? "Starting" : root.connection-ok ? "Upload steady" : "Upload is struggling",
@@ -2632,6 +2669,8 @@ export component MainWindow inherits Window {
     callback switch-to-system-audio();
     callback network-notice-help();
     callback audio-choice-changed();
+    // R97 (docs/100 D25): a row of the call share's sheet, by index.
+    callback sound-row-chosen(int);
     callback room-input-edited();
     callback room-join();
     callback room-create();
@@ -3125,8 +3164,9 @@ export component MainWindow inherits Window {
                                     RowText {
                                         title: "Sound";
                                         sub: root.sound-line;
+                                        sub-color: root.call-share && root.call-sound-warn ? T.warn-text : T.muted;
                                     }
-                                    if root.whose-audio: RowLink {
+                                    if (root.whose-audio && !root.call-share) || (root.call-share && root.sound-rows.length > 0): RowLink {
                                         text: "Change";
                                         clicked => {
                                             root.show-audio-sheet = true;
@@ -3470,6 +3510,9 @@ export component MainWindow inherits Window {
                                     change-quality => {
                                         root.page = 4;
                                     }
+                                    change-sound => {
+                                        root.show-audio-sheet = true;
+                                    }
                                     open-room-sheet => {
                                         root.show-room-sheet = true;
                                     }
@@ -3526,6 +3569,9 @@ export component MainWindow inherits Window {
                             }
                             change-quality => {
                                 root.page = 4;
+                            }
+                            change-sound => {
+                                root.show-audio-sheet = true;
                             }
                             open-room-sheet => {
                                 root.show-room-sheet = true;
@@ -4498,7 +4544,7 @@ export component MainWindow inherits Window {
 
     // Whose audio? (Linux, docs/58 D9, docs/39 D5): the applications
     // playing sound now, live, plus the two fixed rows.
-    if root.show-audio-sheet: Sheet {
+    if root.show-audio-sheet && !root.call-share: Sheet {
         title: "Whose audio?";
         subtitle: "Your desktop's picker doesn't say whose window you chose, so pick whose sound viewers hear.";
         sheet-height: 520px;
@@ -4566,6 +4612,48 @@ export component MainWindow inherits Window {
         }
         Text {
             text: "Apps appear here when they play sound — start the game's audio first if the list looks empty.";
+            color: T.muted;
+            font-size: 12.5px;
+            wrap: word-wrap;
+        }
+    }
+
+    // Whose audio? in a call share (R97, docs/100 D25), on every platform:
+    // the shell's rows. On the ready screen it picks what Start sends; live,
+    // it switches only the sound.
+    if root.show-audio-sheet && root.call-share: Sheet {
+        title: "Whose audio?";
+        subtitle: "You're sharing into a call. The browser plays the call, so it's left out unless you choose Everything.";
+        sheet-height: 520px;
+        close => {
+            root.show-audio-sheet = false;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            min-height: 160px;
+            List {
+                for row[i] in root.sound-rows: Row {
+                    first: i == 0;
+                    clickable: true;
+                    tinted: root.sound-selected == i;
+                    clicked => {
+                        root.sound-row-chosen(i);
+                        root.show-audio-sheet = false;
+                    }
+                    RowIco {
+                        icon: Icons.speaker;
+                        accent: root.sound-selected == i;
+                    }
+                    RowText {
+                        title: row.title;
+                        sub: row.sub;
+                        sub-color: row.warn ? T.warn-text : T.muted;
+                    }
+                }
+            }
+        }
+        if root.sound-note != "": Text {
+            text: root.sound-note;
             color: T.muted;
             font-size: 12.5px;
             wrap: word-wrap;

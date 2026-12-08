@@ -78,6 +78,8 @@ export interface RoomCounts {
   streaming: number;
   watching: number;
   attachments: number;
+  /** R97 (docs/100): people waiting to be let into a room that asks. */
+  knocks?: number;
 }
 
 /**
@@ -128,6 +130,11 @@ export interface Room {
    * does not run with room cameras enabled ignores it.
    */
   cameras?: boolean;
+  /**
+   * R97 (docs/100 D1, D26): the room asks before people join. Shown, never
+   * switched here: the operator edits the CR's `spec.askToJoin` (docs/100 §7).
+   */
+  askToJoin?: boolean;
 }
 
 /**

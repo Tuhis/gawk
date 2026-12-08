@@ -11,6 +11,11 @@
 //
 // The decision is taken on the peek's own event, once: after the lobby is
 // up, a lost peek only takes the "who is here" line away.
+//
+// R97 (docs/100 §5.2, §5.3): the peek asks with `?ask=1`, so a call that asks
+// says so. Its lobby has Ask to join, which turns the page into the knock
+// (KnockFlow); a Let in hands the pass to `onAdmitted`. Whether the call
+// asks follows the latest peek while the lobby is up.
 
 import { useCallback, useRef, useState } from 'react';
 import styles from './lobby.module.css';
@@ -20,7 +25,8 @@ import { HOME } from '../../../routing';
 import { saveNickname } from '../roomPrefs';
 import { CallLobby } from './CallLobby';
 import { BACK_TO_START_LABEL, CALL_OVER_CARD, LOBBY_LOOKING } from './lobbyCopy';
-import { isCall, lobbyHasVoice, useRoomPeek } from './useRoomPeek';
+import { isCall, lobbyHasVoice, peekAsks, useRoomPeek } from './useRoomPeek';
+import { KnockFlow } from './KnockFlow';
 
 interface Props {
   code: string;
@@ -29,13 +35,19 @@ interface Props {
   onDirect: () => void;
   // Join call: under this name, or as a guest (null).
   onJoin: (nickname: string | null) => void;
+  // R97: let in after asking, under this name, with this pass (hex).
+  onAdmitted?: (nickname: string, passHex: string) => void;
 }
 
-export function CallGate({ code, linkNickname = null, onDirect, onJoin }: Props) {
+export function CallGate({ code, linkNickname = null, onDirect, onJoin, onAdmitted }: Props) {
   // The lobby is up: the room was seen to be a call.
   const [lobby, setLobby] = useState(false);
   const lobbyRef = useRef(false);
   const [voice, setVoice] = useState(false);
+  // R97: the call asks (from the latest peek), and the name a knock is
+  // asking under while it does.
+  const [asks, setAsks] = useState(false);
+  const [knocking, setKnocking] = useState<string | null>(null);
   const decidedRef = useRef(false);
   const onDirectRef = useRef(onDirect);
   onDirectRef.current = onDirect;
@@ -50,6 +62,7 @@ export function CallGate({ code, linkNickname = null, onDirect, onJoin }: Props)
     onPeek: (peek) => {
       if (lobbyRef.current) {
         setVoice(lobbyHasVoice(peek));
+        setAsks(peekAsks(peek));
         return;
       }
       if (decidedRef.current) return;
@@ -60,12 +73,13 @@ export function CallGate({ code, linkNickname = null, onDirect, onJoin }: Props)
       decidedRef.current = true;
       lobbyRef.current = true;
       setVoice(lobbyHasVoice(peek));
+      setAsks(peekAsks(peek));
       setLobby(true);
     },
     onUnavailable: () => {
       if (!lobbyRef.current) direct();
     },
-  });
+  }, true);
 
   if (view.status === 'ended') {
     return (
@@ -83,9 +97,29 @@ export function CallGate({ code, linkNickname = null, onDirect, onJoin }: Props)
     );
   }
 
+  if (lobby && knocking !== null) {
+    return (
+      <KnockFlow
+        code={code}
+        nickname={knocking}
+        count={view.status === 'live' ? view.peek.count : null}
+        onCancel={() => setKnocking(null)}
+        onAdmitted={(passHex) => onAdmitted?.(knocking, passHex)}
+        // Refused before it began: most likely the room no longer asks
+        // (409), so join as before; a room that does ask refuses that too.
+        onUnavailable={() => onJoin(knocking)}
+      />
+    );
+  }
+
   if (lobby) {
     return (
       <CallLobby
+        asks={asks && onAdmitted !== undefined}
+        onAsk={(nickname) => {
+          saveNickname(nickname);
+          setKnocking(nickname);
+        }}
         code={code}
         peek={view.status === 'live' ? view.peek : null}
         voice={voice}

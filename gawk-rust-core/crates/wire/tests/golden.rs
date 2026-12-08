@@ -975,7 +975,7 @@ fn room_parsers_reject() {
     for (idx, val) in [
         (2, 2u8),  // protocol
         (3, 3),    // client kind
-        (4, 0x08), // reserved cap bit (0x04 is ROOM_CAP_CAMERA since R89)
+        (4, 0x10), // reserved cap bit (0x04 camera since R89, 0x08 ask since R97)
         (5, 0x20), // nick overrun
         (6, 0xff), // invalid UTF-8
     ] {
@@ -1003,7 +1003,7 @@ fn room_parsers_reject() {
     let state = from_hex(GOLDEN_ROOM_STATE_DYNAMIC);
     for (idx, val) in [
         (2, 0x08u8), // reserved state flag
-        (3, 0x08),   // reserved cap (0x04 is ROOM_CAP_CAMERA since R89)
+        (3, 0x10),   // reserved cap (0x04 camera since R89, 0x08 ask since R97)
         (17, 0x05),  // mis-frames the token length (neither 0 nor 16)
     ] {
         let mut bad = state.clone();
@@ -2902,8 +2902,9 @@ fn room_cap_camera_is_new_to_every_parser_before_r89() {
         let bytes = patch(&hello, 4, caps);
         assert_eq!(parse_room_hello(&bytes).unwrap().want_caps, caps);
     }
-    // The widening is one bit: 0x08 and above stay reserved in both.
-    for caps in [0x08, ROOM_CAP_CAMERA | 0x08, 0x10, 0x80] {
+    // The widening is one bit: 0x10 and above stay reserved in both (R97
+    // claims 0x08, see room_cap_ask_is_new_to_every_parser_before_r97).
+    for caps in [0x10, ROOM_CAP_CAMERA | 0x10, 0x80] {
         assert_eq!(
             parse_room_hello(&patch(&hello, 4, caps)),
             Err(WireError::BadRoomHello),
@@ -3628,11 +3629,14 @@ const GOLDEN_ROOM_PEEK_EMPTY: &str = concat!("0120", "00", "00", "0000", "00");
 const GOLDEN_ROOM_PEEK_TRUNCATED: &str = concat!("0120", "00", "04", "0102", "01", "02", "c384");
 // The room ended.
 const GOLDEN_ROOM_PEEK_ENDED: &str = concat!("0120", "01", "00", "0000", "00");
+// R97 (docs/100 D14): a call that asks, three people in it, no names.
+const GOLDEN_ROOM_PEEK_ASKS: &str = concat!("0120", "02", "06", "0003", "00");
 
 #[test]
 fn golden_room_peek() {
     assert_eq!(TYPE_ROOM_PEEK, 0x20);
     assert_eq!(ROOM_PEEK_FLAG_ENDED, 0x01);
+    assert_eq!(ROOM_PEEK_FLAG_ASKS, 0x02);
     assert_eq!(MAX_ROOM_PEEK_NAMES, 24);
     for (hex, peek) in [
         (
@@ -3661,6 +3665,15 @@ fn golden_room_peek() {
                 ..RoomPeek::default()
             },
         ),
+        (
+            GOLDEN_ROOM_PEEK_ASKS,
+            RoomPeek {
+                asks: true,
+                caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA,
+                count: 3,
+                ..RoomPeek::default()
+            },
+        ),
     ] {
         let mut got = Vec::new();
         append_room_peek(&mut got, &peek).unwrap();
@@ -3675,7 +3688,9 @@ fn room_peek_is_strict() {
     let too_many = format!("01200000001919{}", "0141".repeat(25));
     let long_nick = format!("012000000001{}{}", "0121", "41".repeat(33));
     for (name, hex) in [
-        ("a reserved flag bit", "01200200000000"),
+        ("a reserved flag bit", "01200400000000"),
+        ("asks with a name", "012002060001010141"),
+        ("ended and asks", "01200300000000"),
         ("the chat capability bit", "01200001000000"),
         ("an unknown capability bit", "01200008000000"),
         ("more names than people", "012000000000010141"),
@@ -3735,6 +3750,17 @@ fn room_peek_is_strict() {
             caps: ROOM_CAP_CAMERA,
             ..RoomPeek::default()
         },
+        RoomPeek {
+            asks: true,
+            count: 1,
+            names: vec!["a"],
+            ..RoomPeek::default()
+        },
+        RoomPeek {
+            asks: true,
+            ended: true,
+            ..RoomPeek::default()
+        },
     ] {
         let mut dst = vec![0xAA];
         assert_eq!(
@@ -3742,5 +3768,848 @@ fn room_peek_is_strict() {
             Err(WireError::BadRoomPeek)
         );
         assert_eq!(dst, vec![0xAA], "a refused RoomPeek wrote bytes");
+    }
+}
+
+// --- R97 Ask to join and the desktop share (docs/100 §5.3, §5.4, §5.11) -----
+//
+// Golden vectors restated by hand, byte-identical to
+// gawk-server/wire/ask_test.go and gawk-app's wire.test.ts; the
+// field-by-field breakdowns live in the Go file's comments. Never generated
+// from code: if they change, the wire format changed. No native app asks,
+// knocks or shares to a companion yet: this crate carries the vectors and the
+// parsing because every mirror carries every message.
+
+// RoomHello asking for voice, cameras and Ask to join: wantCaps 0x0e.
+const GOLDEN_ROOM_HELLO_ASK: &str = "011301010e057475686973";
+// RoomEvent KnockQueue at seq 7: Mikko (knock 3, 12 s) and Sanna (knock 5,
+// declined before, 125 s).
+const GOLDEN_KNOCK_QUEUE: &str = concat!(
+    "0115",
+    "00000007",
+    "80",
+    "02",
+    "0003",
+    "00",
+    "000c",
+    "054d696b6b6f",
+    "0005",
+    "01",
+    "007d",
+    "0553616e6e61"
+);
+const GOLDEN_KNOCK_QUEUE_EMPTY: &str = concat!("0115", "00000007", "80", "00");
+// RoomEvent KnockAnswered at seq 7: knock 3 let in by participant 2.
+const GOLDEN_KNOCK_ANSWERED: &str = concat!("0115", "00000007", "81", "0003", "01", "0002");
+// RoomEvent AskToJoin at seq 7: on, and you are a keeper.
+const GOLDEN_ASK_TO_JOIN: &str = concat!("0115", "00000007", "82", "03");
+// RoomEvent Pass at seq 7: pass d0..df.
+const GOLDEN_PASS_EVENT: &str = concat!(
+    "0115",
+    "00000007",
+    "83",
+    "10",
+    "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+);
+// RoomEvent Removed at seq 7.
+const GOLDEN_REMOVED: &str = concat!("0115", "00000007", "84");
+// RoomEvent ShareHandoff at seq 7: ticket aabbcc, claim key e0..ef.
+const GOLDEN_SHARE_HANDOFF: &str = concat!(
+    "0115",
+    "00000007",
+    "90",
+    "03",
+    "aabbcc",
+    "e0e1e2e3e4e5e6e7e8e9eaebecedeeef"
+);
+// RoomEvent CompanionKey at seq 7: key f0..ff.
+const GOLDEN_COMPANION_KEY: &str =
+    concat!("0115", "00000007", "91", "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+// RoomEvent ShareEnded at seq 7: shared from the browser (1).
+const GOLDEN_SHARE_ENDED: &str = concat!("0115", "00000007", "92", "01");
+// RoomCommands.
+const GOLDEN_ADMIT: &str = concat!("0116", "80", "0003");
+const GOLDEN_ADMIT_ALL: &str = concat!("0116", "80", "0000");
+const GOLDEN_DECLINE: &str = concat!("0116", "81", "0005");
+const GOLDEN_SET_ASK_TO_JOIN: &str = concat!("0116", "82", "01");
+const GOLDEN_REMOVE: &str = concat!("0116", "83", "0004");
+const GOLDEN_SHARE_CMD: &str = concat!("0116", "90");
+const GOLDEN_CLAIM_SHARE: &str = concat!("0116", "91", "e0e1e2e3e4e5e6e7e8e9eaebecedeeef");
+// RoomKnock records.
+const GOLDEN_KNOCK_WAITING: &str = concat!("0121", "00", "01");
+const GOLDEN_KNOCK_ADMITTED: &str =
+    concat!("0121", "01", "01", "10", "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf");
+const GOLDEN_KNOCK_DECLINED: &str = concat!("0121", "02", "01", "001e");
+const GOLDEN_KNOCK_BARRED: &str = concat!("0121", "02", "00", "0000");
+const GOLDEN_KNOCK_EXPIRED: &str = concat!("0121", "03", "00");
+const GOLDEN_KNOCK_ENDED: &str = concat!("0121", "04", "00");
+const GOLDEN_KNOCK_REFUSED: &str = concat!("0121", "05", "00");
+
+// The capability mask of every parser released before R97: 0x08 is outside
+// it (docs/100 D11), as 0x04 was outside ROOM_CAP_MASK_BEFORE_R89.
+const ROOM_CAP_MASK_BEFORE_R97: u8 = ROOM_CAP_CHAT | ROOM_CAP_VOICE | ROOM_CAP_CAMERA;
+
+const GOLDEN_PASS: [u8; 16] = [
+    0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf,
+];
+const GOLDEN_CLAIM_KEY: [u8; 16] = [
+    0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef,
+];
+const GOLDEN_COMPANION: [u8; 16] = [
+    0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
+];
+
+#[test]
+fn r97_ask_allocations_are_pinned() {
+    assert_eq!(ROOM_CAP_ASK, 0x08);
+    assert_eq!(TYPE_ROOM_KNOCK, 0x21);
+    assert_eq!(TYPE_ROOM_KNOCK, TYPE_ROOM_PEEK + 1);
+    assert_eq!(ROOM_EVENT_KNOCK_QUEUE, 0x80);
+    assert_eq!(ROOM_EVENT_KNOCK_ANSWERED, 0x81);
+    assert_eq!(ROOM_EVENT_ASK_TO_JOIN, 0x82);
+    assert_eq!(ROOM_EVENT_PASS, 0x83);
+    assert_eq!(ROOM_EVENT_REMOVED, 0x84);
+    assert_eq!(ROOM_COMMAND_ADMIT, 0x80);
+    assert_eq!(ROOM_COMMAND_DECLINE, 0x81);
+    assert_eq!(ROOM_COMMAND_SET_ASK_TO_JOIN, 0x82);
+    assert_eq!(ROOM_COMMAND_REMOVE, 0x83);
+    assert_eq!(ROOM_EVENT_SHARE_HANDOFF, 0x90);
+    assert_eq!(ROOM_EVENT_COMPANION_KEY, 0x91);
+    assert_eq!(ROOM_EVENT_SHARE_ENDED, 0x92);
+    assert_eq!(ROOM_COMMAND_SHARE_HANDOFF, 0x90);
+    assert_eq!(ROOM_COMMAND_CLAIM_SHARE, 0x91);
+    assert_eq!(ROOM_REJECT_GONE, 8);
+    assert_eq!(ROOM_DETACH_REASON_REMOVED, 4);
+    assert_eq!(CLOSE_CODE_ROOM_REMOVED, 4021);
+    assert_eq!(CLOSE_CODE_ROOM_SHARE_ENDED, 4022);
+    // Room codes, not viewer codes: a subscribe session never sees them.
+    assert!(!terminal_for_viewer(CLOSE_CODE_ROOM_REMOVED));
+    assert!(!terminal_for_viewer(CLOSE_CODE_ROOM_SHARE_ENDED));
+    assert_eq!(ROOM_PASS_SIZE, 16);
+    assert_eq!(MAX_ROOM_KNOCKS, 32);
+    assert_eq!(MAX_SHARE_TICKET_LEN, 255);
+    assert_eq!(SHARE_CLAIM_KEY_SIZE, 16);
+    assert_eq!(COMPANION_KEY_SIZE, 16);
+    assert_eq!(MAX_ROOM_KNOCK_SIZE, 21);
+    assert_eq!(ROOM_ASK_FLAG_ON, 0x01);
+    assert_eq!(ROOM_ASK_FLAG_KEEPER, 0x02);
+    assert_eq!(ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE, 0x01);
+    assert_eq!(
+        [
+            ROOM_KNOCK_OUTCOME_LET_IN,
+            ROOM_KNOCK_OUTCOME_DECLINED,
+            ROOM_KNOCK_OUTCOME_CANCELLED,
+            ROOM_KNOCK_OUTCOME_EXPIRED
+        ],
+        [1, 2, 3, 4]
+    );
+    assert_eq!(
+        [
+            ROOM_SHARE_ENDED_BROWSER,
+            ROOM_SHARE_ENDED_STOPPED,
+            ROOM_SHARE_ENDED_LEFT,
+            ROOM_SHARE_ENDED_REMOVED,
+            ROOM_SHARE_ENDED_REPLACED,
+            ROOM_SHARE_ENDED_TO_DESKTOP
+        ],
+        [1, 2, 3, 4, 5, 6]
+    );
+    assert_eq!(
+        [
+            ROOM_KNOCK_WAITING,
+            ROOM_KNOCK_ADMITTED,
+            ROOM_KNOCK_DECLINED,
+            ROOM_KNOCK_EXPIRED,
+            ROOM_KNOCK_ENDED,
+            ROOM_KNOCK_REFUSED
+        ],
+        [0, 1, 2, 3, 4, 5]
+    );
+    assert_eq!(ROOM_KNOCK_FLAG_ANSWERABLE, 0x01);
+}
+
+fn golden_ask_events() -> Vec<(&'static str, &'static str, RoomEvent<'static>)> {
+    let ev = |kind| RoomEvent {
+        seq: 7,
+        kind,
+        ..RoomEvent::default()
+    };
+    vec![
+        (
+            "queue",
+            GOLDEN_KNOCK_QUEUE,
+            RoomEvent {
+                knocks: vec![
+                    RoomKnockEntry {
+                        knock_id: 3,
+                        flags: 0,
+                        waited: 12,
+                        nickname: "Mikko",
+                    },
+                    RoomKnockEntry {
+                        knock_id: 5,
+                        flags: ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE,
+                        waited: 125,
+                        nickname: "Sanna",
+                    },
+                ],
+                ..ev(ROOM_EVENT_KNOCK_QUEUE)
+            },
+        ),
+        (
+            "queue empty",
+            GOLDEN_KNOCK_QUEUE_EMPTY,
+            ev(ROOM_EVENT_KNOCK_QUEUE),
+        ),
+        (
+            "answered",
+            GOLDEN_KNOCK_ANSWERED,
+            RoomEvent {
+                knock_id: 3,
+                knock_outcome: ROOM_KNOCK_OUTCOME_LET_IN,
+                knock_by: 2,
+                ..ev(ROOM_EVENT_KNOCK_ANSWERED)
+            },
+        ),
+        (
+            "ask to join",
+            GOLDEN_ASK_TO_JOIN,
+            RoomEvent {
+                ask_flags: ROOM_ASK_FLAG_ON | ROOM_ASK_FLAG_KEEPER,
+                ..ev(ROOM_EVENT_ASK_TO_JOIN)
+            },
+        ),
+        (
+            "pass",
+            GOLDEN_PASS_EVENT,
+            RoomEvent {
+                pass: &GOLDEN_PASS,
+                ..ev(ROOM_EVENT_PASS)
+            },
+        ),
+        ("removed", GOLDEN_REMOVED, ev(ROOM_EVENT_REMOVED)),
+        (
+            "share handoff",
+            GOLDEN_SHARE_HANDOFF,
+            RoomEvent {
+                share_ticket: &[0xaa, 0xbb, 0xcc],
+                share_claim_key: &GOLDEN_CLAIM_KEY,
+                ..ev(ROOM_EVENT_SHARE_HANDOFF)
+            },
+        ),
+        (
+            "companion key",
+            GOLDEN_COMPANION_KEY,
+            RoomEvent {
+                companion_key: &GOLDEN_COMPANION,
+                ..ev(ROOM_EVENT_COMPANION_KEY)
+            },
+        ),
+        (
+            "share ended",
+            GOLDEN_SHARE_ENDED,
+            RoomEvent {
+                reason: ROOM_SHARE_ENDED_BROWSER,
+                ..ev(ROOM_EVENT_SHARE_ENDED)
+            },
+        ),
+    ]
+}
+
+fn golden_ask_commands() -> Vec<(&'static str, &'static str, RoomCommand<'static>)> {
+    let cmd = |kind| RoomCommand {
+        kind,
+        ..RoomCommand::default()
+    };
+    vec![
+        (
+            "admit",
+            GOLDEN_ADMIT,
+            RoomCommand {
+                knock_id: 3,
+                ..cmd(ROOM_COMMAND_ADMIT)
+            },
+        ),
+        ("admit all", GOLDEN_ADMIT_ALL, cmd(ROOM_COMMAND_ADMIT)),
+        (
+            "decline",
+            GOLDEN_DECLINE,
+            RoomCommand {
+                knock_id: 5,
+                ..cmd(ROOM_COMMAND_DECLINE)
+            },
+        ),
+        (
+            "set ask",
+            GOLDEN_SET_ASK_TO_JOIN,
+            RoomCommand {
+                ask_flags: ROOM_ASK_FLAG_ON,
+                ..cmd(ROOM_COMMAND_SET_ASK_TO_JOIN)
+            },
+        ),
+        (
+            "remove",
+            GOLDEN_REMOVE,
+            RoomCommand {
+                participant_id: 4,
+                ..cmd(ROOM_COMMAND_REMOVE)
+            },
+        ),
+        (
+            "share handoff",
+            GOLDEN_SHARE_CMD,
+            cmd(ROOM_COMMAND_SHARE_HANDOFF),
+        ),
+        (
+            "claim share",
+            GOLDEN_CLAIM_SHARE,
+            RoomCommand {
+                claim_key: &GOLDEN_CLAIM_KEY,
+                ..cmd(ROOM_COMMAND_CLAIM_SHARE)
+            },
+        ),
+    ]
+}
+
+fn golden_room_knocks() -> Vec<(&'static str, &'static str, RoomKnock<'static>)> {
+    let k = |state| RoomKnock {
+        state,
+        ..RoomKnock::default()
+    };
+    vec![
+        (
+            "waiting",
+            GOLDEN_KNOCK_WAITING,
+            RoomKnock {
+                answerable: true,
+                ..k(ROOM_KNOCK_WAITING)
+            },
+        ),
+        (
+            "admitted",
+            GOLDEN_KNOCK_ADMITTED,
+            RoomKnock {
+                answerable: true,
+                pass: Some(&GOLDEN_PASS),
+                ..k(ROOM_KNOCK_ADMITTED)
+            },
+        ),
+        (
+            "declined",
+            GOLDEN_KNOCK_DECLINED,
+            RoomKnock {
+                answerable: true,
+                retry_after: 30,
+                ..k(ROOM_KNOCK_DECLINED)
+            },
+        ),
+        (
+            "declined for good",
+            GOLDEN_KNOCK_BARRED,
+            k(ROOM_KNOCK_DECLINED),
+        ),
+        ("expired", GOLDEN_KNOCK_EXPIRED, k(ROOM_KNOCK_EXPIRED)),
+        ("ended", GOLDEN_KNOCK_ENDED, k(ROOM_KNOCK_ENDED)),
+        ("refused", GOLDEN_KNOCK_REFUSED, k(ROOM_KNOCK_REFUSED)),
+    ]
+}
+
+#[test]
+fn golden_ask_events_round_trip() {
+    for (name, hex, ev) in golden_ask_events() {
+        let mut got = Vec::new();
+        append_room_event(&mut got, &ev).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(to_hex(&got), hex, "{name}");
+        let bytes = from_hex(hex);
+        assert_eq!(parse_room_event(&bytes).unwrap(), ev, "{name}");
+    }
+}
+
+#[test]
+fn golden_ask_commands_round_trip() {
+    for (name, hex, cmd) in golden_ask_commands() {
+        let mut got = Vec::new();
+        append_room_command(&mut got, &cmd).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(to_hex(&got), hex, "{name}");
+        let bytes = from_hex(hex);
+        assert_eq!(parse_room_command(&bytes).unwrap(), cmd, "{name}");
+    }
+}
+
+#[test]
+fn golden_room_knock_round_trip() {
+    for (name, hex, knock) in golden_room_knocks() {
+        let mut got = Vec::new();
+        append_room_knock(&mut got, &knock).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(to_hex(&got), hex, "{name}");
+        let bytes = from_hex(hex);
+        assert_eq!(parse_room_knock(&bytes).unwrap(), knock, "{name}");
+    }
+    assert_eq!(from_hex(GOLDEN_KNOCK_ADMITTED).len(), MAX_ROOM_KNOCK_SIZE);
+    assert!(matches!(
+        parse_room_knock(&from_hex("012100")),
+        Err(WireError::ShortDatagram { .. })
+    ));
+    assert!(matches!(
+        parse_room_knock(&from_hex(GOLDEN_ROOM_PEEK_EMPTY)),
+        Err(WireError::BadType { .. })
+    ));
+}
+
+#[test]
+fn ask_records_reject_malformed() {
+    fn entry(id: &str, flags: &str, nick: &str) -> String {
+        format!("{id}{flags}0001{nick}")
+    }
+    let ev = |kind: &str, payload: &str| format!("011500000007{kind}{payload}");
+    let events: Vec<(&str, String)> = vec![
+        (
+            "queue zero id",
+            ev("80", &format!("01{}", entry("0000", "00", "0141"))),
+        ),
+        (
+            "queue descending",
+            ev(
+                "80",
+                &format!(
+                    "02{}{}",
+                    entry("0005", "00", "0141"),
+                    entry("0003", "00", "0141")
+                ),
+            ),
+        ),
+        (
+            "queue duplicate",
+            ev(
+                "80",
+                &format!(
+                    "02{}{}",
+                    entry("0005", "00", "0141"),
+                    entry("0005", "00", "0141")
+                ),
+            ),
+        ),
+        (
+            "queue reserved flag",
+            ev("80", &format!("01{}", entry("0001", "02", "0141"))),
+        ),
+        (
+            "queue empty name",
+            ev("80", &format!("01{}", entry("0001", "00", "00"))),
+        ),
+        (
+            "queue too many",
+            ev(
+                "80",
+                &format!("21{}", entry("0001", "00", "0141").repeat(33)),
+            ),
+        ),
+        ("queue trailing", format!("{GOLDEN_KNOCK_QUEUE_EMPTY}00")),
+        ("answered zero id", ev("81", "0000010002")),
+        ("answered outcome 0", ev("81", "0003000002")),
+        ("answered outcome 5", ev("81", "0003050002")),
+        ("ask reserved bits", ev("82", "04")),
+        ("ask high bit", ev("82", "80")),
+        ("ask trailing", format!("{GOLDEN_ASK_TO_JOIN}00")),
+        ("pass short", ev("83", &format!("0f{}", "d0".repeat(15)))),
+        ("pass long", ev("83", &format!("11{}", "d0".repeat(17)))),
+        ("removed trailing", format!("{GOLDEN_REMOVED}00")),
+        (
+            "handoff empty ticket",
+            ev("90", &format!("00{}", "e0".repeat(16))),
+        ),
+        (
+            "handoff short claim",
+            ev("90", &format!("01aa{}", "e0".repeat(15))),
+        ),
+        ("handoff trailing", format!("{GOLDEN_SHARE_HANDOFF}00")),
+        ("companion short", ev("91", &"f0".repeat(15))),
+        ("companion trailing", format!("{GOLDEN_COMPANION_KEY}00")),
+        ("share ended reason 0", ev("92", "00")),
+        ("share ended reason 7", ev("92", "07")),
+    ];
+    for (name, hex) in events {
+        assert_eq!(
+            parse_room_event(&from_hex(&hex)),
+            Err(WireError::BadRoomEvent),
+            "event {name}"
+        );
+    }
+    let commands: Vec<(&str, String)> = vec![
+        ("admit short", "01168000".into()),
+        ("decline zero", "0116810000".into()),
+        ("set ask keeper bit", "01168202".into()),
+        ("set ask trailing", format!("{GOLDEN_SET_ASK_TO_JOIN}00")),
+        ("remove zero", "0116830000".into()),
+        ("share trailing", format!("{GOLDEN_SHARE_CMD}00")),
+        ("claim short", format!("011691{}", "e0".repeat(15))),
+        ("claim trailing", format!("{GOLDEN_CLAIM_SHARE}00")),
+    ];
+    for (name, hex) in commands {
+        assert_eq!(
+            parse_room_command(&from_hex(&hex)),
+            Err(WireError::BadRoomCommand),
+            "command {name}"
+        );
+    }
+    let knocks: Vec<(&str, String)> = vec![
+        ("unknown state", "01210600".into()),
+        ("reserved flag", "01210002".into()),
+        ("admitted no pass", "01210100".into()),
+        (
+            "admitted short pass",
+            format!("012101000f{}", "d0".repeat(15)),
+        ),
+        ("declined no retry", "01210200".into()),
+        ("waiting trailing", format!("{GOLDEN_KNOCK_WAITING}00")),
+        ("declined trailing", format!("{GOLDEN_KNOCK_DECLINED}00")),
+    ];
+    for (name, hex) in knocks {
+        assert_eq!(
+            parse_room_knock(&from_hex(&hex)),
+            Err(WireError::BadRoomKnock),
+            "knock {name}"
+        );
+    }
+}
+
+#[test]
+fn append_ask_refuses_what_the_parser_would() {
+    let ev = |kind| RoomEvent {
+        kind,
+        ..RoomEvent::default()
+    };
+    let knock = |knock_id, flags, nickname| RoomKnockEntry {
+        knock_id,
+        flags,
+        waited: 0,
+        nickname,
+    };
+    let too_long = [0u8; MAX_SHARE_TICKET_LEN + 1];
+    let events: Vec<(&str, RoomEvent<'_>)> = vec![
+        (
+            "queue zero id",
+            RoomEvent {
+                knocks: vec![knock(0, 0, "a")],
+                ..ev(ROOM_EVENT_KNOCK_QUEUE)
+            },
+        ),
+        (
+            "queue descending",
+            RoomEvent {
+                knocks: vec![knock(2, 0, "a"), knock(1, 0, "b")],
+                ..ev(ROOM_EVENT_KNOCK_QUEUE)
+            },
+        ),
+        (
+            "queue no name",
+            RoomEvent {
+                knocks: vec![knock(1, 0, "")],
+                ..ev(ROOM_EVENT_KNOCK_QUEUE)
+            },
+        ),
+        (
+            "queue flag",
+            RoomEvent {
+                knocks: vec![knock(1, 2, "a")],
+                ..ev(ROOM_EVENT_KNOCK_QUEUE)
+            },
+        ),
+        (
+            "queue too many",
+            RoomEvent {
+                knocks: (1..=MAX_ROOM_KNOCKS as u16 + 1)
+                    .map(|i| knock(i, 0, "a"))
+                    .collect(),
+                ..ev(ROOM_EVENT_KNOCK_QUEUE)
+            },
+        ),
+        (
+            "answered id 0",
+            RoomEvent {
+                knock_outcome: 1,
+                ..ev(ROOM_EVENT_KNOCK_ANSWERED)
+            },
+        ),
+        (
+            "answered out 0",
+            RoomEvent {
+                knock_id: 1,
+                ..ev(ROOM_EVENT_KNOCK_ANSWERED)
+            },
+        ),
+        (
+            "answered out 5",
+            RoomEvent {
+                knock_id: 1,
+                knock_outcome: 5,
+                ..ev(ROOM_EVENT_KNOCK_ANSWERED)
+            },
+        ),
+        (
+            "ask bits",
+            RoomEvent {
+                ask_flags: 0x04,
+                ..ev(ROOM_EVENT_ASK_TO_JOIN)
+            },
+        ),
+        (
+            "pass short",
+            RoomEvent {
+                pass: &GOLDEN_PASS[..15],
+                ..ev(ROOM_EVENT_PASS)
+            },
+        ),
+        (
+            "handoff no ticket",
+            RoomEvent {
+                share_claim_key: &GOLDEN_CLAIM_KEY,
+                ..ev(ROOM_EVENT_SHARE_HANDOFF)
+            },
+        ),
+        (
+            "handoff long",
+            RoomEvent {
+                share_ticket: &too_long,
+                share_claim_key: &GOLDEN_CLAIM_KEY,
+                ..ev(ROOM_EVENT_SHARE_HANDOFF)
+            },
+        ),
+        (
+            "handoff no claim",
+            RoomEvent {
+                share_ticket: &[1],
+                ..ev(ROOM_EVENT_SHARE_HANDOFF)
+            },
+        ),
+        (
+            "companion short",
+            RoomEvent {
+                companion_key: &GOLDEN_COMPANION[..8],
+                ..ev(ROOM_EVENT_COMPANION_KEY)
+            },
+        ),
+        ("ended reason 0", ev(ROOM_EVENT_SHARE_ENDED)),
+        (
+            "ended reason 7",
+            RoomEvent {
+                reason: 7,
+                ..ev(ROOM_EVENT_SHARE_ENDED)
+            },
+        ),
+    ];
+    for (name, e) in events {
+        let mut dst = vec![0xaa];
+        assert_eq!(
+            append_room_event(&mut dst, &e),
+            Err(WireError::BadRoomEvent),
+            "event {name}"
+        );
+        assert_eq!(dst, vec![0xaa], "event {name} wrote bytes");
+    }
+    let cmd = |kind| RoomCommand {
+        kind,
+        ..RoomCommand::default()
+    };
+    let commands: Vec<(&str, RoomCommand<'_>)> = vec![
+        ("decline 0", cmd(ROOM_COMMAND_DECLINE)),
+        (
+            "set keeper",
+            RoomCommand {
+                ask_flags: ROOM_ASK_FLAG_KEEPER,
+                ..cmd(ROOM_COMMAND_SET_ASK_TO_JOIN)
+            },
+        ),
+        ("remove 0", cmd(ROOM_COMMAND_REMOVE)),
+        (
+            "claim short",
+            RoomCommand {
+                claim_key: &GOLDEN_CLAIM_KEY[..4],
+                ..cmd(ROOM_COMMAND_CLAIM_SHARE)
+            },
+        ),
+    ];
+    for (name, c) in commands {
+        let mut dst = vec![0xaa];
+        assert_eq!(
+            append_room_command(&mut dst, &c),
+            Err(WireError::BadRoomCommand),
+            "command {name}"
+        );
+        assert_eq!(dst, vec![0xaa], "command {name} wrote bytes");
+    }
+    let k = |state| RoomKnock {
+        state,
+        ..RoomKnock::default()
+    };
+    let knocks: Vec<(&str, RoomKnock<'_>)> = vec![
+        ("state 6", k(6)),
+        ("admitted no pass", k(ROOM_KNOCK_ADMITTED)),
+        (
+            "pass when waiting",
+            RoomKnock {
+                pass: Some(&GOLDEN_PASS),
+                ..k(ROOM_KNOCK_WAITING)
+            },
+        ),
+        (
+            "retry when ended",
+            RoomKnock {
+                retry_after: 3,
+                ..k(ROOM_KNOCK_ENDED)
+            },
+        ),
+        (
+            "short pass",
+            RoomKnock {
+                pass: Some(&GOLDEN_PASS[..3]),
+                ..k(ROOM_KNOCK_ADMITTED)
+            },
+        ),
+    ];
+    for (name, knock) in knocks {
+        let mut dst = vec![0xaa];
+        assert_eq!(
+            append_room_knock(&mut dst, &knock),
+            Err(WireError::BadRoomKnock),
+            "knock {name}"
+        );
+        assert_eq!(dst, vec![0xaa], "knock {name} wrote bytes");
+    }
+}
+
+// docs/100 D11: 0x08 is new to every shipped parser, as 0x04 was in R89.
+// The parsers released before R97 cannot be run from here, so their mask is
+// restated as ROOM_CAP_MASK_BEFORE_R97.
+#[test]
+fn room_cap_ask_is_new_to_every_parser_before_r97() {
+    assert_eq!(ROOM_CAP_ASK & ROOM_CAP_MASK_BEFORE_R97, 0);
+    assert_eq!(
+        ROOM_CAP_MASK_BEFORE_R97,
+        ROOM_CAP_MASK_BEFORE_R89 | ROOM_CAP_CAMERA
+    );
+    let hello = from_hex(GOLDEN_ROOM_HELLO_ASK);
+    assert_eq!(
+        parse_room_hello(&hello).unwrap(),
+        RoomHello {
+            want_caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA | ROOM_CAP_ASK,
+            ..golden_room_hello_value()
+        }
+    );
+    let mut got = Vec::new();
+    append_room_hello(&mut got, &parse_room_hello(&hello).unwrap()).unwrap();
+    assert_eq!(to_hex(&got), GOLDEN_ROOM_HELLO_ASK);
+    assert_ne!(
+        hello[4] & !ROOM_CAP_MASK_BEFORE_R97,
+        0,
+        "a pre-R97 parser would accept the ask hello"
+    );
+    let state = from_hex(GOLDEN_ROOM_STATE_STATIC);
+    assert_eq!(
+        parse_room_state(&patch(&state, 3, ROOM_CAP_ASK))
+            .unwrap()
+            .caps,
+        ROOM_CAP_ASK
+    );
+    for caps in [0x10u8, 0x20, 0x40, 0x80] {
+        assert_eq!(
+            parse_room_hello(&patch(&hello, 4, caps)),
+            Err(WireError::BadRoomHello),
+            "hello wantCaps {caps:#04x}"
+        );
+        assert_eq!(
+            parse_room_state(&patch(&state, 3, caps)),
+            Err(WireError::BadRoomState),
+            "state caps {caps:#04x}"
+        );
+    }
+}
+
+// docs/100 D10: a parser without the kinds skips them. The 0x80 and 0x90
+// ranges were unknown kinds before R97; the next kinds in each still are.
+#[test]
+fn ask_unknown_kinds_still_skip() {
+    for kind in [0x85u8, 0x8f, 0x93, 0x9f] {
+        let mut msg = from_hex("011500000007");
+        msg.push(kind);
+        assert_eq!(
+            parse_room_event(&msg),
+            Err(WireError::UnknownRoomKind { seq: 7, kind }),
+            "event {kind:#04x}"
+        );
+        let mut msg = from_hex("0116");
+        msg.push(kind);
+        assert_eq!(
+            parse_room_command(&msg),
+            Err(WireError::UnknownRoomKind { seq: 0, kind }),
+            "command {kind:#04x}"
+        );
+    }
+}
+
+// The largest KnockQueue fits a record and round-trips.
+#[test]
+fn knock_queue_largest() {
+    let name = "a".repeat(MAX_ROOM_NICKNAME_LEN);
+    let e = RoomEvent {
+        kind: ROOM_EVENT_KNOCK_QUEUE,
+        knocks: (1..=MAX_ROOM_KNOCKS as u16)
+            .map(|i| RoomKnockEntry {
+                knock_id: i,
+                flags: 0,
+                waited: 600,
+                nickname: &name,
+            })
+            .collect(),
+        ..RoomEvent::default()
+    };
+    let mut msg = Vec::new();
+    append_room_event(&mut msg, &e).unwrap();
+    assert!(msg.len() <= 2048, "{} bytes", msg.len());
+    assert_eq!(parse_room_event(&msg).unwrap(), e);
+}
+
+// Every truncation and every single-byte corruption of every R97 vector: no
+// panic, and whatever a parser accepts re-encodes to the same bytes' value.
+#[test]
+fn ask_parsers_never_panic_and_round_trip_what_they_accept() {
+    fn check(data: &[u8]) {
+        if let Ok(e) = parse_room_event(data) {
+            let mut enc = Vec::new();
+            append_room_event(&mut enc, &e).unwrap();
+            assert_eq!(enc, data);
+        }
+        if let Ok(c) = parse_room_command(data) {
+            let mut enc = Vec::new();
+            append_room_command(&mut enc, &c).unwrap();
+            assert_eq!(enc, data);
+        }
+        if let Ok(k) = parse_room_knock(data) {
+            let mut enc = Vec::new();
+            append_room_knock(&mut enc, &k).unwrap();
+            assert_eq!(enc, data);
+        }
+        if let Ok(p) = parse_room_peek(data) {
+            let mut enc = Vec::new();
+            append_room_peek(&mut enc, &p).unwrap();
+            assert_eq!(enc, data);
+        }
+    }
+    let seeds = golden_ask_events()
+        .into_iter()
+        .map(|(_, h, _)| h)
+        .chain(golden_ask_commands().into_iter().map(|(_, h, _)| h))
+        .chain(golden_room_knocks().into_iter().map(|(_, h, _)| h))
+        .chain([GOLDEN_ROOM_PEEK_ASKS]);
+    for hex in seeds {
+        let seed = from_hex(hex);
+        for n in 0..=seed.len() {
+            check(&seed[..n]);
+        }
+        for i in 0..seed.len() {
+            for v in [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x7f, 0x80, 0xff] {
+                check(&patch(&seed, i, v));
+            }
+        }
     }
 }

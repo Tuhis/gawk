@@ -43,6 +43,9 @@ type resumeTokens struct {
 	// explicit ResumeTokenKey only, otherwise random per process: never
 	// from the publish secret, which every broadcaster holds.
 	cameraKey []byte
+	// shareKey signs R97 desktop share tickets and companion keys
+	// (ShareKey): cameraKey's rules, with its own label.
+	shareKey []byte
 }
 
 // newResumeTokens derives the token key. Precedence: an explicit
@@ -54,7 +57,7 @@ type resumeTokens struct {
 // The camera ticket key follows only the first rule (cameraKeyFor).
 func newResumeTokens(cfg config.Config) *resumeTokens {
 	if len(cfg.ResumeTokenKey) > 0 {
-		return &resumeTokens{key: cfg.ResumeTokenKey, cameraKey: cameraKeyFor(cfg.ResumeTokenKey)}
+		return &resumeTokens{key: cfg.ResumeTokenKey, cameraKey: cameraKeyFor(cfg.ResumeTokenKey), shareKey: labelledKey(cfg.ResumeTokenKey, shareKeyInfo)}
 	}
 	if cfg.PublishSecret != "" {
 		key, err := hkdf.Key(sha256.New, []byte(cfg.PublishSecret), nil, resumeKeyInfo, 32)
@@ -62,9 +65,9 @@ func newResumeTokens(cfg config.Config) *resumeTokens {
 			// Unreachable with SHA-256 and a 32-byte request; fail loud.
 			panic("transport: hkdf key derivation failed: " + err.Error())
 		}
-		return &resumeTokens{key: key, cameraKey: randomKey()}
+		return &resumeTokens{key: key, cameraKey: randomKey(), shareKey: randomKey()}
 	}
-	return &resumeTokens{key: randomKey(), cameraKey: randomKey()}
+	return &resumeTokens{key: randomKey(), cameraKey: randomKey(), shareKey: randomKey()}
 }
 
 // randomKey is a fresh per-process 32-byte key.
@@ -151,3 +154,23 @@ func cameraKeyFor(resumeKey []byte) []byte {
 
 // CameraKey returns the camera ticket key (roomsrv.Tokens).
 func (rt *resumeTokens) CameraKey() []byte { return rt.cameraKey }
+
+// passKeyInfo labels the Ask to join pass key (R97, docs/100 D4): derived
+// from the creator token's key, so a pass verifies wherever a creator token
+// does, and never the key itself.
+const passKeyInfo = "gawk-room-pass-key-v1"
+
+// shareKeyInfo labels the desktop share ticket key (R97, docs/100 D19).
+const shareKeyInfo = "gawk-share-ticket-key-v1"
+
+func labelledKey(key []byte, label string) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(label))
+	return mac.Sum(nil)
+}
+
+// PassKey returns the pass key (roomsrv.Tokens).
+func (rt *resumeTokens) PassKey() []byte { return labelledKey(rt.key, passKeyInfo) }
+
+// ShareKey returns the share ticket key (roomsrv.Tokens).
+func (rt *resumeTokens) ShareKey() []byte { return rt.shareKey }

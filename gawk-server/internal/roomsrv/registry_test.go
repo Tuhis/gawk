@@ -66,6 +66,8 @@ func (t fakeTokens) VerifyCreator(code string, tok []byte) bool {
 }
 func (t fakeTokens) MintResume(id string) []byte { return t.mac("", id) }
 func (t fakeTokens) CameraKey() []byte           { return t.mac("camera-key", "") }
+func (t fakeTokens) PassKey() []byte             { return t.mac("pass-key", "") }
+func (t fakeTokens) ShareKey() []byte            { return t.mac("share-key", "") }
 func (t fakeTokens) VerifyResume(id string, tok []byte) bool {
 	return hmac.Equal(tok, t.mac("", strings.ToUpper(id)))
 }

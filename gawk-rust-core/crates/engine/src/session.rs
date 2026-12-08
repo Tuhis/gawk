@@ -83,6 +83,13 @@ pub struct SessionConfig {
     /// camera); the room session asks for a new ticket instead. A camera
     /// session joins no room of its own.
     pub camera_ticket_hex: String,
+    /// R97 (docs/100 D18–D20, AJ12): a `gawk://broadcast` link's share
+    /// ticket. Set with `room_code`, the room session joins as a desktop
+    /// companion of the person who clicked (`?share=`), and when the call
+    /// ends that share ([`EngineEvent::RoomShareEnded`]) the broadcast ends
+    /// with it. The shell presents it only to the link's own relay and
+    /// never saves or logs it; its `Debug` prints no value.
+    pub room_share_ticket: Option<crate::link::ShareTicket>,
 }
 
 impl SessionConfig {
@@ -186,6 +193,15 @@ pub enum EngineEvent {
     /// camera or view ticket, or a refusal). Only a room session that asked
     /// for the voice or camera capability ever sends one.
     RoomCall(crate::room::RoomCallEvent),
+    /// R97 (docs/100 §5.4–§5.6): an Ask to join event for this participant
+    /// (a knock answered, its pass, its removal). Only a session that asked
+    /// for `ROOM_CAP_ASK` gets the first two; any can be removed.
+    RoomAsk(crate::room::RoomAskEvent),
+    /// R97 (docs/100 D21, AJ12): this desktop companion's share ended for
+    /// good (RoomEventShareEnded, close 4022): the room session is over and
+    /// does not reconnect. In a publish session the broadcast then ends
+    /// too: [`EngineEvent::Ended`] follows, its error the reason's sentence.
+    RoomShareEnded { reason: crate::room::ShareEndReason },
 
     // --- R74 PoP relays (docs/76 §6.12) ---
     /// The relay is a party's local relay (0x18): its name, whether it is
@@ -251,6 +267,9 @@ pub struct Session {
     room_dialer: Arc<dyn RoomDialer>,
     /// The reclaim dialer, kept for [`Session::end`] from Paused.
     publish_dialer: Arc<dyn PublishDialer>,
+    /// R97 (docs/100 D21): a companion room session's terminal share end,
+    /// which ends the broadcast (the run loop holds the receiver).
+    share_ended: mpsc::UnboundedSender<crate::room::ShareEndReason>,
     rt: tokio::runtime::Handle,
 }
 
@@ -349,6 +368,7 @@ impl Session {
         let (stop_tx, stop_rx) = watch::channel(false);
         let (publish_tx, publish_rx) = watch::channel(PublishWant::default());
         let (identity_tx, _) = watch::channel(None);
+        let (share_ended_tx, share_ended_rx) = mpsc::unbounded_channel();
         let sender = Arc::new(Sender::new(relay.clone(), clock.clone()));
         sender.set_uplink_delivery(cfg.uplink_delivery);
         let ts = {
@@ -381,6 +401,7 @@ impl Session {
             room: room.clone(),
             room_dialer,
             publish_dialer: publish_dialer.clone(),
+            share_ended: share_ended_tx,
             rt: tokio::runtime::Handle::current(),
         });
 
@@ -398,6 +419,7 @@ impl Session {
             dialer: publish_dialer,
             identity: identity_tx,
             room,
+            share_ended: share_ended_rx,
         }));
         *session.run.lock().unwrap() = Some(run);
 
@@ -405,6 +427,8 @@ impl Session {
         // attach lands as soon as the identity does.
         if cfg.room_new {
             session.room_create();
+        } else if let (false, Some(ticket)) = (cfg.room_code.is_empty(), &cfg.room_share_ticket) {
+            session.room_join_companion(&cfg.room_code, ticket.clone());
         } else if !cfg.room_code.is_empty() {
             session.room_join(&cfg.room_code, &cfg.room_attach_secret, "");
         }
@@ -421,6 +445,22 @@ impl Session {
             code: code.to_owned(),
             attach_secret: attach_secret.to_owned(),
             creator_token_hex: creator_token_hex.to_owned(),
+            ..self.room_config()
+        });
+    }
+
+    /// R97 (docs/100 D18–D20, AJ12): joins `code` as the desktop companion
+    /// of the person whose browser asked for `ticket` ("Share from the
+    /// desktop app"), and attaches this broadcast as theirs once its
+    /// identity is known; replaces any current room session. The session
+    /// reconnects on the relay's companion key, and when the call ends the
+    /// share ([`EngineEvent::RoomShareEnded`]) the broadcast ends too. A
+    /// relay before R97 ignores the ticket and the app joins as its own
+    /// participant, as before.
+    pub fn room_join_companion(&self, code: &str, ticket: crate::link::ShareTicket) {
+        self.spawn_room(RoomConfig {
+            code: code.to_owned(),
+            share_ticket: Some(ticket),
             ..self.room_config()
         });
     }
@@ -521,7 +561,8 @@ impl Session {
             events: self.events.clone(),
             stop: stop_rx,
             requests: requests_rx,
-            camera_refusals: 0,
+            cap_refusals: 0,
+            share_ended: Some(self.share_ended.clone()),
         }));
         *self.room.lock().unwrap() = Some(RoomHandle {
             stop,
@@ -688,10 +729,15 @@ struct RunCtx {
     dialer: Arc<dyn PublishDialer>,
     identity: watch::Sender<Option<Identity>>,
     room: Arc<Mutex<Option<RoomHandle>>>,
+    /// R97 (docs/100 D21): a companion room session's terminal share end.
+    share_ended: mpsc::UnboundedReceiver<crate::room::ShareEndReason>,
 }
 
 enum ServeEnd {
     Stopped,
+    /// R97 (docs/100 D21): the call ended this desktop share, so the
+    /// broadcast ends: the leg is already closed with 4014.
+    ShareEnded(crate::room::ShareEndReason),
     Closed(SessionClose),
     /// The shell asked for the leg back: a pause or a republish. The leg is
     /// already closed.
@@ -748,6 +794,11 @@ async fn run_sessions(ctx: &mut RunCtx) -> EngineEvent {
             ServeEnd::Stopped => {
                 return EngineEvent::Ended { error: None };
             }
+            ServeEnd::ShareEnded(reason) => {
+                return EngineEvent::Ended {
+                    error: Some(reason.message().to_owned()),
+                };
+            }
             ServeEnd::Closed(close) => {
                 if let SessionClose::Code(code) = close
                     && terminal_for_publisher(code)
@@ -759,8 +810,16 @@ async fn run_sessions(ctx: &mut RunCtx) -> EngineEvent {
                 false
             }
             ServeEnd::Yielded => {
-                if ctx.publish.borrow().paused && !wait_while_paused(ctx).await {
-                    return EngineEvent::Ended { error: None };
+                if ctx.publish.borrow().paused {
+                    match wait_while_paused(ctx).await {
+                        Ok(true) => {}
+                        Ok(false) => return EngineEvent::Ended { error: None },
+                        Err(reason) => {
+                            return EngineEvent::Ended {
+                                error: Some(reason.message().to_owned()),
+                            };
+                        }
+                    }
                 }
                 true
             }
@@ -802,29 +861,31 @@ async fn run_sessions(ctx: &mut RunCtx) -> EngineEvent {
 }
 
 /// Holds a paused broadcast (docs/64 D9): no leg, no viewer count, until
-/// the shell republishes (true) or stops (false).
-async fn wait_while_paused(ctx: &mut RunCtx) -> bool {
+/// the shell republishes (true) or stops (false). `Err` = the call ended
+/// this desktop share meanwhile (R97, docs/100 D21): the broadcast ends.
+async fn wait_while_paused(ctx: &mut RunCtx) -> Result<bool, crate::room::ShareEndReason> {
     ctx.shared.lock().unwrap().viewer_count = None;
     let _ = ctx.events.send(EngineEvent::Paused);
     loop {
         if *ctx.stop.borrow() {
-            return false;
+            return Ok(false);
         }
         if !ctx.publish.borrow().paused {
-            return true;
+            return Ok(true);
         }
         tokio::select! {
             changed = ctx.stop.changed() => {
                 // A dropped stop Sender is a stop (see serve_session).
                 if changed.is_err() {
-                    return false;
+                    return Ok(false);
                 }
             }
             changed = ctx.publish.changed() => {
                 if changed.is_err() {
-                    return false;
+                    return Ok(false);
                 }
             }
+            Some(reason) = ctx.share_ended.recv() => return Err(reason),
         }
     }
 }
@@ -901,6 +962,16 @@ async fn serve_session(ctx: &mut RunCtx, relay: Arc<dyn RelaySession>) -> ServeE
                     Ok(d) => handle_datagram(&d, ctx),
                     Err(_) => break ServeEnd::Closed(relay.closed().await),
                 }
+            }
+            // R97 (docs/100 D21): the call ended this desktop share. The
+            // broadcast ends now, as the End button ends it: 4014, so its
+            // viewers see it ended rather than away.
+            Some(reason) = ctx.share_ended.recv() => {
+                ctx.sender.wait().await;
+                relay
+                    .close_with_code(wire::CLOSE_CODE_BROADCASTER_STOPPED)
+                    .await;
+                break ServeEnd::ShareEnded(reason);
             }
             _ = ping.tick() => ctx.ts.ping(),
             _ = mapping_tick.tick() => {

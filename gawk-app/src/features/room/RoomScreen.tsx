@@ -52,15 +52,29 @@ import {
   ROOM_PARTICIPANT_FLAG_STREAMING,
   type RoomAttachment,
 } from '../../transport/wire';
+import { KnockPrompt } from './ask/KnockPrompt';
+import { useAdmission } from './ask/useAdmission';
+import askStyles from './ask/ask.module.css';
+import { useDesktopShare } from './screen/useDesktopShare';
+import { OutcomeCard } from './lobby/KnockFlow';
+import { LOBBY_ASK_LABEL, PASS_CHECK_BODY, PASS_CHECK_TITLE, REMOVED_TITLE, RETRY_LABEL, removedBody } from './lobby/lobbyCopy';
 import { CodeChip, RoomCountChip } from '../../ui/Chips';
 import type { RoomFailureKind, RoomTarget } from '../../transport/room-session';
 import { bytesToHex } from '../../transport/connection';
-import { isDynamicRoom, isRoomCreator, mayAttach, roomHasCameras, roomHasVoice, useRoomStore } from '../../state/roomStore';
+import {
+  isDynamicRoom,
+  isRoomCreator,
+  mayAttach,
+  roomHasCameras,
+  roomHasVoice,
+  roomUnderstandsAsk,
+  useRoomStore,
+} from '../../state/roomStore';
 import { ServerIndicator } from '../servers/ServerIndicator';
 import { NicknamePrompt } from './NicknamePrompt';
 import { CallGate } from './lobby/CallGate';
 import { CallEnded } from './lobby/CallEnded';
-import { peekSupported } from './lobby/useRoomPeek';
+import { peekSupported, useRoomPeek } from './lobby/useRoomPeek';
 import { RoomPanel } from './RoomPanel';
 import { CreatorBadge } from './CreatorBadge';
 import { OwnPreviewTile, RoomTile } from './RoomTile';
@@ -74,6 +88,8 @@ import {
   COPY_LINK_LABEL,
   EMPTY_ROOM_CARD,
   HIDDEN_CARD,
+  INVITE_ASK_ON,
+  INVITE_ASK_UNSUPPORTED,
   INVITE_CARD,
   INVITE_SCAN,
   LEAVE_LABEL,
@@ -84,6 +100,8 @@ import {
   OWN_REMOVED_CARD,
   SCREENS_LABEL,
   SHARE_LINK_LABEL,
+  SHARING_FROM_DESKTOP,
+  peopleWaitingLabel,
   callErrorCard,
   endedCard,
   errorCard,
@@ -129,7 +147,7 @@ import {
 import { VisibilityControl } from './VisibilityControl';
 import { DEFAULT_ASPECT, aspectChanged, clampAspect, fitLayout, type FitResult } from './fitLayout';
 import type { TileEdges } from './RoomTile';
-import { readGrant, stashGrant, type RoomGrant } from './grantHandoff';
+import { clearGrant, readGrant, stashGrant, stashPass, type RoomGrant } from './grantHandoff';
 import { AttachSecretPrompt } from './AttachSecretPrompt';
 import { stashRoomReturn } from './roomReturn';
 import { useRoomSession, type RoomCommands } from './useRoomSession';
@@ -267,6 +285,15 @@ export interface RoomViewProps {
   // (its Stop broadcast).
   footerActions?: ReactNode;
   footerExit?: ReactNode;
+  // R97 (docs/100 D13): a keeper removed this participant. The host shows
+  // the removed card (with Ask to join); without it the view shows its own.
+  // `staticRoom`: the room has no creator (its keepers hold its secret).
+  onRemoved?: (staticRoom: boolean) => void;
+  // R97 (docs/100 D26, §5.5): the tab's pass was refused before this view
+  // ever joined — its open period ended, it was revoked, or it is not this
+  // room's. The host drops it and asks again; without a host the failure
+  // card shows as for any refusal.
+  onPassRefused?: () => void;
 }
 
 // The root font size in px: the chrome bands are in rem (docs/87 D10).
@@ -303,6 +330,8 @@ export function RoomView({
   header,
   footerActions,
   footerExit,
+  onRemoved,
+  onPassRefused,
 }: RoomViewProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   // The root as state too: a tile portals its stats panel into it.
@@ -318,6 +347,7 @@ export function RoomView({
   const errorKind = useRoomStore((s) => s.errorKind);
   const lastRejection = useRoomStore((s) => s.lastRejection);
   const lastRemoval = useRoomStore((s) => s.lastRemoval);
+  const removed = useRoomStore((s) => s.removed);
   const clearRejection = useRoomStore((s) => s.clearRejection);
 
   // The nickname, asked once before the first dial and remembered — or
@@ -414,6 +444,23 @@ export function RoomView({
     streamsShown: () => streamsShownRef.current,
   });
 
+  // R97 (docs/100 §5.4, §5.11): Ask to join as the people inside see it, and
+  // the desktop share's answers. Read through refs by the session.
+  const admission = useAdmission({ commandsRef, mixerRef });
+  const askRejectRef = useRef<((command: number, reason: number, message: string) => void) | null>(null);
+  const shareHandoffRef = useRef<((ticket: Uint8Array, claimKey: Uint8Array) => void) | null>(null);
+  const askEvents = useMemo(
+    () => ({
+      onPass: (pass: Uint8Array) => {
+        const c = useRoomStore.getState().snapshot?.code;
+        if (c) stashPass(c, bytesToHex(pass));
+      },
+      onShareHandoff: (ticket: Uint8Array, claimKey: Uint8Array) => shareHandoffRef.current?.(ticket, claimKey),
+      onRejected: (command: number, reason: number, message: string) => askRejectRef.current?.(command, reason, message),
+    }),
+    [],
+  );
+
   const commands = useRoomSession({
     target: ready ? target : null,
     nickname: nickname ?? '',
@@ -423,6 +470,7 @@ export function RoomView({
     voiceEvents: voice.events,
     cameraEvents: camera.events,
     telemetryEvents: callTelemetry.events,
+    askEvents,
   });
   commandsRef.current = commands;
 
@@ -469,6 +517,15 @@ export function RoomView({
   // offer another attempt instead of a page reload.
   const secretRefused =
     status === 'error' && attachSecret !== null && (errorKind === 'refused' || errorKind === 'forbidden');
+  // R97: the same certainty for a pass — the tab presented one and the
+  // first dial failed, so the pass is what was refused.
+  const passRefused =
+    status === 'error' && !everJoined && grant?.kind === 'pass' && (errorKind === 'refused' || errorKind === 'forbidden');
+  const onPassRefusedRef = useRef(onPassRefused);
+  onPassRefusedRef.current = onPassRefused;
+  useEffect(() => {
+    if (passRefused) onPassRefusedRef.current?.();
+  }, [passRefused]);
 
   // R86 (docs/90): what is shown — None (global, as Hide videos was) and
   // this room's picks, with the room they belong to (D5). One state, changed
@@ -944,10 +1001,13 @@ export function RoomView({
   // #926). And each removal is handled once, so a later change of ownId
   // does not replay it as a second toast.
   const sharedIdsRef = useRef<Set<string>>(new Set());
+  const desktopRemovalRef = useRef<((broadcastId: string) => boolean) | null>(null);
   const handledRemovalRef = useRef<typeof lastRemoval>(null);
   useEffect(() => {
     if (!lastRemoval || handledRemovalRef.current === lastRemoval) return;
     handledRemovalRef.current = lastRemoval;
+    // R97 (docs/100 D21, D22): the desktop app's share, which is ours.
+    if (desktopRemovalRef.current?.(lastRemoval.broadcastId)) return;
     if (hostedId !== null && lastRemoval.broadcastId === hostedId && lastRemoval.reason === ROOM_DETACH_REASON_CREATOR) {
       setOwnRemoved(true);
       return;
@@ -983,6 +1043,7 @@ export function RoomView({
     if (prev === null || sharedId !== null || prev === detachedShareRef.current) return;
     if (joined && attachments.some((a) => a.broadcastId === prev)) commands.detach(prev);
   }, [sharedId, joined, attachments, commands]);
+  const desktopRejectRef = useRef<((command: number) => boolean) | null>(null);
   // The room is over for us: a screen shared into it goes with it.
   const sharePhase = share.phase;
   useEffect(() => {
@@ -995,6 +1056,14 @@ export function RoomView({
     showToast(rejectionToast(lastRejection.command, lastRejection.reason, lastRejection.message));
     clearRejection();
   }, [lastRejection, clearRejection, showToast]);
+  // R97: the six admission and desktop-share commands' refusals. Gone is
+  // quiet (someone answered first); a ShareHandoff refusal opens the desktop
+  // app without a ticket; the rest are the room's toast.
+  askRejectRef.current = (command, reason, message) => {
+    if (admission.onRejected(command, reason)) return;
+    if (desktopRejectRef.current?.(command)) return;
+    showToast(rejectionToast(command, reason, message));
+  };
 
   // The one picture on the stage decides a phone's fullscreen orientation
   // (review round 1 on #924): Focus's stream, or a lone stream; a stage of
@@ -1062,6 +1131,8 @@ export function RoomView({
     // so no note is left for the landing page.
     if (!onLeave && onLeftCall && capable && code !== '') leftCallRef.current = code;
     else if (!onLeave && code !== '') noteLeft({ kind: 'room', code, href: `#/room/${encodeURIComponent(code)}${relayQuerySuffix()}` });
+    // R97 (docs/100 D22): the desktop app's share goes out with us.
+    if (joined && companionIdRef.current !== null) desktopStopRef.current?.();
     if (!joined || !ownListed || ownId === null) {
       leave();
       return;
@@ -1069,6 +1140,8 @@ export function RoomView({
     setLeaving(true);
     commands.detach(ownId);
   }, [leaving, joined, ownListed, ownId, commands, leave, onLeave, onLeftCall, capable, code]);
+  const companionIdRef = useRef<string | null>(null);
+  const desktopStopRef = useRef<(() => void) | null>(null);
   // Keyed on the confirmation alone: the broadcaster page hands a fresh
   // onLeave on every render, which must not restart the wait (leaveRef).
   useEffect(() => {
@@ -1139,12 +1212,14 @@ export function RoomView({
   // browser path is still one click away. Never automatic with a dropped or
   // refused `relay=` link.
   const [handoffOffered] = useState(desktopHandoffOffered);
-  const desktopHref = () =>
+  const desktopLinkWith = (share: string | null) =>
     buildDesktopBroadcastLink({
       room: code,
       nick: guest || nickname === null ? null : sanitizeNickname(nickname) || null,
       relay: nonDefaultRelayOrigin(),
+      share,
     });
+  const desktopHref = () => desktopLinkWith(null);
   const hopToBroadcaster = (handoff?: 'opening' | 'auto') => {
     if (code !== '') {
       const nick = guest ? null : nickname;
@@ -1183,11 +1258,59 @@ export function RoomView({
   // docs/95 D11: from a call, the desktop app is opened and the call goes
   // on. No hop to the broadcaster page (it would unmount this view and end
   // voice and the camera), so no room return is stashed either: the link
-  // carries the room and the name, and the app joins on its own.
-  const shareFromDesktop = () => launchDesktopLink(desktopHref());
+  // carries the room and the name.
+  // R97 (docs/100 D18): and a one-time share ticket, so the app shares as
+  // this person rather than joining as a second one (useDesktopShare).
+  const desktop = useDesktopShare({
+    commandsRef,
+    capable: capable && joined,
+    buildLink: desktopLinkWith,
+    ownIds: [sharedId, hostedId],
+    onMovedToDesktop: () => {
+      if (sharedId !== null) detachedShareRef.current = sharedId;
+      shareStop();
+    },
+    showToast,
+  });
+  shareHandoffRef.current = desktop.onShareHandoff;
+  companionIdRef.current = desktop.companionId;
+  desktopStopRef.current = desktop.stopCompanion;
+  desktopRejectRef.current = desktop.onRejected;
+  desktopRemovalRef.current = desktop.onRemoval;
+  const shareFromDesktop = desktop.shareFromDesktop;
+  const companionId = desktop.companionId;
 
   const creator = isRoomCreator(snapshot);
   const dynamic = isDynamicRoom(snapshot);
+  // R97 (docs/100 D13): removed by a keeper, on the store's own change. The
+  // host takes over (its card offers Ask to join); without one, this view
+  // shows the card itself.
+  const onRemovedRef = useRef(onRemoved);
+  onRemovedRef.current = onRemoved;
+  useEffect(
+    () =>
+      useRoomStore.subscribe((s, prev) => {
+        if (!s.removed || prev.removed) return;
+        onRemovedRef.current?.(s.snapshot !== null && !isDynamicRoom(s.snapshot));
+      }),
+    [],
+  );
+  // D15: what the relay made of the creator's "Ask before people join", for
+  // the invite card. Trusted only once confirmed: a relay that does not know
+  // the setting ignores `ask=1` and mints an open call.
+  const askRequested = target.kind === 'call' && target.ask === true;
+  // Once the relay has said the call asks, a later "off" is its creator's
+  // setting, not an older relay: the unsupported line is D15's answer at
+  // mint only (review of #965 round 1).
+  const [askConfirmed, setAskConfirmed] = useState(false);
+  if (admission.on && !askConfirmed) setAskConfirmed(true);
+  const inviteAskLine = admission.on
+    ? INVITE_ASK_ON
+    : askRequested && !askConfirmed && snapshot !== null && (!roomUnderstandsAsk(snapshot) || admission.known)
+      ? INVITE_ASK_UNSUPPORTED
+      : null;
+  // The People button's count of who waits (D16).
+  const waitingCount = capable ? admission.knocks.length : 0;
   // R91 (docs/95 §5.4): nobody else is in this call, in the room or in its
   // voice channel.
   const aloneInCall =
@@ -1785,7 +1908,12 @@ export function RoomView({
           </>,
         )}
       {status === 'ended' &&
+        removed &&
+        !onRemoved &&
+        card(REMOVED_TITLE, removedBody(!dynamic), <Button onClick={leave}>{exitLabel}</Button>)}
+      {status === 'ended' &&
         !endRequested &&
+        !removed &&
         card(
           endedCard(endReason, hostedId !== null).title,
           endedCard(endReason, hostedId !== null).body,
@@ -1856,7 +1984,13 @@ export function RoomView({
                 </div>
               </div>
             )}
-            <p className={styles.cardText}>{INVITE_CARD.body}</p>
+            {inviteAskLine !== null ? (
+              <p className={styles.cardText} data-testid="invite-ask">
+                {inviteAskLine}
+              </p>
+            ) : (
+              <p className={styles.cardText}>{INVITE_CARD.body}</p>
+            )}
           </GlassPanel>
         </div>
       )}
@@ -1946,6 +2080,19 @@ export function RoomView({
         />
       )}
 
+      {/* R97 (docs/100 D16): who asks to join, under the header. Not with
+          People open (its Waiting section is the prompt), and never faded
+          with the chrome. */}
+      {capable && joined && !panelOpen && (
+        <KnockPrompt
+          knocks={admission.knocks}
+          phone={narrow}
+          onLetIn={admission.letIn}
+          onDecline={admission.decline}
+          onSeeWho={() => setPanelOpen(true)}
+        />
+      )}
+
       {/* R89 (docs/93 D17): a room with cameras has the call bar where the
           voice dock would sit; every other room keeps the dock (OD16). */}
       {capable && (
@@ -1963,8 +2110,11 @@ export function RoomView({
           onBusyChange={setBarBusy}
           windowWidthPx={rootSize.width}
           onAboveBox={onAboveBox}
-          sharing={sharing ? (share.phase === 'sharing' ? 'on' : 'busy') : null}
-          onStopSharing={stopSharing}
+          sharing={sharing ? (share.phase === 'sharing' ? 'on' : 'busy') : companionId !== null ? 'on' : null}
+          onStopSharing={sharing ? stopSharing : desktop.stopCompanion}
+          sharingFrom={!sharing && companionId !== null ? SHARING_FROM_DESKTOP : undefined}
+          waiting={waitingCount}
+          onOpenPeople={() => setPanelOpen(true)}
           panel={sideOpen && !narrow}
           narrow={narrow}
           raised={sideOpen && narrow}
@@ -2026,13 +2176,28 @@ export function RoomView({
         </div>
         <div className={styles.headerRight}>
           {voiceButton}
-          <IconButton
-            label={panelOpen ? 'Hide people and chat' : 'People and chat'}
-            aria-pressed={panelOpen}
-            onClick={togglePanel}
-          >
-            <PeopleIcon />
-          </IconButton>
+          {waitingCount > 0 ? (
+            <span className={askStyles.badged}>
+              <IconButton
+                label={peopleWaitingLabel(panelOpen ? 'Hide people and chat' : 'People and chat', waitingCount)}
+                aria-pressed={panelOpen}
+                onClick={togglePanel}
+              >
+                <PeopleIcon />
+              </IconButton>
+              <span className={askStyles.badge} aria-hidden="true" data-testid="people-badge">
+                {waitingCount}
+              </span>
+            </span>
+          ) : (
+            <IconButton
+              label={panelOpen ? 'Hide people and chat' : 'People and chat'}
+              aria-pressed={panelOpen}
+              onClick={togglePanel}
+            >
+              <PeopleIcon />
+            </IconButton>
+          )}
         </div>
       </div>
       ))}
@@ -2232,6 +2397,23 @@ export function RoomView({
             desktopAction={canStartStreaming ? desktopAction : null}
             voice={hasVoice ? { actions: voice.actions } : undefined}
             call={capable}
+            ask={
+              capable && admission.known
+                ? {
+                    on: admission.on,
+                    keeper: admission.keeper,
+                    staticRoom: !dynamic,
+                    knocks: admission.knocks,
+                    knocksAt: admission.knocksAt,
+                    answerLine: admission.answerLine,
+                    onLetIn: admission.letIn,
+                    onDecline: admission.decline,
+                    onLetEveryoneIn: admission.letEveryoneIn,
+                    onSetAsk: admission.setAsk,
+                    onRemove: (pid: number) => void commands.remove(pid),
+                  }
+                : undefined
+            }
           />
         </div>
       )}
@@ -2309,15 +2491,25 @@ export function RoomView({
 // (the person who started the call reloading, a native app's "Open room
 // view") skips the look: it was handed the room. Leaving a call shows the
 // after-call screen, and Rejoin from it joins directly.
+//
+// R97 (docs/100 §5.3, D17): in a call that asks, the lobby knocks; a Let in
+// stashes the pass as the tab's grant and mounts the room view with it, as
+// Join call mounts it, with no reload. A reload of that tab holds the grant
+// and so joins without a look. Removed by a keeper (D13), the page shows the
+// removed card, whose Ask to join is the lobby again (the pass is revoked).
 export function RoomScreen({ code, linkNickname = null }: { code: string; linkNickname?: string | null }) {
   const target = useMemo<RoomTarget>(() => ({ kind: 'join', code }), [code]);
-  const [grant] = useState(() => readGrant(code));
+  const [grant, setGrant] = useState(() => readGrant(code));
   // R74 (docs/76 item 43.6, OD18): an opt-out holds for this room, its tiles
   // included. One key per screen: tiles and the broadcaster's embedded room
   // never name a stream of their own. The room dials a macrotask later, so
   // this runs first.
   useEffect(() => enterStream(roomStreamKey({ kind: 'join', code })), [code]);
-  const [phase, setPhase] = useState<'gate' | 'room' | 'left'>(() => (grant === null && peekSupported() ? 'gate' : 'room'));
+  const [phase, setPhase] = useState<'gate' | 'room' | 'left' | 'removed' | 'passCheck' | 'passUnreachable'>(() =>
+    grant === null && peekSupported() ? 'gate' : 'room',
+  );
+  // A static room's removed card names its keepers, not a creator.
+  const [removedStatic, setRemovedStatic] = useState(false);
   // The name the lobby settled: a string, null for a guest, or undefined
   // where the room view asks as it always has.
   const [preset, setPreset] = useState<string | null | undefined>(undefined);
@@ -2331,7 +2523,56 @@ export function RoomScreen({ code, linkNickname = null }: { code: string; linkNi
           setPreset(nickname);
           setPhase('room');
         }}
+        onAdmitted={(nickname, passHex) => {
+          stashGrant(code, { kind: 'pass', passHex });
+          setGrant({ kind: 'pass', passHex });
+          setPreset(nickname);
+          setPhase('room');
+        }}
       />
+    );
+  }
+  if (phase === 'passCheck') {
+    // The pass was refused on the first dial. A peek tells the network from
+    // the relay: an answer means the refusal was the pass's own.
+    const dropPass = () => {
+      clearGrant(code);
+      setGrant(null);
+      setPreset(undefined);
+      setPhase('gate');
+    };
+    return <PassCheck code={code} onAnswered={dropPass} onUnreachable={() => setPhase('passUnreachable')} />;
+  }
+  if (phase === 'passUnreachable') {
+    return (
+      <OutcomeCard title={PASS_CHECK_TITLE} body={PASS_CHECK_BODY} testId="pass-unreachable">
+        <Button onClick={() => setPhase('room')}>{RETRY_LABEL}</Button>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            clearGrant(code);
+            setGrant(null);
+            setPreset(undefined);
+            setPhase('gate');
+          }}
+        >
+          {LOBBY_ASK_LABEL}
+        </Button>
+      </OutcomeCard>
+    );
+  }
+  if (phase === 'removed') {
+    return (
+      <OutcomeCard title={REMOVED_TITLE} body={removedBody(removedStatic)} testId="call-removed">
+        <Button
+          onClick={() => {
+            setPreset(undefined);
+            setPhase(peekSupported() ? 'gate' : 'room');
+          }}
+        >
+          {LOBBY_ASK_LABEL}
+        </Button>
+      </OutcomeCard>
     );
   }
   if (phase === 'left') {
@@ -2354,6 +2595,17 @@ export function RoomScreen({ code, linkNickname = null }: { code: string; linkNi
       presetNickname={preset}
       linkNickname={linkNickname}
       onLeftCall={() => setPhase('left')}
+      onPassRefused={() => {
+        // Check before dropping it: a network blip fails the first dial too.
+        if (peekSupported()) setPhase('passCheck');
+      }}
+      onRemoved={(staticRoom) => {
+        // The pass is revoked (D13): the next way in is asking again.
+        if (readGrant(code)?.kind === 'pass') clearGrant(code);
+        setGrant((g) => (g?.kind === 'pass' ? null : g));
+        setRemovedStatic(staticRoom);
+        setPhase('removed');
+      }}
       onStartStreaming={() => {
         // Carry a room link's relay: without it the route drops the override
         // and the broadcast would publish to the default relay.
@@ -2361,4 +2613,12 @@ export function RoomScreen({ code, linkNickname = null }: { code: string; linkNi
       }}
     />
   );
+}
+
+// The pass check: one peek of the room. Any answer (the room, or its end)
+// means the relay is reachable and refused the pass; no answer is the
+// network's, and the pass is kept.
+function PassCheck({ code, onAnswered, onUnreachable }: { code: string; onAnswered: () => void; onUnreachable: () => void }) {
+  useRoomPeek(code, { onPeek: onAnswered, onEnded: onAnswered, onUnavailable: onUnreachable }, true);
+  return null;
 }

@@ -1,0 +1,183 @@
+/* R97 Ask to join, inside the call (docs/100 §5.4; canvas boards 7-9). */
+
+/* The prompt: under the header on the right; on a phone full width under
+   it. Never faded with the chrome (D16): it carries no hidden state. */
+.prompt {
+  position: absolute;
+  top: 4.25rem;
+  right: max(1.1rem, env(safe-area-inset-right, 0px));
+  z-index: 25;
+  width: min(360px, calc(100% - 2.2rem));
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  border-radius: var(--r-md);
+  background: rgba(18, 19, 23, 0.92);
+  border: 1px solid rgba(107, 138, 254, 0.45);
+  box-shadow: var(--shadow);
+}
+
+.prompt[data-phone='true'] {
+  left: 12px;
+  right: 12px;
+  width: auto;
+  top: 3.5rem;
+}
+
+.initial {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #2a3150;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.promptText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.promptTitle {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.promptLine {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.promptActions {
+  flex: none;
+  display: flex;
+  gap: 0.4rem;
+}
+
+/* People's Waiting section and the keepers' switch. */
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.waitRow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.5rem;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  min-width: 0;
+}
+
+.waitAvatar {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #2a3150;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.waitMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.waitName {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.waitSub {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.answerLine {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.switchRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+
+.switchText {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.switchTitle {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.switchLine {
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.switchInput {
+  flex: none;
+  margin-top: 0.2rem;
+  accent-color: var(--accent, #6b8afe);
+}
+
+/* The People button's count of who waits. */
+.badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  background: #6b8afe;
+  color: #0a0b0d;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.badged {
+  position: relative;
+  display: inline-flex;
+}

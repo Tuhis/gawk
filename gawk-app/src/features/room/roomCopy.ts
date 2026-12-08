@@ -6,6 +6,12 @@
 
 import type { RoomFailureKind } from '../../transport/room-session';
 import {
+  ROOM_COMMAND_ADMIT,
+  ROOM_COMMAND_CLAIM_SHARE,
+  ROOM_COMMAND_DECLINE,
+  ROOM_COMMAND_REMOVE,
+  ROOM_COMMAND_SET_ASK_TO_JOIN,
+  ROOM_COMMAND_SHARE_HANDOFF,
   ROOM_COMMAND_ATTACH,
   ROOM_COMMAND_DETACH,
   ROOM_COMMAND_END_ROOM,
@@ -17,7 +23,16 @@ import {
   ROOM_END_REASON_CREATOR,
   ROOM_END_REASON_EMPTY,
   ROOM_END_REASON_OPERATOR,
+  ROOM_KNOCK_OUTCOME_DECLINED,
+  ROOM_KNOCK_OUTCOME_LET_IN,
   ROOM_REJECT_ALREADY_ATTACHED,
+  ROOM_REJECT_GONE,
+  ROOM_SHARE_ENDED_BROWSER,
+  ROOM_SHARE_ENDED_LEFT,
+  ROOM_SHARE_ENDED_REMOVED,
+  ROOM_SHARE_ENDED_REPLACED,
+  ROOM_SHARE_ENDED_STOPPED,
+  ROOM_SHARE_ENDED_TO_DESKTOP,
   ROOM_REJECT_BAD_PROOF,
   ROOM_REJECT_FORBIDDEN,
   ROOM_REJECT_LIMIT,
@@ -119,6 +134,17 @@ function commandName(command: number): string {
       return 'Couldn’t change the name';
     case ROOM_COMMAND_END_ROOM:
       return 'Couldn’t end the room';
+    case ROOM_COMMAND_ADMIT:
+      return 'Couldn’t let them in';
+    case ROOM_COMMAND_DECLINE:
+      return 'Couldn’t decline';
+    case ROOM_COMMAND_SET_ASK_TO_JOIN:
+      return 'Couldn’t change Ask to join';
+    case ROOM_COMMAND_REMOVE:
+      return 'Couldn’t remove them';
+    case ROOM_COMMAND_SHARE_HANDOFF:
+    case ROOM_COMMAND_CLAIM_SHARE:
+      return 'Couldn’t share from the desktop app';
     default:
       return 'The room refused that';
   }
@@ -150,6 +176,9 @@ export function rejectionToast(command: number, reason: number, message: string)
       break;
     case ROOM_REJECT_UNAVAILABLE:
       why = 'the server can’t right now';
+      break;
+    case ROOM_REJECT_GONE:
+      why = 'they’re no longer there';
       break;
     default:
       why = 'the server said no';
@@ -336,3 +365,109 @@ export const LEAVE_LABEL = 'Leave';
 
 // A phone's ⋮ in a call: its bar has no room for the microphone's caret.
 export const MIC_SETTINGS_MENU_LABEL = 'Microphone settings…';
+
+// ---- R97 Ask to join, inside the call (docs/100 §5.4; canvas boards 7-9) ---
+
+// The prompt under the header: one knock, or two and more folded into one.
+export function knockWantsToJoin(name: string): string {
+  return `${name} wants to join`;
+}
+export function knocksWantToJoin(count: number): string {
+  return `${count} people want to join`;
+}
+export const KNOCK_ANYONE_LINE = 'Anyone here can let them in';
+export const LET_IN_LABEL = 'Let in';
+export const DECLINE_LABEL = 'Decline';
+export const SEE_WHO_LABEL = 'See who';
+export function declineNameLabel(name: string): string {
+  return `Decline ${name}`;
+}
+export function letInNameLabel(name: string): string {
+  return `Let ${name} in`;
+}
+
+// The tab's title while it is hidden and someone waits (D16).
+export function knockTabTitle(names: readonly string[]): string {
+  const n = names.length;
+  return `(${n}) ${n === 1 ? knockWantsToJoin(names[0]) : knocksWantToJoin(n)}`;
+}
+
+// The People button's name with someone waiting (the badge's words).
+export function peopleWaitingLabel(base: string, count: number): string {
+  return `${base}, ${count} waiting`;
+}
+
+// People's Waiting section.
+export function waitingTitle(count: number): string {
+  return `Waiting · ${count}`;
+}
+export const LET_EVERYONE_IN_LABEL = 'Let everyone in';
+export const ASKED_BEFORE = 'asked before';
+// How long a knock has waited, as a row says it.
+export function waitedLabel(seconds: number): string {
+  if (seconds < 60) return 'just now';
+  return `${Math.floor(seconds / 60)} min`;
+}
+
+// The line under the list for a few seconds after an answer. `by` is who
+// answered ('You' for this participant); null for an outcome nobody chose.
+export function knockAnswerLine(by: string, name: string, outcome: number): string | null {
+  if (name === '' || by === '') return null;
+  if (outcome === ROOM_KNOCK_OUTCOME_LET_IN) return `${by} let ${name} in.`;
+  if (outcome === ROOM_KNOCK_OUTCOME_DECLINED) return `${by} declined ${name}.`;
+  return null;
+}
+export const ANSWER_BY_YOU = 'You';
+
+// The keepers' switch at the top of People (D26). A static room's keepers
+// are the holders of its secret.
+export const ASK_SWITCH_LABEL = 'Ask to join';
+export function askSwitchLine(staticRoom: boolean): string {
+  return staticRoom
+    ? "New people ask first, and anyone in the call can let them in. Turning it off lets in everyone waiting. Only people with the room's secret can change this."
+    : 'New people ask first, and anyone in the call can let them in. Only you can change this. Turning it off lets in everyone waiting.';
+}
+
+// Remove from call (D13, OD4): a person's row menu, and its confirm.
+export const REMOVE_LABEL = 'Remove from call';
+export const REMOVE_LINE = "They leave, and the link alone doesn't bring them back: they have to ask again.";
+export function removeConfirmTitle(name: string): string {
+  return `Remove ${name} from the call?`;
+}
+export const REMOVE_CONFIRM_LABEL = 'Remove';
+export const CANCEL_LABEL = 'Cancel';
+export function personMenuLabel(name: string): string {
+  return `More for ${name}`;
+}
+
+// The invite card of a call the creator asked to ask (D15): what the relay
+// made of it.
+export const INVITE_ASK_ON = 'People with the link ask to join. Anyone in the call can let them in.';
+export const INVITE_ASK_UNSUPPORTED = "This server doesn't support Ask to join. Anyone with the link can join.";
+
+// ---- R97 the desktop share (docs/100 §5.11, D21, D22) ----------------------
+
+// The call bar's Stop sharing while the desktop app shares: its tooltip and
+// accessible name.
+export const SHARING_FROM_DESKTOP = 'Sharing from the desktop app';
+
+// The toast for each way a desktop share ends, as the person in the call
+// sees it.
+export function shareEndedNote(reason: number): string {
+  switch (reason) {
+    case ROOM_SHARE_ENDED_BROWSER:
+      return 'Your desktop app stopped sharing.';
+    case ROOM_SHARE_ENDED_STOPPED:
+      return 'You stopped sharing from the desktop app.';
+    case ROOM_SHARE_ENDED_LEFT:
+      return 'Your desktop app stopped sharing when you left the call.';
+    case ROOM_SHARE_ENDED_REMOVED:
+      return 'Your desktop app stopped sharing: you were removed from the call.';
+    case ROOM_SHARE_ENDED_REPLACED:
+      return 'A new share from the desktop app replaced the last one.';
+    case ROOM_SHARE_ENDED_TO_DESKTOP:
+      return 'Your screen moved to the desktop app.';
+    default:
+      return 'Your desktop app stopped sharing.';
+  }
+}

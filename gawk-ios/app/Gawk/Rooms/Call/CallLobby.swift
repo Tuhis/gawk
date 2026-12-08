@@ -156,14 +156,30 @@ struct PeekPeople: View {
 /// The lobby (docs/95 §5.10): a call link looks before it joins. The
 /// room's code, "Ready to join?", who is there, your name, and Join call.
 /// It opens neither the microphone nor the camera.
+///
+/// R97 (docs/100 §5.2, board LobbyAsk): in a call that asks, and with no
+/// grant of yours to walk in with, the lobby shows the count only (OD5),
+/// says someone inside lets you in, needs a name (OD6), and its button is
+/// Ask to join.
 struct CallLobby: View {
     let code: String
     let peek: PeekModel
     let micOn: Bool
     @Binding var name: String
+    /// Ask to join instead of Join call.
+    var asks = false
     let join: () -> Void
     let close: () -> Void
     @FocusState private var nameFocused: Bool
+
+    /// OD6: a name is needed to ask.
+    private var canGo: Bool {
+        !asks || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func go() {
+        if canGo { join() }
+    }
 
     var body: some View {
         VStack(spacing: 22) {
@@ -177,7 +193,16 @@ struct CallLobby: View {
                 .font(.largeTitle.bold())
                 .foregroundStyle(Theme.text)
             if case .seen(let info) = peek.state {
+                // A call that asks sends no names: the count line only.
                 PeekPeople(info: info)
+            }
+            if asks {
+                Text(CallCopy.lobbyAskLine)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.text)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("lobby.askLine")
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text(CallCopy.lobbyName)
@@ -188,20 +213,27 @@ struct CallLobby: View {
                     .autocorrectionDisabled()
                     .submitLabel(.join)
                     .focused($nameFocused)
-                    .onSubmit(join)
+                    .onSubmit(go)
                     .padding(.horizontal, 16)
                     .frame(height: 50)
                     .background(Theme.s3.opacity(0.7), in: .capsule)
                     .accessibilityIdentifier("lobby.name")
+                if asks {
+                    Text(CallCopy.lobbyAskNameHint)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Button(action: join) {
-                Text(CallCopy.lobbyJoin).frame(maxWidth: .infinity)
+            Button(action: go) {
+                Text(asks ? CallCopy.lobbyAsk : CallCopy.lobbyJoin).frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent)
             .tint(Theme.accent)
             .controlSize(.large)
-            .accessibilityIdentifier("lobby.join")
-            Text(micOn ? CallCopy.lobbyMicOn : CallCopy.lobbyListening)
+            .disabled(!canGo)
+            .accessibilityIdentifier(asks ? "lobby.ask" : "lobby.join")
+            Text(asks ? CallCopy.lobbyAskListening : micOn ? CallCopy.lobbyMicOn : CallCopy.lobbyListening)
                 .font(.footnote)
                 .foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center)

@@ -36,6 +36,8 @@ type MintCallRequest struct {
 	// zero value is not counted: the transport passes it for the addresses
 	// its connection rate limiter also exempts.
 	Source netip.Addr
+	// Ask makes the call ask before people join (?ask=1, R97 docs/100 D1).
+	Ask bool
 }
 
 // CallsEnabled reports whether this relay mints calls: -room-calls and
@@ -73,6 +75,7 @@ func (r *Registry) MintCall(ctx context.Context, req MintCallRequest) (MintResul
 		tokens:  tokens,
 		voice:   r.opts.Voice.Enabled,
 		cameras: true,
+		ask:     req.Ask,
 		source:  req.Source,
 		// Run again once a cluster reservation returned: two mints from one
 		// address may both have passed while the lock was free.
@@ -87,7 +90,7 @@ func (r *Registry) MintCall(ctx context.Context, req MintCallRequest) (MintResul
 		return MintResult{}, err
 	}
 	// Never the source: it is not logged with the room (docs/95 §6).
-	r.log.Info("call minted", "room_key", r.opts.Obfuscate(res.Code), "voice", res.Voice)
+	r.log.Info("call minted", "room_key", r.opts.Obfuscate(res.Code), "voice", res.Voice, "ask", res.Ask)
 	return res, nil
 }
 

@@ -217,6 +217,36 @@ session, the only way a participant ever goes as far as the relay is
 concerned. An IP ban cannot stand in for it there: every client arrives from
 one address through the kind port mapping.
 
+## Ask to join (R97, docs/100 AJ9)
+
+```sh
+(cd gawk-server && go build -o ../e2e/bin/ ./cmd/gawk-server)
+node e2e/ask-to-join.mjs
+# pass 4 too: a relay built before R97
+GAWK_E2E_OLD_SERVER_BIN=/path/to/gawk-server-pre-r97 node e2e/ask-to-join.mjs
+```
+
+Its own script and stack: a relay on its own ports (4843, ops 2822, preview
+4203; the older relay 4844 / 2823) with `-rooms -room-cameras -room-calls`,
+a rooms file and `-room-empty-grace 2s`, and the app with `askToJoin: true`
+in `window.__GAWK_CONFIG__`. Two browsers, one context per person, so each
+person has their own session storage. Every assertion on a page uses the
+app's own words (`lobbyCopy.ts`, `roomCopy.ts`); every claim about who is
+in the room is read from the `rooms` home row on `/statusz`
+(`participants`, `knocks`, `askToJoin`). Each page counts its
+`getUserMedia` calls, so "joined listening" is "never asked for a
+microphone". About 60 seconds, 21 of them waiting out pass 5's open period.
+CI runs it in `e2e`'s `rooms-pop` group, with the relay of the
+`gawk-server/v0.47.1` tag (before R97) as the older relay.
+
+| Pass | Assertion |
+|---|---|
+| Let in | a call started with "Ask before people join" ticked: the invite card says "People with the link ask to join…" and `/statusz` has `askToJoin`. The lobby shows the count only ("1 person is here", no name), the ask line, and Ask to join, disabled with an empty name. A knock is `knocks: 1`, not a participant; the inside sees "bob wants to join"; Let in puts bob in the call (Leave, `participants: 2`, his row in alice's People) with no `getUserMedia`. His reload rejoins on the pass without the lobby |
+| Remove | the creator's row menu, Remove from call, Remove: bob sees "You were removed from the call", `/statusz` drops him and his row leaves People. His reload is the lobby of a call that asks, and his knock reaches the creator's prompt again |
+| Decline | carol knocks, the creator declines: "You weren't let in", in no roster or queue. Run after Remove: every browser is 127.0.0.1, and a decline holds the address off the room for 30 s (D9) |
+| An older relay | only with `GAWK_E2E_OLD_SERVER_BIN`: the box ticked, the invite card says "This server doesn't support Ask to join. Anyone with the link can join." |
+| A static room | a rooms-file room with cameras, an attach secret and `askToJoin`: the secret (`?rt=a:…`) walks in without the lobby; a code-only browser knocks and is let in and holds a `p:` grant; both leave; after grace + the 15 s lease the relay advances the pass epoch and refuses the stored pass, the reload is the lobby, and the knock is `knocks: 1` again |
+
 ## Gated static room (R42 D8)
 
 ```sh

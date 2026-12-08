@@ -25,7 +25,8 @@ use crate::instance::{self, Incoming, Launch, Request};
 use crate::messages::{StartFailure, can_mint, first_line, message};
 use crate::preview::PreviewFrame;
 use crate::{
-    MainWindow, RecentRow, RoomRow, StatRow, debuglog, diagnostics, fit, refresh_captions, version,
+    MainWindow, RecentRow, RoomRow, SoundRow, StatRow, debuglog, diagnostics, fit,
+    refresh_captions, version,
 };
 use gawk_engine::carrier::{DELIVERY_LABEL, Delivery};
 use gawk_engine::clock::{Clock, MonotonicClock};
@@ -84,6 +85,15 @@ pub trait Media: Send {
     fn audio_silence_hint(&self) -> bool;
     /// The one-click switch from per-app to whole-system audio.
     fn switch_audio_to_system(&self);
+    /// R97 (docs/100 D25): a call share's "Whose audio?" while live —
+    /// switches only the audio lane, as [`Media::switch_audio_to_system`]
+    /// does. The default handles Everything that way and logs the rest.
+    fn switch_sound(&self, choice: &crate::sound::Choice) {
+        match choice {
+            crate::sound::Choice::Everything => self.switch_audio_to_system(),
+            other => log::warn!("this platform cannot switch its sound to {other:?} while live"),
+        }
+    }
     /// Whether the shared window is minimized (the GUI hint).
     fn minimized(&self) -> bool;
     /// The capture mode now ("app" | "screen"), when the pipeline can change
@@ -201,6 +211,33 @@ pub trait Platform: 'static {
     fn take_restart_request(&mut self) -> bool {
         false
     }
+    /// R97 (docs/100 D25): what a call share's sound follows — the source
+    /// chosen now, on the ready screen. The default reads Windows' in-app
+    /// picker (a window, with its app's name, or a screen); the system
+    /// picker platforms answer from their own pick.
+    fn sound_pick(&mut self, ui: &MainWindow) -> Option<crate::sound::Pick> {
+        picker_sound_pick(ui)
+    }
+    /// Whether this platform can leave the browser out of whole-system
+    /// audio. The default can't: a screen then falls back to Everything,
+    /// with the warning.
+    fn sound_support(&mut self) -> crate::sound::Support {
+        crate::sound::Support::default()
+    }
+    /// The apps playing sound, for a window whose app nobody knows (Linux).
+    fn sound_apps(&self) -> Vec<crate::sound::Listed> {
+        Vec::new()
+    }
+    /// A note under the sheet: Windows' "Firefox is still heard: only one
+    /// browser can be left out." Asked every tick on the ready screen of a
+    /// call share; empty by default.
+    fn sound_note(&mut self) -> String {
+        String::new()
+    }
+    /// Right before [`Platform::prepare_start`]: the call share's sound
+    /// choice, or `None` for an ordinary broadcast, which keeps today's
+    /// rules.
+    fn call_sound(&mut self, _choice: Option<crate::sound::Choice>) {}
     /// The broadcast is over (End, a failure, a quit): let go of anything
     /// held for it. Ending from Paused finds no media to shut down, so a
     /// source handed back at the pause ([`Platform::source_returned`]) is
@@ -471,6 +508,17 @@ pub struct Shell {
     inbox: Option<mpsc::Receiver<Incoming>>,
     /// A broadcast link that arrived while starting (docs/68 D4).
     pending_link: Option<BroadcastLink>,
+    /// R97 (docs/100 D25): this app was opened from a call's "Share from
+    /// the desktop app" link (`share=`), and its sound follows D25. Set by
+    /// the link, cleared when the broadcast ends.
+    call_share: bool,
+    /// R97 (docs/100 D20): the share ticket the next start joins the room
+    /// with, as its owner's companion, and the server key of the relay the
+    /// link named: it goes to that server only (docs/68 D5a, docs/100
+    /// §5.11). Taken by that start; dropped when another server is picked.
+    share_ticket: Option<(String, link::ShareTicket)>,
+    /// The call share's sound: the pick it follows and the choice.
+    call_sound: crate::sound::CallSound,
     /// Until when the first request from the inbox may be this launch's
     /// own link (macOS, docs/68 D10): a viewer link then is a cold start.
     cold_until: Option<std::time::Instant>,
@@ -679,6 +727,9 @@ fn build_shell(
         position,
         inbox: None,
         pending_link: None,
+        call_share: false,
+        share_ticket: None,
+        call_sound: crate::sound::CallSound::default(),
         link_card: None,
         cold_until: None,
         local,
@@ -2237,6 +2288,14 @@ fn picture_bytes(which: Picture, bytes: u64) {
 /// (docs/65 D5).
 fn prepare(ui: &MainWindow, sh: &mut Shell) -> Result<Prepared, String> {
     show_preview(ui, sh.platform.preview(ui, false));
+    // R97 D25: a call share's sound, decided on the ready screen.
+    let choice = if sh.call_share {
+        sync_call_sound(ui, sh);
+        sh.call_sound.choice().cloned()
+    } else {
+        None
+    };
+    sh.platform.call_sound(choice);
     sh.platform.prepare_start(ui, &sh.cfg)
 }
 
@@ -2552,6 +2611,16 @@ fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
         ui.on_switch_to_system_audio(move || {
             if let Some(m) = shell.borrow().media() {
                 m.switch_audio_to_system();
+            }
+        });
+    }
+    {
+        // R97 (docs/100 D25): a row of the call share's "Whose audio?".
+        let shell = shell.clone();
+        let ui_weak = ui_weak.clone();
+        ui.on_sound_row_chosen(move |i| {
+            if let Some(ui) = ui_weak.upgrade() {
+                sound_row_chosen(&ui, &mut shell.borrow_mut(), i);
             }
         });
     }
@@ -3149,7 +3218,14 @@ fn start_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, resume: bool) {
     }
     // The session joins a plain code itself; a creator grant is presented
     // through room_join once the session exists.
-    let late_join = (!creator.is_empty()).then(|| (room_code.clone(), attach.clone(), creator));
+    // A call share's ticket goes with this start only (single use).
+    let share_ticket = if room_code.is_empty() {
+        None
+    } else {
+        take_share_ticket(&mut sh, &target_key)
+    };
+    let late_join = (!creator.is_empty() && share_ticket.is_none())
+        .then(|| (room_code.clone(), attach.clone(), creator));
 
     adopt_target(ui, &mut sh, &target, target_key, &resume_token);
     let scfg = SessionConfig {
@@ -3178,6 +3254,9 @@ fn start_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, resume: bool) {
         camera_ticket_hex: String::new(),
         room_mint_voice: false,
         room_mint_cameras: false,
+        // R97 (docs/100 D20): a call share joins as its owner's companion,
+        // once, with the link's ticket.
+        room_share_ticket: share_ticket,
     };
     sh.nick_sent = sh.cfg.nickname.clone();
     let clock: Arc<dyn gawk_engine::clock::Clock> = sh.clock.clone();
@@ -3322,6 +3401,10 @@ struct BroadcastLink {
     /// The server the link names: its `relay=` origin, `None` for the
     /// default fleet (D1).
     relay: Option<String>,
+    /// R97 (docs/100 D18–D20, D25): the link's one-time share ticket — a
+    /// call share. A credential: never logged (its Debug is redacted),
+    /// never saved, presented only to the link's own server.
+    share: Option<link::ShareTicket>,
     dropped: Vec<Dropped>,
 }
 
@@ -3353,6 +3436,28 @@ enum LinkCard {
 /// about to show anyway). A viewer link goes to the browser without raising
 /// the window; a broadcast link raises it and fills in the form; a rejected
 /// one says why.
+/// The share ticket for a start publishing on `target_key`, taken (single
+/// use, docs/100 D19).
+/// A ticket for another server is dropped, never presented: only the
+/// server the link names may see it (docs/68 D5a, docs/100 §5.11).
+fn take_share_ticket(sh: &mut Shell, target_key: &str) -> Option<link::ShareTicket> {
+    let (key, ticket) = sh.share_ticket.take()?;
+    if key != target_key {
+        log::info!("a call share's ticket is for another server; starting without it");
+        return None;
+    }
+    Some(ticket)
+}
+
+/// The server key a link names: its `relay=`, else the default fleet's.
+fn link_server_key(link: &BroadcastLink) -> String {
+    link.relay
+        .clone()
+        .or_else(|| config::relay_origin(gawk_engine::defaults::RELAY_URL))
+        .map(|origin| config::server_key(&origin))
+        .unwrap_or_default()
+}
+
 fn open_link(
     ui: &MainWindow,
     shell: &Rc<RefCell<Shell>>,
@@ -3380,7 +3485,12 @@ fn open_link(
     // D13: the kind only, never a broadcast ID.
     log::info!("a {} link arrived", parsed.link.kind());
     match parsed.link {
-        Link::Broadcast { room, nick, relay } => {
+        Link::Broadcast {
+            room,
+            nick,
+            relay,
+            share,
+        } => {
             raise_window(raise);
             ui.set_page(0);
             apply_broadcast_link(
@@ -3390,6 +3500,7 @@ fn open_link(
                     room,
                     nick,
                     relay,
+                    share,
                     dropped: parsed.dropped,
                 },
             );
@@ -3512,6 +3623,20 @@ fn apply_broadcast_link(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, link: Broad
 }
 
 fn apply_link_idle(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, link: BroadcastLink) {
+    {
+        // R97 D25: the next broadcast is a call share's, or not; either way
+        // its sound starts from the default.
+        let mut sh = shell.borrow_mut();
+        sh.call_share = link.share.is_some();
+        // The ticket is for the next start only: the companion join
+        // consumes it (docs/100 D19, single use).
+        sh.share_ticket = link
+            .share
+            .clone()
+            .map(|ticket| (link_server_key(&link), ticket));
+        sh.call_sound.clear();
+        sync_call_sound(ui, &mut sh);
+    }
     let mut filled = Vec::new();
     // D5 first, so the room's stored key is looked up on the link's server.
     let found = shell.borrow().cfg.server_for_origin(link.relay.as_deref());
@@ -3728,6 +3853,16 @@ fn link_card_accepted(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
 /// Selects the server `name` names, as the Settings list does.
 fn select_server(ui: &MainWindow, sh: &mut Shell, name: &str) {
     sh.cfg.selected_server = name.to_owned();
+    // A call share's ticket stays only while its link's server is the
+    // selected one (docs/68 D5a).
+    let here = sh.cfg.server_key();
+    if sh
+        .share_ticket
+        .as_ref()
+        .is_some_and(|(key, _)| *key != here)
+    {
+        sh.share_ticket = None;
+    }
     save_config(sh);
     refresh_captions(ui, &sh.cfg);
     refresh_ready(ui, &sh.cfg, sh.pending_create);
@@ -4285,6 +4420,10 @@ fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, ev: EngineEv
         // R94 (docs/98 D9): only a room session that asked for voice or
         // cameras is answered; the desktop shells ask for neither.
         EngineEvent::RoomCall(_) => {}
+        // R97: the desktop app never answers a knock (docs/100 §7), and a
+        // companion's end is followed by `Ended` with its reason, which the
+        // window shows as any end's.
+        EngineEvent::RoomAsk(_) | EngineEvent::RoomShareEnded { .. } => {}
     }
 }
 
@@ -4723,6 +4862,11 @@ fn end_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, error: Option<Stri
         let sh = &mut *sh;
         sh.platform.broadcast_ended(ui);
     }
+    // R97 D25: a call share is one broadcast, and its sound isn't kept.
+    sh.call_share = false;
+    sh.share_ticket = None;
+    sh.call_sound.clear();
+    sync_call_sound(ui, &mut sh);
     if let Some(e) = &error {
         log::error!("broadcast ended with error: {e}");
         sh.last_error = e.clone();
@@ -5206,6 +5350,7 @@ fn tick(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
         let mut sh = shell.borrow_mut();
         update_preview(ui, &mut sh);
         if sh.state == UiState::Idle {
+            sync_call_sound(ui, &mut sh);
             // R47: an update found while live downloads once idle again.
             maybe_stage(ui, &mut sh);
             // Idle: the header's status (docs/64 D1), on its own schedule.
@@ -5376,8 +5521,17 @@ fn tick(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
         ui.set_audio_level(p.audio_level());
         let state = p.audio_state();
         let mode = p.capture_mode().unwrap_or(sh.capture_mode);
-        ui.set_audio_line(audio_line(&state, mode).into());
-        let hint = mode == "app" && p.audio_silence_hint();
+        let call =
+            match (sh.call_share, sh.call_sound.pick(), sh.call_sound.choice()) {
+                (true, Some(pick), Some(choice)) if state == "active" => Some(
+                    crate::sound::live_line(pick, choice, &sh.platform.sound_apps()),
+                ),
+                _ => None,
+            };
+        ui.set_audio_line(call.unwrap_or_else(|| audio_line(&state, mode)).into());
+        // In a call share the hint's "Share all sound instead" would send
+        // the call back out; the Sound row's Change is the way there.
+        let hint = !sh.call_share && mode == "app" && p.audio_silence_hint();
         ui.set_audio_hint(hint);
         if hint {
             ui.set_audio_hint_text(
@@ -5498,6 +5652,101 @@ fn percent(part: u64, whole: u64) -> f64 {
     } else {
         part as f64 * 100.0 / whole as f64
     }
+}
+
+/// Windows' in-app picker as a call share's sound sees it (R97, docs/100
+/// D25): the chosen window, with its app's name, or the chosen screen.
+fn picker_sound_pick(ui: &MainWindow) -> Option<crate::sound::Pick> {
+    if ui.get_picker_tab() == 0 {
+        let i = usize::try_from(ui.get_selected_window()).ok()?;
+        let w = ui.get_windows().row_data(i)?;
+        let app = w.app.trim().to_string();
+        Some(crate::sound::Pick::Window {
+            app: (!app.is_empty()).then_some(app),
+        })
+    } else {
+        let i = usize::try_from(ui.get_selected_monitor()).ok()?;
+        ui.get_monitors().row_data(i)?;
+        Some(crate::sound::Pick::Screen)
+    }
+}
+
+/// Follows the platform's pick on the ready screen and draws a call
+/// share's Sound row and "Whose audio?" sheet (R97, docs/100 D25). While
+/// live the pick stays the one the broadcast started with; only the
+/// choice moves. An ordinary broadcast clears it all.
+fn sync_call_sound(ui: &MainWindow, sh: &mut Shell) {
+    ui.set_call_share(sh.call_share);
+    if !sh.call_share {
+        ui.set_sound_rows(ModelRc::default());
+        ui.set_call_sound_line("".into());
+        ui.set_call_sound_warn(false);
+        ui.set_sound_note("".into());
+        return;
+    }
+    let support = sh.platform.sound_support();
+    if sh.state == UiState::Idle {
+        let pick = sh.platform.sound_pick(ui);
+        sh.call_sound.sync(pick, support);
+    }
+    render_call_sound(ui, sh, support);
+}
+
+fn render_call_sound(ui: &MainWindow, sh: &mut Shell, support: crate::sound::Support) {
+    use crate::sound;
+    let listed = sh.platform.sound_apps();
+    let (Some(pick), Some(choice)) = (sh.call_sound.pick(), sh.call_sound.choice()) else {
+        ui.set_sound_rows(ModelRc::default());
+        ui.set_call_sound_line("".into());
+        ui.set_call_sound_warn(false);
+        ui.set_sound_note("".into());
+        return;
+    };
+    let rows = sound::rows(pick, support, &listed);
+    let selected = rows.iter().position(|r| &r.choice == choice);
+    let (line, warn) = sound::ready_line(pick, choice, &listed);
+    let model: Vec<SoundRow> = rows
+        .iter()
+        .map(|r| SoundRow {
+            title: r.title.clone().into(),
+            sub: r.sub.clone().into(),
+            warn: r.warn,
+        })
+        .collect();
+    ui.set_sound_rows(ModelRc::new(VecModel::from(model)));
+    ui.set_sound_selected(selected.map_or(-1, |i| i as i32));
+    ui.set_call_sound_line(line.into());
+    ui.set_call_sound_warn(warn);
+    let note = if rows
+        .iter()
+        .any(|r| r.choice == sound::Choice::ExceptBrowser)
+    {
+        sh.platform.sound_note()
+    } else {
+        String::new()
+    };
+    ui.set_sound_note(note.into());
+}
+
+/// A row of the call share's sheet was clicked: the choice for this pick,
+/// and while live, the audio lane switches to it (D25).
+fn sound_row_chosen(ui: &MainWindow, sh: &mut Shell, index: i32) {
+    let support = sh.platform.sound_support();
+    let listed = sh.platform.sound_apps();
+    let Some(pick) = sh.call_sound.pick().cloned() else {
+        return;
+    };
+    let rows = crate::sound::rows(&pick, support, &listed);
+    let Some(row) = usize::try_from(index).ok().and_then(|i| rows.get(i)) else {
+        return;
+    };
+    let changed = sh.call_sound.choice() != Some(&row.choice);
+    sh.call_sound.choose(row.choice.clone());
+    log::info!("call share sound: {:?}", row.choice);
+    if changed && let Some(m) = sh.media() {
+        m.switch_sound(&row.choice);
+    }
+    render_call_sound(ui, sh, support);
 }
 
 fn audio_line(state: &str, capture_mode: &str) -> String {
@@ -6844,6 +7093,388 @@ mod tests {
         ui.set_picker_tab(1);
         assert_eq!(ui.get_sound_line(), "Everything you hear on this computer");
         assert!(!ui.get_sound_line().contains("this app"));
+    }
+
+    // ----- R97 (docs/100 D25): a call share's sound -----
+
+    /// A platform on Windows' in-app picker that can (or can't) leave the
+    /// browser out, and records the sound choice each Start hands it.
+    struct CallPlatform {
+        except: bool,
+        note: String,
+        started_with: Rc<RefCell<Vec<Option<crate::sound::Choice>>>>,
+        pending: Option<Option<crate::sound::Choice>>,
+    }
+
+    impl Platform for CallPlatform {
+        fn hooks(&self) -> Hooks {
+            Hooks {
+                notify: |_, _, _| {},
+                creds: || Box::new(config::Plaintext),
+            }
+        }
+        fn notices(&self) -> &'static str {
+            ""
+        }
+        fn init_window(&mut self, _ui: &MainWindow) {}
+        fn sound_support(&mut self) -> crate::sound::Support {
+            crate::sound::Support {
+                except_browser: self.except,
+                ..Default::default()
+            }
+        }
+        fn sound_note(&mut self) -> String {
+            self.note.clone()
+        }
+        fn call_sound(&mut self, choice: Option<crate::sound::Choice>) {
+            self.pending = Some(choice);
+        }
+        fn prepare_start(&mut self, _ui: &MainWindow, _cfg: &Config) -> Result<Prepared, String> {
+            let c = self
+                .pending
+                .take()
+                .expect("call_sound runs before every start");
+            self.started_with.borrow_mut().push(c);
+            Err("nothing to share in a test".into())
+        }
+        fn as_any_mut(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn call_shell(
+        except: bool,
+    ) -> (
+        Rc<RefCell<Shell>>,
+        Rc<RefCell<Vec<Option<crate::sound::Choice>>>>,
+    ) {
+        let started = Rc::new(RefCell::new(Vec::new()));
+        let platform = CallPlatform {
+            except,
+            note: String::new(),
+            started_with: started.clone(),
+            pending: None,
+        };
+        let _ = HOOKS.set(platform.hooks());
+        let mut shell = build_shell(Box::new(platform), Config::default(), None, None, None);
+        shell.probe.in_flight = true;
+        (Rc::new(RefCell::new(shell)), started)
+    }
+
+    /// Windows' picker with Rocket League and a display, Rocket League
+    /// chosen.
+    fn call_picker() -> MainWindow {
+        let ui = window();
+        let mut game = window_row("Rocket League (64-bit, DX11)");
+        game.app = "Rocket League".into();
+        ui.set_windows(ModelRc::new(VecModel::from(vec![game])));
+        ui.set_monitors(ModelRc::new(VecModel::from(vec![MonitorRow {
+            hmonitor: 1,
+            label: "Display 1".into(),
+        }])));
+        ui.set_picker_tab(0);
+        ui.set_selected_window(0);
+        ui.set_selected_monitor(-1);
+        ui
+    }
+
+    fn sheet_titles(ui: &MainWindow) -> Vec<String> {
+        ui.get_sound_rows()
+            .iter()
+            .map(|r| r.title.to_string())
+            .collect()
+    }
+
+    fn pick_screen(ui: &MainWindow) {
+        ui.set_picker_tab(1);
+        ui.set_selected_window(-1);
+        ui.set_selected_monitor(0);
+    }
+
+    #[test]
+    fn a_call_share_link_makes_the_sound_follow_d25() {
+        let ui = call_picker();
+        let (shell, _) = call_shell(true);
+        let ticket = "ab".repeat(16);
+        open_link(
+            &ui,
+            &shell,
+            Ok(format!("gawk://broadcast?room=K7XQ2P&share={ticket}")),
+            None,
+        );
+        assert!(shell.borrow().call_share);
+        assert!(ui.get_call_share());
+        // AJ12 (docs/100 D20): the ticket waits for the next start's
+        // companion join, and is shown nowhere.
+        assert_eq!(
+            shell
+                .borrow()
+                .share_ticket
+                .as_ref()
+                .map(|(_, t)| t.expose().to_string()),
+            Some(ticket.clone())
+        );
+        assert!(!format!("{:?}", shell.borrow().share_ticket).contains(&ticket));
+        assert_eq!(
+            ui.get_sound_line(),
+            "Only Rocket League's sound · follows what you share"
+        );
+        // A link without share= is an ordinary broadcast again.
+        open_link(&ui, &shell, Ok("gawk://broadcast?room=K7XQ2P".into()), None);
+        assert!(!shell.borrow().call_share);
+        assert!(!ui.get_call_share());
+        assert!(shell.borrow().share_ticket.is_none());
+        assert_eq!(ui.get_sound_rows().row_count(), 0);
+    }
+
+    // Review of #965 (finding 4), docs/68 D5a, docs/100 §5.11: the ticket
+    // goes only to the server the link names — not to the current server
+    // while the AddServer card waits, nor after another server is picked.
+    #[test]
+    fn a_call_share_ticket_goes_only_to_the_server_its_link_names() {
+        let ui = call_picker();
+        let ticket = "ab".repeat(16);
+        let link =
+            format!("gawk://broadcast?room=K7XQ2P&relay=https://other.example&share={ticket}");
+        let here = |shell: &Rc<RefCell<Shell>>| shell.borrow().cfg.server_key();
+
+        // The card is up and the default server is still selected: a start
+        // there carries no ticket.
+        let (shell, _) = call_shell(true);
+        open_link(&ui, &shell, Ok(link.clone()), None);
+        assert!(shell.borrow().link_card.is_some());
+        let key = here(&shell);
+        assert_ne!(key, "https://other.example");
+        assert!(take_share_ticket(&mut shell.borrow_mut(), &key).is_none());
+
+        // Accepting the card switches to the link's server: the ticket
+        // goes there.
+        let (shell, _) = call_shell(true);
+        open_link(&ui, &shell, Ok(link.clone()), None);
+        link_card_accepted(&ui, &shell);
+        let key = here(&shell);
+        assert_eq!(key, "https://other.example");
+        assert_eq!(
+            take_share_ticket(&mut shell.borrow_mut(), &key).map(|t| t.expose().to_string()),
+            Some(ticket.clone())
+        );
+
+        // Picking another server afterwards drops it for good.
+        let (shell, _) = call_shell(true);
+        open_link(&ui, &shell, Ok(link.clone()), None);
+        link_card_accepted(&ui, &shell);
+        select_server(&ui, &mut shell.borrow_mut(), DEFAULT_SERVER_NAME);
+        assert!(shell.borrow().share_ticket.is_none());
+    }
+
+    #[test]
+    fn a_call_share_window_defaults_to_its_app_and_a_screen_leaves_the_browser_out() {
+        let ui = call_picker();
+        let (shell, _) = call_shell(true);
+        shell.borrow_mut().call_share = true;
+        tick(&ui, &shell);
+        assert_eq!(
+            ui.get_sound_line(),
+            "Only Rocket League's sound · follows what you share"
+        );
+        assert!(!ui.get_call_sound_warn());
+        assert_eq!(
+            sheet_titles(&ui),
+            [
+                "Rocket League only",
+                "Everything except the browser",
+                "Everything",
+                "No audio"
+            ]
+        );
+        assert_eq!(ui.get_sound_selected(), 0);
+
+        pick_screen(&ui);
+        tick(&ui, &shell);
+        assert_eq!(
+            ui.get_sound_line(),
+            "Everything except the browser · the call stays out"
+        );
+        assert_eq!(
+            sheet_titles(&ui),
+            ["Everything except the browser", "Everything", "No audio"],
+            "no app row for a screen"
+        );
+        assert_eq!(ui.get_sound_selected(), 0);
+        let rows = ui.get_sound_rows();
+        assert_eq!(
+            rows.row_data(1).unwrap().sub,
+            "Includes the call: people will hear themselves twice"
+        );
+        assert!(rows.row_data(1).unwrap().warn);
+    }
+
+    #[test]
+    fn where_the_browser_cant_be_left_out_a_screen_is_everything_with_the_warning() {
+        let ui = call_picker();
+        let (shell, started) = call_shell(false);
+        shell.borrow_mut().call_share = true;
+        pick_screen(&ui);
+        tick(&ui, &shell);
+        assert_eq!(
+            ui.get_sound_line(),
+            "Everything · includes the call: people will hear themselves twice"
+        );
+        assert!(ui.get_call_sound_warn());
+        assert_eq!(sheet_titles(&ui), ["Everything", "No audio"]);
+        let _ = prepare(&ui, &mut shell.borrow_mut());
+        assert_eq!(*started.borrow(), [Some(crate::sound::Choice::Everything)]);
+    }
+
+    #[test]
+    fn the_sheets_choice_goes_to_start_and_is_not_remembered() {
+        let ui = call_picker();
+        let (shell, started) = call_shell(true);
+        shell.borrow_mut().call_share = true;
+        pick_screen(&ui);
+        tick(&ui, &shell);
+        // "Everything" on the sheet, before Start.
+        sound_row_chosen(&ui, &mut shell.borrow_mut(), 1);
+        assert_eq!(ui.get_sound_selected(), 1);
+        assert!(ui.get_call_sound_warn());
+        tick(&ui, &shell);
+        assert_eq!(ui.get_sound_selected(), 1, "kept while the pick stays");
+        let _ = prepare(&ui, &mut shell.borrow_mut());
+        // Another pick and back: each starts from its default.
+        ui.set_picker_tab(0);
+        ui.set_selected_window(0);
+        tick(&ui, &shell);
+        pick_screen(&ui);
+        tick(&ui, &shell);
+        let _ = prepare(&ui, &mut shell.borrow_mut());
+        use crate::sound::Choice;
+        assert_eq!(
+            *started.borrow(),
+            [Some(Choice::Everything), Some(Choice::ExceptBrowser)]
+        );
+        // An out-of-range row changes nothing.
+        sound_row_chosen(&ui, &mut shell.borrow_mut(), 9);
+        assert_eq!(ui.get_sound_selected(), 0);
+    }
+
+    #[test]
+    fn an_ordinary_broadcast_keeps_todays_sound() {
+        let ui = call_picker();
+        let (shell, started) = call_shell(true);
+        tick(&ui, &shell);
+        assert!(!ui.get_call_share());
+        assert_eq!(ui.get_sound_rows().row_count(), 0);
+        assert_eq!(
+            ui.get_sound_line(),
+            "Only Rocket League's sound · follows what you share"
+        );
+        pick_screen(&ui);
+        tick(&ui, &shell);
+        assert_eq!(ui.get_sound_line(), "Everything you hear on this computer");
+        let _ = prepare(&ui, &mut shell.borrow_mut());
+        assert_eq!(*started.borrow(), [None], "no D25 choice");
+    }
+
+    /// Media that records what the sheet asked of it while live.
+    struct Switches(Arc<std::sync::Mutex<Vec<crate::sound::Choice>>>);
+
+    impl Media for Switches {
+        fn info(&self) -> &MediaInfo {
+            unimplemented!("not read by this test")
+        }
+        fn force_idr(&self) {}
+        fn take_thumbnail(&self) -> Option<Thumb> {
+            None
+        }
+        fn capture_fps(&self) -> Option<f64> {
+            None
+        }
+        fn audio_state(&self) -> String {
+            "active".into()
+        }
+        fn audio_level(&self) -> f32 {
+            0.0
+        }
+        fn audio_silence_hint(&self) -> bool {
+            false
+        }
+        fn switch_audio_to_system(&self) {}
+        fn switch_sound(&self, choice: &crate::sound::Choice) {
+            self.0.lock().unwrap().push(choice.clone());
+        }
+        fn minimized(&self) -> bool {
+            false
+        }
+        fn take_failure(&self) -> Option<String> {
+            None
+        }
+        fn shutdown(self: Box<Self>) {}
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    #[test]
+    fn while_live_the_sheet_switches_only_the_sound() {
+        let ui = call_picker();
+        let (shell, _) = call_shell(true);
+        shell.borrow_mut().call_share = true;
+        pick_screen(&ui);
+        tick(&ui, &shell);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        {
+            let mut sh = shell.borrow_mut();
+            sh.state = UiState::Live;
+            sh.media = Some(Box::new(Switches(seen.clone())));
+        }
+        // The picker moving while live doesn't touch the share's sound.
+        ui.set_picker_tab(0);
+        ui.set_selected_window(0);
+        tick(&ui, &shell);
+        assert_eq!(
+            shell.borrow().call_sound.pick(),
+            Some(&crate::sound::Pick::Screen)
+        );
+        sound_row_chosen(&ui, &mut shell.borrow_mut(), 1);
+        // The same row again is no switch.
+        sound_row_chosen(&ui, &mut shell.borrow_mut(), 1);
+        assert_eq!(*seen.lock().unwrap(), [crate::sound::Choice::Everything]);
+        assert!(ui.get_call_sound_warn());
+        // Over: the next share starts from scratch.
+        shell.borrow_mut().media = None;
+        shell.borrow_mut().state = UiState::Idle;
+        shell.borrow_mut().call_share = false;
+        shell.borrow_mut().call_sound.clear();
+        tick(&ui, &shell);
+        assert_eq!(ui.get_sound_rows().row_count(), 0);
+    }
+
+    #[test]
+    fn the_two_browser_note_shows_only_with_the_except_row() {
+        let ui = call_picker();
+        let (shell, _) = call_shell(true);
+        {
+            let mut sh = shell.borrow_mut();
+            sh.call_share = true;
+            sh.platform_mut::<CallPlatform>().note =
+                "Firefox is still heard: only one browser can be left out.".into();
+        }
+        pick_screen(&ui);
+        tick(&ui, &shell);
+        assert_eq!(
+            ui.get_sound_note(),
+            "Firefox is still heard: only one browser can be left out."
+        );
+        // Without the except row, the note has nothing to explain.
+        let (shell, _) = call_shell(false);
+        {
+            let mut sh = shell.borrow_mut();
+            sh.call_share = true;
+            sh.platform_mut::<CallPlatform>().note = "x".into();
+        }
+        tick(&ui, &shell);
+        assert_eq!(ui.get_sound_note(), "");
     }
 
     // The picker opens on Apps and games until the user has looked at a

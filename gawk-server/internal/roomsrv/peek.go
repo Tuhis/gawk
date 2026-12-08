@@ -96,8 +96,11 @@ type Peeker struct {
 	last []byte
 	// ending is closed, under the registry lock, when the room ends.
 	ending chan struct{}
-	closed chan struct{}
-	once   sync.Once
+	// wantAsk: the peek asked (?ask=1, R97 docs/100 D14), so it may be told
+	// the room asks; a peek that did not would reject the bit.
+	wantAsk bool
+	closed  chan struct{}
+	once    sync.Once
 }
 
 // Done is closed when the peek is over, whoever ended it.
@@ -157,6 +160,12 @@ func (r *Registry) AcquirePeekAddr(src netip.Addr) (release func(), err error) {
 // under the lock, as Join re-checks the participant limit. The peeker's
 // writer runs until Leave.
 func (r *Registry) Peek(code string, conn Conn) (*Peeker, error) {
+	return r.PeekWith(code, false, conn)
+}
+
+// PeekWith is Peek for a peek that may or may not understand Ask to join
+// (?ask=1, docs/100 D14).
+func (r *Registry) PeekWith(code string, wantAsk bool, conn Conn) (*Peeker, error) {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
 		return nil, ErrNotFound
@@ -173,12 +182,13 @@ func (r *Registry) Peek(code string, conn Conn) (*Peeker, error) {
 	p := &Peeker{
 		reg: r, room: rm, conn: conn,
 		latest: make(chan []byte, 1), ending: make(chan struct{}), closed: make(chan struct{}),
+		wantAsk: wantAsk,
 	}
 	if rm.peekers == nil {
 		rm.peekers = make(map[*Peeker]struct{})
 	}
 	rm.peekers[p] = struct{}{}
-	p.sendLocked(r.peekRecordLocked(rm))
+	p.sendLocked(r.peekRecordLocked(rm, wantAsk))
 	go p.writeLoop()
 	return p, nil
 }
@@ -254,8 +264,10 @@ func endedPeekRecord() []byte {
 
 // peekRecordLocked is the room as a peeker sees it: the two capabilities a
 // joining session could be shown, the participant count, and the first
-// MaxRoomPeekNames nicknames in participant ID order.
-func (r *Registry) peekRecordLocked(rm *room) []byte {
+// MaxRoomPeekNames nicknames in participant ID order. A room that asks
+// sends no names to any peek (docs/100 OD5), and says it asks only to a
+// peek that asked (wantAsk).
+func (r *Registry) peekRecordLocked(rm *room, wantAsk bool) []byte {
 	var caps uint8
 	if rm.voice != nil {
 		caps |= wire.RoomCapVoice
@@ -275,11 +287,15 @@ func (r *Registry) peekRecordLocked(rm *room) []byte {
 	if len(ids) > wire.MaxRoomPeekNames {
 		ids = ids[:wire.MaxRoomPeekNames]
 	}
+	asks := r.asksLocked(rm)
 	names := make([]string, 0, len(ids))
 	for _, id := range ids {
+		if asks {
+			break
+		}
 		names = append(names, rm.participants[uint16(id)].nick)
 	}
-	msg, err := wire.AppendRoomPeek(nil, wire.RoomPeek{Caps: caps, Count: uint16(count), Names: names})
+	msg, err := wire.AppendRoomPeek(nil, wire.RoomPeek{Asks: asks && wantAsk, Caps: caps, Count: uint16(count), Names: names})
 	if err != nil {
 		r.log.Error("room peek encode failed", "err", err)
 		return nil
@@ -301,8 +317,13 @@ func (r *Registry) peekDirtyLocked(rm *room) {
 		if rm.ended || len(rm.peekers) == 0 {
 			return
 		}
-		rec := r.peekRecordLocked(rm)
+		recs := map[bool][]byte{}
 		for p := range rm.peekers {
+			rec, ok := recs[p.wantAsk]
+			if !ok {
+				rec = r.peekRecordLocked(rm, p.wantAsk)
+				recs[p.wantAsk] = rec
+			}
 			p.sendLocked(rec)
 		}
 	})

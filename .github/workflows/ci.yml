@@ -3977,7 +3977,8 @@ jobs:
     #   publish     telemetry 72 s, browser broadcaster ~120 s (R84's two uplink-outage
     #               passes included, measured locally), screening notice 13 s
     #   rooms-pop   rooms 11 s, gated rooms 21 s, room cameras ~20 s (measured
-    #               locally), the three R74 PoP scripts ~45 s
+    #               locally), the three R74 PoP scripts ~45 s, Ask to join
+    #               ~60 s (measured locally; 21 s of it a deliberate wait)
     #
     # A new scenario goes in the shortest group. fail-fast off: one group's
     # failure should not hide another's verdict.
@@ -4108,6 +4109,27 @@ jobs:
         working-directory: e2e
         env:
           GAWK_E2E_OUT_DIR: out-cameras
+      # R97 AJ9 (docs/100 §9): Ask to join on one relay, the app with
+      # askToJoin: a call that asks lets a knocker in (listening, no
+      # getUserMedia), the creator removes them and their reload asks again,
+      # a decline, and a rooms-file static room whose pass is refused after
+      # its open period. The older relay is the last release before R97,
+      # built from its tag: on it the invite card must say the server
+      # doesn't support Ask to join. The tag is fixed on purpose: any later
+      # one knows Ask to join.
+      - name: Build the relay from before R97 for the Ask to join E2E
+        if: matrix.group == 'rooms-pop'
+        run: |
+          git fetch --no-tags --depth 1 origin refs/tags/gawk-server/v0.47.1:refs/tags/gawk-server/v0.47.1
+          git worktree add --detach "$RUNNER_TEMP/gawk-pre-r97" gawk-server/v0.47.1
+          (cd "$RUNNER_TEMP/gawk-pre-r97/gawk-server" && go build -o "$RUNNER_TEMP/gawk-server-pre-r97" ./cmd/gawk-server)
+      - name: Run the Ask to join E2E (R97)
+        if: matrix.group == 'rooms-pop'
+        run: node ask-to-join.mjs
+        working-directory: e2e
+        env:
+          GAWK_E2E_OUT_DIR: out-ask-to-join
+          GAWK_E2E_OLD_SERVER_BIN: ${{ runner.temp }}/gawk-server-pre-r97
       # R40 CF7 (docs/71 D13): a relay with -screening-notice says so on the
       # publish session, and the web broadcaster shows the one line with no
       # server picker or probe involved. --browser-broadcast is the control.
@@ -4171,6 +4193,7 @@ jobs:
             e2e/out-rooms/
             e2e/out-rooms-gated/
             e2e/out-cameras/
+            e2e/out-ask-to-join/
             e2e/out-screening-notice/
             e2e/out-pop-pinned/
             e2e/out-pop-uplink-full/

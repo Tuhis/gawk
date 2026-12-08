@@ -114,7 +114,7 @@ feature set exists).
 | R94 | [The iOS app joins the call](#r94--the-ios-app-joins-the-call) | 🔧 **implemented 2026-12-06** (IV1–IV8, and IV10–IV14 for R91's call; owner decisions OD1–OD4 the same day: parity with the web's call, Liquid Glass first, R91 in the same milestone), open: IV9, the owner's device pass — the room player shows who is in voice and everyone's camera, talks and listens through the room's bridge, turns your camera on and off and switches it; a room with cameras is a call as on the web: a lobby before joining, voice joined listening with Unmute, the others edge to edge and you in the corner, Share screen and Leave in the bar, an after-call screen, and Start a call on the Watch tab ([docs/98](docs/98-ios-calls.md)) |
 | R95 | [`gawk-rust-core`: one home for the shared Rust](#r95--gawk-rust-core-one-home-for-the-shared-rust) | 🔧 **implemented 2026-12-07** (CX0–CX4; owner decisions in docs/99 §2), CX0 found release-please can't attribute a second path, so a `core-coupling` workflow enforces the release coupling (docs/99 §12). every Rust crate more than one app uses moves into a new top-level Cargo workspace: `wire`, `engine`, `capture`, `encode`, `audio` and the vendored `wtransport`/`quinn-proto` from `gawk-broadcast-desktop`, and the viewer core and the platform-neutral half of the iOS core (`gawk-client`) from `gawk-ios`. A move with no behaviour or wire change, gated on test parity (every test and lint that ran on a moved crate runs after it), a new `rust-core.yml`, one pinned toolchain, and a CI check that a core change can't merge with a releasing title unless each app it reaches releases too. Ahead of the Android app, R96 ([docs/99](docs/99-android-app.md)) |
 | R96 | [Android app: native broadcaster and viewer](#r96--android-app-native-broadcaster-and-viewer) | 🔧 designed 2026-12-07, not started (AN0–AN8; owner decisions OD1–OD16 the same day), after R95 — the iOS app's design on Android 14+: a new `gawk-android` module, Jetpack Compose over the shared Rust core through UniFFI. Broadcasts the whole display through MediaProjection into a persistent encoder Surface, H.264 hardware encode through NDK `AMediaCodec` in Rust (a new `encode/mediacodec.rs` holding docs/54 D7's invariants), and app audio through playback capture. A native viewer decodes H.264, VP9 and VP8 with MediaCodec (no libvpx) and presents against an AAudio clock at the shared adaptive offset, with PiP and background audio. Rooms, the server picker and opt-in telemetry as on iOS. Sideloaded APKs signed with a release key from day one. Emulator first: no acceptance device is named yet, and phase D opens with AN0, a measuring spike with a pre-registered verdict ([docs/99](docs/99-android-app.md)) |
-| R97 | [Ask to join a call](#r97--ask-to-join-a-call) | 🔧 designed 2026-12-07 on a design canvas, not started (AJ0–AJ14; owner decisions OD1–OD11 taken 2026-12-07; static rooms with cameras included) — an optional setting on a call: with it on, the link gets you to the lobby, you ask with a name, everyone in the call sees who is asking and the first Let in puts you in, listening. A knock is its own session on its own route (`/room/{code}/knock`), never a participant; a join without a pass or the creator token is refused before the upgrade; being let in gives a stateless pass that survives reloads, drains and re-homing; the creator can switch it mid-call and remove someone. New room events and commands in a new admission range (0x80), a peek flag set only when asked, close code 4021; an older relay that ignores the setting makes the app say the call is open ([docs/100](docs/100-ask-to-join.md)) |
+| R97 | [Ask to join a call](#r97--ask-to-join-a-call) | 🔧 implemented 2026-12-08 (AJ0–AJ12; AJ13 owner pass and AJ14 real-machine audio measurement left; static rooms with cameras included) — an optional setting on a call: with it on, the link gets you to the lobby, you ask with a name, everyone in the call sees who is asking and the first Let in puts you in, listening. A knock is its own session on its own route (`/room/{code}/knock`), never a participant; a join without a pass or the creator token is refused before the upgrade; being let in gives a stateless pass that survives reloads, drains and re-homing; the creator can switch it mid-call and remove someone. New room events and commands in a new admission range (0x80), a peek flag set only when asked, close codes 4021 and 4022; an older relay that ignores the setting makes the app say the call is open ([docs/100](docs/100-ask-to-join.md)) |
 
 ---
 
@@ -6266,9 +6266,15 @@ person (revises docs/95 D11). Design canvas:
 
 **Acceptance**: docs/100 §1 (milestone) and §9 (per chunk).
 
-**Status**: 🔧 designed 2026-12-07, not started. Owner decisions OD1–OD11
-taken 2026-12-07 (docs/100 §2): as recommended, except that static rooms
-with cameras can ask too (D26). Next: AJ0, the hidden-tab spike.
+**Status**: 🔧 implemented 2026-12-08 in one PR (AJ0–AJ12): the AJ0 spike
+measured a knock held 9 minutes in a hidden tab delivered in 2 ms (docs/100
+§9.1); the wire in three copies, the relay, the cluster store and CRD, the
+web app, the shared engine, the desktop companion and its sound defaults
+(D25), the iOS app (verified by CI only) and `e2e/ask-to-join.mjs`. Left for
+the owner: AJ14, measuring "everything except the browser" on real
+Windows, macOS and Linux machines (macOS falls back to Everything with the
+warning until then, docs/100 D25), and AJ13, the owner's pass on the
+reference deployment.
 
 ---
 

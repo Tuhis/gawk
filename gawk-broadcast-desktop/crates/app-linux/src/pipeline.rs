@@ -497,6 +497,10 @@ impl Media for Pipeline {
         self.audio.switch_to_system();
     }
 
+    fn switch_sound(&self, choice: &gawk_ui::sound::Choice) {
+        self.audio.switch(choice);
+    }
+
     /// Portal capture is damage-driven: a still screen delivers nothing,
     /// exactly like a minimized window, so no frame gap can tell them apart.
     /// The hint stays off rather than guess.

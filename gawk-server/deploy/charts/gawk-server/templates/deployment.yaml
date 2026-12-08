@@ -292,6 +292,13 @@ spec:
               value: {{ .Values.rooms.peeks.maxPerRoom | quote }}
             - name: GAWK_ROOM_MAX_PEEKS_PER_IP
               value: {{ .Values.rooms.peeks.maxPerIP | quote }}
+            # R97 (docs/100 §5.8): Ask to join's knocks.
+            - name: GAWK_ROOM_MAX_KNOCKS
+              value: {{ .Values.rooms.knocks.maxPerRoom | quote }}
+            - name: GAWK_ROOM_MAX_KNOCKS_PER_IP
+              value: {{ .Values.rooms.knocks.maxPerIP | quote }}
+            - name: GAWK_ROOM_KNOCK_TIMEOUT
+              value: {{ .Values.rooms.knocks.timeout | quote }}
             {{- if or .Values.rooms.createSecretRef .Values.rooms.createSecret }}
             - name: GAWK_ROOM_CREATE_SECRET
               {{- if .Values.rooms.createSecretRef }}

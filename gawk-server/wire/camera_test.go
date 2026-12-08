@@ -141,8 +141,8 @@ func TestRoomCapCameraIsNewToEveryParserBeforeR89(t *testing.T) {
 	if RoomCapCamera&roomCapMaskBeforeR89 != 0 {
 		t.Fatal("RoomCapCamera was inside the pre-R89 mask: D3's rules would be unnecessary")
 	}
-	if roomCapMask != roomCapMaskBeforeR89|RoomCapCamera {
-		t.Fatalf("roomCapMask = 0x%02x: R89 widens the pre-R89 mask by RoomCapCamera and nothing else", roomCapMask)
+	if roomCapMaskBeforeR97 != roomCapMaskBeforeR89|RoomCapCamera {
+		t.Fatalf("pre-R97 mask = 0x%02x: R89 widened the pre-R89 mask by RoomCapCamera and nothing else", roomCapMaskBeforeR97)
 	}
 	// What a pre-R89 parser did with a caps byte, in wantCaps and in caps.
 	preR89Accepts := func(caps uint8) bool { return caps&^uint8(roomCapMaskBeforeR89) == 0 }
@@ -162,8 +162,9 @@ func TestRoomCapCameraIsNewToEveryParserBeforeR89(t *testing.T) {
 			t.Fatalf("ParseRoomState caps 0x%02x = %+v, %v", caps, s, err)
 		}
 	}
-	// The widening is one bit: 0x08 and above stay reserved in both.
-	for _, caps := range []uint8{0x08, RoomCapCamera | 0x08, 0x10, 0x80} {
+	// The widening is one bit: 0x10 and above stay reserved in both (R97
+	// claims 0x08, ask_test.go).
+	for _, caps := range []uint8{0x10, RoomCapCamera | 0x10, 0x80} {
 		if _, err := ParseRoomHello(patch(hello, 4, caps)); !errors.Is(err, ErrBadRoomHello) {
 			t.Errorf("ParseRoomHello wantCaps 0x%02x: %v", caps, err)
 		}

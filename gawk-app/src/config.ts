@@ -65,6 +65,12 @@ export interface GawkRuntimeConfig {
   // Default false, as the relay's flag is.
   startCalls?: boolean;
 
+  // R97 (docs/100 D15): whether the start card offers "Ask before people
+  // join". The relay must be one that knows Ask to join (R97 or later): an
+  // older one ignores `ask=1` and mints an open call, which the app then
+  // says on the invite card. Default false.
+  askToJoin?: boolean;
+
   // Hex SHA-256 of a local stack's self-signed relay certificate (rendered by
   // dev/config-gen.sh), so #/view/{id} works in a fresh profile. Read only in a
   // dev environment and deliberately not a chart value: a production
@@ -163,6 +169,12 @@ export function desktopHandoffEnabled(): boolean {
 // and a link that always fails is worse than no link (docs/95 D4).
 export function startCallsEnabled(): boolean {
   return getRuntimeConfig().startCalls === true;
+}
+
+// A missing key offers no Ask to join on the start card (docs/100 D15): a
+// deployment turns it on once its relay knows the setting.
+export function askToJoinEnabled(): boolean {
+  return getRuntimeConfig().askToJoin === true;
 }
 
 // '' when unset: no directory section in the picker.

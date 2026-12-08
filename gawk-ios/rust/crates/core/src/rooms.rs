@@ -10,7 +10,9 @@ use crate::call::{
 };
 use crate::camera::{self, Act, CamMsg, CameraCfg, CameraCtl};
 use gawk_engine::link::{self, Link};
-use gawk_engine::room::{self, Identity, RoomCallEvent, RoomConfig, RoomRequest, RoomSummary};
+use gawk_engine::room::{
+    self, Identity, KnockAnswer, RoomAskEvent, RoomCallEvent, RoomConfig, RoomRequest, RoomSummary,
+};
 use gawk_engine::session::EngineEvent;
 use gawk_engine::transport::WtRoomDialer;
 use gawk_engine::{RoomGrant as EngineGrant, RoomInput as EngineInput};
@@ -76,7 +78,11 @@ pub fn parse_gawk_link(raw: String) -> Result<ParsedLink, LinkError> {
     let link = match parsed.link {
         Link::Watch { id, relay } => GawkLink::Watch { id, relay },
         Link::Room { code, nick, relay } => GawkLink::Room { code, nick, relay },
-        Link::Broadcast { room, nick, relay } => GawkLink::Broadcast { room, nick, relay },
+        // R97's `share=` is the desktop app's alone (docs/100 §5.11): the
+        // iOS app never joins as a companion, so the ticket goes no further.
+        Link::Broadcast {
+            room, nick, relay, ..
+        } => GawkLink::Broadcast { room, nick, relay },
         Link::Server {
             relay,
             cert_hashes,
@@ -110,6 +116,76 @@ pub struct RoomPerson {
     pub nickname: String,
     /// Owns an attached stream; otherwise watching.
     pub streaming: bool,
+}
+
+/// R97 (docs/100 §5.4): one person waiting to be let in, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Knocker {
+    /// What Let in and Decline name.
+    pub knock_id: u16,
+    pub nickname: String,
+    /// How long they had waited when the queue was sent, in seconds.
+    pub waited_secs: u16,
+    /// This address was declined before in this call (D9): "asked before".
+    pub asked_before: bool,
+}
+
+/// How a knock was answered (KnockAnswered's outcome).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum KnockAnswerKind {
+    LetIn,
+    Declined,
+    Cancelled,
+    Expired,
+}
+
+impl From<KnockAnswer> for KnockAnswerKind {
+    fn from(a: KnockAnswer) -> Self {
+        match a {
+            KnockAnswer::LetIn => KnockAnswerKind::LetIn,
+            KnockAnswer::Declined => KnockAnswerKind::Declined,
+            KnockAnswer::Cancelled => KnockAnswerKind::Cancelled,
+            KnockAnswer::Expired => KnockAnswerKind::Expired,
+        }
+    }
+}
+
+/// R97 (docs/100 D5): a knock was answered, for the line under People's
+/// Waiting list ("Kimmo let Sanna in."). The names are the ones the room
+/// last showed: the knock's from the queue it was in, the answerer's from
+/// the roster. Either may be empty when the room never showed it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KnockAnswered {
+    pub knock_id: u16,
+    pub outcome: KnockAnswerKind,
+    /// Who asked.
+    pub name: String,
+    /// Who answered: their participant ID (0 for cancelled and expired),
+    /// their name, and whether it was you.
+    pub by_id: u16,
+    pub by_name: String,
+    pub by_you: bool,
+}
+
+/// R97 (docs/100 D12): the Ask to join commands, for a refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AskAction {
+    LetIn,
+    Decline,
+    SetAskToJoin,
+    Remove,
+}
+
+impl AskAction {
+    fn from_command(command: u8) -> Option<AskAction> {
+        Some(match command {
+            wire::ROOM_COMMAND_ADMIT => AskAction::LetIn,
+            wire::ROOM_COMMAND_DECLINE => AskAction::Decline,
+            wire::ROOM_COMMAND_SET_ASK_TO_JOIN => AskAction::SetAskToJoin,
+            wire::ROOM_COMMAND_REMOVE => AskAction::Remove,
+            _ => return None,
+        })
+    }
 }
 
 /// The room's picture, replaced on every change.
@@ -158,6 +234,23 @@ pub struct RoomView {
     /// the person who started a call its creator. Empty otherwise.
     #[uniffi(default)]
     pub creator_token_hex: String,
+    /// R97 (docs/100 D11, D15): the relay granted `ROOM_CAP_ASK`, so it
+    /// understands Ask to join (a `call` watcher only). Clear in a call
+    /// the creator asked to ask, the invite card says the server doesn't
+    /// support it.
+    #[uniffi(default)]
+    pub ask_capable: bool,
+    /// R97's AskToJoin event (D10, D26): the call asks before people join,
+    /// and you are a keeper — the creator of a call, or in a static room
+    /// someone who joined with its attach secret — who may switch it and
+    /// remove people. Both clear until the event arrives.
+    #[uniffi(default)]
+    pub ask_to_join: bool,
+    #[uniffi(default)]
+    pub keeper: bool,
+    /// Who is waiting to be let in, oldest first (KnockQueue).
+    #[uniffi(default)]
+    pub knocks: Vec<Knocker>,
 }
 
 /// The engine's room summary as Swift sees it, for the viewer's room and
@@ -172,6 +265,19 @@ pub(crate) fn room_view(s: RoomSummary) -> RoomView {
         voice_available: s.voice_available,
         voice_private: s.voice_private,
         creator_token_hex: String::new(),
+        ask_capable: s.caps & wire::ROOM_CAP_ASK != 0,
+        ask_to_join: s.ask_to_join,
+        keeper: s.keeper,
+        knocks: s
+            .knocks
+            .iter()
+            .map(|k| Knocker {
+                knock_id: k.knock_id,
+                nickname: k.nickname.clone(),
+                waited_secs: k.waited_secs,
+                asked_before: k.asked_before,
+            })
+            .collect(),
         voice,
         cameras,
         stream_owners,
@@ -226,6 +332,19 @@ pub trait RoomListener: Send + Sync {
     fn on_camera_view_ticket(&self, ticket_hex: String, fresh_session: bool);
     /// R94 (docs/98 D8): this participant's camera changed state.
     fn on_camera(&self, status: CameraStatus);
+    /// R97 (docs/100 D5): a knock was answered, cancelled or expired.
+    fn on_knock_answered(&self, answer: KnockAnswered);
+    /// R97 (docs/100 §5.5): your pass for the call's open period (hex), to
+    /// keep as the room grant a later join presents. The session already
+    /// presents it on its own redials. A credential: never log it.
+    fn on_pass(&self, pass_hex: String);
+    /// R97 (docs/100 D13): a keeper removed you. `on_ended` follows, and
+    /// the session does not reconnect; to come back, ask to join again.
+    fn on_removed(&self);
+    /// R97 (docs/100 D12): the relay refused an Ask to join command.
+    /// `gone`: the knock was already answered or the person left (D5) —
+    /// someone else was quicker, nothing to say.
+    fn on_ask_refused(&self, action: AskAction, gone: bool);
 }
 
 /// Hands one room session event to Swift's listener.
@@ -235,9 +354,15 @@ fn deliver(listener: &dyn RoomListener, e: EngineEvent) {
         EngineEvent::RoomReconnecting { attempt } => listener.on_reconnecting(attempt),
         EngineEvent::RoomEnded { reason } => listener.on_ended(reason),
         EngineEvent::LocalRelayOffer(o) => listener.on_local_relay_offer((&o).into()),
+        // R97 (docs/100 D13): any session can be removed.
+        EngineEvent::RoomAsk(RoomAskEvent::Removed) => listener.on_removed(),
         _ => {}
     }
 }
+
+/// How many knock names the loop remembers: a KnockAnswered may come after
+/// the queue that dropped its knock.
+const RECENT_KNOCKS: usize = 64;
 
 /// The call's requests to the watcher's loop (R94).
 enum Ctl {
@@ -294,6 +419,8 @@ struct CallLoop {
     /// The creator grant this watcher holds (its start parameter, or its
     /// own call mint's), shown on every room view.
     creator_token_hex: String,
+    /// R97: the names of knocks seen lately, by knock ID, newest last.
+    recent_knocks: Vec<(u16, String)>,
 }
 
 impl CallLoop {
@@ -334,6 +461,12 @@ impl CallLoop {
                 }
                 let acts = self.camera.on_room(&s, new_session, now);
                 self.acts(acts);
+                for k in &s.knocks {
+                    self.recent_knocks.retain(|(id, _)| *id != k.knock_id);
+                    self.recent_knocks.push((k.knock_id, k.nickname.clone()));
+                }
+                let over = self.recent_knocks.len().saturating_sub(RECENT_KNOCKS);
+                self.recent_knocks.drain(..over);
                 self.last = Some(s.clone());
                 self.listener.on_room(RoomView {
                     creator_token_hex: self.creator_token_hex.clone(),
@@ -379,8 +512,49 @@ impl CallLoop {
                         let acts = self.camera.on_rejected(command, reason, now);
                         self.acts(acts);
                     }
-                    _ => {}
+                    other => {
+                        if let Some(action) = AskAction::from_command(other) {
+                            self.listener
+                                .on_ask_refused(action, reason == wire::ROOM_REJECT_GONE);
+                        }
+                    }
                 },
+            },
+            EngineEvent::RoomAsk(a) => match a {
+                RoomAskEvent::Answered {
+                    knock_id,
+                    outcome,
+                    by,
+                } => {
+                    let name = self
+                        .recent_knocks
+                        .iter()
+                        .rev()
+                        .find(|(id, _)| *id == knock_id)
+                        .map(|(_, n)| n.clone())
+                        .unwrap_or_default();
+                    let (by_name, by_you) = match &self.last {
+                        Some(l) if by != 0 => (
+                            l.people
+                                .iter()
+                                .find(|p| p.id == by)
+                                .map(|p| p.nickname.clone())
+                                .unwrap_or_default(),
+                            by == l.your_id,
+                        ),
+                        _ => (String::new(), false),
+                    };
+                    self.listener.on_knock_answered(KnockAnswered {
+                        knock_id,
+                        outcome: outcome.into(),
+                        name,
+                        by_id: by,
+                        by_name,
+                        by_you,
+                    });
+                }
+                RoomAskEvent::Pass(p) => self.listener.on_pass(room::hex_encode(&p)),
+                RoomAskEvent::Removed => self.listener.on_removed(),
             },
             other => deliver(self.listener.as_ref(), other),
         }
@@ -429,6 +603,15 @@ impl RoomWatcher {
     /// when set. A relay without `-room-calls` ends it at once with "This
     /// server doesn't offer calls." `creator_token_hex`: join `code` with
     /// this creator grant (Rejoin after leaving a call you started).
+    ///
+    /// R97 (docs/100, AJ8): `attach_secret` is a static room's attach key
+    /// (`?attach=`), which walks into a static room that asks and makes
+    /// you one of its keepers (D26); `pass_hex` a pass from a knock's Let
+    /// in or an earlier join (`?pass=`, D4); `mint_ask` asks a call mint
+    /// for Ask to join (`ask=1`, D1), which the app trusts only once the
+    /// room's AskToJoin event says it is on (D15). A `call` watcher also
+    /// asks the relay for `ROOM_CAP_ASK`; an older relay that refuses it
+    /// gets the hello again without it (the engine drops the bit).
     #[uniffi::constructor(default(
         cert_hashes = [],
         follow_offers = false,
@@ -436,7 +619,10 @@ impl RoomWatcher {
         mint_call = false,
         create_secret = "",
         publish_secret = "",
-        creator_token_hex = ""
+        creator_token_hex = "",
+        attach_secret = "",
+        pass_hex = "",
+        mint_ask = false
     ))]
     #[allow(clippy::too_many_arguments)]
     pub fn start(
@@ -452,6 +638,9 @@ impl RoomWatcher {
         create_secret: String,
         publish_secret: String,
         creator_token_hex: String,
+        attach_secret: String,
+        pass_hex: String,
+        mint_ask: bool,
     ) -> Arc<Self> {
         let pins = gawk_engine::transport::cert_hashes_from_hex(&cert_hashes);
         let (stop_tx, stop_rx) = watch::channel(false);
@@ -494,11 +683,10 @@ impl RoomWatcher {
                         create_secret,
                         publish_secret,
                         creator_token_hex,
-                        want_caps: if call {
-                            wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA
-                        } else {
-                            0
-                        },
+                        attach_secret,
+                        pass_hex,
+                        mint_ask: mint_call && mint_ask,
+                        want_caps: call_caps(call),
                         ..RoomConfig::default()
                     };
                     let voice_call = call.then(|| {
@@ -538,6 +726,7 @@ impl RoomWatcher {
                         last: None,
                         reconnecting: false,
                         creator_token_hex: start_token,
+                        recent_knocks: Vec::new(),
                     };
                     loop {
                         let wake = lp.next_wake();
@@ -685,6 +874,34 @@ impl RoomWatcher {
         let _ = self.requests.send(RoomRequest::SetNickname(nickname));
     }
 
+    /// R97 (docs/100 D5, D12): let a knocker in (0 lets in everyone
+    /// waiting). Anyone in the call may; the first answer wins, and a later
+    /// one comes back through `on_ask_refused` with `gone`.
+    pub fn knock_admit(&self, knock_id: u16) {
+        let _ = self.requests.send(RoomRequest::Admit(knock_id));
+    }
+
+    /// R97: turn a knocker away. 0 names nobody and is not sent.
+    pub fn knock_decline(&self, knock_id: u16) {
+        if knock_id != 0 {
+            let _ = self.requests.send(RoomRequest::Decline(knock_id));
+        }
+    }
+
+    /// R97 (D12, D26): the keepers' switch. Turning it off lets in everyone
+    /// waiting. The relay refuses it from anyone who is not a keeper.
+    pub fn set_ask_to_join(&self, on: bool) {
+        let _ = self.requests.send(RoomRequest::SetAskToJoin(on));
+    }
+
+    /// R97 (D13, OD4): a keeper removes someone from a call that asks;
+    /// they leave and have to ask again.
+    pub fn remove_participant(&self, participant_id: u16) {
+        let _ = self
+            .requests
+            .send(RoomRequest::RemoveParticipant(participant_id));
+    }
+
     /// Ends the room for everyone (docs/95 D15's End room). The relay
     /// accepts it from the creator only; anyone else's is refused and
     /// changes nothing.
@@ -725,6 +942,17 @@ impl RoomWatcher {
 impl Drop for RoomWatcher {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// The capabilities a watcher asks for: the room player (`call`) asks for
+/// voice, cameras and Ask to join (R97, docs/100 D11); the join probe for
+/// none.
+fn call_caps(call: bool) -> u8 {
+    if call {
+        wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA | wire::ROOM_CAP_ASK
+    } else {
+        0
     }
 }
 
@@ -967,6 +1195,24 @@ mod tests {
                 .unwrap()
                 .push(format!("camera {:?}", status.phase));
         }
+        fn on_knock_answered(&self, a: KnockAnswered) {
+            self.0.lock().unwrap().push(format!(
+                "answered {} {:?} {} by {} {} you={}",
+                a.knock_id, a.outcome, a.name, a.by_id, a.by_name, a.by_you
+            ));
+        }
+        fn on_pass(&self, pass_hex: String) {
+            self.0.lock().unwrap().push(format!("pass {pass_hex}"));
+        }
+        fn on_removed(&self) {
+            self.0.lock().unwrap().push("removed".into());
+        }
+        fn on_ask_refused(&self, action: AskAction, gone: bool) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("refused {action:?} gone={gone}"));
+        }
     }
 
     fn call_loop(heard: Arc<Heard>) -> (CallLoop, mpsc::UnboundedReceiver<RoomRequest>) {
@@ -992,6 +1238,7 @@ mod tests {
                 last: None,
                 reconnecting: false,
                 creator_token_hex: String::new(),
+                recent_knocks: Vec::new(),
             },
             rx,
         )
@@ -1377,6 +1624,10 @@ mod tests {
             fn on_voice(&self, _status: VoiceStatus) {}
             fn on_camera_view_ticket(&self, _ticket_hex: String, _fresh_session: bool) {}
             fn on_camera(&self, _status: CameraStatus) {}
+            fn on_knock_answered(&self, _answer: KnockAnswered) {}
+            fn on_pass(&self, _pass_hex: String) {}
+            fn on_removed(&self) {}
+            fn on_ask_refused(&self, _action: AskAction, _gone: bool) {}
         }
         let heard = Counts::default();
         while heard.0.lock().unwrap().len() < 2 {
@@ -1402,6 +1653,402 @@ mod tests {
             .await
             .expect("stops")
             .unwrap();
+    }
+
+    // --- R97 AJ8: Ask to join at the FFI (docs/100 §5.4–§5.6; AJ6, AJ7) --
+
+    fn ask_room(your_id: u16) -> RoomSummary {
+        RoomSummary {
+            caps: wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA | wire::ROOM_CAP_ASK,
+            people: vec![
+                room::RoomPerson {
+                    id: 7,
+                    nickname: "Aino".into(),
+                    ..Default::default()
+                },
+                room::RoomPerson {
+                    id: 9,
+                    nickname: "Kimmo".into(),
+                    ..Default::default()
+                },
+            ],
+            participants: 2,
+            ..camera_room(your_id)
+        }
+    }
+
+    /// AJ7: the setting, the keeper bit and the waiting list reach Swift
+    /// as the relay said them; a room whose relay granted no ROOM_CAP_ASK
+    /// says so (D15).
+    #[test]
+    fn the_room_view_carries_the_setting_the_keeper_bit_and_the_queue() {
+        let s = RoomSummary {
+            ask_to_join: true,
+            keeper: true,
+            knocks: vec![
+                room::RoomKnocker {
+                    knock_id: 3,
+                    nickname: "Mikko".into(),
+                    waited_secs: 12,
+                    asked_before: false,
+                },
+                room::RoomKnocker {
+                    knock_id: 5,
+                    nickname: "Sanna".into(),
+                    waited_secs: 4,
+                    asked_before: true,
+                },
+            ],
+            ..ask_room(7)
+        };
+        let v = room_view(s);
+        assert!(v.ask_capable && v.ask_to_join && v.keeper);
+        assert_eq!(
+            v.knocks,
+            [
+                Knocker {
+                    knock_id: 3,
+                    nickname: "Mikko".into(),
+                    waited_secs: 12,
+                    asked_before: false,
+                },
+                Knocker {
+                    knock_id: 5,
+                    nickname: "Sanna".into(),
+                    waited_secs: 4,
+                    asked_before: true,
+                },
+            ],
+            "oldest first, as the relay sent them"
+        );
+        // Not a keeper: the switch and Remove are not drawn (D26).
+        let v = room_view(RoomSummary {
+            ask_to_join: true,
+            ..ask_room(9)
+        });
+        assert!(v.ask_to_join && !v.keeper);
+        // An older relay: no ROOM_CAP_ASK, nothing about asking.
+        let v = room_view(camera_room(7));
+        assert!(!v.ask_capable && !v.ask_to_join && !v.keeper && v.knocks.is_empty());
+    }
+
+    /// AJ7: the answer line names who asked (from the queue it was in,
+    /// even after a newer queue dropped it) and who answered; you are
+    /// "you", and cancelled and expired name nobody.
+    #[test]
+    fn an_answered_knock_names_who_asked_and_who_answered() {
+        let heard = Arc::new(Heard::default());
+        let (mut lp, _rx) = call_loop(heard.clone());
+        lp.event(EngineEvent::RoomState(RoomSummary {
+            knocks: vec![
+                room::RoomKnocker {
+                    knock_id: 3,
+                    nickname: "Mikko".into(),
+                    ..Default::default()
+                },
+                room::RoomKnocker {
+                    knock_id: 4,
+                    nickname: "Pekka".into(),
+                    ..Default::default()
+                },
+                room::RoomKnocker {
+                    knock_id: 6,
+                    nickname: "Sanna".into(),
+                    ..Default::default()
+                },
+            ],
+            ..ask_room(7)
+        }));
+        // The queue that drops them arrives first.
+        lp.event(EngineEvent::RoomState(ask_room(7)));
+        for (knock_id, outcome, by) in [
+            (3, KnockAnswer::LetIn, 9),
+            (4, KnockAnswer::Declined, 7),
+            (6, KnockAnswer::Expired, 0),
+        ] {
+            lp.event(EngineEvent::RoomAsk(RoomAskEvent::Answered {
+                knock_id,
+                outcome,
+                by,
+            }));
+        }
+        let heard = heard.0.lock().unwrap().clone();
+        assert_eq!(
+            heard[2..],
+            [
+                "answered 3 LetIn Mikko by 9 Kimmo you=false",
+                "answered 4 Declined Pekka by 7 Aino you=true",
+                "answered 6 Expired Sanna by 0  you=false",
+            ]
+        );
+    }
+
+    /// AJ6/AJ7 (§5.5, D13): the pass reaches Swift as hex to keep as the
+    /// room grant; Removed is said before the session ends.
+    #[test]
+    fn the_pass_and_a_removal_reach_swift() {
+        let heard = Arc::new(Heard::default());
+        let (mut lp, _rx) = call_loop(heard.clone());
+        lp.event(EngineEvent::RoomAsk(RoomAskEvent::Pass(vec![
+            0x5a;
+            wire::ROOM_PASS_SIZE
+        ])));
+        lp.event(EngineEvent::RoomAsk(RoomAskEvent::Removed));
+        lp.event(EngineEvent::RoomEnded {
+            reason: room::ROOM_REMOVED_MESSAGE.into(),
+        });
+        assert_eq!(
+            *heard.0.lock().unwrap(),
+            [
+                format!("pass {}", "5a".repeat(16)),
+                "removed".to_owned(),
+                format!("ended {}", room::ROOM_REMOVED_MESSAGE),
+            ]
+        );
+        // The join probe (no call) is told it was removed too.
+        let probe = Heard::default();
+        deliver(&probe, EngineEvent::RoomAsk(RoomAskEvent::Removed));
+        assert_eq!(*probe.0.lock().unwrap(), ["removed"]);
+    }
+
+    /// AJ7: a Let in someone else answered first is Gone (quiet); a
+    /// switch from someone who is not a keeper is Forbidden (said).
+    #[test]
+    fn ask_refusals_reach_swift_with_gone_marked() {
+        let heard = Arc::new(Heard::default());
+        let (mut lp, _rx) = call_loop(heard.clone());
+        for (command, reason) in [
+            (wire::ROOM_COMMAND_ADMIT, wire::ROOM_REJECT_GONE),
+            (wire::ROOM_COMMAND_DECLINE, wire::ROOM_REJECT_GONE),
+            (
+                wire::ROOM_COMMAND_SET_ASK_TO_JOIN,
+                wire::ROOM_REJECT_FORBIDDEN,
+            ),
+            (wire::ROOM_COMMAND_REMOVE, wire::ROOM_REJECT_UNAVAILABLE),
+            // Not an Ask to join command: not this listener's.
+            (wire::ROOM_COMMAND_CAMERA_WATCH, wire::ROOM_REJECT_FORBIDDEN),
+        ] {
+            lp.event(EngineEvent::RoomCall(RoomCallEvent::Rejected {
+                command,
+                reason,
+                message: String::new(),
+            }));
+        }
+        assert_eq!(
+            *heard.0.lock().unwrap(),
+            [
+                "refused LetIn gone=true",
+                "refused Decline gone=true",
+                "refused SetAskToJoin gone=false",
+                "refused Remove gone=false",
+            ]
+        );
+    }
+
+    /// AJ6–AJ8 through the shared engine's real room session: the room
+    /// player asks for ROOM_CAP_ASK and joins with its pass; the AskToJoin
+    /// event's keeper bit and the queue reach the view, and a later event
+    /// without the bit takes it away; Let in, Let everyone in, Decline, the
+    /// switch and Remove each write their command.
+    #[tokio::test]
+    async fn the_room_player_asks_answers_and_keeps_the_door() {
+        let (to_client, inbox) = mpsc::unbounded_channel();
+        let (outbox, mut from_client) = mpsc::unbounded_channel();
+        let conn: Arc<dyn room::RoomConn> = Arc::new(Pipe {
+            inbox: tokio::sync::Mutex::new((inbox, Vec::new())),
+            outbox,
+        });
+        let urls: Arc<Mutex<Vec<String>>> = Arc::default();
+        struct Seen(
+            Mutex<Option<Arc<dyn room::RoomConn>>>,
+            Arc<Mutex<Vec<String>>>,
+        );
+        impl room::RoomDialer for Seen {
+            fn dial(
+                &self,
+                url: &str,
+            ) -> BoxFuture<'_, Result<Arc<dyn room::RoomConn>, StartError>> {
+                self.1.lock().unwrap().push(url.to_owned());
+                let conn = self.0.lock().unwrap().take();
+                Box::pin(async move {
+                    conn.ok_or(StartError {
+                        phase: StartPhase::Connect,
+                        status: 0,
+                        message: "no scripted room".into(),
+                    })
+                })
+            }
+        }
+        let (events_tx, mut events) = mpsc::unbounded_channel();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (requests_tx, requests_rx) = mpsc::unbounded_channel();
+        let pass = "5a".repeat(16);
+        let session = tokio::spawn(room::watch_room_with_requests(
+            RoomConfig {
+                relay_url: "https://relay.test:4433".into(),
+                code: "K7XQ2P".into(),
+                nickname: "Aino".into(),
+                want_caps: call_caps(true),
+                pass_hex: pass.clone(),
+                ..RoomConfig::default()
+            },
+            Arc::new(Seen(Mutex::new(Some(conn)), urls.clone())),
+            events_tx,
+            stop_rx,
+            requests_rx,
+        ));
+        let next_record = async |rx: &mut mpsc::UnboundedReceiver<Vec<u8>>| {
+            tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .expect("a client record")
+                .expect("the stream is open")
+        };
+        let hello = next_record(&mut from_client).await;
+        let hello = wire::parse_room_hello(&hello[wire::ROOM_RECORD_HEADER_SIZE..]).unwrap();
+        assert_ne!(
+            hello.want_caps & wire::ROOM_CAP_ASK,
+            0,
+            "the room player asks for it"
+        );
+        assert_eq!(
+            *urls.lock().unwrap(),
+            [format!("https://relay.test:4433/room/K7XQ2P?pass={pass}")],
+            "the pass walks in"
+        );
+
+        let send_event = |e: &wire::RoomEvent<'_>| {
+            let mut msg = Vec::new();
+            wire::append_room_event(&mut msg, e).unwrap();
+            to_client.send(record(&msg)).unwrap();
+        };
+        let mut state = Vec::new();
+        wire::append_room_state(
+            &mut state,
+            &wire::RoomState {
+                flags: wire::ROOM_STATE_FLAG_DYNAMIC | wire::ROOM_STATE_FLAG_CREATOR,
+                caps: wire::ROOM_CAP_CAMERA | wire::ROOM_CAP_ASK,
+                seq: 1,
+                your_id: 7,
+                code: "K7XQ2P",
+                participants: vec![wire::RoomParticipant {
+                    id: 7,
+                    nickname: "Aino",
+                    ..wire::RoomParticipant::default()
+                }],
+                ..wire::RoomState::default()
+            },
+        )
+        .unwrap();
+        to_client.send(record(&state)).unwrap();
+        send_event(&wire::RoomEvent {
+            seq: 1,
+            kind: wire::ROOM_EVENT_ASK_TO_JOIN,
+            ask_flags: wire::ROOM_ASK_FLAG_ON | wire::ROOM_ASK_FLAG_KEEPER,
+            ..wire::RoomEvent::default()
+        });
+        send_event(&wire::RoomEvent {
+            seq: 1,
+            kind: wire::ROOM_EVENT_KNOCK_QUEUE,
+            knocks: vec![
+                wire::RoomKnockEntry {
+                    knock_id: 3,
+                    flags: 0,
+                    waited: 2,
+                    nickname: "Mikko",
+                },
+                wire::RoomKnockEntry {
+                    knock_id: 5,
+                    flags: wire::ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE,
+                    waited: 1,
+                    nickname: "Sanna",
+                },
+            ],
+            ..wire::RoomEvent::default()
+        });
+
+        let heard = Arc::new(Heard::default());
+        let (mut lp, _rx) = call_loop(heard.clone());
+        let mut views = Vec::new();
+        while views.len() < 3 {
+            let e = tokio::time::timeout(Duration::from_secs(5), events.recv())
+                .await
+                .expect("a room event")
+                .expect("the session is running");
+            if let EngineEvent::RoomState(s) = &e {
+                views.push(room_view(s.clone()));
+            }
+            lp.event(e);
+        }
+        let last = views.last().unwrap();
+        assert!(last.ask_capable && last.ask_to_join && last.keeper);
+        assert_eq!(
+            last.knocks
+                .iter()
+                .map(|k| (k.knock_id, k.asked_before))
+                .collect::<Vec<_>>(),
+            [(3, false), (5, true)]
+        );
+
+        // The bit goes with the next AskToJoin that lacks it (D26).
+        send_event(&wire::RoomEvent {
+            seq: 1,
+            kind: wire::ROOM_EVENT_ASK_TO_JOIN,
+            ask_flags: wire::ROOM_ASK_FLAG_ON,
+            ..wire::RoomEvent::default()
+        });
+        loop {
+            let e = tokio::time::timeout(Duration::from_secs(5), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if let EngineEvent::RoomState(s) = e {
+                assert!(s.ask_to_join && !s.keeper && !room_view(s).keeper);
+                break;
+            }
+        }
+
+        // Each answer writes its command, with the knock ID.
+        for r in [
+            RoomRequest::Admit(3),
+            RoomRequest::Admit(0),
+            RoomRequest::Decline(5),
+            RoomRequest::SetAskToJoin(false),
+            RoomRequest::RemoveParticipant(9),
+        ] {
+            requests_tx.send(r).unwrap();
+        }
+        let mut sent = Vec::new();
+        while sent.len() < 5 {
+            let rec = next_record(&mut from_client).await;
+            let c = wire::parse_room_command(&rec[wire::ROOM_RECORD_HEADER_SIZE..]).unwrap();
+            sent.push((c.kind, c.knock_id, c.ask_flags, c.participant_id));
+        }
+        assert_eq!(
+            sent,
+            [
+                (wire::ROOM_COMMAND_ADMIT, 3, 0, 0),
+                (wire::ROOM_COMMAND_ADMIT, 0, 0, 0),
+                (wire::ROOM_COMMAND_DECLINE, 5, 0, 0),
+                (wire::ROOM_COMMAND_SET_ASK_TO_JOIN, 0, 0, 0),
+                (wire::ROOM_COMMAND_REMOVE, 0, 0, 9),
+            ]
+        );
+        stop_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), session)
+            .await
+            .expect("stops")
+            .unwrap();
+    }
+
+    /// The room player asks for voice, cameras and Ask to join; the join
+    /// probe for nothing (docs/100 D11, §5.10).
+    #[test]
+    fn only_the_room_player_asks_for_ask_to_join() {
+        assert_eq!(
+            call_caps(true),
+            wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA | wire::ROOM_CAP_ASK
+        );
+        assert_eq!(call_caps(false), 0);
     }
 
     /// The room field, the room link and the watch link are the engine's

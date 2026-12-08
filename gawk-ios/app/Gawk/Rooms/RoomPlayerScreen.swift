@@ -13,6 +13,8 @@ struct RoomPlayerScreen: View {
     /// docs/95 D2: this screen starts a call on the server picked in
     /// Settings (`code` is empty).
     var startCall = false
+    /// The room grants kept on this device (docs/70 K12; R97's pass).
+    var identity = IdentityStore()
     @Environment(AppSettings.self) private var settings
     @Environment(AppRouter.self) private var router
     @Environment(LocalRelaySwitcher.self) private var switcher
@@ -26,6 +28,10 @@ struct RoomPlayerScreen: View {
     @State private var entry: Entry = .joined
     @State private var peek = PeekModel()
     @State private var lobbyName = ""
+    /// R97 (docs/100 §5.3): asking to be let in, and how many were in the
+    /// call when you asked.
+    @State private var knock = KnockModel()
+    @State private var knockCount: Int?
     /// A phone held upright: a call with two or more screens shows them
     /// one at a time (docs/95 D8).
     @State private var portraitPhone = false
@@ -39,6 +45,11 @@ struct RoomPlayerScreen: View {
         case left
         /// The lobby saw the call end.
         case over
+        /// R97: asking to be let in, and how the asking ended.
+        case knocking
+        /// R97 (D13): a keeper removed you; Ask to join goes back to the
+        /// lobby.
+        case removed(staticRoom: Bool)
     }
 
     var body: some View {
@@ -55,9 +66,19 @@ struct RoomPlayerScreen: View {
                     .accessibilityElement(children: .combine)
                     .overlay(alignment: .topLeading) { closeButton }
                 case .lobby:
+                    let asks = lobbyAsks
                     CallLobby(
                         code: code, peek: peek, micOn: CallModel.wouldJoinWithMicrophone,
-                        name: $lobbyName, join: joinFromLobby, close: close)
+                        name: $lobbyName, asks: asks, join: asks ? askFromLobby : joinFromLobby, close: close)
+                case .knocking:
+                    KnockScreen(
+                        code: code, name: lobbyName, count: knockCount, knock: knock, cancel: cancelKnock,
+                        close: close)
+                case .removed(let staticRoom):
+                    AskOutcomeCard(
+                        systemImage: "person.fill.xmark", title: CallCopy.removedTitle,
+                        message: CallCopy.removedBody(staticRoom: staticRoom),
+                        action: (CallCopy.lobbyAsk, true, { lookAgain() }), close: close, id: "call.removed")
                 case .left:
                     CallEnded(peek: peek, left: true, rejoin: rejoin, close: close)
                 case .over:
@@ -79,12 +100,25 @@ struct RoomPlayerScreen: View {
         .onDisappear {
             model?.stop()
             peek.stop()
+            knock.stop()
             switcher.onSwitch = nil
         }
         .onChange(of: pinnedKey) { _, pinned in
             controls.pinned = pinned
         }
         .onChange(of: peek.state) { _, state in peekAnswered(state) }
+        .onChange(of: model?.removed ?? false) { _, removed in
+            // D13: removed; the pass is revoked, so it is forgotten.
+            guard removed, let model else { return }
+            forgetPass(model)
+            entry = .removed(staticRoom: !(model.room?.dynamic ?? true))
+        }
+        .onChange(of: model?.passRefused ?? false) { _, refused in
+            // A kept pass from an earlier open period: ask again.
+            guard refused, let model else { return }
+            forgetPass(model)
+            lookAgain()
+        }
         .onChange(of: broadcast.isActive) { _, active in
             if !active { model?.shareEnded(failure: broadcast.failure) }
         }
@@ -123,6 +157,28 @@ struct RoomPlayerScreen: View {
             callLayer(model, landscape: landscape)
         }
         chrome(model, landscape: landscape)
+        if isCall, model.room != nil, model.endedReason == nil, !showPeople,
+            !model.waiting.isEmpty || model.askNote != nil
+        {
+            // R97 (D16, board PhoneCall): under the header, full width on a
+            // phone and at the trailing side on an iPad; it never fades with
+            // the chrome, and People open is the prompt instead.
+            let wide = sizeClass == .regular
+            VStack(alignment: .trailing, spacing: 8) {
+                KnockPrompt(
+                    knocks: model.waiting, letIn: { model.letIn($0) }, decline: { model.decline($0) },
+                    seeWho: { showPeople = true })
+                if let note = model.askNote {
+                    Chip { Text(note).lineLimit(2) }
+                        .accessibilityIdentifier("knock.note")
+                }
+            }
+            .frame(maxWidth: wide ? 420 : .infinity)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: wide ? .topTrailing : .top)
+            .padding(.top, headerInset(model, landscape: landscape))
+            .animation(.snappy, value: model.waiting.map(\.knockId))
+        }
         if model.room != nil, model.endedReason == nil,
             model.room?.voiceCapable == true || isCall
         {
@@ -205,6 +261,77 @@ struct RoomPlayerScreen: View {
         }
     }
 
+    /// The space the header takes, for what sits under it.
+    private func headerInset(_ model: RoomPlayerModel, landscape: Bool) -> CGFloat {
+        (landscape ? 64 : 112) + (AppRouter.chip(for: linkRelay) != nil || model.localRelay != nil ? 52 : 0)
+    }
+
+    /// The relay this screen joins on (a link's, or the one in Settings).
+    private var joinRelay: String { linkRelay ?? settings.relayURL }
+
+    /// R97 (docs/100 D2, D26): a grant of yours that walks into a call
+    /// that asks — a pass kept from a Let in, or a static room's attach
+    /// key. Credentials from the Keychain, for this relay and room only.
+    private var heldPass: String { identity.roomCredential(.pass, relay: joinRelay, code: code) }
+    private var heldAttachKey: String { identity.roomCredential(.attachKey, relay: joinRelay, code: code) }
+
+    /// The lobby asks (§5.2) when the call does and you hold nothing that
+    /// walks in.
+    private var lobbyAsks: Bool {
+        guard case .seen(let info) = peek.state, info.asks else { return false }
+        return heldPass.isEmpty && heldAttachKey.isEmpty
+    }
+
+    /// Ask to join (§5.3): the lobby becomes the wait; Let in lands in the
+    /// call exactly as Join call does (D17); a call that no longer asks is
+    /// joined as before.
+    private func askFromLobby() {
+        let name = PeopleSheet.clamp(lobbyName.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !name.isEmpty else { return }
+        if name != settings.nickname { settings.nickname = name }
+        lobbyName = name
+        if case .seen(let info) = peek.state { knockCount = Int(info.count) } else { knockCount = nil }
+        peek.stop()
+        entry = .knocking
+        let relay = joinRelay
+        knock.onAdmitted = { [identity, code] pass in
+            identity.setRoomCredential(pass, .pass, relay: relay, code: code)
+            entry = .joined
+            startModel(nickname: name, passHex: pass)
+        }
+        knock.onNotAsking = {
+            entry = .joined
+            startModel(nickname: name)
+        }
+        knock.start(
+            relay: relay, code: code, name: name, insecure: settings.insecure,
+            certHashes: settings.certHashes(for: relay))
+    }
+
+    /// Cancel: back to the lobby, which looks again.
+    private func cancelKnock() {
+        knock.stop()
+        entry = .lobby
+        peek.start(
+            relay: joinRelay, code: code, insecure: settings.insecure, certHashes: settings.certHashes(for: joinRelay))
+    }
+
+    /// Back to the start of the way in: a fresh look, then the lobby.
+    private func lookAgain() {
+        model?.stop()
+        model = nil
+        knock.stop()
+        entry = .looking
+        peek.start(
+            relay: joinRelay, code: code, insecure: settings.insecure, certHashes: settings.certHashes(for: joinRelay))
+    }
+
+    private func forgetPass(_ model: RoomPlayerModel) {
+        let room = model.room?.code ?? model.code
+        guard !room.isEmpty else { return }
+        identity.setRoomCredential("", .pass, relay: joinRelay, code: room)
+    }
+
     private func joinFromLobby() {
         let name = PeopleSheet.clamp(lobbyName.trimmingCharacters(in: .whitespacesAndNewlines))
         if !name.isEmpty, name != settings.nickname { settings.nickname = name }
@@ -233,22 +360,26 @@ struct RoomPlayerScreen: View {
         entry = .joined
         let m = RoomPlayerModel(
             code: old.code, relayUrl: old.relayUrl, insecure: old.insecure, nickname: old.nickname,
-            certHashes: old.certHashes, creatorToken: old.creatorToken)
+            certHashes: old.certHashes, creatorToken: old.creatorToken, passHex: old.passHex,
+            attachKey: old.attachKey)
         wire(m, relay: old.relayUrl)
         model = m
         controls.pinned = true
         m.start()
     }
 
-    private func startModel(nickname: String, mintCall: Bool = false) {
+    /// `passHex`: a Let in's pass; nil uses the one kept for this room.
+    private func startModel(nickname: String, mintCall: Bool = false, passHex: String? = nil) {
         guard model == nil else { return }
         let relay = mintCall ? settings.relayURL : (linkRelay ?? settings.relayURL)
+        let pass = mintCall ? "" : (passHex ?? heldPass)
+        let attachKey = mintCall ? "" : heldAttachKey
         let m: RoomPlayerModel
         if mintCall {
             m = RoomPlayerModel(
                 code: "", relayUrl: settings.relayURL, insecure: settings.insecure, nickname: nickname,
                 certHashes: settings.relayCertHashes, mintCall: true,
-                publishSecret: capture.publishSecret(settings))
+                publishSecret: capture.publishSecret(settings), askRequested: settings.callAsk)
         } else if relay == settings.relayURL {
             // R74 (docs/76 §6.12): on home, a held party relay takes the
             // room at once; otherwise it is watched on home with lr=1, and
@@ -262,7 +393,8 @@ struct RoomPlayerScreen: View {
                 nickname: nickname, certHashes: t.certHashes, followOffers: t.followOffers,
                 localRelay: t.pop,
                 home: WatchModel.Endpoint(
-                    url: settings.relayURL, insecure: settings.insecure, certHashes: settings.relayCertHashes))
+                    url: settings.relayURL, insecure: settings.insecure, certHashes: settings.relayCertHashes),
+                passHex: pass, attachKey: attachKey)
             m.onOffer = { [switcher, home = settings.relayURL] offer in
                 switcher.consider(offer, live: false, home: home)
             }
@@ -273,7 +405,8 @@ struct RoomPlayerScreen: View {
         } else {
             m = RoomPlayerModel(
                 code: code, relayUrl: relay, insecure: settings.insecure,
-                nickname: nickname, certHashes: settings.certHashes(for: relay))
+                nickname: nickname, certHashes: settings.certHashes(for: relay), passHex: pass,
+                attachKey: attachKey)
         }
         wire(m, relay: relay)
         model = m
@@ -285,6 +418,12 @@ struct RoomPlayerScreen: View {
     /// name the relay gives it.
     private func wire(_ m: RoomPlayerModel, relay: String) {
         m.phoneTabs = portraitPhone
+        // R97 (§5.5): the pass is the room grant a later join presents,
+        // kept for this relay and room only (docs/68 D5a).
+        m.onPass = { [identity, weak m] pass in
+            guard let code = m?.room?.code ?? m?.code, !code.isEmpty else { return }
+            identity.setRoomCredential(pass, .pass, relay: relay, code: code)
+        }
         m.onRoom = { [settings] room, first in
             if first {
                 settings.noteRoom(room.code, name: room.displayName, server: relay)
@@ -297,6 +436,7 @@ struct RoomPlayerScreen: View {
     private func close() {
         model?.stop()
         peek.stop()
+        knock.stop()
         router.screen = nil
     }
 
@@ -312,8 +452,7 @@ struct RoomPlayerScreen: View {
             // The bar, and the line above it while it says something.
             let line = model.shareError != nil || call.statusLine(call: true) != nil
             let clearance = CallMetrics.barClearance(landscape: landscape) + (line ? (landscape ? 52 : 64) : 0)
-            let topInset: CGFloat =
-                (landscape ? 64 : 112) + (AppRouter.chip(for: linkRelay) != nil || model.localRelay != nil ? 52 : 0)
+            let topInset = headerInset(model, landscape: landscape)
             let ownOnStage = model.sharedId.map { id in
                 shown.contains(id)
                     && (model.layout == .fit || model.focused?.broadcastId == id)
@@ -322,7 +461,9 @@ struct RoomPlayerScreen: View {
                 if model.tiles.isEmpty {
                     if others.isEmpty {
                         // Centred in the space above your circle and the bar.
-                        InviteCard(link: roomLink(code: room.code, grant: nil), wide: sizeClass == .regular)
+                        InviteCard(
+                            link: roomLink(code: room.code, grant: nil), wide: sizeClass == .regular,
+                            askLine: CallCopy.inviteAskLine(requested: model.askRequested, room: room))
                             .padding(.top, topInset)
                             .padding(.bottom, clearance + CallMetrics.selfBubble + 24)
                     } else {
@@ -511,7 +652,8 @@ struct RoomPlayerScreen: View {
             if let room = model.room {
                 CodePill(code: room.code, link: roomLink(code: room.code, grant: nil), onCopy: controls.touch)
                     .accessibilityLabel("Copy room link")
-                GlassCircleButton(systemImage: "person.2", label: "People") { showPeople = true }
+                // D16: who waits shows on People.
+                PeopleButton(waiting: model.isCall ? model.waiting.count : 0) { showPeople = true }
                     .accessibilityIdentifier("room.people")
             }
         } below: {

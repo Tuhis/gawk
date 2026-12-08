@@ -105,8 +105,12 @@ func (s *Server) handleRoomPeek(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden) // never an implicit 200
 		return
 	}
-	s.servePeekSession(r, sess, reg, code, route)
+	s.servePeekSession(r, sess, reg, code, route, peekAsks(r))
 }
+
+// peekAsks: the peek understands Ask to join (?ask=1, R97 docs/100 D14),
+// so it may be told the room asks.
+func peekAsks(r *http.Request) bool { return r.URL.Query().Get("ask") == "1" }
 
 // roomPeekStatus maps CheckPeek's sentinels onto statuses: the join route's
 // 404 for an unknown room, and 429 for a peek limit as for a full room.
@@ -173,20 +177,29 @@ func (s *Server) peekHomedElsewhere(w http.ResponseWriter, r *http.Request, code
 	return true
 }
 
-// roomPeekProxyPath is the internal peek route. Nothing of the peeker's own
-// query is forwarded: a peek takes no parameter.
-func roomPeekProxyPath(code string, gen int64) string {
-	return "/internal/room/" + code + roomPeekSuffix + "?gen=" + strconv.FormatInt(gen, 10)
+// roomPeekProxyPath is the internal peek route. Of the peeker's own query
+// only ask=1 (R97) is forwarded.
+func roomPeekProxyPath(code string, gen int64, ask bool) string {
+	p := "/internal/room/" + code + roomPeekSuffix + "?gen=" + strconv.FormatInt(gen, 10)
+	if ask {
+		p += "&ask=1"
+	}
+	return p
 }
 
 // proxyRoomPeek forwards one peek to the room's home pod and pipes the
 // home's records to the peeker as bytes. A home built before peeks answers
 // its 404, which passes through like every pre-upgrade status.
 func (s *Server) proxyRoomPeek(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code string, home roomcluster.Home) {
-	const route = "room-peek-proxy"
+	s.proxyRoomUni(w, r, rc, code, home, roomPeekProxyPath(code, home.Generation, peekAsks(r)), "room-peek-proxy")
+}
+
+// proxyRoomUni pipes one relay→client unidirectional session (a peek, or a
+// knock since R97) from the room's home pod to the client as bytes.
+func (s *Server) proxyRoomUni(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code string, home roomcluster.Home, path, route string) {
 	log := s.log.With("route", route, "room_key", s.broadcastKey(code), "home", home.Holder)
 	dialCtx, cancel := context.WithTimeout(r.Context(), edgeAttachTimeout)
-	status, up, err := rc.dial(dialCtx, home.Addr, roomPeekProxyPath(code, home.Generation))
+	status, up, err := rc.dial(dialCtx, home.Addr, path)
 	cancel()
 	if err != nil {
 		if status != 0 {
@@ -327,13 +340,13 @@ func (s *Server) handleInternalRoomPeek(w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	s.servePeekSession(r, sess, reg, norm, route)
+	s.servePeekSession(r, sess, reg, norm, route, peekAsks(r))
 }
 
 // servePeekSession runs one peek to completion on the room's home: open the
 // stream, register with the registry (which writes the first RoomPeek), and
 // wait for either side to end it.
-func (s *Server) servePeekSession(r *http.Request, sess *webtransport.Session, reg *roomsrv.Registry, code, route string) {
+func (s *Server) servePeekSession(r *http.Request, sess *webtransport.Session, reg *roomsrv.Registry, code, route string, wantAsk bool) {
 	defer s.trackSession(sess)()
 	// A lease loss closes this room's sessions with 4002; a peek goes with
 	// them and looks again wherever the room lands.
@@ -351,7 +364,7 @@ func (s *Server) servePeekSession(r *http.Request, sess *webtransport.Session, r
 		return
 	}
 	conn := &peekConn{stream: stream, sess: sess}
-	p, err := reg.Peek(code, conn)
+	p, err := reg.PeekWith(code, wantAsk, conn)
 	if err != nil {
 		// The room ended, or its last peek slot went, between the gate and
 		// here: the status as the close code, as a join's is.

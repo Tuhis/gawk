@@ -62,6 +62,9 @@ pub struct Linux {
     preview: PreviewSlot<u64>,
     /// Bumped whenever `picked` becomes a different grant.
     pick_gen: u64,
+    /// R97 (docs/100 D25): the call share's sound for the next start, or
+    /// `None` for an ordinary broadcast, which keeps the rules above.
+    call_choice: Option<gawk_ui::sound::Choice>,
 }
 
 /// The GStreamer preview, as the shell's preview source.
@@ -106,6 +109,7 @@ impl Linux {
             restart_requested: false,
             preview: PreviewSlot::default(),
             pick_gen: 0,
+            call_choice: None,
         }
     }
 
@@ -327,6 +331,8 @@ impl Platform for Linux {
         let audio = if cfg.disable_audio {
             self.stop_ctl();
             AudioPlan::Off
+        } else if let Some(choice) = self.call_choice.clone() {
+            self.call_plan(&choice, cfg)
         } else if !cfg.audio_device.trim().is_empty() || !window {
             self.stop_ctl();
             AudioPlan::System {
@@ -432,6 +438,10 @@ impl Platform for Linux {
     }
 
     fn remember(&mut self, cfg: &mut Config) -> bool {
+        // R97 D25: a call share's choice is not remembered.
+        if self.call_choice.is_some() {
+            return false;
+        }
         if let Choice::App(b) = &self.choice
             && cfg.audio_app != *b
         {
@@ -551,8 +561,90 @@ impl Platform for Linux {
         }
     }
 
+    /// R97 (docs/100 D25): the portal never says whose window was picked,
+    /// so a window's sheet lists the apps playing sound (docs/58 D9).
+    fn sound_pick(&mut self, _ui: &MainWindow) -> Option<gawk_ui::sound::Pick> {
+        use gawk_ui::sound::Pick;
+        self.picked.as_ref().map(|g| match g.kind {
+            SourceKind::Window => Pick::UnnamedWindow,
+            _ => Pick::Screen,
+        })
+    }
+
+    /// The control plane links every app but the browsers into its sink;
+    /// the config's device pin names one device and skips all of that.
+    fn sound_support(&mut self) -> gawk_ui::sound::Support {
+        gawk_ui::sound::Support {
+            except_browser: self.device_pin.trim().is_empty(),
+            ..Default::default()
+        }
+    }
+
+    fn sound_apps(&self) -> Vec<gawk_ui::sound::Listed> {
+        self.apps
+            .iter()
+            .map(|a| gawk_ui::sound::Listed {
+                binary: a.binary.clone(),
+                name: a.name.clone(),
+                streams: a.streams,
+            })
+            .collect()
+    }
+
+    fn call_sound(&mut self, choice: Option<gawk_ui::sound::Choice>) {
+        self.call_choice = choice;
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+}
+
+impl Linux {
+    /// A call share's audio plan (R97, docs/100 D25). The control plane is
+    /// the one a window pick already runs, or a new one for a screen; one
+    /// that won't start means system audio, said in the log (the sheet
+    /// offered the browser left out because nothing said it couldn't be).
+    fn call_plan(&mut self, choice: &gawk_ui::sound::Choice, cfg: &Config) -> AudioPlan {
+        use gawk_ui::sound::Choice as C;
+        let last_good = cfg.last_good_audio_source.clone();
+        let system = |device: String| AudioPlan::System {
+            device,
+            last_good: last_good.clone(),
+        };
+        match choice {
+            C::NoAudio => {
+                self.stop_ctl();
+                AudioPlan::NoneByChoice
+            }
+            C::Everything => {
+                self.stop_ctl();
+                system(cfg.audio_device.clone())
+            }
+            C::Listed(_) | C::App | C::ExceptBrowser => {
+                let ctl = match self.ctl.take() {
+                    Some(c) => c,
+                    None => match PwCtl::start() {
+                        Ok(c) => c,
+                        Err(e) => {
+                            log::warn!(
+                                "per-application audio is unavailable ({e}); the call share sends system audio, the call included"
+                            );
+                            return system(String::new());
+                        }
+                    },
+                };
+                self.apps.clear();
+                match choice {
+                    C::Listed(binary) => AudioPlan::App {
+                        ctl,
+                        binary: binary.clone(),
+                        last_good,
+                    },
+                    _ => AudioPlan::AllButBrowsers { ctl, last_good },
+                }
+            }
+        }
     }
 }
 
@@ -1009,5 +1101,86 @@ mod tests {
             sound_line(&app, &a, true, Some("alsa.monitor"), true).contains("alsa.monitor"),
             "the device pin wins, and says so (docs/39 D3)"
         );
+    }
+
+    // ----- R97 (docs/100 D25): a call share's sound -----
+
+    #[test]
+    fn a_call_share_sees_a_window_as_unnamed_and_a_screen_as_a_screen() {
+        use gawk_ui::sound::Pick;
+        let ui = window();
+        let mut p = Linux::with_config(&cfg());
+        assert_eq!(p.sound_pick(&ui), None, "nothing picked");
+        p.picks_tx
+            .send(Picked::Granted(grant(SourceKind::Monitor, None)))
+            .unwrap();
+        p.tick(&ui, None);
+        assert_eq!(p.sound_pick(&ui), Some(Pick::Screen));
+        p.picks_tx
+            .send(Picked::Granted(grant(SourceKind::Window, None)))
+            .unwrap();
+        p.tick(&ui, None);
+        // The portal doesn't say whose window it was (docs/58 D9).
+        assert_eq!(p.sound_pick(&ui), Some(Pick::UnnamedWindow));
+        assert!(p.sound_support().except_browser);
+        // The device pin names one device: the browser can't be left out.
+        let pinned = Config {
+            audio_device: "alsa.monitor".into(),
+            ..Config::default()
+        };
+        assert!(!Linux::with_config(&pinned).sound_support().except_browser);
+    }
+
+    #[test]
+    fn a_call_shares_choice_is_planned_and_never_remembered() {
+        use gawk_ui::sound::Choice;
+        let mut p = Linux::with_config(&cfg());
+        assert!(matches!(
+            p.call_plan(&Choice::NoAudio, &cfg()),
+            AudioPlan::NoneByChoice
+        ));
+        let pinned = Config {
+            audio_device: "alsa.monitor".into(),
+            ..Config::default()
+        };
+        match p.call_plan(&Choice::Everything, &pinned) {
+            AudioPlan::System { device, .. } => assert_eq!(device, "alsa.monitor"),
+            _ => panic!("Everything is system audio"),
+        }
+        // A call share's choice is not the config's audioApp.
+        p.call_sound(Some(Choice::Listed("card-game".into())));
+        p.choice = super::Choice::App("card-game".into());
+        let mut c = cfg();
+        assert!(!p.remember(&mut c));
+        assert_eq!(c.audio_app, "");
+        // An ordinary broadcast still remembers it.
+        p.call_sound(None);
+        assert!(p.remember(&mut c));
+        assert_eq!(c.audio_app, "card-game");
+    }
+
+    /// With a daemon: a screen's default plan links every app but the
+    /// browser; without one, it falls back to system audio, never a failed
+    /// start.
+    #[test]
+    fn a_call_share_screen_plans_every_app_but_the_browser() {
+        use gawk_ui::sound::Choice;
+        let daemon = crate::pwtest::daemon();
+        let mut p = Linux::with_config(&cfg());
+        let plan = p.call_plan(&Choice::ExceptBrowser, &cfg());
+        match (daemon.is_some(), plan) {
+            (true, AudioPlan::AllButBrowsers { ctl, .. }) => ctl.stop(),
+            (false, AudioPlan::System { device, .. }) => assert_eq!(device, ""),
+            (has, other) => panic!(
+                "daemon {has}: unexpected plan {}",
+                match other {
+                    AudioPlan::Off => "off",
+                    AudioPlan::NoneByChoice => "none",
+                    AudioPlan::System { .. } => "system",
+                    AudioPlan::App { .. } => "app",
+                    AudioPlan::AllButBrowsers { .. } => "all but browsers",
+                }
+            ),
+        }
     }
 }

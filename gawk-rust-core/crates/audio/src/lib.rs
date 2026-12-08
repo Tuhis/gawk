@@ -10,6 +10,7 @@
 //! is portable) — all test on any host. Only the WASAPI plumbing is
 //! `#[cfg(windows)]`.
 
+pub mod browsers;
 pub mod framer;
 pub mod lane;
 pub mod level;
@@ -33,6 +34,10 @@ pub mod wasapi;
 pub enum AudioMode {
     /// Mode 1: just this process tree's audio (D8).
     ProcessLoopback { pid: u32 },
+    /// R97 (docs/100 D25): everything but this process tree — a call
+    /// share's "Everything except the browser", `pid` the browser's root.
+    /// Process loopback in `PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE`.
+    ExcludeProcessTree { pid: u32 },
     /// Mode 2: whole-system audio off the default render endpoint.
     SystemLoopback,
     /// Audio disabled by the user.

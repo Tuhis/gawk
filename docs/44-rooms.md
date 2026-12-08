@@ -718,7 +718,9 @@ copies its join link. Settled:
   grants (D8): remove any *stream* — it keeps running on its own code and
   may be attached again — and end the room for everyone. It says plainly
   that people who are only watching cannot be removed: there is no
-  command for it. "Creator", not "owner", because the removal and ending
+  command for it. (R97 added Remove for rooms that ask before people
+  join, docs/100 D13; in a room that doesn't ask this stays true, since a
+  removed person would walk straight back in.) "Creator", not "owner", because the removal and ending
   toasts already say "the room's creator". The open help counts as an
   overlay, so the header does not fade while it is read.
 - **The phone header fits.** Below 720px the watching count leaves the

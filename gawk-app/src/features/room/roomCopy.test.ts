@@ -161,3 +161,105 @@ describe('the call’s words (R91)', () => {
     }
   });
 });
+
+// ---- R97 (docs/100 §5.4, §5.11, D15): the words the canvas fixes ----------
+
+import * as askCopy from './roomCopy';
+import {
+  ROOM_COMMAND_ADMIT as AJ_ADMIT,
+  ROOM_KNOCK_OUTCOME_CANCELLED,
+  ROOM_KNOCK_OUTCOME_DECLINED,
+  ROOM_KNOCK_OUTCOME_EXPIRED,
+  ROOM_KNOCK_OUTCOME_LET_IN,
+  ROOM_REJECT_GONE,
+  ROOM_SHARE_ENDED_BROWSER,
+  ROOM_SHARE_ENDED_LEFT,
+  ROOM_SHARE_ENDED_REMOVED,
+  ROOM_SHARE_ENDED_REPLACED,
+  ROOM_SHARE_ENDED_STOPPED,
+  ROOM_SHARE_ENDED_TO_DESKTOP,
+} from '../../transport/wire';
+
+describe('Ask to join copy, inside the call (R97 AJ7)', () => {
+  it('pins the prompt and its fold', () => {
+    expect(askCopy.knockWantsToJoin('Mikko')).toBe('Mikko wants to join');
+    expect(askCopy.knocksWantToJoin(3)).toBe('3 people want to join');
+    expect(askCopy.KNOCK_ANYONE_LINE).toBe('Anyone here can let them in');
+    expect(askCopy.LET_IN_LABEL).toBe('Let in');
+    expect(askCopy.DECLINE_LABEL).toBe('Decline');
+    expect(askCopy.SEE_WHO_LABEL).toBe('See who');
+  });
+
+  it('pins the hidden tab title (D16)', () => {
+    expect(askCopy.knockTabTitle(['Mikko'])).toBe('(1) Mikko wants to join');
+    expect(askCopy.knockTabTitle(['Mikko', 'Liisa', 'Pekka'])).toBe('(3) 3 people want to join');
+  });
+
+  it('pins the Waiting section', () => {
+    expect(askCopy.waitingTitle(3)).toBe('Waiting · 3');
+    expect(askCopy.LET_EVERYONE_IN_LABEL).toBe('Let everyone in');
+    expect(askCopy.ASKED_BEFORE).toBe('asked before');
+    expect(askCopy.waitedLabel(0)).toBe('just now');
+    expect(askCopy.waitedLabel(59)).toBe('just now');
+    expect(askCopy.waitedLabel(60)).toBe('1 min');
+    expect(askCopy.waitedLabel(185)).toBe('3 min');
+  });
+
+  it('names who answered, and nobody for an outcome nobody chose', () => {
+    expect(askCopy.knockAnswerLine('Kimmo', 'Sanna', ROOM_KNOCK_OUTCOME_LET_IN)).toBe('Kimmo let Sanna in.');
+    expect(askCopy.knockAnswerLine('Kimmo', 'Pekka', ROOM_KNOCK_OUTCOME_DECLINED)).toBe('Kimmo declined Pekka.');
+    expect(askCopy.knockAnswerLine('You', 'Pekka', ROOM_KNOCK_OUTCOME_LET_IN)).toBe('You let Pekka in.');
+    expect(askCopy.knockAnswerLine('', 'Pekka', ROOM_KNOCK_OUTCOME_CANCELLED)).toBeNull();
+    expect(askCopy.knockAnswerLine('', 'Pekka', ROOM_KNOCK_OUTCOME_EXPIRED)).toBeNull();
+  });
+
+  it('pins the keepers’ switch, with the static room’s ending (D26)', () => {
+    expect(askCopy.ASK_SWITCH_LABEL).toBe('Ask to join');
+    expect(askCopy.askSwitchLine(false)).toBe(
+      'New people ask first, and anyone in the call can let them in. Only you can change this. Turning it off lets in everyone waiting.',
+    );
+    expect(askCopy.askSwitchLine(true)).toMatch(/Only people with the room's secret can change this\.$/);
+    expect(askCopy.askSwitchLine(true)).not.toMatch(/Only you/);
+  });
+
+  it('pins Remove from call', () => {
+    expect(askCopy.REMOVE_LABEL).toBe('Remove from call');
+    expect(askCopy.REMOVE_LINE).toBe("They leave, and the link alone doesn't bring them back: they have to ask again.");
+  });
+
+  it('pins the invite card lines (D15)', () => {
+    expect(askCopy.INVITE_ASK_ON).toBe('People with the link ask to join. Anyone in the call can let them in.');
+    expect(askCopy.INVITE_ASK_UNSUPPORTED).toBe(
+      "This server doesn't support Ask to join. Anyone with the link can join.",
+    );
+  });
+
+  it('says Gone as its own reason', () => {
+    expect(rejectionToast(AJ_ADMIT, ROOM_REJECT_GONE, '')).toBe('Couldn’t let them in: they’re no longer there');
+  });
+
+  it('never says verified or invited only (docs/100 §6)', () => {
+    for (const v of Object.values(askCopy)) {
+      const text = typeof v === 'string' ? v : '';
+      expect(text).not.toMatch(/verified/i);
+      expect(text).not.toMatch(/only invited/i);
+    }
+  });
+});
+
+describe('the desktop share copy (R97 AJ11)', () => {
+  it('pins the call bar’s name and every ending', () => {
+    expect(askCopy.SHARING_FROM_DESKTOP).toBe('Sharing from the desktop app');
+    expect(askCopy.shareEndedNote(ROOM_SHARE_ENDED_BROWSER)).toBe('Your desktop app stopped sharing.');
+    expect(askCopy.shareEndedNote(ROOM_SHARE_ENDED_TO_DESKTOP)).toBe('Your screen moved to the desktop app.');
+    const all = [
+      ROOM_SHARE_ENDED_BROWSER,
+      ROOM_SHARE_ENDED_STOPPED,
+      ROOM_SHARE_ENDED_LEFT,
+      ROOM_SHARE_ENDED_REMOVED,
+      ROOM_SHARE_ENDED_REPLACED,
+      ROOM_SHARE_ENDED_TO_DESKTOP,
+    ].map(askCopy.shareEndedNote);
+    expect(new Set(all).size).toBe(6);
+  });
+});

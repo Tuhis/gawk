@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -169,6 +170,8 @@ func (s *Server) handleRoomNew(w http.ResponseWriter, r *http.Request) {
 		Voice:        q.Get("voice") == "1",
 		// R89 (docs/93 D25): ignored by the registry without -room-cameras.
 		Cameras: q.Get("cameras") == "1",
+		// R97 (docs/100 D1): only with cameras.
+		Ask: q.Get("ask") == "1",
 	})
 	if err != nil {
 		status, outcome := roomMintStatus(err)
@@ -214,7 +217,9 @@ func (s *Server) handleCallNew(w http.ResponseWriter, r *http.Request, reg *room
 	err := s.checkCallGates(reg, q.Get("create"), q.Get("secret"))
 	var res roomsrv.MintResult
 	if err == nil {
-		res, err = reg.MintCall(r.Context(), roomsrv.MintCallRequest{CreateSecret: q.Get("create"), Source: s.callSource(r)})
+		res, err = reg.MintCall(r.Context(), roomsrv.MintCallRequest{CreateSecret: q.Get("create"), Source: s.callSource(r),
+			// R97 (docs/100 D1): the call asks before people join.
+			Ask: q.Get("ask") == "1"})
 	}
 	if err != nil {
 		status, outcome := roomMintStatus(err)
@@ -342,8 +347,7 @@ func (s *Server) handleRoom(w http.ResponseWriter, r *http.Request) {
 	if s.roomHomedElsewhere(w, r, code) {
 		return
 	}
-	q := r.URL.Query()
-	grants, err := reg.CheckJoin(code, q.Get("creator"), q.Get("attach"), q.Has("attach"))
+	grants, err := reg.CheckJoinWith(code, joinCreds(r.URL.Query()))
 	if err != nil {
 		status, outcome := roomJoinStatus(err)
 		s.metrics.Connection(route, outcome)
@@ -360,6 +364,16 @@ func (s *Server) handleRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.serveRoomSession(r, sess, reg, code, grants, nil)
+}
+
+// joinCreds reads a join's credentials from its query: the creator token,
+// the attach secret, and since R97 an Ask to join pass and a desktop
+// companion's share ticket or key (docs/100 §5.5, D20). None is logged.
+func joinCreds(q url.Values) roomsrv.JoinCreds {
+	return roomsrv.JoinCreds{
+		CreatorToken: q.Get("creator"), AttachSecret: q.Get("attach"), HaveAttach: q.Has("attach"),
+		Pass: q.Get("pass"), ShareTicket: q.Get("share"), CompanionKey: q.Get("companion"),
+	}
 }
 
 // roomJoinStatus maps CheckJoin's sentinels onto the join route's status
@@ -432,11 +446,20 @@ func (s *Server) runRoomControl(ctx context.Context, log *slog.Logger, conn *roo
 	if hello.Nickname == "" {
 		hello.Nickname = nickFallback
 	}
-	p, err := reg.Join(code, hello, grants, creatorToken, conn)
+	var p *roomsrv.Participant
+	if grants.Companion != nil {
+		// A desktop companion (R97, docs/100 D20): no participant.
+		p, err = reg.JoinCompanion(code, grants, conn)
+	} else {
+		p, err = reg.Join(code, hello, grants, creatorToken, conn)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, roomsrv.ErrFull):
 			conn.Close(http.StatusTooManyRequests, "room full")
+		case errors.Is(err, roomsrv.ErrForbidden):
+			// The open period ended between the gate and the join (R97).
+			conn.Close(http.StatusForbidden, "refused")
 		default:
 			conn.Close(http.StatusNotFound, "room ended")
 		}
@@ -445,7 +468,7 @@ func (s *Server) runRoomControl(ctx context.Context, log *slog.Logger, conn *roo
 	}
 	defer p.Leave()
 	log.Info("room session started", "participant", p.ID(), "client_kind", hello.ClientKind,
-		"creator", grants.Creator, "attach_ok", grants.AttachOK)
+		"creator", grants.Creator, "attach_ok", grants.AttachOK, "companion", grants.Companion != nil)
 
 	for {
 		rec, err := conn.read(ctx)

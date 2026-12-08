@@ -16,6 +16,7 @@ import { getRuntimeConfig, requiresPublishSecret,
   getWhipUrl,
   getWhipStatusUrl,
   startCallsEnabled,
+  askToJoinEnabled,
 } from './config';
 
 beforeEach(() => {
@@ -278,5 +279,32 @@ describe('startCallsEnabled', () => {
     expect(startCallsEnabled()).toBe(false);
     (globalThis as any).window.__GAWK_CONFIG__ = { startCalls: 'true' };
     expect(startCallsEnabled()).toBe(false);
+  });
+});
+
+// R97 (docs/100 D15, AJ5): "Ask before people join" is offered only where the
+// deployment says its relay knows it, plumbed from the chart as startCalls is.
+describe('askToJoinEnabled', () => {
+  const chartFiles = import.meta.glob('../deploy/charts/**/*', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>;
+
+  it('is off when nothing is configured, and on only for an explicit true', () => {
+    window.__GAWK_CONFIG__ = {};
+    expect(askToJoinEnabled()).toBe(false);
+    window.__GAWK_CONFIG__ = { askToJoin: true };
+    expect(askToJoinEnabled()).toBe(true);
+    window.__GAWK_CONFIG__ = { askToJoin: false };
+    expect(askToJoinEnabled()).toBe(false);
+    (globalThis as any).window.__GAWK_CONFIG__ = { askToJoin: 'true' };
+    expect(askToJoinEnabled()).toBe(false);
+  });
+
+  it('is a chart value rendered into config.js, off by default', () => {
+    const entry = (suffix: string) => Object.entries(chartFiles).find(([p]) => p.endsWith(suffix))?.[1] ?? '';
+    expect(entry('values.yaml')).toMatch(/^ {2}askToJoin: false$/m);
+    expect(entry('configmap.yaml')).toContain('"askToJoin": {{ .Values.config.askToJoin | default false }},');
   });
 });

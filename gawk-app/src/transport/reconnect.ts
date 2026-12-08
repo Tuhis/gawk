@@ -10,6 +10,8 @@ import {
   CLOSE_CODE_PUBLISHER_SUPERSEDED,
   CLOSE_CODE_RELAY_FULL,
   CLOSE_CODE_ROOM_ENDED,
+  CLOSE_CODE_ROOM_REMOVED,
+  CLOSE_CODE_ROOM_SHARE_ENDED,
   CLOSE_CODE_SERVER_DRAINING,
   CLOSE_CODE_TERMINATED_BY_OPERATOR,
 } from './wire';
@@ -46,7 +48,16 @@ const TERMINAL_PUBLISHER_CLOSE_CODES: ReadonlySet<number> = new Set([
 // other close (a home-pod move, a drain, an abrupt drop) is exactly what the
 // room reconnect exists for: the roster is rebuilt from live control sessions,
 // so coming back IS the recovery.
-const TERMINAL_ROOM_CLOSE_CODES: ReadonlySet<number> = new Set([CLOSE_CODE_ROOM_ENDED]);
+//
+// R97 (docs/100 D13, D21) adds two: 4021 RoomRemoved (a keeper removed this
+// participant; the link alone does not bring them back, they ask again) and
+// 4022 RoomShareEnded (a desktop companion's share ended; it must not come
+// back on its own).
+const TERMINAL_ROOM_CLOSE_CODES: ReadonlySet<number> = new Set([
+  CLOSE_CODE_ROOM_ENDED,
+  CLOSE_CODE_ROOM_REMOVED,
+  CLOSE_CODE_ROOM_SHARE_ENDED,
+]);
 
 // An abrupt drop (null/undefined close code) is never terminal — that is the
 // case reconnect exists for. Both are type predicates so a caller that needs

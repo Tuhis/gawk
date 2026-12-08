@@ -180,6 +180,7 @@ import {
   ROOM_EVENT_VOICE_LISTENING,
   MAX_ROOM_PEEK_NAMES,
   ROOM_PEEK_FLAG_ENDED,
+  ROOM_PEEK_FLAG_ASKS,
   TYPE_ROOM_PEEK,
   encodeRoomPeek,
   parseRoomPeek,
@@ -248,6 +249,51 @@ import {
   parseKeyframeCarrierPrologue,
   encodeVideoUndeliverable,
   parseVideoUndeliverable,
+  CLOSE_CODE_ROOM_REMOVED,
+  CLOSE_CODE_ROOM_SHARE_ENDED,
+  COMPANION_KEY_SIZE,
+  MAX_ROOM_KNOCK_SIZE,
+  MAX_ROOM_KNOCKS,
+  MAX_SHARE_TICKET_LEN,
+  ROOM_ASK_FLAG_KEEPER,
+  ROOM_ASK_FLAG_ON,
+  ROOM_CAP_ASK,
+  ROOM_COMMAND_ADMIT,
+  ROOM_COMMAND_CLAIM_SHARE,
+  ROOM_COMMAND_DECLINE,
+  ROOM_COMMAND_REMOVE,
+  ROOM_COMMAND_SET_ASK_TO_JOIN,
+  ROOM_COMMAND_SHARE_HANDOFF,
+  ROOM_DETACH_REASON_REMOVED,
+  ROOM_EVENT_ASK_TO_JOIN,
+  ROOM_EVENT_COMPANION_KEY,
+  ROOM_EVENT_KNOCK_ANSWERED,
+  ROOM_EVENT_KNOCK_QUEUE,
+  ROOM_EVENT_PASS,
+  ROOM_EVENT_REMOVED,
+  ROOM_EVENT_SHARE_ENDED,
+  ROOM_EVENT_SHARE_HANDOFF,
+  ROOM_KNOCK_ADMITTED,
+  ROOM_KNOCK_DECLINED,
+  ROOM_KNOCK_ENDED,
+  ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE,
+  ROOM_KNOCK_EXPIRED,
+  ROOM_KNOCK_FLAG_ANSWERABLE,
+  ROOM_KNOCK_OUTCOME_CANCELLED,
+  ROOM_KNOCK_OUTCOME_DECLINED,
+  ROOM_KNOCK_OUTCOME_EXPIRED,
+  ROOM_KNOCK_OUTCOME_LET_IN,
+  ROOM_KNOCK_REFUSED,
+  ROOM_KNOCK_WAITING,
+  ROOM_PASS_SIZE,
+  ROOM_REJECT_GONE,
+  ROOM_SHARE_ENDED_BROWSER,
+  ROOM_SHARE_ENDED_TO_DESKTOP,
+  SHARE_CLAIM_KEY_SIZE,
+  TYPE_ROOM_KNOCK,
+  encodeRoomKnock,
+  parseRoomKnock,
+  type RoomKnock,
 } from './wire';
 
 // Golden vectors copied verbatim from gawk-server/wire/wire_test.go
@@ -1475,7 +1521,7 @@ describe('room control protocol (R42)', () => {
     };
     expect(() => parseRoomHello(mutate(2, 2))).toThrow(/protocol/);
     expect(() => parseRoomHello(mutate(3, 3))).toThrow(/client kind/);
-    expect(() => parseRoomHello(mutate(4, 0x08))).toThrow(/reserved capability/); // 0x04 is ROOM_CAP_CAMERA since R89
+    expect(() => parseRoomHello(mutate(4, 0x10))).toThrow(/reserved capability/); // 0x04 is ROOM_CAP_CAMERA since R89, 0x08 ROOM_CAP_ASK since R97
     expect(() => parseRoomHello(mutate(5, 0x20))).toThrow(/overruns/);
     expect(() => parseRoomHello(mutate(6, 0xff))).toThrow(/UTF-8/);
     expect(() => parseRoomHello(hello.subarray(0, 5))).toThrow(/too short/);
@@ -1487,7 +1533,7 @@ describe('room control protocol (R42)', () => {
     expect(() => encodeRoomHello({ ...goldenRoomHello, nickname: '\ud800' })).toThrow(/UTF-8/);
     expect(() => encodeRoomHello({ ...goldenRoomHello, protocol: 2 })).toThrow(WireError);
     expect(() => encodeRoomHello({ ...goldenRoomHello, clientKind: 3 })).toThrow(WireError);
-    expect(() => encodeRoomHello({ ...goldenRoomHello, wantCaps: 0x08 })).toThrow(WireError);
+    expect(() => encodeRoomHello({ ...goldenRoomHello, wantCaps: 0x10 })).toThrow(WireError);
     // A multi-byte nickname is measured in UTF-8 bytes, like Go's len().
     expect(parseRoomHello(encodeRoomHello({ ...goldenRoomHello, nickname: 'ääää' })).nickname).toBe('ääää');
   });
@@ -1500,7 +1546,7 @@ describe('room control protocol (R42)', () => {
       return bad;
     };
     expect(() => parseRoomState(mutate(2, 0x08))).toThrow(/reserved flag/);
-    expect(() => parseRoomState(mutate(3, 0x08))).toThrow(/reserved capability/); // 0x04 is ROOM_CAP_CAMERA since R89
+    expect(() => parseRoomState(mutate(3, 0x10))).toThrow(/reserved capability/); // 0x04 is ROOM_CAP_CAMERA since R89, 0x08 ROOM_CAP_ASK since R97
     expect(() => parseRoomState(state.subarray(0, state.length - 1))).toThrow(/truncated/);
     expect(() => parseRoomState(fromHex(GOLDEN_ROOM_STATE_DYNAMIC_HEX + '00'))).toThrow(/trailing/);
     expect(() => parseRoomState(mutate(17, 0x05))).toThrow(/creator token/); // token length neither 0 nor 16
@@ -1511,7 +1557,7 @@ describe('room control protocol (R42)', () => {
     );
     expect(() => encodeRoomState({ ...goldenRoomStateDynamic, code: '' })).toThrow(/empty code/);
     expect(() => encodeRoomState({ ...goldenRoomStateDynamic, flags: 0x08 })).toThrow(/reserved flag/);
-    expect(() => encodeRoomState({ ...goldenRoomStateDynamic, caps: 0x08 })).toThrow(/reserved capability/);
+    expect(() => encodeRoomState({ ...goldenRoomStateDynamic, caps: 0x10 })).toThrow(/reserved capability/);
     expect(() =>
       encodeRoomState({
         ...goldenRoomStateDynamic,
@@ -2403,8 +2449,9 @@ describe('R89 camera wire', () => {
       expect(preR89Accepts(caps)).toBe(true);
       expect(parseRoomHello(patched(GOLDEN_ROOM_HELLO_HEX, 4, caps)).wantCaps).toBe(caps);
     }
-    // The widening is one bit: 0x08 and above stay reserved in both.
-    for (const caps of [0x08, ROOM_CAP_CAMERA | 0x08, 0x10, 0x80]) {
+    // The widening is one bit: 0x10 and above stay reserved in both (R97
+    // claims 0x08, the R97 describe below).
+    for (const caps of [0x10, ROOM_CAP_CAMERA | 0x10, 0x80]) {
       expect(() => parseRoomHello(patched(GOLDEN_ROOM_HELLO_HEX, 4, caps))).toThrow(/reserved capability/);
       expect(() => encodeRoomHello({ ...goldenRoomHello, wantCaps: caps })).toThrow(/reserved capability/);
       expect(() => parseRoomState(patched(GOLDEN_ROOM_STATE_STATIC_HEX, 3, caps))).toThrow(/reserved capability/);
@@ -2733,10 +2780,13 @@ describe('RoomPeek (0x20)', () => {
   const GOLDEN_TRUNCATED_HEX = '0120' + '00' + '04' + '0102' + '01' + '02' + 'c384';
   // The room ended.
   const GOLDEN_ENDED_HEX = '0120' + '01' + '00' + '0000' + '00';
+  // R97 (docs/100 D14): a call that asks, three people in it, no names.
+  const GOLDEN_ASKS_HEX = '0120' + '02' + '06' + '0003' + '00';
 
   it('pins the type and the constants', () => {
     expect(TYPE_ROOM_PEEK).toBe(0x20);
     expect(ROOM_PEEK_FLAG_ENDED).toBe(0x01);
+    expect(ROOM_PEEK_FLAG_ASKS).toBe(0x02);
     expect(MAX_ROOM_PEEK_NAMES).toBe(24);
   });
 
@@ -2745,13 +2795,16 @@ describe('RoomPeek (0x20)', () => {
     ['empty', GOLDEN_EMPTY_HEX, { ended: false, caps: 0, count: 0, names: [] }],
     ['truncated', GOLDEN_TRUNCATED_HEX, { ended: false, caps: ROOM_CAP_CAMERA, count: 258, names: ['Ä'] }],
     ['ended', GOLDEN_ENDED_HEX, { ended: true, caps: 0, count: 0, names: [] }],
+    ['asks', GOLDEN_ASKS_HEX, { ended: false, asks: true, caps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA, count: 3, names: [] }],
   ] satisfies [string, string, RoomPeek][])('encodes and parses the golden RoomPeek (%s)', (_n, hex, peek) => {
     expect(toHex(encodeRoomPeek(peek))).toBe(hex);
     expect(parseRoomPeek(fromHex(hex))).toEqual(peek);
   });
 
   it.each([
-    ['a reserved flag bit', '0120' + '02' + '00' + '0000' + '00'],
+    ['a reserved flag bit', '0120' + '04' + '00' + '0000' + '00'],
+    ['asks with a name', '0120' + '02' + '06' + '0001' + '01' + '01' + '41'],
+    ['ended and asks', '0120' + '03' + '00' + '0000' + '00'],
     ['the chat capability bit', '0120' + '00' + '01' + '0000' + '00'],
     ['an unknown capability bit', '0120' + '00' + '08' + '0000' + '00'],
     ['more names than people', '0120' + '00' + '00' + '0000' + '01' + '01' + '41'],
@@ -2779,5 +2832,349 @@ describe('RoomPeek (0x20)', () => {
     expect(() => encodeRoomPeek({ ...base, count: 0x10000 })).toThrow(WireError);
     expect(() => encodeRoomPeek({ ended: true, caps: 0, count: 1, names: [] })).toThrow(WireError);
     expect(() => encodeRoomPeek({ ended: true, caps: ROOM_CAP_CAMERA, count: 0, names: [] })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ended: false, asks: true, caps: 0, count: 1, names: ['a'] })).toThrow(WireError);
+    expect(() => encodeRoomPeek({ ended: true, asks: true, caps: 0, count: 0, names: [] })).toThrow(WireError);
+  });
+
+  it('parses a room that does not ask without an asks field', () => {
+    expect(parseRoomPeek(fromHex(GOLDEN_CALL_HEX))).not.toHaveProperty('asks');
+    expect(toHex(encodeRoomPeek({ ended: false, asks: false, caps: 0, count: 0, names: [] }))).toBe(GOLDEN_EMPTY_HEX);
+  });
+});
+
+// R97 Ask to join and the desktop share (docs/100 §5.3, §5.4, §5.11, chunks
+// AJ1 and AJ10). Golden vectors copied verbatim from
+// gawk-server/wire/ask_test.go — do not regenerate them from code; if they
+// change, the wire format changed.
+const GOLDEN_ROOM_HELLO_ASK_HEX = '011301010e057475686973';
+// KnockQueue at seq 7: Mikko (knock 3, 12 s) and Sanna (knock 5, declined
+// before, 125 s).
+const GOLDEN_KNOCK_QUEUE_HEX =
+  '0115' + '00000007' + '80' + '02' + '0003' + '00' + '000c' + '054d696b6b6f' + '0005' + '01' + '007d' + '0553616e6e61';
+const GOLDEN_KNOCK_QUEUE_EMPTY_HEX = '0115' + '00000007' + '80' + '00';
+const GOLDEN_KNOCK_ANSWERED_HEX = '0115' + '00000007' + '81' + '0003' + '01' + '0002';
+const GOLDEN_ASK_TO_JOIN_HEX = '0115' + '00000007' + '82' + '03';
+const GOLDEN_PASS_EVENT_HEX = '0115' + '00000007' + '83' + '10' + 'd0d1d2d3d4d5d6d7d8d9dadbdcdddedf';
+const GOLDEN_REMOVED_HEX = '0115' + '00000007' + '84';
+const GOLDEN_SHARE_HANDOFF_HEX = '0115' + '00000007' + '90' + '03' + 'aabbcc' + 'e0e1e2e3e4e5e6e7e8e9eaebecedeeef';
+const GOLDEN_COMPANION_KEY_HEX = '0115' + '00000007' + '91' + 'f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff';
+const GOLDEN_SHARE_ENDED_HEX = '0115' + '00000007' + '92' + '01';
+const GOLDEN_ADMIT_HEX = '0116' + '80' + '0003';
+const GOLDEN_ADMIT_ALL_HEX = '0116' + '80' + '0000';
+const GOLDEN_DECLINE_HEX = '0116' + '81' + '0005';
+const GOLDEN_SET_ASK_TO_JOIN_HEX = '0116' + '82' + '01';
+const GOLDEN_REMOVE_HEX = '0116' + '83' + '0004';
+const GOLDEN_SHARE_CMD_HEX = '0116' + '90';
+const GOLDEN_CLAIM_SHARE_HEX = '0116' + '91' + 'e0e1e2e3e4e5e6e7e8e9eaebecedeeef';
+const GOLDEN_KNOCK_WAITING_HEX = '0121' + '00' + '01';
+const GOLDEN_KNOCK_ADMITTED_HEX = '0121' + '01' + '01' + '10' + 'd0d1d2d3d4d5d6d7d8d9dadbdcdddedf';
+const GOLDEN_KNOCK_DECLINED_HEX = '0121' + '02' + '01' + '001e';
+const GOLDEN_KNOCK_BARRED_HEX = '0121' + '02' + '00' + '0000';
+const GOLDEN_KNOCK_EXPIRED_HEX = '0121' + '03' + '00';
+const GOLDEN_KNOCK_ENDED_HEX = '0121' + '04' + '00';
+const GOLDEN_KNOCK_REFUSED_HEX = '0121' + '05' + '00';
+
+// The capability mask of every parser released before R97: 0x08 is outside
+// it (docs/100 D11).
+const ROOM_CAP_MASK_BEFORE_R97 = ROOM_CAP_CHAT | ROOM_CAP_VOICE | ROOM_CAP_CAMERA;
+
+const goldenPass = fromHex('d0d1d2d3d4d5d6d7d8d9dadbdcdddedf');
+const goldenClaimKey = fromHex('e0e1e2e3e4e5e6e7e8e9eaebecedeeef');
+const goldenCompanion = fromHex('f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff');
+
+describe('R97 ask to join wire', () => {
+  it('allocates the capability, kinds, codes and sizes as Go does', () => {
+    expect(ROOM_CAP_ASK).toBe(0x08);
+    expect(TYPE_ROOM_KNOCK).toBe(0x21);
+    expect([
+      ROOM_EVENT_KNOCK_QUEUE,
+      ROOM_EVENT_KNOCK_ANSWERED,
+      ROOM_EVENT_ASK_TO_JOIN,
+      ROOM_EVENT_PASS,
+      ROOM_EVENT_REMOVED,
+    ]).toEqual([0x80, 0x81, 0x82, 0x83, 0x84]);
+    expect([ROOM_COMMAND_ADMIT, ROOM_COMMAND_DECLINE, ROOM_COMMAND_SET_ASK_TO_JOIN, ROOM_COMMAND_REMOVE]).toEqual([
+      0x80, 0x81, 0x82, 0x83,
+    ]);
+    expect([ROOM_EVENT_SHARE_HANDOFF, ROOM_EVENT_COMPANION_KEY, ROOM_EVENT_SHARE_ENDED]).toEqual([0x90, 0x91, 0x92]);
+    expect([ROOM_COMMAND_SHARE_HANDOFF, ROOM_COMMAND_CLAIM_SHARE]).toEqual([0x90, 0x91]);
+    expect(ROOM_REJECT_GONE).toBe(8);
+    expect(ROOM_DETACH_REASON_REMOVED).toBe(4);
+    expect(CLOSE_CODE_ROOM_REMOVED).toBe(4021);
+    expect(CLOSE_CODE_ROOM_SHARE_ENDED).toBe(4022);
+    expect(ROOM_PASS_SIZE).toBe(16);
+    expect(MAX_ROOM_KNOCKS).toBe(32);
+    expect(MAX_SHARE_TICKET_LEN).toBe(255);
+    expect(SHARE_CLAIM_KEY_SIZE).toBe(16);
+    expect(COMPANION_KEY_SIZE).toBe(16);
+    expect(MAX_ROOM_KNOCK_SIZE).toBe(21);
+    expect([ROOM_ASK_FLAG_ON, ROOM_ASK_FLAG_KEEPER, ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE, ROOM_KNOCK_FLAG_ANSWERABLE]).toEqual(
+      [0x01, 0x02, 0x01, 0x01],
+    );
+    expect([
+      ROOM_KNOCK_OUTCOME_LET_IN,
+      ROOM_KNOCK_OUTCOME_DECLINED,
+      ROOM_KNOCK_OUTCOME_CANCELLED,
+      ROOM_KNOCK_OUTCOME_EXPIRED,
+    ]).toEqual([1, 2, 3, 4]);
+    expect([
+      ROOM_KNOCK_WAITING,
+      ROOM_KNOCK_ADMITTED,
+      ROOM_KNOCK_DECLINED,
+      ROOM_KNOCK_EXPIRED,
+      ROOM_KNOCK_ENDED,
+      ROOM_KNOCK_REFUSED,
+    ]).toEqual([0, 1, 2, 3, 4, 5]);
+    expect([ROOM_SHARE_ENDED_BROWSER, ROOM_SHARE_ENDED_TO_DESKTOP]).toEqual([1, 6]);
+    // The session-closing record carries both codes.
+    expect(toHex(encodeSessionClosing(CLOSE_CODE_ROOM_REMOVED))).toBe('011700000fb5');
+    expect(toHex(encodeSessionClosing(CLOSE_CODE_ROOM_SHARE_ENDED))).toBe('011700000fb6');
+  });
+
+  it.each<[string, string, RoomEvent]>([
+    [
+      'queue',
+      GOLDEN_KNOCK_QUEUE_HEX,
+      {
+        seq: 7,
+        kind: ROOM_EVENT_KNOCK_QUEUE,
+        knocks: [
+          { knockId: 3, flags: 0, waited: 12, nickname: 'Mikko' },
+          { knockId: 5, flags: ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE, waited: 125, nickname: 'Sanna' },
+        ],
+      },
+    ],
+    ['queue empty', GOLDEN_KNOCK_QUEUE_EMPTY_HEX, { seq: 7, kind: ROOM_EVENT_KNOCK_QUEUE, knocks: [] }],
+    [
+      'answered',
+      GOLDEN_KNOCK_ANSWERED_HEX,
+      { seq: 7, kind: ROOM_EVENT_KNOCK_ANSWERED, knockId: 3, knockOutcome: ROOM_KNOCK_OUTCOME_LET_IN, knockBy: 2 },
+    ],
+    [
+      'ask to join',
+      GOLDEN_ASK_TO_JOIN_HEX,
+      { seq: 7, kind: ROOM_EVENT_ASK_TO_JOIN, askFlags: ROOM_ASK_FLAG_ON | ROOM_ASK_FLAG_KEEPER },
+    ],
+    ['pass', GOLDEN_PASS_EVENT_HEX, { seq: 7, kind: ROOM_EVENT_PASS, pass: goldenPass }],
+    ['removed', GOLDEN_REMOVED_HEX, { seq: 7, kind: ROOM_EVENT_REMOVED }],
+    [
+      'share handoff',
+      GOLDEN_SHARE_HANDOFF_HEX,
+      { seq: 7, kind: ROOM_EVENT_SHARE_HANDOFF, shareTicket: fromHex('aabbcc'), shareClaimKey: goldenClaimKey },
+    ],
+    ['companion key', GOLDEN_COMPANION_KEY_HEX, { seq: 7, kind: ROOM_EVENT_COMPANION_KEY, companionKey: goldenCompanion }],
+    ['share ended', GOLDEN_SHARE_ENDED_HEX, { seq: 7, kind: ROOM_EVENT_SHARE_ENDED, reason: ROOM_SHARE_ENDED_BROWSER }],
+  ])('encodes and parses the golden %s event', (_n, hex, ev) => {
+    expect(toHex(encodeRoomEvent(ev))).toBe(hex);
+    expect(parseRoomEvent(fromHex(hex))).toEqual(ev);
+  });
+
+  it.each<[string, string, RoomCommand]>([
+    ['admit', GOLDEN_ADMIT_HEX, { kind: ROOM_COMMAND_ADMIT, knockId: 3 }],
+    ['admit all', GOLDEN_ADMIT_ALL_HEX, { kind: ROOM_COMMAND_ADMIT, knockId: 0 }],
+    ['decline', GOLDEN_DECLINE_HEX, { kind: ROOM_COMMAND_DECLINE, knockId: 5 }],
+    ['set ask', GOLDEN_SET_ASK_TO_JOIN_HEX, { kind: ROOM_COMMAND_SET_ASK_TO_JOIN, askFlags: ROOM_ASK_FLAG_ON }],
+    ['remove', GOLDEN_REMOVE_HEX, { kind: ROOM_COMMAND_REMOVE, participantId: 4 }],
+    ['share handoff', GOLDEN_SHARE_CMD_HEX, { kind: ROOM_COMMAND_SHARE_HANDOFF }],
+    ['claim share', GOLDEN_CLAIM_SHARE_HEX, { kind: ROOM_COMMAND_CLAIM_SHARE, claimKey: goldenClaimKey }],
+  ])('encodes and parses the golden %s command', (_n, hex, cmd) => {
+    expect(toHex(encodeRoomCommand(cmd))).toBe(hex);
+    expect(parseRoomCommand(fromHex(hex))).toEqual(cmd);
+  });
+
+  it.each<[string, string, RoomKnock]>([
+    ['waiting', GOLDEN_KNOCK_WAITING_HEX, { state: ROOM_KNOCK_WAITING, answerable: true }],
+    ['admitted', GOLDEN_KNOCK_ADMITTED_HEX, { state: ROOM_KNOCK_ADMITTED, answerable: true, pass: goldenPass }],
+    ['declined', GOLDEN_KNOCK_DECLINED_HEX, { state: ROOM_KNOCK_DECLINED, answerable: true, retryAfter: 30 }],
+    ['declined for good', GOLDEN_KNOCK_BARRED_HEX, { state: ROOM_KNOCK_DECLINED, answerable: false, retryAfter: 0 }],
+    ['expired', GOLDEN_KNOCK_EXPIRED_HEX, { state: ROOM_KNOCK_EXPIRED, answerable: false }],
+    ['ended', GOLDEN_KNOCK_ENDED_HEX, { state: ROOM_KNOCK_ENDED, answerable: false }],
+    ['refused', GOLDEN_KNOCK_REFUSED_HEX, { state: ROOM_KNOCK_REFUSED, answerable: false }],
+  ])('encodes and parses the golden %s RoomKnock', (_n, hex, k) => {
+    expect(toHex(encodeRoomKnock(k))).toBe(hex);
+    expect(parseRoomKnock(fromHex(hex))).toEqual(k);
+  });
+
+  it('sizes the admitted knock at MAX_ROOM_KNOCK_SIZE', () => {
+    expect(fromHex(GOLDEN_KNOCK_ADMITTED_HEX).length).toBe(MAX_ROOM_KNOCK_SIZE);
+  });
+
+  const entry = (id: string, flags: string, nick: string): string => id + flags + '0001' + nick;
+
+  it.each([
+    ['queue zero id', '011500000007' + '80' + '01' + entry('0000', '00', '0141')],
+    ['queue descending', '011500000007' + '80' + '02' + entry('0005', '00', '0141') + entry('0003', '00', '0141')],
+    ['queue duplicate', '011500000007' + '80' + '02' + entry('0005', '00', '0141') + entry('0005', '00', '0141')],
+    ['queue reserved flag', '011500000007' + '80' + '01' + entry('0001', '02', '0141')],
+    ['queue empty name', '011500000007' + '80' + '01' + entry('0001', '00', '00')],
+    ['queue too many', '011500000007' + '80' + '21' + entry('0001', '00', '0141').repeat(33)],
+    ['queue trailing', GOLDEN_KNOCK_QUEUE_EMPTY_HEX + '00'],
+    ['answered zero id', '011500000007' + '81' + '0000' + '01' + '0002'],
+    ['answered outcome 0', '011500000007' + '81' + '0003' + '00' + '0002'],
+    ['answered outcome 5', '011500000007' + '81' + '0003' + '05' + '0002'],
+    ['ask reserved bits', '011500000007' + '82' + '04'],
+    ['ask high bit', '011500000007' + '82' + '80'],
+    ['ask trailing', GOLDEN_ASK_TO_JOIN_HEX + '00'],
+    ['pass short', '011500000007' + '83' + '0f' + 'd0'.repeat(15)],
+    ['pass long', '011500000007' + '83' + '11' + 'd0'.repeat(17)],
+    ['removed trailing', GOLDEN_REMOVED_HEX + '00'],
+    ['handoff empty ticket', '011500000007' + '90' + '00' + 'e0'.repeat(16)],
+    ['handoff short claim', '011500000007' + '90' + '01' + 'aa' + 'e0'.repeat(15)],
+    ['handoff trailing', GOLDEN_SHARE_HANDOFF_HEX + '00'],
+    ['companion short', '011500000007' + '91' + 'f0'.repeat(15)],
+    ['companion trailing', GOLDEN_COMPANION_KEY_HEX + '00'],
+    ['share ended reason 0', '011500000007' + '92' + '00'],
+    ['share ended reason 7', '011500000007' + '92' + '07'],
+  ])('refuses the event: %s', (_n, hex) => {
+    const err = catchError(() => parseRoomEvent(fromHex(hex)));
+    expect(err).toBeInstanceOf(WireError);
+    expect(err).not.toBeInstanceOf(RoomUnknownKindError);
+  });
+
+  it.each([
+    ['admit short', '0116' + '80' + '00'],
+    ['decline zero', '0116' + '81' + '0000'],
+    ['set ask keeper bit', '0116' + '82' + '02'],
+    ['set ask trailing', GOLDEN_SET_ASK_TO_JOIN_HEX + '00'],
+    ['remove zero', '0116' + '83' + '0000'],
+    ['share trailing', GOLDEN_SHARE_CMD_HEX + '00'],
+    ['claim short', '0116' + '91' + 'e0'.repeat(15)],
+    ['claim trailing', GOLDEN_CLAIM_SHARE_HEX + '00'],
+  ])('refuses the command: %s', (_n, hex) => {
+    const err = catchError(() => parseRoomCommand(fromHex(hex)));
+    expect(err).toBeInstanceOf(WireError);
+    expect(err).not.toBeInstanceOf(RoomUnknownKindError);
+  });
+
+  it.each([
+    ['unknown state', '0121' + '06' + '00'],
+    ['reserved flag', '0121' + '00' + '02'],
+    ['admitted no pass', '0121' + '01' + '00'],
+    ['admitted short pass', '0121' + '01' + '00' + '0f' + 'd0'.repeat(15)],
+    ['declined no retry', '0121' + '02' + '00'],
+    ['waiting trailing', GOLDEN_KNOCK_WAITING_HEX + '00'],
+    ['declined trailing', GOLDEN_KNOCK_DECLINED_HEX + '00'],
+    ['a short record', '0121' + '00'],
+    ['another type', '0120' + '00' + '00'],
+    ['another version', '0221' + '00' + '00'],
+  ])('refuses the knock: %s', (_n, hex) => {
+    expect(() => parseRoomKnock(fromHex(hex))).toThrow(WireError);
+  });
+
+  it('refuses to encode what the parser would refuse', () => {
+    const events: [string, RoomEvent][] = [
+      ['queue zero id', { seq: 0, kind: ROOM_EVENT_KNOCK_QUEUE, knocks: [{ knockId: 0, flags: 0, waited: 0, nickname: 'a' }] }],
+      [
+        'queue descending',
+        {
+          seq: 0,
+          kind: ROOM_EVENT_KNOCK_QUEUE,
+          knocks: [
+            { knockId: 2, flags: 0, waited: 0, nickname: 'a' },
+            { knockId: 1, flags: 0, waited: 0, nickname: 'b' },
+          ],
+        },
+      ],
+      ['queue no name', { seq: 0, kind: ROOM_EVENT_KNOCK_QUEUE, knocks: [{ knockId: 1, flags: 0, waited: 0, nickname: '' }] }],
+      ['queue flag', { seq: 0, kind: ROOM_EVENT_KNOCK_QUEUE, knocks: [{ knockId: 1, flags: 2, waited: 0, nickname: 'a' }] }],
+      [
+        'queue too many',
+        {
+          seq: 0,
+          kind: ROOM_EVENT_KNOCK_QUEUE,
+          knocks: Array.from({ length: MAX_ROOM_KNOCKS + 1 }, (_, i) => ({ knockId: i + 1, flags: 0, waited: 0, nickname: 'a' })),
+        },
+      ],
+      ['answered id 0', { seq: 0, kind: ROOM_EVENT_KNOCK_ANSWERED, knockId: 0, knockOutcome: 1, knockBy: 0 }],
+      ['answered out 0', { seq: 0, kind: ROOM_EVENT_KNOCK_ANSWERED, knockId: 1, knockOutcome: 0, knockBy: 0 }],
+      ['answered out 5', { seq: 0, kind: ROOM_EVENT_KNOCK_ANSWERED, knockId: 1, knockOutcome: 5, knockBy: 0 }],
+      ['ask bits', { seq: 0, kind: ROOM_EVENT_ASK_TO_JOIN, askFlags: 0x04 }],
+      ['pass short', { seq: 0, kind: ROOM_EVENT_PASS, pass: goldenPass.subarray(0, 15) }],
+      ['handoff no ticket', { seq: 0, kind: ROOM_EVENT_SHARE_HANDOFF, shareTicket: new Uint8Array(0), shareClaimKey: goldenClaimKey }],
+      [
+        'handoff long',
+        {
+          seq: 0,
+          kind: ROOM_EVENT_SHARE_HANDOFF,
+          shareTicket: new Uint8Array(MAX_SHARE_TICKET_LEN + 1),
+          shareClaimKey: goldenClaimKey,
+        },
+      ],
+      ['handoff no claim', { seq: 0, kind: ROOM_EVENT_SHARE_HANDOFF, shareTicket: new Uint8Array([1]), shareClaimKey: new Uint8Array(0) }],
+      ['companion short', { seq: 0, kind: ROOM_EVENT_COMPANION_KEY, companionKey: goldenCompanion.subarray(0, 8) }],
+      ['ended reason 0', { seq: 0, kind: ROOM_EVENT_SHARE_ENDED, reason: 0 }],
+      ['ended reason 7', { seq: 0, kind: ROOM_EVENT_SHARE_ENDED, reason: 7 }],
+    ];
+    for (const [name, ev] of events) {
+      const err = catchError(() => encodeRoomEvent(ev));
+      expect(err, name).toBeInstanceOf(WireError);
+      expect(err, name).not.toBeInstanceOf(RoomUnknownKindError);
+    }
+    const commands: [string, RoomCommand][] = [
+      ['decline 0', { kind: ROOM_COMMAND_DECLINE, knockId: 0 }],
+      ['set keeper', { kind: ROOM_COMMAND_SET_ASK_TO_JOIN, askFlags: ROOM_ASK_FLAG_KEEPER }],
+      ['remove 0', { kind: ROOM_COMMAND_REMOVE, participantId: 0 }],
+      ['claim short', { kind: ROOM_COMMAND_CLAIM_SHARE, claimKey: goldenClaimKey.subarray(0, 4) }],
+    ];
+    for (const [name, cmd] of commands) {
+      const err = catchError(() => encodeRoomCommand(cmd));
+      expect(err, name).toBeInstanceOf(WireError);
+      expect(err, name).not.toBeInstanceOf(RoomUnknownKindError);
+    }
+    const knocks: [string, RoomKnock][] = [
+      ['state 6', { state: 6, answerable: false }],
+      ['admitted no pass', { state: ROOM_KNOCK_ADMITTED, answerable: false }],
+      ['pass when waiting', { state: ROOM_KNOCK_WAITING, answerable: false, pass: goldenPass }],
+      ['retry when ended', { state: ROOM_KNOCK_ENDED, answerable: false, retryAfter: 3 }],
+      ['short pass', { state: ROOM_KNOCK_ADMITTED, answerable: false, pass: goldenPass.subarray(0, 3) }],
+    ];
+    for (const [name, k] of knocks) {
+      expect(() => encodeRoomKnock(k), name).toThrow(WireError);
+    }
+  });
+
+  // docs/100 D11: 0x08 is new to every shipped parser, as 0x04 was in R89.
+  it('accepts ROOM_CAP_ASK, which every parser before R97 rejected, and nothing wider', () => {
+    expect(ROOM_CAP_ASK & ROOM_CAP_MASK_BEFORE_R97).toBe(0);
+    const hello = { ...goldenRoomHello, wantCaps: ROOM_CAP_VOICE | ROOM_CAP_CAMERA | ROOM_CAP_ASK };
+    expect(toHex(encodeRoomHello(hello))).toBe(GOLDEN_ROOM_HELLO_ASK_HEX);
+    expect(parseRoomHello(fromHex(GOLDEN_ROOM_HELLO_ASK_HEX))).toEqual(hello);
+    expect(fromHex(GOLDEN_ROOM_HELLO_ASK_HEX)[4] & ~ROOM_CAP_MASK_BEFORE_R97).not.toBe(0);
+    expect(parseRoomState(patched(GOLDEN_ROOM_STATE_STATIC_HEX, 3, ROOM_CAP_ASK)).caps).toBe(ROOM_CAP_ASK);
+    for (const caps of [0x10, 0x20, 0x40, 0x80]) {
+      expect(() => parseRoomHello(patched(GOLDEN_ROOM_HELLO_ASK_HEX, 4, caps))).toThrow(/reserved capability/);
+      expect(() => encodeRoomHello({ ...goldenRoomHello, wantCaps: caps })).toThrow(/reserved capability/);
+      expect(() => parseRoomState(patched(GOLDEN_ROOM_STATE_STATIC_HEX, 3, caps))).toThrow(/reserved capability/);
+      expect(() => encodeRoomState({ ...goldenRoomStateStatic, caps })).toThrow(/reserved capability/);
+    }
+  });
+
+  // docs/100 D10: a parser without the kinds skips them. The 0x80 and 0x90
+  // ranges were unknown kinds before R97; the next kinds in each still are.
+  it.each([0x85, 0x8f, 0x93, 0x9f])('still skips the unknown kind 0x%s', (k) => {
+    const ev = catchError(() => parseRoomEvent(fromHex('011500000007' + k.toString(16))));
+    expect(ev).toBeInstanceOf(RoomUnknownKindError);
+    expect((ev as RoomUnknownKindError).kind).toBe(k);
+    expect((ev as RoomUnknownKindError).seq).toBe(7);
+    const cmd = catchError(() => parseRoomCommand(fromHex('0116' + k.toString(16))));
+    expect(cmd).toBeInstanceOf(RoomUnknownKindError);
+    expect((cmd as RoomUnknownKindError).kind).toBe(k);
+  });
+
+  // The largest KnockQueue fits a record and round-trips.
+  it('round-trips the largest KnockQueue', () => {
+    const ev: RoomEvent = {
+      seq: 0,
+      kind: ROOM_EVENT_KNOCK_QUEUE,
+      knocks: Array.from({ length: MAX_ROOM_KNOCKS }, (_, i) => ({
+        knockId: i + 1,
+        flags: 0,
+        waited: 600,
+        nickname: 'a'.repeat(MAX_ROOM_NICKNAME_LEN),
+      })),
+    };
+    const enc = encodeRoomEvent(ev);
+    expect(enc.length).toBeLessThanOrEqual(2048);
+    expect(parseRoomEvent(enc)).toEqual(ev);
   });
 });

@@ -38,6 +38,8 @@ pub fn sink_name() -> String {
 enum Request {
     Watch,
     Capture(Option<String>, mpsc::Sender<Result<u32, String>>),
+    /// R97 (docs/100 D25): every app but the browsers.
+    CaptureAllButBrowsers(mpsc::Sender<Result<u32, String>>),
     Release,
     Stop,
 }
@@ -106,9 +108,23 @@ impl PwCtl {
     /// same sink. Returns the sink's `object.serial` — the audio pipeline's
     /// target — within the round-trip budget, or why not.
     pub fn capture(&self, binary: Option<&str>) -> Result<u32, String> {
+        self.ask(|tx| Request::Capture(binary.map(str::to_owned), tx))
+    }
+
+    /// Captures every application playing sound except the browsers, into
+    /// the same sink (R97, docs/100 D25): a call share's "Everything except
+    /// the browser". Returns the sink's serial, as [`PwCtl::capture`] does.
+    pub fn capture_all_but_browsers(&self) -> Result<u32, String> {
+        self.ask(Request::CaptureAllButBrowsers)
+    }
+
+    fn ask(
+        &self,
+        request: impl FnOnce(mpsc::Sender<Result<u32, String>>) -> Request,
+    ) -> Result<u32, String> {
         let (tx, rx) = mpsc::channel();
         self.requests
-            .send(Request::Capture(binary.map(str::to_owned), tx))
+            .send(request(tx))
             .map_err(|_| "the PipeWire control plane has stopped".to_owned())?;
         match rx.recv_timeout(self.timeout) {
             Ok(r) => r,
@@ -469,8 +485,16 @@ fn run(
         }
         match requests.try_recv() {
             Ok(Request::Watch) => send(ctl.apps_event(true).into_iter().collect()),
-            Ok(Request::Capture(binary, reply)) => {
-                let r = ctl.capture(&mut daemon, binary.as_deref());
+            Ok(req @ (Request::Capture(..) | Request::CaptureAllButBrowsers(_))) => {
+                let (r, reply) = match req {
+                    Request::Capture(binary, reply) => {
+                        (ctl.capture(&mut daemon, binary.as_deref()), reply)
+                    }
+                    Request::CaptureAllButBrowsers(reply) => {
+                        (ctl.capture_all_but_browsers(&mut daemon), reply)
+                    }
+                    _ => unreachable!("matched above"),
+                };
                 let answer = match r {
                     Ok(events) => {
                         send(events);

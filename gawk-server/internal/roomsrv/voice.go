@@ -113,6 +113,7 @@ const (
 	voiceReasonRemapped   = "voice channel changed"
 	voiceReasonBanned     = "banned"
 	voiceReasonTerminated = "removed by an operator"
+	voiceReasonRemoved    = "removed from the room"
 )
 
 // voiceRoom is a voice-live room's voice state.
@@ -311,6 +312,12 @@ func (r *Registry) resendStatesLocked(rm *room) {
 		p.enqueueLocked(r.stateRecordLocked(rm, p))
 		r.sendVoiceRosterToLocked(rm, p)
 		r.sendCameraRosterToLocked(rm, p)
+		r.sendAskStateToLocked(rm, p)
+	}
+	for _, b := range rm.shares {
+		if b.session != nil {
+			r.sendCompanionStateLocked(rm, b.session)
+		}
 	}
 	// Every caller changed the room's capabilities, which a peek carries.
 	r.peekDirtyLocked(rm)

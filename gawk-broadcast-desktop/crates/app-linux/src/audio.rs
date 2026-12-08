@@ -28,6 +28,10 @@ pub enum AudioPlan {
         binary: String,
         last_good: String,
     },
+    /// R97 (docs/100 D25): a call share's "Everything except the browser" —
+    /// every application playing sound but the browsers, linked into the
+    /// same capture sink by the control plane.
+    AllButBrowsers { ctl: PwCtl, last_good: String },
 }
 
 /// The silence hint's patience (docs/39 D6): links at zero this long.
@@ -39,6 +43,9 @@ pub struct Chosen {
     /// The control plane, when app audio is live.
     ctl: Option<PwCtl>,
     app: Option<String>,
+    /// The sink follows every app but the browsers (R97 D25): the control
+    /// plane stays with the broadcast to keep re-linking.
+    all_but_browsers: bool,
     state: &'static str,
 }
 
@@ -70,6 +77,7 @@ pub fn select(plan: &AudioPlan) -> Chosen {
                             source: Some(src),
                             ctl: None,
                             app: Some(binary.clone()),
+                            all_but_browsers: false,
                             state: "active",
                         }
                     }
@@ -83,6 +91,37 @@ pub fn select(plan: &AudioPlan) -> Chosen {
             }
             Err(e) => {
                 log::warn!("per-application audio unavailable ({e}); using system audio instead");
+                system("", last_good)
+            }
+        },
+        AudioPlan::AllButBrowsers { ctl, last_good } => match ctl.capture_all_but_browsers() {
+            Ok(serial) => {
+                let src = Source::AppSinkMonitor(serial);
+                match gstsrc::trial(&src, Instant::now() + gstsrc::PROBE_BUDGET) {
+                    Ok(()) => {
+                        log::info!(
+                            "capturing every application's audio but the browsers' (sink serial {serial})"
+                        );
+                        Chosen {
+                            source: Some(src),
+                            ctl: None,
+                            app: None,
+                            all_but_browsers: true,
+                            state: "active",
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!(
+                            "could not capture the apps' audio without the browser ({e}); using system audio instead, the call included"
+                        );
+                        system("", last_good)
+                    }
+                }
+            }
+            Err(e) => {
+                log::warn!(
+                    "the browser can't be left out ({e}); using system audio instead, the call included"
+                );
                 system("", last_good)
             }
         },
@@ -102,6 +141,7 @@ fn system(device: &str, last_good: &str) -> Chosen {
                 source: Some(src),
                 ctl: None,
                 app: None,
+                all_but_browsers: false,
                 state: "active",
             }
         }
@@ -121,6 +161,7 @@ impl Chosen {
             source: None,
             ctl: None,
             app: None,
+            all_but_browsers: false,
             state,
         }
     }
@@ -153,13 +194,14 @@ impl AudioPart {
         clock: Arc<dyn Clock>,
     ) -> Self {
         let mut ctl = match plan {
-            AudioPlan::App { ctl, .. } => Some(ctl),
+            AudioPlan::App { ctl, .. } | AudioPlan::AllButBrowsers { ctl, .. } => Some(ctl),
             _ => None,
         };
         // No app in the end (system chosen, or the app path failed): no
         // reason to hold a PipeWire connection and registry watch for hours
         // (docs/39 F10).
         if chosen.app.is_none()
+            && !chosen.all_but_browsers
             && let Some(c) = ctl.take()
         {
             c.stop();
@@ -334,6 +376,82 @@ impl AudioPart {
         }
     }
 
+    /// R97 (docs/100 D25): a call share's "Whose audio?" while live. One
+    /// app or every app but the browsers is a re-link of the control
+    /// plane's sink (started now if this broadcast had none, then read in
+    /// place of the system cascade); Everything is
+    /// [`AudioPart::switch_to_system`]; No audio stops the capture. Video
+    /// never notices, and the lane — one Opus stream — stays.
+    pub fn switch(&self, choice: &gawk_ui::sound::Choice) {
+        use gawk_ui::sound::Choice;
+        log::info!("call share sound switched to {choice:?}");
+        match choice {
+            Choice::Everything => self.switch_to_system(),
+            Choice::NoAudio => self.silence(),
+            Choice::Listed(b) => {
+                let b = b.clone();
+                self.follow(Some(b.clone()), move |c| c.capture(Some(&b)));
+            }
+            // An unnamed Linux window has no single app of its own; should
+            // one arrive, the call stays out.
+            Choice::App | Choice::ExceptBrowser => {
+                self.follow(None, PwCtl::capture_all_but_browsers)
+            }
+        }
+    }
+
+    /// Points the control plane's sink at what `link` asks, and reads it.
+    fn follow(&self, app: Option<String>, link: impl Fn(&PwCtl) -> Result<u32, String>) {
+        let mut ctl = self.ctl.lock().unwrap();
+        if ctl.is_none() {
+            match PwCtl::start() {
+                Ok(c) => *ctl = Some(c),
+                Err(e) => {
+                    drop(ctl);
+                    log::warn!("per-application audio is unavailable ({e}); using system audio");
+                    self.switch_to_system();
+                    return;
+                }
+            }
+        }
+        let serial = match link(ctl.as_ref().expect("started above")) {
+            Ok(s) => s,
+            Err(e) => {
+                drop(ctl);
+                log::warn!("could not re-link the capture sink ({e}); using system audio");
+                self.switch_to_system();
+                return;
+            }
+        };
+        drop(ctl);
+        *self.app.lock().unwrap() = app;
+        *self.zero_links_since.lock().unwrap() = None;
+        let src = Source::AppSinkMonitor(serial);
+        let reading = self.capture.lock().unwrap().is_some()
+            && self.source.lock().unwrap().as_ref() == Some(&src);
+        if !reading {
+            if let Some(c) = self.capture.lock().unwrap().take() {
+                c.stop();
+            }
+            self.run(src);
+        }
+    }
+
+    /// No audio, chosen while live: the capture and the control plane
+    /// stop; the lane stays for a later choice.
+    fn silence(&self) {
+        if let Some(c) = self.capture.lock().unwrap().take() {
+            c.stop();
+        }
+        if let Some(c) = self.ctl.lock().unwrap().take() {
+            c.stop();
+        }
+        *self.app.lock().unwrap() = None;
+        *self.source.lock().unwrap() = None;
+        *self.zero_links_since.lock().unwrap() = None;
+        *self.shared.state.lock().unwrap() = "off".into();
+    }
+
     pub fn app(&self) -> Option<String> {
         self.app.lock().unwrap().clone()
     }
@@ -489,5 +607,58 @@ mod tests {
         assert_eq!(chosen.app, None);
         assert_eq!(chosen.state, "active");
         assert_eq!(chosen.source, Some(Source::PipewireMonitor));
+    }
+
+    /// R97 (docs/100 D25): a call share's "Everything except the browser":
+    /// the game is linked into the sink and Firefox is not; while live the
+    /// sheet's other rows switch only the audio.
+    #[test]
+    fn all_but_browsers_hears_the_game_and_never_the_browser() {
+        use gawk_ui::sound::Choice;
+        let Some((d, _g)) = daemon() else { return };
+        let _game = d.emitter("lane-game", 440, 2);
+        let _browser = d.emitter("firefox", 660, 2);
+        let ctl = PwCtl::start().expect("control plane");
+        let (p, sender) = part(AudioPlan::AllButBrowsers {
+            ctl,
+            last_good: String::new(),
+        });
+        assert_eq!(p.state(), "active");
+        assert_eq!(p.app(), None);
+        assert_eq!(p.cacheable_source(), None, "an app sink is not cacheable");
+        wait_for("audio packets", || sender.stats().audio_packets_sent > 10);
+        let stream = |bin: &str| {
+            d.find_node(|n| n.name == bin && n.media_class == "Stream/Output/Audio")
+                .unwrap()
+                .id
+        };
+        let (game, browser) = (stream("lane-game"), stream("firefox"));
+        let sink = d.gawk_objects()[0].id;
+        wait_for("the game linked into the sink", || {
+            d.links()
+                .iter()
+                .any(|l| l.in_node == sink && l.out_node == game)
+        });
+        assert!(
+            !d.links()
+                .iter()
+                .any(|l| l.in_node == sink && l.out_node == browser),
+            "the browser is never linked"
+        );
+
+        // While live: No audio stops the capture, the default comes back,
+        // and one app is a re-link.
+        p.switch(&Choice::NoAudio);
+        assert_eq!(p.state(), "off");
+        p.switch(&Choice::ExceptBrowser);
+        assert_eq!(p.state(), "active");
+        let n = sender.stats().audio_packets_sent;
+        wait_for("audio again", || sender.stats().audio_packets_sent > n + 10);
+        p.switch(&Choice::Listed("lane-game".into()));
+        assert_eq!(p.app().as_deref(), Some("lane-game"));
+        p.switch(&Choice::Everything);
+        assert_eq!(p.app(), None);
+        p.stop();
+        wait_for("no gawk sink after stop", || d.gawk_objects().is_empty());
     }
 }

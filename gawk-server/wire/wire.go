@@ -440,6 +440,10 @@ const (
 // Allocated 2026-11-20 (R87).
 const CloseCodeStripeLegDrained = 4020
 
+// 4021 (CloseCodeRoomRemoved) and 4022 (CloseCodeRoomShareEnded) are R97's
+// room codes (room.go): a removed participant's room session, and a desktop
+// companion whose share ended. Both terminal, room control sessions only.
+
 // Size constants for the wire format.
 const (
 	// MaxDatagramSize is the largest datagram we ever produce. It is chosen

@@ -24,6 +24,7 @@ mod camera;
 #[path = "camera_stub.rs"]
 mod camera;
 pub mod identity;
+pub mod knock;
 pub mod notices;
 pub mod peek;
 pub mod rooms;

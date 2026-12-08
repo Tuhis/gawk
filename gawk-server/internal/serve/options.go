@@ -124,6 +124,13 @@ func roomOptions(cfg config.Config) roomsrv.Options {
 			MaxPerRoom: cfg.RoomMaxPeeks,
 			MaxPerIP:   cfg.RoomMaxPeeksPerIP,
 		},
+		// R97 (docs/100 §5.8): the knock caps and timeout. The store seam is
+		// cluster mode's, installed by wireRoomClusterSeams.
+		Ask: roomsrv.AskOptions{
+			MaxPerRoom: cfg.RoomMaxKnocks,
+			MaxPerIP:   cfg.RoomMaxKnocksPerIP,
+			Timeout:    cfg.RoomKnockTimeout,
+		},
 		// R79 (docs/80 §11.4): the registry's half of the voice knobs. The
 		// observer dial's half (address, PSK, TLS name, roots) is the
 		// transport's, mapped by voiceBridgeOptions.
@@ -203,6 +210,9 @@ func limits(cfg config.Config) metrics.Limits {
 	if cfg.Rooms {
 		l["room_max_peeks"] = float64(cfg.RoomMaxPeeks)
 		l["room_max_peeks_per_ip"] = float64(cfg.RoomMaxPeeksPerIP)
+		l["room_max_knocks"] = float64(cfg.RoomMaxKnocks)
+		l["room_max_knocks_per_ip"] = float64(cfg.RoomMaxKnocksPerIP)
+		l["room_knock_timeout_seconds"] = cfg.RoomKnockTimeout.Seconds()
 	}
 	return l
 }

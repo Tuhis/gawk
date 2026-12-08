@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
@@ -70,6 +71,9 @@ func wireRoomClusterSeams(ro *roomsrv.Options, store func() *roomcluster.Store) 
 		gen, held := st.Holding(code)
 		return uint64(gen), held
 	}
+	// R97 (docs/100 D13, D26): the admission state lives on the CR. Without
+	// the store every write fails closed.
+	ro.Ask.Store = askStoreSeam{store}
 	ro.VoiceRoomsInUse = func() int {
 		if st := store(); st != nil {
 			return st.CountVoiceDynamic()
@@ -113,4 +117,38 @@ func installRooms(srv roomsServer, reg *roomsrv.Registry) metrics.RoomStatsSourc
 type roomsServer interface {
 	SetRooms(*roomsrv.Registry)
 	RoomStatsSource() metrics.RoomStatsSource
+}
+
+// askStoreSeam is roomsrv.AskStore over a store that may not exist yet:
+// every write fails closed until it does.
+type askStoreSeam struct{ store func() *roomcluster.Store }
+
+func (a askStoreSeam) SetOverride(ctx context.Context, code string, o *rooms.AskToJoinOverride) error {
+	st := a.store()
+	if st == nil {
+		return roomsrv.ErrUnavailable
+	}
+	return st.SetOverride(ctx, code, o)
+}
+
+func (a askStoreSeam) Revoke(ctx context.Context, code string, epoch, passID uint32) error {
+	st := a.store()
+	if st == nil {
+		return roomsrv.ErrUnavailable
+	}
+	return st.Revoke(ctx, code, epoch, passID)
+}
+
+func (a askStoreSeam) Advance(ctx context.Context, code string, from uint32, due func(*time.Time) bool) (uint32, bool, error) {
+	st := a.store()
+	if st == nil {
+		return from, false, roomsrv.ErrUnavailable
+	}
+	return st.Advance(ctx, code, from, due)
+}
+
+func (a askStoreSeam) Occupied(code string) {
+	if st := a.store(); st != nil {
+		st.Occupied(code)
+	}
 }
