@@ -395,14 +395,19 @@ func (s *Server) HandleRoomLeaseLost(code string) {
 	}
 	s.sessMu.Unlock()
 	s.log.Info("room lease lost: closing local control sessions", "room_key", s.broadcastKey(norm), "sessions", len(sessions))
+	reg := s.roomRegistry()
+	if reg != nil {
+		// Record the move first — participant_left{reason: home_moved}
+		// each, and no room.closed from EndRoom — or bus consumers would see a
+		// live room end and its people vanish. Before the closes below: a
+		// closed session's handler leaves the room on its own goroutine, and
+		// one that got there first would report an ordinary departure.
+		reg.ReleaseHome(norm)
+	}
 	for _, sess := range sessions {
 		_ = sess.CloseWithError(webtransport.SessionErrorCode(wire.CloseCodeServerDraining), "room re-homed")
 	}
-	if reg := s.roomRegistry(); reg != nil {
-		// Announce the move first — participant_left{reason: home_moved}
-		// each, and no room.closed from EndRoom — or bus consumers would see a
-		// live room end and its people vanish.
-		reg.ReleaseHome(norm)
+	if reg != nil {
 		reg.EndRoom(norm, wire.RoomEndReasonOperator)
 	}
 }

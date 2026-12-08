@@ -310,6 +310,10 @@ func (r *Registry) roomsOfLocked(id string) []*room {
 }
 
 type room struct {
+	// notifyMu orders this room's attachment-list writes to the cluster
+	// seam (notifyAttachments). Lock order: notifyMu, then Registry.mu.
+	notifyMu sync.Mutex
+
 	code          string // normalized (CR name)
 	display       string // as shown
 	name          string // display name
@@ -1645,11 +1649,15 @@ func (r *Registry) AttachVouched(code, pop, id, label string) error {
 		return fmt.Errorf("%w: broadcast is on another wall", ErrAlreadyAttached)
 	}
 	if existing := rm.find(id); existing != nil {
-		if label != "" && label != existing.label {
+		relabelled := label != "" && label != existing.label
+		if relabelled {
 			existing.label = rm.uniqueLabelLocked(label, existing.id)
 			r.broadcastLocked(rm, wire.RoomEvent{Kind: wire.RoomEventAttachmentUpdated, Attachment: existing.record()}, 0)
 		}
 		r.mu.Unlock()
+		if relabelled {
+			r.notifyAttachments(rm)
+		}
 		return nil
 	}
 	limit := rm.maxBroadcasts
@@ -2220,6 +2228,12 @@ func (r *Registry) notifyAttachments(rm *room) {
 	if r.opts.OnAttachmentsChanged == nil {
 		return
 	}
+	// Held across the snapshot AND the write: the write is I/O on the
+	// caller's goroutine, so two changes could otherwise land in the reverse
+	// of the order they were snapshotted in, and the older list would stay
+	// written. Taken before r.mu, never under it.
+	rm.notifyMu.Lock()
+	defer rm.notifyMu.Unlock()
 	r.mu.Lock()
 	if rm.ended {
 		r.mu.Unlock()

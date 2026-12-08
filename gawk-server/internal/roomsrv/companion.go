@@ -361,7 +361,9 @@ func (r *Registry) JoinCompanion(code string, grants Grants, conn Conn) (*Partic
 	}
 	if prev := b.session; prev != nil {
 		// A reconnect replaces a session that has not noticed it is gone.
-		prev.share = nil
+		// It keeps its binding, so until its stream closes it is still held
+		// to a companion's three commands; its Leave touches nothing, since
+		// the binding's session is no longer it (companionLeaveLocked).
 		go prev.conn.Close(wire.CloseCodeServerDraining, "companion reconnected")
 		go prev.Leave()
 	}
@@ -450,6 +452,14 @@ func (p *Participant) claimShare(cmd wire.RoomCommand) {
 	}
 	// Not here yet: after a re-homing the companion may reconnect after
 	// its owner. The claim waits for it for the grace.
+	// One claim waits per participant (a person has one desktop app, D21)
+	// and none past its grace, so the keys a session sends cannot grow this.
+	now := r.opts.Now()
+	for k, w := range rm.claims {
+		if w.pid == p.id || !now.Before(w.until) || rm.participants[w.pid] == nil {
+			delete(rm.claims, k)
+		}
+	}
 	if rm.claims == nil {
 		rm.claims = make(map[[wire.ShareClaimKeySize]byte]claimWait)
 	}
