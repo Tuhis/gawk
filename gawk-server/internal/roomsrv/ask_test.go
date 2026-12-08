@@ -790,3 +790,58 @@ func TestRemoveOnlyInARoomThatAsks(t *testing.T) {
 		t.Fatalf("Remove in an open call = %+v", e)
 	}
 }
+
+// Review of #965 round 1, finding 1: an advance starts a new open period
+// now. Without that, an empty room re-latched due right after the advance,
+// and the join that triggered it started a retry that advanced a second
+// time, refusing passes made in between.
+func TestAskAdvanceStartsANewPeriodOnce(t *testing.T) {
+	st := &fakeAskStore{}
+	f, clk := staticAskFixture(t, st, func(o *Options) { o.Ask.AdvanceBackoff = 5 * time.Millisecond })
+	keeper, kc, err := f.joinAs(t, "family", "keeper", askCaps, JoinCreds{AttachSecret: "s3cret", HaveAttach: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kc.nextState(t)
+	keeper.Leave()
+	clk.add(f.reg.EmptyAfter() + time.Second)
+	if _, _, err := f.joinAs(t, "family", "keeper", askCaps, JoinCreds{AttachSecret: "s3cret", HaveAttach: true}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond) // many backoffs
+	st.mu.Lock()
+	n := st.advances
+	st.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("advances = %d, want 1", n)
+	}
+}
+
+// Finding 2: a pass verified against epoch E just before an advance landed
+// must not join afterwards, nor be re-signed under the new epoch.
+func TestAskStalePassCannotSlipBetweenGateAndJoin(t *testing.T) {
+	st := &fakeAskStore{}
+	f, clk := staticAskFixture(t, st)
+	keeper, kc, err := f.joinAs(t, "family", "keeper", askCaps, JoinCreds{AttachSecret: "s3cret", HaveAttach: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kc.nextState(t)
+	_, pass := askAfterState(t, kc)
+	keeper.Leave()
+	clk.add(f.reg.EmptyAfter() - time.Second)
+	// A's gate: still inside the period.
+	g, err := f.reg.CheckJoinWith("family", JoinCreds{Pass: hexOf(pass)})
+	if err != nil || !g.HasPass {
+		t.Fatalf("inside the period: %+v %v", g, err)
+	}
+	// B arrives after the due time: the advance lands, B joins.
+	clk.add(2 * time.Second)
+	if _, _, err := f.joinAs(t, "family", "keeper", askCaps, JoinCreds{AttachSecret: "s3cret", HaveAttach: true}); err != nil {
+		t.Fatal(err)
+	}
+	// A's join, with the grants from before the advance.
+	if _, err := f.reg.Join("family", wire.RoomHello{Protocol: 1, Nickname: "a", WantCaps: askCaps}, g, nil, newFakeConn()); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a stale pass joined after the advance: %v", err)
+	}
+}

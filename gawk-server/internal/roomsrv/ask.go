@@ -398,7 +398,7 @@ func (r *Registry) askGateLocked(rm *room, g *Grants, pass string) error {
 		key := r.passKeyLocked()
 		if err == nil && key != nil && !r.dueLocked(rm) {
 			if id, ok := VerifyPass(key, rm.code, rm.ask.epoch, raw); ok && !rm.ask.revoked[id] {
-				g.PassID, g.HasPass = id, true
+				g.PassID, g.HasPass, g.PassEpoch = id, true, rm.ask.epoch
 				rm.ask.used = true
 			}
 		}
@@ -467,6 +467,9 @@ func (r *Registry) settleAdvance(code string) {
 func (r *Registry) applyAdvanceLocked(rm *room, epoch uint32) {
 	rm.ask.epoch = epoch
 	rm.ask.due = false
+	// The new period starts now: with the old stamp an empty room would be
+	// due again at once and advance a second time.
+	rm.ask.lastOccupied = r.opts.Now()
 	rm.ask.used = false
 	rm.ask.revoked = nil
 	rm.ask.override = nil

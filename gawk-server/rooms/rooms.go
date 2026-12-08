@@ -325,7 +325,8 @@ type RoomStatus struct {
 	// every lease renewal while the room has a participant, and by the join
 	// that fills an empty room. When it is older than the empty grace plus
 	// the lease duration and the room is empty, the epoch is due to
-	// advance. Claim never writes it.
+	// advance. An advance stamps it too (the new period starts then); Claim
+	// writes it only for an advance it makes.
 	LastOccupied *metav1.Time `json:"lastOccupied,omitempty"`
 	// PassesRevoked lists the pass IDs a keeper removed from the room in
 	// the current epoch (docs/100 D13): every pod refuses them. Cleared

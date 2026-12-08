@@ -685,9 +685,12 @@ type Grants struct {
 	// Keeper: a static room's attach secret was presented and matched
 	// (R97, docs/100 D26). A room without a secret has no keepers.
 	Keeper bool
-	// PassID / HasPass: a valid Ask to join pass was presented (R97).
-	PassID  uint32
-	HasPass bool
+	// PassID / HasPass: a valid Ask to join pass was presented (R97), and
+	// PassEpoch the open period it was verified against: Join refuses it if
+	// the period ended in between.
+	PassID    uint32
+	HasPass   bool
+	PassEpoch uint32
 	// Companion binds a desktop companion session (R97, docs/100 D20,
 	// companion.go): the session joins as no participant.
 	Companion *companionBind
@@ -1153,6 +1156,16 @@ func (r *Registry) Join(code string, hello wire.RoomHello, grants Grants, creato
 	// The open period is judged again under the lock, before the roster
 	// add (docs/100 D26): a pass is refused while an advance is due, and a
 	// join of any kind that finds one due starts it.
+	// A pass the gate verified against an epoch that has since ended (an
+	// advance landed between the gate and here) is the old period's: it may
+	// not join a room that asks, and is never re-signed under the new one.
+	if grants.HasPass && grants.PassEpoch != rm.ask.epoch {
+		if r.asksLocked(rm) && !grants.Creator && !grants.Keeper {
+			r.mu.Unlock()
+			return nil, fmt.Errorf("%w: the pass's open period ended", ErrForbidden)
+		}
+		grants.HasPass, grants.PassID = false, 0
+	}
 	if r.dueLocked(rm) {
 		if grants.HasPass && r.asksLocked(rm) && !grants.Creator && !grants.Keeper {
 			r.mu.Unlock()

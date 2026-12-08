@@ -791,7 +791,8 @@ func (s *Store) Claim(ctx context.Context, code string, force bool) (int64, erro
 // advanceOnClaim advances a static camera room's pass epoch in the claim's
 // own write when its open period has ended: lastOccupied, or the pre-claim
 // lease's renewedAt when it was never set, older than the empty grace plus
-// the lease duration. Claim never writes lastOccupied.
+// the lease duration. Claim writes lastOccupied only here, as the start of
+// the new period.
 func (s *Store) advanceOnClaim(r *rooms.Room) {
 	if r.Spec.Kind != rooms.KindStatic || !r.Spec.Cameras {
 		return
@@ -805,13 +806,17 @@ func (s *Store) advanceOnClaim(r *rooms.Room) {
 	if last != nil && s.now().Sub(last.Time) <= s.opts.EmptyGrace+s.opts.LeaseDuration {
 		return
 	}
-	advanceStatus(&r.Status)
+	advanceStatus(&r.Status, s.now())
 }
 
 // advanceStatus is the open period's end, as one status change: a new
 // epoch, and the revocations and the keeper's override of the old one gone.
-func advanceStatus(st *rooms.RoomStatus) {
+func advanceStatus(st *rooms.RoomStatus, now time.Time) {
 	st.PassEpoch++
+	// The new period starts now (see roomsrv's applyAdvanceLocked): a home
+	// that adopts or advances must not find it due again at once.
+	stamp := metav1.NewTime(now)
+	st.LastOccupied = &stamp
 	st.PassesRevoked = nil
 	st.AskToJoin = nil
 }
@@ -881,7 +886,7 @@ func (s *Store) Advance(ctx context.Context, code string, from uint32, due func(
 		if !due(last) {
 			return
 		}
-		advanceStatus(st)
+		advanceStatus(st, s.now())
 		epoch, advanced = st.PassEpoch, true
 	})
 	if err != nil {

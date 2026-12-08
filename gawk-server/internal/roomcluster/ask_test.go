@@ -22,10 +22,15 @@ func askStaticCR(name string) *rooms.Room {
 }
 
 // The heartbeat rides the renewal only while the registry says the room is
-// occupied; Claim never writes it.
+// occupied; a Claim that does not advance the epoch never writes it.
 func TestRenewStampsLastOccupiedOnlyWhileOccupied(t *testing.T) {
-	client := newFakeDynamic(t, roomObject(t, askStaticCR("family")))
 	clock := newFakeClock()
+	cr := askStaticCR("family")
+	// Occupied ten seconds ago: inside the grace, so the claim keeps the
+	// period and its stamp.
+	before := metav1.NewTime(clock.Now().Add(-10 * time.Second))
+	cr.Status.LastOccupied = &before
+	client := newFakeDynamic(t, roomObject(t, cr))
 	var occupied atomic.Bool
 	s := newTestStore(t, client, "pod-a", clock, func(o *Options) {
 		o.Occupied = func(string) bool { return occupied.Load() }
@@ -33,15 +38,22 @@ func TestRenewStampsLastOccupiedOnlyWhileOccupied(t *testing.T) {
 	if _, err := s.Claim(context.Background(), "family", false); err != nil {
 		t.Fatal(err)
 	}
-	if st := getRoom(t, client, "family").Status; st.LastOccupied != nil {
-		t.Fatalf("Claim wrote lastOccupied %v", st.LastOccupied)
+	unchanged := func() bool {
+		st := getRoom(t, client, "family").Status
+		return st.LastOccupied != nil && st.LastOccupied.Time.Equal(before.Time) && st.PassEpoch == 0
+	}
+	if !unchanged() {
+		t.Fatalf("Claim wrote lastOccupied or advanced: %+v", getRoom(t, client, "family").Status)
 	}
 	time.Sleep(80 * time.Millisecond)
-	if st := getRoom(t, client, "family").Status; st.LastOccupied != nil {
+	if !unchanged() {
 		t.Fatal("an empty room's renewal stamped lastOccupied")
 	}
 	occupied.Store(true)
-	waitFor(t, 5*time.Second, func() bool { return getRoom(t, client, "family").Status.LastOccupied != nil }, "the heartbeat")
+	waitFor(t, 5*time.Second, func() bool {
+		st := getRoom(t, client, "family").Status
+		return st.LastOccupied != nil && st.LastOccupied.Time.After(before.Time)
+	}, "the heartbeat")
 }
 
 // The claim advances a static camera room whose open period ended, in its
@@ -68,7 +80,9 @@ func TestClaimAdvancesADueEpoch(t *testing.T) {
 			t.Fatalf("Claim(%s): %v", code, err)
 		}
 	}
-	if st := getRoom(t, client, "due").Status; st.PassEpoch != 5 || st.PassesRevoked != nil || st.AskToJoin != nil || st.LastOccupied != nil {
+	// The advance starts the new period now (review of #965, finding 1).
+	if st := getRoom(t, client, "due").Status; st.PassEpoch != 5 || st.PassesRevoked != nil || st.AskToJoin != nil ||
+		st.LastOccupied == nil || !st.LastOccupied.Time.Equal(clock.Now().Truncate(time.Second)) {
 		t.Fatalf("a due room after the claim: %+v", st)
 	}
 	if st := getRoom(t, client, "recent").Status; st.PassEpoch != 4 || len(st.PassesRevoked) != 1 {
