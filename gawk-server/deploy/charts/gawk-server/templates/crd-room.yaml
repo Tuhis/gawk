@@ -258,9 +258,11 @@ spec:
                     R97 (docs/100 D26): a keeper's mid-call override of
                     spec.askToJoin, valid while `spec` equals spec.askToJoin.
                     Cleared when the pass epoch advances.
-                  required: [on, spec]
+                  required: ["on", "spec"]
                   properties:
-                    on:
+                    # Quoted: YAML 1.1 reads a bare `on` as true, and the API
+                    # server then refuses the whole CRD.
+                    "on":
                       type: boolean
                     spec:
                       type: boolean
