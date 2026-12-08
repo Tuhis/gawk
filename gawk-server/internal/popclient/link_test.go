@@ -3,10 +3,12 @@ package popclient
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -571,4 +573,62 @@ func TestDefaultDialerErrors(t *testing.T) {
 	if _, _, err := d(ctx, "udp6", "https://127.0.0.1:1/pop/addr", http.Header{}); err == nil {
 		t.Fatal("udp6 to an IPv4 literal succeeded")
 	}
+}
+
+// TestHelloRefreshDuringLinkSetup: a LAN change that lands while the
+// first hello is still being written reaches home. The refresh used to
+// find no stream yet (the link published it after the hello), so Send
+// answered ErrNotLinked, watchHello dropped it and home kept the old
+// address until the next relink.
+func TestHelloRefreshDuringLinkSetup(t *testing.T) {
+	f := newFakeHome(t)
+	o := testOptions(t, f)
+	o.LAN = lanaddr.NewWatcher("192.168.1.20", 0)
+	var once sync.Once
+	o.Dial = func(ctx context.Context, network, target string, h http.Header) (Session, *http.Response, error) {
+		s, rsp, err := f.dial(ctx, network, target, h)
+		if err != nil || !strings.Contains(target, "/pop/link") {
+			return s, rsp, err
+		}
+		return &firstWriteHook{Session: s, hook: func() {
+			once.Do(func() {
+				o.LAN.SetOverride(netip.MustParseAddr("192.168.1.77"))
+				// Give watchHello its chance to try, inside the window.
+				time.Sleep(200 * time.Millisecond)
+			})
+		}}, rsp, nil
+	}
+	_, l := linkUp(t, f, o, poplink.Config{PopName: "p"})
+	if l.hello.LanAddr != "192.168.1.20" {
+		t.Fatalf("first hello LAN %q", l.hello.LanAddr)
+	}
+	if h := expect[*poplink.Hello](t, l); h.LanAddr != "192.168.1.77" {
+		t.Fatalf("refreshed hello LAN %q", h.LanAddr)
+	}
+}
+
+// firstWriteHook runs hook after each write on its control stream. A
+// pointer: the client compares sessions, and a func field is not comparable.
+type firstWriteHook struct {
+	Session
+	hook func()
+}
+
+func (s *firstWriteHook) OpenStream(ctx context.Context) (io.ReadWriteCloser, error) {
+	st, err := s.Session.OpenStream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &hookStream{ReadWriteCloser: st, hook: s.hook}, nil
+}
+
+type hookStream struct {
+	io.ReadWriteCloser
+	hook func()
+}
+
+func (s *hookStream) Write(p []byte) (int, error) {
+	n, err := s.ReadWriteCloser.Write(p)
+	s.hook()
+	return n, err
 }
