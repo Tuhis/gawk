@@ -159,14 +159,10 @@ func (s *Server) peekHomedElsewhere(w http.ResponseWriter, r *http.Request, code
 	if err != nil {
 		return false
 	}
-	if _, held := rc.store.Holding(norm); held {
+	switch route, home, _ := rc.routeHome(r.Context(), norm, false); route {
+	case homeLocal:
 		return false
-	}
-	home, found := rc.store.Resolve(norm)
-	if !found {
-		return false
-	}
-	if home.Live && home.Holder != rc.podName {
+	case homeRemote:
 		s.proxyRoomPeek(w, r, rc, norm, home)
 		return true
 	}
@@ -321,7 +317,6 @@ func (s *Server) servePeekSession(r *http.Request, sess *webtransport.Session, r
 	defer s.trackSession(sess)()
 	// A lease loss closes this room's sessions with 4002; a peek goes with
 	// them and looks again wherever the room lands.
-	defer s.trackRoomSession(code, sess)()
 	s.metrics.Connection(route, metrics.OutcomeAccepted)
 	log := s.log.With("remote", sess.RemoteAddr(), "route", route, "room_key", s.broadcastKey(code))
 

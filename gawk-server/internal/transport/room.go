@@ -401,9 +401,6 @@ func (s *Server) serveRoomSession(r *http.Request, sess *webtransport.Session, r
 	const route = "room"
 	defer s.trackSession(sess)()
 	s.sendSessionNotices(sess, r, kindRoom)
-	if norm, err := rooms.NormalizeCode(code); err == nil {
-		defer s.trackRoomSession(norm, sess)()
-	}
 	s.metrics.Connection(route, metrics.OutcomeAccepted)
 	log := s.log.With("remote", sess.RemoteAddr(), "route", route, "room_key", s.broadcastKey(code))
 
@@ -528,13 +525,6 @@ func (c *roomConn) Close(code uint32, reason string) {
 		}
 		c.closeFn(code, reason)
 	}
-}
-
-// CloseWithError is Close as a drainSession, so a lease loss can close a
-// link-proxied participant the way it closes a session (trackRoomSession).
-func (c *roomConn) CloseWithError(code webtransport.SessionErrorCode, reason string) error {
-	c.Close(uint32(code), reason)
-	return nil
 }
 
 // read returns the next framed message (Version ‖ Type ‖ payload) or an

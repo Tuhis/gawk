@@ -121,11 +121,8 @@ type Server struct {
 	// session registers here and unregisters when its handler returns.
 	sessMu   sync.Mutex
 	sessions map[drainSession]struct{}
-	// roomSessions indexes local room control sessions by normalized code
-	// (lease loss closes one room's sessions); proxiedRooms counts the
-	// sessions this pod forwards to other homes (/statusz "proxy" rows).
-	// Both under sessMu.
-	roomSessions map[string]map[drainSession]struct{}
+	// proxiedRooms counts the sessions this pod forwards to other homes
+	// (/statusz "proxy" rows), under sessMu.
 	proxiedRooms map[string]*proxiedRoom
 	// Live publisher sessions by broadcast ID: the demote path closes the
 	// stale one when the broadcast's Lease is force-taken.

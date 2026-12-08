@@ -411,35 +411,25 @@ func (s *Server) ServeRoomStream(ctx context.Context, pop, path, rawQuery string
 	q, _ := url.ParseQuery(rawQuery)
 	log := s.log.With("route", route, "pop", pop, "room_key", s.broadcastKey(norm))
 
-	// The cluster gate, as roomHomedElsewhere decides it: held here or no
-	// CR serves locally; a live foreign home is piped to; anything else is
+	// The cluster gate, as a public join's (routeHome): held here or no CR
+	// serves locally; a live foreign home is piped to; anything else is
 	// adopted first.
 	if rc := s.roomClusterWiring(); rc != nil {
-		if _, held := rc.store.Holding(norm); !held {
-			home, found := rc.store.Resolve(norm)
-			elsewhere := func(h roomcluster.Home) bool { return h.Live && h.Holder != rc.podName }
-			if found && !elsewhere(home) {
-				switch err := rc.store.Adopt(ctx, norm); {
-				case err == nil:
-					found = false // ours now: serve locally
-				case errors.Is(err, roomcluster.ErrHeldElsewhere):
-					if home, found = rc.store.Resolve(norm); !found || !elsewhere(home) {
-						_ = writeRoomLinkStatus(st, http.StatusServiceUnavailable)
-						return
-					}
-				case errors.Is(err, roomcluster.ErrNotFound):
-					_ = writeRoomLinkStatus(st, http.StatusNotFound)
-					return
-				default:
-					log.Warn("pop room: adoption failed", "err", err)
-					_ = writeRoomLinkStatus(st, http.StatusServiceUnavailable)
-					return
-				}
-			}
-			if found {
-				s.pipeRoomStreamHome(ctx, st, rc, norm, pop, home, q, log)
-				return
-			}
+		switch route, home, err := rc.routeHome(ctx, norm, true); route {
+		case homeLocal, homeAdopted:
+		case homeRemote:
+			s.pipeRoomStreamHome(ctx, st, rc, norm, pop, home, q, log)
+			return
+		case homeGone:
+			_ = writeRoomLinkStatus(st, http.StatusNotFound)
+			return
+		case homeFailed:
+			log.Warn("pop room: adoption failed", "err", err)
+			_ = writeRoomLinkStatus(st, http.StatusServiceUnavailable)
+			return
+		default:
+			_ = writeRoomLinkStatus(st, http.StatusServiceUnavailable)
+			return
 		}
 	}
 
@@ -461,7 +451,6 @@ func (s *Server) ServeRoomStream(ctx context.Context, pop, path, rawQuery string
 		_, _ = st.Write(appendRoomLinkClose(nil, code, reason))
 		_ = st.Close()
 	}}
-	defer s.trackRoomSession(norm, conn)()
 	s.runRoomControl(ctx, log, conn, reg, norm, grants, nil, q.Get("name"))
 }
 
@@ -567,24 +556,16 @@ func (s *Server) VouchWall(ctx context.Context, pop, op, code, id, label string)
 	}
 	req := roomVouchRequest{Op: op, Pop: pop, ID: id, Label: label}
 	if rc := s.roomClusterWiring(); rc != nil {
-		if _, held := rc.store.Holding(norm); !held {
-			if home, found := rc.store.Resolve(norm); found {
-				if home.Live && home.Holder != rc.podName {
-					return rc.vouch(ctx, home.Addr, norm, home.Generation, req)
-				}
-				switch err := rc.store.Adopt(ctx, norm); {
-				case err == nil:
-				case errors.Is(err, roomcluster.ErrHeldElsewhere):
-					if home, ok := rc.store.Resolve(norm); ok && home.Live && home.Holder != rc.podName {
-						return rc.vouch(ctx, home.Addr, norm, home.Generation, req)
-					}
-					return roomsrv.ErrUnavailable
-				case errors.Is(err, roomcluster.ErrNotFound):
-					return roomsrv.ErrNotFound
-				default:
-					return fmt.Errorf("%w: %v", roomsrv.ErrUnavailable, err)
-				}
-			}
+		switch route, home, err := rc.routeHome(ctx, norm, true); route {
+		case homeLocal, homeAdopted:
+		case homeRemote:
+			return rc.vouch(ctx, home.Addr, norm, home.Generation, req)
+		case homeGone:
+			return roomsrv.ErrNotFound
+		case homeFailed:
+			return fmt.Errorf("%w: %v", roomsrv.ErrUnavailable, err)
+		default:
+			return roomsrv.ErrUnavailable
 		}
 	}
 	return vouchLocal(reg, norm, req)

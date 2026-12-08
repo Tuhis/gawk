@@ -155,32 +155,20 @@ func (s *Server) homedElsewhere(w http.ResponseWriter, r *http.Request, code str
 	if err != nil {
 		return false
 	}
-	if _, held := rc.store.Holding(norm); held {
+	switch route, home, err := rc.routeHome(r.Context(), norm, true); route {
+	case homeLocal:
 		return false
-	}
-	home, found := rc.store.Resolve(norm)
-	if !found {
-		return false
-	}
-	if home.Live && home.Holder != rc.podName {
-		proxy(w, r, rc, norm, home)
-		return true
-	}
-	// Absent, released or stale lease: adopt.
-	switch err := rc.store.Adopt(r.Context(), norm); {
-	case err == nil:
+	case homeAdopted:
 		s.metrics.Connection("room-adopt", metrics.OutcomeAccepted)
 		return false
-	case errors.Is(err, roomcluster.ErrHeldElsewhere):
-		// Lost the race to another pod: it is the home now.
-		if home, ok := rc.store.Resolve(norm); ok && home.Live && home.Holder != rc.podName {
-			proxy(w, r, rc, norm, home)
-			return true
-		}
+	case homeRemote:
+		proxy(w, r, rc, norm, home)
+		return true
+	case homeContended:
 		s.metrics.Connection("room-adopt", metrics.OutcomeConflict)
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return true
-	case errors.Is(err, roomcluster.ErrNotFound):
+	case homeGone:
 		s.metrics.Connection("room-adopt", metrics.OutcomeNotFound)
 		w.WriteHeader(http.StatusNotFound)
 		return true
@@ -189,6 +177,64 @@ func (s *Server) homedElsewhere(w http.ResponseWriter, r *http.Request, code str
 		s.log.Warn("room adoption failed", "room_key", s.broadcastKey(norm), "err", err)
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return true
+	}
+}
+
+// homeRoute is where a room-scoped request is served (docs/44 §4.5).
+type homeRoute int
+
+const (
+	// homeLocal: this pod serves it. It holds the room's home lease, or the
+	// room has no CR and the local registry decides.
+	homeLocal homeRoute = iota
+	// homeAdopted: homeLocal, by an adoption this call just made.
+	homeAdopted
+	// homeRemote: another pod holds a live lease; the Home says where.
+	homeRemote
+	// homeNone: nobody holds it and the caller does not adopt.
+	homeNone
+	// homeContended: the adoption lost its race and no live holder showed.
+	homeContended
+	// homeGone: the CR vanished under the adoption.
+	homeGone
+	// homeFailed: the adoption failed; the error says how.
+	homeFailed
+)
+
+// routeHome decides where a request for a room is served: here, on the pod
+// that holds its live home lease, or, for a caller that adopts, here after
+// taking a lease nobody holds (absent, released or stale). A join and a
+// PoP's wall vouch adopt; a peek and a knock keep no room alive and do not.
+//
+// The decision was written out in each of those callers.
+func (rc *roomClusterWiring) routeHome(ctx context.Context, norm string, adopt bool) (homeRoute, roomcluster.Home, error) {
+	if _, held := rc.store.Holding(norm); held {
+		return homeLocal, roomcluster.Home{}, nil
+	}
+	home, found := rc.store.Resolve(norm)
+	if !found {
+		return homeLocal, roomcluster.Home{}, nil
+	}
+	elsewhere := func(h roomcluster.Home) bool { return h.Live && h.Holder != rc.podName }
+	if elsewhere(home) {
+		return homeRemote, home, nil
+	}
+	if !adopt {
+		return homeNone, roomcluster.Home{}, nil
+	}
+	switch err := rc.store.Adopt(ctx, norm); {
+	case err == nil:
+		return homeAdopted, roomcluster.Home{}, nil
+	case errors.Is(err, roomcluster.ErrHeldElsewhere):
+		// Lost the race to another pod: it is the home now.
+		if home, ok := rc.store.Resolve(norm); ok && elsewhere(home) {
+			return homeRemote, home, nil
+		}
+		return homeContended, roomcluster.Home{}, nil
+	case errors.Is(err, roomcluster.ErrNotFound):
+		return homeGone, roomcluster.Home{}, nil
+	default:
+		return homeFailed, roomcluster.Home{}, err
 	}
 }
 
@@ -349,62 +395,18 @@ func (s *Server) handleInternalRoom(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleRoomLeaseLost is the store's OnLeaseLost dispatch: this pod's copy of
-// the room is stale. Its sessions are closed with the non-terminal draining
-// code so they reconnect wherever the room now lives, and the local copy is
-// dropped so a later adoption rebuilds from the CR. EndRoom's 4007 reaches
-// nobody: the first close code on a QUIC session is the one the peer sees.
+// the room is stale. The registry closes every session of the room with the
+// non-terminal draining code, so they reconnect wherever the room now lives,
+// and drops the local copy so a later adoption rebuilds from the CR
+// (roomsrv.Registry.Rehome, which also says why the order matters).
 func (s *Server) HandleRoomLeaseLost(code string) {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
 		return
 	}
-	s.sessMu.Lock()
-	sessions := make([]drainSession, 0, len(s.roomSessions[norm]))
-	for sess := range s.roomSessions[norm] {
-		sessions = append(sessions, sess)
-	}
-	s.sessMu.Unlock()
-	s.log.Info("room lease lost: closing local control sessions", "room_key", s.broadcastKey(norm), "sessions", len(sessions))
-	reg := s.roomRegistry()
-	if reg != nil {
-		// Record the move first — participant_left{reason: home_moved}
-		// each, and no room.closed from EndRoom — or bus consumers would see a
-		// live room end and its people vanish. Before the closes below: a
-		// closed session's handler leaves the room on its own goroutine, and
-		// one that got there first would report an ordinary departure.
-		reg.ReleaseHome(norm)
-	}
-	for _, sess := range sessions {
-		_ = sess.CloseWithError(webtransport.SessionErrorCode(wire.CloseCodeServerDraining), "room re-homed")
-	}
-	if reg != nil {
-		reg.EndRoom(norm, wire.RoomEndReasonOperator)
-	}
-}
-
-// trackRoomSession registers a local control session under its room so a
-// lease loss can close exactly that room's sessions.
-func (s *Server) trackRoomSession(code string, sess drainSession) func() {
-	s.sessMu.Lock()
-	if s.roomSessions == nil {
-		s.roomSessions = make(map[string]map[drainSession]struct{})
-	}
-	set := s.roomSessions[code]
-	if set == nil {
-		set = make(map[drainSession]struct{})
-		s.roomSessions[code] = set
-	}
-	set[sess] = struct{}{}
-	s.sessMu.Unlock()
-	return func() {
-		s.sessMu.Lock()
-		if set := s.roomSessions[code]; set != nil {
-			delete(set, sess)
-			if len(set) == 0 {
-				delete(s.roomSessions, code)
-			}
-		}
-		s.sessMu.Unlock()
+	s.log.Info("room lease lost: closing local control sessions", "room_key", s.broadcastKey(norm))
+	if reg := s.roomRegistry(); reg != nil {
+		reg.Rehome(norm)
 	}
 }
 

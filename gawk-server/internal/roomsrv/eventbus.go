@@ -243,6 +243,8 @@ func closeReason(reason uint8) string {
 // should actually follow is `room.home_changed`, published by the pod that
 // ADOPTS the room — the one participant in a re-home that is certain to be
 // alive (docs/51 D9).
+//
+// Rehome is the whole of it; ReleaseHome alone only marks the room.
 func (r *Registry) ReleaseHome(code string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -252,4 +254,18 @@ func (r *Registry) ReleaseHome(code string) {
 	}
 	rm.releasing = true
 	rm.leaveReason = events.ParticipantLeftHomeMoved
+}
+
+// Rehome drops this pod's copy of a room whose home lease it lost: the move
+// is recorded first (ReleaseHome), then every session of the room is closed
+// with the non-terminal 4002 so it reconnects wherever the room now lives,
+// (code is the normalized code, as ReleaseHome takes it),
+// and a later adoption rebuilds the room from its CR. Nothing is told that
+// the room ended, on the bus or to a participant, because it did not.
+//
+// The order is the point, and it is why this is one call: a session closed
+// before the move was recorded leaves as an ordinary departure.
+func (r *Registry) Rehome(code string) {
+	r.ReleaseHome(code)
+	r.EndRoom(code, wire.RoomEndReasonOperator)
 }

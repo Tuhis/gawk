@@ -2038,7 +2038,13 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	for _, a := range rm.attachments {
 		delete(r.slotsLocked(rm), a.id)
 	}
-	r.broadcastLocked(rm, wire.RoomEvent{Kind: wire.RoomEventRoomEnding, Reason: reason}, 0)
+	// A room that is only moving ends for nobody: RoomEnding is what a
+	// client shows as "the room ended" (and all Chrome acts on, since it
+	// never reads the close code), so a re-home sends none and its sessions
+	// just close, which every client answers by reconnecting.
+	if !rm.releasing {
+		r.broadcastLocked(rm, wire.RoomEvent{Kind: wire.RoomEventRoomEnding, Reason: reason}, 0)
+	}
 	r.busRoomClosedLocked(rm, reason)
 	parts := make([]*Participant, 0, len(rm.participants))
 	for _, p := range rm.participants {
@@ -2069,11 +2075,17 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 		r.notifyVoiceChanged()
 	}
 	r.log.Info("room ended", "room_key", r.opts.Obfuscate(norm), "kind", rm.kind, "reason", reason)
+	// Terminal 4007 when the room ended; the non-terminal 4002 when it is
+	// moving, as its voice, peek and knock sessions above already get, so
+	// every session reconnects wherever the room now lives.
+	partCode, partReason := uint32(wire.CloseCodeRoomEnded), "room ended"
+	if rm.releasing {
+		partCode, partReason = wire.CloseCodeServerDraining, "room re-homed"
+	}
 	for _, p := range parts {
 		// Let the writer flush the RoomEnding record, then close: the
-		// close is what the client acts on (4007 is terminal), the event
-		// is what it shows.
-		p.closeAfterDrain(wire.CloseCodeRoomEnded, "room ended")
+		// close is what the client acts on, the event is what it shows.
+		p.closeAfterDrain(partCode, partReason)
 	}
 	if r.opts.OnRoomEnded != nil {
 		r.opts.OnRoomEnded(norm, reason)

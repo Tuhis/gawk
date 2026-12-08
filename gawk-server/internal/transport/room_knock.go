@@ -132,14 +132,10 @@ func (s *Server) knockHomedElsewhere(w http.ResponseWriter, r *http.Request, cod
 	if err != nil {
 		return false
 	}
-	if _, held := rc.store.Holding(norm); held {
+	switch route, home, _ := rc.routeHome(r.Context(), norm, false); route {
+	case homeLocal:
 		return false
-	}
-	home, found := rc.store.Resolve(norm)
-	if !found {
-		return false
-	}
-	if home.Live && home.Holder != rc.podName {
+	case homeRemote:
 		s.proxyRoomUni(w, r, rc, norm, home, roomKnockProxyPath(norm, home.Generation, r), "room-knock-proxy")
 		return true
 	}
@@ -193,7 +189,6 @@ func (s *Server) serveKnockSession(sess *webtransport.Session, reg *roomsrv.Regi
 	defer s.trackSession(sess)()
 	// A lease loss closes this room's sessions with 4002; the app knocks
 	// again wherever the room lands (docs/100 §5.3).
-	defer s.trackRoomSession(code, sess)()
 	s.metrics.Connection(route, metrics.OutcomeAccepted)
 	// No knocker address beside the room (docs/100 §6).
 	log := s.log.With("route", route, "room_key", s.broadcastKey(code))
