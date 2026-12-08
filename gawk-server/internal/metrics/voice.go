@@ -2,6 +2,8 @@ package metrics
 
 import (
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 )
 
 // VoiceCollector exposes R79's room voice gauges (docs/80):
@@ -38,8 +40,12 @@ func (c *VoiceCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.live, prometheus.GaugeValue, 0)
 		return
 	}
-	ch <- prometheus.MustNewConstMetric(c.live, prometheus.GaugeValue, float64(c.src.TotalStats().VoiceLive))
-	for key, row := range c.src.Stats() {
+	c.collect(ch, c.src.Stats(), c.src.TotalStats())
+}
+
+func (c *VoiceCollector) collect(ch chan<- prometheus.Metric, stats map[string]roomsrv.RoomStats, tot roomsrv.Totals) {
+	ch <- prometheus.MustNewConstMetric(c.live, prometheus.GaugeValue, float64(tot.VoiceLive))
+	for key, row := range stats {
 		if row.Role != "home" || !row.VoiceLive {
 			continue
 		}

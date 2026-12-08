@@ -323,7 +323,13 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	// read after the install (docs/gotchas.md).
 	roomStats := installRooms(srv, roomReg)
 	if roomStats != nil {
-		promReg.MustRegister(metrics.NewRoomCollector(roomStats))
+		// One collector, one registry snapshot per scrape; the voice series
+		// only with voice configured, the camera and Ask to join series
+		// only with cameras on (docs/80, docs/93 D12, docs/100 §5.9).
+		promReg.MustRegister(metrics.NewRoomsCollector(roomStats, metrics.RoomSeries{
+			Voice:   cfg.VoiceConfigured(),
+			Cameras: cfg.RoomCameras,
+		}))
 	}
 	// R79 (docs/80): the observer links and the voice series, only with
 	// voice configured — without a bridge the relay dials nothing and
@@ -333,14 +339,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		if err != nil {
 			return err
 		}
-		promReg.MustRegister(metrics.NewVoiceCollector(roomStats))
 		srv.StartVoice(runCtx, vb)
-	}
-	// R89 (docs/93 D12): the room camera series, only with cameras on.
-	if roomReg != nil && cfg.RoomCameras {
-		promReg.MustRegister(metrics.NewCameraCollector(roomStats))
-		// R97 (docs/100 §5.9): Ask to join needs cameras, so it rides the same switch.
-		promReg.MustRegister(metrics.NewAskCollector(roomStats))
 	}
 	if roomReg != nil {
 		// The refresh poll turns "no lease" into an expiry in cluster mode
