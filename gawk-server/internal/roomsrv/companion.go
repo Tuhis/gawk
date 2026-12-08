@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -286,15 +287,7 @@ func hexBytes(s string, max int) ([]byte, error) {
 	if len(s) == 0 || len(s) > 2*max || len(s)%2 != 0 {
 		return nil, errors.New("bad hex length")
 	}
-	out := make([]byte, len(s)/2)
-	for i := range out {
-		hi, lo := unhex(s[2*i]), unhex(s[2*i+1])
-		if hi < 0 || lo < 0 {
-			return nil, errors.New("bad hex")
-		}
-		out[i] = byte(hi<<4 | lo)
-	}
-	return out, nil
+	return hex.DecodeString(s)
 }
 
 // --- the companion session ---------------------------------------------------

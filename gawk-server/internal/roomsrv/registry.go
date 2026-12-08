@@ -150,8 +150,8 @@ type Options struct {
 	// Obfuscate keys rooms in /statusz and metrics (docs/44 D16). Nil means
 	// the raw code is used — tests only; main always passes the hub's HMAC.
 	Obfuscate func(string) string
-	// PodName / PodAddr identify this pod in room stats and, in cluster
-	// mode, the home lease. Empty in single-pod mode.
+	// PodName names this pod. Nothing in the registry reads it; the cluster
+	// store has its own (roomcluster.Options.PodName).
 	PodName string
 	Log     *slog.Logger
 	// Now and AfterFunc are test seams; zero values mean wall clock.
@@ -261,7 +261,6 @@ type Registry struct {
 	attached map[string]string
 	walls    map[string]string
 	tokens   Tokens
-	enabled  bool
 
 	// epoch is a single pod's voice epoch (D7), chosen at construction;
 	// unused when Options.VoiceEpoch is set.
@@ -465,7 +464,6 @@ func NewRegistry(opts Options) *Registry {
 		attached:    make(map[string]string),
 		walls:       make(map[string]string),
 		tokens:      opts.Tokens,
-		enabled:     true,
 		epoch:       randomEpoch(),
 		voiceNonces: make(map[[voice.NonceSize]byte]time.Time),
 		cameraByID:  make(map[string]cameraOwner),
@@ -2515,25 +2513,5 @@ func decodeHex(s string) ([]byte, error) {
 	if len(s) != wire.RoomCreatorTokenSize*2 {
 		return nil, fmt.Errorf("token length %d", len(s))
 	}
-	out := make([]byte, wire.RoomCreatorTokenSize)
-	for i := 0; i < len(out); i++ {
-		hi, lo := unhex(s[2*i]), unhex(s[2*i+1])
-		if hi < 0 || lo < 0 {
-			return nil, errors.New("non-hex token")
-		}
-		out[i] = byte(hi<<4 | lo)
-	}
-	return out, nil
-}
-
-func unhex(c byte) int {
-	switch {
-	case c >= '0' && c <= '9':
-		return int(c - '0')
-	case c >= 'a' && c <= 'f':
-		return int(c-'a') + 10
-	case c >= 'A' && c <= 'F':
-		return int(c-'A') + 10
-	}
-	return -1
+	return hex.DecodeString(s)
 }

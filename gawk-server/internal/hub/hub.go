@@ -3641,14 +3641,6 @@ func (s *Subscriber) retireAudioCarrier(car *KeyframeStream) {
 	*car = nil
 }
 
-// isVideoChunkDatagram reports whether a fanned-out datagram is a video delta
-// chunk. The dead-GOP shed drops these and their parity, never control
-// traffic (isCarrierMediaDatagram; purgeQueuedDeltasLocked says why).
-func isVideoChunkDatagram(dgram []byte) bool {
-	_, typ, err := wire.PeekType(dgram)
-	return err == nil && typ == wire.TypeVideoChunk
-}
-
 // isAudioDatagram reports whether a fanned-out datagram belongs to the audio
 // lane (frame or config). A peek failure can't happen for queued datagrams,
 // which were validated before relaying.

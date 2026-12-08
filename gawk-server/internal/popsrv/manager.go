@@ -48,10 +48,8 @@ type Options struct {
 	// HomeRooms reports home runs -rooms (item 16); ScreeningNotice mirrors
 	// the R40 notice (item 32).
 	HomeRooms, ScreeningNotice bool
-	// ClusterPSK authenticates pod-to-pod /internal/pop dials (W3).
-	ClusterPSK string
-	Now        func() time.Time
-	Log        *slog.Logger
+	Now                        func() time.Time
+	Log                        *slog.Logger
 
 	// LeaseRenew overrides poplink.LeaseRenew (tests).
 	LeaseRenew time.Duration

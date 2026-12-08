@@ -42,13 +42,16 @@ func wirePops(ctx context.Context, w Wired, log *slog.Logger) (*popsrv.Manager, 
 		HomeOrigin:      HomeOrigin(cfg),
 		HomeRooms:       cfg.Rooms,
 		ScreeningNotice: cfg.ScreeningNotice,
-		ClusterPSK:      cfg.InternalPSK,
 		Reservations:    w.Reservations,
 		Log:             log,
 	})
 	w.Server.SetPopHome(m)
+	// The downlink (docs/76 §6.6) has no step here: /pop/subscribe
+	// authenticates through the manager just installed, reads each PoP's
+	// limits from the Pop that returns, and serves the leg from the registry
+	// and edge manager the server already has.
 	for _, wire := range []func(context.Context, Wired, *popsrv.Manager, *slog.Logger) error{
-		wirePopUplink, wirePopDownlink, wirePopModeration, wirePopWall, wirePopNamed, wirePopOffers,
+		wirePopUplink, wirePopModeration, wirePopWall, wirePopNamed, wirePopOffers,
 		wirePopTelemetry,
 	} {
 		if err := wire(ctx, w, m, log); err != nil {
