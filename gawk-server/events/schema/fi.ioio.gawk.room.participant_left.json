@@ -27,12 +27,13 @@
     },
     "reason": {
       "type": "string",
-      "description": "Why the session ended. `left` is somebody leaving; the other three are the room happening to them \u2014 `room_ended` follows a room.closed, `home_moved` follows a room.home_changed from the new home and the same people rejoin there, `timeout` is an evicted control session. Absent means `left`.",
+      "description": "Why the session ended. `left` is somebody leaving; the others are the room happening to them \u2014 `room_ended` follows a room.closed, `home_moved` follows a room.home_changed from the new home and the same people rejoin there, `timeout` is an evicted control session, `removed` is a keeper removing them from an Ask to join room. Absent means `left`.",
       "enum": [
         "left",
         "timeout",
         "room_ended",
-        "home_moved"
+        "home_moved",
+        "removed"
       ]
     },
     "summary": {
