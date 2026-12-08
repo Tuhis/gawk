@@ -145,3 +145,25 @@ func TestHubProbesCodecAndHeightFromMedia(t *testing.T) {
 		t.Errorf("after the VP8 keyframe: codec=%q height=%d, want vp8/720", s.Codec, s.CodedHeight)
 	}
 }
+
+// IngressBytes is the narrow read of the two counters a rate sampler needs;
+// it must agree with what /statusz reports for the same broadcast.
+func TestIngressBytesMatchesTheStatsSnapshot(t *testing.T) {
+	r := NewRegistry(discardLog, Options{})
+	id, p, err := r.StartPublish("")
+	if err != nil {
+		t.Fatalf("StartPublish: %v", err)
+	}
+	ingestKeyframe(t, p, keyframeMsg(t, 1, "vp8", "KEY"))
+	p.HandleDatagram(chunkDgram(t, false, 2, 0, 1, "delta"))
+
+	st := r.Stats().Broadcasts[r.ObfuscateID(id)]
+	want := st.IngressDatagramBytes + st.KeyframeBytesIn
+	got, ok := r.IngressBytes(id)
+	if !ok || want == 0 || got != want {
+		t.Fatalf("IngressBytes = %d, %v; the snapshot says %d", got, ok, want)
+	}
+	if _, ok := r.IngressBytes("ZZZZZZ"); ok {
+		t.Fatal("an unknown broadcast has ingress bytes")
+	}
+}

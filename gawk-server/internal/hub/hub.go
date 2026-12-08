@@ -1236,6 +1236,23 @@ func (r *Registry) BroadcastState(id string) (live bool, viewers int, known bool
 	return b.publisherActive && !b.stalledLocked(time.Now()), int(b.globalViewersLocked()), true
 }
 
+// IngressBytes is the media a broadcast's publisher has sent so far: its
+// datagram bytes plus its keyframe stream bytes, the two counters /statusz
+// reports as ingressDatagramBytes and keyframeBytesIn. ok is false for an
+// unknown ID. It exists so a caller that samples a rate (the PoP uplink's
+// admission budget, twice a second) reads two counters and not a whole
+// Stats snapshot, which walks every broadcast and subscriber under the lock
+// every relayed datagram takes.
+func (r *Registry) IngressBytes(id string) (n uint64, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, ok := r.hubs[id]
+	if !ok {
+		return 0, false
+	}
+	return b.ingressDatagramBytes + b.keyframeBytesIn, true
+}
+
 // silentForLocked is how long the current publisher has sent no datagram
 // (zero without an active publisher). Caller holds r.mu.
 func (b *broadcastHub) silentForLocked(now time.Time) time.Duration {

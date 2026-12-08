@@ -520,7 +520,14 @@ well as or better than datagrams on the downlink in every cell.
 
 11. **Records** (PP7 pins the schema). PoP → home: `hello` (version, LAN
     address, pinned hashes, named host, health), `reserve`/`release`
-    (broadcast IDs), `state` (live/away per broadcast), `wall` (attach/detach
+    (broadcast IDs), `held` (2026-12-08: every broadcast the PoP holds or
+    awaits a reservation for, once after each (re)link and after that
+    link's `reserve`; home releases the PoP's reservations it does not
+    list, which is what recovers a `release` lost while the link was down
+    and the reservations of a relay that restarted. A relay that has just
+    started sends it two minutes late, so broadcasters still reconnecting
+    are in it. Home handles one PoP's `reserve`, `release` and `held` in
+    arrival order), `state` (live/away per broadcast), `wall` (attach/detach
     with label), `refuse` (a want it can't meet, with a reason), `csr`,
     `stats` and `health`. Home → PoP:
     - `config`: display name, home app origin, budget ceilings, wall code,

@@ -3,6 +3,7 @@ package popsrv
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -42,6 +43,9 @@ type Uplink struct {
 
 	mu    sync.Mutex
 	waits map[string]*pendingWant // by pop + "/" + id
+	// work is each PoP's queue of reservation records still to handle, in
+	// arrival order; a PoP with an entry has a goroutine draining it.
+	work map[string][]func()
 }
 
 var _ transport.PopDemandHome = (*Uplink)(nil)
@@ -58,15 +62,20 @@ func (m *Manager) StartUplink(o UplinkOptions) *Uplink {
 	if o.DemandTimeout <= 0 {
 		o.DemandTimeout = 5 * time.Second
 	}
-	u := &Uplink{m: m, res: o.Reservations, timeout: o.DemandTimeout, waits: map[string]*pendingWant{}}
+	u := &Uplink{m: m, res: o.Reservations, timeout: o.DemandTimeout, waits: map[string]*pendingWant{}, work: map[string][]func(){}}
 	m.OnLinkRecord(poplink.TReserve, func(pop string, rec any) {
 		if r, ok := rec.(*poplink.Reserve); ok {
-			go u.reserve(pop, r.IDs)
+			u.inOrder(pop, func() { u.reserve(pop, r.IDs) })
 		}
 	})
 	m.OnLinkRecord(poplink.TRelease, func(pop string, rec any) {
 		if r, ok := rec.(*poplink.Release); ok {
-			go u.release(pop, r.IDs)
+			u.inOrder(pop, func() { u.release(pop, r.IDs) })
+		}
+	})
+	m.OnLinkRecord(poplink.THeld, func(pop string, rec any) {
+		if r, ok := rec.(*poplink.Held); ok {
+			u.inOrder(pop, func() { u.held(pop, r.IDs) })
 		}
 	})
 	m.OnLinkRecord(poplink.TRefuse, func(pop string, rec any) {
@@ -75,6 +84,54 @@ func (m *Manager) StartUplink(o UplinkOptions) *Uplink {
 		}
 	})
 	return u
+}
+
+// inOrder runs one PoP's reservation records one at a time, in the order
+// they arrived, off the link's reader (a reservation is an API call). A
+// release that overtook the reserve before it left the reservation made
+// after its own release, and held for good.
+func (u *Uplink) inOrder(pop string, fn func()) {
+	u.mu.Lock()
+	queue, running := u.work[pop]
+	u.work[pop] = append(queue, fn)
+	u.mu.Unlock()
+	if running {
+		return
+	}
+	go func() {
+		for {
+			u.mu.Lock()
+			queue := u.work[pop]
+			if len(queue) == 0 {
+				delete(u.work, pop)
+				u.mu.Unlock()
+				return
+			}
+			next := queue[0]
+			u.work[pop] = queue[1:]
+			u.mu.Unlock()
+			next()
+		}
+	}()
+}
+
+// held applies a held record: every reservation home has for the PoP that
+// the PoP did not list is released.
+func (u *Uplink) held(pop string, ids []string) {
+	if u.res == nil {
+		return
+	}
+	var gone []string
+	for _, id := range u.res.List(pop) {
+		if !slices.Contains(ids, id) {
+			gone = append(gone, id)
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+	u.m.log.Info("pop no longer holds reserved broadcasts; releasing them", "pop", pop, "count", len(gone))
+	u.release(pop, gone)
 }
 
 // reserve answers a reserve record, one reserved record per ID.
