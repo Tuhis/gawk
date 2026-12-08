@@ -349,17 +349,8 @@ func TestKnockAddressNeverLoggedWithTheRoom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || !(isLogMethod(sel.Sel.Name) || sel.Sel.Name == "With") {
-			return true
-		}
-		var roomKey, remote bool
-		for _, arg := range call.Args {
+	carries := func(args []ast.Expr) (roomKey, remote bool) {
+		for _, arg := range args {
 			ast.Inspect(arg, func(m ast.Node) bool {
 				switch x := m.(type) {
 				case *ast.BasicLit:
@@ -373,6 +364,42 @@ func TestKnockAddressNeverLoggedWithTheRoom(t *testing.T) {
 				}
 				return true
 			})
+		}
+		return roomKey, remote
+	}
+	// Loggers built with With(..., "room_key", ...) carry the room into
+	// every later call on them (review of #965 round 2).
+	keyed := map[string]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		as, ok := n.(*ast.AssignStmt)
+		if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+			return true
+		}
+		call, ok := as.Rhs[0].(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "With" {
+			if rk, _ := carries(call.Args); rk {
+				if id, ok := as.Lhs[0].(*ast.Ident); ok {
+					keyed[id.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || !(isLogMethod(sel.Sel.Name) || sel.Sel.Name == "With") {
+			return true
+		}
+		roomKey, remote := carries(call.Args)
+		if recv, ok := sel.X.(*ast.Ident); ok && keyed[recv.Name] {
+			roomKey = true
 		}
 		if roomKey && remote {
 			t.Errorf("%s: a knock log line carries the knocker's address and the room", fset.Position(call.Pos()))
