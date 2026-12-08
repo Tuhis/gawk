@@ -82,6 +82,16 @@ func (r *DVRAudioRing) Append(dgram []byte, at time.Time) {
 	r.wake = make(chan struct{})
 }
 
+// Purge drops every retained packet and wakes every waiter.
+func (r *DVRAudioRing) Purge() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.packets = nil
+	r.bytes = 0
+	close(r.wake)
+	r.wake = make(chan struct{})
+}
+
 // Oldest is a cursor at the ring's tail — where a subscriber resyncs to after
 // falling off, and where a joiner starts (any audio packet is an entry point).
 func (r *DVRAudioRing) Oldest() DVRAudioCursor {

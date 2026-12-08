@@ -2400,6 +2400,14 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 	b.cachedClockMapping = nil
 	b.cachedAudioConfig = nil
 	b.cachedViewerCount = nil
+	// Emptied, not only dropped: each DVR subscriber holds the ring itself
+	// and drains it until its own turn in the close loop below.
+	if b.dvr != nil {
+		b.dvr.Purge()
+	}
+	if b.dvrAudio != nil {
+		b.dvrAudio.Purge()
+	}
 	b.dvr = nil
 	b.dvrAudio = nil
 
@@ -3387,13 +3395,17 @@ func (s *Subscriber) drain() {
 		// The queue still carries this subscriber's control traffic; a
 		// separate goroutine drains it so neither can stall the other. A DVR
 		// leg's queue stays empty: control rides the primary (docs/91 D5).
+		// Both are joined before s.done closes: Close folds this subscriber's
+		// counters once the drains have finished, and these count too.
+		var side sync.WaitGroup
 		if !s.stripeLeg {
-			go s.drainControlSideband()
+			side.Go(s.drainControlSideband)
 		}
 		if s.dvrAudio != nil {
-			go s.drainDVRAudio()
+			side.Go(s.drainDVRAudio)
 		}
 		s.drainDVR()
+		side.Wait()
 		return
 	}
 	if s.legCarrier {
@@ -4053,6 +4065,9 @@ func (s *Subscriber) Close() {
 	// here is what makes the reap hold regardless of the cause. Collected
 	// under the lock, closed outside it below.
 	orphanedLegs := s.orphanedLegsLocked()
+	if s.dvr != nil {
+		b.freeUnusedDVRLocked()
+	}
 	close(s.queue)
 	if s.audioQueue != nil {
 		close(s.audioQueue)
@@ -4130,6 +4145,24 @@ func (s *Subscriber) Close() {
 		r.totalDVRResyncs += s.dvrResyncs.Load()
 		r.totalStripeTransitions += s.stripeTransitions.Load()
 	}
+}
+
+// freeUnusedDVRLocked drops the hub's rings once no subscriber reads them
+// (docs/26 Decision 11: freed with the last DVR subscriber), so a broadcast
+// one viewer briefly buffered stops copying every datagram into a ring. A
+// later DVR joiner allocates a fresh one, seeded from the cached keyframe.
+// Requires Registry.mu.
+func (b *broadcastHub) freeUnusedDVRLocked() {
+	if b.dvr == nil {
+		return
+	}
+	for s := range b.subs {
+		if s.dvr != nil {
+			return
+		}
+	}
+	b.dvr = nil
+	b.dvrAudio = nil
 }
 
 // RecordDownstreamViewers stores an edge's reported local viewer count,

@@ -169,6 +169,16 @@ func (r *DVRRing) AppendRecord(rec []byte, at time.Time) {
 	r.wakeLocked()
 }
 
+// Purge drops everything the ring holds and wakes every waiter, so a cursor
+// already in it finds nothing left to replay. Sequence numbers keep counting.
+func (r *DVRRing) Purge() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gops = nil
+	r.bytes = 0
+	r.wakeLocked()
+}
+
 // NewCursor returns a cursor at the newest GOP's keyframe — where a joining
 // subscriber starts, and the same place a resync lands.
 func (r *DVRRing) NewCursor() DVRCursor {
