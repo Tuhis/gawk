@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.14.0...gawk-ios/v1.15.0) (2026-12-08)
+
+
+### Features
+
+* **r97:** ask to join a call, and share from the desktop app as you ([#965](https://github.com/Tuhis/gawk/issues/965)) ([3c57b08](https://github.com/Tuhis/gawk/commit/3c57b08991c0450581705a60168fab058ac4fb5b))
+
 ## [1.14.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.13.0...gawk-ios/v1.14.0) (2026-12-07)
 
 

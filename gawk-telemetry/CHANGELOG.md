@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.23.1](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.23.0...gawk-telemetry/v1.23.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* two CI flakes that were real races (PoP hello refresh, telemetry URL push) ([#967](https://github.com/Tuhis/gawk/issues/967)) ([93b15a5](https://github.com/Tuhis/gawk/commit/93b15a5ded6a37ecbfd542c382ea7df9f873a316))
+
 ## [1.23.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.22.1...gawk-telemetry/v1.23.0) (2026-12-07)
 
 
