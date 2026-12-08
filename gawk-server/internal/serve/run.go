@@ -52,6 +52,9 @@ type Wired struct {
 	// Reservations is the R74 PoP reservation set the hub's mint consults
 	// (docs/76 item 14); nil with -pops off.
 	Reservations popsrv.Reservations
+	// Env is Options.Env: nil outside a test, where the pod's own
+	// environment is read.
+	Env *Env
 }
 
 // Options is what differs between the binaries.
@@ -68,6 +71,10 @@ type Options struct {
 	// PreRun hooks run once everything is wired and before the relay
 	// accepts a session (e.g. installing a local-relay info provider).
 	PreRun []func(w Wired) error
+	// Env overrides where cluster mode finds its pod identity and its
+	// Kubernetes clients. Nil, as both binaries leave it, reads the pod's
+	// own environment; a test supplies fake clients.
+	Env *Env
 }
 
 // NewLogger builds the process logger from -log-level and -log-format.
@@ -212,7 +219,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		TLSKeyFile:     cfg.EventBusTLSKey,
 		CAFile:         cfg.EventBusCAFile,
 		SubjectPrefix:  cfg.EventBusSubjectPrefix,
-		Pod:            podIdentity(o.Identity),
+		Pod:            podIdentityIn(o.Env, o.Identity),
 		ViewerInterval: cfg.EventBusViewerInterval,
 		Insecure:       cfg.EventBusInsecure,
 		Logger:         log,
@@ -237,7 +244,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		ro.Broadcasts = srv.RoomBroadcasts()
 		ro.Obfuscate = r.ObfuscateID
 		ro.OnEvent = busHook
-		ro.PodName = os.Getenv("POD_NAME")
+		ro.PodName = podName(o.Env)
 		ro.Log = log
 		if cfg.VoiceConfigured() {
 			ro.OnVoiceChanged = srv.VoiceChanged
@@ -253,7 +260,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	// Publishing `coord` happens inside the ordered wiring step, not at the
 	// call site: wireSubsystems only guarantees the ORDER of what it calls.
 	buildCoord := func() (transport.ClusterCoordinator, string, error) {
-		c, podName, cerr := buildCoordinator(cfg, coordinatorHooks{
+		c, podName, cerr := buildCoordinatorIn(o.Env, cfg, coordinatorHooks{
 			OnLeaseDeleted:  srv.HandleLeaseDeleted,
 			OnLeaseLost:     srv.HandleLeaseLost,
 			OnOriginClaimed: srv.HandleOriginClaimed,
@@ -281,7 +288,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 			if cfg.RoomCameras {
 				onRoom = srv.HandleRoomObserved
 			}
-			st, podName, rerr := buildRoomStore(cfg, roomReg, r.ObfuscateID, srv.HandleRoomLeaseLost, onVoice, onRoom, log)
+			st, podName, rerr := buildRoomStoreIn(o.Env, cfg, roomReg, r.ObfuscateID, srv.HandleRoomLeaseLost, onVoice, onRoom, log)
 			if rerr != nil {
 				return nil, "", nil, rerr
 			}
@@ -303,6 +310,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		Cfg:      cfg,
 
 		Reservations: popRes,
+		Env:          o.Env,
 	}
 	// R74 (docs/76): the home side of PoP relays, after the cluster and ban
 	// wiring it builds on.
@@ -373,7 +381,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	adminOpts := &ops.AdminOptions{
 		Registry:        r,
 		Config:          cfg,
-		Pod:             os.Getenv("POD_NAME"),
+		Pod:             podName(o.Env),
 		Version:         o.Version,
 		PublisherRemote: srv.PublisherRemote,
 		Auth:            adminAuth,
@@ -472,8 +480,11 @@ func LogCertIdentity(log *slog.Logger, leaf *x509.Certificate, msg, remedy strin
 // POD_NAME in a cluster; the hostname otherwise, so a single-node deployment's
 // events are still attributable and its ids still unique per producer;
 // fallback when neither is available.
-func podIdentity(fallback string) string {
-	if name := os.Getenv("POD_NAME"); name != "" {
+func podIdentity(fallback string) string { return podIdentityIn(nil, fallback) }
+
+// podIdentityIn is podIdentity in a given Env (nil: the pod's own).
+func podIdentityIn(env *Env, fallback string) string {
+	if name := podName(env); name != "" {
 		return name
 	}
 	if host, err := os.Hostname(); err == nil && host != "" {

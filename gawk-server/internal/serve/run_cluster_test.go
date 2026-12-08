@@ -1,0 +1,104 @@
+package serve
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/pops"
+	"github.com/Tuhis/gawk/gawk-server/rooms"
+)
+
+// Run itself, in cluster mode with rooms and PoPs on, against fake clients:
+// the production wiring, not a copy of it. Before Options.Env every cluster
+// builder read rest.InClusterConfig and the downward API directly, so this
+// path could only be reached inside a pod, and the tests that needed a fleet
+// built one by hand.
+func TestRunWiresClusterModeFromTheInjectedEnv(t *testing.T) {
+	noKube(t)
+	// The fake trackers speak plain LIST+WATCH.
+	popsrv.DisableWatchListClient(t)
+
+	kube := fake.NewClientset()
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			rooms.GroupVersionResource: rooms.ListKind,
+			pops.GroupVersionResource:  pops.ListKind,
+		})
+	var (
+		mu      sync.Mutex
+		watched []string
+	)
+	note := func(action k8stesting.Action) {
+		mu.Lock()
+		watched = append(watched, action.GetNamespace()+"/"+action.GetResource().Resource)
+		mu.Unlock()
+	}
+	kube.PrependReactor("list", "*", func(a k8stesting.Action) (bool, runtime.Object, error) { note(a); return false, nil, nil })
+	dyn.PrependReactor("list", "*", func(a k8stesting.Action) (bool, runtime.Object, error) { note(a); return false, nil, nil })
+	saw := func(what string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Contains(watched, what)
+	}
+
+	cfg := parseCfg(t, "-addr", "127.0.0.1:0", "-metrics-addr", "off",
+		"-cluster-mode", "-internal-psk", "psk", "-internal-server-name", "relay.example",
+		"-rooms", "-pops")
+	env := &Env{PodName: "relay-0", PodIP: "10.0.0.7", Namespace: "gawk", Kube: kube, Dynamic: dyn}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var wired Wired
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, cfg, devCertFunc(t), slog.New(slog.DiscardHandler), Options{
+			Env: env,
+			Extra: []func(context.Context, Wired) error{func(ctx context.Context, w Wired) error {
+				wired = w
+				// Every informer the wiring starts reads the injected
+				// clients, in the injected namespace.
+				deadline := time.Now().Add(10 * time.Second)
+				for !(saw("gawk/leases") && saw("gawk/rooms") && saw("gawk/pops")) {
+					if time.Now().After(deadline) {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				cancel()
+				<-ctx.Done()
+				return nil
+			}},
+		})
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run = %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run did not return")
+	}
+
+	if wired.Coord == nil || wired.Rooms == nil || wired.Reservations == nil {
+		t.Fatalf("cluster wiring incomplete: coord=%v rooms=%v reservations=%v",
+			wired.Coord != nil, wired.Rooms != nil, wired.Reservations != nil)
+	}
+	for _, what := range []string{"gawk/leases", "gawk/rooms", "gawk/pops"} {
+		if !saw(what) {
+			mu.Lock()
+			t.Errorf("nothing listed %s through the injected clients (saw %v)", what, watched)
+			mu.Unlock()
+		}
+	}
+}
