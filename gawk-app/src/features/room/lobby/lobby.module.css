@@ -489,3 +489,76 @@
     min-height: 2.75rem;
   }
 }
+
+/* ── R97 Ask to join (docs/100 §5.1-§5.3) ── */
+
+/* The start card's box under the name field (canvas board 1). */
+.askBox {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+.askCheck {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0.15rem 0 0;
+  accent-color: var(--accent, #6b8afe);
+  cursor: pointer;
+}
+
+.askText {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.askTitle {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.askLine {
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* The lobby's line in a call that asks, under who is here. */
+.askLead {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+/* The waiting page: the name the people inside see, and the quiet line. */
+.seenAs {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.seenAs strong {
+  color: var(--text);
+}
+
+.keepOpen {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.endedActions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.6rem;
+  width: 100%;
+}

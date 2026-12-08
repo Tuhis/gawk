@@ -90,6 +90,28 @@ describe('buildDesktopBroadcastLink (R67 D3, G5)', () => {
   });
 });
 
+// R97 (docs/100 D18, D19): a call's desktop share carries its one-time
+// ticket, last, and only when there is one.
+describe('buildDesktopBroadcastLink with a share ticket (R97 AJ11)', () => {
+  it('appends share= after the rest', () => {
+    expect(buildDesktopBroadcastLink({ room: 'K7XQ2P', nick: 'Aino', relay: null, share: 'a1b2' })).toBe(
+      'gawk://broadcast?room=K7XQ2P&nick=Aino&share=a1b2',
+    );
+    expect(
+      buildDesktopBroadcastLink({ room: 'K7XQ2P', nick: null, relay: 'https://relay.example:4433', share: 'ff00' }),
+    ).toBe('gawk://broadcast?room=K7XQ2P&relay=https%3A%2F%2Frelay.example%3A4433&share=ff00');
+  });
+
+  it('has none without a ticket', () => {
+    expect(buildDesktopBroadcastLink({ room: 'K7XQ2P', nick: 'Aino', relay: null, share: null })).toBe(
+      'gawk://broadcast?room=K7XQ2P&nick=Aino',
+    );
+    expect(buildDesktopBroadcastLink({ room: 'K7XQ2P', nick: 'Aino', relay: null, share: '' })).toBe(
+      'gawk://broadcast?room=K7XQ2P&nick=Aino',
+    );
+  });
+});
+
 describe('isDesktopForHandoff (D2)', () => {
   it('offers on Windows, macOS and Linux', () => {
     for (const ua of [UA.windowsChrome, UA.windowsEdge, UA.macSafari, UA.macFirefox, UA.linuxFirefox, UA.linuxChrome]) {

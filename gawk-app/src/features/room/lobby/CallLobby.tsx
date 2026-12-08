@@ -13,6 +13,11 @@
 // R93 (docs/97 D2, OD1): the diagnostics box is one quiet line under Join
 // call, ticked the first time and prefilled from the remembered answer after
 // that. Join saves the answer, ticked or not.
+//
+// R97 (docs/100 §5.2, OD5, OD6; canvas board 3): in a call that asks, the
+// lobby says who is there by count only, adds one line, needs a name (the
+// people inside decide on it) and has one button, Ask to join, disabled
+// while the name is empty. It opens the knock; nothing joins from here.
 
 import { useEffect, useId, useState } from 'react';
 import styles from './lobby.module.css';
@@ -30,6 +35,10 @@ import { voicePlaybackSupported } from '../voice/voicePlayback';
 import { loadCallMic } from '../voice/voicePrefs';
 import { ServerIndicator } from '../../servers/ServerIndicator';
 import {
+  LOBBY_ASK_LABEL,
+  LOBBY_ASK_LINE,
+  LOBBY_ASK_LISTENING_NOTICE,
+  LOBBY_ASK_NAME_HINT,
   LOBBY_DEVICES_HINT,
   LOBBY_JOIN_LABEL,
   LOBBY_LISTENING_NOTICE,
@@ -54,11 +63,15 @@ interface Props {
   linkNickname?: string | null;
   // Join: the name to join under, or null to join as a guest.
   onJoin: (nickname: string | null) => void;
+  // R97: the call asks before people join. The button is Ask to join, and
+  // `onAsk` gets the (required) name in place of onJoin.
+  asks?: boolean;
+  onAsk?: (nickname: string) => void;
 }
 
 const GUEST = 'Guest';
 
-export function CallLobby({ code, peek, voice, linkNickname = null, onJoin }: Props) {
+export function CallLobby({ code, peek, voice, linkNickname = null, onJoin, asks = false, onAsk }: Props) {
   const [draft, setDraft] = useState(() => loadNickname() ?? linkNickname ?? '');
   const [copied, setCopied] = useState(false);
   const [diagnostics, setDiagnostics] = useState(() => loadCallDiagnostics() !== false);
@@ -112,7 +125,8 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin }: Pr
           <div className={styles.head}>
             <span className={styles.codeSlot}>{chip}</span>
             <h1 className={styles.title}>{LOBBY_TITLE}</h1>
-            {peek !== null && <PeopleLine names={peek.names} text={whoIsHere(peek)} />}
+            {peek !== null && <PeopleLine names={asks ? [] : peek.names} text={whoIsHere(asks ? { count: peek.count, names: [] } : peek)} />}
+            {asks && <p className={styles.askLead}>{LOBBY_ASK_LINE}</p>}
           </div>
 
           <form
@@ -120,6 +134,10 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin }: Pr
             onSubmit={(e) => {
               e.preventDefault();
               saveCallDiagnostics(diagnostics);
+              if (asks) {
+                if (clean !== '') onAsk?.(clean);
+                return;
+              }
               onJoin(clean === '' ? null : clean);
             }}
           >
@@ -139,12 +157,12 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin }: Pr
                 aria-describedby={hintId}
               />
               <span id={hintId} className={styles.hint}>
-                {LOBBY_NAME_HINT}
+                {asks ? LOBBY_ASK_NAME_HINT : LOBBY_NAME_HINT}
               </span>
             </div>
 
-            <Button type="submit" className={styles.join}>
-              {LOBBY_JOIN_LABEL}
+            <Button type="submit" className={styles.join} disabled={asks && clean === ''}>
+              {asks ? LOBBY_ASK_LABEL : LOBBY_JOIN_LABEL}
             </Button>
 
             <DiagnosticsBox checked={diagnostics} onChange={setDiagnostics} />
@@ -152,7 +170,9 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin }: Pr
 
           <div className={styles.notices}>
             {voice && voicePlaybackSupported() && (
-              <span className={styles.noticeLead}>{micWillBeOn ? LOBBY_MIC_ON_NOTICE : LOBBY_LISTENING_NOTICE}</span>
+              <span className={styles.noticeLead}>
+                {micWillBeOn ? LOBBY_MIC_ON_NOTICE : asks ? LOBBY_ASK_LISTENING_NOTICE : LOBBY_LISTENING_NOTICE}
+              </span>
             )}
             <span>{CAMERA_NOTICE}</span>
             <span>

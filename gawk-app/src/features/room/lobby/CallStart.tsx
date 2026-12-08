@@ -8,6 +8,11 @@
 // the diagnostics answer, ticked or not, and hands the name on; CallStarter
 // saves the name and goes on exactly as before (the publish secret where the
 // server wants one, then the mint).
+//
+// R97 (docs/100 §5.1, OD1, D15): where the deployment offers Ask to join
+// (`askToJoin` in config.js), one box under the name field, "Ask before
+// people join": unticked until ticked once on this device, saved on submit.
+// Ticked, the mint carries `ask=1`.
 
 import { useId, useState } from 'react';
 import styles from './lobby.module.css';
@@ -19,7 +24,10 @@ import { loadNickname, sanitizeNickname } from '../roomPrefs';
 import { initialOf } from '../stage/stagePeople';
 import { loadCallDiagnostics, saveCallDiagnostics } from '../telemetryConsent';
 import { ServerIndicator } from '../../servers/ServerIndicator';
+import { askToJoinEnabled } from '../../../config';
 import { DiagnosticsBox } from './DiagnosticsBox';
+import { AskBox } from './AskBox';
+import { loadCallAsk, saveCallAsk } from './askPrefs';
 import {
   LOBBY_DEVICES_HINT,
   LOBBY_NAME_LABEL,
@@ -30,8 +38,10 @@ import {
 } from './lobbyCopy';
 
 interface Props {
-  // Start call: the name to start under, or null to start as a guest.
-  onStart: (nickname: string | null) => void;
+  // Start call: the name to start under, or null to start as a guest, and
+  // whether the call asks before people join (always false where the
+  // deployment does not offer it).
+  onStart: (nickname: string | null, ask: boolean) => void;
 }
 
 const GUEST = 'Guest';
@@ -39,6 +49,8 @@ const GUEST = 'Guest';
 export function CallStart({ onStart }: Props) {
   const [draft, setDraft] = useState(() => loadNickname() ?? '');
   const [diagnostics, setDiagnostics] = useState(() => loadCallDiagnostics() !== false);
+  const [askOffered] = useState(askToJoinEnabled);
+  const [ask, setAsk] = useState(() => askOffered && loadCallAsk());
   const fieldId = useId();
   const hintId = useId();
   const clean = sanitizeNickname(draft);
@@ -70,7 +82,8 @@ export function CallStart({ onStart }: Props) {
             onSubmit={(e) => {
               e.preventDefault();
               saveCallDiagnostics(diagnostics);
-              onStart(clean === '' ? null : clean);
+              if (askOffered) saveCallAsk(ask);
+              onStart(clean === '' ? null : clean, askOffered && ask);
             }}
           >
             <div className={styles.nameField}>
@@ -92,6 +105,8 @@ export function CallStart({ onStart }: Props) {
                 {START_NAME_HINT}
               </span>
             </div>
+
+            {askOffered && <AskBox checked={ask} onChange={setAsk} />}
 
             <Button type="submit" className={styles.join}>
               {START_LABEL}

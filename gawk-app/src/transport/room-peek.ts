@@ -27,6 +27,10 @@ export interface RoomPeekOptions {
   // One or more comma-separated pinned hashes (ConnectOptions.certHashHex).
   certHashHex?: string;
   code: string;
+  // R97 (docs/100 D14): this page understands Ask to join, so the peek asks
+  // with `?ask=1` and the relay sets the "asks" flag. Without it the flag is
+  // never set (every parser before R97 rejects it).
+  ask?: boolean;
 }
 
 export interface RoomPeekCallbacks {
@@ -86,7 +90,7 @@ export class RoomPeekSession {
 
   private url(): string {
     const base = this.opts.serverUrl.replace(/\/+$/, '');
-    return `${base}/room/${encodeURIComponent(this.opts.code)}/peek`;
+    return `${base}/room/${encodeURIComponent(this.opts.code)}/peek${this.opts.ask ? '?ask=1' : ''}`;
   }
 
   private clearTimers(): void {

@@ -15,6 +15,12 @@ import {
   ROOM_COMMAND_CAMERA_STOP,
   ROOM_COMMAND_CAMERA_WATCH,
   ROOM_COMMAND_VOICE_JOIN,
+  ROOM_COMMAND_ADMIT,
+  ROOM_COMMAND_CLAIM_SHARE,
+  ROOM_COMMAND_DECLINE,
+  ROOM_COMMAND_REMOVE,
+  ROOM_COMMAND_SET_ASK_TO_JOIN,
+  ROOM_COMMAND_SHARE_HANDOFF,
   ROOM_EVENT_COMMAND_REJECTED,
   type TelemetryHelloMessage,
 } from '../../transport/wire';
@@ -48,6 +54,38 @@ export interface RoomCommands {
   cameraAttach: (broadcastId: string, resumeTokenHex: string, nonce: Uint8Array) => boolean;
   cameraStop: () => boolean;
   cameraWatch: () => boolean;
+  // R97 (docs/100 D12): Ask to join. Each is false when no joined session can
+  // carry it now; none is re-sent after a reconnect.
+  admit: (knockId: number) => boolean;
+  decline: (knockId: number) => boolean;
+  setAskToJoin: (on: boolean) => boolean;
+  remove: (participantId: number) => boolean;
+  // R97 (docs/100 D18, D23): the desktop share.
+  shareHandoff: () => boolean;
+  claimShare: (claimKey: Uint8Array) => boolean;
+}
+
+// R97: where the room session hands the admission and desktop-share code its
+// answers. Read through a ref, as RoomVoiceEvents is.
+export interface RoomAskEvents {
+  // This participant's pass (a credential: stash it, never log it).
+  onPass: (pass: Uint8Array) => void;
+  // The desktop share ticket (for the gawk:// link only) and the claim key.
+  onShareHandoff: (ticket: Uint8Array, claimKey: Uint8Array) => void;
+  // A CommandRejected for one of the six R97 commands: Gone is quiet, the
+  // rest the room's to say.
+  onRejected: (command: number, reason: number, message: string) => void;
+}
+
+export function isAskCommand(command: number): boolean {
+  return (
+    command === ROOM_COMMAND_ADMIT ||
+    command === ROOM_COMMAND_DECLINE ||
+    command === ROOM_COMMAND_SET_ASK_TO_JOIN ||
+    command === ROOM_COMMAND_REMOVE ||
+    command === ROOM_COMMAND_SHARE_HANDOFF ||
+    command === ROOM_COMMAND_CLAIM_SHARE
+  );
 }
 
 // R89: where the room session hands the camera code its answers. Read through
@@ -99,6 +137,7 @@ export interface UseRoomSessionArgs {
   voiceEvents?: RoomVoiceEvents | null;
   cameraEvents?: RoomCameraEvents | null;
   telemetryEvents?: RoomTelemetryEvents | null;
+  askEvents?: RoomAskEvents | null;
 }
 
 export function useRoomSession({
@@ -110,6 +149,7 @@ export function useRoomSession({
   voiceEvents = null,
   cameraEvents = null,
   telemetryEvents = null,
+  askEvents = null,
 }: UseRoomSessionArgs): RoomCommands {
   // Same subscription discipline as useViewerConnection: a server change is
   // a deliberate re-dial, and the room's tiles re-dial with it.
@@ -128,6 +168,8 @@ export function useRoomSession({
   cameraEventsRef.current = cameraEvents;
   const telemetryEventsRef = useRef(telemetryEvents);
   telemetryEventsRef.current = telemetryEvents;
+  const askEventsRef = useRef(askEvents);
+  askEventsRef.current = askEvents;
 
   // A stable identity for the target so a re-created object with the same
   // content does not re-dial.
@@ -169,6 +211,9 @@ export function useRoomSession({
           // could show a face at all. The session leaves the bit out on a
           // relay this page saw refuse it.
           wantCamera: roomCamerasSupported(),
+          // R97 (docs/100 D11): Ask to join lives in a call, so it is asked
+          // for where the call's UI is drawn at all.
+          wantAsk: roomCamerasSupported(),
         },
         {
           onConnected: () => useRoomStore.getState().noteConnected(),
@@ -183,12 +228,19 @@ export function useRoomSession({
               cameraEventsRef.current?.onRejected(ev.command, ev.reason, ev.message);
               return;
             }
+            if (ev.kind === ROOM_EVENT_COMMAND_REJECTED && isAskCommand(ev.command) && askEventsRef.current) {
+              askEventsRef.current.onRejected(ev.command, ev.reason, ev.message);
+              return;
+            }
             useRoomStore.getState().applyEvent(ev);
           },
           onVoiceTicket: (url, ticket) => voiceEventsRef.current?.onTicket(url, ticket),
           onCameraTicket: (nonce, ticket) => cameraEventsRef.current?.onTicket(nonce, ticket),
           onCameraViewTicket: (ttl, ticket) => cameraEventsRef.current?.onViewTicket(ttl, ticket),
           onTelemetryHello: (hello, url) => telemetryEventsRef.current?.onHello(hello, url),
+          onPass: (pass) => askEventsRef.current?.onPass(pass),
+          onShareHandoff: (ticket, claimKey) => askEventsRef.current?.onShareHandoff(ticket, claimKey),
+          onRemoved: () => useRoomStore.getState().setRemoved(),
           onReconnecting: (info) => {
             log.info('room reconnecting:', info.reason);
             useRoomStore
@@ -245,10 +297,48 @@ export function useRoomSession({
   );
   const cameraStop = useCallback(() => sessionRef.current?.sendCameraStop() ?? false, []);
   const cameraWatch = useCallback(() => sessionRef.current?.sendCameraWatch() ?? false, []);
+  const admit = useCallback((id: number) => sessionRef.current?.sendAdmit(id) ?? false, []);
+  const decline = useCallback((id: number) => sessionRef.current?.sendDecline(id) ?? false, []);
+  const setAskToJoin = useCallback((on: boolean) => sessionRef.current?.sendSetAskToJoin(on) ?? false, []);
+  const remove = useCallback((pid: number) => sessionRef.current?.sendRemove(pid) ?? false, []);
+  const shareHandoff = useCallback(() => sessionRef.current?.sendShareHandoff() ?? false, []);
+  const claimShare = useCallback((key: Uint8Array) => sessionRef.current?.sendClaimShare(key) ?? false, []);
 
   // One stable object: the room screen's attach effect depends on it.
   return useMemo(
-    () => ({ attach, detach, setNickname, endRoom, voiceJoin, cameraStart, cameraAttach, cameraStop, cameraWatch }),
-    [attach, detach, setNickname, endRoom, voiceJoin, cameraStart, cameraAttach, cameraStop, cameraWatch],
+    () => ({
+      attach,
+      detach,
+      setNickname,
+      endRoom,
+      voiceJoin,
+      cameraStart,
+      cameraAttach,
+      cameraStop,
+      cameraWatch,
+      admit,
+      decline,
+      setAskToJoin,
+      remove,
+      shareHandoff,
+      claimShare,
+    }),
+    [
+      attach,
+      detach,
+      setNickname,
+      endRoom,
+      voiceJoin,
+      cameraStart,
+      cameraAttach,
+      cameraStop,
+      cameraWatch,
+      admit,
+      decline,
+      setAskToJoin,
+      remove,
+      shareHandoff,
+      claimShare,
+    ],
   );
 }

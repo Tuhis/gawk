@@ -34,15 +34,17 @@ import { useTransportStore } from '../../state/transportStore';
 import { bytesToHex } from '../../transport/connection';
 import type { RoomTarget } from '../../transport/room-session';
 
-function callTarget(): RoomTarget {
+// `ask`: the start card's "Ask before people join" (R97, docs/100 §5.1).
+function callTarget(ask: boolean): RoomTarget {
   const secret = useTransportStore.getState().publishSecret;
-  return secret !== '' ? { kind: 'call', publishSecret: secret } : { kind: 'call' };
+  const base: RoomTarget = secret !== '' ? { kind: 'call', publishSecret: secret } : { kind: 'call' };
+  return ask ? { ...base, ask: true } : base;
 }
 
 export function CallStarter() {
   // The start card's answer, null while the card is up: the name to start
   // under, or a null nickname for a guest.
-  const [started, setStarted] = useState<{ nickname: string | null } | null>(null);
+  const [started, setStarted] = useState<{ nickname: string | null; ask: boolean } | null>(null);
   // Decided once, on Start call: the target is a dial input, and a new
   // object would be a second mint.
   const [target, setTarget] = useState<RoomTarget | null>(null);
@@ -82,10 +84,10 @@ export function CallStarter() {
   if (started === null) {
     return (
       <CallStart
-        onStart={(nickname) => {
+        onStart={(nickname, ask) => {
           if (nickname !== null) saveNickname(nickname);
-          setStarted({ nickname });
-          if (!needsSecret()) setTarget(callTarget());
+          setStarted({ nickname, ask });
+          if (!needsSecret()) setTarget(callTarget(ask));
         }}
       />
     );
@@ -102,7 +104,7 @@ export function CallStarter() {
           onCancel={() => (window.location.hash = HOME)}
           onSubmit={() => {
             useTransportStore.getState().setPublishSecret(secretDraft.trim());
-            setTarget(callTarget());
+            setTarget(callTarget(started.ask));
           }}
         />
       </div>

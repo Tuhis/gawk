@@ -5,9 +5,10 @@
 // connection — a participant's tiles are ordinary /subscribe sessions
 // (viewer-session.ts) that know nothing about rooms.
 //
-// Reconnect policy (reconnect.ts): 4007 RoomEnded is the ONLY
-// terminal code — the room is gone, the participant's media sessions have
-// their own lifecycle — and a session that ends after a RoomEnding event is
+// Reconnect policy (reconnect.ts): 4007 RoomEnded is terminal — the room is
+// gone, the participant's media sessions have their own lifecycle — and so,
+// since R97, are 4021 RoomRemoved (also after a Removed record, whatever
+// close follows: onRemoved) and 4022; a session that ends after a RoomEnding event is
 // terminal whatever its code (Chrome never receives the 4007 itself; see
 // settle()). A 4002 drain reconnects immediately, an abrupt drop (home-pod
 // death, proxy upstream loss) follows the shared ladder, and every reconnect
@@ -37,9 +38,17 @@ import {
 } from './reconnect';
 import {
   CLOSE_CODE_ROOM_ENDED,
+  CLOSE_CODE_ROOM_REMOVED,
+  ROOM_CAP_ASK,
   ROOM_CAP_CAMERA,
   ROOM_CAP_VOICE,
+  ROOM_COMMAND_ADMIT,
   ROOM_COMMAND_ATTACH,
+  ROOM_COMMAND_CLAIM_SHARE,
+  ROOM_COMMAND_DECLINE,
+  ROOM_COMMAND_REMOVE,
+  ROOM_COMMAND_SET_ASK_TO_JOIN,
+  ROOM_COMMAND_SHARE_HANDOFF,
   ROOM_COMMAND_CAMERA_ATTACH,
   ROOM_COMMAND_CAMERA_START,
   ROOM_COMMAND_CAMERA_STOP,
@@ -55,6 +64,15 @@ import {
   ROOM_EVENT_CAMERA_TICKET,
   ROOM_EVENT_CAMERA_VIEW_TICKET,
   ROOM_EVENT_TELEMETRY_HELLO,
+  ROOM_EVENT_ASK_TO_JOIN,
+  ROOM_EVENT_COMPANION_KEY,
+  ROOM_EVENT_KNOCK_ANSWERED,
+  ROOM_EVENT_KNOCK_QUEUE,
+  ROOM_EVENT_PASS,
+  ROOM_EVENT_REMOVED,
+  ROOM_EVENT_SHARE_ENDED,
+  ROOM_EVENT_SHARE_HANDOFF,
+  ROOM_ASK_FLAG_ON,
   ROOM_EVENT_VOICE_LISTENING,
   ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
@@ -99,11 +117,19 @@ export type RoomTarget =
   // creator and the first participant. `publishSecret` is the relay's
   // -publish-secret where it has one (`secret=`, D3 b), `createSecret` its
   // -room-create-secret (`create=`).
-  | { kind: 'call'; publishSecret?: string; createSecret?: string };
+  //
+  // R97 (docs/100 D1, §5.1): `ask` mints a call that asks before people join,
+  // `ask=1`. An older relay ignores it; the first RoomState's caps and the
+  // AskToJoin event say what the relay made (D15).
+  | { kind: 'call'; publishSecret?: string; createSecret?: string; ask?: boolean };
 
-// The grant presented on join: a creator token (dynamic rooms) or an attach
-// secret (static rooms). Shape shared with features/room/grantHandoff.ts.
-export type RoomSessionGrant = { kind: 'creator'; tokenHex: string } | { kind: 'attach'; secret: string };
+// The grant presented on join: a creator token (dynamic rooms), an attach
+// secret (static rooms) or, R97 (docs/100 D4), an Ask to join pass, hex.
+// Shape shared with features/room/grantHandoff.ts.
+export type RoomSessionGrant =
+  | { kind: 'creator'; tokenHex: string }
+  | { kind: 'attach'; secret: string }
+  | { kind: 'pass'; passHex: string };
 
 export interface RoomSessionOptions {
   serverUrl: string;
@@ -128,6 +154,11 @@ export interface RoomSessionOptions {
   // RoomHello asks for ROOM_CAP_CAMERA — unless this page already learned
   // that the relay refuses a hello with the bit (relayRefusesCameraHello).
   wantCamera?: boolean;
+  // R97 (docs/100 D11): this client understands Ask to join, so its RoomHello
+  // asks for ROOM_CAP_ASK and the relay sends it the admission events. A
+  // relay older than R97 refuses a hello with the bit: the session retries
+  // once without it, as for the camera bit (relayRefusesAskHello).
+  wantAsk?: boolean;
 }
 
 // ---- The camera bit and relays older than R89 (docs/93 D3 b) ---------------
@@ -164,6 +195,19 @@ export function relayRefusesCameraHello(serverUrl: string): boolean {
 export function resetCameraHelloMemoryForTest(): void {
   cameraHelloRefusals.clear();
   cameraHelloAccepted.clear();
+  askHelloRefusals.clear();
+  askHelloAccepted.clear();
+}
+
+// R97 (docs/100 D11): the Ask to join bit, by the camera bit's rules. A relay
+// older than R97 closes the session on a hello carrying ROOM_CAP_ASK; the
+// session dials once more without it, and what the page remembers follows
+// the same two kinds of certainty.
+const askHelloRefusals = new Map<string, number>();
+const askHelloAccepted = new Set<string>();
+
+export function relayRefusesAskHello(serverUrl: string): boolean {
+  return (askHelloRefusals.get(relayKey(serverUrl)) ?? 0) >= CAMERA_HELLO_REFUSALS_TO_REMEMBER;
 }
 
 // How a session failed for good. Structural, never sniffed from messages.
@@ -204,6 +248,17 @@ export interface RoomSessionCallbacks {
   // R89: the answer to sendCameraWatch() (docs/93 D22): the room's view
   // ticket and how long it stays valid, counted from now.
   onCameraViewTicket?: (ttlMillis: number, ticket: Uint8Array) => void;
+  // R97 (docs/100 §5.5): this participant's Ask to join pass, for a reload.
+  // A credential: stash it as a grant, never log it or put it in a store.
+  // The session itself already presents it on its own reconnects.
+  onPass?: (pass: Uint8Array) => void;
+  // R97 (docs/100 D18): the answer to sendShareHandoff(): the desktop app's
+  // one-time share ticket (a credential that goes in the gawk:// link only)
+  // and the claim key the page keeps for a reload (D23).
+  onShareHandoff?: (ticket: Uint8Array, claimKey: Uint8Array) => void;
+  // R97 (docs/100 D13): a keeper removed this participant (RoomEvent Removed,
+  // then 4021). Terminal, never after onEnded or onError.
+  onRemoved?: () => void;
   // R93 (docs/97 D8, D9): this connection's call session identity, once per
   // join, in a room with cameras when the fleet collects telemetry. The
   // token is a bearer credential: hand it to a collector, never to a store.
@@ -255,6 +310,8 @@ interface Attempt {
   settled: boolean;
   // This attempt's hello carried ROOM_CAP_CAMERA.
   sentCamera: boolean;
+  // …and ROOM_CAP_ASK (R97).
+  sentAsk: boolean;
 }
 
 export class RoomSession {
@@ -285,6 +342,12 @@ export class RoomSession {
   private cameraRetried = false;
   // The close code that refusal came with (400, or null when unreadable).
   private cameraRefusedCode: number | null = null;
+  // R97: the same pair for the Ask to join bit.
+  private askRetried = false;
+  private askRefusedCode: number | null = null;
+  // R97 (docs/100 D13): a RoomEvent Removed arrived; whatever ends the
+  // session after it is the removal, whatever its code.
+  private removed = false;
 
   constructor(opts: RoomSessionOptions, cb: RoomSessionCallbacks) {
     this.opts = opts;
@@ -396,6 +459,38 @@ export class RoomSession {
     return this.sendJoined({ kind: ROOM_COMMAND_CAMERA_WATCH });
   }
 
+  // ---- R97 Ask to join (docs/100 D12) and the desktop share (D18, D23) ----
+  // Never remembered across a reconnect. False when no joined session can
+  // carry them now.
+
+  // Lets one knock in, or 0 for everyone waiting.
+  sendAdmit(knockId: number): boolean {
+    return this.sendJoined({ kind: ROOM_COMMAND_ADMIT, knockId });
+  }
+
+  sendDecline(knockId: number): boolean {
+    return this.sendJoined({ kind: ROOM_COMMAND_DECLINE, knockId });
+  }
+
+  // A keeper's switch (D26). Anyone else is Forbidden.
+  sendSetAskToJoin(on: boolean): boolean {
+    return this.sendJoined({ kind: ROOM_COMMAND_SET_ASK_TO_JOIN, askFlags: on ? ROOM_ASK_FLAG_ON : 0 });
+  }
+
+  sendRemove(participantId: number): boolean {
+    return this.sendJoined({ kind: ROOM_COMMAND_REMOVE, participantId });
+  }
+
+  // Asks for a desktop share ticket (onShareHandoff).
+  sendShareHandoff(): boolean {
+    return this.sendJoined({ kind: ROOM_COMMAND_SHARE_HANDOFF });
+  }
+
+  // Takes a desktop share back after a reload (D23).
+  sendClaimShare(claimKey: Uint8Array): boolean {
+    return this.sendJoined({ kind: ROOM_COMMAND_CLAIM_SHARE, claimKey });
+  }
+
   private sendJoined(cmd: RoomCommand): boolean {
     const a = this.attempt;
     if (!a || a.settled || !a.gotState) return false;
@@ -412,6 +507,7 @@ export class RoomSession {
     if (this.opts.followOffers) params.set('lr', '1');
     if (this.target.kind === 'call') {
       params.set('call', '1');
+      if (this.target.ask) params.set('ask', '1');
       if (this.target.publishSecret) params.set('secret', this.target.publishSecret);
       if (this.target.createSecret) params.set('create', this.target.createSecret);
       return `${base}/room/new?${params.toString()}`;
@@ -427,6 +523,7 @@ export class RoomSession {
     }
     if (this.grant?.kind === 'creator') params.set('creator', this.grant.tokenHex);
     if (this.grant?.kind === 'attach') params.set('attach', this.grant.secret);
+    if (this.grant?.kind === 'pass') params.set('pass', this.grant.passHex);
     if (this.opts.proof) {
       params.set('broadcast', this.opts.proof.broadcastId);
       params.set('resume', this.opts.proof.resumeTokenHex);
@@ -495,12 +592,14 @@ export class RoomSession {
     }
     const sentCamera =
       this.opts.wantCamera === true && !this.cameraRetried && !relayRefusesCameraHello(this.opts.serverUrl);
+    const sentAsk = this.opts.wantAsk === true && !this.askRetried && !relayRefusesAskHello(this.opts.serverUrl);
     const attempt: Attempt = {
       wt,
       writer: stream.writable.getWriter() as WritableStreamDefaultWriter<Uint8Array>,
       gotState: false,
       settled: false,
       sentCamera,
+      sentAsk,
     };
     this.attempt = attempt;
     this.writeChain = Promise.resolve();
@@ -509,7 +608,8 @@ export class RoomSession {
       encodeRoomHello({
         protocol: ROOM_PROTOCOL_VERSION,
         clientKind: this.opts.clientKind,
-        wantCaps: (this.opts.wantVoice ? ROOM_CAP_VOICE : 0) | (sentCamera ? ROOM_CAP_CAMERA : 0),
+        wantCaps:
+          (this.opts.wantVoice ? ROOM_CAP_VOICE : 0) | (sentCamera ? ROOM_CAP_CAMERA : 0) | (sentAsk ? ROOM_CAP_ASK : 0),
         nickname: this.nickname,
       }),
     );
@@ -582,6 +682,18 @@ export class RoomSession {
           cameraHelloRefusals.set(relay, n);
         }
         this.cameraRetried = false;
+        // R97: the same bookkeeping for the Ask to join bit.
+        if (attempt.sentAsk) {
+          askHelloAccepted.add(relay);
+          askHelloRefusals.delete(relay);
+        } else if (this.askRetried && !askHelloAccepted.has(relay)) {
+          const n =
+            this.askRefusedCode === CLOSE_BAD_REQUEST
+              ? CAMERA_HELLO_REFUSALS_TO_REMEMBER
+              : (askHelloRefusals.get(relay) ?? 0) + 1;
+          askHelloRefusals.set(relay, n);
+        }
+        this.askRetried = false;
         this.everJoined = true;
         this.attemptNo = 0;
         this.lastSeq = state.seq;
@@ -667,6 +779,46 @@ export class RoomSession {
         this.cb.onEvent(ev);
         return;
       }
+      // R97's admission events (docs/100 D10) and the desktop share's (§5.11)
+      // are all out of sequence and whole answers. The two credentials go to
+      // their own callbacks, never through onEvent (the store).
+      if (ev.kind === ROOM_EVENT_PASS) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        // Presented on this session's own reconnects (a 4002 drain) where
+        // nothing stronger is held: a creator token or an attach secret is
+        // already a pass.
+        if (this.grant === null || this.grant.kind === 'pass') {
+          this.grant = { kind: 'pass', passHex: bytesToHex(ev.pass) };
+        }
+        this.cb.onPass?.(ev.pass.slice());
+        return;
+      }
+      if (ev.kind === ROOM_EVENT_SHARE_HANDOFF) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        this.cb.onShareHandoff?.(ev.shareTicket.slice(), ev.shareClaimKey.slice());
+        return;
+      }
+      if (ev.kind === ROOM_EVENT_COMPANION_KEY) {
+        // For a desktop companion only; a browser is never one.
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        return;
+      }
+      if (ev.kind === ROOM_EVENT_REMOVED) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        this.removed = true;
+        this.cb.onEvent(ev);
+        return;
+      }
+      if (
+        ev.kind === ROOM_EVENT_KNOCK_QUEUE ||
+        ev.kind === ROOM_EVENT_KNOCK_ANSWERED ||
+        ev.kind === ROOM_EVENT_ASK_TO_JOIN ||
+        ev.kind === ROOM_EVENT_SHARE_ENDED
+      ) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        this.cb.onEvent(ev);
+        return;
+      }
       if (ev.seq <= this.lastSeq) return; // a duplicate/stale delta
       if (ev.seq > this.lastSeq + 1) {
         this.noteGap(ev.seq);
@@ -712,6 +864,15 @@ export class RoomSession {
     if (this.stopped) return;
     this.lastReason = reason;
 
+    // R97 (docs/100 D13): removed by a keeper. The Removed record is what a
+    // browser reads (Chrome never sees the 4021); either one is the removal.
+    if (this.removed || code === CLOSE_CODE_ROOM_REMOVED) {
+      log.info('removed from the room by a keeper.');
+      this.stopped = true;
+      if (this.cb.onRemoved) this.cb.onRemoved();
+      else this.cb.onEnded(this.endingReason);
+      return;
+    }
     if (isTerminalRoomClose(code)) {
       log.info(`room ended by relay (code ${CLOSE_CODE_ROOM_ENDED}).`);
       this.stopped = true;
@@ -729,6 +890,22 @@ export class RoomSession {
       log.info(`room ended by relay (RoomEnding, then the session closed with code ${code ?? 'none'}).`);
       this.stopped = true;
       this.cb.onEnded(this.endingReason);
+      return;
+    }
+    if (this.shouldRetryWithoutAsk(attempt, code)) {
+      this.askRetried = true;
+      this.askRefusedCode = code;
+      if (this.everJoined) {
+        log.info('room hello with the ask-to-join capability went unanswered; reconnecting without it.');
+        this.scheduleReconnect(code);
+        return;
+      }
+      log.info('room hello with the ask-to-join capability went unanswered; dialling once without it.');
+      void this.dial().catch((e) => {
+        if (this.stopped) return;
+        this.stopped = true;
+        this.cb.onError(e instanceof RoomConnectError ? e : new RoomConnectError('refused', REFUSED_MESSAGE));
+      });
       return;
     }
     if (this.shouldRetryWithoutCamera(attempt, code)) {
@@ -769,6 +946,14 @@ export class RoomSession {
   // that has answered the bit before. A status the relay closed with on
   // purpose (not found, full, forbidden) is an answer about the room, not
   // about the hello.
+  // R97 (docs/100 D11): the Ask to join bit, first. A relay older than R89
+  // refuses the camera bit too: its second refusal then drops that one.
+  private shouldRetryWithoutAsk(attempt: Attempt, code: number | null): boolean {
+    if (!attempt.sentAsk || attempt.gotState || this.askRetried) return false;
+    if (askHelloAccepted.has(relayKey(this.opts.serverUrl))) return false;
+    return code === null || code === CLOSE_BAD_REQUEST;
+  }
+
   private shouldRetryWithoutCamera(attempt: Attempt, code: number | null): boolean {
     if (!attempt.sentCamera || attempt.gotState || this.cameraRetried) return false;
     if (cameraHelloAccepted.has(relayKey(this.opts.serverUrl))) return false;

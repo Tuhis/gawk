@@ -5,7 +5,19 @@ import { YouChip } from '../../ui/Chips';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { IconButton } from '../../ui/IconButton';
-import { CloseIcon, EditIcon, EyeIcon, OpenIcon, ScreenIcon } from '../../ui/Icons';
+import { CloseIcon, EditIcon, EyeIcon, MoreIcon, OpenIcon, ScreenIcon } from '../../ui/Icons';
+import { ContextMenu } from '../../ui/ContextMenu';
+import type { RoomKnockEntry } from '../../transport/wire';
+import { AskSwitch } from './ask/AskSwitch';
+import { WaitingSection } from './ask/WaitingSection';
+import {
+  CANCEL_LABEL,
+  REMOVE_CONFIRM_LABEL,
+  REMOVE_LABEL,
+  REMOVE_LINE,
+  personMenuLabel,
+  removeConfirmTitle,
+} from './roomCopy';
 import {
   ROOM_CAP_CHAT,
   ROOM_CLIENT_NATIVE,
@@ -57,6 +69,25 @@ interface Props {
   // line under a name, no "Start streaming here", and the Streaming section
   // only while something is attached. End room stays.
   call?: boolean;
+  // R97 (docs/100 §5.4): Ask to join in a call, once the relay said how it
+  // stands. The keepers' switch at the top (keeper only), the Waiting
+  // section above People, and Remove from call in a person's row menu (a
+  // keeper, in a room that asks).
+  ask?: PanelAsk;
+}
+
+export interface PanelAsk {
+  on: boolean;
+  keeper: boolean;
+  staticRoom: boolean;
+  knocks: readonly RoomKnockEntry[];
+  knocksAt: number;
+  answerLine: string | null;
+  onLetIn: (knockId: number) => void;
+  onDecline: (knockId: number) => void;
+  onLetEveryoneIn: () => void;
+  onSetAsk: (on: boolean) => void;
+  onRemove: (participantId: number) => void;
 }
 
 function kindLabel(kind: number, flags: number): string {
@@ -87,6 +118,7 @@ export function RoomPanel({
   voice,
   call = false,
   sheet = false,
+  ask,
 }: Props) {
   const sheetDrag = useSheetDrag(onClose);
   const creator = isRoomCreator(snapshot);
@@ -96,6 +128,12 @@ export function RoomPanel({
   const [draft, setDraft] = useState(nickname);
   // How many are in voice, for the People heading; null until known.
   const inVoiceCount = useRoomStore((s) => s.voiceRoster?.length ?? null);
+  // R97 (D13, OD4): a person's row menu (Remove from call) and its confirm,
+  // by participant ID.
+  const canRemove = ask !== undefined && ask.keeper && ask.on;
+  const [rowMenu, setRowMenu] = useState<{ id: number; x: number; y: number } | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
+  const removing = confirmRemove === null ? null : (snapshot.participants.find((p) => p.id === confirmRemove) ?? null);
 
   const kindLine = (p: RoomParticipant) =>
     call ? null : (
@@ -104,7 +142,20 @@ export function RoomPanel({
     </span>
     );
   const ownActions = (p: RoomParticipant) =>
-    p.id === snapshot.yourId ? (
+    canRemove && p.id !== snapshot.yourId ? (
+      <span className={styles.rowActions}>
+        <IconButton
+          label={personMenuLabel(p.nickname)}
+          aria-haspopup="menu"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setRowMenu({ id: p.id, x: r.right, y: r.bottom + 4 });
+          }}
+        >
+          <MoreIcon />
+        </IconButton>
+      </span>
+    ) : p.id === snapshot.yourId ? (
       <span className={styles.rowActions}>
         <IconButton
           label="Edit name"
@@ -181,7 +232,20 @@ export function RoomPanel({
         </span>
       </div>
 
+      {ask?.keeper && <AskSwitch on={ask.on} staticRoom={ask.staticRoom} onChange={ask.onSetAsk} />}
+
       {voice && !call && <VoiceSection actions={voice.actions} />}
+
+      {ask && (
+        <WaitingSection
+          knocks={ask.knocks}
+          knocksAt={ask.knocksAt}
+          answerLine={ask.answerLine}
+          onLetIn={ask.onLetIn}
+          onDecline={ask.onDecline}
+          onLetEveryoneIn={ask.onLetEveryoneIn}
+        />
+      )}
 
       {(!call || snapshot.attachments.length > 0) && (
       <section className={styles.section}>
@@ -241,6 +305,42 @@ export function RoomPanel({
           />
         ) : (
           <ul className={styles.list}>{snapshot.participants.map(personRow)}</ul>
+        )}
+        {canRemove && removing && (
+          <div className={styles.endConfirm} role="group" aria-label={REMOVE_LABEL} data-testid="remove-confirm">
+            <p className={styles.endConfirmText}>
+              <strong>{removeConfirmTitle(removing.nickname)}</strong>
+              <span>{REMOVE_LINE}</span>
+            </p>
+            <div className={styles.endConfirmActions}>
+              <Button variant="secondary" onClick={() => setConfirmRemove(null)}>
+                {CANCEL_LABEL}
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  ask?.onRemove(removing.id);
+                  setConfirmRemove(null);
+                }}
+              >
+                {REMOVE_CONFIRM_LABEL}
+              </Button>
+            </div>
+          </div>
+        )}
+        {canRemove && rowMenu && (
+          <ContextMenu
+            items={[
+              {
+                label: REMOVE_LABEL,
+                note: REMOVE_LINE,
+                onSelect: () => setConfirmRemove(rowMenu.id),
+              },
+            ]}
+            x={rowMenu.x}
+            y={rowMenu.y}
+            onClose={() => setRowMenu(null)}
+          />
         )}
         {editing && (
           <form
