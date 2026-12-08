@@ -71,8 +71,8 @@ with an optional `whsec_` prefix, decoded to the key exactly as the reference
 libraries do. The drift gates
 are `go test` in both modules (`gawk-server/events` holds the types, schemas,
 vectors and catalogue together; `internal/notify` holds the store's event
-vocabulary and the projection to them) and `asyncapi validate` in the
-`admin-ui` job. Design and rules: [`docs/52`](../docs/52-event-contract.md);
+vocabulary and the projection to them) and the AsyncAPI validator
+(`ui/scripts/validate-asyncapi.mjs`) in the `admin-ui` job. Design and rules: [`docs/52`](../docs/52-event-contract.md);
 receiver recipe: [`docs/self-hosting.md` §9.5](../docs/self-hosting.md).
 
 ## Build
