@@ -263,8 +263,15 @@ func (u *uplink) onState(st LinkState) {
 	u.mu.Lock()
 	was := u.linked
 	u.linked = linked
+	var ids []string
 	if linked && !was {
-		for _, b := range u.bcasts {
+		// What this link re-reserves is decided here, on the link's own
+		// state change: a broadcast tracked a moment later sends its own
+		// reserve, and must not get a second one from the relink.
+		for id, b := range u.bcasts {
+			if b.res == resPending || b.res == resOK {
+				ids = append(ids, id)
+			}
 			b.sent = false
 		}
 	}
@@ -272,23 +279,24 @@ func (u *uplink) onState(st LinkState) {
 	if !linked || was {
 		return
 	}
-	go u.assertHeld()
+	slices.Sort(ids)
+	go u.assertHeld(ids)
 }
 
-// assertHeld sends the relink's reserve and held records. The snapshot is
-// taken under reserveMu, so every reserve this uplink sent before the held
+// assertHeld sends the relink's reserve (relink: what onState found held or
+// pending when the link came up) and then the held record. The held set is
+// read under reserveMu, so every reserve this uplink sent before the held
 // record is for a broadcast the record lists.
 //
 // A relay that has just started holds the held record back for
 // Options.HeldAfterStart: its broadcasters are still reconnecting (each
 // reclaim is tracked and reserved as it lands, PublisherLive), and "nothing"
 // sent at once would have home release broadcasts about to resume.
-func (u *uplink) assertHeld() {
+func (u *uplink) assertHeld(relink []string) {
 	u.reserveMu.Lock()
 	defer u.reserveMu.Unlock()
-	ids := u.heldIDs()
-	if len(ids) > 0 {
-		if err := u.c.Send(poplink.Reserve{IDs: ids}); err != nil {
+	if len(relink) > 0 {
+		if err := u.c.Send(poplink.Reserve{IDs: relink}); err != nil {
 			u.c.log.Debug("relink reserve not sent", "err", err)
 			return
 		}
@@ -301,7 +309,9 @@ func (u *uplink) assertHeld() {
 		u.mu.Unlock()
 		return
 	}
-	u.sendHeldLocked(ids)
+	// Taken now, under reserveMu: everything reserved up to this point,
+	// the relink's set and any mint or reclaim since.
+	u.sendHeldLocked(u.heldIDs())
 }
 
 // sendHeld is the held record a starting relay deferred.
