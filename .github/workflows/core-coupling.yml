@@ -62,7 +62,10 @@ jobs:
           set -euo pipefail
           # The files the squash commit will carry: the PR's diff against
           # its merge base, which is what release-please will see on main.
-          git diff --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed.txt"
+          # --no-renames lists both sides of a move: with rename detection
+          # only the destination shows, so a shipped core file moved under
+          # tests/ (or out of the core) would look like no shipped change.
+          git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed.txt"
           python3 tools/rustcore/rustcore.py coupling \
             --title "$TITLE" --labels "$LABELS" --changed "$RUNNER_TEMP/changed.txt" \
             | tee -a "$GITHUB_STEP_SUMMARY"

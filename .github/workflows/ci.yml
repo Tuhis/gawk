@@ -5375,7 +5375,7 @@ jobs:
       - run: python3 -m unittest discover -s tools/releases -v
 
   # R95 (docs/99 D5, D6, D7): tools/rustcore's own tests. Its coupling check
-  # runs for real only on a PR that changes gawk-rust-core, so these are what
+  # acts only on a PR that changes gawk-rust-core, so these are what
   # prove each branch of it on every change to it.
   rustcore-tool:
     needs: changes
