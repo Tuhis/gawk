@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
+import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { href, isBroadcastKey, isRoomKey, isSessionId, parseHash } from './router.ts';
+import { href, isBroadcastKey, isRoomKey, isSessionId, parseHash, useUrlState } from './router.ts';
 
 // TH1's tests, and the first one is the whole reason the chunk exists.
 //
@@ -101,5 +102,27 @@ describe('URL state (TH1)', () => {
     expect(parseHash('').view).toBe('live');
     expect(parseHash('#/').view).toBe('live');
     expect(href('live')).toBe('#/');
+  });
+});
+
+describe('useUrlState', () => {
+  // The Ask box replaces the URL with what the editor held, then pushes the
+  // draft. The push used to reach the view only on the async hashchange
+  // event, so one render saw the replaced value: the editor flicked back to
+  // the old SQL and the draft's reading vanished until the event landed.
+  it('sees a push at once, as it sees a replace', () => {
+    window.location.hash = '#/sql';
+    const seen: string[] = [];
+    const { result } = renderHook(() => {
+      const s = useUrlState('q');
+      seen.push(s[0]);
+      return s;
+    });
+    act(() => {
+      result.current[1]('old', true);
+      result.current[1]('draft');
+    });
+    expect(result.current[0]).toBe('draft');
+    expect(seen).not.toContain('old');
   });
 });

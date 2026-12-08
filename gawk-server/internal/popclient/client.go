@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -378,8 +379,9 @@ func (c *Client) linkOnce(ctx context.Context, endpoint string, req *pairRequest
 	}()
 
 	ctrl, err := sess.OpenStream(ctx)
+	hello := c.hello()
 	if err == nil {
-		err = poplink.Write(ctrl, c.hello())
+		err = poplink.Write(ctrl, hello)
 	}
 	if err != nil {
 		_ = sess.CloseWithError(0, "control stream failed")
@@ -405,6 +407,14 @@ func (c *Client) linkOnce(ctx context.Context, endpoint string, req *pairRequest
 		_ = sess.CloseWithError(0, "pairing")
 		c.failPairing(req, ErrPairSuperseded)
 		return linkResult{relinkNow: true}
+	}
+	// A change between building the hello and publishing the stream found
+	// no link (Send: ErrNotLinked) and watchHello dropped it; from here on
+	// it finds this one, so only that window needs a second look.
+	if now := c.hello(); !reflect.DeepEqual(now, hello) {
+		if err := c.Send(now); err != nil {
+			c.log.Debug("hello refresh not sent", "err", err)
+		}
 	}
 
 	var res linkResult

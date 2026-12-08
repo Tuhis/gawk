@@ -164,6 +164,10 @@ export function navigate(to: string, replace = false) {
     return;
   }
   window.location.hash = to;
+  // hashchange fires later; until then views would render the old hash, and a
+  // replace just before this push would show for a frame (the Ask box's draft
+  // flicked back to the editor's old SQL). The event's own call is a no-op.
+  onHashChange();
 }
 
 /**
