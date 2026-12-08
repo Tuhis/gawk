@@ -39,6 +39,9 @@ pub struct Params {
     /// The config's audio switch (D6); off means byte-identical to a
     /// video-only broadcaster.
     pub audio: bool,
+    /// R97 (docs/100 D25): a call share's "No audio": the stream's audio
+    /// runs but nothing is sent until the sheet turns it on.
+    pub muted: bool,
 }
 
 /// GUI-readable audio state (the shell's audio line and silence hint).
@@ -47,6 +50,9 @@ struct AudioShared {
     state: Mutex<String>,
     /// The lane, fed on the audio queue; the GUI reads its level meter.
     lane: Mutex<Option<Lane>>,
+    /// R97 (docs/100 D25): a call share's "No audio" — buffers are dropped
+    /// before the lane, so the wire carries no audio.
+    muted: AtomicBool,
 }
 
 // The GUI reads below run on the UI thread every tick. The audio queue
@@ -242,6 +248,7 @@ impl Pipeline {
         let audio = Arc::new(AudioShared {
             state: Mutex::new("off".into()),
             lane: Mutex::new(None),
+            muted: AtomicBool::new(params.muted),
         });
         let on_audio = if params.audio {
             audio_lane(
@@ -343,6 +350,9 @@ impl Media for Pipeline {
         if self.capture.as_ref().is_some_and(|c| c.audio_failed()) {
             return "error".into();
         }
+        if self.audio.muted.load(Ordering::Acquire) {
+            return "off".into();
+        }
         self.audio.state.lock().unwrap().clone()
     }
 
@@ -360,6 +370,16 @@ impl Media for Pipeline {
     /// same seq space, viewers notice nothing.
     fn switch_audio_to_system(&self) {
         self.wants_system_audio.store(true, Ordering::Release);
+    }
+
+    /// R97 (docs/100 D25): the sheet while live. The filter decides whose
+    /// sound the stream carries (D6) and the sheet offers no row that
+    /// would change it, so this only mutes and unmutes; video never
+    /// notices.
+    fn switch_sound(&self, choice: &gawk_ui::sound::Choice) {
+        let mute = *choice == gawk_ui::sound::Choice::NoAudio;
+        log::info!("call share sound {}", if mute { "muted" } else { "on" });
+        self.audio.muted.store(mute, Ordering::Release);
     }
 
     fn capture_mode(&self) -> Option<&'static str> {
@@ -425,6 +445,9 @@ fn audio_lane(
     let shared = shared.clone();
     let mut announced = false;
     let feed = move |block: Result<&AudioBlock<'_>, String>| {
+        if shared.muted.load(Ordering::Acquire) {
+            return;
+        }
         let block = block.map(|b| {
             if !announced {
                 announced = true;

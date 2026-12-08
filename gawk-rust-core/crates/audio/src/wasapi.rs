@@ -8,6 +8,12 @@
 //!   them a 44.1 kHz device put a click on every 10 ms packet boundary
 //!   (`streamflags`, docs/gotchas.md). Capture follows the *process*, so a
 //!   headphone/speaker switch is a non-event (V-3b verifies on hardware).
+//! - **Exclude mode** (R97, docs/100 D25) — the same activation with
+//!   `PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE`: everything but one
+//!   process tree, a call share's "Everything except the browser". The tree
+//!   is the root of the browser holding an audio session on the render
+//!   endpoint ([`browser_exclusion`]); whether that catches Chromium's audio
+//!   service process is AJ14's measurement.
 //! - **Mode 2** — endpoint loopback on the default render device with
 //!   `AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` requesting the same format.
 //!   Default-device changes are followed via `IMMNotificationClient`:
@@ -31,7 +37,8 @@ use windows::Win32::Media::Audio::{
     AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, EDataFlow, ERole, IActivateAudioInterfaceAsyncOperation,
     IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
     IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, IMMNotificationClient,
-    IMMNotificationClient_Impl, MMDeviceEnumerator,
+    IMMNotificationClient_Impl, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE,
+    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
     WAVEFORMATEX, eConsole, eRender,
 };
@@ -130,7 +137,12 @@ impl IMMNotificationClient_Impl for DeviceWatch_Impl {
 /// waited out); call off the GUI thread.
 fn open_client(mode: AudioMode) -> std::result::Result<IAudioClient, String> {
     match mode {
-        AudioMode::ProcessLoopback { pid } => open_process_loopback(pid),
+        AudioMode::ProcessLoopback { pid } => {
+            open_process_loopback(mode, pid, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE)
+        }
+        AudioMode::ExcludeProcessTree { pid } => {
+            open_process_loopback(mode, pid, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE)
+        }
         AudioMode::SystemLoopback => open_endpoint_loopback(),
         AudioMode::Off => Err("audio is off".into()),
     }
@@ -178,21 +190,26 @@ fn initialize_first(
     Err(last)
 }
 
-fn open_process_loopback(pid: u32) -> std::result::Result<IAudioClient, String> {
-    initialize_first(
-        AudioMode::ProcessLoopback { pid },
-        "process-loopback",
-        || activate_process_loopback(pid),
-    )
+fn open_process_loopback(
+    mode: AudioMode,
+    pid: u32,
+    loopback: PROCESS_LOOPBACK_MODE,
+) -> std::result::Result<IAudioClient, String> {
+    initialize_first(mode, "process-loopback", || {
+        activate_process_loopback(pid, loopback)
+    })
 }
 
-fn activate_process_loopback(pid: u32) -> std::result::Result<IAudioClient, String> {
+fn activate_process_loopback(
+    pid: u32,
+    loopback: PROCESS_LOOPBACK_MODE,
+) -> std::result::Result<IAudioClient, String> {
     let params = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
                 TargetProcessId: pid,
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+                ProcessLoopbackMode: loopback,
             },
         },
     };
@@ -429,6 +446,111 @@ pub fn probe(mode: AudioMode) -> std::result::Result<(), String> {
     let mut enc = crate::opusenc::OpusEncoder::new()?;
     enc.encode(&vec![0f32; crate::opusenc::FRAME_INTERLEAVED_LEN])?;
     Ok(())
+}
+
+/// The PIDs that own an audio session on the default render endpoint and
+/// have not expired: who is, or has been, playing sound (R97, docs/100
+/// D25). One PID per session, so a browser with three tabs playing counts
+/// three times.
+pub fn playing_pids() -> std::result::Result<Vec<u32>, String> {
+    use windows::Win32::Media::Audio::{
+        AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2,
+    };
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .map_err(|e| format!("device enumerator: {e}"))?;
+        let device: IMMDevice = enumerator
+            .GetDefaultAudioEndpoint(eRender, eConsole)
+            .map_err(|e| format!("no default render device: {e}"))?;
+        let manager: IAudioSessionManager2 = device
+            .Activate(CLSCTX_ALL, None)
+            .map_err(|e| format!("audio session manager: {e}"))?;
+        let sessions = manager
+            .GetSessionEnumerator()
+            .map_err(|e| format!("audio session enumerator: {e}"))?;
+        let count = sessions
+            .GetCount()
+            .map_err(|e| format!("audio session count: {e}"))?;
+        let mut pids = Vec::new();
+        for i in 0..count {
+            let Ok(control) = sessions.GetSession(i) else {
+                continue;
+            };
+            if control
+                .GetState()
+                .is_ok_and(|s| s == AudioSessionStateExpired)
+            {
+                continue;
+            }
+            let Ok(control2) = control.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
+            // The system-sounds session reports PID 0.
+            if let Ok(pid) = control2.GetProcessId()
+                && pid != 0
+            {
+                pids.push(pid);
+            }
+        }
+        Ok(pids)
+    }
+}
+
+/// Every running process: PID, parent PID and executable name, from one
+/// Toolhelp snapshot — the table [`crate::browsers::root_of`] walks.
+pub fn process_table() -> std::result::Result<crate::browsers::ProcessTable, String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+            .map_err(|e| format!("process snapshot: {e}"))?;
+        let mut rows = Vec::new();
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snap, &mut entry).is_ok();
+        while more {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            rows.push(crate::browsers::Process {
+                pid: entry.th32ProcessID,
+                parent: entry.th32ParentProcessID,
+                exe: String::from_utf16_lossy(&entry.szExeFile[..len]),
+            });
+            more = Process32NextW(snap, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snap);
+        Ok(crate::browsers::table(rows))
+    }
+}
+
+/// The browser tree a call share's "Everything except the browser" leaves
+/// out now (R97, docs/100 D25): the root of the browser holding the most
+/// audio sessions, else any running browser's, else `None` (nothing to
+/// leave out: system loopback is the same thing then).
+pub fn browser_exclusion() -> Option<crate::browsers::Exclusion> {
+    let procs = match process_table() {
+        Ok(t) => t,
+        Err(e) => {
+            log::warn!("could not list processes to find the browser: {e}");
+            return None;
+        }
+    };
+    let playing = playing_pids().unwrap_or_else(|e| {
+        log::warn!("could not list audio sessions to find the browser: {e}");
+        Vec::new()
+    });
+    crate::browsers::choose_exclusion(&playing, &procs)
+        .or_else(|| crate::browsers::any_running_browser(&procs))
 }
 
 // Silence "unused" for the wait constant pulled in for future event-driven

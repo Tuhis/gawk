@@ -28,7 +28,7 @@ pub const SRC_DEFAULT_QUALITY: u32 = 0x0800_0000;
 /// that rejects the conversion flags on the virtual device still gets audio.
 pub fn initialize_attempts(mode: AudioMode) -> &'static [u32] {
     match mode {
-        AudioMode::ProcessLoopback { .. } => {
+        AudioMode::ProcessLoopback { .. } | AudioMode::ExcludeProcessTree { .. } => {
             &[LOOPBACK | AUTOCONVERTPCM | SRC_DEFAULT_QUALITY, LOOPBACK]
         }
         AudioMode::SystemLoopback => &[LOOPBACK | AUTOCONVERTPCM | SRC_DEFAULT_QUALITY],
@@ -58,6 +58,15 @@ mod tests {
         let attempts = initialize_attempts(AudioMode::ProcessLoopback { pid: 1 });
         assert_eq!(attempts.last(), Some(&LOOPBACK));
         assert_eq!(attempts.len(), 2);
+    }
+
+    #[test]
+    fn exclude_mode_is_process_loopback_and_asks_the_same() {
+        // R97 D25: the same virtual device, so the same conversion story.
+        assert_eq!(
+            initialize_attempts(AudioMode::ExcludeProcessTree { pid: 1 }),
+            initialize_attempts(AudioMode::ProcessLoopback { pid: 1 })
+        );
     }
 
     #[test]

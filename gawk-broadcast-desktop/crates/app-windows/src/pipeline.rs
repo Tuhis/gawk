@@ -63,6 +63,8 @@ pub struct PipelineParams {
     pub bitrate_bps: u32,
     pub last_good_encoder: Option<String>,
     pub audio_mode: AudioMode,
+    /// The shared window's process, for a call share's "<App> only".
+    pub window_pid: Option<u32>,
 }
 
 /// Shared, GUI-readable audio state.
@@ -92,6 +94,7 @@ pub struct Pipeline {
     sender: Arc<Sender>,
     clock: Arc<dyn Clock>,
     hwnd: Option<isize>,
+    window_pid: Option<u32>,
 }
 
 impl Pipeline {
@@ -406,6 +409,7 @@ impl Pipeline {
             sender,
             clock,
             hwnd,
+            window_pid: params.window_pid,
         })
     }
 }
@@ -465,6 +469,25 @@ impl Media for Pipeline {
         );
     }
 
+    /// R97 (docs/100 D25): a call share's "Whose audio?" while live. Like
+    /// the switch above, a new capture into the same Opus stream; only the
+    /// audio lane changes. "No audio" stops the capture and the line says
+    /// so; video never notices.
+    fn switch_sound(&self, choice: &gawk_ui::sound::Choice) {
+        let mode = crate::audio_mode(false, self.window_pid, Some(choice), crate::browser_root);
+        log::info!("call share sound switched to {choice:?} ({mode:?})");
+        let mut audio = self.audio.lock().unwrap();
+        if let Some(old) = audio.take() {
+            old.stop();
+        }
+        if mode == AudioMode::Off {
+            *self.audio_shared.state.lock().unwrap() = "off".into();
+            return;
+        }
+        let mapper = qpc::mapper(&*self.clock);
+        *audio = start_audio(mode, &self.sender, &self.clock, &self.audio_shared, mapper);
+    }
+
     /// Whether the captured window is minimized (mode 1): WGC delivers no
     /// frames for minimized windows; the GUI hint owns that honesty.
     fn minimized(&self) -> bool {
@@ -500,6 +523,8 @@ fn start_audio(
 ) -> Option<LoopbackCapture> {
     let source = match mode {
         AudioMode::ProcessLoopback { .. } => "process-loopback",
+        // The same capture path; the format's `source` names the mode.
+        AudioMode::ExcludeProcessTree { .. } => "process-loopback-exclude",
         AudioMode::SystemLoopback => "system-loopback",
         AudioMode::Off => return None,
     };

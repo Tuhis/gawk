@@ -44,6 +44,66 @@ struct Windows {
     /// Lists windows and screens again every second while the picker page
     /// is open, so nobody has to press a refresh button.
     poll: slint::Timer,
+    /// R97 (docs/100 D25): the call share's sound for the next start, or
+    /// `None` for an ordinary broadcast.
+    call_choice: Option<gawk_ui::sound::Choice>,
+    /// The sheet's two-browser note, and when it was last looked up: audio
+    /// sessions are listed at most every [`NOTE_EVERY`], not every tick.
+    note: String,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    note_at: Option<std::time::Instant>,
+}
+
+/// How often the call share's sheet looks at who is playing sound.
+#[cfg_attr(not(windows), allow(dead_code))]
+const NOTE_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The WASAPI capture for a start (docs/38 D8). An ordinary broadcast keeps
+/// today's rules: a window's process tree, else the whole system. A call
+/// share (R97, docs/100 D25) follows its choice: the window's app, the
+/// whole system but the browser's process tree (`browser` names its root,
+/// looked up only when needed; with no browser running there is nothing to
+/// leave out), everything, or nothing.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn audio_mode(
+    disable: bool,
+    window_pid: Option<u32>,
+    call: Option<&gawk_ui::sound::Choice>,
+    browser: impl FnOnce() -> Option<u32>,
+) -> gawk_audio::AudioMode {
+    use gawk_audio::AudioMode;
+    use gawk_ui::sound::Choice;
+    if disable {
+        return AudioMode::Off;
+    }
+    match (call, window_pid) {
+        (None | Some(Choice::App | Choice::Listed(_)), Some(pid)) => {
+            AudioMode::ProcessLoopback { pid }
+        }
+        (None, None) => AudioMode::SystemLoopback,
+        // A screen has no app row; should one arrive, the call stays out.
+        (Some(Choice::App | Choice::Listed(_)), None) | (Some(Choice::ExceptBrowser), _) => {
+            match browser() {
+                Some(pid) => AudioMode::ExcludeProcessTree { pid },
+                None => AudioMode::SystemLoopback,
+            }
+        }
+        (Some(Choice::Everything), _) => AudioMode::SystemLoopback,
+        (Some(Choice::NoAudio), _) => AudioMode::Off,
+    }
+}
+
+/// The root of the browser to leave out now, looked up through the
+/// render endpoint's audio sessions (`wasapi::browser_exclusion`).
+#[cfg(windows)]
+pub(crate) fn browser_root() -> Option<u32> {
+    let e = gawk_audio::wasapi::browser_exclusion()?;
+    log::info!(
+        "leaving {}'s process tree out of the call share's sound ({} other browser(s) still heard)",
+        e.browser,
+        e.still_heard.len()
+    );
+    Some(e.pid)
 }
 
 /// How often the open picker lists windows and screens again.
@@ -79,6 +139,12 @@ impl Platform for Windows {
         let tab = ui.get_picker_tab();
         let (target, source) = self.chosen(ui)?;
         let capture_mode = if tab == 0 { "app" } else { "screen" };
+        let window_pid = match target {
+            gawk_capture::wgc::CaptureTarget::Window { pid, .. } if capture_mode == "app" => {
+                Some(pid)
+            }
+            _ => None,
+        };
         let params = {
             let (w, h, fps, bps) = cfg.resolve_rung();
             pipeline::PipelineParams {
@@ -89,18 +155,13 @@ impl Platform for Windows {
                 bitrate_bps: bps,
                 last_good_encoder: (!cfg.last_good_encoder.is_empty())
                     .then(|| cfg.last_good_encoder.clone()),
-                audio_mode: if cfg.disable_audio {
-                    gawk_audio::AudioMode::Off
-                } else if capture_mode == "app" {
-                    match target {
-                        gawk_capture::wgc::CaptureTarget::Window { pid, .. } => {
-                            gawk_audio::AudioMode::ProcessLoopback { pid }
-                        }
-                        _ => gawk_audio::AudioMode::SystemLoopback,
-                    }
-                } else {
-                    gawk_audio::AudioMode::SystemLoopback
-                },
+                audio_mode: audio_mode(
+                    cfg.disable_audio,
+                    window_pid,
+                    self.call_choice.as_ref(),
+                    browser_root,
+                ),
+                window_pid,
             }
         };
         Ok(Prepared {
@@ -175,6 +236,32 @@ impl Platform for Windows {
             }
             let _ = SetForegroundWindow(hwnd);
         }
+    }
+
+    /// R97 (docs/100 D25): process loopback's exclude mode leaves the
+    /// browser out (Windows 10 2004+, as include mode needs).
+    fn sound_support(&mut self) -> gawk_ui::sound::Support {
+        gawk_ui::sound::Support {
+            except_browser: cfg!(windows),
+            ..Default::default()
+        }
+    }
+
+    /// "Firefox is still heard: only one browser can be left out." —
+    /// exclude mode takes one process tree.
+    fn sound_note(&mut self) -> String {
+        #[cfg(windows)]
+        if self.note_at.is_none_or(|at| at.elapsed() >= NOTE_EVERY) {
+            self.note_at = Some(std::time::Instant::now());
+            self.note = gawk_audio::wasapi::browser_exclusion()
+                .map(|e| e.note())
+                .unwrap_or_default();
+        }
+        self.note.clone()
+    }
+
+    fn call_sound(&mut self, choice: Option<gawk_ui::sound::Choice>) {
+        self.call_choice = choice;
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
@@ -416,7 +503,69 @@ fn launch() -> gawk_ui::instance::Launch {
 
 #[cfg(test)]
 mod tests {
-    use super::follow;
+    use super::{audio_mode, follow};
+    use gawk_audio::AudioMode;
+    use gawk_ui::sound::Choice;
+
+    fn no_browser() -> Option<u32> {
+        panic!("not looked up")
+    }
+
+    #[test]
+    fn an_ordinary_broadcast_keeps_todays_audio() {
+        assert_eq!(
+            audio_mode(false, Some(7), None, no_browser),
+            AudioMode::ProcessLoopback { pid: 7 }
+        );
+        assert_eq!(
+            audio_mode(false, None, None, no_browser),
+            AudioMode::SystemLoopback
+        );
+        assert_eq!(audio_mode(true, Some(7), None, no_browser), AudioMode::Off);
+    }
+
+    // R97 (docs/100 D25): a call share follows its choice.
+    #[test]
+    fn a_call_share_follows_its_choice() {
+        let app = Some(&Choice::App);
+        assert_eq!(
+            audio_mode(false, Some(7), app, no_browser),
+            AudioMode::ProcessLoopback { pid: 7 },
+            "a window: its app's process tree"
+        );
+        assert_eq!(
+            audio_mode(false, None, Some(&Choice::ExceptBrowser), || Some(200)),
+            AudioMode::ExcludeProcessTree { pid: 200 },
+            "a screen: everything but the browser's tree"
+        );
+        assert_eq!(
+            audio_mode(false, Some(7), Some(&Choice::ExceptBrowser), || Some(200)),
+            AudioMode::ExcludeProcessTree { pid: 200 }
+        );
+        assert_eq!(
+            audio_mode(false, None, Some(&Choice::ExceptBrowser), || None),
+            AudioMode::SystemLoopback,
+            "no browser running: nothing to leave out"
+        );
+        assert_eq!(
+            audio_mode(false, None, Some(&Choice::Everything), no_browser),
+            AudioMode::SystemLoopback
+        );
+        assert_eq!(
+            audio_mode(false, Some(7), Some(&Choice::NoAudio), no_browser),
+            AudioMode::Off
+        );
+        assert_eq!(
+            audio_mode(false, None, app, || Some(200)),
+            AudioMode::ExcludeProcessTree { pid: 200 },
+            "an app choice with no window never sends the call"
+        );
+        assert_eq!(
+            audio_mode(true, None, Some(&Choice::Everything), no_browser),
+            AudioMode::Off,
+            "the config's switch wins"
+        );
+    }
 
     #[test]
     fn the_chosen_row_follows_its_key_when_the_list_changes() {

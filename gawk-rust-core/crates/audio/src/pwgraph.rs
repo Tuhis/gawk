@@ -278,6 +278,29 @@ impl Graph {
     /// where the dialogue lives); a single unmatched port spreads to every
     /// input (mono audible on both sides); otherwise positional pairing.
     pub fn plan(&self, binary: &str, sink: u32) -> Vec<Link> {
+        self.plan_nodes(self.stream_nodes(binary), sink)
+    }
+
+    /// Every application playing sound except the browsers (R97, docs/100
+    /// D25): a call share's "Everything except the browser". The same tee
+    /// as [`Graph::plan`], over every output stream whose binary is not
+    /// one of `excluded` — and never a stream with no binary, which could
+    /// be the browser under a name nobody resolved. A stream that starts
+    /// later is linked on the next registry change, as an app restart is.
+    pub fn plan_all_except(&self, excluded: &dyn Fn(&str) -> bool, sink: u32) -> Vec<Link> {
+        let mut nodes: Vec<Node> = self
+            .nodes()
+            .filter(|n| n.media_class == CLASS_STREAM_OUTPUT)
+            .filter(|n| {
+                let b = self.binary(n);
+                !b.is_empty() && !excluded(&b)
+            })
+            .collect();
+        nodes.sort_by_key(|n| n.id);
+        self.plan_nodes(nodes, sink)
+    }
+
+    fn plan_nodes(&self, nodes: Vec<Node>, sink: u32) -> Vec<Link> {
         let ins = self.sink_inputs(sink);
         if ins.is_empty() {
             return Vec::new();
@@ -288,7 +311,7 @@ impl Graph {
             .map(|p| (p.channel.as_str(), p))
             .collect();
         let mut links = Vec::new();
-        for n in self.stream_nodes(binary) {
+        for n in nodes {
             let outs = self.node_ports(n.id, true, false);
             if outs.is_empty() {
                 continue;
@@ -480,6 +503,8 @@ enum Target {
     None,
     App(String),
     System,
+    /// Every app but the browsers (R97, docs/100 D25).
+    AllButBrowsers,
 }
 
 /// The helper's state machine (docs/39 D3, D5 and §8's findings), driven by
@@ -581,6 +606,18 @@ impl<D: Daemon> Controller<D> {
             Some(b) => Target::App(b.to_owned()),
             None => Target::System,
         };
+        self.capture_target(daemon, target)
+    }
+
+    /// Captures every application playing sound except the browsers, into
+    /// the same sink (R97, docs/100 D25): a call share's "Everything except
+    /// the browser". Re-planned on every registry change, so an app that
+    /// starts playing later joins and a browser that does is never linked.
+    pub fn capture_all_but_browsers(&mut self, daemon: &mut D) -> Result<Vec<Event>, String> {
+        self.capture_target(daemon, Target::AllButBrowsers)
+    }
+
+    fn capture_target(&mut self, daemon: &mut D, target: Target) -> Result<Vec<Event>, String> {
         let mut out = Vec::new();
         if self.sink.is_none() {
             out.push(self.create_sink(daemon, &target)?);
@@ -664,6 +701,9 @@ impl<D: Daemon> Controller<D> {
             Target::None => return Vec::new(),
             Target::App(b) => self.graph.plan(b, sink),
             Target::System => self.graph.plan_system_audio(sink),
+            Target::AllButBrowsers => self
+                .graph
+                .plan_all_except(&|b| crate::browsers::by_binary(b).is_some(), sink),
         };
         let stale: Vec<Link> = self
             .links
@@ -1134,6 +1174,36 @@ mod tests {
         assert!(g.plan_system_audio(999).is_empty());
     }
 
+    /// R97 (docs/100 D25): every app playing sound but the browsers, by
+    /// `application.process.binary`; a stream with no binary is never
+    /// linked (it could be the browser under no name).
+    #[test]
+    fn all_but_browsers_links_every_app_except_the_browsers() {
+        let mut g = Graph::new();
+        emitter(&mut g, 32, 33, "supertuxkart", "SuperTuxKart", &[43, 44]);
+        emitter(&mut g, 34, 35, "firefox", "Firefox", &[45, 46]);
+        emitter(&mut g, 36, 37, "spotify", "Spotify", &[47, 48]);
+        emitter(&mut g, 38, 39, "chrome", "Google Chrome", &[49, 50]);
+        // A stream whose identity never resolved.
+        g.add(
+            60,
+            Kind::Node,
+            props(&[(KEY_MEDIA_CLASS, CLASS_STREAM_OUTPUT), (KEY_NODE_NAME, "x")]),
+        );
+        port(&mut g, 61, 60, 0, "out", "FL", false);
+        sink(&mut g, 70, "cap", "Audio/Sink/Internal", &[71, 72], &[]);
+        let browser = |b: &str| crate::browsers::by_binary(b).is_some();
+        let links = g.plan_all_except(&browser, 70);
+        let outs: Vec<u32> = links.iter().map(|l| l.out_node).collect();
+        assert!(outs.contains(&33), "the game");
+        assert!(outs.contains(&37), "music");
+        assert!(!outs.contains(&35), "no Firefox");
+        assert!(!outs.contains(&39), "no Chrome");
+        assert!(!outs.contains(&60), "no unnamed stream");
+        assert_eq!(links.len(), 4, "two stereo apps, channel-matched");
+        assert!(links.iter().all(|l| l.in_node == 70));
+    }
+
     // ----- the controller, against a scripted daemon -----
 
     #[derive(Default)]
@@ -1383,5 +1453,26 @@ mod tests {
             [2],
             "re-planned on the next change"
         );
+    }
+
+    #[test]
+    fn all_but_browsers_follows_apps_that_start_later_and_never_a_browser() {
+        let (mut c, mut d) = with_game();
+        emitter(&mut c.graph, 34, 35, "firefox", "Firefox", &[45, 46]);
+        let ev = c.capture_all_but_browsers(&mut d).unwrap();
+        assert!(matches!(ev[0], Event::Sink { .. }), "{ev:?}");
+        assert_eq!(c.link_count(), 2, "the game only");
+        // Another app starts playing: the next registry change links it.
+        emitter(&mut c.graph, 36, 37, "spotify", "Spotify", &[47, 48]);
+        let _ = c.changed(&mut d);
+        assert_eq!(c.link_count(), 4);
+        // A second browser starts: still nothing of it.
+        emitter(&mut c.graph, 38, 39, "chromium", "Chromium", &[49, 50]);
+        let _ = c.changed(&mut d);
+        assert_eq!(c.link_count(), 4);
+        // Back to one app: the same sink, re-linked.
+        c.capture(&mut d, Some("game")).unwrap();
+        assert_eq!(c.link_count(), 2);
+        assert_eq!(d.sinks_created, 1);
     }
 }

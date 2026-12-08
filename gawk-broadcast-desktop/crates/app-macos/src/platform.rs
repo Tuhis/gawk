@@ -38,6 +38,9 @@ pub struct Mac {
     preview_wanted: bool,
     /// A pipeline existed at the last tick.
     has_media: bool,
+    /// R97 (docs/100 D25): the call share's sound for the next start, or
+    /// `None` for an ordinary broadcast.
+    call_choice: Option<gawk_ui::sound::Choice>,
 }
 
 impl Mac {
@@ -58,6 +61,7 @@ impl Mac {
             pick_gen: 0,
             preview_wanted: false,
             has_media: false,
+            call_choice: None,
         }
     }
 
@@ -158,6 +162,9 @@ impl Platform for Mac {
             last_good_encoder: (!cfg.last_good_encoder.is_empty())
                 .then(|| cfg.last_good_encoder.clone()),
             audio: !cfg.disable_audio,
+            // R97 D25: a call share's "No audio" still opens the stream's
+            // audio, muted, so the sheet can turn it on while live.
+            muted: self.call_choice == Some(gawk_ui::sound::Choice::NoAudio),
         };
         let capture_mode = params.picked.style.capture_mode();
         Ok(Prepared {
@@ -257,8 +264,51 @@ impl Platform for Mac {
         self.restart_requested = false;
     }
 
+    /// R97 (docs/100 D25): a window or app share is its app's sound (the
+    /// filter scopes it, D6); a display is everyone's.
+    fn sound_pick(&mut self, _ui: &MainWindow) -> Option<gawk_ui::sound::Pick> {
+        self.picked
+            .as_ref()
+            .map(|p| sound_pick(p.style, p.app.as_deref()))
+    }
+
+    /// macOS can't leave the browser out yet. A display filter that
+    /// excludes the browsers' bundle IDs would also take their windows out
+    /// of the picture, and building one needs `SCShareableContent`, the
+    /// Screen Recording grant the system picker exists to avoid (docs/54
+    /// G8). Until AJ14 settles it, a display falls back to Everything with
+    /// the warning (§6), and a window can't send everything without a
+    /// display re-pick (D6).
+    fn sound_support(&mut self) -> gawk_ui::sound::Support {
+        gawk_ui::sound::Support {
+            except_browser: false,
+            window_everything: false,
+        }
+    }
+
+    fn call_sound(&mut self, choice: Option<gawk_ui::sound::Choice>) {
+        self.call_choice = choice;
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+}
+
+/// A pick as a call share's sound sees it: a window or app share names its
+/// app, a display is a screen.
+fn sound_pick(
+    style: gawk_capture::sck_policy::ShareStyle,
+    app: Option<&str>,
+) -> gawk_ui::sound::Pick {
+    match style.audio_scope() {
+        gawk_capture::sck_policy::AudioScope::ThisApp => gawk_ui::sound::Pick::Window {
+            app: app
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+                .map(str::to_owned),
+        },
+        gawk_capture::sck_policy::AudioScope::WholeSystem => gawk_ui::sound::Pick::Screen,
     }
 }
 
@@ -277,4 +327,31 @@ pub fn wire(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
 /// identity, so every dev build would prompt).
 fn creds() -> Box<dyn config::Credentials> {
     Box::new(config::Plaintext)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sound_pick;
+    use gawk_capture::sck_policy::ShareStyle;
+    use gawk_ui::sound::Pick;
+
+    // R97 (docs/100 D25): a window or app share is its app's sound, named;
+    // a display is a screen.
+    #[test]
+    fn a_pick_is_a_window_with_its_app_or_a_screen() {
+        assert_eq!(
+            sound_pick(ShareStyle::Window, Some("Rocket League")),
+            Pick::Window {
+                app: Some("Rocket League".into())
+            }
+        );
+        assert_eq!(
+            sound_pick(ShareStyle::Application, Some(" ")),
+            Pick::Window { app: None }
+        );
+        assert_eq!(
+            sound_pick(ShareStyle::Display, Some("Safari")),
+            Pick::Screen
+        );
+    }
 }

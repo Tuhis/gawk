@@ -32,7 +32,7 @@ use tokio::sync::{mpsc, watch};
 /// Everything a room control session needs. Built by the session from its
 /// [`crate::session::SessionConfig`] plus the shell's runtime choice (join
 /// this code / mint a new room).
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct RoomConfig {
     pub relay_url: String,
     pub origin: String,
@@ -76,9 +76,67 @@ pub struct RoomConfig {
     /// has a bridge) and no broadcast — at once, without waiting for a
     /// publish identity.
     pub mint_call: bool,
+    /// R97 (docs/100 D1): a call mint asks for Ask to join (`ask=1`). A
+    /// relay before R97 ignores it, so the client trusts the setting only
+    /// once the AskToJoin event says it is on (D15).
+    pub mint_ask: bool,
     /// The relay's `-publish-secret`, presented as `secret=` on a call
     /// mint (docs/95 D3 b: a call's participants publish cameras).
     pub publish_secret: String,
+    /// R97 (docs/100 D18–D20, AJ12): "Share from the desktop app". Set, the
+    /// session joins `code` as a **companion** of the person whose browser
+    /// asked for this ticket (`?share=`), not as a participant of its own:
+    /// it is in no roster, its RoomState names its owner as `your_id`, and
+    /// what it attaches is its owner's. The ticket is single use: once the
+    /// relay's companion key arrives the session reconnects with that
+    /// instead, and the ticket is never presented again. Never logged.
+    pub share_ticket: Option<crate::link::ShareTicket>,
+    /// R97 (docs/100 D20): the companion key the relay sent right after the
+    /// RoomState (RoomEventCompanionKey), hex. The session fills it in
+    /// itself and presents it as `?companion=` on every redial (a 4002
+    /// drain, a re-homing, a blip). Memory only: never saved or logged.
+    pub companion_key_hex: String,
+    /// R97 (docs/100 D4, §5.5): an Ask to join pass (hex), presented as
+    /// `?pass=` on every join. The session fills it in from RoomEventPass,
+    /// so its own redials pass the join gate; the shell may seed it from a
+    /// knock's admitted record or a stored grant. Never logged.
+    pub pass_hex: String,
+}
+
+impl RoomConfig {
+    /// R97 (docs/100 D20): this session joins as a desktop companion.
+    pub fn is_companion(&self) -> bool {
+        self.share_ticket.is_some() || !self.companion_key_hex.is_empty()
+    }
+}
+
+/// Every credential is redacted: a config is safe to print, and nothing
+/// prints one (the source-walk test in this module pins the share ticket
+/// and the companion key).
+impl std::fmt::Debug for RoomConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let set = |s: &str| if s.is_empty() { "" } else { "<set>" };
+        f.debug_struct("RoomConfig")
+            .field("relay_url", &self.relay_url)
+            .field("origin", &self.origin)
+            .field("insecure", &self.insecure)
+            .field("code_len", &self.code.len())
+            .field("attach_secret", &set(&self.attach_secret))
+            .field("create_secret", &set(&self.create_secret))
+            .field("creator_token", &set(&self.creator_token_hex))
+            .field("nickname", &self.nickname)
+            .field("follow_offers", &self.follow_offers)
+            .field("want_caps", &self.want_caps)
+            .field("mint_voice", &self.mint_voice)
+            .field("mint_cameras", &self.mint_cameras)
+            .field("mint_call", &self.mint_call)
+            .field("mint_ask", &self.mint_ask)
+            .field("publish_secret", &set(&self.publish_secret))
+            .field("share_ticket", &self.share_ticket.is_some())
+            .field("companion_key", &set(&self.companion_key_hex))
+            .field("pass", &set(&self.pass_hex))
+            .finish()
+    }
 }
 
 /// The publish identity the attach proof is built from. `generation`
@@ -185,6 +243,33 @@ pub struct RoomSummary {
     /// session joined listen-only. Reset by every snapshot, as the relay
     /// sends a non-empty set again after each RoomState.
     pub voice_listening: Vec<u16>,
+    /// R97 (docs/100 D20): this session is a desktop companion, confirmed
+    /// by the relay's companion key: `your_id` is its owner's, and it is in
+    /// no roster. False against a relay before R97, which ignores `share=`
+    /// and joins the app as its own participant, as before.
+    pub companion: bool,
+    /// R97's AskToJoin (docs/100 D10, D26): the room asks before people
+    /// join, and this participant is a keeper (may switch it and remove
+    /// people). Kept across snapshots while `ROOM_CAP_ASK` stays (the relay
+    /// sends it again after every RoomState).
+    pub ask_to_join: bool,
+    pub keeper: bool,
+    /// R97's KnockQueue (docs/100 §5.4): who is waiting to be let in,
+    /// oldest first. Cleared by every snapshot: the relay sends a non-empty
+    /// queue again right after each RoomState.
+    pub knocks: Vec<RoomKnocker>,
+}
+
+/// One person waiting to be let in (R97 KnockQueue entry, docs/100 §5.4).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RoomKnocker {
+    /// What Admit and Decline name.
+    pub knock_id: u16,
+    pub nickname: String,
+    /// How long they have waited, in seconds, when the queue was sent.
+    pub waited_secs: u16,
+    /// This address was declined before in this room (D9).
+    pub asked_before: bool,
 }
 
 impl RoomSummary {
@@ -215,6 +300,10 @@ impl RoomSummary {
         if self.caps & wire::ROOM_CAP_CAMERA != 0 {
             self.cameras = prev.cameras.clone();
             self.stream_owners = prev.stream_owners.clone();
+        }
+        if self.caps & wire::ROOM_CAP_ASK != 0 {
+            self.ask_to_join = prev.ask_to_join;
+            self.keeper = prev.keeper;
         }
     }
 
@@ -319,6 +408,18 @@ pub enum RoomRequest {
     /// Ask for a view ticket for the room's cameras (CameraWatch, docs/93
     /// D22); answered with [`RoomCallEvent::CameraViewTicket`].
     CameraWatch,
+    /// R97 (docs/100 D5, D12): let a knocker in (Admit with its knock ID;
+    /// 0 lets in everyone waiting). Everyone with `ROOM_CAP_ASK` may; a
+    /// knock already answered is refused with `ROOM_REJECT_GONE`
+    /// ([`RoomCallEvent::Rejected`]).
+    Admit(u16),
+    /// R97: turn a knocker away (Decline with its knock ID, never 0).
+    Decline(u16),
+    /// R97 (D12, D26): switch Ask to join on or off. Keepers only.
+    SetAskToJoin(bool),
+    /// R97 (D13, OD4): remove a participant from an Ask to join room (Remove
+    /// with its participant ID). Keepers only.
+    RemoveParticipant(u16),
 }
 
 /// R94 (docs/98 D9): the room session's answers to the call requests. The
@@ -378,6 +479,121 @@ impl std::fmt::Debug for RoomCallEvent {
     }
 }
 
+/// R97 (docs/100 §5.4–§5.6): the one-participant Ask to join events the
+/// shell acts on. The waiting list and the setting are state, in
+/// [`RoomSummary::knocks`], [`RoomSummary::ask_to_join`] and
+/// [`RoomSummary::keeper`]. Sent only to a session that asked for
+/// `ROOM_CAP_ASK`, except [`RoomAskEvent::Removed`], which any session gets.
+#[derive(Clone, PartialEq, Eq)]
+pub enum RoomAskEvent {
+    /// KnockAnswered (0x81): a knock was answered, cancelled or expired.
+    /// `by` is the participant who answered; 0 for cancelled and expired.
+    Answered {
+        knock_id: u16,
+        outcome: KnockAnswer,
+        by: u16,
+    },
+    /// Pass (0x83): this participant's pass for the room's open period,
+    /// 16 bytes, to keep as the room grant a reload joins with (D4). A
+    /// credential: never logged. The session already presents it on its
+    /// own redials.
+    Pass(Vec<u8>),
+    /// Removed (0x84): a keeper removed this participant (D13). The session
+    /// ends ([`EngineEvent::RoomEnded`] follows) and does not reconnect; to
+    /// come back they ask to join again.
+    Removed,
+}
+
+impl std::fmt::Debug for RoomAskEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RoomAskEvent::Answered {
+                knock_id,
+                outcome,
+                by,
+            } => f
+                .debug_struct("Answered")
+                .field("knock_id", knock_id)
+                .field("outcome", outcome)
+                .field("by", by)
+                .finish(),
+            RoomAskEvent::Pass(p) => f.debug_struct("Pass").field("len", &p.len()).finish(),
+            RoomAskEvent::Removed => f.write_str("Removed"),
+        }
+    }
+}
+
+/// How a knock ended (KnockAnswered's outcome, docs/100 §5.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KnockAnswer {
+    LetIn,
+    Declined,
+    Cancelled,
+    Expired,
+}
+
+impl KnockAnswer {
+    /// `None` for anything the wire does not define (the parser already
+    /// refuses those).
+    pub fn from_wire(outcome: u8) -> Option<KnockAnswer> {
+        match outcome {
+            wire::ROOM_KNOCK_OUTCOME_LET_IN => Some(KnockAnswer::LetIn),
+            wire::ROOM_KNOCK_OUTCOME_DECLINED => Some(KnockAnswer::Declined),
+            wire::ROOM_KNOCK_OUTCOME_CANCELLED => Some(KnockAnswer::Cancelled),
+            wire::ROOM_KNOCK_OUTCOME_EXPIRED => Some(KnockAnswer::Expired),
+            _ => None,
+        }
+    }
+}
+
+/// Why a desktop companion's share ended (RoomEventShareEnded, docs/100
+/// §5.11). The shells show [`ShareEndReason::message`] in the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareEndReason {
+    /// They pressed Share screen → Share from this browser (D21).
+    SharedFromBrowser,
+    /// They pressed Stop sharing in the call (D22).
+    StoppedFromCall,
+    /// They left the call and no reload claimed the share (D23).
+    OwnerLeft,
+    /// A keeper removed them from the call (D24).
+    Removed,
+    /// A newer "Share from the desktop app" replaced this one (D24).
+    Replaced,
+    /// The browser's share moved to the desktop app (sent to the browser;
+    /// listed for completeness).
+    MovedToDesktop,
+    /// Closed with 4022 without a ShareEnded record first.
+    Unknown,
+}
+
+impl ShareEndReason {
+    pub fn from_wire(reason: u8) -> ShareEndReason {
+        match reason {
+            wire::ROOM_SHARE_ENDED_BROWSER => ShareEndReason::SharedFromBrowser,
+            wire::ROOM_SHARE_ENDED_STOPPED => ShareEndReason::StoppedFromCall,
+            wire::ROOM_SHARE_ENDED_LEFT => ShareEndReason::OwnerLeft,
+            wire::ROOM_SHARE_ENDED_REMOVED => ShareEndReason::Removed,
+            wire::ROOM_SHARE_ENDED_REPLACED => ShareEndReason::Replaced,
+            wire::ROOM_SHARE_ENDED_TO_DESKTOP => ShareEndReason::MovedToDesktop,
+            _ => ShareEndReason::Unknown,
+        }
+    }
+
+    /// The sentence the window shows.
+    pub fn message(self) -> &'static str {
+        match self {
+            ShareEndReason::SharedFromBrowser => "Sharing moved to your browser.",
+            ShareEndReason::StoppedFromCall => "You stopped sharing from the call.",
+            ShareEndReason::OwnerLeft => "You left the call, so sharing stopped.",
+            ShareEndReason::Removed => "You were removed from the call.",
+            ShareEndReason::Replaced => "You started sharing from the desktop app again.",
+            ShareEndReason::MovedToDesktop => "Sharing moved to the desktop app.",
+            ShareEndReason::Unknown => "The call ended this share.",
+        }
+    }
+}
+
 /// Whether `command` is one of the call commands whose refusal is a
 /// [`RoomCallEvent::Rejected`] rather than a [`EngineEvent::RoomRejected`].
 fn is_call_command(command: u8) -> bool {
@@ -388,6 +604,10 @@ fn is_call_command(command: u8) -> bool {
             | wire::ROOM_COMMAND_CAMERA_ATTACH
             | wire::ROOM_COMMAND_CAMERA_STOP
             | wire::ROOM_COMMAND_CAMERA_WATCH
+            | wire::ROOM_COMMAND_ADMIT
+            | wire::ROOM_COMMAND_DECLINE
+            | wire::ROOM_COMMAND_SET_ASK_TO_JOIN
+            | wire::ROOM_COMMAND_REMOVE
     )
 }
 
@@ -403,6 +623,19 @@ pub fn room_url(
     attach_secret: &str,
     creator_token_hex: &str,
 ) -> Result<String, String> {
+    room_url_with_pass(relay_url, code, attach_secret, creator_token_hex, "")
+}
+
+/// [`room_url`] with an Ask to join pass (R97, docs/100 §5.5) as `pass=`
+/// after the other grants; empty adds nothing, so the URL is
+/// [`room_url`]'s byte for byte.
+pub fn room_url_with_pass(
+    relay_url: &str,
+    code: &str,
+    attach_secret: &str,
+    creator_token_hex: &str,
+    pass_hex: &str,
+) -> Result<String, String> {
     if code.is_empty() {
         return Err("room code is empty".into());
     }
@@ -416,6 +649,9 @@ pub fn room_url(
         if !attach_secret.is_empty() {
             q.append_pair("attach", attach_secret);
         }
+        if !pass_hex.is_empty() {
+            q.append_pair("pass", pass_hex);
+        }
     }
     if url.query() == Some("") {
         url.set_query(None);
@@ -423,15 +659,54 @@ pub fn room_url(
     Ok(url.into())
 }
 
+/// The desktop companion's join URL (R97, docs/100 D20): `/room/{code}`
+/// with the companion key (`companion=`) once the relay sent one, else the
+/// single-use share ticket (`share=`). No other grant rides along: the
+/// ticket or key is the companion's whole proof, and it is presented only
+/// to this relay (docs/68 D5a).
+pub fn companion_room_url(
+    relay_url: &str,
+    code: &str,
+    share_ticket_hex: &str,
+    companion_key_hex: &str,
+) -> Result<String, String> {
+    if code.is_empty() {
+        return Err("room code is empty".into());
+    }
+    let mut url = parse_https(relay_url)?;
+    url.set_path(&format!("/room/{code}"));
+    if !companion_key_hex.is_empty() {
+        url.query_pairs_mut()
+            .append_pair("companion", companion_key_hex);
+    } else if !share_ticket_hex.is_empty() {
+        url.query_pairs_mut().append_pair("share", share_ticket_hex);
+    } else {
+        return Err("a companion join needs a share ticket or a companion key".into());
+    }
+    Ok(url.into())
+}
+
 /// The join URL a session dials, first and on every redial: [`room_url`],
 /// with `lr=1` when the participant follows offers (docs/76 item 43.7).
 fn join_url(cfg: &RoomConfig) -> Result<String, String> {
-    let url = room_url(
-        &cfg.relay_url,
-        &cfg.code,
-        &cfg.attach_secret,
-        &cfg.creator_token_hex,
-    )?;
+    let url = if cfg.is_companion() {
+        companion_room_url(
+            &cfg.relay_url,
+            &cfg.code,
+            cfg.share_ticket
+                .as_ref()
+                .map_or("", crate::link::ShareTicket::expose),
+            &cfg.companion_key_hex,
+        )?
+    } else {
+        room_url_with_pass(
+            &cfg.relay_url,
+            &cfg.code,
+            &cfg.attach_secret,
+            &cfg.creator_token_hex,
+            &cfg.pass_hex,
+        )?
+    };
     Ok(if cfg.follow_offers {
         crate::localrelay::with_follow_offers(&url)
     } else {
@@ -542,6 +817,17 @@ pub fn room_new_call_url(
     create_secret: &str,
     publish_secret: &str,
 ) -> Result<String, String> {
+    room_new_call_url_with(relay_url, create_secret, publish_secret, false)
+}
+
+/// [`room_new_call_url`] that, with `ask`, mints a call that asks before
+/// people join (`ask=1`, R97 docs/100 D1).
+pub fn room_new_call_url_with(
+    relay_url: &str,
+    create_secret: &str,
+    publish_secret: &str,
+    ask: bool,
+) -> Result<String, String> {
     let mut url = parse_https(relay_url)?;
     url.set_path("/room/new");
     {
@@ -552,6 +838,9 @@ pub fn room_new_call_url(
         }
         if !publish_secret.is_empty() {
             q.append_pair("secret", publish_secret);
+        }
+        if ask {
+            q.append_pair("ask", "1");
         }
     }
     Ok(url.into())
@@ -599,6 +888,9 @@ pub fn room_dial_terminal(status: u16) -> bool {
     matches!(status, 403 | 404 | 409 | 451)
 }
 
+/// The sentence for a participant a keeper removed (R97, docs/100 D13).
+pub const ROOM_REMOVED_MESSAGE: &str = "You were removed from the call.";
+
 /// The sentence for a room ending (RoomEvent.RoomEnding reason).
 pub fn room_end_message(reason: Option<u8>) -> String {
     match reason {
@@ -617,6 +909,7 @@ pub fn detach_message(reason: u8) -> String {
         wire::ROOM_DETACH_REASON_CREATOR => "the room's creator detached this broadcast".into(),
         wire::ROOM_DETACH_REASON_EXPIRED => "the broadcast expired".into(),
         wire::ROOM_DETACH_REASON_ROOM_END => "the room ended".into(),
+        wire::ROOM_DETACH_REASON_REMOVED => "removed from the call".into(),
         other => format!("detached (reason {other})"),
     }
 }
@@ -631,6 +924,7 @@ pub fn reject_message(reason: u8) -> String {
         wire::ROOM_REJECT_ALREADY_ATTACHED => "this broadcast is already in another room".into(),
         wire::ROOM_REJECT_UNSUPPORTED => "the relay does not support this command".into(),
         wire::ROOM_REJECT_UNAVAILABLE => "the relay's room store is unavailable".into(),
+        wire::ROOM_REJECT_GONE => "already answered, or they have left".into(),
         other => format!("rejected (reason {other})"),
     }
 }
@@ -718,9 +1012,14 @@ pub(crate) struct RoomCtx {
     pub events: mpsc::UnboundedSender<EngineEvent>,
     pub stop: watch::Receiver<bool>,
     pub requests: mpsc::UnboundedReceiver<RoomRequest>,
-    /// Hellos with the camera bit that died, with no close code, before a
-    /// RoomState (docs/93 D3 b: the second one drops the bit).
-    pub camera_refusals: u8,
+    /// Hellos with a refusable capability bit (camera, R97's ask) that
+    /// died, with no close code, before a RoomState (docs/93 D3 b: the
+    /// second one drops the newest bit).
+    pub cap_refusals: u8,
+    /// R97 (docs/100 D21): where a desktop companion's terminal share end
+    /// goes, so the publish session ends the broadcast too. `None` for a
+    /// session with no broadcast of its own to end.
+    pub share_ended: Option<mpsc::UnboundedSender<ShareEndReason>>,
 }
 
 enum Serve {
@@ -732,7 +1031,11 @@ enum Serve {
     Lost,
     /// R94 (docs/93 D3 b): the relay refused the hello's camera bit before
     /// any RoomState; the bit is dropped and the room dialed again at once.
+    /// R97 (docs/100 D11): the same for the ask bit.
     Refused,
+    /// R97 (docs/100 D21): a desktop companion's share ended for good
+    /// (RoomEventShareEnded, close 4022). Never reconnected.
+    ShareEnded(ShareEndReason),
 }
 
 /// Runs one room session to completion: the first dial (a mint waits for
@@ -742,10 +1045,11 @@ pub(crate) async fn run_room(mut ctx: RoomCtx) {
     let minted = ctx.cfg.code.is_empty();
     let call = minted && ctx.cfg.mint_call;
     let url = if call {
-        room_new_call_url(
+        room_new_call_url_with(
             &ctx.cfg.relay_url,
             &ctx.cfg.create_secret,
             &ctx.cfg.publish_secret,
+            ctx.cfg.mint_ask,
         )
     } else if minted {
         let Some(id) = wait_identity(&mut ctx).await else {
@@ -786,11 +1090,19 @@ pub(crate) async fn run_room(mut ctx: RoomCtx) {
     loop {
         match serve_room(&mut ctx, conn.clone()).await {
             Serve::Stopped | Serve::Done => return,
+            Serve::ShareEnded(reason) => {
+                let _ = ctx.events.send(EngineEvent::RoomShareEnded { reason });
+                if let Some(tx) = &ctx.share_ended {
+                    let _ = tx.send(reason);
+                }
+                return;
+            }
             Serve::Lost => {}
             Serve::Refused => {
                 // docs/93 D3 b: a relay older than R89 refused the camera
-                // bit. Dial again at once without it (a mint's room exists
-                // now, so the redial is a join).
+                // bit (or, R97, one older than R97 the ask bit). Dial again
+                // at once without it (a mint's room exists now, so the
+                // redial is a join).
                 // A failed redial falls through to the reconnect ladder.
                 if let Ok(next) = ctx
                     .dialer
@@ -871,7 +1183,8 @@ pub async fn watch_room_with_identity(
         events,
         stop,
         requests,
-        camera_refusals: 0,
+        cap_refusals: 0,
+        share_ended: None,
     })
     .await;
 }
@@ -915,6 +1228,9 @@ struct Local {
     /// The name this connection's hello carried. A rename served before
     /// the first snapshot is owed to the relay once joined.
     hello_nickname: String,
+    /// R97 (docs/100 D13): a keeper removed this participant; whatever the
+    /// session's close says, it does not reconnect.
+    removed: bool,
 }
 
 async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
@@ -958,6 +1274,7 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
         leaving: false,
         ending_reason: None,
         hello_nickname: ctx.cfg.nickname.clone(),
+        removed: false,
     };
     let leave_timer = tokio::time::sleep(Duration::from_secs(3600));
     tokio::pin!(leave_timer);
@@ -1083,22 +1400,39 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
     }
 
     let Serve::Lost = end else { return end };
+    if local.removed {
+        // R97 (docs/100 D13): the Removed record came first; however the
+        // session then died, the link alone does not bring them back.
+        let _ = ctx.events.send(EngineEvent::RoomEnded {
+            reason: ROOM_REMOVED_MESSAGE.into(),
+        });
+        return Serve::Done;
+    }
     let close = conn.closed().await;
-    let hello_had_camera = ctx.cfg.want_caps & wire::ROOM_CAP_CAMERA != 0;
-    if hello_had_camera && !local.joined {
+    let refusable = ctx.cfg.want_caps & (wire::ROOM_CAP_CAMERA | wire::ROOM_CAP_ASK);
+    if refusable != 0 && !local.joined {
         // A relay older than R89 refuses the camera bit before any
-        // RoomState: with a 400, or by dropping the session. Every other
-        // code (4007, the post-upgrade 404) means what it always means.
+        // RoomState, and one older than R97 the ask bit: with a 400, or by
+        // dropping the session. Every other code (4007, the post-upgrade
+        // 404) means what it always means. The newest bit goes first, so a
+        // relay that knows cameras but not Ask to join keeps its cameras.
+        let newest = if refusable & wire::ROOM_CAP_ASK != 0 {
+            wire::ROOM_CAP_ASK
+        } else {
+            wire::ROOM_CAP_CAMERA
+        };
         match close {
             SessionClose::Code(400) => {
-                ctx.cfg.want_caps &= !wire::ROOM_CAP_CAMERA;
+                ctx.cfg.want_caps &= !newest;
+                ctx.cap_refusals = 0;
                 return Serve::Refused;
             }
             SessionClose::Code(_) => {}
             _ => {
-                ctx.camera_refusals += 1;
-                if ctx.camera_refusals >= 2 {
-                    ctx.cfg.want_caps &= !wire::ROOM_CAP_CAMERA;
+                ctx.cap_refusals += 1;
+                if ctx.cap_refusals >= 2 {
+                    ctx.cfg.want_caps &= !newest;
+                    ctx.cap_refusals = 0;
                     return Serve::Refused;
                 }
                 return Serve::Lost;
@@ -1106,6 +1440,18 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
         }
     }
     match close {
+        // R97 (docs/100 D13): removed by a keeper; terminal.
+        SessionClose::Code(wire::CLOSE_CODE_ROOM_REMOVED) => {
+            let _ = ctx.events.send(EngineEvent::RoomEnded {
+                reason: ROOM_REMOVED_MESSAGE.into(),
+            });
+            Serve::Done
+        }
+        // R97 (docs/100 D21): a companion's share ended without the record
+        // reaching us first; terminal.
+        SessionClose::Code(wire::CLOSE_CODE_ROOM_SHARE_ENDED) => {
+            Serve::ShareEnded(ShareEndReason::Unknown)
+        }
         SessionClose::Code(wire::CLOSE_CODE_ROOM_ENDED) => {
             let _ = ctx.events.send(EngineEvent::RoomEnded {
                 reason: room_end_message(local.ending_reason),
@@ -1153,6 +1499,27 @@ async fn write_call_request(conn: &dyn RoomConn, req: RoomRequest) -> Result<(),
             broadcast_id: broadcast_id.clone(),
             resume_token,
             camera_nonce: nonce,
+            ..wire::RoomCommand::default()
+        }),
+        // R97 (docs/100 D12).
+        RoomRequest::Admit(knock_id) => command_record(&wire::RoomCommand {
+            kind: wire::ROOM_COMMAND_ADMIT,
+            knock_id: *knock_id,
+            ..wire::RoomCommand::default()
+        }),
+        RoomRequest::Decline(knock_id) => command_record(&wire::RoomCommand {
+            kind: wire::ROOM_COMMAND_DECLINE,
+            knock_id: *knock_id,
+            ..wire::RoomCommand::default()
+        }),
+        RoomRequest::SetAskToJoin(on) => command_record(&wire::RoomCommand {
+            kind: wire::ROOM_COMMAND_SET_ASK_TO_JOIN,
+            ask_flags: if *on { wire::ROOM_ASK_FLAG_ON } else { 0 },
+            ..wire::RoomCommand::default()
+        }),
+        RoomRequest::RemoveParticipant(id) => command_record(&wire::RoomCommand {
+            kind: wire::ROOM_COMMAND_REMOVE,
+            participant_id: *id,
             ..wire::RoomCommand::default()
         }),
         _ => return Ok(()),
@@ -1223,7 +1590,9 @@ async fn set_nickname(
     nickname: String,
 ) -> Result<(), ()> {
     ctx.cfg.nickname = nickname;
-    if !local.joined {
+    // R97 (docs/100 D20): a companion's name and label are its owner's;
+    // the relay refuses SetNickname from one.
+    if !local.joined || ctx.cfg.is_companion() {
         // Sent on the join (handle_record), and by every later hello.
         return Ok(());
     }
@@ -1275,12 +1644,15 @@ async fn handle_record(
             let prev = std::mem::take(&mut local.summary);
             local.summary = RoomSummary::from_state(&s);
             local.summary.keep_call(&prev);
+            // R97: a companion the relay confirmed (it sent a key) stays one
+            // across snapshots and reconnects.
+            local.summary.companion = !ctx.cfg.companion_key_hex.is_empty();
             // The relay answered a hello with the camera bit: it knows it.
-            ctx.camera_refusals = 0;
+            ctx.cap_refusals = 0;
             local.last_seq = Some(s.seq);
             let joining = !local.joined;
             local.joined = true;
-            if joining && ctx.cfg.nickname != local.hello_nickname {
+            if joining && ctx.cfg.nickname != local.hello_nickname && !ctx.cfg.is_companion() {
                 // Renamed between the hello and this snapshot: the hello
                 // said the old name.
                 write_set_nickname(ctx, conn).await?;
@@ -1335,7 +1707,7 @@ async fn handle_record(
 }
 
 fn handle_event(
-    ctx: &RoomCtx,
+    ctx: &mut RoomCtx,
     local: &mut Local,
     ev: &wire::RoomEvent<'_>,
 ) -> Result<Option<Serve>, ()> {
@@ -1478,6 +1850,82 @@ fn handle_event(
                     ticket: ev.camera_view_ticket.to_vec(),
                 }));
             return Ok(None);
+        }
+        // R97 (docs/100 D20): the desktop companion's key, right after its
+        // RoomState. Kept in memory for the redials; the single-use ticket
+        // is spent and never presented again. Only a companion keeps one.
+        wire::ROOM_EVENT_COMPANION_KEY if ctx.cfg.is_companion() => {
+            ctx.cfg.companion_key_hex = hex_encode(ev.companion_key);
+            ctx.cfg.share_ticket = None;
+            if local.summary.companion {
+                return Ok(None);
+            }
+            local.summary.companion = true;
+        }
+        // R97 (docs/100 D21): the companion's share is over; 4022 follows.
+        // Terminal from here, however the session then ends.
+        wire::ROOM_EVENT_SHARE_ENDED if ctx.cfg.is_companion() => {
+            return Ok(Some(Serve::ShareEnded(ShareEndReason::from_wire(
+                ev.reason,
+            ))));
+        }
+        // R97 (docs/100 D13): removed by a keeper; 4021 follows. Any session
+        // can be removed, whatever it asked for.
+        wire::ROOM_EVENT_REMOVED => {
+            local.removed = true;
+            let _ = ctx.events.send(EngineEvent::RoomAsk(RoomAskEvent::Removed));
+            return Ok(None);
+        }
+        // R97 (docs/100 §5.5): a pass, kept for this session's own redials
+        // whatever it asked for, and handed to a shell that asked for
+        // ROOM_CAP_ASK to keep as the room grant.
+        wire::ROOM_EVENT_PASS => {
+            ctx.cfg.pass_hex = hex_encode(ev.pass);
+            if ctx.cfg.want_caps & wire::ROOM_CAP_ASK != 0 {
+                let _ = ctx
+                    .events
+                    .send(EngineEvent::RoomAsk(RoomAskEvent::Pass(ev.pass.to_vec())));
+            }
+            return Ok(None);
+        }
+        // R97 (docs/100 D10): the rest of Ask to join goes only to sessions
+        // that asked for ROOM_CAP_ASK; any other skips it, as before.
+        wire::ROOM_EVENT_KNOCK_QUEUE
+        | wire::ROOM_EVENT_KNOCK_ANSWERED
+        | wire::ROOM_EVENT_ASK_TO_JOIN
+            if ctx.cfg.want_caps & wire::ROOM_CAP_ASK == 0 =>
+        {
+            return Ok(None);
+        }
+        wire::ROOM_EVENT_KNOCK_QUEUE => {
+            local.summary.knocks = ev
+                .knocks
+                .iter()
+                .map(|k| RoomKnocker {
+                    knock_id: k.knock_id,
+                    nickname: k.nickname.to_owned(),
+                    waited_secs: k.waited,
+                    asked_before: k.flags & wire::ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE != 0,
+                })
+                .collect();
+        }
+        wire::ROOM_EVENT_KNOCK_ANSWERED => {
+            // The queue that follows drops the entry; until it does, the
+            // answered knock is not drawn as waiting.
+            local.summary.knocks.retain(|k| k.knock_id != ev.knock_id);
+            if let Some(outcome) = KnockAnswer::from_wire(ev.knock_outcome) {
+                let _ = ctx
+                    .events
+                    .send(EngineEvent::RoomAsk(RoomAskEvent::Answered {
+                        knock_id: ev.knock_id,
+                        outcome,
+                        by: ev.knock_by,
+                    }));
+            }
+        }
+        wire::ROOM_EVENT_ASK_TO_JOIN => {
+            local.summary.ask_to_join = ev.ask_flags & wire::ROOM_ASK_FLAG_ON != 0;
+            local.summary.keeper = ev.ask_flags & wire::ROOM_ASK_FLAG_KEEPER != 0;
         }
         _ => return Ok(None),
     }
@@ -1733,6 +2181,10 @@ mod tests {
                 label: Box::leak(c.label.to_owned().into_boxed_str()),
                 nickname: Box::leak(c.nickname.to_owned().into_boxed_str()),
                 camera_nonce: Box::leak(c.camera_nonce.to_vec().into_boxed_slice()),
+                knock_id: c.knock_id,
+                ask_flags: c.ask_flags,
+                participant_id: c.participant_id,
+                claim_key: Box::leak(c.claim_key.to_vec().into_boxed_slice()),
             }
         }
         /// Kills the session with the given cause.
@@ -1817,7 +2269,8 @@ mod tests {
                 events: events_tx,
                 stop: stop_rx,
                 requests: requests_rx,
-                camera_refusals: 0,
+                cap_refusals: 0,
+                share_ended: None,
             }));
             Harness {
                 identity,
@@ -3646,5 +4099,615 @@ mod tests {
             message: "x".into(),
         };
         assert!(room_dial_message(&e).contains("another room"));
+    }
+
+    // --- R97 Ask to join and the desktop companion (docs/100) -------------
+
+    const TICKET_HEX: &str = "0a0b0c0d0e0f";
+    const KEY: [u8; wire::COMPANION_KEY_SIZE] = [0x4b; wire::COMPANION_KEY_SIZE];
+
+    fn companion_cfg() -> RoomConfig {
+        RoomConfig {
+            share_ticket: crate::link::ShareTicket::parse(TICKET_HEX),
+            ..join_cfg()
+        }
+    }
+
+    /// The companion's RoomState: `your_id` is its owner's (4).
+    fn owner_state(seq: u32) -> wire::RoomState<'static> {
+        wire::RoomState {
+            your_id: 4,
+            caps: wire::ROOM_CAP_CAMERA,
+            ..snapshot(seq, vec![])
+        }
+    }
+
+    fn companion_key_event(seq: u32) -> wire::RoomEvent<'static> {
+        wire::RoomEvent {
+            seq,
+            kind: wire::ROOM_EVENT_COMPANION_KEY,
+            companion_key: &KEY,
+            ..wire::RoomEvent::default()
+        }
+    }
+
+    /// AJ12: with `share=` the URL carries the ticket and no other grant,
+    /// and after the relay's key a 4002 redials on `?companion=` (the ticket
+    /// is single use and never presented again). The summary says the
+    /// session is a companion of participant 4, and a rename sends nothing.
+    #[tokio::test]
+    async fn a_companion_joins_on_its_ticket_and_redials_on_its_key() {
+        let (first, mut relay) = scripted();
+        let (second, mut relay2) = scripted();
+        let mut h = Harness::start(companion_cfg(), vec![Ok(first), Ok(second)]);
+        assert!(wire::parse_room_hello(&relay.next().await).is_ok());
+        assert_eq!(
+            h.dialer.urls.lock().unwrap()[0],
+            format!("https://relay.example:4433/room/lan-party?share={TICKET_HEX}")
+        );
+        relay.send_state(&owner_state(1));
+        let s = next_summary(&mut h).await;
+        assert_eq!((s.your_id, s.companion), (4, false));
+        relay.send_event(&companion_key_event(1));
+        let s = next_summary(&mut h).await;
+        assert!(s.companion);
+        h.set_identity(0);
+        assert_eq!(relay.next_command().await.kind, wire::ROOM_COMMAND_ATTACH);
+        h.requests
+            .send(RoomRequest::SetNickname("Aino's PC".into()))
+            .unwrap();
+
+        relay.close(SessionClose::Code(wire::CLOSE_CODE_SERVER_DRAINING));
+        assert!(wire::parse_room_hello(&relay2.next().await).is_ok());
+        assert_eq!(
+            h.dialer.urls.lock().unwrap()[1],
+            format!(
+                "https://relay.example:4433/room/lan-party?companion={}",
+                hex_encode(&KEY)
+            )
+        );
+        relay2.send_state(&owner_state(5));
+        loop {
+            match h.event().await {
+                EngineEvent::RoomState(s) => {
+                    assert!(s.companion, "a confirmed companion stays one");
+                    break;
+                }
+                EngineEvent::RoomReconnecting { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        // The attach again, and no SetNickname at any point.
+        assert_eq!(relay2.next_command().await.kind, wire::ROOM_COMMAND_ATTACH);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), relay2.from_client.recv())
+                .await
+                .is_err()
+        );
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    /// AJ12 (docs/100 D21): ShareEnded is terminal. The shell hears the
+    /// reason, the publish session is told to end the broadcast, and the
+    /// room is not dialed again.
+    #[tokio::test]
+    async fn a_share_ended_record_ends_the_companion_without_a_redial() {
+        // The harness's ctx has no share_ended: the session is driven by
+        // hand, as the publish session drives it.
+        let (tx, mut ended) = mpsc::unbounded_channel();
+        let (conn, mut relay2) = scripted();
+        let dialer = Arc::new(FakeDialer {
+            conns: Mutex::new(VecDeque::from([Ok(conn)])),
+            urls: Mutex::new(Vec::new()),
+        });
+        let (events_tx, mut events) = mpsc::unbounded_channel();
+        let (_stop, stop_rx) = watch::channel(false);
+        let (_req, requests) = mpsc::unbounded_channel();
+        let (_id, identity) = watch::channel(None);
+        let task = tokio::spawn(run_room(RoomCtx {
+            cfg: companion_cfg(),
+            dialer: dialer.clone(),
+            identity,
+            events: events_tx,
+            stop: stop_rx,
+            requests,
+            cap_refusals: 0,
+            share_ended: Some(tx),
+        }));
+        relay2.next().await;
+        relay2.send_state(&owner_state(1));
+        relay2.send_event(&companion_key_event(1));
+        relay2.send_event(&wire::RoomEvent {
+            seq: 1,
+            kind: wire::ROOM_EVENT_SHARE_ENDED,
+            reason: wire::ROOM_SHARE_ENDED_BROWSER,
+            ..wire::RoomEvent::default()
+        });
+        relay2.close(SessionClose::Code(wire::CLOSE_CODE_ROOM_SHARE_ENDED));
+        let got = loop {
+            match tokio::time::timeout(Duration::from_secs(5), events.recv()).await {
+                Ok(Some(EngineEvent::RoomState(_))) => {}
+                Ok(Some(e)) => break e,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            got,
+            EngineEvent::RoomShareEnded {
+                reason: ShareEndReason::SharedFromBrowser
+            }
+        );
+        assert_eq!(ended.recv().await, Some(ShareEndReason::SharedFromBrowser));
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the session ends")
+            .unwrap();
+        assert_eq!(dialer.urls.lock().unwrap().len(), 1, "no redial");
+    }
+
+    /// A 4022 whose record never arrived is terminal too.
+    #[tokio::test]
+    async fn a_4022_alone_ends_the_companion() {
+        let (conn, mut relay) = scripted();
+        let mut h = Harness::start(companion_cfg(), vec![Ok(conn)]);
+        relay.next().await;
+        relay.send_state(&owner_state(1));
+        next_summary(&mut h).await;
+        relay.close(SessionClose::Code(wire::CLOSE_CODE_ROOM_SHARE_ENDED));
+        assert_eq!(
+            h.event_not_state().await,
+            EngineEvent::RoomShareEnded {
+                reason: ShareEndReason::Unknown
+            }
+        );
+        tokio::time::timeout(Duration::from_secs(5), h.task)
+            .await
+            .expect("the session ends")
+            .unwrap();
+        assert_eq!(h.dialer.urls.lock().unwrap().len(), 1);
+    }
+
+    /// Without `share=` nothing changes: the join URL, and a 4022 or a
+    /// ShareEnded record from a confused relay means nothing to a
+    /// participant.
+    #[tokio::test]
+    async fn without_a_ticket_the_session_is_a_participant_as_before() {
+        let cfg = join_cfg();
+        assert!(!cfg.is_companion());
+        assert_eq!(
+            join_url(&cfg).unwrap(),
+            room_url(&cfg.relay_url, &cfg.code, &cfg.attach_secret, "").unwrap()
+        );
+        let (conn, mut relay) = scripted();
+        let mut h = Harness::start(cfg, vec![Ok(conn)]);
+        relay.next().await;
+        relay.send_state(&snapshot(1, vec![]));
+        let s = next_summary(&mut h).await;
+        assert!(!s.companion);
+        relay.send_event(&companion_key_event(1));
+        relay.send_event(&wire::RoomEvent {
+            seq: 1,
+            kind: wire::ROOM_EVENT_SHARE_ENDED,
+            reason: wire::ROOM_SHARE_ENDED_STOPPED,
+            ..wire::RoomEvent::default()
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), h.events.recv())
+                .await
+                .is_err(),
+            "skipped"
+        );
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    #[test]
+    fn an_ask_call_mint_says_ask() {
+        assert_eq!(
+            room_new_call_url_with("https://r.example", "", "", true).unwrap(),
+            "https://r.example/room/new?call=1&ask=1"
+        );
+        assert_eq!(
+            room_new_call_url_with("https://r.example", "c", "p", false).unwrap(),
+            room_new_call_url("https://r.example", "c", "p").unwrap()
+        );
+    }
+
+    #[test]
+    fn credentials_never_reach_a_config_debug_string() {
+        let cfg = RoomConfig {
+            attach_secret: "att-secret".into(),
+            create_secret: "cre-secret".into(),
+            creator_token_hex: "c0ffee".into(),
+            publish_secret: "pub-secret".into(),
+            companion_key_hex: hex_encode(&KEY),
+            pass_hex: "deadbeefdeadbeef".into(),
+            ..companion_cfg()
+        };
+        let d = format!("{cfg:?}");
+        for secret in [
+            "att-secret",
+            "cre-secret",
+            "c0ffee",
+            "pub-secret",
+            TICKET_HEX,
+            &hex_encode(&KEY),
+            "deadbeef",
+        ] {
+            assert!(!d.contains(secret), "{secret} in {d}");
+        }
+        let ev = RoomAskEvent::Pass(vec![0xde; 16]);
+        assert!(!format!("{ev:?}").contains("222"));
+        assert!(
+            companion_room_url("https://r.example", "abc", "", "").is_err(),
+            "a companion URL needs a ticket or a key"
+        );
+        assert_eq!(
+            room_url_with_pass("https://r.example", "abc", "", "", "00ff").unwrap(),
+            "https://r.example/room/abc?pass=00ff"
+        );
+    }
+
+    fn ask_cfg() -> RoomConfig {
+        RoomConfig {
+            want_caps: wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA | wire::ROOM_CAP_ASK,
+            ..join_cfg()
+        }
+    }
+
+    fn ask_state(seq: u32) -> wire::RoomState<'static> {
+        wire::RoomState {
+            caps: wire::ROOM_CAP_CAMERA | wire::ROOM_CAP_ASK,
+            ..snapshot(seq, vec![])
+        }
+    }
+
+    /// AJ8 (docs/100 §5.4): a client that asks for ROOM_CAP_ASK keeps the
+    /// setting (kept across a snapshot), the waiting list (cleared by one),
+    /// hears answers, keeps its pass for its own redials, and is told of
+    /// its removal, which ends the session without a redial.
+    #[tokio::test]
+    async fn an_ask_client_keeps_the_queue_the_setting_and_its_pass() {
+        let (first, mut relay) = scripted();
+        let (second, mut relay2) = scripted();
+        let mut h = Harness::start(ask_cfg(), vec![Ok(first), Ok(second)]);
+        let hello = relay.next().await;
+        let hello = wire::parse_room_hello(&hello).unwrap();
+        assert_ne!(hello.want_caps & wire::ROOM_CAP_ASK, 0);
+        relay.send_state(&ask_state(3));
+        next_summary(&mut h).await;
+        relay.send_event(&wire::RoomEvent {
+            seq: 3,
+            kind: wire::ROOM_EVENT_ASK_TO_JOIN,
+            ask_flags: wire::ROOM_ASK_FLAG_ON | wire::ROOM_ASK_FLAG_KEEPER,
+            ..wire::RoomEvent::default()
+        });
+        let s = next_summary(&mut h).await;
+        assert!(s.ask_to_join && s.keeper);
+        relay.send_event(&wire::RoomEvent {
+            seq: 3,
+            kind: wire::ROOM_EVENT_KNOCK_QUEUE,
+            knocks: vec![
+                wire::RoomKnockEntry {
+                    knock_id: 2,
+                    flags: wire::ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE,
+                    waited: 40,
+                    nickname: "Mikko",
+                },
+                wire::RoomKnockEntry {
+                    knock_id: 5,
+                    flags: 0,
+                    waited: 3,
+                    nickname: "Sanna",
+                },
+            ],
+            ..wire::RoomEvent::default()
+        });
+        let s = next_summary(&mut h).await;
+        assert_eq!(
+            s.knocks,
+            vec![
+                RoomKnocker {
+                    knock_id: 2,
+                    nickname: "Mikko".into(),
+                    waited_secs: 40,
+                    asked_before: true,
+                },
+                RoomKnocker {
+                    knock_id: 5,
+                    nickname: "Sanna".into(),
+                    waited_secs: 3,
+                    asked_before: false,
+                },
+            ]
+        );
+        relay.send_event(&wire::RoomEvent {
+            seq: 3,
+            kind: wire::ROOM_EVENT_KNOCK_ANSWERED,
+            knock_id: 2,
+            knock_outcome: wire::ROOM_KNOCK_OUTCOME_LET_IN,
+            knock_by: 9,
+            ..wire::RoomEvent::default()
+        });
+        assert_eq!(
+            h.event().await,
+            EngineEvent::RoomAsk(RoomAskEvent::Answered {
+                knock_id: 2,
+                outcome: KnockAnswer::LetIn,
+                by: 9,
+            })
+        );
+        let s = next_summary(&mut h).await;
+        assert_eq!(s.knocks.len(), 1, "the answered knock is not drawn");
+        relay.send_event(&wire::RoomEvent {
+            seq: 3,
+            kind: wire::ROOM_EVENT_PASS,
+            pass: &[0x77; wire::ROOM_PASS_SIZE],
+            ..wire::RoomEvent::default()
+        });
+        assert_eq!(
+            h.event().await,
+            EngineEvent::RoomAsk(RoomAskEvent::Pass(vec![0x77; wire::ROOM_PASS_SIZE]))
+        );
+        // A snapshot clears the queue and keeps the setting.
+        relay.send_state(&ask_state(4));
+        let s = next_summary(&mut h).await;
+        assert!(s.knocks.is_empty() && s.ask_to_join && s.keeper);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), relay.from_client.recv())
+                .await
+                .is_err(),
+            "out-of-sequence events never resync"
+        );
+
+        // The redial presents the pass.
+        relay.close(SessionClose::Code(wire::CLOSE_CODE_SERVER_DRAINING));
+        relay2.next().await;
+        assert_eq!(
+            h.dialer.urls.lock().unwrap()[1],
+            format!(
+                "https://relay.example:4433/room/lan-party?attach=k3y&pass={}",
+                hex_encode(&[0x77; wire::ROOM_PASS_SIZE])
+            )
+        );
+        relay2.send_state(&ask_state(9));
+        relay2.send_event(&wire::RoomEvent {
+            seq: 9,
+            kind: wire::ROOM_EVENT_REMOVED,
+            ..wire::RoomEvent::default()
+        });
+        assert_eq!(
+            h.event_not_state().await,
+            EngineEvent::RoomReconnecting { attempt: 1 }
+        );
+        assert_eq!(
+            h.event_not_state().await,
+            EngineEvent::RoomAsk(RoomAskEvent::Removed)
+        );
+        relay2.close(SessionClose::Code(wire::CLOSE_CODE_ROOM_REMOVED));
+        assert_eq!(
+            h.event_not_state().await,
+            EngineEvent::RoomEnded {
+                reason: ROOM_REMOVED_MESSAGE.into()
+            }
+        );
+        tokio::time::timeout(Duration::from_secs(5), h.task)
+            .await
+            .expect("ends")
+            .unwrap();
+        assert_eq!(h.dialer.urls.lock().unwrap().len(), 2, "no redial");
+    }
+
+    /// AJ8 (docs/100 D12): the four commands, and a late answer's Gone as a
+    /// call rejection the iOS layer can drop quietly.
+    #[tokio::test]
+    async fn ask_requests_write_their_commands() {
+        let (conn, mut relay) = scripted();
+        let mut h = Harness::start(ask_cfg(), vec![Ok(conn)]);
+        relay.next().await;
+        relay.send_state(&ask_state(1));
+        next_summary(&mut h).await;
+        h.requests.send(RoomRequest::Admit(0)).unwrap();
+        let c = relay.next_command().await;
+        assert_eq!((c.kind, c.knock_id), (wire::ROOM_COMMAND_ADMIT, 0));
+        h.requests.send(RoomRequest::Decline(7)).unwrap();
+        let c = relay.next_command().await;
+        assert_eq!((c.kind, c.knock_id), (wire::ROOM_COMMAND_DECLINE, 7));
+        h.requests.send(RoomRequest::SetAskToJoin(true)).unwrap();
+        let c = relay.next_command().await;
+        assert_eq!(
+            (c.kind, c.ask_flags),
+            (wire::ROOM_COMMAND_SET_ASK_TO_JOIN, wire::ROOM_ASK_FLAG_ON)
+        );
+        h.requests.send(RoomRequest::SetAskToJoin(false)).unwrap();
+        assert_eq!(relay.next_command().await.ask_flags, 0);
+        h.requests.send(RoomRequest::RemoveParticipant(3)).unwrap();
+        let c = relay.next_command().await;
+        assert_eq!((c.kind, c.participant_id), (wire::ROOM_COMMAND_REMOVE, 3));
+        // Decline 0 is not a command the wire builds: dropped, the session
+        // stays.
+        h.requests.send(RoomRequest::Decline(0)).unwrap();
+        relay.send_event(&wire::RoomEvent {
+            seq: 1,
+            kind: wire::ROOM_EVENT_COMMAND_REJECTED,
+            command: wire::ROOM_COMMAND_ADMIT,
+            reason: wire::ROOM_REJECT_GONE,
+            ..wire::RoomEvent::default()
+        });
+        assert_eq!(
+            h.event().await,
+            EngineEvent::RoomCall(RoomCallEvent::Rejected {
+                command: wire::ROOM_COMMAND_ADMIT,
+                reason: wire::ROOM_REJECT_GONE,
+                message: String::new(),
+            })
+        );
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    /// AJ8 (docs/100 D11): a relay older than R97 refuses the ask bit with
+    /// 400; it goes first, and the camera bit stays. A relay older than R89
+    /// then refuses the camera bit too.
+    #[tokio::test]
+    async fn a_hello_refused_for_its_ask_bit_drops_it_before_the_camera_bit() {
+        let (a, mut r1) = scripted();
+        let (b, mut r2) = scripted();
+        let (c, mut r3) = scripted();
+        let mut h = Harness::start(ask_cfg(), vec![Ok(a), Ok(b), Ok(c)]);
+        let caps = |m: Vec<u8>| wire::parse_room_hello(&m).unwrap().want_caps;
+        assert_eq!(
+            caps(r1.next().await),
+            wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA | wire::ROOM_CAP_ASK
+        );
+        r1.close(SessionClose::Code(400));
+        assert_eq!(
+            caps(r2.next().await),
+            wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA
+        );
+        r2.close(SessionClose::Code(400));
+        assert_eq!(caps(r3.next().await), wire::ROOM_CAP_VOICE);
+        r3.send_state(&snapshot(1, vec![]));
+        next_summary(&mut h).await;
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    /// A session that did not ask for ROOM_CAP_ASK (the desktop
+    /// broadcasters) skips the ask events: no summary change, no resync.
+    #[tokio::test]
+    async fn a_session_without_the_ask_bit_skips_the_ask_events() {
+        let (conn, mut relay) = scripted();
+        let mut h = Harness::start(join_cfg(), vec![Ok(conn)]);
+        assert_eq!(
+            wire::parse_room_hello(&relay.next().await)
+                .unwrap()
+                .want_caps,
+            0
+        );
+        relay.send_state(&snapshot(1, vec![]));
+        next_summary(&mut h).await;
+        for ev in [
+            wire::RoomEvent {
+                seq: 1,
+                kind: wire::ROOM_EVENT_ASK_TO_JOIN,
+                ask_flags: wire::ROOM_ASK_FLAG_ON,
+                ..wire::RoomEvent::default()
+            },
+            wire::RoomEvent {
+                seq: 1,
+                kind: wire::ROOM_EVENT_KNOCK_QUEUE,
+                knocks: vec![wire::RoomKnockEntry {
+                    knock_id: 1,
+                    flags: 0,
+                    waited: 0,
+                    nickname: "x",
+                }],
+                ..wire::RoomEvent::default()
+            },
+            wire::RoomEvent {
+                seq: 1,
+                kind: wire::ROOM_EVENT_KNOCK_ANSWERED,
+                knock_id: 1,
+                knock_outcome: wire::ROOM_KNOCK_OUTCOME_EXPIRED,
+                ..wire::RoomEvent::default()
+            },
+        ] {
+            relay.send_event(&ev);
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), h.events.recv())
+                .await
+                .is_err()
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), relay.from_client.recv())
+                .await
+                .is_err()
+        );
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    /// AJ12: no log call, in the engine or the desktop shells, takes the
+    /// share ticket, the companion key or a pass (docs/100 §5.11, D19).
+    #[test]
+    fn no_log_call_takes_a_share_ticket_a_companion_key_or_a_pass() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut dirs = vec![root.join("src")];
+        let desktop = root.join("../../../gawk-broadcast-desktop/crates");
+        if let Ok(rd) = std::fs::read_dir(&desktop) {
+            dirs.extend(rd.flatten().map(|e| e.path().join("src")));
+        }
+        let mut files = Vec::new();
+        while let Some(d) = dirs.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    files.push(p);
+                }
+            }
+        }
+        assert!(files.len() > 20, "the walk found the sources");
+        let forbidden = [
+            "share_ticket",
+            "ShareTicket",
+            "expose()",
+            "companion_key",
+            "pass_hex",
+            "RoomAskEvent::Pass",
+        ];
+        let macros = [
+            "log::",
+            "tracing::",
+            "info!(",
+            "warn!(",
+            "error!(",
+            "debug!(",
+            "trace!(",
+            "println!(",
+            "eprintln!(",
+            "print!(",
+            "eprint!(",
+        ];
+        for f in files {
+            let src = std::fs::read_to_string(&f).unwrap();
+            for m in macros {
+                for (at, _) in src.match_indices(m) {
+                    // The macro's arguments: up to its closing parenthesis.
+                    let rest = &src[at..];
+                    let Some(open) = rest.find('(') else { continue };
+                    let mut depth = 0i32;
+                    let mut end = rest.len();
+                    for (i, ch) in rest[open..].char_indices() {
+                        match ch {
+                            '(' => depth += 1,
+                            ')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    end = open + i;
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    let args = &rest[..end];
+                    for word in forbidden {
+                        assert!(
+                            !args.contains(word),
+                            "{}: a log call takes {word}: {args}",
+                            f.display()
+                        );
+                    }
+                }
+            }
+        }
     }
 }

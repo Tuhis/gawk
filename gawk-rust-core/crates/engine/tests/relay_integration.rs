@@ -186,7 +186,13 @@ struct Participant {
 impl Participant {
     async fn join(relay: &Relay, code: &str) -> Participant {
         let url = gawk_engine::room::room_url(&relay.url, code, "", "").unwrap();
-        let conn = gawk_engine::transport::dial_room(&url, gawk_engine::defaults::origin(), true)
+        Participant::dial(&url, 0, "second").await
+    }
+
+    /// Dials `url` (a join or a call mint) and says RoomHello with `caps`,
+    /// as a browser would.
+    async fn dial(url: &str, caps: u8, nickname: &str) -> Participant {
+        let conn = gawk_engine::transport::dial_room(url, gawk_engine::defaults::origin(), true)
             .await
             .expect("room join dial");
         let mut msg = Vec::new();
@@ -195,8 +201,8 @@ impl Participant {
             &gawk_wire::RoomHello {
                 protocol: gawk_wire::ROOM_PROTOCOL_VERSION,
                 client_kind: gawk_wire::ROOM_CLIENT_WEB_VIEWER,
-                want_caps: 0,
-                nickname: "second",
+                want_caps: caps,
+                nickname,
             },
         )
         .unwrap();
@@ -204,6 +210,43 @@ impl Participant {
         gawk_wire::append_room_record(&mut rec, &msg).unwrap();
         conn.write(&rec).await.unwrap();
         Participant { conn }
+    }
+
+    /// Writes one RoomCommand.
+    async fn command(&self, c: &gawk_wire::RoomCommand<'_>) {
+        let mut msg = Vec::new();
+        gawk_wire::append_room_command(&mut msg, c).unwrap();
+        let mut rec = Vec::new();
+        gawk_wire::append_room_record(&mut rec, &msg).unwrap();
+        self.conn.write(&rec).await.unwrap();
+    }
+
+    /// Skips records until a RoomState; returns (yourID, code, caps).
+    async fn state(&self, what: &str) -> (u16, String, u8) {
+        for _ in 0..40 {
+            let rec = self.next(what).await;
+            if let Ok(s) = gawk_wire::parse_room_state(&rec) {
+                return (s.your_id, s.code.to_owned(), s.caps);
+            }
+        }
+        panic!("no RoomState within 40 records ({what})");
+    }
+
+    /// Skips records until a RoomEvent `pick` maps to something.
+    async fn pick<T>(
+        &self,
+        what: &str,
+        pick: impl Fn(&gawk_wire::RoomEvent<'_>) -> Option<T>,
+    ) -> T {
+        for _ in 0..60 {
+            let rec = self.next(what).await;
+            if let Ok(ev) = gawk_wire::parse_room_event(&rec)
+                && let Some(t) = pick(&ev)
+            {
+                return t;
+            }
+        }
+        panic!("no room event matched within 60 records ({what})");
     }
 
     /// The next framed message (Version ‖ Type ‖ payload); `what` names
@@ -913,4 +956,332 @@ async fn a_switch_probes_the_offers_candidates_pinned_against_the_real_relay() {
         probe_candidates(&offer(vec![[0x5a; 32]]), origin).await,
         None
     );
+}
+
+// --- R97 Ask to join (docs/100) ---------------------------------------------
+
+/// The engine's next room-side event that `pick` accepts, skipping the rest;
+/// a room or broadcast ending fails the test unless `pick` takes it.
+async fn engine_until<T>(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<EngineEvent>,
+    what: &str,
+    mut pick: impl FnMut(&EngineEvent) -> Option<T>,
+) -> T {
+    for _ in 0..200 {
+        let ev = next_event(rx, what, 30).await;
+        if let Some(t) = pick(&ev) {
+            return t;
+        }
+        match ev {
+            EngineEvent::RoomEnded { reason } => panic!("room ended waiting for {what}: {reason}"),
+            EngineEvent::Ended { error } => panic!("ended waiting for {what}: {error:?}"),
+            _ => {}
+        }
+    }
+    panic!("no engine event matched ({what})");
+}
+
+/// AJ12 (docs/100 D18–D23): "Share from the desktop app" against the real
+/// relay. The browser (a bare seat with cameras) asks for a share ticket;
+/// the engine joins on it as the browser's companion: its RoomState names
+/// the owner, and the broadcast it attaches is the owner's, labelled with
+/// the owner's name. A rolling restart (4002 to everyone) is survived on
+/// the companion key: the owner rejoins and claims the share, and the
+/// companion re-attaches. The owner's Stop sharing (a Detach of the
+/// companion's broadcast) ends it: ShareEnded then 4022, the engine ends
+/// the broadcast, and never redials.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "builds and runs the real gawk-server (cargo test -- --ignored)"]
+async fn a_desktop_companion_shares_as_its_owner_survives_a_drain_and_ends_on_4022() {
+    let code = "aj-share";
+    let dir = std::env::temp_dir().join(format!("gawk-it-aj12-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rooms = dir.join("rooms.json");
+    std::fs::write(
+        &rooms,
+        format!(r#"[{{"code": "{code}", "displayName": "AJ12", "cameras": true}}]"#),
+    )
+    .unwrap();
+    // An explicit -resume-token-key, as a fleet runs: the share and
+    // companion keys derive from it, so the restarted relay verifies the
+    // companion key the first one sent (without it they are random per
+    // process).
+    let key = "5a".repeat(32);
+    let mut relay = Relay::start(&[
+        "-publish-secret",
+        SECRET,
+        "-resume-token-key",
+        &key,
+        "-rooms",
+        "-room-cameras",
+        "-rooms-file",
+        rooms.to_str().unwrap(),
+    ]);
+    let join = gawk_engine::room::room_url(&relay.url, code, "", "").unwrap();
+    let owner = Participant::dial(&join, gawk_wire::ROOM_CAP_CAMERA, "Aino").await;
+    let (owner_id, _, _) = owner.state("the owner's RoomState").await;
+    owner
+        .command(&gawk_wire::RoomCommand {
+            kind: gawk_wire::ROOM_COMMAND_SHARE_HANDOFF,
+            ..gawk_wire::RoomCommand::default()
+        })
+        .await;
+    let (ticket, claim) = owner
+        .pick("the share handoff", |ev| {
+            (ev.kind == gawk_wire::ROOM_EVENT_SHARE_HANDOFF)
+                .then(|| (ev.share_ticket.to_vec(), ev.share_claim_key.to_vec()))
+        })
+        .await;
+
+    // The link the browser would open, read the way the shell reads it.
+    let link = gawk_engine::link::parse(&format!(
+        "gawk://broadcast?room={code}&nick=Aino&share={}",
+        gawk_engine::room::hex_encode(&ticket)
+    ))
+    .unwrap();
+    let gawk_engine::link::Link::Broadcast { share, .. } = link.link else {
+        panic!("a broadcast link");
+    };
+    let mut cfg = config(&relay, "", "");
+    cfg.room_code = code.into();
+    cfg.room_share_ticket = share;
+    cfg.nickname = "Desktop".into();
+    let (session, mut rx) = Session::start(cfg, Arc::new(MonotonicClock::new()))
+        .await
+        .unwrap();
+    let (id, _) = collect_identity(&mut rx).await;
+    let s = engine_until(&mut rx, "the companion's confirmed state", |ev| match ev {
+        EngineEvent::RoomState(s) if s.companion => Some(s.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(s.your_id, owner_id, "a companion's yourID is its owner's");
+    assert!(
+        s.people.iter().all(|p| p.nickname != "Desktop"),
+        "a companion is in no roster: {s:?}"
+    );
+    let label = owner
+        .pick("the companion's attachment", |ev| {
+            (ev.kind == gawk_wire::ROOM_EVENT_ATTACHMENT_ADDED && ev.attachment.broadcast_id == id)
+                .then(|| ev.attachment.label.to_owned())
+        })
+        .await;
+    assert_eq!(label, "Aino", "labelled with the owner's name");
+    let owners = owner
+        .pick("the stream owner", |ev| {
+            (ev.kind == gawk_wire::ROOM_EVENT_CAMERA_ROSTER_UPDATED
+                && ev.stream_owners.iter().any(|o| o.broadcast_id == id))
+            .then(|| ev.stream_owners.clone())
+        })
+        .await;
+    assert!(
+        owners
+            .iter()
+            .any(|o| o.broadcast_id == id && o.participant_id == owner_id),
+        "the stream is the owner's: {owners:?}"
+    );
+
+    // A rolling restart: 4002 to every session. The owner's browser
+    // rejoins and claims the share; the companion comes back on its key.
+    relay.drain_and_stop();
+    let relay = relay.restart();
+    let owner = Participant::dial(&join, gawk_wire::ROOM_CAP_CAMERA, "Aino").await;
+    let (owner_id, _, _) = owner.state("the owner's state after the restart").await;
+    owner
+        .command(&gawk_wire::RoomCommand {
+            kind: gawk_wire::ROOM_COMMAND_CLAIM_SHARE,
+            claim_key: &claim,
+            ..gawk_wire::RoomCommand::default()
+        })
+        .await;
+    let mut reconnected = false;
+    engine_until(&mut rx, "the companion back as the owner", |ev| match ev {
+        EngineEvent::RoomReconnecting { .. } => {
+            reconnected = true;
+            None
+        }
+        EngineEvent::RoomState(s) if reconnected && s.companion && s.your_id == owner_id => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    owner
+        .pick("the companion's attachment after the restart", |ev| {
+            (ev.kind == gawk_wire::ROOM_EVENT_ATTACHMENT_ADDED && ev.attachment.broadcast_id == id)
+                .then_some(())
+        })
+        .await;
+
+    // Stop sharing from the call: the owner detaches the companion's
+    // broadcast (it is the owner's). The share ends, terminally.
+    owner
+        .command(&gawk_wire::RoomCommand {
+            kind: gawk_wire::ROOM_COMMAND_DETACH,
+            broadcast_id: id.clone(),
+            ..gawk_wire::RoomCommand::default()
+        })
+        .await;
+    let reason = gawk_engine::room::ShareEndReason::StoppedFromCall;
+    let mut told = false;
+    let error = engine_until(&mut rx, "the share ending the broadcast", |ev| match ev {
+        EngineEvent::RoomShareEnded { reason: r } => {
+            assert_eq!(*r, reason);
+            told = true;
+            None
+        }
+        EngineEvent::RoomReconnecting { .. } => panic!("a 4022 is never redialed"),
+        EngineEvent::Ended { error } => Some(error.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(told, "the shell hears why");
+    assert_eq!(error.as_deref(), Some(reason.message()));
+    session.stop().await;
+    drop(relay);
+}
+
+/// AJ8 (docs/100 §5.2–§5.5) against the real relay: a call minted with
+/// `ask=1` asks; a peek with `ask=1` says so and names no one; a join
+/// without a pass is 403 before the upgrade; a knock waits, answerable,
+/// until the creator lets it in; the admitted record's pass joins.
+#[tokio::test]
+#[ignore = "builds and runs the real gawk-server (cargo test -- --ignored)"]
+async fn a_knock_is_let_in_and_joins_with_its_pass() {
+    use gawk_engine::knock::{self, KnockOutcome, KnockState};
+    let relay = Relay::start(&[
+        "-publish-secret",
+        SECRET,
+        "-rooms",
+        "-room-cameras",
+        "-room-calls",
+    ]);
+    let ask = gawk_wire::ROOM_CAP_CAMERA | gawk_wire::ROOM_CAP_ASK;
+    let mint = gawk_engine::room::room_new_call_url_with(&relay.url, "", SECRET, true).unwrap();
+    let creator = Participant::dial(&mint, ask, "Kimmo").await;
+    let (_, code, caps) = creator.state("the call's first state").await;
+    assert_ne!(
+        caps & gawk_wire::ROOM_CAP_ASK,
+        0,
+        "the relay knows Ask to join"
+    );
+    let flags = creator
+        .pick("AskToJoin", |ev| {
+            (ev.kind == gawk_wire::ROOM_EVENT_ASK_TO_JOIN).then_some(ev.ask_flags)
+        })
+        .await;
+    assert_eq!(
+        flags,
+        gawk_wire::ROOM_ASK_FLAG_ON | gawk_wire::ROOM_ASK_FLAG_KEEPER,
+        "the call asks and its creator is a keeper"
+    );
+
+    // The lobby's peek.
+    let peek_url = gawk_engine::peek::room_peek_url_with(&relay.url, &code, true).unwrap();
+    let peek = gawk_engine::transport::dial_peek_pinned(
+        &peek_url,
+        gawk_engine::defaults::origin(),
+        true,
+        &[],
+    )
+    .await
+    .expect("peek dial");
+    let (ptx, mut prx) = tokio::sync::mpsc::unbounded_channel();
+    let reading = tokio::spawn(async move {
+        let out = gawk_engine::peek::read_peek(&peek, &ptx).await;
+        drop(peek);
+        out
+    });
+    let p = tokio::time::timeout(Duration::from_secs(10), prx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(p.asks && p.count == 1 && p.names.is_empty(), "{p:?}");
+    reading.abort();
+
+    // No pass, no way in.
+    let join = gawk_engine::room::room_url(&relay.url, &code, "", "").unwrap();
+    let refused =
+        gawk_engine::transport::dial_room(&join, gawk_engine::defaults::origin(), true).await;
+    assert_eq!(refused.err().map(|e| e.status), Some(403));
+
+    // The knock.
+    let dialer = gawk_engine::transport::WtKnockDialer {
+        origin: gawk_engine::defaults::origin().into(),
+        insecure: true,
+        pins: Vec::new(),
+    };
+    let url = knock::room_knock_url(&relay.url, &code, "Mikko").unwrap();
+    let (ktx, mut krx) = tokio::sync::mpsc::unbounded_channel();
+    let knocking = tokio::spawn(async move { knock::run_knock(&dialer, &url, &ktx).await });
+    let first = tokio::time::timeout(Duration::from_secs(10), krx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.state, KnockState::Waiting);
+    assert!(first.answerable, "the creator can answer");
+    let knock_id = creator
+        .pick("the waiting list", |ev| {
+            (ev.kind == gawk_wire::ROOM_EVENT_KNOCK_QUEUE && !ev.knocks.is_empty()).then(|| {
+                assert_eq!(ev.knocks[0].nickname, "Mikko");
+                ev.knocks[0].knock_id
+            })
+        })
+        .await;
+    creator
+        .command(&gawk_wire::RoomCommand {
+            kind: gawk_wire::ROOM_COMMAND_ADMIT,
+            knock_id,
+            ..gawk_wire::RoomCommand::default()
+        })
+        .await;
+    let outcome = tokio::time::timeout(Duration::from_secs(10), knocking)
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("the knock dialed");
+    assert_eq!(outcome, KnockOutcome::Answered(KnockState::Admitted));
+    let mut pass = None;
+    while let Ok(k) = krx.try_recv() {
+        pass = k.pass.or(pass);
+    }
+    let pass = pass.expect("admitted carries the pass");
+    assert_eq!(pass.len(), gawk_wire::ROOM_PASS_SIZE);
+
+    // The engine joins on the pass, as the iOS room player does.
+    let (events_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let (stop, stop_rx) = tokio::sync::watch::channel(false);
+    let cfg = gawk_engine::room::RoomConfig {
+        relay_url: relay.url.clone(),
+        origin: gawk_engine::defaults::origin().into(),
+        insecure: true,
+        code: code.clone(),
+        nickname: "Mikko".into(),
+        want_caps: ask,
+        pass_hex: gawk_engine::room::hex_encode(&pass),
+        ..gawk_engine::room::RoomConfig::default()
+    };
+    let dialer = Arc::new(gawk_engine::transport::WtRoomDialer {
+        origin: cfg.origin.clone(),
+        insecure: true,
+        pins: Vec::new(),
+    });
+    let task = tokio::spawn(gawk_engine::room::watch_room(
+        cfg, dialer, events_tx, stop_rx,
+    ));
+    let s = engine_until(
+        &mut events,
+        "the let-in participant's state",
+        |ev| match ev {
+            EngineEvent::RoomState(s) if s.ask_to_join => Some(s.clone()),
+            _ => None,
+        },
+    )
+    .await;
+    assert!(!s.keeper, "a let-in guest is no keeper");
+    assert_eq!(s.people.len(), 2, "{s:?}");
+    stop.send(true).unwrap();
+    let _ = task.await;
+    drop(relay);
 }

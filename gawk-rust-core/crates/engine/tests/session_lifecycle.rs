@@ -731,3 +731,109 @@ async fn a_camera_session_that_loses_its_leg_ends_without_a_reclaim() {
     }
     assert!(reclaims.urls.lock().unwrap().is_empty(), "no reclaim dial");
 }
+
+// --- R97 (docs/100 D21, AJ12): a desktop companion's share ends the broadcast
+
+/// One scripted companion room session: its records, then a close.
+struct CompanionRoom {
+    bytes: tokio::sync::Mutex<VecDeque<u8>>,
+    close: SessionClose,
+}
+
+impl RoomConn for CompanionRoom {
+    fn write(&self, _record: &[u8]) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn read(&self, n: usize) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        Box::pin(async move {
+            let mut b = self.bytes.lock().await;
+            if b.len() < n {
+                return Err("closed".into());
+            }
+            Ok(b.drain(..n).collect())
+        })
+    }
+    fn closed(&self) -> BoxFuture<'_, SessionClose> {
+        Box::pin(async move { self.close.clone() })
+    }
+}
+
+struct CompanionDialer {
+    urls: Mutex<Vec<String>>,
+}
+
+fn framed(msg: &[u8]) -> Vec<u8> {
+    let mut rec = Vec::new();
+    gawk_wire::append_room_record(&mut rec, msg).unwrap();
+    rec
+}
+
+impl RoomDialer for CompanionDialer {
+    fn dial(&self, url: &str) -> BoxFuture<'_, Result<Arc<dyn RoomConn>, StartError>> {
+        self.urls.lock().unwrap().push(url.to_owned());
+        let mut state = Vec::new();
+        gawk_wire::append_room_state(
+            &mut state,
+            &gawk_wire::RoomState {
+                your_id: 4,
+                code: "K7XQ2P",
+                ..gawk_wire::RoomState::default()
+            },
+        )
+        .unwrap();
+        let mut ended = Vec::new();
+        gawk_wire::append_room_event(
+            &mut ended,
+            &gawk_wire::RoomEvent {
+                kind: gawk_wire::ROOM_EVENT_SHARE_ENDED,
+                reason: gawk_wire::ROOM_SHARE_ENDED_STOPPED,
+                ..gawk_wire::RoomEvent::default()
+            },
+        )
+        .unwrap();
+        let bytes = [framed(&state), framed(&ended)].concat();
+        Box::pin(async move {
+            Ok(Arc::new(CompanionRoom {
+                bytes: tokio::sync::Mutex::new(bytes.into()),
+                close: SessionClose::Code(gawk_wire::CLOSE_CODE_ROOM_SHARE_ENDED),
+            }) as Arc<dyn RoomConn>)
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_companion_whose_share_ends_ends_its_broadcast_with_4014() {
+    let first = Arc::new(Leg::default());
+    let rooms = Arc::new(CompanionDialer {
+        urls: Mutex::new(Vec::new()),
+    });
+    let cfg = SessionConfig {
+        broadcast_id: "ABC234".into(),
+        resume_token_hex: TOKEN.into(),
+        room_code: "K7XQ2P".into(),
+        room_share_ticket: gawk_engine::link::ShareTicket::parse("a1b2c3"),
+        ..config()
+    };
+    let (_session, mut rx) = Session::start_with_seams(
+        cfg,
+        first.clone(),
+        Arc::new(MonotonicClock::new()),
+        rooms.clone(),
+        Arc::new(Reclaims::default()),
+    );
+    let reason = gawk_engine::room::ShareEndReason::StoppedFromCall;
+    expect(&mut rx, EngineEvent::RoomShareEnded { reason }).await;
+    expect(
+        &mut rx,
+        EngineEvent::Ended {
+            error: Some(reason.message().into()),
+        },
+    )
+    .await;
+    assert_eq!(first.codes(), [STOPPED]);
+    assert_eq!(
+        *rooms.urls.lock().unwrap(),
+        ["https://localhost:4433/room/K7XQ2P?share=a1b2c3"],
+        "joined on the ticket, never redialed"
+    );
+}

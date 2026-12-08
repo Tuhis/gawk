@@ -21,8 +21,14 @@ pub struct RoomPeekInfo {
     pub caps: u8,
     /// How many participants the room has.
     pub count: u16,
-    /// Up to 24 of their nicknames, in participant ID order.
+    /// Up to 24 of their nicknames, in participant ID order. Always empty
+    /// in a room that asks (R97, docs/100 OD5): the count is all a stranger
+    /// is told.
     pub names: Vec<String>,
+    /// R97 (docs/100 D14): the room asks before people join, so the lobby
+    /// offers Ask to join (a knock, [`crate::knock`]) instead of Join. Set
+    /// only on a peek that asked ([`room_peek_url_with`]).
+    pub asks: bool,
 }
 
 /// How a peek session ended.
@@ -48,6 +54,13 @@ pub trait PeekConn: Send + Sync {
 /// The peek URL: `/room/{code}/peek` on the relay. https is enforced like
 /// every other relay URL.
 pub fn room_peek_url(relay_url: &str, code: &str) -> Result<String, String> {
+    room_peek_url_with(relay_url, code, false)
+}
+
+/// [`room_peek_url`] that, with `ask`, adds `?ask=1` (R97, docs/100 D14):
+/// this client understands Ask to join, so the relay may set the peek's
+/// asks flag. A relay before R97 ignores it.
+pub fn room_peek_url_with(relay_url: &str, code: &str, ask: bool) -> Result<String, String> {
     if code.is_empty() {
         return Err("room code is empty".into());
     }
@@ -56,7 +69,7 @@ pub fn room_peek_url(relay_url: &str, code: &str) -> Result<String, String> {
         return Err(format!("relay URL must be https, got {}", url.scheme()));
     }
     url.set_path(&format!("/room/{code}/peek"));
-    url.set_query(None);
+    url.set_query(ask.then_some("ask=1"));
     Ok(url.into())
 }
 
@@ -68,6 +81,7 @@ pub fn parse_peek(msg: &[u8]) -> Result<RoomPeekInfo, String> {
         caps: p.caps,
         count: p.count,
         names: p.names.iter().map(|n| (*n).to_owned()).collect(),
+        asks: p.asks,
     })
 }
 
@@ -155,6 +169,34 @@ mod tests {
         );
         assert!(room_peek_url("http://relay.example", "K7XQ2M").is_err());
         assert!(room_peek_url("https://relay.example", "").is_err());
+        // R97 (docs/100 D14): only a client that understands Ask to join
+        // asks for the flag.
+        assert_eq!(
+            room_peek_url_with("https://relay.example:4433", "K7XQ2M", true).unwrap(),
+            "https://relay.example:4433/room/K7XQ2M/peek?ask=1"
+        );
+        assert_eq!(
+            room_peek_url_with("https://relay.example:4433", "K7XQ2M", false).unwrap(),
+            room_peek_url("https://relay.example:4433", "K7XQ2M").unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_room_that_asks_says_so_and_sends_no_names() {
+        let conn = scripted(
+            &[record(&wire::RoomPeek {
+                caps: wire::ROOM_CAP_VOICE | wire::ROOM_CAP_CAMERA,
+                count: 3,
+                asks: true,
+                ..Default::default()
+            })],
+            SessionClose::Code(0),
+        );
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        read_peek(&conn, &tx).await;
+        let p = rx.recv().await.unwrap();
+        assert!(p.asks);
+        assert_eq!((p.count, p.names.len()), (3, 0));
     }
 
     #[tokio::test]

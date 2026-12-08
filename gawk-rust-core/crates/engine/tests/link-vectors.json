@@ -1,5 +1,5 @@
 {
-  "comment": "R66 gawk:// link vectors (docs/68 D1, D2). Each vector is an input and either the parsed link, the dropped parameters and both canonical forms, or the error. Restated, never imported, by gawk-app (R67 HO1) and the iOS app (R65). The server/, certhash/ and label/ vectors are R74's gawk://server form (docs/76 §6.1 item 5).",
+  "comment": "R66 gawk:// link vectors (docs/68 D1, D2). Each vector is an input and either the parsed link, the dropped parameters and both canonical forms, or the error. Restated, never imported, by gawk-app (R67 HO1) and the iOS app (R65). The server/, certhash/ and label/ vectors are R74's gawk://server form (docs/76 §6.1 item 5); the share/ vectors are R97's desktop-share ticket (docs/100 D18), which the https form never carries.",
   "appUrl": "https://gawk.ioio.fi",
   "vectors": [
     {
@@ -1080,6 +1080,139 @@
       "name": "path/reject: empty",
       "input": "",
       "error": "not-gawk"
+    },
+    {
+      "name": "share/accept: a share ticket rides a broadcast link and only its gawk form",
+      "input": "gawk://broadcast?room=K7XQ2P&nick=Aino&share=01a2b3c4d5e6f708",
+      "link": {
+        "kind": "broadcast",
+        "room": "K7XQ2P",
+        "nick": "Aino",
+        "relay": null,
+        "share": "01a2b3c4d5e6f708"
+      },
+      "dropped": [],
+      "gawk": "gawk://broadcast?room=K7XQ2P&nick=Aino&share=01a2b3c4d5e6f708",
+      "https": "https://gawk.ioio.fi/#/broadcast?room=K7XQ2P&nick=Aino"
+    },
+    {
+      "name": "share/accept: upper-case hex is kept lower-case, after the relay",
+      "input": "gawk://broadcast?share=01A2B3C4D5E6F708&relay=https%3A%2F%2Frelay.friend.example&room=K7XQ2P",
+      "link": {
+        "kind": "broadcast",
+        "room": "K7XQ2P",
+        "nick": null,
+        "relay": "https://relay.friend.example",
+        "share": "01a2b3c4d5e6f708"
+      },
+      "dropped": [],
+      "gawk": "gawk://broadcast?room=K7XQ2P&relay=https%3A%2F%2Frelay.friend.example&share=01a2b3c4d5e6f708",
+      "https": "https://gawk.ioio.fi/#/broadcast?room=K7XQ2P&relay=https%3A%2F%2Frelay.friend.example"
+    },
+    {
+      "name": "share/accept: the longest ticket",
+      "input": "gawk://broadcast?room=abc&share=ababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+      "link": {
+        "kind": "broadcast",
+        "room": "abc",
+        "nick": null,
+        "relay": null,
+        "share": "ababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+      },
+      "dropped": [],
+      "gawk": "gawk://broadcast?room=abc&share=ababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+      "https": "https://gawk.ioio.fi/#/broadcast?room=abc"
+    },
+    {
+      "name": "share/reject: not hex",
+      "input": "gawk://broadcast?room=abc&share=zz01",
+      "link": {
+        "kind": "broadcast",
+        "room": "abc",
+        "nick": null,
+        "relay": null
+      },
+      "dropped": [
+        {
+          "param": "share",
+          "why": "invalid"
+        }
+      ],
+      "gawk": "gawk://broadcast?room=abc",
+      "https": "https://gawk.ioio.fi/#/broadcast?room=abc"
+    },
+    {
+      "name": "share/reject: an odd number of hex digits",
+      "input": "gawk://broadcast?room=abc&share=abc",
+      "link": {
+        "kind": "broadcast",
+        "room": "abc",
+        "nick": null,
+        "relay": null
+      },
+      "dropped": [
+        {
+          "param": "share",
+          "why": "invalid"
+        }
+      ],
+      "gawk": "gawk://broadcast?room=abc",
+      "https": "https://gawk.ioio.fi/#/broadcast?room=abc"
+    },
+    {
+      "name": "share/reject: longer than the wire's ticket bound",
+      "input": "gawk://broadcast?room=abc&share=abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+      "link": {
+        "kind": "broadcast",
+        "room": "abc",
+        "nick": null,
+        "relay": null
+      },
+      "dropped": [
+        {
+          "param": "share",
+          "why": "invalid"
+        }
+      ],
+      "gawk": "gawk://broadcast?room=abc",
+      "https": "https://gawk.ioio.fi/#/broadcast?room=abc"
+    },
+    {
+      "name": "share/reject: a room link has no share",
+      "input": "gawk://room/K7XQ2P?share=01a2b3c4d5e6f708",
+      "link": {
+        "kind": "room",
+        "code": "K7XQ2P",
+        "nick": null,
+        "relay": null
+      },
+      "dropped": [
+        {
+          "param": "share",
+          "why": "unknown"
+        }
+      ],
+      "gawk": "gawk://room/K7XQ2P",
+      "https": "https://gawk.ioio.fi/#/room/K7XQ2P"
+    },
+    {
+      "name": "share/reject: a repeated share keeps the first",
+      "input": "gawk://broadcast?share=01a2b3c4d5e6f708&share=00ff",
+      "link": {
+        "kind": "broadcast",
+        "room": null,
+        "nick": null,
+        "relay": null,
+        "share": "01a2b3c4d5e6f708"
+      },
+      "dropped": [
+        {
+          "param": "share",
+          "why": "invalid"
+        }
+      ],
+      "gawk": "gawk://broadcast?share=01a2b3c4d5e6f708",
+      "https": "https://gawk.ioio.fi/#/broadcast"
     }
   ]
 }
