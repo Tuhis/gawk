@@ -22,13 +22,15 @@ const (
 	goldenRoomPeekTruncatedHex = "0120" + "00" + "04" + "0102" + "01" + "02" + "c384"
 	// The room ended.
 	goldenRoomPeekEndedHex = "0120" + "01" + "00" + "0000" + "00"
+	// R97 (docs/100 D14): a call that asks, three people in it, no names.
+	goldenRoomPeekAsksHex = "0120" + "02" + "06" + "0003" + "00"
 )
 
 func TestGoldenRoomPeek(t *testing.T) {
 	if TypeRoomPeek != TypeKeyframeCarrier+1 || TypeKeyframeCarrier != 0x1F {
 		t.Fatalf("TypeRoomPeek = 0x%02x; docs/95 §5.9 and the mirrors pin 0x20", TypeRoomPeek)
 	}
-	if MaxRoomPeekNames != 24 || RoomPeekFlagEnded != 0x01 {
+	if MaxRoomPeekNames != 24 || RoomPeekFlagEnded != 0x01 || RoomPeekFlagAsks != 0x02 {
 		t.Fatalf("MaxRoomPeekNames = %d, RoomPeekFlagEnded = 0x%02x", MaxRoomPeekNames, RoomPeekFlagEnded)
 	}
 	for _, tc := range []struct {
@@ -39,6 +41,7 @@ func TestGoldenRoomPeek(t *testing.T) {
 		{"empty", goldenRoomPeekEmptyHex, RoomPeek{}},
 		{"truncated", goldenRoomPeekTruncatedHex, RoomPeek{Caps: RoomCapCamera, Count: 258, Names: []string{"Ä"}}},
 		{"ended", goldenRoomPeekEndedHex, RoomPeek{Ended: true}},
+		{"asks", goldenRoomPeekAsksHex, RoomPeek{Asks: true, Caps: RoomCapVoice | RoomCapCamera, Count: 3}},
 	} {
 		want, err := hex.DecodeString(tc.hex)
 		if err != nil {
@@ -63,7 +66,9 @@ func TestGoldenRoomPeek(t *testing.T) {
 
 func TestRoomPeekRejectsMalformedRecords(t *testing.T) {
 	for name, h := range map[string]string{
-		"reserved flag bit":       "0120" + "02" + "00" + "0000" + "00",
+		"reserved flag bit":       "0120" + "04" + "00" + "0000" + "00",
+		"asks with a name":        "0120" + "02" + "06" + "0001" + "01" + "01" + "41",
+		"ended and asks":          "0120" + "03" + "00" + "0000" + "00",
 		"chat capability bit":     "0120" + "00" + "01" + "0000" + "00",
 		"unknown capability bit":  "0120" + "00" + "08" + "0000" + "00",
 		"more names than people":  "0120" + "00" + "00" + "0000" + "01" + "01" + "41",
@@ -107,6 +112,8 @@ func TestAppendRoomPeekRefusesWhatTheParserWould(t *testing.T) {
 		"bad UTF-8":              {Count: 1, Names: []string{"\xff"}},
 		"ended with people":      {Ended: true, Count: 1},
 		"ended with caps":        {Ended: true, Caps: RoomCapCamera},
+		"asks with names":        {Asks: true, Count: 1, Names: []string{"a"}},
+		"asks and ended":         {Asks: true, Ended: true},
 	} {
 		if _, err := AppendRoomPeek(nil, p); !errors.Is(err, ErrBadRoomPeek) {
 			t.Errorf("%s: err = %v, want ErrBadRoomPeek", name, err)

@@ -30,7 +30,7 @@ import (
 //	0x13 RoomHello (client → relay, once, first record on the stream):
 //	  byte 2   uint8 protocol      RoomProtocolVersion
 //	  byte 3   uint8 clientKind    RoomClientKind*
-//	  byte 4   uint8 wantCaps      RoomCap* bitmap; bits 3-7 reserved (0)
+//	  byte 4   uint8 wantCaps      RoomCap* bitmap; bits 4-7 reserved (0)
 //	  byte 5   uint8 nickLen       0..MaxRoomNicknameLen
 //	  bytes 6+ nickname            valid UTF-8
 //
@@ -129,6 +129,31 @@ import (
 //	  RoomCapCamera, once per join, when the fleet collects telemetry. Older
 //	  clients skip it as an unknown kind.
 //
+//	  Admission (R97, docs/100 §5.4), all OUT OF SEQUENCE: the first three go
+//	  only to participants that asked for RoomCapAsk, Pass and Removed to one
+//	  participant each.
+//	    KnockQueue:    uint8 count (0..MaxRoomKnocks), then that many
+//	                   RoomKnockEntry records, knockIDs non-zero and
+//	                   strictly ascending
+//	    KnockAnswered: uint16 knockID (non-zero), uint8 outcome
+//	                   (RoomKnockOutcome*), uint16 by (the participant who
+//	                   answered; 0 for cancelled and expired)
+//	    AskToJoin:     uint8 flags (RoomAskFlag*); bits 2-7 reserved (0)
+//	    Pass:          uint8 passLen (RoomPassSize) + the pass
+//	    Removed:       no payload
+//
+//	  RoomKnockEntry record:
+//	    uint16 knockID, uint8 flags (RoomKnockEntryFlag*), uint16 seconds
+//	    waited, uint8 nickLen (1..MaxRoomNicknameLen) + nickname
+//
+//	  The desktop share (R97, docs/100 §5.11), all OUT OF SEQUENCE and to
+//	  one participant or companion each:
+//	    ShareHandoff:  uint8 ticketLen (1..MaxShareTicketLen) + the share
+//	                   ticket (opaque here), the ShareClaimKeySize-byte
+//	                   claim key
+//	    CompanionKey:  the CompanionKeySize-byte key
+//	    ShareEnded:    uint8 reason (RoomShareEnded*)
+//
 //	0x16 RoomCommand (client → relay):
 //	  byte 2   uint8 kind          RoomCommand* kind
 //	  3+       payload by kind:
@@ -142,6 +167,12 @@ import (
 //	    CameraAttach (R89): uint8 idLen + broadcast ID, uint8 tokenLen
 //	                 (ResumeTokenSize) + resume token, uint8 nonceLen
 //	                 (CameraNonceSize) + the publish ticket's nonce
+//	    Admit (R97):        uint16 knockID (0: everyone waiting)
+//	    Decline (R97):      uint16 knockID (non-zero)
+//	    SetAskToJoin (R97): uint8 flags (RoomAskFlagOn only; bits 1-7 0)
+//	    Remove (R97):       uint16 participantID (non-zero)
+//	    ShareHandoff (R97): no payload
+//	    ClaimShare (R97):   the ShareClaimKeySize-byte claim key
 
 // Room control message types (docs/44 D15).
 const (
@@ -166,6 +197,20 @@ const (
 // (D1: attached broadcasts keep streaming to anyone watching them directly).
 // Never sent on a publish or subscribe session. Allocated 2026-09-03 (R42).
 const CloseCodeRoomEnded = 4007
+
+// CloseCodeRoomRemoved (4021) closes the room control session of a
+// participant a keeper removed (R97, docs/100 D13), after a RoomEventRemoved
+// record so a browser that never reads the close code still knows. TERMINAL
+// for the room session: the link alone does not bring them back, they must
+// ask to join again. Allocated 2026-12-08 (R97).
+const CloseCodeRoomRemoved = 4021
+
+// CloseCodeRoomShareEnded (4022) closes a desktop companion session (R97,
+// docs/100 D20, D21) whose share ended for a reason it was told in a
+// RoomEventShareEnded record: its owner shared from the browser, stopped it
+// from the call, left, was removed, or replaced it. TERMINAL: the companion
+// must not reconnect, and ends its broadcast. Allocated 2026-12-08 (R97).
+const CloseCodeRoomShareEnded = 4022
 
 // Room protocol constants.
 const (
@@ -223,6 +268,21 @@ const (
 	// MaxRoomStreamOwners bounds the stream owners in one
 	// CameraRosterUpdated event: the uint8 attachment count of RoomState.
 	MaxRoomStreamOwners = 255
+	// RoomPassSize is the byte length of an Ask to join pass (R97, docs/100
+	// D4): a uint32 pass ID and a 12-byte truncated HMAC.
+	RoomPassSize = 16
+	// MaxRoomKnocks bounds the entries in one KnockQueue event, and so
+	// -room-max-knocks.
+	MaxRoomKnocks = 32
+	// MaxShareTicketLen bounds a desktop share ticket (docs/100 D19): what
+	// a uint8 length can say. The relay's tickets are about 100 bytes.
+	MaxShareTicketLen = 255
+	// ShareClaimKeySize is the byte length of the claim key a ShareHandoff
+	// event carries and a ClaimShare command returns (docs/100 D23).
+	ShareClaimKeySize = 16
+	// CompanionKeySize is the byte length of a companion's reconnect key
+	// (docs/100 D20).
+	CompanionKeySize = 16
 )
 
 // RoomClientKind names what kind of client a participant is (RoomHello
@@ -250,11 +310,17 @@ const (
 //	    client that cannot parse the bit never receives it;
 //	(b) a relay older than R89 closes the control session on a hello that
 //	    carries the bit, so a client retries the hello once without it.
+//
+// RoomCapAsk (R97, docs/100 D11) follows the camera bit's two rules: no
+// parser before R97 accepts 0x08. It means "this client understands Ask to
+// join": its participant receives the admission events and may answer a
+// knock. Whether the room asks is the AskToJoin event, not this bit.
 const (
 	RoomCapChat   = 0x01
 	RoomCapVoice  = 0x02
 	RoomCapCamera = 0x04
-	roomCapMask   = RoomCapChat | RoomCapVoice | RoomCapCamera
+	RoomCapAsk    = 0x08
+	roomCapMask   = RoomCapChat | RoomCapVoice | RoomCapCamera | RoomCapAsk
 )
 
 // RoomState flags.
@@ -293,8 +359,10 @@ const (
 
 // RoomEvent kinds. 0x40–0x4F (chat) is reserved, 0x50–0x5F is voice (R79
 // allocates 0x50 and 0x51, R91 0x52 and 0x53), 0x60–0x6F is cameras (R89
-// allocates 0x60 to 0x62) and 0x70–0x7F is telemetry (R93 allocates 0x70);
-// a parser returns ErrUnknownRoomKind for any kind it does not know.
+// allocates 0x60 to 0x62), 0x70–0x7F is telemetry (R93 allocates 0x70),
+// 0x80–0x8F is admission (R97 allocates 0x80 to 0x84) and 0x90–0x9F is the
+// desktop share (R97 allocates 0x90 to 0x92); a parser returns
+// ErrUnknownRoomKind for any kind it does not know.
 const (
 	RoomEventParticipantJoined  = 0x01
 	RoomEventParticipantLeft    = 0x02
@@ -350,6 +418,37 @@ const (
 	// the fleet's advertised ingest URL, because a room session gets no
 	// TelemetryEndpoint record. Out of sequence (see the layout comment).
 	RoomEventTelemetryHello = 0x70
+	// RoomEventKnockQueue is the room's whole waiting list (docs/100 D10):
+	// a snapshot, replace never merge. Sent after every RoomState while not
+	// empty and on every change, to participants that asked for RoomCapAsk.
+	// Out of sequence.
+	RoomEventKnockQueue = 0x80
+	// RoomEventKnockAnswered is one knock's outcome and who answered it
+	// (docs/100 D5). To participants that asked for RoomCapAsk. Out of
+	// sequence.
+	RoomEventKnockAnswered = 0x81
+	// RoomEventAskToJoin is the room's setting and whether the recipient is
+	// a keeper (docs/100 D10, D26). Sent after every RoomState in a room
+	// with cameras and on a change, to participants that asked for
+	// RoomCapAsk. Out of sequence.
+	RoomEventAskToJoin = 0x82
+	// RoomEventPass gives one participant its pass for the room (docs/100
+	// §5.5), for a reload. Out of sequence.
+	RoomEventPass = 0x83
+	// RoomEventRemoved is the last record a removed participant's session
+	// carries before 4021 (docs/100 D13). Out of sequence.
+	RoomEventRemoved = 0x84
+	// RoomEventShareHandoff answers one participant's ShareHandoff
+	// (docs/100 D18): the share ticket for the desktop app's link and the
+	// claim key the browser keeps. Out of sequence.
+	RoomEventShareHandoff = 0x90
+	// RoomEventCompanionKey is a companion session's reconnect key, its
+	// first record after the RoomState (docs/100 D20). Out of sequence.
+	RoomEventCompanionKey = 0x91
+	// RoomEventShareEnded tells a companion, or the owner whose browser
+	// share moved to the desktop app, why the share ended (docs/100 D21).
+	// Out of sequence.
+	RoomEventShareEnded = 0x92
 )
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
@@ -378,6 +477,62 @@ const (
 	// RoomCommandCameraWatch asks for a view ticket (docs/93 D22). Answered
 	// by a CameraViewTicket event, or a CommandRejected.
 	RoomCommandCameraWatch = 0x63
+	// RoomCommandAdmit lets a knock in (docs/100 D12): a knock ID, or 0 for
+	// everyone waiting. Any participant that asked for RoomCapAsk; a knock
+	// already answered is Gone.
+	RoomCommandAdmit = 0x80
+	// RoomCommandDecline declines one knock.
+	RoomCommandDecline = 0x81
+	// RoomCommandSetAskToJoin turns the room's setting on or off. A keeper
+	// only (docs/100 D26); Forbidden otherwise.
+	RoomCommandSetAskToJoin = 0x82
+	// RoomCommandRemove removes a participant from an Ask to join room. A
+	// keeper only; Unsupported in a room that does not ask.
+	RoomCommandRemove = 0x83
+	// RoomCommandShareHandoff asks for a desktop share ticket (docs/100
+	// D18). Answered by a ShareHandoff event; Unsupported without cameras.
+	RoomCommandShareHandoff = 0x90
+	// RoomCommandClaimShare rebinds a companion to the caller after a
+	// reload (docs/100 D23), with the claim key its ShareHandoff carried.
+	RoomCommandClaimShare = 0x91
+)
+
+// AskToJoin flags (RoomEventAskToJoin; SetAskToJoin carries the first only).
+const (
+	// RoomAskFlagOn: the room asks.
+	RoomAskFlagOn = 0x01
+	// RoomAskFlagKeeper: the recipient may switch the setting and remove
+	// people (docs/100 D26). Never set in SetAskToJoin.
+	RoomAskFlagKeeper = 0x02
+	roomAskFlagMask   = RoomAskFlagOn | RoomAskFlagKeeper
+)
+
+// RoomKnockEntry flags.
+const (
+	// RoomKnockEntryFlagAskedBefore: this knock's address was declined
+	// before in this room (docs/100 D9). The address itself is never sent.
+	RoomKnockEntryFlagAskedBefore = 0x01
+	roomKnockEntryFlagMask        = RoomKnockEntryFlagAskedBefore
+)
+
+// RoomKnockOutcome values (RoomEventKnockAnswered).
+const (
+	RoomKnockOutcomeLetIn     = 1
+	RoomKnockOutcomeDeclined  = 2
+	RoomKnockOutcomeCancelled = 3
+	RoomKnockOutcomeExpired   = 4
+	roomKnockOutcomeMax       = RoomKnockOutcomeExpired
+)
+
+// RoomShareEnded reasons (RoomEventShareEnded, docs/100 §5.11).
+const (
+	RoomShareEndedBrowser   = 1 // shared from the browser
+	RoomShareEndedStopped   = 2 // stopped from the call
+	RoomShareEndedLeft      = 3 // you left the call
+	RoomShareEndedRemoved   = 4
+	RoomShareEndedReplaced  = 5
+	RoomShareEndedToDesktop = 6 // moved to the desktop app (to the owner)
+	roomShareEndedMax       = RoomShareEndedToDesktop
 )
 
 // RoomCamera flags.
@@ -439,6 +594,9 @@ const (
 	RoomDetachReasonCreator   = 1
 	RoomDetachReasonExpired   = 2
 	RoomDetachReasonRoomEnd   = 3
+	// RoomDetachReasonRemoved: the attachment's owner was removed from the
+	// room (R97, docs/100 §5.6).
+	RoomDetachReasonRemoved = 4
 )
 
 // RoomRejectReason values (RoomEvent.CommandRejected). Every distinct
@@ -464,6 +622,9 @@ const (
 	// RoomRejectUnavailable: the command needs the API server and it is
 	// unreachable (docs/44 §6, fail closed).
 	RoomRejectUnavailable = 7
+	// RoomRejectGone: the knock was already answered, cancelled or expired,
+	// or the participant to remove has left (R97, docs/100 D5).
+	RoomRejectGone = 8
 )
 
 // Sentinel errors for the room protocol.
@@ -587,6 +748,33 @@ type RoomEvent struct {
 	// record on parse.
 	TelemetryHello TelemetryHello
 	TelemetryURL   string
+	// Knocks is a KnockQueue event's waiting list, oldest knock first is
+	// the relay's order; the wire requires ascending knock IDs.
+	Knocks []RoomKnockEntry
+	// KnockID, KnockOutcome and KnockBy are a KnockAnswered event's.
+	KnockID      uint16
+	KnockOutcome uint8
+	KnockBy      uint16
+	// AskFlags is an AskToJoin event's RoomAskFlag* bitmap.
+	AskFlags uint8
+	// Pass is a Pass event's pass (RoomPassSize bytes); aliases the input
+	// record on parse.
+	Pass []byte
+	// ShareTicket and ShareClaimKey are a ShareHandoff event's; both alias
+	// the input record on parse.
+	ShareTicket   []byte
+	ShareClaimKey []byte
+	// CompanionKey is a CompanionKey event's key; aliases the input.
+	CompanionKey []byte
+}
+
+// RoomKnockEntry is one person waiting to be let in (docs/100 §5.4).
+type RoomKnockEntry struct {
+	KnockID uint16
+	Flags   uint8
+	// Waited is how long they have waited, in whole seconds.
+	Waited   uint16
+	Nickname string
 }
 
 // RoomCamera is one camera on a room's camera roster.
@@ -627,6 +815,15 @@ type RoomCommand struct {
 	Label string
 	// Nickname is the new nickname (SetNickname only).
 	Nickname string
+	// KnockID is the knock answered (Admit, Decline).
+	KnockID uint16
+	// AskFlags is SetAskToJoin's flags (RoomAskFlagOn only).
+	AskFlags uint8
+	// ParticipantID is the participant to remove (Remove).
+	ParticipantID uint16
+	// ClaimKey is ClaimShare's key, exactly ShareClaimKeySize bytes.
+	// Aliases the input record on parse.
+	ClaimKey []byte
 }
 
 // --- record framing ---------------------------------------------------------
@@ -1194,6 +1391,71 @@ func AppendRoomEvent(dst []byte, e RoomEvent) ([]byte, error) {
 		dst = append(dst, h.BroadcastKey...)
 		dst = binary.BigEndian.AppendUint16(dst, uint16(len(e.TelemetryURL)))
 		dst = append(dst, e.TelemetryURL...)
+	case RoomEventKnockQueue:
+		if len(e.Knocks) > MaxRoomKnocks {
+			return nil, fmt.Errorf("%w: %d knocks, max %d", ErrBadRoomEvent, len(e.Knocks), MaxRoomKnocks)
+		}
+		dst = append(dst, uint8(len(e.Knocks)))
+		for i, k := range e.Knocks {
+			if k.KnockID == 0 || (i > 0 && k.KnockID <= e.Knocks[i-1].KnockID) {
+				return nil, fmt.Errorf("%w: knock %d out of order or zero", ErrBadRoomEvent, k.KnockID)
+			}
+			if k.Flags&^roomKnockEntryFlagMask != 0 {
+				return nil, fmt.Errorf("%w: reserved knock flag bits set (0x%02x)", ErrBadRoomEvent, k.Flags)
+			}
+			if k.Nickname == "" {
+				return nil, fmt.Errorf("%w: knock %d has no name", ErrBadRoomEvent, k.KnockID)
+			}
+			dst = binary.BigEndian.AppendUint16(dst, k.KnockID)
+			dst = append(dst, k.Flags)
+			dst = binary.BigEndian.AppendUint16(dst, k.Waited)
+			if dst, err = appendStr8(dst, k.Nickname, MaxRoomNicknameLen, ErrBadRoomEvent, "knock name"); err != nil {
+				return nil, err
+			}
+		}
+	case RoomEventKnockAnswered:
+		if e.KnockID == 0 {
+			return nil, fmt.Errorf("%w: knock id 0", ErrBadRoomEvent)
+		}
+		if e.KnockOutcome == 0 || e.KnockOutcome > roomKnockOutcomeMax {
+			return nil, fmt.Errorf("%w: knock outcome %d", ErrBadRoomEvent, e.KnockOutcome)
+		}
+		dst = binary.BigEndian.AppendUint16(dst, e.KnockID)
+		dst = append(dst, e.KnockOutcome)
+		dst = binary.BigEndian.AppendUint16(dst, e.KnockBy)
+	case RoomEventAskToJoin:
+		if e.AskFlags&^roomAskFlagMask != 0 {
+			return nil, fmt.Errorf("%w: reserved ask flag bits set (0x%02x)", ErrBadRoomEvent, e.AskFlags)
+		}
+		dst = append(dst, e.AskFlags)
+	case RoomEventPass:
+		if len(e.Pass) != RoomPassSize {
+			return nil, fmt.Errorf("%w: pass %d bytes, want %d", ErrBadRoomEvent, len(e.Pass), RoomPassSize)
+		}
+		dst = append(dst, uint8(len(e.Pass)))
+		dst = append(dst, e.Pass...)
+	case RoomEventRemoved:
+		// no payload
+	case RoomEventShareHandoff:
+		if len(e.ShareTicket) == 0 || len(e.ShareTicket) > MaxShareTicketLen {
+			return nil, fmt.Errorf("%w: share ticket %d bytes, want 1-%d", ErrBadRoomEvent, len(e.ShareTicket), MaxShareTicketLen)
+		}
+		if len(e.ShareClaimKey) != ShareClaimKeySize {
+			return nil, fmt.Errorf("%w: claim key %d bytes, want %d", ErrBadRoomEvent, len(e.ShareClaimKey), ShareClaimKeySize)
+		}
+		dst = append(dst, uint8(len(e.ShareTicket)))
+		dst = append(dst, e.ShareTicket...)
+		dst = append(dst, e.ShareClaimKey...)
+	case RoomEventCompanionKey:
+		if len(e.CompanionKey) != CompanionKeySize {
+			return nil, fmt.Errorf("%w: companion key %d bytes, want %d", ErrBadRoomEvent, len(e.CompanionKey), CompanionKeySize)
+		}
+		dst = append(dst, e.CompanionKey...)
+	case RoomEventShareEnded:
+		if e.Reason == 0 || e.Reason > roomShareEndedMax {
+			return nil, fmt.Errorf("%w: share ended reason %d", ErrBadRoomEvent, e.Reason)
+		}
+		dst = append(dst, e.Reason)
 	default:
 		return nil, fmt.Errorf("%w: event 0x%02x", ErrUnknownRoomKind, e.Kind)
 	}
@@ -1340,6 +1602,63 @@ func ParseRoomEvent(msg []byte) (RoomEvent, error) {
 			r.fail(ErrBadRoomEvent, "telemetry url is not valid UTF-8")
 		}
 		e.TelemetryURL = string(url)
+	case RoomEventKnockQueue:
+		n := int(r.u8(ErrBadRoomEvent))
+		if r.err == nil && n > MaxRoomKnocks {
+			r.fail(ErrBadRoomEvent, "%d knocks, max %d", n, MaxRoomKnocks)
+		}
+		for i := 0; i < n && r.err == nil; i++ {
+			var k RoomKnockEntry
+			k.KnockID = r.u16(ErrBadRoomEvent)
+			if r.err == nil && (k.KnockID == 0 || (i > 0 && k.KnockID <= e.Knocks[i-1].KnockID)) {
+				r.fail(ErrBadRoomEvent, "knock %d out of order or zero", k.KnockID)
+			}
+			k.Flags = r.u8(ErrBadRoomEvent)
+			if r.err == nil && k.Flags&^roomKnockEntryFlagMask != 0 {
+				r.fail(ErrBadRoomEvent, "reserved knock flag bits set (0x%02x)", k.Flags)
+			}
+			k.Waited = r.u16(ErrBadRoomEvent)
+			k.Nickname = r.str8(ErrBadRoomEvent, "knock name", MaxRoomNicknameLen)
+			if r.err == nil && k.Nickname == "" {
+				r.fail(ErrBadRoomEvent, "knock %d has no name", k.KnockID)
+			}
+			e.Knocks = append(e.Knocks, k)
+		}
+	case RoomEventKnockAnswered:
+		e.KnockID = r.u16(ErrBadRoomEvent)
+		if r.err == nil && e.KnockID == 0 {
+			r.fail(ErrBadRoomEvent, "knock id 0")
+		}
+		e.KnockOutcome = r.u8(ErrBadRoomEvent)
+		if r.err == nil && (e.KnockOutcome == 0 || e.KnockOutcome > roomKnockOutcomeMax) {
+			r.fail(ErrBadRoomEvent, "knock outcome %d", e.KnockOutcome)
+		}
+		e.KnockBy = r.u16(ErrBadRoomEvent)
+	case RoomEventAskToJoin:
+		e.AskFlags = r.u8(ErrBadRoomEvent)
+		if r.err == nil && e.AskFlags&^roomAskFlagMask != 0 {
+			r.fail(ErrBadRoomEvent, "reserved ask flag bits set (0x%02x)", e.AskFlags)
+		}
+	case RoomEventPass:
+		e.Pass = r.bytes8(ErrBadRoomEvent, "pass", RoomPassSize)
+		if r.err == nil && len(e.Pass) != RoomPassSize {
+			r.fail(ErrBadRoomEvent, "pass %d bytes, want %d", len(e.Pass), RoomPassSize)
+		}
+	case RoomEventRemoved:
+		// no payload
+	case RoomEventShareHandoff:
+		e.ShareTicket = r.bytes8(ErrBadRoomEvent, "share ticket", MaxShareTicketLen)
+		if r.err == nil && len(e.ShareTicket) == 0 {
+			r.fail(ErrBadRoomEvent, "empty share ticket")
+		}
+		e.ShareClaimKey = r.fixed(ErrBadRoomEvent, "claim key", ShareClaimKeySize)
+	case RoomEventCompanionKey:
+		e.CompanionKey = r.fixed(ErrBadRoomEvent, "companion key", CompanionKeySize)
+	case RoomEventShareEnded:
+		e.Reason = r.u8(ErrBadRoomEvent)
+		if r.err == nil && (e.Reason == 0 || e.Reason > roomShareEndedMax) {
+			r.fail(ErrBadRoomEvent, "share ended reason %d", e.Reason)
+		}
 	default:
 		return e, fmt.Errorf("%w: event 0x%02x", ErrUnknownRoomKind, e.Kind)
 	}
@@ -1384,8 +1703,31 @@ func AppendRoomCommand(dst []byte, c RoomCommand) ([]byte, error) {
 		dst = append(dst, c.ResumeToken...)
 		dst = append(dst, uint8(len(c.CameraNonce)))
 		dst = append(dst, c.CameraNonce...)
+	case RoomCommandAdmit:
+		dst = binary.BigEndian.AppendUint16(dst, c.KnockID)
+	case RoomCommandDecline:
+		if c.KnockID == 0 {
+			return nil, fmt.Errorf("%w: decline knock id 0", ErrBadRoomCommand)
+		}
+		dst = binary.BigEndian.AppendUint16(dst, c.KnockID)
+	case RoomCommandSetAskToJoin:
+		if c.AskFlags&^RoomAskFlagOn != 0 {
+			return nil, fmt.Errorf("%w: reserved ask flag bits set (0x%02x)", ErrBadRoomCommand, c.AskFlags)
+		}
+		dst = append(dst, c.AskFlags)
+	case RoomCommandRemove:
+		if c.ParticipantID == 0 {
+			return nil, fmt.Errorf("%w: remove participant 0", ErrBadRoomCommand)
+		}
+		dst = binary.BigEndian.AppendUint16(dst, c.ParticipantID)
+	case RoomCommandClaimShare:
+		if len(c.ClaimKey) != ShareClaimKeySize {
+			return nil, fmt.Errorf("%w: claim key %d bytes, want %d", ErrBadRoomCommand, len(c.ClaimKey), ShareClaimKeySize)
+		}
+		dst = append(dst, c.ClaimKey...)
 	case RoomCommandEndRoom, RoomCommandResync, RoomCommandVoiceJoin,
-		RoomCommandCameraStart, RoomCommandCameraStop, RoomCommandCameraWatch:
+		RoomCommandCameraStart, RoomCommandCameraStop, RoomCommandCameraWatch,
+		RoomCommandShareHandoff:
 		// no payload
 	default:
 		return nil, fmt.Errorf("%w: command 0x%02x", ErrUnknownRoomKind, c.Kind)
@@ -1431,8 +1773,28 @@ func ParseRoomCommand(msg []byte) (RoomCommand, error) {
 			r.fail(ErrBadRoomCommand, "camera nonce %d bytes, want %d", len(nonce), CameraNonceSize)
 		}
 		c.CameraNonce = nonce
+	case RoomCommandAdmit:
+		c.KnockID = r.u16(ErrBadRoomCommand)
+	case RoomCommandDecline:
+		c.KnockID = r.u16(ErrBadRoomCommand)
+		if r.err == nil && c.KnockID == 0 {
+			r.fail(ErrBadRoomCommand, "decline knock id 0")
+		}
+	case RoomCommandSetAskToJoin:
+		c.AskFlags = r.u8(ErrBadRoomCommand)
+		if r.err == nil && c.AskFlags&^RoomAskFlagOn != 0 {
+			r.fail(ErrBadRoomCommand, "reserved ask flag bits set (0x%02x)", c.AskFlags)
+		}
+	case RoomCommandRemove:
+		c.ParticipantID = r.u16(ErrBadRoomCommand)
+		if r.err == nil && c.ParticipantID == 0 {
+			r.fail(ErrBadRoomCommand, "remove participant 0")
+		}
+	case RoomCommandClaimShare:
+		c.ClaimKey = r.fixed(ErrBadRoomCommand, "claim key", ShareClaimKeySize)
 	case RoomCommandEndRoom, RoomCommandResync, RoomCommandVoiceJoin,
-		RoomCommandCameraStart, RoomCommandCameraStop, RoomCommandCameraWatch:
+		RoomCommandCameraStart, RoomCommandCameraStop, RoomCommandCameraWatch,
+		RoomCommandShareHandoff:
 	default:
 		return c, fmt.Errorf("%w: command 0x%02x", ErrUnknownRoomKind, c.Kind)
 	}

@@ -115,6 +115,11 @@ pub const TYPE_KEYFRAME_CARRIER: u8 = 0x1F;
 // app's); the type, its parser and its vectors are here because every mirror
 // carries every message. Layout lives in room.rs.
 pub const TYPE_ROOM_PEEK: u8 = 0x20;
+// RoomKnock (R97 AJ1, docs/100 §5.3): relay→knocker, what someone asking to
+// join a room that asks is told. No native app knocks yet; the type, its
+// parser and its vectors are here because every mirror carries every
+// message. Layout lives in room.rs.
+pub const TYPE_ROOM_KNOCK: u8 = 0x21;
 
 // Size constants. A change to any of these is a protocol change, not a
 // tuning knob — the constants test pins every one.
@@ -218,6 +223,17 @@ pub const CLOSE_CODE_RELAY_FULL: u32 = 4019;
 /// terminal, leg-only, never noticed in-band. Viewer-side; mirrored for
 /// namespace parity.
 pub const CLOSE_CODE_STRIPE_LEG_DRAINED: u32 = 4020;
+/// Room CONTROL sessions only (R97, docs/100 D13): a keeper removed this
+/// participant, after a RoomEvent Removed record so a client that never
+/// reads the close code still knows. TERMINAL for the room session, as
+/// [`CLOSE_CODE_ROOM_ENDED`] is: the link alone does not bring them back,
+/// they must ask to join again.
+pub const CLOSE_CODE_ROOM_REMOVED: u32 = 4021;
+/// Room CONTROL sessions only (R97, docs/100 D20, D21): closes a desktop
+/// companion session whose share ended for a reason a RoomEvent ShareEnded
+/// told it. TERMINAL: the companion must not reconnect, and ends its
+/// broadcast.
+pub const CLOSE_CODE_ROOM_SHARE_ENDED: u32 = 4022;
 
 /// Whether a close code ends a *viewer* for good (R65, docs/67 D13): the
 /// broadcast was garbage-collected (4000) or the operator killed it (4006).

@@ -15,7 +15,9 @@
 //! can skip the record (chat 0x40–0x4F is reserved; voice is 0x50–0x5F, of
 //! which R79 allocates 0x50 and 0x51 and R91 0x52 and 0x53; cameras are 0x60–0x6F, of which R89
 //! allocates 0x60 to 0x63; telemetry is 0x70–0x7F, of which R93 allocates
-//! 0x70), and the capability bitmaps are the
+//! 0x70; admission is 0x80–0x8F, of which R97 allocates 0x80 to 0x84; the
+//! desktop share is 0x90–0x9F, of which R97 allocates 0x90 to 0x92), and the
+//! capability bitmaps are the
 //! advertise/request mechanism for those later features.
 //!
 //! Borrowing: nicknames, labels, codes, messages and tokens borrow the input
@@ -30,7 +32,7 @@
 //! 0x13 RoomHello (client → relay, once, first record on the stream):
 //!   byte 2   uint8 protocol      ROOM_PROTOCOL_VERSION
 //!   byte 3   uint8 clientKind    ROOM_CLIENT_*
-//!   byte 4   uint8 wantCaps      ROOM_CAP_* bitmap; bits 3-7 reserved (0)
+//!   byte 4   uint8 wantCaps      ROOM_CAP_* bitmap; bits 4-7 reserved (0)
 //!   byte 5   uint8 nickLen       0..MAX_ROOM_NICKNAME_LEN
 //!   bytes 6+ nickname            valid UTF-8
 //!
@@ -121,6 +123,31 @@
 //!   clients skip it as an unknown kind; the native apps report no call
 //!   telemetry (docs/97 OD5) and skip it knowingly.
 //!
+//!   Admission (R97, docs/100 §5.4), all OUT OF SEQUENCE: the first three go
+//!   only to participants that asked for ROOM_CAP_ASK, Pass and Removed to
+//!   one participant each.
+//!     KnockQueue:    uint8 count (0..MAX_ROOM_KNOCKS), then that many
+//!                    RoomKnockEntry records, knockIDs non-zero and
+//!                    strictly ascending
+//!     KnockAnswered: uint16 knockID (non-zero), uint8 outcome
+//!                    (ROOM_KNOCK_OUTCOME_*), uint16 by (the participant who
+//!                    answered; 0 for cancelled and expired)
+//!     AskToJoin:     uint8 flags (ROOM_ASK_FLAG_*); bits 2-7 reserved (0)
+//!     Pass:          uint8 passLen (ROOM_PASS_SIZE) + the pass
+//!     Removed:       no payload
+//!
+//!   RoomKnockEntry record:
+//!     uint16 knockID, uint8 flags (ROOM_KNOCK_ENTRY_FLAG_*), uint16 seconds
+//!     waited, uint8 nickLen (1..MAX_ROOM_NICKNAME_LEN) + nickname
+//!
+//!   The desktop share (R97, docs/100 §5.11), all OUT OF SEQUENCE and to
+//!   one participant or companion each:
+//!     ShareHandoff:  uint8 ticketLen (1..MAX_SHARE_TICKET_LEN) + the share
+//!                    ticket (opaque here), the SHARE_CLAIM_KEY_SIZE-byte
+//!                    claim key
+//!     CompanionKey:  the COMPANION_KEY_SIZE-byte key
+//!     ShareEnded:    uint8 reason (ROOM_SHARE_ENDED_*)
+//!
 //! 0x16 RoomCommand (client → relay):
 //!   byte 2   uint8 kind          ROOM_COMMAND_* kind
 //!   3+       payload by kind:
@@ -134,6 +161,12 @@
 //!     CameraAttach (R89): uint8 idLen + broadcast ID, uint8 tokenLen
 //!                  (RESUME_TOKEN_SIZE) + resume token, uint8 nonceLen
 //!                  (CAMERA_NONCE_SIZE) + the publish ticket's nonce
+//!     Admit (R97):        uint16 knockID (0: everyone waiting)
+//!     Decline (R97):      uint16 knockID (non-zero)
+//!     SetAskToJoin (R97): uint8 flags (ROOM_ASK_FLAG_ON only; bits 1-7 0)
+//!     Remove (R97):       uint16 participantID (non-zero)
+//!     ShareHandoff (R97): no payload
+//!     ClaimShare (R97):   the SHARE_CLAIM_KEY_SIZE-byte claim key
 //! ```
 
 use crate::error::WireError;
@@ -142,7 +175,7 @@ use crate::{
     BROADCAST_ID_ALPHABET, FLAG_TELEMETRY_ENABLED, MAX_TELEMETRY_ENDPOINT_URL_LEN,
     MAX_VOICE_NAME_LEN, MAX_VOICE_ROSTER_ENTRIES, MAX_VOICE_TICKET_LEN, MAX_VOICE_URL_LEN,
     TELEMETRY_SESSION_TOKEN_SIZE, TYPE_ROOM_COMMAND, TYPE_ROOM_EVENT, TYPE_ROOM_HELLO,
-    TYPE_ROOM_PEEK, TYPE_ROOM_STATE, VERSION,
+    TYPE_ROOM_KNOCK, TYPE_ROOM_PEEK, TYPE_ROOM_STATE, VERSION,
 };
 
 // --- constants ---------------------------------------------------------------
@@ -196,6 +229,20 @@ pub const MAX_ROOM_CAMERAS: usize = 255;
 /// Bounds the stream owners in one CameraRosterUpdated event: the uint8
 /// attachment count of RoomState.
 pub const MAX_ROOM_STREAM_OWNERS: usize = 255;
+/// The byte length of an Ask to join pass (R97, docs/100 D4): a uint32 pass
+/// ID and a 12-byte truncated HMAC.
+pub const ROOM_PASS_SIZE: usize = 16;
+/// Bounds the entries in one KnockQueue event (R97), and so
+/// -room-max-knocks.
+pub const MAX_ROOM_KNOCKS: usize = 32;
+/// Bounds a desktop share ticket (R97, docs/100 D19): what a uint8 length
+/// can say.
+pub const MAX_SHARE_TICKET_LEN: usize = 255;
+/// The byte length of the claim key a ShareHandoff event carries and a
+/// ClaimShare command returns (R97, docs/100 D23).
+pub const SHARE_CLAIM_KEY_SIZE: usize = 16;
+/// The byte length of a companion's reconnect key (R97, docs/100 D20).
+pub const COMPANION_KEY_SIZE: usize = 16;
 /// The length of a broadcast ID (gawk-server/internal/broadcastid.Length):
 /// what the room parsers normalize against, together with
 /// [`BROADCAST_ID_ALPHABET`].
@@ -226,10 +273,16 @@ const ROOM_CLIENT_KIND_MAX: u8 = ROOM_CLIENT_NATIVE;
 //       carries the bit, so a client retries the hello once without it.
 // The desktop broadcasters never ask for it; since R94 the iOS room player
 // does, and applies (b) in the engine's room session (docs/98 D9).
+//
+// ROOM_CAP_ASK (R97, docs/100 D11) follows the camera bit's two rules: no
+// parser before R97 accepts 0x08. It means "this client understands Ask to
+// join": its participant receives the admission events and may answer a
+// knock. Whether the room asks is the AskToJoin event, not this bit.
 pub const ROOM_CAP_CHAT: u8 = 0x01;
 pub const ROOM_CAP_VOICE: u8 = 0x02;
 pub const ROOM_CAP_CAMERA: u8 = 0x04;
-const ROOM_CAP_MASK: u8 = ROOM_CAP_CHAT | ROOM_CAP_VOICE | ROOM_CAP_CAMERA;
+pub const ROOM_CAP_ASK: u8 = 0x08;
+const ROOM_CAP_MASK: u8 = ROOM_CAP_CHAT | ROOM_CAP_VOICE | ROOM_CAP_CAMERA | ROOM_CAP_ASK;
 
 // RoomState flags.
 /// Set for a dynamic room (clear: static).
@@ -313,6 +366,32 @@ pub const ROOM_EVENT_CAMERA_VIEW_TICKET: u8 = 0x62;
 /// session gets no TelemetryEndpoint record. Out of sequence (see the module
 /// layout comment).
 pub const ROOM_EVENT_TELEMETRY_HELLO: u8 = 0x70;
+/// The room's whole waiting list (R97, docs/100 D10): a snapshot, replace
+/// never merge. To participants that asked for ROOM_CAP_ASK. Out of
+/// sequence.
+pub const ROOM_EVENT_KNOCK_QUEUE: u8 = 0x80;
+/// One knock's outcome and who answered it (R97, docs/100 D5). To
+/// participants that asked for ROOM_CAP_ASK. Out of sequence.
+pub const ROOM_EVENT_KNOCK_ANSWERED: u8 = 0x81;
+/// The room's Ask to join setting and whether the recipient is a keeper
+/// (R97, docs/100 D10, D26). Out of sequence.
+pub const ROOM_EVENT_ASK_TO_JOIN: u8 = 0x82;
+/// One participant's pass for the room, for a reload (R97, docs/100 §5.5).
+/// Out of sequence.
+pub const ROOM_EVENT_PASS: u8 = 0x83;
+/// The last record a removed participant's session carries before 4021
+/// (R97, docs/100 D13). Out of sequence.
+pub const ROOM_EVENT_REMOVED: u8 = 0x84;
+/// Answers one participant's ShareHandoff (R97, docs/100 D18): the share
+/// ticket for the desktop app's link and the claim key the browser keeps.
+/// Out of sequence.
+pub const ROOM_EVENT_SHARE_HANDOFF: u8 = 0x90;
+/// A companion session's reconnect key, its first record after the
+/// RoomState (R97, docs/100 D20). Out of sequence.
+pub const ROOM_EVENT_COMPANION_KEY: u8 = 0x91;
+/// Tells a companion, or the owner whose browser share moved to the desktop
+/// app, why the share ended (R97, docs/100 D21). Out of sequence.
+pub const ROOM_EVENT_SHARE_ENDED: u8 = 0x92;
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
 pub const ROOM_COMMAND_ATTACH: u8 = 0x01;
@@ -339,6 +418,58 @@ pub const ROOM_COMMAND_CAMERA_STOP: u8 = 0x62;
 /// Asks for a view ticket (R89, docs/93 D22). Answered by a CameraViewTicket
 /// event, or a CommandRejected.
 pub const ROOM_COMMAND_CAMERA_WATCH: u8 = 0x63;
+/// Lets a knock in (R97, docs/100 D12): a knock ID, or 0 for everyone
+/// waiting. A knock already answered is ROOM_REJECT_GONE.
+pub const ROOM_COMMAND_ADMIT: u8 = 0x80;
+/// Declines one knock (R97).
+pub const ROOM_COMMAND_DECLINE: u8 = 0x81;
+/// Turns the room's Ask to join setting on or off (R97). A keeper only
+/// (docs/100 D26); Forbidden otherwise.
+pub const ROOM_COMMAND_SET_ASK_TO_JOIN: u8 = 0x82;
+/// Removes a participant from an Ask to join room (R97). A keeper only;
+/// Unsupported in a room that does not ask.
+pub const ROOM_COMMAND_REMOVE: u8 = 0x83;
+/// Asks for a desktop share ticket (R97, docs/100 D18). Answered by a
+/// ShareHandoff event; Unsupported without cameras.
+pub const ROOM_COMMAND_SHARE_HANDOFF: u8 = 0x90;
+/// Rebinds a companion to the caller after a reload (R97, docs/100 D23),
+/// with the claim key its ShareHandoff carried.
+pub const ROOM_COMMAND_CLAIM_SHARE: u8 = 0x91;
+
+// AskToJoin flags (ROOM_EVENT_ASK_TO_JOIN; SetAskToJoin carries the first
+// only).
+/// The room asks.
+pub const ROOM_ASK_FLAG_ON: u8 = 0x01;
+/// The recipient may switch the setting and remove people (docs/100 D26).
+/// Never set in SetAskToJoin.
+pub const ROOM_ASK_FLAG_KEEPER: u8 = 0x02;
+const ROOM_ASK_FLAG_MASK: u8 = ROOM_ASK_FLAG_ON | ROOM_ASK_FLAG_KEEPER;
+
+// RoomKnockEntry flags.
+/// This knock's address was declined before in this room (docs/100 D9). The
+/// address itself is never sent.
+pub const ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE: u8 = 0x01;
+const ROOM_KNOCK_ENTRY_FLAG_MASK: u8 = ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE;
+
+// RoomKnockOutcome values (ROOM_EVENT_KNOCK_ANSWERED).
+pub const ROOM_KNOCK_OUTCOME_LET_IN: u8 = 1;
+pub const ROOM_KNOCK_OUTCOME_DECLINED: u8 = 2;
+pub const ROOM_KNOCK_OUTCOME_CANCELLED: u8 = 3;
+pub const ROOM_KNOCK_OUTCOME_EXPIRED: u8 = 4;
+const ROOM_KNOCK_OUTCOME_MAX: u8 = ROOM_KNOCK_OUTCOME_EXPIRED;
+
+// RoomShareEnded reasons (ROOM_EVENT_SHARE_ENDED, docs/100 §5.11).
+/// Shared from the browser.
+pub const ROOM_SHARE_ENDED_BROWSER: u8 = 1;
+/// Stopped from the call.
+pub const ROOM_SHARE_ENDED_STOPPED: u8 = 2;
+/// You left the call.
+pub const ROOM_SHARE_ENDED_LEFT: u8 = 3;
+pub const ROOM_SHARE_ENDED_REMOVED: u8 = 4;
+pub const ROOM_SHARE_ENDED_REPLACED: u8 = 5;
+/// Moved to the desktop app (to the owner).
+pub const ROOM_SHARE_ENDED_TO_DESKTOP: u8 = 6;
+const ROOM_SHARE_ENDED_MAX: u8 = ROOM_SHARE_ENDED_TO_DESKTOP;
 
 // RoomCamera flags (R89).
 /// Set while the camera's publisher session is up; clear means the camera is
@@ -388,6 +519,8 @@ pub const ROOM_DETACH_REASON_PUBLISHER: u8 = 0;
 pub const ROOM_DETACH_REASON_CREATOR: u8 = 1;
 pub const ROOM_DETACH_REASON_EXPIRED: u8 = 2;
 pub const ROOM_DETACH_REASON_ROOM_END: u8 = 3;
+/// The attachment's owner was removed from the room (R97, docs/100 §5.6).
+pub const ROOM_DETACH_REASON_REMOVED: u8 = 4;
 
 // RoomRejectReason values (RoomEvent.CommandRejected). Every distinct
 // failure a command can hit crosses the wire as its own reason, never a
@@ -411,6 +544,9 @@ pub const ROOM_REJECT_UNSUPPORTED: u8 = 6;
 /// The command needs the API server and it is unreachable (docs/44 §6, fail
 /// closed).
 pub const ROOM_REJECT_UNAVAILABLE: u8 = 7;
+/// The knock was already answered, cancelled or expired, or the participant
+/// to remove has left (R97, docs/100 D5).
+pub const ROOM_REJECT_GONE: u8 = 8;
 
 // --- structs -----------------------------------------------------------------
 
@@ -523,6 +659,41 @@ pub struct RoomEvent<'a> {
     pub telemetry_hello: TelemetryHello<'a>,
     /// A TelemetryHello event's advertised ingest URL (R93); empty for none.
     pub telemetry_url: &'a str,
+    /// A KnockQueue event's waiting list (R97); the wire requires ascending
+    /// knock IDs.
+    pub knocks: Vec<RoomKnockEntry<'a>>,
+    /// A KnockAnswered event's knock (R97).
+    pub knock_id: u16,
+    /// A KnockAnswered event's `ROOM_KNOCK_OUTCOME_*` (R97).
+    pub knock_outcome: u8,
+    /// Who answered a KnockAnswered event's knock; 0 for cancelled and
+    /// expired (R97).
+    pub knock_by: u16,
+    /// An AskToJoin event's `ROOM_ASK_FLAG_*` bitmap (R97).
+    pub ask_flags: u8,
+    /// A Pass event's pass, exactly [`ROOM_PASS_SIZE`] bytes (R97); borrows
+    /// the input on parse.
+    pub pass: &'a [u8],
+    /// A ShareHandoff event's share ticket (R97); borrows the input.
+    pub share_ticket: &'a [u8],
+    /// A ShareHandoff event's claim key, exactly [`SHARE_CLAIM_KEY_SIZE`]
+    /// bytes (R97); borrows the input.
+    pub share_claim_key: &'a [u8],
+    /// A CompanionKey event's key, exactly [`COMPANION_KEY_SIZE`] bytes
+    /// (R97); borrows the input.
+    pub companion_key: &'a [u8],
+}
+
+/// One person waiting to be let in (R97, docs/100 §5.4, KnockQueue).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RoomKnockEntry<'a> {
+    pub knock_id: u16,
+    /// `ROOM_KNOCK_ENTRY_FLAG_*` bitmap.
+    pub flags: u8,
+    /// How long they have waited, in whole seconds.
+    pub waited: u16,
+    /// Never empty.
+    pub nickname: &'a str,
 }
 
 /// One camera on a room's camera roster (R89, CameraRosterUpdated).
@@ -576,6 +747,15 @@ pub struct RoomCommand<'a> {
     pub label: &'a str,
     /// The new nickname (SetNickname only).
     pub nickname: &'a str,
+    /// The knock answered (Admit, Decline; R97). 0 in Admit is everyone.
+    pub knock_id: u16,
+    /// SetAskToJoin's flags: [`ROOM_ASK_FLAG_ON`] only (R97).
+    pub ask_flags: u8,
+    /// The participant to remove (Remove, R97).
+    pub participant_id: u16,
+    /// ClaimShare's key, exactly [`SHARE_CLAIM_KEY_SIZE`] bytes (R97).
+    /// Borrows the input on parse.
+    pub claim_key: &'a [u8],
 }
 
 // --- record framing ----------------------------------------------------------
@@ -748,6 +928,30 @@ impl<'a> Reader<'a> {
             participant_id,
             broadcast_id,
             live: flags & ROOM_CAMERA_FLAG_LIVE != 0,
+        })
+    }
+
+    /// Reads one knock entry (R97, docs/100 §5.4); `prev` is the previous
+    /// entry's knock ID (0 before the first), which this one must exceed.
+    fn knock_entry(&mut self, prev: u16) -> Result<RoomKnockEntry<'a>, WireError> {
+        let knock_id = self.u16()?;
+        if knock_id <= prev {
+            return self.fail();
+        }
+        let flags = self.u8()?;
+        if flags & !ROOM_KNOCK_ENTRY_FLAG_MASK != 0 {
+            return self.fail();
+        }
+        let waited = self.u16()?;
+        let nickname = self.str8(MAX_ROOM_NICKNAME_LEN)?;
+        if nickname.is_empty() {
+            return self.fail();
+        }
+        Ok(RoomKnockEntry {
+            knock_id,
+            flags,
+            waited,
+            nickname,
         })
     }
 
@@ -1082,6 +1286,64 @@ pub fn append_room_event(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), Wir
         ROOM_EVENT_CAMERA_ROSTER_UPDATED => append_camera_roster(dst, e),
         ROOM_EVENT_CAMERA_VIEW_TICKET => append_camera_view_ticket(dst, e),
         ROOM_EVENT_TELEMETRY_HELLO => append_room_telemetry_hello(dst, e),
+        ROOM_EVENT_KNOCK_QUEUE => append_knock_queue(dst, e),
+        ROOM_EVENT_KNOCK_ANSWERED => {
+            if e.knock_id == 0 || e.knock_outcome == 0 || e.knock_outcome > ROOM_KNOCK_OUTCOME_MAX {
+                Err(WireError::BadRoomEvent)
+            } else {
+                dst.extend_from_slice(&e.knock_id.to_be_bytes());
+                dst.push(e.knock_outcome);
+                dst.extend_from_slice(&e.knock_by.to_be_bytes());
+                Ok(())
+            }
+        }
+        ROOM_EVENT_ASK_TO_JOIN => {
+            if e.ask_flags & !ROOM_ASK_FLAG_MASK != 0 {
+                Err(WireError::BadRoomEvent)
+            } else {
+                dst.push(e.ask_flags);
+                Ok(())
+            }
+        }
+        ROOM_EVENT_PASS => {
+            if e.pass.len() != ROOM_PASS_SIZE {
+                Err(WireError::BadRoomEvent)
+            } else {
+                dst.push(e.pass.len() as u8);
+                dst.extend_from_slice(e.pass);
+                Ok(())
+            }
+        }
+        ROOM_EVENT_REMOVED => Ok(()),
+        ROOM_EVENT_SHARE_HANDOFF => {
+            if e.share_ticket.is_empty()
+                || e.share_ticket.len() > MAX_SHARE_TICKET_LEN
+                || e.share_claim_key.len() != SHARE_CLAIM_KEY_SIZE
+            {
+                Err(WireError::BadRoomEvent)
+            } else {
+                dst.push(e.share_ticket.len() as u8);
+                dst.extend_from_slice(e.share_ticket);
+                dst.extend_from_slice(e.share_claim_key);
+                Ok(())
+            }
+        }
+        ROOM_EVENT_COMPANION_KEY => {
+            if e.companion_key.len() != COMPANION_KEY_SIZE {
+                Err(WireError::BadRoomEvent)
+            } else {
+                dst.extend_from_slice(e.companion_key);
+                Ok(())
+            }
+        }
+        ROOM_EVENT_SHARE_ENDED => {
+            if e.reason == 0 || e.reason > ROOM_SHARE_ENDED_MAX {
+                Err(WireError::BadRoomEvent)
+            } else {
+                dst.push(e.reason);
+                Ok(())
+            }
+        }
         kind => Err(WireError::UnknownRoomKind { seq: e.seq, kind }),
     };
     // Every kind is bounded by one record (R79 added the check on the Go
@@ -1148,6 +1410,31 @@ fn append_voice_listening(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), Wi
         }
         prev = id;
         dst.extend_from_slice(&id.to_be_bytes());
+    }
+    Ok(())
+}
+
+fn append_knock_queue(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), WireError> {
+    if e.knocks.len() > MAX_ROOM_KNOCKS {
+        return Err(WireError::BadRoomEvent);
+    }
+    dst.push(e.knocks.len() as u8);
+    let mut prev = 0u16;
+    for k in &e.knocks {
+        if k.knock_id <= prev || k.flags & !ROOM_KNOCK_ENTRY_FLAG_MASK != 0 || k.nickname.is_empty()
+        {
+            return Err(WireError::BadRoomEvent);
+        }
+        prev = k.knock_id;
+        dst.extend_from_slice(&k.knock_id.to_be_bytes());
+        dst.push(k.flags);
+        dst.extend_from_slice(&k.waited.to_be_bytes());
+        append_str8(
+            dst,
+            k.nickname,
+            MAX_ROOM_NICKNAME_LEN,
+            WireError::BadRoomEvent,
+        )?;
     }
     Ok(())
 }
@@ -1351,6 +1638,60 @@ pub fn parse_room_event(msg: &[u8]) -> Result<RoomEvent<'_>, WireError> {
                 Err(_) => return r.fail(),
             };
         }
+        ROOM_EVENT_KNOCK_QUEUE => {
+            // The count is bounded by MAX_ROOM_KNOCKS before pre-sizing.
+            let n = r.u8()? as usize;
+            if n > MAX_ROOM_KNOCKS {
+                return r.fail();
+            }
+            e.knocks = Vec::with_capacity(n);
+            let mut prev = 0u16;
+            for _ in 0..n {
+                let k = r.knock_entry(prev)?;
+                prev = k.knock_id;
+                e.knocks.push(k);
+            }
+        }
+        ROOM_EVENT_KNOCK_ANSWERED => {
+            e.knock_id = r.u16()?;
+            if e.knock_id == 0 {
+                return r.fail();
+            }
+            e.knock_outcome = r.u8()?;
+            if e.knock_outcome == 0 || e.knock_outcome > ROOM_KNOCK_OUTCOME_MAX {
+                return r.fail();
+            }
+            e.knock_by = r.u16()?;
+        }
+        ROOM_EVENT_ASK_TO_JOIN => {
+            e.ask_flags = r.u8()?;
+            if e.ask_flags & !ROOM_ASK_FLAG_MASK != 0 {
+                return r.fail();
+            }
+        }
+        ROOM_EVENT_PASS => {
+            e.pass = r.bytes8(ROOM_PASS_SIZE)?;
+            if e.pass.len() != ROOM_PASS_SIZE {
+                return r.fail();
+            }
+        }
+        ROOM_EVENT_REMOVED => {}
+        ROOM_EVENT_SHARE_HANDOFF => {
+            e.share_ticket = r.bytes8(MAX_SHARE_TICKET_LEN)?;
+            if e.share_ticket.is_empty() {
+                return r.fail();
+            }
+            e.share_claim_key = r.take(SHARE_CLAIM_KEY_SIZE)?;
+        }
+        ROOM_EVENT_COMPANION_KEY => {
+            e.companion_key = r.take(COMPANION_KEY_SIZE)?;
+        }
+        ROOM_EVENT_SHARE_ENDED => {
+            e.reason = r.u8()?;
+            if e.reason == 0 || e.reason > ROOM_SHARE_ENDED_MAX {
+                return r.fail();
+            }
+        }
         kind => return Err(WireError::UnknownRoomKind { seq, kind }),
     }
     r.done()?;
@@ -1399,12 +1740,49 @@ pub fn append_room_command(dst: &mut Vec<u8>, c: &RoomCommand<'_>) -> Result<(),
                 })
             }
         }
+        ROOM_COMMAND_ADMIT => {
+            dst.extend_from_slice(&c.knock_id.to_be_bytes());
+            Ok(())
+        }
+        ROOM_COMMAND_DECLINE => {
+            if c.knock_id == 0 {
+                Err(WireError::BadRoomCommand)
+            } else {
+                dst.extend_from_slice(&c.knock_id.to_be_bytes());
+                Ok(())
+            }
+        }
+        ROOM_COMMAND_SET_ASK_TO_JOIN => {
+            if c.ask_flags & !ROOM_ASK_FLAG_ON != 0 {
+                Err(WireError::BadRoomCommand)
+            } else {
+                dst.push(c.ask_flags);
+                Ok(())
+            }
+        }
+        ROOM_COMMAND_REMOVE => {
+            if c.participant_id == 0 {
+                Err(WireError::BadRoomCommand)
+            } else {
+                dst.extend_from_slice(&c.participant_id.to_be_bytes());
+                Ok(())
+            }
+        }
+        ROOM_COMMAND_CLAIM_SHARE => {
+            if c.claim_key.len() != SHARE_CLAIM_KEY_SIZE {
+                Err(WireError::BadRoomCommand)
+            } else {
+                dst.extend_from_slice(c.claim_key);
+                Ok(())
+            }
+        }
         ROOM_COMMAND_END_ROOM
         | ROOM_COMMAND_RESYNC
         | ROOM_COMMAND_VOICE_JOIN
         | ROOM_COMMAND_CAMERA_START
         | ROOM_COMMAND_CAMERA_STOP
-        | ROOM_COMMAND_CAMERA_WATCH => Ok(()),
+        | ROOM_COMMAND_CAMERA_WATCH
+        | ROOM_COMMAND_SHARE_HANDOFF => Ok(()),
         kind => Err(WireError::UnknownRoomKind { seq: 0, kind }),
     };
     if res.is_err() {
@@ -1454,12 +1832,37 @@ pub fn parse_room_command(msg: &[u8]) -> Result<RoomCommand<'_>, WireError> {
             }
             c.camera_nonce = nonce;
         }
+        ROOM_COMMAND_ADMIT => {
+            c.knock_id = r.u16()?;
+        }
+        ROOM_COMMAND_DECLINE => {
+            c.knock_id = r.u16()?;
+            if c.knock_id == 0 {
+                return r.fail();
+            }
+        }
+        ROOM_COMMAND_SET_ASK_TO_JOIN => {
+            c.ask_flags = r.u8()?;
+            if c.ask_flags & !ROOM_ASK_FLAG_ON != 0 {
+                return r.fail();
+            }
+        }
+        ROOM_COMMAND_REMOVE => {
+            c.participant_id = r.u16()?;
+            if c.participant_id == 0 {
+                return r.fail();
+            }
+        }
+        ROOM_COMMAND_CLAIM_SHARE => {
+            c.claim_key = r.take(SHARE_CLAIM_KEY_SIZE)?;
+        }
         ROOM_COMMAND_END_ROOM
         | ROOM_COMMAND_RESYNC
         | ROOM_COMMAND_VOICE_JOIN
         | ROOM_COMMAND_CAMERA_START
         | ROOM_COMMAND_CAMERA_STOP
-        | ROOM_COMMAND_CAMERA_WATCH => {}
+        | ROOM_COMMAND_CAMERA_WATCH
+        | ROOM_COMMAND_SHARE_HANDOFF => {}
         kind => return Err(WireError::UnknownRoomKind { seq: 0, kind }),
     }
     r.done()?;
@@ -1534,7 +1937,7 @@ mod tests {
 // a peek session carries (CONNECT /room/{code}/peek), length-prefixed like a
 // room record, on one unidirectional stream the relay opens.
 //
-//   byte 2    uint8 flags       ROOM_PEEK_FLAG_* bitmap; bits 1-7 reserved (0)
+//   byte 2    uint8 flags       ROOM_PEEK_FLAG_* bitmap; bits 2-7 reserved (0)
 //   byte 3    uint8 caps        ROOM_CAP_VOICE and ROOM_CAP_CAMERA only
 //   bytes 4-5 uint16 count      participants in the room, all of them
 //   byte 6    uint8 nameCount   0..MAX_ROOM_PEEK_NAMES and never above count
@@ -1544,10 +1947,17 @@ mod tests {
 //
 // With ROOM_PEEK_FLAG_ENDED the room is over and the record is the last:
 // caps, count and nameCount are 0.
+//
+// ROOM_PEEK_FLAG_ASKS (R97, docs/100 D14) says the room asks before people
+// join. A relay sets it only on a peek that asked (?ask=1), because every
+// parser before R97 rejects bit 1. A room that asks never sends names, to
+// any peek: nameCount is 0 and count is the true count.
 
 /// RoomPeek flag: the room ended; nothing follows.
 pub const ROOM_PEEK_FLAG_ENDED: u8 = 0x01;
-const ROOM_PEEK_FLAG_MASK: u8 = ROOM_PEEK_FLAG_ENDED;
+/// RoomPeek flag: the room asks before people join (R97).
+pub const ROOM_PEEK_FLAG_ASKS: u8 = 0x02;
+const ROOM_PEEK_FLAG_MASK: u8 = ROOM_PEEK_FLAG_ENDED | ROOM_PEEK_FLAG_ASKS;
 const ROOM_PEEK_CAP_MASK: u8 = ROOM_CAP_VOICE | ROOM_CAP_CAMERA;
 /// The most nicknames one RoomPeek carries; a larger room is told by count.
 pub const MAX_ROOM_PEEK_NAMES: usize = 24;
@@ -1558,6 +1968,8 @@ const ROOM_PEEK_MIN_SIZE: usize = 7;
 pub struct RoomPeek<'a> {
     /// The room is over; every other field is zero or empty.
     pub ended: bool,
+    /// The room asks before people join (R97); `names` is then empty.
+    pub asks: bool,
     /// ROOM_CAP_VOICE and ROOM_CAP_CAMERA as the room has them.
     pub caps: u8,
     /// How many participants the room has.
@@ -1574,10 +1986,14 @@ pub fn append_room_peek(dst: &mut Vec<u8>, p: &RoomPeek<'_>) -> Result<(), WireE
         || p.names.len() > MAX_ROOM_PEEK_NAMES
         || p.names.len() > p.count as usize
         || (p.ended && (p.caps != 0 || p.count != 0))
+        || (p.asks && (p.ended || !p.names.is_empty()))
     {
         return Err(WireError::BadRoomPeek);
     }
-    let flags = if p.ended { ROOM_PEEK_FLAG_ENDED } else { 0 };
+    let mut flags = if p.ended { ROOM_PEEK_FLAG_ENDED } else { 0 };
+    if p.asks {
+        flags |= ROOM_PEEK_FLAG_ASKS;
+    }
     // Encoded aside so a refused nickname leaves dst untouched.
     let mut out = vec![VERSION, TYPE_ROOM_PEEK, flags, p.caps];
     out.extend_from_slice(&p.count.to_be_bytes());
@@ -1598,13 +2014,18 @@ pub fn parse_room_peek(msg: &[u8]) -> Result<RoomPeek<'_>, WireError> {
         return r.fail();
     }
     let ended = flags & ROOM_PEEK_FLAG_ENDED != 0;
+    let asks = flags & ROOM_PEEK_FLAG_ASKS != 0;
     let caps = r.u8()?;
     if caps & !ROOM_PEEK_CAP_MASK != 0 {
         return r.fail();
     }
     let count = r.u16()?;
     let n = r.u8()? as usize;
-    if n > MAX_ROOM_PEEK_NAMES || n > count as usize || (ended && (caps != 0 || count != 0)) {
+    if n > MAX_ROOM_PEEK_NAMES
+        || n > count as usize
+        || (ended && (caps != 0 || count != 0 || asks))
+        || (asks && n != 0)
+    {
         return r.fail();
     }
     let mut names = Vec::with_capacity(n);
@@ -1614,8 +2035,117 @@ pub fn parse_room_peek(msg: &[u8]) -> Result<RoomPeek<'_>, WireError> {
     r.done()?;
     Ok(RoomPeek {
         ended,
+        asks,
         caps,
         count,
         names,
     })
+}
+
+// --- RoomKnock (0x21) --------------------------------------------------------
+//
+// Mirrors gawk-server/wire/roomknock.go byte for byte (R97 AJ1, docs/100
+// §5.3). What someone asking to join a room that asks is told: the ONLY
+// record a knock session carries (CONNECT /room/{code}/knock?name=…),
+// length-prefixed like a room record, one whole snapshot per record, on one
+// unidirectional stream the relay opens. The knocker sends nothing; closing
+// the session is Cancel. Never a RoomState: a knocker is not a participant.
+//
+//   byte 2    uint8 state   ROOM_KNOCK_* state; any other value is malformed
+//   byte 3    uint8 flags   ROOM_KNOCK_FLAG_* bitmap; bits 1-7 reserved (0)
+//   then, admitted only:    uint8 passLen (ROOM_PASS_SIZE) + the pass
+//   then, declined only:    uint16 seconds until the address may ask again
+//                           (0: not in this room again)
+//
+// Waiting records go out whenever the flag changes; every other state is
+// the session's last record. No native app knocks yet; the record is here
+// because every mirror carries every message.
+
+// RoomKnock states.
+pub const ROOM_KNOCK_WAITING: u8 = 0;
+pub const ROOM_KNOCK_ADMITTED: u8 = 1;
+pub const ROOM_KNOCK_DECLINED: u8 = 2;
+pub const ROOM_KNOCK_EXPIRED: u8 = 3;
+pub const ROOM_KNOCK_ENDED: u8 = 4;
+/// This address was declined too often in this room (docs/100 D9).
+pub const ROOM_KNOCK_REFUSED: u8 = 5;
+const ROOM_KNOCK_STATE_MAX: u8 = ROOM_KNOCK_REFUSED;
+
+/// RoomKnock flag: someone in the room can answer (docs/100 D6).
+pub const ROOM_KNOCK_FLAG_ANSWERABLE: u8 = 0x01;
+const ROOM_KNOCK_FLAG_MASK: u8 = ROOM_KNOCK_FLAG_ANSWERABLE;
+const ROOM_KNOCK_MIN_SIZE: usize = 4;
+/// The largest RoomKnock record: an admitted one.
+pub const MAX_ROOM_KNOCK_SIZE: usize = ROOM_KNOCK_MIN_SIZE + 1 + ROOM_PASS_SIZE;
+
+/// The parsed contents of a RoomKnock record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RoomKnock<'a> {
+    /// One of the `ROOM_KNOCK_*` states.
+    pub state: u8,
+    /// Someone in the room can answer.
+    pub answerable: bool,
+    /// An admitted knock's pass, exactly [`ROOM_PASS_SIZE`] bytes; `None`
+    /// in every other state. Borrows the record on parse.
+    pub pass: Option<&'a [u8]>,
+    /// A declined knock's seconds until the address may ask again; 0 means
+    /// not in this room again.
+    pub retry_after: u16,
+}
+
+/// Appends a RoomKnock message (relay-originated; mirrored by rule).
+pub fn append_room_knock(dst: &mut Vec<u8>, k: &RoomKnock<'_>) -> Result<(), WireError> {
+    if k.state > ROOM_KNOCK_STATE_MAX
+        || (k.state == ROOM_KNOCK_ADMITTED) != k.pass.is_some()
+        || k.pass.is_some_and(|p| p.len() != ROOM_PASS_SIZE)
+        || (k.state != ROOM_KNOCK_DECLINED && k.retry_after != 0)
+    {
+        return Err(WireError::BadRoomKnock);
+    }
+    let flags = if k.answerable {
+        ROOM_KNOCK_FLAG_ANSWERABLE
+    } else {
+        0
+    };
+    dst.extend_from_slice(&[VERSION, TYPE_ROOM_KNOCK, k.state, flags]);
+    if let Some(pass) = k.pass {
+        dst.push(pass.len() as u8);
+        dst.extend_from_slice(pass);
+    }
+    if k.state == ROOM_KNOCK_DECLINED {
+        dst.extend_from_slice(&k.retry_after.to_be_bytes());
+    }
+    Ok(())
+}
+
+/// Parses a RoomKnock message. Strict: exact length, reserved bits zero.
+pub fn parse_room_knock(msg: &[u8]) -> Result<RoomKnock<'_>, WireError> {
+    check_prefix(msg, TYPE_ROOM_KNOCK, ROOM_KNOCK_MIN_SIZE)?;
+    let mut r = Reader::new(msg, WireError::BadRoomKnock);
+    let state = r.u8()?;
+    if state > ROOM_KNOCK_STATE_MAX {
+        return r.fail();
+    }
+    let flags = r.u8()?;
+    if flags & !ROOM_KNOCK_FLAG_MASK != 0 {
+        return r.fail();
+    }
+    let mut k = RoomKnock {
+        state,
+        answerable: flags & ROOM_KNOCK_FLAG_ANSWERABLE != 0,
+        ..RoomKnock::default()
+    };
+    match state {
+        ROOM_KNOCK_ADMITTED => {
+            let pass = r.bytes8(ROOM_PASS_SIZE)?;
+            if pass.len() != ROOM_PASS_SIZE {
+                return r.fail();
+            }
+            k.pass = Some(pass);
+        }
+        ROOM_KNOCK_DECLINED => k.retry_after = r.u16()?,
+        _ => {}
+    }
+    r.done()?;
+    Ok(k)
 }
