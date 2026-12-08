@@ -1010,10 +1010,12 @@ jobs:
       # The event catalogue, the same way (R51, docs/52 D3): the Go drift
       # tests in gawk-server/events hold it to the code, this holds it to the
       # AsyncAPI 3.0 standard, including every `$ref` into schema/ resolving.
-      # The CLI is a dev dependency of this SPA rather than a global install so
-      # its version is pinned by the lockfile like redocly's is.
+      # The parser is a dev dependency of this SPA rather than a global install
+      # so its version is pinned by the lockfile like redocly's is. It is the
+      # library `asyncapi validate` runs, called directly: the CLI's own tree
+      # was all of this lockfile's Dependabot alerts (scripts/validate-asyncapi.mjs).
       - name: the event catalogue is a valid AsyncAPI document
-        run: npx --no-install asyncapi validate ../../gawk-server/events/asyncapi.yaml
+        run: node scripts/validate-asyncapi.mjs ../../gawk-server/events/asyncapi.yaml
       - run: npm run test:coverage
       - uses: ./.github/actions/coverage
         with:
