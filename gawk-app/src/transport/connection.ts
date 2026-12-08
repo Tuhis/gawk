@@ -126,9 +126,17 @@ export const DIAL_TIMEOUT_MS = 30_000;
 // retried here: a refusal is an answer.
 export class DialTimeoutError extends Error {
   constructor(url: string, ms: number = DIAL_TIMEOUT_MS) {
-    super(`no answer from the relay in ${ms / 1000} s: ${url}`);
+    super(`no answer from the relay in ${ms / 1000} s: ${redactDialUrl(url)}`);
     this.name = 'DialTimeoutError';
   }
+}
+
+// A dial URL as it may be logged or shown: without its query, which can
+// carry credentials (a room's pass=, creator= and attach=, a camera
+// ticket). Review of #965 round 1, finding 8.
+export function redactDialUrl(url: string): string {
+  const q = url.indexOf('?');
+  return q < 0 ? url : `${url.slice(0, q)}?…`;
 }
 
 function abortError(signal: AbortSignal): Error {
@@ -206,7 +214,9 @@ export async function dialWebTransport(
     if (outcome === 'aborted') throw abortError(signal!);
     left -= slice;
     if (left <= 0) throw new DialTimeoutError(url, budget);
-    log.info(`WebTransport dial attempt ${attempt} unanswered after ${slice} ms; retrying on a fresh session: ${url}`);
+    log.info(
+      `WebTransport dial attempt ${attempt} unanswered after ${slice} ms; retrying on a fresh session: ${redactDialUrl(url)}`,
+    );
   }
 }
 
@@ -225,7 +235,7 @@ export async function connectWebTransport(
       `Path maxDatagramSize ${wt.datagrams.maxDatagramSize} < wire MAX_DATAGRAM_SIZE ${MAX_DATAGRAM_SIZE}; video chunks will be sized to the path limit (more datagrams per frame)`,
     );
   }
-  log.info(`WebTransport connected: ${url} (maxDatagramSize ${wt.datagrams.maxDatagramSize})`);
+  log.info(`WebTransport connected: ${redactDialUrl(url)} (maxDatagramSize ${wt.datagrams.maxDatagramSize})`);
   return wt;
 }
 
