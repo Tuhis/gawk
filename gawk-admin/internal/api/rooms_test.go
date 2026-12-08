@@ -262,7 +262,7 @@ type wireRoom struct {
 		Attachments  int `json:"attachments"`
 		Knocks       int `json:"knocks"`
 	} `json:"counts"`
-	AskToJoin bool `json:"askToJoin"`
+	AskToJoin   bool `json:"askToJoin"`
 	Attachments *[]struct {
 		BroadcastID string `json:"broadcastId"`
 		Label       string `json:"label"`
