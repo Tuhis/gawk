@@ -270,7 +270,18 @@ export function RoomsView({
                     <td>
                       <VoiceCell mumble={r.mumble} />
                     </td>
-                    <td>{r.cameras ? <span className={ui.badgeOk}>on</span> : <span className={ui.dim}>off</span>}</td>
+                    <td>
+                      {r.cameras ? <span className={ui.badgeOk}>on</span> : <span className={ui.dim}>off</span>}
+                      {r.askToJoin ? (
+                        <>
+                          {' '}
+                          <span className={ui.badge} title="People ask before they join; someone in the room lets them in">
+                            asks
+                          </span>
+                          {r.counts.knocks ? <span className={ui.dim}> · {r.counts.knocks} waiting</span> : null}
+                        </>
+                      ) : null}
+                    </td>
                     {screening ? (
                       <td>
                         <ScreeningCell
