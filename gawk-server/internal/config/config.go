@@ -448,22 +448,36 @@ func ValidatePublishProxy(c Config) error {
 	return nil
 }
 
-// envLookups returns the two env readers every flag default goes through.
+// envLookups returns the two env readers every flag default goes through,
+// and the errors the boolean one collected.
 //
 // envBool reads a boolean env var with a default. The plain
 // `env(...) == "true"` idiom cannot express a default-true flag: unset and
 // an explicit "false" both read as empty there, so it could never be
-// turned off.
-func envLookups(getenv func(string) string) (env func(key, def string) string, envBool func(key string, def bool) bool) {
+// turned off. A value it does not understand is an error, reported by
+// envErr once the flags are parsed: falling back to the default turned
+// GAWK_DVR_AUDIO=off into "on" without a word.
+func envLookups(getenv func(string) string) (env func(key, def string) string, envBool func(key string, def bool) bool, envErr func() error) {
+	var bad []string
 	envBool = func(key string, def bool) bool {
-		switch strings.ToLower(strings.TrimSpace(getenv(key))) {
+		raw := getenv(key)
+		switch strings.ToLower(strings.TrimSpace(raw)) {
 		case "true", "1", "yes":
 			return true
 		case "false", "0", "no":
 			return false
+		case "":
+			return def
 		default:
+			bad = append(bad, fmt.Sprintf("%s=%q", key, raw))
 			return def
 		}
+	}
+	envErr = func() error {
+		if len(bad) == 0 {
+			return nil
+		}
+		return fmt.Errorf("not a boolean (want true/false, 1/0 or yes/no): %s", strings.Join(bad, ", "))
 	}
 	env = func(key, def string) string {
 		if v := getenv(key); v != "" {
@@ -471,14 +485,14 @@ func envLookups(getenv func(string) string) (env func(key, def string) string, e
 		}
 		return def
 	}
-	return env, envBool
+	return env, envBool, envErr
 }
 
 // parse is the one flag list, with the profile's defaults substituted in.
 // register, when non-nil, adds a binary's own flags to the same FlagSet and
 // returns the validation to run after Parse (gawk-relay's knobs).
 func parse(args []string, getenv func(string) string, p Profile, register func(fs *flag.FlagSet, getenv func(string) string) func() error) (Config, error) {
-	env, envBool := envLookups(getenv)
+	env, envBool, envErr := envLookups(getenv)
 
 	fs := flag.NewFlagSet(p.Name, flag.ContinueOnError)
 	var finish func() error
@@ -488,7 +502,7 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 	addr := fs.String("addr", env("GAWK_ADDR", p.Addr), "UDP listen address")
 	certFile := fs.String("cert-file", env("GAWK_CERT_FILE", ""), "path to PEM certificate")
 	keyFile := fs.String("key-file", env("GAWK_KEY_FILE", ""), "path to PEM private key")
-	devCert := fs.Bool("dev-cert", env("GAWK_DEV_CERT", "") == "true" || env("GAWK_DEV_CERT", "") == "1",
+	devCert := fs.Bool("dev-cert", envBool("GAWK_DEV_CERT", false),
 		"generate an in-memory ephemeral dev certificate")
 	devCertHosts := fs.String("dev-cert-hosts", env("GAWK_DEV_CERT_HOSTS", "localhost,127.0.0.1"),
 		"comma-separated hosts for the dev certificate")
@@ -502,7 +516,7 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 	keepalive := fs.String("keepalive-period", env("GAWK_KEEPALIVE_PERIOD", "10s"),
 		"QUIC keepalive PING interval; keeps idle viewers alive while the broadcaster is away; 0 disables")
 	quietProbeLogs := fs.Bool("quiet-probe-logs",
-		env("GAWK_QUIET_PROBE_LOGS", "") == "true" || env("GAWK_QUIET_PROBE_LOGS", "") == "1",
+		envBool("GAWK_QUIET_PROBE_LOGS", false),
 		"suppress INFO logs for loopback /echo sessions (k8s exec probes)")
 	broadcastGrace := fs.String("broadcast-grace", env("GAWK_BROADCAST_GRACE", "5m"),
 		"broadcast GC grace period after publisher disconnects")
@@ -553,7 +567,7 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 	resumeTokenKey := fs.String("resume-token-key", env("GAWK_RESUME_TOKEN_KEY", ""),
 		"resume-token HMAC key as 64 hex chars (32 bytes), shared across relay pods; wins over the publish-secret derivation when set; empty = derive from the publish secret, else per-process random")
 	clusterMode := fs.Bool("cluster-mode",
-		env("GAWK_CLUSTER_MODE", "") == "true" || env("GAWK_CLUSTER_MODE", "") == "1",
+		envBool("GAWK_CLUSTER_MODE", false),
 		"enable multi-pod federation (per-broadcast k8s origin Leases, edge pulls); off = single-pod behavior")
 	internalPSK := fs.String("internal-psk", env("GAWK_INTERNAL_PSK", ""),
 		"pre-shared key gating the pod-to-pod /internal/subscribe route; required with -cluster-mode")
@@ -667,6 +681,9 @@ func parse(args []string, getenv func(string) string, p Profile, register func(f
 		"tell every broadcaster this server automatically screens streams for explicit content (R40 RelayIdentity notice on /echo and publish sessions)")
 
 	if err := fs.Parse(args); err != nil {
+		return Config{}, err
+	}
+	if err := envErr(); err != nil {
 		return Config{}, err
 	}
 	if finish != nil {

@@ -406,22 +406,36 @@ func (p *Publisher) run() {
 	c := newCoalescer(p.opts.ViewerInterval)
 	tick := time.NewTicker(p.opts.ViewerInterval)
 	defer tick.Stop()
+	take := func(ev Event) {
+		if c.isDelta(ev.Type) {
+			if out, ok := c.offer(ev, p.now()); ok {
+				p.send(out)
+			}
+			return
+		}
+		p.send(ev)
+	}
 	for {
 		select {
 		case ev := <-p.ch:
-			if c.isDelta(ev.Type) {
-				if out, ok := c.offer(ev, p.now()); ok {
-					p.send(out)
-				}
-				continue
-			}
-			p.send(ev)
+			take(ev)
 		case <-tick.C:
 			for _, ev := range c.flush(p.now()) {
 				p.send(ev)
 			}
 		case <-p.done:
-			return
+			// Close follows the relay's drain, whose events are the last
+			// ones a pod publishes and are still queued here. Send what is
+			// already in the queue; nothing blocks, so this is bounded by
+			// the queue's depth.
+			for {
+				select {
+				case ev := <-p.ch:
+					take(ev)
+				default:
+					return
+				}
+			}
 		}
 	}
 }

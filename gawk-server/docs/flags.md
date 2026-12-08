@@ -7,6 +7,9 @@ deliberate exception: `-eventbus-insecure` has no chart value, because a
 deployment must not be able to turn TLS verification off by setting one
 (docs/51 D6).
 
+A boolean's environment value is `true`/`false`, `1`/`0` or `yes`/`no`, in
+any case; anything else is a startup error, not the default.
+
 | Flag | Env | Default |
 |------|-----|---------|
 | `-addr` | `GAWK_ADDR` | `:4433` |

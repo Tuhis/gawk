@@ -141,7 +141,7 @@ func (rc RelayConfig) Sanitized() map[string]any {
 func ParseRelayFlags(args []string, getenv func(string) string) (Config, RelayConfig, error) {
 	var rc RelayConfig
 	register := func(fs *flag.FlagSet, getenv func(string) string) func() error {
-		env, _ := envLookups(getenv)
+		env, _, _ := envLookups(getenv)
 		stateDir := fs.String("state-dir", env("GAWK_STATE_DIR", ""),
 			"directory for persisted keys, certificates and the PoP credential; empty = the per-OS default")
 		consoleAddr := fs.String("console-addr", env("GAWK_CONSOLE_ADDR", "127.0.0.1:4480"),
