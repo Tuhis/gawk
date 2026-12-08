@@ -511,6 +511,7 @@ mod tests {
         let shared = AudioShared {
             state: Mutex::new("active".into()),
             lane: Mutex::new(Some(Lane::new("sck-app").unwrap())),
+            muted: AtomicBool::new(false),
         };
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(|_| {})); // keep the output clean
