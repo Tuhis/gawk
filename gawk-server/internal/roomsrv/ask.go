@@ -57,7 +57,8 @@ const (
 	askAdvanceBackoffMax = 8 * time.Second
 )
 
-var askAdvanceBackoff = 500 * time.Millisecond
+// defaultAskAdvanceBackoff is the first wait of a failed advance's retry.
+const defaultAskAdvanceBackoff = 500 * time.Millisecond
 
 // Sentinel errors of the knock route (knock.go uses them too).
 var (
@@ -93,6 +94,11 @@ type AskOptions struct {
 	// Coalesce paces the knock queue and a knocker's waiting records; zero
 	// means DefaultPeekCoalesce. A test seam.
 	Coalesce time.Duration
+	// AdvanceBackoff is the first wait of a failed epoch advance's retry;
+	// zero means defaultAskAdvanceBackoff. A test seam (an option, not a
+	// package variable, so a test's change never races another test's
+	// retry goroutine).
+	AdvanceBackoff time.Duration
 }
 
 func withAskDefaults(o AskOptions) AskOptions {
@@ -110,6 +116,9 @@ func withAskDefaults(o AskOptions) AskOptions {
 	}
 	if o.Coalesce <= 0 {
 		o.Coalesce = DefaultPeekCoalesce
+	}
+	if o.AdvanceBackoff <= 0 {
+		o.AdvanceBackoff = defaultAskAdvanceBackoff
 	}
 	return o
 }
@@ -484,7 +493,7 @@ func (r *Registry) retryAdvance(code string, rm *room) {
 		rm.ask.retrying = false
 		r.mu.Unlock()
 	}()
-	for wait := askAdvanceBackoff; ; wait = min(2*wait, askAdvanceBackoffMax) {
+	for wait := r.askOpts().AdvanceBackoff; ; wait = min(2*wait, askAdvanceBackoffMax) {
 		time.Sleep(wait)
 		r.mu.Lock()
 		still := r.rooms[code] == rm && !rm.ended && rm.ask.due

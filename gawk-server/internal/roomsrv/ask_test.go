@@ -422,7 +422,7 @@ func (s *fakeAskStore) Occupied(string) {
 	s.mu.Unlock()
 }
 
-func staticAskFixture(t *testing.T, store AskStore) (*fixture, *fakeClock) {
+func staticAskFixture(t *testing.T, store AskStore, mutate ...func(*Options)) (*fixture, *fakeClock) {
 	t.Helper()
 	clk := &fakeClock{now: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
 	f := newFixture(t, func(o *Options) {
@@ -431,6 +431,9 @@ func staticAskFixture(t *testing.T, store AskStore) (*fixture, *fakeClock) {
 		o.EmptyGrace = time.Minute
 		if store != nil {
 			o.Ask.Store = store
+		}
+		for _, m := range mutate {
+			m(o)
 		}
 	})
 	if store == nil {
@@ -477,10 +480,8 @@ func TestAskPassEndsWithTheOpenPeriod(t *testing.T) {
 // The advance fails closed: while its write fails no pass is accepted, the
 // keeper still joins, and the background retry lands it.
 func TestAskAdvanceFailsClosed(t *testing.T) {
-	askAdvanceBackoff = 10 * time.Millisecond
-	t.Cleanup(func() { askAdvanceBackoff = 500 * time.Millisecond })
 	st := &fakeAskStore{}
-	f, clk := staticAskFixture(t, st)
+	f, clk := staticAskFixture(t, st, func(o *Options) { o.Ask.AdvanceBackoff = 10 * time.Millisecond })
 	keeper, kc, err := f.joinAs(t, "family", "keeper", askCaps, JoinCreds{AttachSecret: "s3cret", HaveAttach: true})
 	if err != nil {
 		t.Fatal(err)
