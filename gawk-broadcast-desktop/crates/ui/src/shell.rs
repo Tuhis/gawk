@@ -513,8 +513,10 @@ pub struct Shell {
     /// the link, cleared when the broadcast ends.
     call_share: bool,
     /// R97 (docs/100 D20): the share ticket the next start joins the room
-    /// with, as its owner's companion. Taken by that start.
-    share_ticket: Option<link::ShareTicket>,
+    /// with, as its owner's companion, and the server key of the relay the
+    /// link named: it goes to that server only (docs/68 D5a, docs/100
+    /// §5.11). Taken by that start; dropped when another server is picked.
+    share_ticket: Option<(String, link::ShareTicket)>,
     /// The call share's sound: the pick it follows and the choice.
     call_sound: crate::sound::CallSound,
     /// Until when the first request from the inbox may be this launch's
@@ -3220,7 +3222,7 @@ fn start_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, resume: bool) {
     let share_ticket = if room_code.is_empty() {
         None
     } else {
-        sh.share_ticket.take()
+        take_share_ticket(&mut sh, &target_key)
     };
     let late_join = (!creator.is_empty() && share_ticket.is_none())
         .then(|| (room_code.clone(), attach.clone(), creator));
@@ -3434,6 +3436,28 @@ enum LinkCard {
 /// about to show anyway). A viewer link goes to the browser without raising
 /// the window; a broadcast link raises it and fills in the form; a rejected
 /// one says why.
+/// The share ticket for a start publishing on `target_key`, taken (single
+/// use, docs/100 D19).
+/// A ticket for another server is dropped, never presented: only the
+/// server the link names may see it (docs/68 D5a, docs/100 §5.11).
+fn take_share_ticket(sh: &mut Shell, target_key: &str) -> Option<link::ShareTicket> {
+    let (key, ticket) = sh.share_ticket.take()?;
+    if key != target_key {
+        log::info!("a call share's ticket is for another server; starting without it");
+        return None;
+    }
+    Some(ticket)
+}
+
+/// The server key a link names: its `relay=`, else the default fleet's.
+fn link_server_key(link: &BroadcastLink) -> String {
+    link.relay
+        .clone()
+        .or_else(|| config::relay_origin(gawk_engine::defaults::RELAY_URL))
+        .map(|origin| config::server_key(&origin))
+        .unwrap_or_default()
+}
+
 fn open_link(
     ui: &MainWindow,
     shell: &Rc<RefCell<Shell>>,
@@ -3606,7 +3630,10 @@ fn apply_link_idle(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, link: BroadcastL
         sh.call_share = link.share.is_some();
         // The ticket is for the next start only: the companion join
         // consumes it (docs/100 D19, single use).
-        sh.share_ticket = link.share.clone();
+        sh.share_ticket = link
+            .share
+            .clone()
+            .map(|ticket| (link_server_key(&link), ticket));
         sh.call_sound.clear();
         sync_call_sound(ui, &mut sh);
     }
@@ -3826,6 +3853,16 @@ fn link_card_accepted(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
 /// Selects the server `name` names, as the Settings list does.
 fn select_server(ui: &MainWindow, sh: &mut Shell, name: &str) {
     sh.cfg.selected_server = name.to_owned();
+    // A call share's ticket stays only while its link's server is the
+    // selected one (docs/68 D5a).
+    let here = sh.cfg.server_key();
+    if sh
+        .share_ticket
+        .as_ref()
+        .is_some_and(|(key, _)| *key != here)
+    {
+        sh.share_ticket = None;
+    }
     save_config(sh);
     refresh_captions(ui, &sh.cfg);
     refresh_ready(ui, &sh.cfg, sh.pending_create);
@@ -7175,7 +7212,7 @@ mod tests {
                 .borrow()
                 .share_ticket
                 .as_ref()
-                .map(|t| t.expose().to_string()),
+                .map(|(_, t)| t.expose().to_string()),
             Some(ticket.clone())
         );
         assert!(!format!("{:?}", shell.borrow().share_ticket).contains(&ticket));
@@ -7189,6 +7226,46 @@ mod tests {
         assert!(!ui.get_call_share());
         assert!(shell.borrow().share_ticket.is_none());
         assert_eq!(ui.get_sound_rows().row_count(), 0);
+    }
+
+    // Review of #965 (finding 4), docs/68 D5a, docs/100 §5.11: the ticket
+    // goes only to the server the link names — not to the current server
+    // while the AddServer card waits, nor after another server is picked.
+    #[test]
+    fn a_call_share_ticket_goes_only_to_the_server_its_link_names() {
+        let ui = call_picker();
+        let ticket = "ab".repeat(16);
+        let link =
+            format!("gawk://broadcast?room=K7XQ2P&relay=https://other.example&share={ticket}");
+        let here = |shell: &Rc<RefCell<Shell>>| shell.borrow().cfg.server_key();
+
+        // The card is up and the default server is still selected: a start
+        // there carries no ticket.
+        let (shell, _) = call_shell(true);
+        open_link(&ui, &shell, Ok(link.clone()), None);
+        assert!(shell.borrow().link_card.is_some());
+        let key = here(&shell);
+        assert_ne!(key, "https://other.example");
+        assert!(take_share_ticket(&mut shell.borrow_mut(), &key).is_none());
+
+        // Accepting the card switches to the link's server: the ticket
+        // goes there.
+        let (shell, _) = call_shell(true);
+        open_link(&ui, &shell, Ok(link.clone()), None);
+        link_card_accepted(&ui, &shell);
+        let key = here(&shell);
+        assert_eq!(key, "https://other.example");
+        assert_eq!(
+            take_share_ticket(&mut shell.borrow_mut(), &key).map(|t| t.expose().to_string()),
+            Some(ticket.clone())
+        );
+
+        // Picking another server afterwards drops it for good.
+        let (shell, _) = call_shell(true);
+        open_link(&ui, &shell, Ok(link.clone()), None);
+        link_card_accepted(&ui, &shell);
+        select_server(&ui, &mut shell.borrow_mut(), DEFAULT_SERVER_NAME);
+        assert!(shell.borrow().share_ticket.is_none());
     }
 
     #[test]
