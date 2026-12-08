@@ -447,8 +447,11 @@ func (r *Registry) settleAdvance(code string) {
 		return
 	}
 	if !advanced && epoch == from {
-		// The CR says the room was occupied after all: nothing ends.
+		// The CR says the room was occupied after all: nothing ends, and the
+		// period goes on from now, as after an advance, or the next empty
+		// join would find it due again at once (review of #965 round 3).
 		rm.ask.due = false
+		rm.ask.lastOccupied = r.opts.Now()
 		r.mu.Unlock()
 		return
 	}
@@ -477,6 +480,12 @@ func (r *Registry) applyAdvanceLocked(rm *room, epoch uint32) {
 	if r.asksLocked(rm) {
 		for _, p := range rm.participants {
 			r.sendPassLocked(rm, p)
+		}
+	} else if len(rm.ask.knocks) > 0 {
+		// The room stopped asking while this advance was due: the knocks
+		// held for it are let in now, with passes of the new period.
+		for _, c := range r.admitLocked(rm, 0, 0) {
+			go c()
 		}
 	}
 }
@@ -610,11 +619,13 @@ func (r *Registry) applyAskSpecLocked(rm *room, spec bool) (cleared bool) {
 		for _, p := range rm.participants {
 			r.sendPassLocked(rm, p)
 		}
-	} else {
+	} else if !rm.ask.due {
 		for _, c := range r.admitLocked(rm, 0, 0) {
 			go c()
 		}
 	}
+	// While an advance is due the waiting knocks stay queued: a pass now
+	// would be the ending period's. applyAdvanceLocked lets them in.
 	return cleared
 }
 

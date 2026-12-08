@@ -368,6 +368,7 @@ type fakeAskStore struct {
 	revoked   []uint32
 	override  *rooms.AskToJoinOverride
 	advances  int
+	calls     int
 	occupied  int
 	lastOccup *time.Time
 }
@@ -401,6 +402,7 @@ func (s *fakeAskStore) Revoke(_ context.Context, _ string, epoch, id uint32) err
 func (s *fakeAskStore) Advance(_ context.Context, _ string, from uint32, due func(*time.Time) bool) (uint32, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.calls++
 	if s.fail {
 		return from, false, ErrUnavailable
 	}
@@ -881,5 +883,74 @@ func TestAskNoAdmitWhileAnAdvanceIsDue(t *testing.T) {
 	}
 	if info := f.reg.Stats()["family"]; info.Knocks != 1 {
 		t.Fatalf("knocks = %d, want the knock still queued", info.Knocks)
+	}
+}
+
+// Review of #965 round 3, note A: an operator turning Ask off while an
+// advance is due must not let the waiting knocks in with passes of the
+// ending epoch. They stay queued and are let in when the advance lands.
+func TestAskSpecOffWhileDueAdmitsAfterTheAdvance(t *testing.T) {
+	st := &fakeAskStore{}
+	f, clk := staticAskFixture(t, st, func(o *Options) { o.Ask.AdvanceBackoff = 10 * time.Millisecond })
+	keeper, kc, err := f.joinAs(t, "family", "keeper", askCaps, JoinCreds{AttachSecret: "s3cret", HaveAttach: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kc.nextState(t)
+	keeper.Leave()
+	clk.add(f.reg.EmptyAfter() + time.Second)
+	st.setFail(true)
+	if _, _, err := f.joinAs(t, "family", "keeper", askCaps, JoinCreds{AttachSecret: "s3cret", HaveAttach: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, knc := f.knock(t, "family", "Mikko", knockAddrA)
+	nextKnock(t, knc)
+	if err := f.reg.UpsertStatic(StaticRoom{Code: "family", Cameras: true, AttachSecret: "s3cret", Ask: AskState{AskToJoin: false}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case rec := <-knc.ch:
+		t.Fatalf("a knock was answered while the advance was due: %x", rec)
+	case <-time.After(100 * time.Millisecond):
+	}
+	st.setFail(false)
+	k := knockUntil(t, knc, wire.RoomKnockAdmitted)
+	st.mu.Lock()
+	epoch := st.epoch
+	st.mu.Unlock()
+	if _, ok := VerifyPass(f.tokens.PassKey(), "family", epoch, k.Pass); !ok {
+		t.Fatal("the knock was let in with a pass of the ended epoch")
+	}
+}
+
+// Note B: when the store says the room was occupied after all, the local
+// heartbeat is stamped too, so the next empty-room join does not re-latch
+// the advance and ask the store again at once.
+func TestAskOccupiedAnswerStampsTheLocalHeartbeat(t *testing.T) {
+	st := &fakeAskStore{}
+	f, clk := staticAskFixture(t, st)
+	keeper, kc, err := f.joinAs(t, "family", "keeper", askCaps, JoinCreds{AttachSecret: "s3cret", HaveAttach: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kc.nextState(t)
+	keeper.Leave()
+	clk.add(f.reg.EmptyAfter() + time.Second)
+	// Another home's heartbeat says it was occupied a moment ago.
+	recent := clk.Now()
+	st.mu.Lock()
+	st.lastOccup = &recent
+	st.mu.Unlock()
+	if _, err := f.reg.CheckJoinWith("family", JoinCreds{}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("code only: %v", err)
+	}
+	if _, err := f.reg.CheckJoinWith("family", JoinCreds{}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("code only: %v", err)
+	}
+	st.mu.Lock()
+	calls := st.calls
+	st.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("the store was asked %d times, want once", calls)
 	}
 }
