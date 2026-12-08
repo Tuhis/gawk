@@ -551,15 +551,22 @@ func (r *Registry) endCompanionsOfLocked(rm *room, pid uint16, reason uint8) boo
 }
 
 // endCompanionsLocked closes every companion with the room (EndRoom): they
-// were sent the RoomEnding like everyone.
+// were sent the RoomEnding like everyone, and get the terminal 4007. A room
+// that is only moving closes them with the non-terminal 4002 like its other
+// sessions, so the desktop app reconnects on its companion key and waits at
+// the new home for its owner's claim (docs/100 AJ10).
 func (r *Registry) endCompanionsLocked(rm *room) []func() {
+	code, reason := uint32(wire.CloseCodeRoomEnded), "room ended"
+	if rm.releasing {
+		code, reason = wire.CloseCodeServerDraining, "room re-homed"
+	}
 	var out []func()
 	for _, b := range rm.shares {
 		if b.grace != nil {
 			b.grace.Stop()
 		}
 		if s := b.session; s != nil {
-			out = append(out, func() { s.closeAfterDrain(wire.CloseCodeRoomEnded, "room ended") })
+			out = append(out, func() { s.closeAfterDrain(code, reason) })
 		}
 	}
 	rm.shares = nil
