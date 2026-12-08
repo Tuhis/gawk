@@ -2902,9 +2902,9 @@ type Subscriber struct {
 	// the subscriber gets an audio carrier (see subscribeOpts).
 	audioQueue chan []byte
 	audioDone  chan struct{}
-	// audioCar is that lane's carrier (see "the audio carrier" below). Owned
-	// by drainAudioSideband alone, hence no lock.
-	audioCar KeyframeStream
+	// audioCar is that lane's carrier (carrier.go). Owned by
+	// drainAudioSideband alone, hence no lock.
+	audioCar audioCarrier
 
 	// statsKey names this subscriber in /statusz subscriberDetails: random
 	// per-session, never anything identifying or joinable.
@@ -3060,7 +3060,7 @@ type Subscriber struct {
 	dvrPace       *dvrPacer
 	dvrAudio      *DVRAudioRing
 	dvrAudioCur   DVRAudioCursor
-	dvrAudioCar   KeyframeStream
+	dvrAudioCar   audioCarrier
 	dvrGopSeq     atomic.Int64
 	// dvrFailing is set by a failed stream open or write and cleared by the
 	// next progress. Owned by the video drain. While set, skipping another
@@ -3216,9 +3216,7 @@ func (s *Subscriber) drain() {
 		return
 	}
 	for dgram := range s.queue {
-		if !s.hub.registry.consumeBandwidth(len(dgram)) {
-			s.dropped.Add(1)
-			s.hub.countBandwidthDrop(len(dgram))
+		if !s.chargeEgress(len(dgram)) {
 			continue
 		}
 		if err := s.sender.SendDatagram(dgram); err != nil {
@@ -3265,27 +3263,17 @@ func (s *Subscriber) drainReliable() {
 			s.carrierRecordsDropped.Add(1)
 			continue
 		}
-		var err error
-		scratch, err = wire.AppendCarrierRecord(scratch[:0], dgram)
-		if err != nil {
-			// Unreachable for queue datagrams (all ≤ MaxDatagramSize); count
-			// rather than crash the drain if the invariant ever breaks.
+		// Charge the egress cap for exactly the bytes about to go out (plus
+		// the prologue on a lazy open), after the drop decisions above.
+		needsOpen := s.currentCarrier() == nil
+		framed, n, ok := frameCarrierRecord(dgram, &scratch, needsOpen)
+		if !ok {
+			// Unreachable for queue datagrams; count rather than crash the
+			// drain if the invariant ever breaks.
 			s.carrierRecordsDropped.Add(1)
 			continue
 		}
-		// Charge the egress cap for exactly the bytes about to go out (plus
-		// the prologue on a lazy open), after the drop decisions above: the
-		// bucket is pod-wide, so charging an unwritten record throttles
-		// somebody else's viewers. Over-cap records count as bandwidth
-		// datagram drops, so queue_full stays derivable by subtraction.
-		needsOpen := s.currentCarrier() == nil
-		n := len(scratch)
-		if needsOpen {
-			n += wire.CarrierPrologueSize
-		}
-		if !s.hub.registry.consumeBandwidth(n) {
-			s.dropped.Add(1)
-			s.hub.countBandwidthDrop(n)
+		if !s.chargeEgress(n) {
 			continue
 		}
 		// One deadline shared by the lazy open's prologue and the record.
@@ -3295,14 +3283,12 @@ func (s *Subscriber) drainReliable() {
 			s.carrierRecordsDropped.Add(1)
 			continue
 		}
-		if !s.writeCarrier(scratch, deadline) {
+		if !s.writeCarrier(framed, deadline) {
 			carDead = true
 			s.carrierRecordsDropped.Add(1)
 			continue
 		}
-		s.carrierRecords.Add(1)
-		s.egressCarrierBytes.Add(uint64(len(scratch)))
-		s.noteCarrierParity(dgram, len(scratch))
+		s.noteCarrierRecord(dgram, framed)
 	}
 }
 
@@ -3320,107 +3306,24 @@ func (s *Subscriber) noteCarrierParity(dgram []byte, framed int) {
 // of its own, so audio never inherits drainReliable's write stalls.
 func (s *Subscriber) drainAudioSideband() {
 	defer close(s.audioDone)
-	defer s.retireAudioCarrier(&s.audioCar)
+	defer s.audioCar.retire(s)
 	var scratch []byte
 	for dgram := range s.audioQueue {
 		if s.closed.Load() {
 			continue // drain the channel without writing to a dead session
 		}
-		framed, n, ok := frameAudioRecord(dgram, &scratch, s.audioCar == nil)
+		framed, n, ok := frameCarrierRecord(dgram, &scratch, !s.audioCar.up())
 		if !ok {
 			s.carrierRecordsDropped.Add(1)
 			continue
 		}
-		if !s.hub.registry.consumeBandwidth(n) {
-			s.dropped.Add(1)
-			s.hub.countBandwidthDrop(n)
+		if !s.chargeEgress(n) {
 			continue
 		}
-		if !s.emitAudioRecord(&s.audioCar, framed) {
+		if !s.audioCar.write(s, framed) {
 			s.carrierRecordsDropped.Add(1)
 		}
 	}
-}
-
-// --- the audio carrier -----------------------------------------------------
-//
-// Audio rides a reliable stream of its OWN on every subscriber that gets
-// reliable delivery at all — resilient and DVR alike (docs/20). Sharing the
-// VIDEO carrier would make audio inherit the deltas' head-of-line blocking
-// and the per-GOP tail drop; a separate QUIC stream has neither problem.
-//
-// There is no rotation: audio has no keyframes, and a resync is just a
-// timestamp discontinuity the viewer's jitter buffer handles. The records
-// are audio datagrams, which the viewer already routes by type.
-
-// frameAudioRecord frames one audio datagram and reports the bytes it will put
-// on the wire — the record, plus the prologue when this is the record whose
-// lazy open starts the carrier. ok is false only for a datagram that cannot
-// be framed, which is unreachable for queued datagrams.
-func frameAudioRecord(dgram []byte, scratch *[]byte, needsOpen bool) (framed []byte, n int, ok bool) {
-	framed, err := wire.AppendCarrierRecord((*scratch)[:0], dgram)
-	if err != nil {
-		return nil, 0, false
-	}
-	*scratch = framed
-	n = len(framed)
-	if needsOpen {
-		n += wire.CarrierPrologueSize
-	}
-	return framed, n, true
-}
-
-// emitAudioRecord opens the audio carrier if it is not up and writes one framed
-// record onto it, under the same per-record deadline the video carrier uses.
-// *car belongs to the single goroutine draining that lane, so it needs no lock
-// — unlike carCurrent, which Close cancels from elsewhere.
-//
-// A failure cancels the stream, nils *car and reports false: the caller drops
-// that packet and the next one (20 ms later) reopens. Deliberately NOT fed
-// into the 4001 eviction streak: a peer that cannot take streams already
-// fails the keyframe and video-carrier opens.
-func (s *Subscriber) emitAudioRecord(car *KeyframeStream, framed []byte) bool {
-	deadline := time.Now().Add(s.hub.registry.opts.carrierWriteTimeout())
-	if *car == nil {
-		st, err := s.sender.OpenCarrierStream()
-		if err != nil {
-			return false
-		}
-		_ = st.SetWriteDeadline(deadline)
-		if _, err := st.Write(wire.AppendCarrierPrologue(nil)); err != nil {
-			st.CancelWrite()
-			return false
-		}
-		*car = st
-		s.egressCarrierBytes.Add(wire.CarrierPrologueSize)
-	}
-	_ = (*car).SetWriteDeadline(deadline)
-	if _, err := (*car).Write(framed); err != nil {
-		(*car).CancelWrite()
-		*car = nil
-		return false
-	}
-	s.carrierRecords.Add(1)
-	s.egressCarrierBytes.Add(uint64(len(framed)))
-	return true
-}
-
-// Note on accounting: the audio carrier deliberately does NOT increment
-// carrierStreams ("how many GOPs got a carrier?"); its records and bytes
-// still count in carrierRecords and egressCarrierBytes.
-
-// retireAudioCarrier gracefully closes an audio carrier when its drain exits.
-// Same per-record budget as a write: this runs on the drain goroutine, so a
-// Close that blocks would hold the session's teardown.
-func (s *Subscriber) retireAudioCarrier(car *KeyframeStream) {
-	if *car == nil {
-		return
-	}
-	_ = (*car).SetWriteDeadline(time.Now().Add(s.hub.registry.opts.carrierWriteTimeout()))
-	if err := (*car).Close(); err != nil {
-		(*car).CancelWrite()
-	}
-	*car = nil
 }
 
 // isAudioDatagram reports whether a fanned-out datagram belongs to the audio
@@ -3438,9 +3341,7 @@ func isAudioDatagram(dgram []byte) bool {
 // notice (any mode), and the unreachable-safety-net for audio that somehow
 // reaches the reliable video drain.
 func (s *Subscriber) sendSidebandDatagram(dgram []byte) {
-	if !s.hub.registry.consumeBandwidth(len(dgram)) {
-		s.dropped.Add(1)
-		s.hub.countBandwidthDrop(len(dgram))
+	if !s.chargeEgress(len(dgram)) {
 		return
 	}
 	if err := s.sender.SendDatagram(dgram); err != nil {
@@ -3519,23 +3420,9 @@ func (s *Subscriber) currentCarrier() KeyframeStream {
 // per-record budget, shared with the record write that follows; so is the
 // prologue's egress-cap charge, which the caller has already taken.
 func (s *Subscriber) openCarrier(deadline time.Time) bool {
-	st, err := s.sender.OpenCarrierStream()
-	if err != nil {
-		s.noteCarrierOpenFailed()
+	if _, ok := s.installCarrier(); !ok {
 		return false
 	}
-	s.noteCarrierOpenSucceeded()
-
-	s.carMu.Lock()
-	if s.closed.Load() {
-		s.carMu.Unlock()
-		st.CancelWrite()
-		return false
-	}
-	s.carCurrent = st
-	s.carMu.Unlock()
-	s.carrierStreams.Add(1)
-
 	if !s.writeCarrier(wire.AppendCarrierPrologue(nil), deadline) {
 		return false
 	}
@@ -3595,14 +3482,9 @@ func (s *Subscriber) sendKeyframe(msg []byte, seq uint64) {
 	if s.closed.Load() {
 		return
 	}
-	// The reliable keyframe counts against the global egress budget; checked
-	// before opening the stream because a stream can't be dropped mid-flight.
-	// Bandwidth-dropped keyframes count bytes against the shared dropped-bytes
-	// counter but not the *datagram* drop counter (the reasons must not
-	// bleed across kinds or queue_full can't be derived by subtraction).
-	if !s.hub.registry.consumeBandwidth(len(msg)) {
-		s.kfDroppedBandwidth.Add(1)
-		s.hub.countBandwidthDropBytes(len(msg))
+	// The reliable keyframe counts against the global egress budget
+	// (chargeKeyframe says how a refusal is counted).
+	if !s.chargeKeyframe(len(msg)) {
 		return
 	}
 
