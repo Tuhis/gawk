@@ -93,6 +93,36 @@ pub(crate) fn audio_mode(
     }
 }
 
+/// What a live call share's "Whose audio?" switch decides with (R97,
+/// docs/100 D25): fixed at start from the config and the shared window, so
+/// a switch obeys the same rules as the start, the config's "no audio"
+/// included (review of #965, finding 6).
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SoundSwitch {
+    disable: bool,
+    window_pid: Option<u32>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl SoundSwitch {
+    pub(crate) fn for_start(cfg: &Config, window_pid: Option<u32>) -> SoundSwitch {
+        SoundSwitch {
+            disable: cfg.disable_audio,
+            window_pid,
+        }
+    }
+
+    /// The capture `choice` switches to.
+    pub(crate) fn mode(
+        &self,
+        choice: &gawk_ui::sound::Choice,
+        browser: impl FnOnce() -> Option<u32>,
+    ) -> gawk_audio::AudioMode {
+        audio_mode(self.disable, self.window_pid, Some(choice), browser)
+    }
+}
+
 /// The root of the browser to leave out now, looked up through the
 /// render endpoint's audio sessions (`wasapi::browser_exclusion`).
 #[cfg(windows)]
@@ -161,7 +191,7 @@ impl Platform for Windows {
                     self.call_choice.as_ref(),
                     browser_root,
                 ),
-                window_pid,
+                sound_switch: SoundSwitch::for_start(cfg, window_pid),
             }
         };
         Ok(Prepared {
@@ -503,7 +533,7 @@ fn launch() -> gawk_ui::instance::Launch {
 
 #[cfg(test)]
 mod tests {
-    use super::{audio_mode, follow};
+    use super::{SoundSwitch, audio_mode, follow};
     use gawk_audio::AudioMode;
     use gawk_ui::sound::Choice;
 
@@ -525,6 +555,30 @@ mod tests {
     }
 
     // R97 (docs/100 D25): a call share follows its choice.
+    // Review of #965 (finding 6): a mid-share switch obeys the config's
+    // "no audio" like the start does; nothing starts a capture.
+    #[test]
+    fn a_live_sound_switch_keeps_the_configs_no_audio() {
+        let mut cfg = gawk_engine::config::Config {
+            disable_audio: true,
+            ..Default::default()
+        };
+        let off = SoundSwitch::for_start(&cfg, Some(7));
+        for choice in [Choice::Everything, Choice::App, Choice::ExceptBrowser] {
+            assert_eq!(off.mode(&choice, no_browser), AudioMode::Off, "{choice:?}");
+        }
+        cfg.disable_audio = false;
+        let on = SoundSwitch::for_start(&cfg, Some(7));
+        assert_eq!(
+            on.mode(&Choice::Everything, no_browser),
+            AudioMode::SystemLoopback
+        );
+        assert_eq!(
+            on.mode(&Choice::App, no_browser),
+            AudioMode::ProcessLoopback { pid: 7 }
+        );
+    }
+
     #[test]
     fn a_call_share_follows_its_choice() {
         let app = Some(&Choice::App);

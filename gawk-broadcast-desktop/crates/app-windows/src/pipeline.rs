@@ -63,8 +63,9 @@ pub struct PipelineParams {
     pub bitrate_bps: u32,
     pub last_good_encoder: Option<String>,
     pub audio_mode: AudioMode,
-    /// The shared window's process, for a call share's "<App> only".
-    pub window_pid: Option<u32>,
+    /// What a call share's "Whose audio?" switch decides with: the shared
+    /// window's process, for "<App> only", and the config's "no audio".
+    pub sound_switch: crate::SoundSwitch,
 }
 
 /// Shared, GUI-readable audio state.
@@ -94,7 +95,7 @@ pub struct Pipeline {
     sender: Arc<Sender>,
     clock: Arc<dyn Clock>,
     hwnd: Option<isize>,
-    window_pid: Option<u32>,
+    sound_switch: crate::SoundSwitch,
 }
 
 impl Pipeline {
@@ -409,7 +410,7 @@ impl Pipeline {
             sender,
             clock,
             hwnd,
-            window_pid: params.window_pid,
+            sound_switch: params.sound_switch,
         })
     }
 }
@@ -474,7 +475,8 @@ impl Media for Pipeline {
     /// audio lane changes. "No audio" stops the capture and the line says
     /// so; video never notices.
     fn switch_sound(&self, choice: &gawk_ui::sound::Choice) {
-        let mode = crate::audio_mode(false, self.window_pid, Some(choice), crate::browser_root);
+        // The config's "no audio" holds here too: it never starts one.
+        let mode = self.sound_switch.mode(choice, crate::browser_root);
         log::info!("call share sound switched to {choice:?} ({mode:?})");
         let mut audio = self.audio.lock().unwrap();
         if let Some(old) = audio.take() {
