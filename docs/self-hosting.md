@@ -1325,6 +1325,23 @@ being looked at. It comes with rooms and has no switch; `rooms.peeks`
 bounds it (50 looks at one room, 8 from one address on a pod). An app
 talking to a relay older than this joins directly, as before.
 
+**A room with cameras can ask before people join** (R97,
+[`docs/100`](100-ask-to-join.md)). The link then gets someone to the
+lobby; they ask with a name, and anyone in the room lets them in. A call
+asks when its creator ticks "Ask before people join" on the start card,
+which the app shows only with the app chart's `askToJoin: true`
+(`config.js`). A static room asks when its CR has `spec.askToJoin: true`
+(or `askToJoin: true` in its `-rooms-file` entry) and `spec.cameras`; people
+who join with its attach secret walk in and may switch it off and on, and
+remove someone. The portal shows the setting but does not change it: edit
+the CR. A static room's let-in passes last one open period: once it has
+been empty for `-room-empty-grace` plus 15 s, everyone let in asks again.
+The relay serves it with rooms and has no switch; `rooms.knocks` bounds
+it (10 people waiting at one room, 4 knocks from one address on a pod,
+ten minutes before an unanswered knock ends). In cluster mode the
+"Share from the desktop app" handoff and a companion's reconnect after a
+pod restart need an explicit `-resume-token-key`, as cameras do.
+
 **A static room** is a `Room` CR with a stable slug. The recipe by hand:
 
 ```bash

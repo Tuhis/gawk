@@ -1,10 +1,15 @@
 # R97 — Ask to join: someone in the call lets you in
 
-**Status**: designed 2026-12-07 on a design canvas, not started. The
-owner decisions OD1–OD11 (§2) were all taken on 2026-12-07; OD7 widened
-the scope to static rooms with cameras (D26), which the canvas does not
-draw. The chunks are in §9; AJ0, a short
-spike, runs first.
+**Status**: implemented 2026-12-08 (AJ0–AJ12) in one PR. AJ0's result is
+§9.1. Left: AJ14, the real-machine measurement of "everything except the
+browser" (D25), and AJ13, the owner's pass. Until AJ14, macOS takes §6's
+fallback for a screen (Everything, with the warning): an SCK display
+filter that leaves the browsers' audio out also leaves their windows out
+of the picture and needs `SCShareableContent`, whose permission prompt the
+system picker exists to avoid (docs/54 G8). The bundle-ID list is ready
+for when AJ14 settles it. The owner decisions OD1–OD11 (§2) were all taken
+on 2026-12-07; OD7 widened the scope to static rooms with cameras (D26),
+which the canvas does not draw.
 
 **Design canvas**: <https://claude.ai/artifact/21HwXLifqZFn7wDm5Qth1g>.
 The canvas is private to the owner until shared from its Share menu. Its
@@ -518,6 +523,29 @@ need AJ10 (and AJ12's audio part needs AJ14) and should ship before AJ5 turns th
 because a call that asks has no other desktop share. AJ9 and AJ13 last.
 
 ---
+
+### 9.1 AJ0: a knock in a hidden tab (measured 2026-12-08)
+
+The relay built from this milestone (`-keepalive-period 10s`, the default
+`-room-knock-timeout` 10m) on the dev host, a call minted with `ask=1`, and
+two knocks from one Chromium 1255 (headed under Xvfb, driven over raw CDP):
+one in the tab in front, one in a **background tab of the same window**
+(`document.visibilityState` `hidden` throughout, checked every minute).
+Neither page did anything for **9 minutes**; then the creator sent Admit 0.
+
+| Tab | Visibility for the 9 minutes | Admitted record read by the page |
+|---|---|---|
+| In front | `visible`, focused | 2 ms after the creator's write |
+| Background | `hidden` | 2 ms after the creator's write |
+
+Both sessions stayed up idle for the whole time (the relay's keepalive),
+and Chrome's hidden-tab and intensive timer throttling did not delay a
+stream read: the record is delivered by the network task, not a timer. D8
+and §5.3 stand as written. Playwright could not run this: it keeps every
+page `visible` and turns background throttling off (`docs/gotchas.md`). A
+session closed by the relay a settle after its last record is reported to
+the page as "Connection lost", so the app acts on the record, never on how
+the session closed — as it already does for RoomEnding.
 
 ## 10. Verification
 
