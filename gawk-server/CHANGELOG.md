@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.48.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.47.1...gawk-server/v0.48.0) (2026-12-08)
+
+
+### Features
+
+* **r97:** ask to join a call, and share from the desktop app as you ([#965](https://github.com/Tuhis/gawk/issues/965)) ([3c57b08](https://github.com/Tuhis/gawk/commit/3c57b08991c0450581705a60168fab058ac4fb5b))
+
+
+### Bug Fixes
+
+* two CI flakes that were real races (PoP hello refresh, telemetry URL push) ([#967](https://github.com/Tuhis/gawk/issues/967)) ([93b15a5](https://github.com/Tuhis/gawk/commit/93b15a5ded6a37ecbfd542c382ea7df9f873a316))
+
 ## [0.47.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.47.0...gawk-server/v0.47.1) (2026-12-07)
 
 

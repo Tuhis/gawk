@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.24.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.23.0...gawk-broadcast-desktop/v2.24.0) (2026-12-08)
+
+
+### Features
+
+* **r97:** ask to join a call, and share from the desktop app as you ([#965](https://github.com/Tuhis/gawk/issues/965)) ([3c57b08](https://github.com/Tuhis/gawk/commit/3c57b08991c0450581705a60168fab058ac4fb5b))
+
 ## [2.23.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.22.0...gawk-broadcast-desktop/v2.23.0) (2026-12-07)
 
 
