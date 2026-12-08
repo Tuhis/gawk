@@ -3,18 +3,15 @@ package popsrc
 import (
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/Tuhis/gawk/gawk-server/internal/filewatch"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 )
 
@@ -32,6 +29,12 @@ func LoadFile(path string) ([]pops.Pop, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseFile(path, data)
+}
+
+// parseFile is LoadFile over bytes already read; path only names the file
+// in errors.
+func parseFile(path string, data []byte) ([]pops.Pop, error) {
 	var defs []pops.FilePop
 	if err := yaml.UnmarshalStrict(data, &defs); err != nil {
 		return nil, fmt.Errorf("popsrc: %s is not a list of Pops: %w", path, err)
@@ -92,14 +95,10 @@ func isUUID(s string) bool {
 
 type fileSource struct {
 	*store
-	path string
+	file *filewatch.File
 	log  *slog.Logger
 
-	lastMod    time.Time
-	lastSize   int64
-	missing    bool
-	unreadable bool
-	malformed  bool
+	malformed bool
 }
 
 // StartFile loads path synchronously, then keeps the set in sync until ctx
@@ -115,85 +114,45 @@ func startFile(ctx context.Context, path string, log *slog.Logger, poll time.Dur
 	if log == nil {
 		log = slog.Default()
 	}
-	f := &fileSource{store: newStore(), path: path, log: log}
+	f := &fileSource{store: newStore(), file: filewatch.New(path), log: log}
 	if err := f.reload("startup"); err != nil {
 		return nil, err
 	}
 	f.synced.Store(true)
-
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
-	go func() {
-		defer signal.Stop(hup)
-		ticker := time.NewTicker(poll)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-hup:
-				_ = f.reload("sighup")
-			case <-ticker.C:
-				if f.changed() {
-					_ = f.reload("file changed")
-				}
-			}
-		}
-	}()
+	f.file.Run(ctx, poll, func(why string) { _ = f.reload(why) })
 	log.Info("pops file source started", "path", path, "poll_interval", poll)
 	return f, nil
-}
-
-func (f *fileSource) changed() bool {
-	fi, err := os.Stat(f.path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return !f.missing
-		}
-		return !f.unreadable
-	}
-	return f.missing || f.unreadable || !fi.ModTime().Equal(f.lastMod) || fi.Size() != f.lastSize
 }
 
 // reload returns an error only for a malformed or unreadable file; the
 // caller decides whether that is fatal (startup) or kept-previous (later).
 func (f *fileSource) reload(why string) error {
-	list, err := LoadFile(f.path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if !f.missing {
-			f.log.Warn("pops file absent: no PoPs", "path", f.path, "reason", why)
+	path := f.file.Path()
+	res := f.file.Read()
+	switch res.State {
+	case filewatch.Absent:
+		if res.First {
+			f.log.Warn("pops file absent: no PoPs", "path", path, "reason", why)
 		}
 		f.notify(f.replace(nil))
-		f.missing, f.unreadable, f.malformed = true, false, false
-		f.lastMod, f.lastSize = time.Time{}, -1
+		f.malformed = false
 		return nil
-	case err != nil:
-		var pe *fs.PathError
-		if errors.As(err, &pe) {
-			if !f.unreadable {
-				f.log.Warn("pops file unreadable: keeping the previous PoPs", "path", f.path, "reason", why, "err", err)
-			}
-			f.unreadable = true
-			return err
+	case filewatch.Unreadable:
+		if res.First {
+			f.log.Warn("pops file unreadable: keeping the previous PoPs", "path", path, "reason", why, "err", res.Err)
 		}
+		return res.Err
+	}
+	list, err := parseFile(path, res.Data)
+	if err != nil {
 		if !f.malformed {
-			f.log.Warn("pops file rejected: keeping the previous PoPs", "path", f.path, "reason", why, "err", err)
+			f.log.Warn("pops file rejected: keeping the previous PoPs", "path", path, "reason", why, "err", err)
 		}
-		f.markLoaded()
 		f.malformed = true
 		return err
 	}
 	f.notify(f.replace(list))
-	f.markLoaded()
 	f.malformed = false
-	f.log.Info("pops file loaded", "path", f.path, "reason", why, "pops", len(list))
+	f.log.Info("pops file loaded", "path", path, "reason", why, "pops", len(list))
 	return nil
-}
-
-func (f *fileSource) markLoaded() {
-	f.missing, f.unreadable = false, false
-	if fi, err := os.Stat(f.path); err == nil {
-		f.lastMod, f.lastSize = fi.ModTime(), fi.Size()
-	}
 }
