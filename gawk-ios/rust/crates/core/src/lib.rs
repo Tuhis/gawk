@@ -24,12 +24,14 @@ mod camera;
 #[path = "camera_stub.rs"]
 mod camera;
 pub mod identity;
-pub mod localrelay;
 pub mod notices;
 pub mod peek;
 pub mod rooms;
-pub mod servers;
-pub mod viewer;
+
+// The platform-neutral modules moved to `gawk-client` (R95, docs/99 D3).
+// Re-exported under their old paths, so `crate::viewer::…` and the tests'
+// `gawk_core::viewer::…` still name the same items.
+pub use gawk_client::{localrelay, servers, viewer};
 
 /// What the core reports about itself to Swift: the build and the defaults
 /// it resolves to (docs/67 D5, D23).

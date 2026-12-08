@@ -11,7 +11,7 @@ import (
 // Golden vectors for R89's camera records (docs/93 §5.1, chunk CM1),
 // computed by hand from the layout comment in room.go. Restated
 // byte-identically in the TS mirror (gawk-app/src/transport/wire.test.ts)
-// and the Rust crate (gawk-broadcast-desktop/crates/wire/tests/golden.rs).
+// and the Rust crate (gawk-rust-core/crates/wire/tests/golden.rs).
 // Do not regenerate them from code; if they change, the wire format changed.
 const (
 	// RoomCommand CameraStart / CameraStop / CameraWatch: no payload.

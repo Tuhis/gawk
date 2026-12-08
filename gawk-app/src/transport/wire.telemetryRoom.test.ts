@@ -1,6 +1,6 @@
 // R93 (docs/97 D9): RoomEventTelemetryHello. The two vectors are restated
 // byte for byte from gawk-server/wire/telemetry_room_test.go and in
-// gawk-broadcast-desktop/crates/wire/tests/golden.rs.
+// gawk-rust-core/crates/wire/tests/golden.rs.
 import { describe, expect, it } from 'vitest';
 
 import {

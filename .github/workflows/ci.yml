@@ -9,13 +9,14 @@
 # skipped-vs-required check semantics" and because the matrix is only a few
 # minutes. Both halves were re-examined and neither survived:
 #
-#  * There are no required checks to break. Branch protection and rulesets are
-#    not available on this repository's plan (the API answers 403 "Upgrade to
-#    GitHub Pro" for both), so nothing can block on a skipped check. The gating
-#    is done with `needs: changes` + `if:` rather than `on: paths:` anyway,
-#    precisely so that it keeps reporting a check run and stays correct if that
-#    ever changes — a skipped JOB still reports; a filtered-out WORKFLOW does
-#    not, and that is the shape that wedges a required check forever.
+#  * Required checks don't break. When this was written, branch protection
+#    and rulesets weren't available on this repository's plan; `main` has a
+#    ruleset with required checks now (`changes`, `app`, `server`,
+#    `server-coverage`, `common-ts-lock`, read 2026-12-07). The gating is
+#    done with `needs: changes` + `if:` rather than `on: paths:` precisely so
+#    that it keeps reporting a check run: a skipped JOB still reports; a
+#    filtered-out WORKFLOW does not, and that is the shape that wedges a
+#    required check forever.
 #  * "A few minutes" is per job, not per run. Measured over 53 runs the matrix
 #    costs ~20 job-minutes and a median 5.7 min of wall clock, of which a median
 #    1.3 min (p90 3.3) is jobs queueing for a slot in a min-7/max-10 pool. Over
@@ -100,6 +101,7 @@ jobs:
       dev_stack_images: ${{ steps.filter.outputs.dev_stack_images }}
       coverage_tool: ${{ steps.filter.outputs.coverage_tool }}
       release_tool: ${{ steps.filter.outputs.release_tool }}
+      rustcore_tool: ${{ steps.filter.outputs.rustcore_tool }}
       relay_pack: ${{ steps.filter.outputs.relay_pack }}
       relay_portable: ${{ steps.filter.outputs.relay_portable }}
       relay_full: ${{ steps.filter.outputs.relay_full }}
@@ -236,7 +238,7 @@ jobs:
           # The glossary test (R82, docs/84 D6) reads the client values it
           # names from the web app's describeClient and the native
           # distributions' identities, so a change to either runs it.
-          telemetry=$(decide    telemetry    "^(gawk-telemetry|common-ts)/|^gawk-app/src/lib/telemetry\.ts$|^gawk-broadcast-desktop/crates/engine/src/lib\.rs$|^gawk-ios/rust/crates/core/src/identity\.rs$|$(srvdeps gawk-telemetry)")
+          telemetry=$(decide    telemetry    "^(gawk-telemetry|common-ts)/|^gawk-app/src/lib/telemetry\.ts$|^gawk-rust-core/crates/engine/src/lib\.rs$|^gawk-ios/rust/crates/core/src/identity\.rs$|$(srvdeps gawk-telemetry)")
           # gawk-app/src/transport/wire.test.ts is the TS wire mirror. Its golden
           # vectors are restated, never imported, so a relay wire change must run
           # it — the same blind spot broadcast-desktop.yml closed for the Rust
@@ -359,7 +361,8 @@ jobs:
           # same reason: the file it writes is what the site's Download
           # buttons point at, and the attach job only runs it on a release
           # commit — a PR is the only place a broken writer can fail early.
-          release_tool=$(decide release_tool '^tools/releases/')
+          release_tool=$(decide release_tool '^tools/releases/|^gawk-rust-core/crates/engine/src/update\.rs$')
+          rustcore_tool=$(decide rustcore_tool '^(tools/rustcore/|release-please-config\.json$|\.github/workflows/core-coupling\.yml$)|(^|/)Cargo\.toml$')
           # R74 PP4 (docs/76 §11): what `relay-macos` packages on a pull
           # request. That job runs on a hosted macOS runner, so it is held to
           # the files that shape the macOS asset — the relay's own command
@@ -5370,6 +5373,35 @@ jobs:
         with:
           python-version: "3.15"
       - run: python3 -m unittest discover -s tools/releases -v
+
+  # R95 (docs/99 D5, D6, D7): tools/rustcore's own tests. Its coupling check
+  # acts only on a PR that changes gawk-rust-core, so these are what
+  # prove each branch of it on every change to it.
+  rustcore-tool:
+    needs: changes
+    if: needs.changes.outputs.rustcore_tool == 'true'
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - run: python3 -m unittest discover -s tools/rustcore -v
+
+  # R95 (docs/99 D7, C7): no live file names a path the move to
+  # gawk-rust-core retired. Unfiltered on purpose: a stale path can come back
+  # from any directory (a workflow, a test that reads a source file, a
+  # README), and the scan takes a second. docs/, ROADMAP.md and changelogs
+  # are history and are not scanned.
+  core-paths:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: No live reference to a pre-R95 path
+        run: python3 tools/rustcore/rustcore.py paths
 
   # R44 (docs/53 D2): the application icon has one source, assets/icon/gawk.svg,
   # and committed derivatives (the PNG set, the .ico, the .res the Windows

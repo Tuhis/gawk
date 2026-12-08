@@ -32,8 +32,9 @@
 //! `--room` instead of a stream (`camera.rs`); `GAWK_DEVPUB_CAMERA=<ID>` is
 //! printed once the room lists it. The room must have cameras.
 //!
-//! The fixtures are `crates/viewer/tests/fixtures/` (their README says how
-//! they were made): 320×240, 30 frames, keyframes at 0 and 15.
+//! The fixtures are `gawk-rust-core/crates/viewer/tests/fixtures/` (their
+//! README says how they were made): 320×240, 30 frames, keyframes at 0 and
+//! 15.
 
 mod camera;
 
@@ -53,7 +54,8 @@ const FPS: u64 = 30;
 const RETRY: Duration = Duration::from_secs(2);
 
 fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../viewer/tests/fixtures")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../gawk-rust-core/crates/viewer/tests/fixtures")
 }
 
 /// IVF frames (VP8/VP9): 32-byte file header, then 12-byte frame headers.

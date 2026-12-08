@@ -126,20 +126,41 @@ Module roles and the facts `ls` can't tell you. Layout itself: read the tree.
   control connection **in-process** (`docs/58` OD3/OD4), and everything
   that compiles Linux code in CI runs in an `ubuntu:24.04` container
   (`docs/58` D12); its zbus must never get the `tokio` feature
-  (`docs/gotchas.md`). Its `crates/wire` is the **third
-  wire copy** (vectors restated, never imported); its Windows CI jobs **run
+  (`docs/gotchas.md`). Its crates are the window and the three shells;
+  everything under them is `gawk-rust-core`'s (below). Its Windows CI jobs **run
   on the self-hosted Linux runners, cross-compiled to msvc with cargo-xwin** —
   see `docs/38` D18 before touching it, especially the clang-cl/libopus
   wrapper — while its `macos` job is the one deliberate exception, on
   GitHub-hosted `macos-latest` (`docs/54` D15). The window is one shared
   `crates/ui/main.slint`; platforms differ in properties and one card, never
   in a forked `.slint` (`docs/54` D11).
+- `gawk-rust-core` — every Rust crate more than one app uses (R95,
+  `docs/99` §4): `wire`, `engine`, `capture`, `encode`, `audio`, the native
+  `viewer`, `gawk-client` (the platform-neutral half of the apps' UniFFI
+  core) and the vendored `wtransport`/`quinn-proto` patches. A Cargo
+  workspace of its own that **ships nothing and is no release-please
+  component**: the apps depend on it **by path** and keep their own
+  workspaces, locks and release units (`docs/99` D2), and every app
+  workspace repeats the `[patch.crates-io]` lines, because a patch applies
+  only inside the workspace that declares it. Its `crates/wire` is the
+  **third wire copy** (vectors restated, never imported). Because
+  release-please attributes by path, a releasing change here must touch
+  each app it reaches or label `core-no-release:<app>`; the `core-coupling`
+  workflow enforces it (`docs/99` D5, `CONTRIBUTING.md`). Its
+  `rust-toolchain.toml` is the one pinned compiler: every workspace's
+  `channel` must equal it (D6). Its gates are `rust-core.yml`, except the
+  viewer and `gawk-client`, which link libvpx from source and are tested on
+  macOS in `ios.yml`. A crate moves here when a second app uses it, not
+  before (`voice`, `rooms` and the broadcast controller stay in `gawk-ios`
+  until then).
 - `gawk-ios` — the iOS app (R65, `docs/67`): SwiftUI over a Rust core
   (UniFFI), broadcaster and native viewer in one app. Its `rust/` workspace
-  uses the desktop workspace's `wire`, `engine`, `capture`, `encode` and
-  `audio` crates **by path** — no fifth wire mirror — so a semantic change to
-  one of them needs a commit touching `gawk-ios/` in the same PR
-  (`CONTRIBUTING.md`), and the engine's `self-update` feature must never
+  uses `gawk-rust-core`'s crates **by path** — no fifth wire mirror — and
+  its `gawk-core` library links `gawk-client`, so the Swift bindings are two
+  generated files (`gawk_core.swift`, `gawk_client.swift`) in one Swift
+  module. A releasing change to a core crate it ships needs a commit
+  touching `gawk-ios/` in the same PR (`CONTRIBUTING.md`), and the engine's
+  `self-update` feature must never
   reach the iOS graph (App Store rule, D4; `ios.yml` enforces it). The
   **app captures the screen itself, in process, through iOS 27's
   ScreenCaptureKit** (`docs/67` OD17) — there is no ReplayKit extension,
@@ -338,12 +359,11 @@ Re-deriving them costs a cycle and has happened before.
 - **Chunk prefixes: every single letter A–Z is claimed.** New milestones use
   two-letter prefixes (e.g. `DV1`, `MF1`, `TM1`, `CG1`, `UX1`).
 - New wire types and close codes are allocated in `gawk-server/wire/wire.go`
-  and must be mirrored in the TS (`wire.ts`) and `gawk-broadcast-desktop`
+  and must be mirrored in the TS (`wire.ts`) and `gawk-rust-core`
   (`crates/wire`) checks, with golden vectors kept byte-identical across all
   three copies (the Go `wirecheck` mirror went with the Go broadcaster in R56
-  LX9). The Windows
-  CI job triggers on `gawk-server/wire/**` too, so the Rust mirror's gates run
-  in the same PR as the wire change (this was not true before 2026-07-31).
+  LX9). `rust-core.yml` triggers on `gawk-server/wire/**`, so the Rust
+  mirror's gates run in the same PR as the wire change.
 - **Commit messages *and* PR titles must be Conventional Commits.** PRs land by
   squash merge, so the PR title becomes the commit subject on `main` — it is the
   string release-please parses. A non-conforming title releases nothing and

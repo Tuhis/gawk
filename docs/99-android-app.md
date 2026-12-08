@@ -884,4 +884,95 @@ until the owner names it, and phase D waits for it.
 
 ## 12. Deviations and field findings
 
-None yet.
+### R95 (2026-12-07)
+
+**CX0 — release-please can't attribute a second path.** The pinned
+`release-please-action@v5` bundles release-please `^17.6` (17.12.0 when
+checked). Its config schema has no option naming extra paths for a
+package, and its commit splitter assigns each changed file to the single
+longest package path that prefixes it. So D5's second branch applies:
+coupling enforced in CI.
+
+**D5 — the coupling check is its own workflow, `core-coupling.yml`, not a
+`ci.yml` job.** Its verdict depends on the PR's title and labels, so it
+must re-run on `edited`, `labeled` and `unlabeled`; putting those triggers
+on `ci.yml` would re-run every job for a one-second check. It is not
+path-filtered: `main`'s ruleset has required checks, and a filtered-out
+workflow reports no check run, so only an unfiltered one can be made
+required. On a PR with no shipped core change it passes at once. Its logic is `tools/rustcore/rustcore.py coupling`, with
+unit tests for every branch. Three refinements of D5's sketch:
+
+- **It reads the PR's diff, not its individual commits.** Under squash
+  merge the files in the diff are the files in the commit release-please
+  sees, so "a commit touching the app's directory" and "the diff touches
+  it" are the same test.
+- **It asks only the apps the change reaches.** The apps are derived from
+  the manifests: every release-please package with a `Cargo.toml` that
+  depends into `gawk-rust-core/` by path or patches its `vendor/`. What
+  each app reaches is its normal and build dependencies (never dev ones),
+  transitively, plus the patches its workspaces apply. A viewer change needs
+  only `gawk-ios`, a vendored `quinn-proto` change both apps. R96's
+  `gawk-android` joins the day its manifests depend on the core, with no
+  edit to the check.
+- **More paths release nothing**: besides `tests/`, `testdata/` and
+  `*.md`, the core's `Cargo.lock` (only its own tests resolve against it),
+  its `rust-toolchain.toml` (D6's check couples that) and `tools/` (the
+  uplink lab ships nowhere). The core's root `Cargo.toml` reaches every
+  app, because its `[workspace.package]` and `[workspace.dependencies]`
+  are inherited wherever its crates build.
+
+**D3 — `notices` is split.** `notices.rs` embedded
+`gawk-ios/THIRD-PARTY-NOTICES.md`, so it wasn't platform-neutral. The
+records and the mapping from the engine's parser (`notices_from`) moved to
+`gawk-client`; the embedded file and the exported `third_party_notices()`
+stay in `gawk-ios`'s `notices.rs`. Swift sees the same function and the
+same records. `servers`, `localrelay` and `viewer` moved whole, and
+`gawk-core` re-exports all three under their old module paths.
+
+**D3's CX2 risk happened as predicted.** UniFFI's library mode now writes
+`gawk_client.swift`, `gawk_clientFFI.h` and `gawk_clientFFI.modulemap`
+beside the core's. `build-core.sh` syncs both sets and concatenates the two
+module maps into the one `module.modulemap` Swift reads, and `project.yml`
+compiles `Generated/gawk_client.swift`. Checked on a Linux host build
+before the Xcode CI ran: the union of `public`/`open` declarations in the
+two generated files is a superset of the old file's (nothing removed; the
+additions are the second file's own converter helpers and its
+`uniffiEnsureGawkClientInitialized`). The one Swift source edit is a test
+fixture path in `MediaSamplesTests.swift`, which reads the viewer's fixture
+from its new directory.
+
+**D4 — the viewer and `gawk-client` aren't built on Linux or Windows.**
+They link libvpx through `shiguredo_libvpx`'s source build, which has only
+ever run on macOS (the viewer came from the iOS workspace). `rust-core.yml`
+excludes them; `ios.yml` lints and tests them on its macOS runner from the
+core's manifest, as it did when they were its members (C2: same host). The
+other crates' Darwin clippy, tests and relay tier, which
+`broadcast-desktop.yml`'s `macos-check` ran, are `rust-core.yml`'s
+`macos` job on `macos-latest`: `cargo test` can't test a path dependency
+outside its workspace, so they couldn't stay in the desktop job.
+
+**D1 — the core's crates are `0.0.0`, never bumped.** They left both
+apps' release-please lockfile bumps; the guard tests in `gawk-ui`
+(`version.rs`) and `uniffi-bindgen` (`release_config.rs`) now also fail if
+a core crate is added back to a bump. Bumping one would leave an app's
+`Cargo.lock` disagreeing with the core's manifests and fail every
+`--locked` step of the release PR. Each app's binary still reports its own
+version.
+
+**C7's gate also skips `ROADMAP.md`** (its milestone narratives are
+history, like `docs/`) and its own directory (its fixtures name the
+retired paths). It matches full repository paths only; relative mentions
+inside a module (`crates/wire` in a Go comment) still read correctly from
+the core and are left alone.
+
+**Coverage**: `gawk-broadcast-desktop`'s floor of 79 covered the shared
+crates. The R95 PR's own CI measured both halves in the real configuration:
+`gawk-rust-core` 92.9% of lines, `gawk-broadcast-desktop` (the window and
+the shells) 76.1%. By `coverage-floors.json`'s rule the floors are 91 and
+75; the desktop's drop from 79 is the split, not lost coverage.
+
+**C2 — test parity, from CI logs.** On Linux, the 26 test binaries that
+`broadcast-desktop.yml`'s `test` ran before the move (main, run
+47856559440) are exactly the 26 that its `test` and `rust-core.yml`'s
+`test` run after it, each with the same passed and ignored counts. Both
+relay tiers are included.

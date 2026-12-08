@@ -1,15 +1,14 @@
 # The iOS app's Rust core (R65, docs/67 D1). A workspace of its own, with its
-# own release unit (`gawk-ios`, OD5), that reuses the desktop workspace's
-# wire, engine, capture, encode and audio crates by path (OD9) rather than
-# copying them: there is no fifth wire mirror. A semantic change to one of
-# those crates is a `gawk-ios` change too, and its PR carries a commit
-# touching gawk-ios/ (CONTRIBUTING.md).
+# own release unit (`gawk-ios`, OD5), that reuses gawk-rust-core's wire,
+# engine, capture, encode, audio, viewer and client crates by path (docs/99
+# D1) rather than copying them: there is no fifth wire mirror. A change to
+# one of those crates is a `gawk-ios` change too, and its PR carries a
+# commit touching gawk-ios/ (CONTRIBUTING.md, core-coupling.yml).
 [workspace]
 resolver = "2"
 members = [
     "crates/core",
     "crates/broadcast",
-    "crates/viewer",
     "crates/voice",
     "crates/uniffi-bindgen",
     "crates/devpub",
@@ -27,23 +26,25 @@ license = "Apache-2.0"
 # dependency line taking the default turns it back on for everyone; the
 # shared crates below depend on the engine without it for the same reason,
 # and CI asserts the resolved graph (`ios.yml`).
-gawk-wire = { path = "../../gawk-broadcast-desktop/crates/wire" }
-gawk-engine = { path = "../../gawk-broadcast-desktop/crates/engine", default-features = false }
-gawk-capture = { path = "../../gawk-broadcast-desktop/crates/capture" }
-gawk-encode = { path = "../../gawk-broadcast-desktop/crates/encode" }
-gawk-audio = { path = "../../gawk-broadcast-desktop/crates/audio" }
+gawk-wire = { path = "../../gawk-rust-core/crates/wire" }
+gawk-engine = { path = "../../gawk-rust-core/crates/engine", default-features = false }
+gawk-capture = { path = "../../gawk-rust-core/crates/capture" }
+gawk-encode = { path = "../../gawk-rust-core/crates/encode" }
+gawk-audio = { path = "../../gawk-rust-core/crates/audio" }
+gawk-viewer = { path = "../../gawk-rust-core/crates/viewer" }
+gawk-client = { path = "../../gawk-rust-core/crates/client" }
 uniffi = "0.33"
 
 [profile.release]
 lto = "thin"
 strip = true
 
-# A `[patch]` applies only inside the workspace that declares it, so the
-# desktop workspace's patched wtransport (vendor/wtransport/GAWK-PATCH.md:
-# the HTTP status of a rejected CONNECT, docs/38 D2) is named again here, or
-# the engine would silently build against the stock crate.
+# A `[patch]` applies only inside the workspace that declares it, so
+# gawk-rust-core's patched wtransport (vendor/wtransport/GAWK-PATCH.md: the
+# HTTP status of a rejected CONNECT, docs/38 D2) is named again here, or the
+# engine would silently build against the stock crate.
 [patch.crates-io]
-wtransport = { path = "../../gawk-broadcast-desktop/vendor/wtransport" }
-wtransport-proto = { path = "../../gawk-broadcast-desktop/vendor/wtransport-proto" }
+wtransport = { path = "../../gawk-rust-core/vendor/wtransport" }
+wtransport-proto = { path = "../../gawk-rust-core/vendor/wtransport-proto" }
 # docs/38 F-14: the BBR estimate fix; gawk-engine refuses to build without it.
-quinn-proto = { path = "../../gawk-broadcast-desktop/vendor/quinn-proto" }
+quinn-proto = { path = "../../gawk-rust-core/vendor/quinn-proto" }

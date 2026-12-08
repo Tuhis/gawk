@@ -12,9 +12,10 @@
 // This file is the allocation map and source of truth. Two hand-written
 // mirrors restate its golden vectors byte-identically and must be updated
 // with every wire change: the TS frontend (gawk-app/src/transport/wire.ts)
-// and the Rust desktop and iOS broadcasters
-// (gawk-broadcast-desktop/crates/wire, R34 — docs/38 D4; note its CI job is
-// path-filtered, so the mirror's gates only run once its own commit lands).
+// and the Rust crate every native app builds on
+// (gawk-rust-core/crates/wire, R34 — docs/38 D4, moved there in R95,
+// docs/99 D1). rust-core.yml triggers on gawk-server/wire/** too, so the
+// mirror's gates run in the same PR as a change here.
 //
 // Every datagram starts with a common 2-byte prefix: byte 0 is the protocol
 // version (Version) and byte 1 is the message type (TypeVideoChunk or

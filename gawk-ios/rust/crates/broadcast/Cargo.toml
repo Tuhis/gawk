@@ -20,6 +20,6 @@ tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 objc2-core-video = "0.3"
 
 [dev-dependencies]
-gawk-viewer = { path = "../viewer" }
+gawk-viewer.workspace = true
 gawk-wire.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net"] }

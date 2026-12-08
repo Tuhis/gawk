@@ -112,8 +112,8 @@ A few design points:
 - **The relay is a byte forwarder** that caches the latest decoder config
   and keyframe, so late joiners get a picture immediately.
 - **One frozen wire format, three implementations** — Go (the source of
-  truth), TypeScript, and the Rust desktop workspace — kept byte-compatible
-  by shared golden test vectors.
+  truth), TypeScript, and the Rust crate the native apps share — kept
+  byte-compatible by shared golden test vectors.
 - **Codec is negotiated, not fixed** — H.264 hardware realtime is the happy
   path, with VP9/VP8 fallbacks.
 - **Why not WebRTC/SFU?** Deliberate choice: a lower-level, self-owned
@@ -264,7 +264,8 @@ mode, verification, and upgrades.
 | [`gawk-mumble-bridge/`](gawk-mumble-bridge/) | Optional room voice through your own Mumble server — each participant is their own Mumble user, Opus passed through untouched. Off by default. Image + Helm chart. |
 | [`gawk-whip-gateway/`](gawk-whip-gateway/) | Optional OBS ingest — OBS and other WHIP senders stream to it over WebRTC, and it republishes each stream to the relay ([setup](docs/obs-setup.md)). Off by default. Image + Helm chart. |
 | [`gawk-mmproxy/`](gawk-mmproxy/) | Optional sidecar for your murmur's pod that lets murmur see each web voice user's own address, so a Mumble ban covers one person, not a bridge pod. Off by default. Image only. |
-| [`gawk-ios/`](gawk-ios/) | The iOS app (iOS 27+) — broadcaster and native viewer in one, SwiftUI over the desktop broadcasters' Rust crates. |
+| [`gawk-rust-core/`](gawk-rust-core/) | The Rust crates the native apps share — wire format, broadcast engine, capture, encode, audio, the native viewer. |
+| [`gawk-ios/`](gawk-ios/) | The iOS app (iOS 27+) — broadcaster and native viewer in one, SwiftUI over the shared Rust crates. |
 | [`common-ts/`](common-ts/) | Shared TypeScript for the operator SPAs (the OIDC session flow). |
 | [`site/`](site/) | The project landing page and docs map, published to GitHub Pages. |
 | [`e2e/`](e2e/) | Browser E2E harness — headless Chrome decoding real relayed frames, plus a kind cluster tier. |

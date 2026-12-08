@@ -1,5 +1,6 @@
-# The desktop workspace's compiler (gawk-broadcast-desktop/rust-toolchain.toml):
-# both build the same shared crates, so they must agree. The two iOS targets
+# gawk-rust-core's compiler (gawk-rust-core/rust-toolchain.toml, docs/99
+# D6): every workspace builds the same shared crates, so the channels must
+# agree, and rust-core.yml fails if they don't. The two iOS targets
 # are what Xcode's build phase and CI cross-compile to (docs/67 D3).
 # `llvm-tools` is the viewer's: shiguredo_libvpx's source build prefixes
 # every libvpx symbol with the host's llvm-nm and llvm-objcopy (OD12).

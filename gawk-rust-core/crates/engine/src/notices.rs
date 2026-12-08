@@ -353,7 +353,7 @@ Mozilla Public License Version 2.0
     #[test]
     fn the_committed_windows_notices_parse() {
         check_committed(
-            include_str!("../../../THIRD-PARTY-NOTICES.md"),
+            include_str!("../../../../gawk-broadcast-desktop/THIRD-PARTY-NOTICES.md"),
             "gawk-broadcast-desktop",
             &["libopus"],
         );
@@ -362,7 +362,7 @@ Mozilla Public License Version 2.0
     #[test]
     fn the_committed_macos_notices_parse() {
         check_committed(
-            include_str!("../../../THIRD-PARTY-NOTICES-macos.md"),
+            include_str!("../../../../gawk-broadcast-desktop/THIRD-PARTY-NOTICES-macos.md"),
             "gawk-broadcast-macos",
             &["libopus"],
         );
@@ -371,7 +371,7 @@ Mozilla Public License Version 2.0
     #[test]
     fn the_committed_linux_notices_parse() {
         check_committed(
-            include_str!("../../../THIRD-PARTY-NOTICES-linux.md"),
+            include_str!("../../../../gawk-broadcast-desktop/THIRD-PARTY-NOTICES-linux.md"),
             "gawk-broadcast-linux",
             &["libopus"],
         );

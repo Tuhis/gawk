@@ -1,5 +1,7 @@
-# Pinned so CI (windows-latest) and every dev machine build with the same
-# compiler; rustup auto-installs this on the first cargo invocation.
+# Pinned so CI and every dev machine build with the same compiler; rustup
+# auto-installs this on the first cargo invocation. The channel must equal
+# gawk-rust-core/rust-toolchain.toml's, the one pinned compiler (docs/99 D6);
+# rust-core.yml fails if it doesn't.
 [toolchain]
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]

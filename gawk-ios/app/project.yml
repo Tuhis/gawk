@@ -30,8 +30,12 @@ targets:
     platform: iOS
     sources:
       - Gawk
-      # Written by build-core.sh, so absent until the first build.
+      # Written by build-core.sh, so absent until the first build. Two
+      # files since R95: gawk-rust-core's gawk-client exports beside the
+      # iOS core (docs/99 D3).
       - path: Generated/gawk_core.swift
+        optional: true
+      - path: Generated/gawk_client.swift
         optional: true
       # Generated from assets/icon/gawk.svg by tools/icon (docs/70 K13).
       - ../../assets/icon/ios/AppIcon.xcassets
@@ -44,6 +48,7 @@ targets:
         # Declared so Xcode orders the Swift compile and the link after it.
         outputFiles:
           - $(PROJECT_DIR)/Generated/gawk_core.swift
+          - $(PROJECT_DIR)/Generated/gawk_client.swift
           - $(PROJECT_DIR)/Build/rust/$(PLATFORM_NAME)/libgawk_core.a
     info:
       path: Gawk/Info.plist
@@ -94,7 +99,8 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) GAWK_APP
         # build-core.sh writes into the source tree (Build/, Generated/).
         ENABLE_USER_SCRIPT_SANDBOXING: NO
-        # The core's C module (gawk_coreFFI) and static library (D3).
+        # The core's C modules (gawk_coreFFI, gawk_clientFFI) and static
+        # library (D3).
         SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/Build/ffi
         LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/Build/rust/$(PLATFORM_NAME)
         OTHER_LDFLAGS:

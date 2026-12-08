@@ -9,7 +9,7 @@
 
 #![cfg(target_os = "macos")]
 
-#[path = "../../../../../gawk-broadcast-desktop/crates/engine/tests/support/relay.rs"]
+#[path = "../../../../../gawk-rust-core/crates/engine/tests/support/relay.rs"]
 mod relay;
 
 use gawk_broadcast::pipeline::Pipeline;

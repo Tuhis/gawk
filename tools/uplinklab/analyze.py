@@ -9,7 +9,7 @@ The no-parity trace is what a viewer on reliable delivery (Smoother, Most
 stable) is sent: the relay serves those viewers no parity (hub.NegotiateParity),
 so a delta reaches them complete only if every data chunk reached the relay.
 
-Sender log lines (gawk-broadcast-desktop/tools/uplinklab): F frame, K keyframe
+Sender log lines (gawk-rust-core/tools/uplinklab): F frame, K keyframe
 stream outcome, C carrier retired, O carrier opened, W a write that blocked
 over 1 ms, D a record shed, G a carrier never opened, M the chunk budget
 shrunk, E a frame dropped at send, T/S path stats. The engine sender

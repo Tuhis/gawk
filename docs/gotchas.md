@@ -1740,7 +1740,16 @@ entries still describe code `gawk-pubsim` runs (now
   comes before `/usr/share`, so an earlier `install-desktop.sh` entry keeps
   launching the tarball binary. Run `install-desktop.sh --uninstall` first.
   ([docs/63](63-linux-deb-package.md) D9)
-- **Never build zbus with its `tokio` feature in the desktop workspace.**
+- **A headless-PipeWire test may not bet on a fixed window.** CI's
+  desktop-pool pods request one CPU on shared nodes, and a node can sit at
+  100% (both `pwctl_daemon` failures on PR #953 did, while the same suite
+  passed at 94%). Starved, a 700 ms `pw-record` window closes before any
+  sample arrives, and a child that tears down 500 ms after reporting takes
+  its links with it before the parent looks. Poll for the condition up to
+  `pwtest::SETTLE` (`hears`, `wait_for`) and hand off with a signal, never
+  a sleep.
+- **Never build zbus with its `tokio` feature in the desktop workspace**
+  (or in `gawk-rust-core`, whose `capture` crate links ashpd, since R95).
   ashpd's *default* feature is `tokio`, which turns on `zbus/tokio`. Cargo
   unifies features, so every zbus user in the process then needs a tokio
   runtime, including code in Slint's stack that calls zbus on the GUI thread.
@@ -1971,10 +1980,10 @@ entries still describe code `gawk-pubsim` runs (now
   that has since slowed paces the rest of the connection. The desktop
   engine builds against a patched copy for this
   ([docs/38](38-windows-native-broadcaster.md) F-14).
-- **Bumping quinn-proto means re-deriving its vendored copy.** All three
-  Rust workspaces (`gawk-broadcast-desktop`, `gawk-ios/rust`,
-  `tools/uplinklab`) `[patch]` it to
-  `gawk-broadcast-desktop/vendor/quinn-proto`. Cargo skips a `[patch]`
+- **Bumping quinn-proto means re-deriving its vendored copy.** Every
+  Rust workspace (`gawk-rust-core`, `gawk-broadcast-desktop`,
+  `gawk-ios/rust`, `gawk-rust-core/tools/uplinklab`) `[patch]`es it to
+  `gawk-rust-core/vendor/quinn-proto` (R95, docs/99 D1). Cargo skips a `[patch]`
   whose version no longer matches with only a warning, so `gawk-engine`
   names a constant only the patched copy has: a quinn bump that drags
   quinn-proto forward fails to compile there until `gawk-derive.sh` has
