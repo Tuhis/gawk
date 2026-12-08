@@ -684,43 +684,13 @@ type Registry struct {
 	mu   sync.Mutex
 	hubs map[string]*broadcastHub
 
-	totalFramesRelayed             uint64
-	totalDatagramsRelayed          uint64
-	totalDatagramsDropped          uint64
-	totalBadDatagrams              uint64
-	totalBandwidthDroppedDatagrams uint64
-	totalBandwidthDroppedBytes     uint64
-	totalKeyframeStreamsIn         uint64
-	totalKeyframeBytesIn           uint64
-	totalKeyframeStreamsSent       uint64
-	totalKeyframeDrops             KeyframeDrops
-	totalKeyframeStreamsOversize   uint64
-	totalSendErrors                uint64
-	totalIngressDatagramBytes      uint64
-	totalEgressDatagramBytes       uint64
-	totalEgressKeyframeBytes       uint64
-	totalIngress                   ingressTally
-	totalEdgeIngress               ingressTally
-	totalPopLegIngress             ingressTally
-	totalCarrierStreams            uint64
-	totalCarrierRecords            uint64
-	totalCarrierRecordsDropped     uint64
-	totalCarrierQueueOverflow      uint64
-	totalEgressCarrierBytes        uint64
-	totalDVRResyncs                uint64
-	// The expiry fold must carry every per-hub counter, these included: one
-	// it misses vanishes with the hub, and the fleet total (a Prometheus
-	// counter) goes BACKWARDS.
-	totalParityDatagramsForwarded  uint64
-	totalParitySuppressed          uint64
-	totalEgressParityBytes         uint64
-	totalStripeSuppressedDatagrams uint64
-	totalStripeTransitions         uint64
-	totalStripeLegsReaped          uint64
-	totalUplinkCarriers            uint64
-	totalUplinkRecords             uint64
-	totalUplinkRecordsStale        uint64
-	totalUplinkCarriersRejected    uint64
+	// folded holds the counters of everything whose owner is gone: expired
+	// broadcasts, and subscribers that closed after their hub did
+	// (counters.go). The three ingress tallies are folded per leg.
+	folded             hubCounters
+	totalIngress       ingressTally
+	totalEdgeIngress   ingressTally
+	totalPopLegIngress ingressTally
 
 	limiter *bandwidthLimiter
 
@@ -822,53 +792,13 @@ type broadcastHub struct {
 	lastViewerCountEmitAt  time.Time
 	viewerCountEverEmitted bool
 
-	framesRelayed             uint64
-	datagramsRelayed          uint64
-	datagramsDropped          uint64
-	badDatagrams              uint64
-	bandwidthDroppedDatagrams uint64
-	bandwidthDroppedBytes     uint64
-	keyframeStreamsIn         uint64
-	keyframeBytesIn           uint64
-	keyframeStreamsOversize   uint64
-	ingressDatagramBytes      uint64
+	// This broadcast's counters: its own traffic, plus what its closed
+	// subscribers folded in; live subscribers are summed per snapshot.
+	hubCounters
 	// Ingress-loss window: cumulative counters live here — not on the
 	// window — so a publisher-restart window reset can't lose them.
 	ingress     ingressWindow
 	ingressLoss ingressTally
-	// Folded from subscribers that closed while this hub was still alive
-	// (mirrors datagramsDropped); live subscribers are summed on demand.
-	keyframeStreamsSent uint64
-	keyframeDrops       KeyframeDrops
-	sendErrors          uint64
-	egressDatagramBytes uint64
-	egressKeyframeBytes uint64
-	// Carrier counters, folded like the above.
-	carrierStreams        uint64
-	carrierRecords        uint64
-	carrierRecordsDropped uint64
-	carrierQueueOverflow  uint64
-	// Closed DVR subscribers' resyncs, folded like the above so the
-	// per-broadcast counter never goes backwards when a resynced viewer leaves.
-	dvrResyncs uint64
-	// Parity symbols actually forwarded, and symbols dropped because the
-	// subscriber's k was lower.
-	parityDatagramsForwarded uint64
-	egressParityBytes        uint64
-	paritySuppressed         uint64
-	egressCarrierBytes       uint64
-	// Delta datagrams withheld from striped primaries. A leg's non-matching
-	// share is routing, not suppression, and is deliberately not counted.
-	stripeSuppressedDatagrams uint64
-	stripeTransitions         uint64
-	// Leg sessions the relay reaped as orphaned.
-	stripeLegsReaped uint64
-	// Uplink carriers (R73): accepted, records ingested, records dropped as
-	// stale, carriers refused over MaxUplinkCarriers.
-	uplinkCarriers         uint64
-	uplinkRecords          uint64
-	uplinkRecordsStale     uint64
-	uplinkCarriersRejected uint64
 
 	// R89 (camera.go): the room this broadcast is a camera of ("" = a
 	// stream), set at creation and never changed; the publisher ingest cap
@@ -1964,15 +1894,6 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 
 	for id, b := range r.hubs {
 		totals.Subscribers += b.externalSubsLocked()
-		totals.FramesRelayed += b.framesRelayed
-		totals.DatagramsRelayed += b.datagramsRelayed
-		totals.BadDatagrams += b.badDatagrams
-		totals.BandwidthDroppedDatagrams += b.bandwidthDroppedDatagrams
-		totals.BandwidthDroppedBytes += b.bandwidthDroppedBytes
-		totals.KeyframeStreamsIn += b.keyframeStreamsIn
-		totals.KeyframeBytesIn += b.keyframeBytesIn
-		totals.KeyframeStreamsOversize += b.keyframeStreamsOversize
-		totals.IngressDatagramBytes += b.ingressDatagramBytes
 		// Loss attribution by leg: an edge hub's ingress window
 		// measures origin→edge loss; an origin hub's measures
 		// broadcaster→relay loss. Never mixed.
@@ -1980,25 +1901,12 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 
 		// Per-subscriber counters are folded into the hub only when the
 		// subscriber closes; sum the live ones here for a current view.
-		dropped := b.datagramsDropped
-		kfSent := b.keyframeStreamsSent
-		kfDrops := b.keyframeDrops
-		sendErrors := b.sendErrors
-		egressDgram := b.egressDatagramBytes
-		egressParity := b.egressParityBytes
-		egressKf := b.egressKeyframeBytes
-		carStreams := b.carrierStreams
-		carRecords := b.carrierRecords
-		carDropped := b.carrierRecordsDropped
-		carOverflow := b.carrierQueueOverflow
-		egressCar := b.egressCarrierBytes
+		sum := b.hubCounters
 		reliableSubs := 0
 		dvrSubs := 0
-		dvrResyncs := b.dvrResyncs // closed subscribers' fold
 		details := make([]SubscriberStats, 0, len(b.subs))
 		edgeSessions := 0
 		stripeLegs, stripedPrimaries := 0, 0
-		stripeTransitions := b.stripeTransitions // closed subscribers' fold
 		statsNow := time.Now().UnixNano()
 		for s := range b.subs {
 			if s.internal {
@@ -2010,11 +1918,8 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 			if s.reliable && !s.internal && !s.stripeLeg {
 				reliableSubs++
 			}
-			if s.dvr != nil {
-				if !s.stripeLeg {
-					dvrSubs++
-				}
-				dvrResyncs += s.dvrResyncs.Load()
+			if s.dvr != nil && !s.stripeLeg {
+				dvrSubs++
 			}
 			striped := s.stripeSuppressed(statsNow)
 			if s.stripeLeg {
@@ -2022,24 +1927,12 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 			} else if striped {
 				stripedPrimaries++
 			}
-			stripeTransitions += s.stripeTransitions.Load()
 			var stripeOwner string
 			if ownerKeys {
 				stripeOwner = s.ownerKey
 			}
-			subDrops := s.keyframeDrops()
-			dropped += s.dropped.Load()
-			kfSent += s.keyframesSent.Load()
-			kfDrops.add(subDrops)
-			sendErrors += s.sendErrors.Load()
-			egressDgram += s.egressDatagramBytes.Load()
-			egressParity += s.egressParityBytes.Load()
-			egressKf += s.egressKeyframeBytes.Load()
-			carStreams += s.carrierStreams.Load()
-			carRecords += s.carrierRecords.Load()
-			carDropped += s.carrierRecordsDropped.Load()
-			carOverflow += s.carrierQueueOverflow.Load()
-			egressCar += s.egressCarrierBytes.Load()
+			sc := s.counters()
+			sum.add(&sc)
 			var ps PathStats
 			if pst, ok := s.sender.(PathStatser); ok {
 				ps, _ = pst.PathStats()
@@ -2053,21 +1946,21 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 				Key:                   s.statsKey,
 				SessionID:             s.sessionID,
 				QueueDepth:            len(s.queue),
-				Dropped:               s.dropped.Load(),
-				SendErrors:            s.sendErrors.Load(),
-				KeyframesSent:         s.keyframesSent.Load(),
-				KeyframesDropped:      subDrops.Total(),
+				Dropped:               sc.datagramsDropped,
+				SendErrors:            sc.sendErrors,
+				KeyframesSent:         sc.keyframeStreamsSent,
+				KeyframesDropped:      sc.keyframeDrops.Total(),
 				Internal:              s.internal,
 				Reliable:              s.reliable,
-				CarrierStreams:        s.carrierStreams.Load(),
-				CarrierRecords:        s.carrierRecords.Load(),
-				CarrierRecordsDropped: s.carrierRecordsDropped.Load(),
-				CarrierQueueOverflow:  s.carrierQueueOverflow.Load(),
+				CarrierStreams:        sc.carrierStreams,
+				CarrierRecords:        sc.carrierRecords,
+				CarrierRecordsDropped: sc.carrierRecordsDropped,
+				CarrierQueueOverflow:  sc.carrierQueueOverflow,
 				DVR:                   s.dvr != nil,
 				DVRBufferMs:           s.dvrBufferMs,
 				DVRLagMs:              s.dvrLagMs.Load(),
 				DVRGopSeq:             s.dvrGopSeq.Load(),
-				DVRResyncs:            s.dvrResyncs.Load(),
+				DVRResyncs:            sc.dvrResyncs,
 				UndeliverableNotices:  s.undeliverableNotices.Load(),
 				ParityK:               s.parityK,
 				ParityRequested:       s.parityRequested,
@@ -2079,31 +1972,10 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 				StripeDraining:        s.StripeDraining(),
 			})
 		}
-		totals.DatagramsDropped += dropped
-		totals.KeyframeStreamsSent += kfSent
-		totals.KeyframeDrops.add(kfDrops)
-		totals.SendErrors += sendErrors
-		totals.EgressDatagramBytes += egressDgram
-		totals.EgressKeyframeBytes += egressKf
+		sum.addTo(&totals)
 		totals.ReliableSubscribers += reliableSubs
-		totals.CarrierStreams += carStreams
-		totals.CarrierRecords += carRecords
-		totals.CarrierRecordsDropped += carDropped
-		totals.CarrierQueueOverflow += carOverflow
-		totals.DVRResyncs += dvrResyncs
-		totals.EgressCarrierBytes += egressCar
-		totals.ParityDatagramsForwarded += b.parityDatagramsForwarded
-		totals.EgressParityBytes += egressParity
-		totals.ParitySuppressed += b.paritySuppressed
 		totals.StripeLegs += stripeLegs
 		totals.StripedPrimaries += stripedPrimaries
-		totals.StripeSuppressedDatagrams += b.stripeSuppressedDatagrams
-		totals.StripeTransitions += stripeTransitions
-		totals.StripeLegsReaped += b.stripeLegsReaped
-		totals.UplinkCarriers += b.uplinkCarriers
-		totals.UplinkRecords += b.uplinkRecords
-		totals.UplinkRecordsStale += b.uplinkRecordsStale
-		totals.UplinkCarriersRejected += b.uplinkCarriersRejected
 
 		stalled := b.stalledLocked(time.Now())
 		stalledFor := 0
@@ -2130,107 +2002,47 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 			ringBytes, ringGops = b.dvr.Bytes(), b.dvr.Gops()
 		}
 		obf := key(id)
-		broadcasts[obf] = Stats{
-			PublisherActive:           b.publisherActive,
-			PublisherSessionID:        b.publisherSessionID,
-			PublisherKind:             b.publisherKind,
-			Kind:                      cameraKind(b),
-			IngestCapDroppedBytes:     b.ingestCapDroppedBytes,
-			Role:                      role,
-			Subscribers:               b.externalSubsLocked(),
-			ViewersGlobal:             viewersGlobal,
-			ReliableSubscribers:       reliableSubs,
-			CarrierStreams:            carStreams,
-			CarrierRecords:            carRecords,
-			CarrierRecordsDropped:     carDropped,
-			CarrierQueueOverflow:      carOverflow,
-			ParityDatagramsForwarded:  b.parityDatagramsForwarded,
-			ParitySuppressed:          b.paritySuppressed,
-			StripeLegs:                stripeLegs,
-			StripedPrimaries:          stripedPrimaries,
-			StripeSuppressedDatagrams: b.stripeSuppressedDatagrams,
-			StripeTransitions:         stripeTransitions,
-			StripeLegsReaped:          b.stripeLegsReaped,
-			UplinkCarriers:            b.uplinkCarriers,
-			UplinkRecords:             b.uplinkRecords,
-			UplinkRecordsStale:        b.uplinkRecordsStale,
-			UplinkCarriersRejected:    b.uplinkCarriersRejected,
-			DVRSubscribers:            dvrSubs,
-			DVRRingBytes:              ringBytes,
-			DVRRingGops:               ringGops,
-			DVRResyncs:                dvrResyncs,
-			EgressCarrierBytes:        egressCar,
-			EdgeSessions:              edgeSessions,
-			FramesRelayed:             b.framesRelayed,
-			DatagramsRelayed:          b.datagramsRelayed,
-			DatagramsDropped:          dropped,
-			BadDatagrams:              b.badDatagrams,
-			BandwidthDroppedDatagrams: b.bandwidthDroppedDatagrams,
-			BandwidthDroppedBytes:     b.bandwidthDroppedBytes,
-			HasConfig:                 b.cachedKeyframeHasConfig,
-			Client:                    b.client,
-			Codec:                     b.codec,
-			CodedHeight:               b.codedHeight,
-			CachedKeyframeID:          b.cachedKeyframeID,
-			CachedKeyframeBytes:       len(b.cachedKeyframe),
-			KeyframeStreamsIn:         b.keyframeStreamsIn,
-			KeyframeBytesIn:           b.keyframeBytesIn,
-			KeyframeStreamsSent:       kfSent,
-			KeyframeStreamsDropped:    kfDrops.Total(),
-			KeyframeStreamsOversize:   b.keyframeStreamsOversize,
-			GraceRemainingSeconds:     graceRemaining,
-			PublisherStalled:          stalled,
-			StalledSeconds:            stalledFor,
-			KeyframeDrops:             kfDrops,
-			SendErrors:                sendErrors,
-			IngressDatagramBytes:      b.ingressDatagramBytes,
-			EgressDatagramBytes:       egressDgram,
-			EgressParityBytes:         egressParity,
-			EgressKeyframeBytes:       egressKf,
-			IngressFramesLost:         b.ingressLoss.framesLost,
-			IngressChunksLost:         b.ingressLoss.chunksLost,
-			IngressFramesDamaged:      b.ingressLoss.framesDamaged,
-			IngressFramesExpected:     b.ingressLoss.framesExpected,
-			IngressChunksExpected:     b.ingressLoss.chunksExpected,
-			SubscriberDetails:         details,
+		st := Stats{
+			PublisherActive:       b.publisherActive,
+			PublisherSessionID:    b.publisherSessionID,
+			PublisherKind:         b.publisherKind,
+			Kind:                  cameraKind(b),
+			IngestCapDroppedBytes: b.ingestCapDroppedBytes,
+			Role:                  role,
+			Subscribers:           b.externalSubsLocked(),
+			ViewersGlobal:         viewersGlobal,
+			ReliableSubscribers:   reliableSubs,
+			StripeLegs:            stripeLegs,
+			StripedPrimaries:      stripedPrimaries,
+			DVRSubscribers:        dvrSubs,
+			DVRRingBytes:          ringBytes,
+			DVRRingGops:           ringGops,
+			EdgeSessions:          edgeSessions,
+			HasConfig:             b.cachedKeyframeHasConfig,
+			Client:                b.client,
+			Codec:                 b.codec,
+			CodedHeight:           b.codedHeight,
+			CachedKeyframeID:      b.cachedKeyframeID,
+			CachedKeyframeBytes:   len(b.cachedKeyframe),
+			GraceRemainingSeconds: graceRemaining,
+			PublisherStalled:      stalled,
+			StalledSeconds:        stalledFor,
+			IngressFramesLost:     b.ingressLoss.framesLost,
+			IngressChunksLost:     b.ingressLoss.chunksLost,
+			IngressFramesDamaged:  b.ingressLoss.framesDamaged,
+			IngressFramesExpected: b.ingressLoss.framesExpected,
+			IngressChunksExpected: b.ingressLoss.chunksExpected,
+			SubscriberDetails:     details,
 		}
+		sum.setOn(&st)
+		broadcasts[obf] = st
 	}
 
 	// Add the counters folded from expired broadcasts / closed subscribers.
-	totals.FramesRelayed += r.totalFramesRelayed
-	totals.DatagramsRelayed += r.totalDatagramsRelayed
-	totals.DatagramsDropped += r.totalDatagramsDropped
-	totals.BadDatagrams += r.totalBadDatagrams
-	totals.BandwidthDroppedDatagrams += r.totalBandwidthDroppedDatagrams
-	totals.BandwidthDroppedBytes += r.totalBandwidthDroppedBytes
-	totals.KeyframeStreamsIn += r.totalKeyframeStreamsIn
-	totals.KeyframeBytesIn += r.totalKeyframeBytesIn
-	totals.KeyframeStreamsSent += r.totalKeyframeStreamsSent
-	totals.KeyframeDrops.add(r.totalKeyframeDrops)
-	totals.KeyframeStreamsOversize += r.totalKeyframeStreamsOversize
-	totals.SendErrors += r.totalSendErrors
-	totals.IngressDatagramBytes += r.totalIngressDatagramBytes
-	totals.EgressDatagramBytes += r.totalEgressDatagramBytes
-	totals.EgressKeyframeBytes += r.totalEgressKeyframeBytes
+	r.folded.addTo(&totals)
 	totals.addIngress(legBroadcaster, r.totalIngress)
 	totals.addIngress(legEdge, r.totalEdgeIngress)
 	totals.addIngress(legPop, r.totalPopLegIngress)
-	totals.CarrierStreams += r.totalCarrierStreams
-	totals.CarrierRecords += r.totalCarrierRecords
-	totals.CarrierRecordsDropped += r.totalCarrierRecordsDropped
-	totals.CarrierQueueOverflow += r.totalCarrierQueueOverflow
-	totals.DVRResyncs += r.totalDVRResyncs
-	totals.EgressCarrierBytes += r.totalEgressCarrierBytes
-	totals.ParityDatagramsForwarded += r.totalParityDatagramsForwarded
-	totals.ParitySuppressed += r.totalParitySuppressed
-	totals.EgressParityBytes += r.totalEgressParityBytes
-	totals.StripeSuppressedDatagrams += r.totalStripeSuppressedDatagrams
-	totals.StripeTransitions += r.totalStripeTransitions
-	totals.StripeLegsReaped += r.totalStripeLegsReaped
-	totals.UplinkCarriers += r.totalUplinkCarriers
-	totals.UplinkRecords += r.totalUplinkRecords
-	totals.UplinkRecordsStale += r.totalUplinkRecordsStale
-	totals.UplinkCarriersRejected += r.totalUplinkCarriersRejected
 	totals.KeyframeStreamsDropped = totals.KeyframeDrops.Total()
 
 	return RegistryStats{
@@ -2366,37 +2178,7 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 	r.setPublisherKindLocked(b, "")
 	b.publisher = nil
 
-	r.totalFramesRelayed += b.framesRelayed
-	r.totalDatagramsRelayed += b.datagramsRelayed
-	r.totalDatagramsDropped += b.datagramsDropped
-	r.totalBadDatagrams += b.badDatagrams
-	r.totalBandwidthDroppedDatagrams += b.bandwidthDroppedDatagrams
-	r.totalBandwidthDroppedBytes += b.bandwidthDroppedBytes
-	r.totalKeyframeStreamsIn += b.keyframeStreamsIn
-	r.totalKeyframeBytesIn += b.keyframeBytesIn
-	r.totalKeyframeStreamsOversize += b.keyframeStreamsOversize
-	r.totalKeyframeStreamsSent += b.keyframeStreamsSent
-	r.totalKeyframeDrops.add(b.keyframeDrops)
-	r.totalSendErrors += b.sendErrors
-	r.totalIngressDatagramBytes += b.ingressDatagramBytes
-	r.totalEgressDatagramBytes += b.egressDatagramBytes
-	r.totalEgressKeyframeBytes += b.egressKeyframeBytes
-	r.totalCarrierStreams += b.carrierStreams
-	r.totalCarrierRecords += b.carrierRecords
-	r.totalCarrierRecordsDropped += b.carrierRecordsDropped
-	r.totalCarrierQueueOverflow += b.carrierQueueOverflow
-	r.totalDVRResyncs += b.dvrResyncs
-	r.totalEgressCarrierBytes += b.egressCarrierBytes
-	r.totalParityDatagramsForwarded += b.parityDatagramsForwarded
-	r.totalParitySuppressed += b.paritySuppressed
-	r.totalEgressParityBytes += b.egressParityBytes
-	r.totalStripeSuppressedDatagrams += b.stripeSuppressedDatagrams
-	r.totalStripeTransitions += b.stripeTransitions
-	r.totalStripeLegsReaped += b.stripeLegsReaped
-	r.totalUplinkCarriers += b.uplinkCarriers
-	r.totalUplinkRecords += b.uplinkRecords
-	r.totalUplinkRecordsStale += b.uplinkRecordsStale
-	r.totalUplinkCarriersRejected += b.uplinkCarriersRejected
+	r.folded.add(&b.hubCounters)
 	r.foldIngressLocked(b)
 
 	// A pending grace timer must not fire against the next hub registered
@@ -2975,14 +2757,14 @@ func (b *broadcastHub) countBad() {
 	r := b.registry
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	b.badDatagrams++
+	b.sinkLocked().badDatagrams++
 }
 
 func (b *broadcastHub) countKeyframeOversize() {
 	r := b.registry
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	b.keyframeStreamsOversize++
+	b.sinkLocked().keyframeStreamsOversize++
 }
 
 // relayDatagram forwards a datagram verbatim to all subscribers (no caching).
@@ -4121,39 +3903,10 @@ func (s *Subscriber) Close() {
 	// consuming (and bandwidth-dropping) the queued backlog after the queue
 	// closes, so folding any earlier loses those drops. The hub may itself
 	// have been GC'd by now — credit the registry totals then.
+	final := s.counters()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.hubs[b.id] == b {
-		b.stripeTransitions += s.stripeTransitions.Load()
-		b.datagramsDropped += s.dropped.Load()
-		b.keyframeStreamsSent += s.keyframesSent.Load()
-		b.keyframeDrops.add(s.keyframeDrops())
-		b.sendErrors += s.sendErrors.Load()
-		b.egressDatagramBytes += s.egressDatagramBytes.Load()
-		b.egressParityBytes += s.egressParityBytes.Load()
-		b.egressKeyframeBytes += s.egressKeyframeBytes.Load()
-		b.carrierStreams += s.carrierStreams.Load()
-		b.carrierRecords += s.carrierRecords.Load()
-		b.carrierRecordsDropped += s.carrierRecordsDropped.Load()
-		b.carrierQueueOverflow += s.carrierQueueOverflow.Load()
-		b.egressCarrierBytes += s.egressCarrierBytes.Load()
-		b.dvrResyncs += s.dvrResyncs.Load()
-	} else {
-		r.totalDatagramsDropped += s.dropped.Load()
-		r.totalKeyframeStreamsSent += s.keyframesSent.Load()
-		r.totalKeyframeDrops.add(s.keyframeDrops())
-		r.totalSendErrors += s.sendErrors.Load()
-		r.totalEgressDatagramBytes += s.egressDatagramBytes.Load()
-		r.totalEgressParityBytes += s.egressParityBytes.Load()
-		r.totalEgressKeyframeBytes += s.egressKeyframeBytes.Load()
-		r.totalCarrierStreams += s.carrierStreams.Load()
-		r.totalCarrierRecords += s.carrierRecords.Load()
-		r.totalCarrierRecordsDropped += s.carrierRecordsDropped.Load()
-		r.totalCarrierQueueOverflow += s.carrierQueueOverflow.Load()
-		r.totalEgressCarrierBytes += s.egressCarrierBytes.Load()
-		r.totalDVRResyncs += s.dvrResyncs.Load()
-		r.totalStripeTransitions += s.stripeTransitions.Load()
-	}
+	b.sinkLocked().add(&final)
 }
 
 // freeUnusedDVRLocked drops the hub's rings once no subscriber reads them
@@ -4223,13 +3976,9 @@ func (b *broadcastHub) countBandwidthDrop(n int) {
 	r := b.registry
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.hubs[b.id] == b {
-		b.bandwidthDroppedDatagrams++
-		b.bandwidthDroppedBytes += uint64(n)
-	} else {
-		r.totalBandwidthDroppedDatagrams++
-		r.totalBandwidthDroppedBytes += uint64(n)
-	}
+	c := b.sinkLocked()
+	c.bandwidthDroppedDatagrams++
+	c.bandwidthDroppedBytes += uint64(n)
 }
 
 // countBandwidthDropBytes records the bytes of a bandwidth-limited *keyframe*
@@ -4240,11 +3989,7 @@ func (b *broadcastHub) countBandwidthDropBytes(n int) {
 	r := b.registry
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.hubs[b.id] == b {
-		b.bandwidthDroppedBytes += uint64(n)
-	} else {
-		r.totalBandwidthDroppedBytes += uint64(n)
-	}
+	b.sinkLocked().bandwidthDroppedBytes += uint64(n)
 }
 
 // newPublisherEpoch mints a publisher session's epoch (docs/71 §9.1): 16

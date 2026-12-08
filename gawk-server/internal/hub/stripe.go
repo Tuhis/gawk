@@ -361,11 +361,7 @@ func (b *broadcastHub) countStripeLegsReaped(n uint64) {
 	r := b.registry
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.hubs[b.id] == b {
-		b.stripeLegsReaped += n
-	} else {
-		r.totalStripeLegsReaped += n
-	}
+	b.sinkLocked().stripeLegsReaped += n
 }
 
 // stripeStatN is the /statusz stripe width of a subscriber row: a leg's
