@@ -2902,8 +2902,8 @@ type Subscriber struct {
 	// the subscriber gets an audio carrier (see subscribeOpts).
 	audioQueue chan []byte
 	audioDone  chan struct{}
-	// audioCar is that lane's carrier (carrier.go). Owned by
-	// drainAudioSideband alone, hence no lock.
+	// audioCar is that lane's carrier (carrier.go): written by
+	// drainAudioSideband alone, cancelled by Close.
 	audioCar audioCarrier
 
 	// statsKey names this subscriber in /statusz subscriberDetails: random
@@ -3774,6 +3774,9 @@ func (s *Subscriber) Close() {
 	}
 	s.legCancelFinishingLocked()
 	s.carMu.Unlock()
+	// The audio lanes too: Close waits for their drains below.
+	s.audioCar.cancel()
+	s.dvrAudioCar.cancel()
 
 	<-s.done
 	// Both drains must be finished before the fold below: the audio lane keeps

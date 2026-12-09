@@ -153,3 +153,42 @@ func TestDVRCloseWaitsForTheControlSideband(t *testing.T) {
 		t.Errorf("egressDatagramBytes = %d, want %d: the sideband's last send was folded away", got, want)
 	}
 }
+
+// Close waits for the DVR audio drain (so its counters are folded), which
+// means it must also be able to end that drain's write: an audio record
+// parked on a congested stream held Close until the write deadline, and a
+// broadcast's subscribers are closed one after another.
+func TestDVRCloseCancelsABlockedAudioWrite(t *testing.T) {
+	r := NewRegistry(discardLog, Options{
+		DVR:      DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
+		DVRAudio: true,
+	})
+	id, p, err := r.StartPublish("")
+	if err != nil {
+		t.Fatalf("StartPublish: %v", err)
+	}
+	f := &fakeSender{}
+	block := make(chan struct{})
+	defer close(block)
+	sub, err := r.SubscribeDVR(id, f, 3000, 0, "")
+	if err != nil {
+		t.Fatalf("SubscribeDVR: %v", err)
+	}
+	ingestKeyframe(t, p, keyframeMsg(t, 1, "vp8", "KEY"))
+	p.HandleDatagram(chunkDgram(t, false, 2, 0, 1, "d"))
+	waitFor(t, 10*time.Second, func() bool { return len(f.carrierRecords(t)) >= 1 }, "the video cursor to be placed")
+
+	// From here every carrier write parks; the next audio packet's does.
+	f.setCarBlock(block)
+	// Each run measures from a write that has only just parked, so nearly
+	// the whole write deadline is still ahead of it.
+	p.HandleDatagram(audioDgram(t, 1, "opus"))
+	time.Sleep(50 * time.Millisecond)
+
+	start := time.Now()
+	sub.Close()
+	if took := time.Since(start); took > CarrierWriteTimeout/2 {
+		t.Fatalf("Close took %v with an audio write parked: it waited out the write deadline (%v) instead of cancelling the stream",
+			took, CarrierWriteTimeout)
+	}
+}

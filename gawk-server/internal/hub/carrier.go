@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"sync"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -104,20 +105,28 @@ func (s *Subscriber) installCarrier() (KeyframeStream, bool) {
 // timestamp discontinuity the viewer's jitter buffer handles. The records
 // are audio datagrams, which the viewer already routes by type.
 
-// audioCarrier is one audio lane's stream, opened lazily. It belongs to the
-// single goroutine draining that lane, so it needs no lock — unlike
-// carCurrent, which Close cancels from elsewhere.
+// audioCarrier is one audio lane's stream, opened lazily. One goroutine, the
+// lane's drain, writes it; Close cancels it from elsewhere so a write parked
+// on a congested stream does not hold the subscriber's teardown, which is
+// what the mutex is for.
 //
 // It deliberately does NOT increment carrierStreams ("how many GOPs got a
 // carrier?"); its records and bytes still count in carrierRecords and
 // egressCarrierBytes.
 type audioCarrier struct {
+	mu sync.Mutex
 	st KeyframeStream
+	// cancelled: Close has been here. Nothing is opened or written again.
+	cancelled bool
 }
 
 // up reports whether the stream is open: when it is not, the next record
 // pays for the prologue too (frameCarrierRecord's needsOpen).
-func (c *audioCarrier) up() bool { return c.st != nil }
+func (c *audioCarrier) up() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.st != nil
+}
 
 // write opens the carrier if it is not up and writes one framed record onto
 // it, under the same per-record deadline the video carrier uses.
@@ -128,23 +137,38 @@ func (c *audioCarrier) up() bool { return c.st != nil }
 // the keyframe and video-carrier opens.
 func (c *audioCarrier) write(s *Subscriber, framed []byte) bool {
 	deadline := time.Now().Add(s.hub.registry.opts.carrierWriteTimeout())
-	if c.st == nil {
-		st, err := s.sender.OpenCarrierStream()
+	c.mu.Lock()
+	st, cancelled := c.st, c.cancelled
+	c.mu.Unlock()
+	if cancelled {
+		return false
+	}
+	if st == nil {
+		opened, err := s.sender.OpenCarrierStream()
 		if err != nil {
 			return false
 		}
-		_ = st.SetWriteDeadline(deadline)
-		if _, err := st.Write(wire.AppendCarrierPrologue(nil)); err != nil {
-			st.CancelWrite()
+		// Installed before its prologue is written, so Close can cancel
+		// that write too.
+		c.mu.Lock()
+		if c.cancelled {
+			c.mu.Unlock()
+			opened.CancelWrite()
 			return false
 		}
-		c.st = st
+		c.st = opened
+		c.mu.Unlock()
+		st = opened
+		_ = st.SetWriteDeadline(deadline)
+		if _, err := st.Write(wire.AppendCarrierPrologue(nil)); err != nil {
+			c.drop(st)
+			return false
+		}
 		s.egressCarrierBytes.Add(wire.CarrierPrologueSize)
 	}
-	_ = c.st.SetWriteDeadline(deadline)
-	if _, err := c.st.Write(framed); err != nil {
-		c.st.CancelWrite()
-		c.st = nil
+	_ = st.SetWriteDeadline(deadline)
+	if _, err := st.Write(framed); err != nil {
+		c.drop(st)
 		return false
 	}
 	s.carrierRecords.Add(1)
@@ -152,16 +176,42 @@ func (c *audioCarrier) write(s *Subscriber, framed []byte) bool {
 	return true
 }
 
+// drop resets st after a failed write and forgets it, so the next record
+// reopens.
+func (c *audioCarrier) drop(st KeyframeStream) {
+	st.CancelWrite()
+	c.mu.Lock()
+	if c.st == st {
+		c.st = nil
+	}
+	c.mu.Unlock()
+}
+
 // retire gracefully closes the carrier when its drain exits. Same per-record
 // budget as a write: this runs on the drain goroutine, so a Close that
 // blocks would hold the session's teardown.
 func (c *audioCarrier) retire(s *Subscriber) {
-	if c.st == nil {
+	c.mu.Lock()
+	st := c.st
+	c.st = nil
+	c.mu.Unlock()
+	if st == nil {
 		return
 	}
-	_ = c.st.SetWriteDeadline(time.Now().Add(s.hub.registry.opts.carrierWriteTimeout()))
-	if err := c.st.Close(); err != nil {
-		c.st.CancelWrite()
+	_ = st.SetWriteDeadline(time.Now().Add(s.hub.registry.opts.carrierWriteTimeout()))
+	if err := st.Close(); err != nil {
+		st.CancelWrite()
 	}
-	c.st = nil
+}
+
+// cancel resets the carrier for a closing subscriber: a write in flight
+// fails at once, and the lane writes nothing more.
+func (c *audioCarrier) cancel() {
+	c.mu.Lock()
+	st := c.st
+	c.st, c.cancelled = nil, true
+	c.mu.Unlock()
+	if st != nil {
+		st.CancelWrite()
+	}
 }
