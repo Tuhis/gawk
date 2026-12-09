@@ -140,6 +140,14 @@ type heldLease struct {
 	generation int64
 	cancel     context.CancelFunc
 	done       chan struct{}
+
+	// Spec refreshes of this holding (refreshStatic). observed counts the
+	// spec changes seen, under Store.mu; refreshMu makes "is this still the
+	// newest spec, and do we still hold the room" and the registry write
+	// one step, and guards applied, the newest change written so far.
+	observed  uint64
+	refreshMu sync.Mutex
+	applied   uint64
 }
 
 // Home is what the transport needs to route a join: who holds the room,
@@ -1249,6 +1257,12 @@ func (s *Store) observe(oldObj, obj any) {
 	if lost {
 		delete(s.held, r.Name)
 	}
+	refresh := held && !lost && specChanged && r.Spec.Kind == rooms.KindStatic
+	var seq uint64
+	if refresh {
+		h.observed++
+		seq = h.observed
+	}
 	s.mu.Unlock()
 	if lost {
 		h.cancel()
@@ -1258,19 +1272,40 @@ func (s *Store) observe(oldObj, obj any) {
 	if !held && s.opts.OnStaticVoiceRoom != nil && r.Spec.Kind != rooms.KindDynamic && r.Spec.Pop == "" && voiceMapped(r) && !s.homeOf(r).Live {
 		s.opts.OnStaticVoiceRoom(r.Name)
 	}
-	if held && specChanged && r.Spec.Kind == rooms.KindStatic {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			def, err := s.staticDef(ctx, r)
-			if err != nil {
-				s.opts.Log.Warn("static room spec refresh failed", "room_key", s.opts.Obfuscate(r.Name), "err", err)
-				return
-			}
-			if err := s.opts.Registry.UpsertStatic(def); err != nil {
-				s.opts.Log.Warn("static room refresh rejected", "room_key", s.opts.Obfuscate(r.Name), "err", err)
-			}
-		}()
+	if refresh {
+		go s.refreshStatic(r, h, seq)
+	}
+}
+
+// refreshStatic applies a held static room's changed spec to the registry.
+// It runs off the informer's goroutine because it reads a Secret, so by the
+// time it writes, two things may have changed and both are checked under
+// h.refreshMu:
+//
+//   - a newer spec change was already written (each refresh is its own
+//     goroutine and the Secret read decides who finishes first): this one
+//     is stale and is dropped, or the room would keep the older spec;
+//   - the lease is gone (taken, released, or the CR deleted): the room was
+//     ended here and upserting it would create it again with no lease
+//     behind it. The registry closes what is left of that window, a lease
+//     lost between this check and its own lock: RefreshOnly never creates.
+func (s *Store) refreshStatic(r *rooms.Room, h *heldLease, seq uint64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	def, err := s.staticDef(ctx, r)
+	if err != nil {
+		s.opts.Log.Warn("static room spec refresh failed", "room_key", s.opts.Obfuscate(r.Name), "err", err)
+		return
+	}
+	def.RefreshOnly = true
+	h.refreshMu.Lock()
+	defer h.refreshMu.Unlock()
+	if seq < h.applied || s.heldLease(r.Name) != h {
+		return
+	}
+	h.applied = seq
+	if err := s.opts.Registry.UpsertStatic(def); err != nil {
+		s.opts.Log.Warn("static room refresh rejected", "room_key", s.opts.Obfuscate(r.Name), "err", err)
 	}
 }
 

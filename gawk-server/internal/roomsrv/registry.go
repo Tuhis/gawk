@@ -559,11 +559,19 @@ type StaticRoom struct {
 	// AskToJoin applies at once on a room this pod holds and voids a
 	// keeper's override; the status half seeds an adoption only.
 	Ask AskState
+	// RefreshOnly updates a room this pod holds and never creates one. The
+	// cluster store's spec refresh sets it: that refresh runs after a Secret
+	// read, and a lease lost meanwhile has already taken the room out of
+	// this registry (Rehome, or EndRoom on a deleted CR). Creating it again
+	// would leave a copy with no lease behind it.
+	RefreshOnly bool
 }
 
 // UpsertStatic creates or updates a static room. Participants of an updated
 // room see nothing (the attach secret and limits apply to the next action);
 // a kind change is impossible — a dynamic room of the same code refuses.
+// With def.RefreshOnly it only updates: a room this pod does not hold is
+// left absent and nil is returned.
 func (r *Registry) UpsertStatic(def StaticRoom) error {
 	norm, err := rooms.NormalizeCode(def.Code)
 	if err != nil {
@@ -614,6 +622,9 @@ func (r *Registry) UpsertStatic(def StaticRoom) error {
 		if r.applyAskSpecLocked(rm, def.Ask.AskToJoin) {
 			go r.clearOverride(rm.code)
 		}
+		return nil
+	}
+	if def.RefreshOnly {
 		return nil
 	}
 	rm = &room{
