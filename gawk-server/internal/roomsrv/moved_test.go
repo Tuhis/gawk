@@ -59,3 +59,23 @@ func TestALateArrivalAtAMovedRoomIsToldItMoved(t *testing.T) {
 		t.Errorf("%d moved entries kept past their hold", left)
 	}
 }
+
+// "Moved" means moved from here and not back. A room this pod re-homed away
+// and then got again is here, so if it then really ends, a late arrival is
+// told it is gone, not sent to look for it on another pod.
+func TestARoomThatCameBackIsNoLongerMoved(t *testing.T) {
+	f := newFixture(t, nil)
+	if err := f.reg.UpsertStatic(StaticRoom{Code: "came-back"}); err != nil {
+		t.Fatal(err)
+	}
+	f.reg.Rehome("came-back")
+	if err := f.reg.UpsertStatic(StaticRoom{Code: "came-back"}); err != nil {
+		t.Fatal(err)
+	}
+	f.reg.EndRoom("came-back", wire.RoomEndReasonOperator)
+
+	_, err := f.reg.Join("came-back", wire.RoomHello{Protocol: 1, Nickname: "late"}, Grants{}, nil, newFakeConn())
+	if errors.Is(err, ErrMoved) || !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Join at a room that came back and then ended = %v, want a plain ErrNotFound", err)
+	}
+}

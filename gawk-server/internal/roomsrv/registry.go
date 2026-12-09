@@ -627,6 +627,7 @@ func (r *Registry) UpsertStatic(def StaticRoom) error {
 	r.applyCamerasLocked(rm, def.Cameras)
 	rm.voiceOnly = def.VoiceOnly && rm.voice != nil
 	r.rooms[norm] = rm
+	delete(r.moved, norm) // here again: no longer "moved" (Rehome)
 	for i := range states {
 		if _, taken := r.slotsLocked(rm)[states[i].id]; taken {
 			continue
@@ -1054,6 +1055,7 @@ func (r *Registry) mintDynamic(ctx context.Context, plan mintPlan) (MintResult, 
 			}
 		}
 		r.rooms[norm] = rm
+		delete(r.moved, norm) // here again: no longer "moved" (Rehome)
 		r.seedAskLocked(rm, AskState{AskToJoin: plan.ask && plan.cameras})
 		voiceChanged, _ := r.applyMumbleLocked(rm, mumble)
 		r.applyCamerasLocked(rm, plan.cameras)
@@ -2329,6 +2331,7 @@ func (r *Registry) AdoptDynamic(cr *rooms.Room) bool {
 	r.seedAskLocked(rm, AskStateFromCR(cr))
 	r.applyCamerasLocked(rm, camerasWanted(cr))
 	r.rooms[norm] = rm
+	delete(r.moved, norm) // here again: no longer "moved" (Rehome)
 	// The room arrived here from somewhere else. Say so BEFORE the streams
 	// that came with it: room.home_changed, then a room.attached per stream,
 	// then the rejoining participants — the order is how a consumer tells a
