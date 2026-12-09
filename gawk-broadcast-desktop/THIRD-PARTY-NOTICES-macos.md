@@ -267,8 +267,8 @@ script for what counts as a dependency here and why.
 | `scopeguard` | 1.2.0 | `MIT OR Apache-2.0` | Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers |
 | `security-framework` | 3.7.0 | `MIT OR Apache-2.0` | Copyright (c) 2015 Steven Fackler |
 | `security-framework-sys` | 2.17.0 | `MIT OR Apache-2.0` | Copyright (c) 2015 Steven Fackler |
-| `serde` | 1.0.229 | `MIT OR Apache-2.0` | — |
-| `serde_core` | 1.0.229 | `MIT OR Apache-2.0` | — |
+| `serde` | 1.0.230 | `MIT OR Apache-2.0` | — |
+| `serde_core` | 1.0.230 | `MIT OR Apache-2.0` | — |
 | `serde_json` | 1.0.157 | `MIT OR Apache-2.0` | — |
 | `sha2` | 0.11.3 | `MIT OR Apache-2.0` | Copyright (c) 2016-2026 The RustCrypto Project Developers<br>Copyright (c) 2016 Artyom Pavlov<br>Copyright (c) 2009-2013 Mozilla Foundation<br>Copyright (c) 2006-2009 Graydon Hoare |
 | `simd-adler32` | 0.3.10 | `MIT` | — |

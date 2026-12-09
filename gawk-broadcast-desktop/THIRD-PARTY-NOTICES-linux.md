@@ -319,8 +319,8 @@ script for what counts as a dependency here and why.
 | `scoped-tls-hkt` | 0.1.5 | `MIT/Apache-2.0` | Copyright (c) 2020 Diggory Blake |
 | `scopeguard` | 1.2.0 | `MIT OR Apache-2.0` | Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers |
 | `sctk-adwaita` | 0.10.1 | `MIT` | Copyright (c) 2022 Bartłomiej Maryńczak |
-| `serde` | 1.0.229 | `MIT OR Apache-2.0` | — |
-| `serde_core` | 1.0.229 | `MIT OR Apache-2.0` | — |
+| `serde` | 1.0.230 | `MIT OR Apache-2.0` | — |
+| `serde_core` | 1.0.230 | `MIT OR Apache-2.0` | — |
 | `serde_json` | 1.0.157 | `MIT OR Apache-2.0` | — |
 | `sha2` | 0.11.3 | `MIT OR Apache-2.0` | Copyright (c) 2016-2026 The RustCrypto Project Developers<br>Copyright (c) 2016 Artyom Pavlov<br>Copyright (c) 2009-2013 Mozilla Foundation<br>Copyright (c) 2006-2009 Graydon Hoare |
 | `signal-hook-registry` | 1.4.9 | `MIT OR Apache-2.0` | Copyright (c) 2017 tokio-jsonrpc developers |
