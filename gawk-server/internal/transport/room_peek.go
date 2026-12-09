@@ -48,63 +48,25 @@ const roomPeekSuffix = "/peek"
 // as the join route answers it, behind the same rate limiter, so a peek is
 // no cheaper a way to guess codes than a join.
 func (s *Server) handleRoomPeek(w http.ResponseWriter, r *http.Request) {
-	const route = "room-peek"
-	if s.rejectedDraining(w, route) {
-		return
-	}
-	if s.rateLimited(r) {
-		w.WriteHeader(http.StatusTooManyRequests)
-		return
-	}
-	if s.roomRejectBanned(w, r, route) {
-		return
-	}
-	reg := s.roomRegistry()
-	code := r.PathValue("code")
-	if reg == nil || code == "" {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	if norm, err := rooms.NormalizeCode(code); err == nil {
-		code = norm
-	}
-	// A linked PoP sends joins of a room it does not hold to the home fleet
-	// over its link (room_link.go). The link carries no peek, so such a
-	// room is not peekable here: 404, and the app joins as it did before.
-	// A room the PoP holds itself is served below.
-	if s.peekGoesHome(reg, code) {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	release, err := reg.AcquirePeekAddr(s.peekSource(r))
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeLimitRejected)
-		s.log.Warn("room peek rejected: address at its limit", "remote", r.RemoteAddr, "origin", r.Header.Get("Origin"))
-		w.WriteHeader(http.StatusTooManyRequests)
+	g := roomPeekRoute
+	reg, code, release, ok := s.admitRoomGuest(w, r, g)
+	if !ok {
 		return
 	}
 	defer release()
-	if s.peekHomedElsewhere(w, r, code) {
-		return
-	}
 	if err := reg.CheckPeek(code); err != nil {
 		status, outcome := roomPeekStatus(err)
-		s.metrics.Connection(route, outcome)
+		s.metrics.Connection(g.route, outcome)
 		s.log.Warn("room peek rejected pre-upgrade", "remote", r.RemoteAddr, "origin", r.Header.Get("Origin"),
 			"room_key", s.broadcastKey(code), "status", status, "err", err)
 		w.WriteHeader(status)
 		return
 	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		s.log.Warn("room peek upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden) // never an implicit 200
+	sess, ok := s.upgrade(w, r, g.route, g.what, http.StatusForbidden)
+	if !ok {
 		return
 	}
-	s.servePeekSession(r, sess, reg, code, route, peekAsks(r))
+	s.servePeekSession(r, sess, reg, code, g.route, peekAsks(r))
 }
 
 // peekAsks: the peek understands Ask to join (?ask=1, R97 docs/100 D14),
@@ -143,35 +105,6 @@ func (s *Server) peekGoesHome(reg *roomsrv.Registry, code string) bool {
 	return fwd.ForwardRoom(norm, local)
 }
 
-// peekHomedElsewhere is handleRoomPeek's cluster gate, roomHomedElsewhere
-// without the adoption. True means it answered: proxied to the room's live
-// home, or 404 because the room has a CR and no pod holds it. A join would
-// adopt such a room; a peek must not, since adopting arms a fresh empty
-// grace and a peek keeps no room alive. The app then joins as it did before
-// peeks, and that join adopts. False means serve locally: this pod holds the
-// room, or there is no CR and the local registry decides.
-func (s *Server) peekHomedElsewhere(w http.ResponseWriter, r *http.Request, code string) bool {
-	rc := s.roomClusterWiring()
-	if rc == nil {
-		return false
-	}
-	norm, err := rooms.NormalizeCode(code)
-	if err != nil {
-		return false
-	}
-	switch route, home, _ := rc.routeHome(r.Context(), norm, false); route {
-	case homeLocal:
-		return false
-	case homeRemote:
-		s.proxyRoomPeek(w, r, rc, norm, home)
-		return true
-	}
-	s.metrics.Connection("room-peek", metrics.OutcomeNotFound)
-	s.log.Info("room peek: no live home, not adopting", "room_key", s.broadcastKey(norm))
-	w.WriteHeader(http.StatusNotFound)
-	return true
-}
-
 // roomPeekProxyPath is the internal peek route. Of the peeker's own query
 // only ask=1 (R97) is forwarded.
 func roomPeekProxyPath(code string, gen int64, ask bool) string {
@@ -182,15 +115,10 @@ func roomPeekProxyPath(code string, gen int64, ask bool) string {
 	return p
 }
 
-// proxyRoomPeek forwards one peek to the room's home pod and pipes the
-// home's records to the peeker as bytes. A home built before peeks answers
-// its 404, which passes through like every pre-upgrade status.
-func (s *Server) proxyRoomPeek(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code string, home roomcluster.Home) {
-	s.proxyRoomUni(w, r, rc, code, home, roomPeekProxyPath(code, home.Generation, peekAsks(r)), "room-peek-proxy")
-}
-
 // proxyRoomUni pipes one relay→client unidirectional session (a peek, or a
-// knock since R97) from the room's home pod to the client as bytes.
+// knock since R97) from the room's home pod to the client as bytes. A home
+// built before the route existed answers its 404, which passes through like
+// every pre-upgrade status.
 func (s *Server) proxyRoomUni(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code string, home roomcluster.Home, path, route string) {
 	log := s.log.With("route", route, "room_key", s.broadcastKey(code), "home", home.Holder)
 	dialCtx, cancel := context.WithTimeout(r.Context(), edgeAttachTimeout)
@@ -300,11 +228,8 @@ func (s *Server) handleInternalRoomPeek(w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(status)
 		return
 	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		s.log.Warn("internal room peek upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden)
+	sess, ok := s.upgrade(w, r, route, "internal room peek", http.StatusForbidden)
+	if !ok {
 		return
 	}
 	s.servePeekSession(r, sess, reg, norm, route, peekAsks(r))

@@ -55,11 +55,8 @@ func (s *Server) handlePopLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		s.log.Warn("pop link upgrade failed", "err", err)
-		w.WriteHeader(http.StatusInternalServerError)
+	sess, ok := s.upgrade(w, r, route, "pop link", http.StatusInternalServerError)
+	if !ok {
 		return
 	}
 	defer s.trackSession(sess)()

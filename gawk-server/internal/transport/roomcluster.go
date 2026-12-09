@@ -380,11 +380,8 @@ func (s *Server) handleInternalRoom(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		return
 	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		s.log.Warn("internal room upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden)
+	sess, ok := s.upgrade(w, r, route, "internal room", http.StatusForbidden)
+	if !ok {
 		return
 	}
 	if pop := q.Get(popVouchParam); pop != "" {

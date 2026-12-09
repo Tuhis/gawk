@@ -12,7 +12,6 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
-	"github.com/Tuhis/gawk/gawk-server/rooms"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -40,58 +39,22 @@ const roomKnockSuffix = "/knock"
 // state, 400 an empty name, 429 -room-max-knocks, and 403 when the upgrade
 // refuses the Origin.
 func (s *Server) handleRoomKnock(w http.ResponseWriter, r *http.Request) {
-	const route = "room-knock"
-	if s.rejectedDraining(w, route) {
-		return
-	}
-	if s.rateLimited(r) {
-		w.WriteHeader(http.StatusTooManyRequests)
-		return
-	}
-	if s.roomRejectBanned(w, r, route) {
-		return
-	}
-	reg := s.roomRegistry()
-	code := r.PathValue("code")
-	if reg == nil || code == "" {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	if norm, err := rooms.NormalizeCode(code); err == nil {
-		code = norm
-	}
-	// A linked PoP does not carry knocks home (docs/100 §5.7): 404, as for
-	// a peek.
-	if s.peekGoesHome(reg, code) {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	release, err := reg.AcquireKnockAddr(s.peekSource(r))
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeLimitRejected)
-		s.log.Warn("room knock rejected: address at its limit", "remote", r.RemoteAddr, "origin", r.Header.Get("Origin"))
-		w.WriteHeader(http.StatusTooManyRequests)
+	g := roomKnockRoute
+	reg, code, release, ok := s.admitRoomGuest(w, r, g)
+	if !ok {
 		return
 	}
 	defer release()
-	if s.knockHomedElsewhere(w, r, code) {
-		return
-	}
 	src := remoteIP(r.RemoteAddr)
 	if err := reg.CheckKnock(code, r.URL.Query().Get("name"), src); err != nil {
-		s.refuseKnock(w, r, route, code, err)
+		s.refuseKnock(w, r, g.route, code, err)
 		return
 	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		s.log.Warn("room knock upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden) // never an implicit 200
+	sess, ok := s.upgrade(w, r, g.route, g.what, http.StatusForbidden)
+	if !ok {
 		return
 	}
-	s.serveKnockSession(sess, reg, code, route, r.URL.Query().Get("name"), src)
+	s.serveKnockSession(sess, reg, code, g.route, r.URL.Query().Get("name"), src)
 }
 
 func (s *Server) refuseKnock(w http.ResponseWriter, r *http.Request, route, code string, err error) {
@@ -119,30 +82,6 @@ func roomKnockStatus(err error) (int, string) {
 		return http.StatusTooManyRequests, metrics.OutcomeLimitRejected
 	}
 	return http.StatusInternalServerError, metrics.OutcomeError
-}
-
-// knockHomedElsewhere is peekHomedElsewhere for a knock: proxied to the
-// room's live home, or 404 when no pod holds it (a knock adopts nothing; the
-// app then joins, which adopts and refuses without a pass).
-func (s *Server) knockHomedElsewhere(w http.ResponseWriter, r *http.Request, code string) bool {
-	rc := s.roomClusterWiring()
-	if rc == nil {
-		return false
-	}
-	norm, err := rooms.NormalizeCode(code)
-	if err != nil {
-		return false
-	}
-	switch route, home, _ := rc.routeHome(r.Context(), norm, false); route {
-	case homeLocal:
-		return false
-	case homeRemote:
-		s.proxyRoomUni(w, r, rc, norm, home, roomKnockProxyPath(norm, home.Generation, r), "room-knock-proxy")
-		return true
-	}
-	s.metrics.Connection("room-knock", metrics.OutcomeNotFound)
-	w.WriteHeader(http.StatusNotFound)
-	return true
 }
 
 // roomKnockProxyPath is the internal knock route: the name, and the
@@ -175,11 +114,8 @@ func (s *Server) handleInternalRoomKnock(w http.ResponseWriter, r *http.Request)
 		s.refuseKnock(w, r, route, norm, err)
 		return
 	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		s.log.Warn("internal room knock upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden)
+	sess, ok := s.upgrade(w, r, route, "internal room knock", http.StatusForbidden)
+	if !ok {
 		return
 	}
 	s.serveKnockSession(sess, reg, norm, route, q.Get("name"), src)
