@@ -1,4 +1,4 @@
-package popsrv
+package popsrvtest
 
 // The in-process PoP harness (contract §5): a home fleet of real transport
 // servers, each wired to a real cluster.Coordinator and a real Pop
@@ -7,9 +7,10 @@ package popsrv
 // load balancer to whichever home pod the test routes to. Wave 3 tests
 // reuse it; a package that needs more adds a sibling helper of its own.
 //
-// It lives in a non-test file so other packages' tests can import it. It
-// never runs in production: nothing calls StartHomeAndPop outside tests,
-// and the fake clientsets it links add ~100 KB to the binaries.
+// It is a package of its own, not a file of popsrv, so that the `testing`
+// package and the fake clientsets it uses are never linked into the
+// binaries. It imports popsrv, so tests in package popsrv cannot import it:
+// the fleet tests there are in package popsrv_test.
 
 import (
 	"bytes"
@@ -52,6 +53,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/popclient"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrc"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
@@ -78,7 +80,7 @@ type HomePod struct {
 	Registry *hub.Registry
 	Coord    *cluster.Coordinator
 	Server   *transport.Server
-	Manager  *Manager
+	Manager  *popsrv.Manager
 	Source   popsrc.Source
 	Metrics  *metrics.ServerMetrics
 	cancel   context.CancelFunc
@@ -122,8 +124,8 @@ type HomeFleet struct {
 // skips drained pods).
 func (f *HomeFleet) Route(i int) { f.route.Store(int64(i)) }
 
-// target is the pod the load balancer picks.
-func (f *HomeFleet) target() *HomePod {
+// Target is the pod the load balancer picks.
+func (f *HomeFleet) Target() *HomePod {
 	start := int(f.route.Load())
 	for k := range f.Pods {
 		p := f.Pods[(start+k)%len(f.Pods)]
@@ -170,7 +172,7 @@ type harnessOpts struct {
 	home  func(*config.Config)
 	pop   func(*config.Config)
 	popO  func(*popclient.Options)
-	homeO func(*Options)
+	homeO func(*popsrv.Options)
 	pops  []*pops.Pop
 }
 
@@ -190,7 +192,7 @@ func WithPopClient(fn func(*popclient.Options)) HarnessOption {
 }
 
 // WithManager adjusts every home pod's Manager options.
-func WithManager(fn func(*Options)) HarnessOption {
+func WithManager(fn func(*popsrv.Options)) HarnessOption {
 	return func(o *harnessOpts) { o.homeO = fn }
 }
 
@@ -254,7 +256,7 @@ func StartHomeAndPop(t testing.TB, n int, opts ...HarnessOption) (*HomeFleet, *P
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	log := harnessLog(t)
+	log := Log(t)
 	for i := range n {
 		f.Pods = append(f.Pods, f.startPod(t, ctx, fmt.Sprintf("home-%d", i), log, ho))
 	}
@@ -274,7 +276,7 @@ func StartHomeAndPop(t testing.TB, n int, opts ...HarnessOption) (*HomeFleet, *P
 
 func (f *HomeFleet) startPod(t testing.TB, parent context.Context, name string, log *slog.Logger, ho harnessOpts) *HomePod {
 	t.Helper()
-	port := freeUDPPort(t)
+	port := FreeUDPPort(t)
 	cfg := config.Config{
 		Addr:               fmt.Sprintf("127.0.0.1:%d", port),
 		MaxSubscribers:     8,
@@ -351,7 +353,7 @@ func (f *HomeFleet) startPod(t testing.TB, parent context.Context, name string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	mo := Options{
+	mo := popsrv.Options{
 		Pod:             name,
 		PodAddr:         cfg.Addr,
 		Source:          src,
@@ -368,7 +370,7 @@ func (f *HomeFleet) startPod(t testing.TB, parent context.Context, name string, 
 	if ho.homeO != nil {
 		ho.homeO(&mo)
 	}
-	m := New(mo)
+	m := popsrv.New(mo)
 	srv.SetPopHome(m)
 	done := make(chan struct{})
 	go func() { _ = srv.Run(ctx); close(done) }()
@@ -384,7 +386,7 @@ func (f *HomeFleet) startPod(t testing.TB, parent context.Context, name string, 
 
 func (f *HomeFleet) startPoP(t testing.TB, parent context.Context, log *slog.Logger, ho harnessOpts) *PoP {
 	t.Helper()
-	port := freeUDPPort(t)
+	port := FreeUDPPort(t)
 	cfg := config.Config{
 		Addr:            fmt.Sprintf("127.0.0.1:%d", port),
 		MaxSubscribers:  8,
@@ -424,7 +426,7 @@ func (f *HomeFleet) startPoP(t testing.TB, parent context.Context, log *slog.Log
 		Cfg:      cfg,
 		Log:      log,
 		Dial: func(ctx context.Context, network, target string, h http.Header) (popclient.Session, *http.Response, error) {
-			pod := f.target()
+			pod := f.Target()
 			if pod == nil {
 				return nil, nil, errors.New("harness: no home pod is up")
 			}
@@ -483,7 +485,7 @@ func (f *HomeFleet) CreatePop(t testing.TB, name, displayName string, ttl time.D
 		context.Background(), PopObject(p), metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create pop %s: %v", name, err)
 	}
-	f.waitAllSee(t, name, func(p *pops.Pop) bool { return p.Spec.Pairing.TokenSHA256 == pops.TokenSHA256(token) })
+	f.WaitAllSee(t, name, func(p *pops.Pop) bool { return p.Spec.Pairing.TokenSHA256 == pops.TokenSHA256(token) })
 	return pops.FormatPairing(HarnessEndpoint, token)
 }
 
@@ -522,7 +524,7 @@ func (f *HomeFleet) UpdateSpec(t testing.TB, name string, fn func(*pops.PopSpec)
 			t.Fatalf("update pop %s: %v", name, err)
 		}
 	}
-	f.waitAllSee(t, name, func(p *pops.Pop) bool {
+	f.WaitAllSee(t, name, func(p *pops.Pop) bool {
 		return p.Spec.Revoked == want.Revoked && p.Spec.Pairing.TokenSHA256 == want.Pairing.TokenSHA256 &&
 			p.Spec.DisplayName == want.DisplayName
 	})
@@ -543,7 +545,7 @@ func (f *HomeFleet) RePair(t testing.TB, name string, ttl time.Duration) string 
 	return pops.FormatPairing(HarnessEndpoint, token)
 }
 
-func (f *HomeFleet) waitAllSee(t testing.TB, name string, ok func(*pops.Pop) bool) {
+func (f *HomeFleet) WaitAllSee(t testing.TB, name string, ok func(*pops.Pop) bool) {
 	t.Helper()
 	for _, pod := range f.Pods {
 		WaitFor(t, "pod "+pod.Name+" sees pop "+name, func() bool {
@@ -556,7 +558,7 @@ func (f *HomeFleet) waitAllSee(t testing.TB, name string, ok func(*pops.Pop) boo
 // LinkHolder is the pod that serves the PoP's link now (nil: none).
 func (f *HomeFleet) LinkHolder(name string) *HomePod {
 	for _, p := range f.Pods {
-		if !p.stopped.Load() && p.Manager.local(name) != nil {
+		if _, holds := p.Manager.HoldsLink(name); holds && !p.stopped.Load() {
 			return p
 		}
 	}
@@ -654,7 +656,8 @@ func WaitFor(t testing.TB, what string, cond func() bool) {
 	}
 }
 
-func freeUDPPort(t testing.TB) int {
+// FreeUDPPort is a UDP port that was free a moment ago.
+func FreeUDPPort(t testing.TB) int {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -664,9 +667,9 @@ func freeUDPPort(t testing.TB) int {
 	return pc.LocalAddr().(*net.UDPAddr).Port
 }
 
-// harnessLog logs to the test with -v, and drops what straggling
+// Log logs to the test with -v, and drops what straggling
 // goroutines log once the test is over (t.Log would panic then).
-func harnessLog(t testing.TB) *slog.Logger {
+func Log(t testing.TB) *slog.Logger {
 	if !testing.Verbose() {
 		return slog.New(slog.NewTextHandler(io.Discard, nil))
 	}

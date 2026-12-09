@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
 	"github.com/Tuhis/gawk/gawk-server/adminapi"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/moderation"
@@ -237,4 +240,47 @@ func TestABanIsResentOnANewLinkToTheSamePod(t *testing.T) {
 	if b := nextBan(t, c2); b.ID != "K7XQ2M" {
 		t.Fatalf("second link's ban %+v", b)
 	}
+}
+
+// A Pop whose end date passes while nobody holds its link still loses its
+// reservations, on the sweep (no source event fires for a passing date).
+func TestAPassedEndDateReleasesTheReservations(t *testing.T) {
+	src := &fakeSource{pops: map[string]*pops.Pop{}}
+	end := metav1.NewTime(time.Now().Add(150 * time.Millisecond))
+	src.pops[popName] = &pops.Pop{ObjectMeta: metav1.ObjectMeta{Name: popName, UID: types.UID("u")}, Spec: pops.PopSpec{NotAfter: &end}}
+	m := New(Options{Source: src})
+	res := NewMemReservations()
+	if r, _ := res.Reserve(context.Background(), "ABC234", popName, 0); r != ReserveOK {
+		t.Fatal(r)
+	}
+	if r, _ := res.Reserve(context.Background(), "ABC235", "other", 0); r != ReserveOK {
+		t.Fatal(r)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.EnableModeration(ctx, ModerationOptions{Bans: moderation.NewSet(), Reservations: res, Sweep: 50 * time.Millisecond})
+	WaitFor(t, "the expired PoP's reservation released", func() bool { return len(res.List(popName)) == 0 })
+	if _, ok := res.Owner("ABC235"); !ok {
+		t.Fatal("another PoP's reservation was released too")
+	}
+}
+
+// A deleted Pop CR releases its reservations on the source event.
+func TestADeletedPopReleasesItsReservations(t *testing.T) {
+	src := &fakeSource{pops: map[string]*pops.Pop{popName: {ObjectMeta: metav1.ObjectMeta{Name: popName}}}}
+	m := New(Options{Source: src})
+	res := NewMemReservations()
+	_, _ = res.Reserve(context.Background(), "ABC234", popName, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.EnableModeration(ctx, ModerationOptions{Bans: moderation.NewSet(), Reservations: res, Sweep: time.Hour})
+	time.Sleep(50 * time.Millisecond)
+	if len(res.List(popName)) != 1 {
+		t.Fatal("a live Pop's reservation was released")
+	}
+	delete(src.pops, popName)
+	for _, fn := range src.subs {
+		fn(popName)
+	}
+	WaitFor(t, "the deleted PoP's reservation released", func() bool { return len(res.List(popName)) == 0 })
 }

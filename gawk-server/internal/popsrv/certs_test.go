@@ -1,4 +1,4 @@
-package popsrv
+package popsrv_test
 
 // The named tier's home half (docs/76 §11 PP12) in-process: CSR records
 // reach status.tls.csr, and a chain reaches the PoP only for the CSR it
@@ -12,6 +12,8 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"testing"
 	"time"
 
@@ -26,30 +28,30 @@ const namedHost = "p-7k2m9x.pop.gawk.test"
 
 // adminTLS writes status.tls paths as gawk-admin does (a merge patch on the
 // status subresource) and waits until every pod sees them.
-func adminTLS(t *testing.T, f *HomeFleet, name string, tls map[string]any, seen func(*pops.TLS) bool) {
+func adminTLS(t *testing.T, f *popsrvtest.HomeFleet, name string, tls map[string]any, seen func(*pops.TLS) bool) {
 	t.Helper()
 	b, _ := json.Marshal(map[string]any{"status": map[string]any{"tls": tls}})
-	if _, err := f.Pops.Resource(pops.GroupVersionResource).Namespace(HarnessNamespace).Patch(
+	if _, err := f.Pops.Resource(pops.GroupVersionResource).Namespace(popsrvtest.HarnessNamespace).Patch(
 		context.Background(), name, types.MergePatchType, b, metav1.PatchOptions{}, "status"); err != nil {
 		t.Fatalf("patch tls: %v", err)
 	}
-	f.waitAllSee(t, name, func(p *pops.Pop) bool { return p.Status.TLS != nil && seen(p.Status.TLS) })
+	f.WaitAllSee(t, name, func(p *pops.Pop) bool { return p.Status.TLS != nil && seen(p.Status.TLS) })
 }
 
 // mergeSpec merge-patches the Pop's spec as gawk-admin's PatchSpec does
 // (no resourceVersion precondition, so it cannot lose a race with the
 // link's own status writes) and waits until every pod sees it.
-func mergeSpec(t *testing.T, f *HomeFleet, spec map[string]any, seen func(*pops.Pop) bool) {
+func mergeSpec(t *testing.T, f *popsrvtest.HomeFleet, spec map[string]any, seen func(*pops.Pop) bool) {
 	t.Helper()
 	b, _ := json.Marshal(map[string]any{"spec": spec})
-	if _, err := f.Pops.Resource(pops.GroupVersionResource).Namespace(HarnessNamespace).Patch(
+	if _, err := f.Pops.Resource(pops.GroupVersionResource).Namespace(popsrvtest.HarnessNamespace).Patch(
 		context.Background(), popName, types.MergePatchType, b, metav1.PatchOptions{}); err != nil {
 		t.Fatalf("patch spec: %v", err)
 	}
-	f.waitAllSee(t, popName, seen)
+	f.WaitAllSee(t, popName, seen)
 }
 
-func enableNamed(t *testing.T, f *HomeFleet) {
+func enableNamed(t *testing.T, f *popsrvtest.HomeFleet) {
 	t.Helper()
 	mergeSpec(t, f, map[string]any{"namedAddress": map[string]any{"enabled": true}},
 		func(p *pops.Pop) bool { return p.Spec.NamedAddress.Enabled })
@@ -70,9 +72,9 @@ func testCSR(t *testing.T, names ...string) string {
 
 // namedFleet is a one-pod fleet with the named tier on and a paired PoP
 // whose Pop has the named address enabled and a host assigned.
-func namedFleet(t *testing.T) (*HomeFleet, *PoP, chan poplink.Certificate) {
+func namedFleet(t *testing.T) (*popsrvtest.HomeFleet, *popsrvtest.PoP, chan poplink.Certificate) {
 	t.Helper()
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	for _, pod := range f.Pods {
 		t.Cleanup(pod.Manager.EnableNamed())
 	}
@@ -81,14 +83,14 @@ func namedFleet(t *testing.T) (*HomeFleet, *PoP, chan poplink.Certificate) {
 	pairLinked(t, f, pop)
 	enableNamed(t, f)
 	adminTLS(t, f, popName, map[string]any{"host": namedHost}, func(x *pops.TLS) bool { return x.Host == namedHost })
-	WaitFor(t, "config carries the named host", func() bool {
+	popsrvtest.WaitFor(t, "config carries the named host", func() bool {
 		c := pop.Client.State().Config
 		return c != nil && c.NamedHost == namedHost
 	})
 	return f, pop, certs
 }
 
-func storedCSR(f *HomeFleet, t *testing.T) string {
+func storedCSR(f *popsrvtest.HomeFleet, t *testing.T) string {
 	p := f.GetPop(t, popName)
 	if p.Status.TLS == nil {
 		return ""
@@ -125,7 +127,7 @@ func TestTheLinkDeliversAChainOnlyForTheCSRItAnswers(t *testing.T) {
 	if err := pop.Client.Send(poplink.CSR{PEM: csr1}); err != nil {
 		t.Fatal(err)
 	}
-	WaitFor(t, "csr 1 stored", func() bool { return storedCSR(f, t) == csr1 })
+	popsrvtest.WaitFor(t, "csr 1 stored", func() bool { return storedCSR(f, t) == csr1 })
 	noCertificate(t, certs, 200*time.Millisecond)
 
 	sha1 := pops.CSRSHA256(csr1)
@@ -146,7 +148,7 @@ func TestTheLinkDeliversAChainOnlyForTheCSRItAnswers(t *testing.T) {
 	if err := pop.Client.Send(poplink.CSR{PEM: csr2}); err != nil {
 		t.Fatal(err)
 	}
-	WaitFor(t, "csr 2 stored", func() bool { return storedCSR(f, t) == csr2 })
+	popsrvtest.WaitFor(t, "csr 2 stored", func() bool { return storedCSR(f, t) == csr2 })
 	mergeSpec(t, f, map[string]any{"displayName": "Assembly 2026 (day 3)"},
 		func(p *pops.Pop) bool { return p.Spec.DisplayName == "Assembly 2026 (day 3)" })
 	noCertificate(t, certs, 300*time.Millisecond)
@@ -167,17 +169,14 @@ func TestARenewalCSRIsNotAnsweredFromAStaleStatus(t *testing.T) {
 	if err := pop.Client.Send(poplink.CSR{PEM: csr1}); err != nil {
 		t.Fatal(err)
 	}
-	WaitFor(t, "csr 1 stored", func() bool { return storedCSR(f, t) == csr1 })
+	popsrvtest.WaitFor(t, "csr 1 stored", func() bool { return storedCSR(f, t) == csr1 })
 	sha1 := pops.CSRSHA256(csr1)
 	adminTLS(t, f, popName, map[string]any{"certificate": "CHAIN-1", "issuedForCSR": sha1},
 		func(x *pops.TLS) bool { return x.IssuedForCSR == sha1 })
 	nextCertificate(t, certs)
 
 	// Stop CSR writes from landing, so status keeps CSR 1 issued.
-	l := f.Pods[0].Manager.local(popName)
-	n := &namedCerts{m: f.Pods[0].Manager, asked: map[string]linkSHA{}, sent: map[string]linkSHA{}}
-	n.asked[popName] = linkSHA{l, pops.CSRSHA256(testCSR(t, namedHost))}
-	n.deliver(popName)
+	popsrv.DeliverStaleCSR(f.Pods[0].Manager, popName, pops.CSRSHA256(testCSR(t, namedHost)))
 	noCertificate(t, certs, 200*time.Millisecond)
 }
 
@@ -189,18 +188,13 @@ func TestARelinkGetsTheIssuedChainAgain(t *testing.T) {
 	if err := pop.Client.Send(poplink.CSR{PEM: csr}); err != nil {
 		t.Fatal(err)
 	}
-	WaitFor(t, "csr stored", func() bool { return storedCSR(f, t) == csr })
+	popsrvtest.WaitFor(t, "csr stored", func() bool { return storedCSR(f, t) == csr })
 	sha := pops.CSRSHA256(csr)
 	adminTLS(t, f, popName, map[string]any{"certificate": "CHAIN", "issuedForCSR": sha},
 		func(x *pops.TLS) bool { return x.IssuedForCSR == sha })
 	nextCertificate(t, certs)
 
-	old := f.Pods[0].Manager.local(popName)
-	old.close(closeSuperseded, "test relink")
-	WaitFor(t, "relinked", func() bool {
-		l := f.Pods[0].Manager.local(popName)
-		return l != nil && l != old && l.ready.Load()
-	})
+	popsrvtest.WaitFor(t, "relinked", popsrv.SupersedeLink(f.Pods[0].Manager, popName))
 	if c := nextCertificate(t, certs); c.ForCSRSHA256 != sha {
 		t.Fatalf("relink certificate = %+v", c)
 	}
@@ -223,5 +217,5 @@ func TestACSRForAnotherNameIsNotStored(t *testing.T) {
 	if err := pop.Client.Send(poplink.CSR{PEM: good}); err != nil {
 		t.Fatal(err)
 	}
-	WaitFor(t, "the good csr stored", func() bool { return storedCSR(f, t) == good })
+	popsrvtest.WaitFor(t, "the good csr stored", func() bool { return storedCSR(f, t) == good })
 }

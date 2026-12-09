@@ -1,4 +1,4 @@
-package popsrv
+package popsrv_test
 
 // The PP7 acceptance rows (docs/76 §11) in-process: three home pods on a
 // fake clientset with the docs/22 finding-11 reactors, and one PoP.
@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"io"
 	"net/http"
 	"net/netip"
@@ -38,12 +40,12 @@ func pairCtx(t *testing.T) context.Context {
 
 func waitHeader(t *testing.T, c *popclient.Client, header string) popclient.LinkState {
 	t.Helper()
-	WaitFor(t, "link header "+header, func() bool { return c.State().Header == header })
+	popsrvtest.WaitFor(t, "link header "+header, func() bool { return c.State().Header == header })
 	return c.State()
 }
 
 // pairLinked pairs the harness PoP and waits for the link.
-func pairLinked(t *testing.T, f *HomeFleet, pop *PoP) {
+func pairLinked(t *testing.T, f *popsrvtest.HomeFleet, pop *popsrvtest.PoP) {
 	t.Helper()
 	s := f.CreatePop(t, popName, "Assembly 2026", time.Hour)
 	if err := pop.Client.Pair(pairCtx(t), s); err != nil {
@@ -54,7 +56,7 @@ func pairLinked(t *testing.T, f *HomeFleet, pop *PoP) {
 
 // rawDial dials a home pod's /pop/* route as a PoP would, returning the
 // refusal's status and reason.
-func rawDial(t *testing.T, f *HomeFleet, pod *HomePod, path string, h http.Header) (*webtransport.Session, int, string) {
+func rawDial(t *testing.T, f *popsrvtest.HomeFleet, pod *popsrvtest.HomePod, path string, h http.Header) (*webtransport.Session, int, string) {
 	t.Helper()
 	d := &webtransport.Transport{
 		TLSClientConfig: f.ClientTLS,
@@ -77,7 +79,7 @@ func rawDial(t *testing.T, f *HomeFleet, pod *HomePod, path string, h http.Heade
 }
 
 func TestPairLinksAndADrainedRelinkForceTakesOnAnotherPod(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 3)
+	f, pop := popsrvtest.StartHomeAndPop(t, 3)
 	f.Route(0)
 	pairLinked(t, f, pop)
 
@@ -103,15 +105,15 @@ func TestPairLinksAndADrainedRelinkForceTakesOnAnotherPod(t *testing.T) {
 	if err := json.Unmarshal(raw, &stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored.Endpoint != HarnessEndpoint || pops.CredentialSHA256(stored.Credential) != p.Status.Credential.SHA256 {
+	if stored.Endpoint != popsrvtest.HarnessEndpoint || pops.CredentialSHA256(stored.Credential) != p.Status.Credential.SHA256 {
 		t.Fatalf("stored = %+v", stored)
 	}
-	WaitFor(t, "pop name stored", func() bool {
+	popsrvtest.WaitFor(t, "pop name stored", func() bool {
 		raw, _ := relaystate.LoadSecret(pop.StateDir, popclient.CredentialSecret)
 		return strings.Contains(string(raw), `"pop":"`+popName+`"`)
 	})
 	cfg := pop.Client.State().Config
-	if cfg == nil || cfg.PopName != popName || cfg.DisplayName != "Assembly 2026" || cfg.HomeOrigin != HarnessHomeOrigin ||
+	if cfg == nil || cfg.PopName != popName || cfg.DisplayName != "Assembly 2026" || cfg.HomeOrigin != popsrvtest.HarnessHomeOrigin ||
 		cfg.UID != string(p.UID) || !cfg.HomeRooms || cfg.MaxBroadcasts != pops.DefaultMaxBroadcasts ||
 		cfg.Uplink.MaxMbps != pops.DefaultUplinkMbps {
 		t.Fatalf("config = %+v", cfg)
@@ -121,10 +123,10 @@ func TestPairLinksAndADrainedRelinkForceTakesOnAnotherPod(t *testing.T) {
 	// home-1, which force-takes the lease.
 	f.Route(1)
 	f.Pods[0].Drain(t)
-	WaitFor(t, "relink on home-1", func() bool {
+	popsrvtest.WaitFor(t, "relink on home-1", func() bool {
 		return f.LinkHolder(popName) == f.Pods[1] && pop.Client.State().Header == popclient.HeaderLinked
 	})
-	WaitFor(t, "lease force-taken by home-1", func() bool {
+	popsrvtest.WaitFor(t, "lease force-taken by home-1", func() bool {
 		l := f.GetPop(t, popName).Status.Lease
 		return l != nil && l.Holder == "home-1" && l.Generation == 2
 	})
@@ -140,7 +142,7 @@ func TestPairLinksAndADrainedRelinkForceTakesOnAnotherPod(t *testing.T) {
 // A pod that finds its lease generation superseded closes its stale link,
 // so only one pod ever serves a PoP.
 func TestASupersededLinkCloses(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 2)
+	f, pop := popsrvtest.StartHomeAndPop(t, 2)
 	f.Route(0)
 	pairLinked(t, f, pop)
 	// Another link (the same PoP's credential, from a second process) lands
@@ -150,24 +152,24 @@ func TestASupersededLinkCloses(t *testing.T) {
 	_ = json.Unmarshal(raw, &stored)
 	f.Route(1)
 	other := startClient(t, f, t.TempDir(), func(o *popclient.Options) {})
-	if err := other.Pair(pairCtx(t), popclient.CredentialPrefix+HarnessEndpoint+"/"+stored.Credential); err != nil {
+	if err := other.Pair(pairCtx(t), popclient.CredentialPrefix+popsrvtest.HarnessEndpoint+"/"+stored.Credential); err != nil {
 		t.Fatal(err)
 	}
 	waitHeader(t, other, popclient.HeaderLinked)
-	WaitFor(t, "home-0 drops its stale link", func() bool { return f.Pods[0].Manager.local(popName) == nil })
+	popsrvtest.WaitFor(t, "home-0 drops its stale link", func() bool { _, holds := f.Pods[0].Manager.HoldsLink(popName); return !holds })
 	if l := f.GetPop(t, popName).Status.Lease; l.Holder != "home-1" || l.Generation < 2 {
 		t.Fatalf("lease = %+v", l)
 	}
 }
 
 func TestPairingRefusalsAreLegible(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	ctx := pairCtx(t)
 
 	// Unknown string.
 	tok, _ := pops.NewPairingToken()
 	var pe *popclient.PairError
-	if err := pop.Client.Pair(ctx, pops.FormatPairing(HarnessEndpoint, tok)); !errors.As(err, &pe) ||
+	if err := pop.Client.Pair(ctx, pops.FormatPairing(popsrvtest.HarnessEndpoint, tok)); !errors.As(err, &pe) ||
 		pe.Status != http.StatusNotFound || pe.Reason != poplink.ReasonUnknown {
 		t.Fatalf("unknown string: %v", err)
 	}
@@ -207,14 +209,14 @@ func TestPairingRefusalsAreLegible(t *testing.T) {
 // spec.pairing.expiresAt only limits how long an unused string can be
 // redeemed: a credential paired in time keeps linking after it.
 func TestACredentialPairedInTimeOutlivesExpiresAt(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 2)
+	f, pop := popsrvtest.StartHomeAndPop(t, 2)
 	f.Route(0)
 	pairLinked(t, f, pop)
 	past := metav1.NewTime(time.Now().Add(-time.Hour))
 	f.UpdateSpec(t, popName, func(s *pops.PopSpec) { s.Pairing.ExpiresAt = &past })
 	f.Route(1)
 	f.Pods[0].Drain(t)
-	WaitFor(t, "relink after expiresAt", func() bool {
+	popsrvtest.WaitFor(t, "relink after expiresAt", func() bool {
 		return f.LinkHolder(popName) == f.Pods[1] && pop.Client.State().Header == popclient.HeaderLinked
 	})
 }
@@ -223,7 +225,7 @@ func TestACredentialPairedInTimeOutlivesExpiresAt(t *testing.T) {
 // bye{repair} and 4006, and a dial with it is 401. Two Re-pairs in the same
 // second differ: only the last string pairs.
 func TestRePairRefusesTheOldCredentialAtOnce(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	pairLinked(t, f, pop)
 	raw, _ := relaystate.LoadSecret(pop.StateDir, popclient.CredentialSecret)
 	var stored struct{ Credential string }
@@ -258,7 +260,7 @@ func TestRePairRefusesTheOldCredentialAtOnce(t *testing.T) {
 // acts, and reads the status on its next start).
 func TestTheConsoleTellsByeReasonsApartAndRecoversThemFromStatuses(t *testing.T) {
 	t.Run("bye revoked", func(t *testing.T) {
-		f, pop := StartHomeAndPop(t, 1)
+		f, pop := popsrvtest.StartHomeAndPop(t, 1)
 		pairLinked(t, f, pop)
 		f.UpdateSpec(t, popName, func(s *pops.PopSpec) { s.Revoked = true })
 		st := waitHeader(t, pop.Client, popclient.HeaderRevoked)
@@ -267,7 +269,7 @@ func TestTheConsoleTellsByeReasonsApartAndRecoversThemFromStatuses(t *testing.T)
 		}
 	})
 	t.Run("bye expired", func(t *testing.T) {
-		f, pop := StartHomeAndPop(t, 1)
+		f, pop := popsrvtest.StartHomeAndPop(t, 1)
 		pairLinked(t, f, pop)
 		past := metav1.NewTime(time.Now().Add(-time.Minute))
 		f.UpdateSpec(t, popName, func(s *pops.PopSpec) { s.NotAfter = &past })
@@ -277,7 +279,7 @@ func TestTheConsoleTellsByeReasonsApartAndRecoversThemFromStatuses(t *testing.T)
 		}
 	})
 	t.Run("lost bye, 403", func(t *testing.T) {
-		f, pop := StartHomeAndPop(t, 1)
+		f, pop := popsrvtest.StartHomeAndPop(t, 1)
 		pairLinked(t, f, pop)
 		pop.Stop(t)
 		f.UpdateSpec(t, popName, func(s *pops.PopSpec) { s.Revoked = true })
@@ -288,7 +290,7 @@ func TestTheConsoleTellsByeReasonsApartAndRecoversThemFromStatuses(t *testing.T)
 		}
 	})
 	t.Run("lost bye, 401", func(t *testing.T) {
-		f, pop := StartHomeAndPop(t, 1)
+		f, pop := popsrvtest.StartHomeAndPop(t, 1)
 		pairLinked(t, f, pop)
 		pop.Stop(t)
 		f.RePair(t, popName, time.Hour)
@@ -304,7 +306,7 @@ func TestTheConsoleTellsByeReasonsApartAndRecoversThemFromStatuses(t *testing.T)
 // redeem a -pair string it already paired with (GAWK_PAIR stays set in a
 // container).
 func TestARestartedPoPRelinksWithItsStoredCredential(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	s := f.CreatePop(t, popName, "Assembly 2026", time.Hour)
 	if err := pop.Client.Pair(pairCtx(t), s); err != nil {
 		t.Fatal(err)
@@ -322,14 +324,14 @@ func TestARestartedPoPRelinksWithItsStoredCredential(t *testing.T) {
 // A paired PoP's 0x18 has linked set and the home origin; an unpaired or
 // revoked one has it clear (docs/76 PP7).
 func TestLocalRelayInfoFollowsTheLink(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	info := echoInfo(t, f, pop)
 	if info.Linked || info.HomeOrigin != "" || info.Name != "Party relay" {
 		t.Fatalf("standalone 0x18 = %+v", info)
 	}
 	pairLinked(t, f, pop)
 	info = echoInfo(t, f, pop)
-	if !info.Linked || info.HomeOrigin != HarnessHomeOrigin || info.Name != "Assembly 2026" {
+	if !info.Linked || info.HomeOrigin != popsrvtest.HarnessHomeOrigin || info.Name != "Assembly 2026" {
 		t.Fatalf("linked 0x18 = %+v", info)
 	}
 	f.UpdateSpec(t, popName, func(s *pops.PopSpec) { s.Revoked = true })
@@ -340,7 +342,7 @@ func TestLocalRelayInfoFollowsTheLink(t *testing.T) {
 	}
 }
 
-func echoInfo(t *testing.T, f *HomeFleet, pop *PoP) wire.LocalRelayInfo {
+func echoInfo(t *testing.T, f *popsrvtest.HomeFleet, pop *popsrvtest.PoP) wire.LocalRelayInfo {
 	t.Helper()
 	sess := clientDial(t, f, "https://"+pop.Addr()+"/echo")
 	defer sess.CloseWithError(0, "")
@@ -362,7 +364,7 @@ func echoInfo(t *testing.T, f *HomeFleet, pop *PoP) wire.LocalRelayInfo {
 	}
 }
 
-func clientDial(t *testing.T, f *HomeFleet, target string) *webtransport.Session {
+func clientDial(t *testing.T, f *popsrvtest.HomeFleet, target string) *webtransport.Session {
 	t.Helper()
 	d := &webtransport.Transport{
 		TLSClientConfig: f.ClientTLS,
@@ -379,7 +381,7 @@ func clientDial(t *testing.T, f *HomeFleet, target string) *webtransport.Session
 // GET /internal/admin/pops on the link-home pod lists the link with the
 // PoP's reported stats; other pods list nothing.
 func TestAdminPopsListsTheLinkOnItsHomePod(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 2, WithPopClient(func(o *popclient.Options) {
+	f, pop := popsrvtest.StartHomeAndPop(t, 2, popsrvtest.WithPopClient(func(o *popclient.Options) {
 		o.Relay.UplinkBudget.Mbps = 10
 	}))
 	f.Route(1)
@@ -387,7 +389,7 @@ func TestAdminPopsListsTheLinkOnItsHomePod(t *testing.T) {
 	if rows := f.Pods[0].Manager.AdminPops(); len(rows) != 0 {
 		t.Fatalf("home-0 lists %+v", rows)
 	}
-	WaitFor(t, "stats reach home", func() bool {
+	popsrvtest.WaitFor(t, "stats reach home", func() bool {
 		rows := f.Pods[1].Manager.AdminPops()
 		return len(rows) == 1 && rows[0].Uplink.MaxMbps == 10
 	})
@@ -404,7 +406,7 @@ func TestAdminPopsListsTheLinkOnItsHomePod(t *testing.T) {
 	if addr, gen, ok := f.Pods[0].Manager.LinkHolder(popName); !ok || addr != f.Pods[1].Addr() || gen != 1 {
 		t.Fatalf("LinkHolder from home-0 = %q %d %v", addr, gen, ok)
 	}
-	if err := f.Pods[0].Manager.SendToLink(popName, poplink.Want{ID: "ABC234"}); !errors.Is(err, ErrNotHolder) {
+	if err := f.Pods[0].Manager.SendToLink(popName, poplink.Want{ID: "ABC234"}); !errors.Is(err, popsrv.ErrNotHolder) {
 		t.Fatalf("SendToLink on a non-holder = %v", err)
 	}
 }
@@ -412,7 +414,7 @@ func TestAdminPopsListsTheLinkOnItsHomePod(t *testing.T) {
 // Records home sends reach the PoP's OnRecord handlers, and the PoP's reach
 // home's OnLinkRecord handlers: the extension points Wave 3 builds on.
 func TestLinkRecordsReachTheirHandlers(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	wants := make(chan string, 1)
 	pop.Client.OnRecord(poplink.TWant, func(rec any) { wants <- rec.(*poplink.Want).ID })
 	reserves := make(chan []string, 1)
@@ -447,7 +449,7 @@ func TestLinkRecordsReachTheirHandlers(t *testing.T) {
 // /pop/addr records the dial's address in status.link.publicAddrs; a v6
 // one as its /64.
 func TestPopAddrRecordsThePublicAddress(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	pairLinked(t, f, pop)
 	raw, _ := relaystate.LoadSecret(pop.StateDir, popclient.CredentialSecret)
 	var stored struct{ Credential string }
@@ -477,7 +479,7 @@ func TestPopAddrRecordsThePublicAddress(t *testing.T) {
 // config says home runs no rooms, and room control stays on the PoP.
 func TestHomeRoomsOffKeepsRoomsLocalToTheLinkedPoP(t *testing.T) {
 	t.Parallel()
-	f, pop := StartHomeAndPop(t, 1, WithHomeConfig(func(c *config.Config) { c.Rooms = false }))
+	f, pop := popsrvtest.StartHomeAndPop(t, 1, popsrvtest.WithHomeConfig(func(c *config.Config) { c.Rooms = false }))
 	pairLinked(t, f, pop)
 	if cfg := pop.Client.State().Config; cfg == nil || cfg.HomeRooms {
 		t.Fatalf("config = %+v", cfg)
@@ -553,17 +555,17 @@ func roomHello(t *testing.T, ctx context.Context, sess *webtransport.Session) wi
 
 // startClient runs a second PoP link client on stateDir, dialing through
 // the harness's load balancer (a restarted relay).
-func startClient(t *testing.T, f *HomeFleet, stateDir string, mutate func(*popclient.Options)) *popclient.Client {
+func startClient(t *testing.T, f *popsrvtest.HomeFleet, stateDir string, mutate func(*popclient.Options)) *popclient.Client {
 	t.Helper()
 	base := popclient.Dialer(f.Pool)
 	o := popclient.Options{
-		StateDir: stateDir, Version: "test", Log: harnessLog(t),
+		StateDir: stateDir, Version: "test", Log: popsrvtest.Log(t),
 		Dial: func(ctx context.Context, network, target string, h http.Header) (popclient.Session, *http.Response, error) {
-			pod := f.target()
+			pod := f.Target()
 			if pod == nil {
 				return nil, nil, errors.New("no home pod")
 			}
-			return base(ctx, network, strings.Replace(target, HarnessEndpoint, pod.Addr(), 1), h)
+			return base(ctx, network, strings.Replace(target, popsrvtest.HarnessEndpoint, pod.Addr(), 1), h)
 		},
 		RetryMin: 50 * time.Millisecond, RetryMax: 500 * time.Millisecond, TerminalRetry: 500 * time.Millisecond,
 		StatsEvery: 200 * time.Millisecond,

@@ -14,7 +14,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 )
@@ -27,7 +27,7 @@ import (
 func TestRunWiresClusterModeFromTheInjectedEnv(t *testing.T) {
 	noKube(t)
 	// The fake trackers speak plain LIST+WATCH.
-	popsrv.DisableWatchListClient(t)
+	popsrvtest.DisableWatchListClient(t)
 
 	kube := fake.NewClientset()
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),

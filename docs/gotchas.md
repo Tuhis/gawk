@@ -2614,8 +2614,12 @@ entries still describe code `gawk-pubsim` runs (now
   `/pop/*` has its own failure limiter instead.
   ([docs/76](76-pop-relays.md) §6.9)
 - **`popsrv` imports `transport`, never the reverse**, so a test in package
-  `transport` cannot use `popsrv.StartHomeAndPop`; put it in an external
-  `transport_test` file. ([docs/76](76-pop-relays.md) §10)
+  `transport` cannot use `popsrvtest.StartHomeAndPop`; put it in an external
+  `transport_test` file. The harness is in `popsrv/popsrvtest` so it is not
+  linked into the binaries, which means a test in package `popsrv` cannot
+  use it either: fleet tests there are in package `popsrv_test`, and what
+  they need from inside the package goes through `popsrv/export_test.go`.
+  ([docs/76](76-pop-relays.md) §10)
 - **The `Pop` and `Room` CRDs are structural: a field missing from the
   chart's schema is silently pruned on write.** A new spec field needs its
   schema entry and an envtest row in

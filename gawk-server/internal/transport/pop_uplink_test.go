@@ -30,6 +30,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/popclient"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -39,20 +40,20 @@ const upPop = "assembly-2026"
 // uplinkFleet is the harness with the uplink wired on every home pod, as
 // serve's wirePopUplink does.
 type uplinkFleet struct {
-	f   *popsrv.HomeFleet
-	pop *popsrv.PoP
+	f   *popsrvtest.HomeFleet
+	pop *popsrvtest.PoP
 }
 
 type fleetOpts struct {
 	home  func(*config.Config)
 	popO  func(*popclient.Options)
-	extra []popsrv.HarnessOption
+	extra []popsrvtest.HarnessOption
 }
 
 func startUplinkFleet(t *testing.T, n int, o fleetOpts) *uplinkFleet {
 	t.Helper()
-	opts := append([]popsrv.HarnessOption{
-		popsrv.WithHomeConfig(func(c *config.Config) {
+	opts := append([]popsrvtest.HarnessOption{
+		popsrvtest.WithHomeConfig(func(c *config.Config) {
 			c.UplinkCarriers = true
 			c.PopDemandTimeout = 2 * time.Second
 			if o.home != nil {
@@ -61,9 +62,9 @@ func startUplinkFleet(t *testing.T, n int, o fleetOpts) *uplinkFleet {
 		}),
 	}, o.extra...)
 	if o.popO != nil {
-		opts = append(opts, popsrv.WithPopClient(o.popO))
+		opts = append(opts, popsrvtest.WithPopClient(o.popO))
 	}
-	f, pop := popsrv.StartHomeAndPop(t, n, opts...)
+	f, pop := popsrvtest.StartHomeAndPop(t, n, opts...)
 	for _, pod := range f.Pods {
 		u := pod.Manager.StartUplink(popsrv.UplinkOptions{
 			Reservations:  popsrv.NewClusterReservations(pod.Coord),
@@ -87,14 +88,14 @@ func (u *uplinkFleet) pair(t *testing.T) {
 	if err := u.pop.Client.Pair(testCtx(t), s); err != nil {
 		t.Fatalf("Pair: %v", err)
 	}
-	popsrv.WaitFor(t, "linked", func() bool { return u.pop.Client.State().Header == popclient.HeaderLinked })
+	popsrvtest.WaitFor(t, "linked", func() bool { return u.pop.Client.State().Header == popclient.HeaderLinked })
 }
 
 // reserved waits until every pod's lease cache shows id as the PoP's.
 func (u *uplinkFleet) reserved(t *testing.T, id string) {
 	t.Helper()
 	for _, pod := range u.f.Pods {
-		popsrv.WaitFor(t, pod.Name+" sees the reservation", func() bool {
+		popsrvtest.WaitFor(t, pod.Name+" sees the reservation", func() bool {
 			o, _, _, ok := pod.Coord.Lookup(id)
 			return ok && o.Pop == upPop
 		})
@@ -386,7 +387,7 @@ func TestOutsideViewerGetsTheBroadcastByteIdenticalOnlyOnDemand(t *testing.T) {
 			kf := keyframeMsg(t, 1)
 			p.sendKeyframe(t, kf)
 			_ = p.sess.SendDatagram(wire.AppendClockMapping(nil, 1_234_567))
-			popsrv.WaitFor(t, "the PoP hub caches the keyframe", func() bool {
+			popsrvtest.WaitFor(t, "the PoP hub caches the keyframe", func() bool {
 				st, ok := u.pop.Registry.Stats().Broadcasts[u.pop.Registry.ObfuscateID(p.id)]
 				return ok && st.CachedKeyframeID == 1
 			})
@@ -407,7 +408,7 @@ func TestOutsideViewerGetsTheBroadcastByteIdenticalOnlyOnDemand(t *testing.T) {
 			for f := uint32(2); f <= 4; f++ {
 				sendDeltasUntilSeen(t, p, v, f)
 			}
-			popsrv.WaitFor(t, "a rewritten clock mapping reaches the viewer", func() bool { return v.hasType(wire.TypeClockMapping) })
+			popsrvtest.WaitFor(t, "a rewritten clock mapping reaches the viewer", func() bool { return v.hasType(wire.TypeClockMapping) })
 
 			var bu popclient.BroadcastUplink
 			for _, b := range u.pop.Client.UplinkBroadcasts() {
@@ -436,18 +437,18 @@ func TestOutsideViewerGetsTheBroadcastByteIdenticalOnlyOnDemand(t *testing.T) {
 
 			// Counts, both ways: home's G is the outside viewer; the PoP's
 			// broadcaster sees its local viewers plus G_home.
-			popsrv.WaitFor(t, "home-2's G counts the outside viewer", func() bool {
+			popsrvtest.WaitFor(t, "home-2's G counts the outside viewer", func() bool {
 				_, g, _ := u.f.Pods[2].Registry.BroadcastState(p.id)
 				return g == 1
 			})
-			popsrv.WaitFor(t, "the broadcaster sees the outside viewer", func() bool {
+			popsrvtest.WaitFor(t, "the broadcaster sees the outside viewer", func() bool {
 				n, ok := p.lastCount()
 				return ok && n == 1
 			})
 			if _, err := subscribe(t, u.f.ClientTLS, u.pop.Addr(), p.id); err != nil {
 				t.Fatalf("party viewer: %v", err)
 			}
-			popsrv.WaitFor(t, "the broadcaster sees local + G_home", func() bool {
+			popsrvtest.WaitFor(t, "the broadcaster sees local + G_home", func() bool {
 				n, _ := p.lastCount()
 				return n == 2
 			})
@@ -483,14 +484,14 @@ func TestLingerClosesTheLegWith4013AndHandsBackTheReservation(t *testing.T) {
 	if got := v.nextKeyframe(t, 15*time.Second); !bytes.Equal(got, kf) {
 		t.Fatal("prime differs")
 	}
-	popsrv.WaitFor(t, "home-1 holds the lease", func() bool {
+	popsrvtest.WaitFor(t, "home-1 holds the lease", func() bool {
 		o, _, _, _ := u.f.Pods[0].Coord.Lookup(p.id)
 		return o.Holder == u.f.Pods[1].Name
 	})
 	gen0, _ := u.f.Pods[1].Coord.OriginGeneration(p.id)
 	v.sess.CloseWithError(0, "bye")
 
-	popsrv.WaitFor(t, "the PoP's want ends with 4013", func() bool {
+	popsrvtest.WaitFor(t, "the PoP's want ends with 4013", func() bool {
 		for _, b := range u.pop.Client.UplinkBroadcasts() {
 			if b.ID == p.id {
 				return !b.Wanted && !b.Forwarded
@@ -498,11 +499,11 @@ func TestLingerClosesTheLegWith4013AndHandsBackTheReservation(t *testing.T) {
 		}
 		return false
 	})
-	popsrv.WaitFor(t, "the lease is a dormant reservation again", func() bool {
+	popsrvtest.WaitFor(t, "the lease is a dormant reservation again", func() bool {
 		o, _, _, ok := u.f.Pods[0].Coord.Lookup(p.id)
 		return ok && o.Holder == "" && o.Pop == upPop && o.Generation == gen0
 	})
-	popsrv.WaitFor(t, "the lingered hub leaves home-1", func() bool {
+	popsrvtest.WaitFor(t, "the lingered hub leaves home-1", func() bool {
 		_, _, known := u.f.Pods[1].Registry.BroadcastState(p.id)
 		return !known
 	})
@@ -545,7 +546,7 @@ func TestAnEndedLegsLingerHandsTheLeaseBack(t *testing.T) {
 	if got := v.nextKeyframe(t, 15*time.Second); !bytes.Equal(got, kf) {
 		t.Fatal("prime differs")
 	}
-	popsrv.WaitFor(t, "home-1 holds the lease", func() bool {
+	popsrvtest.WaitFor(t, "home-1 holds the lease", func() bool {
 		o, _, _, _ := u.f.Pods[0].Coord.Lookup(p.id)
 		return o.Holder == u.f.Pods[1].Name
 	})
@@ -554,17 +555,17 @@ func TestAnEndedLegsLingerHandsTheLeaseBack(t *testing.T) {
 	// The PoP host goes: its leg ends with no 4013, and the hub on home-1
 	// enters its ordinary grace with the Lease still held there.
 	u.pop.Stop(t)
-	popsrv.WaitFor(t, "the lease is graced on home-1", func() bool {
+	popsrvtest.WaitFor(t, "the lease is graced on home-1", func() bool {
 		o, inGrace, _, ok := u.f.Pods[0].Coord.Lookup(p.id)
 		return ok && inGrace && o.Holder == u.f.Pods[1].Name
 	})
 	v.sess.CloseWithError(0, "bye")
 
-	popsrv.WaitFor(t, "the lease is a dormant reservation again", func() bool {
+	popsrvtest.WaitFor(t, "the lease is a dormant reservation again", func() bool {
 		o, _, _, ok := u.f.Pods[0].Coord.Lookup(p.id)
 		return ok && o.Holder == "" && o.Pop == upPop && o.Generation == gen0
 	})
-	popsrv.WaitFor(t, "the lingered hub leaves home-1", func() bool {
+	popsrvtest.WaitFor(t, "the lingered hub leaves home-1", func() bool {
 		_, _, known := u.f.Pods[1].Registry.BroadcastState(p.id)
 		return !known
 	})
@@ -671,7 +672,7 @@ func TestMintPastTheLimitStaysPartyOnly(t *testing.T) {
 	first := publishOnPoP(t, u)
 	u.reserved(t, first.id)
 	second := publishOnPoP(t, u)
-	popsrv.WaitFor(t, "the second mint is party-only", func() bool {
+	popsrvtest.WaitFor(t, "the second mint is party-only", func() bool {
 		for _, b := range u.pop.Client.UplinkBroadcasts() {
 			if b.ID == second.id {
 				return b.Reservation == "limit"
@@ -711,7 +712,7 @@ func TestUnlinkedMintIsReservedOnRelink(t *testing.T) {
 	u.f.Route(0)
 	u.pair(t)
 	u.reserved(t, p.id)
-	popsrv.WaitFor(t, "the PoP records the reservation", func() bool {
+	popsrvtest.WaitFor(t, "the PoP records the reservation", func() bool {
 		for _, b := range u.pop.Client.UplinkBroadcasts() {
 			if b.ID == p.id {
 				return b.Reservation == "ok"
@@ -741,7 +742,7 @@ func TestTenSecondOutageDoesNotEndTheLeg(t *testing.T) {
 		orig := o.Dial
 		o.Dial = func(ctx context.Context, network, target string, h http.Header) (popclient.Session, *http.Response, error) {
 			if strings.Contains(target, "/pop/publish/") && proxy != nil {
-				target = strings.Replace(target, popsrv.HarnessEndpoint, proxy.addr(), 1)
+				target = strings.Replace(target, popsrvtest.HarnessEndpoint, proxy.addr(), 1)
 			}
 			return orig(ctx, network, target, h)
 		}

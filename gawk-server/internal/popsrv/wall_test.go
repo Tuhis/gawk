@@ -1,4 +1,4 @@
-package popsrv
+package popsrv_test
 
 // The PP11 acceptance rows (docs/76 §11) in-process: one home pod with
 // rooms and the wall wired, one linked PoP, real QUIC everywhere. The
@@ -8,6 +8,8 @@ package popsrv
 import (
 	"context"
 	"encoding/hex"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"io"
 	"net/url"
 	"sync"
@@ -27,38 +29,38 @@ const wallCode = "Assembly-2026"
 // wallFleet is the harness with home rooms, the wall on the home pod, and
 // the PoP linked with a wall in its spec.
 type wallFleet struct {
-	f    *HomeFleet
-	pop  *PoP
-	home *HomePod
+	f    *popsrvtest.HomeFleet
+	pop  *popsrvtest.PoP
+	home *popsrvtest.HomePod
 	reg  *roomsrv.Registry
-	res  Reservations
+	res  popsrv.Reservations
 }
 
 func startWallFleet(t *testing.T) *wallFleet {
 	t.Helper()
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	home := f.Pods[0]
 	// The fleet's -max-room-broadcasts default of 4: the wall's own cap
 	// must win over it.
 	reg := roomsrv.NewRegistry(roomsrv.Options{Broadcasts: home.Server.RoomBroadcasts(), Obfuscate: home.Registry.ObfuscateID,
-		Log: harnessLog(t), EmptyGrace: time.Hour, MaxBroadcasts: 4})
+		Log: popsrvtest.Log(t), EmptyGrace: time.Hour, MaxBroadcasts: 4})
 	home.Server.SetRooms(reg)
 	// gawk-admin's wizard creates the wall Room with the Pop: spec.pop and
 	// spec.maxBroadcasts from limits.maxBroadcasts.
 	if err := reg.UpsertStatic(roomsrv.StaticRoom{Code: wallCode, DisplayCode: wallCode, Pop: popName, MaxBroadcasts: 40, MaxParticipants: 500}); err != nil {
 		t.Fatal(err)
 	}
-	res := NewClusterReservations(home.Coord)
+	res := popsrv.NewClusterReservations(home.Coord)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	StartWall(ctx, home.Manager, WallOptions{Host: home.Server, Owner: res, Log: harnessLog(t)})
+	popsrv.StartWall(ctx, home.Manager, popsrv.WallOptions{Host: home.Server, Owner: res, Log: popsrvtest.Log(t)})
 	pairLinked(t, f, pop)
 	f.UpdateSpec(t, popName, func(s *pops.PopSpec) { s.Wall = &pops.Wall{RoomCode: wallCode} })
-	WaitFor(t, "the PoP's config to carry the wall", func() bool {
+	popsrvtest.WaitFor(t, "the PoP's config to carry the wall", func() bool {
 		c := pop.Client.State().Config
 		return c != nil && c.WallCode == wallCode
 	})
-	WaitFor(t, "the PoP's local wall", func() bool { _, ok := pop.Rooms.WallPop(wallCode); return ok })
+	popsrvtest.WaitFor(t, "the PoP's local wall", func() bool { _, ok := pop.Rooms.WallPop(wallCode); return ok })
 	return &wallFleet{f: f, pop: pop, home: home, reg: reg, res: res}
 }
 
@@ -107,13 +109,13 @@ func (w *wallFleet) publish(t *testing.T, query string) *publisher {
 			}
 		}
 	}()
-	WaitFor(t, "the publisher handshake", func() bool {
+	popsrvtest.WaitFor(t, "the publisher handshake", func() bool {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		return p.id != "" && p.token != ""
 	})
 	// What W3-uplink's reserve-before-announce does at the mint.
-	if r, err := w.res.Reserve(context.Background(), p.id, popName, 40); err != nil || r != ReserveOK {
+	if r, err := w.res.Reserve(context.Background(), p.id, popName, 40); err != nil || r != popsrv.ReserveOK {
 		t.Fatalf("reserve %s: %v %v", p.id, r, err)
 	}
 	return p
@@ -130,7 +132,7 @@ func (p *publisher) lastInfo(t *testing.T) (wire.LocalRelayInfo, bool) {
 
 func (p *publisher) waitInfo(t *testing.T, what string, ok func(wire.LocalRelayInfo) bool) {
 	t.Helper()
-	WaitFor(t, what, func() bool {
+	popsrvtest.WaitFor(t, what, func() bool {
 		info, got := p.lastInfo(t)
 		return got && ok(info)
 	})
@@ -142,7 +144,7 @@ type room struct {
 	stream *webtransport.Stream
 }
 
-func openRoom(t *testing.T, f *HomeFleet, target, nick string) *room {
+func openRoom(t *testing.T, f *popsrvtest.HomeFleet, target, nick string) *room {
 	t.Helper()
 	sess := clientDial(t, f, target)
 	t.Cleanup(func() { sess.CloseWithError(0, "") })
@@ -351,7 +353,7 @@ func TestUnlinkedPartyGuestsSeeTheLocalWall(t *testing.T) {
 	t.Parallel()
 	w := startWallFleet(t)
 	p := w.publish(t, url.Values{"name": {"tuhis"}}.Encode())
-	WaitFor(t, "the tile on the local wall", func() bool {
+	popsrvtest.WaitFor(t, "the tile on the local wall", func() bool {
 		for _, a := range w.pop.Rooms.Attachments(wallCode) {
 			if a.BroadcastID == p.id {
 				return true
@@ -360,7 +362,7 @@ func TestUnlinkedPartyGuestsSeeTheLocalWall(t *testing.T) {
 		return false
 	})
 	w.home.Drain(t)
-	WaitFor(t, "the PoP to notice the link is down", func() bool {
+	popsrvtest.WaitFor(t, "the PoP to notice the link is down", func() bool {
 		return w.pop.Client.State().Header != popclient.HeaderLinked
 	})
 	guest := openRoom(t, w.f, "https://"+w.pop.Addr()+"/room/"+wallCode, "guest")
@@ -377,7 +379,7 @@ func TestUnlinkedPartyGuestsSeeTheLocalWall(t *testing.T) {
 
 // rawDialPublic dials a client route on a pod and returns a refusal's
 // status.
-func rawDialPublic(t *testing.T, f *HomeFleet, pod *HomePod, path string) (*webtransport.Session, int, string) {
+func rawDialPublic(t *testing.T, f *popsrvtest.HomeFleet, pod *popsrvtest.HomePod, path string) (*webtransport.Session, int, string) {
 	t.Helper()
 	return rawDial(t, f, pod, path, nil)
 }
@@ -391,7 +393,7 @@ func TestAConfigResyncsTheWallHome(t *testing.T) {
 	w := startWallFleet(t)
 	p := w.publish(t, url.Values{"name": {"tuhis"}}.Encode())
 	hidden := w.publish(t, "wall=hidden")
-	WaitFor(t, "the tile on the wall", func() bool { return w.onWall(p.id) })
+	popsrvtest.WaitFor(t, "the tile on the wall", func() bool { return w.onWall(p.id) })
 
 	// Home loses the tile behind the PoP's back.
 	if err := w.reg.DetachVouched(wallCode, popName, p.id); err != nil {
@@ -401,7 +403,7 @@ func TestAConfigResyncsTheWallHome(t *testing.T) {
 		t.Fatal("the tile is still on the wall")
 	}
 	w.f.UpdateSpec(t, popName, func(s *pops.PopSpec) { s.DisplayName = "Assembly resynced" })
-	WaitFor(t, "the resync to put the tile back", func() bool { return w.onWall(p.id) })
+	popsrvtest.WaitFor(t, "the resync to put the tile back", func() bool { return w.onWall(p.id) })
 	for _, a := range w.reg.Attachments(wallCode) {
 		if a.BroadcastID == p.id && a.Label != "tuhis" {
 			t.Errorf("resynced tile label = %q", a.Label)
@@ -419,7 +421,7 @@ func TestAMintAtThePoPKeepsTheBroadcastOnHomesWall(t *testing.T) {
 	t.Parallel()
 	w := startWallFleet(t)
 	p := w.publish(t, "")
-	WaitFor(t, "the tile on home's wall", func() bool { return w.onWall(p.id) })
+	popsrvtest.WaitFor(t, "the tile on home's wall", func() bool { return w.onWall(p.id) })
 	q := url.Values{"broadcast": {p.id}, "resume": {p.token}}
 	mint := openRoom(t, w.f, "https://"+w.pop.Addr()+"/room/new?"+q.Encode(), "tuhis")
 	if st := mint.state(t); len(st.Attachments) != 1 || st.Attachments[0].BroadcastID != p.id {
@@ -431,7 +433,7 @@ func TestAMintAtThePoPKeepsTheBroadcastOnHomesWall(t *testing.T) {
 	}
 	p.waitInfo(t, "0x18 on the wall", func(i wire.LocalRelayInfo) bool { return i.OnWall })
 	w.f.UpdateSpec(t, popName, func(s *pops.PopSpec) { s.DisplayName = "Assembly resynced" })
-	WaitFor(t, "the resync's config at the PoP", func() bool {
+	popsrvtest.WaitFor(t, "the resync's config at the PoP", func() bool {
 		c := w.pop.Client.State().Config
 		return c != nil && c.DisplayName == "Assembly resynced"
 	})
@@ -453,7 +455,7 @@ func TestAPartyBroadcasterAttachesToAHomeRoomThroughThePoP(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := w.publish(t, "")
-	WaitFor(t, "the tile on home's wall", func() bool { return w.onWall(p.id) })
+	popsrvtest.WaitFor(t, "the tile on home's wall", func() bool { return w.onWall(p.id) })
 	friend := openRoom(t, w.f, "https://"+w.home.Addr()+"/room/lan-team", "friend")
 	friend.state(t)
 

@@ -16,6 +16,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -60,7 +61,7 @@ func (c *uniCollector) get(typ uint8) ([]byte, bool) {
 func (c *uniCollector) await(t *testing.T, what string, typ uint8) []byte {
 	t.Helper()
 	var msg []byte
-	popsrv.WaitFor(t, what, func() bool {
+	popsrvtest.WaitFor(t, what, func() bool {
 		m, ok := c.get(typ)
 		msg = m
 		return ok
@@ -166,7 +167,7 @@ func TestPopSessionsGetHomeMintedTelemetry(t *testing.T) {
 	holder := u.f.LinkHolder(upPop)
 	issuer := hex.EncodeToString(wire.TelemetryIssuerKey(popTelemetryKey, u.pop.Client.State().Config.UID))
 	var body []byte
-	popsrv.WaitFor(t, "the PoP's observations reach home", func() bool {
+	popsrvtest.WaitFor(t, "the PoP's observations reach home", func() bool {
 		doc := holder.Manager.Telemetry().Doc()
 		po, ok := doc.Pops[issuer]
 		if !ok {
@@ -221,7 +222,7 @@ func TestHomeMintsOnlyWithinScopeAndRate(t *testing.T) {
 	if err := u.pop.Client.Send(poplink.TelemetryMint{ID: "ZZZZZZ", Role: "broadcaster", N: 1}); err != nil {
 		t.Fatal(err)
 	}
-	popsrv.WaitFor(t, "a scope refusal", func() bool {
+	popsrvtest.WaitFor(t, "a scope refusal", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return len(refused) == 1 && refused[0].Reason == poplink.TelemetryRefusedScope
