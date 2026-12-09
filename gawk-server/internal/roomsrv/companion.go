@@ -314,7 +314,7 @@ func (r *Registry) JoinCompanion(code string, grants Grants, conn Conn) (*Partic
 	defer r.mu.Unlock()
 	rm, ok := r.rooms[norm]
 	if !ok || rm.ended {
-		return nil, ErrNotFound
+		return nil, r.missingLocked(norm)
 	}
 	key := r.shareKeyLocked()
 	if key == nil {

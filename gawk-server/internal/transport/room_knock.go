@@ -13,6 +13,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
+	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
 // Knock sessions (R97 AJ3, docs/100 §5.3). CONNECT /room/{code}/knock?name=
@@ -187,8 +188,9 @@ func (s *Server) handleInternalRoomKnock(w http.ResponseWriter, r *http.Request)
 // serveKnockSession runs one knock to completion on the room's home.
 func (s *Server) serveKnockSession(sess *webtransport.Session, reg *roomsrv.Registry, code, route, name string, src netip.Addr) {
 	defer s.trackSession(sess)()
-	// A lease loss closes this room's sessions with 4002; the app knocks
-	// again wherever the room lands (docs/100 §5.3).
+	// A lease loss closes this room's sessions with 4002 (the registry's
+	// Rehome, and ErrMoved below for a knock not registered yet); the app
+	// knocks again wherever the room lands (docs/100 §5.3).
 	s.metrics.Connection(route, metrics.OutcomeAccepted)
 	// No knocker address beside the room (docs/100 §6).
 	log := s.log.With("route", route, "room_key", s.broadcastKey(code))
@@ -204,6 +206,11 @@ func (s *Server) serveKnockSession(sess *webtransport.Session, reg *roomsrv.Regi
 	}
 	conn := &peekConn{stream: stream, sess: sess}
 	k, err := reg.Knock(code, name, src, conn)
+	if errors.Is(err, roomsrv.ErrMoved) {
+		conn.Close(wire.CloseCodeServerDraining, "room re-homed")
+		log.Info("room knock: the room moved before it registered")
+		return
+	}
 	if err != nil {
 		status, _ := roomKnockStatus(err)
 		conn.Close(uint32(status), "knock refused")

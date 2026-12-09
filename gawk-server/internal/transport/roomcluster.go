@@ -404,10 +404,10 @@ func (s *Server) HandleRoomLeaseLost(code string) {
 	if err != nil {
 		return
 	}
-	s.log.Info("room lease lost: closing local control sessions", "room_key", s.broadcastKey(norm))
 	if reg := s.roomRegistry(); reg != nil {
 		reg.Rehome(norm)
 	}
+	s.log.Info("room lease lost: local copy dropped, its sessions closed to reconnect", "room_key", s.broadcastKey(norm))
 }
 
 // proxiedRoom is the /statusz view of one proxied room on this pod.

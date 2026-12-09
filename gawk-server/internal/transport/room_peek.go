@@ -315,8 +315,9 @@ func (s *Server) handleInternalRoomPeek(w http.ResponseWriter, r *http.Request) 
 // wait for either side to end it.
 func (s *Server) servePeekSession(r *http.Request, sess *webtransport.Session, reg *roomsrv.Registry, code, route string, wantAsk bool) {
 	defer s.trackSession(sess)()
-	// A lease loss closes this room's sessions with 4002; a peek goes with
-	// them and looks again wherever the room lands.
+	// A lease loss closes this room's sessions with 4002 (the registry's
+	// Rehome, and ErrMoved below for a peek not registered yet); a peek
+	// goes with them and looks again wherever the room lands.
 	s.metrics.Connection(route, metrics.OutcomeAccepted)
 	log := s.log.With("remote", sess.RemoteAddr(), "route", route, "room_key", s.broadcastKey(code))
 
@@ -331,6 +332,11 @@ func (s *Server) servePeekSession(r *http.Request, sess *webtransport.Session, r
 	}
 	conn := &peekConn{stream: stream, sess: sess}
 	p, err := reg.PeekWith(code, wantAsk, conn)
+	if errors.Is(err, roomsrv.ErrMoved) {
+		conn.Close(wire.CloseCodeServerDraining, "room re-homed")
+		log.Info("room peek: the room moved before it registered")
+		return
+	}
 	if err != nil {
 		// The room ended, or its last peek slot went, between the gate and
 		// here: the status as the close code, as a join's is.

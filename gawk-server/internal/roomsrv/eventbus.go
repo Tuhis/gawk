@@ -256,16 +256,55 @@ func (r *Registry) ReleaseHome(code string) {
 	rm.leaveReason = events.ParticipantLeftHomeMoved
 }
 
-// Rehome drops this pod's copy of a room whose home lease it lost: the move
-// is recorded first (ReleaseHome), then every session of the room is closed
-// with the non-terminal 4002 so it reconnects wherever the room now lives,
-// (code is the normalized code, as ReleaseHome takes it),
-// and a later adoption rebuilds the room from its CR. Nothing is told that
-// the room ended, on the bus or to a participant, because it did not.
+// MovedHold is how long after a Rehome a late arrival for that room is told
+// it moved (ErrMoved) and not that it is gone: longer than the transport
+// waits for a session's RoomHello, which is the longest a session can sit
+// between its upgrade and its join.
+const MovedHold = 15 * time.Second
+
+// Rehome drops this pod's copy of a room whose home lease it lost. code is
+// the normalized code. The move is recorded first (ReleaseHome), then every
+// session of the room is closed with the non-terminal 4002 so it reconnects
+// wherever the room now lives, and a later adoption rebuilds the room from
+// its CR. Nothing is told that the room ended, on the bus or to a
+// participant, because it did not.
 //
 // The order is the point, and it is why this is one call: a session closed
 // before the move was recorded leaves as an ordinary departure.
+//
+// A session upgraded before the move that joins after it is not one of the
+// room's sessions yet, so nothing here closes it. Its join gets ErrMoved for
+// MovedHold, which the transport answers with the same 4002.
 func (r *Registry) Rehome(code string) {
+	r.mu.Lock()
+	now := r.opts.Now()
+	for c, until := range r.moved {
+		if !now.Before(until) {
+			delete(r.moved, c)
+		}
+	}
+	if _, ok := r.rooms[code]; ok {
+		if r.moved == nil {
+			r.moved = make(map[string]time.Time)
+		}
+		r.moved[code] = now.Add(MovedHold)
+	}
+	r.mu.Unlock()
 	r.ReleaseHome(code)
 	r.EndRoom(code, wire.RoomEndReasonOperator)
+}
+
+// missingLocked is the error for a session arriving at a room this pod does
+// not have: ErrMoved while the room was re-homed away within MovedHold,
+// ErrNotFound otherwise.
+func (r *Registry) missingLocked(code string) error {
+	until, ok := r.moved[code]
+	if !ok {
+		return ErrNotFound
+	}
+	if !r.opts.Now().Before(until) {
+		delete(r.moved, code)
+		return ErrNotFound
+	}
+	return ErrMoved
 }

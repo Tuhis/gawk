@@ -61,6 +61,11 @@ const (
 var (
 	// ErrNotFound: unknown room, or (on mint/attach) unknown broadcast.
 	ErrNotFound = errors.New("roomsrv: not found")
+	// ErrMoved is an ErrNotFound for a room this pod homed a moment ago and
+	// handed to another (Rehome). The room did not end: a session that was
+	// already upgraded when it moved is closed so that it reconnects, where
+	// a plain ErrNotFound would tell it the room is gone.
+	ErrMoved = fmt.Errorf("%w: the room moved to another pod", ErrNotFound)
 	// ErrForbidden: wrong attach secret, wrong creator token, wrong
 	// create secret, bad resume proof, or a grant the participant lacks.
 	ErrForbidden = errors.New("roomsrv: forbidden")
@@ -254,6 +259,9 @@ type Registry struct {
 
 	mu    sync.Mutex
 	rooms map[string]*room // by normalized code
+	// moved is the rooms this pod re-homed away within MovedHold, by
+	// normalized code, with when each entry stops mattering (missingLocked).
+	moved map[string]time.Time
 	// attached maps a broadcast ID to the room it is attached to (D1).
 	// A party wall is not a room for D1 (docs/76 item 34): its tiles are
 	// in walls instead, so a party broadcast is on its wall and may be in
@@ -1148,8 +1156,9 @@ func (r *Registry) Join(code string, hello wire.RoomHello, grants Grants, creato
 	r.mu.Lock()
 	rm, ok := r.rooms[norm]
 	if !ok || rm.ended {
+		err := r.missingLocked(norm)
 		r.mu.Unlock()
-		return nil, ErrNotFound
+		return nil, err
 	}
 	if len(rm.participants) >= r.participantLimit(rm) {
 		r.mu.Unlock()

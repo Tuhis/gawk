@@ -452,6 +452,10 @@ func (s *Server) runRoomControl(ctx context.Context, log *slog.Logger, conn *roo
 	}
 	if err != nil {
 		switch {
+		case errors.Is(err, roomsrv.ErrMoved):
+			// The room moved between this session's upgrade and its hello:
+			// it reconnects, as the room's other sessions were told to.
+			conn.Close(wire.CloseCodeServerDraining, "room re-homed")
 		case errors.Is(err, roomsrv.ErrFull):
 			conn.Close(http.StatusTooManyRequests, "room full")
 		case errors.Is(err, roomsrv.ErrForbidden):
