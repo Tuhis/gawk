@@ -154,6 +154,7 @@ struct RoomPickerSheet: View {
 /// mirror of this stream included, to everyone watching.
 struct RoomManagerSheet: View {
     @Environment(BroadcastSession.self) private var session
+    @Environment(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
     @State private var copier = Copier()
 
@@ -167,7 +168,7 @@ struct RoomManagerSheet: View {
                                 .font(.subheadline)
                                 .foregroundStyle(Theme.muted)
                             Button {
-                                copier.copy(roomLink(code: room.code, grant: nil), announcement: "Room link copied")
+                                copier.copy(roomLink(code: room.code, grant: nil, relay: settings.relayURL), announcement: "Room link copied")
                             } label: {
                                 Label("Copy room link", systemImage: CopyFeedback.symbol(copied: copier.isCopied))
                             }

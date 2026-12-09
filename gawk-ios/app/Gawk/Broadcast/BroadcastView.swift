@@ -362,6 +362,7 @@ struct RoomRow: View {
 /// and Leave.
 struct RoomCardRow: View {
     @Environment(BroadcastSession.self) private var session
+    @Environment(AppSettings.self) private var settings
     let room: RoomView
     var manage: () -> Void
     @State private var copier = Copier()
@@ -390,7 +391,7 @@ struct RoomCardRow: View {
         .gawkRow()
         HStack(spacing: 10) {
             Button {
-                copier.copy(roomLink(code: room.code, grant: nil), announcement: "Room link copied")
+                copier.copy(roomLink(code: room.code, grant: nil, relay: settings.relayURL), announcement: "Room link copied")
             } label: {
                 Label("Copy room link", systemImage: CopyFeedback.symbol(copied: copier.isCopied))
             }

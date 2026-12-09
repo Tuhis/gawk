@@ -133,7 +133,7 @@ struct PlayerScreen: View {
                 ViewerCountChip(count: n)
             }
         } topTrailing: {
-            CodePill(code: code, link: watchLink(broadcastId: code), onCopy: controls.touch)
+            CodePill(code: code, link: watchLink(broadcastId: code, relay: linkRelay ?? settings.relayURL), onCopy: controls.touch)
             if model.pip?.isSupported == true {
                 GlassCircleButton(systemImage: "pip.enter", label: "Picture in Picture") {
                     model.pip?.start()
@@ -149,7 +149,7 @@ struct PlayerScreen: View {
         } bottomTrailing: {
             PlayerSettingsMenu(
                 preset: Binding(get: { model.preset }, set: { model.preset = $0; controls.touch() }),
-                shareURL: watchLink(broadcastId: code)
+                shareURL: watchLink(broadcastId: code, relay: linkRelay ?? settings.relayURL)
             ) {
                 showStats = true
             }

@@ -1004,17 +1004,24 @@ pub fn parse_room_input(input: String) -> Option<RoomInput> {
 }
 
 /// The room's link on the reference UI, with the grant when there is one
-/// (docs/70 D17's Copy room link).
+/// (docs/70 D17's Copy room link). `relay` is the room's server: off the
+/// default fleet the link names it, since codes are per relay.
 #[uniffi::export]
-pub fn room_link(code: String, grant: Option<RoomGrant>) -> String {
+pub fn room_link(code: String, grant: Option<RoomGrant>, relay: String) -> String {
     let grant = grant.map(EngineGrant::from);
-    gawk_engine::room_link(gawk_engine::defaults::APP_URL, &code, grant.as_ref())
+    gawk_engine::room_link(
+        gawk_engine::defaults::APP_URL,
+        &code,
+        grant.as_ref(),
+        &relay,
+    )
 }
 
-/// A broadcast's watch link on the reference UI (docs/70 D5a).
+/// A broadcast's watch link on the reference UI (docs/70 D5a), naming
+/// `relay` when it is not the default fleet.
 #[uniffi::export]
-pub fn watch_link(broadcast_id: String) -> String {
-    gawk_engine::join_link(gawk_engine::defaults::APP_URL, &broadcast_id)
+pub fn watch_link(broadcast_id: String, relay: String) -> String {
+    gawk_engine::join_link(gawk_engine::defaults::APP_URL, &broadcast_id, &relay)
 }
 
 #[cfg(test)]
@@ -2061,6 +2068,7 @@ mod tests {
             Some(RoomGrant::Creator {
                 token_hex: hex.clone(),
             }),
+            String::new(),
         );
         assert_eq!(
             link,
@@ -2076,6 +2084,7 @@ mod tests {
         let keyed = room_link(
             "lan-party".into(),
             Some(RoomGrant::Attach { key: "k3y".into() }),
+            String::new(),
         );
         assert_eq!(
             parse_room_input(keyed).and_then(|i| i.grant),
@@ -2094,12 +2103,28 @@ mod tests {
         );
         assert_eq!(parse_room_input("  ".into()), None);
         assert_eq!(
-            room_link("QX7P2K".into(), None),
+            room_link("QX7P2K".into(), None, String::new()),
             "https://gawk.ioio.fi/#/room/QX7P2K"
         );
         assert_eq!(
-            watch_link("K7XQ2M".into()),
+            watch_link("K7XQ2M".into(), gawk_engine::defaults::RELAY_URL.into()),
             "https://gawk.ioio.fi/#/view/K7XQ2M"
+        );
+    }
+
+    /// A room or broadcast on a server other than the default fleet: the
+    /// links name it, or a friend's browser would look the code up on the
+    /// default.
+    #[test]
+    fn links_name_a_server_other_than_the_default() {
+        let relay = "https://relay.example.com:4433".to_owned();
+        assert_eq!(
+            watch_link("K7XQ2M".into(), relay.clone()),
+            "https://gawk.ioio.fi/#/view/K7XQ2M?relay=https%3A%2F%2Frelay.example.com%3A4433"
+        );
+        assert_eq!(
+            room_link("QX7P2K".into(), None, relay),
+            "https://gawk.ioio.fi/#/room/QX7P2K?relay=https%3A%2F%2Frelay.example.com%3A4433"
         );
     }
 }

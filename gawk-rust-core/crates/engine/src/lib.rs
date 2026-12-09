@@ -157,10 +157,34 @@ pub mod defaults {
     pub const GOP_MS: u32 = 500;
 }
 
-/// Builds the join link for a broadcast code the way both Linux shells do:
-/// `<app-url>/#/view/<ID>` with a trailing slash trimmed first.
-pub fn join_link(app_url: &str, broadcast_id: &str) -> String {
-    format!("{}/#/view/{}", app_url.trim_end_matches('/'), broadcast_id)
+/// Builds the join link for a broadcast code: `<app-url>/#/view/<ID>`
+/// with a trailing slash trimmed first, and `?relay=` naming the server the
+/// broadcast is on unless that is the default fleet ([`link_relay`]).
+/// `relay` is the raw server URL, blank meaning the default.
+pub fn join_link(app_url: &str, broadcast_id: &str, relay: &str) -> String {
+    format!(
+        "{}/#/view/{}{}",
+        app_url.trim_end_matches('/'),
+        broadcast_id,
+        relay_query(relay).unwrap_or_default()
+    )
+}
+
+/// The `relay` a share link carries (docs/40 §4.2): the server's https
+/// origin, or `None` on the default fleet. Broadcast IDs and room codes are
+/// per relay, so a link without it sends the viewer to the page's own
+/// default — gawk-app's `relayQuerySuffix` is the same rule. A value that
+/// is no https origin is `None` too: the page would refuse it anyway.
+pub fn link_relay(relay: &str) -> Option<String> {
+    if config::is_default_relay(relay) {
+        return None;
+    }
+    config::relay_origin(&config::resolve_relay_url(relay))
+}
+
+/// `?relay=<origin>`, encoded like `encodeURIComponent`, or `None`.
+fn relay_query(relay: &str) -> Option<String> {
+    link_relay(relay).map(|o| format!("?relay={}", link::encode_component(&o)))
 }
 
 /// What a room link's `?rt=` carries: the credential that lets the room view
@@ -239,14 +263,21 @@ pub fn parse_room_input(input: &str) -> Option<RoomInput> {
 /// Builds the room view link the "Open room view" button launches (docs/44
 /// §4.8): `<app-url>/#/room/<CODE>?rt=<grant>`. The SPA moves the grant into
 /// session storage and rewrites the hash before rendering, the same one-shot
-/// pattern as `?relay=`. No grant ⇒ a plain participant link.
-pub fn room_link(app_url: &str, code: &str, grant: Option<&RoomGrant>) -> String {
-    let base = format!("{}/#/room/{}", app_url.trim_end_matches('/'), code);
+/// pattern as `?relay=`. No grant ⇒ a plain participant link. `relay` is
+/// the room's server, named as in [`join_link`].
+pub fn room_link(app_url: &str, code: &str, grant: Option<&RoomGrant>, relay: &str) -> String {
+    let mut link = format!("{}/#/room/{}", app_url.trim_end_matches('/'), code);
+    let relay = relay_query(relay);
+    let has_relay = relay.is_some();
+    link.push_str(&relay.unwrap_or_default());
     let Some(grant) = grant else {
-        return base;
+        return link;
     };
     let rt: String = url::form_urlencoded::byte_serialize(grant.to_rt().as_bytes()).collect();
-    format!("{base}?rt={rt}")
+    link.push(if has_relay { '&' } else { '?' });
+    link.push_str("rt=");
+    link.push_str(&rt);
+    link
 }
 
 /// Reads a room code out of what a user pasted into the Room card: a bare
@@ -283,12 +314,12 @@ mod tests {
     #[test]
     fn room_link_carries_the_grant_in_the_spa_format() {
         assert_eq!(
-            room_link("https://gawk.ioio.fi/", "K7XQ2M", None),
+            room_link("https://gawk.ioio.fi/", "K7XQ2M", None, ""),
             "https://gawk.ioio.fi/#/room/K7XQ2M"
         );
         let creator = RoomGrant::Creator("de".repeat(16));
         assert_eq!(
-            room_link("https://gawk.ioio.fi", "K7XQ2M", Some(&creator)),
+            room_link("https://gawk.ioio.fi", "K7XQ2M", Some(&creator), ""),
             format!(
                 "https://gawk.ioio.fi/#/room/K7XQ2M?rt=c%3A{}",
                 "de".repeat(16)
@@ -297,7 +328,7 @@ mod tests {
         // A static room's attach key can be anything; it is form-encoded.
         let attach = RoomGrant::Attach("k 3&y".into());
         assert_eq!(
-            room_link("https://gawk.ioio.fi", "lan-party", Some(&attach)),
+            room_link("https://gawk.ioio.fi", "lan-party", Some(&attach), ""),
             "https://gawk.ioio.fi/#/room/lan-party?rt=a%3Ak+3%26y"
         );
     }
@@ -468,12 +499,42 @@ mod tests {
     #[test]
     fn join_link_matches_the_linux_shells() {
         assert_eq!(
-            join_link("https://gawk.ioio.fi", "K7XQ2M"),
+            join_link("https://gawk.ioio.fi", "K7XQ2M", ""),
             "https://gawk.ioio.fi/#/view/K7XQ2M"
         );
         assert_eq!(
-            join_link("https://gawk.ioio.fi/", "K7XQ2M"),
+            join_link("https://gawk.ioio.fi/", "K7XQ2M", defaults::RELAY_URL),
             "https://gawk.ioio.fi/#/view/K7XQ2M"
         );
+    }
+
+    // Broadcast IDs and room codes are per relay: a link from a broadcast
+    // on any server but the default fleet names it, or the page would look
+    // the code up on its own default (gawk-app's relayQuerySuffix).
+    #[test]
+    fn links_name_a_server_other_than_the_default() {
+        let relay = "https://Relay.Example.com:4433/";
+        assert_eq!(
+            join_link("https://gawk.ioio.fi", "K7XQ2M", relay),
+            "https://gawk.ioio.fi/#/view/K7XQ2M?relay=https%3A%2F%2Frelay.example.com%3A4433"
+        );
+        assert_eq!(
+            room_link("https://gawk.ioio.fi", "K7XQ2M", None, relay),
+            "https://gawk.ioio.fi/#/room/K7XQ2M?relay=https%3A%2F%2Frelay.example.com%3A4433"
+        );
+        let creator = RoomGrant::Creator("de".repeat(16));
+        assert_eq!(
+            room_link("https://gawk.ioio.fi", "K7XQ2M", Some(&creator), relay),
+            format!(
+                "https://gawk.ioio.fi/#/room/K7XQ2M?relay=https%3A%2F%2Frelay.example.com%3A4433&rt=c%3A{}",
+                "de".repeat(16)
+            )
+        );
+        // The default fleet, however it is spelled, stays short.
+        assert_eq!(link_relay(" https://API.gawk.ioio.fi:4433/ "), None);
+        assert_eq!(link_relay(""), None);
+        // A value that is no https origin cannot be named; the link is as
+        // it was rather than one the page would refuse.
+        assert_eq!(link_relay("http://relay.example.com"), None);
     }
 }
