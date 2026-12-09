@@ -42,9 +42,9 @@
     },
     "gawk-mumble-bridge": {
       "component": "gawk-mumble-bridge",
-      "covered": 3144,
+      "covered": 3139,
       "label": "voice bridge",
-      "pct": 86.6,
+      "pct": 86.5,
       "total": 3629,
       "unit": "statements"
     },
@@ -58,7 +58,7 @@
     },
     "gawk-server": {
       "component": "gawk-server",
-      "covered": 20927,
+      "covered": 20926,
       "label": "relay",
       "pct": 85.0,
       "total": 24617,
