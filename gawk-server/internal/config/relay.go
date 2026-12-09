@@ -141,7 +141,10 @@ func (rc RelayConfig) Sanitized() map[string]any {
 func ParseRelayFlags(args []string, getenv func(string) string) (Config, RelayConfig, error) {
 	var rc RelayConfig
 	register := func(fs *flag.FlagSet, getenv func(string) string) func() error {
-		env, _ := envLookups(getenv)
+		// envErr is checked in the returned func: a relay-only boolean added
+		// through this reader must refuse a value it does not understand,
+		// as the shared flags do.
+		env, _, envErr := envLookups(getenv)
 		stateDir := fs.String("state-dir", env("GAWK_STATE_DIR", ""),
 			"directory for persisted keys, certificates and the PoP credential; empty = the per-OS default")
 		consoleAddr := fs.String("console-addr", env("GAWK_CONSOLE_ADDR", "127.0.0.1:4480"),
@@ -159,6 +162,9 @@ func ParseRelayFlags(args []string, getenv func(string) string) (Config, RelayCo
 		downlinkBudget := fs.String("downlink-budget", env("GAWK_DOWNLINK_BUDGET", ""),
 			"lower the downlink budget: Mbps[/streams]; empty = the home fleet's ceiling")
 		return func() error {
+			if err := envErr(); err != nil {
+				return err
+			}
 			rc.StateDir = strings.TrimSpace(*stateDir)
 			rc.ConsoleAddr = strings.TrimSpace(*consoleAddr)
 			rc.UIAddr = strings.TrimSpace(*uiAddr)

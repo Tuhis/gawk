@@ -2,7 +2,6 @@ package transport
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"io"
 	"log/slog"
@@ -160,14 +159,10 @@ func (s *Server) peekHomedElsewhere(w http.ResponseWriter, r *http.Request, code
 	if err != nil {
 		return false
 	}
-	if _, held := rc.store.Holding(norm); held {
+	switch route, home, _ := rc.routeHome(r.Context(), norm, false); route {
+	case homeLocal:
 		return false
-	}
-	home, found := rc.store.Resolve(norm)
-	if !found {
-		return false
-	}
-	if home.Live && home.Holder != rc.podName {
+	case homeRemote:
 		s.proxyRoomPeek(w, r, rc, norm, home)
 		return true
 	}
@@ -294,36 +289,8 @@ func (s *Server) handleInternalRoomPeek(w http.ResponseWriter, r *http.Request) 
 	if s.rejectedDraining(w, route) {
 		return
 	}
-	rc := s.roomClusterWiring()
-	reg := s.roomRegistry()
-	if rc == nil || reg == nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	q := r.URL.Query()
-	if subtle.ConstantTimeCompare([]byte(q.Get("psk")), []byte(s.cfg.InternalPSK)) != 1 {
-		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-		s.log.Warn("internal room peek unauthorized: bad PSK", "remote", r.RemoteAddr)
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	norm, err := rooms.NormalizeCode(r.PathValue("code"))
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	heldGen, held := rc.store.Holding(norm)
-	if !held {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	gen, err := strconv.ParseInt(q.Get("gen"), 10, 64)
-	if err != nil || gen != heldGen {
-		s.metrics.Connection(route, metrics.OutcomeConflict)
-		w.WriteHeader(http.StatusConflict)
+	reg, norm, ok := s.internalHomeGate(w, r, route, "internal room peek")
+	if !ok {
 		return
 	}
 	if err := reg.CheckPeek(norm); err != nil {
@@ -348,9 +315,9 @@ func (s *Server) handleInternalRoomPeek(w http.ResponseWriter, r *http.Request) 
 // wait for either side to end it.
 func (s *Server) servePeekSession(r *http.Request, sess *webtransport.Session, reg *roomsrv.Registry, code, route string, wantAsk bool) {
 	defer s.trackSession(sess)()
-	// A lease loss closes this room's sessions with 4002; a peek goes with
-	// them and looks again wherever the room lands.
-	defer s.trackRoomSession(code, sess)()
+	// A lease loss closes this room's sessions with 4002 (the registry's
+	// Rehome, and ErrMoved below for a peek not registered yet); a peek
+	// goes with them and looks again wherever the room lands.
 	s.metrics.Connection(route, metrics.OutcomeAccepted)
 	log := s.log.With("remote", sess.RemoteAddr(), "route", route, "room_key", s.broadcastKey(code))
 
@@ -365,6 +332,11 @@ func (s *Server) servePeekSession(r *http.Request, sess *webtransport.Session, r
 	}
 	conn := &peekConn{stream: stream, sess: sess}
 	p, err := reg.PeekWith(code, wantAsk, conn)
+	if errors.Is(err, roomsrv.ErrMoved) {
+		conn.Close(wire.CloseCodeServerDraining, "room re-homed")
+		log.Info("room peek: the room moved before it registered")
+		return
+	}
 	if err != nil {
 		// The room ended, or its last peek slot went, between the gate and
 		// here: the status as the close code, as a join's is.

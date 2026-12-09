@@ -4,11 +4,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
@@ -21,29 +18,27 @@ import (
 // Kubernetes config and the downward-API pod identity. Only called when
 // -cluster-mode is on: single-pod deployments never touch the k8s API.
 func buildCoordinator(cfg config.Config, hooks coordinatorHooks, log *slog.Logger) (*cluster.Coordinator, string, error) {
-	restCfg, err := rest.InClusterConfig()
+	return buildCoordinatorIn(nil, cfg, hooks, log)
+}
+
+// buildCoordinatorIn is buildCoordinator in a given Env (nil: the pod's own).
+func buildCoordinatorIn(env *Env, cfg config.Config, hooks coordinatorHooks, log *slog.Logger) (*cluster.Coordinator, string, error) {
+	env, err := envOr(env)
 	if err != nil {
 		return nil, "", fmt.Errorf("cluster-mode requires in-cluster kubernetes config: %w", err)
 	}
-	client, err := kubernetes.NewForConfig(restCfg)
-	if err != nil {
-		return nil, "", err
-	}
-	podName := os.Getenv("POD_NAME")
-	podIP := os.Getenv("POD_IP")
-	namespace := os.Getenv("POD_NAMESPACE")
-	if podName == "" || podIP == "" || namespace == "" {
+	if env.PodName == "" || env.PodIP == "" || env.Namespace == "" {
 		return nil, "", fmt.Errorf("cluster-mode requires POD_NAME, POD_IP and POD_NAMESPACE (downward API)")
 	}
 	_, port, err := net.SplitHostPort(cfg.Addr)
 	if err != nil {
 		return nil, "", fmt.Errorf("cluster-mode: cannot derive advertise port from -addr %q: %w", cfg.Addr, err)
 	}
-	coord, err := cluster.New(clusterOptions(cfg, hooks, client, namespace, podName, net.JoinHostPort(podIP, port), log))
+	coord, err := cluster.New(clusterOptions(cfg, hooks, env.Kube, env.Namespace, env.PodName, net.JoinHostPort(env.PodIP, port), log))
 	if err != nil {
 		return nil, "", err
 	}
-	return coord, podName, nil
+	return coord, env.PodName, nil
 }
 
 // coordinatorHooks are the coordinator's informer dispatches into the
@@ -84,17 +79,17 @@ func clusterOptions(cfg config.Config, hooks coordinatorHooks, client kubernetes
 // the chart's rooms.enabled.
 func buildRoomStore(cfg config.Config, reg *roomsrv.Registry, obfuscate func(string) string, onLeaseLost, onStaticVoiceRoom func(string),
 	onRoomObserved func(*rooms.Room, bool), log *slog.Logger) (*roomcluster.Store, string, error) {
-	restCfg, err := rest.InClusterConfig()
+	return buildRoomStoreIn(nil, cfg, reg, obfuscate, onLeaseLost, onStaticVoiceRoom, onRoomObserved, log)
+}
+
+// buildRoomStoreIn is buildRoomStore in a given Env (nil: the pod's own).
+func buildRoomStoreIn(env *Env, cfg config.Config, reg *roomsrv.Registry, obfuscate func(string) string, onLeaseLost, onStaticVoiceRoom func(string),
+	onRoomObserved func(*rooms.Room, bool), log *slog.Logger) (*roomcluster.Store, string, error) {
+	env, err := envOr(env)
 	if err != nil {
 		return nil, "", fmt.Errorf("rooms in cluster-mode require in-cluster kubernetes config: %w", err)
 	}
-	client, err := dynamic.NewForConfig(restCfg)
-	if err != nil {
-		return nil, "", err
-	}
-	podName := os.Getenv("POD_NAME")
-	podIP := os.Getenv("POD_IP")
-	namespace := os.Getenv("POD_NAMESPACE")
+	client, podName, podIP, namespace := env.Dynamic, env.PodName, env.PodIP, env.Namespace
 	if podName == "" || podIP == "" || namespace == "" {
 		return nil, "", fmt.Errorf("rooms in cluster-mode require POD_NAME, POD_IP and POD_NAMESPACE (downward API)")
 	}

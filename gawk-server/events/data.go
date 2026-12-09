@@ -76,8 +76,8 @@ const (
 	RoomClosedCreator  = "creator"
 	RoomClosedOperator = "operator"
 
-	// Why a participant left. Only the first is somebody leaving: the other
-	// three are the room happening TO them, and a consumer that announces
+	// Why a participant left. Only the first is somebody leaving: the others
+	// are the room happening TO them, and a consumer that announces
 	// departures wants to tell them apart.
 	ParticipantLeft = "left"
 	// ParticipantLeftTimeout: the control session stopped keeping up and was
@@ -90,6 +90,9 @@ const (
 	// reconnecting there. It follows a room.home_changed published by the NEW
 	// home, and the joins that follow carry rejoin: true — nobody left.
 	ParticipantLeftHomeMoved = "home_moved"
+	// ParticipantLeftRemoved: a keeper removed them from an Ask to join room
+	// (docs/100 D13). They may ask to join again.
+	ParticipantLeftRemoved = "removed"
 
 	// How a content flag ended (R40, docs/71 D9). Every flag ends in exactly
 	// one of them, carried by content_flag.resolved.

@@ -159,19 +159,13 @@ func (s *Subscriber) drainLeg() {
 				s.carrierRecordsDropped.Add(1)
 				break
 			}
-			scratch, err = wire.AppendCarrierRecord(scratch[:0], dgram)
-			if err != nil {
+			needsOpen := s.currentCarrier() == nil
+			framed, n, ok := frameCarrierRecord(dgram, &scratch, needsOpen)
+			if !ok {
 				s.carrierRecordsDropped.Add(1)
 				break
 			}
-			needsOpen := s.currentCarrier() == nil
-			n := len(scratch)
-			if needsOpen {
-				n += wire.CarrierPrologueSize
-			}
-			if !s.hub.registry.consumeBandwidth(n) {
-				s.dropped.Add(1)
-				s.hub.countBandwidthDrop(n)
+			if !s.chargeEgress(n) {
 				break
 			}
 			res := legOK
@@ -179,7 +173,7 @@ func (s *Subscriber) drainLeg() {
 				res = s.legOpenCarrier(carSeen)
 			}
 			if res == legOK {
-				res = s.legWrite(scratch, carSeen)
+				res = s.legWrite(framed, carSeen)
 			}
 			if res == legAbandoned {
 				continue
@@ -189,9 +183,7 @@ func (s *Subscriber) drainLeg() {
 				s.carrierRecordsDropped.Add(1)
 				break
 			}
-			s.carrierRecords.Add(1)
-			s.egressCarrierBytes.Add(uint64(len(scratch)))
-			s.noteCarrierParity(dgram, len(scratch))
+			s.noteCarrierRecord(dgram, framed)
 			break
 		}
 	}
@@ -200,21 +192,10 @@ func (s *Subscriber) drainLeg() {
 // legOpenCarrier opens the current GOP's carrier and writes its prologue.
 // Open failures feed the same eviction streak as a viewer's carrier opens.
 func (s *Subscriber) legOpenCarrier(carSeen uint64) legResult {
-	st, err := s.sender.OpenCarrierStream()
-	if err != nil {
-		s.noteCarrierOpenFailed()
+	st, ok := s.installCarrier()
+	if !ok {
 		return legFailed
 	}
-	s.noteCarrierOpenSucceeded()
-	s.carMu.Lock()
-	if s.closed.Load() {
-		s.carMu.Unlock()
-		st.CancelWrite()
-		return legFailed
-	}
-	s.carCurrent = st
-	s.carMu.Unlock()
-	s.carrierStreams.Add(1)
 	// No deadline on a leg's records: only a rotation ends a write.
 	_ = st.SetWriteDeadline(time.Time{})
 

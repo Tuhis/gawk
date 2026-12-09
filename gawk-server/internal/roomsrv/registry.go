@@ -61,6 +61,11 @@ const (
 var (
 	// ErrNotFound: unknown room, or (on mint/attach) unknown broadcast.
 	ErrNotFound = errors.New("roomsrv: not found")
+	// ErrMoved is an ErrNotFound for a room this pod homed a moment ago and
+	// handed to another (Rehome). The room did not end: a session that was
+	// already upgraded when it moved is closed so that it reconnects, where
+	// a plain ErrNotFound would tell it the room is gone.
+	ErrMoved = fmt.Errorf("%w: the room moved to another pod", ErrNotFound)
 	// ErrForbidden: wrong attach secret, wrong creator token, wrong
 	// create secret, bad resume proof, or a grant the participant lacks.
 	ErrForbidden = errors.New("roomsrv: forbidden")
@@ -150,8 +155,8 @@ type Options struct {
 	// Obfuscate keys rooms in /statusz and metrics (docs/44 D16). Nil means
 	// the raw code is used — tests only; main always passes the hub's HMAC.
 	Obfuscate func(string) string
-	// PodName / PodAddr identify this pod in room stats and, in cluster
-	// mode, the home lease. Empty in single-pod mode.
+	// PodName names this pod. Nothing in the registry reads it; the cluster
+	// store has its own (roomcluster.Options.PodName).
 	PodName string
 	Log     *slog.Logger
 	// Now and AfterFunc are test seams; zero values mean wall clock.
@@ -254,6 +259,9 @@ type Registry struct {
 
 	mu    sync.Mutex
 	rooms map[string]*room // by normalized code
+	// moved is the rooms this pod re-homed away within MovedHold, by
+	// normalized code, with when each entry stops mattering (missingLocked).
+	moved map[string]time.Time
 	// attached maps a broadcast ID to the room it is attached to (D1).
 	// A party wall is not a room for D1 (docs/76 item 34): its tiles are
 	// in walls instead, so a party broadcast is on its wall and may be in
@@ -261,7 +269,6 @@ type Registry struct {
 	attached map[string]string
 	walls    map[string]string
 	tokens   Tokens
-	enabled  bool
 
 	// epoch is a single pod's voice epoch (D7), chosen at construction;
 	// unused when Options.VoiceEpoch is set.
@@ -310,6 +317,10 @@ func (r *Registry) roomsOfLocked(id string) []*room {
 }
 
 type room struct {
+	// notifyMu orders this room's attachment-list writes to the cluster
+	// seam (notifyAttachments). Lock order: notifyMu, then Registry.mu.
+	notifyMu sync.Mutex
+
 	code          string // normalized (CR name)
 	display       string // as shown
 	name          string // display name
@@ -461,7 +472,6 @@ func NewRegistry(opts Options) *Registry {
 		attached:    make(map[string]string),
 		walls:       make(map[string]string),
 		tokens:      opts.Tokens,
-		enabled:     true,
 		epoch:       randomEpoch(),
 		voiceNonces: make(map[[voice.NonceSize]byte]time.Time),
 		cameraByID:  make(map[string]cameraOwner),
@@ -617,6 +627,7 @@ func (r *Registry) UpsertStatic(def StaticRoom) error {
 	r.applyCamerasLocked(rm, def.Cameras)
 	rm.voiceOnly = def.VoiceOnly && rm.voice != nil
 	r.rooms[norm] = rm
+	delete(r.moved, norm) // here again: no longer "moved" (Rehome)
 	for i := range states {
 		if _, taken := r.slotsLocked(rm)[states[i].id]; taken {
 			continue
@@ -1044,6 +1055,7 @@ func (r *Registry) mintDynamic(ctx context.Context, plan mintPlan) (MintResult, 
 			}
 		}
 		r.rooms[norm] = rm
+		delete(r.moved, norm) // here again: no longer "moved" (Rehome)
 		r.seedAskLocked(rm, AskState{AskToJoin: plan.ask && plan.cameras})
 		voiceChanged, _ := r.applyMumbleLocked(rm, mumble)
 		r.applyCamerasLocked(rm, plan.cameras)
@@ -1146,8 +1158,9 @@ func (r *Registry) Join(code string, hello wire.RoomHello, grants Grants, creato
 	r.mu.Lock()
 	rm, ok := r.rooms[norm]
 	if !ok || rm.ended {
+		err := r.missingLocked(norm)
 		r.mu.Unlock()
-		return nil, ErrNotFound
+		return nil, err
 	}
 	if len(rm.participants) >= r.participantLimit(rm) {
 		r.mu.Unlock()
@@ -1645,11 +1658,15 @@ func (r *Registry) AttachVouched(code, pop, id, label string) error {
 		return fmt.Errorf("%w: broadcast is on another wall", ErrAlreadyAttached)
 	}
 	if existing := rm.find(id); existing != nil {
-		if label != "" && label != existing.label {
+		relabelled := label != "" && label != existing.label
+		if relabelled {
 			existing.label = rm.uniqueLabelLocked(label, existing.id)
 			r.broadcastLocked(rm, wire.RoomEvent{Kind: wire.RoomEventAttachmentUpdated, Attachment: existing.record()}, 0)
 		}
 		r.mu.Unlock()
+		if relabelled {
+			r.notifyAttachments(rm)
+		}
 		return nil
 	}
 	limit := rm.maxBroadcasts
@@ -2032,7 +2049,13 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	for _, a := range rm.attachments {
 		delete(r.slotsLocked(rm), a.id)
 	}
-	r.broadcastLocked(rm, wire.RoomEvent{Kind: wire.RoomEventRoomEnding, Reason: reason}, 0)
+	// A room that is only moving ends for nobody: RoomEnding is what a
+	// client shows as "the room ended" (and all Chrome acts on, since it
+	// never reads the close code), so a re-home sends none and its sessions
+	// just close, which every client answers by reconnecting.
+	if !rm.releasing {
+		r.broadcastLocked(rm, wire.RoomEvent{Kind: wire.RoomEventRoomEnding, Reason: reason}, 0)
+	}
 	r.busRoomClosedLocked(rm, reason)
 	parts := make([]*Participant, 0, len(rm.participants))
 	for _, p := range rm.participants {
@@ -2063,11 +2086,17 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 		r.notifyVoiceChanged()
 	}
 	r.log.Info("room ended", "room_key", r.opts.Obfuscate(norm), "kind", rm.kind, "reason", reason)
+	// Terminal 4007 when the room ended; the non-terminal 4002 when it is
+	// moving, as its voice, peek and knock sessions above already get, so
+	// every session reconnects wherever the room now lives.
+	partCode, partReason := uint32(wire.CloseCodeRoomEnded), "room ended"
+	if rm.releasing {
+		partCode, partReason = wire.CloseCodeServerDraining, "room re-homed"
+	}
 	for _, p := range parts {
 		// Let the writer flush the RoomEnding record, then close: the
-		// close is what the client acts on (4007 is terminal), the event
-		// is what it shows.
-		p.closeAfterDrain(wire.CloseCodeRoomEnded, "room ended")
+		// close is what the client acts on, the event is what it shows.
+		p.closeAfterDrain(partCode, partReason)
 	}
 	if r.opts.OnRoomEnded != nil {
 		r.opts.OnRoomEnded(norm, reason)
@@ -2220,6 +2249,12 @@ func (r *Registry) notifyAttachments(rm *room) {
 	if r.opts.OnAttachmentsChanged == nil {
 		return
 	}
+	// Held across the snapshot AND the write: the write is I/O on the
+	// caller's goroutine, so two changes could otherwise land in the reverse
+	// of the order they were snapshotted in, and the older list would stay
+	// written. Taken before r.mu, never under it.
+	rm.notifyMu.Lock()
+	defer rm.notifyMu.Unlock()
 	r.mu.Lock()
 	if rm.ended {
 		r.mu.Unlock()
@@ -2296,6 +2331,7 @@ func (r *Registry) AdoptDynamic(cr *rooms.Room) bool {
 	r.seedAskLocked(rm, AskStateFromCR(cr))
 	r.applyCamerasLocked(rm, camerasWanted(cr))
 	r.rooms[norm] = rm
+	delete(r.moved, norm) // here again: no longer "moved" (Rehome)
 	// The room arrived here from somewhere else. Say so BEFORE the streams
 	// that came with it: room.home_changed, then a room.attached per stream,
 	// then the rejoining participants — the order is how a consumer tells a
@@ -2501,25 +2537,5 @@ func decodeHex(s string) ([]byte, error) {
 	if len(s) != wire.RoomCreatorTokenSize*2 {
 		return nil, fmt.Errorf("token length %d", len(s))
 	}
-	out := make([]byte, wire.RoomCreatorTokenSize)
-	for i := 0; i < len(out); i++ {
-		hi, lo := unhex(s[2*i]), unhex(s[2*i+1])
-		if hi < 0 || lo < 0 {
-			return nil, errors.New("non-hex token")
-		}
-		out[i] = byte(hi<<4 | lo)
-	}
-	return out, nil
-}
-
-func unhex(c byte) int {
-	switch {
-	case c >= '0' && c <= '9':
-		return int(c - '0')
-	case c >= 'a' && c <= 'f':
-		return int(c-'a') + 10
-	case c >= 'A' && c <= 'F':
-		return int(c-'A') + 10
-	}
-	return -1
+	return hex.DecodeString(s)
 }

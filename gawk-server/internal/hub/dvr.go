@@ -169,6 +169,16 @@ func (r *DVRRing) AppendRecord(rec []byte, at time.Time) {
 	r.wakeLocked()
 }
 
+// Purge drops everything the ring holds and wakes every waiter, so a cursor
+// already in it finds nothing left to replay. Sequence numbers keep counting.
+func (r *DVRRing) Purge() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gops = nil
+	r.bytes = 0
+	r.wakeLocked()
+}
+
 // NewCursor returns a cursor at the newest GOP's keyframe — where a joining
 // subscriber starts, and the same place a resync lands.
 func (r *DVRRing) NewCursor() DVRCursor {
@@ -594,9 +604,7 @@ func (s *Subscriber) dvrSendKeyframe() bool {
 	if !s.dvrPace.allow(len(msg), s.dvrPaceBps()) {
 		return false
 	}
-	if !s.hub.registry.consumeBandwidth(len(msg)) {
-		s.kfDroppedBandwidth.Add(1)
-		s.hub.countBandwidthDropBytes(len(msg))
+	if !s.chargeKeyframe(len(msg)) {
 		s.dvrCursor = s.dvrCursor.AtFirstRecord()
 		s.dvrNoteCursor()
 		return true
@@ -649,26 +657,19 @@ func (s *Subscriber) dvrSendKeyframe() bool {
 // dvrWriteRecord frames and writes one record, opening this GOP's carrier
 // lazily. Returns false when the carrier could not take it.
 func (s *Subscriber) dvrWriteRecord(rec []byte, scratch *[]byte) bool {
-	framed, err := wire.AppendCarrierRecord((*scratch)[:0], rec)
-	if err != nil {
+	needsOpen := s.currentCarrier() == nil
+	framed, n, ok := frameCarrierRecord(rec, scratch, needsOpen)
+	if !ok {
 		s.carrierRecordsDropped.Add(1)
 		s.dvrCursor = s.dvrCursor.Next()
 		return true
-	}
-	*scratch = framed
-	needsOpen := s.currentCarrier() == nil
-	n := len(framed)
-	if needsOpen {
-		n += wire.CarrierPrologueSize
 	}
 	// Catch-up ceiling (see dvrPacer). Checked before the global cap so a
 	// throttled record is a retry rather than a charged drop.
 	if !s.dvrPace.allow(n, s.dvrPaceBps()) {
 		return false
 	}
-	if !s.hub.registry.consumeBandwidth(n) {
-		s.dropped.Add(1)
-		s.hub.countBandwidthDrop(n)
+	if !s.chargeEgress(n) {
 		return false
 	}
 	deadline := time.Now().Add(s.hub.registry.opts.carrierWriteTimeout())
@@ -680,9 +681,7 @@ func (s *Subscriber) dvrWriteRecord(rec []byte, scratch *[]byte) bool {
 		s.dvrFailing = true
 		return false
 	}
-	s.carrierRecords.Add(1)
-	s.egressCarrierBytes.Add(uint64(len(framed)))
-	s.noteCarrierParity(rec, len(framed))
+	s.noteCarrierRecord(rec, framed)
 	s.dvrCursor = s.dvrCursor.Next()
 	s.dvrNoteProgress()
 	s.dvrFailing = false

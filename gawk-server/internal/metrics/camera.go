@@ -1,6 +1,10 @@
 package metrics
 
-import "github.com/prometheus/client_golang/prometheus"
+import (
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
+)
 
 // CameraCollector exports R89's room camera gauges (docs/93 D12) from the
 // rooms stats source. It is registered only with -room-cameras, so a relay
@@ -36,8 +40,12 @@ func (c *CameraCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.rooms, prometheus.GaugeValue, 0)
 		return
 	}
-	ch <- prometheus.MustNewConstMetric(c.rooms, prometheus.GaugeValue, float64(c.src.TotalStats().CameraRooms))
-	for key, row := range c.src.Stats() {
+	c.collect(ch, c.src.Stats(), c.src.TotalStats())
+}
+
+func (c *CameraCollector) collect(ch chan<- prometheus.Metric, stats map[string]roomsrv.RoomStats, tot roomsrv.Totals) {
+	ch <- prometheus.MustNewConstMetric(c.rooms, prometheus.GaugeValue, float64(tot.CameraRooms))
+	for key, row := range stats {
 		if row.Role != "home" || !row.CamerasOn {
 			continue
 		}

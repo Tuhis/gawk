@@ -156,7 +156,7 @@ func (r *Registry) Knock(code, name string, src netip.Addr, conn Conn) (*Knocker
 	defer r.mu.Unlock()
 	rm, ok := r.rooms[norm]
 	if !ok || rm.ended {
-		return nil, ErrNotFound
+		return nil, r.missingLocked(norm)
 	}
 	if err := r.checkKnockLocked(rm, name, src); err != nil {
 		return nil, err

@@ -15,12 +15,14 @@ const (
 	THello   = "hello"
 	TReserve = "reserve"
 	TRelease = "release"
-	TState   = "state"
-	TWall    = "wall"
-	TRefuse  = "refuse"
-	TCSR     = "csr"
-	TStats   = "stats"
-	THealth  = "health"
+	// THeld (2026-12): the PoP's whole reservation set, after every (re)link.
+	THeld   = "held"
+	TState  = "state"
+	TWall   = "wall"
+	TRefuse = "refuse"
+	TCSR    = "csr"
+	TStats  = "stats"
+	THealth = "health"
 	// R77 (docs/78 D2, D7): token requests and the PoP's relay-side view.
 	TTelemetryMint = "telemetryMint"
 	TTelemetryObs  = "telemetryObs"
@@ -97,6 +99,15 @@ type Reserve struct {
 
 // Release gives reserved IDs back.
 type Release struct {
+	IDs []string `json:"ids,omitempty"`
+}
+
+// Held is every broadcast the PoP holds a reservation for, or is waiting on
+// one for, sent once after each (re)link, after that link's Reserve. Home
+// releases the reservations it has for the PoP that are not listed: the
+// ones whose Release was lost while the link was down, and all of a relay
+// that restarted. A home that predates the record ignores it.
+type Held struct {
 	IDs []string `json:"ids,omitempty"`
 }
 
@@ -259,6 +270,7 @@ var factories = map[string]func() any{
 	THello:       func() any { return new(Hello) },
 	TReserve:     func() any { return new(Reserve) },
 	TRelease:     func() any { return new(Release) },
+	THeld:        func() any { return new(Held) },
 	TState:       func() any { return new(State) },
 	TWall:        func() any { return new(Wall) },
 	TRefuse:      func() any { return new(Refuse) },
@@ -290,6 +302,8 @@ func TypeOf(rec any) string {
 		return TReserve
 	case Release, *Release:
 		return TRelease
+	case Held, *Held:
+		return THeld
 	case State, *State:
 		return TState
 	case Wall, *Wall:

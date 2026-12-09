@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/Tuhis/gawk/gawk-server/events"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -707,7 +708,7 @@ func (p *Participant) remove(cmd wire.RoomCommand) {
 	r.removals++
 	// The final record, then 4021 a settle later (closeAfterDrain).
 	r.sendToLocked(rm, target, wire.RoomEvent{Kind: wire.RoomEventRemoved})
-	target.leaveReason = "removed"
+	target.leaveReason = events.ParticipantLeftRemoved
 	voiceCloses := r.closeParticipantVoiceLocked(rm, target.id, wire.CloseCodeVoiceRemoved, voiceReasonRemoved)
 	// Their attachments go with them, with their own reason: a removed
 	// person's screen must not stay on the stage.

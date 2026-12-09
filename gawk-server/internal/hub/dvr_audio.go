@@ -82,6 +82,16 @@ func (r *DVRAudioRing) Append(dgram []byte, at time.Time) {
 	r.wake = make(chan struct{})
 }
 
+// Purge drops every retained packet and wakes every waiter.
+func (r *DVRAudioRing) Purge() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.packets = nil
+	r.bytes = 0
+	close(r.wake)
+	r.wake = make(chan struct{})
+}
+
 // Oldest is a cursor at the ring's tail — where a subscriber resyncs to after
 // falling off, and where a joiner starts (any audio packet is an entry point).
 func (r *DVRAudioRing) Oldest() DVRAudioCursor {
@@ -147,7 +157,7 @@ func (r *DVRAudioRing) Bytes() int {
 // discontinuity the viewer's jitter buffer already handles (gap → conceal,
 // large jump → re-anchor).
 func (s *Subscriber) drainDVRAudio() {
-	defer s.retireAudioCarrier(&s.dvrAudioCar)
+	defer s.dvrAudioCar.retire(s)
 	var scratch []byte
 	for {
 		if s.closed.Load() {
@@ -219,22 +229,20 @@ func (s *Subscriber) sendCachedAudioConfig(scratch *[]byte) {
 
 // writeAudioRecord frames one audio datagram onto the DVR audio carrier,
 // opening it lazily. Framing and stream handling are the shared audio carrier
-// (hub.go); what stays here is what only a DVR subscriber has — the catch-up
+// (carrier.go); what stays here is what only a DVR subscriber has — the catch-up
 // pacer, and the progress note its health check reads.
 func (s *Subscriber) writeAudioRecord(dgram []byte, scratch *[]byte) bool {
-	framed, n, ok := frameAudioRecord(dgram, scratch, s.dvrAudioCar == nil)
+	framed, n, ok := frameCarrierRecord(dgram, scratch, !s.dvrAudioCar.up())
 	if !ok {
 		return true // undeliverable by construction; skip it
 	}
 	if !s.dvrPace.allow(n, s.dvrPaceBps()) {
 		return false
 	}
-	if !s.hub.registry.consumeBandwidth(n) {
-		s.dropped.Add(1)
-		s.hub.countBandwidthDrop(n)
+	if !s.chargeEgress(n) {
 		return false
 	}
-	if !s.emitAudioRecord(&s.dvrAudioCar, framed) {
+	if !s.dvrAudioCar.write(s, framed) {
 		return false
 	}
 	s.dvrNoteProgress()

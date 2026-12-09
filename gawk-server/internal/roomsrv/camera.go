@@ -751,15 +751,6 @@ func (r *Registry) CameraRoomOpen(code string, epoch uint64) bool {
 	return ok && !rm.ended && rm.cam != nil
 }
 
-// HomesRoom reports whether this registry holds the room: the pod that
-// answers CameraViewer and ConsumeCameraTicket itself.
-func (r *Registry) HomesRoom(code string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	rm, ok := r.rooms[code]
-	return ok && !rm.ended
-}
-
 // --- the camera's publisher (D6, §5.2 step 7) -------------------------------
 
 // cameraOwner is whose camera a broadcast is.

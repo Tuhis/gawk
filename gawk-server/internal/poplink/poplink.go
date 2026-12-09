@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
 // ProtoMajor is the link protocol's major version, sent as ?proto= on every
@@ -35,7 +37,7 @@ const (
 
 // CloseCodeLinkEnd closes a link home ends for good (repair, revoked,
 // expired): wire.CloseCodeTerminatedByOperator, always after a Bye.
-const CloseCodeLinkEnd = 4006
+const CloseCodeLinkEnd = wire.CloseCodeTerminatedByOperator
 
 // Origin is the Origin header every PoP dial carries; home honours it only
 // on /pop/* (transport's popOrigin, pinned equal by a test there).

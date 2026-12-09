@@ -86,6 +86,10 @@ type Options struct {
 	RetryMin, RetryMax, TerminalRetry time.Duration
 	// StatsEvery is the Stats record interval (default 10 s).
 	StatsEvery time.Duration
+	// HeldAfterStart is how long after the relay starts its first held
+	// record waits (default 2 min): until then its broadcasters are still
+	// reconnecting, and what it holds is not known yet (uplink.go).
+	HeldAfterStart time.Duration
 	// Hostname names the relay when neither -server-name nor home's
 	// display name does (default os.Hostname).
 	Hostname func() (string, error)
@@ -168,6 +172,9 @@ func New(o Options) *Client {
 	}
 	if o.StatsEvery <= 0 {
 		o.StatsEvery = 10 * time.Second
+	}
+	if o.HeldAfterStart <= 0 {
+		o.HeldAfterStart = 2 * time.Minute
 	}
 	c := &Client{
 		opts:     o,
@@ -679,14 +686,17 @@ func (c *Client) statsLoop(stop <-chan struct{}) {
 func (c *Client) stats() poplink.Stats {
 	hu, hd := c.hostUplink(), c.hostDownlink()
 	up := c.up.stats()
+	live, guests := c.liveBroadcasts()
 	return poplink.Stats{
-		UplinkMbps:    up.Mbps,
-		UplinkStreams: up.Streams,
-		Uplink:        pops.Budget{MaxMbps: hu.Mbps, MaxStreams: hu.Streams},
-		Downlink:      pops.Budget{MaxMbps: hd.Mbps, MaxStreams: hd.Streams},
+		Broadcasts:      live,
+		GuestsConnected: guests,
+		UplinkMbps:      up.Mbps,
+		UplinkStreams:   up.Streams,
+		Uplink:          pops.Budget{MaxMbps: hu.Mbps, MaxStreams: hu.Streams},
+		Downlink:        pops.Budget{MaxMbps: hd.Mbps, MaxStreams: hd.Streams},
 		// The home broadcasts pulled over the downlink now (downlink.go).
 		DownlinkStreams: c.DownlinkUse().Streams,
-		// Health is reported on its own record; nothing to add yet.
+		// Health is reported on its own record.
 	}
 }
 

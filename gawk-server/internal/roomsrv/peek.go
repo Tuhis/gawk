@@ -174,7 +174,7 @@ func (r *Registry) PeekWith(code string, wantAsk bool, conn Conn) (*Peeker, erro
 	defer r.mu.Unlock()
 	rm, ok := r.rooms[norm]
 	if !ok || rm.ended {
-		return nil, ErrNotFound
+		return nil, r.missingLocked(norm)
 	}
 	if len(rm.peekers) >= r.opts.Peeks.MaxPerRoom {
 		return nil, ErrPeekLimit

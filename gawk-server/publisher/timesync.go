@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tuhis/gawk/gawk-server/internal/timesync"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -26,7 +27,7 @@ const (
 	// being dropped.
 	TimeSyncInterval = 2 * time.Second
 	// TimeSyncSampleWindow is the rolling sample count (TS: TIME_SYNC_SAMPLE_WINDOW).
-	TimeSyncSampleWindow = 8
+	TimeSyncSampleWindow = timesync.SampleWindow
 	// ClockMappingInterval is how often the broadcaster re-publishes its
 	// ClockMapping (TS: CLOCK_MAPPING_INTERVAL_MS).
 	ClockMappingInterval = 5 * time.Second
@@ -42,44 +43,27 @@ type TimeSyncStats struct {
 	RttMs float64
 }
 
-type timeSyncSample struct {
-	offsetUs int64
-	rttUs    uint64
-}
-
-// TimeSyncEstimator is the pure half: samples in, best out. Mirrors the TS
-// class of the same name so the two implementations can be compared on
-// identical sample sequences.
+// TimeSyncEstimator is the pure half: samples in, best out
+// (internal/timesync, the module's one copy). Mirrors the TS class of the
+// same name so the two implementations can be compared on identical sample
+// sequences.
 type TimeSyncEstimator struct {
-	samples []timeSyncSample
+	est timesync.Estimator
 }
 
 // Record adds a sample. t0Us is when we sent, serverTimeUs is the relay's
 // clock as echoed, t1Us is when the reply landed.
 func (e *TimeSyncEstimator) Record(t0Us, serverTimeUs, t1Us uint64) {
-	if t1Us < t0Us {
-		return // impossible exchange (bogus/forged echo)
-	}
-	rttUs := t1Us - t0Us
-	offsetUs := int64(serverTimeUs) - int64(t0Us+rttUs/2)
-	e.samples = append(e.samples, timeSyncSample{offsetUs: offsetUs, rttUs: rttUs})
-	if len(e.samples) > TimeSyncSampleWindow {
-		e.samples = e.samples[1:]
-	}
+	e.est.Record(t0Us, serverTimeUs, t1Us)
 }
 
 // Best returns the lowest-RTT sample in the window, and whether there is one.
 func (e *TimeSyncEstimator) Best() (TimeSyncStats, bool) {
-	if len(e.samples) == 0 {
+	offsetUs, rttUs, ok := e.est.Best()
+	if !ok {
 		return TimeSyncStats{}, false
 	}
-	best := e.samples[0]
-	for _, s := range e.samples {
-		if s.rttUs < best.rttUs {
-			best = s
-		}
-	}
-	return TimeSyncStats{OffsetUs: best.offsetUs, RttMs: float64(best.rttUs) / 1000}, true
+	return TimeSyncStats{OffsetUs: offsetUs, RttMs: float64(rttUs) / 1000}, true
 }
 
 // TimeSyncClient owns the estimator and the ping encoding. The caller drives

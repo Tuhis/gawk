@@ -1,6 +1,10 @@
 package metrics
 
-import "github.com/prometheus/client_golang/prometheus"
+import (
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
+)
 
 // AskCollector exports R97's Ask to join series (docs/100 §5.9) from the
 // rooms stats source. Registered only with -room-cameras, since only a room
@@ -46,7 +50,10 @@ func (c *AskCollector) Collect(ch chan<- prometheus.Metric) {
 	if c.src == nil {
 		return
 	}
-	t := c.src.TotalStats()
+	c.collect(ch, c.src.TotalStats())
+}
+
+func (c *AskCollector) collect(ch chan<- prometheus.Metric, t roomsrv.Totals) {
 	ch <- prometheus.MustNewConstMetric(c.rooms, prometheus.GaugeValue, float64(t.AskRooms))
 	ch <- prometheus.MustNewConstMetric(c.waiting, prometheus.GaugeValue, float64(t.Knocks))
 	ch <- prometheus.MustNewConstMetric(c.companions, prometheus.GaugeValue, float64(t.Companions))

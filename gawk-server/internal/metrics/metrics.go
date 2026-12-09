@@ -37,6 +37,374 @@ func NewBaseRegistry(version string) *prometheus.Registry {
 // queries. The broadcast label is the same per-process HMAC obfuscation as
 // /statusz keys; raw IDs are joinable and must never appear here.
 
+// counterSeries is one logical counter: a gawk_broadcast_* family, labelled
+// by broadcast, and its gawk_relay_* twin over the registry's lifetime.
+//
+// The table below is the whole list. A counter used to be a struct field, a
+// newDesc call, an entry in the describe list and one line in each half of
+// Collect; a twin that was forgotten in one of the five was a series that
+// silently did not exist. Now it is one entry here, and its two halves
+// cannot drift apart.
+type counterSeries struct {
+	// name and help are the family's, without the gawk_broadcast_ or
+	// gawk_relay_ prefix.
+	name, help string
+	// label is the family's extra label ("kind", "reason"); "" for none.
+	label string
+	// only limits the per-broadcast series to the hubs it is true for: an
+	// ingress-loss window is published under the family of the leg it
+	// measures and no other. The relay twin is always emitted.
+	only func(*hub.Stats) bool
+	// uplink marks R73's series: described and collected only on a relay
+	// with -uplink-carriers on, so turning it off leaves /metrics as before.
+	uplink  bool
+	samples []sample
+}
+
+// sample is one series of a family: the label's value (when the family has
+// one) and where its number comes from in each snapshot.
+type sample struct {
+	value     string
+	broadcast func(*hub.Stats) uint64
+	relay     func(*hub.TotalStats) uint64
+}
+
+// Loss attribution by leg (R17 W6): an edge hub's ingress window is
+// origin→edge loss; a PoP leg's the venue's uplink (docs/77 D16); any other
+// origin hub's broadcaster→relay loss. Never mixed.
+func onEdgeLeg(s *hub.Stats) bool { return s.Role == "edge" }
+func onPopLeg(s *hub.Stats) bool {
+	return s.Role != "edge" && s.PublisherKind == hub.PublisherKindPopLeg
+}
+func onBroadcasterLeg(s *hub.Stats) bool { return !onEdgeLeg(s) && !onPopLeg(s) }
+
+var counterTable = []counterSeries{
+	{
+		name:  "frames_relayed_total",
+		help:  "Frames relayed; rate() approximates relay-side fps.",
+		label: "kind",
+		samples: []sample{
+			{value: "delta", broadcast: func(s *hub.Stats) uint64 { return s.FramesRelayed - s.KeyframeStreamsIn }, relay: func(t *hub.TotalStats) uint64 { return t.FramesRelayed - t.KeyframeStreamsIn }},
+			{value: "keyframe", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeStreamsIn }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeStreamsIn }},
+		},
+	},
+	{
+		name: "datagrams_relayed_total",
+		help: "Delta datagrams fanned out (before per-subscriber drops).",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.DatagramsRelayed }, relay: func(t *hub.TotalStats) uint64 { return t.DatagramsRelayed }},
+		},
+	},
+	{
+		name:  "datagrams_dropped_total",
+		help:  "Per-subscriber datagram drops: queue_full = slow viewer, carrier_queue_full = R19 resilient viewer whose carrier drain fell behind (holes a reliable stream, viewer freezes to keyframe), bandwidth = configured egress cap.",
+		label: "reason",
+		samples: []sample{
+			{value: "queue_full", broadcast: func(s *hub.Stats) uint64 {
+				return queueFull(s.DatagramsDropped, s.BandwidthDroppedDatagrams, s.CarrierQueueOverflow)
+			}, relay: func(t *hub.TotalStats) uint64 {
+				return queueFull(t.DatagramsDropped, t.BandwidthDroppedDatagrams, t.CarrierQueueOverflow)
+			}},
+			{value: "carrier_queue_full", broadcast: func(s *hub.Stats) uint64 { return s.CarrierQueueOverflow }, relay: func(t *hub.TotalStats) uint64 { return t.CarrierQueueOverflow }},
+			{value: "bandwidth", broadcast: func(s *hub.Stats) uint64 { return s.BandwidthDroppedDatagrams }, relay: func(t *hub.TotalStats) uint64 { return t.BandwidthDroppedDatagrams }},
+		},
+	},
+	{
+		name: "bad_datagrams_total",
+		help: "Malformed publisher datagrams dropped.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.BadDatagrams }, relay: func(t *hub.TotalStats) uint64 { return t.BadDatagrams }},
+		},
+	},
+	{
+		name: "send_errors_total",
+		help: "Datagram write failures to subscribers.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.SendErrors }, relay: func(t *hub.TotalStats) uint64 { return t.SendErrors }},
+		},
+	},
+	{
+		name: "ingress_frames_lost_total",
+		help: "Frames the publisher sent that never reached the relay (broadcaster-to-relay loss; origin hubs only).",
+		only: onBroadcasterLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressFramesLost }, relay: func(t *hub.TotalStats) uint64 { return t.IngressFramesLost }},
+		},
+	},
+	{
+		name: "ingress_chunks_lost_total",
+		help: "Missing chunks of frames that arrived incomplete (partial broadcaster-to-relay loss; origin hubs only).",
+		only: onBroadcasterLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressChunksLost }, relay: func(t *hub.TotalStats) uint64 { return t.IngressChunksLost }},
+		},
+	},
+	{
+		name: "ingress_frames_damaged_total",
+		help: "Frames that reached the relay with at least one chunk missing; with frames_lost, the frames no viewer can decode (docs/75 RU0; origin hubs only).",
+		only: onBroadcasterLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressFramesDamaged }, relay: func(t *hub.TotalStats) uint64 { return t.IngressFramesDamaged }},
+		},
+	},
+	{
+		name: "ingress_frames_expected_total",
+		help: "Frames the ingress window has accounted for (its frameID span): the denominator of the leg-A frame-loss ratio (origin hubs only).",
+		only: onBroadcasterLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressFramesExpected }, relay: func(t *hub.TotalStats) uint64 { return t.IngressFramesExpected }},
+		},
+	},
+	{
+		name: "ingress_chunks_expected_total",
+		help: "Chunks of the frames that reached the relay: the denominator of the leg-A chunk-loss ratio (origin hubs only).",
+		only: onBroadcasterLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressChunksExpected }, relay: func(t *hub.TotalStats) uint64 { return t.IngressChunksExpected }},
+		},
+	},
+	{
+		name: "edge_ingress_frames_lost_total",
+		help: "Frames lost on the origin-to-edge leg (R17; edge hubs only — a separate family from the broadcaster-leg window, never mixed).",
+		only: onEdgeLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressFramesLost }, relay: func(t *hub.TotalStats) uint64 { return t.EdgeIngressFramesLost }},
+		},
+	},
+	{
+		name: "edge_ingress_chunks_lost_total",
+		help: "Chunks lost on the origin-to-edge leg (R17; edge hubs only).",
+		only: onEdgeLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressChunksLost }, relay: func(t *hub.TotalStats) uint64 { return t.EdgeIngressChunksLost }},
+		},
+	},
+	{
+		name: "edge_ingress_frames_damaged_total",
+		help: "Frames that reached the edge with at least one chunk missing (edge hubs only).",
+		only: onEdgeLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressFramesDamaged }, relay: func(t *hub.TotalStats) uint64 { return t.EdgeIngressFramesDamaged }},
+		},
+	},
+	{
+		name: "edge_ingress_frames_expected_total",
+		help: "Frames the edge's ingress window has accounted for (edge hubs only).",
+		only: onEdgeLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressFramesExpected }, relay: func(t *hub.TotalStats) uint64 { return t.EdgeIngressFramesExpected }},
+		},
+	},
+	{
+		name: "edge_ingress_chunks_expected_total",
+		help: "Chunks of the frames that reached the edge (edge hubs only).",
+		only: onEdgeLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressChunksExpected }, relay: func(t *hub.TotalStats) uint64 { return t.EdgeIngressChunksExpected }},
+		},
+	},
+	{
+		name: "pop_leg_ingress_frames_lost_total",
+		help: "Frames lost on a PoP's uplink leg, the venue's internet line to home (docs/77 D16; hubs whose publisher is a PoP leg only — never in the broadcaster-leg family).",
+		only: onPopLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressFramesLost }, relay: func(t *hub.TotalStats) uint64 { return t.PopLegIngressFramesLost }},
+		},
+	},
+	{
+		name: "pop_leg_ingress_chunks_lost_total",
+		help: "Chunks lost on a PoP's uplink leg (docs/77 D16).",
+		only: onPopLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressChunksLost }, relay: func(t *hub.TotalStats) uint64 { return t.PopLegIngressChunksLost }},
+		},
+	},
+	{
+		name: "pop_leg_ingress_frames_damaged_total",
+		help: "Frames that reached home over a PoP's uplink leg with at least one chunk missing (docs/77 D16).",
+		only: onPopLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressFramesDamaged }, relay: func(t *hub.TotalStats) uint64 { return t.PopLegIngressFramesDamaged }},
+		},
+	},
+	{
+		name: "pop_leg_ingress_frames_expected_total",
+		help: "Frames a PoP leg's ingress window has accounted for (docs/77 D16).",
+		only: onPopLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressFramesExpected }, relay: func(t *hub.TotalStats) uint64 { return t.PopLegIngressFramesExpected }},
+		},
+	},
+	{
+		name: "pop_leg_ingress_chunks_expected_total",
+		help: "Chunks of the frames that reached home over a PoP's uplink leg (docs/77 D16).",
+		only: onPopLeg,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.IngressChunksExpected }, relay: func(t *hub.TotalStats) uint64 { return t.PopLegIngressChunksExpected }},
+		},
+	},
+	{
+		name:  "ingress_bytes_total",
+		help:  "Bytes received from the publisher.",
+		label: "kind",
+		samples: []sample{
+			{value: "delta", broadcast: func(s *hub.Stats) uint64 { return s.IngressDatagramBytes }, relay: func(t *hub.TotalStats) uint64 { return t.IngressDatagramBytes }},
+			{value: "keyframe", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeBytesIn }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeBytesIn }},
+		},
+	},
+	{
+		name:  "egress_bytes_total",
+		help:  "Bytes actually delivered to subscribers.",
+		label: "kind",
+		samples: []sample{
+			{value: "delta", broadcast: func(s *hub.Stats) uint64 { return s.EgressDatagramBytes }, relay: func(t *hub.TotalStats) uint64 { return t.EgressDatagramBytes }},
+			{value: "keyframe", broadcast: func(s *hub.Stats) uint64 { return s.EgressKeyframeBytes }, relay: func(t *hub.TotalStats) uint64 { return t.EgressKeyframeBytes }},
+			{value: "carrier", broadcast: func(s *hub.Stats) uint64 { return s.EgressCarrierBytes }, relay: func(t *hub.TotalStats) uint64 { return t.EgressCarrierBytes }},
+		},
+	},
+	{
+		name: "bandwidth_dropped_bytes_total",
+		help: "Bytes dropped by the configured egress bandwidth cap (datagrams and keyframes).",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.BandwidthDroppedBytes }, relay: func(t *hub.TotalStats) uint64 { return t.BandwidthDroppedBytes }},
+		},
+	},
+	{
+		name: "keyframe_streams_in_total",
+		help: "Keyframe streams ingested from the publisher; rate() is the GOP cadence.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.KeyframeStreamsIn }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeStreamsIn }},
+		},
+	},
+	{
+		name: "keyframe_streams_sent_total",
+		help: "Keyframe streams fully delivered to subscribers.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.KeyframeStreamsSent }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeStreamsSent }},
+		},
+	},
+	{
+		name:  "keyframe_streams_dropped_total",
+		help:  "Keyframe streams dropped per subscriber; superseded is benign, slow is a stalling viewer.",
+		label: "reason",
+		samples: []sample{
+			{value: "superseded", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeDrops.Superseded }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeDrops.Superseded }},
+			{value: "slow", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeDrops.Slow }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeDrops.Slow }},
+			{value: "bandwidth", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeDrops.Bandwidth }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeDrops.Bandwidth }},
+			{value: "open_failed", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeDrops.OpenFailed }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeDrops.OpenFailed }},
+		},
+	},
+	{
+		name: "keyframe_streams_oversize_total",
+		help: "Publisher keyframe streams rejected over max-keyframe-bytes.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.KeyframeStreamsOversize }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeStreamsOversize }},
+		},
+	},
+	{
+		name: "carrier_streams_total",
+		help: "R19 reliable carrier streams opened to resilient subscribers (~2/GOP each).",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.CarrierStreams }, relay: func(t *hub.TotalStats) uint64 { return t.CarrierStreams }},
+		},
+	},
+	{
+		name: "carrier_records_total",
+		help: "Delta datagrams delivered as reliable carrier records (R19).",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.CarrierRecords }, relay: func(t *hub.TotalStats) uint64 { return t.CarrierRecords }},
+		},
+	},
+	{
+		name: "carrier_records_dropped_total",
+		help: "Carrier records dropped: dead carrier after a stall/cancel, or stream-open failure (R19). Bandwidth-cap drops count as datagram bandwidth drops instead.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.CarrierRecordsDropped }, relay: func(t *hub.TotalStats) uint64 { return t.CarrierRecordsDropped }},
+		},
+	},
+	{
+		name: "dvr_resyncs_total",
+		help: "R21 DVR subscribers resynced after their cursor fell off the ring's tail — the mode's only frame loss. Rising means stalls are outliving -dvr-window.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.DVRResyncs }, relay: func(t *hub.TotalStats) uint64 { return t.DVRResyncs }},
+		},
+	},
+	{
+		name: "parity_datagrams_total",
+		help: "R29 forward-parity symbols forwarded to subscribers. The relay computes none of these — it forwards a per-subscriber prefix of what the producer emitted.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.ParityDatagramsForwarded }, relay: func(t *hub.TotalStats) uint64 { return t.ParityDatagramsForwarded }},
+		},
+	},
+	{
+		name: "parity_suppressed_total",
+		help: "R29 parity symbols NOT forwarded because the subscriber's level was lower. Rising against parity_datagrams_total is the per-subscriber filter working, not a fault.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.ParitySuppressed }, relay: func(t *hub.TotalStats) uint64 { return t.ParitySuppressed }},
+		},
+	},
+	{
+		name: "egress_parity_bytes_total",
+		help: "Bytes of R29 parity actually written to subscribers. A SLICE of egress_bytes_total{kind=\"delta\"} and, for reliable and DVR viewers (R73 D11), of {kind=\"carrier\"} — not a sibling: adding them double-counts. This is what makes the fleet cost of -parity-default measurable rather than modelled.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.EgressParityBytes }, relay: func(t *hub.TotalStats) uint64 { return t.EgressParityBytes }},
+		},
+	},
+	{
+		name: "stripe_suppressed_datagrams_total",
+		help: "R30 delta datagrams withheld from striped primaries because their legs carry them (docs/35 §7). A leg's non-matching share is routing, not suppression, and is not counted.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.StripeSuppressedDatagrams }, relay: func(t *hub.TotalStats) uint64 { return t.StripeSuppressedDatagrams }},
+		},
+	},
+	{
+		name: "stripe_transitions_total",
+		help: "R30 stripe suppression level flips observed (engage or release; the 1 Hz refresh does not count). Churning against a flat stripe_legs gauge is the flapping signature.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.StripeTransitions }, relay: func(t *hub.TotalStats) uint64 { return t.StripeTransitions }},
+		},
+	},
+	{
+		name: "stripe_legs_reaped_total",
+		help: "R30 stripe-leg sessions the relay ended as orphaned (docs/35 \u00a714): owner-reaped when their primary session closed, or lease-reaped after inbound silence. Zero on a healthy fleet \u2014 rising means viewers are losing primaries without tearing their legs down.",
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.StripeLegsReaped }, relay: func(t *hub.TotalStats) uint64 { return t.StripeLegsReaped }},
+		},
+	},
+	{
+		name:   "uplink_carriers_total",
+		help:   "R73 reliable carrier streams accepted from the publisher (docs/75 D2): one per GOP while the broadcaster's Reliable delivery is engaged, 0 for a datagram broadcaster.",
+		uplink: true,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.UplinkCarriers }, relay: func(t *hub.TotalStats) uint64 { return t.UplinkCarriers }},
+		},
+	},
+	{
+		name:   "uplink_records_total",
+		help:   "Records ingested from R73 uplink carriers, each byte for byte the delta or parity datagram it replaces and counted in the datagram series too.",
+		uplink: true,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.UplinkRecords }, relay: func(t *hub.TotalStats) uint64 { return t.UplinkRecords }},
+		},
+	},
+	{
+		name:   "uplink_records_stale_total",
+		help:   "R73 uplink carrier records dropped because a newer keyframe had already been ingested: viewers jump to that keyframe and would discard them anyway.",
+		uplink: true,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.UplinkRecordsStale }, relay: func(t *hub.TotalStats) uint64 { return t.UplinkRecordsStale }},
+		},
+	},
+	{
+		name:   "uplink_carriers_rejected_total",
+		help:   "R73 uplink carriers refused over the per-publisher limit of two open. Zero from a well-behaved broadcaster.",
+		uplink: true,
+		samples: []sample{
+			{broadcast: func(s *hub.Stats) uint64 { return s.UplinkCarriersRejected }, relay: func(t *hub.TotalStats) uint64 { return t.UplinkCarriersRejected }},
+		},
+	},
+}
+
 // desc pairs a per-broadcast and a totals Desc for one logical counter.
 type desc struct {
 	broadcast *prometheus.Desc
@@ -66,9 +434,6 @@ type RegistryCollector struct {
 	dvrSubscribers      *prometheus.Desc
 	stripeLegs          *prometheus.Desc
 	stripedPrimaries    *prometheus.Desc
-	stripeSuppressed    desc
-	stripeTransitions   desc
-	stripeLegsReaped    desc
 	dvrRingBytes        *prometheus.Desc
 	edgeSessions        *prometheus.Desc
 	viewersGlobal       *prometheus.Desc
@@ -77,55 +442,13 @@ type RegistryCollector struct {
 	cachedKeyframe      *prometheus.Desc
 	info                *prometheus.Desc
 
-	framesRelayed    desc
-	datagramsRelayed desc
-	datagramsDropped desc
-	badDatagrams     desc
-	sendErrors       desc
-	ingressLostF     desc
-	ingressLostC     desc
-	edgeIngressLostF desc
-	edgeIngressLostC desc
-	// Leg-A loss in frames (docs/75 RU0) and the populations its ratios
-	// divide by, per leg.
-	ingressDamagedF      desc
-	ingressExpectedF     desc
-	ingressExpectedC     desc
-	edgeIngressDamagedF  desc
-	edgeIngressExpectedF desc
-	edgeIngressExpectedC desc
-	// docs/77 D16: the PoP uplink leg's (venue→home) windows.
-	popLegIngressLostF     desc
-	popLegIngressLostC     desc
-	popLegIngressDamagedF  desc
-	popLegIngressExpectedF desc
-	popLegIngressExpectedC desc
-	ingressBytes           desc
-	egressBytes            desc
-	bwDroppedBytes         desc
-	kfIn                   desc
-	kfSent                 desc
-	kfDropped              desc
-	kfOversize             desc
-	carrierStreams         desc
-	carrierRecords         desc
-	dvrResyncs             desc
-	carrierDropped         desc
-	parityDatagrams        desc
-	paritySuppressed       desc
-	egressParity           desc
-
-	// R73 uplink carriers. Described and collected only on a relay with
-	// -uplink-carriers on, so turning it off leaves /metrics as before (G6).
-	uplinkCarriers         desc
-	uplinkRecords          desc
-	uplinkRecordsStale     desc
-	uplinkCarriersRejected desc
+	// counters is counterTable's descs, index for index.
+	counters []desc
 }
 
 // NewRegistryCollector builds the collector over a hub registry.
 func NewRegistryCollector(r *hub.Registry) *RegistryCollector {
-	return &RegistryCollector{
+	c := &RegistryCollector{
 		registry: r,
 
 		broadcastsActive: prometheus.NewDesc("gawk_broadcasts_active",
@@ -166,90 +489,16 @@ func NewRegistryCollector(r *hub.Registry) *RegistryCollector {
 		info: prometheus.NewDesc("gawk_broadcast_info",
 			"The broadcast's client and media, always 1, origin hubs only (R59, docs/61 D6): codec and resolution are read from the media; app, os and browser are the publisher's self-description, from a closed vocabulary.",
 			[]string{"broadcast", "codec", "resolution", "app", "os", "browser"}, nil),
-
-		framesRelayed: newDesc("frames_relayed_total",
-			"Frames relayed; rate() approximates relay-side fps.", "kind"),
-		datagramsRelayed: newDesc("datagrams_relayed_total",
-			"Delta datagrams fanned out (before per-subscriber drops)."),
-		datagramsDropped: newDesc("datagrams_dropped_total",
-			"Per-subscriber datagram drops: queue_full = slow viewer, carrier_queue_full = R19 resilient viewer whose carrier drain fell behind (holes a reliable stream, viewer freezes to keyframe), bandwidth = configured egress cap.", "reason"),
-		badDatagrams: newDesc("bad_datagrams_total",
-			"Malformed publisher datagrams dropped."),
-		sendErrors: newDesc("send_errors_total",
-			"Datagram write failures to subscribers."),
-		ingressLostF: newDesc("ingress_frames_lost_total",
-			"Frames the publisher sent that never reached the relay (broadcaster-to-relay loss; origin hubs only)."),
-		ingressLostC: newDesc("ingress_chunks_lost_total",
-			"Missing chunks of frames that arrived incomplete (partial broadcaster-to-relay loss; origin hubs only)."),
-		edgeIngressLostF: newDesc("edge_ingress_frames_lost_total",
-			"Frames lost on the origin-to-edge leg (R17; edge hubs only — a separate family from the broadcaster-leg window, never mixed)."),
-		edgeIngressLostC: newDesc("edge_ingress_chunks_lost_total",
-			"Chunks lost on the origin-to-edge leg (R17; edge hubs only)."),
-		ingressDamagedF: newDesc("ingress_frames_damaged_total",
-			"Frames that reached the relay with at least one chunk missing; with frames_lost, the frames no viewer can decode (docs/75 RU0; origin hubs only)."),
-		ingressExpectedF: newDesc("ingress_frames_expected_total",
-			"Frames the ingress window has accounted for (its frameID span): the denominator of the leg-A frame-loss ratio (origin hubs only)."),
-		ingressExpectedC: newDesc("ingress_chunks_expected_total",
-			"Chunks of the frames that reached the relay: the denominator of the leg-A chunk-loss ratio (origin hubs only)."),
-		edgeIngressDamagedF: newDesc("edge_ingress_frames_damaged_total",
-			"Frames that reached the edge with at least one chunk missing (edge hubs only)."),
-		edgeIngressExpectedF: newDesc("edge_ingress_frames_expected_total",
-			"Frames the edge's ingress window has accounted for (edge hubs only)."),
-		edgeIngressExpectedC: newDesc("edge_ingress_chunks_expected_total",
-			"Chunks of the frames that reached the edge (edge hubs only)."),
-		popLegIngressLostF: newDesc("pop_leg_ingress_frames_lost_total",
-			"Frames lost on a PoP's uplink leg, the venue's internet line to home (docs/77 D16; hubs whose publisher is a PoP leg only — never in the broadcaster-leg family)."),
-		popLegIngressLostC: newDesc("pop_leg_ingress_chunks_lost_total",
-			"Chunks lost on a PoP's uplink leg (docs/77 D16)."),
-		popLegIngressDamagedF: newDesc("pop_leg_ingress_frames_damaged_total",
-			"Frames that reached home over a PoP's uplink leg with at least one chunk missing (docs/77 D16)."),
-		popLegIngressExpectedF: newDesc("pop_leg_ingress_frames_expected_total",
-			"Frames a PoP leg's ingress window has accounted for (docs/77 D16)."),
-		popLegIngressExpectedC: newDesc("pop_leg_ingress_chunks_expected_total",
-			"Chunks of the frames that reached home over a PoP's uplink leg (docs/77 D16)."),
-		ingressBytes: newDesc("ingress_bytes_total",
-			"Bytes received from the publisher.", "kind"),
-		egressBytes: newDesc("egress_bytes_total",
-			"Bytes actually delivered to subscribers.", "kind"),
-		bwDroppedBytes: newDesc("bandwidth_dropped_bytes_total",
-			"Bytes dropped by the configured egress bandwidth cap (datagrams and keyframes)."),
-		kfIn: newDesc("keyframe_streams_in_total",
-			"Keyframe streams ingested from the publisher; rate() is the GOP cadence."),
-		kfSent: newDesc("keyframe_streams_sent_total",
-			"Keyframe streams fully delivered to subscribers."),
-		kfDropped: newDesc("keyframe_streams_dropped_total",
-			"Keyframe streams dropped per subscriber; superseded is benign, slow is a stalling viewer.", "reason"),
-		kfOversize: newDesc("keyframe_streams_oversize_total",
-			"Publisher keyframe streams rejected over max-keyframe-bytes."),
-		carrierStreams: newDesc("carrier_streams_total",
-			"R19 reliable carrier streams opened to resilient subscribers (~2/GOP each)."),
-		carrierRecords: newDesc("carrier_records_total",
-			"Delta datagrams delivered as reliable carrier records (R19)."),
-		dvrResyncs: newDesc("dvr_resyncs_total",
-			"R21 DVR subscribers resynced after their cursor fell off the ring's tail — the mode's only frame loss. Rising means stalls are outliving -dvr-window."),
-		carrierDropped: newDesc("carrier_records_dropped_total",
-			"Carrier records dropped: dead carrier after a stall/cancel, or stream-open failure (R19). Bandwidth-cap drops count as datagram bandwidth drops instead."),
-		parityDatagrams: newDesc("parity_datagrams_total",
-			"R29 forward-parity symbols forwarded to subscribers. The relay computes none of these — it forwards a per-subscriber prefix of what the producer emitted."),
-		paritySuppressed: newDesc("parity_suppressed_total",
-			"R29 parity symbols NOT forwarded because the subscriber's level was lower. Rising against parity_datagrams_total is the per-subscriber filter working, not a fault."),
-		egressParity: newDesc("egress_parity_bytes_total",
-			"Bytes of R29 parity actually written to subscribers. A SLICE of egress_bytes_total{kind=\"delta\"} and, for reliable and DVR viewers (R73 D11), of {kind=\"carrier\"} — not a sibling: adding them double-counts. This is what makes the fleet cost of -parity-default measurable rather than modelled."),
-		stripeSuppressed: newDesc("stripe_suppressed_datagrams_total",
-			"R30 delta datagrams withheld from striped primaries because their legs carry them (docs/35 §7). A leg's non-matching share is routing, not suppression, and is not counted."),
-		stripeTransitions: newDesc("stripe_transitions_total",
-			"R30 stripe suppression level flips observed (engage or release; the 1 Hz refresh does not count). Churning against a flat stripe_legs gauge is the flapping signature."),
-		uplinkCarriers: newDesc("uplink_carriers_total",
-			"R73 reliable carrier streams accepted from the publisher (docs/75 D2): one per GOP while the broadcaster's Reliable delivery is engaged, 0 for a datagram broadcaster."),
-		uplinkRecords: newDesc("uplink_records_total",
-			"Records ingested from R73 uplink carriers, each byte for byte the delta or parity datagram it replaces and counted in the datagram series too."),
-		uplinkRecordsStale: newDesc("uplink_records_stale_total",
-			"R73 uplink carrier records dropped because a newer keyframe had already been ingested: viewers jump to that keyframe and would discard them anyway."),
-		uplinkCarriersRejected: newDesc("uplink_carriers_rejected_total",
-			"R73 uplink carriers refused over the per-publisher limit of two open. Zero from a well-behaved broadcaster."),
-		stripeLegsReaped: newDesc("stripe_legs_reaped_total",
-			"R30 stripe-leg sessions the relay ended as orphaned (docs/35 \u00a714): owner-reaped when their primary session closed, or lease-reaped after inbound silence. Zero on a healthy fleet \u2014 rising means viewers are losing primaries without tearing their legs down."),
 	}
+	c.counters = make([]desc, len(counterTable))
+	for i, cs := range counterTable {
+		if cs.label != "" {
+			c.counters[i] = newDesc(cs.name, cs.help, cs.label)
+		} else {
+			c.counters[i] = newDesc(cs.name, cs.help)
+		}
+	}
+	return c
 }
 
 // Describe implements prometheus.Collector.
@@ -270,34 +519,13 @@ func (c *RegistryCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.kind
 	ch <- c.cachedKeyframe
 	ch <- c.info
-	for _, d := range c.counterDescs() {
-		ch <- d.broadcast
-		ch <- d.relay
-	}
-	if c.registry.UplinkCarriersEnabled() {
-		for _, d := range c.uplinkDescs() {
-			ch <- d.broadcast
-			ch <- d.relay
+	uplink := c.registry.UplinkCarriersEnabled()
+	for i, cs := range counterTable {
+		if cs.uplink && !uplink {
+			continue
 		}
-	}
-}
-
-func (c *RegistryCollector) uplinkDescs() []desc {
-	return []desc{c.uplinkCarriers, c.uplinkRecords, c.uplinkRecordsStale, c.uplinkCarriersRejected}
-}
-
-func (c *RegistryCollector) counterDescs() []desc {
-	return []desc{
-		c.framesRelayed, c.datagramsRelayed, c.datagramsDropped, c.badDatagrams,
-		c.sendErrors, c.ingressLostF, c.ingressLostC, c.edgeIngressLostF,
-		c.edgeIngressLostC, c.ingressDamagedF, c.ingressExpectedF, c.ingressExpectedC,
-		c.edgeIngressDamagedF, c.edgeIngressExpectedF, c.edgeIngressExpectedC,
-		c.popLegIngressLostF, c.popLegIngressLostC, c.popLegIngressDamagedF,
-		c.popLegIngressExpectedF, c.popLegIngressExpectedC, c.ingressBytes,
-		c.egressBytes, c.bwDroppedBytes, c.kfIn, c.kfSent, c.kfDropped, c.kfOversize,
-		c.carrierStreams, c.carrierRecords, c.carrierDropped, c.dvrResyncs,
-		c.parityDatagrams, c.paritySuppressed, c.egressParity,
-		c.stripeSuppressed, c.stripeTransitions, c.stripeLegsReaped,
+		ch <- c.counters[i].broadcast
+		ch <- c.counters[i].relay
 	}
 }
 
@@ -358,127 +586,39 @@ func (c *RegistryCollector) Collect(ch chan<- prometheus.Metric) {
 			gauge(c.kind, 1, id, s.Kind)
 		}
 		gauge(c.cachedKeyframe, float64(s.CachedKeyframeBytes), id)
-
-		counter(c.framesRelayed.broadcast, s.FramesRelayed-s.KeyframeStreamsIn, id, "delta")
-		counter(c.framesRelayed.broadcast, s.KeyframeStreamsIn, id, "keyframe")
-		counter(c.datagramsRelayed.broadcast, s.DatagramsRelayed, id)
-		counter(c.datagramsDropped.broadcast, queueFull(s.DatagramsDropped, s.BandwidthDroppedDatagrams, s.CarrierQueueOverflow), id, "queue_full")
-		counter(c.datagramsDropped.broadcast, s.CarrierQueueOverflow, id, "carrier_queue_full")
-		counter(c.datagramsDropped.broadcast, s.BandwidthDroppedDatagrams, id, "bandwidth")
-		counter(c.badDatagrams.broadcast, s.BadDatagrams, id)
-		counter(c.sendErrors.broadcast, s.SendErrors, id)
-		// Loss attribution by leg (R17 W6): an edge hub's ingress window is
-		// origin→edge loss; a PoP leg's the venue's uplink (docs/77 D16); any
-		// other origin hub's broadcaster→relay loss.
-		switch {
-		case s.Role == "edge":
-			counter(c.edgeIngressLostF.broadcast, s.IngressFramesLost, id)
-			counter(c.edgeIngressLostC.broadcast, s.IngressChunksLost, id)
-			counter(c.edgeIngressDamagedF.broadcast, s.IngressFramesDamaged, id)
-			counter(c.edgeIngressExpectedF.broadcast, s.IngressFramesExpected, id)
-			counter(c.edgeIngressExpectedC.broadcast, s.IngressChunksExpected, id)
-		case s.PublisherKind == hub.PublisherKindPopLeg:
-			counter(c.popLegIngressLostF.broadcast, s.IngressFramesLost, id)
-			counter(c.popLegIngressLostC.broadcast, s.IngressChunksLost, id)
-			counter(c.popLegIngressDamagedF.broadcast, s.IngressFramesDamaged, id)
-			counter(c.popLegIngressExpectedF.broadcast, s.IngressFramesExpected, id)
-			counter(c.popLegIngressExpectedC.broadcast, s.IngressChunksExpected, id)
-		default:
-			counter(c.ingressLostF.broadcast, s.IngressFramesLost, id)
-			counter(c.ingressLostC.broadcast, s.IngressChunksLost, id)
-			counter(c.ingressDamagedF.broadcast, s.IngressFramesDamaged, id)
-			counter(c.ingressExpectedF.broadcast, s.IngressFramesExpected, id)
-			counter(c.ingressExpectedC.broadcast, s.IngressChunksExpected, id)
-		}
-		counter(c.ingressBytes.broadcast, s.IngressDatagramBytes, id, "delta")
-		counter(c.ingressBytes.broadcast, s.KeyframeBytesIn, id, "keyframe")
-		counter(c.egressBytes.broadcast, s.EgressDatagramBytes, id, "delta")
-		counter(c.egressBytes.broadcast, s.EgressKeyframeBytes, id, "keyframe")
-		counter(c.egressBytes.broadcast, s.EgressCarrierBytes, id, "carrier")
-		counter(c.bwDroppedBytes.broadcast, s.BandwidthDroppedBytes, id)
-		counter(c.kfIn.broadcast, s.KeyframeStreamsIn, id)
-		counter(c.kfSent.broadcast, s.KeyframeStreamsSent, id)
-		counter(c.kfDropped.broadcast, s.KeyframeDrops.Superseded, id, "superseded")
-		counter(c.kfDropped.broadcast, s.KeyframeDrops.Slow, id, "slow")
-		counter(c.kfDropped.broadcast, s.KeyframeDrops.Bandwidth, id, "bandwidth")
-		counter(c.kfDropped.broadcast, s.KeyframeDrops.OpenFailed, id, "open_failed")
-		counter(c.kfOversize.broadcast, s.KeyframeStreamsOversize, id)
-		counter(c.carrierStreams.broadcast, s.CarrierStreams, id)
-		counter(c.carrierRecords.broadcast, s.CarrierRecords, id)
-		counter(c.carrierDropped.broadcast, s.CarrierRecordsDropped, id)
-		counter(c.parityDatagrams.broadcast, s.ParityDatagramsForwarded, id)
-		counter(c.paritySuppressed.broadcast, s.ParitySuppressed, id)
-		counter(c.egressParity.broadcast, s.EgressParityBytes, id)
-		counter(c.stripeSuppressed.broadcast, s.StripeSuppressedDatagrams, id)
-		counter(c.stripeTransitions.broadcast, s.StripeTransitions, id)
-		counter(c.stripeLegsReaped.broadcast, s.StripeLegsReaped, id)
 		gauge(c.stripeLegs, float64(s.StripeLegs), id)
 		gauge(c.stripedPrimaries, float64(s.StripedPrimaries), id)
-		counter(c.dvrResyncs.broadcast, s.DVRResyncs, id)
 		// The ring's live cost, against which -dvr-max-bytes is set. A gauge,
 		// not a counter: what matters is what it holds now.
 		gauge(c.dvrSubscribers, float64(s.DVRSubscribers), id)
 		gauge(c.dvrRingBytes, float64(s.DVRRingBytes), id)
-		if uplink {
-			counter(c.uplinkCarriers.broadcast, s.UplinkCarriers, id)
-			counter(c.uplinkRecords.broadcast, s.UplinkRecords, id)
-			counter(c.uplinkRecordsStale.broadcast, s.UplinkRecordsStale, id)
-			counter(c.uplinkCarriersRejected.broadcast, s.UplinkCarriersRejected, id)
+
+		for i, cs := range counterTable {
+			if cs.uplink && !uplink || cs.only != nil && !cs.only(&s) {
+				continue
+			}
+			for _, sm := range cs.samples {
+				if cs.label != "" {
+					counter(c.counters[i].broadcast, sm.broadcast(&s), id, sm.value)
+				} else {
+					counter(c.counters[i].broadcast, sm.broadcast(&s), id)
+				}
+			}
 		}
 	}
 
 	t := snap.Totals
-	counter(c.framesRelayed.relay, t.FramesRelayed-t.KeyframeStreamsIn, "delta")
-	counter(c.framesRelayed.relay, t.KeyframeStreamsIn, "keyframe")
-	counter(c.datagramsRelayed.relay, t.DatagramsRelayed)
-	counter(c.datagramsDropped.relay, queueFull(t.DatagramsDropped, t.BandwidthDroppedDatagrams, t.CarrierQueueOverflow), "queue_full")
-	counter(c.datagramsDropped.relay, t.CarrierQueueOverflow, "carrier_queue_full")
-	counter(c.datagramsDropped.relay, t.BandwidthDroppedDatagrams, "bandwidth")
-	counter(c.badDatagrams.relay, t.BadDatagrams)
-	counter(c.sendErrors.relay, t.SendErrors)
-	counter(c.ingressLostF.relay, t.IngressFramesLost)
-	counter(c.ingressLostC.relay, t.IngressChunksLost)
-	counter(c.edgeIngressLostF.relay, t.EdgeIngressFramesLost)
-	counter(c.edgeIngressLostC.relay, t.EdgeIngressChunksLost)
-	counter(c.ingressDamagedF.relay, t.IngressFramesDamaged)
-	counter(c.ingressExpectedF.relay, t.IngressFramesExpected)
-	counter(c.ingressExpectedC.relay, t.IngressChunksExpected)
-	counter(c.edgeIngressDamagedF.relay, t.EdgeIngressFramesDamaged)
-	counter(c.edgeIngressExpectedF.relay, t.EdgeIngressFramesExpected)
-	counter(c.edgeIngressExpectedC.relay, t.EdgeIngressChunksExpected)
-	counter(c.popLegIngressLostF.relay, t.PopLegIngressFramesLost)
-	counter(c.popLegIngressLostC.relay, t.PopLegIngressChunksLost)
-	counter(c.popLegIngressDamagedF.relay, t.PopLegIngressFramesDamaged)
-	counter(c.popLegIngressExpectedF.relay, t.PopLegIngressFramesExpected)
-	counter(c.popLegIngressExpectedC.relay, t.PopLegIngressChunksExpected)
-	counter(c.ingressBytes.relay, t.IngressDatagramBytes, "delta")
-	counter(c.ingressBytes.relay, t.KeyframeBytesIn, "keyframe")
-	counter(c.egressBytes.relay, t.EgressDatagramBytes, "delta")
-	counter(c.egressBytes.relay, t.EgressKeyframeBytes, "keyframe")
-	counter(c.egressBytes.relay, t.EgressCarrierBytes, "carrier")
-	counter(c.bwDroppedBytes.relay, t.BandwidthDroppedBytes)
-	counter(c.kfIn.relay, t.KeyframeStreamsIn)
-	counter(c.kfSent.relay, t.KeyframeStreamsSent)
-	counter(c.kfDropped.relay, t.KeyframeDrops.Superseded, "superseded")
-	counter(c.kfDropped.relay, t.KeyframeDrops.Slow, "slow")
-	counter(c.kfDropped.relay, t.KeyframeDrops.Bandwidth, "bandwidth")
-	counter(c.kfDropped.relay, t.KeyframeDrops.OpenFailed, "open_failed")
-	counter(c.kfOversize.relay, t.KeyframeStreamsOversize)
-	counter(c.carrierStreams.relay, t.CarrierStreams)
-	counter(c.carrierRecords.relay, t.CarrierRecords)
-	counter(c.carrierDropped.relay, t.CarrierRecordsDropped)
-	counter(c.dvrResyncs.relay, t.DVRResyncs)
-	counter(c.parityDatagrams.relay, t.ParityDatagramsForwarded)
-	counter(c.paritySuppressed.relay, t.ParitySuppressed)
-	counter(c.egressParity.relay, t.EgressParityBytes)
-	counter(c.stripeSuppressed.relay, t.StripeSuppressedDatagrams)
-	counter(c.stripeTransitions.relay, t.StripeTransitions)
-	counter(c.stripeLegsReaped.relay, t.StripeLegsReaped)
-	if uplink {
-		counter(c.uplinkCarriers.relay, t.UplinkCarriers)
-		counter(c.uplinkRecords.relay, t.UplinkRecords)
-		counter(c.uplinkRecordsStale.relay, t.UplinkRecordsStale)
-		counter(c.uplinkCarriersRejected.relay, t.UplinkCarriersRejected)
+	for i, cs := range counterTable {
+		if cs.uplink && !uplink {
+			continue
+		}
+		for _, sm := range cs.samples {
+			if cs.label != "" {
+				counter(c.counters[i].relay, sm.relay(&t), sm.value)
+			} else {
+				counter(c.counters[i].relay, sm.relay(&t))
+			}
+		}
 	}
 }
 

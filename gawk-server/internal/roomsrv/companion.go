@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -286,15 +287,7 @@ func hexBytes(s string, max int) ([]byte, error) {
 	if len(s) == 0 || len(s) > 2*max || len(s)%2 != 0 {
 		return nil, errors.New("bad hex length")
 	}
-	out := make([]byte, len(s)/2)
-	for i := range out {
-		hi, lo := unhex(s[2*i]), unhex(s[2*i+1])
-		if hi < 0 || lo < 0 {
-			return nil, errors.New("bad hex")
-		}
-		out[i] = byte(hi<<4 | lo)
-	}
-	return out, nil
+	return hex.DecodeString(s)
 }
 
 // --- the companion session ---------------------------------------------------
@@ -321,7 +314,7 @@ func (r *Registry) JoinCompanion(code string, grants Grants, conn Conn) (*Partic
 	defer r.mu.Unlock()
 	rm, ok := r.rooms[norm]
 	if !ok || rm.ended {
-		return nil, ErrNotFound
+		return nil, r.missingLocked(norm)
 	}
 	key := r.shareKeyLocked()
 	if key == nil {
@@ -361,7 +354,9 @@ func (r *Registry) JoinCompanion(code string, grants Grants, conn Conn) (*Partic
 	}
 	if prev := b.session; prev != nil {
 		// A reconnect replaces a session that has not noticed it is gone.
-		prev.share = nil
+		// It keeps its binding, so until its stream closes it is still held
+		// to a companion's three commands; its Leave touches nothing, since
+		// the binding's session is no longer it (companionLeaveLocked).
 		go prev.conn.Close(wire.CloseCodeServerDraining, "companion reconnected")
 		go prev.Leave()
 	}
@@ -450,6 +445,14 @@ func (p *Participant) claimShare(cmd wire.RoomCommand) {
 	}
 	// Not here yet: after a re-homing the companion may reconnect after
 	// its owner. The claim waits for it for the grace.
+	// One claim waits per participant (a person has one desktop app, D21)
+	// and none past its grace, so the keys a session sends cannot grow this.
+	now := r.opts.Now()
+	for k, w := range rm.claims {
+		if w.pid == p.id || !now.Before(w.until) || rm.participants[w.pid] == nil {
+			delete(rm.claims, k)
+		}
+	}
 	if rm.claims == nil {
 		rm.claims = make(map[[wire.ShareClaimKeySize]byte]claimWait)
 	}
@@ -548,15 +551,22 @@ func (r *Registry) endCompanionsOfLocked(rm *room, pid uint16, reason uint8) boo
 }
 
 // endCompanionsLocked closes every companion with the room (EndRoom): they
-// were sent the RoomEnding like everyone.
+// were sent the RoomEnding like everyone, and get the terminal 4007. A room
+// that is only moving closes them with the non-terminal 4002 like its other
+// sessions, so the desktop app reconnects on its companion key and waits at
+// the new home for its owner's claim (docs/100 AJ10).
 func (r *Registry) endCompanionsLocked(rm *room) []func() {
+	code, reason := uint32(wire.CloseCodeRoomEnded), "room ended"
+	if rm.releasing {
+		code, reason = wire.CloseCodeServerDraining, "room re-homed"
+	}
 	var out []func()
 	for _, b := range rm.shares {
 		if b.grace != nil {
 			b.grace.Stop()
 		}
 		if s := b.session; s != nil {
-			out = append(out, func() { s.closeAfterDrain(wire.CloseCodeRoomEnded, "room ended") })
+			out = append(out, func() { s.closeAfterDrain(code, reason) })
 		}
 	}
 	rm.shares = nil
