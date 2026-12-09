@@ -810,7 +810,7 @@ async fn run<C, F>(
                             listener.on_identity(c, t);
                         }
                         listener.on_status(BroadcastStatus::Live {
-                            join_link: gawk_engine::join_link(gawk_engine::defaults::APP_URL, &broadcast_id),
+                            join_link: gawk_engine::join_link(gawk_engine::defaults::APP_URL, &broadcast_id, &relay_raw),
                             code: broadcast_id,
                         });
                     }
@@ -860,7 +860,7 @@ async fn run<C, F>(
                         }
                         if !code.is_empty() {
                             listener.on_status(BroadcastStatus::Live {
-                                join_link: gawk_engine::join_link(gawk_engine::defaults::APP_URL, &code),
+                                join_link: gawk_engine::join_link(gawk_engine::defaults::APP_URL, &code, &relay_raw),
                                 code: code.clone(),
                             });
                         }
@@ -2021,7 +2021,10 @@ mod live_tests {
             statuses(&heard),
             [BroadcastStatus::Live {
                 code: CODE.into(),
-                join_link: format!("https://gawk.ioio.fi/#/view/{CODE}"),
+                // The test relay isn't the default fleet, so the link names it.
+                join_link: format!(
+                    "https://gawk.ioio.fi/#/view/{CODE}?relay=https%3A%2F%2F127.0.0.1%3A9"
+                ),
             }],
             "the badge stays LIVE: no Resuming, the same code"
         );

@@ -851,7 +851,12 @@ pub fn run(
             ui.set_code(cfg.last_broadcast_id.clone().into());
             ui.set_code_chars(code_chars(&cfg.last_broadcast_id));
             ui.set_join_link(
-                gawk_engine::join_link(&cfg.resolve_app_url(), &cfg.last_broadcast_id).into(),
+                gawk_engine::join_link(
+                    &cfg.resolve_app_url(),
+                    &cfg.last_broadcast_id,
+                    &cfg.resolve_relay_url(),
+                )
+                .into(),
             );
             ui.set_crash_resume(true);
             ui.set_paused(true);
@@ -1527,11 +1532,13 @@ struct RosterView {
 /// Builds the roster: streams first (ours, then live, then away), then a
 /// line naming who is only watching. `our_id` is this broadcast's code;
 /// `creator` lets the rows offer Remove; `we_paused` names our own away row
-/// for what it is (docs/64 D9: a pause keeps the room).
+/// for what it is (docs/64 D9: a pause keeps the room). `relay` is the
+/// room's server, which the watch links name off the default fleet.
 fn roster_view(
     s: &RoomSummary,
     our_id: &str,
     app_url: &str,
+    relay: &str,
     creator: bool,
     we_paused: bool,
 ) -> RosterView {
@@ -1584,7 +1591,7 @@ fn roster_view(
                 watch_link: if ours {
                     SharedString::new()
                 } else {
-                    gawk_engine::join_link(app_url, &a.broadcast_id).into()
+                    gawk_engine::join_link(app_url, &a.broadcast_id, relay).into()
                 },
                 removable: creator && !ours,
             }
@@ -2894,6 +2901,7 @@ fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
                     &sh.cfg.resolve_app_url(),
                     &code,
                     None,
+                    &sh.cfg.resolve_relay_url(),
                 ));
             }
         });
@@ -4134,7 +4142,13 @@ fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, ev: EngineEv
                 sh.cfg.last_resume_token = token;
             }
             save_config(&mut sh);
-            let link = gawk_engine::join_link(&sh.cfg.resolve_app_url(), &broadcast_id);
+            // The selected server, also while on a party's local relay:
+            // the PoP's guests are offered it from there (docs/76).
+            let link = gawk_engine::join_link(
+                &sh.cfg.resolve_app_url(),
+                &broadcast_id,
+                &sh.cfg.resolve_relay_url(),
+            );
             drop(sh);
             ui.set_code(broadcast_id.clone().into());
             ui.set_code_chars(code_chars(&broadcast_id));
@@ -4260,7 +4274,8 @@ fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, ev: EngineEv
             let mut sh = shell.borrow_mut();
             let attached = s.has(&sh.broadcast_id);
             let app_url = sh.cfg.resolve_app_url();
-            let link = gawk_engine::room_link(&app_url, &s.code, sh.room_grant.as_ref());
+            let relay = sh.cfg.resolve_relay_url();
+            let link = gawk_engine::room_link(&app_url, &s.code, sh.room_grant.as_ref(), &relay);
             // Never the code: the HMAC'd key is the log handle.
             log::info!(
                 "room state: key {} · {} broadcasts · {} participants · attached {attached}",
@@ -4279,7 +4294,7 @@ fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, ev: EngineEv
                 refresh_ready(ui, &sh.cfg, sh.pending_create);
             }
             let paused = sh.state == UiState::Paused;
-            let roster = roster_view(&s, &sh.broadcast_id, &app_url, s.creator, paused);
+            let roster = roster_view(&s, &sh.broadcast_id, &app_url, &relay, s.creator, paused);
             ui.set_room_active(true);
             ui.set_room_attached(attached);
             ui.set_room_code(s.code.clone().into());
@@ -4305,8 +4320,12 @@ fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, ev: EngineEv
         } => {
             let mut sh = shell.borrow_mut();
             sh.room_grant = Some(RoomGrant::Creator(creator_token_hex));
-            let link =
-                gawk_engine::room_link(&sh.cfg.resolve_app_url(), &code, sh.room_grant.as_ref());
+            let link = gawk_engine::room_link(
+                &sh.cfg.resolve_app_url(),
+                &code,
+                sh.room_grant.as_ref(),
+                &sh.cfg.resolve_relay_url(),
+            );
             drop(sh);
             log::info!("room minted");
             ui.set_room_code(code.into());
@@ -6396,7 +6415,7 @@ mod tests {
     #[test]
     fn your_own_line_explains_a_guest_name_and_a_taken_one() {
         let mut s = room_with_people();
-        let rows = roster_view(&s, "K7XQ2M", "x", false, false).rows;
+        let rows = roster_view(&s, "K7XQ2M", "x", "", false, false).rows;
         let (you, note) = own_line(&s, &rows, "tuhis");
         assert_eq!(
             (you.name.as_str(), you.detail.as_str(), note.as_str()),
@@ -8691,7 +8710,7 @@ mod tests {
     #[test]
     fn the_roster_lists_ours_then_live_then_away_and_names_the_watchers() {
         let s = room_with_people();
-        let v = roster_view(&s, "K7XQ2M", "https://gawk.ioio.fi", false, false);
+        let v = roster_view(&s, "K7XQ2M", "https://gawk.ioio.fi", "", false, false);
         let names: Vec<&str> = v.rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["tuhis", "mika", "sanna"]);
         assert!(v.rows[0].you && v.rows[0].watch_link.is_empty());
@@ -8707,10 +8726,29 @@ mod tests {
         assert_eq!(initials, ["J", "E", "K", "+1"]);
     }
 
+    // A room on a server other than the default fleet: the watch links
+    // name it, or a friend's browser would look the code up on gawk.ioio.fi.
+    #[test]
+    fn watch_links_name_a_server_other_than_the_default() {
+        let s = room_with_people();
+        let v = roster_view(
+            &s,
+            "K7XQ2M",
+            "https://gawk.ioio.fi",
+            "https://relay.example.com:4433",
+            false,
+            false,
+        );
+        assert_eq!(
+            v.rows[1].watch_link,
+            "https://gawk.ioio.fi/#/view/MIKA01?relay=https%3A%2F%2Frelay.example.com%3A4433"
+        );
+    }
+
     #[test]
     fn the_creator_may_remove_every_stream_but_its_own() {
         let s = room_with_people();
-        let v = roster_view(&s, "K7XQ2M", "https://gawk.ioio.fi", true, false);
+        let v = roster_view(&s, "K7XQ2M", "https://gawk.ioio.fi", "", true, false);
         let removable: Vec<bool> = v.rows.iter().map(|r| r.removable).collect();
         assert_eq!(removable, [false, true, true]);
     }
@@ -8726,10 +8764,10 @@ mod tests {
             .find(|a| a.broadcast_id == "K7XQ2M")
             .unwrap();
         ours.live = false;
-        let v = roster_view(&s, "K7XQ2M", "x", false, true);
+        let v = roster_view(&s, "K7XQ2M", "x", "", false, true);
         let row = v.rows.iter().find(|r| r.you).unwrap();
         assert_eq!(row.detail, "Paused");
-        let v = roster_view(&s, "K7XQ2M", "x", false, false);
+        let v = roster_view(&s, "K7XQ2M", "x", "", false, false);
         let row = v.rows.iter().find(|r| r.you).unwrap();
         assert_eq!(row.detail, "Away", "a network loss is not a pause");
     }
@@ -8760,11 +8798,11 @@ mod tests {
         let mut s = room_with_people();
         s.people.retain(|p| p.streaming || p.nickname == "jussi");
         assert_eq!(
-            roster_view(&s, "K7XQ2M", "x", false, false).watchers,
+            roster_view(&s, "K7XQ2M", "x", "", false, false).watchers,
             "jussi is watching"
         );
         s.people.retain(|p| p.streaming);
-        let v = roster_view(&s, "K7XQ2M", "x", false, false);
+        let v = roster_view(&s, "K7XQ2M", "x", "", false, false);
         assert_eq!((v.watchers.as_str(), v.watching), ("", 0));
     }
 

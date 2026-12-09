@@ -107,7 +107,7 @@ struct LiveView: View {
     /// "Your code", the boxes, the link, Copy link and Share (D11).
     @ViewBuilder private var code: some View {
         if let code = session.liveCode, session.liveSince != nil {
-            let link = watchLink(broadcastId: code)
+            let link = watchLink(broadcastId: code, relay: settings.relayURL)
             VStack(alignment: .leading, spacing: 14) {
                 SectionHeader("Your code")
                 Button {

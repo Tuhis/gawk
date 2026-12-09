@@ -462,7 +462,7 @@ struct RoomPlayerScreen: View {
                     if others.isEmpty {
                         // Centred in the space above your circle and the bar.
                         InviteCard(
-                            link: roomLink(code: room.code, grant: nil), wide: sizeClass == .regular,
+                            link: roomLink(code: room.code, grant: nil, relay: joinRelay), wide: sizeClass == .regular,
                             askLine: CallCopy.inviteAskLine(requested: model.askRequested, room: room))
                             .padding(.top, topInset)
                             .padding(.bottom, clearance + CallMetrics.selfBubble + 24)
@@ -650,7 +650,7 @@ struct RoomPlayerScreen: View {
             }
         } topTrailing: {
             if let room = model.room {
-                CodePill(code: room.code, link: roomLink(code: room.code, grant: nil), onCopy: controls.touch)
+                CodePill(code: room.code, link: roomLink(code: room.code, grant: nil, relay: joinRelay), onCopy: controls.touch)
                     .accessibilityLabel("Copy room link")
                 // D16: who waits shows on People.
                 PeopleButton(waiting: model.isCall ? model.waiting.count : 0) { showPeople = true }
@@ -689,7 +689,7 @@ struct RoomPlayerScreen: View {
         } bottomTrailing: {
             PlayerSettingsMenu(
                 preset: Binding(get: { model.preset }, set: { model.preset = $0; controls.touch() }),
-                shareURL: roomLink(code: model.room?.code ?? code, grant: nil))
+                shareURL: roomLink(code: model.room?.code ?? code, grant: nil, relay: joinRelay))
             FullScreenButton(isLandscape: landscape)
         }
     }

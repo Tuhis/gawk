@@ -56,8 +56,19 @@ final class WatchTests: XCTestCase {
     /// D5a, OD12: the pill copies the join link, the one Live's Copy link
     /// copies, and the room's chip the room link.
     func testThePillsCopyTheLinks() {
-        XCTAssertEqual(watchLink(broadcastId: "K7XQ2M"), "https://gawk.ioio.fi/#/view/K7XQ2M")
-        XCTAssertEqual(roomLink(code: "K7XQ2M", grant: nil), "https://gawk.ioio.fi/#/room/K7XQ2M")
+        XCTAssertEqual(watchLink(broadcastId: "K7XQ2M", relay: ""), "https://gawk.ioio.fi/#/view/K7XQ2M")
+        XCTAssertEqual(roomLink(code: "K7XQ2M", grant: nil, relay: ""), "https://gawk.ioio.fi/#/room/K7XQ2M")
+    }
+
+    /// Codes are per relay: off the default fleet the links name the server.
+    func testTheLinksNameAServerOffTheDefault() {
+        let relay = "https://relay.example.com:4433"
+        XCTAssertEqual(
+            watchLink(broadcastId: "K7XQ2M", relay: relay),
+            "https://gawk.ioio.fi/#/view/K7XQ2M?relay=https%3A%2F%2Frelay.example.com%3A4433")
+        XCTAssertEqual(
+            roomLink(code: "K7XQ2M", grant: nil, relay: relay),
+            "https://gawk.ioio.fi/#/room/K7XQ2M?relay=https%3A%2F%2Frelay.example.com%3A4433")
     }
 
     /// D7: values formatted before display, "—" for unknown.
