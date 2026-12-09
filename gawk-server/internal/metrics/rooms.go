@@ -78,11 +78,13 @@ type RoomSeries struct {
 	Cameras bool
 }
 
-// RoomsCollector is every room family a relay exports, from ONE snapshot of
-// the registry per scrape. The four collectors above used to be registered
-// side by side, each taking its own: three walks of every room and four
-// totals per scrape, which could also disagree with each other inside one
-// exposition.
+// RoomsCollector is every room family a relay exports, from one read of the
+// registry's rooms and one of its totals per scrape. The four collectors
+// above used to be registered side by side, each reading for itself: three
+// walks of every room and four totals per scrape, so two families could
+// show different moments. The rooms and the totals are still two reads, a
+// lock apart, so a per-room row and a total can differ by a change that
+// landed between them.
 type RoomsCollector struct {
 	src    RoomStatsSource
 	rooms  *RoomCollector

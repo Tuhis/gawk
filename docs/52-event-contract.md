@@ -235,6 +235,10 @@ EC1–EC4 landed as designed, with these decisions taken during implementation:
   it did not end) and an optional `reason` on `room.participant_left`
   (`left` | `timeout` | `room_ended` | `home_moved`). Both are additive under
   D6 (b): a new type, and an optional property with a closed vocabulary.
+- **`removed` joined that vocabulary on 2026-12-08** (R97's Remove, docs/100
+  D13): a keeper removing someone from an Ask to join room. The relay had
+  been publishing it since R97 without the schema naming it. A closed
+  vocabulary growing is D6 (b); consumers treat an unknown value as unknown.
 - **Schema file names carry the full type** (`schema/fi.ioio.gawk.room.attached.json`),
   so `$id`, file name and served path are one string; the serving route is
   `GET /api/v1/schemas/events/{name}` with the `.json` inside the segment,
