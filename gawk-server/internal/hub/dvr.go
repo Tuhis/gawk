@@ -211,7 +211,7 @@ func (r *DVRRing) Keyframe(c DVRCursor) ([]byte, bool) {
 }
 
 // Record returns the record at the cursor. ok is false at the end of the GOP's
-// currently-known records; see GopComplete.
+// currently-known records; see GopFinished.
 func (r *DVRRing) Record(c DVRCursor) ([]byte, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -222,14 +222,19 @@ func (r *DVRRing) Record(c DVRCursor) ([]byte, bool) {
 	return g.records[c.recordIdx], true
 }
 
-// GopComplete reports whether the cursor's GOP can still grow. A reader that
-// has run out of records must wait on an incomplete GOP and advance past a
-// complete one; conflating the two either skips live records or wedges.
-func (r *DVRRing) GopComplete(c DVRCursor) bool {
+// GopFinished reports that the cursor has read all of a GOP that can no
+// longer grow, so the reader may advance. A reader that has run out of
+// records must wait on an incomplete GOP and advance past a finished one;
+// conflating the two either skips live records or wedges.
+//
+// It looks at the cursor's position and not only at the GOP: a record and the
+// next keyframe can both land between a reader's Record miss and this call,
+// and "complete" alone would then send the reader past that record.
+func (r *DVRRing) GopFinished(c DVRCursor) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	g := r.findLocked(c.gopSeq)
-	return g != nil && g.complete
+	return g != nil && g.complete && c.recordIdx >= len(g.records)
 }
 
 // NextGop advances to the following GOP's keyframe. ok is false when there is
@@ -504,8 +509,10 @@ func (s *Subscriber) drainDVR() {
 			}
 			continue
 		}
-		// Out of records: wait on a growing GOP, advance past a complete one.
-		if s.dvr.GopComplete(s.dvrCursor) {
+		// Out of records: wait on a growing GOP, advance past a finished one.
+		// A record that landed since the miss above makes this false, and the
+		// wake taken at the top has already fired for it.
+		if s.dvr.GopFinished(s.dvrCursor) {
 			if next, advanced := s.dvr.NextGop(s.dvrCursor); advanced {
 				s.retireCarrier()
 				s.dvrCursor = next

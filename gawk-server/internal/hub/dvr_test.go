@@ -745,3 +745,33 @@ func TestDVRResyncsSurviveSubscriberAndBroadcastEnd(t *testing.T) {
 		t.Errorf("totals dvrResyncs went backwards on broadcast end: %d -> %d", want, got)
 	}
 }
+
+// TestDVRRingGopNotFinishedWhileARecordIsUnread pins the drain's advance
+// rule. A reader at the live edge finds no record and then asks whether to
+// move on. A record and the next keyframe can both land between those two
+// reads, and a reader told "finished" there skips that record: the GOP's
+// last frame never reaches the viewer.
+func TestDVRRingGopNotFinishedWhileARecordIsUnread(t *testing.T) {
+	r := NewDVRRing(DVROptions{Window: time.Minute})
+	now := time.Now()
+	r.AppendKeyframe([]byte("K0"), now)
+	r.AppendRecord([]byte("d0"), now)
+	c := r.NewCursor().AtFirstRecord().Next() // d0 read; at the live edge
+	if _, ok := r.Record(c); ok {
+		t.Fatal("a record at the live edge before one was appended")
+	}
+
+	r.AppendRecord([]byte("d1"), now)
+	r.AppendKeyframe([]byte("K1"), now)
+
+	if r.GopFinished(c) {
+		t.Fatal("GOP reported finished with d1 unread; the drain would skip it")
+	}
+	rec, ok := r.Record(c)
+	if !ok || string(rec) != "d1" {
+		t.Fatalf("Record = %q, %v; want d1", rec, ok)
+	}
+	if c = c.Next(); !r.GopFinished(c) {
+		t.Fatal("GOP not finished after its last record was read")
+	}
+}
