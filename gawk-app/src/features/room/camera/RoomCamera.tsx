@@ -22,6 +22,7 @@ import { cameraSendSupported } from './cameraSupport';
 import { CameraWatch, type CameraWatchLike } from './cameraWatch';
 import { reportingCameraPublishers } from './cameraTelemetry';
 import { facePipelineFactory } from './facePipeline';
+import { takeLobbyCamera } from '../lobby/lobbyIntent';
 import type { FacePipelineFactory } from './facePlayer';
 
 export interface CameraActions {
@@ -84,6 +85,9 @@ export function useRoomCameraHost({ commandsRef }: { commandsRef: RefObject<Room
 } {
   const ctrlRef = useRef<CameraController | null>(null);
   const [termsOpen, setTermsOpen] = useState(false);
+  // host.actions.turnOn, for the lobby's camera (below): the terms come first
+  // there as on a click.
+  const turnOnRef = useRef<() => void>(() => {});
   // Built with the view, not in the effect: a face mounts (and asks for a
   // ticket) before its parent's effects run.
   const [watch] = useState(
@@ -128,11 +132,24 @@ export function useRoomCameraHost({ commandsRef }: { commandsRef: RefObject<Room
       // A camera plugged in or pulled out.
       devices()?.addEventListener?.('devicechange', onDevices);
     };
+    // R98 (docs/101 D3): a camera that was on in the lobby is turned on
+    // once, decided by the first joined state: where the room has cameras
+    // and lets this participant send one. Through the same turnOn as the
+    // call bar's, so the first camera still waits for the terms.
+    const startFromLobby = () => {
+      const { status, snapshot } = useRoomStore.getState();
+      if (status !== 'joined' || snapshot === null) return;
+      if (takeLobbyCamera() !== true) return;
+      if (ctrl === null || !roomHasCameras(snapshot) || !mayAttach(snapshot) || !cameraSendSupported()) return;
+      turnOnRef.current();
+    };
     ensureController();
+    startFromLobby();
     const offRoom = useRoomStore.subscribe(() => {
       ensureController();
       ctrl?.onRoomChange();
       watch.onRoomChange();
+      startFromLobby();
     });
     return () => {
       offRoom();
@@ -193,6 +210,8 @@ export function useRoomCameraHost({ commandsRef }: { commandsRef: RefObject<Room
     }),
     [watch],
   );
+
+  turnOnRef.current = host.actions.turnOn;
 
   const terms = useMemo<CameraTermsPrompt>(
     () => ({

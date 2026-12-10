@@ -220,10 +220,9 @@ describe('the lobby of a call that asks (AJ6)', () => {
     const lobby = within(screen.getByTestId('call-lobby'));
     expect(lobby.getByTestId('people-line').textContent).toBe('3 people are here');
     expect(screen.getByTestId('people-line').querySelectorAll('[data-hue]')).toHaveLength(0);
-    expect(lobby.getByText('Someone in the call lets you in. They see the name you give.')).toBeTruthy();
-    expect(lobby.getByText(/A name is needed to ask\.$/)).toBeTruthy();
+    expect(lobby.getByText('Someone in the call lets you in.')).toBeTruthy();
+    expect(lobby.getByLabelText('What should we call you?').getAttribute('placeholder')).toBe('Needed to ask');
     expect(lobby.queryByRole('button', { name: 'Join call' })).toBeNull();
-    expect(lobby.getByText("Once you're in, you hear the call straight away. The others see you as listening until you unmute.")).toBeTruthy();
   });
 
   it('Ask to join is disabled while the name is empty', async () => {
@@ -261,7 +260,9 @@ describe('asking (AJ6)', () => {
     expect(page.getByRole('heading', { name: 'Asking to be let in…' })).toBeTruthy();
     expect(page.getByText('3 people are here. You join as soon as one of them lets you in.')).toBeTruthy();
     expect(screen.getByTestId('knock-waiting').textContent).toContain('They see you as Mikko.');
-    expect(page.getByText('Keep this page open. The request ends after 10 minutes without an answer.')).toBeTruthy();
+    expect(page.getByText('Keep this page open.')).toBeTruthy();
+    // Something moves while it waits, so it doesn't look frozen.
+    expect(page.getByTestId('knock-pulse').querySelectorAll('span')).toHaveLength(3);
     expect(document.title).toBe('Waiting · gawk');
     expect(localStorage.getItem('gawk:nickname')).toBe('Mikko');
     expect(getUserMedia).not.toHaveBeenCalled();

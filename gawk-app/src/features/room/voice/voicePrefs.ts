@@ -38,6 +38,12 @@
 //   gawk:call-unmuted-once        1 — Unmute has worked on this device once,
 //                                 so the "You’re listening" line is not
 //                                 shown again
+//
+// and R98's lobby devices (docs/101 D4):
+//
+//   gawk:mic-device               the microphone picked in a call's lobby
+//                                 (a deviceId); absent is the browser's
+//                                 default. Every room's microphone opens it.
 
 import { readStored, writeStored } from '../../../lib/storage';
 
@@ -151,6 +157,18 @@ export function saveCallMic(state: CallMic): void {
 
 export const loadCallUnmutedOnce = (): boolean => loadFlag(CALL_UNMUTED_ONCE_KEY);
 export const saveCallUnmutedOnce = (): void => saveFlag(CALL_UNMUTED_ONCE_KEY, true);
+
+const MIC_DEVICE_KEY = 'gawk:mic-device';
+
+// The microphone last picked, or null for the browser's default.
+export function loadMicDeviceId(): string | null {
+  const id = readStored(MIC_DEVICE_KEY);
+  return id === null || id === '' ? null : id;
+}
+
+export function saveMicDeviceId(deviceId: string | null): void {
+  writeStored(MIC_DEVICE_KEY, deviceId);
+}
 
 export function loadNoiseMode(): NoiseMode {
   const v = readStored(NOISE_KEY);

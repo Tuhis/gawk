@@ -96,7 +96,9 @@ canvas shows it:
   (OD17): the screens have the whole stage and the faces are circles
   beside them, not a row of tiles under them.
 - The lobby has no microphone and camera toggles on its preview, and no
-  "By joining you accept the Terms of use" line (§12, CL9).
+  "By joining you accept the Terms of use" line (§12, CL9). *Revised by
+  R98 (2026-12-09, [docs/101](101-lobby-devices.md)): the toggles, with
+  device pickers and a camera preview, are built.*
 - With one screen shown (boards 6 and 7), the sharer is not in the left
   column with everyone else: their face is in the top right of their
   screen (OD19). On every screen the face is top right, where board S1
@@ -790,7 +792,7 @@ The words are in `lobby/lobbyCopy.ts`, pinned by its test.
   designed as R92 ([docs/96](96-room-chat.md)), not started.
 - **The mini window** (Document Picture-in-Picture).
 - **Microphone and camera toggles in the lobby**, and a camera preview
-  there (§12, CL9).
+  there (§12, CL9). *Built by R98 ([docs/101](101-lobby-devices.md)).*
 - **Faces as tiles beside several screens.** They are circles (OD17).
 - **Dragging your own circle.**
 - **The desktop broadcasters** starting or joining a call as a call.
@@ -1156,7 +1158,9 @@ screen, where the code differs from the canvas or from what one would
 expect:
 
 - **No microphone and camera toggles on the lobby's preview, and no
-  camera preview.** The canvas draws two round toggles. The browser may
+  camera preview.** *Revised 2026-12-09 by R98 ([docs/101](101-lobby-devices.md)):
+  the toggles are built, ask the browser only from a tap, and carry into
+  the call. The note below is the CL9 reasoning they replace.* The canvas draws two round toggles. The browser may
   not be asked before Unmute or Camera in the call (OD4), and a toggle
   that only remembered a wish would look like a switch without being one.
   The preview is the person's initial and name, which is what the others

@@ -8,6 +8,10 @@
 //   - or with the microphone at once, when it was left on in the last call
 //     (gawk:call-mic) AND the browser already allows it, so no prompt can
 //     appear either;
+//   - or with the microphone at once because the lobby had it on (R98,
+//     docs/101 D3): the lobby opened it in this page a moment ago, so
+//     opening it again cannot prompt, even where the Permissions API cannot
+//     say so (Firefox); the lobby's off is listening, whatever was left;
 //   - Unmute restarts the voice session with the microphone (the
 //     controller's unmuteFromListening); a refusal leaves it listening.
 //
@@ -23,6 +27,7 @@ import { voiceCaptureSupported } from './voiceCapture';
 import { VOICE_NOTICE } from './voiceCopy';
 import { loadCallMic, loadCallUnmutedOnce, saveCallMic, saveCallUnmutedOnce, saveTalkModeChosen } from './voicePrefs';
 import { inVoice, useVoiceStore } from './voiceStore';
+import { takeLobbyMic } from '../lobby/lobbyIntent';
 
 // How long after Mumble has this session the relay's word on the channel
 // (the VoicePrivacy event) is waited for before saying it is shared.
@@ -130,6 +135,19 @@ export function useCallVoice({
       // on the bar): nothing to add.
       if (!roomHasCameras(s.snapshot) || !roomHasVoice(s.snapshot)) return;
       if (useVoiceStore.getState().phase !== 'idle') return;
+      const fromLobby = takeLobbyMic();
+      if (fromLobby !== null) {
+        if (!fromLobby || !voiceCaptureSupported()) {
+          actionsRef.current.join(true);
+          return;
+        }
+        void actionsRef.current.unmute().then((ok) => {
+          if (!alive || !ok) return;
+          talking();
+          owesNotice = true;
+        });
+        return;
+      }
       if (loadCallMic() !== 'on' || !voiceCaptureSupported()) {
         actionsRef.current.join(true);
         return;

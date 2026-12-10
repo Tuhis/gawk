@@ -2,13 +2,13 @@
 // call's link sees before they are in it. Who is there (from a peek, live),
 // their name, and one button.
 //
-// Nothing is turned on here and nothing is asked of the browser: no
-// getUserMedia, no enumerateDevices. The preview is the person's initial,
-// which is what the others see until a camera is on. The canvas draws a
-// microphone and a camera toggle on it; they are not built (docs/95 §12):
-// the browser must not ask before the person taps Unmute or Camera in the
-// call (OD4), and a toggle here that only remembered a wish would look like
-// a switch and be a promise.
+// R98 (docs/101, revising docs/95 CL9): the preview carries a microphone and
+// a camera toggle (LobbyPreview.tsx). The browser is asked only from a tap on
+// one; what was on when the last call was left comes back by itself where the
+// browser already allows it. Join lets go of both, remembers them as the
+// call's last state and leaves the call a word to open them again
+// (lobbyIntent.ts). Without a tap, and with nothing left on, nothing is asked
+// of the browser: no getUserMedia, no enumerateDevices.
 //
 // R93 (docs/97 D2, OD1): the diagnostics box is one quiet line under Join
 // call, ticked the first time and prefilled from the remembered answer after
@@ -26,25 +26,17 @@ import { CodeChip } from '../../../ui/Chips';
 import { GlassPanel } from '../../../ui/GlassPanel';
 import { buildRoomLink } from '../../../lib/shareLink';
 import { MAX_ROOM_NICKNAME_LEN, type RoomPeek } from '../../../transport/wire';
-import { CAMERA_NOTICE } from '../camera/cameraCopy';
 import { loadNickname, sanitizeNickname } from '../roomPrefs';
-import { initialOf } from '../stage/stagePeople';
-import { microphoneGranted } from '../voice/useCallVoice';
-import { voiceCaptureSupported } from '../voice/voiceCapture';
-import { voicePlaybackSupported } from '../voice/voicePlayback';
-import { loadCallMic } from '../voice/voicePrefs';
+import { LobbyPreview } from './LobbyPreview';
+import { handOffLobbyDevices, useLobbyDevices } from './useLobbyDevices';
 import { ServerIndicator } from '../../servers/ServerIndicator';
 import {
   LOBBY_ASK_LABEL,
   LOBBY_ASK_LINE,
-  LOBBY_ASK_LISTENING_NOTICE,
-  LOBBY_ASK_NAME_HINT,
-  LOBBY_DEVICES_HINT,
+  LOBBY_ASK_NAME_PLACEHOLDER,
   LOBBY_JOIN_LABEL,
-  LOBBY_LISTENING_NOTICE,
-  LOBBY_MIC_ON_NOTICE,
-  LOBBY_NAME_HINT,
   LOBBY_NAME_LABEL,
+  LOBBY_NAME_PLACEHOLDER,
   LOBBY_TITLE,
   whoIsHere,
 } from './lobbyCopy';
@@ -76,23 +68,9 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin, asks
   const [copied, setCopied] = useState(false);
   const [diagnostics, setDiagnostics] = useState(() => loadCallDiagnostics() !== false);
   const fieldId = useId();
-  const hintId = useId();
   const clean = sanitizeNickname(draft);
 
-  // Whether joining will open the microphone at once: it was left on in the
-  // last call and the browser already allows it (docs/95 D7). Asked once, on
-  // arrival; the Permissions API never prompts.
-  const [micWillBeOn, setMicWillBeOn] = useState(false);
-  useEffect(() => {
-    if (loadCallMic() !== 'on' || !voiceCaptureSupported()) return;
-    let active = true;
-    void microphoneGranted().then((granted) => {
-      if (active && granted) setMicWillBeOn(true);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const devices = useLobbyDevices({ voice });
 
   useEffect(() => {
     if (!copied) return;
@@ -113,13 +91,7 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin, asks
           {chip}
         </div>
 
-        <div className={styles.previewCol}>
-          <div className={styles.preview} aria-hidden="true">
-            <span className={styles.previewInitial}>{initialOf(clean === '' ? GUEST : clean)}</span>
-            <span className={styles.previewName}>{clean === '' ? GUEST : clean}</span>
-          </div>
-          <p className={styles.hint}>{LOBBY_DEVICES_HINT}</p>
-        </div>
+        <LobbyPreview name={clean === '' ? GUEST : clean} handle={devices} />
 
         <section className={styles.side}>
           <div className={styles.head}>
@@ -135,9 +107,12 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin, asks
               e.preventDefault();
               saveCallDiagnostics(diagnostics);
               if (asks) {
-                if (clean !== '') onAsk?.(clean);
+                if (clean === '') return;
+                handOffLobbyDevices(devices);
+                onAsk?.(clean);
                 return;
               }
+              handOffLobbyDevices(devices);
               onJoin(clean === '' ? null : clean);
             }}
           >
@@ -150,15 +125,11 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin, asks
                 className={styles.nameInput}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder="your name"
+                placeholder={asks ? LOBBY_ASK_NAME_PLACEHOLDER : LOBBY_NAME_PLACEHOLDER}
                 maxLength={MAX_ROOM_NICKNAME_LEN}
                 autoComplete="nickname"
                 spellCheck={false}
-                aria-describedby={hintId}
               />
-              <span id={hintId} className={styles.hint}>
-                {asks ? LOBBY_ASK_NAME_HINT : LOBBY_NAME_HINT}
-              </span>
             </div>
 
             <Button type="submit" className={styles.join} disabled={asks && clean === ''}>
@@ -168,17 +139,9 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin, asks
             <DiagnosticsBox checked={diagnostics} onChange={setDiagnostics} />
           </form>
 
-          <div className={styles.notices}>
-            {voice && voicePlaybackSupported() && (
-              <span className={styles.noticeLead}>
-                {micWillBeOn ? LOBBY_MIC_ON_NOTICE : asks ? LOBBY_ASK_LISTENING_NOTICE : LOBBY_LISTENING_NOTICE}
-              </span>
-            )}
-            <span>{CAMERA_NOTICE}</span>
-            <span>
-              <a href="#/terms">Terms of use</a>
-            </span>
-          </div>
+          <p className={styles.notices}>
+            <a href="#/terms">Terms of use</a>
+          </p>
         </section>
       </GlassPanel>
       <ServerIndicator />
