@@ -112,6 +112,10 @@ export function useCallVoice({
     // and a VoiceJoin sent with the first state would be refused. Dropped by
     // the join itself, and by the person joining voice on their own first.
     let armed = false;
+    // The lobby's word on the microphone (docs/101 D3), taken with the first
+    // joined state whatever that state decides, so a word no join used can't
+    // outlive its call and decide a later Rejoin (review of #990).
+    let fromLobby: boolean | null = null;
     // A join that went straight to the microphone owes the person the
     // shared channel's notice, unless the call's channel is private. The
     // relay says so only after the bridge has this session in the channel,
@@ -122,12 +126,14 @@ export function useCallVoice({
       if (s.status === 'idle') {
         decided = false;
         armed = false;
+        fromLobby = null;
         return;
       }
       if (s.status !== 'joined') return;
       if (!decided) {
         decided = true;
         armed = roomHasCameras(s.snapshot) && roomHasVoice(s.snapshot);
+        fromLobby = takeLobbyMic();
       }
       if (!armed || !s.voiceAvailable) return;
       armed = false;
@@ -135,7 +141,6 @@ export function useCallVoice({
       // on the bar): nothing to add.
       if (!roomHasCameras(s.snapshot) || !roomHasVoice(s.snapshot)) return;
       if (useVoiceStore.getState().phase !== 'idle') return;
-      const fromLobby = takeLobbyMic();
       if (fromLobby !== null) {
         if (!fromLobby || !voiceCaptureSupported()) {
           actionsRef.current.join(true);

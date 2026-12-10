@@ -595,6 +595,15 @@ describe('the remembered state (gawk:call-mic)', () => {
     expect(useVoiceStore.getState().listenOnly).toBe(true);
   });
 
+  // Review of #990: a word left untaken would outlive its call and decide a
+  // later Rejoin, which goes back to the room without a lobby. It is taken
+  // with the first joined state, whatever that state then decides.
+  it("the lobby's word is taken with the first joined state, even when no join follows", async () => {
+    setLobbyIntent({ mic: true, camera: false });
+    await join({ caps: ROOM_CAP_VOICE });
+    expect(takeLobbyMic()).toBeNull();
+  });
+
   it("the lobby's microphone on that will not open now: listening, with the failure line", async () => {
     setLobbyIntent({ mic: true, camera: false });
     h.capture.fail = 'No microphone was found.';
