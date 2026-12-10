@@ -52,11 +52,8 @@ func (s *Server) handleMintOnly(w http.ResponseWriter, r *http.Request, src requ
 		w.WriteHeader(http.StatusTooManyRequests)
 		return
 	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection("publish", metrics.OutcomeUpgradeFailed)
-		s.log.Warn("publish upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden) // never an implicit 200
+	sess, ok := s.upgrade(w, r, "publish", "publish", http.StatusForbidden)
+	if !ok {
 		return
 	}
 	defer s.trackSession(sess)()

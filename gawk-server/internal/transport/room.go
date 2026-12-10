@@ -356,11 +356,8 @@ func (s *Server) handleRoom(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		return
 	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		s.log.Warn("room upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden)
+	sess, ok := s.upgrade(w, r, route, "room", http.StatusForbidden)
+	if !ok {
 		return
 	}
 	s.serveRoomSession(r, sess, reg, code, grants, nil)

@@ -1557,11 +1557,8 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		cameraView = v
 	}
 
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection("subscribe", metrics.OutcomeUpgradeFailed)
-		s.log.Warn("subscribe upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden) // never an implicit 200
+	sess, ok := s.upgrade(w, r, "subscribe", "subscribe", http.StatusForbidden)
+	if !ok {
 		return
 	}
 	defer s.trackSession(sess)()
@@ -1857,13 +1854,8 @@ func (s *Server) handleInternalSubscribe(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection("internal", metrics.OutcomeUpgradeFailed)
-		s.log.Warn("internal subscribe upgrade failed", "err", err)
-		// A legible status instead of an implicit 200: the edge dialer
-		// surfaces upstream statuses in its logs.
-		w.WriteHeader(http.StatusForbidden)
+	sess, ok := s.upgrade(w, r, "internal", "internal subscribe", http.StatusForbidden)
+	if !ok {
 		return
 	}
 	defer s.trackSession(sess)()
@@ -1951,11 +1943,8 @@ func (s *Server) handleEcho(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection("echo", metrics.OutcomeUpgradeFailed)
-		s.log.Warn("echo upgrade failed", "err", err)
-		w.WriteHeader(http.StatusInternalServerError)
+	sess, ok := s.upgrade(w, r, "echo", "echo", http.StatusInternalServerError)
+	if !ok {
 		return
 	}
 	defer s.trackSession(sess)()

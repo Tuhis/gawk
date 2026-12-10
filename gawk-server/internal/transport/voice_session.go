@@ -117,11 +117,8 @@ func (s *Server) handleInternalVoice(w http.ResponseWriter, r *http.Request) {
 	} else if s.homedElsewhere(w, r, norm, s.proxyVoice) {
 		return
 	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		s.log.Warn("internal voice upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden)
+	sess, ok := s.upgrade(w, r, route, "internal voice", http.StatusForbidden)
+	if !ok {
 		return
 	}
 	defer s.trackSession(sess)()
