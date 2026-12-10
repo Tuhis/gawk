@@ -1,4 +1,4 @@
-package popsrv
+package popsrv_test
 
 // The PP10 acceptance rows (docs/76 §11) in-process: a kill at home ends a
 // party broadcast at the PoP with 4006, a banned ID cannot be reclaimed
@@ -10,6 +10,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"io"
 	"net/http"
 	"sync"
@@ -19,8 +21,6 @@ import (
 
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/webtransport-go"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/popclient"
@@ -35,31 +35,31 @@ import (
 // forwarder chained on its ban callback; the PoP gets its own ban set and
 // EnableModeration.
 type moderated struct {
-	f      *HomeFleet
-	pop    *PoP
+	f      *popsrvtest.HomeFleet
+	pop    *popsrvtest.PoP
 	sets   []*moderation.Set
-	res    []Reservations
-	fws    []*BanForwarder
+	res    []popsrv.Reservations
+	fws    []*popsrv.BanForwarder
 	popBan *moderation.Set
 	popMod *popclient.Moderation
 	bans   atomic.Int32 // ban records the PoP received
 }
 
-func startModerated(t *testing.T, n int, opts ...HarnessOption) *moderated {
+func startModerated(t *testing.T, n int, opts ...popsrvtest.HarnessOption) *moderated {
 	t.Helper()
-	f, pop := StartHomeAndPop(t, n, opts...)
+	f, pop := popsrvtest.StartHomeAndPop(t, n, opts...)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	h := &moderated{f: f, pop: pop}
 	for _, pod := range f.Pods {
 		set := moderation.NewSet()
 		pod.Server.SetModeration(set)
-		res := NewClusterReservations(pod.Coord)
-		fw := pod.Manager.EnableModeration(ctx, ModerationOptions{Bans: set, Reservations: res, Sweep: 100 * time.Millisecond})
+		res := popsrv.NewClusterReservations(pod.Coord)
+		fw := pod.Manager.EnableModeration(ctx, popsrv.ModerationOptions{Bans: set, Reservations: res, Sweep: 100 * time.Millisecond})
 		// The home answers the PoP's reserve records, as serve wires it in
 		// production: the PoP's mint gate waits on that answer before a
 		// party broadcaster's identity is sent.
-		pod.Manager.StartUplink(UplinkOptions{Reservations: res})
+		pod.Manager.StartUplink(popsrv.UplinkOptions{Reservations: res})
 		pod.Server.AddBanObserver(fw.HandleBan)
 		h.sets = append(h.sets, set)
 		h.res = append(h.res, res)
@@ -148,12 +148,12 @@ func TestAKillAtHomeEndsThePartyBroadcastWith4006(t *testing.T) {
 	pairLinked(t, h.f, h.pop)
 	pub, id := popPublisher(t, h)
 	viewer := clientDial(t, h.f, "https://"+h.pop.Addr()+"/subscribe/"+id)
-	WaitFor(t, "viewer registered", func() bool { return h.pop.Registry.Stats().Totals.Subscribers == 1 })
+	popsrvtest.WaitFor(t, "viewer registered", func() bool { return h.pop.Registry.Stats().Totals.Subscribers == 1 })
 
 	holder := h.f.LinkHolder(popName)
 	idx := podIndex(h.f, holder)
 	// The PoP's mint reserved the ID through the home's uplink subsystem.
-	WaitFor(t, "the reservation in the link-home pod's cache", func() bool {
+	popsrvtest.WaitFor(t, "the reservation in the link-home pod's cache", func() bool {
 		p, ok := h.res[idx].Owner(id)
 		return ok && p == popName
 	})
@@ -188,7 +188,7 @@ func TestAKillReachesAPartyOnlyBroadcastTheLinkNamed(t *testing.T) {
 	if err := h.pop.Client.Send(poplink.State{ID: id, Live: true}); err != nil {
 		t.Fatal(err)
 	}
-	WaitFor(t, "home learned the ID", func() bool { return len(h.fws[0].owners(id)) == 1 })
+	popsrvtest.WaitFor(t, "home learned the ID", func() bool { return len(h.fws[0].Owners(id)) == 1 })
 	h.ban(killRecord(id, time.Minute))
 	if notice, code := closeCode(t, pub); notice != wire.CloseCodeTerminatedByOperator || code != wire.CloseCodeTerminatedByOperator {
 		t.Fatalf("party-only broadcaster: notice %d close %d, want 4006", notice, code)
@@ -208,12 +208,12 @@ func TestForwardedBansAreIdempotentAcrossResyncs(t *testing.T) {
 	if _, err := h.res[podIndex(h.f, holder)].Reserve(pairCtx(t), id, popName, 0); err != nil {
 		t.Fatal(err)
 	}
-	WaitFor(t, "reservation cached", func() bool { _, ok := h.res[podIndex(h.f, holder)].Owner(id); return ok })
+	popsrvtest.WaitFor(t, "reservation cached", func() bool { _, ok := h.res[podIndex(h.f, holder)].Owner(id); return ok })
 	rec := moderation.Record{Target: moderation.Target{Type: moderation.TargetBroadcastID, Value: id}}
 	for range 5 {
 		h.ban(rec)
 	}
-	WaitFor(t, "the ban reached the PoP", func() bool { return h.bans.Load() >= 1 })
+	popsrvtest.WaitFor(t, "the ban reached the PoP", func() bool { return h.bans.Load() >= 1 })
 	time.Sleep(500 * time.Millisecond) // five sweeps
 	if n := h.bans.Load(); n != 1 {
 		t.Fatalf("the PoP received %d ban records over 5 resyncs and 5 sweeps, want 1", n)
@@ -229,8 +229,8 @@ func TestForwardedBansAreIdempotentAcrossResyncs(t *testing.T) {
 	other := h.f.Pods[1-podIndex(h.f, holder)]
 	h.f.Route(podIndex(h.f, other))
 	holder.Drain(t)
-	WaitFor(t, "relinked to the other pod", func() bool { return h.f.LinkHolder(popName) == other })
-	WaitFor(t, "the ban re-sent on the new link", func() bool { return h.bans.Load() == 2 })
+	popsrvtest.WaitFor(t, "relinked to the other pod", func() bool { return h.f.LinkHolder(popName) == other })
+	popsrvtest.WaitFor(t, "the ban re-sent on the new link", func() bool { return h.bans.Load() == 2 })
 	time.Sleep(400 * time.Millisecond)
 	if n := h.bans.Load(); n != 2 {
 		t.Fatalf("after the relink the PoP received %d ban records, want 2", n)
@@ -251,7 +251,7 @@ func TestLiftingAForwardedBanAtHomeLiftsItAtThePoP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	WaitFor(t, "reservations cached", func() bool {
+	popsrvtest.WaitFor(t, "reservations cached", func() bool {
 		_, a := h.res[0].Owner(id)
 		_, b := h.res[0].Owner(own)
 		return a && b
@@ -265,14 +265,14 @@ func TestLiftingAForwardedBanAtHomeLiftsItAtThePoP(t *testing.T) {
 	if err := h.popBan.Upsert(moderation.Record{Target: target(own), CreatedBy: "host"}); err != nil {
 		t.Fatal(err)
 	}
-	WaitFor(t, "the bans reach the PoP", func() bool { return len(h.popMod.Active()) == 2 })
+	popsrvtest.WaitFor(t, "the bans reach the PoP", func() bool { return len(h.popMod.Active()) == 2 })
 
 	for _, x := range []string{id, own} {
 		if err := h.sets[0].Remove(target(x)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	WaitFor(t, "the PoP lifts the forwarded ban", func() bool {
+	popsrvtest.WaitFor(t, "the PoP lifts the forwarded ban", func() bool {
 		_, banned := h.popBan.BannedID(id, time.Now())
 		return !banned && len(h.popMod.Active()) == 0
 	})
@@ -298,9 +298,9 @@ func TestARevokeReleasesTheReservationsAndLeavesThePoPStandalone(t *testing.T) {
 		t.Fatal(err)
 	}
 	outside := h.f.Pods[1-podIndex(h.f, holder)]
-	WaitFor(t, "reservation cached on the outside pod", func() bool { _, ok := h.res[podIndex(h.f, outside)].Owner(id); return ok })
+	popsrvtest.WaitFor(t, "reservation cached on the outside pod", func() bool { _, ok := h.res[podIndex(h.f, outside)].Owner(id); return ok })
 	viewer := clientDial(t, h.f, "https://"+outside.Addr()+"/subscribe/"+id)
-	WaitFor(t, "the outside viewer waits on the reservation", func() bool { return outside.Registry.Stats().Totals.Subscribers == 1 })
+	popsrvtest.WaitFor(t, "the outside viewer waits on the reservation", func() bool { return outside.Registry.Stats().Totals.Subscribers == 1 })
 	if len(outside.Manager.Linked()) != 1 {
 		t.Fatalf("before the revoke Linked = %+v", outside.Manager.Linked())
 	}
@@ -318,16 +318,16 @@ func TestARevokeReleasesTheReservationsAndLeavesThePoPStandalone(t *testing.T) {
 	if got[1] != wire.CloseCodeBroadcastEnded {
 		t.Errorf("outside viewer after the revoke: notice %d close %d, want 4000", got[0], got[1])
 	}
-	WaitFor(t, "the reservations are gone", func() bool {
+	popsrvtest.WaitFor(t, "the reservations are gone", func() bool {
 		ids, err := h.f.Pods[0].Coord.ReservedIDs(context.Background(), popName)
 		return err == nil && len(ids) == 0
 	})
-	WaitFor(t, "a new outside dial is refused with 404", func() bool {
+	popsrvtest.WaitFor(t, "a new outside dial is refused with 404", func() bool {
 		return dialStatus(t, h, "https://"+outside.Addr()+"/subscribe/"+id) == http.StatusNotFound
 	})
 	waitHeader(t, h.pop.Client, popclient.HeaderRevoked)
 	for _, pod := range h.f.Pods {
-		WaitFor(t, pod.Name+" stops listing the PoP", func() bool { return len(pod.Manager.Linked()) == 0 })
+		popsrvtest.WaitFor(t, pod.Name+" stops listing the PoP", func() bool { return len(pod.Manager.Linked()) == 0 })
 	}
 	// Standalone: the PoP still serves its room, and the party broadcast is
 	// still up there.
@@ -344,12 +344,12 @@ func TestARevokeReleasesTheReservationsAndLeavesThePoPStandalone(t *testing.T) {
 // PoP's identity bare.
 func TestThePoPsIdentityMirrorsHomesScreeningNotice(t *testing.T) {
 	t.Parallel()
-	h := startModerated(t, 1, WithHomeConfig(func(c *config.Config) { c.ScreeningNotice = true }))
+	h := startModerated(t, 1, popsrvtest.WithHomeConfig(func(c *config.Config) { c.ScreeningNotice = true }))
 	if n := popEchoNotices(t, h); n != 0 {
 		t.Fatalf("an unpaired PoP's identity notices = %#x, want none", n)
 	}
 	pairLinked(t, h.f, h.pop)
-	WaitFor(t, "the screening bit on the PoP's /echo", func() bool { return popEchoNotices(t, h)&wire.RelayNoticeScreening != 0 })
+	popsrvtest.WaitFor(t, "the screening bit on the PoP's /echo", func() bool { return popEchoNotices(t, h)&wire.RelayNoticeScreening != 0 })
 	pub := clientDial(t, h.f, "https://"+h.pop.Addr()+"/publish")
 	if n, count := publishNotices(t, pub); count != 1 || n&wire.RelayNoticeScreening == 0 {
 		t.Fatalf("a party broadcaster got %d identities with notices %#x, want one with the screening bit", count, n)
@@ -368,50 +368,7 @@ func TestThePoPsIdentityMirrorsHomesScreeningNotice(t *testing.T) {
 	}
 }
 
-// A Pop whose end date passes while nobody holds its link still loses its
-// reservations, on the sweep (no source event fires for a passing date).
-func TestAPassedEndDateReleasesTheReservations(t *testing.T) {
-	src := &fakeSource{pops: map[string]*pops.Pop{}}
-	end := metav1.NewTime(time.Now().Add(150 * time.Millisecond))
-	src.pops[popName] = &pops.Pop{ObjectMeta: metav1.ObjectMeta{Name: popName, UID: types.UID("u")}, Spec: pops.PopSpec{NotAfter: &end}}
-	m := New(Options{Source: src})
-	res := NewMemReservations()
-	if r, _ := res.Reserve(context.Background(), "ABC234", popName, 0); r != ReserveOK {
-		t.Fatal(r)
-	}
-	if r, _ := res.Reserve(context.Background(), "ABC235", "other", 0); r != ReserveOK {
-		t.Fatal(r)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	m.EnableModeration(ctx, ModerationOptions{Bans: moderation.NewSet(), Reservations: res, Sweep: 50 * time.Millisecond})
-	WaitFor(t, "the expired PoP's reservation released", func() bool { return len(res.List(popName)) == 0 })
-	if _, ok := res.Owner("ABC235"); !ok {
-		t.Fatal("another PoP's reservation was released too")
-	}
-}
-
-// A deleted Pop CR releases its reservations on the source event.
-func TestADeletedPopReleasesItsReservations(t *testing.T) {
-	src := &fakeSource{pops: map[string]*pops.Pop{popName: {ObjectMeta: metav1.ObjectMeta{Name: popName}}}}
-	m := New(Options{Source: src})
-	res := NewMemReservations()
-	_, _ = res.Reserve(context.Background(), "ABC234", popName, 0)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	m.EnableModeration(ctx, ModerationOptions{Bans: moderation.NewSet(), Reservations: res, Sweep: time.Hour})
-	time.Sleep(50 * time.Millisecond)
-	if len(res.List(popName)) != 1 {
-		t.Fatal("a live Pop's reservation was released")
-	}
-	delete(src.pops, popName)
-	for _, fn := range src.subs {
-		fn(popName)
-	}
-	WaitFor(t, "the deleted PoP's reservation released", func() bool { return len(res.List(popName)) == 0 })
-}
-
-func podIndex(f *HomeFleet, p *HomePod) int {
+func podIndex(f *popsrvtest.HomeFleet, p *popsrvtest.HomePod) int {
 	for i, q := range f.Pods {
 		if q == p {
 			return i

@@ -1,6 +1,8 @@
-package popsrv
+package popsrv_test
 
 import (
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"net/netip"
 	"slices"
 	"sync"
@@ -13,17 +15,17 @@ import (
 )
 
 // linkedView is the link-home pod's offer view of the harness PoP.
-func linkedView(f *HomeFleet) (LinkedPop, bool) {
+func linkedView(f *popsrvtest.HomeFleet) (popsrv.LinkedPop, bool) {
 	holder := f.LinkHolder(popName)
 	if holder == nil {
-		return LinkedPop{}, false
+		return popsrv.LinkedPop{}, false
 	}
 	for _, lp := range holder.Manager.Linked() {
 		if lp.Name == popName {
 			return lp, true
 		}
 	}
-	return LinkedPop{}, false
+	return popsrv.LinkedPop{}, false
 }
 
 // docs/76 §6.1 items 3 and 4: a PoP that stays linked republishes its
@@ -41,7 +43,7 @@ func TestALinkedPoPRepublishesItsHashesAndLANAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	lan := lanaddr.NewWatcher("192.168.1.20", time.Hour)
-	f, pop := StartHomeAndPop(t, 2, WithPopClient(func(o *popclient.Options) {
+	f, pop := popsrvtest.StartHomeAndPop(t, 2, popsrvtest.WithPopClient(func(o *popclient.Options) {
 		o.LAN = lan
 		o.Rolling = rolling
 	}))
@@ -50,17 +52,17 @@ func TestALinkedPoPRepublishesItsHashesAndLANAddress(t *testing.T) {
 	at := func(ip string) string {
 		return netip.AddrPortFrom(netip.MustParseAddr(ip), uint16(pop.Port)).String()
 	}
-	WaitFor(t, "home has the first hello", func() bool {
+	popsrvtest.WaitFor(t, "home has the first hello", func() bool {
 		lp, ok := linkedView(f)
 		return ok && lp.LanAddr == at("192.168.1.20") && slices.Equal(lp.PinnedHashes, []string{cur, next})
 	})
 
 	lan.SetOverride(netip.MustParseAddr("192.168.1.37"))
-	WaitFor(t, "home follows the LAN address", func() bool {
+	popsrvtest.WaitFor(t, "home follows the LAN address", func() bool {
 		lp, ok := linkedView(f)
 		return ok && lp.LanAddr == at("192.168.1.37")
 	})
-	WaitFor(t, "status.link follows the LAN address", func() bool {
+	popsrvtest.WaitFor(t, "status.link follows the LAN address", func() bool {
 		l := f.GetPop(t, popName).Status.Link
 		return l != nil && l.LanAddr == at("192.168.1.37")
 	})
@@ -73,7 +75,7 @@ func TestALinkedPoPRepublishesItsHashesAndLANAddress(t *testing.T) {
 	if cur2 == cur {
 		t.Fatal("the certificate did not rotate")
 	}
-	WaitFor(t, "home follows the rotation", func() bool {
+	popsrvtest.WaitFor(t, "home follows the rotation", func() bool {
 		lp, ok := linkedView(f)
 		return ok && slices.Equal(lp.PinnedHashes, []string{cur2, next2})
 	})
@@ -82,7 +84,7 @@ func TestALinkedPoPRepublishesItsHashesAndLANAddress(t *testing.T) {
 // gawk-relay -addr: a relay on a port other than 4433 (the harness PoP's
 // is random) reports it, and the offer's pinned candidate carries it.
 func TestTheLinkReportsTheRelaysPort(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 1, WithPopClient(func(o *popclient.Options) {
+	f, pop := popsrvtest.StartHomeAndPop(t, 1, popsrvtest.WithPopClient(func(o *popclient.Options) {
 		o.LAN = lanaddr.NewWatcher("192.168.1.20", time.Hour)
 	}))
 	pairLinked(t, f, pop)
@@ -90,7 +92,7 @@ func TestTheLinkReportsTheRelaysPort(t *testing.T) {
 		t.Skip("the harness PoP drew the default port")
 	}
 	want := netip.AddrPortFrom(netip.MustParseAddr("192.168.1.20"), uint16(pop.Port)).String()
-	WaitFor(t, "home has the port", func() bool {
+	popsrvtest.WaitFor(t, "home has the port", func() bool {
 		lp, ok := linkedView(f)
 		return ok && lp.LanAddr == want
 	})

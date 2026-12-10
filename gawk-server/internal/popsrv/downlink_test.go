@@ -1,4 +1,4 @@
-package popsrv
+package popsrv_test
 
 // The PP9 acceptance rows (docs/76 §11) in-process: home pods on the fake
 // clientset and one linked PoP, whose party viewers watch home broadcasts
@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"io"
 	"net/http"
 	"net/url"
@@ -74,7 +75,7 @@ func sendKeyframe(t *testing.T, pub *webtransport.Session, msg []byte) {
 }
 
 // homeBroadcast publishes on a home pod and returns the session and ID.
-func homeBroadcast(t *testing.T, f *HomeFleet, pod *HomePod) (*webtransport.Session, string) {
+func homeBroadcast(t *testing.T, f *popsrvtest.HomeFleet, pod *popsrvtest.HomePod) (*webtransport.Session, string) {
 	t.Helper()
 	pub := clientDial(t, f, "https://"+pod.Addr()+"/publish")
 	t.Cleanup(func() { pub.CloseWithError(0, "") })
@@ -84,7 +85,7 @@ func homeBroadcast(t *testing.T, f *HomeFleet, pod *HomePod) (*webtransport.Sess
 
 // statusDial dials target as a client, returning the session or the
 // refusal's status.
-func statusDial(t *testing.T, f *HomeFleet, target string, h http.Header) (*webtransport.Session, int) {
+func statusDial(t *testing.T, f *popsrvtest.HomeFleet, target string, h http.Header) (*webtransport.Session, int) {
 	t.Helper()
 	d := &webtransport.Transport{
 		TLSClientConfig: f.ClientTLS,
@@ -105,7 +106,7 @@ func statusDial(t *testing.T, f *HomeFleet, target string, h http.Header) (*webt
 // refusedFull asserts a viewer dial to target is upgraded and then closed
 // with 4019 RelayFull, the refusal a browser can read (a refused CONNECT's
 // 429 never reaches it, BUGS.md fix 2026-11-06).
-func refusedFull(t *testing.T, f *HomeFleet, target, what string) {
+func refusedFull(t *testing.T, f *popsrvtest.HomeFleet, target, what string) {
 	t.Helper()
 	sess, status := statusDial(t, f, target, nil)
 	if status != http.StatusOK {
@@ -127,7 +128,7 @@ func refusedFull(t *testing.T, f *HomeFleet, target, what string) {
 }
 
 // partyViewer joins a broadcast on the PoP.
-func partyViewer(t *testing.T, f *HomeFleet, pop *PoP, id string) *webtransport.Session {
+func partyViewer(t *testing.T, f *popsrvtest.HomeFleet, pop *popsrvtest.PoP, id string) *webtransport.Session {
 	t.Helper()
 	sess, status := statusDial(t, f, "https://"+pop.Addr()+"/subscribe/"+id, nil)
 	if status != http.StatusOK {
@@ -159,7 +160,7 @@ func readKeyframeFrameID(t *testing.T, sess *webtransport.Session) uint32 {
 }
 
 // popCredential is the PoP's stored link credential.
-func popCredential(t *testing.T, pop *PoP) string {
+func popCredential(t *testing.T, pop *popsrvtest.PoP) string {
 	t.Helper()
 	raw, err := relaystate.LoadSecret(pop.StateDir, popclient.CredentialSecret)
 	if err != nil {
@@ -173,7 +174,7 @@ func popCredential(t *testing.T, pop *PoP) string {
 }
 
 // rawLeg dials /pop/subscribe on a pod as the PoP's downlink does.
-func rawLeg(t *testing.T, f *HomeFleet, pod *HomePod, pop *PoP, id string, q url.Values) (*webtransport.Session, int, string) {
+func rawLeg(t *testing.T, f *popsrvtest.HomeFleet, pod *popsrvtest.HomePod, pop *popsrvtest.PoP, id string, q url.Values) (*webtransport.Session, int, string) {
 	t.Helper()
 	if q == nil {
 		q = url.Values{}
@@ -192,12 +193,12 @@ func rawLeg(t *testing.T, f *HomeFleet, pod *HomePod, pop *PoP, id string, q url
 // an edge pod, which must report the PoP's viewers upstream.
 func TestDownlinkTenPartyViewersShareOneLegAndCountInG(t *testing.T) {
 	t.Parallel()
-	f, pop := StartHomeAndPop(t, 2, WithPopConfig(func(c *config.Config) { c.MaxSubscribers = 16 }))
+	f, pop := popsrvtest.StartHomeAndPop(t, 2, popsrvtest.WithPopConfig(func(c *config.Config) { c.MaxSubscribers = 16 }))
 	f.Route(0)
 	pairLinked(t, f, pop)
 	pub, id := homeBroadcast(t, f, f.Pods[0])
 	sendKeyframe(t, pub, dlKeyframe(t, 0, 2000))
-	WaitFor(t, "keyframe cached at the origin", func() bool {
+	popsrvtest.WaitFor(t, "keyframe cached at the origin", func() bool {
 		return f.Pods[0].Registry.Stats().Broadcasts[f.Pods[0].Registry.ObfuscateID(id)].KeyframeStreamsIn > 0
 	})
 
@@ -224,7 +225,7 @@ func TestDownlinkTenPartyViewersShareOneLegAndCountInG(t *testing.T) {
 	}
 	// The stats record carries the downlink's streams to the link holder's
 	// /internal/admin/pops row (docs/76 PP7: PP9 adds its counts).
-	WaitFor(t, "the PoP row reports one downlink stream", func() bool {
+	popsrvtest.WaitFor(t, "the PoP row reports one downlink stream", func() bool {
 		for _, p := range f.Pods {
 			for _, row := range p.Manager.AdminPops() {
 				if row.Name == popName && row.Linked && row.DownlinkStreams == 1 {
@@ -236,7 +237,7 @@ func TestDownlinkTenPartyViewersShareOneLegAndCountInG(t *testing.T) {
 	})
 
 	obf := f.Pods[0].Registry.ObfuscateID(id)
-	WaitFor(t, "home's G counts the ten party viewers", func() bool {
+	popsrvtest.WaitFor(t, "home's G counts the ten party viewers", func() bool {
 		return f.Pods[0].Registry.Stats().Broadcasts[obf].ViewersGlobal == 10
 	})
 }
@@ -246,7 +247,7 @@ func TestDownlinkTenPartyViewersShareOneLegAndCountInG(t *testing.T) {
 // broadcast already pulled still joins.
 func TestDownlinkLegCapRefusesThe21stBroadcast(t *testing.T) {
 	t.Parallel()
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	pairLinked(t, f, pop)
 	var ids []string
 	for range pops.DefaultMaxDownlinkStreams + 1 {
@@ -271,7 +272,7 @@ func TestDownlinkLegCapRefusesThe21stBroadcast(t *testing.T) {
 // home's spec.downlink) admits pulls up to its stream count; the next
 // distinct broadcast is refused 4019 at the PoP, and home sees no leg for it.
 func TestDownlinkBudgetRefusesAtThePoP(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 1, WithPopClient(func(o *popclient.Options) {
+	f, pop := popsrvtest.StartHomeAndPop(t, 1, popsrvtest.WithPopClient(func(o *popclient.Options) {
 		o.Relay.DownlinkBudget = config.Budget{Streams: 1}
 	}))
 	pairLinked(t, f, pop)
@@ -287,7 +288,7 @@ func TestDownlinkBudgetRefusesAtThePoP(t *testing.T) {
 // A broadcast home does not have is the party viewer's 404, and an
 // unlinked PoP never dials home for a miss.
 func TestDownlinkMissesAre404(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	_, id := homeBroadcast(t, f, f.Pods[0])
 	if _, status := statusDial(t, f, "https://"+pop.Addr()+"/subscribe/"+id, nil); status != http.StatusNotFound {
 		t.Fatalf("unlinked PoP: status %d, want 404", status)
@@ -305,7 +306,7 @@ func TestDownlinkMissesAre404(t *testing.T) {
 // /pop/subscribe's refusals are legible statuses, and a PoP never pulls
 // its own (reserved) broadcast back.
 func TestPopSubscribeRefusals(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	pairLinked(t, f, pop)
 	_, id := homeBroadcast(t, f, f.Pods[0])
 	pod := f.Pods[0]
@@ -327,7 +328,7 @@ func TestPopSubscribeRefusals(t *testing.T) {
 	if err := pod.Coord.Reserve(context.Background(), own, popName); err != nil {
 		t.Fatalf("Reserve: %v", err)
 	}
-	WaitFor(t, "the reservation in the informer", func() bool {
+	popsrvtest.WaitFor(t, "the reservation in the informer", func() bool {
 		o, _, _, ok := pod.Coord.Lookup(own)
 		return ok && o.Pop == popName
 	})
@@ -435,12 +436,12 @@ func (f *legFeed) snapshot() (keyframes []uint32, carriers int, records int, del
 // none of which ends the carrier. Without the parameter the same broadcast
 // reaches the leg as an edge's datagrams.
 func TestPopSubscribeDeliveryCarrierAndDatagrams(t *testing.T) {
-	f, pop := StartHomeAndPop(t, 1)
+	f, pop := popsrvtest.StartHomeAndPop(t, 1)
 	pairLinked(t, f, pop)
 	pod := f.Pods[0]
 	pub, id := homeBroadcast(t, f, pod)
 	sendKeyframe(t, pub, dlKeyframe(t, 0, 2000))
-	WaitFor(t, "keyframe cached", func() bool {
+	popsrvtest.WaitFor(t, "keyframe cached", func() bool {
 		return pod.Registry.Stats().Broadcasts[pod.Registry.ObfuscateID(id)].KeyframeStreamsIn > 0
 	})
 
@@ -453,7 +454,7 @@ func TestPopSubscribeDeliveryCarrierAndDatagrams(t *testing.T) {
 		t.Fatalf("datagram leg: %d", status)
 	}
 	car, dg := readLeg(t, carrierLeg), readLeg(t, datagramLeg)
-	WaitFor(t, "both legs primed", func() bool {
+	popsrvtest.WaitFor(t, "both legs primed", func() bool {
 		k1, _, _, _, _, _ := car.snapshot()
 		k2, _, _, _, _, _ := dg.snapshot()
 		return len(k1) == 1 && len(k2) == 1
@@ -482,12 +483,12 @@ func TestPopSubscribeDeliveryCarrierAndDatagrams(t *testing.T) {
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	WaitFor(t, "every delta on both legs", func() bool {
+	popsrvtest.WaitFor(t, "every delta on both legs", func() bool {
 		_, _, recs, _, _, _ := car.snapshot()
 		_, _, _, dd, _, _ := dg.snapshot()
 		return recs == deltas && len(dd) == deltas
 	})
-	WaitFor(t, "the sidebands as datagrams on the carrier leg", func() bool {
+	popsrvtest.WaitFor(t, "the sidebands as datagrams on the carrier leg", func() bool {
 		_, _, _, _, d, _ := car.snapshot()
 		return d[wire.TypeAudioFrame] == 1 && d[wire.TypeDecoderConfig] >= 1 && d[wire.TypeViewerCount] >= 1
 	})

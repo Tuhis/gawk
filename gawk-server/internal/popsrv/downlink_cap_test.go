@@ -1,4 +1,4 @@
-package popsrv
+package popsrv_test
 
 // docs/76 item 24 across the fleet: home caps a PoP's concurrent downlink
 // legs (spec.limits.maxDownlinkStreams) once, on the PoP's link-home pod,
@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"net"
 	"net/http"
 	"sync/atomic"
@@ -23,9 +24,9 @@ import (
 
 // capFleet is three home pods with the PoP linked on pod 0 and n home
 // broadcasts.
-func capFleet(t *testing.T, n int) (*HomeFleet, *PoP, []string) {
+func capFleet(t *testing.T, n int) (*popsrvtest.HomeFleet, *popsrvtest.PoP, []string) {
 	t.Helper()
-	f, pop := StartHomeAndPop(t, 3)
+	f, pop := popsrvtest.StartHomeAndPop(t, 3)
 	f.Route(0)
 	pairLinked(t, f, pop)
 	if f.LinkHolder(popName) != f.Pods[0] {
@@ -81,7 +82,7 @@ func TestDownlinkLegCapIsFleetWide(t *testing.T) {
 
 	// The leg on pod 2 for ids[2] ends: its slot goes back.
 	legs[ids[2]].CloseWithError(0, "")
-	WaitFor(t, "the ended leg's slot released", func() bool { return home.Server.PopLegSlots(popName) == max-1 })
+	popsrvtest.WaitFor(t, "the ended leg's slot released", func() bool { return home.Server.PopLegSlots(popName) == max-1 })
 	if _, status, reason := rawLeg(t, f, f.Pods[1], pop, ids[max], nil); status != http.StatusOK {
 		t.Fatalf("the 21st broadcast after a release: %d %q", status, reason)
 	}
@@ -93,7 +94,7 @@ func TestDownlinkLegCapFailsClosedWithoutALink(t *testing.T) {
 	t.Parallel()
 	f, pop, ids := capFleet(t, 1)
 	pop.Stop(t)
-	WaitFor(t, "the link gone from the fleet", func() bool {
+	popsrvtest.WaitFor(t, "the link gone from the fleet", func() bool {
 		for _, p := range f.Pods {
 			if _, _, ok := p.Manager.LinkHolder(popName); ok {
 				return false
@@ -121,7 +122,7 @@ func TestDownlinkLegSlotsOfACrashedPodExpire(t *testing.T) {
 	}
 	conn := crashablePodConn(t)
 	path := fmt.Sprintf("/internal/pop/%s?leg=%s&gen=%d&max=%d&proto=%d&psk=%s",
-		popName, ids[0], gen, pops.DefaultMaxDownlinkStreams, wire.Version, HarnessPSK)
+		popName, ids[0], gen, pops.DefaultMaxDownlinkStreams, wire.Version, popsrvtest.HarnessPSK)
 	d := &webtransport.Transport{
 		TLSClientConfig: f.ClientTLS,
 		QUICConfig: &quic.Config{
@@ -145,14 +146,14 @@ func TestDownlinkLegSlotsOfACrashedPodExpire(t *testing.T) {
 		}
 		t.Fatalf("slot dial: status %d: %v", status, err)
 	}
-	WaitFor(t, "the slot held", func() bool { return home.Server.PopLegSlots(popName) == 1 })
+	popsrvtest.WaitFor(t, "the slot held", func() bool { return home.Server.PopLegSlots(popName) == 1 })
 	// Kept alive, it stays held well past the idle timeout.
 	time.Sleep(2 * time.Second)
 	if got := home.Server.PopLegSlots(popName); got != 1 {
 		t.Fatalf("a live holder's slot: %d, want 1", got)
 	}
 	conn.crash()
-	WaitFor(t, "the crashed pod's slot expired", func() bool { return home.Server.PopLegSlots(popName) == 0 })
+	popsrvtest.WaitFor(t, "the crashed pod's slot expired", func() bool { return home.Server.PopLegSlots(popName) == 0 })
 }
 
 // The link moves (its pod drains, the PoP relinks elsewhere): the legs on
@@ -171,8 +172,8 @@ func TestDownlinkLegSlotsFollowTheLink(t *testing.T) {
 	}
 	f.Route(1)
 	f.Pods[0].Drain(t)
-	WaitFor(t, "the PoP relinked on pod 1", func() bool { return f.LinkHolder(popName) == f.Pods[1] })
-	WaitFor(t, "the live legs re-counted at the new link home", func() bool {
+	popsrvtest.WaitFor(t, "the PoP relinked on pod 1", func() bool { return f.LinkHolder(popName) == f.Pods[1] })
+	popsrvtest.WaitFor(t, "the live legs re-counted at the new link home", func() bool {
 		return f.Pods[1].Server.PopLegSlots(popName) == len(ids)
 	})
 }

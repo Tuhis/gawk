@@ -99,7 +99,7 @@ var watchListOff struct {
 	err  error
 }
 
-// disableWatchListClient is popsrv.DisableWatchListClient for this package's
+// disableWatchListClient is popsrvtest.DisableWatchListClient for this package's
 // internal tests, which cannot import popsrv (popsrv imports transport); read
 // that one's comment for why it is process-wide and not per test. The
 // external transport_test package's fleets call popsrv's; both set the same
