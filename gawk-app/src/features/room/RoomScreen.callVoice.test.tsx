@@ -588,7 +588,7 @@ describe('the remembered state (gawk:call-mic)', () => {
 
   it("the lobby's word is taken once: the next session goes by the remembered state", async () => {
     setLobbyIntent({ mic: true, camera: false });
-    expect(takeLobbyMic()).toBe(true);
+    expect(takeLobbyMic('AB2CD3')).toBe(true);
     const room = await join();
     await voiceUp(room);
     expect(captures).toHaveLength(0);
@@ -601,7 +601,16 @@ describe('the remembered state (gawk:call-mic)', () => {
   it("the lobby's word is taken with the first joined state, even when no join follows", async () => {
     setLobbyIntent({ mic: true, camera: false });
     await join({ caps: ROOM_CAP_VOICE });
-    expect(takeLobbyMic()).toBeNull();
+    expect(takeLobbyMic('AB2CD3')).toBeNull();
+  });
+
+  it("another room's lobby microphone is not this room's (review of #990)", async () => {
+    localStorage.setItem('gawk:call-mic', 'off');
+    setLobbyIntent({ mic: true, camera: false }, 'ZZ9ZZ9');
+    const room = await join();
+    await voiceUp(room);
+    expect(captures).toHaveLength(0);
+    expect(useVoiceStore.getState().listenOnly).toBe(true);
   });
 
   it("the lobby's microphone on that will not open now: listening, with the failure line", async () => {

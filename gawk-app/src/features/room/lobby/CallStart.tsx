@@ -72,7 +72,7 @@ export function CallStart({ onStart }: Props) {
               e.preventDefault();
               saveCallDiagnostics(diagnostics);
               if (askOffered) saveCallAsk(ask);
-              handOffLobbyDevices(devices);
+              handOffLobbyDevices(devices, null);
               onStart(clean === '' ? null : clean, askOffered && ask);
             }}
           >

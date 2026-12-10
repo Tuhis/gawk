@@ -139,7 +139,7 @@ export function useRoomCameraHost({ commandsRef }: { commandsRef: RefObject<Room
     const startFromLobby = () => {
       const { status, snapshot } = useRoomStore.getState();
       if (status !== 'joined' || snapshot === null) return;
-      if (takeLobbyCamera() !== true) return;
+      if (takeLobbyCamera(snapshot.code) !== true) return;
       if (ctrl === null || !roomHasCameras(snapshot) || !mayAttach(snapshot) || !cameraSendSupported()) return;
       turnOnRef.current();
     };

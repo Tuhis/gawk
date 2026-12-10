@@ -29,6 +29,7 @@ import { needsSecret } from './screen/useRoomScreenShare';
 import { PublishSecretModal } from '../broadcaster/PublishPrompts';
 import { relayQuerySuffix } from '../../lib/shareLink';
 import { HOME } from '../../routing';
+import { clearLobbyIntent } from './lobby/lobbyIntent';
 import { useRoomStore } from '../../state/roomStore';
 import { useTransportStore } from '../../state/transportStore';
 import { bytesToHex } from '../../transport/connection';
@@ -68,6 +69,12 @@ export function CallStarter() {
       }
     });
   }, []);
+
+  // The start card's word on the microphone and camera (docs/101 D3) is for
+  // the call this starts. Leaving without it (Cancel on the secret, a failed
+  // mint, any other way off the route) must not leave it for another room
+  // (review of #990). A call that joined took it already.
+  useEffect(() => () => clearLobbyIntent(), []);
 
   // R91 CL9 (docs/95 §5.10): the person who started the call left it. The
   // after-call screen, and from Rejoin the room's own route component: this

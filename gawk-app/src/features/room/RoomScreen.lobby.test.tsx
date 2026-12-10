@@ -342,7 +342,7 @@ describe('the lobby’s microphone and camera (R98, docs/101)', () => {
     expect(tracks.every((t) => t.stopped)).toBe(true);
     expect(localStorage.getItem('gawk:call-mic')).toBe('on');
     expect(localStorage.getItem('gawk:camera-on')).toBe('1');
-    expect({ mic: takeLobbyMic(), camera: takeLobbyCamera() }).toEqual({ mic: true, camera: true });
+    expect({ mic: takeLobbyMic('K7M2QX'), camera: takeLobbyCamera('K7M2QX') }).toEqual({ mic: true, camera: true });
     await tick();
     expect(rooms).toHaveLength(1);
   });
@@ -358,7 +358,7 @@ describe('the lobby’s microphone and camera (R98, docs/101)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Join call' }));
     expect(localStorage.getItem('gawk:call-mic')).toBe('off');
     expect(localStorage.getItem('gawk:camera-on')).toBe('0');
-    expect({ mic: takeLobbyMic(), camera: takeLobbyCamera() }).toEqual({ mic: false, camera: false });
+    expect({ mic: takeLobbyMic('K7M2QX'), camera: takeLobbyCamera('K7M2QX') }).toEqual({ mic: false, camera: false });
   });
 
   it('leaving the lobby another way stops what it opened', async () => {

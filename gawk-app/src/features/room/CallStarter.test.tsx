@@ -385,8 +385,8 @@ describe('the start card’s microphone and camera (R98, docs/101)', () => {
     expect(stopped).toEqual(['audio']);
     expect(localStorage.getItem('gawk:call-mic')).toBe('on');
     expect(localStorage.getItem('gawk:camera-on')).toBe('0');
-    expect(takeLobbyMic()).toBe(true);
-    expect(takeLobbyCamera()).toBe(false);
+    expect(takeLobbyMic('AB2CD3')).toBe(true);
+    expect(takeLobbyCamera('AB2CD3')).toBe(false);
     await waitFor(() => expect(roomSessions).toHaveLength(1));
   });
 });
@@ -426,6 +426,10 @@ describe('the publish secret (D3 b)', () => {
     fireEvent.click(within(modal).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(window.location.hash).toBe('#/'));
     expect(roomSessions).toHaveLength(0);
+    // The start card's word is for the call it would have started: gone with
+    // it, so no other room acts on it (review of #990).
+    await waitFor(() => expect(takeLobbyMic('AB2CD3')).toBeNull());
+    expect(takeLobbyCamera('AB2CD3')).toBeNull();
   });
 
   it('where the server requires none, there is no modal', async () => {

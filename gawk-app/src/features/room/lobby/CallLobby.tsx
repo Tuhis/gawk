@@ -108,11 +108,11 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin, asks
               saveCallDiagnostics(diagnostics);
               if (asks) {
                 if (clean === '') return;
-                handOffLobbyDevices(devices);
+                handOffLobbyDevices(devices, code);
                 onAsk?.(clean);
                 return;
               }
-              handOffLobbyDevices(devices);
+              handOffLobbyDevices(devices, code);
               onJoin(clean === '' ? null : clean);
             }}
           >

@@ -260,7 +260,21 @@ describe('useRoomCameraHost', () => {
     act(() => useRoomStore.getState().replaceState(roomState({ seq: 4 })));
     await settle();
     expect(cams).toHaveLength(1);
-    expect(takeLobbyCamera()).toBeNull();
+    expect(takeLobbyCamera('AB2CD3')).toBeNull();
+  });
+
+  // Review of #990: the word is the room's whose lobby said it. Another room
+  // (a grant's rejoin, a peek that failed) leaves it alone.
+  it("another room's lobby camera is not this room's", async () => {
+    setLobbyIntent({ mic: false, camera: true }, 'ZZ9ZZ9');
+    render(<View />);
+    act(() => {
+      useRoomStore.getState().noteConnected();
+      useRoomStore.getState().replaceState(roomState());
+    });
+    await settle();
+    expect(cams).toHaveLength(0);
+    expect(sent).toEqual([]);
   });
 
   it("the lobby's camera waits for the terms, as a click does", async () => {
@@ -283,7 +297,7 @@ describe('useRoomCameraHost', () => {
     await settle();
     expect(cams).toHaveLength(0);
     expect(sent).toEqual([]);
-    expect(takeLobbyCamera()).toBeNull();
+    expect(takeLobbyCamera('AB2CD3')).toBeNull();
   });
 
   it("the lobby's camera off, or no lobby, starts nothing", async () => {

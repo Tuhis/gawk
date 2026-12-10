@@ -72,10 +72,11 @@ export function useLobbyDevices({ voice }: { voice: boolean }): LobbyDevicesHand
 
 // Join, Start call or Ask to join: let go of the devices, remember them as
 // the call's last state, and leave the call its word (docs/101 D3).
-export function handOffLobbyDevices(devices: LobbyDevicesHandle): void {
+// `code`: the lobby's room, or null on the start card (the call it mints).
+export function handOffLobbyDevices(devices: LobbyDevicesHandle, code: string | null): void {
   const on = devices.handOff();
   if (devices.offer.mic) saveCallMic(on.mic ? 'on' : 'off');
   if (devices.offer.camera) saveCameraOn(on.camera);
-  setLobbyIntent({ mic: on.mic, camera: on.camera });
+  setLobbyIntent({ mic: on.mic, camera: on.camera }, code);
 }
 

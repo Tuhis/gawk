@@ -133,7 +133,7 @@ export function useCallVoice({
       if (!decided) {
         decided = true;
         armed = roomHasCameras(s.snapshot) && roomHasVoice(s.snapshot);
-        fromLobby = takeLobbyMic();
+        fromLobby = s.snapshot === null ? null : takeLobbyMic(s.snapshot.code);
       }
       if (!armed || !s.voiceAvailable) return;
       armed = false;
