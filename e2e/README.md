@@ -311,6 +311,11 @@ the host (`GAWK_E2E_LAN_IP` picks one); without it they fail, or log SKIP
 with `--allow-skip`. `pop-switch.mjs` also needs UDP `:4433` free, because
 that is the port an offer names. Both grant or deny Local Network Access
 through CDP; what a person sees at the headful prompt is not their claim.
+`pop-switch.mjs` leaves the browser's `chrome-net-log.json` in its output
+directory (the netlog viewer linked from `chrome://net-export` opens it). A
+switch whose first dial goes unanswered freezes for the app's 5 s dial
+timeout, and the net-log shows what the browser sent and received for that
+handshake.
 Only `pop-pinned.mjs` runs in CI so far ([`docs/76`](../docs/76-pop-relays.md)
 §11.1).
 
