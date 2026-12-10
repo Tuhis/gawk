@@ -85,6 +85,12 @@ type Server struct {
 	// 127.0.0.1, so this models "same address" for all of them.
 	GhostSameName atomic.Bool
 
+	// order serialises what makes, moves into or removes a channel the way
+	// murmur's one message thread does, announcements included: a create
+	// that loses a race is denied only after the winner's channel has been
+	// announced, and a removal is heard before a creation that reuses its
+	// ID.
+	order    sync.Mutex
 	mu       sync.Mutex
 	nextSess uint32
 	nextChan uint32
@@ -95,6 +101,11 @@ type Server struct {
 	closed   bool
 	wg       sync.WaitGroup
 	ice      *Ice
+
+	// testCreated and testRemoved, when set, run between a channel's
+	// creation or removal and its announcement: the window a scheduler
+	// may stretch.
+	testCreated, testRemoved func()
 }
 
 type channel struct {
@@ -287,6 +298,8 @@ func (s *Server) ACL(id uint32) []mumble.ACLEntry {
 // RemoveChannel removes a channel as an admin would: everyone in it lands
 // in its parent.
 func (s *Server) RemoveChannel(id uint32) {
+	s.order.Lock()
+	defer s.order.Unlock()
 	s.mu.Lock()
 	ch := s.channels[id]
 	if ch == nil || id == 0 {
@@ -301,7 +314,11 @@ func (s *Server) RemoveChannel(id uint32) {
 			moved = append(moved, u.session)
 		}
 	}
+	hook := s.testRemoved
 	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	sort.Slice(moved, func(i, j int) bool { return moved[i] < moved[j] })
 	for _, sess := range moved {
 		s.broadcast(tUserState, pbUint(pbUint(nil, 1, uint64(sess)), 5, uint64(ch.parent)))
@@ -733,6 +750,8 @@ func (s *Server) deny(u *user, typ uint64, reason string) {
 }
 
 func (s *Server) userState(u *user, body []byte) {
+	s.order.Lock()
+	defer s.order.Unlock() // after the deferred reapTemp
 	target := u.session
 	var move *uint32
 	var smute, sdeaf, mute *bool
@@ -802,6 +821,8 @@ func (s *Server) userState(u *user, body []byte) {
 }
 
 func (s *Server) channelCreate(u *user, body []byte) {
+	s.order.Lock()
+	defer s.order.Unlock()
 	var parent uint32
 	var name string
 	var temp bool
@@ -857,7 +878,11 @@ func (s *Server) channelCreate(u *user, body []byte) {
 	if temp {
 		u.channel = ch.id
 	}
+	hook := s.testCreated
 	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	s.broadcast(tChannelState, channelState(ch))
 	if temp {
 		s.broadcast(tUserState, pbUint(pbUint(nil, 1, uint64(u.session)), 5, uint64(ch.id)))
@@ -888,6 +913,8 @@ func (s *Server) reapTemp(id uint32) {
 }
 
 func (s *Server) leave(u *user) {
+	s.order.Lock()
+	defer s.order.Unlock()
 	s.mu.Lock()
 	_, present := s.users[u.session]
 	delete(s.users, u.session)
