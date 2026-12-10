@@ -327,6 +327,16 @@ func (c *Consumer) dial() error {
 		return fmt.Errorf("eventbus: jetstream: %w", err)
 	}
 	c.connMu.Lock()
+	// Checked again here, under the lock Close takes, because ensureConn's
+	// check is only a fast path: Close can land between it and this point
+	// (CI caught a fresh CONNECTED client after Close exactly that way), and
+	// a connection installed after Close has released the last one is one
+	// nothing will ever close.
+	if c.closing.Load() {
+		c.connMu.Unlock()
+		nc.Close()
+		return errors.New("eventbus: consumer is closed")
+	}
 	old := c.nc
 	c.nc, c.js, c.stream = nc, js, nil
 	c.connMu.Unlock()
@@ -445,8 +455,14 @@ func (c *Consumer) Close() {
 	if c == nil {
 		return
 	}
+	// Under connMu so that a dial in flight either installed its connection
+	// before this (and it is the one closed below) or sees closing and
+	// discards it; there is no third order.
+	c.connMu.Lock()
 	c.closing.Store(true)
-	if nc := c.conn(); nc != nil {
+	nc := c.nc
+	c.connMu.Unlock()
+	if nc != nil {
 		nc.Close()
 	}
 }

@@ -191,3 +191,30 @@ func startedData() events.BroadcastStartedData {
 	return events.BroadcastStartedData{BroadcastID: "k7m2q9", BroadcastKey: "3f9a1c4e7b2d",
 		Role: events.RoleOrigin}
 }
+
+// TestADialThatLosesTheRaceWithCloseInstallsNothing pins the interleaving
+// behind CI's intermittent TestCloseStopsTheReDialling failure: Run's
+// ensureConn reads closing=false, Close then sets it and closes the current
+// connection, and ensureConn — now seeing a closed connection — dials. The
+// closing check in ensureConn cannot see that; dial has to, under the same
+// lock that installs the connection. Calling dial after Close is exactly that
+// interleaving, without the scheduler deciding whether it happens.
+func TestADialThatLosesTheRaceWithCloseInstallsNothing(t *testing.T) {
+	url := runNATS(t)
+	c, err := New(context.Background(), Options{URL: url, Ingest: &fakeIngest{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := c.conn()
+	c.Close()
+
+	if err := c.dial(); err == nil {
+		t.Error("dial after Close succeeded; it must refuse")
+	}
+	switch nc := c.conn(); {
+	case nc != before:
+		t.Error("a dial that lost the race with Close installed a connection nothing will close")
+	case nc != nil && !nc.IsClosed():
+		t.Error("a closed consumer is holding an open connection")
+	}
+}
