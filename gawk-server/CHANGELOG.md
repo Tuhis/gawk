@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.48.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.48.0...gawk-server/v0.48.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **server:** a DVR viewer at the live edge no longer skips a GOP's last frame ([#988](https://github.com/Tuhis/gawk/issues/988)) ([0187818](https://github.com/Tuhis/gawk/commit/01878183e5a444983d229b8d23661ec0e304f191))
+* **server:** a late spec refresh no longer recreates a room whose lease was lost ([#976](https://github.com/Tuhis/gawk/issues/976)) ([b9a77e5](https://github.com/Tuhis/gawk/commit/b9a77e50e63f1b240373b7fa7237ab4ecae82c42))
+* **server:** ten relay bugs from the architecture review, and the refactors that came with them ([#968](https://github.com/Tuhis/gawk/issues/968)) ([46dba00](https://github.com/Tuhis/gawk/commit/46dba0069dc0774d24ee1fbd2cbc72d2f4d182ff))
+
 ## [0.48.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.47.1...gawk-server/v0.48.0) (2026-12-08)
 
 

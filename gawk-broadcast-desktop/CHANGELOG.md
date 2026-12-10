@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.24.1](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.24.0...gawk-broadcast-desktop/v2.24.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* native share links name a relay other than the default fleet ([#977](https://github.com/Tuhis/gawk/issues/977)) ([f7c7959](https://github.com/Tuhis/gawk/commit/f7c79590f906352cdf6c819d8910c751682e1254))
+
 ## [2.24.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.23.0...gawk-broadcast-desktop/v2.24.0) (2026-12-08)
 
 

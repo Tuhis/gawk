@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/Tuhis/gawk/compare/gawk-whip-gateway/v1.2.0...gawk-whip-gateway/v1.2.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **server:** ten relay bugs from the architecture review, and the refactors that came with them ([#968](https://github.com/Tuhis/gawk/issues/968)) ([46dba00](https://github.com/Tuhis/gawk/commit/46dba0069dc0774d24ee1fbd2cbc72d2f4d182ff))
+
 ## [1.2.0](https://github.com/Tuhis/gawk/compare/gawk-whip-gateway/v1.1.0...gawk-whip-gateway/v1.2.0) (2026-11-04)
 
 

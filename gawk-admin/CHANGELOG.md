@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.1](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.0...gawk-admin/v1.15.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **server:** ten relay bugs from the architecture review, and the refactors that came with them ([#968](https://github.com/Tuhis/gawk/issues/968)) ([46dba00](https://github.com/Tuhis/gawk/commit/46dba0069dc0774d24ee1fbd2cbc72d2f4d182ff))
+
 ## [1.15.0](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.14.0...gawk-admin/v1.15.0) (2026-12-08)
 
 
