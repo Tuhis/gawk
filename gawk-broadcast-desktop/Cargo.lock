@@ -1681,7 +1681,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-broadcast-app-linux"
-version = "2.24.0"
+version = "2.24.1"
 dependencies = [
  "gawk-audio",
  "gawk-capture",
@@ -1699,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-broadcast-app-macos"
-version = "2.24.0"
+version = "2.24.1"
 dependencies = [
  "block2 0.6.2",
  "gawk-audio",
@@ -1720,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-broadcast-app-windows"
-version = "2.24.0"
+version = "2.24.1"
 dependencies = [
  "arboard",
  "gawk-audio",
@@ -1796,7 +1796,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-ui"
-version = "2.24.0"
+version = "2.24.1"
 dependencies = [
  "arboard",
  "gawk-encode",

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.80.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.79.0...gawk-app/v0.80.0) (2026-12-10)
+
+
+### Features
+
+* **r98:** turn on and preview your microphone and camera in the lobby ([#990](https://github.com/Tuhis/gawk/issues/990)) ([0111822](https://github.com/Tuhis/gawk/commit/01118222919fdb0001d6d8b0e0f2890b6397946f))
+
 ## [0.79.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.78.0...gawk-app/v0.79.0) (2026-12-08)
 
 
