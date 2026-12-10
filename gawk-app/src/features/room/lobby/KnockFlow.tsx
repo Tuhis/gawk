@@ -58,7 +58,6 @@ import {
   KNOCK_SEEN_AS,
   KNOCK_TAB_TITLE,
   KNOCK_WAITING_TITLE,
-  LOBBY_DEVICES_HINT,
   ASK_AGAIN_LABEL,
   askAgainLabel,
   knockWaitingLine,
@@ -263,10 +262,15 @@ export function KnockFlow({ code, nickname, count, onAdmitted, onCancel, onUnava
         </div>
         <div className={styles.previewCol}>
           <div className={styles.preview} aria-hidden="true">
-            <span className={styles.previewInitial}>{initialOf(nickname)}</span>
+            {/* Rings knock out from the initial while the request is open,
+                so a quiet wait doesn't look frozen (docs/101 §5.2). */}
+            <span className={styles.knockAvatar} data-testid="knock-pulse">
+              <span className={styles.knockRing} />
+              <span className={styles.knockRing} />
+              <span className={styles.previewInitial}>{initialOf(nickname)}</span>
+            </span>
             <span className={styles.previewName}>{nickname}</span>
           </div>
-          <p className={styles.hint}>{LOBBY_DEVICES_HINT}</p>
         </div>
         <section className={styles.side}>
           <div className={styles.head}>

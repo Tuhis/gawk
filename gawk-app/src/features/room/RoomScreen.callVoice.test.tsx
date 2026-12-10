@@ -9,6 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { clearLobbyIntent, setLobbyIntent, takeLobbyMic } from './lobby/lobbyIntent';
 
 const h = vi.hoisted(() => {
   interface RoomCbs {
@@ -261,6 +262,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  clearLobbyIntent();
 });
 
 describe('joining a call joins voice, listening (D6)', () => {
@@ -549,6 +551,70 @@ describe('the remembered state (gawk:call-mic)', () => {
   it('on and granted, but the microphone will not open: listening, with the failure line', async () => {
     localStorage.setItem('gawk:call-mic', 'on');
     stubMicrophonePermission('granted');
+    h.capture.fail = 'No microphone was found.';
+    const room = await join();
+    await voiceUp(room);
+    expect(useVoiceStore.getState()).toMatchObject({ phase: 'connected', listenOnly: true });
+    expect(screen.getByTestId('mic-note').textContent).toContain('No microphone was found.');
+  });
+
+  // R98 (docs/101 D3): the lobby's word beats the remembered state, once.
+  for (const answer of ['prompt', 'missing'] as const) {
+    it(`the lobby's microphone on joins with capture at once, unmuted, with the permission ${answer}`, async () => {
+      localStorage.setItem('gawk:call-mic', 'off');
+      const query = stubMicrophonePermission(answer);
+      setLobbyIntent({ mic: true, camera: false });
+      const room = await join();
+      await waitFor(() => expect(captures).toHaveLength(1));
+      expect(query).not.toHaveBeenCalled();
+      const session = await voiceUp(room);
+      expect(session.opts.helloFlags & (VOICE_HELLO_FLAG_LISTEN_ONLY | VOICE_HELLO_FLAG_SELF_MUTE)).toBe(0);
+      expect(useVoiceStore.getState()).toMatchObject({ phase: 'connected', listenOnly: false, selfMuted: false });
+      expect(voiceJoins(room)).toBe(1);
+      expect(localStorage.getItem('gawk:call-mic')).toBe('on');
+    });
+  }
+
+  it("the lobby's microphone off joins listening, even where it was left on and is allowed", async () => {
+    localStorage.setItem('gawk:call-mic', 'on');
+    const query = stubMicrophonePermission('granted');
+    setLobbyIntent({ mic: false, camera: false });
+    const room = await join();
+    await voiceUp(room);
+    expect(query).not.toHaveBeenCalled();
+    expect(captures).toHaveLength(0);
+    expect(useVoiceStore.getState().listenOnly).toBe(true);
+  });
+
+  it("the lobby's word is taken once: the next session goes by the remembered state", async () => {
+    setLobbyIntent({ mic: true, camera: false });
+    expect(takeLobbyMic('AB2CD3')).toBe(true);
+    const room = await join();
+    await voiceUp(room);
+    expect(captures).toHaveLength(0);
+    expect(useVoiceStore.getState().listenOnly).toBe(true);
+  });
+
+  // Review of #990: a word left untaken would outlive its call and decide a
+  // later Rejoin, which goes back to the room without a lobby. It is taken
+  // with the first joined state, whatever that state then decides.
+  it("the lobby's word is taken with the first joined state, even when no join follows", async () => {
+    setLobbyIntent({ mic: true, camera: false });
+    await join({ caps: ROOM_CAP_VOICE });
+    expect(takeLobbyMic('AB2CD3')).toBeNull();
+  });
+
+  it("another room's lobby microphone is not this room's (review of #990)", async () => {
+    localStorage.setItem('gawk:call-mic', 'off');
+    setLobbyIntent({ mic: true, camera: false }, 'ZZ9ZZ9');
+    const room = await join();
+    await voiceUp(room);
+    expect(captures).toHaveLength(0);
+    expect(useVoiceStore.getState().listenOnly).toBe(true);
+  });
+
+  it("the lobby's microphone on that will not open now: listening, with the failure line", async () => {
+    setLobbyIntent({ mic: true, camera: false });
     h.capture.fail = 'No microphone was found.';
     const room = await join();
     await voiceUp(room);

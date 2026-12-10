@@ -199,15 +199,12 @@ describe('the start card’s box (AJ5)', () => {
     expect(roomSessions[0].opts.target).toEqual({ kind: 'call' });
   });
 
-  it('is unticked by default, with its line, and unticked it mints an open call', async () => {
+  it('is unticked by default, and unticked it mints an open call', async () => {
     offerAsk();
     await openStart();
     const box = askBox() as HTMLInputElement;
     expect(box).toBeTruthy();
     expect(box.checked).toBe(false);
-    expect(
-      screen.getByText('Someone already in the call lets each new person in. Without it, anyone with the link walks straight in.'),
-    ).toBeTruthy();
     pressStart();
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.target).toEqual({ kind: 'call' });

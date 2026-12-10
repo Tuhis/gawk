@@ -101,6 +101,7 @@ import { stashGrant } from './grantHandoff';
 import { useRoomStore } from '../../state/roomStore';
 import { DEFAULT_SERVER_ID, useTransportStore } from '../../state/transportStore';
 import { ROOM_CAP_CAMERA, ROOM_CAP_VOICE, type RoomPeek } from '../../transport/wire';
+import { clearLobbyIntent, takeLobbyCamera, takeLobbyMic } from './lobby/lobbyIntent';
 
 const { peeks, rooms } = h;
 
@@ -144,7 +145,52 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   delete (globalThis as { WebTransport?: unknown }).WebTransport;
+  vi.unstubAllGlobals();
+  clearLobbyIntent();
 });
+
+// A browser that can capture and encode both (voiceCaptureSupported,
+// cameraSendSupported).
+function stubCapture() {
+  for (const name of ['AudioEncoder', 'AudioWorkletNode', 'AudioData', 'VideoEncoder', 'VideoDecoder']) {
+    vi.stubGlobal(name, class {});
+  }
+}
+
+interface Track {
+  kind: string;
+  stopped: boolean;
+}
+
+// getUserMedia hands out one fake track per call; enumerateDevices lists two
+// microphones and a camera.
+function fakeDevices(): { tracks: Track[] } {
+  const tracks: Track[] = [];
+  getUserMedia.mockImplementation(async (c: MediaStreamConstraints) => {
+    const kind = c.audio ? 'audio' : 'video';
+    const track = {
+      kind,
+      stopped: false,
+      stop() {
+        this.stopped = true;
+      },
+      getSettings: () => ({ deviceId: kind === 'audio' ? 'mic-a' : 'cam-a' }),
+      addEventListener() {},
+    };
+    tracks.push(track);
+    return {
+      getTracks: () => [track],
+      getAudioTracks: () => (kind === 'audio' ? [track] : []),
+      getVideoTracks: () => (kind === 'video' ? [track] : []),
+    };
+  });
+  enumerateDevices.mockResolvedValue([
+    { kind: 'audioinput', deviceId: 'mic-a', label: 'Built-in mic' },
+    { kind: 'audioinput', deviceId: 'mic-b', label: 'USB mic' },
+    { kind: 'videoinput', deviceId: 'cam-a', label: 'Webcam' },
+  ]);
+  return { tracks };
+}
 
 describe('a room link looks before it joins', () => {
   it('peeks at the room by its code and joins nothing meanwhile', async () => {
@@ -166,11 +212,12 @@ describe('a room link looks before it joins', () => {
     expect(lobby.getByTestId('people-line').textContent).toContain('Aino, Kimmo and Jussi are here');
     expect((lobby.getByLabelText('What should we call you?') as HTMLInputElement).value).toBe('Leena');
     expect(lobby.getAllByRole('button', { name: 'Join call' })).toHaveLength(1);
-    // The room's code, with its link to copy, and the truth about devices.
+    // The room's code, with its link to copy.
     expect(lobby.getAllByTestId('room-code')[0].textContent).toContain('K7M2QX');
-    expect(lobby.getByText(/Your microphone and camera are off until you turn them on in the call/)).toBeTruthy();
-    expect(lobby.getByText('You hear the call straight away. The others see you as listening until you unmute.')).toBeTruthy();
-    expect(lobby.getByText('Your camera is seen only by people in this gawk room.')).toBeTruthy();
+    // R98: minimal words. No hints under the name or the preview, and no
+    // line about the microphone: the toggles say it.
+    expect(lobby.getByText('What should we call you?').tagName).toBe('LABEL');
+    expect(screen.getByTestId('call-lobby').textContent).not.toMatch(/straight away|turn them on|seen only by/);
     // Still looking, still not in the room.
     expect(peek.stopped).toBe(false);
     expect(rooms).toHaveLength(0);
@@ -199,34 +246,130 @@ describe('a room link looks before it joins', () => {
     expect(screen.getByTestId('people-line').textContent).toContain('Aino, Kimmo and 28 others are here');
   });
 
-  it('a call without voice does not say you will hear it', async () => {
-    const peek = await open();
-    act(() => peek.cbs.onPeek({ ...CALL, caps: ROOM_CAP_CAMERA }));
-    expect(screen.queryByText(/You hear the call straight away/)).toBeNull();
-    // Nor where this browser could not play voice.
-    cleanup();
-    h.playback.supported = false;
-    const other = await open();
-    act(() => other.cbs.onPeek(CALL));
-    expect(screen.queryByText(/You hear the call straight away/)).toBeNull();
-  });
-
-  it('says the microphone will be on for someone who left it on and whose browser allows it', async () => {
+  it('opens the microphone by itself for someone who left it on and whose browser allows it (R98, docs/101 D2)', async () => {
     localStorage.setItem('gawk:call-mic', 'on');
     permissionsQuery.mockResolvedValue({ state: 'granted' });
-    vi.stubGlobal('AudioEncoder', class {});
-    vi.stubGlobal('AudioWorkletNode', class {});
-    vi.stubGlobal('AudioData', class {});
+    stubCapture();
+    const { tracks } = fakeDevices();
     const peek = await open();
     act(() => peek.cbs.onPeek(CALL));
     await tick();
-    try {
-      expect(screen.getByText('You hear the call straight away, and your microphone is on, as you left it.')).toBeTruthy();
-      expect(screen.queryByText(/see you as listening/)).toBeNull();
-      expect(getUserMedia).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(getUserMedia.mock.calls[0][0]).toMatchObject({ video: false });
+    expect(tracks).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Turn microphone off' }).getAttribute('aria-pressed')).toBe('true');
+    // The camera was not left on: it waits for a tap.
+    expect(screen.getByRole('button', { name: 'Turn camera on' }).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('left on but not yet allowed: the toggle stays off and nothing is asked (D2)', async () => {
+    localStorage.setItem('gawk:call-mic', 'on');
+    localStorage.setItem('gawk:camera-on', '1');
+    stubCapture();
+    fakeDevices();
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    await tick();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(enumerateDevices).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Turn microphone on' })).toBeTruthy();
+  });
+});
+
+describe('the lobby’s microphone and camera (R98, docs/101)', () => {
+  it('offers both toggles on the preview and asks the browser nothing until one is tapped', async () => {
+    stubCapture();
+    fakeDevices();
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    await tick();
+    const lobby = within(screen.getByTestId('call-lobby'));
+    expect(lobby.getByRole('button', { name: 'Turn microphone on' })).toBeTruthy();
+    expect(lobby.getByRole('button', { name: 'Turn camera on' })).toBeTruthy();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(enumerateDevices).not.toHaveBeenCalled();
+  });
+
+  it('the camera tap shows your picture; the microphone tap shows its level', async () => {
+    stubCapture();
+    fakeDevices();
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn camera on' })));
+    await tick();
+    expect(screen.getByTestId('lobby-self-view')).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn microphone on' })));
+    await tick();
+    expect(screen.getByRole('meter', { name: 'Microphone level' })).toBeTruthy();
+  });
+
+  it('a refused camera says so under the preview and stays off', async () => {
+    stubCapture();
+    fakeDevices();
+    getUserMedia.mockRejectedValueOnce(Object.assign(new Error('no'), { name: 'NotAllowedError' }));
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn camera on' })));
+    await tick();
+    expect(screen.getByText(/Allow camera access for this site/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Turn camera on' })).toBeTruthy();
+  });
+
+  it('picks a microphone from the list once one is open, and remembers it', async () => {
+    stubCapture();
+    fakeDevices();
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn microphone on' })));
+    await tick();
+    fireEvent.click(screen.getByRole('button', { name: 'Microphone settings' }));
+    await act(async () => fireEvent.click(within(screen.getByTestId('lobby-mic-popover')).getByRole('radio', { name: 'USB mic' })));
+    await tick();
+    expect(localStorage.getItem('gawk:mic-device')).toBe('mic-b');
+    expect(getUserMedia.mock.calls[1][0].audio.deviceId).toEqual({ ideal: 'mic-b' });
+  });
+
+  it('Join lets go of both, remembers them, and leaves the call its word', async () => {
+    stubCapture();
+    const { tracks } = fakeDevices();
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn microphone on' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn camera on' })));
+    await tick();
+    expect(tracks).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Join call' }));
+    expect(tracks.every((t) => t.stopped)).toBe(true);
+    expect(localStorage.getItem('gawk:call-mic')).toBe('on');
+    expect(localStorage.getItem('gawk:camera-on')).toBe('1');
+    expect({ mic: takeLobbyMic('K7M2QX'), camera: takeLobbyCamera('K7M2QX') }).toEqual({ mic: true, camera: true });
+    await tick();
+    expect(rooms).toHaveLength(1);
+  });
+
+  it('Join with both off remembers them off', async () => {
+    localStorage.setItem('gawk:call-mic', 'on');
+    localStorage.setItem('gawk:camera-on', '1');
+    stubCapture();
+    fakeDevices();
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    await tick();
+    fireEvent.click(screen.getByRole('button', { name: 'Join call' }));
+    expect(localStorage.getItem('gawk:call-mic')).toBe('off');
+    expect(localStorage.getItem('gawk:camera-on')).toBe('0');
+    expect({ mic: takeLobbyMic('K7M2QX'), camera: takeLobbyCamera('K7M2QX') }).toEqual({ mic: false, camera: false });
+  });
+
+  it('leaving the lobby another way stops what it opened', async () => {
+    stubCapture();
+    const { tracks } = fakeDevices();
+    const peek = await open();
+    act(() => peek.cbs.onPeek(CALL));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn camera on' })));
+    await tick();
+    cleanup();
+    expect(tracks[0].stopped).toBe(true);
   });
 });
 

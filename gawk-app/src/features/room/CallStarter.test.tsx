@@ -7,6 +7,7 @@
 // refusals.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearLobbyIntent, takeLobbyCamera, takeLobbyMic } from './lobby/lobbyIntent';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const h = vi.hoisted(() => {
@@ -173,6 +174,7 @@ beforeEach(() => {
   window.addEventListener('hashchange', onHashChange);
 });
 afterEach(() => {
+  clearLobbyIntent();
   window.removeEventListener('hashchange', onHashChange);
   cleanup();
   vi.unstubAllGlobals();
@@ -314,13 +316,12 @@ describe('the start card (R93)', () => {
     localStorage.setItem('gawk:nickname', 'Sami');
     const card = open();
     expect(card.getByRole('heading', { name: 'Start a call' })).toBeTruthy();
-    expect(card.getByText('You get a link to send. The call stays open while someone is in it.')).toBeTruthy();
+    expect(card.getByText('You get a link to share.')).toBeTruthy();
     expect((card.getByRole('textbox', { name: 'What should we call you?' }) as HTMLInputElement).value).toBe('Sami');
-    expect(card.getByText(/Leave it empty to start as a guest\.$/)).toBeTruthy();
+    expect(card.getByRole('textbox', { name: 'What should we call you?' }).getAttribute('placeholder')).toBe('Guest');
     expect(box(card).checked).toBe(true);
     fireEvent.click(card.getByRole('button', { name: 'What is sent' }));
     expect(card.getByRole('link', { name: 'Full terms of use' }).getAttribute('href')).toBe('#/terms');
-    expect(card.getByText('Your camera is seen only by people in this gawk room.')).toBeTruthy();
     expect(card.getByRole('link', { name: 'Terms of use' }).getAttribute('href')).toBe('#/terms');
     await new Promise((r) => setTimeout(r, 20));
     expect(roomSessions).toHaveLength(0);
@@ -359,6 +360,37 @@ describe('the start card (R93)', () => {
   });
 });
 
+describe('the start card’s microphone and camera (R98, docs/101)', () => {
+  it('turned on there, they are let go at Start call and left to the call', async () => {
+    for (const name of ['AudioEncoder', 'AudioWorkletNode', 'AudioData', 'VideoEncoder', 'VideoDecoder']) {
+      vi.stubGlobal(name, class {});
+    }
+    const stopped: string[] = [];
+    const getUserMedia = vi.fn(async (c: MediaStreamConstraints) => {
+      const kind = c.audio ? 'audio' : 'video';
+      const track = { kind, stop: () => stopped.push(kind), getSettings: () => ({}), addEventListener() {} };
+      return { getTracks: () => [track], getAudioTracks: () => (c.audio ? [track] : []), getVideoTracks: () => (c.audio ? [] : [track]) };
+    });
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia, enumerateDevices: async () => [] },
+    });
+    window.history.replaceState(null, '', '/#/call');
+    render(<App />);
+    const card = within(screen.getByTestId('call-start'));
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(card.getByRole('button', { name: 'Turn microphone on' })));
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    pressStart();
+    expect(stopped).toEqual(['audio']);
+    expect(localStorage.getItem('gawk:call-mic')).toBe('on');
+    expect(localStorage.getItem('gawk:camera-on')).toBe('0');
+    expect(takeLobbyMic('AB2CD3')).toBe(true);
+    expect(takeLobbyCamera('AB2CD3')).toBe(false);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+  });
+});
+
 describe('the publish secret (D3 b)', () => {
   it('where the server requires one, the broadcaster’s modal precedes the mint', async () => {
     window.__GAWK_CONFIG__ = { requirePublishSecret: true };
@@ -394,6 +426,10 @@ describe('the publish secret (D3 b)', () => {
     fireEvent.click(within(modal).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(window.location.hash).toBe('#/'));
     expect(roomSessions).toHaveLength(0);
+    // The start card's word is for the call it would have started: gone with
+    // it, so no other room acts on it (review of #990).
+    await waitFor(() => expect(takeLobbyMic('AB2CD3')).toBeNull());
+    expect(takeLobbyCamera('AB2CD3')).toBeNull();
   });
 
   it('where the server requires none, there is no modal', async () => {

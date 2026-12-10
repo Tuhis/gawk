@@ -4,7 +4,7 @@
 // form does.
 
 import styles from './lobby.module.css';
-import { START_ASK_LABEL, START_ASK_LINE } from './lobbyCopy';
+import { START_ASK_LABEL } from './lobbyCopy';
 
 export function AskBox({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
   return (
@@ -17,7 +17,6 @@ export function AskBox({ checked, onChange }: { checked: boolean; onChange: (che
       />
       <span className={styles.askText}>
         <span className={styles.askTitle}>{START_ASK_LABEL}</span>
-        <span className={styles.askLine}>{START_ASK_LINE}</span>
       </span>
     </label>
   );
