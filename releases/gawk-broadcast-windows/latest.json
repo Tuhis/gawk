@@ -1,66 +1,66 @@
 {
   "asset": {
     "name": "gawk-broadcast-windows-x86_64.exe",
-    "sha256": "4785b5f93269a7c5eca3785fa61f9ee1f99ccf159a5e358ceb531d1191bc52fe",
-    "size": 39514624,
-    "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.0/gawk-broadcast-windows-x86_64.exe"
+    "sha256": "ce7c406c4b10ac295761e1f2aa9f192b461d80f8dfb020fa583aa5dd3ea94572",
+    "size": 39470592,
+    "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.1/gawk-broadcast-windows-x86_64.exe"
   },
   "assets": {
     "BUILD-INFO-linux.txt": {
-      "sha256": "690bfdc4c0fcf07a55089d340a8c070eb71493c2d8092da77045fdaf2ac51eb6",
+      "sha256": "2243cae3e7a926eaa28abe8f0d53938af59851f87846d64a8c0ff043633f4cec",
       "size": 3075,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.0/BUILD-INFO-linux.txt"
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.1/BUILD-INFO-linux.txt"
     },
     "BUILD-INFO.txt": {
-      "sha256": "5bc7bed6832843af32a5c780764b6eff999bfc5b74a7b76bab843de9b2fcc513",
+      "sha256": "383335438a3c86e8c3e94e4273f6646af5b5ed4fa97718ed864433e931ee3a1d",
       "size": 423,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.0/BUILD-INFO.txt"
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.1/BUILD-INFO.txt"
     },
     "LICENSE": {
       "sha256": "31d34ab1effd9d99ecbc4feeb527b28d4624ddeaff93fd86c136fa0934ddce4f",
       "size": 11344,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.0/LICENSE"
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.1/LICENSE"
     },
     "SHA256SUMS": {
-      "sha256": "a1de775f4fd724b1532a10855d4dfebedbcb77b692f35c5971077136a13fce91",
+      "sha256": "3f67d59db834bdd0fce0132d5b48c1f7691c4015d4187c917900f3f96d00b500",
       "size": 741,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.0/SHA256SUMS"
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.1/SHA256SUMS"
     },
     "SHA256SUMS.minisig": {
-      "sha256": "b0da81baa1ebb35461bb6d8948e1fb8231755ae258b6c914867727cc22534cf6",
+      "sha256": "d59bec67c1869f40d98269541c49e2002d2221408a5cdf1f204d27dc7d922cd3",
       "size": 291,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.0/SHA256SUMS.minisig"
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.1/SHA256SUMS.minisig"
     },
     "THIRD-PARTY-NOTICES-linux.md": {
-      "sha256": "6377f4ae90d19007032836b75f2fb956572557dfe37d8288d4f1a7820e71046f",
+      "sha256": "6eec7bbe1d085b24de9024e6e85860f188aa69375e6f146003abb0670d42ccc8",
       "size": 352449,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.0/THIRD-PARTY-NOTICES-linux.md"
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.1/THIRD-PARTY-NOTICES-linux.md"
     },
     "THIRD-PARTY-NOTICES.md": {
-      "sha256": "67860358be2017bf3b176def7983fe9c0d3fe4bcc310fc3bdb619bc28f2ba9d9",
+      "sha256": "2498921e3415b7a7255911976497badbc8c58259cbb44c0f4f73464f6714991a",
       "size": 354277,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.0/THIRD-PARTY-NOTICES.md"
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.1/THIRD-PARTY-NOTICES.md"
     },
     "gawk-broadcast-linux-x86_64.tar.gz": {
-      "sha256": "8d6956f6108280a719903363ad4fa2d5cdf2b5b640c6a9dc4392974812699cfd",
-      "size": 19906084,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.0/gawk-broadcast-linux-x86_64.tar.gz"
+      "sha256": "fcf32cf8502f33e6bf3b4db47fcddeb69eb8d96e4308ea0c04dd3b428d54234f",
+      "size": 19909010,
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.1/gawk-broadcast-linux-x86_64.tar.gz"
     },
     "gawk-broadcast-windows-x86_64.exe": {
-      "sha256": "4785b5f93269a7c5eca3785fa61f9ee1f99ccf159a5e358ceb531d1191bc52fe",
-      "size": 39514624,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.0/gawk-broadcast-windows-x86_64.exe"
+      "sha256": "ce7c406c4b10ac295761e1f2aa9f192b461d80f8dfb020fa583aa5dd3ea94572",
+      "size": 39470592,
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.1/gawk-broadcast-windows-x86_64.exe"
     },
-    "gawk-broadcast_2.24.0_amd64.deb": {
-      "sha256": "42172308fbdadd83d531f41423e37fc0e3b21d6c8f03284bb5f1d8b4367dd210",
-      "size": 13257992,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.0/gawk-broadcast_2.24.0_amd64.deb"
+    "gawk-broadcast_2.24.1_amd64.deb": {
+      "sha256": "d66aaab0686dc712ef811139bc9f7ebca656c1961e830c295d2771126502c652",
+      "size": 13267288,
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-broadcast-desktop/v2.24.1/gawk-broadcast_2.24.1_amd64.deb"
     }
   },
   "component": "gawk-broadcast-windows",
-  "published_at": "2026-12-08T21:04:02Z",
-  "release_url": "https://github.com/Tuhis/gawk/releases/tag/gawk-broadcast-desktop/v2.24.0",
+  "published_at": "2026-12-10T19:45:47Z",
+  "release_url": "https://github.com/Tuhis/gawk/releases/tag/gawk-broadcast-desktop/v2.24.1",
   "schema": 1,
-  "tag": "gawk-broadcast-desktop/v2.24.0",
-  "version": "2.24.0"
+  "tag": "gawk-broadcast-desktop/v2.24.1",
+  "version": "2.24.1"
 }
