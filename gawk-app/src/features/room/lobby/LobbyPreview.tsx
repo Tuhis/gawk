@@ -51,6 +51,21 @@ function useMicLevel(stream: MediaStream | null): number {
     } catch {
       return;
     }
+    // A microphone that opened by itself on arrival (D2) gets a context
+    // before any tap, which Chrome creates suspended: a suspended graph
+    // reads silence. Resume now, and once more on the first tap or key.
+    const resume = () => void ctx.resume().catch(() => {});
+    resume();
+    const onGesture = () => {
+      off();
+      if (ctx.state === 'suspended') resume();
+    };
+    const off = () => {
+      document.removeEventListener('pointerdown', onGesture, true);
+      document.removeEventListener('keydown', onGesture, true);
+    };
+    document.addEventListener('pointerdown', onGesture, true);
+    document.addEventListener('keydown', onGesture, true);
     const source = ctx.createMediaStreamSource(stream);
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 512;
@@ -72,6 +87,7 @@ function useMicLevel(stream: MediaStream | null): number {
     };
     raf = requestAnimationFrame(tick);
     return () => {
+      off();
       cancelAnimationFrame(raf);
       source.disconnect();
       void ctx.close().catch(() => {});
