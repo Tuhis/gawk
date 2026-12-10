@@ -1,6 +1,6 @@
 # R98 — Your microphone and camera in the lobby
 
-**Status**: implemented 2026-12-09 (LD1–LD4) in one PR. Left: LD5, the
+**Status**: implemented 2026-12-09 (LP1–LP4) in one PR. Left: LP5, the
 owner's pass on the reference deployment. The owner decisions OD1–OD3
 (§2) were taken on 2026-12-09.
 
@@ -123,8 +123,8 @@ to be told apart from (docs/93 D19's reason).
 
 | Chunk | What | Acceptance |
 |---|---|---|
-| **LD1** | `lobbyDevices.ts` controller | Done 2026-12-09. `lobbyDevices.test.ts`: restore only when left on and granted, a tap during the permission check wins, open/close stops tracks, a late stream is stopped, typed errors, an ended track turns the toggle off, a pick is saved and swaps (new stream first), a gone camera falls back and is forgotten, the list skips aliases and is read only after an open, hand-off stops everything and counts a pending open as on |
-| **LD2** | Preview UI in the lobby and on the start card; the waiting page's line | Done 2026-12-09. `RoomScreen.lobby.test.tsx` (R98 block and the restore cases), `CallStarter.test.tsx`, `lobbyCopy.test.ts`. Headless Chromium 1255 with fake devices against `vite preview`: no `getUserMedia` before a tap; camera frames 1280×720 in the preview; the meter moves; the picker lists both fake microphones; after a reload with both left on and permission granted, both come back by themselves; 390 px wide lays out in one column |
-| **LD3** | The call reads the word (voice and camera) | Done 2026-12-09. `RoomScreen.callVoice.test.tsx` (lobby on with `prompt` and with no Permissions API, lobby off overriding a granted `on`, taken once, failure falls back to listening with the line); `RoomCamera.test.tsx` (starts once, behind the terms, not without the attach grant, not when off) |
-| **LD4** | `gawk:mic-device` in the voice capture | Done 2026-12-09. `voiceCapture.test.ts` (constraints with an `ideal` deviceId; the capture opens the picked microphone) |
-| **LD5** | Owner's pass | Open: a call on the reference deployment from a desktop Chromium and Firefox, and a phone |
+| **LP1** | `lobbyDevices.ts` controller | Done 2026-12-09. `lobbyDevices.test.ts`: restore only when left on and granted, a tap during the permission check wins, open/close stops tracks, a late stream is stopped, typed errors, an ended track turns the toggle off, a pick is saved and swaps (new stream first), a gone camera falls back and is forgotten, the list skips aliases and is read only after an open, hand-off stops everything and counts a pending open as on |
+| **LP2** | Preview UI in the lobby and on the start card; the waiting page's line | Done 2026-12-09. `RoomScreen.lobby.test.tsx` (R98 block and the restore cases), `CallStarter.test.tsx`, `lobbyCopy.test.ts`. Headless Chromium 1255 with fake devices against `vite preview`: no `getUserMedia` before a tap; camera frames 1280×720 in the preview; the meter moves; the picker lists both fake microphones; after a reload with both left on and permission granted, both come back by themselves; 390 px wide lays out in one column |
+| **LP3** | The call reads the word (voice and camera) | Done 2026-12-09. `RoomScreen.callVoice.test.tsx` (lobby on with `prompt` and with no Permissions API, lobby off overriding a granted `on`, taken once and with the first joined state even when no join follows, failure falls back to listening with the line); `RoomCamera.test.tsx` (starts once, behind the terms, not without the attach grant, not when off) |
+| **LP4** | `gawk:mic-device` in the voice capture | Done 2026-12-09. `voiceCapture.test.ts` (constraints with an `ideal` deviceId; the capture opens the picked microphone) |
+| **LP5** | Owner's pass | Open: a call on the reference deployment from a desktop Chromium and Firefox, and a phone |
