@@ -584,3 +584,63 @@
     font-size: 1.1rem;
   }
 }
+
+/* R99 (docs/102 §5.3): Show it in a room. */
+.roomBox {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.roomBox .boxTitle {
+  margin: 0;
+}
+
+.roomOr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.roomEcho,
+.roomNote {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.roomEcho code {
+  font-family: var(--mono, ui-monospace, monospace);
+  color: var(--text);
+}
+
+.roomPending {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.75rem 1rem;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.banner strong {
+  color: var(--text);
+}

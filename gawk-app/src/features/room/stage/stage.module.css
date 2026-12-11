@@ -960,3 +960,48 @@ button.picture:focus-visible {
   text-overflow: ellipsis;
   color: var(--muted);
 }
+
+/* R99 (docs/102 §5.1): the Share button while armed for OBS and not live,
+   and its popover. */
+.obsDot,
+.obsDotProblem {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 25%, transparent);
+}
+
+.obsDotProblem {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 25%, transparent);
+}
+
+.obsBody {
+  margin: 0;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.obsActions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.obsPage {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0 0.75rem;
+  font-weight: 500;
+  color: var(--text);
+  text-decoration: none;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: var(--r-sm);
+}
+
+.obsPage:hover {
+  background: rgba(255, 255, 255, 0.14);
+}

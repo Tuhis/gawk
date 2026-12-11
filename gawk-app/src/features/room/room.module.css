@@ -1890,3 +1890,47 @@
 .tile[data-click-focus='true'] {
   cursor: pointer;
 }
+
+/* R99 (docs/102 §5.2): OBS's status while armed and not live, in a room
+   without the call bar. Wider than a one-line pill: it says what to do. */
+.obsPill {
+  max-width: min(92vw, 36rem);
+  border-radius: var(--r-md);
+  align-items: flex-start;
+  padding: 0.55rem 0.85rem;
+}
+
+.obsPillText {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.obsPillBody {
+  color: var(--muted);
+}
+
+.obsPillLink {
+  flex: none;
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text);
+  background: none;
+  border: 0;
+  padding: 0.15rem 0.25rem;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.obsDotProblem {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-top: 0.35rem;
+  border-radius: 50%;
+  background: var(--warning);
+}

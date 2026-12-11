@@ -34,7 +34,15 @@ export type Route =
   // R33 (docs/83 §5.4, OD10): the OBS page. It takes the broadcaster's
   // query (`?relay=`, `certHash=`) so a link's server applies here too; the
   // page itself says when that server doesn't take streams from OBS.
-  | ({ view: 'broadcaster-obs' } & RouteQuery)
+  //
+  // R99 (docs/102 D8): `forRoom` is `?for=<code>`, the room whose Share from
+  // OBS opened this page without a key; the page says the room waits for
+  // it. Null when absent or malformed.
+  | ({ view: 'broadcaster-obs'; forRoom: string | null } & RouteQuery)
+  // R99 (docs/102 D9): the OBS page's Create a new room. The room view mints
+  // a room from the OBS broadcast; once the relay answers, the URL becomes
+  // the room's own by history.replaceState, as #/call does.
+  | ({ view: 'obs-room' } & RouteQuery)
   | ({ view: 'viewer'; broadcastId: string } & RouteQuery)
   // A room link. The code is kept as typed (a static slug displays as
   // configured; the relay normalizes it). `grant` is the one-shot `?rt=`
@@ -168,6 +176,17 @@ function parseRoomParam(query: string): string | null {
   }
 }
 
+// The OBS page's `?for=` room code (R99), checked like a room link's.
+function parseForParam(query: string): string | null {
+  if (query === '') return null;
+  try {
+    const v = new URLSearchParams(query).get('for');
+    return v !== null && isValidRoomCode(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 // The `?nick=` prefill, sanitized like a typed nickname (whitespace
 // collapsed, bounded to the wire limit). Blank ⇒ absent.
 function parseNickParam(query: string): string | null {
@@ -235,7 +254,8 @@ export function parseRoute(hash: string): Route {
       ...parseQuery(query),
     };
   }
-  if (path === 'broadcast/obs') return { view: 'broadcaster-obs', ...parseQuery(query) };
+  if (path === 'broadcast/obs') return { view: 'broadcaster-obs', forRoom: parseForParam(query), ...parseQuery(query) };
+  if (path === 'broadcast/obs/room') return { view: 'obs-room', ...parseQuery(query) };
   if (path === 'terms') return { view: 'terms' };
 
   if (path === 'view' || path.startsWith('view/')) {

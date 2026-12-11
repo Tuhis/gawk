@@ -17,6 +17,7 @@ import {
   MoreIcon,
   PeopleIcon,
   ScreenIcon,
+  ObsIcon,
   SpeakerIcon,
   CloseIcon,
   StatsIcon,
@@ -46,6 +47,7 @@ import { HOME } from '../../routing';
 import {
   ROOM_CLIENT_WEB_BROADCASTER,
   ROOM_CLIENT_WEB_VIEWER,
+  ROOM_COMMAND_ATTACH,
   MAX_ROOM_LABEL_LEN,
   ROOM_DETACH_REASON_CREATOR,
   ROOM_DETACH_REASON_PUBLISHER,
@@ -101,6 +103,17 @@ import {
   SCREENS_LABEL,
   SHARE_LINK_LABEL,
   SHARING_FROM_DESKTOP,
+  SHARING_FROM_OBS,
+  OBS_CANCEL_LABEL,
+  OBS_NO_KEY_BODY,
+  OBS_NO_KEY_TITLE,
+  OBS_PAGE_LABEL,
+  OBS_WAITING_TITLE,
+  START_FROM_OBS_LABEL,
+  obsLeftToast,
+  obsShareNote,
+  obsStoppedToast,
+  obsWaitingBody,
   peopleWaitingLabel,
   callErrorCard,
   endedCard,
@@ -163,6 +176,7 @@ import { loadTalkModeChosen, loadVoiceHintSeen, saveVoiceHintSeen } from './voic
 import { enterStream, roomStreamKey } from '../pop/switch';
 import { CallBar, type BarPopover } from './stage/CallBar';
 import { useRoomScreenShare } from './screen/useRoomScreenShare';
+import { useObsShare } from './screen/useObsShare';
 import { FaceMenu } from './stage/FaceMenu';
 import { PageDots, PhonePeoplePage, PhoneScreenTabs, PhoneSpeaker } from './stage/PhoneCall';
 import { usePageSwipe, usePhoneCall } from './stage/phonePages';
@@ -258,6 +272,10 @@ export interface RoomViewProps {
   // Leaving the room. The route version goes home; the broadcaster returns
   // to its live page with the broadcast still running.
   onLeave?: () => void;
+  // R99 (docs/102 D9): the OBS page's Create a new room. The room is minted
+  // from the OBS broadcast, and this tab keeps it in the room from then on
+  // (useObsShare), as Share from OBS does.
+  obsArmed?: boolean;
   // R91 CL9 (docs/95 §5.10): leaving a call by its Leave button, where the
   // host has an after-call screen to show. Called in place of going home,
   // with the room's code; never for a room without cameras, never beside
@@ -322,6 +340,7 @@ export function RoomView({
   target,
   grant = null,
   own: hostedOwn = null,
+  obsArmed = false,
   onLeave,
   onLeftCall,
   onStartStreaming,
@@ -377,6 +396,23 @@ export function RoomView({
   // The shared screen this view has already sent Detach for, so the share's
   // end does not send a second one (the relay would reject it, a toast).
   const detachedShareRef = useRef<string | null>(null);
+  // R99 (docs/102): Share from OBS. Never on the broadcaster page's own room
+  // view, which brings its own stream. Its toasts are the room's, defined
+  // further down (refs).
+  const obsServerUrl = useTransportStore((s) => s.serverUrl);
+  const obsStoppedRef = useRef<(() => void) | null>(null);
+  const obsLeftRef = useRef<(() => void) | null>(null);
+  const obs = useObsShare({
+    code: snapshot?.code ?? (target.kind === 'join' ? target.code : ''),
+    serverUrl: hostedOwn === null ? obsServerUrl : '',
+    initiallyArmed: obsArmed,
+    onStopped: () => obsStoppedRef.current?.(),
+  });
+  const obsLive = sharedScreen === null ? obs.live : null;
+  const obsStop = obs.stop;
+  const obsExpectOut = obs.expectOut;
+  const obsDisarmRef = useRef(obs.disarm);
+  obsDisarmRef.current = obs.disarm;
   const own = useMemo<OwnBroadcast | null>(
     () =>
       hostedOwn ??
@@ -391,9 +427,23 @@ export function RoomView({
               shareStop();
             },
           }
-        : null),
-    [hostedOwn, sharedScreen, shareStop],
+        : obsLive
+          ? {
+              ...obsLive,
+              preview: null,
+              controls: null,
+              // The panel's Detach: out of the room, and not back on the
+              // next go-live. OBS keeps streaming (D6).
+              onDetach: () => {
+                obsStop();
+                obsLeftRef.current?.();
+              },
+            }
+          : null),
+    [hostedOwn, sharedScreen, shareStop, obsLive, obsStop],
   );
+  // The own stream is the OBS one (its Stop sharing, its refusals).
+  const ownIsObs = hostedOwn === null && sharedScreen === null && obsLive !== null;
   // The broadcaster page's stream, which this view does not own: its cards
   // say "Back to my stream", and a reload must not be offered.
   const hostedId = hostedOwn?.broadcastId ?? null;
@@ -991,6 +1041,7 @@ export function RoomView({
     if (toastTimer.current !== null) clearTimeout(toastTimer.current);
   }, []);
 
+  const obsRemoval = obs.onRemoval;
   // Every relay state has a visible form: removals and
   // rejections are toasts, the rest are cards and pills below.
   // Except our own stream removed by the creator: that is a card (below),
@@ -1008,6 +1059,8 @@ export function RoomView({
     handledRemovalRef.current = lastRemoval;
     // R97 (docs/100 D21, D22): the desktop app's share, which is ours.
     if (desktopRemovalRef.current?.(lastRemoval.broadcastId)) return;
+    // R99 (docs/102 D4): OBS stopped, or this page took it out.
+    if (obsRemoval(lastRemoval.broadcastId, lastRemoval.reason)) return;
     if (hostedId !== null && lastRemoval.broadcastId === hostedId && lastRemoval.reason === ROOM_DETACH_REASON_CREATOR) {
       setOwnRemoved(true);
       return;
@@ -1023,7 +1076,7 @@ export function RoomView({
       if (lastRemoval.reason === ROOM_DETACH_REASON_PUBLISHER) return;
     }
     showToast(removalToast(lastRemoval.label, lastRemoval.reason));
-  }, [lastRemoval, ownId, hostedId, shareStop, showToast]);
+  }, [lastRemoval, ownId, hostedId, shareStop, showToast, obsRemoval]);
   // Stop sharing: out of the room at once, then the broadcast ends. A share
   // that ends any other way (the browser's own "Stop sharing", a failure)
   // is taken out when it does.
@@ -1044,18 +1097,30 @@ export function RoomView({
     if (joined && attachments.some((a) => a.broadcastId === prev)) commands.detach(prev);
   }, [sharedId, joined, attachments, commands]);
   const desktopRejectRef = useRef<((command: number) => boolean) | null>(null);
+  const obsAttachRejected = obs.onAttachRejected;
   // The room is over for us: a screen shared into it goes with it.
   const sharePhase = share.phase;
   useEffect(() => {
     if (sharePhase !== 'idle' && (status === 'ended' || status === 'error')) shareStop();
   }, [sharePhase, status, shareStop]);
+  // R99: an ended room keeps no OBS stream armed for a later visit.
+  const obsDisarm = obs.disarm;
+  useEffect(() => {
+    if (status === 'ended') obsDisarm();
+  }, [status, obsDisarm]);
   shareToastRef.current = showToast;
   callNoticeRef.current = showToast;
   useEffect(() => {
     if (!lastRejection) return;
+    // R99 (docs/102 D5): the gateway said live a moment before the relay
+    // knew the broadcast; the Attach goes again in a second.
+    if (lastRejection.command === ROOM_COMMAND_ATTACH && ownIsObs && obsAttachRejected(lastRejection.reason)) {
+      clearRejection();
+      return;
+    }
     showToast(rejectionToast(lastRejection.command, lastRejection.reason, lastRejection.message));
     clearRejection();
-  }, [lastRejection, clearRejection, showToast]);
+  }, [lastRejection, clearRejection, showToast, ownIsObs, obsAttachRejected]);
   // R97: the six admission and desktop-share commands' refusals. Gone is
   // quiet (someone answered first); a ShareHandoff refusal opens the desktop
   // app without a ticket; the rest are the room's toast.
@@ -1134,23 +1199,32 @@ export function RoomView({
     // R97 (docs/100 D22): the desktop app's share goes out with us.
     if (joined && companionIdRef.current !== null) desktopStopRef.current?.();
     if (!joined || !ownListed || ownId === null) {
+      // R99 (docs/102 D6): OBS goes with us, and nothing puts it back.
+      obsStop();
       leave();
       return;
     }
+    // An OBS stream in the room stays this view's own until the relay
+    // confirms the Detach (the wait below); it is disarmed as the view goes.
+    if (ownIsObs) obsExpectOut();
     setLeaving(true);
     commands.detach(ownId);
-  }, [leaving, joined, ownListed, ownId, commands, leave, onLeave, onLeftCall, capable, code]);
+  }, [leaving, joined, ownListed, ownId, commands, leave, onLeave, onLeftCall, capable, code, obsStop, ownIsObs, obsExpectOut]);
   const companionIdRef = useRef<string | null>(null);
   const desktopStopRef = useRef<(() => void) | null>(null);
   // Keyed on the confirmation alone: the broadcaster page hands a fresh
   // onLeave on every render, which must not restart the wait (leaveRef).
   useEffect(() => {
     if (!leaving) return;
-    if (!ownListed || !joined) {
+    const go = () => {
+      obsDisarmRef.current();
       leaveRef.current();
+    };
+    if (!ownListed || !joined) {
+      go();
       return;
     }
-    const t = setTimeout(() => leaveRef.current(), LEAVE_DETACH_TIMEOUT_MS);
+    const t = setTimeout(go, LEAVE_DETACH_TIMEOUT_MS);
     return () => clearTimeout(t);
   }, [leaving, ownListed, joined]);
 
@@ -1277,8 +1351,33 @@ export function RoomView({
   desktopStopRef.current = desktop.stopCompanion;
   desktopRejectRef.current = desktop.onRejected;
   desktopRemovalRef.current = desktop.onRemoval;
-  const shareFromDesktop = desktop.shareFromDesktop;
   const companionId = desktop.companionId;
+
+  // R99 (docs/102 D6, D7): one screen per person. Taking the OBS stream out
+  // here: Detach when it is in the room, then disarm. gawk can't stop OBS,
+  // so the toast says it is still streaming.
+  const obsCode = obs.key?.broadcastId ?? '';
+  const takeObsOut = useCallback(() => {
+    if (ownIsObs && ownId !== null && joined && attachments.some((a) => a.broadcastId === ownId)) commands.detach(ownId);
+    obsStop();
+  }, [ownIsObs, ownId, joined, attachments, commands, obsStop]);
+  const stopObsSharing = useCallback(() => {
+    const wasIn = ownIsObs;
+    takeObsOut();
+    if (wasIn) showToast(obsLeftToast(capable, obsCode).text, obsLeftToast(capable, obsCode).note);
+  }, [ownIsObs, takeObsOut, showToast, capable, obsCode]);
+  obsStoppedRef.current = () => showToast(obsStoppedToast(capable));
+  obsLeftRef.current = () => showToast(obsLeftToast(capable, obsCode).text, obsLeftToast(capable, obsCode).note);
+  const obsArmedNow = obs.phase !== 'off';
+  const shareFromDesktop = () => {
+    if (obsArmedNow) takeObsOut();
+    desktop.shareFromDesktop();
+  };
+  // Share from OBS, in the click: the browser's own share ends first.
+  const shareFromObs = () => {
+    if (sharedScreen !== null) stopSharing();
+    obs.arm();
+  };
 
   const creator = isRoomCreator(snapshot);
   const dynamic = isDynamicRoom(snapshot);
@@ -1329,7 +1428,24 @@ export function RoomView({
   // The automatic desktop handoff is not offered on this path.
   const shareHere = capable && hostedOwn === null && onStartStreaming != null;
   const sharing = shareHere && share.phase !== 'idle';
-  const startHere = shareHere ? share.start : startStreaming;
+  const startHere = shareHere
+    ? () => {
+        if (obsArmedNow) takeObsOut();
+        share.start();
+      }
+    : startStreaming;
+  // R99 (docs/102 §5): where Share from OBS is offered — a server that takes
+  // OBS, a desktop, a view that could start a stream and isn't sharing one.
+  const obsOffered = obs.offered && canStartStreaming && hostedOwn === null;
+  const obsWaitingShown = obs.offered && (obs.phase === 'no-key' || obs.phase === 'waiting' || obs.phase === 'problem');
+  const obsStatus = obsWaitingShown
+    ? obs.phase === 'no-key'
+      ? { problem: false, title: OBS_NO_KEY_TITLE, body: OBS_NO_KEY_BODY }
+      : obs.phase === 'problem' && obs.problem
+        ? { problem: true, title: obs.problem.cause, body: obs.problem.fix ?? '' }
+        : { problem: false, title: OBS_WAITING_TITLE, body: obsWaitingBody(capable) }
+    : null;
+  const barObs = obsStatus && capable ? { ...obsStatus, pageHref: obs.pageHref, onCancel: obs.disarm } : null;
   const creatorBadge = creator ? <CreatorBadge open={creatorHelpOpen} onOpenChange={setCreatorHelpOpen} /> : null;
   // The header's two totals: broadcasts on the stage, and the people in the
   // room who are not streaming. Per-POV viewer counts stay in the panel.
@@ -1945,12 +2061,25 @@ export function RoomView({
         card(
           EMPTY_ROOM_CARD.title,
           EMPTY_ROOM_CARD.body,
-          canStartStreaming ? (
+          canStartStreaming && !obsArmedNow ? (
             <>
               <Button onClick={startHere}>Start streaming here</Button>
               {desktopAction && (
                 <a href={desktopAction.href} className={styles.handoffLink} onClick={desktopAction.onClick}>
                   <ScreenIcon /> …or in the desktop app
+                </a>
+              )}
+              {obsOffered && (
+                <a
+                  href={obs.pageHref}
+                  className={styles.handoffLink}
+                  data-testid="obs-start"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    shareFromObs();
+                  }}
+                >
+                  <ObsIcon /> {START_FROM_OBS_LABEL}
                 </a>
               )}
             </>
@@ -2012,6 +2141,24 @@ export function RoomView({
         >
           {ATTACH_GATED_PILL}
         </button>
+      )}
+
+      {/* R99 (docs/102 §5.2): a room that isn't a call has no call bar, so
+          OBS's status while armed and not live is a pill at the top. */}
+      {!capable && joined && obsStatus && (
+        <div className={[styles.topPill, styles.obsPill].join(' ')} role="status" data-testid="obs-pill">
+          <span className={obsStatus.problem ? styles.obsDotProblem : styles.pulse} aria-hidden="true" />
+          <span className={styles.obsPillText}>
+            <strong>{obsStatus.title}</strong>
+            {obsStatus.body && <span className={styles.obsPillBody}>{obsStatus.body}</span>}
+          </span>
+          <a href={obs.pageHref} target="_blank" rel="noopener" className={styles.obsPillLink}>
+            {OBS_PAGE_LABEL} ↗
+          </a>
+          <button type="button" className={styles.obsPillLink} onClick={obs.disarm}>
+            {OBS_CANCEL_LABEL}
+          </button>
+        </div>
       )}
 
       {status === 'reconnecting' && retryNote && (
@@ -2103,6 +2250,9 @@ export function RoomView({
           onUnmute={callVoice.unmute}
           onShareScreen={canStartStreaming ? startHere : null}
           onShareDesktop={desktopAction ? shareFromDesktop : null}
+          onShareObs={obsOffered ? shareFromObs : null}
+          obsNote={obsShareNote(obs.key?.broadcastId ?? null)}
+          obs={barObs}
           onLeave={leaveRoom}
           hidden={!showChrome}
           popover={barPopover}
@@ -2110,9 +2260,9 @@ export function RoomView({
           onBusyChange={setBarBusy}
           windowWidthPx={rootSize.width}
           onAboveBox={onAboveBox}
-          sharing={sharing ? (share.phase === 'sharing' ? 'on' : 'busy') : companionId !== null ? 'on' : null}
-          onStopSharing={sharing ? stopSharing : desktop.stopCompanion}
-          sharingFrom={!sharing && companionId !== null ? SHARING_FROM_DESKTOP : undefined}
+          sharing={sharing ? (share.phase === 'sharing' ? 'on' : 'busy') : ownIsObs || companionId !== null ? 'on' : null}
+          onStopSharing={sharing ? stopSharing : ownIsObs ? stopObsSharing : desktop.stopCompanion}
+          sharingFrom={sharing ? undefined : ownIsObs ? SHARING_FROM_OBS : companionId !== null ? SHARING_FROM_DESKTOP : undefined}
           waiting={waitingCount}
           onOpenPeople={() => setPanelOpen(true)}
           panel={sideOpen && !narrow}
@@ -2393,8 +2543,21 @@ export function RoomView({
             confirmingEnd={confirmingEnd}
             onConfirmingEndChange={setConfirmingEnd}
             ownBroadcastId={own?.broadcastId ?? null}
-            onStartStreaming={canStartStreaming ? startHere : null}
-            desktopAction={canStartStreaming ? desktopAction : null}
+            // R99 (docs/102 D6): while OBS is armed, its pill is the share;
+            // a hop from here would leave this room armed for the next visit.
+            onStartStreaming={canStartStreaming && !obsArmedNow ? startHere : null}
+            desktopAction={canStartStreaming && !obsArmedNow ? desktopAction : null}
+            obsAction={
+              obsOffered && !obsArmedNow
+                ? {
+                    href: obs.pageHref,
+                    onClick: (e) => {
+                      e.preventDefault();
+                      shareFromObs();
+                    },
+                  }
+                : null
+            }
             voice={hasVoice ? { actions: voice.actions } : undefined}
             call={capable}
             ask={

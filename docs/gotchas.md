@@ -3451,3 +3451,17 @@ entries still describe code `gawk-pubsim` runs (now
   drops the Gateway-wide timeouts (ioio's sets `requestTimeout: 0s` and a
   300 s stream idle timeout). The WHIP gateway's policy sets
   `mergeType: StrategicMerge`. ([docs/83](83-whip-gateway.md) §12.5)
+- **The WHIP gateway reads `live` a moment before the relay knows the
+  broadcast.** Its status goes live when OBS's session is up; the publish
+  reaches the relay's hub after that, so an Attach sent on the first live
+  read can come back `NotFound`. Retry it (a second apart, ten times),
+  quietly: `gawk-whipsim`'s `attachWithRetry` and the room view's Share
+  from OBS (`useObsShare`, `OBS_ATTACH_RETRY_MS`) both do.
+  ([docs/102](102-obs-in-rooms.md) D5)
+- **A hidden Chrome tab polls every 3 s where it asked for 2 s, and stays
+  there.** Hidden, Chrome runs a timer on the next whole second; its
+  intensive throttling (once a minute after five minutes hidden) never
+  starts for a poll whose `setTimeout` is set from a `fetch` response,
+  since that does not grow a timer chain. Measured over 12 minutes,
+  headed under Xvfb over raw CDP. A loop of plain `setTimeout`s would be
+  throttled. ([docs/102](102-obs-in-rooms.md) §8.1)

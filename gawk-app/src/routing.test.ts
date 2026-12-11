@@ -384,13 +384,14 @@ describe('hashWithoutParam', () => {
 // R33 (docs/83 §5.4, OD10): the OBS page takes the broadcaster's query.
 describe('parseRoute #/broadcast/obs (R33)', () => {
   it('maps #/broadcast/obs (and a trailing slash) to the OBS page', () => {
-    expect(parseRoute('#/broadcast/obs')).toEqual({ view: 'broadcaster-obs', ...noQuery });
-    expect(parseRoute('#/broadcast/obs/')).toEqual({ view: 'broadcaster-obs', ...noQuery });
+    expect(parseRoute('#/broadcast/obs')).toEqual({ view: 'broadcaster-obs', forRoom: null, ...noQuery });
+    expect(parseRoute('#/broadcast/obs/')).toEqual({ view: 'broadcaster-obs', forRoom: null, ...noQuery });
   });
 
   it('carries a valid relay like the broadcast route, normalized', () => {
     expect(parseRoute('#/broadcast/obs?relay=https%3A%2F%2FRelay.Example.com%3A4433%2F')).toEqual({
       view: 'broadcaster-obs',
+      forRoom: null,
       relay: 'https://relay.example.com:4433',
       certHashes: [],
       droppedParams: [],
@@ -400,6 +401,7 @@ describe('parseRoute #/broadcast/obs (R33)', () => {
   it('drops an invalid relay into the quiet note, never fatal', () => {
     expect(parseRoute('#/broadcast/obs?relay=not%20a%20url')).toEqual({
       view: 'broadcaster-obs',
+      forRoom: null,
       relay: null,
       certHashes: [],
       droppedParams: ['relay'],
@@ -410,10 +412,21 @@ describe('parseRoute #/broadcast/obs (R33)', () => {
     const h = 'a'.repeat(64);
     expect(parseRoute(`#/broadcast/obs?relay=https://192.168.1.20:4433&certHash=${h}`)).toEqual({
       view: 'broadcaster-obs',
+      forRoom: null,
       relay: 'https://192.168.1.20:4433',
       certHashes: [h],
       droppedParams: [],
     });
+  });
+
+  // R99 (docs/102 D8, D9).
+  it('reads ?for= as the room waiting for a key, and ignores a malformed one', () => {
+    expect(parseRoute('#/broadcast/obs?for=K7XQ2P')).toEqual({ view: 'broadcaster-obs', forRoom: 'K7XQ2P', ...noQuery });
+    expect(parseRoute('#/broadcast/obs?for=not%20a%20code!')).toEqual({ view: 'broadcaster-obs', forRoom: null, ...noQuery });
+  });
+
+  it('maps #/broadcast/obs/room to the OBS room starter, with the query', () => {
+    expect(parseRoute('#/broadcast/obs/room')).toEqual({ view: 'obs-room', ...noQuery });
   });
 
   it('sends anything else under /broadcast/ home', () => {

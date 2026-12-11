@@ -116,6 +116,7 @@ feature set exists).
 | R96 | [Android app: native broadcaster and viewer](#r96--android-app-native-broadcaster-and-viewer) | 🔧 designed 2026-12-07, not started (AN0–AN8; owner decisions OD1–OD16 the same day), after R95 — the iOS app's design on Android 14+: a new `gawk-android` module, Jetpack Compose over the shared Rust core through UniFFI. Broadcasts the whole display through MediaProjection into a persistent encoder Surface, H.264 hardware encode through NDK `AMediaCodec` in Rust (a new `encode/mediacodec.rs` holding docs/54 D7's invariants), and app audio through playback capture. A native viewer decodes H.264, VP9 and VP8 with MediaCodec (no libvpx) and presents against an AAudio clock at the shared adaptive offset, with PiP and background audio. Rooms, the server picker and opt-in telemetry as on iOS. Sideloaded APKs signed with a release key from day one. Emulator first: no acceptance device is named yet, and phase D opens with AN0, a measuring spike with a pre-registered verdict ([docs/99](docs/99-android-app.md)) |
 | R97 | [Ask to join a call](#r97--ask-to-join-a-call) | 🔧 implemented 2026-12-08 (AJ0–AJ12; AJ13 owner pass and AJ14 real-machine audio measurement left; static rooms with cameras included) — an optional setting on a call: with it on, the link gets you to the lobby, you ask with a name, everyone in the call sees who is asking and the first Let in puts you in, listening. A knock is its own session on its own route (`/room/{code}/knock`), never a participant; a join without a pass or the creator token is refused before the upgrade; being let in gives a stateless pass that survives reloads, drains and re-homing; the creator can switch it mid-call and remove someone. New room events and commands in a new admission range (0x80), a peek flag set only when asked, close codes 4021 and 4022; an older relay that ignores the setting makes the app say the call is open ([docs/100](docs/100-ask-to-join.md)) |
 | R98 | [Your microphone and camera in the lobby](#r98--your-microphone-and-camera-in-the-lobby) | 🔧 implemented 2026-12-09 (LP1–LP4; owner decisions OD1–OD3 the same day), open: LP5, the owner's pass — the call lobby and the start card get a microphone and a camera toggle on the preview, with a device picker, your camera's picture and the microphone's level. The browser is asked only from a tap; what was on in the last call comes back by itself where the browser already allows it. What is on at Join is on in the call (unmuted, camera started behind the terms), and the picked microphone becomes every room's microphone (`gawk:mic-device`). Revises docs/95 CL9 ([docs/101](docs/101-lobby-devices.md)) |
+| R99 | [An OBS stream in a room](#r99--an-obs-stream-in-a-room) | 🔧 implemented 2026-12-11 (OB1–OB6; owner decisions OD1–OD3 2026-12-09 and 2026-12-11), open: OB7, the owner's pass with a real OBS — Share from OBS in a call's Share arrow, and "…or from OBS" in other rooms: the room view attaches this browser's OBS key's broadcast as the person, every time the gateway reads live, so OBS's Stop and Start need no click; the OBS page gets Show it in a room (Join, or Create a new room, minted from the OBS broadcast once it is live). Closes docs/83 §12.4's missing Room row. Web app only: no relay, wire or gateway change ([docs/102](docs/102-obs-in-rooms.md)) |
 
 ---
 
@@ -6296,6 +6297,30 @@ the devices through the call's own Unmute and Camera paths.
 
 **Status**: 🔧 implemented 2026-12-09 (LP1–LP4), checked in headless
 Chromium with fake devices. Left: LP5, the owner's pass.
+
+---
+
+## R99 — An OBS stream in a room
+
+**Goal**: someone who streams with OBS can be in a room or a call with
+their OBS stream as their screen, through OBS's own Stop and Start.
+
+**Why**: R33 left the OBS page without its Room row (docs/83 §12.4): a
+one-off attach would not survive OBS's Stop Streaming, which ends the
+broadcast (4014) and takes it out of the room (R78). Only the dev
+stack's `gawk-whipsim -room` could put an OBS stream in a room.
+
+**Design**: [docs/102](docs/102-obs-in-rooms.md). The room view holds it:
+armed, it polls the gateway for this browser's OBS key (also in a hidden
+tab) and attaches the key's broadcast through its own room session
+whenever OBS is live, so the stream is the person's own (their camera
+rides it in a call). The OBS page joins a room or creates one from the
+OBS broadcast. Web app only.
+
+**Acceptance**: docs/102 §1 (milestone) and §8 (per chunk).
+
+**Status**: 🔧 implemented 2026-12-11 (OB1–OB6). Left: OB7, the owner's
+pass with a real OBS.
 
 ---
 

@@ -32,7 +32,7 @@ new key and a new code; the old key keeps working until the server's operator
 bans its code, so reset and ask for a ban if the key leaked.
 
 Keep the OBS page open while you stream. OBS only says "could not connect"
-when something is wrong; the page shows why (§5).
+when something is wrong; the page shows why (§6).
 
 ## 2. Settings → Stream
 
@@ -106,7 +106,38 @@ time you start with the same key.
 If OBS loses its connection (Wi-Fi, a sleeping laptop), it reconnects on its
 own when its automatic reconnect is on, and the code stays the same.
 
-## 5. When it doesn't work
+## 5. In a room or a call
+
+Your OBS stream can be your screen in a gawk room or call. The room, not
+OBS, keeps it there: each time you press **Start Streaming**, the room puts
+your stream back in, and **Stop Streaming** takes it out. This works while
+the room is open in a browser on the computer that has your key (a
+background tab is fine). If you close that tab, OBS keeps streaming on
+your code, but the stream doesn't come back into the room after its next
+stop.
+
+**From a call**: open the arrow beside **Share screen** and choose **Share
+from OBS**. The button reads **Waiting for OBS** until OBS is live, then
+**Stop sharing**. Your camera stays on your screen, as with any share.
+Stop sharing takes the stream out of the call; OBS keeps streaming until
+you press Stop Streaming there.
+
+**From a room that isn't a call**: **…or from OBS**, under **Start
+streaming here** (on the empty room, or at the bottom of People).
+
+**From the OBS page**: **Show it in a room** takes a room's code or link
+(**Join**), or **Create a new room**. A new room is made from your OBS
+stream, so it waits until OBS is live; until then the page shows
+"Creates a room when OBS is live".
+
+With no key in this browser yet, Share from OBS opens the OBS page in a
+new tab. Create the key there and set up OBS: the room picks the key up
+by itself.
+
+If the button reads **OBS: check settings**, OBS's stream was refused;
+it says why, in the same words as the OBS page (§6).
+
+## 6. When it doesn't work
 
 OBS never shows the reason a server gives. The OBS page does:
 
@@ -135,7 +166,7 @@ blocks outgoing UDP to the server. The gateway also accepts ICE over TCP on
 the same port, but OBS's WebRTC library is expected to use UDP only (not yet
 confirmed with a real OBS, docs/83 WG0).
 
-## 6. Other WHIP senders
+## 7. Other WHIP senders
 
 Any WHIP sender that sends one H.264 layer with no B-frames and Opus audio
 works the same way: the Server and the key as the bearer token.
@@ -172,7 +203,7 @@ gst-launch-1.0 \
   whipsink name=whip whip-endpoint=https://<gateway>/whip auth-token='gawk1_<CODE>_<token>'
 ```
 
-## 7. Trying it locally
+## 8. Trying it locally
 
 `docker compose --profile whip up` runs a gateway beside the dev stack's
 relay and a sender streaming the FFmpeg test pattern above into the room
