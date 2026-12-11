@@ -46,7 +46,7 @@ script for what counts as a dependency here and why.
 | `github.com/pion/logging` | v0.2.4 | `MIT` | Copyright (c) 2023 The Pion community <https://pion.ly> |
 | `github.com/pion/mdns/v2` | v2.2.2 | `MIT` | Copyright (c) 2018 |
 | `github.com/pion/randutil` | v0.1.0 | `MIT` | Copyright (c) 2020 Pion |
-| `github.com/pion/rtcp` | v1.2.20 | `MIT OR UNKNOWN` | Copyright (c) 2026 The Pion community <https://pion.ly> |
+| `github.com/pion/rtcp` | v1.2.21 | `MIT OR UNKNOWN` | Copyright (c) 2026 The Pion community <https://pion.ly> |
 | `github.com/pion/rtp` | v1.10.6 | `MIT` | — |
 | `github.com/pion/sctp` | v1.12.1 | `MIT` | Copyright (c) 2026 The Pion community <https://pion.ly> |
 | `github.com/pion/sdp/v3` | v3.0.20 | `MIT` | Copyright (c) 2026 The Pion community <https://pion.ly> |
