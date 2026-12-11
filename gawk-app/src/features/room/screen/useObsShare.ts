@@ -70,6 +70,11 @@ export interface ObsShare {
   // Stop sharing: disarm, remembering that this page took the stream out, so
   // its removal is not reported as OBS stopping.
   stop: () => void;
+  // Leave with the stream in the room: its removal (the Detach Leave sends)
+  // is this page's, but the view stays armed, so `live` and the room's own
+  // stream stay put until the relay confirms and the view goes (review of
+  // #991: disarming first made Leave close the session at once).
+  expectOut: () => void;
   // An attachment the relay removed: true when it was the OBS stream and
   // this hook said what there was to say (or nothing, after stop).
   onRemoval: (broadcastId: string, reason: number) => boolean;
@@ -184,6 +189,9 @@ export function useObsShare({ code, serverUrl, initiallyArmed = false, onStopped
     stoppedRef.current = keyId;
     disarm();
   }, [keyId, disarm]);
+  const expectOut = useCallback(() => {
+    stoppedRef.current = keyId;
+  }, [keyId]);
   const pageHref = obsPageHref(code);
   const arm = useCallback(() => {
     if (!offered) return;
@@ -229,5 +237,5 @@ export function useObsShare({ code, serverUrl, initiallyArmed = false, onStopped
     [scheduleAttach],
   );
 
-  return { offered, phase, key, live, problem, pageHref, arm, disarm, stop, onRemoval, onAttachRejected };
+  return { offered, phase, key, live, problem, pageHref, arm, disarm, stop, expectOut, onRemoval, onAttachRejected };
 }

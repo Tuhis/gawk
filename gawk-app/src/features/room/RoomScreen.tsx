@@ -410,6 +410,9 @@ export function RoomView({
   });
   const obsLive = sharedScreen === null ? obs.live : null;
   const obsStop = obs.stop;
+  const obsExpectOut = obs.expectOut;
+  const obsDisarmRef = useRef(obs.disarm);
+  obsDisarmRef.current = obs.disarm;
   const own = useMemo<OwnBroadcast | null>(
     () =>
       hostedOwn ??
@@ -1195,26 +1198,33 @@ export function RoomView({
     else if (!onLeave && code !== '') noteLeft({ kind: 'room', code, href: `#/room/${encodeURIComponent(code)}${relayQuerySuffix()}` });
     // R97 (docs/100 D22): the desktop app's share goes out with us.
     if (joined && companionIdRef.current !== null) desktopStopRef.current?.();
-    // R99 (docs/102 D6): so does OBS, and nothing puts it back.
-    obsStop();
     if (!joined || !ownListed || ownId === null) {
+      // R99 (docs/102 D6): OBS goes with us, and nothing puts it back.
+      obsStop();
       leave();
       return;
     }
+    // An OBS stream in the room stays this view's own until the relay
+    // confirms the Detach (the wait below); it is disarmed as the view goes.
+    if (ownIsObs) obsExpectOut();
     setLeaving(true);
     commands.detach(ownId);
-  }, [leaving, joined, ownListed, ownId, commands, leave, onLeave, onLeftCall, capable, code, obsStop]);
+  }, [leaving, joined, ownListed, ownId, commands, leave, onLeave, onLeftCall, capable, code, obsStop, ownIsObs, obsExpectOut]);
   const companionIdRef = useRef<string | null>(null);
   const desktopStopRef = useRef<(() => void) | null>(null);
   // Keyed on the confirmation alone: the broadcaster page hands a fresh
   // onLeave on every render, which must not restart the wait (leaveRef).
   useEffect(() => {
     if (!leaving) return;
-    if (!ownListed || !joined) {
+    const go = () => {
+      obsDisarmRef.current();
       leaveRef.current();
+    };
+    if (!ownListed || !joined) {
+      go();
       return;
     }
-    const t = setTimeout(() => leaveRef.current(), LEAVE_DETACH_TIMEOUT_MS);
+    const t = setTimeout(go, LEAVE_DETACH_TIMEOUT_MS);
     return () => clearTimeout(t);
   }, [leaving, ownListed, joined]);
 

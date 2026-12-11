@@ -371,6 +371,7 @@ import {
 import { parseObsKey, saveObsKey } from '../obs/key';
 import { POLL_INTERVAL_MS } from '../obs/useWhipStatus';
 import { OBS_ATTACH_RETRY_MS } from './screen/useObsShare';
+import { LEAVE_DETACH_TIMEOUT_MS } from './RoomScreen';
 import { useTransportStore } from '../../state/transportStore';
 
 void [ROOM_CAP_CAMERA, ROOM_CAP_VOICE, ROOM_STATE_FLAG_ATTACH_OK, ROOM_REJECT_UNAVAILABLE, broadcasts, pickers, tileOf, band, launches, chimes];
@@ -673,6 +674,33 @@ describe('Share from OBS in a call (OB3)', () => {
     await flush();
     fireEvent.click(within(callBar()).getByTestId('leave-button'));
     expect(room.detached).toEqual(['K7Q2XM']);
+    // The session stays up until the relay confirms the Detach: closing it
+    // straight away could drop the command unsent, and OBS would go on
+    // playing to the room (review of #991).
+    await flush();
+    expect(room.stopped).toBe(false);
+    removed(room, ROOM_DETACH_REASON_PUBLISHER);
+    await flush();
+    expect(room.stopped).toBe(true);
+    expect(screen.queryByText(/OBS stopped streaming/)).toBeNull();
+    expect(sessionStorage.getItem(ARMED)).toBeNull();
+  });
+
+  it('Leave does not wait forever on a relay that never confirms the OBS Detach', async () => {
+    saveObsKey(useTransportStore.getState().serverUrl, KEY);
+    const room = await join();
+    hears([]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fromObs();
+    reads('live');
+    await nextPoll();
+    added(room);
+    await flush();
+    fireEvent.click(within(callBar()).getByTestId('leave-button'));
+    await act(async () => vi.advanceTimersByTimeAsync(LEAVE_DETACH_TIMEOUT_MS - 100));
+    expect(room.stopped).toBe(false);
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    expect(room.stopped).toBe(true);
     expect(sessionStorage.getItem(ARMED)).toBeNull();
   });
 });
