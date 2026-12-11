@@ -41,7 +41,7 @@ import { writeObsArmed } from './obsRoom';
 export const OBS_PAGE_HASH = '#/broadcast/obs';
 
 export function ObsRoomStarter() {
-  // Built once from the key; every try dials a copy of it.
+  // Built once from the key; every try dials it again from a fresh mount.
   const [base] = useState<RoomTarget | null>(() => {
     const serverUrl = useTransportStore.getState().serverUrl;
     if (!obsIngestAvailable(serverUrl)) return null;

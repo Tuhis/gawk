@@ -92,7 +92,7 @@ describe('ObsRoomStarter (R99)', () => {
     expect(mounts.n).toBe(1);
     await act(async () => vi.advanceTimersByTime(1));
     expect(mounts.n).toBe(2);
-    expect(views.at(-1)!.target).toEqual(first);
+    expect(views.at(-1)!.target).toBe(first);
     vi.useRealTimers();
   });
 
