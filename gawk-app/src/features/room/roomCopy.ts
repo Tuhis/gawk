@@ -359,6 +359,47 @@ export const MORE_SHARE_LABEL = 'More ways to share';
 export const SHARE_FROM_BROWSER_LABEL = 'Share from this browser';
 export const SHARE_FROM_DESKTOP_LABEL = 'Share from the desktop app';
 
+// ---- R99 An OBS stream in a room (docs/102 §5; canvas boards 1-6) ---------
+
+// The Share arrow's third way, and its line: the key it will use, or that
+// there is none yet (the OBS page then opens in a new tab).
+export const SHARE_FROM_OBS_LABEL = 'Share from OBS';
+export function obsShareNote(code: string | null): string {
+  return code !== null ? `Your OBS key on this server, ${code}` : 'Get a stream key first';
+}
+// A room that is not a call: the empty card and People's foot, beside
+// "…or in the desktop app".
+export const START_FROM_OBS_LABEL = '…or from OBS';
+// While live, the call bar's Stop sharing names where the screen comes from.
+export const SHARING_FROM_OBS = 'Sharing from OBS';
+// Armed and not live: the call bar's button, and its popover.
+export const OBS_WAITING_LABEL = 'Waiting for OBS';
+export const OBS_PROBLEM_LABEL = 'OBS: check settings';
+export const OBS_WAITING_TITLE = 'Waiting for OBS…';
+export function obsWaitingBody(call: boolean): string {
+  return call
+    ? 'Press Start Streaming in OBS. Your stream becomes your screen in the call the moment it’s live, and again each time you start, while this call is open here.'
+    : 'Press Start Streaming in OBS. Your stream joins the room the moment it’s live, and again each time you start, while this room is open here.';
+}
+export const OBS_NO_KEY_TITLE = 'Get a stream key';
+export const OBS_NO_KEY_BODY =
+  'Create one on the OBS page, set up OBS, then press Start Streaming. This page picks the key up by itself.';
+export const OBS_PAGE_LABEL = 'OBS page';
+export const OBS_CANCEL_LABEL = 'Cancel';
+// OBS's Stop Streaming took the stream out (R78); the view stays armed.
+export function obsStoppedToast(call: boolean): string {
+  return call
+    ? 'OBS stopped streaming. You’re back on screen when it starts again.'
+    : 'OBS stopped streaming. Your stream is back in the room when it starts again.';
+}
+// Stop sharing (or Detach) took it out: gawk can't stop OBS.
+export function obsLeftToast(call: boolean, code: string): { text: string; note: string } {
+  return {
+    text: call ? 'Your OBS stream left the call.' : 'Your OBS stream left the room.',
+    note: `OBS is still streaming on ${code}. Stop Streaming in OBS ends it.`,
+  };
+}
+
 // The call bar's exit (OD11). The footer's own, in every other room, says
 // the same.
 export const LEAVE_LABEL = 'Leave';

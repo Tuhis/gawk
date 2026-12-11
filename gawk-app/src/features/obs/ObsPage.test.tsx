@@ -62,6 +62,7 @@ const gets = () => fetchCalls.filter((c) => c.method === 'GET');
 beforeEach(() => {
   window.__GAWK_CONFIG__ = { whipGatewayUrl: WHIP, requirePublishSecret: false };
   localStorage.clear();
+  sessionStorage.clear();
   acceptCurrentTerms();
   useTransportStore.getState().setSessionOverride(null);
   useTransportStore.getState().setPublishSecret('');
@@ -525,5 +526,105 @@ describe('U5: the key is treated as a password', () => {
       expect(k).not.toContain(TOKEN);
       if (!k.startsWith('gawk.obsKey:')) expect(localStorage.getItem(k) ?? '').not.toContain(TOKEN);
     }
+  });
+});
+
+// R99 (docs/102 §5.3, OB5): Show it in a room, and the page opened from a
+// room's Share from OBS.
+describe('Show it in a room (R99)', () => {
+  const live = () => {
+    statusBody = () => ({ status: 200, body: { state: 'live', warnings: [] } });
+  };
+  const tick = (ms = 0) => act(async () => vi.advanceTimersByTimeAsync(ms));
+
+  it('is offered with a key, in S2 and S3, and not beside a refusal', async () => {
+    saveObsKey(serverUrl(), KEY);
+    render(<ObsPage />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Show it in a room' })).toBeTruthy());
+    cleanup();
+    live();
+    render(<ObsPage />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'You’re live from OBS' })).toBeTruthy());
+    expect(screen.getByRole('heading', { name: 'Show it in a room' })).toBeTruthy();
+    cleanup();
+    statusBody = () => ({ status: 200, body: { state: 'idle', warnings: [], lastError: { reason: 'codec', codec: 'AV1' } } });
+    render(<ObsPage />);
+    await waitFor(() => expect(screen.getByText('OBS is sending AV1. gawk takes H.264.')).toBeTruthy());
+    expect(screen.queryByRole('heading', { name: 'Show it in a room' })).toBeNull();
+  });
+
+  it('is not offered before there is a key', () => {
+    render(<ObsPage />);
+    expect(screen.queryByRole('heading', { name: 'Show it in a room' })).toBeNull();
+  });
+
+  it('Join arms the room and opens it; a link’s key goes to the grant stash, never the URL', async () => {
+    saveObsKey(serverUrl(), KEY);
+    render(<ObsPage />);
+    const field = await screen.findByRole('textbox', { name: 'Room code or link' });
+    fireEvent.change(field, { target: { value: 'https://gawk.example/#/room/devroom?rt=a:hunter2' } });
+    expect(screen.getByText(/key included/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    expect(window.location.hash).toBe('#/room/devroom');
+    expect(sessionStorage.getItem('gawk:obs-room:devroom')).toBe('1');
+    expect(sessionStorage.getItem('gawk:room-grant:devroom')).toContain('hunter2');
+  });
+
+  it('Join refuses what isn’t a room code or link, in place', async () => {
+    saveObsKey(serverUrl(), KEY);
+    render(<ObsPage />);
+    const field = await screen.findByRole('textbox', { name: 'Room code or link' });
+    fireEvent.change(field, { target: { value: 'not a room!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    expect(screen.getByRole('alert').textContent).toBe('That isn’t a room code or a room link.');
+    expect(window.location.hash).toBe('#/broadcast/obs');
+  });
+
+  it('Create a new room while OBS is live goes to the room starter', async () => {
+    saveObsKey(serverUrl(), KEY);
+    live();
+    render(<ObsPage />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'You’re live from OBS' })).toBeTruthy());
+    fireEvent.click(screen.getByTestId('obs-room-create'));
+    expect(window.location.hash).toBe('#/broadcast/obs/room');
+  });
+
+  it('before OBS is live it waits as a chip, polls on in a hidden tab, and creates on the first live read', async () => {
+    vi.useFakeTimers();
+    saveObsKey(serverUrl(), KEY);
+    render(<ObsPage />);
+    await tick();
+    expect(screen.getByText('Made when OBS is live.')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('obs-room-create'));
+    expect(screen.getByTestId('obs-room-pending').textContent).toContain('Creates a room when OBS is live');
+    expect(window.location.hash).toBe('#/broadcast/obs');
+    act(() => setVisibility('hidden'));
+    const before = gets().length;
+    await tick(POLL_INTERVAL_MS);
+    expect(gets().length).toBe(before + 1);
+    live();
+    await tick(POLL_INTERVAL_MS);
+    expect(window.location.hash).toBe('#/broadcast/obs/room');
+  });
+
+  it('the pending chip’s Cancel stops waiting', async () => {
+    vi.useFakeTimers();
+    saveObsKey(serverUrl(), KEY);
+    render(<ObsPage />);
+    await tick();
+    fireEvent.click(screen.getByTestId('obs-room-create'));
+    fireEvent.click(within(screen.getByTestId('obs-room-pending')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByTestId('obs-room-pending')).toBeNull();
+    live();
+    await tick(POLL_INTERVAL_MS);
+    expect(window.location.hash).toBe('#/broadcast/obs');
+  });
+
+  it('opened from a room without a key, it says the room waits for it', () => {
+    render(<ObsPage forRoom="K7XQ2P" />);
+    const banner = screen.getByTestId('obs-for-room');
+    expect(banner.textContent).toContain('For the room K7XQ2P');
+    expect(banner.textContent).toContain('your stream joins the room by itself');
+    expect(screen.getByRole('button', { name: 'Create stream key' })).toBeTruthy();
   });
 });

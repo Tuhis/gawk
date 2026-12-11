@@ -3,6 +3,7 @@ import { parseRoute, type Route } from './routing';
 import { LandingPage } from './features/landing/LandingPage';
 import { BroadcasterScreen } from './features/broadcaster/BroadcasterScreen';
 import { ObsPage } from './features/obs/ObsPage';
+import { ObsRoomStarter } from './features/obs/ObsRoomStarter';
 import { ViewerScreen } from './features/viewer/ViewerScreen';
 import { TermsPage } from './features/terms/TermsPage';
 import { DebugShell } from './features/debug/DebugShell';
@@ -59,7 +60,9 @@ function renderRoute(route: Route): ReactElement | null {
     case 'broadcaster':
       return <BroadcasterScreen linkNickname={route.nick} linkDesktop={route.desktop} />;
     case 'broadcaster-obs':
-      return <ObsPage />;
+      return <ObsPage forRoom={route.forRoom} />;
+    case 'obs-room':
+      return <ObsRoomStarter />;
     case 'viewer':
       return <ViewerScreen key={route.broadcastId} broadcastId={route.broadcastId} />;
     case 'room':

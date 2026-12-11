@@ -288,6 +288,17 @@ export function ScreenIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+// R99 (docs/102): OBS, as a broadcast source — a generic record mark (two
+// rings), never OBS's own logo.
+export function ObsIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
 // R79 room voice: the microphone and the headphones (deafen), each with a
 // struck-through form.
 export function MicIcon(props: SVGProps<SVGSVGElement>) {

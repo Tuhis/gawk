@@ -35,6 +35,7 @@ import {
   type WhipStatus,
 } from './status';
 import { useWhipStatus } from './useWhipStatus';
+import { ObsRoomSection, obsRoomStarterHash } from './ObsRoomSection';
 
 export const OBS_GUIDE_URL = `${SOURCE_URL}/blob/main/docs/obs-setup.md`;
 
@@ -47,7 +48,7 @@ function backHref(): string {
   return hashWithPathKeepingQuery(window.location.hash, '/broadcast');
 }
 
-export function ObsPage() {
+export function ObsPage({ forRoom = null }: { forRoom?: string | null }) {
   const serverUrl = useTransportStore((st) => st.serverUrl);
   const available = obsIngestAvailable(serverUrl);
   return (
@@ -61,7 +62,7 @@ export function ObsPage() {
             <AdvancedChip />
           </header>
           {available ? (
-            <ObsKeyFlow key={serverUrl} serverUrl={serverUrl} />
+            <ObsKeyFlow key={serverUrl} serverUrl={serverUrl} forRoom={forRoom} />
           ) : (
             <>
               <h1 className={s.title}>This server doesn’t take streams from OBS</h1>
@@ -88,7 +89,21 @@ function Footer({ keyActions }: { keyActions: ReactNode }) {
   );
 }
 
-function ObsKeyFlow({ serverUrl }: { serverUrl: string }) {
+// R99 (docs/102 D8, canvas board 6): opened from a room's Share from OBS
+// with no key in this browser. The room's tab picks the key up by itself.
+function ForRoomBanner({ code }: { code: string }) {
+  return (
+    <div className={s.banner} role="status" data-testid="obs-for-room">
+      <strong>For the room {code}</strong>
+      <span>
+        The room is waiting for this key in its own tab. Create it, set up OBS, then press Start Streaming: your stream
+        joins the room by itself.
+      </span>
+    </div>
+  );
+}
+
+function ObsKeyFlow({ serverUrl, forRoom }: { serverUrl: string; forRoom: string | null }) {
   const whipUrl = getWhipUrl();
   const statusUrl = getWhipStatusUrl();
   const [obsKey, setObsKey] = useState<ObsKey | null>(() => loadObsKey(serverUrl));
@@ -115,7 +130,18 @@ function ObsKeyFlow({ serverUrl }: { serverUrl: string }) {
     };
   }, []);
 
-  const { read, readAt, refresh } = useWhipStatus(statusUrl, obsKey?.key ?? null);
+  // R99 (docs/102 D9): Create a new room asked for before OBS is live. The
+  // poll then goes on in a hidden tab too: the person is in OBS.
+  const [pendingCreate, setPendingCreate] = useState(false);
+  const { read, readAt, refresh } = useWhipStatus(statusUrl, obsKey?.key ?? null, { whileHidden: pendingCreate });
+  const readLive = read?.kind === 'ok' && read.status.state === 'live';
+  useEffect(() => {
+    if (pendingCreate && readLive) window.location.hash = obsRoomStarterHash();
+  }, [pendingCreate, readLive]);
+  const createRoom = useCallback(() => {
+    if (readLive) window.location.hash = obsRoomStarterHash();
+    else setPendingCreate(true);
+  }, [readLive]);
 
   const copy = useCallback((what: Exclude<Copied, null>, text: string) => {
     void navigator.clipboard?.writeText(text).then(() => {
@@ -290,9 +316,11 @@ function ObsKeyFlow({ serverUrl }: { serverUrl: string }) {
   );
 
   // ── S1: no key yet ──
+  const forRoomBanner = forRoom !== null ? <ForRoomBanner code={forRoom} /> : null;
   if (obsKey === null) {
     return (
       <>
+        {forRoomBanner}
         <div className={s.strip}>
           <span>New to streaming? The browser takes one click and needs no other app.</span>
           <a href={backHref()} className={s.link}>
@@ -488,6 +516,17 @@ function ObsKeyFlow({ serverUrl }: { serverUrl: string }) {
     </section>
   );
 
+  // R99: Show it in a room. Not with a refusal on screen: OBS can't stream
+  // with this key there, and the red box is what to read.
+  const roomSection = (
+    <ObsRoomSection
+      live={readLive}
+      pendingCreate={pendingCreate}
+      onCreate={createRoom}
+      onDismissCreate={() => setPendingCreate(false)}
+    />
+  );
+
   const causeBox = (reason: Cause) => (
     <div className={`${s.statusBox} ${s.errorBox}`} role="alert">
       <strong>{reason.cause}</strong>
@@ -522,6 +561,7 @@ function ObsKeyFlow({ serverUrl }: { serverUrl: string }) {
           linkCopied={copied === 'link'}
           onCopyLink={() => copy('link', viewLink)}
           folded={folded}
+          room={roomSection}
         />
       );
       break;
@@ -535,6 +575,7 @@ function ObsKeyFlow({ serverUrl }: { serverUrl: string }) {
             <BackoffRetry deadline={readAt + view.retryAfterMs} onRetry={() => void retryNow()} />
           )}
           {joinOn}
+          {roomSection}
           {folded}
         </>
       );
@@ -548,6 +589,7 @@ function ObsKeyFlow({ serverUrl }: { serverUrl: string }) {
             <p className={s.text}>{view.body}</p>
           </div>
           {joinOn}
+          {roomSection}
           {folded}
         </>
       );
@@ -576,6 +618,7 @@ function ObsKeyFlow({ serverUrl }: { serverUrl: string }) {
             </div>,
           )}
           {joinOn}
+          {roomSection}
         </>
       );
       break;
@@ -583,6 +626,7 @@ function ObsKeyFlow({ serverUrl }: { serverUrl: string }) {
 
   return (
     <>
+      {forRoomBanner}
       {body}
       {mintErrorLine}
       {footer}
@@ -621,6 +665,7 @@ function LiveView({
   linkCopied,
   onCopyLink,
   folded,
+  room,
 }: {
   status: WhipStatus;
   view: Extract<ObsView, { kind: 'live' }>;
@@ -629,6 +674,7 @@ function LiveView({
   linkCopied: boolean;
   onCopyLink: () => void;
   folded: ReactNode;
+  room: ReactNode;
 }) {
   const res = status.resolution ? `${status.resolution.width}×${status.resolution.height}` : null;
   const fps = status.fps !== undefined ? `${Math.round(status.fps)} fps` : null;
@@ -705,6 +751,7 @@ function LiveView({
         </a>
       </div>
       <p className={s.text}>Stop Streaming in OBS ends the broadcast. Next time, your code is {code} again.</p>
+      {room}
       {folded}
     </>
   );

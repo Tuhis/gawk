@@ -5,7 +5,7 @@ import { YouChip } from '../../ui/Chips';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { IconButton } from '../../ui/IconButton';
-import { CloseIcon, EditIcon, EyeIcon, MoreIcon, OpenIcon, ScreenIcon } from '../../ui/Icons';
+import { CloseIcon, EditIcon, EyeIcon, MoreIcon, ObsIcon, OpenIcon, ScreenIcon } from '../../ui/Icons';
 import { ContextMenu } from '../../ui/ContextMenu';
 import type { RoomKnockEntry } from '../../transport/wire';
 import { AskSwitch } from './ask/AskSwitch';
@@ -15,6 +15,7 @@ import {
   REMOVE_CONFIRM_LABEL,
   REMOVE_LABEL,
   REMOVE_LINE,
+  START_FROM_OBS_LABEL,
   personMenuLabel,
   removeConfirmTitle,
 } from './roomCopy';
@@ -57,6 +58,9 @@ interface Props {
   // …or start it in the desktop app (R67, docs/69 D1): the `gawk://` link
   // and the click that launches it and hops to the broadcaster.
   desktopAction: { href: string; onClick: (e: MouseEvent) => void } | null;
+  // …or from OBS (R99, docs/102 §5.2): the OBS page, and the click that
+  // arms the room view. Null where OBS is not offered.
+  obsAction?: { href: string; onClick: (e: MouseEvent) => void } | null;
   // A room with voice (P4, docs/82): the voice section at the top, and the
   // people in voice on their rows of the one list of people. Absent, the
   // panel has no voice at all.
@@ -115,6 +119,7 @@ export function RoomPanel({
   ownBroadcastId,
   onStartStreaming,
   desktopAction,
+  obsAction = null,
   voice,
   call = false,
   sheet = false,
@@ -390,6 +395,11 @@ export function RoomPanel({
         {onStartStreaming && !call && desktopAction && (
           <a href={desktopAction.href} className={styles.handoffLink} onClick={desktopAction.onClick}>
             <ScreenIcon /> …or in the desktop app
+          </a>
+        )}
+        {onStartStreaming && !call && obsAction && (
+          <a href={obsAction.href} className={styles.handoffLink} data-testid="panel-obs-start" onClick={obsAction.onClick}>
+            <ObsIcon /> {START_FROM_OBS_LABEL}
           </a>
         )}
         {creator && dynamic && (

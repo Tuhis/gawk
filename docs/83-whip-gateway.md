@@ -9,7 +9,8 @@ owner decisions OD9 and OD10 were **taken 2026-11-02**: the way in is a
 footnote under the broadcaster card, and OBS gets a page of its own.
 Chunks **WG0–WG11** (`WG` = WHIP gateway; unused). **WG1–WG9 implemented
 2026-11-02** (§12 records what the build settled); WG0's lab pass with real
-OBS, WG10's owner pass and the OBS page's Room row (§12.4) are open.
+OBS and WG10's owner pass are open. The OBS page's Room row (§12.4) landed
+with R99 ([docs/102](102-obs-in-rooms.md), 2026-12-11).
 **WG11** (per-session broadcaster telemetry, §13) was added 2026-11-03 after
 production showed OBS broadcasts losing frames inside the gateway.
 
@@ -846,6 +847,11 @@ the broadcaster's Room panel, attaches the OBS broadcast to a room with the
 ID and token the page already holds (`docs/44` D8: attach is keyed by ID +
 token, not by the publisher session). WG9 verifies that this works for a
 broadcast whose publisher is the gateway.
+*Revised 2026-12-11 by [docs/102](102-obs-in-rooms.md) (R99): a one-off
+attach doesn't survive OBS's Stop Streaming (§12.4), so the room view, not
+this page, keeps the OBS stream in the room, re-attaching on every
+go-live. This page's "Show it in a room" joins or creates a room and hands
+over to the room view.*
 
 ## 6. Where it lives
 
@@ -1113,7 +1119,11 @@ so in the code and the chart.
   internal to `gawk-server` (`docs/41`).
 - **Every dev lane's relay carries a dev proxy token and an explicit resume
   key**, because a compose profile can't change an existing service.
-- **The OBS page has no Room row yet.** The relay side works: attach checks
+- ~~**The OBS page has no Room row yet.**~~ *Done 2026-12-11 in R99
+  ([docs/102](102-obs-in-rooms.md)): the room view re-attaches on every
+  go-live, the OBS page's Show it in a room hands over to it, and
+  "Create a new room" mints from the OBS broadcast on its own route, so
+  the broadcaster's sheet was not extracted.* The relay side works: attach checks
   only ID + token, and the dev stack attaches a gateway broadcast to a room.
   But §5.7 assumed more than holds. OBS's Stop Streaming ends the broadcast
   with 4014, which removes the attachment, so every Stop and Start needs a
