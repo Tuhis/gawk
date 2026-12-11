@@ -5,7 +5,7 @@
 // hand-over (creator grant, armed code, the room's own address) and the way
 // back without a key.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 
 const { views } = vi.hoisted(() => ({ views: [] as Array<{ target: unknown; obsArmed?: boolean }> }));
 vi.mock('../room/RoomScreen', () => ({
@@ -21,6 +21,7 @@ import { useRoomStore } from '../../state/roomStore';
 import { useTransportStore } from '../../state/transportStore';
 import { readGrant } from '../room/grantHandoff';
 import { readObsArmed } from './obsRoom';
+import { OBS_ATTACH_RETRIES, OBS_ATTACH_RETRY_MS } from '../room/screen/useObsShare';
 import type { RoomState } from '../../transport/wire';
 
 const TOKEN = '0123456789abcdef0123456789abcdef';
@@ -64,6 +65,55 @@ describe('ObsRoomStarter (R99)', () => {
     expect(readGrant('QW3ER4')).toEqual({ kind: 'creator', tokenHex: 'ab'.repeat(16) });
     expect(readObsArmed('QW3ER4')).toBe(true);
     expect(window.location.hash).toBe('#/room/QW3ER4');
+  });
+
+  // Review round 1 on #991: the page creates on OBS's first live read, a
+  // moment before the relay knows the broadcast (docs/102 D5), and the
+  // relay answers an unknown broadcast's mint 404 before the upgrade,
+  // which the browser sees as a refusal.
+  it('retries a mint refused before its first state, a second apart, as a new mint', async () => {
+    vi.useFakeTimers();
+    saveObsKey(useTransportStore.getState().serverUrl, KEY);
+    render(<ObsRoomStarter />);
+    const first = views.at(-1)!.target;
+    act(() => useRoomStore.setState({ status: 'error', errorKind: 'refused' }));
+    expect(screen.getByText('Creating the room…')).toBeTruthy();
+    const mounted = views.length;
+    await act(async () => vi.advanceTimersByTime(OBS_ATTACH_RETRY_MS - 1));
+    expect(views.length).toBe(mounted);
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(views.length).toBeGreaterThan(mounted);
+    expect(views.at(-1)!.target).toEqual(first);
+    expect(views.at(-1)!.target).not.toBe(first);
+    vi.useRealTimers();
+  });
+
+  it('gives up after the retries, leaving the room view’s own error card', async () => {
+    vi.useFakeTimers();
+    saveObsKey(useTransportStore.getState().serverUrl, KEY);
+    render(<ObsRoomStarter />);
+    for (let i = 0; i < OBS_ATTACH_RETRIES; i++) {
+      act(() => useRoomStore.setState({ status: 'error', errorKind: 'refused' }));
+      await act(async () => vi.advanceTimersByTime(OBS_ATTACH_RETRY_MS));
+      act(() => useRoomStore.setState({ status: 'connecting', errorKind: null }));
+    }
+    const mounted = views.length;
+    act(() => useRoomStore.setState({ status: 'error', errorKind: 'refused' }));
+    await act(async () => vi.advanceTimersByTime(OBS_ATTACH_RETRY_MS * 2));
+    expect(screen.queryByText('Creating the room…')).toBeNull();
+    expect(views.length).toBe(mounted);
+    vi.useRealTimers();
+  });
+
+  it('does not retry other failures', async () => {
+    vi.useFakeTimers();
+    saveObsKey(useTransportStore.getState().serverUrl, KEY);
+    render(<ObsRoomStarter />);
+    const mounted = views.length;
+    act(() => useRoomStore.setState({ status: 'error', errorKind: 'full' }));
+    await act(async () => vi.advanceTimersByTime(OBS_ATTACH_RETRY_MS * 2));
+    expect(views.length).toBe(mounted);
+    vi.useRealTimers();
   });
 
   it('without a key there is nothing to mint from: back to the OBS page', () => {

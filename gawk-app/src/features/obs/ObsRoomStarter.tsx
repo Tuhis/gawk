@@ -13,9 +13,20 @@
 //
 // Without a key, or on a server that takes no OBS, there is nothing to mint
 // from: back to the OBS page.
+//
+// A mint refused before its first state is tried again, a second apart, up
+// to ten times (review round 1 on #991): the OBS page creates on its first
+// live read, a moment before the relay knows the broadcast (docs/102 D5),
+// and the relay answers an unknown broadcast's mint 404 before the
+// upgrade, which the browser sees as a refusal. Each try is a new mint (a
+// new target, a remounted view); the wait shows the room view's spinner
+// and its "Creating the room…".
 
 import { useEffect, useState } from 'react';
+import styles from '../room/room.module.css';
+import { GlassPanel } from '../../ui/GlassPanel';
 import { RoomView } from '../room/RoomScreen';
+import { OBS_ATTACH_RETRIES, OBS_ATTACH_RETRY_MS } from '../room/screen/useObsShare';
 import { stashGrant } from '../room/grantHandoff';
 import { loadNickname } from '../room/roomPrefs';
 import { relayQuerySuffix } from '../../lib/shareLink';
@@ -30,9 +41,8 @@ import { writeObsArmed } from './obsRoom';
 export const OBS_PAGE_HASH = '#/broadcast/obs';
 
 export function ObsRoomStarter() {
-  // Decided once: the target is a dial input, and a new object would be a
-  // second mint.
-  const [target] = useState<RoomTarget | null>(() => {
+  // Built once from the key; every try dials a copy of it.
+  const [base] = useState<RoomTarget | null>(() => {
     const serverUrl = useTransportStore.getState().serverUrl;
     if (!obsIngestAvailable(serverUrl)) return null;
     const key = loadObsKey(serverUrl);
@@ -40,13 +50,40 @@ export function ObsRoomStarter() {
     return { kind: 'mint', broadcastId: key.broadcastId, resumeTokenHex: key.tokenHex, label: loadNickname() ?? '' };
   });
 
+  // Each try's own target: a new object is a new dial (useRoomSession).
+  const [attempt, setAttempt] = useState(0);
+  const [waiting, setWaiting] = useState(false);
+  const [target, setTarget] = useState<RoomTarget | null>(base);
   useEffect(() => {
-    if (target === null) window.location.replace(`${window.location.pathname}${window.location.search}${OBS_PAGE_HASH}${relayQuerySuffix()}`);
-  }, [target]);
+    if (base === null || attempt === 0) return;
+    setTarget({ ...base });
+    setWaiting(false);
+  }, [base, attempt]);
+  useEffect(() => {
+    if (base === null) return;
+    let joined = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = useRoomStore.subscribe((st) => {
+      if (st.status === 'joined') joined = true;
+      if (joined || timer !== null || st.status !== 'error') return;
+      if (st.errorKind !== 'refused' && st.errorKind !== 'notFound') return;
+      if (attempt >= OBS_ATTACH_RETRIES) return;
+      setWaiting(true);
+      timer = setTimeout(() => setAttempt((a) => a + 1), OBS_ATTACH_RETRY_MS);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [base, attempt]);
+
+  useEffect(() => {
+    if (base === null) window.location.replace(`${window.location.pathname}${window.location.search}${OBS_PAGE_HASH}${relayQuerySuffix()}`);
+  }, [base]);
 
   // The room's first state: the one event that names it.
   useEffect(() => {
-    if (target === null) return;
+    if (base === null) return;
     let done = false;
     return useRoomStore.subscribe((st) => {
       if (done || st.status !== 'joined' || st.snapshot === null) return;
@@ -61,8 +98,20 @@ export function ObsRoomStarter() {
         // A sandboxed frame keeps #/broadcast/obs/room; the room is unaffected.
       }
     });
-  }, [target]);
+  }, [base]);
 
   if (target === null) return null;
-  return <RoomView target={target} obsArmed />;
+  if (waiting) {
+    return (
+      <div className={styles.root}>
+        <div className={styles.center}>
+          <GlassPanel className={styles.card}>
+            <div className={styles.spinner} aria-hidden="true" />
+            <p className={styles.cardText}>Creating the room…</p>
+          </GlassPanel>
+        </div>
+      </div>
+    );
+  }
+  return <RoomView key={attempt} target={target} obsArmed />;
 }
