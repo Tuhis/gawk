@@ -64,7 +64,7 @@ asked for it on 2026-12-09.
 | D6 | **Disarm**: Stop sharing and the panel's Detach (with the toast "Your OBS stream left the call/room. OBS is still streaming on CODE. Stop Streaming in OBS ends it."), Cancel, Leave, a removal by a keeper or of the person, the room's end, and starting another share of this person's (Share from this browser, Share from the desktop app). | One screen per person (docs/100 D21). A removal by someone else must not be undone by the next go-live. |
 | D7 | **The status when armed and not live**: in a call, the Share button reads Waiting for OBS (or "OBS: check settings" with the gateway's refusal) and opens a popover with the OBS page and Cancel. In a room that isn't a call, a pill at the top says the same. The popover's and pill's refusal line is the OBS page's own (`describeObsStatus`). | The OBS page is where the detail lives; the room shows enough to act. |
 | D8 | **Without a key, Share from OBS arms and opens `#/broadcast/obs?for=<code>` in a new tab.** That page says the room waits for the key. The room's tab reads the key from a `storage` event (and on focus), so nobody goes back to press anything. | The key's creation needs the terms and possibly the publish secret, which live on the OBS page. |
-| D9 | **Create a new room** on the OBS page goes to `#/broadcast/obs/room`, which mounts the room view with a mint target built from the key and comes armed. On the first state the creator token goes to the tab's grant stash, the code is armed and the address becomes `#/room/<code>` by `replaceState`, as `#/call` does. Before OBS is live the button turns into the chip "Creates a room when OBS is live", and the page's poll goes on in a hidden tab until it reads live. | A dynamic room is minted from a live broadcast (docs/44 §4.4). |
+| D9 | **Create a new room** on the OBS page goes to `#/broadcast/obs/room`, which mounts the room view with a mint target built from the key and comes armed. A mint refused before its first state is tried again as a new mint, a second apart, up to ten times (review round 1 on #991): the page creates on its first live read, which can beat the relay to the broadcast, and the relay refuses an unknown broadcast's mint 404 before the upgrade. The mint carries the resume token in the WebTransport `CONNECT` query (`/room/new?broadcast=…&resume=…`), as every web broadcaster's room mint does (docs/44 §4.4); the relay logs only the path. That is the one place the key's token is in a URL, never one a person sees, copies or shares. On the first state the creator token goes to the tab's grant stash, the code is armed and the address becomes `#/room/<code>` by `replaceState`, as `#/call` does. Before OBS is live the button turns into the chip "Creates a room when OBS is live", and the page's poll goes on in a hidden tab until it reads live. | A dynamic room is minted from a live broadcast (docs/44 §4.4). |
 | D10 | **Join on the OBS page** reads a code or a link (`parseRoomLink`), moves a link's grant to the grant stash, arms the code and opens the room. The OBS page never joins a room itself. | Joining from the page would make a second participant for the same person. |
 
 ## 4. Where it plugs in
@@ -120,6 +120,10 @@ each time OBS goes live, while the room stays open in this browser."
   come back. The copy says "while this room is open here".
 - **A hidden tab's timers.** Chrome stretches the poll from 2 s to 3 s
   (§8.1), and never to a minute. Other browsers were not measured.
+- **Leave while reconnecting** can send no Detach: the view disarms and
+  goes, and an OBS stream attached before the drop stays in the room
+  (docs/44 §4.4 keeps attachments across a session end) until OBS stops.
+  The same outcome as closing the tab, accepted above.
 - **Two browsers with the same key, both armed in rooms**: whichever
   attaches last moves the stream (the relay allows one room per
   broadcast). Not handled; one person, one key.
