@@ -19,7 +19,7 @@
 // live read, a moment before the relay knows the broadcast (docs/102 D5),
 // and the relay answers an unknown broadcast's mint 404 before the
 // upgrade, which the browser sees as a refusal. Each try is a new mint (a
-// new target, a remounted view); the wait shows the room view's spinner
+// remounted view); the wait shows the room view's spinner
 // and its "Creating the room…".
 
 import { useEffect, useState } from 'react';
@@ -50,15 +50,11 @@ export function ObsRoomStarter() {
     return { kind: 'mint', broadcastId: key.broadcastId, resumeTokenHex: key.tokenHex, label: loadNickname() ?? '' };
   });
 
-  // Each try's own target: a new object is a new dial (useRoomSession).
+  // Each try is a fresh mount of the room view, which is what dials again:
+  // useRoomSession keys its dial on the target's content, which is the same.
+  // The wait's spinner unmounts the view; `key` keeps the remount explicit.
   const [attempt, setAttempt] = useState(0);
   const [waiting, setWaiting] = useState(false);
-  const [target, setTarget] = useState<RoomTarget | null>(base);
-  useEffect(() => {
-    if (base === null || attempt === 0) return;
-    setTarget({ ...base });
-    setWaiting(false);
-  }, [base, attempt]);
   useEffect(() => {
     if (base === null) return;
     let joined = false;
@@ -69,7 +65,10 @@ export function ObsRoomStarter() {
       if (st.errorKind !== 'refused' && st.errorKind !== 'notFound') return;
       if (attempt >= OBS_ATTACH_RETRIES) return;
       setWaiting(true);
-      timer = setTimeout(() => setAttempt((a) => a + 1), OBS_ATTACH_RETRY_MS);
+      timer = setTimeout(() => {
+        setWaiting(false);
+        setAttempt((a) => a + 1);
+      }, OBS_ATTACH_RETRY_MS);
     });
     return () => {
       unsubscribe();
@@ -100,7 +99,7 @@ export function ObsRoomStarter() {
     });
   }, [base]);
 
-  if (target === null) return null;
+  if (base === null) return null;
   if (waiting) {
     return (
       <div className={styles.root}>
@@ -113,5 +112,5 @@ export function ObsRoomStarter() {
       </div>
     );
   }
-  return <RoomView key={attempt} target={target} obsArmed />;
+  return <RoomView key={attempt} target={base} obsArmed />;
 }

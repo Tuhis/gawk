@@ -7,13 +7,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
-const { views } = vi.hoisted(() => ({ views: [] as Array<{ target: unknown; obsArmed?: boolean }> }));
-vi.mock('../room/RoomScreen', () => ({
-  RoomView: (props: { target: unknown; obsArmed?: boolean }) => {
-    views.push(props);
-    return null;
-  },
-}));
+// `views` is every render's props; `mounts` counts mounts, which is what
+// re-dials (useRoomSession keys its dial on the target's content).
+const { views, mounts } = vi.hoisted(() => ({ views: [] as Array<{ target: unknown; obsArmed?: boolean }>, mounts: { n: 0 } }));
+vi.mock('../room/RoomScreen', async () => {
+  const { useEffect } = await import('react');
+  return {
+    RoomView: (props: { target: unknown; obsArmed?: boolean }) => {
+      views.push(props);
+      useEffect(() => {
+        mounts.n++;
+      }, []);
+      return null;
+    },
+  };
+});
 
 import { ObsRoomStarter } from './ObsRoomStarter';
 import { parseObsKey, saveObsKey } from './key';
@@ -32,6 +40,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   views.length = 0;
+  mounts.n = 0;
   useTransportStore.getState().setSessionOverride(null);
   useRoomStore.getState().reset();
   window.history.replaceState(null, '', '/#/broadcast/obs/room');
@@ -76,15 +85,33 @@ describe('ObsRoomStarter (R99)', () => {
     saveObsKey(useTransportStore.getState().serverUrl, KEY);
     render(<ObsRoomStarter />);
     const first = views.at(-1)!.target;
+    expect(mounts.n).toBe(1);
     act(() => useRoomStore.setState({ status: 'error', errorKind: 'refused' }));
     expect(screen.getByText('Creating the room…')).toBeTruthy();
-    const mounted = views.length;
     await act(async () => vi.advanceTimersByTime(OBS_ATTACH_RETRY_MS - 1));
-    expect(views.length).toBe(mounted);
+    expect(mounts.n).toBe(1);
     await act(async () => vi.advanceTimersByTime(1));
-    expect(views.length).toBeGreaterThan(mounted);
+    expect(mounts.n).toBe(2);
     expect(views.at(-1)!.target).toEqual(first);
-    expect(views.at(-1)!.target).not.toBe(first);
+    vi.useRealTimers();
+  });
+
+  it('a mint that succeeds on a retry still hands over: the grant, the armed code, the address', async () => {
+    vi.useFakeTimers();
+    saveObsKey(useTransportStore.getState().serverUrl, KEY);
+    render(<ObsRoomStarter />);
+    act(() => useRoomStore.setState({ status: 'error', errorKind: 'refused' }));
+    await act(async () => vi.advanceTimersByTime(OBS_ATTACH_RETRY_MS));
+    expect(mounts.n).toBe(2);
+    act(() =>
+      useRoomStore.setState({
+        status: 'joined',
+        snapshot: { code: 'QW3ER4', creatorToken: new Uint8Array(16).fill(0xab) } as unknown as RoomState,
+      }),
+    );
+    expect(readGrant('QW3ER4')).toEqual({ kind: 'creator', tokenHex: 'ab'.repeat(16) });
+    expect(readObsArmed('QW3ER4')).toBe(true);
+    expect(window.location.hash).toBe('#/room/QW3ER4');
     vi.useRealTimers();
   });
 
@@ -97,11 +124,11 @@ describe('ObsRoomStarter (R99)', () => {
       await act(async () => vi.advanceTimersByTime(OBS_ATTACH_RETRY_MS));
       act(() => useRoomStore.setState({ status: 'connecting', errorKind: null }));
     }
-    const mounted = views.length;
+    expect(mounts.n).toBe(OBS_ATTACH_RETRIES + 1);
     act(() => useRoomStore.setState({ status: 'error', errorKind: 'refused' }));
     await act(async () => vi.advanceTimersByTime(OBS_ATTACH_RETRY_MS * 2));
     expect(screen.queryByText('Creating the room…')).toBeNull();
-    expect(views.length).toBe(mounted);
+    expect(mounts.n).toBe(OBS_ATTACH_RETRIES + 1);
     vi.useRealTimers();
   });
 
@@ -109,10 +136,9 @@ describe('ObsRoomStarter (R99)', () => {
     vi.useFakeTimers();
     saveObsKey(useTransportStore.getState().serverUrl, KEY);
     render(<ObsRoomStarter />);
-    const mounted = views.length;
     act(() => useRoomStore.setState({ status: 'error', errorKind: 'full' }));
     await act(async () => vi.advanceTimersByTime(OBS_ATTACH_RETRY_MS * 2));
-    expect(views.length).toBe(mounted);
+    expect(mounts.n).toBe(1);
     vi.useRealTimers();
   });
 
