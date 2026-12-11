@@ -2543,8 +2543,10 @@ export function RoomView({
             confirmingEnd={confirmingEnd}
             onConfirmingEndChange={setConfirmingEnd}
             ownBroadcastId={own?.broadcastId ?? null}
-            onStartStreaming={canStartStreaming ? startHere : null}
-            desktopAction={canStartStreaming ? desktopAction : null}
+            // R99 (docs/102 D6): while OBS is armed, its pill is the share;
+            // a hop from here would leave this room armed for the next visit.
+            onStartStreaming={canStartStreaming && !obsArmedNow ? startHere : null}
+            desktopAction={canStartStreaming && !obsArmedNow ? desktopAction : null}
             obsAction={
               obsOffered && !obsArmedNow
                 ? {

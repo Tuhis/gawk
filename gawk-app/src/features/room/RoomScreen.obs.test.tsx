@@ -740,6 +740,28 @@ describe('…or from OBS in a room that isn’t a call (OB4)', () => {
     expect(screen.getByText('OBS stopped streaming. Your stream is back in the room when it starts again.')).toBeTruthy();
   });
 
+  // Review round 1 on #991: hopping to the broadcaster page or the desktop
+  // app from People would leave this room armed for the next visit.
+  it('while armed, People’s foot offers no other way to share, only OBS’s pill', async () => {
+    saveObsKey(useTransportStore.getState().serverUrl, KEY);
+    sessionStorage.setItem(ARMED, '1');
+    await join({ state: plain, voice: false });
+    fireEvent.click(screen.getByRole('button', { name: /^People and chat/ }));
+    expect(screen.queryByRole('button', { name: 'Start streaming here' })).toBeNull();
+    expect(screen.queryByText('…or in the desktop app')).toBeNull();
+    expect(screen.queryByTestId('panel-obs-start')).toBeNull();
+    expect(screen.getByTestId('obs-pill')).toBeTruthy();
+  });
+
+  it('not armed, People’s foot offers all three', async () => {
+    saveObsKey(useTransportStore.getState().serverUrl, KEY);
+    await join({ state: plain, voice: false });
+    fireEvent.click(screen.getByRole('button', { name: /^People and chat/ }));
+    const panel = screen.getByTestId('panel-obs-start').parentElement!;
+    expect(within(panel).getByRole('button', { name: 'Start streaming here' })).toBeTruthy();
+    expect(within(panel).getByText('…or in the desktop app')).toBeTruthy();
+  });
+
   it('the pill’s Cancel disarms', async () => {
     saveObsKey(useTransportStore.getState().serverUrl, KEY);
     sessionStorage.setItem(ARMED, '1');
