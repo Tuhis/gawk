@@ -68,7 +68,8 @@ class ViewerSession(
         listener,
     )
 
-    val id: Long get() = viewer.id().toLong()
+    /** Cached: a surface can go after [close] destroyed the viewer, and detaching by ID is then a no-op. */
+    val id: Long = viewer.id().toLong()
 
     /** The player's surface arrived (a new SurfaceView, PiP keeps it). */
     fun attach(surface: Surface) = NativeBridge.attachSurface(id, surface)
