@@ -235,6 +235,10 @@ jobs:
           retention-days: 14
 
   emulator:
+    # The APK is the gradle job's (both ABIs): Gradle on the hosted image
+    # couldn't resolve the Kotlin Compose plugin, which the gradle job's
+    # container resolves, so this job builds only the Rust test binary.
+    needs: gradle
     runs-on: ${{ vars.ANDROID_EMULATOR_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     defaults:
@@ -281,8 +285,10 @@ jobs:
       - name: The relay
         working-directory: gawk-server
         run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/gawk-server" ./cmd/gawk-server
-      - name: The debug APK (x86_64)
-        run: ./gradlew --no-daemon -Pgawk.abis=x86_64 assembleDebug
+      - uses: actions/download-artifact@v8
+        with:
+          name: gawk-android-debug-${{ github.sha }}
+          path: ${{ runner.temp }}/apk
       - name: Boot an API 34 emulator
         run: |
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
@@ -303,13 +309,16 @@ jobs:
       - name: Decode fixtures through MediaCodec (G7)
         run: bash scripts/decode-fixtures.sh x86_64
       - name: Broadcast, restart the relay, watch, end (G6, G7, G12)
-        run: bash scripts/emulator-e2e.sh app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/gawk-server"
+        run: bash scripts/emulator-e2e.sh "$RUNNER_TEMP/apk/app-debug.apk" "$RUNNER_TEMP/gawk-server"
       - name: Logs
         if: failure()
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          adb logcat -d | grep -E ' gawk |AndroidRuntime|FATAL|CCodec|MediaCodec' | tail -300
-          tail -50 "$RUNNER_TEMP/emulator.log"
+          # Without a booted device, adb logcat would wait for one forever.
+          if adb get-state >/dev/null 2>&1; then
+            timeout 60 adb logcat -d | grep -E ' gawk |AndroidRuntime|FATAL|CCodec|MediaCodec' | tail -300
+          fi
+          tail -50 "$RUNNER_TEMP/emulator.log" || true
 
   release:
     if: github.event_name != 'pull_request'
