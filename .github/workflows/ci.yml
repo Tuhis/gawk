@@ -238,7 +238,7 @@ jobs:
           # The glossary test (R82, docs/84 D6) reads the client values it
           # names from the web app's describeClient and the native
           # distributions' identities, so a change to either runs it.
-          telemetry=$(decide    telemetry    "^(gawk-telemetry|common-ts)/|^gawk-app/src/lib/telemetry\.ts$|^gawk-rust-core/crates/engine/src/lib\.rs$|^gawk-ios/rust/crates/core/src/identity\.rs$|$(srvdeps gawk-telemetry)")
+          telemetry=$(decide    telemetry    "^(gawk-telemetry|common-ts)/|^gawk-app/src/lib/telemetry\.ts$|^gawk-rust-core/crates/engine/src/lib\.rs$|^gawk-(ios|android)/rust/crates/core/src/identity\.rs$|$(srvdeps gawk-telemetry)")
           # gawk-app/src/transport/wire.test.ts is the TS wire mirror. Its golden
           # vectors are restated, never imported, so a relay wire change must run
           # it — the same blind spot broadcast-desktop.yml closed for the Rust
@@ -1884,8 +1884,8 @@ jobs:
   #     declare nothing); npm licences are read from the lockfile, and only
   #     packages without `dev: true` count, since build tooling is never
   #     redistributed.
-  #   * Rust — cargo-deny against gawk-broadcast-desktop/deny.toml and
-  #     gawk-ios/rust/deny.toml, because Cargo manifests declare SPDX
+  #   * Rust — cargo-deny against gawk-broadcast-desktop/deny.toml,
+  #     gawk-ios/rust/deny.toml and gawk-android/rust/deny.toml, because Cargo manifests declare SPDX
   #     *expressions* and evaluating those is what it exists for. They are
   #     also where Slint's royalty-free exception (docs/38 D12) and UniFFI's
   #     MPL-2.0 one (docs/74 D4) are written down.
@@ -1941,6 +1941,12 @@ jobs:
       # crate graph, the way `licenses-fresh` reads it.
       - name: iOS Rust dependencies are on the license allowlist
         working-directory: gawk-ios/rust
+        run: cargo-deny check licenses
+      # R96 (docs/99 D22): the Android core, resolved for both shipped ABIs
+      # from the crate graph alone, as for iOS. Its Maven dependencies are
+      # android.yml's gradle job (`gen-notices.py --check` over its report).
+      - name: Android Rust dependencies are on the license allowlist
+        working-directory: gawk-android/rust
         run: cargo-deny check licenses
 
   # The other half of the licence story: the allowlist above says the terms are

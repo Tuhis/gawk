@@ -55,3 +55,8 @@ gstreamer-video = { version = "0.25", features = ["v1_24"] }
 # test-only software encoder, through the engine to the real relay.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+
+# R96 (docs/99 D10): MediaCodec through the NDK's own C API, fed by a
+# persistent input surface.
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-sys = { version = "0.6", features = ["media", "nativewindow"] }

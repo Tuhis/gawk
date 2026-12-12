@@ -153,6 +153,10 @@ pub struct Pipeline {
     session_closing: Option<u32>,
     newest_frame_ts_us: Option<u64>,
     presented_ts_us: Option<u64>,
+    /// How long the renderer holds a frame between taking it and showing it
+    /// (docs/99 D16: an Android decoder's own pipeline), as it measures it;
+    /// 0 where nothing reports one (iOS presents within a frame).
+    renderer_hold_ms: f64,
     last_inbound_ms: Option<f64>,
     last_frame_ms: Option<f64>,
     last_keyframe_ms: Option<f64>,
@@ -188,6 +192,7 @@ impl Pipeline {
             session_closing: None,
             newest_frame_ts_us: None,
             presented_ts_us: None,
+            renderer_hold_ms: 0.0,
             last_inbound_ms: None,
             last_frame_ms: None,
             last_keyframe_ms: None,
@@ -483,6 +488,13 @@ impl Pipeline {
         self.presented_ts_us = Some(timestamp_us);
     }
 
+    /// The renderer's measured hold (docs/99 D16), which D15's drop to live
+    /// allows for on top of its two offsets: a decoder that holds frames is
+    /// not a backlog.
+    pub fn note_renderer_hold(&mut self, hold_ms: f64) {
+        self.renderer_hold_ms = hold_ms.max(0.0);
+    }
+
     /// The renderer's queue is too deep: stop feeding it and resync at the
     /// next keyframe (the SPA's decoder-backpressure resync).
     pub fn request_resync(&mut self, now_ms: f64, out: &mut Vec<ViewerEvent>) {
@@ -521,7 +533,8 @@ impl Pipeline {
     }
 
     /// D15: the newest frame received runs more than
-    /// [`DROP_TO_LIVE_OFFSETS`] × offset ahead of what's presented. Never
+    /// [`DROP_TO_LIVE_OFFSETS`] × offset, plus the renderer's own hold,
+    /// ahead of what's presented. Never
     /// while already frozen for a keyframe, when the gap is expected.
     fn behind_live(&self) -> bool {
         let (Some(newest), Some(shown)) = (self.newest_frame_ts_us, self.presented_ts_us) else {
@@ -531,7 +544,9 @@ impl Pipeline {
             return false;
         }
         let ahead_ms = (newest - shown) as f64 / 1000.0;
-        ahead_ms > DROP_TO_LIVE_OFFSETS * self.offset_ms().max(MIN_PLAYOUT_OFFSET_MS)
+        ahead_ms
+            > DROP_TO_LIVE_OFFSETS * self.offset_ms().max(MIN_PLAYOUT_OFFSET_MS)
+                + self.renderer_hold_ms
     }
 
     fn drain_reordered(

@@ -9,6 +9,8 @@ license.workspace = true
 [dependencies]
 gawk-audio.workspace = true
 gawk-capture.workspace = true
+# The rung table and the resampler are shared with Android (docs/99 D25).
+gawk-client.workspace = true
 gawk-encode.workspace = true
 gawk-engine.workspace = true
 log = "0.4"

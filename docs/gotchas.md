@@ -1729,6 +1729,66 @@ entries still describe code `gawk-pubsim` runs (now
   (`bringAbove` in `UITestSupport.swift`).
   ([docs/70](70-ios-ux-redesign.md) §10.5)
 
+**Android app (R96)**
+
+- **Never call a codec from an NDK MediaCodec callback.** The NDK delivers
+  `AMediaCodec_setAsyncNotifyCallback`'s callbacks on the same looper that
+  serves MediaCodec's own synchronous calls, so `releaseOutputBuffer` or
+  `queueInputBuffer` from inside one waits on itself forever (the first
+  emulator run hung there; `debuggerd -b` showed it). The callbacks only
+  queue events; a worker thread per codec makes every call
+  (`gawk_encode::mediacodec::AsyncCodec`). Set the callback before
+  `configure`. ([docs/99](99-android-app.md) §12)
+- **An encoder may refuse `prepend-sps-pps-to-idr-frames` outright.** The
+  emulator's `c2.android.avc.encoder` fails `configure` with it ("Failed to
+  set KEY_PREPEND_HEADER_TO_SYNC_FRAMES"), it doesn't ignore it. Each cascade
+  step is tried with it and then without; the backend prepends the stored
+  `codec-config` itself. ([docs/99](99-android-app.md) D10, §12)
+- **A persistent input surface feeds one encoder at a time.** Stop the old
+  encoder before the next one takes the surface, and never build two at
+  once: a rotation and a codec error both asked for a rebuild, and two
+  cascades fought over the surface. Builds are serialised, and only the
+  live encoder's error rebuilds. ([docs/99](99-android-app.md) §12)
+- **A `Surface`'s hardware canvas keeps the first buffer size it saw.**
+  After a rotation, `lockHardwareCanvas` kept drawing the old size into an
+  encoder configured for the new one, which produced nothing. The debug
+  synthetic source draws with a software canvas, which takes the size the
+  encoder in place asks for on every frame; the real path resizes the
+  VirtualDisplay. ([docs/99](99-android-app.md) D9, §12)
+- **Give MediaCodec the SPS and PPS before every IDR.** A native
+  broadcaster's `DecoderConfig` has empty extradata, so the decoder has no
+  `csd`, and the viewer's passthrough lifts in-band sets out of the stream.
+  When the first IDR arrived before the player had a surface, the sets went
+  with it and the decoder never decoded a frame. `annex_b_sample` puts them
+  in front of every IDR. ([docs/99](99-android-app.md) D15, §12)
+- **A decoder's own hold is not a backlog.** Android decoders keep a few
+  frames (the emulator's ~170 ms), which is more than D15's drop-to-live
+  threshold of two playout offsets, so the session dropped to live again
+  and again, and dropping every slightly late frame starved it of
+  `Presented`. The decoder reports its measured hold (`RendererHold`) and
+  shows frames up to 200 ms late. ([docs/99](99-android-app.md) D16, §12)
+- **MediaCodec scales a picture to whatever surface it gets.** A
+  `SurfaceView` the wrong shape stretches the stream; the player sizes its
+  surface from the decoder's output format (`Viewer::video_size`).
+  ([docs/99](99-android-app.md) D16)
+- **UniFFI's Kotlin bindings can't name a field `message` on an error
+  variant**: it collides with `Throwable.message` and the generated file
+  doesn't compile. `gawk-client/uniffi.toml` renames the existing
+  `LinkError.Invalid.message` for Kotlin only; name new fields otherwise.
+- **UniFFI's library mode reads its metadata from the library's symbol
+  table**, so `strip = true` made bindgen find nothing. The Android
+  workspace strips debug info only; AGP strips what it packages.
+- **rustls-platform-verifier 0.7's Kotlin component is not inside the
+  crate.** It comes from the project's GitHub-hosted Maven repository
+  (group `org.rustls`), at the version of the `rustls-platform-verifier-android`
+  crate in `Cargo.lock`, which `app/build.gradle.kts` reads.
+  ([docs/99](99-android-app.md) D13, §12)
+- **AGP 9.5 wants build-tools 36 and Compose 1.13 wants compileSdk 37.1**;
+  both are pinned explicitly (`buildToolsVersion`, `compileSdk { release(37)
+  { minorApiLevel = 2 } }`) to what `scripts/install-sdk.sh` installs.
+- **cargo-ndk 4 puts test binaries under `target/<triple>/release/build/<crate>/<hash>/out/`**,
+  not `deps/`; `scripts/decode-fixtures.sh` looks in both.
+
 **Native Linux broadcaster, in the desktop workspace (R56)**
 
 - **On Wayland the window's own icon is dropped; the installed desktop

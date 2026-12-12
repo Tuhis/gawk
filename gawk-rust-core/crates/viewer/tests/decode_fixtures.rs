@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 use gawk_viewer::decode::h264::{BitstreamFormat, H264Stream};
 use gawk_viewer::decode::opus::AudioDecoder;
-use gawk_viewer::decode::vpx::{I420Frame, VpxCodec, VpxDecoder};
 use gawk_wire::AudioConfig;
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -23,157 +22,165 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
-// --- IVF ---------------------------------------------------------------------
+// VP8/VP9 decode through libvpx: the `vpx` feature (docs/99 D15), on by
+// default and off in the Android graph, which decodes them with MediaCodec.
+#[cfg(feature = "vpx")]
+mod vpx_fixtures {
+    use super::fixture;
+    use gawk_viewer::decode::vpx::{I420Frame, VpxCodec, VpxDecoder};
 
-/// The fixtures' container: a 32-byte file header (`DKIF`, version 0,
-/// header size, FourCC, width, height, timebase, frame count), then per
-/// frame a 12-byte header (size, 64-bit PTS) and the frame. Little-endian
-/// throughout. Only what the tests need is read.
-struct Ivf {
-    fourcc: [u8; 4],
-    width: u16,
-    height: u16,
-    frames: Vec<Vec<u8>>,
-}
+    // --- IVF ---------------------------------------------------------------------
 
-fn read_ivf(b: &[u8]) -> Ivf {
-    assert_eq!(&b[0..4], b"DKIF", "IVF signature");
-    let header_len = usize::from(u16::from_le_bytes([b[6], b[7]]));
-    assert_eq!(header_len, 32);
-    let mut frames = Vec::new();
-    let mut off = header_len;
-    while off < b.len() {
-        assert!(off + 12 <= b.len(), "truncated IVF frame header at {off}");
-        let size = u32::from_le_bytes(b[off..off + 4].try_into().unwrap()) as usize;
-        off += 12;
-        assert!(
-            off + size <= b.len(),
-            "IVF frame at {off} overruns the file"
-        );
-        frames.push(b[off..off + size].to_vec());
-        off += size;
+    /// The fixtures' container: a 32-byte file header (`DKIF`, version 0,
+    /// header size, FourCC, width, height, timebase, frame count), then per
+    /// frame a 12-byte header (size, 64-bit PTS) and the frame. Little-endian
+    /// throughout. Only what the tests need is read.
+    struct Ivf {
+        fourcc: [u8; 4],
+        width: u16,
+        height: u16,
+        frames: Vec<Vec<u8>>,
     }
-    Ivf {
-        fourcc: b[8..12].try_into().unwrap(),
-        width: u16::from_le_bytes([b[12], b[13]]),
-        height: u16::from_le_bytes([b[14], b[15]]),
-        frames,
+
+    fn read_ivf(b: &[u8]) -> Ivf {
+        assert_eq!(&b[0..4], b"DKIF", "IVF signature");
+        let header_len = usize::from(u16::from_le_bytes([b[6], b[7]]));
+        assert_eq!(header_len, 32);
+        let mut frames = Vec::new();
+        let mut off = header_len;
+        while off < b.len() {
+            assert!(off + 12 <= b.len(), "truncated IVF frame header at {off}");
+            let size = u32::from_le_bytes(b[off..off + 4].try_into().unwrap()) as usize;
+            off += 12;
+            assert!(
+                off + size <= b.len(),
+                "IVF frame at {off} overruns the file"
+            );
+            frames.push(b[off..off + size].to_vec());
+            off += size;
+        }
+        Ivf {
+            fourcc: b[8..12].try_into().unwrap(),
+            width: u16::from_le_bytes([b[12], b[13]]),
+            height: u16::from_le_bytes([b[14], b[15]]),
+            frames,
+        }
     }
-}
 
-/// Frames that are keyframes, by the VP8/VP9 uncompressed header.
-fn is_keyframe(codec: VpxCodec, frame: &[u8]) -> bool {
-    match codec {
-        // RFC 6386 §9.1: bit 0 of the frame tag is 0 for a key frame.
-        VpxCodec::Vp8 => frame[0] & 0x01 == 0,
-        // VP9 §6.2 (profile 0): frame_marker(2) profile(2) show_existing(1)
-        // frame_type(1), with frame_type 0 for a key frame.
-        VpxCodec::Vp9 => frame[0] & 0x04 == 0,
+    /// Frames that are keyframes, by the VP8/VP9 uncompressed header.
+    fn is_keyframe(codec: VpxCodec, frame: &[u8]) -> bool {
+        match codec {
+            // RFC 6386 §9.1: bit 0 of the frame tag is 0 for a key frame.
+            VpxCodec::Vp8 => frame[0] & 0x01 == 0,
+            // VP9 §6.2 (profile 0): frame_marker(2) profile(2) show_existing(1)
+            // frame_type(1), with frame_type 0 for a key frame.
+            VpxCodec::Vp9 => frame[0] & 0x04 == 0,
+        }
     }
-}
 
-// --- VP8 / VP9 ---------------------------------------------------------------
+    // --- VP8 / VP9 ---------------------------------------------------------------
 
-fn assert_i420(f: &I420Frame, width: usize, height: usize) {
-    assert_eq!((f.width, f.height), (width, height));
-    assert_eq!((f.y.width, f.y.rows), (width, height));
-    for c in [&f.u, &f.v] {
-        assert_eq!((c.width, c.rows), (width.div_ceil(2), height.div_ceil(2)));
+    fn assert_i420(f: &I420Frame, width: usize, height: usize) {
+        assert_eq!((f.width, f.height), (width, height));
+        assert_eq!((f.y.width, f.y.rows), (width, height));
+        for c in [&f.u, &f.v] {
+            assert_eq!((c.width, c.rows), (width.div_ceil(2), height.div_ceil(2)));
+        }
+        for p in [&f.y, &f.u, &f.v] {
+            assert!(
+                p.stride >= p.width,
+                "stride {} < width {}",
+                p.stride,
+                p.width
+            );
+            assert_eq!(p.data.len(), p.stride * p.rows);
+        }
     }
-    for p in [&f.y, &f.u, &f.v] {
-        assert!(
-            p.stride >= p.width,
-            "stride {} < width {}",
-            p.stride,
-            p.width
-        );
-        assert_eq!(p.data.len(), p.stride * p.rows);
+
+    /// Decodes a whole clip, asserting one shown frame of the right size per
+    /// compressed frame. Returns the luma mean of the last frame.
+    fn decode_clip(d: &mut VpxDecoder, clip: &Ivf) -> f64 {
+        let (w, h) = (usize::from(clip.width), usize::from(clip.height));
+        let mut last = None;
+        for (i, frame) in clip.frames.iter().enumerate() {
+            let out = d.decode(frame).unwrap_or_else(|e| panic!("frame {i}: {e}"));
+            assert_eq!(out.len(), 1, "frame {i}: one shown frame per frame");
+            assert_i420(&out[0], w, h);
+            last = out.into_iter().next();
+        }
+        let f = last.expect("clip has frames");
+        let sum: u64 = (0..f.y.rows)
+            .flat_map(|r| &f.y.data[r * f.y.stride..r * f.y.stride + f.y.width])
+            .map(|&b| u64::from(b))
+            .sum();
+        sum as f64 / (f.width * f.height) as f64
     }
-}
 
-/// Decodes a whole clip, asserting one shown frame of the right size per
-/// compressed frame. Returns the luma mean of the last frame.
-fn decode_clip(d: &mut VpxDecoder, clip: &Ivf) -> f64 {
-    let (w, h) = (usize::from(clip.width), usize::from(clip.height));
-    let mut last = None;
-    for (i, frame) in clip.frames.iter().enumerate() {
-        let out = d.decode(frame).unwrap_or_else(|e| panic!("frame {i}: {e}"));
-        assert_eq!(out.len(), 1, "frame {i}: one shown frame per frame");
-        assert_i420(&out[0], w, h);
-        last = out.into_iter().next();
+    #[test]
+    fn vp8_clip_decodes_every_frame_at_its_size() {
+        let clip = read_ivf(&fixture("vp8-320x240.ivf"));
+        assert_eq!(&clip.fourcc, b"VP80");
+        assert_eq!(clip.frames.len(), 30);
+        let keys: Vec<usize> = (0..30)
+            .filter(|&i| is_keyframe(VpxCodec::Vp8, &clip.frames[i]))
+            .collect();
+        assert_eq!(keys, [0, 15], "keyframe every 15 frames");
+
+        let mut d = VpxDecoder::new(VpxCodec::from_codec_string("vp8").unwrap()).unwrap();
+        let luma = decode_clip(&mut d, &clip);
+        // testsrc2 is a busy test card, never a flat black or white frame.
+        assert!((40.0..215.0).contains(&luma), "luma mean {luma}");
     }
-    let f = last.expect("clip has frames");
-    let sum: u64 = (0..f.y.rows)
-        .flat_map(|r| &f.y.data[r * f.y.stride..r * f.y.stride + f.y.width])
-        .map(|&b| u64::from(b))
-        .sum();
-    sum as f64 / (f.width * f.height) as f64
-}
 
-#[test]
-fn vp8_clip_decodes_every_frame_at_its_size() {
-    let clip = read_ivf(&fixture("vp8-320x240.ivf"));
-    assert_eq!(&clip.fourcc, b"VP80");
-    assert_eq!(clip.frames.len(), 30);
-    let keys: Vec<usize> = (0..30)
-        .filter(|&i| is_keyframe(VpxCodec::Vp8, &clip.frames[i]))
-        .collect();
-    assert_eq!(keys, [0, 15], "keyframe every 15 frames");
+    #[test]
+    fn vp9_clip_decodes_every_frame_at_its_size() {
+        let clip = read_ivf(&fixture("vp9-320x240.ivf"));
+        assert_eq!(&clip.fourcc, b"VP90");
+        assert_eq!(clip.frames.len(), 30);
+        let keys: Vec<usize> = (0..30)
+            .filter(|&i| is_keyframe(VpxCodec::Vp9, &clip.frames[i]))
+            .collect();
+        assert_eq!(keys, [0, 15], "keyframe every 15 frames");
 
-    let mut d = VpxDecoder::new(VpxCodec::from_codec_string("vp8").unwrap()).unwrap();
-    let luma = decode_clip(&mut d, &clip);
-    // testsrc2 is a busy test card, never a flat black or white frame.
-    assert!((40.0..215.0).contains(&luma), "luma mean {luma}");
-}
-
-#[test]
-fn vp9_clip_decodes_every_frame_at_its_size() {
-    let clip = read_ivf(&fixture("vp9-320x240.ivf"));
-    assert_eq!(&clip.fourcc, b"VP90");
-    assert_eq!(clip.frames.len(), 30);
-    let keys: Vec<usize> = (0..30)
-        .filter(|&i| is_keyframe(VpxCodec::Vp9, &clip.frames[i]))
-        .collect();
-    assert_eq!(keys, [0, 15], "keyframe every 15 frames");
-
-    let mut d = VpxDecoder::new(VpxCodec::from_codec_string("vp09.00.10.08").unwrap()).unwrap();
-    let luma = decode_clip(&mut d, &clip);
-    assert!((40.0..215.0).contains(&luma), "luma mean {luma}");
-}
-
-/// D9/D13: a rotation arrives as a new `DecoderConfig`, and the viewer
-/// answers it with a fresh decoder. Landscape, then portrait through a
-/// rebuilt decoder, then a codec switch (a VP8 broadcaster reclaiming the
-/// ID), with the frames reporting the size they decoded at each step.
-#[test]
-fn a_decoder_config_change_resets_the_decoder() {
-    let landscape = read_ivf(&fixture("vp9-320x240.ivf"));
-    let portrait = read_ivf(&fixture("vp9-240x320.ivf"));
-    assert_eq!((portrait.width, portrait.height), (240, 320));
-    let vp8 = read_ivf(&fixture("vp8-320x240.ivf"));
-
-    let mut d = VpxDecoder::new(VpxCodec::Vp9).unwrap();
-    // Stop mid-GOP, as a rotation does.
-    for frame in &landscape.frames[..20] {
-        assert_i420(&d.decode(frame).unwrap()[0], 320, 240);
+        let mut d = VpxDecoder::new(VpxCodec::from_codec_string("vp09.00.10.08").unwrap()).unwrap();
+        let luma = decode_clip(&mut d, &clip);
+        assert!((40.0..215.0).contains(&luma), "luma mean {luma}");
     }
-    d = VpxDecoder::new(VpxCodec::Vp9).unwrap();
-    decode_clip(&mut d, &portrait);
-    d = VpxDecoder::new(VpxCodec::Vp8).unwrap();
-    assert_eq!(d.codec(), VpxCodec::Vp8);
-    decode_clip(&mut d, &vp8);
-}
 
-/// Without a config change, libvpx itself follows a VP9 keyframe at a new
-/// size, and the frame says so: the size is read off the frame, never
-/// carried over from what came before (CLAUDE.md: trust the frame).
-#[test]
-fn the_decoded_frame_reports_its_own_size() {
-    let landscape = read_ivf(&fixture("vp9-320x240.ivf"));
-    let portrait = read_ivf(&fixture("vp9-240x320.ivf"));
-    let mut d = VpxDecoder::new(VpxCodec::Vp9).unwrap();
-    assert_i420(&d.decode(&landscape.frames[0]).unwrap()[0], 320, 240);
-    assert_i420(&d.decode(&portrait.frames[0]).unwrap()[0], 240, 320);
+    /// D9/D13: a rotation arrives as a new `DecoderConfig`, and the viewer
+    /// answers it with a fresh decoder. Landscape, then portrait through a
+    /// rebuilt decoder, then a codec switch (a VP8 broadcaster reclaiming the
+    /// ID), with the frames reporting the size they decoded at each step.
+    #[test]
+    fn a_decoder_config_change_resets_the_decoder() {
+        let landscape = read_ivf(&fixture("vp9-320x240.ivf"));
+        let portrait = read_ivf(&fixture("vp9-240x320.ivf"));
+        assert_eq!((portrait.width, portrait.height), (240, 320));
+        let vp8 = read_ivf(&fixture("vp8-320x240.ivf"));
+
+        let mut d = VpxDecoder::new(VpxCodec::Vp9).unwrap();
+        // Stop mid-GOP, as a rotation does.
+        for frame in &landscape.frames[..20] {
+            assert_i420(&d.decode(frame).unwrap()[0], 320, 240);
+        }
+        d = VpxDecoder::new(VpxCodec::Vp9).unwrap();
+        decode_clip(&mut d, &portrait);
+        d = VpxDecoder::new(VpxCodec::Vp8).unwrap();
+        assert_eq!(d.codec(), VpxCodec::Vp8);
+        decode_clip(&mut d, &vp8);
+    }
+
+    /// Without a config change, libvpx itself follows a VP9 keyframe at a new
+    /// size, and the frame says so: the size is read off the frame, never
+    /// carried over from what came before (CLAUDE.md: trust the frame).
+    #[test]
+    fn the_decoded_frame_reports_its_own_size() {
+        let landscape = read_ivf(&fixture("vp9-320x240.ivf"));
+        let portrait = read_ivf(&fixture("vp9-240x320.ivf"));
+        let mut d = VpxDecoder::new(VpxCodec::Vp9).unwrap();
+        assert_i420(&d.decode(&landscape.frames[0]).unwrap()[0], 320, 240);
+        assert_i420(&d.decode(&portrait.frames[0]).unwrap()[0], 240, 320);
+    }
 }
 
 // --- Opus --------------------------------------------------------------------

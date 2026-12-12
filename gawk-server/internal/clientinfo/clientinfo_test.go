@@ -15,6 +15,8 @@ func TestClientLabelsNormalize(t *testing.T) {
 		{"app=desktop&os=macos", Info{"desktop", "macos", Unknown}},
 		// The native iOS app (R65, docs/67 D5).
 		{"app=ios&os=ios", Info{"ios", "ios", Unknown}},
+		// The native Android app (R96, docs/99 D20).
+		{"app=android&os=android", Info{"android", "android", Unknown}},
 		{"", Info{Unknown, Unknown, Unknown}},
 		{"app=&os=&browser=", Info{Unknown, Unknown, Unknown}},
 		// Outside the vocabulary, including case variants and anything a

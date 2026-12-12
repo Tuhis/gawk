@@ -1,0 +1,383 @@
+# R96 Android app (docs/99 D22). Four jobs:
+#
+# `rust`     the Android core's host tests and the release-please lock guard,
+#            clippy for both ABIs (the workspace and the Android-only code in
+#            gawk-rust-core's viewer, client and encoder, which clippy only
+#            lints from their own workspace), and two graph assertions: the
+#            engine's `self-update` is off (docs/67 D4's rule, D13) and libvpx
+#            is absent (OD14, D15).
+# `gradle`   the debug APK for both ABIs, the Kotlin unit tests, Android lint,
+#            the theme drift check, the Maven licences against the allowlist
+#            and the Android notices' freshness, and the APK as an artifact.
+# `emulator` an API 34 x86_64 emulator with KVM: the decode fixtures through
+#            MediaCodec (G7's "Rust tests on recorded streams"), then the
+#            synthetic broadcast to a relay built in the job, through a relay
+#            restart (G6's CI half), played by the app's native player and
+#            ended from the Broadcast tab (scripts/emulator-e2e.sh).
+# `release`  on main and on a manual run: the release APK, signed with the
+#            release key (OD16) when its secrets exist, uploaded as an
+#            artifact and attached to this commit's `gawk-android/v*`
+#            release when there is one (attach-release-assets' gate).
+#
+# Everything that compiles Linux code for Android runs in the ubuntu:24.04
+# container with the SDK pieces scripts/install-sdk.sh pins (docs/58 D12's
+# rule, on the self-hosted runners per OD12). The emulator needs /dev/kvm,
+# which the self-hosted pods don't expose, so that one job runs on
+# GitHub-hosted ubuntu-latest unless ANDROID_EMULATOR_RUNNER names a pool
+# that has it (OD12; recorded in docs/99 §12).
+name: android
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "gawk-android/**"
+      - "gawk-rust-core/**"
+      - "gawk-server/wire/**"
+      - "gawk-server/cmd/gawk-server/**"
+      - "assets/icon/**"
+      - "gawk-app/src/styles/global.css"
+      - "gawk-broadcast-desktop/crates/ui/main.slint"
+      - "tools/licenses/**"
+      - "release-please-config.json"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "gawk-android/**"
+      - "gawk-rust-core/**"
+      - "gawk-server/wire/**"
+      - "gawk-server/cmd/gawk-server/**"
+      - "assets/icon/**"
+      - "gawk-app/src/styles/global.css"
+      - "gawk-broadcast-desktop/crates/ui/main.slint"
+      - "tools/licenses/**"
+      - "release-please-config.json"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  ANDROID_HOME: /opt/android
+  ANDROID_NDK_HOME: /opt/android/ndk/29.0.14206865
+  CARGO_NDK_VERSION: "4.1.2"
+
+jobs:
+  rust:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    container:
+      image: ubuntu:24.04
+    defaults:
+      run:
+        working-directory: gawk-android/rust
+        shell: bash
+    steps:
+      - name: Packages
+        working-directory: /
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates curl unzip git build-essential \
+            cmake pkg-config python3 openjdk-21-jdk-headless \
+            libglib2.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libpipewire-0.3-dev \
+            libclang-dev libdbus-1-dev >/dev/null
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: /opt/android
+          key: android-sdk-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
+      - name: Android SDK and NDK
+        working-directory: .
+        run: bash gawk-android/scripts/install-sdk.sh
+      - name: Rust
+        run: |
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup show active-toolchain || rustup toolchain install
+          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v0-android-${{ hashFiles('gawk-android/rust/rust-toolchain.toml') }}
+          workspaces: |
+            gawk-android/rust
+            gawk-rust-core
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Test (host)
+        run: cargo test --locked --workspace
+
+      - name: Clippy (host)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Clippy (Android, both ABIs)
+        run: |
+          for abi in arm64-v8a x86_64; do
+            cargo ndk --platform 34 -t "$abi" clippy --locked --workspace --all-targets -- -D warnings
+          done
+
+      # The Android-only code that lives in the shared crates (MediaCodec,
+      # AAudio, the client's surface registry): clippy lints only a
+      # workspace's members, so it runs from gawk-rust-core, with libvpx off
+      # as the app builds it.
+      - name: Clippy (Android) — gawk-rust-core's Android code
+        working-directory: gawk-rust-core
+        run: |
+          for abi in arm64-v8a x86_64; do
+            cargo ndk --platform 34 -t "$abi" clippy -p gawk-viewer -p gawk-client -p gawk-encode -p gawk-engine \
+              --no-default-features --all-targets -- -D warnings
+          done
+
+      # docs/67 D4 / docs/99 D13: one dependency line that takes the
+      # engine's default would turn `self-update` on for the whole graph.
+      # OD14 / D15: likewise libvpx through the viewer's default `vpx`.
+      - name: self-update is off and libvpx is absent on Android
+        run: |
+          for t in aarch64-linux-android x86_64-linux-android; do
+            tree=$(cargo tree -p gawk-android-core --target "$t" -e features)
+            if grep -E 'self-update|minisign' <<<"$tree"; then
+              echo "::error::gawk-engine's self-update feature is on for $t"
+              exit 1
+            fi
+            if grep -E 'shiguredo_libvpx' <<<"$(cargo tree -p gawk-android-core --target "$t")"; then
+              echo "::error::libvpx (shiguredo_libvpx) is in the Android graph for $t (docs/99 OD14)"
+              exit 1
+            fi
+          done
+
+  gradle:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    container:
+      image: ubuntu:24.04
+    defaults:
+      run:
+        working-directory: gawk-android
+        shell: bash
+    steps:
+      - name: Packages
+        working-directory: /
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates curl unzip git build-essential \
+            cmake pkg-config python3 openjdk-21-jdk-headless >/dev/null
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: /opt/android
+          key: android-sdk-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
+      - name: Android SDK and NDK
+        working-directory: .
+        run: bash gawk-android/scripts/install-sdk.sh
+      - name: Rust
+        run: |
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          (cd rust && rustup toolchain install)
+          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v0-android-gradle-${{ hashFiles('gawk-android/rust/rust-toolchain.toml') }}
+          workspaces: |
+            gawk-android/rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('gawk-android/gradle/libs.versions.toml', 'gawk-android/gradle/wrapper/gradle-wrapper.properties') }}
+
+      # docs/99 D19: Theme.kt copies gawk-app's and the desktop's tokens. The
+      # second half proves the check can fail.
+      - name: The theme matches the web and desktop tokens
+        working-directory: .
+        run: |
+          bash gawk-android/scripts/check-theme.sh
+          sed 's/"#0a0b0d"/"#0a0b0e"/' gawk-android/app/src/main/kotlin/fi/ioio/gawk/ui/Theme.kt > "$RUNNER_TEMP/Theme.kt"
+          if bash gawk-android/scripts/check-theme.sh "$RUNNER_TEMP/Theme.kt"; then
+            echo "::error::check-theme.sh passed a Theme.kt with a changed hex"
+            exit 1
+          fi
+
+      - name: Build, unit tests and lint
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
+
+      # D22: the Gradle dependencies' licences, against the same allowlist
+      # as everything else, and D23's notices file still what the generator
+      # writes for the Rust core and those dependencies.
+      - name: Maven licences are on the allowlist; the notices are fresh
+        run: |
+          ./gradlew --no-daemon runtimeLicenses
+          python3 ../tools/licenses/gen-notices.py --check
+          python3 ../tools/licenses/gen-notices.py android
+          if ! git -C .. diff --exit-code -- gawk-android/THIRD-PARTY-NOTICES.md; then
+            echo "::error::gawk-android/THIRD-PARTY-NOTICES.md is stale: run ./gradlew :app:runtimeLicenses, then python3 tools/licenses/gen-notices.py android"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gawk-android-debug-${{ github.sha }}
+          path: gawk-android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+  emulator:
+    runs-on: ${{ vars.ANDROID_EMULATOR_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: gawk-android
+        shell: bash
+    env:
+      ANDROID_HOME: ${{ github.workspace }}/android-sdk
+      ANDROID_NDK_HOME: ${{ github.workspace }}/android-sdk/ndk/29.0.14206865
+    steps:
+      - uses: actions/checkout@v7
+      - name: KVM
+        working-directory: .
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: gawk-server/go.mod
+      - uses: actions/cache@v4
+        with:
+          path: android-sdk
+          key: android-sdk-emu-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
+      - name: Android SDK, NDK and emulator
+        working-directory: .
+        run: bash gawk-android/scripts/install-sdk.sh --emulator
+      - name: Rust
+        run: |
+          (cd rust && rustup toolchain install)
+          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v0-android-emu-${{ hashFiles('gawk-android/rust/rust-toolchain.toml') }}
+          workspaces: gawk-android/rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: The relay
+        working-directory: gawk-server
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/gawk-server" ./cmd/gawk-server
+      - name: The debug APK (x86_64)
+        run: ./gradlew --no-daemon -Pgawk.abis=x86_64 assembleDebug
+      - name: Boot an API 34 emulator
+        run: |
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo no | avdmanager create avd -n ci -k "system-images;android-34;google_apis;x86_64" -d pixel_6
+          nohup emulator -avd ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
+            -no-snapshot -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb wait-for-device
+          for _ in $(seq 180); do
+            [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break
+            sleep 2
+          done
+          adb shell getprop sys.boot_completed
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Decode fixtures through MediaCodec (G7)
+        run: bash scripts/decode-fixtures.sh x86_64
+      - name: Broadcast, restart the relay, watch, end (G6, G7, G12)
+        run: bash scripts/emulator-e2e.sh app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/gawk-server"
+      - name: Logs
+        if: failure()
+        run: |
+          adb logcat -d | grep -E ' gawk |AndroidRuntime|FATAL|CCodec|MediaCodec' | tail -300
+          tail -50 "$RUNNER_TEMP/emulator.log"
+
+  release:
+    if: github.event_name != 'pull_request'
+    needs: [rust, gradle]
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    container:
+      image: ubuntu:24.04
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: gawk-android
+        shell: bash
+    steps:
+      - name: Packages
+        working-directory: /
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates curl unzip git build-essential \
+            cmake pkg-config python3 openjdk-21-jdk-headless >/dev/null
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: /opt/android
+          key: android-sdk-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
+      - name: Android SDK and NDK
+        working-directory: .
+        run: bash gawk-android/scripts/install-sdk.sh
+      - name: Rust
+        run: |
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          (cd rust && rustup toolchain install)
+          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+      # OD16: the one release key, from Actions secrets, on this job only.
+      # Without it (a fork, or before the key exists) the APK is left
+      # unsigned and nothing is attached to a release.
+      - name: The release key
+        id: key
+        env:
+          KEYSTORE_B64: ${{ secrets.GAWK_ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::no GAWK_ANDROID_KEYSTORE_B64 secret: the release APK is unsigned"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "GAWK_ANDROID_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: The release APK
+        env:
+          GAWK_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.GAWK_ANDROID_KEYSTORE_PASSWORD }}
+          GAWK_ANDROID_KEY_PASSWORD: ${{ secrets.GAWK_ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon assembleRelease
+          mkdir -p dist
+          v=$(grep -m1 'x-release-please-version' rust/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          if [ "${{ steps.key.outputs.signed }}" = true ]; then
+            cp app/build/outputs/apk/release/app-release.apk "dist/gawk-android-$v.apk"
+          else
+            cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/gawk-android-$v-unsigned.apk"
+          fi
+          rm -f "$RUNNER_TEMP/release.jks"
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gawk-android-release-${{ github.sha }}
+          path: gawk-android/dist/
+          retention-days: 30
+      - uses: ./.github/actions/attach-release-assets
+        if: steps.key.outputs.signed == 'true'
+        with:
+          component: gawk-android
+          dir: gawk-android/dist

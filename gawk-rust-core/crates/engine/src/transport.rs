@@ -326,11 +326,11 @@ async fn connect_once(
             pins.iter().map(|h| wtransport::tls::Sha256Digest::new(*h)),
         ),
         Trust::System => {
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "android"))]
             {
-                builder.with_custom_tls(ios_tls().map_err(|e| connect_err(0, e))?)
+                builder.with_custom_tls(platform_tls().map_err(|e| connect_err(0, e))?)
             }
-            #[cfg(not(target_os = "ios"))]
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
             {
                 builder.with_native_certs()
             }
@@ -364,13 +364,17 @@ async fn connect_once(
 }
 
 /// wtransport's default client TLS (TLS 1.3, the WebTransport ALPN) with
-/// iOS's own trust: Security.framework through `rustls-platform-verifier`.
-/// `with_native_certs` can't serve iOS: `rustls-native-certs` has no iOS
+/// the phone's own trust through `rustls-platform-verifier`: iOS's
+/// Security.framework, and on Android the system `X509TrustManager`
+/// (docs/99 D13), which needs the app `Context` handed over once before the
+/// first dial (the Android core's JNI entry does it).
+/// `with_native_certs` can't serve either: `rustls-native-certs` has no iOS
 /// backend and reads the Unix certificate directories an iPhone doesn't
 /// have, so every certificate failed with `UnknownIssuer` (R65, docs/67
-/// §12). The desktops keep `with_native_certs`.
-#[cfg(target_os = "ios")]
-fn ios_tls() -> Result<wtransport::tls::rustls::ClientConfig, String> {
+/// §12), and on Android it would skip the user's and the system's trust
+/// settings. The desktops keep `with_native_certs`.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn platform_tls() -> Result<wtransport::tls::rustls::ClientConfig, String> {
     use std::sync::Arc;
     use wtransport::tls::rustls;
 

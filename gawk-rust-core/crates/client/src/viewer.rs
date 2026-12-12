@@ -7,8 +7,15 @@
 //!   `AVSampleBufferDisplayLayer`, with the parameter sets whenever the
 //!   format description must be (re)built;
 //! - VP8/VP9 decoded by libvpx and converted to NV12
-//!   (`kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange`);
+//!   (`kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange`), with the `vpx`
+//!   feature (on by default, docs/99 D15);
 //! - Opus decoded to interleaved `f32` PCM.
+//!
+//! **On Android nothing crosses** (docs/99 D15, D16): every codec is decoded
+//! by MediaCodec straight to the `Surface` the app attached for this viewer
+//! ([`crate::android`]), and audio plays through AAudio, both from Rust. The
+//! listener hears status and stats only; its four media methods are never
+//! called there.
 //!
 //! Every item carries `present_at_ms` on the clock [`viewer_clock_ms`]
 //! reads, which the app maps onto its own clock (on iOS, the host clock its
@@ -18,6 +25,7 @@
 
 use gawk_viewer::decode::h264::H264Stream;
 use gawk_viewer::decode::opus::AudioDecoder;
+#[cfg(feature = "vpx")]
 use gawk_viewer::decode::vpx::{I420Frame, VpxCodec, VpxDecoder};
 use gawk_viewer::pipeline::{PipelineStats, ViewerEvent};
 use gawk_viewer::playout::PlayoutPreset;
@@ -236,16 +244,59 @@ pub trait ViewerListener: Send + Sync {
     fn on_stats(&self, stats: ViewerStats);
 }
 
+/// Which decoder a `DecoderConfig`'s codec gets (docs/99 D15): a pure
+/// function of the codec string, whether libvpx is built in, and whether
+/// this is Android, so a host test can check Android's configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodePath {
+    /// H.264 handed to the app compressed (iOS: `AVSampleBufferDisplayLayer`).
+    H264Samples,
+    /// VP8/VP9 decoded by libvpx and handed over as NV12.
+    Libvpx,
+    /// Every codec decoded by MediaCodec in Rust, straight to a `Surface`.
+    MediaCodec,
+    Unsupported,
+}
+
+/// See [`DecodePath`]. Android takes MediaCodec for H.264, VP9 and VP8
+/// alike, so with libvpx off a VP8 or VP9 broadcast never reaches
+/// `on_unsupported_codec` there (G7).
+pub fn decode_path(codec: &str, vpx: bool, android: bool) -> DecodePath {
+    let h264 = codec.starts_with("avc1") || codec.starts_with("avc3");
+    let vp = codec == "vp8" || codec.starts_with("vp09.");
+    if android && (h264 || vp) {
+        DecodePath::MediaCodec
+    } else if h264 {
+        DecodePath::H264Samples
+    } else if vp && vpx {
+        DecodePath::Libvpx
+    } else {
+        DecodePath::Unsupported
+    }
+}
+
+/// [`decode_path`] for this build.
+fn this_decode_path(codec: &str) -> DecodePath {
+    decode_path(codec, cfg!(feature = "vpx"), cfg!(target_os = "android"))
+}
+
 /// The decoder for the config in force.
 enum Video {
     None,
     H264(H264Stream),
+    #[cfg(feature = "vpx")]
     Vpx(VpxDecoder),
+    #[cfg(target_os = "android")]
+    MediaCodec(crate::android::VideoOut),
     Unsupported,
 }
 
 /// Turns the session's events into what the listener takes.
 struct Bridge {
+    /// This viewer's [`Viewer::id`]: on Android, what the app's surface is
+    /// attached by.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    id: u64,
     listener: Arc<dyn ViewerListener>,
     commands: mpsc::UnboundedSender<Command>,
     state: Mutex<(Video, AudioDecoder)>,
@@ -296,6 +347,7 @@ impl Bridge {
                     self.resync();
                 }
             },
+            #[cfg(feature = "vpx")]
             Video::Vpx(dec) => match dec.decode(data) {
                 Ok(frames) => {
                     drop(state);
@@ -308,6 +360,15 @@ impl Bridge {
                     self.resync();
                 }
             },
+            #[cfg(target_os = "android")]
+            Video::MediaCodec(out) => {
+                // A frame MediaCodec can't take (a broken chain, a full
+                // queue): freeze to the next keyframe, as above.
+                if !out.queue(data, keyframe, timestamp_us, present_at_ms) {
+                    drop(state);
+                    self.resync();
+                }
+            }
             Video::None | Video::Unsupported => {}
         }
     }
@@ -321,12 +382,19 @@ impl ViewerSink for Bridge {
     fn event(&self, event: ViewerEvent) {
         match event {
             ViewerEvent::VideoConfig(c) => {
-                let video = if c.codec.starts_with("avc1") || c.codec.starts_with("avc3") {
-                    H264Stream::new(&c.codec, &c.extradata).map_or(Video::Unsupported, Video::H264)
-                } else if let Some(codec) = VpxCodec::from_codec_string(&c.codec) {
-                    VpxDecoder::new(codec).map_or(Video::Unsupported, Video::Vpx)
-                } else {
-                    Video::Unsupported
+                let video = match this_decode_path(&c.codec) {
+                    DecodePath::H264Samples => H264Stream::new(&c.codec, &c.extradata)
+                        .map_or(Video::Unsupported, Video::H264),
+                    #[cfg(feature = "vpx")]
+                    DecodePath::Libvpx => VpxCodec::from_codec_string(&c.codec)
+                        .and_then(|codec| VpxDecoder::new(codec).ok())
+                        .map_or(Video::Unsupported, Video::Vpx),
+                    #[cfg(target_os = "android")]
+                    DecodePath::MediaCodec => {
+                        crate::android::VideoOut::new(self.id, &c.codec, &c.extradata, clock())
+                            .map_or(Video::Unsupported, Video::MediaCodec)
+                    }
+                    _ => Video::Unsupported,
                 };
                 let unsupported = matches!(video, Video::Unsupported);
                 self.state.lock().unwrap().0 = video;
@@ -358,6 +426,9 @@ impl ViewerSink for Bridge {
             } => {
                 let pcm = self.state.lock().unwrap().1.decode(&packet.payload);
                 if let Ok(Some(p)) = pcm {
+                    #[cfg(target_os = "android")]
+                    crate::android::play_audio(self.id, p, present_at_ms, clock());
+                    #[cfg(not(target_os = "android"))]
                     self.listener.on_audio(PcmBlock {
                         sample_rate: p.sample_rate,
                         channels: p.channels,
@@ -366,6 +437,16 @@ impl ViewerSink for Bridge {
                     });
                 }
             }
+            // docs/99 D16's drop to live: on Android the codec and the
+            // audio stream are flushed here; elsewhere the app's renderers.
+            #[cfg(target_os = "android")]
+            ViewerEvent::Flush => {
+                if let Video::MediaCodec(out) = &mut self.state.lock().unwrap().0 {
+                    out.flush();
+                }
+                crate::android::flush_audio(self.id);
+            }
+            #[cfg(not(target_os = "android"))]
             ViewerEvent::Flush => self.listener.on_flush(),
             ViewerEvent::Stats(s) => self.listener.on_stats(s.into()),
             ViewerEvent::LocalRelayOffer(o) => {
@@ -383,6 +464,7 @@ impl ViewerSink for Bridge {
 
 /// I420 → NV12: the luma rows as they are, the two chroma planes
 /// interleaved, every plane tightly packed.
+#[cfg(feature = "vpx")]
 fn nv12(f: &I420Frame, timestamp_us: u64, present_at_ms: f64) -> Nv12Frame {
     let (w, h) = (f.width, f.height);
     let mut y = Vec::with_capacity(w * h);
@@ -414,8 +496,40 @@ fn nv12(f: &I420Frame, timestamp_us: u64, present_at_ms: f64) -> Nv12Frame {
 /// One watched broadcast. Dropping it (or [`Viewer::stop`]) ends it.
 #[derive(uniffi::Object)]
 pub struct Viewer {
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    id: u64,
     commands: mpsc::UnboundedSender<Command>,
     local: Arc<Mutex<LocalSeen>>,
+}
+
+/// Viewer IDs, unique in the process (docs/99 D15): how the Android app's
+/// JNI entry hands each viewer its `Surface`.
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// docs/99 D15: the ID the app attaches this viewer's `Surface` by
+/// (`attachSurface(id, surface)` through the Android core's JNI entry).
+/// Android only, so it never reaches Swift.
+#[cfg(target_os = "android")]
+#[uniffi::export]
+impl Viewer {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The decoded picture's size, once the decoder has one: MediaCodec
+    /// scales a picture to whatever surface it is given, so the player sizes
+    /// its surface to this to letterbox rather than stretch.
+    pub fn video_size(&self) -> Option<VideoSize> {
+        crate::android::video_size(self.id).map(|(width, height)| VideoSize { width, height })
+    }
+}
+
+/// A decoded picture's size (Android, [`Viewer::video_size`]).
+#[cfg(target_os = "android")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct VideoSize {
+    pub width: u32,
+    pub height: u32,
 }
 
 #[uniffi::export]
@@ -425,7 +539,11 @@ impl Viewer {
     pub fn start(options: ViewerOptions, listener: Arc<dyn ViewerListener>) -> Arc<Self> {
         let (tx, rx) = mpsc::unbounded_channel();
         let local: Arc<Mutex<LocalSeen>> = Arc::default();
+        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(target_os = "android")]
+        crate::android::register(id, tx.clone());
         let bridge = Arc::new(Bridge {
+            id,
             listener,
             commands: tx.clone(),
             state: Mutex::new((Video::None, AudioDecoder::new())),
@@ -455,6 +573,7 @@ impl Viewer {
             })
             .expect("spawn the viewer thread");
         Arc::new(Self {
+            id,
             commands: tx,
             local,
         })
@@ -497,14 +616,57 @@ impl Viewer {
 impl Drop for Viewer {
     fn drop(&mut self) {
         let _ = self.commands.send(Command::Stop);
+        #[cfg(target_os = "android")]
+        crate::android::unregister(self.id);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "vpx")]
     use gawk_viewer::decode::vpx::Plane;
 
+    /// docs/99 D15: Android decodes every codec with MediaCodec, so with
+    /// libvpx off a VP8 or VP9 config selects MediaCodec and never reaches
+    /// `on_unsupported_codec`; elsewhere H.264 goes to the app compressed
+    /// and VP8/VP9 need libvpx. Runs with `vpx` off too (rust-core.yml's
+    /// `--no-default-features` step).
+    #[test]
+    fn android_takes_media_codec_for_every_codec_with_libvpx_off() {
+        for codec in ["vp8", "vp09.00.10.08", "avc1.42E01F", "avc3.640028"] {
+            assert_eq!(
+                decode_path(codec, false, true),
+                DecodePath::MediaCodec,
+                "{codec}"
+            );
+        }
+        assert_eq!(
+            decode_path("av01.0.04M.08", false, true),
+            DecodePath::Unsupported
+        );
+        // Elsewhere: H.264 compressed to the app, VP8/VP9 only with libvpx.
+        assert_eq!(
+            decode_path("avc1.42E01F", true, false),
+            DecodePath::H264Samples
+        );
+        assert_eq!(decode_path("vp8", true, false), DecodePath::Libvpx);
+        assert_eq!(
+            decode_path("vp09.00.10.08", false, false),
+            DecodePath::Unsupported
+        );
+        // This build's own answer follows its features and target.
+        let vp9 = this_decode_path("vp09.00.10.08");
+        if cfg!(target_os = "android") {
+            assert_eq!(vp9, DecodePath::MediaCodec);
+        } else if cfg!(feature = "vpx") {
+            assert_eq!(vp9, DecodePath::Libvpx);
+        } else {
+            assert_eq!(vp9, DecodePath::Unsupported);
+        }
+    }
+
+    #[cfg(feature = "vpx")]
     #[test]
     fn nv12_packs_luma_and_interleaves_chroma() {
         // 3×3 with padded strides: chroma is ceil(3/2) = 2 square.

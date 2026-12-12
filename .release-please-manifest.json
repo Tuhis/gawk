@@ -8,5 +8,6 @@
   "gawk-sampler": "1.2.1",
   "gawk-mumble-bridge": "1.5.0",
   "gawk-whip-gateway": "1.2.1",
-  "gawk-mmproxy": "1.0.0"
+  "gawk-mmproxy": "1.0.0",
+  "gawk-android": "0.0.0"
 }

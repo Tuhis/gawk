@@ -1,0 +1,41 @@
+[package]
+name = "gawk-android-core"
+description = "The Android app's Rust core: the one library Kotlin loads (docs/99 D8)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+# `cdylib` is what the APK carries per ABI (`libgawk_android_core.so`,
+# docs/99 D8); `lib` is for the host tests and the bindgen.
+crate-type = ["lib", "cdylib"]
+name = "gawk_android_core"
+
+[dependencies]
+# The platform-neutral half of the core (docs/99 D3, D25): servers, notices,
+# the local relay, rooms, the broadcaster's run loop and the viewer. UniFFI's
+# library mode generates its Kotlin bindings beside this crate's.
+gawk-client.workspace = true
+gawk-engine.workspace = true
+gawk-wire.workspace = true
+log = "0.4"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+uniffi.workspace = true
+
+# The broadcaster and the JNI entry are Android's: MediaCodec on a
+# persistent input surface (docs/99 D9, D10), playback-captured audio into
+# the shared lane (D12), and the surfaces and the Context that cross JNI
+# (D8).
+[target.'cfg(target_os = "android")'.dependencies]
+gawk-audio.workspace = true
+gawk-encode.workspace = true
+gawk-viewer.workspace = true
+jni = "0.22"
+ndk-sys = { version = "0.6", features = ["media", "nativewindow"] }
+rustls-platform-verifier = "0.7"
+android_logger = "0.15"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }

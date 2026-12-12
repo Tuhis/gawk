@@ -1,0 +1,49 @@
+# The Android app's Rust core (R96, docs/99 D8). A workspace of its own, with
+# its own release unit (`gawk-android`, D23), that uses gawk-rust-core's
+# wire, engine, capture, encode, audio, viewer and client crates by path
+# (docs/99 D2) rather than copying them. A change to one of those crates is
+# a `gawk-android` change too, and its PR carries a commit touching
+# gawk-android/ (CONTRIBUTING.md, core-coupling.yml).
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/uniffi-bindgen",
+]
+
+[workspace.package]
+version = "0.0.0" # x-release-please-version
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[workspace.dependencies]
+# `default-features = false` on the engine, the viewer and the client: the
+# engine's `self-update` feature (docs/67 D4) and libvpx (`vpx`, docs/99
+# D15, OD14) must never reach the Android graph. Features unify across the
+# graph, so a single dependency line taking the default turns them back on;
+# android.yml asserts the resolved tree.
+gawk-wire = { path = "../../gawk-rust-core/crates/wire" }
+gawk-engine = { path = "../../gawk-rust-core/crates/engine", default-features = false }
+gawk-encode = { path = "../../gawk-rust-core/crates/encode" }
+gawk-audio = { path = "../../gawk-rust-core/crates/audio" }
+gawk-viewer = { path = "../../gawk-rust-core/crates/viewer", default-features = false }
+gawk-client = { path = "../../gawk-rust-core/crates/client", default-features = false }
+uniffi = "0.33"
+
+[profile.release]
+lto = "thin"
+# Debug info only: UniFFI's library mode reads the bindings' metadata from
+# the library's symbol table (app/build.gradle.kts), and AGP strips the
+# libraries it packages into the APK anyway.
+strip = "debuginfo"
+
+# A `[patch]` applies only inside the workspace that declares it, so
+# gawk-rust-core's patched wtransport (vendor/wtransport/GAWK-PATCH.md: the
+# HTTP status of a rejected CONNECT, docs/38 D2) is named again here, or the
+# engine would silently build against the stock crate.
+[patch.crates-io]
+wtransport = { path = "../../gawk-rust-core/vendor/wtransport" }
+wtransport-proto = { path = "../../gawk-rust-core/vendor/wtransport-proto" }
+# docs/38 F-14: the BBR estimate fix; gawk-engine refuses to build without it.
+quinn-proto = { path = "../../gawk-rust-core/vendor/quinn-proto" }

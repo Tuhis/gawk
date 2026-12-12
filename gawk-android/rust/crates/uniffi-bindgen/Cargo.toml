@@ -1,0 +1,16 @@
+[package]
+name = "uniffi-bindgen"
+description = "Host-only: generates the Kotlin bindings for gawk-android-core (docs/99 D8)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# A crate of its own so the bindgen's `cli` feature (clap and friends) never
+# unifies into the library the app loads.
+[dependencies]
+uniffi = { workspace = true, features = ["cli"] }
+
+[dev-dependencies]
+# Reads release-please-config.json (tests/release_config.rs).
+serde_json = "1"

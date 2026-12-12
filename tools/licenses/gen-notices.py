@@ -31,8 +31,9 @@ property instead — that every licence stays on the allowlist (see the
 complementary: the gate catches a copyleft dependency arriving, this
 script keeps the attribution accurate.
 
-    python3 tools/licenses/gen-notices.py            # regenerate everything
+    python3 tools/licenses/gen-notices.py            # regenerate everything but android
     python3 tools/licenses/gen-notices.py server app # regenerate some of it
+    python3 tools/licenses/gen-notices.py android    # after `./gradlew :app:runtimeLicenses`
     python3 tools/licenses/gen-notices.py --check    # CI gate, see below
 
 `--check` is the cheap half, and the half CI runs: it asserts that every
@@ -297,6 +298,14 @@ LICENSE_TEXT_FALLBACK = {
     "MPL-2.0": TOOLS / "texts" / "MPL-2.0.txt",
 }
 
+# Maven artifacts (the Android app's Gradle dependencies) ship no licence
+# file to read: their POM names the licence, and the text is this.
+MAVEN_LICENSE_TEXTS = {
+    **LICENSE_TEXT_FALLBACK,
+    "Apache-2.0": TOOLS / "texts" / "Apache-2.0.txt",
+    "BSD-3-Clause": TOOLS / "texts" / "BSD-3-Clause.txt",
+}
+
 # C libraries that a `-sys` crate compiles into the binary. They are not Cargo
 # packages, so nothing above lists them, and a crate's own licence covers its
 # bindings, not the library: libopus is Xiph's BSD-3-Clause, libvpx is
@@ -430,6 +439,75 @@ def collect_cargo(workspace: str, target: str, package: str | None = None) -> li
             native = native_library(crates[key], roots[key])
             seen.setdefault(native.key, native)
     return sorted(seen.values(), key=lambda p: p.name.lower())
+
+
+# A Maven POM's licence names, as the Android app's dependencies write them,
+# to SPDX (R96, docs/99 D22). A name not here fails the gate: map it only
+# after reading what it is.
+MAVEN_LICENSE_NAMES = {
+    "the apache software license, version 2.0": "Apache-2.0",
+    "the apache license, version 2.0": "Apache-2.0",
+    "apache license, version 2.0": "Apache-2.0",
+    "apache-2.0": "Apache-2.0",
+    "bsd-3-clause": "BSD-3-Clause",
+    "lgpl-2.1-or-later": "LGPL-2.1-or-later",
+    "mit": "MIT",
+}
+
+# Maven artifacts whose POM names no licence, mapped to what their own
+# source says. Same bar as NPM_LICENSE_OVERRIDES: somebody read it.
+MAVEN_LICENSE_OVERRIDES = {
+    # rustls-platform-verifier's Kotlin component (docs/99 D13), published
+    # from the same repository as the crate, whose Cargo.toml and
+    # LICENSE-MIT/LICENSE-APACHE say MIT OR Apache-2.0.
+    "org.rustls:rustls-platform-verifier": "MIT OR Apache-2.0",
+}
+
+
+def maven_spdx(entry: dict) -> str:
+    """One Maven artifact's licence as an SPDX expression: a POM listing
+    several licences offers them as alternatives (JNA: LGPL-2.1-or-later or
+    Apache-2.0)."""
+    key = f"{entry['group']}:{entry['name']}"
+    if key in MAVEN_LICENSE_OVERRIDES:
+        return MAVEN_LICENSE_OVERRIDES[key]
+    names = [
+        MAVEN_LICENSE_NAMES.get(lic["name"].strip().lower(), f"UNKNOWN({lic['name']})")
+        for lic in entry["licenses"]
+    ]
+    return " OR ".join(dict.fromkeys(names)) or "UNKNOWN"
+
+
+def collect_maven(report: Path) -> list[Package]:
+    """The release APK's Maven dependencies, from the Android app's
+    `runtimeLicenses` Gradle task (gawk-android/app/build.gradle.kts)."""
+    out = []
+    for entry in json.loads(report.read_text(encoding="utf-8")):
+        spdx = maven_spdx(entry)
+        files = []
+        for alternative in split_expression(spdx):
+            for lic in alternative:
+                if lic in MAVEN_LICENSE_TEXTS:
+                    path = MAVEN_LICENSE_TEXTS[lic]
+                    files = [(path.name, path.read_text(encoding="utf-8").strip())]
+                    break
+            if files:
+                break
+        out.append(Package(f"{entry['group']}:{entry['name']}", entry["version"], spdx, None, files))
+    return out
+
+
+def collect_android() -> list[Package]:
+    """The Android app (R96, docs/99 D23): the Rust core the APK loads and
+    the Gradle runtime dependencies. Run the `runtimeLicenses` task first."""
+    report = REPO / "gawk-android" / "app" / "build" / "runtime-licenses.json"
+    if not report.exists():
+        sys.exit(
+            f"! {report.relative_to(REPO)} is missing: run "
+            "`./gradlew :app:runtimeLicenses` in gawk-android first"
+        )
+    cargo = collect_cargo("gawk-android/rust", "aarch64-linux-android", "gawk-android-core")
+    return sorted(cargo + collect_maven(report), key=lambda p: p.name.lower())
 
 
 def npm_runtime_entries(lock: dict) -> dict[str, dict]:
@@ -901,6 +979,40 @@ COMPONENTS = {
         ),
         collect=lambda: collect_cargo("gawk-ios/rust", "aarch64-apple-ios", "gawk-core"),
     ),
+    # The Android app (R96, docs/99 D23): its Rust core and its Gradle
+    # dependencies. Shown in the app under Settings → Open-source licences.
+    # Regenerated only when named (`gen-notices.py android`): it needs the
+    # Gradle report, so android.yml's gradle job checks its freshness, not
+    # ci.yml's licenses-fresh.
+    "android": dict(
+        explicit=True,
+        path="gawk-android",
+        title="gawk-android",
+        blurb=(
+            "The gawk Android app. Its Rust core (`gawk-android-core`, the one\n"
+            "native library the app loads) and the Android libraries the app is\n"
+            "built with (Jetpack Compose and the rest of AndroidX, Kotlin, JNA)\n"
+            "are listed here.\n"
+            "\n"
+            "**libopus** is compiled in statically through `opusic-sys`\n"
+            "(BSD-3-Clause for the bindings, Xiph's BSD-3-Clause for the C library,\n"
+            "listed as `libopus`). There is no libvpx on Android: video is decoded\n"
+            "by the device's own decoders. The **uniffi** crates are under the\n"
+            "Mozilla Public License 2.0; where to get their source is under *Source\n"
+            "code* below. **JNA** is offered under LGPL-2.1-or-later or Apache-2.0,\n"
+            "and gawk uses it under Apache-2.0. The Android framework and the\n"
+            "device's codecs are part of Android and are governed by their own\n"
+            "terms, not by anything here."
+        ),
+        sources=(
+            "`cargo tree -e normal --target aarch64-linux-android -p gawk-android-core` "
+            "for the Rust core, and the release build's Gradle runtime classpath "
+            "(`./gradlew :app:runtimeLicenses`, licences as each POM declares them) "
+            "— build- and dev-dependencies and test libraries are excluded because "
+            "they are not part of the shipped app."
+        ),
+        collect=collect_android,
+    ),
 }
 
 
@@ -1012,6 +1124,16 @@ def check() -> int:
             elif not expression_allowed(declared):
                 failures.append(f"{project}: {name} is {declared}")
 
+    # The Android app's Maven dependencies, when the Gradle report is there
+    # (android.yml's gradle job writes it before running this).
+    report = REPO / "gawk-android" / "app" / "build" / "runtime-licenses.json"
+    if report.exists():
+        for entry in json.loads(report.read_text(encoding="utf-8")):
+            checked += 1
+            spdx = maven_spdx(entry)
+            if not expression_allowed(spdx):
+                failures.append(f"gawk-android: {entry['group']}:{entry['name']} is {spdx}")
+
     if failures:
         print(f"{len(failures)} dependency license(s) not on the allowlist:\n")
         for failure in failures:
@@ -1022,14 +1144,14 @@ def check() -> int:
             " licensing decision."
         )
         return 1
-    print(f"OK — {checked} Go and npm dependencies, all on the allowlist.")
+    print(f"OK — {checked} Go, npm and Maven dependencies, all on the allowlist.")
     return 0
 
 
 def main() -> None:
     if "--check" in sys.argv[1:]:
         sys.exit(check())
-    wanted = sys.argv[1:] or list(COMPONENTS)
+    wanted = sys.argv[1:] or [n for n, spec in COMPONENTS.items() if not spec.get("explicit")]
     unknown = [name for name in wanted if name not in COMPONENTS]
     if unknown:
         sys.exit(f"unknown component(s): {', '.join(unknown)}\nknown: {', '.join(COMPONENTS)}")

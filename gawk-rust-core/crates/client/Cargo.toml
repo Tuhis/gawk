@@ -1,6 +1,6 @@
 [package]
 name = "gawk-client"
-description = "The platform-neutral half of the native apps' UniFFI core: servers, notices, the local relay and the viewer surface (docs/99 D3)"
+description = "The platform-neutral half of the native apps' UniFFI core: servers, notices, the local relay, rooms, the broadcaster's run loop and the viewer surface (docs/99 D3, D25)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -10,8 +10,28 @@ license.workspace = true
 name = "gawk_client"
 
 [dependencies]
+# The rung's fit (`capture::fit`, docs/99 D11).
+gawk-capture = { path = "../capture" }
 gawk-engine.workspace = true
-gawk-viewer = { path = "../viewer" }
+# `default-features = false`, with `vpx` forwarded below (docs/99 D15): a
+# default dependency here would switch libvpx back on for the Android graph
+# through feature unification.
+gawk-viewer = { path = "../viewer", default-features = false }
 gawk-wire.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+thiserror = "2"
 uniffi.workspace = true
+
+# Android (docs/99 D15, D16): the viewer's MediaCodec and AAudio outputs.
+[target.'cfg(target_os = "android")'.dependencies]
+log = "0.4"
+
+[features]
+# libvpx for VP8/VP9 (docs/99 D15): on by default (iOS, this workspace's
+# tests), off on Android, which decodes every codec with MediaCodec.
+default = ["vpx"]
+vpx = ["gawk-viewer/vpx"]
+
+[dev-dependencies]
+# Paused time for the broadcaster's run-loop tests (`broadcast`).
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "test-util"] }

@@ -289,7 +289,14 @@ pub const CLIENT_OS: &str = "windows";
 pub const CLIENT_OS: &str = "macos";
 #[cfg(target_os = "ios")]
 pub const CLIENT_OS: &str = "ios";
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))]
+#[cfg(target_os = "android")]
+pub const CLIENT_OS: &str = "android";
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android"
+)))]
 pub const CLIENT_OS: &str = "linux";
 
 #[cfg(test)]
@@ -352,6 +359,8 @@ mod tests {
             "macos"
         } else if cfg!(target_os = "ios") {
             "ios"
+        } else if cfg!(target_os = "android") {
+            "android"
         } else {
             "linux"
         };

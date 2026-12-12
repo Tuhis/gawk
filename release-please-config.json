@@ -135,6 +135,23 @@
           "path": "deploy/compose/murmur.yml"
         }
       ]
+    },
+    "gawk-android": {
+      "release-type": "simple",
+      "component": "gawk-android",
+      "changelog-path": "CHANGELOG.md",
+      "bump-minor-pre-major": true,
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "rust/Cargo.toml"
+        },
+        {
+          "type": "toml",
+          "path": "rust/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value==\"gawk-android-core\" || @.name.value==\"uniffi-bindgen\")].version"
+        }
+      ]
     }
   }
 }

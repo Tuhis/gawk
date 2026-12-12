@@ -55,6 +55,7 @@ func codeValues(t *testing.T) map[string]bool {
 		"gawk-app/src/lib/telemetry.ts",
 		"gawk-rust-core/crates/engine/src/lib.rs",
 		"gawk-ios/rust/crates/core/src/identity.rs",
+		"gawk-android/rust/crates/core/src/identity.rs",
 	} {
 		b, err := os.ReadFile(filepath.Join("..", "..", "..", src))
 		if err != nil {

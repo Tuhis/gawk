@@ -1,8 +1,12 @@
 # R95 and R96 — A shared Rust core, and an Android app (docs/99)
 
-**Status**: designed 2026-12-07, not started. Nothing here is built or
-measured. Owner decisions OD1–OD16 (§2) were taken the same day in an
-interview. Two milestones, in order:
+**Status**: designed 2026-12-07; owner decisions OD1–OD16 (§2) were taken
+the same day in an interview. R95 shipped 2026-12-07. **R96's phase E
+(AN1–AN7) was built 2026-12-12** and checked on an API 34 x86_64 emulator
+against a locally built relay (§12, R96); phase D (AN0, the device halves of
+AN3 and AN5, AN8) waits for the owner to name an acceptance device, and
+AN1's release key and AN7's reference-deployment origin are the owner's
+steps. Two milestones, in order:
 
 - **R95 — `gawk-rust-core`** (chunks CX0–CX4): every Rust crate more than
   one app uses moves into a new top-level Cargo workspace. It's a move, with
@@ -976,3 +980,112 @@ the shells) 76.1%. By `coverage-floors.json`'s rule the floors are 91 and
 47856559440) are exactly the 26 that its `test` and `rust-core.yml`'s
 `test` run after it, each with the same passed and ignored counts. Both
 relay tiers are included.
+
+### R96 phase E (2026-12-12)
+
+Built in one pass, AN1–AN7, and checked on the API 34 x86_64 emulator
+(`system-images;android-34;google_apis;x86_64`) against a `gawk-server`
+built from this tree. No emulator number here is evidence for G2, G3, G4 or
+G8 (D21).
+
+**What the emulator verified.**
+
+| Criterion | Emulator result |
+|---|---|
+| AN3: the synthetic broadcast plays | D9's source → persistent input surface → `c2.android.avc.encoder` (software; D10's phase E exception) → the engine → the relay, which holds a config and a keyframe and relays every frame; the trial gate accepts `avc1.42C02A`; IDRs about every 500 ms |
+| AN3: rotations | The source turns every 20 s; the encoder is rebuilt on the same surface inside the same publish session, accepted in ~135 ms |
+| G6, CI half | `scripts/emulator-e2e.sh`: the relay is killed and restarted (same `-resume-token-key`), and the broadcast comes back **on the same code** |
+| G12, app half | End broadcast from the Broadcast tab ends it at the relay (4014); a refused reclaim (403, a relay with another token key) says "Couldn't go live", forgets the identity, and the next start mints a code |
+| G7 | `scripts/decode-fixtures.sh`: the viewer's H.264, VP8, VP9 and portrait VP9 fixtures decode, every frame, through `decode/mediacodec.rs` on the emulator's decoders, at the size each frame reports |
+| AN5: the native player | The app's player plays the Android broadcast on a `SurfaceView` (goldfish H.264 decoder, AAudio stream open) |
+| G11, viewer half | A broadcast that creates a room; the room player shows it in the room (and the creator token rejoins the same room on the next go-live) |
+| D18's links | `gawk://watch/…` and `gawk://room/…` open the player and the room |
+| D20 | `app=android&os=android` on every dial (`clientinfo` test, the core's identity test); Origin `gawk://android` |
+
+**Deviations from the design.**
+
+- **D10 — the NDK has no codec list.** Kotlin reads `MediaCodecList` and
+  hands over facts only (name, hardware, CBR, profiles); every decision —
+  which encoders may run, the cascade, the keys, the IDR timer, the trial
+  gate — is `encode/mediacodec_policy.rs`, host-tested (OD8 holds).
+- **D10 — the cascade has a fourth dimension: `prepend-sps-pps-to-idr-frames`.**
+  The emulator's encoder refuses the key at `configure` rather than
+  ignoring it, so each step is tried with it and then without; the backend
+  prepends the stored `codec-config` either way.
+- **D10 — the trial gate is the live encoder's first second**, not a
+  separate synthetic-frame session: with surface input there is no Rust
+  path to feed synthetic frames. A step that refuses to configure, errors,
+  emits nothing in 1 s, or whose first output isn't an IDR with SPS/PPS is
+  refused, and the next tried. The last good step is tried first next time.
+- **D15/D16 — no codec call from a codec callback.** The NDK serves async
+  callbacks on the looper MediaCodec's synchronous calls go through, so a
+  call from a callback deadlocks. `encode/mediacodec.rs`'s `AsyncCodec`
+  queues the callbacks' events for a worker thread per codec, and the
+  encoder and decoder both use it.
+- **D15 — SPS/PPS go before every IDR on the MediaCodec path**
+  (`H264Stream::annex_b_sample`), not only on a format change: a decoder
+  that starts or flushes at an IDR has no `csd` for a native broadcaster.
+- **D16 — the clock is `CLOCK_MONOTONIC`; audio follows it.** Video is
+  released at its time on `CLOCK_MONOTONIC`; the AAudio sink
+  (`output/aaudio.rs`) asks a host-tested scheduler (`output/schedule.rs`)
+  for what is due at the time `AAudioStream_getTimestamp` says the buffer
+  will be heard, dropping late samples and waiting out early ones. Audio
+  therefore tracks a changing output latency (a Bluetooth headset) rather
+  than video tracking the audio clock; V-10 checks it on the device.
+- **D16 — a renderer's hold.** Decoders keep a few frames (the emulator's
+  ~170 ms), which tripped D15's drop to live (two playout offsets) and,
+  with a 40 ms lateness cut, dropped almost every frame. A new viewer
+  command, `RendererHold`, lets the decoder report its measured hold, which
+  the drop-to-live threshold allows for (0 on iOS, unchanged), and frames
+  up to 200 ms late are shown.
+- **D16 — letterboxing.** MediaCodec scales to the surface, so the player
+  sizes it from the decoder's output format (`Viewer::video_size`, Android
+  only, like `Viewer::id`).
+- **D25/D3 — what moved to `gawk-client`, and what didn't.** The
+  broadcaster's run loop moved whole, as `BroadcastCore<P: MediaPipeline>`,
+  with the records, statuses, room events and `BroadcastListener`; iOS's
+  `Broadcaster` is a thin UniFFI wrapper over it with the VideoToolbox
+  pipeline, and Android's over the MediaCodec one. Its tests moved with it
+  and now run on Linux too, against a fake pipeline. The room's records,
+  the room view and the link helpers moved; iOS's `RoomWatcher` stays, as
+  it is the call's loop (R94), and Android gets a watch-only `RoomWatch`
+  over the same engine session, since calls are out of scope (§6). The rung
+  and the resampler moved. `refuses_identity` and `end_reason` are new
+  shared exports Kotlin uses; iOS's Swift keeps its own copy for now.
+- **D13 — the verifier's Kotlin component** comes from the crate's
+  GitHub-hosted Maven repository (`org.rustls:rustls-platform-verifier`),
+  at the `rustls-platform-verifier-android` version in `Cargo.lock`, not a
+  local repository inside the crate.
+- **D19 — no Live Activity counterpart**, as designed; the UI covers the
+  three tabs, the player with PiP and stats, the room grid and focus, the
+  server picker with publish secrets (Keystore AES-GCM file), and the
+  licences page. Mockups were not drawn first: the screens follow the iOS
+  app's labels (§D19) and want the owner's look in AN8.
+- **D23 — the component starts at `0.0.0`** with `bump-minor-pre-major`,
+  so its first `feat` release is 0.1.0; `versionCode` is 1 until then.
+- **D23 — commit scope.** `CONTRIBUTING.md` has no scope table, so the
+  `android` scope is named where the apps are listed.
+- **D22 — KVM.** The self-hosted pods expose no `/dev/kvm`, so the
+  emulator job runs on GitHub-hosted `ubuntu-latest` (OD12's fallback)
+  unless `ANDROID_EMULATOR_RUNNER` names a pool that has it.
+- **D22 — notices.** `gen-notices.py android` reads the Gradle runtime
+  classpath's POM licences from a `runtimeLicenses` task, and `--check`
+  gates them against the same allowlist. It is regenerated only when named,
+  so `android.yml` (which has Gradle) checks its freshness, not
+  `licenses-fresh`. Renovate's post-upgrade task can't run Gradle, so a
+  Gradle dependency bump needs the notices regenerated by hand until it can.
+
+**Open.**
+
+- **AN1's release key** (OD16): generate the RSA-4096 keystore, keep the
+  offline backup, and set `GAWK_ANDROID_KEYSTORE_B64`,
+  `GAWK_ANDROID_KEYSTORE_PASSWORD` and `GAWK_ANDROID_KEY_PASSWORD`. Until
+  then `android.yml`'s release job builds an unsigned APK and attaches
+  nothing.
+- **AN7's reference deployment**: `gawk://android` in the relay's
+  `allowedOrigins` (`Tuhis/ioio`) before the first device dial.
+- **Phase D**: AN0's spike and V-1–V-10 on the acceptance device, then G1–G5
+  and G8–G10 there, and AN8. The thermal step-down (D11) and app audio's
+  playback capture (D12) have only been compiled, not run: the emulator
+  test uses the synthetic source.
+

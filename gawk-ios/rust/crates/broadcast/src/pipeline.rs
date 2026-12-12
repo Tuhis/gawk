@@ -98,21 +98,9 @@ pub struct Pipeline {
     encoded: Arc<AtomicU64>,
 }
 
-/// Where frames went, for the live status and diagnostics.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PipelineCounters {
-    pub pushed: u64,
-    pub admitted: u64,
-    pub dropped_no_content: u64,
-    pub dropped_over_rate: u64,
-    pub dropped_backpressure: u64,
-    pub dropped_no_encoder: u64,
-    pub encoder_restarts: u64,
-    /// Access units out of the encoder.
-    pub encoded: u64,
-    pub width: u32,
-    pub height: u32,
-}
+// The counters the run loop reads, and the seam it reads them through,
+// are `gawk-client`'s (R96, docs/99 D25): the loop is shared with Android.
+pub use gawk_client::broadcast::PipelineCounters;
 
 impl Pipeline {
     /// The send pump starts now; the encoder is built for the first frame's
@@ -512,5 +500,31 @@ impl Pipeline {
 impl Drop for Pipeline {
     fn drop(&mut self) {
         self.send_task.abort();
+    }
+}
+
+/// The shared run loop's view of this pipeline (docs/99 D25): VideoToolbox
+/// fed the frames Swift pushes.
+impl gawk_client::broadcast::MediaPipeline for Pipeline {
+    fn counters(&self) -> PipelineCounters {
+        Pipeline::counters(self)
+    }
+    fn rung(&self) -> Option<Rung> {
+        Pipeline::rung(self)
+    }
+    fn audio_state(&self) -> &'static str {
+        Pipeline::audio_state(self)
+    }
+    fn force_idr(&self) {
+        Pipeline::force_idr(self)
+    }
+    fn take_failure(&self) -> Option<String> {
+        Pipeline::take_failure(self)
+    }
+    fn close(&self) {
+        Pipeline::close(self)
+    }
+    fn encoder_name(&self) -> String {
+        "VideoToolbox H.264".into()
     }
 }
