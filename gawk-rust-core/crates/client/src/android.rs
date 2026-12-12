@@ -32,6 +32,22 @@ struct Entry {
     /// [`VideoOut`] so a surface reaches it.
     video: Option<Arc<Mutex<MediaCodecDecoder>>>,
     audio: Option<AAudioSink>,
+    /// Orders surface changes against a decoder swap: held by
+    /// [`attach_surface`], [`detach_surface`] and [`VideoOut::new`] from
+    /// their read of `window`/`video` to their last `set_window`, so a
+    /// surface can't land on a decoder being retired or miss the one being
+    /// built. Per viewer, so the registry lock is never held while a codec
+    /// stops or configures.
+    surface: Arc<Mutex<()>>,
+}
+
+/// Viewer `id`'s surface lock (see [`Entry::surface`]).
+fn surface_lock(id: u64) -> Option<Arc<Mutex<()>>> {
+    registry()
+        .lock()
+        .unwrap()
+        .get(&id)
+        .map(|e| e.surface.clone())
 }
 
 fn registry() -> &'static Mutex<HashMap<u64, Entry>> {
@@ -48,6 +64,7 @@ pub(crate) fn register(id: u64, commands: mpsc::UnboundedSender<Command>) {
             window: None,
             video: None,
             audio: None,
+            surface: Arc::default(),
         },
     );
 }
@@ -64,6 +81,10 @@ pub(crate) fn unregister(id: u64) {
 /// (every 500 ms, docs/54 D7), with no resync asked for.
 pub fn attach_surface(id: u64, window: Window) {
     log::info!("viewer {id}: surface attached");
+    let Some(lock) = surface_lock(id) else {
+        return;
+    };
+    let _held = lock.lock().unwrap();
     let video = {
         let mut r = registry().lock().unwrap();
         let Some(e) = r.get_mut(&id) else {
@@ -81,6 +102,10 @@ pub fn attach_surface(id: u64, window: Window) {
 /// audio carries on (D16).
 pub fn detach_surface(id: u64) {
     log::info!("viewer {id}: surface detached");
+    let Some(lock) = surface_lock(id) else {
+        return;
+    };
+    let _held = lock.lock().unwrap();
     let video = {
         let mut r = registry().lock().unwrap();
         let Some(e) = r.get_mut(&id) else {
@@ -129,6 +154,8 @@ impl VideoOut {
             .as_ref()
             .and_then(|s| s.parameter_sets())
             .map(|ps| ps.media_codec_csd());
+        let lock = surface_lock(id)?;
+        let held = lock.lock().unwrap();
         let (window, commands, old) = {
             let mut r = registry().lock().unwrap();
             let e = r.get_mut(&id)?;
@@ -162,6 +189,7 @@ impl VideoOut {
         if let Some(e) = registry().lock().unwrap().get_mut(&id) {
             e.video = Some(decoder.clone());
         }
+        drop(held);
         Some(Self {
             decoder,
             h264,
