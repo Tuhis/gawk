@@ -47,6 +47,7 @@ import fi.ioio.gawk.broadcast.Phase
 import fi.ioio.gawk.data.AppSettings
 import uniffi.gawk_android_core.encoderRefusal
 import uniffi.gawk_client.Quality
+import uniffi.gawk_client.RoomGrant
 import uniffi.gawk_client.parseRoomInput
 
 /** The Broadcast tab (docs/70 B1–B4; docs/99 D19): one button, then one code. */
@@ -77,20 +78,24 @@ private fun Ready(settings: AppSettings, ui: BroadcastUi) {
     val prefs by settings.prefs.collectAsState()
     var roomInput by remember(prefs.roomCode) { mutableStateOf(prefs.roomCode) }
     var newRoom by remember { mutableStateOf(false) }
+    // A pasted gated-room link's attach key (`?rt=`), for this start only.
+    var roomKey by remember { mutableStateOf("") }
     var askAudio by remember { mutableStateOf(false) }
     val refusal = remember { encoderRefusal(Encoders.list(), Encoders.allowSoftware) }
 
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            BroadcastService.start(context, result.resultCode, result.data, test = false, roomNew = newRoom)
+            BroadcastService.start(context, result.resultCode, result.data, test = false, roomNew = newRoom, roomKey = roomKey)
         }
     }
 
     fun goLive() {
-        settings.update { it.copy(sawCaptureNote = true, roomCode = parseRoomInput(roomInput)?.code.orEmpty()) }
+        val parsed = parseRoomInput(roomInput)
+        roomKey = (parsed?.grant as? RoomGrant.Attach)?.key.orEmpty()
+        settings.update { it.copy(sawCaptureNote = true, roomCode = parsed?.code.orEmpty()) }
         BroadcastController.clearNotes()
         if (prefs.testSource && BuildConfig.DEBUG) {
-            BroadcastService.start(context, 0, null, test = true, roomNew = newRoom)
+            BroadcastService.start(context, 0, null, test = true, roomNew = newRoom, roomKey = roomKey)
             return
         }
         // D9: the whole display, by configuration.
