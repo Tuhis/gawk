@@ -2,17 +2,17 @@
   "components": {
     "gawk-admin": {
       "component": "gawk-admin",
-      "covered": 5037,
+      "covered": 5028,
       "label": "admin",
-      "pct": 81.2,
+      "pct": 81.0,
       "total": 6204,
       "unit": "statements"
     },
     "gawk-admin-ui": {
       "component": "gawk-admin-ui",
-      "covered": 1702,
+      "covered": 1706,
       "label": "admin-ui",
-      "pct": 91.5,
+      "pct": 91.7,
       "total": 1861,
       "unit": "lines"
     },
@@ -74,9 +74,9 @@
     },
     "gawk-telemetry-ui": {
       "component": "gawk-telemetry-ui",
-      "covered": 1531,
+      "covered": 1529,
       "label": "telemetry-ui",
-      "pct": 58.4,
+      "pct": 58.3,
       "total": 2621,
       "unit": "lines"
     },
