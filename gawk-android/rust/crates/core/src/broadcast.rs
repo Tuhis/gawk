@@ -569,7 +569,8 @@ impl AndroidPipeline {
                 if v.generation != generation {
                     return;
                 }
-                if let Some(t) = trial.lock().unwrap().as_mut() {
+                let mut trial = trial.lock().unwrap();
+                if let Some(t) = trial.as_mut() {
                     let verdict = t.on_output(&au.data);
                     match &verdict {
                         Verdict::Pending => {}
@@ -594,7 +595,13 @@ impl AndroidPipeline {
                     if !accepted {
                         return;
                     }
+                    // The verdict is in: the trial ends here, under its
+                    // lock, so the AUs that follow before `try_step` wakes
+                    // pass straight through rather than read as Pending
+                    // and vanish ahead of the gate (a gap viewers can't see).
+                    *trial = None;
                 }
+                drop(trial);
                 drop(v);
                 encoded.fetch_add(1, Ordering::Relaxed);
                 gate.lock().unwrap().offer(AccessUnit {
