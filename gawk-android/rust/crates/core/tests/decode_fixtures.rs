@@ -248,3 +248,33 @@ fn h264_annex_b_decodes_every_access_unit_through_media_codec() {
     assert_eq!(out, frames.len() as u64, "frames out");
     assert_eq!(size, Some((320, 240)));
 }
+
+/// A new stream config builds a new decoder for the same player surface
+/// while the old one is still alive (the viewer's `VideoOut`), and a
+/// surface takes one producer: a second configure fails (-10000 on the
+/// emulator) until the old decoder lets the window go, which `VideoOut`
+/// does first.
+#[test]
+fn a_decoder_that_lets_go_of_the_window_frees_it_for_the_next() {
+    let frames = vpx_frames(VP8, false);
+    let sink = Sink::new(320, 240);
+    let mut first = MediaCodecDecoder::new(mime("vp8").unwrap(), None, Box::new(|_, _| {}));
+    first.set_window(Some(sink.window.clone()));
+    assert!(first.take_error().is_none());
+
+    let mut clash = MediaCodecDecoder::new(mime("vp8").unwrap(), None, Box::new(|_, _| {}));
+    clash.set_window(Some(sink.window.clone()));
+    assert!(
+        clash.take_error().is_some(),
+        "a held window refuses a second decoder"
+    );
+    drop(clash);
+
+    first.set_window(None);
+    let mut second = MediaCodecDecoder::new(mime("vp8").unwrap(), None, Box::new(|_, _| {}));
+    second.set_window(Some(sink.window.clone()));
+    assert_eq!(second.take_error(), None);
+    let q = second.queue(frames[0].0.clone(), true, 0, monotonic_ns() + 500_000_000);
+    assert_eq!(q, Queued::Accepted);
+    drop(first);
+}

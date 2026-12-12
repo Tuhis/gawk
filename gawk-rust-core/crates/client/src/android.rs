@@ -130,11 +130,17 @@ impl VideoOut {
             .as_ref()
             .and_then(|s| s.parameter_sets())
             .map(|ps| ps.media_codec_csd());
-        let (window, commands) = {
-            let r = registry().lock().unwrap();
-            let e = r.get(&id)?;
-            (e.window.clone(), e.commands.clone())
+        let (window, commands, old) = {
+            let mut r = registry().lock().unwrap();
+            let e = r.get_mut(&id)?;
+            (e.window.clone(), e.commands.clone(), e.video.take())
         };
+        // A surface takes one producer, and the previous config's decoder
+        // still holds it (the bridge drops it only after this returns): it
+        // lets go first, or the new decoder's configure fails.
+        if let Some(old) = old {
+            old.lock().unwrap().set_window(None);
+        }
         // The hold goes to the session about twice a second, not per frame.
         let sent = std::sync::atomic::AtomicU64::new(0);
         let on_rendered = Box::new(move |timestamp_us: u64, hold_ms: f64| {
