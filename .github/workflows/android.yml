@@ -241,6 +241,8 @@ jobs:
         shell: bash
     env:
       ANDROID_HOME: ${{ github.workspace }}/android-sdk
+      # The hosted image sets its own SDK here; AGP refuses two locations.
+      ANDROID_SDK_ROOT: ${{ github.workspace }}/android-sdk
       ANDROID_NDK_HOME: ${{ github.workspace }}/android-sdk/ndk/29.0.14206865
     steps:
       - uses: actions/checkout@v7
@@ -303,6 +305,7 @@ jobs:
       - name: Logs
         if: failure()
         run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
           adb logcat -d | grep -E ' gawk |AndroidRuntime|FATAL|CCodec|MediaCodec' | tail -300
           tail -50 "$RUNNER_TEMP/emulator.log"
 
