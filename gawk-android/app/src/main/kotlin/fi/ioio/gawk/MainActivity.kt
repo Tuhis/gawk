@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import fi.ioio.gawk.broadcast.BroadcastController
 import fi.ioio.gawk.data.AppSettings
 import fi.ioio.gawk.data.Server
 import fi.ioio.gawk.player.PlayerActivity
@@ -153,21 +154,37 @@ class MainActivity : ComponentActivity() {
             return
         }
         val settings = AppSettings.get(this)
+        // docs/68 D1: a link without `relay=` means the default fleet, not
+        // whatever server is selected here.
+        val defaultRelay = settings.allServers().first().url
         when (val link = parsed.link) {
-            is GawkLink.Watch -> PlayerActivity.watch(this, link.id, link.relay)
+            is GawkLink.Watch -> PlayerActivity.watch(this, link.id, link.relay ?: defaultRelay)
             is GawkLink.Room -> {
                 link.nick?.let { n -> if (settings.prefs.value.nickname.isEmpty()) settings.update { it.copy(nickname = n) } }
-                PlayerActivity.room(this, link.code, link.relay)
+                PlayerActivity.room(this, link.code, link.relay ?: defaultRelay)
             }
             is GawkLink.Broadcast -> {
+                // docs/68 D4: a link prefills and never starts; while live it
+                // doesn't change the broadcast's server. D5: the default or
+                // a saved server is selected; an unknown one waits for the
+                // user to add it (the server card), and until then the room
+                // and nickname apply against the current server.
+                val want = link.relay ?: defaultRelay
+                val live = BroadcastController.ui.value.active
+                val known = settings.allServers().any { it.url == want }
                 settings.update { p ->
                     p.copy(
                         roomCode = link.room ?: p.roomCode,
                         nickname = link.nick ?: p.nickname,
-                        relay = link.relay ?: p.relay,
+                        relay = if (!live && known) want else p.relay,
                     )
                 }
-                tab.value = Tab.Broadcast
+                if (!live && !known) {
+                    pendingServer.value = Server(want, fi.ioio.gawk.data.hostOf(want))
+                    tab.value = Tab.Settings
+                } else {
+                    tab.value = Tab.Broadcast
+                }
             }
             is GawkLink.Server -> {
                 pendingServer.value = Server(link.relay, link.label.orEmpty(), link.certHashes)
