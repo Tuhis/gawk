@@ -42,6 +42,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -80,16 +81,51 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var relay: String
     private var title = "gawk"
 
+    /** What this player shows: a stream's code, or a room's. */
+    private data class Target(val relay: String, val code: String, val room: String)
+    private val target = MutableStateFlow<Target?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         settings = AppSettings.get(this)
-        val prefs = settings.prefs.value
-        relay = intent.getStringExtra(EXTRA_RELAY) ?: prefs.relay
-        val code = intent.getStringExtra(EXTRA_CODE).orEmpty()
-        val roomCode = intent.getStringExtra(EXTRA_ROOM).orEmpty()
         updatePip(16, 9)
-        title = if (roomCode.isNotEmpty()) "Room $roomCode" else code
+        open(intent)
+        setContent {
+            GawkTheme {
+                val t by target.collectAsState()
+                // Keyed: a new link's screen starts afresh.
+                t?.let { key(it) { if (it.room.isNotEmpty()) RoomScreen() else StreamScreen(it.code) } }
+            }
+        }
+    }
+
+    /**
+     * singleTask: a second watch or room link while this player is open
+     * (in PiP, say) arrives here, and replaces what it plays.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (targetOf(intent) == target.value) return
+        closeAll()
+        open(intent)
+    }
+
+    private fun targetOf(intent: Intent) = Target(
+        relay = intent.getStringExtra(EXTRA_RELAY) ?: settings.prefs.value.relay,
+        code = intent.getStringExtra(EXTRA_CODE).orEmpty(),
+        room = intent.getStringExtra(EXTRA_ROOM).orEmpty(),
+    )
+
+    private fun open(intent: Intent) {
+        val t = targetOf(intent)
+        val prefs = settings.prefs.value
+        relay = t.relay
+        val roomCode = t.room
+        roomView.value = null
+        roomEnded.value = null
+        title = if (roomCode.isNotEmpty()) "Room $roomCode" else t.code
         if (roomCode.isNotEmpty()) {
             room = RoomWatch.start(
                 relayUrl = relay,
@@ -112,11 +148,16 @@ class PlayerActivity : ComponentActivity() {
             )
         }
         PlaybackService.start(this, title)
-        setContent {
-            GawkTheme {
-                if (roomCode.isNotEmpty()) RoomScreen() else StreamScreen(code)
-            }
-        }
+        target.value = t
+    }
+
+    /** Every viewer and the room watch stop (a surface detached later is a no-op by ID). */
+    private fun closeAll() {
+        sessions.values.forEach { it.close() }
+        sessions.clear()
+        room?.stop()
+        room?.destroy()
+        room = null
     }
 
     /** The viewer for [code], made once and shared by recompositions. */
@@ -146,11 +187,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        sessions.values.forEach { it.close() }
-        sessions.clear()
-        room?.stop()
-        room?.destroy()
-        room = null
+        closeAll()
         PlaybackService.stop(this)
         super.onDestroy()
     }
