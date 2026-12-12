@@ -297,12 +297,23 @@ jobs:
           echo no | avdmanager create avd -n ci -k "system-images;android-34;google_apis;x86_64" -d pixel_6
           nohup emulator -avd ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
             -no-snapshot -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          adb wait-for-device
-          for _ in $(seq 180); do
-            [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break
-            sleep 2
-          done
-          adb shell getprop sys.boot_completed
+          # Bounded: an emulator that never starts would otherwise hold
+          # the job to its timeout with nothing in the log.
+          booted=0
+          if timeout 300 adb wait-for-device; then
+            for _ in $(seq 180); do
+              if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+                booted=1
+                break
+              fi
+              sleep 2
+            done
+          fi
+          if [ "$booted" != 1 ]; then
+            echo "::error::the emulator did not boot"
+            tail -100 "$RUNNER_TEMP/emulator.log"
+            exit 1
+          fi
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
