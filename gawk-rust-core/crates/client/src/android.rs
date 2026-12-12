@@ -200,7 +200,8 @@ impl VideoOut {
 }
 
 /// One decoded audio packet, heard at `present_at_ms`. The stream opens on
-/// the first packet and again when the format changes; a stream that won't
+/// the first packet and again when the format changes or the route did
+/// (a disconnected stream, docs/99 D16); a stream that won't
 /// open leaves the broadcast silent, never stopped (R25 Decision 6).
 pub(crate) fn play_audio(id: u64, pcm: Pcm, present_at_ms: f64, clock: ViewerClock) {
     let mut r = registry().lock().unwrap();
@@ -208,10 +209,9 @@ pub(crate) fn play_audio(id: u64, pcm: Pcm, present_at_ms: f64, clock: ViewerClo
         return;
     };
     let channels = usize::from(pcm.channels);
-    let fits = e
-        .audio
-        .as_ref()
-        .is_some_and(|a| a.rate() == pcm.sample_rate && a.channels() == channels);
+    let fits = e.audio.as_ref().is_some_and(|a| {
+        a.rate() == pcm.sample_rate && a.channels() == channels && !a.disconnected()
+    });
     if !fits {
         e.audio = None;
         match AAudioSink::open(pcm.sample_rate, channels) {

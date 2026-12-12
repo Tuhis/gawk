@@ -10,6 +10,7 @@
 use super::schedule::AudioSchedule;
 use ndk_sys as ffi;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Nanoseconds on `CLOCK_MONOTONIC`: what `releaseOutputBufferAtTime`,
@@ -26,6 +27,10 @@ pub fn monotonic_ns() -> i64 {
 
 struct Shared {
     schedule: Mutex<AudioSchedule>,
+    /// Set by the error callback: a route change (headphones, a Bluetooth
+    /// headset) disconnects a default-device stream for good, and it has
+    /// to be reopened, which the callback itself may not do.
+    disconnected: AtomicBool,
 }
 
 /// One AAudio output stream for one viewer. Dropping it stops and closes
@@ -79,11 +84,23 @@ unsafe extern "C" fn data_callback(
     ffi::AAUDIO_CALLBACK_RESULT_CONTINUE as i32
 }
 
+unsafe extern "C" fn error_callback(
+    _: *mut ffi::AAudioStream,
+    user: *mut c_void,
+    error: ffi::aaudio_result_t,
+) {
+    // SAFETY: as in `data_callback`.
+    let shared = unsafe { &*(user as *const Shared) };
+    log::info!("viewer audio: stream error {error}, reopening on the next packet");
+    shared.disconnected.store(true, Ordering::Release);
+}
+
 impl AAudioSink {
     /// Opens and starts a float output stream at `rate` with `channels`.
     pub fn open(rate: u32, channels: usize) -> Result<Self, String> {
         let shared = Arc::into_raw(Arc::new(Shared {
             schedule: Mutex::new(AudioSchedule::new(rate, channels)),
+            disconnected: AtomicBool::new(false),
         }));
         // SAFETY: plain AAudio builder calls on a builder this function owns;
         // the callback's user data outlives the stream (Drop closes the
@@ -108,6 +125,11 @@ impl AAudioSink {
             ffi::AAudioStreamBuilder_setDataCallback(
                 builder,
                 Some(data_callback),
+                shared as *mut c_void,
+            );
+            ffi::AAudioStreamBuilder_setErrorCallback(
+                builder,
+                Some(error_callback),
                 shared as *mut c_void,
             );
             let mut stream = std::ptr::null_mut();
@@ -138,6 +160,12 @@ impl AAudioSink {
 
     pub fn channels(&self) -> usize {
         self.channels
+    }
+
+    /// The stream is gone (a route change, docs/99 D16): drop the sink and
+    /// open a new one on the current device.
+    pub fn disconnected(&self) -> bool {
+        self.shared().disconnected.load(Ordering::Acquire)
     }
 
     fn shared(&self) -> &Shared {
