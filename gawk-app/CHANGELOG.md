@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.81.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.80.0...gawk-app/v0.81.0) (2026-12-12)
+
+
+### Features
+
+* **r99:** put an OBS stream in a room or a call ([#991](https://github.com/Tuhis/gawk/issues/991)) ([41a5a1f](https://github.com/Tuhis/gawk/commit/41a5a1f6aa96d6f988ac302e877fd90d9529f69b))
+
 ## [0.80.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.79.0...gawk-app/v0.80.0) (2026-12-10)
 
 
