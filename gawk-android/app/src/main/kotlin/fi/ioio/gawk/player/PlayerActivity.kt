@@ -348,19 +348,24 @@ class PlayerActivity : ComponentActivity() {
 
     @Composable
     private fun Surface(session: ViewerSession, modifier: Modifier) {
-        val callback = remember(session) {
-            object : SurfaceHolder.Callback {
-                override fun surfaceCreated(holder: SurfaceHolder) = session.attach(holder.surface)
-                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
-                override fun surfaceDestroyed(holder: SurfaceHolder) = session.detach()
+        // Keyed: a factory runs once per view, so a call site whose session
+        // changes (the focused room tile leaving) gets a new SurfaceView and
+        // a surfaceCreated for the new session, not the old view.
+        key(session) {
+            val callback = remember {
+                object : SurfaceHolder.Callback {
+                    override fun surfaceCreated(holder: SurfaceHolder) = session.attach(holder.surface)
+                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+                    override fun surfaceDestroyed(holder: SurfaceHolder) = session.detach()
+                }
             }
-        }
-        AndroidView(
-            factory = { ctx -> SurfaceView(ctx).apply { holder.addCallback(callback) } },
-            modifier = modifier,
-        )
-        DisposableEffect(session) {
-            onDispose { session.detach() }
+            AndroidView(
+                factory = { ctx -> SurfaceView(ctx).apply { holder.addCallback(callback) } },
+                modifier = modifier,
+            )
+            DisposableEffect(Unit) {
+                onDispose { session.detach() }
+            }
         }
     }
 
