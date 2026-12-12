@@ -39,6 +39,7 @@ images, and a **[self-hosting guide](docs/self-hosting.md)**.
 - **System and per-application audio**, Opus, synchronized off a shared clock
 - **Rooms** — several streams watched side by side, with optional voice
   through your own Mumble server and optional cameras
+- **Calls** — an optional room of cameras and voice, started with no stream
 - **OBS ingest** — an optional WHIP gateway ([setup](docs/obs-setup.md))
 - **Resilience** — reliable carrier streams (the default uplink of the
   native and Chromium broadcasters, and a viewer's choice), a relay-side DVR buffer, and
