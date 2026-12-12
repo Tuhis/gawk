@@ -220,8 +220,10 @@ jobs:
         run: |
           ./gradlew --no-daemon runtimeLicenses
           python3 ../tools/licenses/gen-notices.py --check android
+          # No .git here (the checkout is an archive): compare with a copy.
+          cp THIRD-PARTY-NOTICES.md "$RUNNER_TEMP/notices.committed.md"
           python3 ../tools/licenses/gen-notices.py android
-          if ! git -C .. diff --exit-code -- gawk-android/THIRD-PARTY-NOTICES.md; then
+          if ! diff -u "$RUNNER_TEMP/notices.committed.md" THIRD-PARTY-NOTICES.md; then
             echo "::error::gawk-android/THIRD-PARTY-NOTICES.md is stale: run ./gradlew :app:runtimeLicenses, then python3 tools/licenses/gen-notices.py android"
             exit 1
           fi
