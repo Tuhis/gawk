@@ -11,8 +11,10 @@ cd "$here/rust"
 cargo ndk --platform 34 -t "$abi" test --locked -p gawk-android-core --test decode_fixtures --release --no-run
 target="${CARGO_TARGET_DIR:-$here/rust/target}"
 triple=$([ "$abi" = x86_64 ] && echo x86_64-linux-android || echo aarch64-linux-android)
-bin=$(ls -t "$target/$triple"/release/build/gawk-android-core/*/out/decode_fixtures-* \
-  "$target/$triple"/release/deps/decode_fixtures-* 2>/dev/null | grep -v '\.d$' | head -1)
+# The newest test binary, under deps/ or (cargo's newer build-dir layout)
+# build/<crate>/<hash>/out/; ls would fail on whichever layout is absent.
+bin=$(find "$target/$triple/release" -type f -name 'decode_fixtures-*' ! -name '*.d' -perm -u+x \
+  -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
 [ -n "$bin" ] || { echo "decode_fixtures binary not found under $target" >&2; exit 1; }
 adb push "$bin" /data/local/tmp/decode_fixtures >/dev/null
 adb shell "chmod 755 /data/local/tmp/decode_fixtures && /data/local/tmp/decode_fixtures --test-threads=1"
