@@ -523,19 +523,18 @@ impl AndroidPipeline {
                 }
             }
         }
-        let first = self.video.lock().unwrap().lineages == 0;
-        if first {
-            self.failed
-                .lock()
-                .unwrap()
-                .get_or_insert(format!("no encoder worked: {}", tried.join("; ")));
+        // The old encoder was stopped before the cascade (the surface feeds
+        // one at a time), so a rebuild that finds none leaves no video:
+        // the broadcast ends on it rather than staying Live with nothing.
+        let what = if self.video.lock().unwrap().lineages == 0 {
+            "no encoder worked".to_string()
         } else {
-            log::warn!(
-                "no encoder for {}x{}: keeping the old one",
-                rung.width,
-                rung.height
-            );
-        }
+            format!("no encoder for {}x{}", rung.width, rung.height)
+        };
+        self.failed
+            .lock()
+            .unwrap()
+            .get_or_insert(format!("{what}: {}", tried.join("; ")));
     }
 
     /// One cascade step: started, then judged by the trial gate on what it
