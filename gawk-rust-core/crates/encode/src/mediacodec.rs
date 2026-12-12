@@ -402,7 +402,10 @@ fn encoder_worker(
             }
             CodecEvent::Error(e) => on_error(format!("MediaCodec encoder error {e}")),
             CodecEvent::Quit => return,
-            CodecEvent::Input(_) | CodecEvent::Wake | CodecEvent::Flush | CodecEvent::FormatChanged => {}
+            CodecEvent::Input(_)
+            | CodecEvent::Wake
+            | CodecEvent::Flush
+            | CodecEvent::FormatChanged => {}
         }
     }
 }

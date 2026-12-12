@@ -437,7 +437,8 @@ fn output_size(codec: CodecHandle) -> Option<(u32, u32)> {
         }
         let key = |k: &str| CString::new(k).expect("no NUL");
         let (mut l, mut t, mut r, mut b) = (0, 0, 0, 0);
-        let crop = ffi::AMediaFormat_getRect(f, key("crop").as_ptr(), &mut l, &mut t, &mut r, &mut b);
+        let crop =
+            ffi::AMediaFormat_getRect(f, key("crop").as_ptr(), &mut l, &mut t, &mut r, &mut b);
         let (mut w, mut h) = (0, 0);
         let sized = ffi::AMediaFormat_getInt32(f, key("width").as_ptr(), &mut w)
             && ffi::AMediaFormat_getInt32(f, key("height").as_ptr(), &mut h);
