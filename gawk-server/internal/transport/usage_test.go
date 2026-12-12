@@ -54,6 +54,12 @@ func TestViewerJoinsCountPrimariesOnly(t *testing.T) {
 	leg := dial(t, ctx, base+"?stripe=2&leg=0&owner="+owner+"&app=web&os=ios&browser=safari", clientTLS)
 	rejoin := dial(t, ctx, base+"?delivery=reliable&rejoin=1&app=web&os=linux&browser=firefox", clientTLS)
 	waitFor(t, 5*time.Second, func() bool { return r.Stats().Totals.Subscribers == 3 }, "three sessions registered")
+	// A session registers with the hub before its join is counted, so the
+	// counts lag the subscriber total: wait for them too.
+	waitFor(t, 5*time.Second, func() bool {
+		return sm.ViewerJoinsCount(metrics.JoinFirst, "datagrams", "web", "ios", "safari") >= 1 &&
+			sm.ViewerJoinsCount(metrics.JoinRejoin, "reliable", "web", "linux", "firefox") >= 1
+	}, "the joins counted")
 
 	if got := sm.ViewerJoinsCount(metrics.JoinFirst, "datagrams", "web", "ios", "safari"); got != 1 {
 		t.Errorf("first{datagrams,web,ios,safari} = %v, want 1 (the leg must not count)", got)
