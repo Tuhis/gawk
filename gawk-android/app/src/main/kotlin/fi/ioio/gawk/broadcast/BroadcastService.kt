@@ -49,6 +49,7 @@ import uniffi.gawk_client.refusesIdentity
  */
 class BroadcastService : Service() {
     private val main = Handler(Looper.getMainLooper())
+    private var stopFallback: Runnable? = null
     private lateinit var settings: AppSettings
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -283,11 +284,17 @@ class BroadcastService : Service() {
             return
         }
         if (endForViewers) b.end() else b.stop()
-        // A core that never answers still lets the service go.
-        main.postDelayed({ teardown() }, 5_000)
+        // A core that never answers still lets the service go. Kept, so a
+        // teardown that happened anyway cancels it: run later, it would
+        // mark the next broadcast Ended.
+        val fallback = Runnable { teardown() }
+        stopFallback = fallback
+        main.postDelayed(fallback, 5_000)
     }
 
     private fun teardown() {
+        stopFallback?.let(main::removeCallbacks)
+        stopFallback = null
         main.removeCallbacks(tick)
         pendingResize?.let(main::removeCallbacks)
         synthetic?.stop()
@@ -313,6 +320,8 @@ class BroadcastService : Service() {
     }
 
     override fun onDestroy() {
+        stopFallback?.let(main::removeCallbacks)
+        stopFallback = null
         if (broadcaster != null) {
             broadcaster?.stop()
             teardown()
@@ -383,13 +392,21 @@ class BroadcastService : Service() {
         const val EXTRA_ROOM_NEW = "roomNew"
 
         /** After consent (the projection's result), or for the debug test source. */
-        fun start(context: Context, resultCode: Int, data: Intent?, test: Boolean, roomNew: Boolean = false) {
+        fun start(
+            context: Context,
+            resultCode: Int,
+            data: Intent?,
+            test: Boolean,
+            roomNew: Boolean = false,
+            roomKey: String = "",
+        ) {
             val i = Intent(context, BroadcastService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_RESULT_DATA, data)
                 .putExtra(EXTRA_TEST_SOURCE, test)
                 .putExtra(EXTRA_ROOM_NEW, roomNew)
+                .putExtra(EXTRA_ROOM_KEY, roomKey)
             context.startForegroundService(i)
         }
 
