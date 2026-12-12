@@ -793,6 +793,11 @@ impl MediaPipeline for AndroidPipeline {
 
 impl Drop for AndroidPipeline {
     fn drop(&mut self) {
-        self.send_task.abort();
+        // The live encoder's output closure holds `video`, which holds the
+        // encoder: only taking the lineage breaks that cycle, and only
+        // `restart()` closes a pipeline, so every other end path (Stop,
+        // End, a failure) would leak a started codec and its thread.
+        // `close` is idempotent.
+        self.close();
     }
 }
