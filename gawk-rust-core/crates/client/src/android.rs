@@ -98,8 +98,7 @@ pub fn detach_surface(id: u64) {
 /// letterboxes to it).
 pub(crate) fn video_size(id: u64) -> Option<(u32, u32)> {
     let video = registry().lock().unwrap().get(&id)?.video.clone()?;
-    let size = video.lock().unwrap().video_size();
-    size
+    video.lock().unwrap().video_size()
 }
 
 /// `present_at_ms` on the viewer's clock, as `CLOCK_MONOTONIC` ns.
