@@ -219,7 +219,7 @@ jobs:
       - name: Maven licences are on the allowlist; the notices are fresh
         run: |
           ./gradlew --no-daemon runtimeLicenses
-          python3 ../tools/licenses/gen-notices.py --check
+          python3 ../tools/licenses/gen-notices.py --check android
           python3 ../tools/licenses/gen-notices.py android
           if ! git -C .. diff --exit-code -- gawk-android/THIRD-PARTY-NOTICES.md; then
             echo "::error::gawk-android/THIRD-PARTY-NOTICES.md is stale: run ./gradlew :app:runtimeLicenses, then python3 tools/licenses/gen-notices.py android"

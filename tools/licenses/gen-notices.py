@@ -1091,6 +1091,47 @@ def expression_allowed(expression: str) -> bool:
     )
 
 
+def check_maven(failures: list[str], required: bool) -> int:
+    """The Android app's Maven dependencies, from the Gradle report
+    (`./gradlew :app:runtimeLicenses`). Returns how many were checked."""
+    report = REPO / "gawk-android" / "app" / "build" / "runtime-licenses.json"
+    if not report.exists():
+        if required:
+            failures.append(
+                "gawk-android: no Gradle report; run ./gradlew :app:runtimeLicenses first"
+            )
+        return 0
+    checked = 0
+    for entry in json.loads(report.read_text(encoding="utf-8")):
+        checked += 1
+        spdx = maven_spdx(entry)
+        if not expression_allowed(spdx):
+            failures.append(f"gawk-android: {entry['group']}:{entry['name']} is {spdx}")
+    return checked
+
+
+def report_failures(failures: list[str], checked: int, what: str) -> int:
+    if failures:
+        print(f"{len(failures)} dependency license(s) not on the allowlist:\n")
+        for failure in failures:
+            print(f"  - {failure}")
+        print(
+            "\nAllowed: " + ", ".join(sorted(ALLOWED_LICENSES))
+            + "\nSee tools/licenses/gen-notices.py — adding to that list is a"
+            " licensing decision."
+        )
+        return 1
+    print(f"OK — {checked} {what} dependencies, all on the allowlist.")
+    return 0
+
+
+def check_android() -> int:
+    """Only the Android app's Maven dependencies (android.yml's gradle job,
+    which has the Gradle report and no Go or npm toolchain)."""
+    failures: list[str] = []
+    return report_failures(failures, check_maven(failures, required=True), "Maven")
+
+
 def check() -> int:
     """Assert every Go and npm dependency is on the allowlist."""
     failures: list[str] = []
@@ -1124,32 +1165,19 @@ def check() -> int:
             elif not expression_allowed(declared):
                 failures.append(f"{project}: {name} is {declared}")
 
-    # The Android app's Maven dependencies, when the Gradle report is there
-    # (android.yml's gradle job writes it before running this).
-    report = REPO / "gawk-android" / "app" / "build" / "runtime-licenses.json"
-    if report.exists():
-        for entry in json.loads(report.read_text(encoding="utf-8")):
-            checked += 1
-            spdx = maven_spdx(entry)
-            if not expression_allowed(spdx):
-                failures.append(f"gawk-android: {entry['group']}:{entry['name']} is {spdx}")
-
-    if failures:
-        print(f"{len(failures)} dependency license(s) not on the allowlist:\n")
-        for failure in failures:
-            print(f"  - {failure}")
-        print(
-            "\nAllowed: " + ", ".join(sorted(ALLOWED_LICENSES))
-            + "\nSee tools/licenses/gen-notices.py — adding to that list is a"
-            " licensing decision."
-        )
-        return 1
-    print(f"OK — {checked} Go, npm and Maven dependencies, all on the allowlist.")
-    return 0
+    # The Android app's Maven dependencies too, when a Gradle report is
+    # there (android.yml checks them on their own with `--check android`).
+    checked += check_maven(failures, required=False)
+    return report_failures(failures, checked, "Go, npm and Maven")
 
 
 def main() -> None:
     if "--check" in sys.argv[1:]:
+        rest = [a for a in sys.argv[1:] if a != "--check"]
+        if rest == ["android"]:
+            sys.exit(check_android())
+        if rest:
+            sys.exit("--check takes no component, or only: android")
         sys.exit(check())
     wanted = sys.argv[1:] or [n for n, spec in COMPONENTS.items() if not spec.get("explicit")]
     unknown = [name for name in wanted if name not in COMPONENTS]

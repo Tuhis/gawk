@@ -1944,7 +1944,7 @@ jobs:
         run: cargo-deny check licenses
       # R96 (docs/99 D22): the Android core, resolved for both shipped ABIs
       # from the crate graph alone, as for iOS. Its Maven dependencies are
-      # android.yml's gradle job (`gen-notices.py --check` over its report).
+      # android.yml's gradle job (`gen-notices.py --check android` over its report).
       - name: Android Rust dependencies are on the license allowlist
         working-directory: gawk-android/rust
         run: cargo-deny check licenses
