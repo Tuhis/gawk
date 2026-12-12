@@ -232,9 +232,11 @@ unsafe extern "C" fn cb_output(
 
 unsafe extern "C" fn cb_format(
     _: *mut ffi::AMediaCodec,
-    _: *mut c_void,
+    user: *mut c_void,
     _: *mut ffi::AMediaFormat,
 ) {
+    // The worker reads the format itself (a decoder's picture size).
+    send(user, CodecEvent::FormatChanged);
 }
 
 unsafe extern "C" fn cb_error(

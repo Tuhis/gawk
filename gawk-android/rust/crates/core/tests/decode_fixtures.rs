@@ -177,7 +177,11 @@ fn decode(codec: &str, frames: &[(Vec<u8>, bool)], w: i32, h: i32) -> (u64, Opti
     }
     std::thread::sleep(Duration::from_millis(200));
     let size = *sink.size.lock().unwrap();
+    // The player letterboxes from the decoder's own report of the picture
+    // size, so it must match what reached the surface.
+    let reported = dec.video_size().map(|(w, h)| (w as i32, h as i32));
     drop(dec);
+    assert_eq!(reported, size, "{codec}: the decoder's reported size");
     assert_eq!(c.dropped_late, 0, "{codec}: frames dropped late");
     (c.rendered, size)
 }
