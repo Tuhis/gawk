@@ -184,7 +184,7 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
           (cd rust && rustup toolchain install)
-          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+          (cd rust && cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked)
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: v0-android-gradle-${{ hashFiles('gawk-android/rust/rust-toolchain.toml') }}
@@ -268,7 +268,7 @@ jobs:
       - name: Rust
         run: |
           (cd rust && rustup toolchain install)
-          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+          (cd rust && cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked)
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: v0-android-emu-${{ hashFiles('gawk-android/rust/rust-toolchain.toml') }}
@@ -339,7 +339,7 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
           (cd rust && rustup toolchain install)
-          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+          (cd rust && cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked)
       # OD16: the one release key, from Actions secrets, on this job only.
       # Without it (a fork, or before the key exists) the APK is left
       # unsigned and nothing is attached to a release.
