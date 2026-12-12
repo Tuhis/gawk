@@ -50,7 +50,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val settings = AppSettings.get(this)
-        handle(intent)
+        // A recreation (rotation) still carries the launch intent; its link
+        // was handled the first time. Later links arrive in onNewIntent.
+        if (savedInstanceState == null) handle(intent)
         setContent {
             GawkTheme {
                 val current by tab.collectAsState()
