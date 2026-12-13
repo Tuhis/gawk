@@ -149,6 +149,17 @@ type Hooks struct {
 	capChecked func()
 	// beforeLiveRecord runs in goLive between its check and its record write.
 	beforeLiveRecord func(*session)
+	// afterLiveRecord runs in goLive right after its record write.
+	afterLiveRecord func(*session)
+	// connState runs after onConnectionState has handled a state.
+	connState func(*session, webrtc.PeerConnectionState)
+	// remoteCloseTimer starts the remote-close grace (New defaults it to
+	// time.AfterFunc), so a test can decide when the grace runs out.
+	remoteCloseTimer func(d time.Duration, f func())
+	// sampled runs after each stats tick's sample and telemetry report.
+	sampled func(*session)
+	// ended runs as every end() call returns, including the no-op ones.
+	ended func(*session)
 }
 
 // reporterDrainTimeout bounds how long Close waits for the sessions'
@@ -208,6 +219,9 @@ func New(o Options) (*Server, error) {
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.Hooks.remoteCloseTimer == nil {
+		o.Hooks.remoteCloseTimer = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
 	}
 	if o.NewEngine == nil {
 		o.NewEngine = DefaultEngineFactory
