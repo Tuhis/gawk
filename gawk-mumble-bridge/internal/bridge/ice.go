@@ -585,14 +585,6 @@ func (m *iceMirror) close() {
 	_ = m.cli.Close()
 }
 
-// tempChannelsUnder counts the temporary channels under parent (D6). The
-// mirror keeps its last state through an outage, which is good enough for
-// an abuse guard.
-func (m *iceMirror) tempChannelsUnder(parent uint32) int {
-	n, _ := m.tempChannels(parent, "")
-	return n
-}
-
 // tempChannels counts the temporary channels under parent and reports
 // whether one is named name.
 func (m *iceMirror) tempChannels(parent uint32, name string) (int, bool) {
