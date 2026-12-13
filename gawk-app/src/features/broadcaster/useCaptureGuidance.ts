@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { shareLinkOrCopy } from '../../lib/shareLink';
+import { useFlash } from '../../lib/useFlash';
 // Capture and audio guidance is gated on the real audio capability (never UA
 // sniffing) and never sits on the start path.
 import {
@@ -45,16 +46,13 @@ export function useCaptureGuidance() {
   // before iOS 27) is told so before the tap, and a touch screen that can
   // share (Safari on iOS 27) gets a phone's words.
   const [shareSupport] = useState(screenShareSupport);
-  const [pageLinkCopied, setPageLinkCopied] = useState(false);
+  const [pageLinkCopied, flashPageLinkCopied] = useFlash(1800);
   const sendPageToComputer = useCallback(() => {
     const url = window.location.href;
     const copy = () =>
-      void navigator.clipboard?.writeText(url).then(() => {
-        setPageLinkCopied(true);
-        setTimeout(() => setPageLinkCopied(false), 1800);
-      });
+      void navigator.clipboard?.writeText(url).then(flashPageLinkCopied);
     shareLinkOrCopy({ url, text: 'Open this on a computer to start a gawk stream' }, copy);
-  }, []);
+  }, [flashPageLinkCopied]);
 
   return {
     audioSupported,

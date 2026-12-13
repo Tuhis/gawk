@@ -16,6 +16,7 @@ import { useTelemetryCollector } from '../../lib/useTelemetry';
 import type { TelemetryHelloMessage } from '../../transport/wire';
 import type { LocalRelayEvent } from '../../transport/local-relay';
 import { useWakeLock } from '../../lib/useWakeLock';
+import { useFlash } from '../../lib/useFlash';
 import { log } from '../../lib/logger';
 import { BACKGROUND_STOP_NOTE, BackgroundWatchdog } from './backgroundWatchdog';
 import { leaveUnreachableLocalRelay, noteLocalRelay, willFollowOffers } from '../pop/switch';
@@ -93,7 +94,7 @@ export function usePublishSession({
   const [resumeReady, setResumeReady] = useState(false);
   // Bumped on every publish auto-resume so the room view re-sends Attach.
   const [attachEpoch, setAttachEpoch] = useState(0);
-  const [statsCopied, setStatsCopied] = useState(false);
+  const [statsCopied, flashStatsCopied] = useFlash(1800);
 
   // Rolling stat samples backing "Copy diagnostics" + the sent bitrate.
   const diagRef = useRef(new DiagnosticsBuffer<BroadcastStats>());
@@ -387,11 +388,8 @@ export function usePublishSession({
       bitrateOverride,
       codecOverride,
     });
-    void navigator.clipboard?.writeText(json).then(() => {
-      setStatsCopied(true);
-      setTimeout(() => setStatsCopied(false), 1800);
-    });
-  }, [broadcastId, encoderInfo]);
+    void navigator.clipboard?.writeText(json).then(flashStatsCopied);
+  }, [broadcastId, encoderInfo, flashStatsCopied]);
   // The sent bitrate, from the diagnostics window's byte counter.
   const bitrateBps = () => {
     const bytesRate = diagRef.current.rate((s) => s.bytesSent);
