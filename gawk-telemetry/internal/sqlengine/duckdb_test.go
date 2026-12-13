@@ -246,7 +246,10 @@ func TestOverlappingQueriesDoNotStallEachOther(t *testing.T) {
 	}()
 	// Give B time to get as far as it can while A holds the connection. The
 	// fixed engine passes with or without this; the broken one needs it to
-	// reproduce the interleaving.
+	// reproduce the interleaving. This stays a real-clock sleep: in the bug's
+	// interleaving A waits on a sync.Mutex, which testing/synctest does not
+	// count as durably blocked, so on a fake clock B's timeout never fires
+	// and the regression hangs the package instead of failing here.
 	time.Sleep(200 * time.Millisecond)
 	close(release)
 

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-telemetry/internal/ingest"
@@ -168,27 +169,26 @@ func TestProbeLoopPublishesARoundAtStartup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "rollups", "date=2026-09-22.ndjson"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := opsmetrics.New("test", true)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		probeLoop(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), probeFake{}, root, time.Hour, m)
-		close(done)
-	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	// In a bubble the clock stands still until every goroutine is blocked:
+	// once probeLoop is waiting on its ticker, the hour-long interval has not
+	// begun to elapse, so whatever is published came from the startup round.
+	synctest.Test(t, func(t *testing.T) {
+		m := opsmetrics.New("test", true)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			probeLoop(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), probeFake{}, root, time.Hour, m)
+			close(done)
+		}()
+		synctest.Wait()
 		rec := httptest.NewRecorder()
 		m.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
-		if strings.Contains(rec.Body.String(), `gawk_telemetry_sql_view_up{view="rollups"} 0`) {
-			break
+		if !strings.Contains(rec.Body.String(), `gawk_telemetry_sql_view_up{view="rollups"} 0`) {
+			t.Errorf("no probe round published at startup:\n%s", rec.Body.String())
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no probe round published:\n%s", rec.Body.String())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	cancel()
-	<-done
+		cancel()
+		<-done
+	})
 }
 
 func TestEnvFallbackAndFlagPrecedence(t *testing.T) {
