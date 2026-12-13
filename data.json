@@ -42,9 +42,9 @@
     },
     "gawk-mumble-bridge": {
       "component": "gawk-mumble-bridge",
-      "covered": 3148,
+      "covered": 3142,
       "label": "voice bridge",
-      "pct": 86.8,
+      "pct": 86.6,
       "total": 3627,
       "unit": "statements"
     },
@@ -58,10 +58,10 @@
     },
     "gawk-server": {
       "component": "gawk-server",
-      "covered": 20778,
+      "covered": 20769,
       "label": "relay",
       "pct": 84.3,
-      "total": 24646,
+      "total": 24648,
       "unit": "statements"
     },
     "gawk-telemetry": {
@@ -82,7 +82,7 @@
     },
     "gawk-whip-gateway": {
       "component": "gawk-whip-gateway",
-      "covered": 2019,
+      "covered": 2018,
       "label": "WHIP gateway",
       "pct": 88.9,
       "total": 2271,
