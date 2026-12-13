@@ -91,14 +91,22 @@ class AudioCapture(
                 System.nanoTime() - frames * 1_000_000_000L / rate
             }
             framesRead += frames
+            if (!running) break
             broadcaster.pushAudio(floatBytes(buf, n), channels.toUInt(), rate.toUInt(), at)
         }
         runCatching { rec.stop() }
     }
 
+    /**
+     * Returns only once the capture thread has ended: the caller destroys
+     * the broadcaster next, and a `pushAudio` after that would throw on a
+     * plain thread. Stopping the recorder first ends a blocking read.
+     */
     fun stop() {
         running = false
-        thread?.join(500)
+        record?.let { runCatching { it.stop() } }
+        thread?.join()
+        thread = null
         record?.release()
         record = null
     }
