@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 )
 
@@ -213,61 +212,60 @@ func TestProbeOverTheRealEngineSurvivesDrift(t *testing.T) {
 // query — the normal state on a fleet without relay data — which is what put
 // B in ExecContext holding the lock.
 func TestOverlappingQueriesDoNotStallEachOther(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		root := seedStore(t)
-		eng, err := Open(Options{Root: root, Timeout: 3 * time.Second})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer eng.Close()
+	root := seedStore(t)
+	eng, err := Open(Options{Root: root, Timeout: 3 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
 
-		holding := make(chan struct{})
-		release := make(chan struct{})
-		var once bool
-		testHookRowsOpen = func() {
-			if once {
-				return
+	holding := make(chan struct{})
+	release := make(chan struct{})
+	var once bool
+	testHookRowsOpen = func() {
+		if once {
+			return
+		}
+		once = true
+		close(holding)
+		<-release
+	}
+	defer func() { testHookRowsOpen = nil }()
+
+	start := time.Now()
+	errA := make(chan error, 1)
+	go func() {
+		_, err := eng.Query("SELECT count(*) FROM rollups")
+		errA <- err
+	}()
+	<-holding // A holds the connection
+	errB := make(chan error, 1)
+	go func() {
+		_, err := eng.Query("SELECT role FROM rollups")
+		errB <- err
+	}()
+	// Give B time to get as far as it can while A holds the connection. The
+	// fixed engine passes with or without this; the broken one needs it to
+	// reproduce the interleaving. This stays a real-clock sleep: in the bug's
+	// interleaving A waits on a sync.Mutex, which testing/synctest does not
+	// count as durably blocked, so on a fake clock B's timeout never fires
+	// and the regression hangs the package instead of failing here.
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+
+	for name, ch := range map[string]chan error{"A": errA, "B": errB} {
+		select {
+		case err := <-ch:
+			if err != nil {
+				t.Errorf("query %s failed: %v", name, err)
 			}
-			once = true
-			close(holding)
-			<-release
+		case <-time.After(10 * time.Second):
+			t.Fatalf("query %s never returned", name)
 		}
-		defer func() { testHookRowsOpen = nil }()
-
-		start := time.Now()
-		errA := make(chan error, 1)
-		go func() {
-			_, err := eng.Query("SELECT count(*) FROM rollups")
-			errA <- err
-		}()
-		<-holding // A holds the connection
-		errB := make(chan error, 1)
-		go func() {
-			_, err := eng.Query("SELECT role FROM rollups")
-			errB <- err
-		}()
-		// Let B get as far as it can while A holds the connection: Wait returns
-		// once every goroutine in the bubble is blocked. The fixed engine passes
-		// with or without this; the broken one needs it to reproduce the
-		// interleaving. The bubble's clock also makes the stall exact — a B stuck
-		// until its timeout advances it 3 s — rather than a wall-clock guess.
-		synctest.Wait()
-		close(release)
-
-		for name, ch := range map[string]chan error{"A": errA, "B": errB} {
-			select {
-			case err := <-ch:
-				if err != nil {
-					t.Errorf("query %s failed: %v", name, err)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatalf("query %s never returned", name)
-			}
-		}
-		if d := time.Since(start); d > 2*time.Second {
-			t.Errorf("two small overlapping queries took %v; they stalled on each other", d)
-		}
-	})
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("two small overlapping queries took %v; they stalled on each other", d)
+	}
 }
 
 // PR #350 review: a registration cut short by the query's clock used to mark
