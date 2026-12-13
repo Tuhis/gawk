@@ -3,10 +3,12 @@
 # The pin is a `tool` directive in a module of its own rather than a version
 # in this file, so Renovate's gomod manager bumps it (renovate.json5 says why
 # it needs a rule) and no shipped module's graph or notices carry it.
-# `go tool -n` builds the binary into GOCACHE and prints its path, so on a
-# warm cache this costs a link check, not a compile. Not `go -C ... tool
-# staticcheck`: -C moves the tool's working directory too, and staticcheck
-# then checks the empty tools module and exits 0.
+# The binary is linked into this job's RUNNER_TEMP, compiled packages coming
+# from GOCACHE, so a warm cache costs a link (~1-2 s), not a compile. Never
+# exec it straight out of the cache (`go tool -n`'s path): GOCACHE is shared
+# by every job on the node and Go rewrites an output entry in place, so a
+# second job writing the same entry fails the exec with "Text file busy"
+# (PR #1010's first run).
 #
 # The checks are staticcheck's defaults; there is no staticcheck.conf. A
 # finding is fixed, or suppressed on its line with `//lint:ignore <check>
@@ -49,7 +51,8 @@ runs:
         MATRIX: ${{ inputs.matrix }}
       run: |
         set -euo pipefail
-        sc=$(go -C "$GITHUB_WORKSPACE/tools/staticcheck" tool -n staticcheck)
+        sc=$RUNNER_TEMP/staticcheck
+        go build -C "$GITHUB_WORKSPACE/tools/staticcheck" -o "$sc" honnef.co/go/tools/cmd/staticcheck
         "$sc" -version
         read -ra pkgs <<<"$PACKAGES"
         if [ -n "$MATRIX" ]; then
