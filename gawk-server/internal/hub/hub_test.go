@@ -2154,6 +2154,10 @@ func TestReliableSubscriberCarrierDelivery(t *testing.T) {
 	p.HandleDatagram(d1)
 	p.HandleDatagram(d2)
 	waitCarrierRecords(t, f, 3)
+	// KEY0's writer must finish first: a keyframe handed over while the
+	// previous one is still in flight supersedes it, which under load left
+	// one keyframe delivered instead of two.
+	waitKeyframes(t, f, 1)
 
 	// GOP 2: next keyframe rotates the carrier; two more deltas.
 	ingestKeyframe(t, p, keyframeMsg(t, 3, "vp8", "KEY3"))
