@@ -232,26 +232,40 @@ impl VideoOut {
 /// (a disconnected stream, docs/99 D16); a stream that won't
 /// open leaves the broadcast silent, never stopped (R25 Decision 6).
 pub(crate) fn play_audio(id: u64, pcm: Pcm, present_at_ms: f64, clock: ViewerClock) {
-    let mut r = registry().lock().unwrap();
-    let Some(e) = r.get_mut(&id) else {
-        return;
-    };
     let channels = usize::from(pcm.channels);
-    let fits = e.audio.as_ref().is_some_and(|a| {
-        a.rate() == pcm.sample_rate && a.channels() == channels && !a.disconnected()
-    });
-    if !fits {
-        e.audio = None;
-        match AAudioSink::open(pcm.sample_rate, channels) {
-            Ok(sink) => e.audio = Some(sink),
-            Err(err) => {
-                log::warn!("viewer audio: {err}");
-                return;
+    // Opening and closing a stream take a while: never under the registry
+    // lock, which the UI thread's surface calls and every other tile take.
+    let stale = {
+        let mut r = registry().lock().unwrap();
+        let Some(e) = r.get_mut(&id) else {
+            return;
+        };
+        let fits = e.audio.as_ref().is_some_and(|a| {
+            a.rate() == pcm.sample_rate && a.channels() == channels && !a.disconnected()
+        });
+        if fits {
+            if let Some(a) = &e.audio {
+                a.push(monotonic_at(present_at_ms, clock), pcm.samples);
             }
+            return;
         }
-    }
-    if let Some(a) = &e.audio {
-        a.push(monotonic_at(present_at_ms, clock), pcm.samples);
+        e.audio.take()
+    };
+    drop(stale);
+    let sink = match AAudioSink::open(pcm.sample_rate, channels) {
+        Ok(sink) => sink,
+        Err(err) => {
+            log::warn!("viewer audio: {err}");
+            return;
+        }
+    };
+    sink.push(monotonic_at(present_at_ms, clock), pcm.samples);
+    let mut r = registry().lock().unwrap();
+    // The viewer may have gone meanwhile; then the new sink just drops.
+    if let Some(e) = r.get_mut(&id)
+        && e.audio.is_none()
+    {
+        e.audio = Some(sink);
     }
 }
 

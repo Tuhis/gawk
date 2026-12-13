@@ -304,7 +304,9 @@ fn decoder_worker(codec: CodecHandle, rx: mpsc::Receiver<CodecEvent>, shared: Ar
     let mut times: VecDeque<(u64, i64, i64)> = VecDeque::new();
     // The decoder's hold, ms, smoothed (EMA α = 0.1).
     let mut hold_ms: Option<f64> = None;
-    while let Ok(event) = rx.recv() {
+    // Events read past during a flush that still need handling.
+    let mut backlog: VecDeque<CodecEvent> = VecDeque::new();
+    while let Some(event) = backlog.pop_front().or_else(|| rx.recv().ok()) {
         match event {
             CodecEvent::Quit => return,
             CodecEvent::Flush => {
@@ -318,15 +320,27 @@ fn decoder_worker(codec: CodecHandle, rx: mpsc::Receiver<CodecEvent>, shared: Ar
                 inputs.clear();
                 times.clear();
                 // SAFETY: a live codec.
-                unsafe {
-                    ffi::AMediaCodec_flush(codec.0);
-                    ffi::AMediaCodec_start(codec.0);
+                unsafe { ffi::AMediaCodec_flush(codec.0) };
+                // Buffer events queued before the flush name indices it
+                // voided: drop them, keep the rest. A stale one that comes
+                // later still can't do harm: a duplicate input index is
+                // ignored and one with no buffer is skipped (below).
+                for e in rx.try_iter() {
+                    if !matches!(e, CodecEvent::Input(_) | CodecEvent::Output(..)) {
+                        backlog.push_back(e);
+                    }
                 }
+                // SAFETY: a live, flushed codec.
+                unsafe { ffi::AMediaCodec_start(codec.0) };
             }
             CodecEvent::Error(e) => {
                 *shared.error.lock().unwrap() = Some(format!("MediaCodec decoder error {e}"));
             }
-            CodecEvent::Input(index) => inputs.push_back(index),
+            CodecEvent::Input(index) => {
+                if !inputs.contains(&index) {
+                    inputs.push_back(index);
+                }
+            }
             CodecEvent::FormatChanged => {
                 if let Some(size) = output_size(codec) {
                     *shared.size.lock().unwrap() = Some(size);
@@ -380,25 +394,36 @@ fn decoder_worker(codec: CodecHandle, rx: mpsc::Receiver<CodecEvent>, shared: Ar
             }
         }
         // Fill what free input buffers there are.
-        while !inputs.is_empty() && shared.pending_len.load(Ordering::Acquire) > 0 {
+        while let Some(&index) = inputs.front() {
+            if shared.pending_len.load(Ordering::Acquire) == 0 {
+                break;
+            }
+            inputs.pop_front();
+            let mut size = 0usize;
+            // SAFETY: an input index this live codec handed over; null if
+            // a flush voided it since.
+            let buf = unsafe { ffi::AMediaCodec_getInputBuffer(codec.0, index, &mut size) };
+            if buf.is_null() {
+                log::debug!("decoder: input {index} is stale, skipped");
+                continue;
+            }
             let Some(frame) = ({
                 let mut p = shared.pending.lock().unwrap();
                 let f = p.pop_front();
                 shared.pending_len.store(p.len(), Ordering::Release);
                 f
             }) else {
+                inputs.push_front(index);
                 break;
             };
-            let index = inputs.pop_front().expect("non-empty");
             times.push_back((frame.pts_us, frame.present_ns, monotonic_ns()));
             while times.len() > MAX_TIMES {
                 times.pop_front();
             }
-            // SAFETY: `index` is a free input buffer of this live codec.
+            // SAFETY: `buf` is input buffer `index` of this live codec,
+            // `size` bytes long.
             unsafe {
-                let mut size = 0usize;
-                let buf = ffi::AMediaCodec_getInputBuffer(codec.0, index, &mut size);
-                if buf.is_null() || size < frame.data.len() {
+                if size < frame.data.len() {
                     // Too big for the buffer: give it back empty and wait for
                     // a keyframe rather than feed a broken chain.
                     ffi::AMediaCodec_queueInputBuffer(codec.0, index, 0, 0, frame.pts_us, 0);
