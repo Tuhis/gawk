@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/Tuhis/gawk/gawk-admin/internal/testwait"
 	"github.com/Tuhis/gawk/gawk-server/events"
 )
 
@@ -156,18 +157,6 @@ func publish(t *testing.T, url, id, typ, subject string, data any) {
 	}
 }
 
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
-}
-
 // TestEnsureStreamIsIdempotent: two leaders may overlap across a handover, and
 // a restart after a limit change must apply it. Creating the stream is
 // therefore an update, never a failure.
@@ -221,9 +210,9 @@ func TestConsumesAndIngestsOnce(t *testing.T) {
 		}
 	}()
 
-	waitFor(t, "two ingested events", func() bool { return ing.count() == 2 })
+	testwait.Until(t, "two ingested events", func() bool { return ing.count() == 2 })
 	// R59: each stored row is one "stored" outcome on /metrics.
-	waitFor(t, "two stored outcomes", func() bool { return outcomes.count("stored") == 2 })
+	testwait.Until(t, "two stored outcomes", func() bool { return outcomes.count("stored") == 2 })
 	want := []string{events.TypeRoomOpened, events.TypeRoomParticipantJoined}
 	got := ing.types()
 	for i := range want {
@@ -258,8 +247,8 @@ func TestDeltasAreNotStored(t *testing.T) {
 	defer cancel()
 	go func() { _ = c.Run(ctx) }()
 
-	waitFor(t, "the live view to see the delta", func() bool { return len(c.Live()) == 1 })
-	waitFor(t, "a live outcome", func() bool { return outcomes.count("live") == 1 })
+	testwait.Until(t, "the live view to see the delta", func() bool { return len(c.Live()) == 1 })
+	testwait.Until(t, "a live outcome", func() bool { return outcomes.count("live") == 1 })
 	if n := outcomes.count("stored"); n != 0 {
 		t.Errorf("a delta was reported stored %d times", n)
 	}
@@ -289,7 +278,7 @@ func TestGapsAreCounted(t *testing.T) {
 	defer cancel()
 	go func() { _ = c.Run(ctx) }()
 
-	waitFor(t, "both events", func() bool { return ing.count() == 2 })
+	testwait.Until(t, "both events", func() bool { return ing.count() == 2 })
 	h := c.Health(ctx)
 	if h.Pods[0].Gaps != 1 {
 		t.Errorf("gaps = %d, want 1", h.Pods[0].Gaps)
@@ -537,5 +526,5 @@ func TestBindsToAStreamItDoesNotOwn(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	waitFor(t, "the bound consumer to deliver", func() bool { return ing.count() == 1 })
+	testwait.Until(t, "the bound consumer to deliver", func() bool { return ing.count() == 1 })
 }

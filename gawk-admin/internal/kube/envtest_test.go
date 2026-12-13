@@ -18,6 +18,7 @@ package kube_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,15 +195,29 @@ func TestEnvtestCRDAcceptsTheReconcilersRealPayload(t *testing.T) {
 func TestEnvtestLeaseContentionElectsExactlyOneLeader(t *testing.T) {
 	cfg, ns := startEnv(t)
 
-	cs, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		t.Fatalf("clientset: %v", err)
-	}
-
 	// Short timings so a handover fits a test; they keep the library's
 	// RetryPeriod*1.2 < RenewDeadline < LeaseDuration constraint.
+	//
+	// Each candidate gets its own client, so its Lease requests can be
+	// counted: the standing-by candidate's requests are its attempts to take
+	// the Lease, which is what the exclusion check below waits out.
 	var leadingA, leadingB atomic.Bool
-	mk := func(id string, flag *atomic.Bool) *kube.Election {
+	var leaseReqsA, leaseReqsB atomic.Int64
+	mk := func(id string, flag *atomic.Bool, leaseReqs *atomic.Int64) *kube.Election {
+		ccfg := rest.CopyConfig(cfg)
+		ccfg.Wrap(func(rt http.RoundTripper) http.RoundTripper {
+			return roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				resp, err := rt.RoundTrip(r)
+				if strings.Contains(r.URL.Path, "/leases/") {
+					leaseReqs.Add(1)
+				}
+				return resp, err
+			})
+		})
+		cs, err := kubernetes.NewForConfig(ccfg)
+		if err != nil {
+			t.Fatalf("clientset: %v", err)
+		}
 		e, err := kube.NewElection(kube.LeaderOptions{
 			Client: cs, Namespace: ns, Identity: id,
 			OnLeading: func(ctx context.Context) {
@@ -221,7 +236,7 @@ func TestEnvtestLeaseContentionElectsExactlyOneLeader(t *testing.T) {
 		}
 		return e
 	}
-	a, b := mk("replica-a", &leadingA), mk("replica-b", &leadingB)
+	a, b := mk("replica-a", &leadingA, &leaseReqsA), mk("replica-b", &leadingB, &leaseReqsB)
 
 	ctxA, cancelA := context.WithCancel(t.Context())
 	defer cancelA()
@@ -231,9 +246,20 @@ func TestEnvtestLeaseContentionElectsExactlyOneLeader(t *testing.T) {
 	go b.Run(ctxB)
 
 	waitFor(t, "one candidate to lead", func() bool { return leadingA.Load() || leadingB.Load() })
-	// Both campaigned against the SAME Lease on a real etcd; give the loser
-	// several retry periods to (wrongly) win before asserting exclusion.
-	time.Sleep(1500 * time.Millisecond)
+	// Both campaigned against the SAME Lease on a real etcd; let the loser
+	// make several attempts to (wrongly) win, checking exclusion throughout.
+	loserReqs := &leaseReqsB
+	if leadingB.Load() {
+		loserReqs = &leaseReqsA
+	}
+	const attempts = 3
+	tried := loserReqs.Load()
+	waitFor(t, "the loser to retry the Lease several times", func() bool {
+		if leadingA.Load() && leadingB.Load() {
+			t.Fatal("both candidates lead at once — Lease CAS did not exclude")
+		}
+		return loserReqs.Load() >= tried+attempts
+	})
 	if leadingA.Load() && leadingB.Load() {
 		t.Fatal("both candidates lead at once — Lease CAS did not exclude")
 	}
@@ -423,3 +449,8 @@ func equalJSON(t *testing.T, a, b any) bool {
 	}
 	return string(ja) == string(jb)
 }
+
+// roundTripFunc adapts a function to http.RoundTripper.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
