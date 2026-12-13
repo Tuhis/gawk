@@ -1726,14 +1726,70 @@ func testBandwidthDropsSurviveHubGC(t *testing.T) {
 	}
 
 	close(f.block) // drain now bandwidth-drops the backlog on the GC'd hub
-	s.Close()      // idempotent; waits for drain teardown
-	// But not for the fold: the GC's own s.Close, the first caller, folds the
-	// drops into the totals after the drain ends, while this second Close
-	// returns as soon as the drain is done. Wait for the GC goroutine too.
-	synctest.Wait()
+	s.Close()      // idempotent; returns once the GC's own Close has folded the drops
 
 	if st := r.Stats().Totals; st.BandwidthDroppedDatagrams != backlog || st.DatagramsDropped != backlog {
 		t.Fatalf("Totals = %+v, want %d bandwidth drops and %d dropped datagrams surviving GC", st, backlog, backlog)
+	}
+}
+
+// TestSecondCloseWaitsForTheFold pins that every Close returns only once the
+// subscriber's counters are folded. A second, concurrent Close (the grace GC
+// racing a session end) used to return as soon as the drain had finished,
+// while the first caller was still on its way to the fold — so a count read
+// right after it was missing that subscriber's traffic. Here the first
+// Close is held in its stripe-leg reap (the leg's drain is parked), which
+// sits between the drain's end and the fold.
+//
+// Test-first record (CODE-REVIEW.md): against the pre-fix relay this failed
+// at "the second Close returned before the first had folded the counters".
+func TestSecondCloseWaitsForTheFold(t *testing.T) { synctest.Test(t, testSecondCloseWaitsForTheFold) }
+
+func testSecondCloseWaitsForTheFold(t *testing.T) {
+	r := NewRegistry(discardLog, Options{StripedDelivery: true})
+	endAllAtCleanup(t, r)
+	id, p, err := r.StartPublish("")
+	if err != nil {
+		t.Fatalf("StartPublish: %v", err)
+	}
+	primaryConn := &fakeSender{}
+	primary, err := r.SubscribeParity(id, primaryConn, 0, testOwner)
+	if err != nil {
+		t.Fatalf("SubscribeParity(primary): %v", err)
+	}
+	legConn := &fakeSender{block: make(chan struct{})}
+	releaseLeg := sync.OnceFunc(func() { close(legConn.block) })
+	t.Cleanup(releaseLeg) // a failed check must not strand the parked drain
+	if _, err := r.SubscribeStripeLeg(id, legConn, StripeLeg{N: 1, Member: 0, Owner: testOwner}, 0); err != nil {
+		t.Fatalf("SubscribeStripeLeg: %v", err)
+	}
+
+	d := chunkDgram(t, false, 1, 0, 1, "payload")
+	p.HandleDatagram(d)
+	synctest.Wait() // the primary has sent it; the leg's drain is parked in SendDatagram
+	if n := len(primaryConn.received()); n != 1 {
+		t.Fatalf("primary got %d datagrams, want 1", n)
+	}
+
+	firstDone := make(chan struct{})
+	go func() { defer close(firstDone); primary.Close() }() // reaps the parked leg
+	synctest.Wait()
+	secondDone := make(chan struct{})
+	go func() { defer close(secondDone); primary.Close() }()
+	synctest.Wait()
+
+	select {
+	case <-secondDone:
+		t.Fatalf("the second Close returned before the first had folded the counters (EgressDatagramBytes = %d, want %d)",
+			singleBroadcastStats(t, r).EgressDatagramBytes, len(d))
+	default:
+	}
+
+	releaseLeg()
+	<-firstDone
+	<-secondDone
+	if got := singleBroadcastStats(t, r).EgressDatagramBytes; got < uint64(len(d)) {
+		t.Fatalf("EgressDatagramBytes = %d, want at least the primary's %d", got, len(d))
 	}
 }
 
