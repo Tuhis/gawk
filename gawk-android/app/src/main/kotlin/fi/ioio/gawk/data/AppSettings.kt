@@ -13,7 +13,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
@@ -68,22 +71,29 @@ class AppSettings private constructor(private val context: Context) {
         testSource = p[TEST_SOURCE] ?: false,
     )
 
+    /** Saves run one at a time, each writing the newest prefs, so disk never ends on an older edit. */
+    private val saves = Mutex()
+
     fun update(change: (Prefs) -> Prefs) {
-        val next = change(_prefs.value)
-        _prefs.value = next
+        // Atomic: the broadcaster's thread (a room created) and the UI edit too.
+        _prefs.update(change)
         scope.launch {
-            context.store.edit {
-                it[RELAY] = next.relay
-                it[SERVERS] = serversJson(next.servers)
-                it[QUALITY] = next.quality.name
-                it[PRESET] = next.preset.name
-                it[TELEMETRY] = next.telemetry
-                it[NICKNAME] = next.nickname
-                it[ROOM] = next.roomCode
-                it[SAW_NOTE] = next.sawCaptureNote
-                it[INSECURE] = next.insecure
-                it[TEST_SOURCE] = next.testSource
-            }
+            saves.withLock { save(_prefs.value) }
+        }
+    }
+
+    private suspend fun save(next: Prefs) {
+        context.store.edit {
+            it[RELAY] = next.relay
+            it[SERVERS] = serversJson(next.servers)
+            it[QUALITY] = next.quality.name
+            it[PRESET] = next.preset.name
+            it[TELEMETRY] = next.telemetry
+            it[NICKNAME] = next.nickname
+            it[ROOM] = next.roomCode
+            it[SAW_NOTE] = next.sawCaptureNote
+            it[INSECURE] = next.insecure
+            it[TEST_SOURCE] = next.testSource
         }
     }
 
