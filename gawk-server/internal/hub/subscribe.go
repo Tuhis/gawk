@@ -115,25 +115,10 @@ func (r *Registry) subscribeOpts(id string, conn Conn, so subscribeOpts) (*Subsc
 	}
 	r.mu.Lock()
 
-	normID, err := broadcastid.Normalize(id)
+	b, err := r.admitLocked(id, internal)
 	if err != nil {
 		r.mu.Unlock()
-		return nil, ErrNotFound
-	}
-	b, exists := r.hubs[normID]
-	if !exists {
-		r.mu.Unlock()
-		return nil, ErrNotFound
-	}
-	if !internal {
-		if b.externalSubsLocked() >= r.opts.MaxSubscribers {
-			r.mu.Unlock()
-			return nil, ErrFull
-		}
-		if r.opts.MaxTotalSubscribers > 0 && r.totalExternalSubsLocked() >= r.opts.MaxTotalSubscribers {
-			r.mu.Unlock()
-			return nil, ErrTotalSubscribers
-		}
+		return nil, err
 	}
 
 	s := &Subscriber{
@@ -166,29 +151,7 @@ func (r *Registry) subscribeOpts(id string, conn Conn, so subscribeOpts) (*Subsc
 		s.audioDone = make(chan struct{})
 	}
 	if so.dvr {
-		// Lazy allocation: a fleet with no DVR viewers pays nothing, and one
-		// ring serves every later joiner.
-		if b.dvr == nil {
-			b.dvr = NewDVRRing(r.opts.DVR)
-			if r.opts.DVRAudio {
-				b.dvrAudio = NewDVRAudioRing(r.opts.DVR)
-			}
-			// Seed from the cached keyframe so a joiner has a decodable entry
-			// point immediately.
-			if b.cachedKeyframe != nil {
-				b.dvr.AppendKeyframe(b.cachedKeyframe, time.Now())
-			}
-		}
-		s.dvr = b.dvr
-		s.dvrBufferMs = so.bufferMs
-		s.dvrCursor = b.dvr.NewCursor()
-		s.dvrStop = make(chan struct{})
-		s.dvrDrainSig = make(chan struct{})
-		s.dvrPace = newDVRPacer(r.opts.DVRMaxCatchup, time.Now)
-		if b.dvrAudio != nil && !so.stripeLeg {
-			s.dvrAudio = b.dvrAudio
-			s.dvrAudioCur = b.dvrAudio.Newest()
-		}
+		r.attachDVRLocked(b, s, so)
 	}
 	b.subs[s] = struct{}{}
 	go s.drain()
@@ -205,19 +168,7 @@ func (r *Registry) subscribeOpts(id string, conn Conn, so subscribeOpts) (*Subsc
 	// A stripe leg gets no join primes at all: they belong to the viewer's
 	// PRIMARY session, which was primed when it subscribed.
 	if !so.stripeLeg {
-		// Join primes ride the normal datagram queue, so the joiner need not
-		// wait for the next re-send of each.
-		if b.cachedClockMapping != nil {
-			s.enqueueLocked(b.cachedClockMapping)
-		}
-
-		if b.cachedViewerCount != nil {
-			s.enqueueLocked(b.cachedViewerCount)
-		}
-
-		if b.cachedAudioConfig != nil {
-			s.enqueueLocked(b.cachedAudioConfig)
-		}
+		s.enqueueJoinPrimesLocked()
 	}
 
 	// Snapshot the cached keyframe under the lock; prime over a stream outside
@@ -234,4 +185,74 @@ func (r *Registry) subscribeOpts(id string, conn Conn, so subscribeOpts) (*Subsc
 	}
 
 	return s, nil
+}
+
+// admitLocked resolves id to its hub and applies the per-broadcast and
+// fleet-wide viewer caps (internal edge sessions are exempt from both).
+// Caller holds r.mu and releases it on error.
+func (r *Registry) admitLocked(id string, internal bool) (*broadcastHub, error) {
+	normID, err := broadcastid.Normalize(id)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	b, exists := r.hubs[normID]
+	if !exists {
+		return nil, ErrNotFound
+	}
+	if !internal {
+		if b.externalSubsLocked() >= r.opts.MaxSubscribers {
+			return nil, ErrFull
+		}
+		if r.opts.MaxTotalSubscribers > 0 && r.totalExternalSubsLocked() >= r.opts.MaxTotalSubscribers {
+			return nil, ErrTotalSubscribers
+		}
+	}
+	return b, nil
+}
+
+// attachDVRLocked gives a new DVR subscriber its cursor on the hub's ring,
+// allocating the ring on first use. Runs before s is registered on the hub
+// or any of its goroutines start. Caller holds r.mu.
+func (r *Registry) attachDVRLocked(b *broadcastHub, s *Subscriber, so subscribeOpts) {
+	// Lazy allocation: a fleet with no DVR viewers pays nothing, and one
+	// ring serves every later joiner.
+	if b.dvr == nil {
+		b.dvr = NewDVRRing(r.opts.DVR)
+		if r.opts.DVRAudio {
+			b.dvrAudio = NewDVRAudioRing(r.opts.DVR)
+		}
+		// Seed from the cached keyframe so a joiner has a decodable entry
+		// point immediately.
+		if b.cachedKeyframe != nil {
+			b.dvr.AppendKeyframe(b.cachedKeyframe, time.Now())
+		}
+	}
+	s.dvr = b.dvr
+	s.dvrBufferMs = so.bufferMs
+	s.dvrCursor = b.dvr.NewCursor()
+	s.dvrStop = make(chan struct{})
+	s.dvrDrainSig = make(chan struct{})
+	s.dvrPace = newDVRPacer(r.opts.DVRMaxCatchup, time.Now)
+	if b.dvrAudio != nil && !so.stripeLeg {
+		s.dvrAudio = b.dvrAudio
+		s.dvrAudioCur = b.dvrAudio.Newest()
+	}
+}
+
+// enqueueJoinPrimesLocked queues the hub's cached datagram primes (clock
+// mapping, viewer count, audio config) for a joiner. They ride the normal
+// datagram queue, so the joiner need not wait for the next re-send of each;
+// enqueueLocked never blocks. The keyframe prime goes over a stream, outside
+// the lock, in subscribeOpts. Caller holds r.mu.
+func (s *Subscriber) enqueueJoinPrimesLocked() {
+	b := s.hub
+	if b.cachedClockMapping != nil {
+		s.enqueueLocked(b.cachedClockMapping)
+	}
+	if b.cachedViewerCount != nil {
+		s.enqueueLocked(b.cachedViewerCount)
+	}
+	if b.cachedAudioConfig != nil {
+		s.enqueueLocked(b.cachedAudioConfig)
+	}
 }

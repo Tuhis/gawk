@@ -118,19 +118,7 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 
 	delete(r.hubs, id)
 
-	// The broadcast's active life ends at its publisher's last disconnect, or
-	// now if a forced removal deposes a live one.
-	var end *BroadcastEnd
-	if !b.edge && (b.publisherActive || !b.publisherLeftAt.IsZero()) {
-		endAt := b.publisherLeftAt
-		if b.publisherActive {
-			endAt = time.Now()
-		}
-		end = &BroadcastEnd{
-			Duration:    max(endAt.Sub(b.startedAt), 0),
-			PeakViewers: max(b.peakViewers, b.globalViewersLocked()),
-		}
-	}
+	end := b.endSummaryLocked()
 
 	// Depose a live publisher (force path only), as TakeOverPublish does, so
 	// its deferred Close can't arm a grace timer on a deleted hub or stamp a
@@ -156,26 +144,9 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 	}
 	b.graceStart = time.Time{}
 
-	// Purge everything that could replay this broadcast's media, under the
-	// lock and before anyone is closed: a live publisher's ingest goroutine
-	// still holds b, and DVR cursors still hold the ring, which would replay
-	// banned content to a not-yet-closed subscriber.
-	b.cachedKeyframe = nil
-	b.cachedKeyframeID = 0
-	b.cachedKeyframeHasConfig = false
-	b.cachedClockMapping = nil
-	b.cachedAudioConfig = nil
-	b.cachedViewerCount = nil
-	// Emptied, not only dropped: each DVR subscriber holds the ring itself
-	// and drains it until its own turn in the close loop below.
-	if b.dvr != nil {
-		b.dvr.Purge()
-	}
-	if b.dvrAudio != nil {
-		b.dvrAudio.Purge()
-	}
-	b.dvr = nil
-	b.dvrAudio = nil
+	// Under the lock and before anyone is closed: a live publisher's ingest
+	// goroutine still holds b, and DVR cursors still hold the ring.
+	b.purgeReplayLocked()
 
 	var subs []*Subscriber
 	for s := range b.subs {
@@ -236,14 +207,61 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 	// enforcement — the one reason a consumer is expected to escalate. 4006
 	// is the operator's, and only the operator's.
 	if !edge {
-		busReason := events.BroadcastEndedGC
-		switch code {
-		case uint32(wire.CloseCodeTerminatedByOperator):
-			busReason = events.BroadcastEndedKilled
-		case uint32(wire.CloseCodeBroadcasterStopped):
-			busReason = events.BroadcastEndedStopped
-		}
-		r.busEnded(id, cameraKind(b), busReason)
+		r.busEnded(id, cameraKind(b), busEndedReason(code))
 	}
 	return true
+}
+
+// endSummaryLocked reports an origin broadcast's lifetime for OnOriginEnded,
+// or nil for an edge hub or a broadcast that never had a publisher. Its
+// active life ends at its publisher's last disconnect, or now if a forced
+// removal deposes a live one. Caller holds r.mu.
+func (b *broadcastHub) endSummaryLocked() *BroadcastEnd {
+	if b.edge || (!b.publisherActive && b.publisherLeftAt.IsZero()) {
+		return nil
+	}
+	endAt := b.publisherLeftAt
+	if b.publisherActive {
+		endAt = time.Now()
+	}
+	return &BroadcastEnd{
+		Duration:    max(endAt.Sub(b.startedAt), 0),
+		PeakViewers: max(b.peakViewers, b.globalViewersLocked()),
+	}
+}
+
+// purgeReplayLocked drops everything that could replay this broadcast's
+// media: the join primes and the DVR rings. Removal calls it so a
+// not-yet-closed subscriber can't be fed (possibly banned) content from a
+// deleted hub. Caller holds r.mu.
+func (b *broadcastHub) purgeReplayLocked() {
+	b.cachedKeyframe = nil
+	b.cachedKeyframeID = 0
+	b.cachedKeyframeHasConfig = false
+	b.cachedClockMapping = nil
+	b.cachedAudioConfig = nil
+	b.cachedViewerCount = nil
+	// Emptied, not only dropped: each DVR subscriber holds the ring itself
+	// and drains it until its own turn in removeBroadcast's close loop.
+	if b.dvr != nil {
+		b.dvr.Purge()
+	}
+	if b.dvrAudio != nil {
+		b.dvrAudio.Purge()
+	}
+	b.dvr = nil
+	b.dvrAudio = nil
+}
+
+// busEndedReason maps a removal's close code to the broadcast.ended reason.
+// It is derived from the CLOSE CODE, not from a forced removal: the stall
+// sweep also removes forcefully, and only the operator's 4006 is a kill.
+func busEndedReason(code uint32) string {
+	switch code {
+	case uint32(wire.CloseCodeTerminatedByOperator):
+		return events.BroadcastEndedKilled
+	case uint32(wire.CloseCodeBroadcasterStopped):
+		return events.BroadcastEndedStopped
+	}
+	return events.BroadcastEndedGC
 }
