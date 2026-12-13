@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -249,47 +250,51 @@ func TestAFileIsSniffedOnceUntilItChanges(t *testing.T) {
 // of its share says how far along it is — not "table does not exist" — keeps
 // what it learned for the next, and never registers a list that misses files.
 func TestAQueryStillLearningSaysHowFarAlongItIs(t *testing.T) {
-	defer func(n int) { learnBatch = n }(learnBatch)
-	learnBatch = 1
-	testHookSniff = func([]string) { time.Sleep(150 * time.Millisecond) }
-	defer func() { testHookSniff = nil }()
+	synctest.Test(t, func(t *testing.T) {
+		defer func(n int) { learnBatch = n }(learnBatch)
+		learnBatch = 1
+		// Each batch costs 150 ms of the bubble's fake clock, so the 1 s
+		// budget runs out at the same file every run, however fast DuckDB is.
+		testHookSniff = func([]string) { time.Sleep(150 * time.Millisecond) }
+		defer func() { testHookSniff = nil }()
 
-	root := seedStore(t)
-	seedSessions(t, root, 2, 3, 2, 2)
-	e, err := Open(Options{Root: root, Timeout: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer e.Close()
-	_, err = e.Query("SELECT count(*) FROM sessions")
-	var learning *errLearning
-	if !errors.As(err, &learning) {
-		t.Fatalf("err = %v, want errLearning", err)
-	}
-	if learning.done == 0 || learning.done >= learning.total || learning.total != 12 {
-		t.Fatalf("progress %d of %d", learning.done, learning.total)
-	}
-	if !strings.Contains(err.Error(), "still learning") {
-		t.Fatalf("message %q does not say what is happening", err)
-	}
-	for _, v := range e.Views() {
-		if v.Name == "sessions" && v.Available {
-			t.Fatal("sessions registered over a column list that misses files")
+		root := seedStore(t)
+		seedSessions(t, root, 2, 3, 2, 2)
+		e, err := Open(Options{Root: root, Timeout: time.Second})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	b, rerr := os.ReadFile(filepath.Join(SchemaDir(root), "sessions.json"))
-	if rerr != nil {
-		t.Fatalf("progress was not kept: %v", rerr)
-	}
-	var kept learned
-	if err := json.Unmarshal(b, &kept); err != nil || len(kept.Files) < learning.done {
-		t.Fatalf("kept %d files, want at least %d (%v)", len(kept.Files), learning.done, err)
-	}
+		defer e.Close()
+		_, err = e.Query("SELECT count(*) FROM sessions")
+		var learning *errLearning
+		if !errors.As(err, &learning) {
+			t.Fatalf("err = %v, want errLearning", err)
+		}
+		if learning.done == 0 || learning.done >= learning.total || learning.total != 12 {
+			t.Fatalf("progress %d of %d", learning.done, learning.total)
+		}
+		if !strings.Contains(err.Error(), "still learning") {
+			t.Fatalf("message %q does not say what is happening", err)
+		}
+		for _, v := range e.Views() {
+			if v.Name == "sessions" && v.Available {
+				t.Fatal("sessions registered over a column list that misses files")
+			}
+		}
+		b, rerr := os.ReadFile(filepath.Join(SchemaDir(root), "sessions.json"))
+		if rerr != nil {
+			t.Fatalf("progress was not kept: %v", rerr)
+		}
+		var kept learned
+		if err := json.Unmarshal(b, &kept); err != nil || len(kept.Files) < learning.done {
+			t.Fatalf("kept %d files, want at least %d (%v)", len(kept.Files), learning.done, err)
+		}
 
-	testHookSniff = nil
-	if _, err := e.Query("SELECT count(*) FROM sessions"); err != nil {
-		t.Fatalf("learning did not finish: %v", err)
-	}
+		testHookSniff = nil
+		if _, err := e.Query("SELECT count(*) FROM sessions"); err != nil {
+			t.Fatalf("learning did not finish: %v", err)
+		}
+	})
 }
 
 // The learned schema is a cache. One that is unreadable, from another DuckDB,
