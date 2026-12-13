@@ -160,9 +160,9 @@ func TestAnnotationCreateRejectsBadInputWith400(t *testing.T) {
 		"pinned to nothing": `{"text":"floating"}`,
 		"empty text":        `{"sessionId":"0c0000000000000000000001","text":"  "}`,
 		"bad session id":    `{"sessionId":"ZZ","text":"x"}`,
-		// Larger than the 64 KiB body bound, so the decoder fails rather than
-		// buffering an arbitrary body.
-		"oversized body": `{"sessionId":"0c0000000000000000000001","text":"` + strings.Repeat("x", 70<<10) + `"}`,
+		// A valid note padded past the 64 KiB body bound with a field the
+		// decoder ignores: only the bound can turn this into a 400.
+		"oversized body": `{"sessionId":"0c0000000000000000000001","text":"x","pad":"` + strings.Repeat("x", 70<<10) + `"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, _ := do(t, http.MethodPost, srv.URL+"/v1/annotations", body)

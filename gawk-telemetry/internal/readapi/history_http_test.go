@@ -54,7 +54,7 @@ func historyRows(t *testing.T, f *fixture) {
 		{SessionID: "h4", BroadcastKey: "bbbbbbbbbbbb", Role: "viewer", Media: "camera", RoomKey: "0123456789ab",
 			StartedAt: start + 20*min, EndedAt: start + 25*min, DurationMs: 5 * min, Samples: 0},
 		{SessionID: "h5", BroadcastKey: "0123456789ab", Role: "participant", Media: "call", RoomKey: "0123456789ab",
-			StartedAt: start + 40*min, EndedAt: start + 45*min, DurationMs: 5 * min, Samples: 3,
+			StartedAt: start + 40*min, EndedAt: start + 44*min, DurationMs: 4 * min, Samples: 3,
 			SchemaAnomalies: schema.Anomalies{Dropped: 9}},
 		{SessionID: "h6", BroadcastKey: "cccccccccccc", Role: "viewer",
 			StartedAt: start + 50*min, EndedAt: start + 51*min, DurationMs: 1 * min, Samples: 10, Truncated: true},
@@ -137,6 +137,7 @@ func TestHistorySortOrders(t *testing.T) {
 	}{
 		// Worst first (bad, warn, unknown, ok), newest first within a severity.
 		{"sort=severity", []string{"h1", "h3", "h2", "h4", "h6", "h5"}},
+		// Every duration differs, so the order is decided by the sort alone.
 		{"sort=duration", []string{"h2", "h1", "h4", "h5", "h3", "h6"}},
 		{"sort=duration&asc=1", []string{"h6", "h3", "h5", "h4", "h1", "h2"}},
 		{"sort=start&asc=true", []string{"h2", "h1", "h3", "h4", "h5", "h6"}},
