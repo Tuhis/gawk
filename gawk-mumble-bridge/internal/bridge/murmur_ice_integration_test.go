@@ -191,7 +191,9 @@ func TestMurmurModesDynamicChannel(t *testing.T) {
 		ol.waitRoster(t, func(m voice.Message) bool { return m.Available })
 		name := podA.tempChannel(code, "")
 		if mode == "ice" {
-			time.Sleep(200 * time.Millisecond)
+			// Had observing made the channel, murmur would have told the
+			// SuperUser before answering its round trip.
+			roundTrip(t, su, parent)
 			if _, ok := su.FindChild(parent, name); ok {
 				t.Fatal("the channel exists before anyone joined voice (D5)")
 			}
@@ -503,11 +505,23 @@ func TestMurmurIceSilentLossRepaired(t *testing.T) {
 	ol.waitRoster(t, muted(false))
 	_ = native.SetSelf(true, false)
 	ol.waitRoster(t, muted(true)) // events flow
-	// Close the listener and murmur's connection to it for one event.
+	// Close the listener and murmur's connection to it for one event, until
+	// murmur logs the refused delivery (and so drops the registration).
+	id := tb.ice.proxy.Object.Name
+	failed := func() int {
+		n := 0
+		for _, l := range strings.Split(e.log(t), "\n") {
+			if strings.Contains(l, "Ice ServerCallback "+id) && strings.HasSuffix(strings.TrimSpace(l), " failed") {
+				n++
+			}
+		}
+		return n
+	}
+	before := failed()
 	tb.ice.closeEndpointForTest()
 	other := murmurDial(t, e.addr, uniq("bump-"), "") // the refused event
 	_ = other
-	time.Sleep(500 * time.Millisecond)
+	eventually(t, "murmur to log the refused delivery", func() bool { return failed() > before })
 	if err := tb.ice.reopenEndpointForTest(); err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +538,8 @@ func TestMurmurIceSilentLossRepaired(t *testing.T) {
 	eventually(t, "the re-add counted", func() bool {
 		return metricValue(t, tb, `gawk_bridge_ice_registrations_total{result="ok"}`) == "2"
 	})
-	time.Sleep(200 * time.Millisecond)
+	// Murmur answers addCallback once the registration is in place, so the
+	// next change is delivered by callback.
 	start = time.Now()
 	_ = native.SetSelf(true, false)
 	ol.waitRoster(t, muted(true))

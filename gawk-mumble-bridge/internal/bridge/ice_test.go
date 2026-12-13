@@ -221,18 +221,31 @@ func TestIceOutageAndRestart(t *testing.T) {
 	fr.nextLink(t)
 	st := b.waitState(connected)
 	ol.waitRoster(t, func(m voice.Message) bool { return rosterHas(m, "alice [web]") })
+	// A native user in alice's channel, to hear her.
+	ua, _ := m.UserByName("alice [web]")
+	native := murmurDial(t, m.Addr(), "native", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := native.JoinChannel(ctx, ua.Channel); err != nil {
+		t.Fatal(err)
+	}
 	users := len(m.Users())
 	ic.Down.Store(true)
 	ic.CloseConns()
 	ol.waitRoster(t, func(m voice.Message) bool { return !m.Available && m.Reason == failureText[ReasonIceUnavailable] })
-	// Voice keeps working: the browser's audio still reaches murmur.
+	// Voice keeps working: the browser's audio still reaches murmur, and
+	// nobody left on the way.
 	before := tb.Status().VoiceSessions
 	b.sendFrame(1, []byte("opus"), true)
-	time.Sleep(300 * time.Millisecond)
+	if p, err := native.Audio().Pop(ctx); err != nil || p.Session != st.Session || string(p.Opus) != "opus" {
+		t.Fatalf("native heard %+v %v during the outage", p, err)
+	}
 	if len(m.Users()) != users || tb.Status().VoiceSessions != before {
 		t.Fatalf("users %d → %d during the outage", users, len(m.Users()))
 	}
 	noObserverUser(t, m)
+	native.Close()
+	eventually(t, "the native user to leave", func() bool { _, ok := m.UserByName("native"); return !ok })
 	ic.Down.Store(false)
 	ol.waitRoster(t, func(m voice.Message) bool { return m.Available && rosterHas(m, "alice [web]") })
 	if tb.Status().MumbleFailures[ReasonIceUnavailable] == 0 {
@@ -443,8 +456,9 @@ func TestIceConfigurationErrors(t *testing.T) {
 		if s.Available {
 			t.Fatal("available with a read secret")
 		}
-		// Refusals register nothing: they never reach D15's bound.
-		time.Sleep(500 * time.Millisecond)
+		// Refusals register nothing: they never reach D15's bound, however
+		// many sessions try (each refusal ends one, and its retry adds again).
+		eventually(t, "three refused sessions", func() bool { return tb.Status().MumbleFailures[ReasonIceSecret] >= 3 })
 		if s := tb.Status().Ice; s.Unanswered != 0 {
 			t.Fatalf("unanswered %d after refusals", s.Unanswered)
 		}
@@ -473,13 +487,21 @@ func TestIceConfigurationErrors(t *testing.T) {
 func TestIceEventsDuringAReadAreBuffered(t *testing.T) {
 	var mu sync.Mutex
 	users := []icetest.User{{Session: 1, UserID: -1, Name: "bob", Channel: 0}}
-	delay := time.Duration(0)
+	// hold, once set, holds the next getUsers reply back, and inFlight says
+	// the request has arrived: the read is in flight until hold closes.
+	var hold chan struct{}
+	inFlight := make(chan struct{}, 1)
 	srv, err := icetest.NewServer(func(r icetest.Request) icetest.Reply {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.Operation {
 		case "getUsers":
-			return icetest.Reply{Result: icetest.UserMap(users), Delay: delay}
+			rep := icetest.Reply{Result: icetest.UserMap(users), Hold: hold}
+			if hold != nil {
+				hold = nil
+				inFlight <- struct{}{}
+			}
+			return rep
 		case "getChannels":
 			return icetest.Reply{Result: icetest.ChannelMap([]icetest.Channel{{ID: 0, Parent: -1, Name: "Root"}})}
 		}
@@ -500,8 +522,9 @@ func TestIceEventsDuringAReadAreBuffered(t *testing.T) {
 	}
 	// The read in flight sees bob unmuted; the event that lands meanwhile
 	// says muted, and is newer.
+	release := make(chan struct{})
 	mu.Lock()
-	delay = 200 * time.Millisecond
+	hold = release
 	mu.Unlock()
 	done := make(chan bool)
 	go func() {
@@ -511,13 +534,14 @@ func TestIceEventsDuringAReadAreBuffered(t *testing.T) {
 		}
 		done <- drift
 	}()
-	time.Sleep(50 * time.Millisecond)
+	<-inFlight
 	m.onEvent(murmurice.Event{Op: murmurice.OpUserStateChanged, User: murmurice.User{Session: 1, UserID: -1, Name: "bob", SelfMute: true}}, nil)
 	m.mu.Lock()
 	if m.users[1].SelfMute {
 		t.Fatal("the event was applied during the read")
 	}
 	m.mu.Unlock()
+	close(release)
 	if <-done {
 		t.Fatal("an event during the read counted as drift")
 	}
@@ -614,54 +638,161 @@ func TestStatuszRosterMode(t *testing.T) {
 // Round-1 review finding 1: a probe whose registration works must not fail
 // on a change that happened before its addCallback. The probe fires between
 // two reconciles; the next reconcile must judge drift from the probe's own
-// baseline, not from the reconcile before it.
+// baseline, not from the reconcile before it. The loop runs on a fake
+// clock, so "between" is exact: reconciles at +4 s and +8 s from giving up,
+// the probe at +6 s.
 func TestIceProbeIsJudgedFromItsOwnBaseline(t *testing.T) {
-	tb, fr, m, ic := iceStack(t, func(o *Options) {
-		o.Mumble.Ice.Reconcile = 4 * time.Second
-		o.Mumble.Ice.CallbackProbe = 6 * time.Second
-	})
+	clk := newFakeClock()
+	m := mumbletest.Start(t)
+	m.AddChannel(0, "Gawk")
+	ic := m.StartIce(t, testIceSecret)
+	fr := startRelay(t)
+	opts := baseOptions(t, fr.addr, m.Addr())
+	opts.Mumble.Ice = iceOptions(ic)
+	opts.Mumble.Ice.Reconcile = 4 * time.Second
+	opts.Mumble.Ice.CallbackProbe = 6 * time.Second
+	tb := startBridge(t, opts, func(s *Server) { s.ice.clock = clk })
 	b := joinVoice(t, tb, "room-a", "alice", 0)
 	fr.nextLink(t)
 	st := b.waitState(connected)
 	waitIce(t, tb, "registered", func(s *IceStatus) bool { return s.Available && s.Callbacks == cbRegistered })
-	// Every delivery fails: two drifting reconciles give up.
-	ic.Refuse.Store(true)
-	// Each change is a new channel, a state that never repeats, so every
-	// reconcile interval drifts whatever the phase (a toggle drifts only on
-	// an odd count per interval: review round 3).
-	mute := false
-	stop := make(chan struct{})
-	toggled := make(chan struct{})
-	go func() {
-		defer close(toggled)
-		tick := time.NewTicker(700 * time.Millisecond)
-		defer tick.Stop()
-		for i := 0; ; i++ {
-			select {
-			case <-stop:
-				return
-			case <-tick.C:
-				m.AddChannel(0, fmt.Sprintf("drift-%d", i))
-			}
+	eventually(t, "the reconcile ticker", func() bool { return clk.tickers() == 1 })
+	// reconcile advances the clock by d to the next reconcile, waits until
+	// the loop has judged it (the result counters move after the FSM) and
+	// returns its result.
+	reconcile := func(d time.Duration) string {
+		t.Helper()
+		count := func(result string) string {
+			return metricValue(t, tb, `gawk_bridge_ice_reconciles_total{result="`+result+`"}`)
 		}
-	}()
-	eventually2(t, 20*time.Second, "unreachable", func() bool { return tb.Status().Ice.Callbacks == cbUnreachable })
-	close(stop)
-	<-toggled
-	gaveUp := time.Now() // a reconcile tick, within eventually2's 100 ms poll
+		ok, drift := count("ok"), count("drift")
+		clk.Advance(d)
+		var result string
+		eventually(t, "the reconcile", func() bool {
+			switch {
+			case count("ok") != ok:
+				result = "ok"
+			case count("drift") != drift:
+				result = "drift"
+			}
+			return result != ""
+		})
+		return result
+	}
+	// Every delivery fails: drifting reconciles give up. Each change is a
+	// new channel, so every reconcile drifts.
+	ic.Refuse.Store(true)
+	for i := 0; tb.Status().Ice.Callbacks != cbUnreachable; i++ {
+		if i == 4 {
+			t.Fatalf("callbacks %s after %d drifting reconciles", tb.Status().Ice.Callbacks, i)
+		}
+		m.AddChannel(0, fmt.Sprintf("drift-%d", i))
+		if r := reconcile(4 * time.Second); r != "drift" {
+			t.Fatalf("a reconcile after a change: %s", r)
+		}
+	}
 	ic.Refuse.Store(false)
-	// A change after the next reconcile and before the probe.
-	time.Sleep(time.Until(gaveUp.Add(5 * time.Second))) // after the +4 s reconcile, before the +6 s probe
+	// +4 s: a quiet reconcile; then a change before the +6 s probe.
+	if r := reconcile(4 * time.Second); r != "ok" {
+		t.Fatalf("a reconcile with no change: %s", r)
+	}
+	mute := false
 	m.SetMute(st.Session, !mute)
-	eventually2(t, 10*time.Second, "the probe", func() bool { return tb.Status().Ice.Callbacks == cbProbing })
-	// The reconcile after the probe (at +8 s) sees nothing new since it.
-	time.Sleep(time.Until(gaveUp.Add(9 * time.Second)))
+	clk.Advance(2 * time.Second)
+	waitIce(t, tb, "the probe", func(s *IceStatus) bool { return s.Callbacks == cbProbing })
+	// +8 s: the reconcile after the probe sees nothing new since it.
+	reconcile(2 * time.Second)
 	if s := tb.Status().Ice; s.Callbacks != cbProbing {
 		t.Fatalf("callbacks %s after a quiet interval: the probe failed on a change from before it", s.Callbacks)
 	}
 	// And the next change arrives by callback: the probe passes.
 	m.SetMute(st.Session, mute)
 	waitIce(t, tb, "registered", func(s *IceStatus) bool { return s.Callbacks == cbRegistered })
+}
+
+// fakeClock is an iceClock a test advances by hand. Its tickers and timers
+// fire as the wall clock's would, each channel holding one tick.
+type fakeClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	timers map[*fakeTimer]struct{}
+}
+
+type fakeTimer struct {
+	at     time.Time
+	period time.Duration // 0 for a timer
+	c      chan time.Time
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{now: time.Now(), timers: map[*fakeTimer]struct{}{}}
+}
+
+func (f *fakeClock) Now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now
+}
+
+func (f *fakeClock) Ticker(d time.Duration) (<-chan time.Time, func()) {
+	return f.add(d, d)
+}
+
+func (f *fakeClock) Timer(d time.Duration) (<-chan time.Time, func()) {
+	return f.add(d, 0)
+}
+
+func (f *fakeClock) add(d, period time.Duration) (<-chan time.Time, func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ft := &fakeTimer{at: f.now.Add(d), period: period, c: make(chan time.Time, 1)}
+	f.timers[ft] = struct{}{}
+	f.fireLocked()
+	return ft.c, func() {
+		f.mu.Lock()
+		delete(f.timers, ft)
+		f.mu.Unlock()
+	}
+}
+
+// Advance moves the clock on by d and fires what fell due.
+func (f *fakeClock) Advance(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.now = f.now.Add(d)
+	f.fireLocked()
+}
+
+func (f *fakeClock) fireLocked() {
+	for ft := range f.timers {
+		if ft.at.After(f.now) {
+			continue
+		}
+		select {
+		case ft.c <- f.now:
+		default: // a tick is pending: the wall clock drops this one too
+		}
+		if ft.period == 0 {
+			delete(f.timers, ft)
+			continue
+		}
+		for !ft.at.After(f.now) {
+			ft.at = ft.at.Add(ft.period)
+		}
+	}
+}
+
+// tickers is how many tickers are running.
+func (f *fakeClock) tickers() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for ft := range f.timers {
+		if ft.period > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // Round-1 review finding 6: the cap refuses a create only when the mirror

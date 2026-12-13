@@ -107,7 +107,12 @@ func TestMurmurProxiedBanCoversOnePerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	alice.expectClose(wire.CloseCodeVoiceRemoved)
-	time.Sleep(500 * time.Millisecond)
+	// Wait until the bridge has ended alice's session and the SuperUser has
+	// seen her go, then a round trip: whatever murmur did about the ban, it
+	// told the SuperUser before answering.
+	eventually(t, "alice's session to end", func() bool { return tb.Status().VoiceSessions == 1 })
+	eventually(t, "the SuperUser to see alice go", func() bool { _, ok := su.User(aliceSess); return !ok })
+	roundTrip(t, su, 0)
 	bobThere := false
 	for _, u := range su.Users() {
 		bobThere = bobThere || u.Name == bobNick+" [web]"
@@ -149,10 +154,10 @@ func TestMurmurProxiedAudioBothWays(t *testing.T) {
 		t.Fatal("no channel")
 	}
 	native := murmurDial(t, e.murmur, uniq("native-"), "")
+	// JoinChannel returns once murmur confirms the move.
 	if err := native.JoinChannel(context.Background(), ch); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond)
 	frames := make([][]byte, 20)
 	for i := range frames {
 		frames[i] = []byte(fmt.Sprintf("opus-%02d-\xfc\x00\xff", i))

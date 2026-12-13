@@ -294,8 +294,9 @@ func TestProxyModeNameCheckUsesTheIceMirror(t *testing.T) {
 	if j.Name != "alice [web] 2" {
 		t.Errorf("the second session is %q, want the suffixed name", j.Name)
 	}
+	// The fake ghosts a same-name user while it authenticates the new one,
+	// before the ServerSync that connects it.
 	second.waitState(connected)
-	time.Sleep(200 * time.Millisecond)
 	if _, ok := m.UserByName("alice [web]"); !ok {
 		t.Error("the first session was ghosted")
 	}

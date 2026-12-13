@@ -52,6 +52,31 @@ type iceMirror struct {
 	lastEvent     time.Time
 	lastReconcile time.Time
 	left          bool
+	// clock is the time the FSM, the reconcile ticker and the probe timer
+	// run on: the wall clock, which a test replaces before Serve.
+	clock iceClock
+}
+
+// iceClock is the reconcile loop's time (D15): the FSM's now, the
+// -mumble-ice-reconcile ticker and the probe timer.
+type iceClock interface {
+	Now() time.Time
+	Ticker(d time.Duration) (<-chan time.Time, func())
+	Timer(d time.Duration) (<-chan time.Time, func())
+}
+
+type wallClock struct{}
+
+func (wallClock) Now() time.Time { return time.Now() }
+
+func (wallClock) Ticker(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+
+func (wallClock) Timer(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTimer(d)
+	return t.C, func() { t.Stop() }
 }
 
 func newIceMirror(s *Server) *iceMirror {
@@ -79,6 +104,7 @@ func newIceMirror(s *Server) *iceMirror {
 		changed: make(chan struct{}),
 		fsm:     newCallbackFSM(o.CallbackProbe),
 		done:    make(chan struct{}),
+		clock:   wallClock{},
 	}
 }
 
@@ -130,7 +156,7 @@ func (m *iceMirror) onEvent(ev murmurice.Event, err error) {
 	if was != cbRegistered {
 		s.log.Info("Ice callbacks delivered again", "was", was)
 	}
-	m.lastEvent = s.now()
+	m.lastEvent = m.clock.Now()
 	if m.reading {
 		m.buffered = append(m.buffered, ev)
 		return
@@ -267,7 +293,7 @@ func (m *iceMirror) session(ctx context.Context, first bool) error {
 	m.mu.Lock()
 	wasUnsafe := m.fsm.state == cbUnsafe
 	m.version, m.haveVer, m.sid = ver, true, sid
-	act := m.fsm.onConnect(ver.CallbacksUnsafe(), s.now())
+	act := m.fsm.onConnect(ver.CallbacksUnsafe(), m.clock.Now())
 	m.mu.Unlock()
 	if ver.CallbacksUnsafe() && !wasUnsafe {
 		s.log.Warn("murmur's Ice callbacks are unsafe on this version: the roster follows changes at reconciliation pace only (docs/89 D16)",
@@ -290,22 +316,16 @@ func (m *iceMirror) session(ctx context.Context, first bool) error {
 	m.mu.Unlock()
 	s.log.Info("Ice roster available", "murmur_version", ver.String(), "server_id", sid, "callbacks", m.callbacks())
 
-	tick := time.NewTicker(m.o.Reconcile)
-	defer tick.Stop()
+	tick, stopTick := m.clock.Ticker(m.o.Reconcile)
+	defer stopTick()
 	for {
 		var probe <-chan time.Time
-		var probeTimer *time.Timer
+		stopProbe := func() {}
 		m.mu.Lock()
 		at, due := m.fsm.probeDue()
 		m.mu.Unlock()
 		if due {
-			probeTimer = time.NewTimer(max(at.Sub(s.now()), 0))
-			probe = probeTimer.C
-		}
-		stopProbe := func() {
-			if probeTimer != nil {
-				probeTimer.Stop()
-			}
+			probe, stopProbe = m.clock.Timer(max(at.Sub(m.clock.Now()), 0))
 		}
 		select {
 		case <-ctx.Done():
@@ -316,7 +336,7 @@ func (m *iceMirror) session(ctx context.Context, first bool) error {
 			return murmurice.ErrConnectionLost
 		case <-probe:
 			m.mu.Lock()
-			act := m.fsm.onProbe(s.now())
+			act := m.fsm.onProbe(m.clock.Now())
 			m.mu.Unlock()
 			if act.add {
 				s.log.Info("probing Ice callbacks again")
@@ -336,7 +356,7 @@ func (m *iceMirror) session(ctx context.Context, first bool) error {
 					return errReconnected
 				}
 			}
-		case <-tick.C:
+		case <-tick:
 			stopProbe()
 			drift, err := m.read(ctx, true)
 			if err != nil {
@@ -347,11 +367,11 @@ func (m *iceMirror) session(ctx context.Context, first bool) error {
 				return errReconnected
 			}
 			m.mu.Lock()
-			m.lastReconcile = s.now()
+			m.lastReconcile = m.clock.Now()
 			var act cbAction
 			gaveUp := false
 			if drift {
-				act, gaveUp = m.fsm.onDrift(s.now())
+				act, gaveUp = m.fsm.onDrift(m.clock.Now())
 			}
 			m.mu.Unlock()
 			if !drift {
@@ -705,7 +725,7 @@ type IceStatus struct {
 func (m *iceMirror) status() *IceStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := m.s.now()
+	now := m.clock.Now()
 	st := &IceStatus{Available: m.available, Callbacks: m.fsm.state, Unanswered: m.fsm.unanswered}
 	if !m.available {
 		st.Reason = m.reason

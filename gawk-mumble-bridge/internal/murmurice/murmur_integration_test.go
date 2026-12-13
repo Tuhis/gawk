@@ -256,6 +256,12 @@ func TestMurmurUsersAndChannelsDecode(t *testing.T) {
 					t.Error(err)
 				}
 				w.mute = w.mute || w.deaf // a self-deafen self-mutes too
+				// Murmur echoes the state once it holds it, so getUsers
+				// below reads it.
+				if err := waitSelf(ctx, nc, func(u mumble.User) bool { return u.SelfMute == w.mute && u.SelfDeaf == w.deaf }); err != nil {
+					t.Errorf("%s: self state never confirmed: %v", name, err)
+					return
+				}
 			}
 			mu.Lock()
 			wants[name] = w
@@ -263,7 +269,6 @@ func TestMurmurUsersAndChannelsDecode(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	time.Sleep(300 * time.Millisecond)
 	users, err := c.Users(ctx, sid)
 	if err != nil {
 		t.Fatal(err)
@@ -387,7 +392,9 @@ func TestMurmurRegistrationLossAndRepair(t *testing.T) {
 	rec.Close()
 	n3 := uniqName("lost-")
 	native(t, e, n3, "")
-	time.Sleep(300 * time.Millisecond)
+	// Murmur logs the refused delivery as it drops the registration.
+	failed := []string{"Ice ServerCallback ", rec.Identity().Name, fmt.Sprintf(" -p %d ", port), " failed"}
+	eventually(t, "murmur to log the refused delivery", func() bool { return logHas(murmurLog(t, e), failed...) })
 	back := listenRecorder(t, e, net.JoinHostPort(e.cbHost, fmt.Sprint(port)), rec.Identity())
 	n4 := uniqName("after-")
 	native(t, e, n4, "")
@@ -449,6 +456,49 @@ func TestMurmurBlackholedCallbackFreezesOnceBriefly(t *testing.T) {
 	if next := toggle(true); next > 50*time.Millisecond {
 		t.Fatalf("the next toggle took %s, want under 50 ms: murmur did not drop the dead registration", next)
 	}
+}
+
+// waitSelf waits until c's own user, as murmur echoes it, satisfies cond.
+func waitSelf(ctx context.Context, c *mumble.Client, cond func(mumble.User) bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		ch := c.Changed()
+		if cond(c.Self()) {
+			return nil
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// eventually polls cond until it holds, failing after 10 s.
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// logHas reports whether one line of log contains every part.
+func logHas(log string, parts ...string) bool {
+	for _, l := range strings.Split(log, "\n") {
+		all := true
+		for _, p := range parts {
+			all = all && strings.Contains(l, p)
+		}
+		if all {
+			return true
+		}
+	}
+	return false
 }
 
 // murmurLog is the container's log (for "Added/Removed Ice ServerCallback").

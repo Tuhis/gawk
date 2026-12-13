@@ -250,6 +250,11 @@ type Reply struct {
 	// Delay holds the reply back (deadline tests); Drop never sends it.
 	Delay time.Duration
 	Drop  bool
+	// Hold, when set, holds the reply back until it is closed, and Sent,
+	// when set, is closed once the held or delayed reply is written: a
+	// late-reply test then orders itself on the reply, not on a sleep.
+	Hold <-chan struct{}
+	Sent chan<- struct{}
 }
 
 // Handler answers one request.
@@ -397,9 +402,19 @@ func (s *Server) serve(c net.Conn) {
 			}
 			write(append(Header(2, 14+len(w.B)), w.B...))
 		}
-		if rep.Delay > 0 {
-			go func() { time.Sleep(rep.Delay); send() }()
-		} else {
+		switch {
+		case rep.Hold != nil || rep.Delay > 0:
+			go func() {
+				if rep.Hold != nil {
+					<-rep.Hold
+				}
+				time.Sleep(rep.Delay)
+				send()
+				if rep.Sent != nil {
+					close(rep.Sent)
+				}
+			}()
+		default:
 			send()
 		}
 	}
