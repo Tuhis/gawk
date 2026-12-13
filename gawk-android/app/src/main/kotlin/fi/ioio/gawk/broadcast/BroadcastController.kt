@@ -60,10 +60,13 @@ object BroadcastController {
     private val _ui = MutableStateFlow(BroadcastUi())
     val ui: StateFlow<BroadcastUi> = _ui.asStateFlow()
 
-    /** Called by the core when the identity pairs up: store it for R17. */
-    @Volatile var onIdentity: ((code: String, tokenHex: String) -> Unit)? = null
-    @Volatile var onEnded: ((reclaimStatus: UShort?) -> Unit)? = null
-    @Volatile var onRoomCreated: ((code: String, tokenHex: String) -> Unit)? = null
+    /**
+     * Each start's hooks and listener belong to that start alone: the core's
+     * run loop still reports `Ended` after its broadcaster is destroyed (a
+     * stop that timed out), and that late call must not end, or clear the
+     * identity of, the broadcast started since.
+     */
+    @Volatile private var generation = 0L
 
     fun update(change: (BroadcastUi) -> BroadcastUi) = _ui.update(change)
 
@@ -73,8 +76,28 @@ object BroadcastController {
 
     fun clearNotes() = _ui.update { it.copy(failure = null, refusal = null, roomNote = null) }
 
-    val listener = object : BroadcastListener {
+    /** A new start's listener; every earlier one goes quiet. */
+    @Synchronized
+    fun session(
+        onIdentity: (code: String, tokenHex: String) -> Unit,
+        onRoomCreated: (code: String, tokenHex: String) -> Unit,
+        onEnded: (reclaimStatus: UShort?) -> Unit,
+    ): BroadcastListener {
+        val gen = ++generation
+        return Session { gen == generation }.also {
+            it.onIdentity = onIdentity
+            it.onRoomCreated = onRoomCreated
+            it.onEnded = onEnded
+        }
+    }
+
+    private class Session(val current: () -> Boolean) : BroadcastListener {
+        var onIdentity: (String, String) -> Unit = { _, _ -> }
+        var onRoomCreated: (String, String) -> Unit = { _, _ -> }
+        var onEnded: (UShort?) -> Unit = {}
+
         override fun onStatus(status: BroadcastStatus) {
+            if (!current()) return
             when (status) {
                 is BroadcastStatus.Connecting -> _ui.update { it.copy(phase = Phase.Connecting) }
                 is BroadcastStatus.Live -> _ui.update {
@@ -94,24 +117,27 @@ object BroadcastController {
                             },
                         )
                     }
-                    onEnded?.invoke(status.reclaimStatus)
+                    onEnded(status.reclaimStatus)
                 }
             }
         }
 
         override fun onIdentity(code: String, resumeTokenHex: String) {
-            onIdentity?.invoke(code, resumeTokenHex)
+            if (current()) onIdentity.invoke(code, resumeTokenHex)
         }
 
-        override fun onViewerCount(count: UInt) = _ui.update { it.copy(viewers = count.toInt()) }
+        override fun onViewerCount(count: UInt) {
+            if (current()) _ui.update { it.copy(viewers = count.toInt()) }
+        }
 
-        override fun onRoomState(room: RoomView, attached: Boolean, needsKey: Boolean) = _ui.update {
-            it.copy(room = room, roomAttached = attached, roomNeedsKey = needsKey)
+        override fun onRoomState(room: RoomView, attached: Boolean, needsKey: Boolean) {
+            if (current()) _ui.update { it.copy(room = room, roomAttached = attached, roomNeedsKey = needsKey) }
         }
 
         override fun onRoomEvent(event: BroadcastRoomEvent) {
+            if (!current()) return
             when (event) {
-                is BroadcastRoomEvent.Created -> onRoomCreated?.invoke(event.code, event.creatorTokenHex)
+                is BroadcastRoomEvent.Created -> onRoomCreated(event.code, event.creatorTokenHex)
                 is BroadcastRoomEvent.Attached -> _ui.update { it.copy(roomNote = null) }
                 is BroadcastRoomEvent.Detached -> _ui.update {
                     it.copy(
@@ -128,8 +154,12 @@ object BroadcastController {
             }
         }
 
-        override fun onFailure(text: String) = _ui.update { it.copy(failure = text) }
+        override fun onFailure(text: String) {
+            if (current()) _ui.update { it.copy(failure = text) }
+        }
 
-        override fun onRelayNotices(screening: Boolean) = _ui.update { it.copy(screening = screening) }
+        override fun onRelayNotices(screening: Boolean) {
+            if (current()) _ui.update { it.copy(screening = screening) }
+        }
     }
 }

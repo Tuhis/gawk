@@ -123,17 +123,19 @@ class BroadcastService : Service() {
             roomCameras = false,
         )
         BroadcastController.starting()
-        BroadcastController.onIdentity = { code, token -> settings.secrets.setIdentity(relay, code, token) }
-        BroadcastController.onRoomCreated = { code, token ->
-            settings.secrets.setCreatorToken(relay, code, token)
-            settings.update { it.copy(roomCode = code) }
-        }
-        BroadcastController.onEnded = { status ->
-            if (refusesIdentity(status)) settings.secrets.clearIdentity(relay)
-            main.post { teardown() }
-        }
+        val listener = BroadcastController.session(
+            onIdentity = { code, token -> settings.secrets.setIdentity(relay, code, token) },
+            onRoomCreated = { code, token ->
+                settings.secrets.setCreatorToken(relay, code, token)
+                settings.update { it.copy(roomCode = code) }
+            },
+            onEnded = { status ->
+                if (refusesIdentity(status)) settings.secrets.clearIdentity(relay)
+                main.post { teardown() }
+            },
+        )
         val b = try {
-            Broadcaster.start(options, Encoders.list(), Encoders.allowSoftware, width.toUInt(), height.toUInt(), BroadcastController.listener)
+            Broadcaster.start(options, Encoders.list(), Encoders.allowSoftware, width.toUInt(), height.toUInt(), listener)
         } catch (e: BroadcastStartException) {
             val reason = when (e) {
                 is BroadcastStartException.NoEncoder -> e.reason
