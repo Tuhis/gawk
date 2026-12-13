@@ -333,3 +333,26 @@ func TestDescribeKindsNamesEveryField(t *testing.T) {
 		t.Errorf("DescribeKinds(nil) = %q", got)
 	}
 }
+
+// A drop is one anomaly, whichever path rejected it. A KindAny field walks
+// sanitizeAny, which counts its own rejections (it has to: nested values and
+// unknown fields have no other counter), so the typed path must not count the
+// same value a second time — the tally feeds distrustReason's "more drops than
+// samples" check, where a doubled count reads as a client bug.
+func TestADroppedValueIsCountedOnceWhateverItsKind(t *testing.T) {
+	for _, tc := range []struct{ name, payload string }{
+		{"KindAny", `{"gates": 1e999}`},
+		{"KindNumber", `{"fps": 1e999}`},
+		{"unknown", `{"other": 1e999}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, an := SanitizeStats(decodeStats(t, tc.payload), testKnown)
+			if an.Dropped != 1 {
+				t.Errorf("Dropped = %d, want 1", an.Dropped)
+			}
+			if len(out) != 0 {
+				t.Errorf("out = %#v, want the value dropped", out)
+			}
+		})
+	}
+}
