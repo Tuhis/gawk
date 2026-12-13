@@ -578,19 +578,22 @@ a gawk defect — Chromium removed the API entirely; see the gotcha in
   (a FleetView test choosing the option).
 - **Impact**: on `#/fleet`, picking "all together" in the *grouped by*
   select snaps it back to "app version", and the trend request still sends
-  `groupBy=appVersion`. The fleet trend can't be shown ungrouped.
+  `groupBy=appVersion`, so the trend can't be shown ungrouped *from the
+  select*. A hand-edited `#/fleet?groupBy=` link does render ungrouped.
+  The thin-bucket overlay's hint ("Try **all together**",
+  `FleetView.tsx`) points at the option that snaps back.
 - **Cause**: `FleetView.tsx` reads the select through
   `useUrlState('groupBy', 'appVersion')`, and "all together" is the value
   `''`. `useUrlState`'s setter (`src/router/router.ts`) deletes the
   parameter for `''`, and a missing parameter reads back as the fallback,
-  `'appVersion'`. Any `useUrlState` whose fallback is not `''` can't hold
-  `''`.
-- **Fix would start**: decide how the URL says "ungrouped". Either give
-  "all together" a non-empty value (e.g. `groupBy=none`, mapped to no
-  `groupBy` in the request), or make `''` the default and keep
-  `appVersion` explicit in links. The failing test: render `<FleetView />`
-  at `#/fleet`, change the *grouped by* select to `''`, expect the select
-  to read `''` and the next `v1/trends` request to have no `groupBy`.
+  `'appVersion'`. Any `useUrlState` whose fallback is not `''` can't be
+  *set* to `''` (reading `key=` from a URL works).
+- **Fix would start**: in the setter, when `v === ''` and the fallback is
+  not `''`, write `key=` instead of deleting the parameter: one line, and
+  it fixes every `useUrlState` with a non-empty fallback. The failing
+  test: render `<FleetView />` at `#/fleet`, change the *grouped by*
+  select to `''`, expect the select to read `''` and the next `v1/trends`
+  request to have no `groupBy`.
 
 ## Telemetry dip panel: fractional movers are rounded to whole numbers
 
