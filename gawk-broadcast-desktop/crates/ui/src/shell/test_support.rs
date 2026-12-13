@@ -1,4 +1,4 @@
-//! Fixtures the shell's tests share across its modules.
+//! Fixtures the shell's tests share across its modules, grouped by kind.
 
 use super::*;
 use i_slint_backend_testing::ElementHandle;
@@ -17,7 +17,7 @@ pub(super) fn opened() -> Vec<String> {
     OPENED.with(|o| o.borrow_mut().drain(..).collect())
 }
 
-// --- R66: gawk:// links (docs/68 D3–D7) ---------------------------------
+// --- Links and the shells they land in (R66, docs/68 D3–D7) ---------------
 
 /// A later launch's link, as the instance endpoint delivers it.
 pub(super) fn warm(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, link: &str) {
@@ -49,7 +49,7 @@ pub(super) fn shell_with(cfg: Config) -> (Rc<RefCell<Shell>>, Rc<RefCell<Vec<Str
     (shell, calls)
 }
 
-// --- R71: your name in a room (docs/73) ---------------------------------
+// --- Clicks, keys and settling the window (R71, docs/73) -----------------
 
 pub(super) const NAME_FIELD: &str = "Your name in the room";
 
@@ -70,10 +70,12 @@ pub(super) fn settle_ui() {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(16));
 }
 
-// --- R74 PP5: gawk://server and pinned servers (docs/76 §6.1 item 5) ----
+// --- Pinned servers (R74 PP5, docs/76 §6.1 item 5) ------------------------
 
 pub(super) const H1: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 pub(super) const LAN: &str = "https%3A%2F%2F192.168.1.20%3A4433";
+
+// --- A window, configs, and shells on a counting platform -----------------
 
 /// A MainWindow on Slint's testing backend (no display), per thread.
 pub(super) fn window() -> MainWindow {
@@ -174,6 +176,8 @@ pub(super) fn counting_shell() -> (
     (Rc::new(RefCell::new(shell)), ended, calls)
 }
 
+// --- Relays for a live session --------------------------------------------
+
 /// A relay where nothing happens: enough for a live session's stats.
 pub(super) struct QuietRelay;
 
@@ -264,6 +268,8 @@ pub(super) fn live_on(relay: Arc<ClosingRelay>) -> (MainWindow, Rc<RefCell<Shell
     drop(sh);
     (ui, shell)
 }
+
+// --- Finding what the window shows ----------------------------------------
 
 pub(super) fn target(ui: &MainWindow, label: &str) -> ElementHandle {
     ElementHandle::find_by_accessible_label(ui, label)
