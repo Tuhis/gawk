@@ -5,11 +5,15 @@ package auth
 // (docs/55 D2), and the bucket's own arithmetic is tested there.
 
 import (
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Tuhis/gawk/gawk-admin/internal/testwait"
 )
 
 // testClock is a hand-wound clock. Every duration this file asserts on is a
@@ -171,15 +175,19 @@ func TestRotationDuringAnAttackWaitsExactlyOneRefillInterval(t *testing.T) {
 	// exactly this, at 0.1s per failure; the fake clock plays no part.) A
 	// joined failure consumes nothing, so retrying preserves both properties
 	// asserted here: the eventual 200, and exactly ONE fetch for the refill.
+	//
+	// There is no event to wait on instead: the in-flight entry is go-oidc's
+	// private state, cleared on a goroutine it does not expose. So the retry
+	// is bounded by a deadline rather than a count of fixed pauses.
 	clk.advance(time.Second)
-	rec := do(t, h, http.MethodGet, "/api/v1/me", rotated)
-	for range 50 {
-		if rec.Code == http.StatusOK {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	var rec *httptest.ResponseRecorder
+	testwait.WithinErr(t, 5*time.Second, "the refilled token to verify past go-oidc's in-flight failure", func() error {
 		rec = do(t, h, http.MethodGet, "/api/v1/me", rotated)
-	}
+		if rec.Code != http.StatusOK {
+			return fmt.Errorf("status %d (body %q)", rec.Code, rec.Body.String())
+		}
+		return nil
+	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status after %v = %d, want 200 (body %q)",
 			defaultJWKSFetchInterval, rec.Code, rec.Body.String())
