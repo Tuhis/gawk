@@ -15,6 +15,7 @@
 [![WHIP gateway](https://img.shields.io/github/v/release/Tuhis/gawk?filter=gawk-whip-gateway*&label=whip-gateway)](https://github.com/Tuhis/gawk/releases)
 [![mmproxy](https://img.shields.io/github/v/release/Tuhis/gawk?filter=gawk-mmproxy*&label=mmproxy)](https://github.com/Tuhis/gawk/releases)
 [![iOS](https://img.shields.io/github/v/release/Tuhis/gawk?filter=gawk-ios*&label=ios)](https://github.com/Tuhis/gawk/releases)
+[![Android](https://img.shields.io/github/v/release/Tuhis/gawk?filter=gawk-android*&label=android)](https://github.com/Tuhis/gawk/releases)
 
 Self-hosted, low-latency live game streaming for the browser. A broadcaster
 shares their screen; viewers join with a 6-character code and watch at
@@ -34,7 +35,7 @@ images, and a **[self-hosting guide](docs/self-hosting.md)**.
 - **Join by code** — no accounts, no installs for broadcasters or viewers
 - **Scales horizontally** — a self-federating relay fleet carries hundreds
   of broadcasts and ~1,000 viewers on a single hot broadcast
-- **Native broadcasters** for Linux, Windows, macOS and iOS with true hardware
+- **Native broadcasters** for Linux, Windows, macOS, iOS and Android with true hardware
   encode (the browser cannot hardware-encode on Linux — [why](docs/19-linux-native-broadcaster.md))
 - **System and per-application audio**, Opus, synchronized off a shared clock
 - **Rooms** — several streams watched side by side, with optional voice
@@ -266,6 +267,7 @@ mode, verification, and upgrades.
 | [`gawk-mmproxy/`](gawk-mmproxy/) | Optional sidecar for your murmur's pod that lets murmur see each web voice user's own address, so a Mumble ban covers one person, not a bridge pod. Off by default. Image only. |
 | [`gawk-rust-core/`](gawk-rust-core/) | The Rust crates the native apps share — wire format, broadcast engine, capture, encode, audio, the native viewer. |
 | [`gawk-ios/`](gawk-ios/) | The iOS app (iOS 27+) — broadcaster and native viewer in one, SwiftUI over the shared Rust crates. |
+| [`gawk-android/`](gawk-android/) | The Android app (Android 14+) — broadcaster and native viewer in one, Jetpack Compose over the shared Rust crates. Sideloaded APKs. |
 | [`common-ts/`](common-ts/) | Shared TypeScript for the operator SPAs (the OIDC session flow). |
 | [`site/`](site/) | The project landing page and docs map, published to GitHub Pages. |
 | [`e2e/`](e2e/) | Browser E2E harness — headless Chrome decoding real relayed frames, plus a kind cluster tier. |
@@ -329,7 +331,8 @@ actually linked into that artifact:
 [Mumble bridge](gawk-mumble-bridge/THIRD-PARTY-NOTICES.md) ·
 [WHIP gateway](gawk-whip-gateway/THIRD-PARTY-NOTICES.md) ·
 [mmproxy](gawk-mmproxy/THIRD-PARTY-NOTICES.md) ·
-[iOS](gawk-ios/THIRD-PARTY-NOTICES.md).
+[iOS](gawk-ios/THIRD-PARTY-NOTICES.md) ·
+[Android](gawk-android/THIRD-PARTY-NOTICES.md).
 Regenerate with `python3 tools/licenses/gen-notices.py`; CI gates every
 dependency against a permissive allowlist. The one non-standard entry: the
 desktop broadcasters' GUI (Windows, macOS and Linux, one shared Slint UI) uses

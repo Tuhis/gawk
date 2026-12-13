@@ -1769,6 +1769,7 @@ dependencies = [
  "gstreamer-app",
  "gstreamer-video",
  "log",
+ "ndk-sys",
  "objc2-core-foundation",
  "objc2-core-media",
  "objc2-core-video",

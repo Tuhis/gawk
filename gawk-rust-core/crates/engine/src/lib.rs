@@ -74,7 +74,8 @@ pub mod defaults {
         pub os: &'static str,
         /// The `app` label every dial carries for the relay's usage metrics
         /// (R59, docs/61 D1): `desktop` for the three shells here, `ios` for
-        /// the iOS app, which injects its own identity (docs/67 D5).
+        /// the iOS app, which injects its own identity (docs/67 D5), and
+        /// `android` for the Android app (docs/99 D20).
         pub app: &'static str,
     }
 

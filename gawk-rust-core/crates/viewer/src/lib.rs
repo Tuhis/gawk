@@ -8,6 +8,7 @@
 
 pub mod decode;
 pub mod jitter;
+pub mod output;
 pub mod pipeline;
 pub mod playout;
 pub mod reassembly;

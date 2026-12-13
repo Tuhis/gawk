@@ -718,9 +718,12 @@ dependencies = [
 name = "gawk-client"
 version = "0.0.0"
 dependencies = [
+ "gawk-capture",
  "gawk-engine",
  "gawk-viewer",
  "gawk-wire",
+ "log",
+ "thiserror",
  "tokio",
  "uniffi",
 ]
@@ -734,6 +737,7 @@ dependencies = [
  "gstreamer-app",
  "gstreamer-video",
  "log",
+ "ndk-sys",
  "objc2-core-foundation",
  "objc2-core-media",
  "objc2-core-video",
@@ -768,6 +772,9 @@ dependencies = [
  "gawk-encode",
  "gawk-engine",
  "gawk-wire",
+ "libc",
+ "log",
+ "ndk-sys",
  "opus",
  "shiguredo_libvpx",
  "tokio",
@@ -1210,7 +1217,7 @@ dependencies = [
  "cfg-if",
  "combine",
  "jni-macros",
- "jni-sys",
+ "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
  "thiserror",
@@ -1229,6 +1236,15 @@ dependencies = [
  "rustc_version",
  "simd_cesu8",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jni-sys"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41a652e1f9b6e0275df1f15b32661cf0d4b78d4d87ddec5e0c3c20f097433258"
+dependencies = [
+ "jni-sys 0.4.1",
 ]
 
 [[package]]
@@ -1406,6 +1422,15 @@ name = "muldiv"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "956787520e75e9bd233246045d19f42fb73242759cc57fba9611d940ae96d4b0"
+
+[[package]]
+name = "ndk-sys"
+version = "0.6.0+11769913"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
+dependencies = [
+ "jni-sys 0.3.1",
+]
 
 [[package]]
 name = "nom"

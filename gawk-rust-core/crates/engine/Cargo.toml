@@ -35,9 +35,10 @@ flate2 = "1"
 tar = { version = "0.4", default-features = false }
 
 # R65 (docs/67 §12): iOS checks relay certificates through Security.framework;
-# rustls-native-certs has no iOS backend. iOS only, so no desktop build or
-# its notices change.
-[target.'cfg(target_os = "ios")'.dependencies]
+# rustls-native-certs has no iOS backend. R96 (docs/99 D13): Android checks
+# them through the system's X509TrustManager the same way. Phones only, so no
+# desktop build or its notices change.
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 rustls-platform-verifier = "0.7"
 
 [dev-dependencies]

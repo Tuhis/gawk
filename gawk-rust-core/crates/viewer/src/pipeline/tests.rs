@@ -228,6 +228,32 @@ fn drops_to_live_when_the_screen_falls_two_offsets_behind() {
     assert_eq!(p.stats(3000.0).drops_to_live, 1);
 }
 
+/// docs/99 D16: an Android decoder holds a few frames before it shows one
+/// (the emulator's held ~170 ms). The hold it reports isn't a backlog; a
+/// backlog beyond it still drops to live.
+#[test]
+fn a_renderer_s_reported_hold_is_not_a_backlog() {
+    let (mut p, mut out) = playing();
+    p.note_renderer_hold(250.0);
+    p.note_presented(0);
+    for id in 1..=10u32 {
+        for d in delta_datagrams(id, id as u64 * 33_000, &[1; 10]) {
+            p.on_datagram(&d, 2000.0 + id as f64, &mut out);
+        }
+    }
+    // 330 ms ahead at a 150 ms offset: within 2 × 150 + 250.
+    p.tick(2100.0, &mut out);
+    assert_eq!(p.stats(2100.0).drops_to_live, 0);
+    for id in 11..=20u32 {
+        for d in delta_datagrams(id, id as u64 * 33_000, &[1; 10]) {
+            p.on_datagram(&d, 2100.0 + id as f64, &mut out);
+        }
+    }
+    // 660 ms ahead: past it.
+    p.tick(2200.0, &mut out);
+    assert_eq!(p.stats(2200.0).drops_to_live, 1);
+}
+
 #[test]
 fn no_drop_to_live_while_the_renderer_keeps_up() {
     let (mut p, mut out) = playing();

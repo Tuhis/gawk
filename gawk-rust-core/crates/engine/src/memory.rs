@@ -446,7 +446,7 @@ mod os {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod os {
     use super::Process;
 
@@ -475,7 +475,13 @@ mod os {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos", target_os = "ios", target_os = "linux")))]
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "android"
+)))]
 mod os {
     pub fn process() -> Option<super::Process> {
         None

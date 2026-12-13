@@ -143,12 +143,13 @@ docs/self-hosting.md §9).
 **A `gawk-rust-core` change is a change to every app it reaches.** The
 shared Rust crates (`wire`, `engine`, `capture`, `encode`, `audio`, the
 viewer, `gawk-client` and the vendored patches, R95, docs/99) live in
-`gawk-rust-core/`, which is no release component: the desktop broadcasters
-and the iOS app depend on them by path, and release-please attributes by
+`gawk-rust-core/`, which is no release component: the desktop broadcasters,
+the iOS app and the Android app depend on them by path, and release-please attributes by
 path, so a fix there releases **nothing** on its own. Treat it as the
 `gawk-admin` rule above treats the relay's public packages: with a
 releasing PR title, carry a commit **touching each app's directory** that
-ships the changed crate (`gawk-broadcast-desktop/`, `gawk-ios/`), e.g. a
+ships the changed crate (`gawk-broadcast-desktop/`, `gawk-ios/`,
+`gawk-android/`), e.g. a
 line in the app's code or docs that the change explains, or label the PR
 `core-no-release:<app>` (for example `core-no-release:gawk-ios`) when that
 app deliberately shouldn't release. The `core-coupling` workflow checks
@@ -156,10 +157,13 @@ this on every PR that touches `gawk-rust-core/`, re-running when the title
 or labels change; tests, test data and Markdown under the core don't count,
 and `python3 tools/rustcore/rustcore.py apps` prints which crates each app
 ships. CI runs every side on a core change: `rust-core.yml` (the crates'
-own gates), `broadcast-desktop.yml` and `ios.yml`. Leave the engine's
-`self-update` feature out of anything the iOS core reaches: the shared
-crates depend on the engine with `default-features = false`, and `ios.yml`
-fails if the iOS graph turns it on (docs/67 D4).
+own gates), `broadcast-desktop.yml`, `ios.yml` and `android.yml`. Leave the
+engine's `self-update` feature out of anything the iOS and Android cores
+reach: the shared crates depend on the engine with `default-features =
+false`, and `ios.yml` and `android.yml` fail if their graph turns it on
+(docs/67 D4). Likewise libvpx: the viewer's `vpx` feature is on by default
+and must stay off in the Android graph (docs/99 OD14), which `android.yml`
+checks. Use the `android` scope for the Android app's commits.
 
 **`gawk-server/oidcauth/` has three consumers.** The one OIDC verifier (R53,
 docs/55 D2) is compiled into the relay's ops listener, `gawk-admin` and
@@ -242,6 +246,11 @@ cd gawk-ios/rust          && cargo test --workspace && cargo clippy --all-target
 cd gawk-ios/app           && xcodegen && xcodebuild -scheme Gawk \
                              -destination 'platform=iOS Simulator,name=iPhone 17' \
                              CODE_SIGNING_ALLOWED=NO test     # macOS + Xcode 27 only
+cd gawk-android/rust      && cargo test --workspace && \
+                             cargo ndk --platform 34 -t arm64-v8a clippy --all-targets -- -D warnings
+cd gawk-android           && ./gradlew assembleDebug testDebugUnitTest lintDebug
+                             # needs the SDK pieces scripts/install-sdk.sh pins; with
+                             # an emulator: scripts/decode-fixtures.sh, scripts/emulator-e2e.sh
 cd tools/icon             && go test ./... && go run . check   # after editing assets/icon/gawk.svg:
                                                                # go run . generate, commit the derivatives
 ```
@@ -275,9 +284,10 @@ at a pool you control.
 
 Dependencies are held to gawk's license policy, and CI enforces it: the
 `licenses` job fails on anything outside the permissive, notice-only set
-(`tools/licenses/gen-notices.py` for Go and npm; for Rust, `deny.toml` in
-`gawk-broadcast-desktop/` and in `gawk-ios/rust/`, which judge what each app
-ships, `gawk-rust-core`'s crates included).
+(`tools/licenses/gen-notices.py` for Go, npm and the Android app's Maven
+dependencies; for Rust, `deny.toml` in `gawk-broadcast-desktop/`,
+`gawk-ios/rust/` and `gawk-android/rust/`, which judge what each app ships,
+`gawk-rust-core`'s crates included).
 Copyleft dependencies — GPL, LGPL, AGPL — cannot be linked into what this
 project redistributes. If you believe an exception is warranted, raise it in
 the issue *before* writing the code; it is a licensing decision, not a build
@@ -295,8 +305,13 @@ this is not something you can forget — but it is quicker to run it than to
 learn about it from a red check. It needs Go, Node, Python and cargo on your
 PATH, and it goes to the network.
 
+The Android app's file needs its Gradle dependencies' licences first, so
+it is regenerated only when named: `./gradlew :app:runtimeLicenses` in
+`gawk-android/`, then `python3 tools/licenses/gen-notices.py android`.
+`android.yml` fails when it is stale.
+
 The native apps **embed** their file (`gawk-broadcast-desktop/THIRD-PARTY-NOTICES*.md`,
-`gawk-ios/THIRD-PARTY-NOTICES.md`) and show it under Settings → Open-source
+`gawk-ios/THIRD-PARTY-NOTICES.md`, `gawk-android/THIRD-PARTY-NOTICES.md`) and show it under Settings → Open-source
 licences ([docs/74](docs/74-open-source-licences-in-app.md)), so a stale file
 ships inside the binary. A new `-sys` crate that compiles a C library in
 needs an entry in the generator's `NATIVE_LIBRARIES`, because `cargo tree`

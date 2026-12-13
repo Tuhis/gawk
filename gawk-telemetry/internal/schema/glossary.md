@@ -17,7 +17,8 @@
   `Chrome` or `Safari`, then the number (`Firefox 159`), or `unknown`.
   Native clients put their distribution name there instead:
   `gawk-broadcast-windows`, `gawk-broadcast-macos`, `gawk-broadcast-linux`,
-  `gawk-ios`, and the removed Go Linux broadcaster's `gawk-broadcast`. Use
+  `gawk-ios`, `gawk-android`, and the removed Go Linux broadcaster's
+  `gawk-broadcast`. Use
   `split_part(browser, ' ', 1)` for a browser family.
 - `os` is the platform family: `Windows`, `Linux`, `macOS`, `iOS`,
   `Android`, `ChromeOS` or `unknown`. iPads report as `macOS`.

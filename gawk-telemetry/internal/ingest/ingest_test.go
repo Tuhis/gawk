@@ -191,6 +191,27 @@ func TestIngestAcceptsTheIOSAppInBothRoles(t *testing.T) {
 	}
 }
 
+// The Android app (R96, docs/99 D20) reports as `gawk-android` from both
+// sides, as the iOS app does.
+func TestIngestAcceptsTheAndroidAppInBothRoles(t *testing.T) {
+	h := newHandler(t, &recordingSink{})
+	for _, role := range []wire.TelemetryRole{wire.TelemetryRoleBroadcaster, wire.TelemetryRoleViewer} {
+		a, status, err := h.Validate(body(t, map[string]any{
+			"token": mintToken(t, testKey, role),
+			"role":  string(role),
+			"app": map[string]any{
+				"version": "0.1.0", "surface": string(role), "browser": "gawk-android", "os": "Android",
+			},
+		}))
+		if err != nil {
+			t.Fatalf("%s: Validate: %v (status %d)", role, err, status)
+		}
+		if a.App.Browser != "gawk-android" || a.App.OS != "Android" || a.Role != string(role) {
+			t.Errorf("%s: app = %+v, role %q", role, a.App, a.Role)
+		}
+	}
+}
+
 // The sessionId is the AUTHENTICATED one, taken from the verified token —
 // never from anything the client asserted alongside it.
 func TestIngestSessionIDComesFromTheToken(t *testing.T) {

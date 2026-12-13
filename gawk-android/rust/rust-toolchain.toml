@@ -1,0 +1,9 @@
+# gawk-rust-core's compiler (gawk-rust-core/rust-toolchain.toml, docs/99
+# D6): every workspace builds the same shared crates, so the channels must
+# agree, and rust-core.yml fails if they don't. The two Android targets are
+# the device ABI and the emulator's (docs/99 D8); the host target runs the
+# host-testable tests.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+targets = ["aarch64-linux-android", "x86_64-linux-android"]

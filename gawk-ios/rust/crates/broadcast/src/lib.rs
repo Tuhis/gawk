@@ -10,4 +10,5 @@ pub mod audio;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod pipeline;
 pub mod rotation;
-pub mod rung;
+// The rung table is shared with the Android app (R96, docs/99 D11).
+pub use gawk_client::broadcast::rung;

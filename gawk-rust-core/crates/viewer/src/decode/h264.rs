@@ -30,6 +30,7 @@ use std::fmt;
 
 use gawk_encode::h264::annex_b_nals;
 
+const NAL_IDR: u8 = 5;
 const NAL_SPS: u8 = 7;
 const NAL_PPS: u8 = 8;
 const NAL_AUD: u8 = 9;
@@ -412,6 +413,71 @@ impl H264Stream {
     }
 }
 
+/// The Annex-B start code MediaCodec's H.264 decoders read (docs/99 D15):
+/// `csd-0`/`csd-1` and every input buffer carry start codes, not lengths.
+const START_CODE: [u8; 4] = [0, 0, 0, 1];
+
+impl ParameterSets {
+    /// MediaCodec's `csd-0` (every SPS) and `csd-1` (every PPS), each NAL
+    /// behind a start code: the Android counterpart of [`ParameterSets::avcc`]
+    /// (docs/99 D15).
+    pub fn media_codec_csd(&self) -> (Vec<u8>, Vec<u8>) {
+        let join = |nals: &[Vec<u8>]| {
+            let mut out = Vec::new();
+            for nal in nals {
+                out.extend_from_slice(&START_CODE);
+                out.extend_from_slice(nal);
+            }
+            out
+        };
+        (join(&self.sps), join(&self.pps))
+    }
+}
+
+/// Rewrites a length-prefixed sample as Annex-B, one start code per NAL.
+pub fn length_prefixed_to_annex_b(data: &[u8], length_size: u8) -> Result<Vec<u8>, H264Error> {
+    let nals = split_avcc(data, length_size)?;
+    let mut out = Vec::with_capacity(data.len() + nals.len() * 4);
+    for nal in nals {
+        out.extend_from_slice(&START_CODE);
+        out.extend_from_slice(nal);
+    }
+    Ok(out)
+}
+
+impl H264Stream {
+    /// One access unit in MediaCodec's shape (docs/99 D15): Annex-B, with
+    /// the SPS and PPS in front of every IDR (and of a sample whose format
+    /// changed). A native broadcaster's config has empty extradata, so the
+    /// decoder has no `csd` to start from, and it may start or flush at any
+    /// IDR — the emulator's first run dropped the stream's first IDR before
+    /// the player had a surface and never decoded a frame.
+    /// [`Sample::format_changed`] is [`H264Stream::sample`]'s.
+    pub fn annex_b_sample(&mut self, access_unit: &[u8]) -> Result<Sample, H264Error> {
+        let s = self.sample(access_unit)?;
+        let nals = split_avcc(&s.data, self.nal_length_size())?;
+        let idr = nals
+            .iter()
+            .any(|n| n.first().is_some_and(|b| b & 0x1f == NAL_IDR));
+        let mut data = Vec::with_capacity(s.data.len() + 64);
+        if (s.format_changed || idr)
+            && let Some(ps) = &self.parameter_sets
+        {
+            let (sps, pps) = ps.media_codec_csd();
+            data.extend_from_slice(&sps);
+            data.extend_from_slice(&pps);
+        }
+        data.extend_from_slice(&length_prefixed_to_annex_b(
+            &s.data,
+            self.nal_length_size(),
+        )?);
+        Ok(Sample {
+            data,
+            format_changed: s.format_changed,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -674,5 +740,85 @@ mod tests {
         let back = H264Stream::new("avc1.64001F", &avcc).unwrap();
         assert_eq!(back.parameter_sets(), Some(&ps));
         assert_eq!(back.format(), BitstreamFormat::Avcc { length_size: 4 });
+    }
+
+    // --- MediaCodec's shape (docs/99 D15) ------------------------------------
+
+    #[test]
+    fn media_codec_csd_puts_a_start_code_before_each_parameter_set() {
+        let ps = ParameterSets {
+            sps: vec![vec![0x67, 0x42, 0xe0, 0x2a]],
+            pps: vec![vec![0x68, 0xce], vec![0x68, 0xcf]],
+        };
+        let (csd0, csd1) = ps.media_codec_csd();
+        assert_eq!(csd0, [0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x2a]);
+        assert_eq!(csd1, [0, 0, 0, 1, 0x68, 0xce, 0, 0, 0, 1, 0x68, 0xcf]);
+    }
+
+    #[test]
+    fn an_avcc_stream_reaches_media_codec_as_annex_b_with_its_record_s_sets_first() {
+        let mut s = H264Stream::new("avc1.42E02A", &AVCC_42E02A).unwrap();
+        // A 300-byte NAL whose length prefix reads like a start code: it
+        // must be re-framed by its length, never passed through.
+        let frame = start_code_like_avcc_frame();
+        let first = s.annex_b_sample(&frame).unwrap();
+        assert!(first.format_changed);
+        let mut want = vec![0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x2a, 0, 0, 0, 1, 0x68, 0xce];
+        want.extend_from_slice(&START_CODE);
+        want.extend(std::iter::repeat_n(0x65, 300));
+        assert_eq!(first.data, want);
+        // A later sample that isn't an IDR carries the picture only.
+        let mut delta = 300u32.to_be_bytes().to_vec();
+        delta.extend(std::iter::repeat_n(0x41, 300));
+        let next = s.annex_b_sample(&delta).unwrap();
+        assert!(!next.format_changed);
+        assert_eq!(next.data[..4], START_CODE);
+        assert_eq!(next.data.len(), 304);
+        // An AVCC IDR gets the record's sets in front every time.
+        let mut idr = 3u32.to_be_bytes().to_vec();
+        idr.extend([0x65, 0x88, 0x84]);
+        let idr_sample = s.annex_b_sample(&idr).unwrap();
+        assert_eq!(&idr_sample.data[..14], &first.data[..14]);
+    }
+
+    #[test]
+    fn an_annex_b_stream_keeps_its_in_band_sets_before_every_idr() {
+        let idr = [
+            0, 0, 0, 1, 0x09, 0xf0, // AUD
+            0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x2a, // SPS
+            0, 0, 0, 1, 0x68, 0xce, // PPS
+            0, 0, 0, 1, 0x65, 0x88, 0x84, // IDR slice
+        ];
+        let mut s = H264Stream::new("avc1.42E02A", &[]).unwrap();
+        let first = s.annex_b_sample(&idr).unwrap();
+        assert!(first.format_changed);
+        assert_eq!(
+            first.data,
+            [
+                0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x2a, 0, 0, 0, 1, 0x68, 0xce, 0, 0, 0, 1, 0x65, 0x88,
+                0x84
+            ],
+            "the AUD dropped, the sets once, in front"
+        );
+        // The same sets again: no change, but an IDR still carries them, so
+        // a decoder that starts (or flushes) mid-stream can begin there.
+        let again = s.annex_b_sample(&idr).unwrap();
+        assert!(!again.format_changed);
+        assert_eq!(again.data, first.data);
+        let delta = [0, 0, 1, 0x41, 0x9a];
+        assert_eq!(
+            s.annex_b_sample(&delta).unwrap().data,
+            [0, 0, 0, 1, 0x41, 0x9a]
+        );
+    }
+
+    #[test]
+    fn length_prefixed_samples_with_short_lengths_convert() {
+        let two_byte = [0x00, 0x02, 0x41, 0x9a, 0x00, 0x01, 0x06];
+        assert_eq!(
+            length_prefixed_to_annex_b(&two_byte, 2).unwrap(),
+            [0, 0, 0, 1, 0x41, 0x9a, 0, 0, 0, 1, 0x06]
+        );
+        assert!(length_prefixed_to_annex_b(&[0x00, 0x09, 0x41], 2).is_err());
     }
 }

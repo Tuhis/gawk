@@ -1,5 +1,6 @@
-//! The broadcast rung (docs/67 D8, *provisional on IO0*): what size, rate
-//! and bitrate a capture is encoded at.
+//! The broadcast rung (docs/67 D8, *provisional on IO0*; docs/99 D11): what
+//! size, rate and bitrate a capture is encoded at. Shared by the iOS and
+//! Android broadcasters (moved here in R96).
 
 use gawk_capture::fit::fit_within;
 

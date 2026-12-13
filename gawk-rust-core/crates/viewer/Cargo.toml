@@ -25,7 +25,22 @@ opus = "0.4"
 # first release whose source build cross-compiles for the iOS device and
 # simulator (2026.1.0 configures libvpx for the host). The build needs git,
 # network access to github.com and rustup's llvm-tools (rust-toolchain.toml).
-shiguredo_libvpx = { version = "=2026.2.0-canary.3", features = ["source-build"] }
+shiguredo_libvpx = { version = "=2026.2.0-canary.3", features = ["source-build"], optional = true }
+
+# Android (docs/99 D15, D16): MediaCodec decode to the player's Surface and
+# AAudio playback, through the NDK's own C APIs.
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+log = "0.4"
+ndk-sys = { version = "0.6", features = ["media", "audio", "nativewindow"] }
+
+[features]
+# libvpx for VP8/VP9 (docs/99 D15): on by default, so the iOS app and this
+# workspace's own tests keep it, and off in the Android graph, which decodes
+# VP8 and VP9 with MediaCodec (OD14) and must never link libvpx (android.yml
+# asserts `shiguredo_libvpx` is absent from its tree).
+default = ["vpx"]
+vpx = ["dep:shiguredo_libvpx"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "test-util"] }

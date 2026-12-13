@@ -1,6 +1,6 @@
 // Command icon generates and checks the gawk application icon (R44, docs/53).
 //
-//	go run ./tools/icon generate            # re-render assets/icon/{png,gawk.ico,gawk.res,gawk.icns,ios} and gawk-app/public/icons
+//	go run ./tools/icon generate            # re-render assets/icon/{png,gawk.ico,gawk.res,gawk.icns,ios,android} and gawk-app/public/icons
 //	go run ./tools/icon check               # fail if the committed files drift from gawk.svg
 //	go run ./tools/icon verify-exe FILE.exe # fail unless FILE.exe carries an icon resource
 //
@@ -187,6 +187,9 @@ func Generate(dir string) error {
 	if err := generateIOS(dir); err != nil {
 		return err
 	}
+	if err := generateAndroid(dir); err != nil {
+		return err
+	}
 	return generateWeb(dir)
 }
 
@@ -274,6 +277,9 @@ func Check(dir string) error {
 		}
 	}
 	if err := checkIOS(dir); err != nil {
+		return err
+	}
+	if err := checkAndroid(dir); err != nil {
 		return err
 	}
 	return checkWeb(dir)

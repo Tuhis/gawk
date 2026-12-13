@@ -181,6 +181,11 @@ pub enum Command {
     },
     /// The renderer's queue is too deep: resync at the next keyframe.
     Resync,
+    /// How long the renderer holds a frame before showing it, measured
+    /// (docs/99 D16); D15's drop to live allows for it.
+    RendererHold {
+        hold_ms: f64,
+    },
     SetPreset(PlayoutPreset),
     Stop,
 }
@@ -480,6 +485,7 @@ async fn run_session(
                 }
                 Some(Command::Presented { timestamp_us }) => pipeline.note_presented(timestamp_us),
                 Some(Command::Resync) => pipeline.request_resync(clock.now_ms(), &mut out),
+                Some(Command::RendererHold { hold_ms }) => pipeline.note_renderer_hold(hold_ms),
                 Some(Command::SetPreset(p)) => {
                     *preset = p;
                     pipeline.set_preset(p);

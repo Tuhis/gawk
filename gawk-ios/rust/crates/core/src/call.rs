@@ -4,96 +4,16 @@
 //! room watcher (`rooms.rs`) owns the pieces and forwards the room
 //! session's answers to them.
 
-use gawk_engine::room::RoomSummary;
 use gawk_voice::call::{CallStatus, Phase};
-use gawk_wire as wire;
 use std::time::{Duration, Instant};
 
-/// One person in the room's voice channel (docs/98 D14).
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct VoiceMember {
-    /// The Mumble session: what [`crate::rooms::RoomWatcher::voice_speaking`]
-    /// lists and [`crate::rooms::RoomWatcher::voice_set_volume`] takes.
-    pub session: u32,
-    /// Their name, without the bridge's " [web]" suffix for a gawk user.
-    pub name: String,
-    /// The room participant this is (0 for a native Mumble user).
-    pub participant_id: u16,
-    /// A native Mumble user (the "Mumble" tag).
-    pub native: bool,
-    pub self_mute: bool,
-    pub self_deaf: bool,
-    pub server_mute: bool,
-    pub server_deaf: bool,
-    pub suppressed: bool,
-    /// R91's listening mark (docs/95 D16, OD15): a gawk user whose voice
-    /// session joined listen-only. Never set on a native Mumble user.
-    #[uniffi(default)]
-    pub listening: bool,
-}
-
-/// One camera in the room (docs/93 D4).
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct RoomCameraInfo {
-    pub participant_id: u16,
-    /// Subscribed with a view ticket; never shown or put in a link.
-    pub broadcast_id: String,
-    pub live: bool,
-}
-
-/// Who attached one of the room's streams (docs/93 D4): how a streamer's
-/// face finds their stream.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct StreamOwner {
-    pub broadcast_id: String,
-    pub participant_id: u16,
-}
-
-/// The bridge appends " [web]" to a gawk user's Mumble name (docs/80 D11).
-pub(crate) fn display_name(name: &str) -> String {
-    name.strip_suffix(" [web]").unwrap_or(name).to_owned()
-}
-
-pub(crate) fn voice_members(s: &RoomSummary) -> Vec<VoiceMember> {
-    s.voice
-        .iter()
-        .map(|v| VoiceMember {
-            session: v.session,
-            name: display_name(&v.name),
-            participant_id: v.participant_id,
-            native: v.kind == wire::ROOM_VOICE_KIND_MUMBLE,
-            self_mute: v.flags & wire::ROOM_VOICE_USER_SELF_MUTE != 0,
-            self_deaf: v.flags & wire::ROOM_VOICE_USER_SELF_DEAF != 0,
-            server_mute: v.flags & wire::ROOM_VOICE_USER_MUTE != 0,
-            server_deaf: v.flags & wire::ROOM_VOICE_USER_DEAF != 0,
-            suppressed: v.flags & wire::ROOM_VOICE_USER_SUPPRESSED != 0,
-            listening: v.kind != wire::ROOM_VOICE_KIND_MUMBLE
-                && v.participant_id != 0
-                && s.voice_listening.contains(&v.participant_id),
-        })
-        .collect()
-}
-
-pub(crate) fn cameras(s: &RoomSummary) -> Vec<RoomCameraInfo> {
-    s.cameras
-        .iter()
-        .map(|c| RoomCameraInfo {
-            participant_id: c.participant_id,
-            broadcast_id: c.broadcast_id.clone(),
-            live: c.live,
-        })
-        .collect()
-}
-
-pub(crate) fn stream_owners(s: &RoomSummary) -> Vec<StreamOwner> {
-    s.stream_owners
-        .iter()
-        .map(|o| StreamOwner {
-            broadcast_id: o.broadcast_id.clone(),
-            participant_id: o.participant_id,
-        })
-        .collect()
-}
+// The roster records (`VoiceMember`, `RoomCameraInfo`, `StreamOwner`) and
+// their readers moved to `gawk-client` with the room view (R96, docs/99
+// D25): the Android app shows the same room. Re-exported under their old
+// paths.
+pub use gawk_client::rooms::{
+    RoomCameraInfo, StreamOwner, VoiceMember, cameras, display_name, stream_owners, voice_members,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum VoicePhase {

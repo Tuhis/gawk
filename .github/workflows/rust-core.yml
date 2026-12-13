@@ -18,11 +18,12 @@
 #              (was `macos-check`; formatting is `lint`'s)
 #   toolchain  every rust-toolchain.toml pins this workspace's channel (D6)
 #
-# On Linux and Windows the viewer and gawk-client are excluded: they link
-# libvpx from source, which neither host has ever built (the viewer came from
-# the iOS workspace, built only on macOS). ios.yml lints and tests both on
-# its macOS runner, as it did before the move; R96's AN2 adds the `vpx`
-# feature that lets them build without it.
+# On Linux and Windows the viewer and gawk-client are excluded from the
+# default-feature runs: they link libvpx from source, which neither host has
+# ever built (the viewer came from the iOS workspace, built only on macOS).
+# ios.yml lints and tests both, libvpx on, on its macOS runner. Since R96
+# (docs/99 D15) they also run here with `vpx` off, as the Android app builds
+# them.
 #
 # Everything below copies its job's environment from broadcast-desktop.yml,
 # whose header explains the runner pools, the container, sccache and the
@@ -142,6 +143,10 @@ jobs:
       # workflows.
       - name: Clippy (host)
         run: cargo clippy --locked --workspace --exclude gawk-viewer --exclude gawk-client --all-targets -- -D warnings
+      # R96 (docs/99 D15): without libvpx (`vpx`, default on) the viewer and
+      # gawk-client build on Linux, as the Android app builds them.
+      - name: Clippy (host) — the viewer and gawk-client without libvpx
+        run: cargo clippy --locked -p gawk-viewer -p gawk-client --no-default-features --all-targets -- -D warnings
       - name: sccache stats
         if: always() && env.RUSTC_WRAPPER != ''
         run: '"$RUSTC_WRAPPER" --show-stats'
@@ -206,6 +211,13 @@ jobs:
       # tests/pwctl_daemon.rs). The cfg(windows) WARP tests compile away.
       - name: Test
         run: cargo llvm-cov --workspace --exclude gawk-viewer --exclude gawk-client --no-report
+
+      # R96 (docs/99 D15): the viewer and gawk-client as Android builds them,
+      # libvpx off. Among them the codec dispatch test (a VP8/VP9 config
+      # selects MediaCodec on Android, never `on_unsupported_codec`) and the
+      # broadcaster's run loop, which R96 moved here from the iOS core.
+      - name: Test — the viewer and gawk-client without libvpx
+        run: cargo llvm-cov --no-report -p gawk-viewer -p gawk-client --no-default-features --lib
 
       # docs/38 F-14: re-deriving the vendored quinn-proto from the version
       # Cargo.lock lists must change nothing.
