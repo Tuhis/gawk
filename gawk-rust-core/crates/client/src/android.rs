@@ -32,6 +32,10 @@ struct Entry {
     /// [`VideoOut`] so a surface reaches it.
     video: Option<Arc<Mutex<MediaCodecDecoder>>>,
     audio: Option<AAudioSink>,
+    /// After a stream that wouldn't open, no new try before this
+    /// (`CLOCK_MONOTONIC` ns): not one per packet, on the thread that also
+    /// feeds video.
+    audio_retry_ns: i64,
     /// Orders surface changes against a decoder swap: held by
     /// [`attach_surface`], [`detach_surface`] and [`VideoOut::new`] from
     /// their read of `window`/`video` to their last `set_window`, so a
@@ -64,6 +68,7 @@ pub(crate) fn register(id: u64, commands: mpsc::UnboundedSender<Command>) {
             window: None,
             video: None,
             audio: None,
+            audio_retry_ns: 0,
             surface: Arc::default(),
         },
     );
@@ -249,13 +254,19 @@ pub(crate) fn play_audio(id: u64, pcm: Pcm, present_at_ms: f64, clock: ViewerClo
             }
             return;
         }
+        if monotonic_ns() < e.audio_retry_ns {
+            return;
+        }
         e.audio.take()
     };
     drop(stale);
     let sink = match AAudioSink::open(pcm.sample_rate, channels) {
         Ok(sink) => sink,
         Err(err) => {
-            log::warn!("viewer audio: {err}");
+            log::warn!("viewer audio: {err}; next try in a second");
+            if let Some(e) = registry().lock().unwrap().get_mut(&id) {
+                e.audio_retry_ns = monotonic_ns() + 1_000_000_000;
+            }
             return;
         }
     };
