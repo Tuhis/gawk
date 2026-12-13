@@ -465,7 +465,7 @@ pub(super) fn end_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, error: 
     }
 }
 
-// --- R62 (docs/64): pause, the quick restart, the probe -----------------------
+// --- R62 (docs/64): pause and the quick restart --------------------------------
 
 /// How long a quality change while live settles before it applies: a
 /// click, a drag or a typed size becomes one restart (docs/64 D13).
