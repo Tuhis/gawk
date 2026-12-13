@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,6 +132,69 @@ func TestWallSyncsHomeAndLocal(t *testing.T) {
 	if wall, label := p.c.WallRow(id); wall != "" || label != "" {
 		t.Fatalf("WallRow after the end = %q %q", wall, label)
 	}
+}
+
+// A broadcast that goes live while home's config is still building the
+// local wall lands on it. onConfig publishes the wall code before the local
+// room exists and records the local code only after; a sync in between sent
+// the attach home but skipped the local wall, and the resync's ID list,
+// taken before that, never repaired it. The room registry's clock seam runs
+// inside the room's creation, so the publish is placed in that gap exactly.
+//
+// Test-first record (CODE-REVIEW.md): against the pre-fix client this
+// failed at "local wall [], want [<id>=tuhis]" — the 3-in-900 flake of
+// TestWallSyncsHomeAndLocal, made deterministic.
+func TestAPublishDuringTheWallsCreationLandsOnTheLocalWall(t *testing.T) {
+	f := newFakeHome(t)
+	r, srv := relayParts(t)
+	id, pub, err := r.StartPublish("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pub.Close()
+
+	var (
+		armed    atomic.Bool
+		fire     sync.Once
+		c        *Client
+		syncDone = make(chan struct{})
+	)
+	now := func() time.Time {
+		if armed.Load() {
+			// Under the room registry's lock, before the local room is
+			// recorded. sync never takes that lock while the local code is
+			// unset, so waiting for it here cannot deadlock.
+			fire.Do(func() {
+				var once sync.Once
+				cancel := c.WatchLocalRelayInfo(id, func() { once.Do(func() { close(syncDone) }) })
+				defer cancel()
+				c.wall.PublisherLive(httptest.NewRequest("CONNECT", "https://pop/publish?name=tuhis", nil), id)
+				select {
+				case <-syncDone:
+				case <-time.After(waitFor):
+				}
+			})
+		}
+		return time.Now()
+	}
+	rooms := roomsrv.NewRegistry(roomsrv.Options{Broadcasts: srv.RoomBroadcasts(), Obfuscate: r.ObfuscateID,
+		Log: discard(), MaxRooms: 8, EmptyGrace: time.Hour, Now: now})
+	srv.SetRooms(rooms)
+	o := testOptions(t, f)
+	o.Registry, o.Server = r, srv
+	withCredential(t, o, "")
+	c = New(o)
+	run(t, c)
+	l := f.nextLink(t)
+	armed.Store(true)
+	l.send(wallConfig)
+	select {
+	case <-syncDone:
+	case <-time.After(waitFor):
+		t.Fatal("the publish never ran inside the wall's creation")
+	}
+	p := &wallPoP{c: c, l: l, f: f, r: r, rooms: rooms}
+	p.waitLocal(t, id+"=tuhis")
 }
 
 // A broadcaster that joins a room keeps its wall tile (docs/76 item 34):
