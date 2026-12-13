@@ -67,12 +67,12 @@ func newFakeDynamic(t *testing.T, objs ...runtime.Object) *dynamicfake.FakeDynam
 // unenforced ban, so the ListerWatcher must never narrow the watch.
 func TestBanListerWatcherSetsNoLabelSelector(t *testing.T) {
 	client := newFakeDynamic(t)
-	lw := BanListerWatcher(client, testNamespace)
+	lw := cache.ToListerWatcherWithContext(BanListerWatcher(client, testNamespace))
 
-	if _, err := lw.List(metav1.ListOptions{}); err != nil {
+	if _, err := lw.ListWithContext(t.Context(), metav1.ListOptions{}); err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	w, err := lw.Watch(metav1.ListOptions{})
+	w, err := lw.WatchWithContext(t.Context(), metav1.ListOptions{})
 	if err != nil {
 		t.Fatalf("Watch: %v", err)
 	}

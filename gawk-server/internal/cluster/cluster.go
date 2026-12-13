@@ -167,8 +167,6 @@ type heldLease struct {
 	generation int64
 	cancel     context.CancelFunc
 	done       chan struct{}
-	// graced: the publisher disconnected; renewals stopped, holdership kept.
-	graced bool
 }
 
 // New builds a Coordinator. Run must be called for the informer + janitor.

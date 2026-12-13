@@ -505,7 +505,7 @@ func TestVoiceSessionEnds(t *testing.T) {
 		t.Fatalf("kill: %d", code)
 	}
 	// The channel remapped: 4016, rejoin lands in the new channel.
-	_, c, l = reg("remapped")
+	_, _, l = reg("remapped")
 	if err := f.reg.UpsertStatic(StaticRoom{Code: "friends", Mumble: &rooms.MumbleIntegration{Channel: "Elsewhere"}}); err != nil {
 		t.Fatal(err)
 	}

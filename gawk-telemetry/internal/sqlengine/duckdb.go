@@ -214,6 +214,7 @@ func (e *engine) outsideRoot(err error) error {
 	if err == nil || !strings.Contains(err.Error(), "file system operations are disabled by configuration") {
 		return err
 	}
+	//lint:ignore ST1005 shown verbatim to the console user as its own sentence under DuckDB's error
 	return fmt.Errorf("%w\nThis console only reads files under the data directory (%s).", err, e.opts.Root)
 }
 

@@ -117,7 +117,6 @@ type HomeFleet struct {
 	ClientTLS *tls.Config
 
 	route atomic.Int64 // the fake load balancer's next pod
-	cfg   func(*config.Config)
 }
 
 // Route makes the fake load balancer send the next dials to pod i (it

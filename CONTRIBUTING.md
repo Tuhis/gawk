@@ -221,19 +221,25 @@ CI runs these on every PR; running them locally first is much faster than
 waiting for a red check.
 
 ```sh
-cd gawk-server            && go vet ./... && CGO_ENABLED=1 go test -race ./...
+# staticcheck at the version tools/staticcheck/go.mod pins (its README says how):
+sc() { "$(go -C "$(git rev-parse --show-toplevel)/tools/staticcheck" tool -n staticcheck)" "$@"; }
+
+cd gawk-server            && go vet ./... && sc ./... && CGO_ENABLED=1 go test -race ./...
 cd gawk-telemetry         && go vet ./... && go test ./...   # plus -tags duckdb
+cd gawk-telemetry         && printf 'default:\nduckdb: -tags=duckdb\n' | sc -matrix ./...
 cd gawk-app               && npm ci && npm run lint && npm test && npm run build
 cd gawk-telemetry/ui      && npm ci && npm run lint && npm test && npm run build
-cd gawk-admin             && go vet ./... && go test ./...   # Postgres-backed
+cd gawk-admin             && go vet ./... && sc ./... && go test ./...   # Postgres-backed
                                                              # tests SKIP unless
                                                              # GAWK_ADMIN_TEST_DSN is set
 cd gawk-admin/ui          && npm ci && npm run lint && npm test && npm run build
-cd gawk-sampler           && go vet ./... && CGO_ENABLED=1 go test ./...   # ffmpeg/ONNX tests SKIP
+cd gawk-sampler           && go vet ./... && sc ./... && CGO_ENABLED=1 go test ./...   # ffmpeg/ONNX tests SKIP
                                                              # unless pointed at the binaries
-cd gawk-mumble-bridge     && go vet ./... && CGO_ENABLED=1 go test -race ./...  # murmur tests SKIP
+cd gawk-mumble-bridge     && go vet ./... && sc ./... && CGO_ENABLED=1 go test -race ./...  # murmur tests SKIP
                                                              # until testdata/murmur.sh up
-cd gawk-mmproxy           && go vet ./... && CGO_ENABLED=1 go test -race ./...  # namespaced tests SKIP
+cd gawk-whip-gateway      && go vet ./... && sc ./... && CGO_ENABLED=1 go test -race ./...
+cd gawk-mmproxy           && go vet ./... ./testdata/probe && sc ./... ./testdata/probe && \
+                             CGO_ENABLED=1 go test -race ./...  # namespaced tests SKIP
                                                              # without user namespaces; real-murmur
                                                              # tests until testdata/topology.sh up
 cd gawk-rust-core        && cargo test --workspace --exclude gawk-viewer --exclude gawk-client && \

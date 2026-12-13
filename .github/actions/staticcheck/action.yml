@@ -1,0 +1,62 @@
+# staticcheck over one Go module, at the version tools/staticcheck/go.mod pins.
+#
+# The pin is a `tool` directive in a module of its own rather than a version
+# in this file, so Renovate's gomod manager bumps it (renovate.json5 says why
+# it needs a rule) and no shipped module's graph or notices carry it.
+# The binary is linked into this job's RUNNER_TEMP, compiled packages coming
+# from GOCACHE, so a warm cache costs a link (~1-2 s), not a compile. Never
+# exec it straight out of the cache (`go tool -n`'s path): GOCACHE is shared
+# by every job on the node and Go rewrites an output entry in place, so a
+# second job writing the same entry fails the exec with "Text file busy"
+# (PR #1010's first run).
+#
+# The checks are staticcheck's defaults; there is no staticcheck.conf. A
+# finding is fixed, or suppressed on its line with `//lint:ignore <check>
+# <reason>` where the fix would be wrong (CODE-REVIEW.md).
+#
+# Cost. Analysing every dependency from cold is most of it: gawk-server 87 s,
+# gawk-admin 66 s, gawk-whip-gateway 21 s on an 8-core dev host; warm, those
+# are 4.6 s, 4.5 s and 1.4 s. go-shared-cache therefore puts staticcheck's
+# own cache (STATICCHECK_CACHE) on the shared volume next to GOCACHE and trims
+# it with it. Without the mount (a hosted runner, a fork) it runs cold.
+#
+# gawk-server/third_party/quic-go is a module of its own, so `./...` from
+# gawk-server never reaches it: the vendored copy is never checked or edited.
+name: staticcheck
+description: Run the pinned staticcheck over one Go module.
+
+inputs:
+  working-directory:
+    description: The module directory, relative to the repository root.
+    required: true
+  packages:
+    description: Package patterns, space-separated.
+    required: false
+    default: ./...
+  matrix:
+    description: >-
+      Build configurations for `staticcheck -matrix`, one `name: flags` per
+      line. Findings are merged across them, so code only one configuration
+      compiles is not reported as unused. Empty runs the default build only.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        MATRIX: ${{ inputs.matrix }}
+      run: |
+        set -euo pipefail
+        sc=$RUNNER_TEMP/staticcheck
+        go build -C "$GITHUB_WORKSPACE/tools/staticcheck" -o "$sc" honnef.co/go/tools/cmd/staticcheck
+        "$sc" -version
+        read -ra pkgs <<<"$PACKAGES"
+        if [ -n "$MATRIX" ]; then
+          printf '%s\n' "$MATRIX" | "$sc" -matrix "${pkgs[@]}"
+        else
+          "$sc" "${pkgs[@]}"
+        fi
