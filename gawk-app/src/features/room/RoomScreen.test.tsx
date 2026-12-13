@@ -1680,6 +1680,27 @@ describe('RoomView with an own broadcast (RM5)', () => {
     expect(onLeave).toHaveBeenCalledTimes(1);
   });
 
+  // The broadcaster page hands a fresh onLeave on every render: once the
+  // room has ended at our request, a re-render must not leave again
+  // (CODE-REVIEW.md: effects that act fire on the event, not on a recreated
+  // callback).
+  it('ending the room yourself leaves once, however often the page re-renders after', async () => {
+    const onLeave = vi.fn();
+    const { rerender } = renderOwn(() => onLeave());
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    const room = roomSessions[0];
+    act(() => room.cbs.onState(state({ flags: ROOM_STATE_FLAG_DYNAMIC | ROOM_STATE_FLAG_CREATOR | ROOM_STATE_FLAG_ATTACH_OK })));
+    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'End room…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'End room' }));
+    act(() => room.cbs.onEvent({ seq: 4, kind: ROOM_EVENT_ROOM_ENDING, reason: ROOM_END_REASON_CREATOR }));
+    act(() => room.cbs.onEnded(ROOM_END_REASON_CREATOR));
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    rerender(ownView(() => onLeave()));
+    rerender(ownView(() => onLeave()));
+    expect(onLeave).toHaveBeenCalledTimes(1);
+  });
+
   it('a room someone else ended says so, says the stream is still live, and returns on acknowledge', async () => {
     const onLeave = vi.fn();
     renderOwn(onLeave);

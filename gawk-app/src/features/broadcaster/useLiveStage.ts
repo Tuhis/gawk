@@ -4,6 +4,7 @@ import { enterStream, probeHomeForOffer, setBroadcasterLive } from '../pop/switc
 import { useFullscreen } from '../../lib/useFullscreen';
 import { useHotkey } from '../../lib/useHotkey';
 import { useAutoHide } from '../../lib/useAutoHide';
+import { useFlash } from '../../lib/useFlash';
 import type { BroadcastSessionLike } from '../../transport/broadcaster';
 import type { Status } from './usePublishSession';
 
@@ -13,15 +14,12 @@ const LIVE_IDLE_MS = 3000;
 
 // The stream's view link, copied or (on a phone) shared.
 export function useStreamLink({ broadcastId, touch }: { broadcastId: string | null; touch: boolean }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, flashCopied] = useFlash(1800);
   const handleCopy = useCallback(() => {
     if (!broadcastId) return;
     const link = buildViewLink(broadcastId);
-    void navigator.clipboard?.writeText(link).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    });
-  }, [broadcastId]);
+    void navigator.clipboard?.writeText(link).then(flashCopied);
+  }, [broadcastId, flashCopied]);
   // Mobile review F9: the stream code chip opens the share sheet on a phone.
   const shareable = touch && canShareLinks();
   const shareStream = useCallback(() => {

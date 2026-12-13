@@ -120,9 +120,11 @@ export function useRoomLeave({
     setEndRequested(true);
     commands.endRoom();
   }, [commands]);
+  // Keyed on the end alone, like the wait above: a fresh onLeave on every
+  // render must not leave again (leaveRef).
   useEffect(() => {
-    if (status === 'ended' && endRequested) leave();
-  }, [status, endRequested, leave]);
+    if (status === 'ended' && endRequested) leaveRef.current();
+  }, [status, endRequested]);
 
   return { leave, exitLabel, leaveRoom, companionIdRef, desktopStopRef, endRequested, endRoom };
 }
