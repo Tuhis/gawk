@@ -571,3 +571,37 @@ a gawk defect — Chromium removed the API entirely; see the gotcha in
   Both are design calls for `docs/24`/`docs/26`. The edge pod's own load at
   the time is the first thing to check: why it fell behind for one
   subscriber and not the other.
+
+## Telemetry fleet view: trends can't be grouped "all together"
+
+- **Found**: 2026-12-13, by the telemetry dashboard's test-coverage pass
+  (a FleetView test choosing the option).
+- **Impact**: on `#/fleet`, picking "all together" in the *grouped by*
+  select snaps it back to "app version", and the trend request still sends
+  `groupBy=appVersion`. The fleet trend can't be shown ungrouped.
+- **Cause**: `FleetView.tsx` reads the select through
+  `useUrlState('groupBy', 'appVersion')`, and "all together" is the value
+  `''`. `useUrlState`'s setter (`src/router/router.ts`) deletes the
+  parameter for `''`, and a missing parameter reads back as the fallback,
+  `'appVersion'`. Any `useUrlState` whose fallback is not `''` can't hold
+  `''`.
+- **Fix would start**: decide how the URL says "ungrouped". Either give
+  "all together" a non-empty value (e.g. `groupBy=none`, mapped to no
+  `groupBy` in the request), or make `''` the default and keep
+  `appVersion` explicit in links. The failing test: render `<FleetView />`
+  at `#/fleet`, change the *grouped by* select to `''`, expect the select
+  to read `''` and the next `v1/trends` request to have no `groupBy`.
+
+## Telemetry dip panel: fractional movers are rounded to whole numbers
+
+- **Found**: 2026-12-13, by the telemetry dashboard's test-coverage pass.
+- **Impact**: a mover that went 0 → 1.2 % is drawn "0 → 1 %", and
+  0 → 0.4 % is drawn "0 → 0 %", which reads as nothing moved. The file's
+  own header names "ingress loss went 0 → 1.2 %" as what the panel is for.
+- **Cause**: `src/components/DipPanel.tsx` formats both sides of each
+  mover (the *before → during* cell and the episode row) with
+  `withUnit(…, 0)`, i.e. zero decimal places for any non-integer under 10.
+- **Fix would start**: format movers with enough precision for small
+  values (the default `withUnit` digits, or a significant-figures rule),
+  then check counters still read as integers. Test:
+  `mover('ingressLoss', 0, 1.2, '%')` should render `0 → 1.2 %`.
