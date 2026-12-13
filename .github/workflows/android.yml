@@ -35,6 +35,11 @@ on:
       - "gawk-rust-core/**"
       - "gawk-server/wire/**"
       - "gawk-server/cmd/gawk-server/**"
+      # The emulator job runs the relay these build: reclaim, /statusz and
+      # the log line emulator-e2e.sh reads all live in internal/.
+      - "gawk-server/internal/**"
+      - "gawk-server/go.mod"
+      - "gawk-server/go.sum"
       - "assets/icon/**"
       - "gawk-app/src/styles/global.css"
       - "gawk-broadcast-desktop/crates/ui/main.slint"
@@ -47,6 +52,11 @@ on:
       - "gawk-rust-core/**"
       - "gawk-server/wire/**"
       - "gawk-server/cmd/gawk-server/**"
+      # The emulator job runs the relay these build: reclaim, /statusz and
+      # the log line emulator-e2e.sh reads all live in internal/.
+      - "gawk-server/internal/**"
+      - "gawk-server/go.mod"
+      - "gawk-server/go.sum"
       - "assets/icon/**"
       - "gawk-app/src/styles/global.css"
       - "gawk-broadcast-desktop/crates/ui/main.slint"
@@ -390,6 +400,8 @@ jobs:
         env:
           GAWK_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.GAWK_ANDROID_KEYSTORE_PASSWORD }}
           GAWK_ANDROID_KEY_PASSWORD: ${{ secrets.GAWK_ANDROID_KEY_PASSWORD }}
+          # The key's alias in that keystore; `gawk` unless the variable says otherwise.
+          GAWK_ANDROID_KEY_ALIAS: ${{ vars.GAWK_ANDROID_KEY_ALIAS || 'gawk' }}
         run: |
           ./gradlew --no-daemon assembleRelease
           mkdir -p dist

@@ -1079,9 +1079,10 @@ G8 (D21).
 
 - **AN1's release key** (OD16): generate the RSA-4096 keystore, keep the
   offline backup, and set `GAWK_ANDROID_KEYSTORE_B64`,
-  `GAWK_ANDROID_KEYSTORE_PASSWORD` and `GAWK_ANDROID_KEY_PASSWORD`. Until
-  then `android.yml`'s release job builds an unsigned APK and attaches
-  nothing.
+  `GAWK_ANDROID_KEYSTORE_PASSWORD` and `GAWK_ANDROID_KEY_PASSWORD`. The
+  key's alias is `gawk`; a different one goes in the Actions variable
+  `GAWK_ANDROID_KEY_ALIAS`. Until then `android.yml`'s release job builds
+  an unsigned APK and attaches nothing.
 - **AN7's reference deployment**: `gawk://android` in the relay's
   `allowedOrigins` (`Tuhis/ioio`) before the first device dial.
 - **Phase D**: AN0's spike and V-1–V-10 on the acceptance device, then G1–G5
