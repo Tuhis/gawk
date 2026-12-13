@@ -227,7 +227,9 @@ jobs:
           }
 
           echo "Decisions:" >&2
-          server=$(decide       server       '^gawk-server/')
+          # tools/staticcheck pins the linter every Go module's job runs, so a
+          # bump there runs them all (the staticcheck action).
+          server=$(decide       server       '^gawk-server/|^tools/staticcheck/')
           # R53 (docs/55 D3): both SPAs build the shared session package from
           # common-ts/ through a `file:` dependency, so a change there is a
           # change to each consumer: its UI job (`*_ui` below) runs the
@@ -238,7 +240,7 @@ jobs:
           # The glossary test (R82, docs/84 D6) reads the client values it
           # names from the web app's describeClient and the native
           # distributions' identities, so a change to either runs it.
-          telemetry=$(decide    telemetry    "^(gawk-telemetry|common-ts)/|^gawk-app/src/lib/telemetry\.ts$|^gawk-rust-core/crates/engine/src/lib\.rs$|^gawk-(ios|android)/rust/crates/core/src/identity\.rs$|$(srvdeps gawk-telemetry)")
+          telemetry=$(decide    telemetry    "^(gawk-telemetry|common-ts)/|^gawk-app/src/lib/telemetry\.ts$|^gawk-rust-core/crates/engine/src/lib\.rs$|^gawk-(ios|android)/rust/crates/core/src/identity\.rs$|^tools/staticcheck/|$(srvdeps gawk-telemetry)")
           # gawk-app/src/transport/wire.test.ts is the TS wire mirror. Its golden
           # vectors are restated, never imported, so a relay wire change must run
           # it — the same blind spot broadcast-desktop.yml closed for the Rust
@@ -252,7 +254,7 @@ jobs:
           # cannot disagree on normalization, target matching or expiry — and
           # its envtest installs the relay chart's CRDs from their templates.
           # common-ts/ for the reason written at `telemetry`.
-          admin=$(decide        admin        "^(gawk-admin|common-ts)/|$(srvdeps gawk-admin 'deploy/charts/gawk-server/templates/crd-')")
+          admin=$(decide        admin        "^(gawk-admin|common-ts)/|^tools/staticcheck/|$(srvdeps gawk-admin 'deploy/charts/gawk-server/templates/crd-')")
           # Mirrors telemetry_ui: the no-external-assets assertion lives in
           # internal/portal but can only run against a built bundle, so it is
           # in the UI job.
@@ -269,22 +271,22 @@ jobs:
           # R40 (docs/71 OD6): gawk-sampler `replace`s gawk-server as well — it
           # compiles gawk-server/screening, the contract it shares with the
           # relay's keyframe route and gawk-admin (D3).
-          sampler=$(decide      sampler      "^gawk-sampler/|$(srvdeps gawk-sampler)")
+          sampler=$(decide      sampler      "^gawk-sampler/|^tools/staticcheck/|$(srvdeps gawk-sampler)")
           # R79 (docs/80 D1): gawk-mumble-bridge `replace`s gawk-server for
           # its public wire and voice packages, the same shape as the sampler.
           # R88 (docs/92 PX2): the bridge's real-murmur tests run gawk-mmproxy
           # in front of murmur (testdata/murmur.sh's `proxied` server), so a
           # change to the proxy is a change to them.
-          bridge=$(decide       bridge       "^gawk-mumble-bridge/|^gawk-mmproxy/|$(srvdeps gawk-mumble-bridge)")
+          bridge=$(decide       bridge       "^gawk-mumble-bridge/|^gawk-mmproxy/|^tools/staticcheck/|$(srvdeps gawk-mumble-bridge)")
           # R88 (docs/92 PX1): gawk-mmproxy, its own module with no gawk
           # dependency; its vectors test also reads the bridge's copy.
-          mmproxy=$(decide      mmproxy      '^gawk-mmproxy/|^gawk-mumble-bridge/internal/bridge/testdata/proxyv2-vectors\.json$')
+          mmproxy=$(decide      mmproxy      '^gawk-mmproxy/|^tools/staticcheck/|^gawk-mumble-bridge/internal/bridge/testdata/proxyv2-vectors\.json$')
           # R33 (docs/83 §8 WG4): gawk-whip-gateway `replace`s gawk-server for
           # its public publisher and wire packages, but NOT through srvdeps:
           # its end-to-end tests `go build` cmd/gawk-server and publish
           # through the real relay, a dependency `go list` cannot see. So
           # every gawk-server change is a gateway change.
-          whip=$(decide         whip         '^(gawk-whip-gateway|gawk-server)/')
+          whip=$(decide         whip         '^(gawk-whip-gateway|gawk-server)/|^tools/staticcheck/')
           # `go mod tidy` resolves the import graph, so any .go file can untidy a
           # module — not just a manifest. The vendored quic-go's patch and
           # derive script too: the same job checks the copy (docs/75 D7).
@@ -550,6 +552,13 @@ jobs:
             sudo sysctl -w net.core.rmem_max="$need" net.core.wmem_max="$need"
           fi
       - run: go vet ./...
+      # The pinned staticcheck (tools/staticcheck), with its analysis cached on
+      # the shared volume: 87 s cold, ~5 s warm. The action says why it is
+      # built that way. The vendored quic-go is its own module, so `./...`
+      # never reaches it.
+      - uses: ./.github/actions/staticcheck
+        with:
+          working-directory: gawk-server
       # Test results are replayed from the shared cache for every package
       # whose inputs did not move (go-shared-cache, `test-results: cached`),
       # except the one package with an input Go cannot see: engine's relay
@@ -735,6 +744,18 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
+      # Both builds in one pass (-matrix): findings merge across them, so the
+      # code only `-tags duckdb` compiles is not reported as unused by the
+      # untagged build, and the tagged files are checked too. cgo for the
+      # DuckDB driver, as in the tagged test step below.
+      - uses: ./.github/actions/staticcheck
+        env:
+          CGO_ENABLED: "1"
+        with:
+          working-directory: gawk-telemetry
+          matrix: |
+            default:
+            duckdb: -tags=duckdb
       - run: go test -race ./...
         env:
           CGO_ENABLED: "1"
@@ -866,6 +887,9 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
+      - uses: ./.github/actions/staticcheck
+        with:
+          working-directory: gawk-admin
       # The envtest tier (docs/42 §11.1): a real kube-apiserver + etcd for the
       # two properties the client-go fakes cannot enforce — Lease CAS actually
       # contended, and the relay chart's CRD schema accepting the reconciler's
@@ -1238,6 +1262,21 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      # Lint on the runner, not in the image: the test stage's gofmt and vet
+      # need nothing the runner lacks, but staticcheck from cold re-analyses
+      # every dependency on each image build, while here its cache sits on
+      # the shared volume. Nothing native is needed to load the packages.
+      - uses: actions/setup-go@v7
+        if: ${{ !vars.RUNNER_LABEL }}
+        with:
+          go-version-file: gawk-sampler/go.mod
+          cache-dependency-path: |
+            gawk-sampler/go.sum
+            gawk-server/go.sum
+      - uses: ./.github/actions/go-shared-cache
+      - uses: ./.github/actions/staticcheck
+        with:
+          working-directory: gawk-sampler
       # Host networking and the in-cluster registry mirror — see the action.
       - uses: ./.github/actions/setup-buildx
       - name: the suite, against the real ffmpeg and ONNX Runtime
@@ -1406,6 +1445,11 @@ jobs:
           fi
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
+      # The code is the same in every murmur leg; one leg checks it.
+      - uses: ./.github/actions/staticcheck
+        if: matrix.murmur == '1.5'
+        with:
+          working-directory: gawk-mumble-bridge
       - name: murmur ${{ matrix.murmur }}
         run: testdata/murmur.sh up "${{ matrix.murmur }}" > "$RUNNER_TEMP/murmur.env"
       - name: the suite, against real murmur
@@ -1549,6 +1593,9 @@ jobs:
           fi
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
+      - uses: ./.github/actions/staticcheck
+        with:
+          working-directory: gawk-whip-gateway
       - name: go test -race (every package fresh)
         run: go test -race -count=1 ./...
         env:
@@ -1674,6 +1721,12 @@ jobs:
       - uses: ./.github/actions/go-shared-cache
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./... ./testdata/probe
+      # The code is the same in every murmur leg; one leg checks it.
+      - uses: ./.github/actions/staticcheck
+        if: matrix.murmur == '1.5'
+        with:
+          working-directory: gawk-mmproxy
+          packages: ./... ./testdata/probe
       - name: go test -race
         run: go test -race -count=1 ./...
         env:
@@ -1849,7 +1902,7 @@ jobs:
       - uses: ./.github/actions/go-shared-cache
       - name: go mod tidy leaves every module unchanged
         run: |
-          for mod in gawk-server gawk-telemetry gawk-admin gawk-sampler gawk-mumble-bridge gawk-whip-gateway gawk-mmproxy tools/icon tools/commonlock tools/popprobe; do
+          for mod in gawk-server gawk-telemetry gawk-admin gawk-sampler gawk-mumble-bridge gawk-whip-gateway gawk-mmproxy tools/icon tools/commonlock tools/popprobe tools/staticcheck; do
             (cd "$mod" && go mod tidy)
           done
           if ! git diff --exit-code; then

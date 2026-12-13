@@ -97,6 +97,13 @@
       minimumGroupSize: 2,
     },
     {
+      description: "tools/staticcheck pins the staticcheck every Go module's CI job runs, through a `tool` directive (tools/staticcheck/README.md). `go mod tidy` marks a tool's require line `// indirect`, and Renovate skips indirect Go dependencies by default, so without this rule the pin would never move. Only staticcheck itself: its own dependencies follow it through gomodTidy.",
+      matchManagers: ["gomod"],
+      matchFileNames: ["tools/staticcheck/go.mod"],
+      matchPackageNames: ["honnef.co/go/tools"],
+      enabled: true,
+    },
+    {
       description: "The Prometheus client libraries (client_golang + client_model) share a release cadence and transitive graph — land them together.",
       matchManagers: ["gomod"],
       matchPackageNames: ["github.com/prometheus/**"],
