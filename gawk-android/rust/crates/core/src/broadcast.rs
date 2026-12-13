@@ -108,6 +108,11 @@ struct Settings {
     /// The cascade's (encoder, step) that worked, tried first next time
     /// (re-verified, never trusted: the trial gate still judges it).
     last_good: Mutex<Option<(usize, usize)>>,
+    /// One build at a time across the broadcast's pipelines: a rotation
+    /// and a codec error can both ask for one, and a quality change starts
+    /// a new pipeline while the old one may still be in a trial. Two
+    /// cascades on one surface fight over it.
+    building: tokio::sync::Mutex<()>,
 }
 
 /// One broadcast. [`Broadcaster::stop`] ends it cleanly.
@@ -144,6 +149,7 @@ impl Broadcaster {
             surface,
             display: Mutex::new((display_width, display_height)),
             last_good: Mutex::new(None),
+            building: tokio::sync::Mutex::new(()),
         });
         let factory: PipelineFactory<AndroidPipeline> = {
             let settings = settings.clone();
@@ -362,10 +368,13 @@ pub struct AndroidPipeline {
     encoded: Arc<AtomicU64>,
     encoder_restarts: Arc<AtomicU64>,
     encoder_name: Arc<Mutex<String>>,
-    /// One build at a time: a rotation and a codec error can both ask for
-    /// one, and two cascades on one surface fight over it.
-    building: tokio::sync::Mutex<()>,
+    /// The verdict channel of the encoder on trial, if one is: `close`
+    /// rejects it so the trial's encoder lets go of the surface at once,
+    /// not at its timeout, while the successor waits on `building`.
+    trial_verdict: Mutex<Option<VerdictSlot>>,
 }
+
+type VerdictSlot = Arc<Mutex<Option<oneshot::Sender<Verdict>>>>;
 
 impl AndroidPipeline {
     fn new(
@@ -429,7 +438,7 @@ impl AndroidPipeline {
             encoded: Arc::default(),
             encoder_restarts: Arc::default(),
             encoder_name: Arc::default(),
-            building: tokio::sync::Mutex::new(()),
+            trial_verdict: Mutex::new(None),
         });
         p.rebuild();
         p
@@ -452,7 +461,7 @@ impl AndroidPipeline {
         failed: Option<u64>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
         Box::pin(async move {
-            let _one = self.building.lock().await;
+            let _one = self.settings.building.lock().await;
             if let Some(serial) = failed
                 && self
                     .video
@@ -508,7 +517,10 @@ impl AndroidPipeline {
                 .try_step(self, cand, &step, &params, rung, generation)
                 .await
             {
-                Ok(()) => {
+                // Superseded mid-trial (a newer build or a close): not a
+                // lineage, so nothing to remember.
+                Ok(false) => return,
+                Ok(true) => {
                     *self.settings.last_good.lock().unwrap() = Some((ci, si));
                     *self.encoder_name.lock().unwrap() = format!(
                         "MediaCodec H.264 ({}{})",
@@ -547,10 +559,11 @@ impl AndroidPipeline {
         params: &EncodeParams,
         rung: Rung,
         generation: u64,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let serial = NEXT_ENCODER.fetch_add(1, Ordering::Relaxed);
-        let (verdict_tx, verdict_rx) = oneshot::channel::<Verdict>();
-        let verdict_tx = Arc::new(Mutex::new(Some(verdict_tx)));
+        let (verdict_tx, mut verdict_rx) = oneshot::channel::<Verdict>();
+        let verdict_tx: VerdictSlot = Arc::new(Mutex::new(Some(verdict_tx)));
+        *self.trial_verdict.lock().unwrap() = Some(verdict_tx.clone());
         let trial = Arc::new(Mutex::new(Some(Trial::new(self.clock.now_us()))));
         let on_au = {
             let (video, retired) = (self.video.clone(), self.retired.clone());
@@ -571,6 +584,13 @@ impl AndroidPipeline {
                 }
                 let mut trial = trial.lock().unwrap();
                 if let Some(t) = trial.as_mut() {
+                    // A trial whose verdict channel is gone was decided
+                    // elsewhere (its timeout, an error, a close): this
+                    // encoder is on its way out, so nothing of it is sent.
+                    let mut slot = verdict_tx.lock().unwrap();
+                    if slot.is_none() {
+                        return;
+                    }
                     let verdict = t.on_output(&au.data);
                     match &verdict {
                         Verdict::Pending => {}
@@ -589,9 +609,10 @@ impl AndroidPipeline {
                     }
                     let done = !matches!(verdict, Verdict::Pending);
                     let accepted = matches!(verdict, Verdict::Accept { .. });
-                    if done && let Some(tx) = verdict_tx.lock().unwrap().take() {
+                    if done && let Some(tx) = slot.take() {
                         let _ = tx.send(verdict);
                     }
+                    drop(slot);
                     if !accepted {
                         return;
                     }
@@ -651,18 +672,27 @@ impl AndroidPipeline {
         );
         // The trial: the first output decides, or a second of nothing.
         let verdict = tokio::select! {
-            v = verdict_rx => v.unwrap_or(Verdict::Reject("trial abandoned".into())),
+            v = &mut verdict_rx => v.unwrap_or(Verdict::Reject("trial abandoned".into())),
             _ = tokio::time::sleep(std::time::Duration::from_micros(policy::TRIAL_TIMEOUT_US)) => {
-                Verdict::Reject("no output within 1 s".into())
+                // Taking the channel closes the trial to late output. If it
+                // was already taken, a verdict raced the timer: use it.
+                if verdict_tx.lock().unwrap().take().is_some() {
+                    Verdict::Reject("no output within 1 s".into())
+                } else {
+                    verdict_rx
+                        .try_recv()
+                        .unwrap_or(Verdict::Reject("trial abandoned".into()))
+                }
             }
         };
+        self.trial_verdict.lock().unwrap().take();
         log::info!("encoder {}: {verdict:?}", cand.name);
         match verdict {
             Verdict::Accept { .. } => {
                 trial.lock().unwrap().take();
                 let mut v = self.video.lock().unwrap();
                 if v.generation != generation {
-                    return Ok(());
+                    return Ok(false);
                 }
                 // Every lineage opens on an IDR; the trial saw it.
                 v.lineage = Some(Lineage {
@@ -670,7 +700,7 @@ impl AndroidPipeline {
                     rung,
                     serial,
                 });
-                Ok(())
+                Ok(true)
             }
             Verdict::Reject(why) => Err(why),
             Verdict::Pending => Err("undecided".into()),
@@ -773,6 +803,12 @@ impl MediaPipeline for AndroidPipeline {
 
     fn close(&self) {
         *self.retired.lock().unwrap() = true;
+        // An encoder still on trial holds the surface until its verdict:
+        // reject it now, so the successor's cascade finds the surface free.
+        let trial = self.trial_verdict.lock().unwrap().take();
+        if let Some(tx) = trial.and_then(|slot| slot.lock().unwrap().take()) {
+            let _ = tx.send(Verdict::Reject("pipeline closed".into()));
+        }
         let old = {
             let mut v = self.video.lock().unwrap();
             v.generation += 1;
