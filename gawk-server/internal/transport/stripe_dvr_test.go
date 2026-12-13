@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
+	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -229,6 +230,16 @@ func (g *gopSink) records() int {
 	return n
 }
 
+// waitKeyframesIn waits until r has ingested n keyframe streams for id. The
+// keyframe rides a stream and its deltas datagrams, so without this a delta
+// can beat its keyframe into the ring.
+func waitKeyframesIn(t *testing.T, r *hub.Registry, id string, n int) {
+	t.Helper()
+	waitFor(t, 10*time.Second, func() bool {
+		return r.Stats().Broadcasts[r.ObfuscateID(id)].KeyframeStreamsIn >= uint64(n)
+	}, fmt.Sprintf("keyframe %d ingested", n))
+}
+
 // TestStripedDVRDeliversEveryGOPOnce is SG1's end-to-end shape over real
 // QUIC, through a lossy downlink: a DVR primary striped ×3 and its two legs
 // receive every GOP exactly once between them, each GOP's keyframe and
@@ -297,12 +308,12 @@ func TestStripedDVRDeliversEveryGOPOnce(t *testing.T) {
 		sendKeyframeStream(t, pub, buildStreamKeyframe(t, kf, "avc1.42E02A", 2048))
 		// A delta that beats its keyframe into the ring joins the previous
 		// GOP. That is correct there, and a race this test does not measure.
-		time.Sleep(80 * time.Millisecond)
+		waitKeyframesIn(t, r, id, k+1)
 		for i := range deltas {
 			if err := pub.SendDatagram(encodeFrame(t, kf+uint32(i)+1, false, 1)[0]); err != nil {
 				t.Fatalf("SendDatagram: %v", err)
 			}
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond) // the publisher's frame cadence
 		}
 	}
 	if !waitUntil(30*time.Second, func() bool {
@@ -460,9 +471,9 @@ func TestStripedDVRLegOnAnotherPod(t *testing.T) {
 	for k := range gops {
 		kf := uint32(1 + gopLen*k)
 		sendKeyframeStream(t, pub, buildStreamKeyframe(t, kf, "avc1.42E02A", 1024))
-		time.Sleep(60 * time.Millisecond)
+		waitKeyframesIn(t, podA.registry, id, k+1)
 		_ = pub.SendDatagram(encodeFrame(t, kf+1, false, 1)[0])
-		time.Sleep(40 * time.Millisecond)
+		time.Sleep(40 * time.Millisecond) // the publisher's GOP cadence
 	}
 	if !waitUntil(15*time.Second, func() bool {
 		a, _, _ := sinks[0].snapshot()
@@ -528,9 +539,9 @@ func TestStripedDVRLegDrainOverQUIC(t *testing.T) {
 	publish := func(k int) {
 		kf := uint32(1 + gopLen*k)
 		sendKeyframeStream(t, pub, buildStreamKeyframe(t, kf, "avc1.42E02A", 1024))
-		time.Sleep(60 * time.Millisecond)
+		waitKeyframesIn(t, r, id, k+1)
 		_ = pub.SendDatagram(encodeFrame(t, kf+1, false, 1)[0])
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) // the publisher's GOP cadence
 	}
 	for k := range before {
 		publish(k)

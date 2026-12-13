@@ -139,6 +139,7 @@ func (r *Registry) subscribeOpts(id string, conn Conn, so subscribeOpts) (*Subsc
 		legOpts:         so.legOpts,
 		queue:           make(chan []byte, r.opts.QueueDepth),
 		done:            make(chan struct{}),
+		folded:          make(chan struct{}),
 		statsKey:        newSubscriberStatsKey(),
 	}
 	// The audio lane: always for reliable delivery, for live-edge viewers

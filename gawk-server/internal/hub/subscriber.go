@@ -16,6 +16,10 @@ type Subscriber struct {
 	sender Conn
 	queue  chan []byte
 	done   chan struct{}
+	// folded closes when the first Close has folded the final counters; a
+	// concurrent second Close waits on it, so no Close returns with this
+	// subscriber's traffic missing from the counts.
+	folded chan struct{}
 	// The audio lane, so a parked video write can't freeze audio. Nil unless
 	// the subscriber gets an audio carrier (see subscribeOpts).
 	audioQueue chan []byte
@@ -511,8 +515,7 @@ func (s *Subscriber) Close() {
 	r.mu.Lock()
 	if s.closed.Load() {
 		r.mu.Unlock()
-		<-s.done
-		s.waitAudioDrain()
+		<-s.folded
 		return
 	}
 	s.closed.Store(true)
@@ -575,8 +578,9 @@ func (s *Subscriber) Close() {
 	// have been GC'd by now — credit the registry totals then.
 	final := s.counters()
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	b.sinkLocked().add(&final)
+	r.mu.Unlock()
+	close(s.folded)
 }
 
 // freeUnusedDVRLocked drops the hub's rings once no subscriber reads them

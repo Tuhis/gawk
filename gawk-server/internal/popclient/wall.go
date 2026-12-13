@@ -155,10 +155,6 @@ func (w *wall) onConfig(rec any) {
 	if code == "" {
 		w.display = ""
 	}
-	ids := make([]string, 0, len(w.entries))
-	for id := range w.entries {
-		ids = append(ids, id)
-	}
 	w.mu.Unlock()
 
 	if reg := w.rooms(); reg != nil {
@@ -183,6 +179,16 @@ func (w *wall) onConfig(rec any) {
 		w.local = newLocal
 		w.mu.Unlock()
 	}
+	// The resync's list is taken only now that the local code is recorded:
+	// a broadcast that went live after the code above was set may have
+	// synced without the local wall, and must be in it. One that goes live
+	// after this sees the local code itself.
+	w.mu.Lock()
+	ids := make([]string, 0, len(w.entries))
+	for id := range w.entries {
+		ids = append(ids, id)
+	}
+	w.mu.Unlock()
 	// Off the link's reader: each sync may write a record.
 	go func() {
 		for _, id := range ids {
