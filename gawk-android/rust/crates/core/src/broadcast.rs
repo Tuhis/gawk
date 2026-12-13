@@ -473,6 +473,11 @@ impl AndroidPipeline {
             {
                 return;
             }
+            // Counted only for the live encoder's error: a rejected trial
+            // encoder's late error (its stop, say) isn't a restart.
+            if failed.is_some() {
+                self.encoder_restarts.fetch_add(1, Ordering::Relaxed);
+            }
             self.build_inner().await
         })
     }
@@ -564,6 +569,13 @@ impl AndroidPipeline {
         let (verdict_tx, mut verdict_rx) = oneshot::channel::<Verdict>();
         let verdict_tx: VerdictSlot = Arc::new(Mutex::new(Some(verdict_tx)));
         *self.trial_verdict.lock().unwrap() = Some(verdict_tx.clone());
+        // `close` sets `retired` before it looks for a slot: so either it saw
+        // this one, or this sees it retired and starts no encoder (which
+        // would hold the surface through a 1 s trial nobody judges).
+        if *self.retired.lock().unwrap() {
+            self.trial_verdict.lock().unwrap().take();
+            return Ok(false);
+        }
         let trial = Arc::new(Mutex::new(Some(Trial::new(self.clock.now_us()))));
         let on_au = {
             let (video, retired) = (self.video.clone(), self.retired.clone());
@@ -650,7 +662,6 @@ impl AndroidPipeline {
                 let weak = weak.clone();
                 rt.spawn(async move {
                     if let Some(p) = weak.upgrade() {
-                        p.encoder_restarts.fetch_add(1, Ordering::Relaxed);
                         p.build(Some(serial)).await;
                     }
                 });
