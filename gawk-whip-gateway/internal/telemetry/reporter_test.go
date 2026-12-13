@@ -415,7 +415,8 @@ func TestReporterDropsAfterRetriesAndKeepsCollecting(t *testing.T) {
 	c.failing = true
 	c.mu.Unlock()
 
-	r := New(Options{URL: c.srv.URL, Version: "1"})
+	now := time.Unix(1700000000, 0)
+	r := New(Options{URL: c.srv.URL, Version: "1", now: func() time.Time { return now }})
 	r.Begin(hello(true))
 	r.Report(map[string]any{"encoderFps": 60})
 	r.Flush(false)
@@ -427,12 +428,17 @@ func TestReporterDropsAfterRetriesAndKeepsCollecting(t *testing.T) {
 	c.mu.Unlock()
 
 	// Still collecting: the endpoint coming back must resume reporting.
-	time.Sleep(300 * time.Millisecond)
-	r.Report(map[string]any{"encoderFps": 30})
+	// One report interval on, so the sample is not decimated away.
+	now = now.Add(300 * time.Millisecond)
+	if !r.Report(map[string]any{"encoderFps": 30}) {
+		t.Fatal("the reporter stopped collecting after a dead-endpoint episode")
+	}
 	r.Flush(false)
+	// That batch itself must land, before Close's final one could count.
+	waitFor(t, 10*time.Second, func() bool { return c.count() > before }, "a batch after the endpoint came back")
 	r.Close()
-	if c.count() <= before {
-		t.Error("reporter stopped sending after a dead-endpoint episode")
+	if b := c.batches(t)[before]; b.Final || len(b.Samples) != 1 {
+		t.Errorf("first batch after recovery final=%v with %d samples, want the non-final one with the new sample", b.Final, len(b.Samples))
 	}
 }
 
@@ -682,7 +688,9 @@ func TestNothingFollowsTheFinalBatch(t *testing.T) {
 			r.Flush(false)
 			close(done)
 		}()
-		time.Sleep(50 * time.Millisecond) // the goroutine reaches sendMu
+		// No wait for the goroutine to reach sendMu: afterFinalFlush holds
+		// Finish until its Report and Flush are done, so they land after
+		// the final take whichever way the goroutine is scheduled.
 	}})
 	r.Begin(hello(true))
 	r.Report(map[string]any{"encoderFps": 60})

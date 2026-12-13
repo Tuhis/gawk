@@ -184,7 +184,17 @@ func TestWG6RelayDrainResumesAndPLIOnlyOnStartAndResume(t *testing.T) {
 	relay.cur(key.ID).drop()
 	eventually(t, "engine resumed", 5*time.Second, func() bool { return relay.dialCount() == 2 && relay.cur(key.ID) != nil })
 	eventually(t, "resume PLI", 3*time.Second, func() bool { return len(g.plis.list()) == 2 })
-	time.Sleep(1500 * time.Millisecond) // and nothing periodic
+	eventually(t, "resume PLI at the sender", 3*time.Second, func() bool { return c.plis.Load() >= 2 })
+	// And nothing periodic. The window is event-bounded, not a wall-clock
+	// guess: every periodic thing the gateway runs for a session — its
+	// stats tick (session.loop) and pion's RTCP receiver reports, the only
+	// interceptor registered (http.go) — goes round twice more. A PLI on
+	// either cadence would land in it, and an RR that reached the sender
+	// went out on the same RTCP path after any PLI the gateway wrote first.
+	ticks, rrs := g.ticks.Load(), c.rrs.Load()
+	eventually(t, "two more stats ticks and receiver reports", 5*time.Second, func() bool {
+		return g.ticks.Load() >= ticks+2 && c.rrs.Load() >= rrs+2
+	})
 	if got := g.plis.list(); !slices.Equal(got, []string{"start", "resume"}) {
 		t.Fatalf("PLIs %v, want [start resume]", got)
 	}

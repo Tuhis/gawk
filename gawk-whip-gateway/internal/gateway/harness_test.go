@@ -265,6 +265,8 @@ type gw struct {
 	relay  *fakeRelay
 	plis   *pliLog
 	clock  *testClock
+	// ticks counts the sessions' stats ticks (sample + telemetry report).
+	ticks atomic.Int32
 }
 
 type pliLog struct {
@@ -332,6 +334,7 @@ func startGW(t *testing.T, relay *fakeRelay, mutate func(*Options)) *gw {
 	o := baseOptions(t, relay)
 	o.Now = g.clock.now
 	o.Hooks.PLI = g.plis.add
+	o.Hooks.sampled = func(*session) { g.ticks.Add(1) }
 	if mutate != nil {
 		mutate(&o)
 	}
@@ -473,6 +476,27 @@ func eventually(t *testing.T, what string, d time.Duration, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
+// await receives one value from ch, failing the test after d.
+func await[T any](t *testing.T, what string, d time.Duration, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(d):
+		t.Fatalf("timed out waiting for %s", what)
+		panic("unreachable")
+	}
+}
+
+// signal sends on a 1-buffered channel without blocking: a hook firing
+// more than once must never wedge the gateway goroutine running it.
+func signal[T any](ch chan T, v T) {
+	select {
+	case ch <- v:
+	default:
+	}
+}
+
 // ---------------------------------------------------------------------------
 // The pion WHIP client: what OBS does, in process.
 
@@ -497,6 +521,7 @@ type whipClient struct {
 	sps      []byte
 	plis     atomic.Int32
 	nacks    atomic.Int32
+	rrs      atomic.Int32 // RTCP receiver reports from the gateway
 	sent     []*rtp.Packet
 	sentMu   sync.Mutex
 }
@@ -575,6 +600,8 @@ func newClientPC(t *testing.T, o clientOpts) (*whipClient, string) {
 				switch p := p.(type) {
 				case *rtcp.PictureLossIndication:
 					c.plis.Add(1)
+				case *rtcp.ReceiverReport:
+					c.rrs.Add(1)
 				case *rtcp.TransportLayerNack:
 					for _, pair := range p.Nacks {
 						c.nacks.Add(int32(len(pair.PacketList())))
