@@ -193,6 +193,10 @@ func sanitizeObject(obj map[string]any, known map[string]Kind, depth int, an *An
 			// case this exists to stop.
 			an.Dropped++
 			continue
+		case fieldCounted:
+			// Dropped, and already counted by sanitizeAny where it was
+			// rejected. One bad value is one anomaly.
+			continue
 		case fieldAbsent:
 			// An explicit null is the client saying "I do not have this", not
 			// a client bug — and the stats objects are FULL of legitimately
@@ -255,6 +259,9 @@ const (
 	fieldAbsent
 	// fieldBad: a non-null value of the wrong type. Dropped AND counted.
 	fieldBad
+	// fieldCounted: dropped, and already counted where it was rejected
+	// (sanitizeAny counts its own drops). Omitted, not counted again.
+	fieldCounted
 )
 
 func sanitizeTyped(v any, kind Kind, depth int, an *Anomalies) (any, fieldStatus) {
@@ -305,15 +312,15 @@ func sanitizeTyped(v any, kind Kind, depth int, an *Anomalies) (any, fieldStatus
 	default:
 		cleaned, ok := sanitizeAny(v, depth, an)
 		if !ok {
-			return nil, fieldBad
+			return nil, fieldCounted
 		}
 		return cleaned, fieldOK
 	}
 }
 
 // sanitizeAny walks a value of unconstrained type, enforcing only the
-// structural bounds. Returns false when the value must be dropped entirely
-// (already counted by the caller's path).
+// structural bounds. Returns false when the value must be dropped entirely;
+// the drop is counted here, so callers must not count it again.
 func sanitizeAny(v any, depth int, an *Anomalies) (any, bool) {
 	switch t := v.(type) {
 	case nil, bool:
