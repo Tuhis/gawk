@@ -673,8 +673,6 @@ func (c *whipClient) delete() resp {
 	return do(c.t, http.MethodDelete, c.base+c.location, c.key, "", "", nil)
 }
 
-func (c *whipClient) sessionID() string { return strings.TrimPrefix(c.location, "/whip/session/") }
-
 func jsonUnmarshal(s string, v any) error { return json.Unmarshal([]byte(s), v) }
 
 func sdpAnswer(s string) webrtc.SessionDescription {
