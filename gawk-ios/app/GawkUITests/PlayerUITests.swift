@@ -15,7 +15,9 @@ final class PlayerUITests: XCTestCase {
         // The controls stay up long enough to be worked without racing the
         // idle hide, except in the test of the idle hide itself.
         let idle = name.contains("HideAfterThreeSeconds") ? [] : ["-gawkControlIdle", "30"]
-        app = launchApp(extra: idle)
+        // The check after a copy, likewise: 1.5 s can pass between the tap
+        // and the query on a loaded simulator.
+        app = launchApp(extra: idle + ["-gawkCopiedFor", "30"])
     }
 
     /// Opens the stream and shows its controls.
@@ -59,9 +61,9 @@ final class PlayerUITests: XCTestCase {
         // view in the chrome without a content shape was framed as its text.
         XCTAssertGreaterThanOrEqual(pill.frame.height, 44, "the pill's hit area")
         pill.tap()
+        XCTAssertTrue(pill.images["checkmark"].waitForExistence(timeout: UIWait.step), "the check")
         XCTAssertTrue(pill.staticTexts[code].exists, "the code is still shown")
         XCTAssertFalse(app.staticTexts["Copied"].exists)
-        XCTAssertTrue(pill.images["checkmark"].exists, "the check")
         shot("player-copied", app)
     }
 

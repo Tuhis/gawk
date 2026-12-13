@@ -846,21 +846,30 @@ async fn a_burst_that_breaks_a_gop_on_datagrams_loses_no_frame_on_the_carrier() 
 }
 
 /// The hash of the certificate the relay at `relay_url` serves, read off
-/// an unverified dial — what `gawk-devcert` printed for it.
+/// an unverified dial — what `gawk-devcert` printed for it. Like the
+/// engine's dial, an unanswered attempt starts over on a fresh endpoint:
+/// one connection whose first answers were lost never recovers (R65 IO5),
+/// and a single 15 s attempt failed this way on the macOS runner.
 async fn served_hash(relay_url: &str) -> gawk_engine::transport::CertHash {
-    let config = wtransport::ClientConfig::builder()
-        .with_bind_default()
-        .with_no_cert_validation()
-        .build();
-    let client = wtransport::Endpoint::client(config).expect("client endpoint");
-    let options = wtransport::endpoint::ConnectOptions::builder(format!("{relay_url}/echo"))
-        .add_header("origin", gawk_engine::defaults::origin())
-        .build();
-    let conn = tokio::time::timeout(Duration::from_secs(15), client.connect(options))
-        .await
-        .expect("the dial answered")
-        .expect("insecure dial");
-    let chain = conn.peer_identity().expect("the relay's certificate");
+    use gawk_engine::transport::{DIAL_ATTEMPT_TIMEOUT, DIAL_TIMEOUT};
+    let deadline = tokio::time::Instant::now() + DIAL_TIMEOUT;
+    let conn = loop {
+        let config = wtransport::ClientConfig::builder()
+            .with_bind_default()
+            .with_no_cert_validation()
+            .build();
+        let client = wtransport::Endpoint::client(config).expect("client endpoint");
+        let options = wtransport::endpoint::ConnectOptions::builder(format!("{relay_url}/echo"))
+            .add_header("origin", gawk_engine::defaults::origin())
+            .build();
+        if let Ok(done) = tokio::time::timeout(DIAL_ATTEMPT_TIMEOUT, client.connect(options)).await
+        {
+            // The endpoint drives the connection: keep it alive with it.
+            break (client, done.expect("insecure dial"));
+        }
+        assert!(tokio::time::Instant::now() < deadline, "the dial answered");
+    };
+    let chain = conn.1.peer_identity().expect("the relay's certificate");
     *chain.as_slice()[0].hash().as_ref()
 }
 

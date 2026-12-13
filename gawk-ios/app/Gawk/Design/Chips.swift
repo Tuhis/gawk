@@ -82,7 +82,17 @@ struct ViewerCountChip: View {
 /// of the copy icon and the accent tint, for 1.5 s, with the copied text
 /// never replacing the code.
 struct CopyFeedback: Equatable {
-    static let duration: Duration = .milliseconds(1500)
+    /// 1.5 s; a debug build's UI tests may stretch it (`-gawkCopiedFor
+    /// <seconds>`) so a slow simulator can still see the check.
+    static let duration: Duration = {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-gawkCopiedFor"), i + 1 < args.count, let s = Double(args[i + 1]) {
+            return .seconds(s)
+        }
+        #endif
+        return .milliseconds(1500)
+    }()
 
     private(set) var copiedAt: ContinuousClock.Instant?
 
