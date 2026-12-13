@@ -18,7 +18,7 @@ func TestMint(t *testing.T) {
 			t.Errorf("expected ID length %d, got %d for %q", Length, len(id), id)
 		}
 		for _, r := range id {
-			if strings.IndexRune(Alphabet, r) == -1 {
+			if !strings.ContainsRune(Alphabet, r) {
 				t.Errorf("character %q not in Alphabet in ID %q", r, id)
 			}
 			seen[r] = true

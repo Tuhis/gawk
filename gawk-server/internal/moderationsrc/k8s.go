@@ -78,11 +78,11 @@ func restConfig() (*rest.Config, error) {
 func BanListerWatcher(client dynamic.Interface, namespace string) cache.ListerWatcher {
 	ri := client.Resource(moderation.GroupVersionResource).Namespace(namespace)
 	return &cache.ListWatch{
-		ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-			return ri.List(context.Background(), options)
+		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			return ri.List(ctx, options)
 		},
-		WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-			return ri.Watch(context.Background(), options)
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			return ri.Watch(ctx, options)
 		},
 	}
 }

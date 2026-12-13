@@ -168,11 +168,6 @@ type cameraEffects struct {
 	revs []CameraRevocation
 }
 
-func (fx *cameraEffects) add(o cameraEffects) {
-	fx.ends = append(fx.ends, o.ends...)
-	fx.revs = append(fx.revs, o.revs...)
-}
-
 // runCameraEffects runs fx outside r.mu.
 func (r *Registry) runCameraEffects(fx cameraEffects) {
 	if r.opts.OnCameraEnd != nil {

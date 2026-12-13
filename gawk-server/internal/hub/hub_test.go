@@ -120,11 +120,6 @@ func (f *fakeSender) setKfWriteErr(err error) {
 	f.kfWriteErr = err
 }
 
-func (f *fakeSender) getKfWriteErr() error {
-	_, err := f.getKfWriteFailure()
-	return err
-}
-
 // getKfWriteFailure is the failing Write's (n, err): kfWriteN bytes moved
 // before kfWriteErr, so a test can tell a wedge (n == 0) from a slow peer.
 func (f *fakeSender) getKfWriteFailure() (int, error) {
