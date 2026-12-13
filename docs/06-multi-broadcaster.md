@@ -455,7 +455,14 @@ revision the local slot and the cluster lease agree. Mechanics:
   `ErrPublisherActive` now defers the decision to after `Upgrade`, so a
   malformed request (not a real WebTransport client) dies at the upgrade
   without deposing a healthy publisher. On the takeover path the cluster
-  Lease force-take is likewise deferred to after the upgrade.
+  Lease force-take is likewise deferred to after the upgrade — and runs
+  **before** `TakeOverPublish` (2026-12-13): a refused claim (409 PoP
+  reservation, 403 camera, 503 anything else) closes the new session and
+  leaves the incumbent publishing. Until then the incumbent was deposed
+  first, so a refused claim left the broadcast with no publisher, and a
+  resume token could cut a PoP's uplink leg the lease cache had not yet
+  marked. A takeover that then finds no hub deletes the Lease it just
+  claimed, since a Lease's lifetime follows its hub's.
 - The transport binds each publisher session to its `Publisher` via
   `BindConn` after the upgrade; a `false` return means a takeover won the
   race between claim and bind, and the session ends itself with 4004.
@@ -473,6 +480,8 @@ always the intent.
 | Claim→bind race detected (`BindConn` reports deposed) | `hub`: `TestBindConnAfterTakeOverReportsDeposed` |
 | End-to-end: token-bearing reclaim over a live session succeeds, first session sees remote 4004, subscriber attached before the takeover receives the new session's frames; tokenless claim stays 403 | `transport`: `TestReclaimSupersedesActivePublisher`; `engine`: `TestReclaimSupersedesAgainstRealRelay` |
 | A reclaim that fails its upgrade deposes nothing (incumbent stays active, no grace timer) | `transport`: `TestPublishActiveReclaimUpgradeFailureLeavesIncumbent` |
+| A takeover whose Lease claim is refused (503, 409, 403) deposes nothing: the new session is closed with that code, the incumbent stays open and active | `transport`: `TestTakeoverLeaseRefusalKeepsTheIncumbent` |
+| A takeover that finds the hub gone after claiming the Lease deletes that Lease | `transport`: `TestTakeoverOfAVanishedHubDeletesTheClaimedLease` |
 | Constant parity Go ↔ TS | `wire.test.ts` constants test |
 
 ## Revision (2026-09-06): a connected but silent publisher is stalled — away, and only by opt-in ended

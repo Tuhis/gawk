@@ -984,7 +984,7 @@ func (s *Server) claimPublish(w http.ResponseWriter, r *http.Request, src reques
 
 	if pub == nil {
 		// Another session holds the slot: depose it now that this session
-		// is real.
+		// is real, and once the origin Lease is its own.
 		if id, pub, ok = s.takeOverClaim(r, src, sess, normID); !ok {
 			return publishSlot{}, false
 		}
@@ -1082,7 +1082,8 @@ func (s *Server) reserveClaim(w http.ResponseWriter, r *http.Request, src reques
 	// Cluster mode: the verified token force-takes the origin Lease, even
 	// from a live holder (re-home; the old origin demotes). The hub claim
 	// is released on failure so no zombie slot survives a lost race. On
-	// the takeover path (pub == nil) this is deferred to takeOverClaim.
+	// the takeover path (pub == nil) this is deferred to takeOverClaim,
+	// after the upgrade and before the incumbent is deposed.
 	if coord := s.clusterCoord(); pub != nil && coord != nil {
 		if _, err := coord.Claim(r.Context(), id, true); err != nil {
 			pub.Close()
@@ -1114,11 +1115,23 @@ func (s *Server) reserveClaim(w http.ResponseWriter, r *http.Request, src reques
 }
 
 // takeOverClaim deposes the session holding normID's slot, for an upgraded
-// claim whose token reserveClaim verified, and in cluster mode force-takes
-// the origin Lease. ok false means sess was closed and nothing is held.
+// claim whose token reserveClaim verified. In cluster mode the origin Lease
+// is force-taken first: a refused claim closes sess and leaves the incumbent
+// publishing, never a broadcast whose publisher was deposed for nothing. ok
+// false means sess was closed and nothing is held.
 func (s *Server) takeOverClaim(r *http.Request, src requestSource, sess *webtransport.Session, normID string) (string, *hub.Publisher, bool) {
+	coord := s.clusterCoord()
+	if coord != nil && !s.claimTakeoverLease(r, src, sess, coord, normID) {
+		return "", nil, false
+	}
 	id, pub, err := s.registry.TakeOverPublish(normID)
 	if err != nil {
+		if coord != nil {
+			// The Lease just claimed is for a hub that is gone, and a
+			// Lease's lifetime follows its hub's: end it here, or nothing
+			// will.
+			s.deleteTakeoverLease(r, coord, normID)
+		}
 		// "Not found" is usually a GC since the claim attempt, but a ban in
 		// this window also removes the hub, and must not be reported as an
 		// ended broadcast. This only picks the truthful report; the re-check
@@ -1138,30 +1151,61 @@ func (s *Server) takeOverClaim(r *http.Request, src requestSource, sess *webtran
 		closeWithNotice(sess, wire.CloseCodeBroadcastEnded, "broadcast ended")
 		return "", nil, false
 	}
-	if coord := s.clusterCoord(); coord != nil {
-		if _, cerr := coord.Claim(r.Context(), id, true); cerr != nil {
-			pub.Close()
-			if isReserved(cerr) {
-				s.metrics.Connection("publish", metrics.OutcomeConflict)
-				s.log.Warn("publish takeover refused: broadcast is reserved for a PoP",
-					"broadcast_key", s.broadcastKey(id), "remote", src.remote)
-				sess.CloseWithError(webtransport.SessionErrorCode(http.StatusConflict), "broadcast is reserved for a PoP relay")
-				return "", nil, false
-			}
-			if errors.Is(cerr, cluster.ErrCamera) {
-				s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
-				s.log.Warn("publish takeover refused: a camera is not resumable",
-					"broadcast_key", s.broadcastKey(id), "remote", src.remote)
-				sess.CloseWithError(webtransport.SessionErrorCode(http.StatusForbidden), "a camera is not resumable")
-				return "", nil, false
-			}
-			s.metrics.Connection("publish", metrics.OutcomeError)
-			s.log.Warn("origin lease claim failed", "id", id, "err", cerr)
-			sess.CloseWithError(webtransport.SessionErrorCode(http.StatusServiceUnavailable), "failed to claim origin lease")
-			return "", nil, false
-		}
-	}
 	return id, pub, true
+}
+
+// claimTakeoverLease force-takes normID's origin Lease for a takeover,
+// before the incumbent is deposed. False means sess was closed: 409 for a
+// PoP's reservation, 403 for a camera, 503 for any other failure.
+func (s *Server) claimTakeoverLease(r *http.Request, src requestSource, sess *webtransport.Session, coord ClusterCoordinator, normID string) bool {
+	_, cerr := coord.Claim(r.Context(), normID, true)
+	if cerr == nil {
+		return true
+	}
+	if isReserved(cerr) {
+		s.metrics.Connection("publish", metrics.OutcomeConflict)
+		s.log.Warn("publish takeover refused: broadcast is reserved for a PoP",
+			"broadcast_key", s.broadcastKey(normID), "remote", src.remote)
+		sess.CloseWithError(webtransport.SessionErrorCode(http.StatusConflict), "broadcast is reserved for a PoP relay")
+		return false
+	}
+	if errors.Is(cerr, cluster.ErrCamera) {
+		s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
+		s.log.Warn("publish takeover refused: a camera is not resumable",
+			"broadcast_key", s.broadcastKey(normID), "remote", src.remote)
+		sess.CloseWithError(webtransport.SessionErrorCode(http.StatusForbidden), "a camera is not resumable")
+		return false
+	}
+	s.metrics.Connection("publish", metrics.OutcomeError)
+	s.log.Warn("origin lease claim failed", "id", normID, "err", cerr)
+	sess.CloseWithError(webtransport.SessionErrorCode(http.StatusServiceUnavailable), "failed to claim origin lease")
+	return false
+}
+
+// leaseDeleter is *cluster.Coordinator's Delete: it ends a broadcast's
+// Lease if this pod holds it (CAS-fenced, so a racing claim wins).
+type leaseDeleter interface {
+	Delete(ctx context.Context, broadcastID string) error
+}
+
+// The production coordinator must stay a leaseDeleter, or a failed
+// takeover's Lease would silently outlive its hub.
+var _ leaseDeleter = (*cluster.Coordinator)(nil)
+
+// deleteTakeoverLease ends the Lease claimTakeoverLease took for a hub that
+// has since gone, as the hub's own expiry would have (OnBroadcastExpired).
+// Detached from the request: a client that hangs up must not leak it.
+func (s *Server) deleteTakeoverLease(r *http.Request, coord ClusterCoordinator, normID string) {
+	del, ok := coord.(leaseDeleter)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	if err := del.Delete(ctx, normID); err != nil {
+		s.log.Warn("lease delete failed after a failed takeover",
+			"broadcast_key", s.broadcastKey(normID), "err", err)
+	}
 }
 
 // mintPublish is the mint path, CONNECT /publish: it upgrades first, then
