@@ -319,8 +319,8 @@ func sanitizeTyped(v any, kind Kind, depth int, an *Anomalies) (any, fieldStatus
 }
 
 // sanitizeAny walks a value of unconstrained type, enforcing only the
-// structural bounds. Returns false when the value must be dropped entirely
-// (already counted by the caller's path).
+// structural bounds. Returns false when the value must be dropped entirely;
+// the drop is counted here, so callers must not count it again.
 func sanitizeAny(v any, depth int, an *Anomalies) (any, bool) {
 	switch t := v.(type) {
 	case nil, bool:
