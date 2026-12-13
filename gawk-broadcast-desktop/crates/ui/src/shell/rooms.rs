@@ -11,8 +11,6 @@ pub(super) struct LeftRoom {
     creator: String,
 }
 
-/// Sends the current nickname to the running session unless it is the one
-/// already sent. Called when a name is committed.
 /// The saved name everywhere it shows: the config, and the field
 /// `read_settings` reads back at Start (docs/68 §8), with its avatar. A
 /// name ends the name step's skip (docs/73 D9).
@@ -51,6 +49,8 @@ pub(super) fn commit_nickname(ui: &MainWindow, sh: &mut Shell, raw: &str) {
     flush_nickname(sh);
 }
 
+/// Sends the current nickname to the running session unless it is the one
+/// already sent. Called when a name is committed.
 pub(super) fn flush_nickname(sh: &mut Shell) {
     let nick = sh.cfg.nickname.clone();
     if nick == sh.nick_sent {
