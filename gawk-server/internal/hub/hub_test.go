@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -964,6 +965,10 @@ func TestBadDatagramsDroppedAndCounted(t *testing.T) {
 }
 
 func TestSlowSubscriberDropsHealthyPeerUnaffected(t *testing.T) {
+	synctest.Test(t, testSlowSubscriberDropsHealthyPeerUnaffected)
+}
+
+func testSlowSubscriberDropsHealthyPeerUnaffected(t *testing.T) {
 	const queueDepth = 8
 	const n = 100
 
@@ -980,18 +985,14 @@ func TestSlowSubscriberDropsHealthyPeerUnaffected(t *testing.T) {
 		d := chunkDgram(t, false, uint32(i), 0, 1, fmt.Sprintf("f%03d", i))
 		sent = append(sent, d)
 		p.HandleDatagram(d)
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			healthy.mu.Lock()
-			caughtUp := len(healthy.got) == i+1
-			healthy.mu.Unlock()
-			if caughtUp {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("healthy subscriber stuck at datagram %d", i)
-			}
-			time.Sleep(time.Millisecond)
+		// Every drain is idle (the healthy one caught up, the blocked one
+		// parked in SendDatagram) before the next datagram goes out.
+		synctest.Wait()
+		healthy.mu.Lock()
+		caughtUp := len(healthy.got) == i+1
+		healthy.mu.Unlock()
+		if !caughtUp {
+			t.Fatalf("healthy subscriber stuck at datagram %d", i)
 		}
 	}
 
@@ -1026,6 +1027,10 @@ func TestSixteenthSubscriberRejectedAtDefaultCap(t *testing.T) {
 }
 
 func TestFifteenSubscribersOneBlocked(t *testing.T) {
+	synctest.Test(t, testFifteenSubscribersOneBlocked)
+}
+
+func testFifteenSubscribersOneBlocked(t *testing.T) {
 	duration := 5 * time.Second
 	if testing.Short() {
 		duration = 300 * time.Millisecond
@@ -1070,17 +1075,14 @@ func TestFifteenSubscribersOneBlocked(t *testing.T) {
 			want = append(want, d)
 			p.HandleDatagram(d)
 		}
-		time.Sleep(16 * time.Millisecond)
+		time.Sleep(16 * time.Millisecond) // virtual: one 60 fps frame interval
 	}
 
-	catchup := time.Now().Add(5 * time.Second)
+	synctest.Wait()
 	for i, f := range healthy {
-		for len(f.received()) < len(want) {
-			if time.Now().After(catchup) {
-				t.Fatalf("healthy subscriber %d received %d of %d datagrams",
-					i, len(f.received()), len(want))
-			}
-			time.Sleep(time.Millisecond)
+		if len(f.received()) < len(want) {
+			t.Fatalf("healthy subscriber %d received %d of %d datagrams",
+				i, len(f.received()), len(want))
 		}
 	}
 
@@ -1168,10 +1170,10 @@ func TestConcurrentPublishSubscribeChurn(t *testing.T) {
 		}
 	}()
 
+	// The publisher runs for exactly as long as the subscribe/close churn.
+	var churn sync.WaitGroup
 	for range 3 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		churn.Go(func() {
 			for range 50 {
 				s, err := r.Subscribe(id, &fakeSender{})
 				if err != nil {
@@ -1179,10 +1181,10 @@ func TestConcurrentPublishSubscribeChurn(t *testing.T) {
 				}
 				s.Close()
 			}
-		}()
+		})
 	}
 
-	time.Sleep(100 * time.Millisecond)
+	churn.Wait()
 	close(stop)
 	wg.Wait()
 	p.Close()
@@ -1240,7 +1242,9 @@ func TestBroadcastIsolation(t *testing.T) {
 	}
 }
 
-func TestGraceLifecycle(t *testing.T) {
+func TestGraceLifecycle(t *testing.T) { synctest.Test(t, testGraceLifecycle) }
+
+func testGraceLifecycle(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 50 * time.Millisecond})
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -1283,7 +1287,9 @@ func TestGraceLifecycle(t *testing.T) {
 	}
 }
 
-func TestGraceReclaim(t *testing.T) {
+func TestGraceReclaim(t *testing.T) { synctest.Test(t, testGraceReclaim) }
+
+func testGraceReclaim(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 100 * time.Millisecond})
 	id, p1, err := r.StartPublish("")
 	if err != nil {
@@ -1346,6 +1352,10 @@ func (f *fakePublisherConn) getCloseInfo() (uint32, bool) {
 // the broadcaster streamed on under a fresh ID. TakeOverPublish must depose
 // the incumbent instead: newest publisher wins.
 func TestTakeOverSupersedesActivePublisher(t *testing.T) {
+	synctest.Test(t, testTakeOverSupersedesActivePublisher)
+}
+
+func testTakeOverSupersedesActivePublisher(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 50 * time.Millisecond})
 	id, p1, err := r.StartPublish("")
 	if err != nil {
@@ -1417,6 +1427,10 @@ func TestTakeOverSupersedesActivePublisher(t *testing.T) {
 // TakeOverPublish on a broadcast whose publisher already closed behaves like
 // a plain reclaim: it claims the slot and cancels the pending grace timer.
 func TestTakeOverOnInactiveBehavesLikeReclaim(t *testing.T) {
+	synctest.Test(t, testTakeOverOnInactiveBehavesLikeReclaim)
+}
+
+func testTakeOverOnInactiveBehavesLikeReclaim(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 50 * time.Millisecond})
 	id, p1, err := r.StartPublish("")
 	if err != nil {
@@ -1632,6 +1646,10 @@ func TestOversizedDatagramDroppedAndCounted(t *testing.T) {
 // into the hub, so those drops vanished from the totals. The fold must
 // happen only once drain has finished.
 func TestBandwidthDropsSurviveSubscriberClose(t *testing.T) {
+	synctest.Test(t, testBandwidthDropsSurviveSubscriberClose)
+}
+
+func testBandwidthDropsSurviveSubscriberClose(t *testing.T) {
 	const backlog = 5
 	payload := strings.Repeat("x", 1000)
 	r := NewRegistry(discardLog, Options{MaxBandwidthBytes: 1100})
@@ -1656,12 +1674,11 @@ func TestBandwidthDropsSurviveSubscriberClose(t *testing.T) {
 	closed := make(chan struct{})
 	go func() { s.Close(); close(closed) }()
 	// Wait until Close has marked the subscriber closed (and closed the
-	// queue), then release drain to bandwidth-drop the backlog.
-	for {
-		if s.closed.Load() {
-			break
-		}
-		time.Sleep(time.Millisecond)
+	// queue) and is waiting on the drain, then release drain to
+	// bandwidth-drop the backlog.
+	synctest.Wait()
+	if !s.closed.Load() {
+		t.Fatal("Close did not mark the subscriber closed")
 	}
 	close(f.block)
 	<-closed
@@ -1680,7 +1697,9 @@ func TestBandwidthDropsSurviveSubscriberClose(t *testing.T) {
 // garbage collected recorded bandwidth drops onto the orphaned hub struct —
 // after handleGraceExpiry had already folded the hub's counters into the
 // registry totals — losing them. Late drops must fall back to the totals.
-func TestBandwidthDropsSurviveHubGC(t *testing.T) {
+func TestBandwidthDropsSurviveHubGC(t *testing.T) { synctest.Test(t, testBandwidthDropsSurviveHubGC) }
+
+func testBandwidthDropsSurviveHubGC(t *testing.T) {
 	const backlog = 5
 	payload := strings.Repeat("x", 1000)
 	r := NewRegistry(discardLog, Options{MaxBandwidthBytes: 1100, BroadcastGrace: 30 * time.Millisecond})
@@ -1700,27 +1719,21 @@ func TestBandwidthDropsSurviveHubGC(t *testing.T) {
 	}
 	p.Close() // grace timer starts; drain is parked in SendDatagram
 
-	deadline := time.Now().Add(5 * time.Second)
-	for r.Stats().Totals.Broadcasts != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("broadcast was not garbage collected")
-		}
-		time.Sleep(time.Millisecond)
+	time.Sleep(50 * time.Millisecond) // virtual: past the 30ms grace
+	synctest.Wait()
+	if n := r.Stats().Totals.Broadcasts; n != 0 {
+		t.Fatalf("broadcast was not garbage collected (%d left)", n)
 	}
 
 	close(f.block) // drain now bandwidth-drops the backlog on the GC'd hub
 	s.Close()      // idempotent; waits for drain teardown
+	// But not for the fold: the GC's own s.Close, the first caller, folds the
+	// drops into the totals after the drain ends, while this second Close
+	// returns as soon as the drain is done. Wait for the GC goroutine too.
+	synctest.Wait()
 
-	deadline = time.Now().Add(5 * time.Second)
-	for {
-		st := r.Stats().Totals
-		if st.BandwidthDroppedDatagrams == backlog && st.DatagramsDropped == backlog {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Totals = %+v, want %d bandwidth drops and %d dropped datagrams surviving GC", st, backlog, backlog)
-		}
-		time.Sleep(time.Millisecond)
+	if st := r.Stats().Totals; st.BandwidthDroppedDatagrams != backlog || st.DatagramsDropped != backlog {
+		t.Fatalf("Totals = %+v, want %d bandwidth drops and %d dropped datagrams surviving GC", st, backlog, backlog)
 	}
 }
 
@@ -1757,6 +1770,10 @@ func TestBandwidthLimiting(t *testing.T) {
 // caches the latest, primes late joiners with it, and invalidates the cache on
 // a new publisher session — the same lifecycle as the cached keyframe.
 func TestClockMappingRelayedCachedAndPrimed(t *testing.T) {
+	synctest.Test(t, testClockMappingRelayedCachedAndPrimed)
+}
+
+func testClockMappingRelayedCachedAndPrimed(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -1826,13 +1843,17 @@ func TestClockMappingRelayedCachedAndPrimed(t *testing.T) {
 		t.Fatalf("Subscribe s4: %v", err)
 	}
 	defer sub4.Close()
-	time.Sleep(50 * time.Millisecond) // priming is immediate; give the drain a beat
+	synctest.Wait() // priming is immediate: whatever it sent has landed
 	if n := countMappings(s4); n != 0 {
 		t.Errorf("post-restart joiner received %d clock mappings, want 0 (cache invalidated)", n)
 	}
 }
 
 func TestClockMappingMalformedDropped(t *testing.T) {
+	synctest.Test(t, testClockMappingMalformedDropped)
+}
+
+func testClockMappingMalformedDropped(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -1851,7 +1872,7 @@ func TestClockMappingMalformedDropped(t *testing.T) {
 	if got := r.Stats().Totals.BadDatagrams; got != 1 {
 		t.Errorf("BadDatagrams = %d, want 1", got)
 	}
-	time.Sleep(20 * time.Millisecond)
+	synctest.Wait()
 	if len(s.received()) != 0 {
 		t.Errorf("malformed mapping was fanned out: %d datagrams", len(s.received()))
 	}

@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -141,35 +142,16 @@ func newUplinkSide(t *testing.T) *uplinkSide {
 	return u
 }
 
-// settle waits until every subscriber's queue is empty and the reliable
-// viewer's carrier bytes have stopped moving: delivery is asynchronous, and
-// closing a subscriber cancels whatever its drain has not written yet.
+// settle waits until every subscriber's drain is idle (it runs in a synctest
+// bubble): delivery is asynchronous, and closing a subscriber cancels
+// whatever its drain has not written yet. No virtual time passes, so the two
+// sides' DVR drains, paced off the same clock, stand at the same point.
 func (u *uplinkSide) settle(t *testing.T) {
 	t.Helper()
-	carrierBytesNow := func() int {
-		n := 0
-		for _, st := range u.reliable.carrierStreams() {
-			n += len(st.bytes())
-		}
-		return n
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	last, stable := -1, 0
-	for stable < 3 {
-		if time.Now().After(deadline) {
-			t.Fatal("subscribers never settled")
-		}
-		time.Sleep(5 * time.Millisecond)
-		idle := true
-		for _, d := range uplinkStats(t, u.r, u.id).SubscriberDetails {
-			if d.QueueDepth != 0 {
-				idle = false
-			}
-		}
-		if n := carrierBytesNow(); idle && n == last {
-			stable++
-		} else {
-			last, stable = n, 0
+	synctest.Wait()
+	for _, d := range uplinkStats(t, u.r, u.id).SubscriberDetails {
+		if d.QueueDepth != 0 {
+			t.Fatalf("a subscriber's queue holds %d after its drain went idle", d.QueueDepth)
 		}
 	}
 }
@@ -210,6 +192,10 @@ func comparableStats(s Stats) Stats {
 // fan-out to datagram, R19-carrier and DVR subscribers, the same accounting,
 // the same ring (docs/75 RU1, property over random frames).
 func TestUplinkCarrierRecordsIngestExactlyAsDatagrams(t *testing.T) {
+	synctest.Test(t, testUplinkCarrierRecordsIngestExactlyAsDatagrams)
+}
+
+func testUplinkCarrierRecordsIngestExactlyAsDatagrams(t *testing.T) {
 	for seed := uint64(1); seed <= 40; seed++ {
 		rng := rand.New(rand.NewPCG(seed, 0x75))
 		gops := randomUplink(t, rng)
@@ -224,6 +210,7 @@ func TestUplinkCarrierRecordsIngestExactlyAsDatagrams(t *testing.T) {
 				// carrier rotates on it: let it land on both sides first, so
 				// the two relays see the same interleaving.
 				keyframes++
+				synctest.Wait()
 				for _, side := range []*uplinkSide{viaDgram, viaCarrier} {
 					waitKeyframes(t, side.datagram, keyframes)
 					waitKeyframes(t, side.reliable, keyframes)

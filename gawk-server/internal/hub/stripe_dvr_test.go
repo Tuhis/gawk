@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -117,8 +118,9 @@ func subscribeStripe(t *testing.T, r *Registry, id string, n, bufferMs int) (*Su
 func TestStripedDVRPartitionIsExactCover(t *testing.T) {
 	const gops, deltas = 600, 3
 	for n := 2; n <= wire.MaxStripeLegs; n++ {
-		t.Run(fmt.Sprintf("N=%d", n), func(t *testing.T) {
+		t.Run(fmt.Sprintf("N=%d", n), inBubble(func(t *testing.T) {
 			r := NewRegistry(discardLog, stripedDVROpts())
+			endAllAtCleanup(t, r)
 			id, p, err := r.StartPublish("")
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
@@ -144,7 +146,7 @@ func TestStripedDVRPartitionIsExactCover(t *testing.T) {
 				}
 				return total >= gops+1
 			}, "every GOP to be served")
-			time.Sleep(20 * time.Millisecond) // let the last records land
+			synctest.Wait() // let the last records land
 
 			servedBy := make(map[uint32]int)
 			for j, c := range conns {
@@ -191,7 +193,7 @@ func TestStripedDVRPartitionIsExactCover(t *testing.T) {
 					t.Errorf("a connection resynced on a ring that held everything")
 				}
 			}
-		})
+		}))
 	}
 }
 
@@ -199,7 +201,12 @@ func TestStripedDVRPartitionIsExactCover(t *testing.T) {
 // StripeState refresh stops, the primary serves every GOP again. No GOP may
 // go unserved across the expiry; duplicates are the accepted cost.
 func TestStripedDVRExpirySendsPrimaryBackToEveryGOP(t *testing.T) {
+	synctest.Test(t, testStripedDVRExpirySendsPrimaryBackToEveryGOP)
+}
+
+func testStripedDVRExpirySendsPrimaryBackToEveryGOP(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -272,8 +279,13 @@ func TestStripedDVRExpirySendsPrimaryBackToEveryGOP(t *testing.T) {
 // viewer's buffer resyncs on its own; the primary and the other leg keep
 // their cursors and serve every GOP of their residues.
 func TestStripedDVRLegFallsBehindAlone(t *testing.T) {
+	synctest.Test(t, testStripedDVRLegFallsBehindAlone)
+}
+
+func testStripedDVRLegFallsBehindAlone(t *testing.T) {
 	const n, bufferMs = 3, MinDVRBufferMs
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -542,7 +554,12 @@ func TestStripedDVRStatsAndReap(t *testing.T) {
 // seconds before the GOP its new legs start at. The GOPs in between are no
 // leg's: the primary must serve them in full rather than skip by residue.
 func TestStripedDVRPrimaryEngagingBehindServesItsBacklog(t *testing.T) {
+	synctest.Test(t, testStripedDVRPrimaryEngagingBehindServesItsBacklog)
+}
+
+func testStripedDVRPrimaryEngagingBehindServesItsBacklog(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -609,9 +626,14 @@ func waitUntilCond(timeout time.Duration, cond func() bool) bool {
 // no GOP for longer than DVRProgressTimeout has had nothing to send, which
 // is idleness, not unreachability. It must not be evicted.
 func TestStripedDVRSkippingIsNotStalling(t *testing.T) {
+	synctest.Test(t, testStripedDVRSkippingIsNotStalling)
+}
+
+func testStripedDVRSkippingIsNotStalling(t *testing.T) {
 	opts := stripedDVROpts()
 	opts.DVRProgressTimeout = 300 * time.Millisecond
 	r := NewRegistry(discardLog, opts)
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -643,9 +665,14 @@ func TestStripedDVRSkippingIsNotStalling(t *testing.T) {
 // half the time. Skipping those must not count as progress, or the dead
 // leg dodges DVRProgressTimeout forever.
 func TestStripedDVRDeadLegIsStillEvicted(t *testing.T) {
+	synctest.Test(t, testStripedDVRDeadLegIsStillEvicted)
+}
+
+func testStripedDVRDeadLegIsStillEvicted(t *testing.T) {
 	opts := stripedDVROpts()
 	opts.DVRProgressTimeout = 3 * time.Second
 	r := NewRegistry(discardLog, opts)
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -674,7 +701,12 @@ func TestStripedDVRDeadLegIsStillEvicted(t *testing.T) {
 // old leg closes — while its primary is behind. The GOPs between the
 // primary's cursor and the new legs' start must still be served.
 func TestStripedDVRWideningBehindLeavesNoHole(t *testing.T) {
+	synctest.Test(t, testStripedDVRWideningBehindLeavesNoHole)
+}
+
+func testStripedDVRWideningBehindLeavesNoHole(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -746,7 +778,12 @@ func TestStripedDVRWideningBehindLeavesNoHole(t *testing.T) {
 // the old period's start (review R87 SG1, round 1). A refresh of the same
 // width keeps the start; a new width or an expiry starts a new period.
 func TestDVRStripeStateIsPublishedWhole(t *testing.T) {
+	synctest.Test(t, testDVRStripeStateIsPublishedWhole)
+}
+
+func testDVRStripeStateIsPublishedWhole(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, _, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -802,8 +839,11 @@ func TestDVRStripeStateIsPublishedWhole(t *testing.T) {
 // and new-N legs together. Each keeps serving its own residue (duplicates,
 // no holes), the counters see every leg and one striped primary, and the
 // primary's close still reaps all of them.
-func TestStripedDVROverlappingWidths(t *testing.T) {
+func TestStripedDVROverlappingWidths(t *testing.T) { synctest.Test(t, testStripedDVROverlappingWidths) }
+
+func testStripedDVROverlappingWidths(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -974,7 +1014,12 @@ func TestStripedDVRLegDrainIsIdempotent(t *testing.T) {
 // TestStripedDVRDrainIgnoredElsewhere: an unstriped StripeState keeps its
 // existing meaning on a primary, and is ignored on a live-mode leg.
 func TestStripedDVRDrainIgnoredElsewhere(t *testing.T) {
+	synctest.Test(t, testStripedDVRDrainIgnoredElsewhere)
+}
+
+func testStripedDVRDrainIgnoredElsewhere(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -1002,7 +1047,7 @@ func TestStripedDVRDrainIgnoredElsewhere(t *testing.T) {
 		ingestStripeGOP(t, p, k, 1)
 	}
 	waitFor(t, 5*time.Second, func() bool { return len(pconn.receivedKeyframes()) == 6 }, "the unstriped primary to serve every GOP")
-	time.Sleep(50 * time.Millisecond)
+	synctest.Wait()
 	for name, c := range map[string]*fakeSender{"primary": pconn, "live leg": liveConn} {
 		if _, closed := c.getCloseInfo(); closed {
 			t.Errorf("the %s was closed by an unstriped StripeState", name)
@@ -1015,7 +1060,12 @@ func TestStripedDVRDrainIgnoredElsewhere(t *testing.T) {
 // does not resync: the backlog it abandons was a superseded leg's, not frame
 // loss of the viewer, so it must not count in dvrResyncs.
 func TestStripedDVRLegDrainFallingBehind(t *testing.T) {
+	synctest.Test(t, testStripedDVRLegDrainFallingBehind)
+}
+
+func testStripedDVRLegDrainFallingBehind(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -1169,9 +1219,14 @@ func TestStripeDrainLingerDefault(t *testing.T) {
 // subscriber's /statusz key and the lag at the moment of the resync, which
 // is not the stale published one when the cursor fell off the tail.
 func TestDVRResyncLogNamesTheSubscriber(t *testing.T) {
+	synctest.Test(t, testDVRResyncLogNamesTheSubscriber)
+}
+
+func testDVRResyncLogNamesTheSubscriber(t *testing.T) {
 	var buf syncBuffer
 	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	r := NewRegistry(log, Options{DVR: DVROptions{Window: 30 * time.Second, MaxBytes: 512}})
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)

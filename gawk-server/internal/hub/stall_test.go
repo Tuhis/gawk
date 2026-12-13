@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -35,7 +36,9 @@ func stallRegistry(stall, grace time.Duration, opt ...func(*Options)) *Registry 
 	return NewRegistry(discardLog, o)
 }
 
-func TestStalledPublisherIsNotLive(t *testing.T) {
+func TestStalledPublisherIsNotLive(t *testing.T) { synctest.Test(t, testStalledPublisherIsNotLive) }
+
+func testStalledPublisherIsNotLive(t *testing.T) {
 	r := stallRegistry(30*time.Millisecond, time.Hour)
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -82,6 +85,10 @@ func TestStalledPublisherIsNotLive(t *testing.T) {
 // else. TimeSync never reaches the hub (the transport answers it inline), so
 // the transport stamps it through NoteSeen.
 func TestAnyPublisherDatagramCountsAsSeen(t *testing.T) {
+	synctest.Test(t, testAnyPublisherDatagramCountsAsSeen)
+}
+
+func testAnyPublisherDatagramCountsAsSeen(t *testing.T) {
 	r := stallRegistry(30*time.Millisecond, time.Hour)
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -128,6 +135,10 @@ func TestAnyPublisherDatagramCountsAsSeen(t *testing.T) {
 }
 
 func TestStallSweepEndsTheBroadcastAfterGraceWhenOptedIn(t *testing.T) {
+	synctest.Test(t, testStallSweepEndsTheBroadcastAfterGraceWhenOptedIn)
+}
+
+func testStallSweepEndsTheBroadcastAfterGraceWhenOptedIn(t *testing.T) {
 	r := stallRegistry(20*time.Millisecond, 60*time.Millisecond, func(o *Options) { o.PublisherStallEnds = true })
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -175,6 +186,10 @@ func TestStallSweepEndsTheBroadcastAfterGraceWhenOptedIn(t *testing.T) {
 // grace the broadcast is still held — away, not ended — and the slot stays
 // taken; the operator sees it on /statusz and has /internal/admin.
 func TestStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
+	synctest.Test(t, testStallPastTheGraceWithoutTheKnobStaysAwayAndHeld)
+}
+
+func testStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
 	r := stallRegistry(20*time.Millisecond, 40*time.Millisecond, func(o *Options) { o.MaxBroadcasts = 1 })
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -186,9 +201,12 @@ func TestStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
 		t.Fatal("BindConn = false on a fresh publisher")
 	}
 	f := &fakeSender{}
-	if _, err := r.Subscribe(id, f); err != nil {
+	sub, err := r.Subscribe(id, f)
+	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
+	// The bubble must end with no goroutine left: stop the drain.
+	defer sub.Close()
 	time.Sleep(70 * time.Millisecond) // well past stall + grace
 	r.SweepStalledPublishers(time.Now())
 	if _, closed := f.getCloseInfo(); closed {
@@ -210,6 +228,10 @@ func TestStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
 // on the onset and on recovery, outside the lock, once per transition — so
 // the origin can stamp its lease and other pods' rooms show the tile away.
 func TestStallSweepReportsTransitionsOnce(t *testing.T) {
+	synctest.Test(t, testStallSweepReportsTransitionsOnce)
+}
+
+func testStallSweepReportsTransitionsOnce(t *testing.T) {
 	var mu sync.Mutex
 	var calls []bool
 	r := stallRegistry(20*time.Millisecond, time.Hour, func(o *Options) {
@@ -247,7 +269,9 @@ func TestStallSweepReportsTransitionsOnce(t *testing.T) {
 	}
 }
 
-func TestStallDisabledByZeroTimeout(t *testing.T) {
+func TestStallDisabledByZeroTimeout(t *testing.T) { synctest.Test(t, testStallDisabledByZeroTimeout) }
+
+func testStallDisabledByZeroTimeout(t *testing.T) {
 	r := stallRegistry(0, 30*time.Millisecond, func(o *Options) { o.PublisherStallEnds = true })
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -261,7 +285,9 @@ func TestStallDisabledByZeroTimeout(t *testing.T) {
 	}
 }
 
-func TestEdgeHubNeverStalls(t *testing.T) {
+func TestEdgeHubNeverStalls(t *testing.T) { synctest.Test(t, testEdgeHubNeverStalls) }
+
+func testEdgeHubNeverStalls(t *testing.T) {
 	r := stallRegistry(10*time.Millisecond, time.Hour)
 	id, p, err := r.EdgePublish("ABCDEF")
 	if err != nil {
