@@ -361,9 +361,16 @@ func New(cfg config.Config, r *hub.Registry, getCert func(*tls.ClientHelloInfo) 
 		publishers: make(map[string]*publisherSession),
 		drainSleep: time.Sleep,
 	}
+	s.wt = newWebTransportServer(cfg, getCert, s.routes(r))
+	s.wt.CheckOrigin = s.originCheck()
+	return s
+}
 
-	streamWindow, connWindow := uplinkReceiveWindows(cfg.UplinkMaxBitrateBytes)
-
+// routes builds the relay's public mux. Optional features register their
+// routes only when on, so a relay without one answers 404 from the mux, not
+// from a handler of ours.
+func (s *Server) routes(r *hub.Registry) *http.ServeMux {
+	cfg, log := s.cfg, s.log
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("ok"))
@@ -420,8 +427,14 @@ func New(cfg config.Config, r *hub.Registry, getCert func(*tls.ClientHelloInfo) 
 	if cfg.Pops {
 		s.registerPopRoutes(mux)
 	}
+	return mux
+}
 
-	s.wt = &webtransport.Server{
+// newWebTransportServer builds the HTTP/3 + WebTransport server serving
+// handler, without its CheckOrigin.
+func newWebTransportServer(cfg config.Config, getCert func(*tls.ClientHelloInfo) (*tls.Certificate, error), handler http.Handler) *webtransport.Server {
+	streamWindow, connWindow := uplinkReceiveWindows(cfg.UplinkMaxBitrateBytes)
+	wt := &webtransport.Server{
 		// WebTransport flow-control SETTINGS: the three WT_INITIAL_MAX_* are
 		// mandatory whenever WT_MAX_SESSIONS > 1 (always, in webtransport-go),
 		// and Safari refuses the session without them, leaving no relay-side
@@ -440,7 +453,7 @@ func New(cfg config.Config, r *hub.Registry, getCert func(*tls.ClientHelloInfo) 
 			// ConfigureTLSConfig adds the h3 ALPN; webtransport-go passes
 			// this config to quic.ListenEarly as-is, so it must be set here.
 			TLSConfig:       http3.ConfigureTLSConfig(&tls.Config{GetCertificate: getCert}),
-			Handler:         mux,
+			Handler:         handler,
 			EnableDatagrams: true,
 			// Keep the QUIC connection's context reachable from every
 			// handler, so a session that ends can say why (endreason.go).
@@ -464,50 +477,53 @@ func New(cfg config.Config, r *hub.Registry, getCert func(*tls.ClientHelloInfo) 
 	}
 	// Adds the WebTransport SETTINGS to the h3 server; without this the
 	// browser (and Dialer) reject with "server didn't enable WebTransport".
-	webtransport.ConfigureHTTP3Server(s.wt.H3)
+	webtransport.ConfigureHTTP3Server(wt.H3)
+	return wt
+}
 
-	if len(cfg.AllowedOrigins) > 0 {
-		allowed := cfg.AllowedOrigins
-		s.wt.CheckOrigin = func(r *http.Request) bool {
-			// k8s probes exec gawk-echo against 127.0.0.1 with no Origin header;
-			// without this bypass every deployment with AllowedOrigins fails its
-			// own probes. Loopback can't be spoofed over QUIC (full handshake).
-			if isLoopbackAddr(r.RemoteAddr) && !s.testHookOriginCheckLoopback.Load() {
-				return true
-			}
-			// R33 (docs/83 D4): the trusted publish proxy is a server, not a
-			// page; its token, on a publish route only, stands in for an
-			// allow-listed Origin.
-			if isPublishPath(r.URL.Path) && s.validProxyToken(r) {
-				return true
-			}
-			origin := r.Header.Get("Origin")
-			// Edge pulls announce a fixed origin, honored only on the PSK-gated
-			// internal route; the allowlist still governs client-facing paths.
-			if origin == internalEdgeOrigin && strings.HasPrefix(r.URL.Path, "/internal/") {
-				return true
-			}
-			// R74 PoP relays (docs/76) announce a fixed origin too, honored
-			// only on the credential-gated /pop/* routes.
-			if origin == popOrigin && strings.HasPrefix(r.URL.Path, "/pop/") {
-				return true
-			}
-			if slices.Contains(allowed, origin) {
-				return true
-			}
-			// webtransport-go otherwise rejects silently; log the origin and
-			// remote so blocked dials are visible to operators.
-			s.metrics.OriginRejected()
-			s.log.Warn("origin rejected", "origin", origin, "remote", r.RemoteAddr, "path", r.URL.Path)
-			return false
-		}
-	} else {
+// originCheck is the WebTransport upgrade's Origin check: with
+// -allowed-origins, the allowlist plus its fixed exemptions; without, any
+// origin.
+func (s *Server) originCheck() func(*http.Request) bool {
+	if len(s.cfg.AllowedOrigins) == 0 {
 		// Dev default: accept any origin (webtransport-go's default requires
 		// Origin == Host, breaking e.g. a Vite app on :5173 → :4433).
-		s.wt.CheckOrigin = func(*http.Request) bool { return true }
+		return func(*http.Request) bool { return true }
 	}
-
-	return s
+	allowed := s.cfg.AllowedOrigins
+	return func(r *http.Request) bool {
+		// k8s probes exec gawk-echo against 127.0.0.1 with no Origin header;
+		// without this bypass every deployment with AllowedOrigins fails its
+		// own probes. Loopback can't be spoofed over QUIC (full handshake).
+		if isLoopbackAddr(r.RemoteAddr) && !s.testHookOriginCheckLoopback.Load() {
+			return true
+		}
+		// R33 (docs/83 D4): the trusted publish proxy is a server, not a
+		// page; its token, on a publish route only, stands in for an
+		// allow-listed Origin.
+		if isPublishPath(r.URL.Path) && s.validProxyToken(r) {
+			return true
+		}
+		origin := r.Header.Get("Origin")
+		// Edge pulls announce a fixed origin, honored only on the PSK-gated
+		// internal route; the allowlist still governs client-facing paths.
+		if origin == internalEdgeOrigin && strings.HasPrefix(r.URL.Path, "/internal/") {
+			return true
+		}
+		// R74 PoP relays (docs/76) announce a fixed origin too, honored
+		// only on the credential-gated /pop/* routes.
+		if origin == popOrigin && strings.HasPrefix(r.URL.Path, "/pop/") {
+			return true
+		}
+		if slices.Contains(allowed, origin) {
+			return true
+		}
+		// webtransport-go otherwise rejects silently; log the origin and
+		// remote so blocked dials are visible to operators.
+		s.metrics.OriginRejected()
+		s.log.Warn("origin rejected", "origin", origin, "remote", r.RemoteAddr, "path", r.URL.Path)
+		return false
+	}
 }
 
 // Run serves until ctx is cancelled, then drains and closes the server. It
@@ -785,12 +801,71 @@ func (s *Server) HandleLeaseDeleted(broadcastID string) {
 	s.registry.EndBroadcast(broadcastID)
 }
 
+// publishRequest is what handlePublish's pre-upgrade gates established about
+// a publish attempt.
+type publishRequest struct {
+	src requestSource
+	// claimID is the path ID as given: empty on the mint path.
+	claimID  string
+	mintOnly bool
+	isCamera bool
+}
+
+// publishSlot is a publisher slot held by an upgraded session. From the
+// moment one exists, servePublisher owns releasing it.
+type publishSlot struct {
+	id   string
+	pub  *hub.Publisher
+	sess *webtransport.Session
+}
+
 // handlePublish claims a publisher slot, upgrades the session and feeds its
 // datagrams to the publisher. With a path "id" it reclaims that slot; without
 // one it upgrades first, mints an ID and announces it on a uni stream.
+//
+// The phases run in this order. A phase that refuses has answered the
+// request (a status before the upgrade, a close after it) and released what
+// it acquired; the handler then just returns.
+//
+//	authorisePublish  drain, source, rate limit, ?mint, secret, IP ban
+//	gateCameraPublish a room camera's ticket (camera mints only)
+//	claimPublish      /publish/{id}: claim gates, slot, upgrade, takeover
+//	mintPublish       /publish: capacity, upgrade, mint, lease, mint gate
+//	servePublisher    ban re-check, bind, announce, run until the session ends
 func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
-	if s.rejectedDraining(w, "publish") {
+	req, ok := s.authorisePublish(w, r)
+	if !ok {
 		return
+	}
+	if req.mintOnly {
+		s.handleMintOnly(w, r, req.src)
+		return
+	}
+	var camera *roomsrv.CameraTicket
+	if req.isCamera {
+		if camera, ok = s.gateCameraPublish(w, r, req.src); !ok {
+			return
+		}
+	}
+	var slot publishSlot
+	if req.claimID != "" {
+		slot, ok = s.claimPublish(w, r, req.src, req.claimID)
+	} else {
+		slot, ok = s.mintPublish(w, r, req.src, camera)
+	}
+	if !ok {
+		return
+	}
+	s.servePublisher(r, req, camera, slot)
+}
+
+// authorisePublish runs the gates every publish passes before anything is
+// claimed, in this order: the drain, the request's source, the per-IP rate
+// limit, the ?mint parameter, the publish secret (camera mints are gated by
+// their ticket instead) and the IP ban. ok false means it answered.
+func (s *Server) authorisePublish(w http.ResponseWriter, r *http.Request) (publishRequest, bool) {
+	if s.rejectedDraining(w, "publish") {
+		return publishRequest{}, false
 	}
 	// Who the request is from, resolved BEFORE the rate limit (docs/83 D4):
 	// with the publish-proxy token, every per-IP decision below — the
@@ -802,11 +877,11 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		s.log.Warn("publish proxy request rejected: missing or unparsable "+PublisherIPHeader,
 			"proxy", r.RemoteAddr)
 		w.WriteHeader(http.StatusBadRequest)
-		return
+		return publishRequest{}, false
 	}
 	if s.rateLimitedSource(r, src) {
 		w.WriteHeader(http.StatusTooManyRequests)
-		return
+		return publishRequest{}, false
 	}
 	if src.strayBearer && s.cfg.PublishProxyToken != "" {
 		// Most likely a gateway whose token does not match this relay's: it
@@ -818,13 +893,14 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	// means nothing on a claim, so a claim carrying it (or any other value)
 	// is malformed rather than silently a publish.
 	q := r.URL.Query()
+	claimID := r.PathValue("id")
 	mintOnly := q.Has("mint")
-	if mintOnly && (q.Get("mint") != "1" || r.PathValue("id") != "") {
+	if mintOnly && (q.Get("mint") != "1" || claimID != "") {
 		s.metrics.Connection("publish", metrics.OutcomeBadRequest)
 		s.log.Warn("publish rejected: mint=1 is only valid on CONNECT /publish",
 			"remote", src.remote, "origin", r.Header.Get("Origin"))
 		w.WriteHeader(http.StatusBadRequest)
-		return
+		return publishRequest{}, false
 	}
 
 	// R89 (docs/93 D7): a camera publish is authorised by a ticket from its
@@ -832,301 +908,351 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	// only in a room does not hold. Mint path only: a reclaim of any ID, a
 	// camera's included, keeps the secret gate (D6). With -room-cameras off
 	// the parameter means nothing and this is an ordinary publish.
-	isCamera := s.camerasOn() && q.Has(cameraQueryParam) && r.PathValue("id") == "" && !mintOnly
+	isCamera := s.camerasOn() && q.Has(cameraQueryParam) && claimID == "" && !mintOnly
 	if !isCamera && s.cfg.PublishSecret != "" &&
 		subtle.ConstantTimeCompare([]byte(q.Get("secret")), []byte(s.cfg.PublishSecret)) != 1 {
 		s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
 		s.log.Warn("publish unauthorized: invalid or missing secret",
 			"remote", src.remote, "origin", r.Header.Get("Origin"))
 		w.WriteHeader(http.StatusUnauthorized)
-		return
+		return publishRequest{}, false
 	}
 
 	// The IP ban gates both mint and claim — an IP is the only handle that
 	// spans a re-mint loop. Pre-upgrade, before any hub state is touched.
-	peer := src.addr
-	if rec, banned := s.banSet().BannedIP(peer, s.clock()); banned {
+	if rec, banned := s.banSet().BannedIP(src.addr, s.clock()); banned {
 		s.rejectBanned(w, r, src, rec, "")
-		return
+		return publishRequest{}, false
+	}
+	return publishRequest{src: src, claimID: claimID, mintOnly: mintOnly, isCamera: isCamera}, true
+}
+
+// gateCameraPublish is the camera gate (camera.go): the ticket, then its
+// nonce on the room's home. The capacity check runs first so a full relay
+// does not spend the nonce. It runs after the IP ban gate, which applies as
+// on any publish. ok false means it answered.
+func (s *Server) gateCameraPublish(w http.ResponseWriter, r *http.Request, src requestSource) (*roomsrv.CameraTicket, bool) {
+	if err := s.registry.CheckPublishNew(); err != nil {
+		s.metrics.Connection("publish", metrics.OutcomeLimitRejected)
+		s.log.Warn("camera publish rejected", "remote", src.remote, "origin", r.Header.Get("Origin"), "err", err)
+		w.WriteHeader(http.StatusTooManyRequests)
+		return nil, false
+	}
+	t, status, err := s.admitCameraPublish(r.Context(), r.URL.Query())
+	if status != 0 {
+		outcome := metrics.OutcomeUnauthorized
+		if status == http.StatusServiceUnavailable {
+			outcome = metrics.OutcomeError
+		}
+		s.metrics.Connection("publish", outcome)
+		// The ticket is never logged; the room only by its key.
+		s.log.Warn("camera publish rejected", "remote", src.remote, "origin", r.Header.Get("Origin"),
+			"room_key", s.broadcastKey(t.Code), "status", status, "err", err)
+		w.WriteHeader(status)
+		return nil, false
+	}
+	return &t, true
+}
+
+// claimPublish is the claim path, CONNECT /publish/{id}: the claim's own
+// gates, the publisher slot, the upgrade and, when another session held the
+// slot, the takeover that deposes it. ok false means it answered and holds
+// nothing.
+func (s *Server) claimPublish(w http.ResponseWriter, r *http.Request, src requestSource, claimID string) (publishSlot, bool) {
+	normID, ok := s.authoriseClaim(w, r, src, claimID)
+	if !ok {
+		return publishSlot{}, false
+	}
+	id, pub, ok := s.reserveClaim(w, r, src, normID)
+	if !ok {
+		return publishSlot{}, false
 	}
 
-	if mintOnly {
-		s.handleMintOnly(w, r, src)
-		return
+	sess, err := s.wt.Upgrade(w, r)
+	if err != nil {
+		if pub != nil {
+			pub.Close() // Release on upgrade failure
+		}
+		s.metrics.Connection("publish", metrics.OutcomeUpgradeFailed)
+		s.log.Warn("publish upgrade failed", "err", err)
+		// Upgrade writes no status on failure — without an explicit one
+		// the client would see an implicit 200 and believe it connected.
+		w.WriteHeader(http.StatusForbidden)
+		return publishSlot{}, false
+	}
+	s.postUpgradePublishHook(normID)
+
+	if pub == nil {
+		// Another session holds the slot: depose it now that this session
+		// is real.
+		if id, pub, ok = s.takeOverClaim(r, src, sess, normID); !ok {
+			return publishSlot{}, false
+		}
+	}
+	return publishSlot{id: id, pub: pub, sess: sess}, true
+}
+
+// authoriseClaim runs the claim path's gates, in this order: the ID's shape,
+// the ID ban, the R17 resume token, and the refusals of IDs no token may
+// resume (a camera's, a PoP's reservation). It returns the normalized ID;
+// ok false means it answered.
+//
+// Every /publish/{id} — a graced hub or an ID this pod has never seen —
+// requires the resume token minted at first publish. The token prevents
+// graced-ID hijack; reserveClaim's unknown-ID create makes broadcasts
+// survive relay restarts.
+func (s *Server) authoriseClaim(w http.ResponseWriter, r *http.Request, src requestSource, claimID string) (string, bool) {
+	normID, err := broadcastid.Normalize(claimID)
+	if err != nil {
+		s.metrics.Connection("publish", metrics.OutcomeNotFound)
+		s.log.Warn("publish claim rejected: invalid broadcast ID",
+			"remote", src.remote, "origin", r.Header.Get("Origin"))
+		w.WriteHeader(http.StatusNotFound)
+		return "", false
+	}
+	// The ID ban check must precede resume.verify: the token is
+	// HMAC(key, broadcastID), so a killed broadcaster still holds a valid
+	// one and could otherwise resurrect the broadcast on any pod.
+	if rec, banned := s.banSet().BannedID(normID, s.clock()); banned {
+		s.rejectBanned(w, r, src, rec, normID)
+		return "", false
+	}
+	if !s.resume.verify(normID, r.URL.Query().Get("resume")) {
+		// The token value itself is never logged.
+		s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
+		s.log.Warn("publish claim rejected: invalid or missing resume token",
+			"id", normID, "remote", src.remote, "origin", r.Header.Get("Origin"))
+		w.WriteHeader(http.StatusForbidden)
+		return "", false
+	}
+	// R89 (docs/93 D6): a camera never reconnects on its resume token.
+	// Its owner starts a new one through the room; anyone else holding
+	// the token has no business with it.
+	if s.isCameraBroadcast(normID) {
+		s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
+		s.log.Warn("publish claim rejected: a camera is not resumable",
+			"broadcast_key", s.broadcastKey(normID), "remote", src.remote, "origin", r.Header.Get("Origin"))
+		w.WriteHeader(http.StatusForbidden)
+		return "", false
+	}
+	// R74 (docs/76 item 14): a PoP's broadcast is claimable only by that
+	// PoP's uplink leg, never by a resume token. Refused here, from the
+	// lease cache, before reserveClaim's come-home can stop an edge pull
+	// that serves the PoP broadcast's viewers; the claims refuse the same
+	// way when the cache has not seen the reservation yet.
+	if reservedInCache(s.clusterCoord(), normID) {
+		s.rejectReservedResume(w, r, normID)
+		return "", false
+	}
+	return normID, true
+}
+
+// reserveClaim takes an authorised claim's publisher slot and, in cluster
+// mode, its origin Lease. pub nil with ok true means another session holds
+// the slot: the caller takes it over once its own upgrade has succeeded.
+// ok false means it answered and holds nothing.
+func (s *Server) reserveClaim(w http.ResponseWriter, r *http.Request, src requestSource, normID string) (string, *hub.Publisher, bool) {
+	// Come-home: if this pod is edge for the ID, its upstream pull holds
+	// the hub's publisher slot — stop it (and wait) so the claim below
+	// succeeds. The hub and its viewers survive.
+	if edges := s.edgeManager(); edges != nil {
+		edges.StopEdge(normID)
 	}
 
-	// The camera gate (camera.go): the ticket, then its nonce on the room's
-	// home. The capacity check runs first so a full relay does not spend
-	// the nonce. After the IP ban gate, which applies as on any publish.
-	var camera *roomsrv.CameraTicket
-	if isCamera {
-		if err := s.registry.CheckPublishNew(); err != nil {
+	// ErrPublisherActive is not a rejection: the holder may be this
+	// broadcaster's silently-dead previous session, indistinguishable from
+	// a live one until the idle timeout, and rejecting would push the
+	// client into a mint fallback that orphans every viewer. The verified
+	// token proves ownership, so newest publisher wins — but only after a
+	// successful upgrade, so a malformed request can't depose a healthy one.
+	id, pub, err := s.registry.ResumePublish(normID)
+	if err != nil && !errors.Is(err, hub.ErrPublisherActive) {
+		s.log.Warn("publish claim rejected",
+			"id", normID, "remote", src.remote, "origin", r.Header.Get("Origin"), "err", err)
+		if errors.Is(err, hub.ErrMaxBroadcasts) {
 			s.metrics.Connection("publish", metrics.OutcomeLimitRejected)
-			s.log.Warn("camera publish rejected", "remote", src.remote, "origin", r.Header.Get("Origin"), "err", err)
 			w.WriteHeader(http.StatusTooManyRequests)
-			return
+			return "", nil, false
 		}
-		t, status, err := s.admitCameraPublish(r.Context(), q)
-		if status != 0 {
-			outcome := metrics.OutcomeUnauthorized
-			if status == http.StatusServiceUnavailable {
-				outcome = metrics.OutcomeError
+		s.metrics.Connection("publish", metrics.OutcomeError)
+		w.WriteHeader(http.StatusBadRequest)
+		return "", nil, false
+	}
+
+	// Cluster mode: the verified token force-takes the origin Lease, even
+	// from a live holder (re-home; the old origin demotes). The hub claim
+	// is released on failure so no zombie slot survives a lost race. On
+	// the takeover path (pub == nil) this is deferred to takeOverClaim.
+	if coord := s.clusterCoord(); pub != nil && coord != nil {
+		if _, err := coord.Claim(r.Context(), id, true); err != nil {
+			pub.Close()
+			if isReserved(err) {
+				// Not ours to resume: drop the hub the attempt made (a
+				// no-op when one has viewers, e.g. an edge hub).
+				s.registry.EndBroadcast(id)
+				s.rejectReservedResume(w, r, id)
+				return "", nil, false
 			}
-			s.metrics.Connection("publish", outcome)
-			// The ticket is never logged; the room only by its key.
-			s.log.Warn("camera publish rejected", "remote", src.remote, "origin", r.Header.Get("Origin"),
-				"room_key", s.broadcastKey(t.Code), "status", status, "err", err)
-			w.WriteHeader(status)
-			return
-		}
-		camera = &t
-	}
-
-	id := r.PathValue("id")
-	// The mint path starts a broadcast; every claim of an existing ID
-	// continues one.
-	startKind := metrics.BroadcastResumed
-	if id == "" {
-		startKind = metrics.BroadcastNew
-	}
-	var pub *hub.Publisher
-	var err error
-	var sess *webtransport.Session
-
-	if id != "" {
-		// Claim path: every /publish/{id} — a graced hub or an ID this pod has
-		// never seen — requires the resume token minted at first publish. The
-		// token prevents graced-ID hijack; the unknown-ID create below makes
-		// broadcasts survive relay restarts.
-		normID, err := broadcastid.Normalize(id)
-		if err != nil {
-			s.metrics.Connection("publish", metrics.OutcomeNotFound)
-			s.log.Warn("publish claim rejected: invalid broadcast ID",
-				"remote", src.remote, "origin", r.Header.Get("Origin"))
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		// The ID ban check must precede resume.verify: the token is
-		// HMAC(key, broadcastID), so a killed broadcaster still holds a valid
-		// one and could otherwise resurrect the broadcast on any pod.
-		if rec, banned := s.banSet().BannedID(normID, s.clock()); banned {
-			s.rejectBanned(w, r, src, rec, normID)
-			return
-		}
-		if !s.resume.verify(normID, r.URL.Query().Get("resume")) {
-			// The token value itself is never logged.
-			s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
-			s.log.Warn("publish claim rejected: invalid or missing resume token",
-				"id", normID, "remote", src.remote, "origin", r.Header.Get("Origin"))
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		// R89 (docs/93 D6): a camera never reconnects on its resume token.
-		// Its owner starts a new one through the room; anyone else holding
-		// the token has no business with it.
-		if s.isCameraBroadcast(normID) {
-			s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
-			s.log.Warn("publish claim rejected: a camera is not resumable",
-				"broadcast_key", s.broadcastKey(normID), "remote", src.remote, "origin", r.Header.Get("Origin"))
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		// R74 (docs/76 item 14): a PoP's broadcast is claimable only by that
-		// PoP's uplink leg, never by a resume token. Refused here, from the
-		// lease cache, before the come-home below can stop an edge pull that
-		// serves the PoP broadcast's viewers; the claims below refuse the
-		// same way when the cache has not seen the reservation yet.
-		if reservedInCache(s.clusterCoord(), normID) {
-			s.rejectReservedResume(w, r, normID)
-			return
-		}
-		// Come-home: if this pod is edge for the ID, its upstream pull holds
-		// the hub's publisher slot — stop it (and wait) so the claim below
-		// succeeds. The hub and its viewers survive.
-		if edges := s.edgeManager(); edges != nil {
-			edges.StopEdge(normID)
-		}
-
-		// ErrPublisherActive is not a rejection: the holder may be this
-		// broadcaster's silently-dead previous session, indistinguishable from
-		// a live one until the idle timeout, and rejecting would push the
-		// client into a mint fallback that orphans every viewer. The verified
-		// token proves ownership, so newest publisher wins — but only after a
-		// successful upgrade, so a malformed request can't depose a healthy one.
-		id, pub, err = s.registry.ResumePublish(normID)
-		if err != nil && !errors.Is(err, hub.ErrPublisherActive) {
-			s.log.Warn("publish claim rejected",
-				"id", normID, "remote", src.remote, "origin", r.Header.Get("Origin"), "err", err)
-			if errors.Is(err, hub.ErrMaxBroadcasts) {
-				s.metrics.Connection("publish", metrics.OutcomeLimitRejected)
-				w.WriteHeader(http.StatusTooManyRequests)
-				return
+			if errors.Is(err, cluster.ErrCamera) {
+				// The same refusal as authoriseClaim's from the cache,
+				// decided on the Lease when the cache had not seen the
+				// mark (D6).
+				s.registry.EndBroadcast(id)
+				s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
+				s.log.Warn("publish claim rejected: a camera is not resumable",
+					"broadcast_key", s.broadcastKey(id), "remote", src.remote, "origin", r.Header.Get("Origin"))
+				w.WriteHeader(http.StatusForbidden)
+				return "", nil, false
 			}
 			s.metrics.Connection("publish", metrics.OutcomeError)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-
-		// Cluster mode: the verified token force-takes the origin Lease, even
-		// from a live holder (re-home; the old origin demotes). The hub claim
-		// is released on failure so no zombie slot survives a lost race. On
-		// the takeover path (pub == nil) this is deferred to after the upgrade.
-		if coord := s.clusterCoord(); pub != nil && coord != nil {
-			if _, err := coord.Claim(r.Context(), id, true); err != nil {
-				pub.Close()
-				if isReserved(err) {
-					// Not ours to resume: drop the hub the attempt made (a
-					// no-op when one has viewers, e.g. an edge hub).
-					s.registry.EndBroadcast(id)
-					s.rejectReservedResume(w, r, id)
-					return
-				}
-				if errors.Is(err, cluster.ErrCamera) {
-					// The same refusal as the cache's above, decided on the
-					// Lease when the cache had not seen the mark (D6).
-					s.registry.EndBroadcast(id)
-					s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
-					s.log.Warn("publish claim rejected: a camera is not resumable",
-						"broadcast_key", s.broadcastKey(id), "remote", src.remote, "origin", r.Header.Get("Origin"))
-					w.WriteHeader(http.StatusForbidden)
-					return
-				}
-				s.metrics.Connection("publish", metrics.OutcomeError)
-				s.log.Warn("origin lease claim failed", "id", id, "err", err)
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
-		}
-
-		sess, err = s.wt.Upgrade(w, r)
-		if err != nil {
-			if pub != nil {
-				pub.Close() // Release on upgrade failure
-			}
-			s.metrics.Connection("publish", metrics.OutcomeUpgradeFailed)
-			s.log.Warn("publish upgrade failed", "err", err)
-			// Upgrade writes no status on failure — without an explicit one
-			// the client would see an implicit 200 and believe it connected.
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		s.postUpgradePublishHook(normID)
-
-		if pub == nil {
-			// Another session holds the slot: depose it now that this
-			// session is real.
-			id, pub, err = s.registry.TakeOverPublish(normID)
-			if err != nil {
-				// "Not found" is usually a GC since the claim attempt, but a ban in
-				// this window also removes the hub, and must not be reported as an
-				// ended broadcast. This only picks the truthful report; the re-check
-				// below is what closes the window.
-				if rec, banned := s.bannedPublisher(normID, peer); banned {
-					s.metrics.Connection("publish", metrics.OutcomeBanned)
-					s.log.Warn("publish closed: banned during the upgrade",
-						"broadcast_key", s.broadcastKey(normID), "remote", src.remote,
-						"target_type", string(rec.Target.Type))
-					closeWithNotice(sess, wire.CloseCodeTerminatedByOperator, terminationReason)
-					return
-				}
-				// The broadcast was GC'd between the claim attempt and the
-				// takeover.
-				s.metrics.Connection("publish", metrics.OutcomeNotFound)
-				s.log.Warn("publish takeover failed", "id", normID, "err", err)
-				closeWithNotice(sess, wire.CloseCodeBroadcastEnded, "broadcast ended")
-				return
-			}
-			if coord := s.clusterCoord(); coord != nil {
-				if _, cerr := coord.Claim(r.Context(), id, true); cerr != nil {
-					pub.Close()
-					if isReserved(cerr) {
-						s.metrics.Connection("publish", metrics.OutcomeConflict)
-						s.log.Warn("publish takeover refused: broadcast is reserved for a PoP",
-							"broadcast_key", s.broadcastKey(id), "remote", src.remote)
-						sess.CloseWithError(webtransport.SessionErrorCode(http.StatusConflict), "broadcast is reserved for a PoP relay")
-						return
-					}
-					if errors.Is(cerr, cluster.ErrCamera) {
-						s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
-						s.log.Warn("publish takeover refused: a camera is not resumable",
-							"broadcast_key", s.broadcastKey(id), "remote", src.remote)
-						sess.CloseWithError(webtransport.SessionErrorCode(http.StatusForbidden), "a camera is not resumable")
-						return
-					}
-					s.metrics.Connection("publish", metrics.OutcomeError)
-					s.log.Warn("origin lease claim failed", "id", id, "err", cerr)
-					sess.CloseWithError(webtransport.SessionErrorCode(http.StatusServiceUnavailable), "failed to claim origin lease")
-					return
-				}
-			}
-		}
-	} else {
-		// Mint path: reject at-capacity pre-upgrade so the browser sees a
-		// clean 429; StartPublish re-checks authoritatively after the upgrade.
-		if err := s.registry.CheckPublishNew(); err != nil {
-			s.metrics.Connection("publish", metrics.OutcomeLimitRejected)
-			s.log.Warn("publish mint rejected",
-				"remote", src.remote, "origin", r.Header.Get("Origin"), "err", err)
-			w.WriteHeader(http.StatusTooManyRequests)
-			return
-		}
-
-		// Mint path: upgrade first
-		sess, err = s.wt.Upgrade(w, r)
-		if err != nil {
-			s.metrics.Connection("publish", metrics.OutcomeUpgradeFailed)
-			s.log.Warn("publish upgrade failed", "err", err)
-			w.WriteHeader(http.StatusForbidden) // never an implicit 200
-			return
-		}
-		// No ID exists yet on this path — which is precisely the shape the
-		// hook is here to reproduce.
-		s.postUpgradePublishHook("")
-
-		cameraRoom := ""
-		if camera != nil {
-			cameraRoom = camera.Code
-		}
-		id, pub, err = s.startMint(cameraRoom)
-		if err != nil {
-			s.log.Warn("failed to start publish session after upgrade", "err", err)
-			if errors.Is(err, hub.ErrMaxBroadcasts) {
-				s.metrics.Connection("publish", metrics.OutcomeLimitRejected)
-				sess.CloseWithError(429, "max concurrent broadcasts reached")
-			} else {
-				s.metrics.Connection("publish", metrics.OutcomeError)
-				sess.CloseWithError(500, "failed to start publish session")
-			}
-			return
-		}
-
-		// Cluster mode: create the fresh ID's origin Lease — where the
-		// cluster-wide MaxBroadcasts binds (the registry limit is per-pod). On
-		// rejection the hub goes into grace and is GC'd; nobody knows the ID.
-		var ok bool
-		if id, pub, ok = s.claimMint(r.Context(), sess, id, pub, cameraRoom, s.log); !ok {
-			return
-		}
-		if !s.gateMint(r.Context(), sess, id, pub, s.log) {
-			return
+			s.log.Warn("origin lease claim failed", "id", id, "err", err)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return "", nil, false
 		}
 	}
+	return id, pub, true
+}
+
+// takeOverClaim deposes the session holding normID's slot, for an upgraded
+// claim whose token reserveClaim verified, and in cluster mode force-takes
+// the origin Lease. ok false means sess was closed and nothing is held.
+func (s *Server) takeOverClaim(r *http.Request, src requestSource, sess *webtransport.Session, normID string) (string, *hub.Publisher, bool) {
+	id, pub, err := s.registry.TakeOverPublish(normID)
+	if err != nil {
+		// "Not found" is usually a GC since the claim attempt, but a ban in
+		// this window also removes the hub, and must not be reported as an
+		// ended broadcast. This only picks the truthful report; the re-check
+		// in attachPublisher is what closes the window.
+		if rec, banned := s.bannedPublisher(normID, src.addr); banned {
+			s.metrics.Connection("publish", metrics.OutcomeBanned)
+			s.log.Warn("publish closed: banned during the upgrade",
+				"broadcast_key", s.broadcastKey(normID), "remote", src.remote,
+				"target_type", string(rec.Target.Type))
+			closeWithNotice(sess, wire.CloseCodeTerminatedByOperator, terminationReason)
+			return "", nil, false
+		}
+		// The broadcast was GC'd between the claim attempt and the
+		// takeover.
+		s.metrics.Connection("publish", metrics.OutcomeNotFound)
+		s.log.Warn("publish takeover failed", "id", normID, "err", err)
+		closeWithNotice(sess, wire.CloseCodeBroadcastEnded, "broadcast ended")
+		return "", nil, false
+	}
+	if coord := s.clusterCoord(); coord != nil {
+		if _, cerr := coord.Claim(r.Context(), id, true); cerr != nil {
+			pub.Close()
+			if isReserved(cerr) {
+				s.metrics.Connection("publish", metrics.OutcomeConflict)
+				s.log.Warn("publish takeover refused: broadcast is reserved for a PoP",
+					"broadcast_key", s.broadcastKey(id), "remote", src.remote)
+				sess.CloseWithError(webtransport.SessionErrorCode(http.StatusConflict), "broadcast is reserved for a PoP relay")
+				return "", nil, false
+			}
+			if errors.Is(cerr, cluster.ErrCamera) {
+				s.metrics.Connection("publish", metrics.OutcomeUnauthorized)
+				s.log.Warn("publish takeover refused: a camera is not resumable",
+					"broadcast_key", s.broadcastKey(id), "remote", src.remote)
+				sess.CloseWithError(webtransport.SessionErrorCode(http.StatusForbidden), "a camera is not resumable")
+				return "", nil, false
+			}
+			s.metrics.Connection("publish", metrics.OutcomeError)
+			s.log.Warn("origin lease claim failed", "id", id, "err", cerr)
+			sess.CloseWithError(webtransport.SessionErrorCode(http.StatusServiceUnavailable), "failed to claim origin lease")
+			return "", nil, false
+		}
+	}
+	return id, pub, true
+}
+
+// mintPublish is the mint path, CONNECT /publish: it upgrades first, then
+// mints an ID (a camera's, with a ticket), creates its origin Lease in
+// cluster mode and runs the mint gate. ok false means it answered (a status
+// before the upgrade, a close after it) and holds nothing.
+func (s *Server) mintPublish(w http.ResponseWriter, r *http.Request, src requestSource, camera *roomsrv.CameraTicket) (publishSlot, bool) {
+	// Reject at-capacity pre-upgrade so the browser sees a clean 429;
+	// StartPublish re-checks authoritatively after the upgrade.
+	if err := s.registry.CheckPublishNew(); err != nil {
+		s.metrics.Connection("publish", metrics.OutcomeLimitRejected)
+		s.log.Warn("publish mint rejected",
+			"remote", src.remote, "origin", r.Header.Get("Origin"), "err", err)
+		w.WriteHeader(http.StatusTooManyRequests)
+		return publishSlot{}, false
+	}
+
+	sess, err := s.wt.Upgrade(w, r)
+	if err != nil {
+		s.metrics.Connection("publish", metrics.OutcomeUpgradeFailed)
+		s.log.Warn("publish upgrade failed", "err", err)
+		w.WriteHeader(http.StatusForbidden) // never an implicit 200
+		return publishSlot{}, false
+	}
+	// No ID exists yet on this path — which is precisely the shape the
+	// hook is here to reproduce.
+	s.postUpgradePublishHook("")
+
+	cameraRoom := ""
+	if camera != nil {
+		cameraRoom = camera.Code
+	}
+	id, pub, err := s.startMint(cameraRoom)
+	if err != nil {
+		s.log.Warn("failed to start publish session after upgrade", "err", err)
+		if errors.Is(err, hub.ErrMaxBroadcasts) {
+			s.metrics.Connection("publish", metrics.OutcomeLimitRejected)
+			sess.CloseWithError(429, "max concurrent broadcasts reached")
+		} else {
+			s.metrics.Connection("publish", metrics.OutcomeError)
+			sess.CloseWithError(500, "failed to start publish session")
+		}
+		return publishSlot{}, false
+	}
+
+	// Cluster mode: create the fresh ID's origin Lease — where the
+	// cluster-wide MaxBroadcasts binds (the registry limit is per-pod). On
+	// rejection the hub goes into grace and is GC'd; nobody knows the ID.
+	var ok bool
+	if id, pub, ok = s.claimMint(r.Context(), sess, id, pub, cameraRoom, s.log); !ok {
+		return publishSlot{}, false
+	}
+	if !s.gateMint(r.Context(), sess, id, pub, s.log) {
+		return publishSlot{}, false
+	}
+	return publishSlot{id: id, pub: pub, sess: sess}, true
+}
+
+// servePublisher owns an upgraded session holding a publisher slot until
+// the session ends: whichever phase ends it, the deferred calls release the
+// slot, untrack the session and the publisher and settle a camera.
+func (s *Server) servePublisher(r *http.Request, req publishRequest, camera *roomsrv.CameraTicket, slot publishSlot) {
+	id, pub, sess := slot.id, slot.pub, slot.sess
 	defer pub.Close()
 	defer s.trackSession(sess)()
-	defer s.trackPublisher(id, sess, peer)()
+	defer s.trackPublisher(id, sess, req.src.addr)()
 	if camera != nil {
 		// From here the home can confirm or end this camera, and the pod
 		// ends it by itself if it is never attached (camera.go).
 		defer s.cameraPublisherReturned(s.trackCameraPublish(*camera, id, pub, sess))
 	}
+	if !s.attachPublisher(r, req.src, slot) {
+		return
+	}
+	log, carriers := s.startPublisherSession(r, req, camera != nil, slot)
+	s.runPublisher(r, sess, pub, carriers, log)
+}
 
+// attachPublisher makes a tracked publisher session the slot's live one:
+// the ban re-check, the observers, the bind, and the announce and resume
+// token. False means sess was closed; servePublisher's defers release the
+// rest.
+func (s *Server) attachPublisher(r *http.Request, src requestSource, slot publishSlot) bool {
+	id, pub, sess := slot.id, slot.pub, slot.sess
 	// Close the ban TOCTOU window: until trackPublisher this session was
 	// invisible to HandleBanAdded, so a ban landing since the pre-upgrade
 	// gate killed nothing (and the file source never re-fires). A source
 	// closes the gate before actuating (moderationsrc.Sink.apply) and this
 	// read follows trackPublisher, so either that kill saw this session or
 	// this check sees that ban.
-	if rec, banned := s.bannedPublisher(id, peer); banned {
+	if rec, banned := s.bannedPublisher(id, src.addr); banned {
 		s.metrics.Connection("publish", metrics.OutcomeBanned)
 		s.log.Warn("publish closed: banned during the upgrade",
 			"broadcast_key", s.broadcastKey(id), "remote", src.remote,
@@ -1135,7 +1261,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 			"target_type", string(rec.Target.Type), "target", rec.Target.Value,
 			"ban_reason", rec.Reason, "created_by", rec.CreatedBy)
 		closeWithNotice(sess, wire.CloseCodeTerminatedByOperator, terminationReason)
-		return
+		return false
 	}
 	s.publisherLive(r, id, pub)
 
@@ -1145,7 +1271,7 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		s.metrics.Connection("publish", metrics.OutcomeConflict)
 		s.log.Info("publisher superseded during setup", "broadcast_id", id)
 		closeWithNotice(sess, wire.CloseCodePublisherSuperseded, "superseded by a new publisher session")
-		return
+		return false
 	}
 
 	// Bind the relay→publisher push channel for the live viewer count.
@@ -1153,22 +1279,29 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	// keepalive.
 	pub.BindSend(func(b []byte) { _ = sess.SendDatagram(b) })
 
-	// BroadcastAnnounce and ResumeToken ride separate uni streams so a
-	// client that parses one stream strictly as the announce still works.
-	// Arrival order is not guaranteed (docs/gotchas.md), so clients
-	// dispatch server uni streams by wire type.
+	return s.sendPublishCredentials(sess, id)
+}
+
+// sendPublishCredentials tells the publisher its broadcast ID and resume
+// token. False means sess was closed with 500.
+//
+// BroadcastAnnounce and ResumeToken ride separate uni streams so a client
+// that parses one stream strictly as the announce still works. Arrival
+// order is not guaranteed (docs/gotchas.md), so clients dispatch server uni
+// streams by wire type.
+func (s *Server) sendPublishCredentials(sess *webtransport.Session, id string) bool {
 	announceBytes, err := wire.AppendBroadcastAnnounce(nil, id)
 	if err != nil {
 		s.metrics.Connection("publish", metrics.OutcomeError)
 		s.log.Warn("failed to build broadcast announce bytes", "err", err)
 		sess.CloseWithError(500, "failed to build announce")
-		return
+		return false
 	}
 	if err := sendUniMessage(sess, announceBytes); err != nil {
 		s.metrics.Connection("publish", metrics.OutcomeError)
 		s.log.Warn("failed to send broadcast announce", "err", err)
 		sess.CloseWithError(500, "failed to send announce")
-		return
+		return false
 	}
 	// The token is what lets this publisher claim the ID again on any pod
 	// (auto-resume, relay restarts). Deterministic per ID, so re-minting on
@@ -1178,21 +1311,35 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 		s.metrics.Connection("publish", metrics.OutcomeError)
 		s.log.Warn("failed to build resume token message", "err", err)
 		sess.CloseWithError(500, "failed to build resume token")
-		return
+		return false
 	}
 	if err := sendUniMessage(sess, tokenBytes); err != nil {
 		s.metrics.Connection("publish", metrics.OutcomeError)
 		s.log.Warn("failed to send resume token", "err", err)
 		sess.CloseWithError(500, "failed to send resume token")
-		return
+		return false
 	}
+	return true
+}
 
+// startPublisherSession counts an attached publisher as accepted and sends
+// it the best-effort setup: capabilities, session notices, telemetry and
+// the screening notice. None of these can fail the session. It returns the
+// session's logger and whether the publisher may open uplink carriers.
+func (s *Server) startPublisherSession(r *http.Request, req publishRequest, isCamera bool, slot publishSlot) (*slog.Logger, bool) {
+	id, pub, sess := slot.id, slot.pub, slot.sess
 	s.metrics.Connection("publish", metrics.OutcomeAccepted)
+	// The mint path starts a broadcast; every claim of an existing ID
+	// continues one.
+	startKind := metrics.BroadcastResumed
+	if req.claimID == "" {
+		startKind = metrics.BroadcastNew
+	}
 	client := clientinfo.FromQuery(r.URL.Query())
 	s.metrics.BroadcastStarted(startKind, client)
 	pub.SetClient(client)
-	log := s.log.With("remote", src.remote, "route", "publish", "broadcast_id", id)
-	if src.proxied {
+	log := s.log.With("remote", req.src.remote, "route", "publish", "broadcast_id", id)
+	if req.src.proxied {
 		log = log.With("proxy", sess.RemoteAddr())
 	}
 
@@ -1201,9 +1348,9 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	// producer emits no parity and sends its deltas as datagrams.
 	// A camera sends datagrams and keyframe streams only (docs/93 §5.3):
 	// carriers are neither advertised to it nor read from it.
-	carriers := s.cfg.UplinkCarriers && camera == nil
+	carriers := s.cfg.UplinkCarriers && !isCamera
 	s.sendCapabilities(sess, log, true, carriers)
-	s.sendPublishSessionNotices(sess, r, src, id)
+	s.sendPublishSessionNotices(sess, r, req.src, id)
 
 	// Telemetry identity, also recorded on the hub so /statusz's
 	// publisherSessionId joins the broadcaster's reports. Sent last: a
@@ -1220,7 +1367,12 @@ func (s *Server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Info("publisher session started")
+	return log, carriers
+}
 
+// runPublisher feeds a started publisher's keyframe streams and datagrams
+// to the hub until the session ends.
+func (s *Server) runPublisher(r *http.Request, sess *webtransport.Session, pub *hub.Publisher, carriers bool, log *slog.Logger) {
 	// Keyframes arrive on publisher-initiated uni streams, concurrently with
 	// the datagram loop; the goroutine shares the request context and exits
 	// with the session.
@@ -1421,25 +1573,113 @@ func (s *Server) acceptKeyframeStreams(ctx context.Context, sess *webtransport.S
 	}
 }
 
+// subscribeRequest is what negotiateSubscribe read from a subscribe's
+// parameters, before anything was looked up.
+type subscribeRequest struct {
+	id       string
+	reliable bool
+	mode     wire.DeliveryMode
+	bufferMs int
+	// ownerParam is ?owner= as given; attachSubscriber uses it only when
+	// it is a valid owner token.
+	ownerParam  string
+	stripeLeg   hub.StripeLeg
+	isStripeLeg bool
+	// parityRequested and parityServed are the ?parity= negotiation.
+	parityRequested, parityServed int
+}
+
 // handleSubscribe upgrades the session and registers it with the hub.
 // ID-less requests or non-existent broadcast IDs return 404 pre-upgrade.
 // A viewer refused for capacity is upgraded and closed with 4018/4019
 // (subscribeFullCode); a stripe leg's capacity refusal stays a 429.
+//
+// The phases run in this order. A phase that refuses has answered the
+// request (a status before the upgrade, a close after it); the handler then
+// just returns, and its defers release what it acquired.
+//
+//	negotiateSubscribe       drain, rate limit, ID, delivery, stripe, parity
+//	locateSubscribeBroadcast the hub: local, an edge pull, or a PoP's
+//	refuseSubscribe          maps a failed lookup to a status or a close
+//	gateCameraViewer         a camera's view ticket and the IP ban
+//	(upgrade)                then the camera re-check and the test hook
+//	attachSubscriber         the hub subscription, by delivery mode
+//	refuseAttachedSubscriber maps a failed subscription to a close
+//	runStripeLeg/serveViewer until the session ends
 func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
-	if s.rejectedDraining(w, "subscribe") {
+	req, ok := s.negotiateSubscribe(w, r)
+	if !ok {
 		return
+	}
+
+	// A miss on an R74 PoP reservation asks the PoP for the broadcast only
+	// once this session is on the waiting hub (demand.fire, below).
+	demandCtx, demand := withDeferredDemand(withDemandRequest(r))
+	if err := s.locateSubscribeBroadcast(r, req.id, demandCtx); err != nil {
+		s.refuseSubscribe(w, r, req, err)
+		return
+	}
+
+	cameraView, ok := s.gateCameraViewer(w, r, req.id)
+	if !ok {
+		return
+	}
+
+	sess, ok := s.upgrade(w, r, "subscribe", "subscribe", http.StatusForbidden)
+	if !ok {
+		return
+	}
+	defer s.trackSession(sess)()
+	if cameraView != nil {
+		// Findable before the re-check, so a revocation landing since the
+		// gate either sees this session or is seen by the check (the ban
+		// gate's TOCTOU rule).
+		defer s.trackCameraViewer(cameraView, sess)()
+		if !s.recheckCameraViewer(sess, cameraView) {
+			return
+		}
+	}
+
+	if hook := s.testHookPostUpgradeSubscribe.Load(); hook != nil {
+		(*hook)(req.id)
+	}
+
+	sub, err := s.attachSubscriber(r, req, sess)
+	if err != nil {
+		s.refuseAttachedSubscriber(sess, req, cameraView != nil, err)
+		return
+	}
+	defer sub.Close()
+	demand.fire(s, demandCtx)
+
+	s.metrics.Connection("subscribe", metrics.OutcomeAccepted)
+	log := s.subscriberLog(sess, req)
+	if req.isStripeLeg {
+		s.runStripeLeg(r, sess, sub, req.stripeLeg, log)
+		return
+	}
+	s.serveViewer(r, sess, req, sub, log)
+}
+
+// negotiateSubscribe runs the gates every subscribe passes before a lookup
+// — the drain, the per-IP rate limit, the ID — and reads the delivery,
+// stripe and parity parameters. ok false means it answered.
+func (s *Server) negotiateSubscribe(w http.ResponseWriter, r *http.Request) (subscribeRequest, bool) {
+	if s.rejectedDraining(w, "subscribe") {
+		return subscribeRequest{}, false
 	}
 	if s.rateLimited(r) {
 		w.WriteHeader(http.StatusTooManyRequests)
-		return
+		return subscribeRequest{}, false
 	}
 
 	id := r.PathValue("id")
 	if id == "" {
 		s.metrics.Connection("subscribe", metrics.OutcomeNotFound)
 		w.WriteHeader(http.StatusNotFound)
-		return
+		return subscribeRequest{}, false
 	}
+	q := r.URL.Query()
 
 	// ?delivery=reliable opts into carrier delivery (a query param: the
 	// WebTransport JS API can't set headers); ?buffer=<ms> additionally opts
@@ -1447,8 +1687,8 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	// cursor — the viewer's guaranteed minimum playout offset. A mode change
 	// is a reconnect, and no value rejects: unusable ones degrade to a
 	// working mode (except on a leg, below).
-	reliable := r.URL.Query().Get("delivery") == "reliable"
-	mode, bufferMs := hub.NegotiateDelivery(reliable, r.URL.Query().Get("buffer"), s.cfg.DVRWindow)
+	reliable := q.Get("delivery") == "reliable"
+	mode, bufferMs := hub.NegotiateDelivery(reliable, q.Get("buffer"), s.cfg.DVRWindow)
 
 	// ?stripe=N&leg=j (docs/35 §5.3) marks a stripe leg. Validated strictly
 	// pre-upgrade, unlike every other parameter: a mis-striped leg can't
@@ -1458,22 +1698,38 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	// (docs/91 D8). ?owner= ties a viewer's sessions together: required on
 	// legs (an unowned leg is an unreapable orphan); invalid elsewhere it
 	// just means an unowned session.
-	ownerParam := r.URL.Query().Get("owner")
+	ownerParam := q.Get("owner")
 	stripeLeg, isStripeLeg, stripeErr := hub.NegotiateStripe(
-		r.URL.Query().Get("stripe"), r.URL.Query().Get("leg"), ownerParam,
-		s.cfg.StripedDelivery, reliable || r.URL.Query().Get("buffer") != "",
+		q.Get("stripe"), q.Get("leg"), ownerParam,
+		s.cfg.StripedDelivery, reliable || q.Get("buffer") != "",
 		hub.StripeDVRDial{Enabled: s.cfg.StripedDVR, Mode: mode, BufferMs: bufferMs})
 	if stripeErr != nil {
 		s.log.Warn("stripe leg rejected pre-upgrade",
 			"id", id, "remote", r.RemoteAddr, "err", stripeErr)
 		s.metrics.Connection("subscribe", metrics.OutcomeError)
 		w.WriteHeader(http.StatusBadRequest)
-		return
+		return subscribeRequest{}, false
 	}
 
-	// A miss on an R74 PoP reservation asks the PoP for the broadcast only
-	// once this session is on the waiting hub (demand.fire, below).
-	demandCtx, demand := withDeferredDemand(withDemandRequest(r))
+	// ?parity=0|1|2 opts a viewer down from the fleet default, in every
+	// delivery mode: carrier retransmission repairs this leg, but a chunk the
+	// broadcaster's uplink lost reaches no viewer except through parity
+	// (docs/75 D11).
+	parityRequested, parityServed := hub.NegotiateParity(q.Get("parity"), s.cfg.ParityDefault)
+
+	return subscribeRequest{
+		id: id, reliable: reliable, mode: mode, bufferMs: bufferMs,
+		ownerParam: ownerParam, stripeLeg: stripeLeg, isStripeLeg: isStripeLeg,
+		parityRequested: parityRequested, parityServed: parityServed,
+	}, true
+}
+
+// locateSubscribeBroadcast checks the broadcast can be subscribed here. On
+// a local miss it tries, in order, the cluster's edge pull, a single-pod
+// home's PoP reservation and a linked PoP's downlink to home; a source that
+// produced the hub is followed by a re-check. demandCtx defers a PoP's
+// demand to the handler's fire.
+func (s *Server) locateSubscribeBroadcast(r *http.Request, id string, demandCtx context.Context) error {
 	err := s.registry.CheckSubscribe(id)
 	if edges := s.edgeManager(); errors.Is(err, hub.ErrNotFound) && edges != nil {
 		// Cluster mode: we don't host this broadcast, but its
@@ -1494,231 +1750,217 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 			err = popErr
 		}
 	}
-	if err != nil {
-		s.log.Warn("subscribe rejected pre-upgrade",
-			"id", id, "remote", r.RemoteAddr, "origin", r.Header.Get("Origin"), "err", err)
-		if errors.Is(err, hub.ErrNotFound) {
-			s.metrics.Connection("subscribe", metrics.OutcomeNotFound)
-			// R89 (docs/93 §5.2 step 5): a camera dialled with a view ticket
-			// this pod would admit has just ended. Say so with 4014, in-band,
-			// rather than a 404 a browser cannot read.
-			if !isStripeLeg && s.cameraGoneForTicket(r.URL.Query()) {
-				if sess, uerr := s.wt.Upgrade(w, r); uerr == nil {
-					defer s.trackSession(sess)()
-					closeWithNotice(sess, cameraViewerEndCode, cameraEndedReason)
-				} else {
-					w.WriteHeader(http.StatusForbidden)
-				}
-				return
-			}
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if code, reason, full := subscribeFullCode(err); full {
-			s.metrics.Connection("subscribe", metrics.OutcomeLimitRejected)
-			if isStripeLeg {
-				// A leg reads no streams, and a refused leg only leaves the
-				// viewer unstriped: the cheap refusal is the right one.
-				w.WriteHeader(http.StatusTooManyRequests)
-				return
-			}
-			s.refuseSubscribeUpgraded(w, r, code, reason)
-			return
-		}
-		s.metrics.Connection("subscribe", metrics.OutcomeError)
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
+	return err
+}
 
-	// R89 (docs/93 D22): a camera is watched only with a view ticket of its
-	// room. The hub says whether this broadcast is one (set when the hub was
-	// created, on an origin and on an edge), so a stream's subscribe never
-	// reaches this branch. Refused pre-upgrade with 403, every case alike: a
-	// browser cannot read the status anyway, and a removed participant
-	// redialling costs no session.
-	var cameraView *cameraViewer
-	if room, isCamera := s.registry.CameraRoom(id); isCamera {
-		peer := remoteIP(r.RemoteAddr)
-		v, err := s.admitCameraViewer(r.URL.Query(), room)
-		if _, banned := s.banSet().BannedIP(peer, s.clock()); banned && err == nil {
-			// An IP ban revokes camera viewing from the address (D22).
-			err = errors.New("the address is banned")
-		}
-		if err == nil {
-			v.remote = peer
-		}
-		if err != nil {
-			s.metrics.Connection("subscribe", metrics.OutcomeUnauthorized)
-			s.log.Warn("camera subscribe rejected", "broadcast_key", s.broadcastKey(id),
-				"remote", r.RemoteAddr, "origin", r.Header.Get("Origin"), "err", err)
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		cameraView = v
-	}
-
-	sess, ok := s.upgrade(w, r, "subscribe", "subscribe", http.StatusForbidden)
-	if !ok {
-		return
-	}
-	defer s.trackSession(sess)()
-	if cameraView != nil {
-		// Findable before the re-check, so a revocation landing since the
-		// gate either sees this session or is seen by the check (the ban
-		// gate's TOCTOU rule).
-		defer s.trackCameraViewer(cameraView, sess)()
-		ok, roomWide := s.cameraViewerCheck(cameraView)
-		if _, banned := s.banSet().BannedIP(cameraView.remote, s.clock()); banned {
-			ok, roomWide = false, false
-		}
-		if !ok {
-			s.metrics.Connection("subscribe", metrics.OutcomeUnauthorized)
-			if roomWide {
+// refuseSubscribe answers a subscribe locateSubscribeBroadcast refused: 404
+// for a missing broadcast (in-band 4014 for a camera that just ended), the
+// capacity close codes (subscribeFullCode; 429 for a stripe leg), and 400
+// for anything else.
+func (s *Server) refuseSubscribe(w http.ResponseWriter, r *http.Request, req subscribeRequest, err error) {
+	s.log.Warn("subscribe rejected pre-upgrade",
+		"id", req.id, "remote", r.RemoteAddr, "origin", r.Header.Get("Origin"), "err", err)
+	if errors.Is(err, hub.ErrNotFound) {
+		s.metrics.Connection("subscribe", metrics.OutcomeNotFound)
+		// R89 (docs/93 §5.2 step 5): a camera dialled with a view ticket
+		// this pod would admit has just ended. Say so with 4014, in-band,
+		// rather than a 404 a browser cannot read.
+		if !req.isStripeLeg && s.cameraGoneForTicket(r.URL.Query()) {
+			if sess, uerr := s.wt.Upgrade(w, r); uerr == nil {
+				defer s.trackSession(sess)()
 				closeWithNotice(sess, cameraViewerEndCode, cameraEndedReason)
 			} else {
-				closeWithNotice(sess, wire.CloseCodeBroadcastEnded, cameraRevokedReason)
+				w.WriteHeader(http.StatusForbidden)
 			}
 			return
 		}
+		w.WriteHeader(http.StatusNotFound)
+		return
 	}
-
-	if hook := s.testHookPostUpgradeSubscribe.Load(); hook != nil {
-		(*hook)(id)
+	if code, reason, full := subscribeFullCode(err); full {
+		s.metrics.Connection("subscribe", metrics.OutcomeLimitRejected)
+		if req.isStripeLeg {
+			// A leg reads no streams, and a refused leg only leaves the
+			// viewer unstriped: the cheap refusal is the right one.
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		s.refuseSubscribeUpgraded(w, r, code, reason)
+		return
 	}
+	s.metrics.Connection("subscribe", metrics.OutcomeError)
+	w.WriteHeader(http.StatusBadRequest)
+}
 
-	// ?parity=0|1|2 opts a viewer down from the fleet default, in every
-	// delivery mode: carrier retransmission repairs this leg, but a chunk the
-	// broadcaster's uplink lost reaches no viewer except through parity
-	// (docs/75 D11).
-	parityRequested, parityServed := hub.NegotiateParity(r.URL.Query().Get("parity"), s.cfg.ParityDefault)
+// gateCameraViewer admits a viewer of a camera broadcast (nil for any other
+// broadcast). R89 (docs/93 D22): a camera is watched only with a view
+// ticket of its room. The hub says whether this broadcast is one (set when
+// the hub was created, on an origin and on an edge), so a stream's
+// subscribe never reaches the check. Refused pre-upgrade with 403, every
+// case alike: a browser cannot read the status anyway, and a removed
+// participant redialling costs no session. ok false means it answered.
+func (s *Server) gateCameraViewer(w http.ResponseWriter, r *http.Request, id string) (*cameraViewer, bool) {
+	room, isCamera := s.registry.CameraRoom(id)
+	if !isCamera {
+		return nil, true
+	}
+	peer := remoteIP(r.RemoteAddr)
+	v, err := s.admitCameraViewer(r.URL.Query(), room)
+	if _, banned := s.banSet().BannedIP(peer, s.clock()); banned && err == nil {
+		// An IP ban revokes camera viewing from the address (D22).
+		err = errors.New("the address is banned")
+	}
+	if err != nil {
+		s.metrics.Connection("subscribe", metrics.OutcomeUnauthorized)
+		s.log.Warn("camera subscribe rejected", "broadcast_key", s.broadcastKey(id),
+			"remote", r.RemoteAddr, "origin", r.Header.Get("Origin"), "err", err)
+		w.WriteHeader(http.StatusForbidden)
+		return nil, false
+	}
+	v.remote = peer
+	return v, true
+}
+
+// recheckCameraViewer repeats a tracked camera viewer's admission after
+// the upgrade. False means sess was closed: with 4014 when the whole room's
+// cameras went, 4000 when only this viewer's admission did.
+func (s *Server) recheckCameraViewer(sess *webtransport.Session, v *cameraViewer) bool {
+	ok, roomWide := s.cameraViewerCheck(v)
+	if _, banned := s.banSet().BannedIP(v.remote, s.clock()); banned {
+		ok, roomWide = false, false
+	}
+	if ok {
+		return true
+	}
+	s.metrics.Connection("subscribe", metrics.OutcomeUnauthorized)
+	if roomWide {
+		closeWithNotice(sess, cameraViewerEndCode, cameraEndedReason)
+	} else {
+		closeWithNotice(sess, wire.CloseCodeBroadcastEnded, cameraRevokedReason)
+	}
+	return false
+}
+
+// attachSubscriber subscribes an upgraded session to the hub in the
+// delivery mode negotiateSubscribe settled on.
+func (s *Server) attachSubscriber(r *http.Request, req subscribeRequest, sess *webtransport.Session) (*hub.Subscriber, error) {
 	// A stripe leg gets no close notice: the viewer reads no streams on a
 	// leg (the relay sends legs none), and a leg's death is handled by the
 	// primary's fallback whatever its code.
-	adapter := &webtransportSessionAdapter{Session: sess, closeNotice: !isStripeLeg, stats: pathStatsFrom(r.Context())}
+	adapter := &webtransportSessionAdapter{Session: sess, closeNotice: !req.isStripeLeg, stats: pathStatsFrom(r.Context())}
 	owner := ""
-	if hub.ValidOwnerToken(ownerParam) {
-		owner = ownerParam
+	if hub.ValidOwnerToken(req.ownerParam) {
+		owner = req.ownerParam
 	}
-	var sub *hub.Subscriber
 	switch {
-	case isStripeLeg:
+	case req.isStripeLeg:
 		// A datagram leg is a plain datagram subscriber with a per-leg share
 		// filter, a DVR leg a DVR subscriber over its GOP residue (docs/91
 		// D3); either way its parity prefix matches the primary's
 		// negotiation so the parity share composes unchanged.
-		sub, err = s.registry.SubscribeStripeLeg(id, adapter, stripeLeg, parityServed)
-	case mode == wire.DeliveryDVR:
+		return s.registry.SubscribeStripeLeg(req.id, adapter, req.stripeLeg, req.parityServed)
+	case req.mode == wire.DeliveryDVR:
 		// The owner lets a DVR primary stripe and reaps its legs with it
 		// (docs/91 D7).
-		sub, err = s.registry.SubscribeDVR(id, adapter, bufferMs, parityServed, owner)
-	case mode == wire.DeliveryReliable:
-		sub, err = s.registry.SubscribeReliable(id, adapter, parityServed)
+		return s.registry.SubscribeDVR(req.id, adapter, req.bufferMs, req.parityServed, owner)
+	case req.mode == wire.DeliveryReliable:
+		return s.registry.SubscribeReliable(req.id, adapter, req.parityServed)
 	default:
-		sub, err = s.registry.SubscribeParity(id, adapter, parityServed, owner)
+		return s.registry.SubscribeParity(req.id, adapter, req.parityServed, owner)
 	}
-	if err != nil {
-		s.log.Warn("subscribe rejected after upgrade", "id", id, "remote", sess.RemoteAddr(), "err", err)
-		if errors.Is(err, hub.ErrNotFound) {
-			// The broadcast was GC'd between the pre-upgrade check and now:
-			// send the terminal code so the viewer shows "broadcast ended"
-			// instead of burning its reconnect budget against a 404.
-			s.metrics.Connection("subscribe", metrics.OutcomeNotFound)
-			if cameraView != nil {
-				// A camera viewer reads 4000 only for its own revocation.
-				closeWithNotice(sess, cameraViewerEndCode, cameraEndedReason)
-				return
-			}
-			closeWithNotice(sess, wire.CloseCodeBroadcastEnded, "broadcast ended")
+}
+
+// refuseAttachedSubscriber closes an upgraded session attachSubscriber
+// refused: 4000 (or a camera viewer's 4014) for a broadcast GC'd since the
+// pre-upgrade check, the capacity close codes, and 429 for anything else.
+func (s *Server) refuseAttachedSubscriber(sess *webtransport.Session, req subscribeRequest, isCameraViewer bool, err error) {
+	s.log.Warn("subscribe rejected after upgrade", "id", req.id, "remote", sess.RemoteAddr(), "err", err)
+	if errors.Is(err, hub.ErrNotFound) {
+		// The broadcast was GC'd between the pre-upgrade check and now:
+		// send the terminal code so the viewer shows "broadcast ended"
+		// instead of burning its reconnect budget against a 404.
+		s.metrics.Connection("subscribe", metrics.OutcomeNotFound)
+		if isCameraViewer {
+			// A camera viewer reads 4000 only for its own revocation.
+			closeWithNotice(sess, cameraViewerEndCode, cameraEndedReason)
 			return
 		}
-		s.metrics.Connection("subscribe", metrics.OutcomeLimitRejected)
-		code, reason, full := subscribeFullCode(err)
-		if !full {
-			// A leg's ErrStripeRejected: no browser reads a leg's code.
-			_ = sess.CloseWithError(webtransport.SessionErrorCode(http.StatusTooManyRequests), err.Error())
-			return
-		}
-		if isStripeLeg {
-			_ = sess.CloseWithError(webtransport.SessionErrorCode(code), reason)
-			return
-		}
-		closeWithNotice(sess, code, reason)
+		closeWithNotice(sess, wire.CloseCodeBroadcastEnded, "broadcast ended")
 		return
 	}
-	defer sub.Close()
-	demand.fire(s, demandCtx)
+	s.metrics.Connection("subscribe", metrics.OutcomeLimitRejected)
+	code, reason, full := subscribeFullCode(err)
+	if !full {
+		// A leg's ErrStripeRejected: no browser reads a leg's code.
+		_ = sess.CloseWithError(webtransport.SessionErrorCode(http.StatusTooManyRequests), err.Error())
+		return
+	}
+	if req.isStripeLeg {
+		_ = sess.CloseWithError(webtransport.SessionErrorCode(code), reason)
+		return
+	}
+	closeWithNotice(sess, code, reason)
+}
 
-	s.metrics.Connection("subscribe", metrics.OutcomeAccepted)
-	log := s.log.With("remote", sess.RemoteAddr(), "route", "subscribe", "broadcast_id", id)
-	if reliable {
+// subscriberLog is an accepted subscriber session's logger.
+func (s *Server) subscriberLog(sess *webtransport.Session, req subscribeRequest) *slog.Logger {
+	log := s.log.With("remote", sess.RemoteAddr(), "route", "subscribe", "broadcast_id", req.id)
+	if req.reliable {
 		log = log.With("delivery", "reliable")
 	}
-	if parityRequested != parityServed || parityServed > 0 {
-		log = log.With("parity_requested", parityRequested, "parity_served", parityServed)
+	if req.parityRequested != req.parityServed || req.parityServed > 0 {
+		log = log.With("parity_requested", req.parityRequested, "parity_served", req.parityServed)
 	}
-	if mode == wire.DeliveryDVR {
-		log = log.With("delivery", "dvr", "buffer_ms", bufferMs)
+	if req.mode == wire.DeliveryDVR {
+		log = log.With("delivery", "dvr", "buffer_ms", req.bufferMs)
 	}
-	if isStripeLeg {
-		// A leg is not a viewer: no delivery ack, capabilities or telemetry
-		// hello (the primary carries them). Upgrade success is its acceptance.
-		log = log.With("stripe_leg", stripeLeg.Member, "stripe_n", stripeLeg.N)
-		log.Info("stripe leg session started")
-		legLimiter := newTimeSyncLimiter()
-		for {
-			dgram, err := sess.ReceiveDatagram(r.Context())
-			if err != nil {
-				log.Info("stripe leg session ended", "reason", sessionEndReason(r.Context(), err), "dropped", sub.Dropped())
-				return
-			}
-			// Any inbound datagram renews the leg's liveness lease (the viewer's
-			// 1 Hz StripeState refresh). An unstriped StripeState drains a DVR
-			// leg (docs/91 D11) and is inert on any other; TimeSync is answered.
-			sub.NoteLegAlive()
-			if len(dgram) == wire.StripeStateSize && dgram[1] == wire.TypeStripeState {
-				if st, err := wire.ParseStripeState(dgram); err == nil {
-					sub.ApplyStripeState(st)
-				}
-				continue
-			}
-			maybeAnswerTimeSync(sess, dgram, legLimiter)
+	return log
+}
+
+// runStripeLeg serves an accepted stripe leg until its session ends. A leg
+// is not a viewer: no delivery ack, capabilities or telemetry hello (the
+// primary carries them). Upgrade success is its acceptance.
+func (s *Server) runStripeLeg(r *http.Request, sess *webtransport.Session, sub *hub.Subscriber, leg hub.StripeLeg, log *slog.Logger) {
+	log = log.With("stripe_leg", leg.Member, "stripe_n", leg.N)
+	log.Info("stripe leg session started")
+	legLimiter := newTimeSyncLimiter()
+	for {
+		dgram, err := sess.ReceiveDatagram(r.Context())
+		if err != nil {
+			log.Info("stripe leg session ended", "reason", sessionEndReason(r.Context(), err), "dropped", sub.Dropped())
+			return
 		}
+		// Any inbound datagram renews the leg's liveness lease (the viewer's
+		// 1 Hz StripeState refresh). An unstriped StripeState drains a DVR
+		// leg (docs/91 D11) and is inert on any other; TimeSync is answered.
+		sub.NoteLegAlive()
+		if len(dgram) == wire.StripeStateSize && dgram[1] == wire.TypeStripeState {
+			if st, err := wire.ParseStripeState(dgram); err == nil {
+				sub.ApplyStripeState(st)
+			}
+			continue
+		}
+		maybeAnswerTimeSync(sess, dgram, legLimiter)
 	}
+}
+
+// serveViewer serves an accepted viewer's primary session until it ends:
+// the join metrics, the best-effort setup (delivery ack, capabilities,
+// telemetry, notices) and the datagram loop.
+func (s *Server) serveViewer(r *http.Request, sess *webtransport.Session, req subscribeRequest, sub *hub.Subscriber, log *slog.Logger) {
 	// A viewer's primary session is a join, and the web app marks its
-	// automatic reconnects (docs/61). Legs returned above; edge pulls use
+	// automatic reconnects (docs/61). Legs never get here; edge pulls use
 	// their own route.
 	joinKind := metrics.JoinFirst
 	if r.URL.Query().Get("rejoin") == "1" {
 		joinKind = metrics.JoinRejoin
 	}
-	delivery := deliveryLabel(mode)
+	delivery := deliveryLabel(req.mode)
 	s.metrics.ViewerJoined(joinKind, delivery, clientinfo.FromQuery(r.URL.Query()))
 	joinedAt := time.Now()
 	defer func() { s.metrics.ViewerLeft(delivery, time.Since(joinedAt)) }()
 
-	// Tell the viewer what it was actually served: a DVR-replayed GOP is
-	// byte-identical to a live one, so otherwise it can't tell an honoured
-	// request from a downgrade. Best-effort.
-	ack := wire.AppendDeliveryAck(nil, mode, uint16(bufferMs))
-	if err := sess.SendDatagram(ack); err != nil {
-		log.Warn("delivery ack not sent; the viewer cannot report its served mode", "err", err)
-	}
-	// ...and re-announce it (see deliveryAckAnnouncements): there is no
-	// back-channel to ask again (docs/15).
-	go func() {
-		t := time.NewTicker(deliveryAckReannounceEvery)
-		defer t.Stop()
-		for i := 1; i < deliveryAckAnnouncements; i++ {
-			select {
-			case <-r.Context().Done():
-				return
-			case <-t.C:
-				if err := sess.SendDatagram(ack); err != nil {
-					return
-				}
-			}
-		}
-	}()
+	s.announceDelivery(r.Context(), sess, req.mode, req.bufferMs, log)
 	// The viewer is told the fleet level too, so its overlay can show
 	// "requested 2 / active 1" rather than leaving a refusal invisible.
 	s.sendRelayCapabilities(sess, log, false)
@@ -1726,7 +1968,7 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	// The viewer half of the correlation ID; a failed hello means a viewer
 	// that never reports, shown as unknown rather than ok.
 	// Same endpoint advertisement as the publish route.
-	s.sendSessionTelemetry(sess.Context(), sess, id, wire.TelemetryRoleViewer, sub.SetTelemetrySession, log)
+	s.sendSessionTelemetry(sess.Context(), sess, req.id, wire.TelemetryRoleViewer, sub.SetTelemetrySession, log)
 	s.sendSessionNotices(sess, r, kindSubscribe)
 
 	log.Info("subscriber session started")
@@ -1751,6 +1993,32 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		}
 		maybeAnswerTimeSync(sess, dgram, tsLimiter)
 	}
+}
+
+// announceDelivery tells the viewer what it was actually served: a
+// DVR-replayed GOP is byte-identical to a live one, so otherwise it can't
+// tell an honoured request from a downgrade. Best-effort, and repeated
+// (see deliveryAckAnnouncements) until ctx ends: there is no back-channel
+// to ask again (docs/15).
+func (s *Server) announceDelivery(ctx context.Context, sess *webtransport.Session, mode wire.DeliveryMode, bufferMs int, log *slog.Logger) {
+	ack := wire.AppendDeliveryAck(nil, mode, uint16(bufferMs))
+	if err := sess.SendDatagram(ack); err != nil {
+		log.Warn("delivery ack not sent; the viewer cannot report its served mode", "err", err)
+	}
+	go func() {
+		t := time.NewTicker(deliveryAckReannounceEvery)
+		defer t.Stop()
+		for i := 1; i < deliveryAckAnnouncements; i++ {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := sess.SendDatagram(ack); err != nil {
+					return
+				}
+			}
+		}
+	}()
 }
 
 // subscribeFullCode maps a capacity refusal to the close code a viewer is
@@ -1810,47 +2078,8 @@ func deliveryLabel(mode wire.DeliveryMode) string {
 // edge. No per-IP rate limit: the PSK is the gate, and under etp=Cluster
 // the limiter would only see node IPs.
 func (s *Server) handleInternalSubscribe(w http.ResponseWriter, r *http.Request) {
-	if s.rejectedDraining(w, "internal") {
-		return
-	}
-	coord := s.clusterCoord()
-	if coord == nil {
-		s.metrics.Connection("internal", metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("psk")), []byte(s.cfg.InternalPSK)) != 1 {
-		s.metrics.Connection("internal", metrics.OutcomeUnauthorized)
-		s.log.Warn("internal subscribe unauthorized: bad PSK", "remote", r.RemoteAddr)
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	if r.URL.Query().Get("proto") != strconv.Itoa(wire.Version) {
-		s.metrics.Connection("internal", metrics.OutcomeError)
-		s.log.Warn("internal subscribe protocol skew",
-			"remote", r.RemoteAddr, "proto", r.URL.Query().Get("proto"))
-		w.WriteHeader(http.StatusUpgradeRequired)
-		return
-	}
-	normID, err := broadcastid.Normalize(r.PathValue("id"))
-	if err != nil {
-		s.metrics.Connection("internal", metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	heldGen, held := coord.OriginGeneration(normID)
-	if !held {
-		s.metrics.Connection("internal", metrics.OutcomeNotFound)
-		s.log.Warn("internal subscribe rejected: not origin", "id", normID, "remote", r.RemoteAddr)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	gen, err := strconv.ParseInt(r.URL.Query().Get("gen"), 10, 64)
-	if err != nil || gen != heldGen {
-		s.metrics.Connection("internal", metrics.OutcomeConflict)
-		s.log.Warn("internal subscribe rejected: stale generation",
-			"id", normID, "remote", r.RemoteAddr, "got", r.URL.Query().Get("gen"), "held", heldGen)
-		w.WriteHeader(http.StatusConflict)
+	normID, ok := s.authoriseInternalSubscribe(w, r)
+	if !ok {
 		return
 	}
 
@@ -1875,6 +2104,63 @@ func (s *Server) handleInternalSubscribe(w http.ResponseWriter, r *http.Request)
 	s.metrics.Connection("internal", metrics.OutcomeAccepted)
 	log := s.log.With("remote", sess.RemoteAddr(), "route", "internal", "broadcast_id", normID)
 	log.Info("edge session attached")
+	s.runEdgeSession(r, sess, sub, log)
+}
+
+// authoriseInternalSubscribe runs the internal route's gates, in this
+// order: the drain, cluster mode, the PSK, the protocol version, the ID,
+// and the origin generation fence. It returns the normalized ID; ok false
+// means it answered.
+func (s *Server) authoriseInternalSubscribe(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if s.rejectedDraining(w, "internal") {
+		return "", false
+	}
+	coord := s.clusterCoord()
+	if coord == nil {
+		s.metrics.Connection("internal", metrics.OutcomeNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		return "", false
+	}
+	if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("psk")), []byte(s.cfg.InternalPSK)) != 1 {
+		s.metrics.Connection("internal", metrics.OutcomeUnauthorized)
+		s.log.Warn("internal subscribe unauthorized: bad PSK", "remote", r.RemoteAddr)
+		w.WriteHeader(http.StatusUnauthorized)
+		return "", false
+	}
+	if r.URL.Query().Get("proto") != strconv.Itoa(wire.Version) {
+		s.metrics.Connection("internal", metrics.OutcomeError)
+		s.log.Warn("internal subscribe protocol skew",
+			"remote", r.RemoteAddr, "proto", r.URL.Query().Get("proto"))
+		w.WriteHeader(http.StatusUpgradeRequired)
+		return "", false
+	}
+	normID, err := broadcastid.Normalize(r.PathValue("id"))
+	if err != nil {
+		s.metrics.Connection("internal", metrics.OutcomeNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		return "", false
+	}
+	heldGen, held := coord.OriginGeneration(normID)
+	if !held {
+		s.metrics.Connection("internal", metrics.OutcomeNotFound)
+		s.log.Warn("internal subscribe rejected: not origin", "id", normID, "remote", r.RemoteAddr)
+		w.WriteHeader(http.StatusNotFound)
+		return "", false
+	}
+	gen, err := strconv.ParseInt(r.URL.Query().Get("gen"), 10, 64)
+	if err != nil || gen != heldGen {
+		s.metrics.Connection("internal", metrics.OutcomeConflict)
+		s.log.Warn("internal subscribe rejected: stale generation",
+			"id", normID, "remote", r.RemoteAddr, "got", r.URL.Query().Get("gen"), "held", heldGen)
+		w.WriteHeader(http.StatusConflict)
+		return "", false
+	}
+	return normID, true
+}
+
+// runEdgeSession serves an attached edge pod's datagrams until its session
+// ends.
+func (s *Server) runEdgeSession(r *http.Request, sess *webtransport.Session, sub *hub.Subscriber, log *slog.Logger) {
 	tsLimiter := newTimeSyncLimiter()
 	for {
 		dgram, err := sess.ReceiveDatagram(r.Context())
