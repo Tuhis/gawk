@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -1127,8 +1128,8 @@ func TestE4Specifics(t *testing.T) {
 	pubSess.CloseWithError(0, "")
 	waitFor(t, 5*time.Second, func() bool { return !r.Stats().Broadcasts[r.ObfuscateID(id)].PublisherActive }, "publisher inactive")
 
-	// Wait for grace timeout (100ms) to GC the broadcast
-	time.Sleep(200 * time.Millisecond)
+	// The grace timeout (100ms) GCs the broadcast.
+	waitFor(t, 5*time.Second, func() bool { return errors.Is(r.CheckSubscribe(id), hub.ErrNotFound) }, "the broadcast GC'd")
 
 	// Subscriber session must have been closed
 	recvCtx, recvCancel := context.WithTimeout(ctx, 2*time.Second)
@@ -1538,7 +1539,13 @@ func TestConnRateLimitLoopbackBypass(t *testing.T) {
 	}
 }
 
+// The limiter's buckets refill off time.Now: in a synctest bubble the clock
+// is virtual, so the refill below is exactly 250ms of it.
 func TestIPRateLimiter(t *testing.T) {
+	synctest.Test(t, testIPRateLimiter)
+}
+
+func testIPRateLimiter(t *testing.T) {
 	// Rate limit: 5 attempts per second, burst 2
 	lim := newIPRateLimiter(5.0, 2)
 	defer lim.Close()
