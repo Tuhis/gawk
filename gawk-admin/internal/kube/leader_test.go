@@ -8,12 +8,14 @@ import (
 	"testing"
 	"time"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/Tuhis/gawk/gawk-admin/internal/kube"
 	"github.com/Tuhis/gawk/gawk-admin/internal/store"
+	"github.com/Tuhis/gawk/gawk-admin/internal/testwait"
 	"github.com/Tuhis/gawk/gawk-server/moderation"
 )
 
@@ -105,17 +107,59 @@ func (c *candidate) kill(t *testing.T) {
 	}
 }
 
-// waitFor polls until cond holds or testSettle elapses.
+// waitFor polls until cond holds or testSettle elapses. Leadership moves on
+// client-go's own timers, which take no clock and signal nothing, so a
+// deadline-bounded poll is the honest wait here.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(testSettle)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
+	testwait.Within(t, testSettle, what, cond)
+}
+
+// leaseOps counts what the candidates do to the Lease on a fake clientset.
+//
+// client-go's elector renews through an optimistic Update while it leads and
+// is the only one that reads first, so on a healthy pair every "get" is the
+// standing-by candidate's attempt to take the Lease, and every "update" is the
+// leader's renewal. That turns "hold for a few renew cycles" from a wall-clock
+// pause into a count of the attempts that could have gone wrong.
+type leaseOps struct {
+	gets atomic.Int64
+	// holders records each identity an update wrote, in order.
+	mu      sync.Mutex
+	holders []string
+}
+
+func watchLeases(client *k8sfake.Clientset) *leaseOps {
+	ops := &leaseOps{}
+	client.PrependReactor("get", "leases", func(k8stesting.Action) (bool, runtime.Object, error) {
+		ops.gets.Add(1)
+		return false, nil, nil
+	})
+	client.PrependReactor("update", "leases", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if lease, ok := a.(k8stesting.UpdateAction).GetObject().(*coordinationv1.Lease); ok && lease.Spec.HolderIdentity != nil {
+			ops.mu.Lock()
+			ops.holders = append(ops.holders, *lease.Spec.HolderIdentity)
+			ops.mu.Unlock()
 		}
-		time.Sleep(10 * time.Millisecond)
+		return false, nil, nil
+	})
+	return ops
+}
+
+// holdersSince returns the identities written by updates after the first n.
+func (o *leaseOps) holdersSince(n int) []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if n > len(o.holders) {
+		return nil
 	}
-	t.Fatalf("timed out waiting for %s", what)
+	return append([]string(nil), o.holders[n:]...)
+}
+
+func (o *leaseOps) holderCount() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.holders)
 }
 
 // leaders returns the candidates currently running their singleton work.
@@ -134,6 +178,7 @@ func leaders(cs ...*candidate) []string {
 // leader dies.
 func TestLeaderElectionRunsSingletonWorkOnExactlyOneReplica(t *testing.T) {
 	client := k8sfake.NewClientset()
+	ops := watchLeases(client)
 
 	a := newCandidate(t, client, "gawk-admin-a", nil)
 	b := newCandidate(t, client, "gawk-admin-b", nil)
@@ -141,22 +186,31 @@ func TestLeaderElectionRunsSingletonWorkOnExactlyOneReplica(t *testing.T) {
 	b.start(t)
 
 	waitFor(t, "a leader to emerge", func() bool { return len(leaders(a, b)) == 1 })
+	first := leaders(a, b)[0]
 
-	// Hold the assertion for a few renew cycles: "exactly one" must be true
-	// continuously, not just at one lucky instant.
-	deadline := time.Now().Add(3 * testRenewDeadline)
-	var first string
-	for time.Now().Before(deadline) {
+	// Hold the assertion across several contested rounds: "exactly one" must
+	// be true continuously, not just at one lucky instant. The rounds are
+	// counted on the Lease — the standing-by replica's reads, each a chance
+	// to wrongly take it, and the leader's renewals, each a chance to lose
+	// it — and "exactly one" is checked on every poll in between.
+	const rounds = 5
+	gets0, renewed0 := ops.gets.Load(), ops.holderCount()
+	waitFor(t, "several contested lease rounds", func() bool {
 		l := leaders(a, b)
 		if len(l) != 1 {
 			t.Fatalf("leaders = %v, want exactly one", l)
 		}
-		if first == "" {
-			first = l[0]
-		} else if l[0] != first {
+		if l[0] != first {
 			t.Fatalf("leadership moved from %s to %s while both replicas were healthy", first, l[0])
 		}
-		time.Sleep(20 * time.Millisecond)
+		return ops.gets.Load() >= gets0+rounds && ops.holderCount() >= renewed0+rounds
+	})
+	// And on the Lease itself, which no sampling interval can miss: every
+	// renewal in the window was the first leader's.
+	for _, h := range ops.holdersSince(renewed0) {
+		if h != first {
+			t.Fatalf("the Lease was written by %s while %s led and both replicas were healthy", h, first)
+		}
 	}
 
 	// Kill the leader without releasing the Lease — a crash, not a shutdown.
@@ -246,8 +300,11 @@ func TestTwoReplicasProduceNoDuplicateCRWrites(t *testing.T) {
 		return err == nil && len(list) == 2
 	})
 	// Let several sweeps run on the leader; a converged pass must write
-	// nothing, so the upsert count must stay at exactly one per ban.
-	time.Sleep(500 * time.Millisecond)
+	// nothing, so the upsert count must stay at exactly one per ban. Counted:
+	// a sweep lists the CRs once, so the (N+1)th list is N finished sweeps.
+	const sweeps = 5
+	listed := counting.listCount()
+	waitFor(t, "several converged sweeps", func() bool { return counting.listCount() > listed+sweeps })
 
 	list, err := crs.List(context.Background())
 	if err != nil {
