@@ -84,6 +84,8 @@ class PlayerActivity : ComponentActivity() {
     /** What this player shows: a stream's code, or a room's. */
     private data class Target(val relay: String, val code: String, val room: String)
     private val target = MutableStateFlow<Target?>(null)
+    @Volatile private var roomGen = 0L
+    private val owner = System.identityHashCode(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,6 +108,9 @@ class PlayerActivity : ComponentActivity() {
      */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // An intent that names nothing (the "Watching" notification) only
+        // brings the player to the front.
+        if (!intent.hasExtra(EXTRA_CODE) && !intent.hasExtra(EXTRA_ROOM)) return
         setIntent(intent)
         if (targetOf(intent) == target.value) return
         closeAll()
@@ -126,6 +131,9 @@ class PlayerActivity : ComponentActivity() {
         roomView.value = null
         roomEnded.value = null
         title = if (roomCode.isNotEmpty()) "Room $roomCode" else t.code
+        // A room watch's queued callbacks can outlive it (a switch to
+        // another room): only the current one's reach the screen.
+        val gen = ++roomGen
         if (roomCode.isNotEmpty()) {
             room = RoomWatch.start(
                 relayUrl = relay,
@@ -134,20 +142,20 @@ class PlayerActivity : ComponentActivity() {
                 insecure = prefs.insecure,
                 listener = object : RoomWatchListener {
                     override fun onRoom(room: RoomView) {
-                        roomView.value = room
+                        if (gen == roomGen) roomView.value = room
                     }
 
                     override fun onReconnecting(attempt: UInt) {}
 
                     override fun onEnded(reason: String) {
-                        roomEnded.value = reason.ifEmpty { "The room is over." }
+                        if (gen == roomGen) roomEnded.value = reason.ifEmpty { "The room is over." }
                     }
                 },
                 certHashes = settings.server(relay).certHashes,
                 creatorTokenHex = settings.secrets.creatorToken(relay, roomCode),
             )
         }
-        PlaybackService.start(this, title)
+        PlaybackService.start(this, title, owner) { finish() }
         target.value = t
     }
 
@@ -188,7 +196,9 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         closeAll()
-        PlaybackService.stop(this)
+        // Only while this player still owns it: a newer player may have
+        // started it again since (a recreated activity).
+        PlaybackService.stop(this, owner)
         super.onDestroy()
     }
 

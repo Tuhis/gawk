@@ -47,7 +47,12 @@ class ViewerSession(
     private val listener = object : ViewerListener {
         override fun onStatus(status: ViewerStatus) = _ui.update { it.copy(status = status) }
         // Stats come twice a second; the picture size rides along with them.
-        override fun onStats(stats: ViewerStats) = _ui.update { it.copy(stats = stats, videoSize = viewer.videoSize()) }
+        override fun onStats(stats: ViewerStats) {
+            // A Stats already in flight can arrive after close(); the
+            // destroyed viewer can't be asked then.
+            val size = synchronized(this@ViewerSession) { if (closed) return else viewer.videoSize() }
+            _ui.update { it.copy(stats = stats, videoSize = size) }
+        }
         override fun onUnsupportedCodec(codec: String) = _ui.update { it.copy(unsupportedCodec = codec) }
         override fun onH264(sample: H264Sample) {}
         override fun onNv12(frame: Nv12Frame) {}
@@ -79,7 +84,12 @@ class ViewerSession(
 
     fun setPreset(preset: Preset) = viewer.setPreset(preset)
 
+    private var closed = false
+
+    @Synchronized
     override fun close() {
+        if (closed) return
+        closed = true
         viewer.stop()
         viewer.destroy()
     }

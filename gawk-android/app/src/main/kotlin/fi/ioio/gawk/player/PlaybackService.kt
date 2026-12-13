@@ -37,7 +37,16 @@ class PlaybackService : Service() {
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "gawk"
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Watching", NotificationManager.IMPORTANCE_LOW))
-        val s = session ?: MediaSessionCompat(this, "gawk").also { session = it }
+        val s = session ?: MediaSessionCompat(this, "gawk").also {
+            // D17's remote stop (the notification, a headset, the system's
+            // media controls): the player closes, which stops this.
+            it.setCallback(object : MediaSessionCompat.Callback() {
+                override fun onStop() {
+                    onStop?.invoke()
+                }
+            })
+            session = it
+        }
         s.setMetadata(MediaMetadataCompat.Builder().putString(MediaMetadataCompat.METADATA_KEY_TITLE, title).build())
         s.setPlaybackState(
             PlaybackStateCompat.Builder()
@@ -74,11 +83,21 @@ class PlaybackService : Service() {
         private const val EXTRA_TITLE = "title"
         private const val ACTION_STOP = "fi.ioio.gawk.playback.STOP"
 
-        fun start(context: Context, title: String) {
+        /** The player that started the service last, and how it closes. */
+        @Volatile private var owner: Int? = null
+        @Volatile private var onStop: (() -> Unit)? = null
+
+        fun start(context: Context, title: String, owner: Int, stop: () -> Unit) {
+            this.owner = owner
+            onStop = stop
             context.startForegroundService(Intent(context, PlaybackService::class.java).putExtra(EXTRA_TITLE, title))
         }
 
-        fun stop(context: Context) {
+        /** Stops the service if [owner] still owns it. */
+        fun stop(context: Context, owner: Int) {
+            if (this.owner != owner) return
+            this.owner = null
+            onStop = null
             context.stopService(Intent(context, PlaybackService::class.java))
         }
     }
