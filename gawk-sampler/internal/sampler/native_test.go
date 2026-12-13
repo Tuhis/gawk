@@ -122,7 +122,38 @@ func TestNativePipeline(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { e.Run(ctx); close(done) }()
-	time.Sleep(2500 * time.Millisecond)
+	// Run until the outcome is in: the magenta broadcast tripped, the
+	// ordinary one has been batched over enough samples to have tripped too
+	// had it scored high, and the garbage one's decode failed (each a real
+	// ffmpeg exit). The checks below then judge it.
+	settled := func() bool {
+		adm.mu.Lock()
+		defer adm.mu.Unlock()
+		tripped := false
+		for _, f := range adm.flags {
+			tripped = tripped || f.BroadcastID == "MAGNTA" && f.State == screening.StateTripped
+		}
+		taken := map[string]int{}
+		for _, b := range adm.batches {
+			for _, s := range b.Sessions {
+				taken[s.BroadcastID] += s.Taken
+			}
+		}
+		return tripped && taken["MAGNTA"] >= 4 && taken["QUADS2"] >= 4 &&
+			testutil.ToFloat64(metrics.failures.WithLabelValues("decode")) > 0
+	}
+	for deadline := time.Now().Add(30 * time.Second); !settled(); {
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("the pipeline did not settle in 30s\nlogs:\n%s", logs.String())
+		}
+		select {
+		case <-done:
+			t.Fatalf("the engine stopped early\nlogs:\n%s", logs.String())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 	cancel()
 	<-done
 
