@@ -246,11 +246,16 @@ func baseOptions(t testing.TB, relayAddr, murmurAddr string) Options {
 	}
 }
 
-func startBridge(t testing.TB, opts Options) *testBridge {
+// startBridge starts a bridge; each before runs on it ahead of Serve (a
+// test's clock goes in there).
+func startBridge(t testing.TB, opts Options, before ...func(*Server)) *testBridge {
 	t.Helper()
 	srv, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range before {
+		f(srv)
 	}
 	// The dev cert is per server; trust the harness's instead so every
 	// client verifies one root.
@@ -265,13 +270,7 @@ func startBridge(t testing.TB, opts Options) *testBridge {
 	tb := &testBridge{Server: srv, cancel: cancel, done: make(chan error, 1)}
 	tb.public, tb.internal, tb.ops = srv.Addrs()
 	go func() { tb.done <- srv.Serve(ctx) }()
-	deadline := time.Now().Add(3 * time.Second)
-	for !srv.Ready() {
-		if time.Now().After(deadline) {
-			t.Fatal("bridge not ready")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	eventually(t, "the bridge to be ready", srv.Ready)
 	t.Cleanup(tb.stop)
 	return tb
 }
