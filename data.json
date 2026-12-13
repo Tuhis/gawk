@@ -82,10 +82,10 @@
     },
     "gawk-whip-gateway": {
       "component": "gawk-whip-gateway",
-      "covered": 2010,
+      "covered": 2018,
       "label": "WHIP gateway",
-      "pct": 89.0,
-      "total": 2259,
+      "pct": 88.9,
+      "total": 2271,
       "unit": "statements"
     }
   }
