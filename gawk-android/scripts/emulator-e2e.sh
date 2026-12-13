@@ -73,7 +73,9 @@ echo "resumed on $again"
 
 echo "== the native player decodes it (MediaCodec to a SurfaceView)"
 adb logcat -c
-adb shell am start -a android.intent.action.VIEW -d "gawk://watch/$code" >/dev/null
+# The link names this relay: one without `relay=` means the default fleet
+# (docs/68 D1), not the server the app has selected.
+adb shell am start -a android.intent.action.VIEW -d "gawk://watch/$code?relay=https%3A%2F%2F10.0.2.2%3A$port" >/dev/null
 rendered() { adb logcat -d | grep -E 'decoder: DecodeCounters' | grep -qE 'rendered: [1-9]'; }
 until_ok 90 rendered || { echo "the player rendered nothing" >&2; adb logcat -d | grep -E ' gawk ' | tail -40 >&2; exit 1; }
 adb logcat -d | grep -E 'decoder: DecodeCounters' | tail -1
