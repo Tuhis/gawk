@@ -361,7 +361,7 @@ script for what counts as a dependency here and why.
 | `tiny-xlib` | 0.2.5 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) 2023 John Nunley |
 | `tinystr` | 0.8.5 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
 | `tinyvec` | 1.13.3 | `Zlib OR Apache-2.0 OR MIT` | Copyright (c) 2019 Daniel "Lokathor" Gee |
-| `tokio` | 1.54.1 | `MIT` | Copyright (c) Tokio Contributors |
+| `tokio` | 1.54.2 | `MIT` | Copyright (c) Tokio Contributors |
 | `tracing` | 0.1.44 | `MIT` | Copyright (c) 2019 Tokio Contributors |
 | `tracing-core` | 0.1.36 | `MIT` | Copyright (c) 2019 Tokio Contributors |
 | `ttf-parser` | 0.25.1 | `MIT OR Apache-2.0` | Copyright (c) 2018 Yevhenii Reizner |
