@@ -83,6 +83,11 @@ class PlaybackService : Service() {
         private const val EXTRA_TITLE = "title"
         private const val ACTION_STOP = "fi.ioio.gawk.playback.STOP"
 
+        private val owners = java.util.concurrent.atomic.AtomicInteger()
+
+        /** A token no other player in this process has had. */
+        fun newOwner(): Int = owners.incrementAndGet()
+
         /** The player that started the service last, and how it closes. */
         @Volatile private var owner: Int? = null
         @Volatile private var onStop: (() -> Unit)? = null

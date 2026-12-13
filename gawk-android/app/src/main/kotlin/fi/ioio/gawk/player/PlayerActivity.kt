@@ -84,8 +84,9 @@ class PlayerActivity : ComponentActivity() {
     /** What this player shows: a stream's code, or a room's. */
     private data class Target(val relay: String, val code: String, val room: String)
     private val target = MutableStateFlow<Target?>(null)
-    @Volatile private var roomGen = 0L
-    private val owner = System.identityHashCode(this)
+    /** Main thread only. */
+    private var roomGen = 0L
+    private val owner = PlaybackService.newOwner()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -132,8 +133,10 @@ class PlayerActivity : ComponentActivity() {
         roomEnded.value = null
         title = if (roomCode.isNotEmpty()) "Room $roomCode" else t.code
         // A room watch's queued callbacks can outlive it (a switch to
-        // another room): only the current one's reach the screen.
-        val gen = ++roomGen
+        // another room): only the current one's reach the screen. The
+        // generation changes on the main thread (closeAll), and the
+        // callbacks check it there too.
+        val gen = roomGen
         if (roomCode.isNotEmpty()) {
             room = RoomWatch.start(
                 relayUrl = relay,
@@ -142,13 +145,13 @@ class PlayerActivity : ComponentActivity() {
                 insecure = prefs.insecure,
                 listener = object : RoomWatchListener {
                     override fun onRoom(room: RoomView) {
-                        if (gen == roomGen) roomView.value = room
+                        runOnUiThread { if (gen == roomGen) roomView.value = room }
                     }
 
                     override fun onReconnecting(attempt: UInt) {}
 
                     override fun onEnded(reason: String) {
-                        if (gen == roomGen) roomEnded.value = reason.ifEmpty { "The room is over." }
+                        runOnUiThread { if (gen == roomGen) roomEnded.value = reason.ifEmpty { "The room is over." } }
                     }
                 },
                 certHashes = settings.server(relay).certHashes,
@@ -161,6 +164,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** Every viewer and the room watch stop (a surface detached later is a no-op by ID). */
     private fun closeAll() {
+        roomGen++
         sessions.values.forEach { it.close() }
         sessions.clear()
         room?.stop()

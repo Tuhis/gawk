@@ -105,7 +105,11 @@ class AudioCapture(
     fun stop() {
         running = false
         record?.let { runCatching { it.stop() } }
-        thread?.join()
+        // The stop ends a blocking read; the bound is for a device whose
+        // read ignores it (an ANR otherwise), and then the loop's
+        // `running` check still keeps it from pushing.
+        thread?.join(2_000)
+        if (thread?.isAlive == true) Log.w(TAG, "playback capture: the read outlived stop()")
         thread = null
         record?.release()
         record = null
