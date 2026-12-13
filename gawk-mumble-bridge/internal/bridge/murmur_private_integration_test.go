@@ -196,13 +196,31 @@ func TestMurmurPrivateChannelRefusesStrangers(t *testing.T) {
 		if err := holder.JoinChannel(ctx, ch); err != nil {
 			t.Fatalf("a token holder's Enter: %v", err)
 		}
+		// A second token holder in the channel hears the holder: once it has
+		// the last packet, murmur has routed all ten.
+		ear := r.tokenHolder()
+		if err := ear.JoinChannel(ctx, ch); err != nil {
+			t.Fatalf("a second token holder's Enter: %v", err)
+		}
 		q := n.AddAudioListener(64)
 		for i := 0; i < 10; i++ {
 			if _, err := holder.WriteAudio(int64(i), []byte{0xf8, 0xff, 0xfe}, i == 9); err != nil {
 				t.Fatal(err)
 			}
 		}
-		time.Sleep(300 * time.Millisecond)
+		for {
+			p, err := ear.Audio().Pop(ctx)
+			if err != nil {
+				t.Fatalf("the token holder in the channel heard no end packet: %v", err)
+			}
+			if p.Session == holder.Session() && p.End {
+				break
+			}
+		}
+		// A round trip on the stranger's own connection: anything murmur
+		// sent it while routing came before the answer.
+		_, err = n.QueryACL(ctx, ch)
+		refused(t, "a stranger's ACL read", err, mumble.PermWrite)
 		if q.Len() != 0 {
 			t.Fatalf("the stranger received %d audio packets", q.Len())
 		}
@@ -509,12 +527,12 @@ func TestMurmurPrivateNeedsNothingMoreOnTheParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = su.RemoveChannel(parent); time.Sleep(50 * time.Millisecond) })
+	t.Cleanup(func() { removeChannel(t, su, parent) })
 	if err := su.SetACL(parent, []mumble.ACLEntry{{Group: "#" + murmurToken, ApplyHere: true, ApplySubs: true,
 		Grant: mumble.PermMakeTempChannel | mumble.PermEnter}}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	roundTrip(t, su, parent)
 	fr := startRelay(t)
 	askPrivate(t, fr)
 	tb := murmurBridge(t, fr, e.addr, parentName)

@@ -221,18 +221,31 @@ func TestIceOutageAndRestart(t *testing.T) {
 	fr.nextLink(t)
 	st := b.waitState(connected)
 	ol.waitRoster(t, func(m voice.Message) bool { return rosterHas(m, "alice [web]") })
+	// A native user in alice's channel, to hear her.
+	ua, _ := m.UserByName("alice [web]")
+	native := murmurDial(t, m.Addr(), "native", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := native.JoinChannel(ctx, ua.Channel); err != nil {
+		t.Fatal(err)
+	}
 	users := len(m.Users())
 	ic.Down.Store(true)
 	ic.CloseConns()
 	ol.waitRoster(t, func(m voice.Message) bool { return !m.Available && m.Reason == failureText[ReasonIceUnavailable] })
-	// Voice keeps working: the browser's audio still reaches murmur.
+	// Voice keeps working: the browser's audio still reaches murmur, and
+	// nobody left on the way.
 	before := tb.Status().VoiceSessions
 	b.sendFrame(1, []byte("opus"), true)
-	time.Sleep(300 * time.Millisecond)
+	if p, err := native.Audio().Pop(ctx); err != nil || p.Session != st.Session || string(p.Opus) != "opus" {
+		t.Fatalf("native heard %+v %v during the outage", p, err)
+	}
 	if len(m.Users()) != users || tb.Status().VoiceSessions != before {
 		t.Fatalf("users %d → %d during the outage", users, len(m.Users()))
 	}
 	noObserverUser(t, m)
+	native.Close()
+	eventually(t, "the native user to leave", func() bool { _, ok := m.UserByName("native"); return !ok })
 	ic.Down.Store(false)
 	ol.waitRoster(t, func(m voice.Message) bool { return m.Available && rosterHas(m, "alice [web]") })
 	if tb.Status().MumbleFailures[ReasonIceUnavailable] == 0 {
@@ -443,8 +456,9 @@ func TestIceConfigurationErrors(t *testing.T) {
 		if s.Available {
 			t.Fatal("available with a read secret")
 		}
-		// Refusals register nothing: they never reach D15's bound.
-		time.Sleep(500 * time.Millisecond)
+		// Refusals register nothing: they never reach D15's bound, however
+		// many sessions try (each refusal ends one, and its retry adds again).
+		eventually(t, "three refused sessions", func() bool { return tb.Status().MumbleFailures[ReasonIceSecret] >= 3 })
 		if s := tb.Status().Ice; s.Unanswered != 0 {
 			t.Fatalf("unanswered %d after refusals", s.Unanswered)
 		}
@@ -473,13 +487,21 @@ func TestIceConfigurationErrors(t *testing.T) {
 func TestIceEventsDuringAReadAreBuffered(t *testing.T) {
 	var mu sync.Mutex
 	users := []icetest.User{{Session: 1, UserID: -1, Name: "bob", Channel: 0}}
-	delay := time.Duration(0)
+	// hold, once set, holds the next getUsers reply back, and inFlight says
+	// the request has arrived: the read is in flight until hold closes.
+	var hold chan struct{}
+	inFlight := make(chan struct{}, 1)
 	srv, err := icetest.NewServer(func(r icetest.Request) icetest.Reply {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.Operation {
 		case "getUsers":
-			return icetest.Reply{Result: icetest.UserMap(users), Delay: delay}
+			rep := icetest.Reply{Result: icetest.UserMap(users), Hold: hold}
+			if hold != nil {
+				hold = nil
+				inFlight <- struct{}{}
+			}
+			return rep
 		case "getChannels":
 			return icetest.Reply{Result: icetest.ChannelMap([]icetest.Channel{{ID: 0, Parent: -1, Name: "Root"}})}
 		}
@@ -500,8 +522,9 @@ func TestIceEventsDuringAReadAreBuffered(t *testing.T) {
 	}
 	// The read in flight sees bob unmuted; the event that lands meanwhile
 	// says muted, and is newer.
+	release := make(chan struct{})
 	mu.Lock()
-	delay = 200 * time.Millisecond
+	hold = release
 	mu.Unlock()
 	done := make(chan bool)
 	go func() {
@@ -511,13 +534,14 @@ func TestIceEventsDuringAReadAreBuffered(t *testing.T) {
 		}
 		done <- drift
 	}()
-	time.Sleep(50 * time.Millisecond)
+	<-inFlight
 	m.onEvent(murmurice.Event{Op: murmurice.OpUserStateChanged, User: murmurice.User{Session: 1, UserID: -1, Name: "bob", SelfMute: true}}, nil)
 	m.mu.Lock()
 	if m.users[1].SelfMute {
 		t.Fatal("the event was applied during the read")
 	}
 	m.mu.Unlock()
+	close(release)
 	if <-done {
 		t.Fatal("an event during the read counted as drift")
 	}

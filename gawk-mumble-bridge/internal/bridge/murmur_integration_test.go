@@ -87,9 +87,44 @@ func superuser(t *testing.T, addr, supw string) (*mumble.Client, string, uint32)
 		Grant: mumble.PermMakeTempChannel | mumble.PermEnter | mumble.PermTraverse | mumble.PermSpeak}}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = su.RemoveChannel(id); time.Sleep(50 * time.Millisecond) })
-	time.Sleep(100 * time.Millisecond)
+	t.Cleanup(func() { removeChannel(t, su, id) })
+	roundTrip(t, su, id)
 	return su, name, id
+}
+
+// roundTrip waits for murmur to answer c's read of a channel's ACL (c needs
+// Write on it). Murmur handles one connection's messages in order and
+// answers nothing to an ACL set, so after the round trip what c sent before
+// is applied, and what murmur sent c before has arrived.
+func roundTrip(t *testing.T, c *mumble.Client, id uint32) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.QueryACL(ctx, id); err != nil {
+		t.Fatalf("read back the ACL of channel %d: %v", id, err)
+	}
+}
+
+// removeChannel removes a channel and waits until murmur has, as c sees it.
+func removeChannel(t *testing.T, c *mumble.Client, id uint32) {
+	t.Helper()
+	if c.RemoveChannel(id) != nil {
+		return // the connection is gone; so is anything to wait for
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		ch := c.Changed()
+		if _, ok := c.Channel(id); !ok || c.Err() != nil {
+			return
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			t.Errorf("channel %d still there after its removal", id)
+			return
+		}
+	}
 }
 
 func murmurBridge(t *testing.T, relay *fakeRelay, addr, parent string, mod ...func(*Options)) *testBridge {
@@ -135,9 +170,11 @@ func TestMurmurNameClashSuffix(t *testing.T) {
 	if st.Name != "tuhis [web] 2" {
 		t.Fatalf("browser name %q", st.Name)
 	}
-	// Both stay connected: murmur did not ghost the first one.
-	time.Sleep(300 * time.Millisecond)
+	// Both stay connected: murmur did not ghost the first one. A ghost
+	// would go out while murmur authenticates the second, so before the
+	// SuperUser sees the second arrive in the channel.
 	ch, _ := su.FindPath([]string{static})
+	suInChannel(t, su, st.Session, ch)
 	names := map[string]bool{}
 	for _, u := range su.UsersIn(ch) {
 		names[u.Name] = true
@@ -206,7 +243,16 @@ func TestMurmurTemporaryChannelLifecycle(t *testing.T) {
 	// user leaves.
 	_ = ol.sess.CloseWithError(0, "")
 	_ = b.sess.CloseWithError(0, "")
-	time.Sleep(300 * time.Millisecond)
+	// Wait until the browser user and the observer have left murmur: what
+	// either connection did to the channel, murmur handled before it left,
+	// and told the SuperUser first.
+	eventually(t, "only the native user left in the channel", func() bool {
+		if _, ok := su.Channel(ch); !ok {
+			return true // gone: the check below says so
+		}
+		in := su.UsersIn(ch)
+		return len(in) == 1 && in[0].Session == native.Session()
+	})
 	if _, ok := su.Channel(ch); !ok {
 		t.Fatal("channel went while a native user is still in it")
 	}
@@ -354,10 +400,11 @@ func TestMurmurAudioBothWaysByteIdentical(t *testing.T) {
 		t.Fatal("no channel")
 	}
 	native := murmurDial(t, e.addr, uniq("native-"), "")
+	// JoinChannel returns once murmur confirms the move, so murmur routes
+	// audio to and from it from here on.
 	if err := native.JoinChannel(context.Background(), ch); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond)
 
 	// browser → native
 	frames := make([][]byte, 20)
