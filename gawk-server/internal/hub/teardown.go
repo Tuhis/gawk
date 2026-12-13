@@ -144,8 +144,10 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 	}
 	b.graceStart = time.Time{}
 
-	// Under the lock and before anyone is closed: a live publisher's ingest
-	// goroutine still holds b, and DVR cursors still hold the ring.
+	// Purge everything that could replay this broadcast's media, under the
+	// lock and before anyone is closed: a live publisher's ingest goroutine
+	// still holds b, and DVR cursors still hold the ring, which would replay
+	// banned content to a not-yet-closed subscriber.
 	b.purgeReplayLocked()
 
 	var subs []*Subscriber
@@ -253,9 +255,8 @@ func (b *broadcastHub) purgeReplayLocked() {
 	b.dvrAudio = nil
 }
 
-// busEndedReason maps a removal's close code to the broadcast.ended reason.
-// It is derived from the CLOSE CODE, not from a forced removal: the stall
-// sweep also removes forcefully, and only the operator's 4006 is a kill.
+// busEndedReason maps a removal's close code to the broadcast.ended reason
+// (removeBroadcast's call site says why it is the code and not `force`).
 func busEndedReason(code uint32) string {
 	switch code {
 	case uint32(wire.CloseCodeTerminatedByOperator):
