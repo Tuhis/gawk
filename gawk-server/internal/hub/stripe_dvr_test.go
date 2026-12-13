@@ -610,16 +610,22 @@ func testStripedDVRPrimaryEngagingBehindServesItsBacklog(t *testing.T) {
 }
 
 // waitUntilCond polls cond until it holds or the timeout elapses, leaving
-// the verdict to the caller.
+// the verdict to the caller. It must run in a synctest bubble.
 func waitUntilCond(timeout time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(timeout)
-	for !cond() {
+	for {
+		// Every caller runs in a bubble: let it settle first, so cond never
+		// reads a leg mid-GOP (its carrier opened, its keyframe not yet
+		// counted, which servedGOPs rejects as a fault).
+		synctest.Wait()
+		if cond() {
+			return true
+		}
 		if time.Now().After(deadline) {
 			return false
 		}
 		time.Sleep(time.Millisecond)
 	}
-	return true
 }
 
 // TestStripedDVRSkippingIsNotStalling (D3): a healthy leg whose residue sees
