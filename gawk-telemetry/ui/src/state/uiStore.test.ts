@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { opensByDefault, useUiStore } from './uiStore.ts';
+import { hasEscalated, opensByDefault, useUiStore } from './uiStore.ts';
 
 // The card state model, which is the thing the old vanilla page got wrong: it
 // rebuilt the DOM every 2 s and recomputed `open` from severity alone, so a
@@ -62,5 +62,64 @@ describe('card open state', () => {
     // that has not reported yet, and auto-opening every row on a cold start
     // would bury the one that matters.
     expect(opensByDefault('unknown')).toBe(false);
+  });
+});
+
+// UD19's whole alerting model: a starred broadcast remembers the severity it
+// was first seen at, so an escalation stays visible until the operator
+// unstars it — even after the fault clears.
+describe('watch list', () => {
+  beforeEach(() => {
+    useUiStore.setState({ watched: {}, watchSeverity: {} });
+  });
+
+  it('records a baseline only for watched broadcasts, and keeps the first one', () => {
+    const s = useUiStore.getState();
+    s.observeSeverity('b1', 'warn');
+    expect(useUiStore.getState().watchSeverity).toEqual({});
+
+    s.toggleWatch('b1');
+    s.observeSeverity('b1', 'ok');
+    s.observeSeverity('b1', 'bad');
+    expect(useUiStore.getState().watchSeverity.b1).toBe('ok');
+    expect(hasEscalated(useUiStore.getState().watchSeverity.b1, 'bad')).toBe(true);
+  });
+
+  it('forgets the baseline when unstarred, so restarring starts afresh', () => {
+    const s = useUiStore.getState();
+    s.toggleWatch('b1');
+    s.observeSeverity('b1', 'ok');
+    s.toggleWatch('b1');
+    expect(useUiStore.getState().watched).toEqual({});
+    expect(useUiStore.getState().watchSeverity).toEqual({});
+    s.toggleWatch('b1');
+    s.observeSeverity('b1', 'bad');
+    expect(useUiStore.getState().watchSeverity.b1).toBe('bad');
+  });
+
+  it('counts only a worsening as an escalation, and nothing before a baseline', () => {
+    expect(hasEscalated(undefined, 'bad')).toBe(false);
+    expect(hasEscalated('warn', 'bad')).toBe(true);
+    expect(hasEscalated('ok', 'unknown')).toBe(true);
+    expect(hasEscalated('bad', 'ok')).toBe(false);
+    expect(hasEscalated('warn', 'warn')).toBe(false);
+  });
+});
+
+describe('timelines and palette', () => {
+  it('toggles a session’s timeline panel independently of others', () => {
+    useUiStore.setState({ openTimelines: {} });
+    const s = useUiStore.getState();
+    s.toggleTimeline('s1');
+    s.toggleTimeline('s2');
+    s.toggleTimeline('s1');
+    expect(useUiStore.getState().openTimelines).toEqual({ s1: false, s2: true });
+  });
+
+  it('keeps the same state when nothing was pruned', () => {
+    useUiStore.setState({ cardOverrides: { a: true } });
+    const before = useUiStore.getState();
+    before.prune(new Set(['a', 'b']));
+    expect(useUiStore.getState()).toBe(before);
   });
 });
