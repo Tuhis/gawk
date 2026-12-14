@@ -285,7 +285,7 @@ import {
   ROOM_STATE_FLAG_ATTACH_OK,
   type RoomState,
 } from '../../transport/wire';
-import { STREAMS, VOICE_ROSTER, callState, cameraRoster, faceKeys, faceOf, stubMatchMedia } from './stage/callTestKit';
+import { PEOPLE, STREAMS, VOICE_ROSTER, callState, cameraRoster, faceKeys, faceOf, stubMatchMedia } from './stage/callTestKit';
 import { NARROW_QUERY } from '../../lib/useMediaMatch';
 
 const { roomSessions, viewerSessions, faceSessions, voiceSessions, cams, broadcasts, pickers } = h;
@@ -647,6 +647,21 @@ describe('the keepers’ switch and Remove (AJ7, D26)', () => {
     const menu = screen.getByRole('menu');
     expect(screen.getByTestId('room-panel').contains(menu)).toBe(false);
     expect(menu.parentElement).toBe(document.body);
+  });
+
+  // A person who leaves (a reload rejoins under a new ID) takes their row
+  // menu with them: left open, its Remove would name someone gone.
+  it('a person’s row menu closes when they leave, and stays closed when they rejoin', async () => {
+    const room = await askingCall(ROOM_ASK_FLAG_ON | ROOM_ASK_FLAG_KEEPER);
+    openPeople();
+    fireEvent.click(within(rowOf('Otso')).getByRole('button', { name: 'More for Otso' }));
+    expect(screen.getByRole('menuitem', { name: /Remove from call/ })).toBeTruthy();
+    const others = PEOPLE.filter((p) => p.id !== 6);
+    act(() => room.cbs.onState(callState({ caps: ASK_CAPS, seq: 4, participants: others })));
+    expect(screen.queryByRole('menu')).toBeNull();
+    const otso = PEOPLE.find((p) => p.id === 6)!;
+    act(() => room.cbs.onState(callState({ caps: ASK_CAPS, seq: 5, participants: [...others, { ...otso, id: 9 }] })));
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('Remove is only in a room that asks', async () => {
