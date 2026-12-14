@@ -21,11 +21,11 @@ script for what counts as a dependency here and why.
 
 **Scope:** `cargo tree -e normal --target aarch64-linux-android -p gawk-android-core` for the Rust core, and the release build's Gradle runtime classpath (`./gradlew :app:runtimeLicenses`, licences as each POM declares them) — build- and dev-dependencies and test libraries are excluded because they are not part of the shipped app.
 
-## Summary — 283 packages
+## Summary — 284 packages
 
 | License (as declared) | Packages |
 |---|---:|
-| `Apache-2.0` | 132 |
+| `Apache-2.0` | 133 |
 | `MIT OR Apache-2.0` | 83 |
 | `Unicode-3.0` | 15 |
 | `MIT` | 14 |
@@ -114,18 +114,18 @@ script for what counts as a dependency here and why.
 | `androidx.core:core-ktx` | 1.19.0 | `Apache-2.0` | — |
 | `androidx.core:core-viewtree` | 1.0.0 | `Apache-2.0` | — |
 | `androidx.customview:customview-poolingcontainer` | 1.0.0 | `Apache-2.0` | — |
-| `androidx.datastore:datastore` | 1.2.1 | `Apache-2.0` | — |
-| `androidx.datastore:datastore-android` | 1.2.1 | `Apache-2.0` | — |
-| `androidx.datastore:datastore-core` | 1.2.1 | `Apache-2.0` | — |
-| `androidx.datastore:datastore-core-android` | 1.2.1 | `Apache-2.0` | — |
-| `androidx.datastore:datastore-core-okio` | 1.2.1 | `Apache-2.0` | — |
-| `androidx.datastore:datastore-core-okio-jvm` | 1.2.1 | `Apache-2.0` | — |
-| `androidx.datastore:datastore-preferences` | 1.2.1 | `Apache-2.0` | — |
-| `androidx.datastore:datastore-preferences-android` | 1.2.1 | `Apache-2.0` | — |
-| `androidx.datastore:datastore-preferences-core` | 1.2.1 | `Apache-2.0` | — |
-| `androidx.datastore:datastore-preferences-core-android` | 1.2.1 | `Apache-2.0` | — |
-| `androidx.datastore:datastore-preferences-external-protobuf` | 1.2.1 | `BSD-3-Clause` | — |
-| `androidx.datastore:datastore-preferences-proto` | 1.2.1 | `Apache-2.0` | — |
+| `androidx.datastore:datastore` | 1.3.0 | `Apache-2.0` | — |
+| `androidx.datastore:datastore-android` | 1.3.0 | `Apache-2.0` | — |
+| `androidx.datastore:datastore-core` | 1.3.0 | `Apache-2.0` | — |
+| `androidx.datastore:datastore-core-android` | 1.3.0 | `Apache-2.0` | — |
+| `androidx.datastore:datastore-core-okio` | 1.3.0 | `Apache-2.0` | — |
+| `androidx.datastore:datastore-core-okio-jvm` | 1.3.0 | `Apache-2.0` | — |
+| `androidx.datastore:datastore-preferences` | 1.3.0 | `Apache-2.0` | — |
+| `androidx.datastore:datastore-preferences-android` | 1.3.0 | `Apache-2.0` | — |
+| `androidx.datastore:datastore-preferences-core` | 1.3.0 | `Apache-2.0` | — |
+| `androidx.datastore:datastore-preferences-core-android` | 1.3.0 | `Apache-2.0` | — |
+| `androidx.datastore:datastore-preferences-external-protobuf` | 1.3.0 | `BSD-3-Clause` | — |
+| `androidx.datastore:datastore-preferences-proto` | 1.3.0 | `Apache-2.0` | — |
 | `androidx.emoji2:emoji2` | 1.7.0 | `Apache-2.0` | — |
 | `androidx.graphics:graphics-path` | 1.1.0 | `Apache-2.0` | — |
 | `androidx.graphics:graphics-shapes` | 1.0.1 | `Apache-2.0` | — |
@@ -168,7 +168,8 @@ script for what counts as a dependency here and why.
 | `androidx.savedstate:savedstate-compose-android` | 1.5.0 | `Apache-2.0` | — |
 | `androidx.savedstate:savedstate-ktx` | 1.5.0 | `Apache-2.0` | — |
 | `androidx.startup:startup-runtime` | 1.1.1 | `Apache-2.0` | — |
-| `androidx.tracing:tracing` | 1.2.0 | `Apache-2.0` | — |
+| `androidx.tracing:tracing` | 2.0.1 | `Apache-2.0` | — |
+| `androidx.tracing:tracing-android` | 2.0.1 | `Apache-2.0` | — |
 | `androidx.versionedparcelable:versionedparcelable` | 1.1.1 | `Apache-2.0` | — |
 | `androidx.window:window` | 1.5.0 | `Apache-2.0` | — |
 | `androidx.window:window-core` | 1.5.0 | `Apache-2.0` | — |
@@ -187,8 +188,8 @@ script for what counts as a dependency here and why.
 | `cfg-if` | 1.0.5 | `MIT OR Apache-2.0` | Copyright (c) 2014 Alex Crichton |
 | `chacha20` | 0.10.2 | `MIT OR Apache-2.0` | Copyright (c) 2019-2026 The RustCrypto Project Developers |
 | `com.google.guava:listenablefuture` | 1.0 | `Apache-2.0` | — |
-| `com.squareup.okio:okio` | 3.9.1 | `Apache-2.0` | — |
-| `com.squareup.okio:okio-jvm` | 3.9.1 | `Apache-2.0` | — |
+| `com.squareup.okio:okio` | 3.17.0 | `Apache-2.0` | — |
+| `com.squareup.okio:okio-jvm` | 3.17.0 | `Apache-2.0` | — |
 | `combine` | 4.6.10 | `MIT` | Copyright (c) 2015 Markus Westerlind |
 | `const-oid` | 0.10.3 | `Apache-2.0 OR MIT` | Copyright (c) 2020-2026 The RustCrypto Project Developers |
 | `cpufeatures` | 0.3.2 | `MIT OR Apache-2.0` | Copyright (c) 2020-2026 The RustCrypto Project Developers |
@@ -252,6 +253,8 @@ script for what counts as a dependency here and why.
 | `opusic-sys` | 0.7.9 | `BSD-3-Clause` | Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, |
 | `org.jetbrains.kotlin:kotlin-stdlib` | 2.4.21 | `Apache-2.0` | — |
 | `org.jetbrains.kotlin:kotlin-stdlib-common` | 2.4.21 | `Apache-2.0` | — |
+| `org.jetbrains.kotlinx:atomicfu` | 0.28.0 | `Apache-2.0` | — |
+| `org.jetbrains.kotlinx:atomicfu-jvm` | 0.28.0 | `Apache-2.0` | — |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-android` | 1.11.0 | `Apache-2.0` | — |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-bom` | 1.11.0 | `Apache-2.0` | — |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core` | 1.11.0 | `Apache-2.0` | — |
@@ -259,8 +262,6 @@ script for what counts as a dependency here and why.
 | `org.jetbrains.kotlinx:kotlinx-serialization-bom` | 1.7.3 | `Apache-2.0` | — |
 | `org.jetbrains.kotlinx:kotlinx-serialization-core` | 1.7.3 | `Apache-2.0` | — |
 | `org.jetbrains.kotlinx:kotlinx-serialization-core-jvm` | 1.7.3 | `Apache-2.0` | — |
-| `org.jetbrains.kotlinx:kotlinx-serialization-json` | 1.7.3 | `Apache-2.0` | — |
-| `org.jetbrains.kotlinx:kotlinx-serialization-json-jvm` | 1.7.3 | `Apache-2.0` | — |
 | `org.jetbrains:annotations` | 23.0.0 | `Apache-2.0` | — |
 | `org.jspecify:jspecify` | 1.0.0 | `Apache-2.0` | — |
 | `org.rustls:rustls-platform-verifier` | 0.2.0 | `MIT OR Apache-2.0` | — |
@@ -354,9 +355,9 @@ their copyright line are shown once, with every holder listed in the table
 above — that line is the part the license requires be retained, and the
 boilerplate around it is identical by construction.
 
-### 1. Apache-2.0 — 203 packages
+### 1. Apache-2.0 — 204 packages
 
-Applies to: `androidx.activity:activity`, `androidx.activity:activity-compose`, `androidx.activity:activity-ktx`, `androidx.annotation:annotation`, `androidx.annotation:annotation-experimental`, `androidx.annotation:annotation-jvm`, `androidx.arch.core:core-common`, `androidx.arch.core:core-runtime`, `androidx.autofill:autofill`, `androidx.collection:collection`, `androidx.collection:collection-jvm`, `androidx.collection:collection-ktx` — and 191 more
+Applies to: `androidx.activity:activity`, `androidx.activity:activity-compose`, `androidx.activity:activity-ktx`, `androidx.annotation:annotation`, `androidx.annotation:annotation-experimental`, `androidx.annotation:annotation-jvm`, `androidx.arch.core:core-common`, `androidx.arch.core:core-runtime`, `androidx.autofill:autofill`, `androidx.collection:collection`, `androidx.collection:collection-jvm`, `androidx.collection:collection-ktx` — and 192 more
 
 ```
 Apache License
