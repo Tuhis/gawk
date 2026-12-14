@@ -82,7 +82,7 @@
     },
     "gawk-whip-gateway": {
       "component": "gawk-whip-gateway",
-      "covered": 2018,
+      "covered": 2020,
       "label": "WHIP gateway",
       "pct": 88.9,
       "total": 2271,
