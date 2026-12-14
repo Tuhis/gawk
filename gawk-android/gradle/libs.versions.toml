@@ -1,7 +1,7 @@
 # Every Gradle dependency of gawk-android, pinned (docs/99 D8); Renovate
 # bumps them. The licences are checked by tools/licenses/gen-notices.py.
 [versions]
-agp = "9.5.2"
+agp = "9.5.3"
 kotlin = "2.4.21"
 compose-bom = "2026.11.01"
 activity-compose = "1.13.0"
