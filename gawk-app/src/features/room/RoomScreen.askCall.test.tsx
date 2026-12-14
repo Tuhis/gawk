@@ -636,6 +636,19 @@ describe('the keepers’ switch and Remove (AJ7, D26)', () => {
     expect(room.sent).toContain('remove:6');
   });
 
+  // The panel's glass (backdrop-filter) makes it the containing block of a
+  // position: fixed descendant, so a row menu rendered inside it was placed
+  // off the panel's left edge instead of the window's and clipped out of
+  // sight: on a desktop, Remove from call could not be seen or reached.
+  it('a person’s row menu is placed in the window, not inside the panel', async () => {
+    await askingCall(ROOM_ASK_FLAG_ON | ROOM_ASK_FLAG_KEEPER);
+    openPeople();
+    fireEvent.click(within(rowOf('Otso')).getByRole('button', { name: 'More for Otso' }));
+    const menu = screen.getByRole('menu');
+    expect(screen.getByTestId('room-panel').contains(menu)).toBe(false);
+    expect(menu.parentElement).toBe(document.body);
+  });
+
   it('Remove is only in a room that asks', async () => {
     await askingCall(ROOM_ASK_FLAG_KEEPER);
     openPeople();

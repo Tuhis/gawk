@@ -1,4 +1,5 @@
 import { useState, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import styles from './room.module.css';
 import voiceStyles from './voice/voice.module.css';
 import { YouChip } from '../../ui/Chips';
@@ -333,20 +334,27 @@ export function RoomPanel({
             </div>
           </div>
         )}
-        {canRemove && rowMenu && (
-          <ContextMenu
-            items={[
-              {
-                label: REMOVE_LABEL,
-                note: REMOVE_LINE,
-                onSelect: () => setConfirmRemove(rowMenu.id),
-              },
-            ]}
-            x={rowMenu.x}
-            y={rowMenu.y}
-            onClose={() => setRowMenu(null)}
-          />
-        )}
+        {/* In the body, not the panel: the panel's glass (backdrop-filter)
+            is the containing block of a fixed descendant, so a menu placed
+            in the window's coordinates inside it lands off the panel's edge
+            and is clipped out of sight. */}
+        {canRemove &&
+          rowMenu &&
+          createPortal(
+            <ContextMenu
+              items={[
+                {
+                  label: REMOVE_LABEL,
+                  note: REMOVE_LINE,
+                  onSelect: () => setConfirmRemove(rowMenu.id),
+                },
+              ]}
+              x={rowMenu.x}
+              y={rowMenu.y}
+              onClose={() => setRowMenu(null)}
+            />,
+            document.body,
+          )}
         {editing && (
           <form
             className={styles.nickForm}
