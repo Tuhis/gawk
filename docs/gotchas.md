@@ -2389,7 +2389,7 @@ entries still describe code `gawk-pubsim` runs (now
   `docs/42` §5's "(existing discipline)" parenthetical is wrong about them.**
   The relay has always logged `broadcast_id` at Info: every publisher,
   subscriber and internal-edge session attaches it with `slog.With`
-  (`internal/transport/server.go`), so does every hub (`internal/hub/hub.go`,
+  (`internal/transport/server.go`), so does every hub (`internal/hub`,
   including the "broadcast terminated" line a kill ends at), and lease
   renew/release failures log it at Warn (`internal/cluster/cluster.go`).
   R39's own moderation lines were brought into line after review — the kill
