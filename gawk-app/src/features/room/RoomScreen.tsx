@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { PortalHost } from '../../ui/portalHost';
 import styles from './room.module.css';
 import { Button } from '../../ui/Button';
 import { ContextMenu } from '../../ui/ContextMenu';
@@ -562,6 +563,7 @@ export function RoomView({
 
   return (
     <RoomCameraProvider host={camera.host} facesOff={visibility === 'none'}>
+    <PortalHost value={rootEl}>
     <div
       ref={setRoot}
       className={[styles.root, isFullscreen && tier === 'pseudo' ? styles.pseudoFullscreen : ''].join(' ')}
@@ -1030,6 +1032,7 @@ export function RoomView({
 
       <ServerIndicator />
     </div>
+    </PortalHost>
     </RoomCameraProvider>
   );
 }

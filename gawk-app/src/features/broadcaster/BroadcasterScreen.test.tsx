@@ -284,6 +284,24 @@ describe('BroadcasterScreen Stop ends the broadcast (R78)', () => {
   });
 
   // UX audit F5: the same ⋮ skeleton as the viewer's and the room's.
+  // The live stage is what goes fullscreen, and only its subtree is drawn
+  // then: a menu outside it would be invisible in fullscreen.
+  it('opens ⋮ inside the live stage, the element that goes fullscreen', async () => {
+    scripts.push(async (cbs) => {
+      cbs.onBroadcastId?.('AB2CD3');
+      cbs.onSourceStream(fakeStream);
+    });
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
+    const bar = screen.getByTestId('broadcaster-actions');
+    fireEvent.click(within(bar).getByRole('button', { name: 'More options' }));
+    const host = screen.getByRole('menu').parentElement!;
+    expect(host).not.toBe(document.body);
+    expect(host.contains(bar)).toBe(true);
+    expect(host.querySelector('video')).toBeTruthy();
+  });
+
   it('⋮ carries Stats, Fullscreen, Settings, Copy link, Terms of use and Stop', async () => {
     scripts.push(async (cbs) => {
       cbs.onBroadcastId?.('AB2CD3');

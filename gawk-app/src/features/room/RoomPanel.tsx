@@ -138,6 +138,9 @@ export function RoomPanel({
   const canRemove = ask !== undefined && ask.keeper && ask.on;
   const [rowMenu, setRowMenu] = useState<{ id: number; x: number; y: number } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
+  // A person who leaves (a reload rejoins under a new ID) closes their row
+  // menu: left open, its Remove would name someone no longer here.
+  if (rowMenu && !snapshot.participants.some((p) => p.id === rowMenu.id)) setRowMenu(null);
   const removing = confirmRemove === null ? null : (snapshot.participants.find((p) => p.id === confirmRemove) ?? null);
 
   const kindLine = (p: RoomParticipant) =>

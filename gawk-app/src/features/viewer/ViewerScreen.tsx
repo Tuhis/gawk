@@ -1,4 +1,5 @@
 import type { ViewerDeliveryMode } from '../../transport/resilient';
+import { PortalHost, usePortalHost } from '../../ui/portalHost';
 import type { StripeMode } from '../../transport/stripe';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './viewer.module.css';
@@ -36,6 +37,7 @@ import { DiagnosticsBuffer } from '../../lib/diagnostics';
 import type { FeatureGate, PresentationSurfaceStats } from '../../lib/featureGates';
 import { MsePresenter } from './msePresentation';
 import { useAutoHide } from '../../lib/useAutoHide';
+import { useFlash } from '../../lib/useFlash';
 import { useCompact } from '../../lib/useMediaMatch';
 import { useTouch } from '../../lib/touch';
 import { useStageGestures, zoomTransform } from '../../lib/stageGestures';
@@ -188,6 +190,8 @@ const LIVE_STATE: Record<ViewerStatus, LiveState> = {
 // the right-click menu.
 export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  // The root is the menus' portal host: it is what goes fullscreen.
+  const [rootEl, attachRoot] = usePortalHost(rootRef);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Lowest latency runs playout 'off' (live edge); every other preset paces
@@ -314,8 +318,8 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
     y: number;
     anchor?: 'top-left' | 'bottom-right';
   } | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [statsCopied, setStatsCopied] = useState(false);
+  const [copied, flashCopied] = useFlash(1800);
+  const [statsCopied, flashStatsCopied] = useFlash(1800);
   // The preset popover, anchored to the control-bar pill. Its own
   // state (not the "⋮" menu's) so the two can never be open at once.
   const [presetMenu, setPresetMenu] = useState<{ x: number; y: number } | null>(null);
@@ -640,11 +644,8 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
 
   const copyLink = useCallback(() => {
     const link = buildViewLink(broadcastId);
-    void navigator.clipboard?.writeText(link).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    });
-  }, [broadcastId]);
+    void navigator.clipboard?.writeText(link).then(flashCopied);
+  }, [broadcastId, flashCopied]);
 
   const copyDiagnostics = useCallback(() => {
     // The full 24-hex id travels here, where the overlay row shows only
@@ -657,11 +658,8 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
       codec,
       telemetrySessionId,
     });
-    void navigator.clipboard?.writeText(json).then(() => {
-      setStatsCopied(true);
-      setTimeout(() => setStatsCopied(false), 1800);
-    });
-  }, [broadcastId, codec, telemetrySessionId]);
+    void navigator.clipboard?.writeText(json).then(flashStatsCopied);
+  }, [broadcastId, codec, telemetrySessionId, flashStatsCopied]);
 
   useHotkey(STATS_HOTKEY, () => setShowStats((s) => !s));
   useHotkey({ key: 'f' }, () => toggleFullscreen());
@@ -795,8 +793,9 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
 
 
   return (
+    <PortalHost value={rootEl}>
     <div
-      ref={rootRef}
+      ref={attachRoot}
       className={[
         styles.root,
         isFullscreen && tier === 'pseudo' ? styles.pseudoFullscreen : '',
@@ -1086,5 +1085,6 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
         />
       )}
     </div>
+    </PortalHost>
   );
 }

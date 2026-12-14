@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { usePortalHostElement } from './portalHost';
 import styles from './ContextMenu.module.css';
 
 export interface MenuItem {
@@ -55,6 +57,7 @@ const PAD = 8;
 // clamped into the viewport.
 export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, sheet = false, onClose }: Props) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const host = usePortalHostElement();
   // The first *enabled* item, not index 0: a menu whose head is inert would
   // otherwise do nothing on Enter.
   const [active, setActive] = useState(() => items.findIndex((it) => !it.disabled));
@@ -148,7 +151,14 @@ export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, sheet
     return from;
   };
 
-  return (
+  // In the screen's root (its portal host), else the body — never where it
+  // is used from: (x, y) are the window's coordinates, and a fixed box only
+  // honours them when the window is its containing block. A backdrop-filter,
+  // transform or filter on any ancestor (the room's glass panel, a
+  // transformed bar) takes that role instead, and the menu landed offset and
+  // clipped out of sight. The root, not the body, because a screen goes
+  // fullscreen on its root and only that subtree is drawn then.
+  return createPortal(
     <div
       ref={ref}
       className={[styles.menu, sheet ? styles.sheet : ''].filter(Boolean).join(' ')}
@@ -217,6 +227,7 @@ export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, sheet
           </button>
         );
       })}
-    </div>
+    </div>,
+    host ?? document.body,
   );
 }
