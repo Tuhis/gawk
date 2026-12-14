@@ -18,6 +18,7 @@ import { loadTileVolume, saveTileVolume } from './roomPrefs';
 import { TILE_AUTO_RETRIES, TILE_RETRY_DELAYS_MS } from './tileRetry';
 import type { Rect } from './fitLayout';
 import { useCompact } from '../../lib/useMediaMatch';
+import { useFlash } from '../../lib/useFlash';
 
 export type TileVariant = 'grid' | 'focus' | 'small';
 
@@ -385,14 +386,11 @@ function RoomTileSession({
   useEffect(() => {
     if (stats) diag.push(stats);
   }, [diag, stats]);
-  const [statsCopied, setStatsCopied] = useState(false);
+  const [statsCopied, flashStatsCopied] = useFlash(1800);
   const copyDiagnostics = useCallback(() => {
     const json = diag.build({ surface: 'viewer', broadcastId, codec, telemetrySessionId });
-    void navigator.clipboard?.writeText(json).then(() => {
-      setStatsCopied(true);
-      setTimeout(() => setStatsCopied(false), 1800);
-    });
-  }, [diag, broadcastId, codec, telemetrySessionId]);
+    void navigator.clipboard?.writeText(json).then(flashStatsCopied);
+  }, [diag, broadcastId, codec, telemetrySessionId, flashStatsCopied]);
 
   const { setSuppressed } = audio;
   useEffect(() => {
