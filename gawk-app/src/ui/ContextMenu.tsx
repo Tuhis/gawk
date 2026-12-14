@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import styles from './ContextMenu.module.css';
 
 export interface MenuItem {
@@ -148,7 +149,12 @@ export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, sheet
     return from;
   };
 
-  return (
+  // In the body, wherever it is used from: (x, y) are the window's
+  // coordinates, and a fixed box only honours them when the window is its
+  // containing block. A backdrop-filter, transform or filter on any ancestor
+  // (the room's glass panel, a transformed bar) takes that role instead, and
+  // the menu landed offset and clipped out of sight.
+  return createPortal(
     <div
       ref={ref}
       className={[styles.menu, sheet ? styles.sheet : ''].filter(Boolean).join(' ')}
@@ -217,6 +223,7 @@ export function ContextMenu({ items, x, y, anchor = 'top-left', anchorRef, sheet
           </button>
         );
       })}
-    </div>
+    </div>,
+    document.body,
   );
 }

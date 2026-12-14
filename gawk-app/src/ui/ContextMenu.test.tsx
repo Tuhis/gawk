@@ -85,6 +85,21 @@ describe('ContextMenu placement', () => {
   const menu = () => screen.getByRole('menu');
   const items = [{ label: 'A', onSelect: () => {} }];
 
+  // (x, y) are the window's coordinates, which a fixed box only honours when
+  // the window is its containing block. A backdrop-filter, transform or
+  // filter on any ancestor (the room's glass panel, a transformed bar) makes
+  // that ancestor the containing block instead, and the menu lands offset
+  // and clipped. So it renders in the body, wherever it is used from.
+  it('renders in the body, outside the element that opens it', () => {
+    render(
+      <div data-testid="host" style={{ backdropFilter: 'blur(4px)' }}>
+        <ContextMenu x={10} y={10} onClose={() => {}} items={items} />
+      </div>,
+    );
+    expect(screen.getByTestId('host').contains(menu())).toBe(false);
+    expect(menu().parentElement).toBe(document.body);
+  });
+
   it('treats (x, y) as the top-left corner by default (a pointer position)', () => {
     sized(200, 120);
     render(<ContextMenu x={100} y={100} onClose={() => {}} items={items} />);
