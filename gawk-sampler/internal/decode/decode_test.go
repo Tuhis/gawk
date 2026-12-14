@@ -98,15 +98,21 @@ func TestHelperRejectsBadArgs(t *testing.T) {
 
 // CF5: a decoder that hangs is killed at -decode-timeout.
 func TestDecodeKillsAHangingDecoder(t *testing.T) {
+	// The decoder runs with no environment, so no PATH: name sleep by its
+	// absolute path, which is not /bin/sleep everywhere (NixOS).
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "ffmpeg")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexec "+sleep+" 30\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	d := testDecoder(t, fake)
 	d.Timeout = 300 * time.Millisecond
 	start := time.Now()
-	_, err := d.Decode(context.Background(), bitstream.Input{Demuxer: "h264", Data: []byte{0, 0, 0, 1}})
+	_, err = d.Decode(context.Background(), bitstream.Input{Demuxer: "h264", Data: []byte{0, 0, 0, 1}})
 	if !errors.Is(err, ErrTimeout) {
 		t.Fatalf("err = %v, want ErrTimeout", err)
 	}
@@ -141,13 +147,18 @@ func TestDecodeGivesTheDecoderNoEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "ffmpeg")
 	envOut := filepath.Join(dir, "env")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nenv > "+envOut+"\nexit 1\n"), 0o755); err != nil {
+	// export -p is a shell builtin: with no PATH, env may not be found.
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexport -p > "+envOut+"\necho \"listed $?\" >> "+envOut+"\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = testDecoder(t, fake).Decode(context.Background(), bitstream.Input{Demuxer: "h264", Data: []byte{1}})
 	env, err := os.ReadFile(envOut)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A listing that never ran would pass the check below vacuously.
+	if !strings.Contains(string(env), "listed 0") {
+		t.Fatalf("the fake decoder could not list its environment: %q", env)
 	}
 	if strings.Contains(string(env), "secret-token") || strings.Contains(string(env), helperEnv) {
 		t.Fatalf("decoder saw the sampler's environment: %s", env)
