@@ -589,6 +589,16 @@ describe('ViewerScreen menu button (touch reachability)', () => {
     fireEvent.click(el);
   };
 
+  // The viewer goes fullscreen on its own root, and only that subtree is
+  // drawn then: a menu outside it would be invisible in fullscreen.
+  it('opens its menu inside its own root, the element that goes fullscreen', async () => {
+    const { container } = render(<ViewerScreen broadcastId="AB2CD3" />);
+    await waitFor(() => expect(sessions).toHaveLength(1));
+    act(() => sessions[0].cbs.onConnected());
+    tap(screen.getByLabelText('More options'));
+    expect(screen.getByRole('menu').parentElement).toBe(container.firstElementChild);
+  });
+
   it('opens the same menu from a visible control-bar button', async () => {
     render(<ViewerScreen broadcastId="AB2CD3" />);
     await waitFor(() => expect(sessions).toHaveLength(1));

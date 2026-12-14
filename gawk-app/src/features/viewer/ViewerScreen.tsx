@@ -1,4 +1,5 @@
 import type { ViewerDeliveryMode } from '../../transport/resilient';
+import { PortalHost, usePortalHost } from '../../ui/portalHost';
 import type { StripeMode } from '../../transport/stripe';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './viewer.module.css';
@@ -189,6 +190,8 @@ const LIVE_STATE: Record<ViewerStatus, LiveState> = {
 // the right-click menu.
 export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  // The root is the menus' portal host: it is what goes fullscreen.
+  const [rootEl, attachRoot] = usePortalHost(rootRef);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Lowest latency runs playout 'off' (live edge); every other preset paces
@@ -790,8 +793,9 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
 
 
   return (
+    <PortalHost value={rootEl}>
     <div
-      ref={rootRef}
+      ref={attachRoot}
       className={[
         styles.root,
         isFullscreen && tier === 'pseudo' ? styles.pseudoFullscreen : '',
@@ -1081,5 +1085,6 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
         />
       )}
     </div>
+    </PortalHost>
   );
 }

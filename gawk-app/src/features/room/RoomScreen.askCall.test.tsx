@@ -646,7 +646,9 @@ describe('the keepers’ switch and Remove (AJ7, D26)', () => {
     fireEvent.click(within(rowOf('Otso')).getByRole('button', { name: 'More for Otso' }));
     const menu = screen.getByRole('menu');
     expect(screen.getByTestId('room-panel').contains(menu)).toBe(false);
-    expect(menu.parentElement).toBe(document.body);
+    // In the room's root, which is what goes fullscreen (ContextMenu's
+    // portal host), and out of the panel's glass.
+    expect(menu.parentElement?.hasAttribute('data-status')).toBe(true);
   });
 
   // A person who leaves (a reload rejoins under a new ID) takes their row
