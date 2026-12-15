@@ -2,7 +2,7 @@
   "components": {
     "gawk-admin": {
       "component": "gawk-admin",
-      "covered": 5055,
+      "covered": 5054,
       "label": "admin",
       "pct": 81.1,
       "total": 6231,
