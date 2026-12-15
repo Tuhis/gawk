@@ -99,7 +99,7 @@ jobs:
             libglib2.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libpipewire-0.3-dev \
             libclang-dev libdbus-1-dev >/dev/null
       - uses: actions/checkout@v7
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: /opt/android
           key: android-sdk-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
@@ -181,7 +181,7 @@ jobs:
           apt-get install -y -qq --no-install-recommends ca-certificates curl unzip git build-essential \
             cmake pkg-config python3 openjdk-21-jdk-headless >/dev/null
       - uses: actions/checkout@v7
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: /opt/android
           key: android-sdk-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
@@ -201,7 +201,7 @@ jobs:
           workspaces: |
             gawk-android/rust
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -276,7 +276,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: gawk-server/go.mod
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: android-sdk
           key: android-sdk-emu-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
@@ -366,7 +366,7 @@ jobs:
           apt-get install -y -qq --no-install-recommends ca-certificates curl unzip git build-essential \
             cmake pkg-config python3 openjdk-21-jdk-headless >/dev/null
       - uses: actions/checkout@v7
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: /opt/android
           key: android-sdk-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
