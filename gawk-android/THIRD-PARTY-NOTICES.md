@@ -251,8 +251,8 @@ script for what counts as a dependency here and why.
 | `openssl-probe` | 0.2.2 | `MIT OR Apache-2.0` | Copyright (c) 2014 Alex Crichton |
 | `opus` | 0.4.0 | `MIT/Apache-2.0` | Copyright (c) 2016 Tad Hardesty |
 | `opusic-sys` | 0.7.9 | `BSD-3-Clause` | Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, |
-| `org.jetbrains.kotlin:kotlin-stdlib` | 2.4.21 | `Apache-2.0` | — |
-| `org.jetbrains.kotlin:kotlin-stdlib-common` | 2.4.21 | `Apache-2.0` | — |
+| `org.jetbrains.kotlin:kotlin-stdlib` | 2.5.0 | `Apache-2.0` | — |
+| `org.jetbrains.kotlin:kotlin-stdlib-common` | 2.5.0 | `Apache-2.0` | — |
 | `org.jetbrains.kotlinx:atomicfu` | 0.28.0 | `Apache-2.0` | — |
 | `org.jetbrains.kotlinx:atomicfu-jvm` | 0.28.0 | `Apache-2.0` | — |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-android` | 1.11.0 | `Apache-2.0` | — |
