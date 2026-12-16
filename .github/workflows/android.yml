@@ -84,7 +84,7 @@ jobs:
   rust:
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
-      image: ubuntu:24.04
+      image: ubuntu:26.04
     defaults:
       run:
         working-directory: gawk-android/rust
@@ -168,7 +168,7 @@ jobs:
   gradle:
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
-      image: ubuntu:24.04
+      image: ubuntu:26.04
     defaults:
       run:
         working-directory: gawk-android
@@ -351,7 +351,7 @@ jobs:
     needs: [rust, gradle]
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
-      image: ubuntu:24.04
+      image: ubuntu:26.04
     permissions:
       contents: write
     defaults:
