@@ -4800,8 +4800,12 @@ jobs:
         run: |
           set -euo pipefail
           asset=$(curl -fsS http://127.0.0.1:8080/ | grep -oE '/assets/index-[^"]+\.js' | head -1)
+          # -a: the bundle is valid JS but not always "text" to grep. Since
+          # vite 8.4.4 (rolldown 1.5) the minifier writes a `\u0000` escape
+          # as a raw NUL byte, and grep then prints "binary file matches"
+          # instead of the match.
           for name in rnnoise opus; do
-            wasm=$(curl -fsS "http://127.0.0.1:8080${asset}" | grep -oE "assets/${name}-[A-Za-z0-9_-]+\.wasm" | head -1)
+            wasm=$(curl -fsS "http://127.0.0.1:8080${asset}" | grep -aoE "assets/${name}-[A-Za-z0-9_-]+\.wasm" | head -1)
             [ -n "$wasm" ] || { echo "::error::no ${name}.wasm reference in ${asset}"; exit 1; }
             headers=$(curl -fsS -o /dev/null -D - -H 'Accept-Encoding: gzip' "http://127.0.0.1:8080/${wasm}")
             echo "$headers"
