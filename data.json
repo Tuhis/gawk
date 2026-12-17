@@ -2,10 +2,10 @@
   "components": {
     "gawk-admin": {
       "component": "gawk-admin",
-      "covered": 5055,
+      "covered": 5541,
       "label": "admin",
-      "pct": 81.1,
-      "total": 6231,
+      "pct": 81.8,
+      "total": 6776,
       "unit": "statements"
     },
     "gawk-admin-ui": {
@@ -42,10 +42,10 @@
     },
     "gawk-mumble-bridge": {
       "component": "gawk-mumble-bridge",
-      "covered": 3143,
+      "covered": 3263,
       "label": "voice bridge",
-      "pct": 86.7,
-      "total": 3627,
+      "pct": 86.8,
+      "total": 3758,
       "unit": "statements"
     },
     "gawk-rust-core": {
@@ -58,18 +58,18 @@
     },
     "gawk-server": {
       "component": "gawk-server",
-      "covered": 20774,
+      "covered": 23040,
       "label": "relay",
-      "pct": 84.3,
-      "total": 24648,
+      "pct": 84.8,
+      "total": 27176,
       "unit": "statements"
     },
     "gawk-telemetry": {
       "component": "gawk-telemetry",
-      "covered": 6817,
+      "covered": 7942,
       "label": "telemetry",
-      "pct": 88.5,
-      "total": 7700,
+      "pct": 89.6,
+      "total": 8868,
       "unit": "statements"
     },
     "gawk-telemetry-ui": {
@@ -82,10 +82,10 @@
     },
     "gawk-whip-gateway": {
       "component": "gawk-whip-gateway",
-      "covered": 2023,
+      "covered": 2570,
       "label": "WHIP gateway",
-      "pct": 89.1,
-      "total": 2271,
+      "pct": 91.1,
+      "total": 2821,
       "unit": "statements"
     }
   }
