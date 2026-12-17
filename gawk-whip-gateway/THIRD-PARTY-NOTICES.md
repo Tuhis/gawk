@@ -11,13 +11,13 @@ script for what counts as a dependency here and why.
 
 **Scope:** `go list -deps ./...` in `gawk-whip-gateway/`.
 
-## Summary — 50 packages
+## Summary — 46 packages
 
 | License (as declared) | Packages |
 |---|---:|
-| `MIT` | 19 |
+| `MIT` | 18 |
 | `BSD-3-Clause` | 11 |
-| `Apache-2.0` | 8 |
+| `Apache-2.0` | 5 |
 | `Apache-2.0 OR UNKNOWN` | 5 |
 | `MIT OR UNKNOWN` | 3 |
 | `Apache-2.0 OR BSD-3-Clause` | 1 |
@@ -32,12 +32,9 @@ script for what counts as a dependency here and why.
 | `github.com/beorn7/perks` | v1.0.1 | `MIT` | Copyright (C) 2013 Blake Mizerany |
 | `github.com/cespare/xxhash/v2` | v2.3.0 | `MIT` | Copyright (c) 2016 Caleb Spare |
 | `github.com/dunglas/httpsfv` | v1.1.1 | `BSD-3-Clause` | Copyright (c) 2020 Kévin Dunglas. All rights reserved |
-| `github.com/fxamacker/cbor/v2` | v2.9.1 | `MIT` | Copyright (c) 2019-present Faye Amacker |
-| `github.com/go-logr/logr` | v1.4.3 | `Apache-2.0` | — |
+| `github.com/fxamacker/cbor/v2` | v2.9.4 | `MIT` | Copyright (c) 2019-present Faye Amacker |
+| `github.com/go-logr/logr` | v1.4.4 | `Apache-2.0` | — |
 | `github.com/google/uuid` | v1.6.0 | `BSD-3-Clause` | Copyright (c) 2009,2014 Google Inc. All rights reserved |
-| `github.com/json-iterator/go` | v1.1.12 | `MIT` | Copyright (c) 2016 json-iterator |
-| `github.com/modern-go/concurrent` | v0.0.0-20180306012644-bacd9c7ef1dd | `Apache-2.0` | — |
-| `github.com/modern-go/reflect2` | v1.0.3-0.20250322232337-35a7c28c31ee | `Apache-2.0` | — |
 | `github.com/munnerz/goautoneg` | v0.0.0-20191010083416-a7dc8b61c822 | `BSD-3-Clause` | Copyright (c) 2011, Open Knowledge Foundation Ltd |
 | `github.com/pion/datachannel` | v1.6.4 | `MIT` | Copyright (c) 2026 The Pion community <https://pion.ly> |
 | `github.com/pion/dtls/v3` | v3.1.16 | `MIT OR UNKNOWN` | Copyright (c) 2026 The Pion community <https://pion.ly> |
@@ -72,13 +69,12 @@ script for what counts as a dependency here and why.
 | `golang.org/x/time` | v0.16.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
 | `google.golang.org/protobuf` | v1.36.12 | `BSD-3-Clause` | Copyright (c) 2018 The Go Authors. All rights reserved |
 | `gopkg.in/inf.v0` | v0.9.1 | `BSD-3-Clause` | Copyright (c) 2012 Péter Surányi. Portions Copyright (c) 2009 The Go |
-| `k8s.io/apimachinery` | v0.37.4 | `Apache-2.0` | Copyright 2021 The Kubernetes Authors |
+| `k8s.io/apimachinery` | v0.38.0 | `Apache-2.0` | Copyright 2021 The Kubernetes Authors |
 | `k8s.io/klog/v2` | v2.140.0 | `Apache-2.0` | — |
-| `k8s.io/kube-openapi` | v0.0.0-20260721132016-d427ff9ee9ad | `Apache-2.0` | — |
 | `k8s.io/utils` | v0.0.0-20260626114624-be93311217bd | `Apache-2.0` | — |
 | `sigs.k8s.io/json` | v0.0.0-20250730193827-2d320260d730 | `Apache-2.0 OR BSD-3-Clause` | Copyright (c) 2009 The Go Authors. All rights reserved |
 | `sigs.k8s.io/randfill` | v1.0.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014 The gofuzz Authors<br>Copyright 2025 The Kubernetes Authors |
-| `sigs.k8s.io/structured-merge-diff/v6` | v6.4.2 | `Apache-2.0` | — |
+| `sigs.k8s.io/structured-merge-diff/v7` | v7.0.1 | `Apache-2.0` | — |
 
 ## License texts
 
@@ -87,9 +83,9 @@ their copyright line are shown once, with every holder listed in the table
 above — that line is the part the license requires be retained, and the
 boilerplate around it is identical by construction.
 
-### 1. Apache-2.0 — 9 packages
+### 1. Apache-2.0 — 6 packages
 
-Applies to: `github.com/modern-go/concurrent`, `github.com/modern-go/reflect2`, `github.com/prometheus/client_golang`, `github.com/prometheus/client_model`, `github.com/prometheus/common`, `github.com/prometheus/procfs`, `k8s.io/apimachinery`, `k8s.io/kube-openapi`, `k8s.io/utils`
+Applies to: `github.com/prometheus/client_golang`, `github.com/prometheus/client_model`, `github.com/prometheus/common`, `github.com/prometheus/procfs`, `k8s.io/apimachinery`, `k8s.io/utils`
 
 ```
 Apache License
@@ -297,7 +293,7 @@ Apache License
 
 ### 2. Apache-2.0 — 4 packages
 
-Applies to: `github.com/go-logr/logr`, `go.yaml.in/yaml/v2`, `sigs.k8s.io/randfill`, `sigs.k8s.io/structured-merge-diff/v6`
+Applies to: `github.com/go-logr/logr`, `go.yaml.in/yaml/v2`, `sigs.k8s.io/randfill`, `sigs.k8s.io/structured-merge-diff/v7`
 
 ```
 Apache License
@@ -1160,9 +1156,9 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 12. MIT — 21 packages
+### 12. MIT — 20 packages
 
-Applies to: `github.com/cespare/xxhash/v2`, `github.com/fxamacker/cbor/v2`, `github.com/json-iterator/go`, `github.com/pion/datachannel`, `github.com/pion/dtls/v3`, `github.com/pion/ice/v4`, `github.com/pion/interceptor`, `github.com/pion/logging`, `github.com/pion/mdns/v2`, `github.com/pion/randutil`, `github.com/pion/rtcp`, `github.com/pion/rtp` — and 9 more
+Applies to: `github.com/cespare/xxhash/v2`, `github.com/fxamacker/cbor/v2`, `github.com/pion/datachannel`, `github.com/pion/dtls/v3`, `github.com/pion/ice/v4`, `github.com/pion/interceptor`, `github.com/pion/logging`, `github.com/pion/mdns/v2`, `github.com/pion/randutil`, `github.com/pion/rtcp`, `github.com/pion/rtp`, `github.com/pion/sctp` — and 8 more
 
 ```
 MIT License

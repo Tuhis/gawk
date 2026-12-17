@@ -1,6 +1,6 @@
 module github.com/Tuhis/gawk/gawk-telemetry
 
-go 1.26.0
+go 1.27.0
 
 // The relay module is not published as a versioned dependency: the wire
 // package (and its telemetry session tokens) are consumed from this repo's
@@ -26,7 +26,7 @@ require (
 	github.com/duckdb/duckdb-go-bindings/linux-arm64 v0.1.21 // indirect
 	github.com/duckdb/duckdb-go-bindings/windows-amd64 v0.1.21 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.8 // indirect
-	github.com/go-logr/logr v1.4.3 // indirect
+	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-viper/mapstructure/v2 v2.4.0 // indirect
 	github.com/goccy/go-json v0.10.5 // indirect

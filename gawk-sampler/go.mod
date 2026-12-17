@@ -1,6 +1,6 @@
 module github.com/Tuhis/gawk/gawk-sampler
 
-go 1.26.0
+go 1.27.0
 
 // The screening contract (target list, content-flag body, sample batch, the
 // D7 window rule, Shard) and the wire parsers live in gawk-server's public
