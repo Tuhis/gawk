@@ -1,56 +1,56 @@
 {
   "asset": {
     "name": "gawk-relay-windows-amd64.exe",
-    "sha256": "31ec553137b08becf9489539194f181991b998473960b81ad089dd85729ae782",
-    "size": 41444352,
-    "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.48.1/gawk-relay-windows-amd64.exe"
+    "sha256": "f3f8ba1ce50c6fdcd8f2d4b2aaf7d2b878273085c44a545485014bf493f9d3a6",
+    "size": 41590272,
+    "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.49.0/gawk-relay-windows-amd64.exe"
   },
   "assets": {
     "BUILD-INFO.txt": {
-      "sha256": "3a2e9d324c0bafec48d11646709c773c8c4c98ad7536d1deafb5d58ae2d4ff10",
+      "sha256": "b2e5f7786bff687bd43c66ac971f35bd4aa3fe688ac6387a88e53fc73eabf924",
       "size": 225,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.48.1/BUILD-INFO.txt"
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.49.0/BUILD-INFO.txt"
     },
     "LICENSE": {
       "sha256": "31d34ab1effd9d99ecbc4feeb527b28d4624ddeaff93fd86c136fa0934ddce4f",
       "size": 11344,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.48.1/LICENSE"
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.49.0/LICENSE"
     },
     "SHA256SUMS": {
-      "sha256": "edca062be09d0843aac6e544f5dd10ef86fee95a956e6fd06ddf728e071f06cf",
+      "sha256": "55a6cdaddb8265b6383aae348ed9eb2632d4d2d34787b127f03b75e0fd35f960",
       "size": 638,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.48.1/SHA256SUMS"
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.49.0/SHA256SUMS"
     },
     "THIRD-PARTY-NOTICES-app.md": {
-      "sha256": "026b97dc8e8a49b9ca3f514bf26988432d923bc5b09eab2eb4b724546db11515",
+      "sha256": "c49a398b614ff7b9ef777524be99e81ec95a193cca0d92f25d15cf7d92a99afe",
       "size": 9135,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.48.1/THIRD-PARTY-NOTICES-app.md"
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.49.0/THIRD-PARTY-NOTICES-app.md"
     },
     "THIRD-PARTY-NOTICES.md": {
-      "sha256": "22c96833c7e51e4267471a9bffcb629b78cf3a0ac3b4e90047e474462bd601f1",
-      "size": 112047,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.48.1/THIRD-PARTY-NOTICES.md"
+      "sha256": "ccb8b2bb015f4f66a3bc02caffeffe7ae88a542f6f9870f2ba72cc52d15ea7e4",
+      "size": 110995,
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.49.0/THIRD-PARTY-NOTICES.md"
     },
     "gawk-relay-linux-amd64.tar.gz": {
-      "sha256": "a05f228784951657eb725ae35ca656bd215f6832aae220499b81c813635d65fd",
-      "size": 14160569,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.48.1/gawk-relay-linux-amd64.tar.gz"
+      "sha256": "c4cbde700e70f9d0305d20df5155ebc6d175913ee8e127124d1adbc835835a96",
+      "size": 14315108,
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.49.0/gawk-relay-linux-amd64.tar.gz"
     },
     "gawk-relay-linux-arm64.tar.gz": {
-      "sha256": "b6be1a5a56c388841b305e21262e9a8e9edd7f1b6fb0e75d4edf42238b9677ed",
-      "size": 12621404,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.48.1/gawk-relay-linux-arm64.tar.gz"
+      "sha256": "ae601d0874d71916734ffddad5dcd75aa59502822e0c86fe0f13df4b869a79b7",
+      "size": 12708711,
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.49.0/gawk-relay-linux-arm64.tar.gz"
     },
     "gawk-relay-windows-amd64.exe": {
-      "sha256": "31ec553137b08becf9489539194f181991b998473960b81ad089dd85729ae782",
-      "size": 41444352,
-      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.48.1/gawk-relay-windows-amd64.exe"
+      "sha256": "f3f8ba1ce50c6fdcd8f2d4b2aaf7d2b878273085c44a545485014bf493f9d3a6",
+      "size": 41590272,
+      "url": "https://github.com/Tuhis/gawk/releases/download/gawk-server/v0.49.0/gawk-relay-windows-amd64.exe"
     }
   },
   "component": "gawk-relay",
-  "published_at": "2026-12-10T19:45:44Z",
-  "release_url": "https://github.com/Tuhis/gawk/releases/tag/gawk-server/v0.48.1",
+  "published_at": "2026-12-17T15:43:08Z",
+  "release_url": "https://github.com/Tuhis/gawk/releases/tag/gawk-server/v0.49.0",
   "schema": 1,
-  "tag": "gawk-server/v0.48.1",
-  "version": "0.48.1"
+  "tag": "gawk-server/v0.49.0",
+  "version": "0.49.0"
 }
