@@ -9,13 +9,13 @@ script for what counts as a dependency here and why.
 
 **Scope:** `go list -deps ./...` in `gawk-server/`.
 
-## Summary — 65 packages
+## Summary — 53 packages
 
 | License (as declared) | Packages |
 |---|---:|
-| `Apache-2.0` | 29 |
+| `Apache-2.0` | 19 |
 | `BSD-3-Clause` | 14 |
-| `MIT` | 9 |
+| `MIT` | 7 |
 | `Apache-2.0 OR UNKNOWN` | 6 |
 | `Apache-2.0 OR MIT OR BSD-3-Clause` | 2 |
 | `Apache-2.0 OR BSD-3-Clause` | 1 |
@@ -33,30 +33,18 @@ script for what counts as a dependency here and why.
 | `github.com/coreos/go-oidc/v3` | v3.22.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014 CoreOS, Inc |
 | `github.com/davecgh/go-spew` | v1.1.2-0.20180830191138-d8f796af33cc | `ISC` | Copyright (c) 2012-2016 Dave Collins <dave@davec.name> |
 | `github.com/dunglas/httpsfv` | v1.1.1 | `BSD-3-Clause` | Copyright (c) 2020 Kévin Dunglas. All rights reserved |
-| `github.com/emicklei/go-restful/v3` | v3.13.0 | `MIT` | Copyright (c) 2012,2013 Ernest Micklei |
-| `github.com/fxamacker/cbor/v2` | v2.9.1 | `MIT` | Copyright (c) 2019-present Faye Amacker |
+| `github.com/fxamacker/cbor/v2` | v2.9.4 | `MIT` | Copyright (c) 2019-present Faye Amacker |
 | `github.com/go-jose/go-jose/v4` | v4.1.8 | `Apache-2.0` | Copyright 2014 Square Inc |
-| `github.com/go-logr/logr` | v1.4.3 | `Apache-2.0` | — |
-| `github.com/go-openapi/jsonpointer` | v1.0.0 | `Apache-2.0` | Copyright 2015-2025 go-swagger maintainers<br>Copyright 2013 sigu-399 ( https://github.com/sigu-399 ) |
-| `github.com/go-openapi/jsonreference` | v1.0.0 | `Apache-2.0` | Copyright 2015-2025 go-swagger maintainers<br>Copyright 2013 sigu-399 ( https://github.com/sigu-399 ) |
-| `github.com/go-openapi/swag` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/go-openapi/swag/cmdutils` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/go-openapi/swag/conv` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/go-openapi/swag/fileutils` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/go-openapi/swag/jsonutils` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/go-openapi/swag/loading` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/go-openapi/swag/mangling` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/go-openapi/swag/netutils` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/go-openapi/swag/pools` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/go-openapi/swag/stringutils` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/go-openapi/swag/typeutils` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/go-openapi/swag/yamlutils` | v0.27.1 | `Apache-2.0` | — |
-| `github.com/google/gnostic-models` | v0.7.0 | `Apache-2.0` | Copyright 2017-2025, Google LLC |
+| `github.com/go-logr/logr` | v1.4.4 | `Apache-2.0` | — |
+| `github.com/go-openapi/jsonpointer` | v1.0.2 | `Apache-2.0` | Copyright 2015-2025 go-swagger maintainers<br>Copyright 2013 sigu-399 ( https://github.com/sigu-399 ) |
+| `github.com/go-openapi/jsonreference` | v1.0.2 | `Apache-2.0` | Copyright 2015-2025 go-swagger maintainers<br>Copyright 2013 sigu-399 ( https://github.com/sigu-399 ) |
+| `github.com/go-openapi/swag/conv` | v0.29.2 | `Apache-2.0` | — |
+| `github.com/go-openapi/swag/jsonutils` | v0.29.2 | `Apache-2.0` | — |
+| `github.com/go-openapi/swag/pools` | v0.29.2 | `Apache-2.0` | — |
+| `github.com/go-openapi/swag/typeutils` | v0.29.2 | `Apache-2.0` | — |
+| `github.com/google/gnostic-models` | v0.7.1 | `Apache-2.0` | Copyright 2017-2025, Google LLC |
 | `github.com/google/uuid` | v1.6.0 | `BSD-3-Clause` | Copyright (c) 2009,2014 Google Inc. All rights reserved |
-| `github.com/json-iterator/go` | v1.1.12 | `MIT` | Copyright (c) 2016 json-iterator |
 | `github.com/klauspost/compress` | v1.21.0 | `Apache-2.0 OR MIT OR BSD-3-Clause` | Copyright (c) 2012 The Go Authors. All rights reserved<br>Copyright (c) 2019 Klaus Post. All rights reserved<br>Copyright 2016-2017 The New York Times Company<br>Copyright (c) 2015 Klaus Post<br>Copyright (c) 2011 The Snappy-Go Authors. All rights reserved<br>Copyright 2016 The filepathx Authors |
-| `github.com/modern-go/concurrent` | v0.0.0-20180306012644-bacd9c7ef1dd | `Apache-2.0` | — |
-| `github.com/modern-go/reflect2` | v1.0.3-0.20250322232337-35a7c28c31ee | `Apache-2.0` | — |
 | `github.com/munnerz/goautoneg` | v0.0.0-20191010083416-a7dc8b61c822 | `BSD-3-Clause` | Copyright (c) 2011, Open Knowledge Foundation Ltd |
 | `github.com/nats-io/nats.go` | v1.56.0 | `Apache-2.0` | — |
 | `github.com/nats-io/nkeys` | v0.5.1 | `Apache-2.0` | — |
@@ -72,7 +60,7 @@ script for what counts as a dependency here and why.
 | `github.com/spf13/pflag` | v1.0.10 | `BSD-3-Clause` | Copyright (c) 2012 Alex Ogier. All rights reserved<br>Copyright (c) 2012 The Go Authors. All rights reserved |
 | `github.com/x448/float16` | v0.8.4 | `MIT` | Copyright (c) 2019 Montgomery Edwards⁴⁴⁸ and Faye Amacker |
 | `go.yaml.in/yaml/v2` | v2.4.4 | `Apache-2.0 OR MIT` | Copyright (c) 2006 Kirill Simonov<br>Copyright 2011-2016 Canonical Ltd |
-| `go.yaml.in/yaml/v3` | v3.0.5 | `Apache-2.0 OR MIT OR Apache-2.0` | copyright staring in 2011 when the project was ported over:<br>Copyright (c) 2006-2010 Kirill Simonov<br>Copyright (c) 2006-2011 Kirill Simonov<br>Copyright (c) 2011-2019 Canonical Ltd<br>Copyright 2011-2016 Canonical Ltd |
+| `go.yaml.in/yaml/v3` | v3.0.6 | `Apache-2.0 OR MIT OR Apache-2.0` | copyright staring in 2011 when the project was ported over:<br>Copyright (c) 2006-2010 Kirill Simonov<br>Copyright (c) 2006-2011 Kirill Simonov<br>Copyright (c) 2011-2019 Canonical Ltd<br>Copyright 2011-2016 Canonical Ltd |
 | `golang.org/x/crypto` | v0.61.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
 | `golang.org/x/net` | v0.65.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
 | `golang.org/x/oauth2` | v0.37.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
@@ -83,15 +71,15 @@ script for what counts as a dependency here and why.
 | `google.golang.org/protobuf` | v1.36.12 | `BSD-3-Clause` | Copyright (c) 2018 The Go Authors. All rights reserved |
 | `gopkg.in/evanphx/json-patch.v4` | v4.13.0 | `BSD-3-Clause` | Copyright (c) 2014, Evan Phoenix |
 | `gopkg.in/inf.v0` | v0.9.1 | `BSD-3-Clause` | Copyright (c) 2012 Péter Surányi. Portions Copyright (c) 2009 The Go |
-| `k8s.io/api` | v0.37.4 | `Apache-2.0` | Copyright 2021 The Kubernetes Authors |
-| `k8s.io/apimachinery` | v0.37.4 | `Apache-2.0` | Copyright 2021 The Kubernetes Authors |
-| `k8s.io/client-go` | v0.37.4 | `Apache-2.0` | Copyright 2021 The Kubernetes Authors |
+| `k8s.io/api` | v0.38.0 | `Apache-2.0` | Copyright 2021 The Kubernetes Authors |
+| `k8s.io/apimachinery` | v0.38.0 | `Apache-2.0` | Copyright 2021 The Kubernetes Authors |
+| `k8s.io/client-go` | v0.38.0 | `Apache-2.0` | Copyright 2021 The Kubernetes Authors |
 | `k8s.io/klog/v2` | v2.140.0 | `Apache-2.0` | — |
-| `k8s.io/kube-openapi` | v0.0.0-20260721132016-d427ff9ee9ad | `Apache-2.0` | — |
+| `k8s.io/kube-openapi` | v0.0.0-20261014044854-ca3452a79603 | `Apache-2.0` | — |
 | `k8s.io/utils` | v0.0.0-20260626114624-be93311217bd | `Apache-2.0` | — |
 | `sigs.k8s.io/json` | v0.0.0-20250730193827-2d320260d730 | `Apache-2.0 OR BSD-3-Clause` | Copyright (c) 2009 The Go Authors. All rights reserved |
 | `sigs.k8s.io/randfill` | v1.0.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014 The gofuzz Authors<br>Copyright 2025 The Kubernetes Authors |
-| `sigs.k8s.io/structured-merge-diff/v6` | v6.4.2 | `Apache-2.0` | — |
+| `sigs.k8s.io/structured-merge-diff/v7` | v7.0.1 | `Apache-2.0` | — |
 | `sigs.k8s.io/yaml` | v1.6.0 | `Apache-2.0 OR MIT OR BSD-3-Clause` | Copyright (c) 2014 Sam Ghods<br>Copyright (c) 2012 The Go Authors. All rights reserved<br>copyright staring in 2011 when the project was ported over:<br>Copyright (c) 2006-2010 Kirill Simonov<br>Copyright (c) 2006-2011 Kirill Simonov<br>Copyright (c) 2011-2019 Canonical Ltd |
 
 ## License texts
@@ -101,9 +89,9 @@ their copyright line are shown once, with every holder listed in the table
 above — that line is the part the license requires be retained, and the
 boilerplate around it is identical by construction.
 
-### 1. Apache-2.0 — 30 packages
+### 1. Apache-2.0 — 20 packages
 
-Applies to: `github.com/go-jose/go-jose/v4`, `github.com/go-openapi/jsonpointer`, `github.com/go-openapi/jsonreference`, `github.com/go-openapi/swag`, `github.com/go-openapi/swag/cmdutils`, `github.com/go-openapi/swag/conv`, `github.com/go-openapi/swag/fileutils`, `github.com/go-openapi/swag/jsonutils`, `github.com/go-openapi/swag/loading`, `github.com/go-openapi/swag/mangling`, `github.com/go-openapi/swag/netutils`, `github.com/go-openapi/swag/pools` — and 18 more
+Applies to: `github.com/go-jose/go-jose/v4`, `github.com/go-openapi/jsonpointer`, `github.com/go-openapi/jsonreference`, `github.com/go-openapi/swag/conv`, `github.com/go-openapi/swag/jsonutils`, `github.com/go-openapi/swag/pools`, `github.com/go-openapi/swag/typeutils`, `github.com/google/gnostic-models`, `github.com/nats-io/nats.go`, `github.com/nats-io/nkeys`, `github.com/nats-io/nuid`, `github.com/prometheus/client_golang` — and 8 more
 
 ```
 Apache License
@@ -311,7 +299,7 @@ Apache License
 
 ### 2. Apache-2.0 — 5 packages
 
-Applies to: `github.com/coreos/go-oidc/v3`, `github.com/go-logr/logr`, `go.yaml.in/yaml/v2`, `sigs.k8s.io/randfill`, `sigs.k8s.io/structured-merge-diff/v6`
+Applies to: `github.com/coreos/go-oidc/v3`, `github.com/go-logr/logr`, `go.yaml.in/yaml/v2`, `sigs.k8s.io/randfill`, `sigs.k8s.io/structured-merge-diff/v7`
 
 ```
 Apache License
@@ -1981,9 +1969,9 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 18. MIT — 6 packages
+### 18. MIT — 4 packages
 
-Applies to: `github.com/cespare/xxhash/v2`, `github.com/emicklei/go-restful/v3`, `github.com/fxamacker/cbor/v2`, `github.com/json-iterator/go`, `github.com/quic-go/quic-go`, `github.com/x448/float16`
+Applies to: `github.com/cespare/xxhash/v2`, `github.com/fxamacker/cbor/v2`, `github.com/quic-go/quic-go`, `github.com/x448/float16`
 
 ```
 Copyright (c) 2016 Caleb Spare
