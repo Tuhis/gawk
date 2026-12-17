@@ -44,10 +44,10 @@ script for what counts as a dependency here and why.
 | `github.com/go-openapi/swag/typeutils` | v0.29.2 | `Apache-2.0` | — |
 | `github.com/google/gnostic-models` | v0.7.1 | `Apache-2.0` | Copyright 2017-2025, Google LLC |
 | `github.com/google/uuid` | v1.6.0 | `BSD-3-Clause` | Copyright (c) 2009,2014 Google Inc. All rights reserved |
-| `github.com/klauspost/compress` | v1.20.4 | `Apache-2.0 OR MIT OR BSD-3-Clause` | Copyright (c) 2012 The Go Authors. All rights reserved<br>Copyright (c) 2019 Klaus Post. All rights reserved<br>Copyright 2016-2017 The New York Times Company<br>Copyright (c) 2015 Klaus Post<br>Copyright (c) 2011 The Snappy-Go Authors. All rights reserved<br>Copyright 2016 The filepathx Authors |
+| `github.com/klauspost/compress` | v1.21.0 | `Apache-2.0 OR MIT OR BSD-3-Clause` | Copyright (c) 2012 The Go Authors. All rights reserved<br>Copyright (c) 2019 Klaus Post. All rights reserved<br>Copyright 2016-2017 The New York Times Company<br>Copyright (c) 2015 Klaus Post<br>Copyright (c) 2011 The Snappy-Go Authors. All rights reserved<br>Copyright 2016 The filepathx Authors |
 | `github.com/munnerz/goautoneg` | v0.0.0-20191010083416-a7dc8b61c822 | `BSD-3-Clause` | Copyright (c) 2011, Open Knowledge Foundation Ltd |
 | `github.com/nats-io/nats.go` | v1.56.0 | `Apache-2.0` | — |
-| `github.com/nats-io/nkeys` | v0.4.17 | `Apache-2.0` | — |
+| `github.com/nats-io/nkeys` | v0.5.1 | `Apache-2.0` | — |
 | `github.com/nats-io/nuid` | v1.0.1 | `Apache-2.0` | — |
 | `github.com/pmezard/go-difflib` | v1.0.1-0.20181226105442-5d4384ee4fb2 | `BSD-2-Clause` | Copyright (c) 2013, Patrick Mezard |
 | `github.com/prometheus/client_golang` | v1.25.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2012-2015 The Prometheus Authors<br>Copyright 2013-2015 Blake Mizerany, Björn Rabenstein<br>Copyright 2010 The Go Authors |

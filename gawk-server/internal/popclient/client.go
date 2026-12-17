@@ -295,7 +295,23 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 	go c.up.run(ctx)
 	go c.wall.run(ctx)
-	go c.watchHello(ctx)
+	// Subscribed here, before the first dial, not in watchHello's
+	// goroutine: a change made once the link is up must find the
+	// subscription whenever that goroutine gets scheduled.
+	kick := make(chan struct{}, 1)
+	poke := func() {
+		select {
+		case kick <- struct{}{}:
+		default:
+		}
+	}
+	if c.opts.Rolling != nil {
+		defer c.opts.Rolling.Subscribe(func(string, string) { poke() })()
+	}
+	if c.opts.LAN != nil {
+		defer c.opts.LAN.Subscribe(func(netip.Addr) { poke() })()
+	}
+	go c.watchHello(ctx, kick)
 	failures := 0
 	for {
 		if ctx.Err() != nil {
@@ -632,25 +648,20 @@ func lanAddrWithPort(a netip.Addr, addr string) string {
 	return netip.AddrPortFrom(a.WithZone(""), uint16(port)).String()
 }
 
+// testHookWatchHello, when set, runs as watchHello's goroutine starts; a
+// test holds it to schedule that goroutine after the link is up. Nil in
+// production.
+var testHookWatchHello func()
+
 // watchHello re-sends the hello while linked whenever what it carries
 // changes: the pinned hashes at each rotation and the LAN address (DHCP,
 // or the console's pick). Home builds offers, status.link and the named
 // DNS record from the last hello, so a PoP linked across a rotation would
 // otherwise keep offering a retired hash (docs/76 §6.1 items 3 and 4). A
-// relink sends a fresh one anyway.
-func (c *Client) watchHello(ctx context.Context) {
-	kick := make(chan struct{}, 1)
-	poke := func() {
-		select {
-		case kick <- struct{}{}:
-		default:
-		}
-	}
-	if c.opts.Rolling != nil {
-		defer c.opts.Rolling.Subscribe(func(string, string) { poke() })()
-	}
-	if c.opts.LAN != nil {
-		defer c.opts.LAN.Subscribe(func(netip.Addr) { poke() })()
+// relink sends a fresh one anyway. Run subscribes and hands it kick.
+func (c *Client) watchHello(ctx context.Context, kick <-chan struct{}) {
+	if testHookWatchHello != nil {
+		testHookWatchHello()
 	}
 	for {
 		select {

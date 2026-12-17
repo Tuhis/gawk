@@ -54,10 +54,10 @@ script for what counts as a dependency here and why.
 | `github.com/jackc/pgservicefile` | v0.0.0-20240606120523-5a60cdf6a761 | `MIT` | Copyright (c) 2020 Jack Christensen |
 | `github.com/jackc/pgx/v5` | v5.13.0 | `MIT` | Copyright (c) 2013-2021 Jack Christensen |
 | `github.com/jackc/puddle/v2` | v2.2.3 | `MIT` | Copyright (c) 2018 Jack Christensen |
-| `github.com/klauspost/compress` | v1.20.4 | `Apache-2.0 OR MIT OR BSD-3-Clause` | Copyright (c) 2012 The Go Authors. All rights reserved<br>Copyright (c) 2019 Klaus Post. All rights reserved<br>Copyright 2016-2017 The New York Times Company<br>Copyright (c) 2015 Klaus Post<br>Copyright (c) 2011 The Snappy-Go Authors. All rights reserved<br>Copyright 2016 The filepathx Authors |
+| `github.com/klauspost/compress` | v1.21.0 | `Apache-2.0 OR MIT OR BSD-3-Clause` | Copyright (c) 2012 The Go Authors. All rights reserved<br>Copyright (c) 2019 Klaus Post. All rights reserved<br>Copyright 2016-2017 The New York Times Company<br>Copyright (c) 2015 Klaus Post<br>Copyright (c) 2011 The Snappy-Go Authors. All rights reserved<br>Copyright 2016 The filepathx Authors |
 | `github.com/munnerz/goautoneg` | v0.0.0-20191010083416-a7dc8b61c822 | `BSD-3-Clause` | Copyright (c) 2011, Open Knowledge Foundation Ltd |
 | `github.com/nats-io/nats.go` | v1.56.0 | `Apache-2.0` | — |
-| `github.com/nats-io/nkeys` | v0.4.17 | `Apache-2.0` | — |
+| `github.com/nats-io/nkeys` | v0.5.1 | `Apache-2.0` | — |
 | `github.com/nats-io/nuid` | v1.0.1 | `Apache-2.0` | — |
 | `github.com/pandatix/go-abnf` | v0.5.5 | `MIT` | Copyright (c) 2024 Lucas TESSON - PandatiX <lucastesson@protonmail.com> |
 | `github.com/pmezard/go-difflib` | v1.0.1-0.20181226105442-5d4384ee4fb2 | `BSD-2-Clause` | Copyright (c) 2013, Patrick Mezard |
