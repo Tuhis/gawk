@@ -42,7 +42,7 @@
     },
     "gawk-mumble-bridge": {
       "component": "gawk-mumble-bridge",
-      "covered": 3263,
+      "covered": 3262,
       "label": "voice bridge",
       "pct": 86.8,
       "total": 3758,
@@ -58,7 +58,7 @@
     },
     "gawk-server": {
       "component": "gawk-server",
-      "covered": 23040,
+      "covered": 23033,
       "label": "relay",
       "pct": 84.8,
       "total": 27176,
@@ -82,9 +82,9 @@
     },
     "gawk-whip-gateway": {
       "component": "gawk-whip-gateway",
-      "covered": 2570,
+      "covered": 2568,
       "label": "WHIP gateway",
-      "pct": 91.1,
+      "pct": 91.0,
       "total": 2821,
       "unit": "statements"
     }
