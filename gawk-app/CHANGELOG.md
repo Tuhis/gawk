@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.81.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.80.0...gawk-app/v0.81.0) (2026-12-17)
+
+
+### Features
+
+* **r99:** put an OBS stream in a room or a call ([#991](https://github.com/Tuhis/gawk/issues/991)) ([41a5a1f](https://github.com/Tuhis/gawk/commit/41a5a1f6aa96d6f988ac302e877fd90d9529f69b))
+
+
+### Bug Fixes
+
+* **app:** leave an ended room once and clear the broadcaster's copy flashes ([#1012](https://github.com/Tuhis/gawk/issues/1012)) ([9c9d5a0](https://github.com/Tuhis/gawk/commit/9c9d5a08bf538460f2153909754236bd207f87f1))
+* **app:** put context menus on screen and clear the remaining copy flashes ([#1030](https://github.com/Tuhis/gawk/issues/1030)) ([342a2d9](https://github.com/Tuhis/gawk/commit/342a2d9ecfbbf17cd0e7e4d4a4631574c5be80e8))
+
 ## [0.80.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.79.0...gawk-app/v0.80.0) (2026-12-10)
 
 

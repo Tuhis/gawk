@@ -734,7 +734,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-android-core"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "android_logger",
  "gawk-audio",
@@ -2725,7 +2725,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "0.0.0"
+version = "1.0.0"
 dependencies = [
  "serde_json",
  "uniffi",
