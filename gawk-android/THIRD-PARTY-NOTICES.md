@@ -111,8 +111,8 @@ script for what counts as a dependency here and why.
 | `androidx.compose.ui:ui-util-android` | 1.13.1 | `Apache-2.0` | — |
 | `androidx.compose:compose-bom` | 2026.12.00 | `Apache-2.0` | — |
 | `androidx.concurrent:concurrent-futures` | 1.1.0 | `Apache-2.0` | — |
-| `androidx.core:core` | 1.19.1 | `Apache-2.0` | — |
-| `androidx.core:core-ktx` | 1.19.1 | `Apache-2.0` | — |
+| `androidx.core:core` | 1.20.0 | `Apache-2.0` | — |
+| `androidx.core:core-ktx` | 1.20.0 | `Apache-2.0` | — |
 | `androidx.core:core-viewtree` | 1.0.0 | `Apache-2.0` | — |
 | `androidx.customview:customview-poolingcontainer` | 1.0.0 | `Apache-2.0` | — |
 | `androidx.datastore:datastore` | 1.3.0 | `Apache-2.0` | — |
