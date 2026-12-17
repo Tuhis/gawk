@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.15.2](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.1...gawk-admin/v1.15.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **admin:** move apiextensions-apiserver to v0.38.0 with client-go ([a19f2f3](https://github.com/Tuhis/gawk/commit/a19f2f3823d4f87df81838980ed1244648bfacc2))
+* **server:** subscribe the PoP hello refresh before the link dials ([4587ea3](https://github.com/Tuhis/gawk/commit/4587ea381effb6bd2e4d289eb7ebebbd4fa012b3))
+
 ## [1.15.1](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.0...gawk-admin/v1.15.1) (2026-12-10)
 
 

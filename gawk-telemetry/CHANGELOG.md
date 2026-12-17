@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.24.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.23.1...gawk-telemetry/v1.24.0) (2026-12-17)
+
+
+### Features
+
+* **android:** Android app, emulator phase (R96 phase E) ([#1000](https://github.com/Tuhis/gawk/issues/1000)) ([b17a3da](https://github.com/Tuhis/gawk/commit/b17a3da5f31e3b830125eeb319f09d7778056023))
+
+
+### Bug Fixes
+
+* **admin:** move apiextensions-apiserver to v0.38.0 with client-go ([a19f2f3](https://github.com/Tuhis/gawk/commit/a19f2f3823d4f87df81838980ed1244648bfacc2))
+* **server:** subscribe the PoP hello refresh before the link dials ([4587ea3](https://github.com/Tuhis/gawk/commit/4587ea381effb6bd2e4d289eb7ebebbd4fa012b3))
+* **telemetry:** count a dropped KindAny stats field once; raise telemetry coverage and floors ([#1005](https://github.com/Tuhis/gawk/issues/1005)) ([5978c67](https://github.com/Tuhis/gawk/commit/5978c67913c091005c2fee37213213e44e9fa2c8))
+
 ## [1.23.1](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.23.0...gawk-telemetry/v1.23.1) (2026-12-08)
 
 

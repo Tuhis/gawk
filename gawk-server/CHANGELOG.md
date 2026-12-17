@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.49.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.48.1...gawk-server/v0.49.0) (2026-12-17)
+
+
+### Features
+
+* **android:** Android app, emulator phase (R96 phase E) ([#1000](https://github.com/Tuhis/gawk/issues/1000)) ([b17a3da](https://github.com/Tuhis/gawk/commit/b17a3da5f31e3b830125eeb319f09d7778056023))
+
+
+### Bug Fixes
+
+* **admin:** move apiextensions-apiserver to v0.38.0 with client-go ([a19f2f3](https://github.com/Tuhis/gawk/commit/a19f2f3823d4f87df81838980ed1244648bfacc2))
+* **server:** claim the origin lease before deposing a publisher ([#1015](https://github.com/Tuhis/gawk/issues/1015)) ([30c6b9f](https://github.com/Tuhis/gawk/commit/30c6b9fb2b4826f9c94ea6288e8e6f558fb8e4c0))
+* **server:** replace relay test sleeps with event gates and fix the two races they hid ([#1016](https://github.com/Tuhis/gawk/issues/1016)) ([009f9aa](https://github.com/Tuhis/gawk/commit/009f9aadc542eb8ff0ad0f50e6128b83a2b4d700))
+* **server:** subscribe the PoP hello refresh before the link dials ([4587ea3](https://github.com/Tuhis/gawk/commit/4587ea381effb6bd2e4d289eb7ebebbd4fa012b3))
+
 ## [0.48.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.48.0...gawk-server/v0.48.1) (2026-12-10)
 
 
