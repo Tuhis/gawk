@@ -14,13 +14,13 @@ script for what counts as a dependency here and why.
 
 **Scope:** `go list -deps ./...` in `gawk-admin/`.
 
-## Summary — 56 packages
+## Summary — 57 packages
 
 | License (as declared) | Packages |
 |---|---:|
 | `Apache-2.0` | 19 |
 | `BSD-3-Clause` | 14 |
-| `MIT` | 10 |
+| `MIT` | 11 |
 | `Apache-2.0 OR UNKNOWN` | 6 |
 | `Apache-2.0 OR MIT OR BSD-3-Clause` | 2 |
 | `Apache-2.0 OR BSD-3-Clause` | 1 |
@@ -38,7 +38,7 @@ script for what counts as a dependency here and why.
 | `github.com/coreos/go-oidc/v3` | v3.22.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014 CoreOS, Inc |
 | `github.com/davecgh/go-spew` | v1.1.2-0.20180830191138-d8f796af33cc | `ISC` | Copyright (c) 2012-2016 Dave Collins <dave@davec.name> |
 | `github.com/fxamacker/cbor/v2` | v2.9.4 | `MIT` | Copyright (c) 2019-present Faye Amacker |
-| `github.com/go-jose/go-jose/v4` | v4.1.8 | `Apache-2.0` | Copyright 2014 Square Inc |
+| `github.com/go-jose/go-jose/v4` | v4.1.9 | `Apache-2.0` | Copyright 2014 Square Inc |
 | `github.com/go-logr/logr` | v1.4.4 | `Apache-2.0` | — |
 | `github.com/go-openapi/jsonpointer` | v1.0.2 | `Apache-2.0` | Copyright 2015-2025 go-swagger maintainers<br>Copyright 2013 sigu-399 ( https://github.com/sigu-399 ) |
 | `github.com/go-openapi/jsonreference` | v1.0.2 | `Apache-2.0` | Copyright 2015-2025 go-swagger maintainers<br>Copyright 2013 sigu-399 ( https://github.com/sigu-399 ) |
@@ -59,10 +59,11 @@ script for what counts as a dependency here and why.
 | `github.com/nats-io/nats.go` | v1.56.0 | `Apache-2.0` | — |
 | `github.com/nats-io/nkeys` | v0.4.17 | `Apache-2.0` | — |
 | `github.com/nats-io/nuid` | v1.0.1 | `Apache-2.0` | — |
+| `github.com/pandatix/go-abnf` | v0.5.5 | `MIT` | Copyright (c) 2024 Lucas TESSON - PandatiX <lucastesson@protonmail.com> |
 | `github.com/pmezard/go-difflib` | v1.0.1-0.20181226105442-5d4384ee4fb2 | `BSD-2-Clause` | Copyright (c) 2013, Patrick Mezard |
 | `github.com/prometheus/client_golang` | v1.25.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2012-2015 The Prometheus Authors<br>Copyright 2013-2015 Blake Mizerany, Björn Rabenstein<br>Copyright 2010 The Go Authors |
 | `github.com/prometheus/client_model` | v0.6.3 | `Apache-2.0 OR UNKNOWN` | Copyright 2012-2015 The Prometheus Authors |
-| `github.com/prometheus/common` | v0.72.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2015 The Prometheus Authors |
+| `github.com/prometheus/common` | v0.73.1 | `Apache-2.0 OR UNKNOWN` | Copyright 2015 The Prometheus Authors |
 | `github.com/prometheus/procfs` | v0.22.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014-2015 The Prometheus Authors |
 | `github.com/spf13/pflag` | v1.0.10 | `BSD-3-Clause` | Copyright (c) 2012 Alex Ogier. All rights reserved<br>Copyright (c) 2012 The Go Authors. All rights reserved |
 | `github.com/x448/float16` | v0.8.4 | `MIT` | Copyright (c) 2019 Montgomery Edwards⁴⁴⁸ and Faye Amacker |
@@ -1977,9 +1978,9 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 18. MIT — 7 packages
+### 18. MIT — 8 packages
 
-Applies to: `github.com/cespare/xxhash/v2`, `github.com/fxamacker/cbor/v2`, `github.com/jackc/pgpassfile`, `github.com/jackc/pgservicefile`, `github.com/jackc/pgx/v5`, `github.com/jackc/puddle/v2`, `github.com/x448/float16`
+Applies to: `github.com/cespare/xxhash/v2`, `github.com/fxamacker/cbor/v2`, `github.com/jackc/pgpassfile`, `github.com/jackc/pgservicefile`, `github.com/jackc/pgx/v5`, `github.com/jackc/puddle/v2`, `github.com/pandatix/go-abnf`, `github.com/x448/float16`
 
 ```
 Copyright (c) 2016 Caleb Spare
