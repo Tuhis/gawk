@@ -427,6 +427,25 @@ func TestHelloContentAndRefresh(t *testing.T) {
 	}
 }
 
+// A LAN change made once the link is up reaches home even when watchHello's
+// goroutine is scheduled after it: the change must not depend on that
+// goroutine having subscribed first. It did, and TestHelloContentAndRefresh
+// flaked on a loaded runner (PR #1041's server-coverage run).
+func TestHelloRefreshWhenWatcherStartsLate(t *testing.T) {
+	release := make(chan struct{})
+	testHookWatchHello = func() { <-release }
+	t.Cleanup(func() { testHookWatchHello = nil })
+	f := newFakeHome(t)
+	o := testOptions(t, f)
+	o.LAN = lanaddr.NewWatcher("192.168.1.20", 0)
+	_, l := linkUp(t, f, o, poplink.Config{PopName: "p"})
+	o.LAN.SetOverride(netip.MustParseAddr("192.168.1.77"))
+	close(release)
+	if h := expect[*poplink.Hello](t, l); h.LanAddr != "192.168.1.77" {
+		t.Fatalf("refreshed hello LAN %q", h.LanAddr)
+	}
+}
+
 func TestLanAddrWithPort(t *testing.T) {
 	a := netip.MustParseAddr("192.168.1.20")
 	v6 := netip.MustParseAddr("fe80::1%eth0")
