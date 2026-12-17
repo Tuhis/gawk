@@ -2302,6 +2302,14 @@ entries still describe code `gawk-pubsim` runs (now
   `rancher/kine` runs as `nobody`, so a named volume mounted anywhere but the
   image's own declared `/db` directory is root-owned and unwritable ("unable
   to open database file").
+- **kube-apiserver 1.38 can't write through kine with
+  `ConsistentGetFromCache` on** (Beta, default on from 1.38). Cache-backed
+  updates and deletes send etcd txns with an empty `Else` branch; kine only
+  recognises the `Compare`/`Put`/`Range` shape and answers "etcdserver:
+  unsupported operations in txn request", so Lease renewals and
+  `kube-bootstrap`'s POSTs fail. The compose lane runs the apiserver with
+  `--feature-gates=ConsistentGetFromCache=false`; drop it only once a kine
+  release accepts the new shape.
 - **go-oidc's `RemoteKeySet` unblocks waiters before clearing its in-flight
   fetch entry**, so a verification arriving just after a FAILED fetch can join
   that stale in-flight and inherit its error — a spurious 401 that spends no
