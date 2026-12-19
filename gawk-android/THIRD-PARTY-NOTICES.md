@@ -57,9 +57,9 @@ script for what counts as a dependency here and why.
 | `android_log-sys` | 0.3.2 | `MIT OR Apache-2.0` | Copyright 2016 The android_log_sys Developers<br>Copyright (c) 2016 The android_log_sys Developers |
 | `android_logger` | 0.15.1 | `MIT OR Apache-2.0` | Copyright 2016 The android_logger Developers<br>Copyright (c) 2016 The android_logger Developers |
 | `android_system_properties` | 0.1.7 | `MIT OR Apache-2.0` | Copyright 2016 Nicolas Silva<br>Copyright (c) 2013 Nicolas Silva |
-| `androidx.activity:activity` | 1.13.0 | `Apache-2.0` | — |
-| `androidx.activity:activity-compose` | 1.13.0 | `Apache-2.0` | — |
-| `androidx.activity:activity-ktx` | 1.13.0 | `Apache-2.0` | — |
+| `androidx.activity:activity` | 1.13.1 | `Apache-2.0` | — |
+| `androidx.activity:activity-compose` | 1.13.1 | `Apache-2.0` | — |
+| `androidx.activity:activity-ktx` | 1.13.1 | `Apache-2.0` | — |
 | `androidx.annotation:annotation` | 1.10.0 | `Apache-2.0` | — |
 | `androidx.annotation:annotation-experimental` | 1.4.1 | `Apache-2.0` | — |
 | `androidx.annotation:annotation-jvm` | 1.10.0 | `Apache-2.0` | — |
