@@ -214,6 +214,7 @@ user and `-grant-temp <token>` on `-channel`.
 
 ```sh
 go test -race ./...                       # unit tests, a fake murmur in-process
+"$(go -C ../tools/staticcheck tool -n staticcheck)" ./...   # staticcheck, as CI runs it
 eval "$(testdata/murmur.sh up 1.5)"       # or 1.6 (1.6.1001), 1.6.870: three real murmurs in docker
 go test -race -p 1 ./...                  # now also the TestMurmur* integration tests
 go test -run 'TestMurmurIceUnreachable|TestMurmurBlackholed' ./internal/...  # the freeze timings, without -race

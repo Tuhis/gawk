@@ -98,6 +98,7 @@ version and SHA-256 in `deploy/Dockerfile`; its
 ```sh
 cd gawk-sampler
 go vet ./... && CGO_ENABLED=1 go test ./...
+"$(go -C ../tools/staticcheck tool -n staticcheck)" ./...   # staticcheck, as CI runs it
 ```
 
 The tests that need the real ffmpeg or ONNX Runtime — bitstream conversion
