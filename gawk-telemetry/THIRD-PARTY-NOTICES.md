@@ -12,13 +12,13 @@ script for what counts as a dependency here and why.
 
 **Scope:** `go list -deps -tags duckdb ./...` in `gawk-telemetry/`.
 
-## Summary — 26 packages
+## Summary — 27 packages
 
 | License (as declared) | Packages |
 |---|---:|
 | `MIT` | 11 |
 | `Apache-2.0` | 8 |
-| `BSD-3-Clause` | 4 |
+| `BSD-3-Clause` | 5 |
 | `Apache-2.0 OR Apache-2.0 OR MIT` | 1 |
 | `Apache-2.0 OR MIT OR Apache-2.0` | 1 |
 | `Apache-2.0 OR UNKNOWN` | 1 |
@@ -27,7 +27,7 @@ script for what counts as a dependency here and why.
 
 | Package | Version | License | Copyright |
 |---|---|---|---|
-| `github.com/anthropics/anthropic-sdk-go/v2` | v2.24.0 | `Apache-2.0 OR Apache-2.0 OR MIT` | Copyright 2023 Anthropic, PBC |
+| `github.com/anthropics/anthropic-sdk-go/v2` | v2.25.0 | `Apache-2.0 OR Apache-2.0 OR MIT` | Copyright 2023 Anthropic, PBC |
 | `github.com/bahlo/generic-list-go` | v0.2.0 | `BSD-3-Clause` | Copyright (c) 2009 The Go Authors. All rights reserved |
 | `github.com/buger/jsonparser` | v1.1.2 | `MIT` | Copyright (c) 2016 Leonid Bugaev |
 | `github.com/coreos/go-oidc/v3` | v3.22.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2014 CoreOS, Inc |
@@ -52,7 +52,8 @@ script for what counts as a dependency here and why.
 | `go.opentelemetry.io/otel/trace` | v1.33.0 | `Apache-2.0` | — |
 | `go.yaml.in/yaml/v4` | v4.0.0-rc.2 | `Apache-2.0 OR MIT OR Apache-2.0` | copyright staring in 2011 when the project was ported over:<br>Copyright (c) 2006-2010 Kirill Simonov<br>Copyright (c) 2006-2011 Kirill Simonov<br>Copyright (c) 2011-2019 Canonical Ltd<br>Copyright 2011-2016 Canonical Ltd |
 | `golang.org/x/oauth2` | v0.37.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
-| `golang.org/x/sync` | v0.16.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
+| `golang.org/x/sync` | v0.25.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
+| `golang.org/x/text` | v0.45.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
 
 ## License texts
 
@@ -571,12 +572,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### 6. BSD-3-Clause — 2 packages
+### 6. BSD-3-Clause — 3 packages
 
-Applies to: `github.com/bahlo/generic-list-go`, `github.com/google/uuid`
+Applies to: `golang.org/x/oauth2`, `golang.org/x/sync`, `golang.org/x/text`
 
 ```
-Copyright (c) 2009 The Go Authors. All rights reserved.
+Copyright 2009 The Go Authors.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -588,7 +589,7 @@ notice, this list of conditions and the following disclaimer.
 copyright notice, this list of conditions and the following disclaimer
 in the documentation and/or other materials provided with the
 distribution.
-   * Neither the name of Google Inc. nor the names of its
+   * Neither the name of Google LLC nor the names of its
 contributors may be used to endorse or promote products derived from
 this software without specific prior written permission.
 
@@ -607,10 +608,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### 7. BSD-3-Clause — 2 packages
 
-Applies to: `golang.org/x/oauth2`, `golang.org/x/sync`
+Applies to: `github.com/bahlo/generic-list-go`, `github.com/google/uuid`
 
 ```
-Copyright 2009 The Go Authors.
+Copyright (c) 2009 The Go Authors. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -622,7 +623,7 @@ notice, this list of conditions and the following disclaimer.
 copyright notice, this list of conditions and the following disclaimer
 in the documentation and/or other materials provided with the
 distribution.
-   * Neither the name of Google LLC nor the names of its
+   * Neither the name of Google Inc. nor the names of its
 contributors may be used to endorse or promote products derived from
 this software without specific prior written permission.
 
