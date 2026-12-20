@@ -14,6 +14,7 @@ import {
 import { AuthRedirect, type AuthSession } from '@gawk/oidc-session';
 import { useSession } from '../auth/AuthContext.tsx';
 import styles from './ApiConsole.module.css';
+import { fromDocsRouter, toDocsRouter } from './apiDocs.ts';
 import ui from '../styles/ui.module.css';
 
 /**
@@ -140,7 +141,7 @@ export function ApiConsole({
   });
   useEffect(() => {
     if (phaseRef.current === 'sending') return;
-    const id = operationFromDocsLocation(location.pathname, opsRef.current);
+    const id = operationFromDocsLocation(fromDocsRouter(location.pathname), opsRef.current);
     if (id && id !== selectedRef.current) select(id, opsRef.current);
   }, [location, select]);
 
@@ -154,7 +155,7 @@ export function ApiConsole({
   const pick = (id: string) => {
     select(id, ops);
     const next = ops.find((o) => o.id === id);
-    if (next) navigate(docsRouteForOperation(next));
+    if (next) navigate(toDocsRouter(docsRouteForOperation(next)));
   };
 
   // Escape closes, unless a request is in flight — the same rule Dialog has,
@@ -305,7 +306,7 @@ export function ApiConsole({
             <span className={`${styles.method} ${styles[op.method.toLowerCase()]}`}>{op.method}</span>
             <code className={styles.path}>{op.path}</code>
             <span className={ui.spacer} />
-            <Link to={docsRouteForOperation(op)} className={styles.docsLink}>
+            <Link to={toDocsRouter(docsRouteForOperation(op))} className={styles.docsLink}>
               docs ↗
             </Link>
           </div>

@@ -6,10 +6,12 @@ import { act, useEffect, useState } from 'react';
 import { HashRouter, useNavigate, type NavigateFunction } from 'react-router';
 
 import { ApiConsole } from './ApiConsole.tsx';
+import { DOCS_BASE_PATH } from './apiDocs.ts';
 import { json, renderWithSession, stubSession, type ApiHandler } from '../testing/harness.tsx';
 import { DOC } from '../testing/openapiFixture.ts';
 
-// The console renders inside ApiView's HashRouter, the one Redoc 3 navigates
+// The console renders inside ApiView's HashRouter (basename `#/api`, so its
+// paths are relative to it), the one Redoc 3 navigates
 // when the reader clicks the sidebar. This stands in for Redoc: it hands the
 // test the router's navigate, which is exactly what a sidebar click calls.
 let navigate: NavigateFunction | null = null;
@@ -27,15 +29,17 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
+// The page is only ever mounted on `#/api…`; outside its basename the router
+// renders nothing.
 beforeEach(() => {
-  window.history.replaceState(null, '', '/');
+  window.history.replaceState(null, '', `/#${DOCS_BASE_PATH}`);
 });
 
 const fetchDocument = () => Promise.resolve(DOC);
 
 function inRouter(node: React.ReactNode) {
   return (
-    <HashRouter>
+    <HashRouter basename={DOCS_BASE_PATH}>
       <Sidebar />
       {node}
     </HashRouter>
@@ -104,7 +108,7 @@ describe('the API console (docs/49 D5, revised 2026-09-21)', () => {
   it('follows a sidebar click in Redoc', async () => {
     mount();
     await choose('getMe');
-    act(() => navigate!('/api/bans/listbans'));
+    act(() => navigate!('/bans/listbans'));
     await waitFor(() => expect(operationSelect().value).toBe('listBans'));
   });
 
@@ -127,11 +131,11 @@ describe('the API console (docs/49 D5, revised 2026-09-21)', () => {
       );
     }
     renderWithSession(<Page />, stubSession(() => json({})));
-    act(() => navigate!('/api/bans/listbans'));
+    act(() => navigate!('/bans/listbans'));
     act(() => window.history.replaceState(window.history.state, '', '#/api/bans/createban'));
     fireEvent.click(screen.getByRole('button', { name: 'Console' }));
     await waitFor(() => expect(operationSelect().value).toBe('createBan'));
-    act(() => navigate!('/api/bans/listbans'));
+    act(() => navigate!('/bans/listbans'));
     await waitFor(() => expect(operationSelect().value).toBe('listBans'));
   });
 
@@ -144,7 +148,7 @@ describe('the API console (docs/49 D5, revised 2026-09-21)', () => {
     await choose('getMe');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await screen.findByRole('button', { name: 'Sending…' });
-    act(() => navigate!('/api/bans/listbans'));
+    act(() => navigate!('/bans/listbans'));
     await new Promise((r) => setTimeout(r, 20));
     expect(operationSelect().value).toBe('getMe');
     await act(async () => release(json({ email: 'op@example.org' })));

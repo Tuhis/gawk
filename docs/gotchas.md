@@ -2435,9 +2435,18 @@ entries still describe code `gawk-pubsim` runs (now
   docs route into `location.pathname` — fatal in the hash-routed portal (a
   reload under an Ingress sub-path 404s, and the OIDC redirect URI is
   `origin + pathname`). The API view wraps it in a `HashRouter` with
-  `basePath="/api"`, and `react-router` is a direct dependency so the two
+  `basename="/api"`, and `react-router` is a direct dependency so the two
   share one module instance: a second copy would not count as "a router
   above it". ([docs/49](49-admin-openapi.md) OA6)
+- **Redoc 3 rewrites any location its router hands it that is not one of its
+  routes** — a `replace` navigation to the route the path most resembles.
+  With the router at the hash root and Redoc's `basePath="/api"`, the
+  portal's own `#/broadcasts` nav link reached Redoc before the portal
+  unmounted the page and became `#/api/broadcasts` (the `broadcasts` tag),
+  so the header's Broadcasts link only scrolled the reference. The base is
+  the router's `basename` instead: react-router renders nothing outside it,
+  so Redoc never sees a portal route. ([docs/49](49-admin-openapi.md) OA6,
+  fixed 2026-12-21)
 - **A CSS custom property derived on `:root` does not follow an override
   on a descendant.** `var()` resolves where the property is declared, so
   Redoc's `--sidebar-bg-color: var(--bg-color)` on `:root` keeps Redoc's
