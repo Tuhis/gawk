@@ -51,10 +51,12 @@ function logRenderError(error?: Error) {
  */
 function ThemedRedoc() {
   const [options] = useState(redocOptions);
+  // `basePath` is "/": the router's basename already puts every route under
+  // `#/api` (DOCS_BASE_PATH).
   return (
     <RedocStandalone
       specUrl={OPENAPI_URL}
-      basePath={DOCS_BASE_PATH}
+      basePath="/"
       options={options}
       onLoaded={logRenderError}
     />
@@ -123,8 +125,9 @@ function upgradeLegacyHash() {
  * **Redoc 3 runs inside a `HashRouter`** (docs/49 D5, revised 2026-11-01).
  * It is a react-router application, and without a router of ours it mounts a
  * `BrowserRouter` that rewrites `location.pathname`. Ours keeps every docs
- * route in the hash, under `#/api` (`apiDocs.ts`, `DOCS_BASE_PATH`), and the
- * Console drawer renders inside the same router so it can follow it.
+ * route in the hash, under the basename `#/api` (`apiDocs.ts`,
+ * `DOCS_BASE_PATH`, which says why a basename and not Redoc's `basePath`),
+ * and the Console drawer renders inside the same router so it can follow it.
  *
  * **Everything here is served by this binary.** The bundle is built into the
  * SPA, not loaded from a CDN — the portal's CSP is `default-src 'self'` and
@@ -149,7 +152,7 @@ export default function ApiView() {
   usePortalHeaderHeight();
 
   return (
-    <HashRouter>
+    <HashRouter basename={DOCS_BASE_PATH}>
       <section>
         <div className={ui.head}>
           <h1>API</h1>

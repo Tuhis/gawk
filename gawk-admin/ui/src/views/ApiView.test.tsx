@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Redoc is ~2 MB of prebuilt JavaScript. Mounting it in jsdom would test
 // Redoc, not this view; what this view is responsible for is WHAT it hands
@@ -15,10 +15,23 @@ interface Mounted {
 }
 const mounted: Mounted[] = [];
 vi.mock('redoc', async () => {
-  const { useInRouterContext } = await import('react-router');
+  const { useEffect } = await import('react');
+  const { useInRouterContext, useLocation, useNavigate } = await import('react-router');
   return {
     RedocStandalone: (props: { specUrl?: string; basePath?: string; options?: Record<string, unknown> }) => {
       mounted.push({ ...props, inRouter: useInRouterContext(), hash: window.location.hash });
+      // What Redoc 3 does with any location its router hands it: a path that
+      // is not one of its routes is canonicalised to the route it most
+      // resembles, by a replace navigation. `/broadcasts` resembles the
+      // `broadcasts` tag, so the portal's own nav link used to land there.
+      const location = useLocation();
+      const navigate = useNavigate();
+      useEffect(() => {
+        const base = props.basePath === '/' ? '' : (props.basePath ?? '');
+        if (!location.pathname.startsWith(`${base}/`) && location.pathname !== base) {
+          navigate(`${base}${location.pathname}`, { replace: true });
+        }
+      }, [location, navigate, props.basePath]);
       return <div data-testid="redoc" />;
     },
   };
@@ -39,6 +52,12 @@ vi.mock('./ApiConsole.tsx', () => ({
 import ApiView from './ApiView.tsx';
 import { ASYNCAPI_URL, DOCS_BASE_PATH, OPENAPI_URL } from './apiDocs.ts';
 import { json, renderWithSession, stubSession } from '../testing/harness.tsx';
+
+// The portal mounts this page only on `#/api…` (or a Redoc 2 root it
+// rewrites); outside its basename the view's router renders nothing.
+beforeEach(() => {
+  window.history.replaceState(null, '', '/#/api');
+});
 
 afterEach(() => {
   cleanup();
@@ -64,12 +83,30 @@ describe('the API page (R48, docs/49 D5)', () => {
   // Redoc 3 checks for a router above it and, finding none, mounts a
   // BrowserRouter that rewrites location.pathname — breaking a reload under
   // an Ingress sub-path and the OIDC redirect URI. It must find ours, and
-  // route under the base the portal's router resolves to this page.
+  // route under the base the portal's router resolves to this page — the
+  // router's basename, so Redoc's own base is the root of it.
   it('mounts Redoc inside the view’s own router, under #/api', async () => {
+    window.history.replaceState(null, '', `#${DOCS_BASE_PATH}/bans/createban`);
     mount();
     await screen.findByText('API');
     expect(mounted[0].inRouter).toBe(true);
-    expect(mounted[0].basePath).toBe(DOCS_BASE_PATH);
+    expect(mounted[0].basePath).toBe('/');
+    expect(window.location.hash).toBe('#/api/bans/createban');
+  });
+
+  // The portal's nav links (`#/broadcasts`, …) are outside the docs routes.
+  // Redoc must never see one: it would rewrite `#/broadcasts` to its
+  // `broadcasts` tag at `#/api/broadcasts`, and the Broadcasts link in the
+  // header would only scroll the reference.
+  it('lets a portal nav link leave the page', async () => {
+    window.history.replaceState(null, '', '#/api');
+    mount();
+    await screen.findByText('API');
+    await act(async () => {
+      window.history.pushState(null, '', '#/broadcasts');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(window.location.hash).toBe('#/broadcasts');
   });
 
   // A Redoc 2 bookmark is rewritten BEFORE Redoc reads the location, so it
