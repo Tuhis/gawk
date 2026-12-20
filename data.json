@@ -2,18 +2,18 @@
   "components": {
     "gawk-admin": {
       "component": "gawk-admin",
-      "covered": 5540,
+      "covered": 5550,
       "label": "admin",
-      "pct": 81.8,
+      "pct": 81.9,
       "total": 6776,
       "unit": "statements"
     },
     "gawk-admin-ui": {
       "component": "gawk-admin-ui",
-      "covered": 1706,
+      "covered": 1709,
       "label": "admin-ui",
       "pct": 91.7,
-      "total": 1861,
+      "total": 1864,
       "unit": "lines"
     },
     "gawk-app": {
