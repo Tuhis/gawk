@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.3](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.2...gawk-admin/v1.15.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **gawk-admin:** let the portal nav leave the API page ([#1067](https://github.com/Tuhis/gawk/issues/1067)) ([ce27213](https://github.com/Tuhis/gawk/commit/ce27213cc79860523abb787cf515ac6f522813ed))
+
 ## [1.15.2](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.1...gawk-admin/v1.15.2) (2026-12-17)
 
 
