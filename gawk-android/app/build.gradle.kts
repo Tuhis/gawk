@@ -233,12 +233,15 @@ dependencies {
 /**
  * The release APK's Maven dependencies and the licences their POMs declare,
  * as JSON, for tools/licenses/gen-notices.py: the notices file
- * (`gen-notices.py android`) and the allowlist gate (`--check-maven`).
- * Not configuration-cache compatible: it resolves POMs at execution time.
+ * (`gen-notices.py android`) and the allowlist gate (`--check android`).
+ * Written beside this file and committed, so the generator runs without
+ * Gradle (Renovate's post-upgrade task has none); android.yml fails when the
+ * committed copy is stale. Not configuration-cache compatible: it resolves
+ * POMs at execution time.
  */
 tasks.register("runtimeLicenses") {
     notCompatibleWithConfigurationCache("resolves POMs while running")
-    val out = layout.buildDirectory.file("runtime-licenses.json")
+    val out = layout.projectDirectory.file("runtime-licenses.json")
     outputs.file(out)
     doLast {
         val config = configurations.getByName("releaseRuntimeClasspath")
@@ -284,6 +287,6 @@ tasks.register("runtimeLicenses") {
                 ),
             )
         }
-        out.get().asFile.writeText("[\n" + entries.joinToString(",\n") + "\n]\n")
+        out.asFile.writeText("[\n" + entries.joinToString(",\n") + "\n]\n")
     }
 }
