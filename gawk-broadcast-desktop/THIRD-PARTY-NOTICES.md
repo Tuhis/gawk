@@ -260,7 +260,7 @@ script for what counts as a dependency here and why.
 | `tiny-skia-path` | 0.12.0 | `BSD-3-Clause` | Copyright (c) 2011 Google Inc. All rights reserved<br>Copyright (c) 2020 Yevhenii Reizner All rights reserved |
 | `tinystr` | 0.8.5 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
 | `tinyvec` | 1.13.3 | `Zlib OR Apache-2.0 OR MIT` | Copyright (c) 2019 Daniel "Lokathor" Gee |
-| `tokio` | 1.54.2 | `MIT` | Copyright (c) Tokio Contributors |
+| `tokio` | 1.55.0 | `MIT` | Copyright (c) Tokio Contributors |
 | `tracing` | 0.1.44 | `MIT` | Copyright (c) 2019 Tokio Contributors |
 | `tracing-core` | 0.1.36 | `MIT` | Copyright (c) 2019 Tokio Contributors |
 | `typenum` | 1.20.1 | `MIT OR Apache-2.0` | Copyright 2014 Paho Lurie-Gregg<br>Copyright (c) 2014 Paho Lurie-Gregg |
@@ -300,8 +300,8 @@ script for what counts as a dependency here and why.
 | `windows-result` | 0.4.1 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-strings` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-strings` | 0.5.1 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
-| `windows-sys` | 0.52.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-sys` | 0.61.2 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-sys` | 0.52.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-targets` | 0.52.6 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-threading` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-threading` | 0.2.1 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
