@@ -780,6 +780,14 @@ Add to it when a new gotcha lands in `docs/`.
   only the fullscreen element's own subtree, and the viewer goes fullscreen on
   its root, so a `<body>` child would be invisible over a fullscreen stream.
   ([docs/40](40-relay-server-picker.md) §4.3)
+- **A `ContextMenu` renders in its screen's `PortalHost`, never where it is
+  opened.** It is placed in window coordinates with `position: fixed`, and
+  the glass panels' `backdrop-filter` makes them its containing block: the
+  People panel's row menu landed off screen, so Remove from call could not
+  be reached. The body is no answer either, for the fullscreen reason above.
+  Each screen that goes fullscreen names its root (a full-window box with no
+  filter or transform) through `ui/portalHost.ts`; elsewhere the menu falls
+  back to the body.
 - **A full-screen centring layer stacked over a scrim eats every
   "click outside".** The dismiss handler sat on the scrim, but the transparent
   centring layer above it covered the same area and had none, so no click ever
