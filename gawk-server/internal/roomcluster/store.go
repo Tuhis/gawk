@@ -134,6 +134,29 @@ type Store struct {
 
 	mu   sync.Mutex
 	held map[string]*heldLease
+	// adopting is the adoption under way per code: one at a time, and the
+	// joins that arrive meanwhile share its result (adopt).
+	adopting map[string]*adoption
+	// departing is the rooms whose local copy is being dropped, a lease lost
+	// or a CR deleted (departLocked). An adoption waits for it.
+	departing map[string]*departure
+	// drained: ReleaseAll has run, and this pod adopts nothing any more.
+	drained bool
+}
+
+// adoption is one adoption under way. err and abandoned are set before done
+// closes.
+type adoption struct {
+	done chan struct{}
+	err  error
+	// abandoned: it failed because the join it ran for went away, which says
+	// nothing about the room. Whoever waited tries for itself.
+	abandoned bool
+}
+
+type departure struct {
+	n    int
+	done chan struct{}
 }
 
 type heldLease struct {
@@ -201,7 +224,8 @@ func New(opts Options) (*Store, error) {
 	if opts.Obfuscate == nil {
 		opts.Obfuscate = func(s string) string { return s }
 	}
-	s := &Store{opts: opts, held: make(map[string]*heldLease)}
+	s := &Store{opts: opts, held: make(map[string]*heldLease),
+		adopting: make(map[string]*adoption), departing: make(map[string]*departure)}
 	s.informer = cache.NewSharedIndexInformer(RoomListerWatcher(opts.Client, opts.Namespace),
 		&unstructured.Unstructured{}, 0, cache.Indexers{})
 	_, _ = s.informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
@@ -390,7 +414,9 @@ func (s *Store) heldLease(norm string) *heldLease {
 
 // Holding reports whether this pod holds the room's lease and at which
 // generation — the /internal/room 404 (not home) vs 409 (stale generation)
-// split, the twin of cluster.OriginGeneration.
+// split, the twin of cluster.OriginGeneration. A room being adopted is not
+// held yet: its lease may be claimed, but the registry does not have it, and
+// a join served on the lease alone would be told there is no such room.
 func (s *Store) Holding(code string) (int64, bool) {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
@@ -399,10 +425,25 @@ func (s *Store) Holding(code string) (int64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h, ok := s.held[norm]
-	if !ok {
+	if !ok || s.adopting[norm] != nil {
 		return 0, false
 	}
 	return h.generation, true
+}
+
+// Epoch is roomsrv.Options.VoiceEpoch: the generation of the lease this pod
+// holds, known from the claim on, since the registry reads it while it
+// inserts an adopted room.
+func (s *Store) Epoch(code string) (uint64, bool) {
+	norm, err := rooms.NormalizeCode(code)
+	if err != nil {
+		return 0, false
+	}
+	h := s.heldLease(norm)
+	if h == nil {
+		return 0, false
+	}
+	return uint64(h.generation), true
 }
 
 // voiceMapped reports whether a CR carries a valid Mumble mapping.
@@ -722,15 +763,15 @@ func (s *Store) patchStatus(ctx context.Context, code string, fn func(*rooms.Roo
 	}
 	var lastErr error
 	for range claimRetries {
-		gen, held := s.Holding(norm)
-		if !held {
+		h := s.heldLease(norm)
+		if h == nil {
 			return errLost
 		}
 		r, err := s.get(ctx, norm)
 		if err != nil {
 			return err
 		}
-		if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName || l.Generation != gen {
+		if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName || l.Generation != h.generation {
 			return errLost
 		}
 		fn(&r.Status)
@@ -922,7 +963,8 @@ func (s *Store) Occupied(code string) {
 // (force only when the current one is stale, never against a live home)
 // and rebuild the room locally — a dynamic room from the CR's attachments,
 // a static one from its spec (attach secret read from the referenced
-// Secret). A live foreign home is ErrHeldElsewhere; the caller proxies.
+// Secret). A live foreign home is ErrHeldElsewhere; the caller proxies. A
+// room this pod already homes is nil: there is nothing to take.
 func (s *Store) Adopt(ctx context.Context, code string) error {
 	return s.adopt(ctx, code, false)
 }
@@ -934,11 +976,60 @@ func (s *Store) AdoptVoice(ctx context.Context, code string) error {
 	return s.adopt(ctx, code, true)
 }
 
+// adopt runs one adoption at a time per code. When a home drains, everyone
+// it served reconnects at once, and each join asks for the room here: a
+// claim may take a lease this pod itself holds (a pod restarted under the
+// same name must), so without this every join would bump the generation
+// under the ones before it. A join that arrives meanwhile waits and shares
+// the result.
 func (s *Store) adopt(ctx context.Context, code string, voiceOnly bool) error {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
 		return ErrNotFound
 	}
+	for {
+		s.mu.Lock()
+		var wait <-chan struct{}
+		a, d := s.adopting[norm], s.departing[norm]
+		switch {
+		case a != nil:
+			wait = a.done
+		case s.held[norm] != nil:
+			s.mu.Unlock()
+			return nil
+		case s.drained:
+			s.mu.Unlock()
+			return fmt.Errorf("%w: this pod is draining", roomsrv.ErrUnavailable)
+		case d != nil:
+			wait = d.done
+		default:
+			a = &adoption{done: make(chan struct{})}
+			s.adopting[norm] = a
+			s.mu.Unlock()
+			defer func() {
+				s.mu.Lock()
+				delete(s.adopting, norm)
+				s.mu.Unlock()
+				close(a.done)
+			}()
+			a.err = s.adoptOnce(ctx, norm, voiceOnly)
+			a.abandoned = a.err != nil && ctx.Err() != nil
+			return a.err
+		}
+		s.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if a != nil && !a.abandoned {
+			return a.err
+		}
+	}
+}
+
+// adoptOnce is one adoption of a normalized code.
+func (s *Store) adoptOnce(ctx context.Context, norm string, voiceOnly bool) error {
 	r, err := s.get(ctx, norm)
 	if err != nil {
 		return err
@@ -1090,9 +1181,7 @@ func (s *Store) renewOnce(ctx context.Context, code string, h *heldLease) error 
 	if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName || l.Generation != h.generation {
 		// Force-taken from under us: the stale home must never fight the
 		// new one (docs/44 §4.5 "Fencing").
-		if s.forgetHeld(code, h) {
-			s.lost(code)
-		}
+		s.lose(code, h)
 		return errLost
 	}
 	now := metav1.NewTime(s.now())
@@ -1121,10 +1210,45 @@ func (s *Store) forgetHeld(code string, h *heldLease) bool {
 	return ok && cur == h
 }
 
-func (s *Store) lost(code string) {
+// lose drops h, whose lease another pod took, and has the transport drop the
+// room (OnLeaseLost). A no-op when h is no longer the held record.
+func (s *Store) lose(code string, h *heldLease) {
+	s.mu.Lock()
+	if s.held[code] != h {
+		s.mu.Unlock()
+		h.cancel()
+		return
+	}
+	delete(s.held, code)
+	departed := s.departLocked(code)
+	s.mu.Unlock()
+	defer departed()
+	h.cancel()
 	s.opts.Log.Info("room lease lost", "room_key", s.opts.Obfuscate(code))
 	if s.opts.OnLeaseLost != nil {
 		s.opts.OnLeaseLost(code)
+	}
+}
+
+// departLocked notes, under s.mu and with the held record's removal, that
+// the registry's copy of the room is about to be dropped; the returned func
+// says it has been. An adoption that overtook the drop would find the old
+// copy, keep it, and then lose it, leaving this pod with a lease on a room
+// it does not have.
+func (s *Store) departLocked(code string) func() {
+	d := s.departing[code]
+	if d == nil {
+		d = &departure{done: make(chan struct{})}
+		s.departing[code] = d
+	}
+	d.n++
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if d.n--; d.n == 0 {
+			delete(s.departing, code)
+			close(d.done)
+		}
 	}
 }
 
@@ -1181,8 +1305,24 @@ func (s *Store) Release(ctx context.Context, code string) error {
 	return fmt.Errorf("roomcluster: release retries exhausted: %w", apiError{lastErr})
 }
 
-// ReleaseAll releases every room lease this pod holds (drain).
+// ReleaseAll releases every room lease this pod holds (drain), and has it
+// adopt nothing from here on: a room taken now would be stranded on a pod
+// that is going away until its lease went stale. An adoption already under
+// way is waited for, so its lease is released with the rest.
 func (s *Store) ReleaseAll(ctx context.Context) {
+	s.mu.Lock()
+	s.drained = true
+	var pending []*adoption
+	for _, a := range s.adopting {
+		pending = append(pending, a)
+	}
+	s.mu.Unlock()
+	for _, a := range pending {
+		select {
+		case <-a.done:
+		case <-ctx.Done():
+		}
+	}
 	s.mu.Lock()
 	codes := make([]string, 0, len(s.held))
 	for code := range s.held {
@@ -1213,7 +1353,8 @@ func (s *Store) ReleaseAll(ctx context.Context) {
 // view with no lease at all is likewise ambiguous — it may simply predate the
 // first take — and is left to renewOnce, whose read is authoritative and
 // which sees a genuine clear on its next tick. Only a generation at or beyond
-// ours, held by someone else, is a take.
+// ours, held by someone else, is a take: a lease that names this pod is one
+// it wrote, whatever its generation.
 //
 // What this gives up, deliberately: a CR deleted and recreated under the same
 // name comes back at generation 1, which is BELOW ours, so a take of the new
@@ -1221,10 +1362,7 @@ func (s *Store) ReleaseAll(ctx context.Context) {
 // one RenewInterval (5s by default) rather than on the event. Bounded, and
 // the right trade against abandoning live rooms on every stale replay.
 func leaseTakenFromUs(l *rooms.Lease, pod string, generation int64) bool {
-	if l == nil || l.Generation < generation {
-		return false
-	}
-	return l.Holder != pod || l.Generation != generation
+	return l != nil && l.Generation >= generation && l.Holder != pod
 }
 
 // observe handles an added or updated CR: a held room the lease was taken
@@ -1254,9 +1392,6 @@ func (s *Store) observe(oldObj, obj any) {
 	s.mu.Lock()
 	h, held := s.held[r.Name]
 	lost := held && leaseTakenFromUs(r.Status.Lease, s.opts.PodName, h.generation)
-	if lost {
-		delete(s.held, r.Name)
-	}
 	refresh := held && !lost && specChanged && r.Spec.Kind == rooms.KindStatic
 	var seq uint64
 	if refresh {
@@ -1265,8 +1400,7 @@ func (s *Store) observe(oldObj, obj any) {
 	}
 	s.mu.Unlock()
 	if lost {
-		h.cancel()
-		s.lost(r.Name)
+		s.lose(r.Name, h)
 		return
 	}
 	if !held && s.opts.OnStaticVoiceRoom != nil && r.Spec.Kind != rooms.KindDynamic && r.Spec.Pop == "" && voiceMapped(r) && !s.homeOf(r).Live {
@@ -1325,7 +1459,9 @@ func (s *Store) observeDelete(obj any) {
 	s.mu.Lock()
 	h := s.held[r.Name]
 	delete(s.held, r.Name)
+	departed := s.departLocked(r.Name)
 	s.mu.Unlock()
+	defer departed()
 	if h != nil {
 		h.cancel()
 	}

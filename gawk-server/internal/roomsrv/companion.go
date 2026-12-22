@@ -573,38 +573,56 @@ func (r *Registry) endCompanionsLocked(rm *room) []func() {
 	return out
 }
 
-// companionAttachedLocked applies one screen per person (D21) after an
-// attach by p of a: a companion's attach is its owner's and ends the
-// owner's browser share; an owner's browser attach ends its companion's.
-// It returns whether attachments changed beyond a.
-func (r *Registry) companionAttachedLocked(rm *room, p *Participant, a *attachment) bool {
-	changed := false
+// supersededLocked is what an attach of id by p ends, one screen per person
+// (D21): a companion's ends its owner's browser shares, an owner's browser
+// attach ends its companions'.
+func (r *Registry) supersededLocked(rm *room, p *Participant, id string) (browser []*attachment, companions []*shareBinding) {
 	if b := p.share; b != nil {
-		b.broadcasts[a.id] = true
-		var gone []*attachment
-		for _, x := range rm.attachments {
-			if x != a && x.ownerPID == b.owner && !b.broadcasts[x.id] {
-				gone = append(gone, x)
+		for _, a := range rm.attachments {
+			if a.id != id && a.ownerPID == b.owner && !b.broadcasts[a.id] {
+				browser = append(browser, a)
 			}
 		}
-		for _, x := range gone {
-			r.removeAttachmentLocked(rm, x, wire.RoomDetachReasonPublisher)
-			changed = true
-		}
-		if len(gone) > 0 {
-			if o := rm.participants[b.owner]; o != nil {
-				r.sendToLocked(rm, o, wire.RoomEvent{Kind: wire.RoomEventShareEnded, Reason: wire.RoomShareEndedToDesktop})
-			}
-		}
-		return changed
+		return browser, nil
 	}
 	for _, b := range rm.shares {
-		if b.owner == p.id && len(b.broadcasts) > 0 && !b.broadcasts[a.id] {
-			r.endShareLocked(rm, b, wire.RoomShareEndedBrowser)
-			changed = true
+		if b.owner == p.id && len(b.broadcasts) > 0 && !b.broadcasts[id] {
+			companions = append(companions, b)
 		}
 	}
-	return changed
+	return nil, companions
+}
+
+// supersededByLocked counts the attachments supersededLocked would remove.
+func (r *Registry) supersededByLocked(rm *room, p *Participant, id string) int {
+	browser, companions := r.supersededLocked(rm, p, id)
+	n := len(browser)
+	for _, b := range companions {
+		for _, a := range rm.attachments {
+			if b.broadcasts[a.id] {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// companionAttachedLocked applies one screen per person (D21) after an
+// attach by p of a.
+func (r *Registry) companionAttachedLocked(rm *room, p *Participant, a *attachment) {
+	browser, companions := r.supersededLocked(rm, p, a.id)
+	if b := p.share; b != nil {
+		b.broadcasts[a.id] = true
+		for _, x := range browser {
+			r.removeAttachmentLocked(rm, x, wire.RoomDetachReasonPublisher)
+		}
+		if o := rm.participants[b.owner]; o != nil && len(browser) > 0 {
+			r.sendToLocked(rm, o, wire.RoomEvent{Kind: wire.RoomEventShareEnded, Reason: wire.RoomShareEndedToDesktop})
+		}
+	}
+	for _, b := range companions {
+		r.endShareLocked(rm, b, wire.RoomShareEndedBrowser)
+	}
 }
 
 // companionDetachedLocked is the other half of D22: the owner detaching its

@@ -350,7 +350,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	if cfg.VoiceConfigured() {
 		voiceOpts = roomsrv.VoiceOptions{Enabled: true, PublicURL: cfg.VoiceBridgePublicURL, TicketSecret: []byte(cfg.VoiceTicketSecret),
 			MaxRooms: cfg.VoiceMaxRooms, MaxUsersPerRoom: cfg.VoiceMaxUsersPerRoom}
-		voiceEpoch = func(code string) (uint64, bool) { gen, held := store.Holding(code); return uint64(gen), held }
+		voiceEpoch = func(code string) (uint64, bool) { return store.Epoch(code) }
 		onVoice = srv.VoiceChanged
 		onStaticVoice = srv.StaticVoiceRoomSeen
 	}
@@ -361,7 +361,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 		camOpts.Enabled, camOpts.MaxPerRoom = true, cfg.MaxRoomCameras
 		// As in serve: the epoch seam in cluster mode, the three camera
 		// hooks, and the store's dispatch of every Room CR.
-		voiceEpoch = func(code string) (uint64, bool) { gen, held := store.Holding(code); return uint64(gen), held }
+		voiceEpoch = func(code string) (uint64, bool) { return store.Epoch(code) }
 		wireCameraHooks(&camHooks, srv)
 		onRoomObserved = srv.HandleRoomObserved
 	}
