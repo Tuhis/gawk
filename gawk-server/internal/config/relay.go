@@ -6,7 +6,6 @@ package config
 // only gawk-relay registers, so gawk-server neither accepts nor logs them.
 
 import (
-	"flag"
 	"fmt"
 	"net"
 	"net/netip"
@@ -140,60 +139,44 @@ func (rc RelayConfig) Sanitized() map[string]any {
 // under RelayProfile plus the relay-only knobs.
 func ParseRelayFlags(args []string, getenv func(string) string) (Config, RelayConfig, error) {
 	var rc RelayConfig
-	register := func(fs *flag.FlagSet, getenv func(string) string) func() error {
-		// envErr is checked in the returned func: a relay-only boolean added
-		// through this reader must refuse a value it does not understand,
-		// as the shared flags do.
-		env, _, envErr := envLookups(getenv)
-		stateDir := fs.String("state-dir", env("GAWK_STATE_DIR", ""),
+	register := func(k *knobs) {
+		k.trimmed(&rc.StateDir, "state-dir", "",
 			"directory for persisted keys, certificates and the PoP credential; empty = the per-OS default")
-		consoleAddr := fs.String("console-addr", env("GAWK_CONSOLE_ADDR", "127.0.0.1:4480"),
-			"TCP address of the host console (loopback only)")
-		uiAddr := fs.String("ui-addr", env("GAWK_UI_ADDR", ":4433"),
-			"TCP address of the HTTPS web UI (named tier only)")
-		lanAddress := fs.String("lan-address", env("GAWK_LAN_ADDRESS", "auto"),
-			"LAN address to advertise: auto, or an IP literal")
-		pair := fs.String("pair", env("GAWK_PAIR", ""),
-			"pairing string from the home fleet's admin portal (gawk-pair:…)")
-		legDelivery := fs.String("pop-leg-delivery", env("GAWK_POP_LEG_DELIVERY", PopLegCarrier),
-			"how PoP legs carry media: carrier (R73 reliable carriers) or datagram")
-		uplinkBudget := fs.String("uplink-budget", env("GAWK_UPLINK_BUDGET", ""),
-			"lower the uplink budget: Mbps[/streams]; empty = the home fleet's ceiling")
-		downlinkBudget := fs.String("downlink-budget", env("GAWK_DOWNLINK_BUDGET", ""),
-			"lower the downlink budget: Mbps[/streams]; empty = the home fleet's ceiling")
-		return func() error {
-			if err := envErr(); err != nil {
-				return err
-			}
-			rc.StateDir = strings.TrimSpace(*stateDir)
-			rc.ConsoleAddr = strings.TrimSpace(*consoleAddr)
-			rc.UIAddr = strings.TrimSpace(*uiAddr)
-			rc.Pair = strings.TrimSpace(*pair)
-			rc.PopLegDelivery = strings.ToLower(strings.TrimSpace(*legDelivery))
-			if rc.PopLegDelivery != PopLegCarrier && rc.PopLegDelivery != PopLegDatagram {
-				return fmt.Errorf("invalid pop-leg-delivery %q: want carrier or datagram", *legDelivery)
-			}
-			lan := strings.TrimSpace(*lanAddress)
-			if strings.EqualFold(lan, "auto") || lan == "" {
-				lan = "auto"
-			} else if _, err := netip.ParseAddr(lan); err != nil {
-				return fmt.Errorf("invalid lan-address %q: want auto or an IP literal", lan)
-			}
-			rc.LANAddress = lan
-			for name, v := range map[string]string{"console-addr": rc.ConsoleAddr, "ui-addr": rc.UIAddr} {
-				if _, _, err := net.SplitHostPort(v); err != nil {
-					return fmt.Errorf("invalid %s %q: %w", name, v, err)
+		k.parsed("console-addr", "127.0.0.1:4480",
+			"TCP address of the host console (loopback only)", hostPort(&rc.ConsoleAddr))
+		k.parsed("ui-addr", ":4433",
+			"TCP address of the HTTPS web UI (named tier only)", hostPort(&rc.UIAddr))
+		k.parsed("lan-address", "auto",
+			"LAN address to advertise: auto, or an IP literal",
+			func(v string) error {
+				if v = strings.TrimSpace(v); v == "" || strings.EqualFold(v, "auto") {
+					rc.LANAddress = "auto"
+					return nil
 				}
-			}
-			var err error
-			if rc.UplinkBudget, err = ParseBudget(*uplinkBudget); err != nil {
-				return fmt.Errorf("uplink-budget: %w", err)
-			}
-			if rc.DownlinkBudget, err = ParseBudget(*downlinkBudget); err != nil {
-				return fmt.Errorf("downlink-budget: %w", err)
-			}
-			return nil
-		}
+				rc.LANAddress = v
+				_, err := netip.ParseAddr(v)
+				return want(err == nil, "auto or an IP literal")
+			})
+		k.trimmed(&rc.Pair, "pair", "",
+			"pairing string from the home fleet's admin portal (gawk-pair:…)")
+		k.parsed("pop-leg-delivery", PopLegCarrier,
+			"how PoP legs carry media: carrier (R73 reliable carriers) or datagram",
+			func(v string) error {
+				rc.PopLegDelivery = strings.ToLower(strings.TrimSpace(v))
+				return want(rc.PopLegDelivery == PopLegCarrier || rc.PopLegDelivery == PopLegDatagram, "carrier or datagram")
+			})
+		k.parsed("uplink-budget", "",
+			"lower the uplink budget: Mbps[/streams]; empty = the home fleet's ceiling",
+			func(v string) (err error) {
+				rc.UplinkBudget, err = ParseBudget(v)
+				return err
+			})
+		k.parsed("downlink-budget", "",
+			"lower the downlink budget: Mbps[/streams]; empty = the home fleet's ceiling",
+			func(v string) (err error) {
+				rc.DownlinkBudget, err = ParseBudget(v)
+				return err
+			})
 	}
 	cfg, err := parse(args, getenv, RelayProfile, register)
 	if err != nil {
@@ -207,4 +190,13 @@ func ParseRelayFlags(args []string, getenv func(string) string) (Config, RelayCo
 	}
 	rc.DevMode = cfg.DevCert
 	return cfg, rc, nil
+}
+
+// hostPort parses a trimmed host:port into dst.
+func hostPort(dst *string) func(string) error {
+	return func(v string) error {
+		*dst = strings.TrimSpace(v)
+		_, _, err := net.SplitHostPort(*dst)
+		return err
+	}
 }
