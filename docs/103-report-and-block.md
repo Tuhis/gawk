@@ -327,7 +327,10 @@ R92's doc takes this up; nothing here waits for it.
   deliver `report.received`.
 - **Retention**: everything is kept (OD27), including reporters' nicknames,
   hashes and notes. The bundled terms' personal-data section and
-  `docs/self-hosting.md` say what is kept. Hashes are keyed, so rotating
+  `docs/self-hosting.md` say what is kept. *(Revised 2026-12-23 by R101,
+  [docs/104](104-privacy-policy.md) OD3: terms §7 now points at the
+  privacy policy, so the policy's section 4 states this, and R101's
+  `privacyUrl` is appended after D2's `termsUrl`.)* Hashes are keyed, so rotating
   `-report-hash-key` unlinks old ones.
 - **Prohibitions** (each enforced by a test in its chunk):
   - No IP address in any event, webhook or telemetry (the standing rule).
