@@ -433,9 +433,10 @@ func TestTelemetryHelloSentAfterSessionIDRecorded(t *testing.T) {
 
 // fakePopTelemetry stands in for popclient.Client: home's minted hello,
 // here minted locally under testTelemetryKey.
-type fakePopTelemetry struct{ r *hub.Registry }
-
-func (fakePopTelemetry) LocalRelayInfo(string) wire.LocalRelayInfo { return wire.LocalRelayInfo{} }
+type fakePopTelemetry struct {
+	noHomeLink
+	r *hub.Registry
+}
 
 func (f fakePopTelemetry) TelemetryHello(_ context.Context, id string, role wire.TelemetryRole) (wire.TelemetryHello, string, bool) {
 	key, err := hex.DecodeString(f.r.ObfuscateID(id))
@@ -458,7 +459,7 @@ func TestPopTelemetryHelloSentAfterSessionIDRecorded(t *testing.T) {
 	cfg := telemetryCfg()
 	cfg.TelemetryKey = nil // a PoP never holds the fleet key (D1)
 	port, clientTLS, r, _, srv := startTestServerCfgLogSrv(t, ctx, cfg, discardLog)
-	srv.SetLocalRelay(fakePopTelemetry{r: r})
+	srv.SetHomeLink(fakePopTelemetry{r: r})
 	probe := probeHelloRecord(srv, r)
 
 	pub := dial(t, ctx, fmt.Sprintf("https://127.0.0.1:%d/publish", port), clientTLS)

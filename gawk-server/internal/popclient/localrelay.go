@@ -7,8 +7,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// LocalRelayInfo is the PoP's 0x18 for one session (transport's
-// LocalRelayProvider, installed by cmd/gawk-relay with SetLocalRelay):
+// LocalRelayInfo is the PoP's 0x18 for one session (transport's HomeLink):
 // linked and home's app origin while the link is up, the name alone when
 // standalone, revoked or offline (docs/76 item 45). The name is home's
 // display name for this PoP when linked, else -server-name, else the

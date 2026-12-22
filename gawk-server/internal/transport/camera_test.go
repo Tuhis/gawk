@@ -660,7 +660,7 @@ func TestCameraRefusedByTheMintGateLeavesNoHub(t *testing.T) {
 	if err := relay.reg.UpsertStatic(roomsrv.StaticRoom{Code: "faces", Cameras: true}); err != nil {
 		t.Fatal(err)
 	}
-	relay.srv.SetMintGate(&recordingMintGate{err: errors.New("link down")})
+	relay.srv.SetHomeLink(&recordingHomeLink{recordingMintGate: recordingMintGate{err: errors.New("link down")}})
 	alice, _ := joinCamera(t, ctx, relay.url("/room/faces"), relay.tls, "alice")
 	ticket, _ := cameraTicket(t, alice)
 	pub := dial(t, ctx, relay.url("/publish?camera="+ticket), relay.tls)

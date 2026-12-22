@@ -30,6 +30,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
+	"github.com/Tuhis/gawk/gawk-server/moderation"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -70,12 +71,16 @@ type Options struct {
 	// a container that keeps GAWK_PAIR set restarts cleanly.
 	Pair     string
 	Registry *hub.Registry
-	Server   *transport.Server
-	Rolling  *tlsutil.Rolling
-	LAN      *lanaddr.Watcher
-	Relay    config.RelayConfig
-	Cfg      config.Config
-	Log      *slog.Logger
+	// Server is the relay; New installs the Client on it as its HomeLink.
+	Server *transport.Server
+	// Bans is the relay's own ban set, which home's forwarded bans go into
+	// (docs/76 §6.9); nil enforces none.
+	Bans    *moderation.Set
+	Rolling *tlsutil.Rolling
+	LAN     *lanaddr.Watcher
+	Relay   config.RelayConfig
+	Cfg     config.Config
+	Log     *slog.Logger
 	// Dial replaces the default dialer (tests); nil dials with RootCAs.
 	Dial DialFunc
 	// RootCAs verifies home's certificate (nil: the system roots).
@@ -154,9 +159,15 @@ type Client struct {
 	named atomic.Pointer[Named]
 	// tel is the telemetry token pool (telemetry.go, docs/78).
 	tel *telemetry
+	// mod is the moderation reach (bans.go), nil without a ban set.
+	mod *Moderation
 }
 
-// New builds a Client from the state directory's stored credential.
+var _ transport.HomeLink = (*Client)(nil)
+
+// New builds a Client from the state directory's stored credential and makes
+// Options.Server a PoP with it, linked or not: every session then learns what
+// relay it is on. Call it before the relay serves, and Run to hold the link.
 func New(o Options) *Client {
 	if o.Log == nil {
 		o.Log = slog.Default()
@@ -198,6 +209,12 @@ func New(o Options) *Client {
 	c.up = newUplink(c)
 	c.wall = newWall(c)
 	c.tel = newTelemetry(c)
+	if o.Bans != nil {
+		c.mod = newModeration(c, o.Bans)
+	}
+	if o.Server != nil {
+		o.Server.SetHomeLink(c)
+	}
 	return c
 }
 
@@ -295,6 +312,9 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 	go c.up.run(ctx)
 	go c.wall.run(ctx)
+	if c.mod != nil {
+		go c.mod.reassertLoop(ctx)
+	}
 	// Subscribed here, before the first dial, not in watchHello's
 	// goroutine: a change made once the link is up must find the
 	// subscription whenever that goroutine gets scheduled.

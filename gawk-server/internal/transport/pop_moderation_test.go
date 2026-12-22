@@ -25,7 +25,15 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// SetScreeningNotice(true) on a relay started with the notice off gives its
+// screeningLink is a HomeLink whose home's screening notice is on or off.
+type screeningLink struct {
+	noHomeLink
+	on bool
+}
+
+func (l screeningLink) ScreeningNotice() bool { return l.on }
+
+// A home link with the notice on, on a relay started with the notice off gives its
 // publish sessions exactly one RelayIdentity with the screening bit and
 // /echo the bit too; turning it off again restores the -screening-notice=off
 // shape (no identity on publish, no notices byte on /echo).
@@ -35,7 +43,7 @@ func TestScreeningNoticeOverrideMirrorsHome(t *testing.T) {
 	defer cancel()
 	port, clientTLS, _, _, srv := startTestServerCfgLogSrv(t, ctx, noticeConfig(false), discardLog)
 
-	srv.SetScreeningNotice(true)
+	srv.SetHomeLink(screeningLink{on: true})
 	pub := dial(t, ctx, fmt.Sprintf("https://127.0.0.1:%d/publish", port), clientTLS)
 	_, _, consumed := readPublisherHandshakeMsgs(t, ctx, pub)
 	ident, n := identityFrom(t, append(consumed, collectUniMessages(t, pub, 1500*time.Millisecond)...))
@@ -47,7 +55,7 @@ func TestScreeningNoticeOverrideMirrorsHome(t *testing.T) {
 		t.Fatalf("echo with the override on: %d identities %+v, want the screening bit", n, ident)
 	}
 
-	srv.SetScreeningNotice(false)
+	srv.SetHomeLink(screeningLink{on: false})
 	pub2 := dial(t, ctx, fmt.Sprintf("https://127.0.0.1:%d/publish", port), clientTLS)
 	_, _, consumed = readPublisherHandshakeMsgs(t, ctx, pub2)
 	if _, n := identityFrom(t, append(consumed, collectUniMessages(t, pub2, 1500*time.Millisecond)...)); n != 0 {
@@ -66,7 +74,7 @@ func TestScreeningNoticeOverrideNeverClearsTheRelaysOwn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	port, clientTLS, _, _, srv := startTestServerCfgLogSrv(t, ctx, noticeConfig(true), discardLog)
-	srv.SetScreeningNotice(false)
+	srv.SetHomeLink(screeningLink{on: false})
 	pub := dial(t, ctx, fmt.Sprintf("https://127.0.0.1:%d/publish", port), clientTLS)
 	_, _, consumed := readPublisherHandshakeMsgs(t, ctx, pub)
 	ident, n := identityFrom(t, append(consumed, collectUniMessages(t, pub, 1500*time.Millisecond)...))

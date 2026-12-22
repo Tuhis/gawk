@@ -74,7 +74,7 @@ func newTelemetry(c *Client) *telemetry {
 
 func poolKey(id string, role wire.TelemetryRole) string { return id + "/" + string(role) }
 
-// TelemetryHello implements transport.PopTelemetry (docs/78 D5).
+// TelemetryHello implements transport.HomeLink (docs/78 D5).
 func (c *Client) TelemetryHello(ctx context.Context, id string, role wire.TelemetryRole) (wire.TelemetryHello, string, bool) {
 	cfg := c.State().Config
 	if cfg == nil || cfg.Telemetry == nil {

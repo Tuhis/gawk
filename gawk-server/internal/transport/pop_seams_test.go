@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"testing"
@@ -14,11 +15,46 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
+	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// R74 W0 (docs/76): the PoP seams are behaviour-neutral until a PoP
-// subsystem installs something into them. These tests pin what each one
-// does once installed, so the later packages build on a known shape.
+// R74 (docs/76): a relay behaves as before until a HomeLink makes it a PoP.
+// These tests pin what the publish path asks of an installed one.
+
+// noHomeLink is an unlinked HomeLink that admits every mint; fakes embed it
+// and answer what their test is about.
+type noHomeLink struct{}
+
+func (noHomeLink) ReserveMint(context.Context, string) (bool, error) { return false, nil }
+func (noHomeLink) PublisherLive(*http.Request, string)               {}
+func (noHomeLink) LocalRelayInfo(string) wire.LocalRelayInfo         { return wire.LocalRelayInfo{} }
+func (noHomeLink) WatchLocalRelayInfo(string, func()) func()         { return func() {} }
+func (noHomeLink) ScreeningNotice() bool                             { return false }
+func (noHomeLink) TelemetryHello(context.Context, string, wire.TelemetryRole) (wire.TelemetryHello, string, bool) {
+	return wire.TelemetryHello{}, "", false
+}
+func (noHomeLink) PopDownlink() (PopDownlinkTarget, bool) { return PopDownlinkTarget{}, false }
+func (noHomeLink) ForwardRoom(string, bool) bool          { return false }
+func (noHomeLink) OpenRoom(context.Context, string, string) (io.ReadWriteCloser, error) {
+	return nil, errors.New("no link in this test")
+}
+func (noHomeLink) WallCommand(string, wire.RoomCommand) bool { return false }
+
+// recordingHomeLink records the mints it is asked about and the publishers
+// it is told of.
+type recordingHomeLink struct {
+	noHomeLink
+	recordingObserver
+	recordingMintGate
+}
+
+func (l *recordingHomeLink) ReserveMint(ctx context.Context, id string) (bool, error) {
+	return l.recordingMintGate.ReserveMint(ctx, id)
+}
+
+func (l *recordingHomeLink) PublisherLive(r *http.Request, id string) {
+	l.recordingObserver.PublisherLive(r, id)
+}
 
 type recordingMintGate struct {
 	mu        sync.Mutex
@@ -70,19 +106,16 @@ func seamTestConfig() config.Config {
 	}
 }
 
-// An installed gate sees every minted ID before the announce, a reclaim
-// does not consult it, and every registered observer is told of both the
-// mint and the reclaim.
-func TestMintGateAndPublishObserversSeeEveryPublisher(t *testing.T) {
+// The home link clears every minted ID before the announce, is not asked on a
+// reclaim, and is told of both the mint and the reclaim.
+func TestTheHomeLinkSeesEveryPublisher(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	port, clientTLS, _, _, srv := startTestServerCfgLogSrv(t, ctx, seamTestConfig(), discardLog)
 
-	gate := &recordingMintGate{localOnly: true}
-	srv.SetMintGate(gate)
-	obsA, obsB := &recordingObserver{}, &recordingObserver{}
-	srv.AddPublishObserver(obsA)
-	srv.AddPublishObserver(obsB)
+	link := &recordingHomeLink{recordingMintGate: recordingMintGate{localOnly: true}}
+	srv.SetHomeLink(link)
+	gate, obs := &link.recordingMintGate, &link.recordingObserver
 
 	pub, id, token := dialPublisherHandshake(t, ctx, port, clientTLS)
 	if got := gate.seen(); len(got) != 1 || got[0] != id {
@@ -95,24 +128,21 @@ func TestMintGateAndPublishObserversSeeEveryPublisher(t *testing.T) {
 	if got := gate.seen(); len(got) != 1 {
 		t.Errorf("gate consulted on a reclaim: %v", got)
 	}
-	for name, o := range map[string]*recordingObserver{"A": obsA, "B": obsB} {
-		waitFor(t, 5*time.Second, func() bool { return len(o.seen()) == 2 }, "observer "+name+" told twice")
-		if got := o.seen(); got[0] != id || got[1] != id {
-			t.Errorf("observer %s saw %v, want [%s %s]", name, got, id, id)
-		}
+	waitFor(t, 5*time.Second, func() bool { return len(obs.seen()) == 2 }, "the home link told twice")
+	if got := obs.seen(); got[0] != id || got[1] != id {
+		t.Errorf("told of %v, want [%s %s]", got, id, id)
 	}
 }
 
-// A gate error refuses the mint: no announce, the session closes with 503
+// A home link's error refuses the mint: no announce, the session closes with 503
 // and the minted hub does not stay live.
-func TestMintGateErrorRefusesTheMint(t *testing.T) {
+func TestAHomeLinkErrorRefusesTheMint(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	port, clientTLS, reg, _, srv := startTestServerCfgLogSrv(t, ctx, seamTestConfig(), discardLog)
-	gate := &recordingMintGate{err: errors.New("link down")}
-	srv.SetMintGate(gate)
-	obs := &recordingObserver{}
-	srv.AddPublishObserver(obs)
+	link := &recordingHomeLink{recordingMintGate: recordingMintGate{err: errors.New("link down")}}
+	srv.SetHomeLink(link)
+	gate, obs := &link.recordingMintGate, &link.recordingObserver
 
 	sess := dial(t, ctx, fmt.Sprintf("https://127.0.0.1:%d/publish", port), clientTLS)
 	acceptCtx, acceptCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -141,8 +171,8 @@ func TestMintGateErrorRefusesTheMint(t *testing.T) {
 		t.Errorf("observer told of a refused mint: %v", got)
 	}
 
-	// Removing the gate restores the plain mint.
-	srv.SetMintGate(nil)
+	// Removing the link restores the plain mint.
+	srv.SetHomeLink(nil)
 	pub, _, _ := dialPublisherHandshake(t, ctx, port, clientTLS)
 	pub.CloseWithError(0, "")
 }

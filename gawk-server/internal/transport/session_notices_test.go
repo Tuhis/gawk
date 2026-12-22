@@ -23,9 +23,10 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// fakeLocalRelay is a PoP's LocalRelayProvider: it records the publish IDs
+// fakeLocalRelay is a PoP's HomeLink: it records the publish IDs
 // it is asked about and reports a broadcast on the wall when it has one.
 type fakeLocalRelay struct {
+	noHomeLink
 	mu  sync.Mutex
 	ids []string
 }
@@ -134,7 +135,7 @@ func TestLocalRelayInfoOnEveryClientSessionKind(t *testing.T) {
 	defer cancel()
 	port, clientTLS, _, srv, _ := startRoomServer(t, ctx, nil)
 	lr := &fakeLocalRelay{}
-	srv.SetLocalRelay(lr)
+	srv.SetHomeLink(lr)
 	base := fmt.Sprintf("https://127.0.0.1:%d", port)
 
 	echo := dial(t, ctx, base+"/echo", clientTLS)
@@ -205,7 +206,7 @@ func TestLocalRelayInfoNeverOnStripeLegs(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	port, clientTLS, r, _, srv := startTestServerCfgLogSrv(t, ctx, stripedTestConfig(15), discardLog)
-	srv.SetLocalRelay(&fakeLocalRelay{})
+	srv.SetHomeLink(&fakeLocalRelay{})
 	srv.SetPopHome(&fakeOfferer{offer: true})
 	pub, id := dialPublisherAndGetID(t, ctx, port, clientTLS)
 	defer pub.CloseWithError(0, "")
@@ -241,7 +242,7 @@ func TestLocalRelayNoticesNeverOnInternalSubscribe(t *testing.T) {
 	clientTLS := &tls.Config{RootCAs: pool, ServerName: "localhost", NextProtos: []string{"h3"}}
 
 	pod := startClusteredPod(t, ctx, cs, "pod-a", cert, pool, 0)
-	pod.srv.SetLocalRelay(&fakeLocalRelay{})
+	pod.srv.SetHomeLink(&fakeLocalRelay{})
 	pod.srv.SetPopHome(&fakeOfferer{offer: true})
 
 	pub := dial(t, ctx, fmt.Sprintf("https://%s/publish", pod.addr()), clientTLS)
@@ -263,7 +264,7 @@ func TestSessionNoticesGuardInternalAndPopPaths(t *testing.T) {
 	_, _, _, _, srv := startTestServerCfgLogSrv(t, ctx, stripedTestConfig(5), discardLog)
 	lr := &fakeLocalRelay{}
 	of := &fakeOfferer{offer: true}
-	srv.SetLocalRelay(lr)
+	srv.SetHomeLink(lr)
 	srv.SetPopHome(of)
 	for _, path := range []string{"/internal/subscribe/NSTMWB", "/internal/pop/x", "/pop/publish/NSTMWB", "/pop/subscribe/NSTMWB", "/pop/link"} {
 		// GET, because httptest reads a CONNECT target in authority form
@@ -344,16 +345,16 @@ func TestLocalRelayOfferNeverToAPoPsOwnOrigin(t *testing.T) {
 }
 
 // Setting nil removes either hook.
-func TestSetLocalRelayAndPopHomeNilRemoves(t *testing.T) {
+func TestSetHomeLinkAndPopHomeNilRemoves(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	port, clientTLS, _, _, srv := startTestServerCfgLogSrv(t, ctx, stripedTestConfig(5), discardLog)
 	lr := &fakeLocalRelay{}
 	of := &fakeOfferer{offer: true}
-	srv.SetLocalRelay(lr)
+	srv.SetHomeLink(lr)
 	srv.SetPopHome(of)
-	srv.SetLocalRelay(nil)
+	srv.SetHomeLink(nil)
 	srv.SetPopHome(nil)
 	echo := dial(t, ctx, fmt.Sprintf("https://127.0.0.1:%d/echo", port), clientTLS)
 	msgs := collectUniMessages(t, echo, time.Second)

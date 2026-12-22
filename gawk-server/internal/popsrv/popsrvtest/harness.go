@@ -147,7 +147,9 @@ type PoP struct {
 	Server   *transport.Server
 	Client   *popclient.Client
 	// Rooms is the PoP's own room registry (the relay profile runs -rooms).
-	Rooms    *roomsrv.Registry
+	Rooms *roomsrv.Registry
+	// Bans is the PoP's own ban set, home's forwarded bans included.
+	Bans     *moderation.Set
 	StateDir string
 	// Dialed records the home pod each link dial went to.
 	Dialed func() []string
@@ -439,7 +441,10 @@ func (f *HomeFleet) startPoP(t testing.TB, parent context.Context, log *slog.Log
 	var dialed []string
 	base := popclient.Dialer(f.Pool)
 	stateDir := t.TempDir()
+	bans := moderation.NewSet()
+	srv.SetModeration(bans)
 	po := popclient.Options{
+		Bans:     bans,
 		StateDir: stateDir,
 		Version:  "test",
 		Registry: r,
@@ -467,12 +472,11 @@ func (f *HomeFleet) startPoP(t testing.TB, parent context.Context, log *slog.Log
 		ho.popO(&po)
 	}
 	c := popclient.New(po)
-	srv.SetLocalRelay(c)
 	done := make(chan struct{})
 	clientDone := make(chan struct{})
 	go func() { _ = srv.Run(ctx); <-clientDone; close(done) }()
 	go func() { _ = c.Run(ctx); close(clientDone) }()
-	p := &PoP{Port: port, Registry: r, Server: srv, Client: c, Rooms: rooms, StateDir: stateDir, cancel: cancel, done: done,
+	p := &PoP{Port: port, Registry: r, Server: srv, Client: c, Rooms: rooms, Bans: bans, StateDir: stateDir, cancel: cancel, done: done,
 		Dialed: func() []string {
 			dmu.Lock()
 			defer dmu.Unlock()

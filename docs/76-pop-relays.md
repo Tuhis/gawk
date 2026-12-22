@@ -1016,7 +1016,7 @@ well as or better than datagrams on the downlink in every cell.
     limiter or the IP-ban check (tests pin it). Reservations are released
     on a revoke or CR deletion, and for a `spec.notAfter` that passes with
     no event, by a sweep every lease renewal. A linked PoP mirrors home's
-    screening notice through `transport.Server.SetScreeningNotice`; the
+    screening notice through its `transport.HomeLink`; the
     override only ever adds the notice, so a host's own
     `-screening-notice` stays on, and an unlinked or revoked PoP drops the
     mirrored bit.
@@ -1576,7 +1576,7 @@ The origin and URL rules are hand checks, byte for byte the same in Go, TS
 and Rust, with no platform URL parser. The golden vectors live in
 `gawk-server/wire/localrelay_test.go` and are restated in `wire.test.ts`
 and `crates/wire/tests/golden.rs`. Code: `wire/localrelay.go`, `wire.go`
-(4012/4013), `internal/transport/session_notices.go` (`SetLocalRelay` on a
+(4012/4013), `internal/transport/session_notices.go` (`SetHomeLink` on a
 PoP, `SetPopHome` at home), `closenotice.go` (4012 in `noticedCloseCode`).
 
 The link records are JSON in `internal/poplink`, not wire types (item 10).
@@ -1757,8 +1757,8 @@ operator-facing setup is [`docs/self-hosting.md`](self-hosting.md) §14.
   `transport/connection.ts` `webTransportInit` pins every hash, from a
   comma-separated `certHashHex` and/or `certHashes`; `probe.ts` finds
   `RelayIdentity` by its type byte, not by stream order.
-- R74's own code, as built: `cmd/gawk-relay` (features register through
-  `registerPart` in their own files, `console.go` and `pop.go`),
+- R74's own code, as built: `cmd/gawk-relay` (`run` builds the PoP link, the named
+  tier and the console, `pop.go` and `console.go`),
   `internal/serve` (the shared relay body), `internal/relayconsole`,
   `internal/relaystate`, `internal/lanaddr`, `internal/tlsutil/rolling.go`,
   `internal/poplink`, `internal/popclient` (the PoP side),

@@ -30,26 +30,18 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// moderated is the harness with a quick ban sweep at home and the PoP's own
-// ban set and EnableModeration.
+// moderated is the harness with a quick ban sweep at home.
 type moderated struct {
-	f      *popsrvtest.HomeFleet
-	pop    *popsrvtest.PoP
-	popBan *moderation.Set
-	popMod *popclient.Moderation
-	bans   atomic.Int32 // ban records the PoP received
+	f    *popsrvtest.HomeFleet
+	pop  *popsrvtest.PoP
+	bans atomic.Int32 // ban records the PoP received
 }
 
 func startModerated(t *testing.T, n int, opts ...popsrvtest.HarnessOption) *moderated {
 	t.Helper()
 	opts = append(opts, popsrvtest.WithManager(func(o *popsrv.Options) { o.BanSweep = 100 * time.Millisecond }))
 	f, pop := popsrvtest.StartHomeAndPop(t, n, opts...)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	h := &moderated{f: f, pop: pop}
-	h.popBan = moderation.NewSet()
-	pop.Server.SetModeration(h.popBan)
-	h.popMod = pop.Client.EnableModeration(ctx, h.popBan)
 	pop.Client.OnRecord(poplink.TBan, func(poplink.Record) { h.bans.Add(1) })
 	return h
 }
@@ -156,7 +148,7 @@ func TestAKillAtHomeEndsThePartyBroadcastWith4006(t *testing.T) {
 	if s := dialStatus(t, h, "https://"+h.pop.Addr()+"/publish/"+id); s != http.StatusUnavailableForLegalReasons {
 		t.Fatalf("reclaim of the killed ID at the PoP = %d, want 451", s)
 	}
-	if got := h.popMod.Active(); len(got) != 1 || got[0].Target.Value != id || got[0].ExpiresAt == nil {
+	if got := h.pop.Client.Moderation().Active(); len(got) != 1 || got[0].Target.Value != id || got[0].ExpiresAt == nil {
 		t.Fatalf("PoP's forwarded bans = %+v, want the kill's cooldown", got)
 	}
 }
@@ -244,10 +236,10 @@ func TestLiftingAForwardedBanAtHomeLiftsItAtThePoP(t *testing.T) {
 	h.ban(moderation.Record{Target: target(id)})
 	h.ban(moderation.Record{Target: target(own)})
 	// The host's own ban on the second ID, set at the PoP.
-	if err := h.popBan.Upsert(moderation.Record{Target: target(own), CreatedBy: "host"}); err != nil {
+	if err := h.pop.Bans.Upsert(moderation.Record{Target: target(own), CreatedBy: "host"}); err != nil {
 		t.Fatal(err)
 	}
-	popsrvtest.WaitFor(t, "the bans reach the PoP", func() bool { return len(h.popMod.Active()) == 2 })
+	popsrvtest.WaitFor(t, "the bans reach the PoP", func() bool { return len(h.pop.Client.Moderation().Active()) == 2 })
 
 	for _, x := range []string{id, own} {
 		if err := h.f.Pods[0].Bans.Remove(target(x)); err != nil {
@@ -255,14 +247,14 @@ func TestLiftingAForwardedBanAtHomeLiftsItAtThePoP(t *testing.T) {
 		}
 	}
 	popsrvtest.WaitFor(t, "the PoP lifts the forwarded ban", func() bool {
-		_, banned := h.popBan.BannedID(id, time.Now())
-		return !banned && len(h.popMod.Active()) == 0
+		_, banned := h.pop.Bans.BannedID(id, time.Now())
+		return !banned && len(h.pop.Client.Moderation().Active()) == 0
 	})
 	time.Sleep(3 * time.Second) // past a reassert
-	if _, banned := h.popBan.BannedID(id, time.Now()); banned {
+	if _, banned := h.pop.Bans.BannedID(id, time.Now()); banned {
 		t.Fatal("the reassert put the lifted ban back")
 	}
-	if r, banned := h.popBan.BannedID(own, time.Now()); !banned || r.CreatedBy != "host" {
+	if r, banned := h.pop.Bans.BannedID(own, time.Now()); !banned || r.CreatedBy != "host" {
 		t.Fatalf("the host's own ban = %+v, %v; want it kept", r, banned)
 	}
 }

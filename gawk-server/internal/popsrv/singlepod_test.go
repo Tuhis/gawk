@@ -108,7 +108,6 @@ func startSinglePodHome(t *testing.T, mod func(*config.Config), names ...string)
 			Registry: pr, Server: psrv, Cfg: pcfg,
 			RetryMin: 50 * time.Millisecond, RetryMax: 200 * time.Millisecond, TerminalRetry: 200 * time.Millisecond,
 		})
-		psrv.SetLocalRelay(c)
 		pdone, cdone := make(chan struct{}), make(chan struct{})
 		go func() { _ = psrv.Run(ctx); close(pdone) }()
 		go func() { _ = c.Run(ctx); close(cdone) }()
