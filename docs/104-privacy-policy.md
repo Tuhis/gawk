@@ -106,7 +106,7 @@ changes the policy in the same PR (§9).
 
 | Client | Stored | Code |
 |---|---|---|
-| **Web** | `localStorage`: the server list **with publish secrets** (`gawk.servers`), the nickname (`gawk:nickname`), an OBS key per server, accepted terms version, the call diagnostics answer, and UI, voice, camera and playback preferences. `sessionStorage`: room passes and share claims for the tab. **No cookies.** No resume token persisted. No third-party request (system fonts, same-origin assets). | `gawk-app/src/lib/storage.ts` and the keys listed in the PY1 review |
+| **Web** | `localStorage`: the server list **with publish secrets** (`gawk.servers`), the nickname (`gawk:nickname`), an OBS key per server (`gawk1_<ID>_<token>`, which embeds that broadcast's resume token, a full publish credential), accepted terms version, the call diagnostics answer, and UI, voice, camera and playback preferences. `sessionStorage`: room passes and share claims for the tab. **No cookies.** The browser broadcaster persists no resume token of its own. No third-party request (system fonts, same-origin assets). | `gawk-app/src/lib/storage.ts` and the keys listed in the PY1 review |
 | **iOS** | **Keychain** (`fi.ioio.gawk`, after first unlock): per server, the last broadcast code with its resume token, the publish secret, and room credentials (attach key, creator token, Ask-to-join pass). **UserDefaults**: the server list, selected server, diagnostics switch, nickname, "Your rooms" (≤ 8), quality, and voice and camera preferences. No third-party SDK, no MetricKit, no crash reporter. | `gawk-ios/app/Gawk/Broadcast/IdentityStore.swift`; `Settings/AppSettings.swift`; `app/project.yml` |
 | **Android** | `noBackupFilesDir/secrets.bin`, AES-256-GCM under an Android Keystore key: per server, the publish secret, code and resume token, and the room creator token. DataStore `settings`: servers, quality, diagnostics switch, nickname, room. `allowBackup="false"`. No third-party SDK. | `gawk-android/.../data/SecretStore.kt`, `data/AppSettings.kt`, `AndroidManifest.xml` |
 | **Desktop** (Windows, macOS, Linux) | `broadcast.json` in the user's config directory (mode 0600 on Unix): servers and publish secrets, the last broadcast code and resume token, nickname, room credentials, recent rooms, the last source's label (a display or window title), audio choices, update state. **Windows** wraps the secrets with DPAPI. **macOS and Linux keep them in that file in plain text**, protected only by the file mode. A local `debug.log` rotates at launch and is never sent. | `gawk-rust-core/crates/engine/src/config.rs`; `crates/app-windows/src/dpapi.rs`; `crates/ui/src/debuglog.rs` |
@@ -141,7 +141,11 @@ native apps send a fixed OS name); on native broadcasters, the encoder's
 name (which can reveal the GPU vendor); on Linux, the process name of the
 app whose sound is shared (`audioApp`). Identifiers: a random
 per-session ID, and the broadcast and room codes as a 6-byte HMAC.
-`chainId` is random, kept in memory, and made per screen or call. **No IP
+The HMAC takes no session or time input under a fleet-wide key
+(`internal/hub/options.go`), so it **recurs** for as long as the code
+does: a resumed broadcast (the native apps keep the code with its resume
+token), a static room, a room rejoined. It is an ID of the broadcast or
+room, not of a person or device. `chainId` is random, kept in memory, and made per screen or call. **No IP
 address, nickname, user-agent string, media or persistent device ID.**
 The ingest neither reads nor logs the client IP.
 (`gawk-telemetry/internal/ingest/ingest.go`,
@@ -266,9 +270,11 @@ operating-system family (such as "Chrome 152" and "Windows"), and on the
 broadcaster apps the name of the video encoder. On Linux they also
 include the name of the program whose sound you share. They carry a
 random ID that lasts one session and a scrambled form of the broadcast or
-room code. **They do not include your IP address, your nickname, your
-screen, camera or sound, or any ID that follows you from one session to
-the next**, so the Operator does not link them to you.
+room code. The scrambled code stays the same for as long as the code
+does, so sessions of one broadcast, including a broadcast you resume, or
+of one room can be grouped together. **They do not include your IP
+address, your nickname, your screen, camera or sound, or any ID of you or
+your device**, and the Operator does not link them to you.
 
 Whether they are sent depends on the app:
 
@@ -285,8 +291,7 @@ Whether they are sent depends on the app:
 
 The measurements are kept in full for **30 days**. After that, only a
 summary of each session is kept, with the same random session ID and
-scrambled codes, and still nothing that follows you from one session to
-the next.
+scrambled codes, and still no ID of you or your device.
 
 **7. What stays on your device.** The apps store your settings, your
 server list, your nickname and your recent rooms on your device, and,
@@ -466,11 +471,11 @@ longer than needed to serve the request in real time. With OD12:
 | Apple data type | Collected | Linked to you | Tracking | Purpose | Why (§3) |
 |---|---|---|---|---|---|
 | **User ID** (screen name) | Yes | Yes | No | App Functionality | Nickname: kept 72 h in `gawk-admin` activity rows and sent to webhooks |
-| **Performance Data** | Yes | No | No | App Functionality | Opt-in broadcaster diagnostics, kept 30 days raw |
+| **Performance Data** | Yes | No | No | App Functionality | Opt-in broadcaster diagnostics, kept 30 days raw. "Not linked" holds with the recurring broadcast HMAC (§3.3): it groups one broadcast's sessions, but it names no person, account or device, and the Operator does not join it to one |
 | **Other Diagnostic Data** | Yes | No | No | App Functionality | Error messages and the encoder name in the same reports |
 | Audio Data, Photos or Videos, Other User Content | No | — | — | — | Relayed in real time; in-memory caches only; screening keeps scores, not frames |
 | Crash Data | No | — | — | — | No crash reporter, no MetricKit |
-| Contact Info, Location, Identifiers (device/user), Usage Data, Browsing, Search, Purchases, Financial, Health, Sensitive, Contacts | No | — | — | — | Not handled. IP addresses: no Apple category, no location derived (OD12) |
+| Contact Info, Location, Device ID, Usage Data, Browsing, Search, Purchases, Financial, Health, Sensitive, Contacts | No | — | — | — | Not handled. IP addresses: no Apple category, no location derived (OD12) |
 | Tracking (`NSPrivacyTracking`) | No | | | | No tracking domains, no SDKs |
 
 `PrivacyInfo.xcprivacy` declares the same three
