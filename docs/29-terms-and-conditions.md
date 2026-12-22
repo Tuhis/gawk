@@ -66,6 +66,12 @@ below assumes there is no user record, and never introduces one.
 | D7 | **The terms version is an explicit string field, not a content hash.** Re-acknowledgment fires when `termsVersion` changes; typo fixes that leave the version untouched do not re-prompt. The body is **fetched on the `#/terms` route open and, for the override path, at acknowledgment time — never at app boot.** | Roadmap key design question; a hash would re-prompt on every whitespace edit. Fetch-on-demand keeps the boot path free of a 404-prone network call. |
 | D8 | **The native broadcaster (R14) gets a one-line reference + link, not a gate.** | It publishes to the same relay under the same operator's terms, but it is a binary run on the user's own PC, outside the deployment and outside `gawk-app`. A GUI "About" line + a README paragraph is proportionate; a modal gate in a Gio app is not. |
 
+*Revised 2026-12-23 by R100 ([docs/103](103-report-and-block.md) OD18–OD20,
+OD26):* the iOS and Android apps ask everyone to agree to bundled community
+rules before their first watch or broadcast, and the bundled terms here gain
+a zero-tolerance clause and a paragraph on Report and Block. D5 stands for
+the web: viewers are never gated.
+
 ## 3. Where it plugs into the existing app (grounded in the code)
 
 Everything below already exists; R23 adds to it, it does not restructure.
