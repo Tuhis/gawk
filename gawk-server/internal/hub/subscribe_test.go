@@ -56,6 +56,9 @@ func TestSubscribeRefusesAnInvalidSpec(t *testing.T) {
 	for name, sp := range map[string]SubscribeSpec{
 		"internal and reliable": {Internal: true, Mode: wire.DeliveryReliable},
 		"internal and owned":    {Internal: true, Owner: owner},
+		"internal with parity":  {Internal: true, ParityServed: 1},
+		"live edge with buffer": {BufferMs: 2000},
+		"internal with buffer":  {Internal: true, BufferMs: 2000},
 		"reliable and owned":    {Mode: wire.DeliveryReliable, Owner: owner},
 		"internal stripe leg":   {Internal: true, Stripe: leg()},
 		"PoP leg on the ring":   {Leg: &LegOptions{}, Mode: wire.DeliveryDVR, BufferMs: 2000},

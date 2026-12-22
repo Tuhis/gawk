@@ -85,14 +85,14 @@ type SubscribeSpec struct {
 // normalized checks the spec and fills in what one field implies about
 // another.
 func (sp SubscribeSpec) normalized(opts *Options) (SubscribeSpec, error) {
-	internal := sp.Internal || sp.Leg != nil
-	if internal && (sp.Stripe != nil || sp.Mode != wire.DeliveryDatagrams || sp.Owner != "") {
+	sp.Internal = sp.Internal || sp.Leg != nil
+	switch {
+	case sp.Internal && (sp.Stripe != nil || sp.Mode != wire.DeliveryDatagrams || sp.Owner != "" ||
+		sp.ParityRequested != 0 || sp.ParityServed != 0),
+		sp.Mode == wire.DeliveryReliable && sp.Owner != "",
+		sp.Mode != wire.DeliveryDVR && sp.BufferMs != 0:
 		return sp, ErrInvalidSubscribe
 	}
-	if sp.Mode == wire.DeliveryReliable && sp.Owner != "" {
-		return sp, ErrInvalidSubscribe
-	}
-	sp.Internal = internal
 	if sp.Leg != nil {
 		leg := sp.Leg.withDefaults()
 		sp.Leg = &leg
@@ -101,7 +101,7 @@ func (sp SubscribeSpec) normalized(opts *Options) (SubscribeSpec, error) {
 	if leg == nil {
 		return sp, nil
 	}
-	if sp.Mode != wire.DeliveryDatagrams || sp.BufferMs != 0 || sp.Owner != "" {
+	if sp.Mode != wire.DeliveryDatagrams || sp.Owner != "" {
 		return sp, ErrInvalidSubscribe
 	}
 	// Defence in depth: NegotiateStripe applies the same rules before the
