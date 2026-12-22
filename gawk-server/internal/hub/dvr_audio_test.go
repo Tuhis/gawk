@@ -21,19 +21,18 @@ func TestDVRAudioRingReplaysInOrder(t *testing.T) {
 	for i := range 5 {
 		r.Append([]byte(fmt.Sprintf("a%02d", i)), t0.Add(time.Duration(i)*20*time.Millisecond))
 	}
-	c := r.Oldest()
+	c := r.Read(DVRAudioCursor{}).oldest
 	for i := range 5 {
-		pkt, at, ok := r.At(c)
-		if !ok {
+		v := r.Read(c)
+		if v.state != dvrRecordReady {
 			t.Fatalf("packet %d missing", i)
 		}
-		if want := fmt.Sprintf("a%02d", i); !bytes.Equal(pkt, []byte(want)) {
-			t.Fatalf("packet %d = %q, want %q", i, pkt, want)
+		if want := fmt.Sprintf("a%02d", i); !bytes.Equal(v.data, []byte(want)) {
+			t.Fatalf("packet %d = %q, want %q", i, v.data, want)
 		}
-		_ = at
 		c = c.Next()
 	}
-	if _, _, ok := r.At(c); ok {
+	if v := r.Read(c); v.state != dvrPending {
 		t.Error("ring yielded a 6th packet")
 	}
 }
@@ -46,15 +45,15 @@ func TestDVRAudioRingOwnsItsBytesAndEvicts(t *testing.T) {
 	for i := range pkt {
 		pkt[i] = 'X'
 	}
-	got, _, ok := r.At(r.Oldest())
-	if !ok || !bytes.Equal(got, []byte("LIVE")) {
+	got := r.Read(r.Read(DVRAudioCursor{}).oldest).data
+	if !bytes.Equal(got, []byte("LIVE")) {
 		t.Errorf("packet = %q, want LIVE — the ring aliased the caller's buffer", got)
 	}
 	// Past the window the old packets go.
 	for i := range 20 {
 		r.Append([]byte("x"), t0.Add(time.Duration(i+1)*50*time.Millisecond))
 	}
-	if _, _, ok := r.At(DVRAudioCursor{}); ok {
+	if v := r.Read(DVRAudioCursor{}); v.state != dvrEvicted {
 		t.Error("a cursor into evicted audio still resolved")
 	}
 }
@@ -72,11 +71,11 @@ func TestDVRAudioCursorIsHeldToTheVideoCursor(t *testing.T) {
 	}
 	// The video cursor is a second behind the newest audio.
 	videoAt := t0
-	c := r.Oldest()
+	c := r.Read(DVRAudioCursor{}).oldest
 	sent := 0
 	for {
-		_, at, ok := r.At(c)
-		if !ok || !r.DueFor(at, videoAt, AudioSkewBudget) {
+		v := r.Read(c)
+		if v.state != dvrRecordReady || !r.DueFor(v.at, videoAt, AudioSkewBudget) {
 			break
 		}
 		sent++

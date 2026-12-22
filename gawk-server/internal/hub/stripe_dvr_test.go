@@ -367,12 +367,12 @@ func TestStripedDVRPacerShare(t *testing.T) {
 		"striped primary": {primary, max(live/3, floor)},
 		"leg":             {legs[0], max(live/3, floor)},
 	} {
-		if got := tc.s.dvrPaceBps(); got != tc.want {
+		if got := tc.s.dvrPaceBps(live); got != tc.want {
 			t.Errorf("%s: pace rate %d, want %d", name, got, tc.want)
 		}
 	}
 	primary.ApplyStripeState(wire.StripeState{})
-	if got := primary.dvrPaceBps(); got != live {
+	if got := primary.dvrPaceBps(live); got != live {
 		t.Errorf("unstriped primary: pace rate %d, want the full %d", got, live)
 	}
 

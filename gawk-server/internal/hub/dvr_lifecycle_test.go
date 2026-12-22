@@ -101,7 +101,7 @@ func TestTerminateBroadcastEmptiesTheRingsCursorsHold(t *testing.T) {
 	if audio.Bytes() != 0 {
 		t.Errorf("the audio ring still holds %d bytes after the kill", audio.Bytes())
 	}
-	if _, ok := ring.Keyframe(ring.NewCursor()); ok {
+	if v := ring.Read(ring.NewCursor()); v.state != dvrPending {
 		t.Error("a cursor can still read a keyframe from the killed broadcast's ring")
 	}
 }
