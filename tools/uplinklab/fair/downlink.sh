@@ -5,7 +5,7 @@
 # carrier or datagram) and a download of TCP_FLOWS parallel flows (iperf3 -R
 # -P, kernel Cubic, default 4) through one tbf with a 50 ms drop-tail queue,
 # acknowledgements back unshaped. The sender is `gawk-uplinklab legsend` (the
-# hub's SubscribeLeg writer, the same one /pop/subscribe runs at home, with
+# hub's PoP leg writer, the same one /pop/subscribe runs at home, with
 # LegOptions.Carrier set by ?delivery=carrier); the receiver gets the PoP leg
 # dialer's receive windows at gawk-relay's default -uplink-max-bitrate 50mbps
 # (uplinkReceiveWindows: 2000000 / 3000000). Cells: 250 and 100 Mbps with the

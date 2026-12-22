@@ -145,7 +145,7 @@ func TestADemandMeetingAnEndingLoopIsStillAsked(t *testing.T) {
 			pub.Close()
 		}
 		var err error
-		if v, err = reg.Subscribe("K7XQ2M", &edgeConn{}); err != nil {
+		if v, err = reg.Subscribe("K7XQ2M", &edgeConn{}, hub.SubscribeSpec{}); err != nil {
 			t.Errorf("Subscribe: %v", err)
 		}
 		srv.startDemandNow(context.Background(), "K7XQ2M", testPop)
