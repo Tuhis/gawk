@@ -60,16 +60,108 @@ type StatusWriter interface {
 	Get(ctx context.Context, name string) (*pops.Pop, error)
 }
 
+// statusStore is where the Pops' status lives: the CRs' status subresource,
+// or this process.
+type statusStore interface {
+	// get reads the Pop fresh.
+	get(ctx context.Context, name string) (*pops.Pop, error)
+	// mutate applies fn to the fresh Pop and stores its status, atomically
+	// against other mutates. fn's error aborts without a write.
+	mutate(ctx context.Context, name string, fn func(p *pops.Pop) error) error
+}
+
+// statusWriter is the StatusWriter over either store: the transitions of the
+// Pop status, once.
+type statusWriter struct{ store statusStore }
+
+func (w statusWriter) Get(ctx context.Context, name string) (*pops.Pop, error) {
+	return w.store.get(ctx, name)
+}
+
+func (w statusWriter) RedeemPairing(ctx context.Context, name, tokenSHA, credSHA string, now time.Time) error {
+	err := w.store.mutate(ctx, name, func(p *pops.Pop) error {
+		if err := p.Redeemable(tokenSHA, now); err != nil {
+			return err
+		}
+		at := metav1.NewTime(now)
+		p.Status.Credential = &pops.Credential{SHA256: credSHA, PairingTokenSHA256: p.Spec.Pairing.TokenSHA256, PairedAt: &at}
+		return nil
+	})
+	if apierrors.IsNotFound(err) {
+		return pops.ErrPairingUnknown
+	}
+	return err
+}
+
+func (w statusWriter) TakeLease(ctx context.Context, name, holder, addr string, now time.Time) (int64, error) {
+	var gen int64
+	err := w.store.mutate(ctx, name, func(p *pops.Pop) error {
+		gen = 1
+		if p.Status.Lease != nil {
+			gen = p.Status.Lease.Generation + 1
+		}
+		at := metav1.NewTime(now)
+		p.Status.Lease = &pops.Lease{Holder: holder, Addr: addr, Generation: gen, RenewedAt: &at}
+		return nil
+	})
+	return gen, err
+}
+
+func (w statusWriter) PatchLease(ctx context.Context, name string, l pops.Lease, expectGen int64) error {
+	return w.store.mutate(ctx, name, func(p *pops.Pop) error {
+		var cur int64
+		if p.Status.Lease != nil {
+			cur = p.Status.Lease.Generation
+		}
+		if cur != expectGen {
+			return ErrLeaseLost
+		}
+		l.Generation = expectGen
+		p.Status.Lease = &l
+		if l.Holder == "" && p.Status.Link != nil {
+			p.Status.Link.Connected = false
+		}
+		return nil
+	})
+}
+
+func (w statusWriter) PatchLink(ctx context.Context, name string, l pops.Link) error {
+	return w.store.mutate(ctx, name, func(p *pops.Pop) error {
+		p.Status.Link = &l
+		return nil
+	})
+}
+
+func (w statusWriter) AddPublicAddr(ctx context.Context, name, addr string) error {
+	return w.store.mutate(ctx, name, func(p *pops.Pop) error {
+		if p.Status.Link == nil {
+			p.Status.Link = &pops.Link{}
+		}
+		if !slices.Contains(p.Status.Link.PublicAddrs, addr) {
+			p.Status.Link.PublicAddrs = append(p.Status.Link.PublicAddrs, addr)
+		}
+		return nil
+	})
+}
+
+func (w statusWriter) PatchCSR(ctx context.Context, name, csrPEM string) error {
+	return w.store.mutate(ctx, name, func(p *pops.Pop) error {
+		if p.Status.TLS == nil {
+			p.Status.TLS = &pops.TLS{}
+		}
+		p.Status.TLS.CSR = csrPEM
+		return nil
+	})
+}
+
 // NewK8sStatus writes the Pop CRs' status subresource in namespace ns.
 func NewK8sStatus(dc dynamic.Interface, ns string) StatusWriter {
-	return &k8sStatus{ri: dc.Resource(pops.GroupVersionResource).Namespace(ns)}
+	return statusWriter{&k8sStatus{ri: dc.Resource(pops.GroupVersionResource).Namespace(ns)}}
 }
 
 type k8sStatus struct {
 	ri dynamic.ResourceInterface
 }
-
-func (k *k8sStatus) Get(ctx context.Context, name string) (*pops.Pop, error) { return k.get(ctx, name) }
 
 func (k *k8sStatus) get(ctx context.Context, name string) (*pops.Pop, error) {
 	u, err := k.ri.Get(ctx, name, metav1.GetOptions{})
@@ -83,8 +175,7 @@ func (k *k8sStatus) get(ctx context.Context, name string) (*pops.Pop, error) {
 	return &p, nil
 }
 
-// mutate applies fn to the fresh Pop and writes its status, retrying from a
-// fresh read on a conflict. fn's error aborts without a write.
+// mutate retries from a fresh read on a conflict.
 func (k *k8sStatus) mutate(ctx context.Context, name string, fn func(p *pops.Pop) error) error {
 	var err error
 	for range statusRetries {
@@ -108,99 +199,23 @@ func (k *k8sStatus) mutate(ctx context.Context, name string, fn func(p *pops.Pop
 	return fmt.Errorf("popsrc: status retries exhausted: %w", err)
 }
 
-func (k *k8sStatus) RedeemPairing(ctx context.Context, name, tokenSHA, credSHA string, now time.Time) error {
-	err := k.mutate(ctx, name, func(p *pops.Pop) error {
-		if err := p.Redeemable(tokenSHA, now); err != nil {
-			return err
-		}
-		at := metav1.NewTime(now)
-		p.Status.Credential = &pops.Credential{SHA256: credSHA, PairingTokenSHA256: p.Spec.Pairing.TokenSHA256, PairedAt: &at}
-		return nil
-	})
-	if apierrors.IsNotFound(err) {
-		return pops.ErrPairingUnknown
-	}
-	return err
-}
-
-func (k *k8sStatus) TakeLease(ctx context.Context, name, holder, addr string, now time.Time) (int64, error) {
-	var gen int64
-	err := k.mutate(ctx, name, func(p *pops.Pop) error {
-		gen = 1
-		if p.Status.Lease != nil {
-			gen = p.Status.Lease.Generation + 1
-		}
-		at := metav1.NewTime(now)
-		p.Status.Lease = &pops.Lease{Holder: holder, Addr: addr, Generation: gen, RenewedAt: &at}
-		return nil
-	})
-	return gen, err
-}
-
-func (k *k8sStatus) PatchLease(ctx context.Context, name string, l pops.Lease, expectGen int64) error {
-	return k.mutate(ctx, name, func(p *pops.Pop) error {
-		var cur int64
-		if p.Status.Lease != nil {
-			cur = p.Status.Lease.Generation
-		}
-		if cur != expectGen {
-			return ErrLeaseLost
-		}
-		l.Generation = expectGen
-		p.Status.Lease = &l
-		if l.Holder == "" && p.Status.Link != nil {
-			p.Status.Link.Connected = false
-		}
-		return nil
-	})
-}
-
-func (k *k8sStatus) PatchLink(ctx context.Context, name string, l pops.Link) error {
-	return k.mutate(ctx, name, func(p *pops.Pop) error {
-		p.Status.Link = &l
-		return nil
-	})
-}
-
-func (k *k8sStatus) AddPublicAddr(ctx context.Context, name, addr string) error {
-	return k.mutate(ctx, name, func(p *pops.Pop) error {
-		if p.Status.Link == nil {
-			p.Status.Link = &pops.Link{}
-		}
-		if !slices.Contains(p.Status.Link.PublicAddrs, addr) {
-			p.Status.Link.PublicAddrs = append(p.Status.Link.PublicAddrs, addr)
-		}
-		return nil
-	})
-}
-
-func (k *k8sStatus) PatchCSR(ctx context.Context, name, csrPEM string) error {
-	return k.mutate(ctx, name, func(p *pops.Pop) error {
-		if p.Status.TLS == nil {
-			p.Status.TLS = &pops.TLS{}
-		}
-		p.Status.TLS.CSR = csrPEM
-		return nil
-	})
-}
-
 // NewMemStatus is the -pops-file status writer: in memory, per process. A
-// file Pop has no pairing (its credential hash is the credential, docs/76
-// item 9), so RedeemPairing always answers pops.ErrPairingUnknown; the
-// lease still fences a link against a stale one on the same pod.
+// file Pop has no pairing string (its credential hash is the credential, docs/76
+// item 9), so none is redeemable; the lease still fences a link against a stale
+// one on the same pod.
 func NewMemStatus(src Source) StatusWriter {
-	return &memStatus{src: src, st: map[string]*pops.PopStatus{}}
+	return statusWriter{&memStatus{src: src, st: map[string]pops.PopStatus{}}}
 }
 
 type memStatus struct {
 	src Source
 	mu  sync.Mutex
-	st  map[string]*pops.PopStatus
+	// st is each Pop's lease, link and TLS status; the credential stays the
+	// file's.
+	st map[string]pops.PopStatus
 }
 
-// Get returns the source's Pop with this writer's lease, link and CSR laid
-// over it (the credential stays the file's).
-func (m *memStatus) Get(_ context.Context, name string) (*pops.Pop, error) {
+func (m *memStatus) get(_ context.Context, name string) (*pops.Pop, error) {
 	if m.src == nil {
 		return nil, fmt.Errorf("popsrc: pop %q: %w", name, pops.ErrPairingUnknown)
 	}
@@ -210,86 +225,40 @@ func (m *memStatus) Get(_ context.Context, name string) (*pops.Pop, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if s, ok := m.st[name]; ok {
-		var st pops.PopStatus
-		s.DeepCopyInto(&st)
-		p.Status.Lease, p.Status.Link, p.Status.TLS = st.Lease, st.Link, st.TLS
-	}
+	m.overlay(p)
 	return p, nil
 }
 
-func (m *memStatus) of(name string) *pops.PopStatus {
-	s, ok := m.st[name]
+// overlay lays what is stored for p, if anything, over the source's.
+func (m *memStatus) overlay(p *pops.Pop) {
+	s, ok := m.st[p.Name]
 	if !ok {
-		s = &pops.PopStatus{}
-		m.st[name] = s
+		return
 	}
-	return s
+	var st pops.PopStatus
+	s.DeepCopyInto(&st)
+	p.Status.Lease, p.Status.Link, p.Status.TLS = st.Lease, st.Link, st.TLS
 }
 
-func (m *memStatus) RedeemPairing(context.Context, string, string, string, time.Time) error {
-	return pops.ErrPairingUnknown
-}
-
-func (m *memStatus) TakeLease(_ context.Context, name, holder, addr string, now time.Time) (int64, error) {
+// mutate also takes a name the source no longer has: a link releases its
+// lease after its entry was removed from the file.
+func (m *memStatus) mutate(_ context.Context, name string, fn func(p *pops.Pop) error) error {
+	var p *pops.Pop
+	if m.src != nil {
+		p, _ = m.src.Get(name)
+	}
+	if p == nil {
+		p = &pops.Pop{}
+		p.Name = name
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := m.of(name)
-	var gen int64 = 1
-	if s.Lease != nil {
-		gen = s.Lease.Generation + 1
+	m.overlay(p)
+	if err := fn(p); err != nil {
+		return err
 	}
-	at := metav1.NewTime(now)
-	s.Lease = &pops.Lease{Holder: holder, Addr: addr, Generation: gen, RenewedAt: &at}
-	return gen, nil
-}
-
-func (m *memStatus) PatchLease(_ context.Context, name string, l pops.Lease, expectGen int64) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	s := m.of(name)
-	var cur int64
-	if s.Lease != nil {
-		cur = s.Lease.Generation
-	}
-	if cur != expectGen {
-		return ErrLeaseLost
-	}
-	l.Generation = expectGen
-	s.Lease = &l
-	if l.Holder == "" && s.Link != nil {
-		s.Link.Connected = false
-	}
-	return nil
-}
-
-func (m *memStatus) PatchLink(_ context.Context, name string, l pops.Link) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.of(name).Link = &l
-	return nil
-}
-
-func (m *memStatus) AddPublicAddr(_ context.Context, name, addr string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	s := m.of(name)
-	if s.Link == nil {
-		s.Link = &pops.Link{}
-	}
-	if !slices.Contains(s.Link.PublicAddrs, addr) {
-		s.Link.PublicAddrs = append(s.Link.PublicAddrs, addr)
-	}
-	return nil
-}
-
-func (m *memStatus) PatchCSR(_ context.Context, name, csrPEM string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	s := m.of(name)
-	if s.TLS == nil {
-		s.TLS = &pops.TLS{}
-	}
-	s.TLS.CSR = csrPEM
+	var st pops.PopStatus
+	p.Status.DeepCopyInto(&st)
+	m.st[name] = pops.PopStatus{Lease: st.Lease, Link: st.Link, TLS: st.TLS}
 	return nil
 }
