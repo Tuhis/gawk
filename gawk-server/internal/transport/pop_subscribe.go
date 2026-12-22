@@ -10,7 +10,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/broadcastid"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
-	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -39,29 +38,8 @@ const popReasonLegLimit = "downlink-limit"
 // Without it the leg is an edge's datagrams, as before R73.
 func (s *Server) handlePopSubscribe(w http.ResponseWriter, r *http.Request) {
 	const route = "pop_subscribe"
-	if s.rejectedDraining(w, route) {
-		return
-	}
-	home := s.popHomeOrNil()
-	if home == nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	if _, err := poplink.CheckProto(r.URL.Query()); err != nil {
-		s.metrics.Connection(route, metrics.OutcomeError)
-		popRefuse(w, http.StatusUpgradeRequired, poplink.ReasonProto)
-		return
-	}
-	pop, status, err := home.Authenticate(r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-		reason := poplink.RefusalReason(err)
-		if status == http.StatusTooManyRequests {
-			reason = poplink.ReasonLimited
-		}
-		s.log.Info("pop subscribe refused", "remote", r.RemoteAddr, "status", status, "reason", reason)
-		popRefuse(w, status, reason)
+	_, pop := s.admitPop(w, r, route, PopHome.Authenticate)
+	if pop == nil {
 		return
 	}
 	id, err := broadcastid.Normalize(r.PathValue("id"))
@@ -109,12 +87,9 @@ func (s *Server) handlePopSubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
+	sess, ok := s.upgrade(w, r, route, "pop downlink leg", http.StatusInternalServerError)
+	if !ok {
 		slot.release()
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		log.Warn("pop subscribe upgrade failed", "err", err)
-		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
 	defer s.trackSession(sess)()
@@ -153,23 +128,5 @@ func (s *Server) handlePopSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	log = log.With("delivery", delivery)
 	log.Info("pop downlink leg attached")
-	tsLimiter := newTimeSyncLimiter()
-	for {
-		dgram, err := sess.ReceiveDatagram(r.Context())
-		if err != nil {
-			log.Info("pop downlink leg ended", "reason", sessionEndReason(r.Context(), err), "dropped", sub.Dropped())
-			return
-		}
-		// The PoP's TimeSync pings (its per-hop ClockMapping rewrite).
-		if maybeAnswerTimeSync(sess, dgram, tsLimiter) {
-			continue
-		}
-		// The PoP's party viewer count: home's G includes it (docs/76
-		// item 25), as an edge's on /internal/subscribe.
-		if len(dgram) == wire.ViewerCountSize && dgram[1] == wire.TypeViewerCount {
-			if count, err := wire.ParseViewerCount(dgram); err == nil {
-				sub.RecordDownstreamViewers(count)
-			}
-		}
-	}
+	s.serveRelayPeer(r, sess, sub, "pop downlink leg ended", log)
 }

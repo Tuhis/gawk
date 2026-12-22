@@ -583,6 +583,16 @@ type fakeLease struct {
 
 func (f *fakeCoordinator) Claim(context.Context, string, bool) (int64, error) { return 0, nil }
 func (f *fakeCoordinator) ReleaseAll(context.Context)                         {}
+func (f *fakeCoordinator) ClaimCamera(context.Context, string, string) (int64, error) {
+	return 0, nil
+}
+func (f *fakeCoordinator) ClaimForPop(context.Context, string, string, bool) (int64, error) {
+	return 0, nil
+}
+func (f *fakeCoordinator) ReleaseGeneration(context.Context, string, int64) (bool, error) {
+	return false, nil
+}
+func (f *fakeCoordinator) Delete(context.Context, string) error { return nil }
 func (f *fakeCoordinator) Resolve(context.Context, string) (cluster.Origin, error) {
 	return cluster.Origin{}, cluster.ErrNotFound
 }

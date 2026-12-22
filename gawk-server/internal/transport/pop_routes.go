@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 
+	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 )
@@ -66,6 +67,44 @@ func (s *Server) registerPopRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("CONNECT /internal/pop/{name}", s.handleInternalPop)
 	// The party wall's vouched attaches, pod to pod (R74 PP11, room_link.go).
 	mux.HandleFunc("POST /internal/roomvouch/{code}", s.handleInternalRoomVouch)
+}
+
+// popCheck is how a /pop/* route identifies its caller: PopHome.Authenticate,
+// or CheckPairing on a pairing dial.
+type popCheck func(PopHome, *http.Request) (*pops.Pop, int, error)
+
+// admitPop is the gate every /pop/* route starts with, in this order: the
+// drain (503), no PoP manager (404), a proto major this relay does not speak
+// (426), and check's 401 / 403 / 404 / 410 / 429, each refusal with
+// poplink.ReasonHeader. A nil pop means it answered.
+func (s *Server) admitPop(w http.ResponseWriter, r *http.Request, route string, check popCheck) (PopHome, *pops.Pop) {
+	if s.rejectedDraining(w, route) {
+		return nil, nil
+	}
+	home := s.popHomeOrNil()
+	if home == nil {
+		s.metrics.Connection(route, metrics.OutcomeNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		return nil, nil
+	}
+	if _, err := poplink.CheckProto(r.URL.Query()); err != nil {
+		s.metrics.Connection(route, metrics.OutcomeError)
+		s.log.Warn("pop dial protocol skew", "route", route, "remote", r.RemoteAddr, "proto", r.URL.Query().Get("proto"))
+		popRefuse(w, http.StatusUpgradeRequired, poplink.ReasonProto)
+		return nil, nil
+	}
+	pop, status, err := check(home, r)
+	if err != nil {
+		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
+		reason := poplink.RefusalReason(err)
+		if status == http.StatusTooManyRequests {
+			reason = poplink.ReasonLimited
+		}
+		s.log.Info("pop dial refused", "route", route, "remote", r.RemoteAddr, "status", status, "reason", reason)
+		popRefuse(w, status, reason)
+		return nil, nil
+	}
+	return home, pop
 }
 
 // popRefuse writes a /pop/* refusal: the status, and the reason header the

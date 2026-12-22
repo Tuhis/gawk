@@ -73,6 +73,19 @@ type ClusterCoordinator interface {
 	// when the claimant presented a valid resume token (every /publish/{id});
 	// mint-path claims are create-only (never steal a live holder).
 	Claim(ctx context.Context, broadcastID string, force bool) (int64, error)
+	// ClaimCamera is the mint-path claim for a room camera (R89): the Lease
+	// carries the room from its first write.
+	ClaimCamera(ctx context.Context, broadcastID, room string) (int64, error)
+	// ClaimForPop is Claim for a PoP's uplink leg (docs/76 item 17): only a
+	// Lease reserved for that PoP is takeable, and every other claimant gets
+	// cluster.ErrReserved.
+	ClaimForPop(ctx context.Context, broadcastID, pop string, force bool) (int64, error)
+	// ReleaseGeneration hands back one claim (the uplink linger, docs/76
+	// item 20), and nothing if a newer one holds the Lease.
+	ReleaseGeneration(ctx context.Context, broadcastID string, generation int64) (released bool, err error)
+	// Delete ends a broadcast's Lease if this pod holds it (CAS-fenced, so a
+	// racing claim wins).
+	Delete(ctx context.Context, broadcastID string) error
 	// ReleaseAll clears this pod's lease holderships (the SIGTERM drain) so
 	// the broadcaster's instant reconnect can claim on another pod.
 	ReleaseAll(ctx context.Context)
@@ -1181,27 +1194,13 @@ func (s *Server) claimTakeoverLease(r *http.Request, src requestSource, sess *we
 	return false
 }
 
-// leaseDeleter is *cluster.Coordinator's Delete: it ends a broadcast's
-// Lease if this pod holds it (CAS-fenced, so a racing claim wins).
-type leaseDeleter interface {
-	Delete(ctx context.Context, broadcastID string) error
-}
-
-// The production coordinator must stay a leaseDeleter, or a failed
-// takeover's Lease would silently outlive its hub.
-var _ leaseDeleter = (*cluster.Coordinator)(nil)
-
 // deleteTakeoverLease ends the Lease claimTakeoverLease took for a hub that
 // has since gone, as the hub's own expiry would have (OnBroadcastExpired).
 // Detached from the request: a client that hangs up must not leak it.
 func (s *Server) deleteTakeoverLease(r *http.Request, coord ClusterCoordinator, normID string) {
-	del, ok := coord.(leaseDeleter)
-	if !ok {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 	defer cancel()
-	if err := del.Delete(ctx, normID); err != nil {
+	if err := coord.Delete(ctx, normID); err != nil {
 		s.log.Warn("lease delete failed after a failed takeover",
 			"broadcast_key", s.broadcastKey(normID), "err", err)
 	}
@@ -2165,7 +2164,7 @@ func (s *Server) handleInternalSubscribe(w http.ResponseWriter, r *http.Request)
 	s.metrics.Connection("internal", metrics.OutcomeAccepted)
 	log := s.log.With("remote", sess.RemoteAddr(), "route", "internal", "broadcast_id", normID)
 	log.Info("edge session attached")
-	s.runEdgeSession(r, sess, sub, log)
+	s.serveRelayPeer(r, sess, sub, "edge session ended", log)
 }
 
 // authoriseInternalSubscribe runs the internal route's gates, in this
@@ -2219,24 +2218,25 @@ func (s *Server) authoriseInternalSubscribe(w http.ResponseWriter, r *http.Reque
 	return normID, true
 }
 
-// runEdgeSession serves an attached edge pod's datagrams until its session
-// ends.
-func (s *Server) runEdgeSession(r *http.Request, sess *webtransport.Session, sub *hub.Subscriber, log *slog.Logger) {
+// serveRelayPeer serves the datagrams of an attached relay (an edge pod, or a
+// PoP's downlink leg) until its session ends, logged as ended.
+func (s *Server) serveRelayPeer(r *http.Request, sess *webtransport.Session, sub *hub.Subscriber, ended string, log *slog.Logger) {
 	tsLimiter := newTimeSyncLimiter()
 	for {
 		dgram, err := sess.ReceiveDatagram(r.Context())
 		if err != nil {
-			log.Info("edge session ended", "reason", sessionEndReason(r.Context(), err), "dropped", sub.Dropped())
+			log.Info(ended, "reason", sessionEndReason(r.Context(), err), "dropped", sub.Dropped())
 			return
 		}
-		// The edge's TimeSync pings (per-hop ClockMapping rewrite) are
+		// The peer's TimeSync pings (per-hop ClockMapping rewrite) are
 		// answered against THIS pod's clock, exactly like a viewer's.
 		if maybeAnswerTimeSync(sess, dgram, tsLimiter) {
 			continue
 		}
-		// The only route that accepts a client-sent ViewerCount: the peer is
-		// a PSK-authenticated, generation-fenced edge. The count pump sums it
-		// into the origin's global total.
+		// Only these routes accept a client-sent ViewerCount: the peer is a
+		// PSK-authenticated, generation-fenced edge, or a PoP with its
+		// credential (docs/76 item 25). The count pump sums it into the
+		// origin's global total.
 		if len(dgram) == wire.ViewerCountSize && dgram[1] == wire.TypeViewerCount {
 			if count, err := wire.ParseViewerCount(dgram); err == nil {
 				sub.RecordDownstreamViewers(count)
