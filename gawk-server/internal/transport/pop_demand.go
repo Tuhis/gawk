@@ -246,24 +246,22 @@ func (s *Server) startDemand(ctx context.Context, id, pop string) {
 
 func (s *Server) startDemandNow(ctx context.Context, id, pop string) {
 	req, hasReq := demandRequestFrom(ctx)
-	var hold time.Duration
+	askAt := time.Now()
 	if b := s.uplink.deferrer.Load(); b != nil && hasReq {
-		hold = b.d.Defer(req.remote, req.lr)
+		askAt = askAt.Add(b.d.Defer(req.remote, req.lr))
 	}
 	s.uplink.mu.Lock()
+	defer s.uplink.mu.Unlock()
 	if s.uplink.loops == nil {
 		s.uplink.loops = map[string]*demandLoop{}
 	}
-	l := s.uplink.loops[id]
-	if l == nil {
-		l = &demandLoop{s: s, id: id, pop: pop, nudge: make(chan struct{}, 1), hold: hold}
-		s.uplink.loops[id] = l
-		s.uplink.mu.Unlock()
-		go l.run()
+	if l := s.uplink.loops[id]; l != nil {
+		l.join(askAt)
 		return
 	}
-	s.uplink.mu.Unlock()
-	l.shorten(hold)
+	l := &demandLoop{s: s, id: id, pop: pop, nudge: make(chan struct{}, 1), askAt: askAt}
+	s.uplink.loops[id] = l
+	go l.run()
 }
 
 // demandLoop is one broadcast's want on this pod: it asks, then asks again
@@ -277,66 +275,109 @@ type demandLoop struct {
 	pop   string
 	nudge chan struct{}
 
-	mu   sync.Mutex
-	hold time.Duration
+	// Under s.uplink.mu, so that a demand joining the loop and the loop's
+	// decision to end see each other.
+
+	// askAt is when the first want may go (the lr=1 hold).
+	askAt time.Time
+	// joined is the earliest askAt of the demands that arrived since the
+	// loop last looked whether anyone waits; zero when none did.
+	joined time.Time
 }
 
-// shorten lowers the loop's initial hold: a later viewer without lr=1 (or
-// outside every PoP's address) must not wait on an earlier guest's hold.
-func (l *demandLoop) shorten(hold time.Duration) {
-	l.mu.Lock()
-	if hold < l.hold {
-		l.hold = hold
+// join adds a demand to a running loop, under s.uplink.mu. It can only
+// shorten the hold: a later viewer without lr=1 (or outside every PoP's
+// address) must not wait on an earlier guest's.
+func (l *demandLoop) join(askAt time.Time) {
+	if l.joined.IsZero() || askAt.Before(l.joined) {
+		l.joined = askAt
+	}
+	if askAt.Before(l.askAt) {
+		l.askAt = askAt
 		select {
 		case l.nudge <- struct{}{}:
 		default:
 		}
 	}
-	l.mu.Unlock()
+}
+
+// look forgets the demands that joined so far: whoever still waits is on the
+// hub, where the check that follows sees them.
+func (l *demandLoop) look() {
+	l.s.uplink.mu.Lock()
+	l.joined = time.Time{}
+	l.s.uplink.mu.Unlock()
+}
+
+// end takes the loop out of the map, unless a demand joined since the last
+// look: that one found a loop which was already leaving, so the loop goes
+// round again for it, under its own hold.
+func (l *demandLoop) end(force bool) bool {
+	mu := &l.s.uplink.mu
+	mu.Lock()
+	defer mu.Unlock()
+	if !force && !l.joined.IsZero() {
+		l.askAt, l.joined = l.joined, time.Time{}
+		return false
+	}
+	delete(l.s.uplink.loops, l.id)
+	return true
 }
 
 func (l *demandLoop) run() {
-	s := l.s
-	defer func() {
-		s.uplink.mu.Lock()
-		if s.uplink.loops[l.id] == l {
-			delete(s.uplink.loops, l.id)
-		}
-		s.uplink.mu.Unlock()
-	}()
 	// Cluster mode: the loop ends with the edge manager (server shutdown).
 	// Single-pod it ends when nobody waits.
 	ctx := context.Background()
-	if em := s.edgeManager(); em != nil {
+	if em := l.s.edgeManager(); em != nil {
 		ctx = em.baseCtx
 	}
-	start := time.Now()
+	for first := true; ; first = false {
+		if l.hold(ctx) {
+			l.ask(ctx, first)
+		}
+		if l.end(ctx.Err() != nil) {
+			return
+		}
+	}
+}
+
+// hold waits until the first want may go. False: ctx ended.
+func (l *demandLoop) hold(ctx context.Context) bool {
 	for {
-		l.mu.Lock()
-		wait := l.hold - time.Since(start)
-		l.mu.Unlock()
+		l.s.uplink.mu.Lock()
+		wait := time.Until(l.askAt)
+		l.s.uplink.mu.Unlock()
 		if wait <= 0 {
-			break
+			return true
 		}
 		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return
+			return false
 		case <-l.nudge:
 		case <-t.C:
 		}
 		t.Stop()
 	}
+}
 
+// ask sends wants until nobody waits on one, the PoP refuses for its budget,
+// or ctx ends.
+func (l *demandLoop) ask(ctx context.Context, first bool) {
+	s := l.s
 	timeout := s.popDemandTimeout()
-	for first := true; ; first = false {
+	for ; ; first = false {
+		l.look()
 		if ctx.Err() != nil || !l.stillWaiting(first) {
 			return
 		}
 		began := time.Now()
 		refusal := s.sendWant(ctx, l.pop, l.id, timeout)
 		if refusal == poplink.RefuseBudget {
+			// This ends everyone who waits now; a demand after it is on a
+			// new hub.
+			l.look()
 			s.popUplinkFull(l.id)
 			return
 		}

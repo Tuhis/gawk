@@ -194,11 +194,7 @@ type Server struct {
 	popDown    atomic.Pointer[popDownlink]
 	popDownSrc atomic.Pointer[popDownlinkBox]
 	popDownMu  sync.Mutex
-	// popLegs counts home's /pop/subscribe legs per PoP and broadcast on
-	// this pod (pop_subscribe.go), under popLegsMu.
-	popLegsMu sync.Mutex
-	popLegs   map[string]map[string]int
-	// popSlots is the fleet-wide leg cap's count on a PoP's link-home pod
+	// popSlots is the downlink leg cap's count on a PoP's link-home pod
 	// (pop_legcap.go), per PoP, under popSlotsMu.
 	popSlotsMu sync.Mutex
 	popSlots   map[string]*popLegCount
@@ -1768,24 +1764,12 @@ func (s *Server) negotiateSubscribe(w http.ResponseWriter, r *http.Request) (sub
 	}, true
 }
 
-// locateSubscribeBroadcast checks the broadcast can be subscribed here. On
-// a local miss it tries, in order, the cluster's edge pull, a single-pod
-// home's PoP reservation and a linked PoP's downlink to home; a source that
-// produced the hub is followed by a re-check. demandCtx defers a PoP's
-// demand to the handler's fire.
+// locateSubscribeBroadcast checks the broadcast can be subscribed here: at
+// home (locateHomeBroadcast), else over a linked PoP's downlink to it.
+// demandCtx defers a PoP's demand to the handler's fire.
 func (s *Server) locateSubscribeBroadcast(r *http.Request, id string, demandCtx context.Context) error {
-	err := s.registry.CheckSubscribe(id)
-	if edges := s.edgeManager(); errors.Is(err, hub.ErrNotFound) && edges != nil {
-		// Cluster mode: we don't host this broadcast, but its
-		// origin may be another pod — demand-create the edge pull, then
-		// re-check (the pull creates the local hub on attach).
-		if edgeErr := edges.EnsureEdge(demandCtx, id); edgeErr == nil {
-			err = s.registry.CheckSubscribe(id)
-		}
-	} else if errors.Is(err, hub.ErrNotFound) && s.popWaitSinglePod(demandCtx, id) {
-		// A single-pod home's PoP reservation (docs/76 item 17).
-		err = s.registry.CheckSubscribe(id)
-	} else if errors.Is(err, hub.ErrNotFound) {
+	err := s.locateHomeBroadcast(demandCtx, id)
+	if errors.Is(err, hub.ErrNotFound) && s.edgeManager() == nil {
 		// A linked R74 PoP relay: a local miss may be a home broadcast,
 		// pulled over the downlink (docs/76 item 23). Home's 404 is ours.
 		if popErr := s.ensurePopDownlink(r.Context(), id); popErr == nil {
@@ -1795,6 +1779,27 @@ func (s *Server) locateSubscribeBroadcast(r *http.Request, id string, demandCtx 
 		}
 	}
 	return err
+}
+
+// locateHomeBroadcast is the lookup /subscribe and /pop/subscribe share. On a
+// local miss it tries the cluster's edge pull, or a single-pod home's PoP
+// reservation (docs/76 item 17); one that produced the hub is followed by a
+// re-check.
+func (s *Server) locateHomeBroadcast(demandCtx context.Context, id string) error {
+	err := s.registry.CheckSubscribe(id)
+	if !errors.Is(err, hub.ErrNotFound) {
+		return err
+	}
+	if edges := s.edgeManager(); edges != nil {
+		// Its origin may be another pod: demand-create the edge pull (it
+		// creates the local hub on attach).
+		if edges.EnsureEdge(demandCtx, id) != nil {
+			return err
+		}
+	} else if !s.popWaitSinglePod(demandCtx, id) {
+		return err
+	}
+	return s.registry.CheckSubscribe(id)
 }
 
 // refuseSubscribe answers a subscribe locateSubscribeBroadcast refused: 404

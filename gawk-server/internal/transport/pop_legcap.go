@@ -18,18 +18,20 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// The fleet-wide downlink leg cap (docs/76 item 24). A PoP's legs land on
-// whichever home pod the UDP load balancer picks, so a per-pod count lets a
-// PoP hold maxDownlinkStreams on every pod. The count lives on the PoP's
-// link-home pod instead: a pod serving /pop/subscribe/{id} takes a slot
-// there before it upgrades, over CONNECT
+// The downlink leg cap (docs/76 item 24: a compromised PoP cannot drain the
+// fleet's egress). A PoP's legs land on whichever home pod the UDP load
+// balancer picks, so a per-pod count would let a PoP hold maxDownlinkStreams
+// on every pod. The one count lives on the PoP's link-home pod (on a
+// single-pod home, always this pod), and a pod serving /pop/subscribe/{id}
+// takes a slot from it: directly when it holds the link, else before it
+// upgrades, over CONNECT
 // /internal/pop/{name}?leg={id}&gen=…&max=…&proto=…&psk=… (the want route's
 // PSK and generation fence), and the slot is that session: held while it is
 // open, given back when it closes. A pod that dies without closing loses
 // its slots at the QUIC idle timeout (edgeIdleTimeout, 4 s); the edge
 // dialer's keepalive holds a live pod's session open however idle.
 //
-// The count is of distinct broadcasts, as the per-pod count was: the PoP's
+// The count is of distinct broadcasts: the PoP's
 // downlink pulls each broadcast once (one EdgeManager pull), so for an
 // honest PoP distinct broadcasts are its legs; and a re-attach that the load
 // balancer puts on another pod while home has not yet seen its
@@ -40,8 +42,7 @@ import (
 // popLegSlotTimeout refuse the leg with the cap's 429. A slot lost while the
 // leg lives (the link moved, its pod drained or died) is taken again at the
 // new link home within popLegSlotRegrace, else the leg ends with 4003 and
-// the PoP's re-dial meets the cap. A single-pod home counts locally
-// (acquirePopLeg).
+// the PoP's re-dial meets the cap.
 
 const (
 	// popLegSlotTimeout bounds taking a slot before the upgrade: a stale
@@ -59,7 +60,7 @@ const (
 	popLegSlotCheck = 250 * time.Millisecond
 )
 
-// popLinkLocator is the slice of PopHome the fleet-wide count needs
+// popLinkLocator is the slice of PopHome the count needs
 // (*popsrv.Manager): where a PoP's link is, and whether this pod holds it.
 type popLinkLocator interface {
 	// LinkHolder is the pod address and link generation of pop's link
@@ -93,13 +94,13 @@ type popLegSlot struct {
 // errPopLegCap is the cap refusing: the leg is refused, never retried.
 var errPopLegCap = errors.New("transport: the PoP's downlink leg cap is full")
 
-// acquireFleetPopLeg takes a slot for PoP pop's leg of broadcast id, on
+// acquirePopLeg takes a slot for PoP pop's leg of broadcast id, on
 // this pod when it holds the link, else at the link-home pod. Any error
 // refuses the leg; errPopLegCap is the cap itself.
-func (s *Server) acquireFleetPopLeg(ctx context.Context, pop, id string, limit int) (*popLegSlot, error) {
+func (s *Server) acquirePopLeg(ctx context.Context, pop, id string, limit int) (*popLegSlot, error) {
 	loc := s.popLinkLocator()
 	em := s.edgeManager()
-	if loc == nil || em == nil {
+	if loc == nil {
 		return nil, errors.New("transport: no PoP link locator")
 	}
 	ctx, cancel := context.WithTimeout(ctx, popLegSlotTimeout)
@@ -113,7 +114,7 @@ func (s *Server) acquireFleetPopLeg(ctx context.Context, pop, id string, limit i
 		// drained, the new holder's status.lease not yet in this pod's
 		// cache): that is retried like a stale holder, inside the same
 		// window, and only refuses the leg once the window ends.
-		if addr, gen, ok := loc.LinkHolder(pop); !ok || addr == "" {
+		if addr, gen, ok := loc.LinkHolder(pop); !ok || addr == "" || em == nil {
 			last = errPopUnlinked
 		} else {
 			// Dialled under the server's lifetime, not the request's: the
@@ -221,7 +222,7 @@ func (s *Server) keepPopLegSlot(ctx context.Context, slot *popLegSlot, pop, id s
 		slot.release()
 		deadline := time.Now().Add(popLegSlotRegrace)
 		for {
-			next, err := s.acquireFleetPopLeg(ctx, pop, id, limit)
+			next, err := s.acquirePopLeg(ctx, pop, id, limit)
 			if err == nil {
 				slot = next
 				break
@@ -230,7 +231,7 @@ func (s *Server) keepPopLegSlot(ctx context.Context, slot *popLegSlot, pop, id s
 				return
 			}
 			if errors.Is(err, errPopLegCap) || time.Now().After(deadline) {
-				log.Info("pop downlink leg ended: its fleet-wide slot is gone", "err", err)
+				log.Info("pop downlink leg ended: its slot is gone", "err", err)
 				endLeg()
 				return
 			}

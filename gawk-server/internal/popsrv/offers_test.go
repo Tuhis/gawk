@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
+	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrc"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 	"github.com/Tuhis/gawk/gawk-server/pops"
@@ -100,6 +101,38 @@ func TestOfferMatchesV4ExactlyAndV6OnTheSlash64(t *testing.T) {
 	}
 	if _, ok := o.Offer(netip.Addr{}, true); ok {
 		t.Error("an unknown remote address got an offer")
+	}
+}
+
+// A link-home pod that died takes its PoP's link with it but leaves
+// status.link connected. Its lease stops being renewed, and once several
+// renewals are missing the other pods stop offering a relay nobody can vouch
+// for. A late renewal or two is a slow API server, not a dead link.
+func TestAPoPWhoseLinkHolderDiedIsNotOffered(t *testing.T) {
+	p := linkedFilePop("assembly-2026", offerUID)
+	guest := netip.MustParseAddr("203.0.113.7")
+	o, m, _ := offersOver(t, 0, p)
+	now := p.Status.Lease.RenewedAt.Time
+	m.opts.Now = func() time.Time { return now }
+	for _, tc := range []struct {
+		age  time.Duration
+		want bool
+	}{
+		{0, true},
+		{3 * poplink.LeaseRenew, true},
+		{LeaseStale, true},
+		{LeaseStale + time.Second, false},
+	} {
+		now = p.Status.Lease.RenewedAt.Add(tc.age)
+		if _, ok := o.Offer(guest, false); ok != tc.want {
+			t.Errorf("lease renewed %v ago: offered %v, want %v", tc.age, ok, tc.want)
+		}
+	}
+	// The PoP relinked: a renewal brings the offer back.
+	at := metav1.NewTime(now)
+	p.Status.Lease.RenewedAt = &at
+	if _, ok := o.Offer(guest, false); !ok {
+		t.Error("no offer after a renewal")
 	}
 }
 

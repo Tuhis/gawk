@@ -115,6 +115,53 @@ func TestAnEndedLegsWaitingViewersAskThePoPAgain(t *testing.T) {
 	}, "the demand loop to end once another pod's leg holds the Lease")
 }
 
+// lateViewerHome is a single-pod PopDemandHome whose reservation is gone when
+// a demand loop looks, and back, with a new viewer asking, before that loop
+// has left.
+type lateViewerHome struct {
+	fakeDemandHome
+	onGone func()
+	once   sync.Once
+}
+
+func (h *lateViewerHome) ReservedFor(string) (string, bool) {
+	gone := false
+	h.once.Do(func() { gone = true; h.onGone() })
+	return testPop, !gone
+}
+
+// A viewer who asks while the broadcast's demand loop is on its way out must
+// not find a loop that will never ask again: its want is sent.
+func TestADemandMeetingAnEndingLoopIsStillAsked(t *testing.T) {
+	reg := hub.NewRegistry(discardLog, hub.Options{})
+	srv := New(config.Config{Addr: "127.0.0.1:0", PopDemandTimeout: 50 * time.Millisecond}, reg, nil, discardLog,
+		metrics.NewServerMetrics(prometheus.NewRegistry()))
+	home := &lateViewerHome{}
+	var v *hub.Subscriber
+	home.onGone = func() {
+		if _, pub, err := reg.EdgePublish("K7XQ2M"); err != nil {
+			t.Errorf("EdgePublish: %v", err)
+		} else {
+			pub.Close()
+		}
+		var err error
+		if v, err = reg.Subscribe("K7XQ2M", &edgeConn{}); err != nil {
+			t.Errorf("Subscribe: %v", err)
+		}
+		srv.startDemandNow(context.Background(), "K7XQ2M", testPop)
+	}
+	srv.SetPopDemand(home)
+	srv.startDemandNow(context.Background(), "K7XQ2M", testPop)
+	waitFor(t, 5*time.Second, func() bool { return home.count() >= 1 }, "the late viewer's want")
+	// Nobody waits any more: the loop goes.
+	v.Close()
+	waitFor(t, 5*time.Second, func() bool {
+		srv.uplink.mu.Lock()
+		defer srv.uplink.mu.Unlock()
+		return srv.uplink.loops["K7XQ2M"] == nil
+	}, "the demand loop to end")
+}
+
 // The single-pod waiting hub is no broadcast home ever had: making it and
 // removing it emits no broadcast.started/ended, no publisher-away hook and
 // no usage sample. The PoP's leg claiming it is the start.

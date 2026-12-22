@@ -5,25 +5,15 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"io"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/http3"
 	"github.com/quic-go/webtransport-go"
 
-	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
-	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
-	"github.com/Tuhis/gawk/gawk-server/internal/popclient"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
-	"github.com/Tuhis/gawk/gawk-server/internal/popsrc"
-	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
-	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -70,99 +60,31 @@ func TestReserveRecordsAreAnsweredPerID(t *testing.T) {
 // linger closes the leg with 4013.
 func TestSinglePodHomeServesAPoPBroadcastOnDemand(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	log := harnessLog(t)
-	cred, _ := pops.NewCredential()
-	path := filepath.Join(t.TempDir(), "pops.yaml")
-	writePopsFile(t, path, pops.CredentialSHA256(cred))
-	cert, err := tlsutil.GenerateDevCert([]string{"localhost", "127.0.0.1"}, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Home.
-	port := freeUDPPort(t)
-	cfg := config.Config{
-		Addr: fmt.Sprintf("127.0.0.1:%d", port), MaxSubscribers: 4, MaxIdleTimeout: 30 * time.Second,
-		KeepAlivePeriod: 10 * time.Second, BroadcastGrace: time.Minute, Pops: true, PopsFile: path,
-		UplinkCarriers: true, PopUplinkLinger: time.Second, PopDemandTimeout: time.Second,
-	}
-	r := hub.NewRegistry(log, hub.Options{MaxSubscribers: 4, BroadcastGrace: time.Minute})
-	srv := transport.New(cfg, r, func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }, log,
-		metrics.NewServerMetrics(prometheus.NewRegistry()))
-	src, err := popsrc.StartFile(ctx, path, log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := New(Options{Pod: "home", PodAddr: cfg.Addr, Source: src, Status: popsrc.NewMemStatus(src), Registry: r,
-		Log: log, LeaseRenew: 100 * time.Millisecond, ByeGrace: 200 * time.Millisecond})
-	t.Cleanup(m.Close)
-	srv.SetPopHome(m)
-	up := m.StartUplink(UplinkOptions{Reservations: NewMemReservations(), DemandTimeout: time.Second})
-	srv.SetPopDemand(up)
-	done := make(chan struct{})
-	go func() { _ = srv.Run(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
-
-	// PoP relay.
-	pport := freeUDPPort(t)
-	pcfg := config.Config{Addr: fmt.Sprintf("127.0.0.1:%d", pport), MaxSubscribers: 4, MaxIdleTimeout: 30 * time.Second,
-		KeepAlivePeriod: 10 * time.Second, BroadcastGrace: time.Minute}
-	pr := hub.NewRegistry(log, hub.Options{MaxSubscribers: 4, BroadcastGrace: time.Minute})
-	psrv := transport.New(pcfg, pr, func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }, log,
-		metrics.NewServerMetrics(prometheus.NewRegistry()))
-	c := popclient.New(popclient.Options{
-		StateDir: t.TempDir(), Version: "test", Log: log, Dial: popclient.Dialer(certPool(cert)),
-		Registry: pr, Server: psrv, Cfg: pcfg,
-		RetryMin: 50 * time.Millisecond, RetryMax: 200 * time.Millisecond, TerminalRetry: 200 * time.Millisecond,
-	})
-	pdone := make(chan struct{})
-	go func() { _ = psrv.Run(ctx); close(pdone) }()
-	cdone := make(chan struct{})
-	go func() { _ = c.Run(ctx); close(cdone) }()
-	t.Cleanup(func() { cancel(); <-pdone; <-cdone })
-	if err := c.Pair(ctx, popclient.CredentialPrefix+cfg.Addr+"/"+cred); err != nil {
-		t.Fatal(err)
-	}
-	WaitFor(t, "file link up", func() bool { return c.State().Header == popclient.HeaderLinked })
-
-	clientTLS := &tls.Config{RootCAs: certPool(cert), ServerName: "localhost", NextProtos: []string{http3.NextProtoH3}}
-	pub := wtDial(t, clientTLS, "https://"+pcfg.Addr+"/publish")
+	h := startSinglePodHome(t, nil, "lan-party")
+	p := h.pops["lan-party"]
+	pub := wtDial(t, h.clientTLS, "https://"+p.addr+"/publish")
 	id := announcedID(t, pub)
-	WaitFor(t, "the reservation at home", func() bool {
-		owner, ok := up.ReservedFor(id)
-		return ok && owner == "lan-party"
-	})
+	h.reserved(t, id, "lan-party")
 	kf := testKeyframe(t, 1)
-	st, err := pub.OpenUniStream()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = st.Write(kf)
-	_ = st.Close()
-	WaitFor(t, "the PoP caches the keyframe", func() bool {
-		s, ok := pr.Stats().Broadcasts[pr.ObfuscateID(id)]
-		return ok && s.CachedKeyframeID == 1
-	})
+	p.sendKeyframe(t, pub, id, kf)
 
-	viewer := wtDial(t, clientTLS, "https://"+cfg.Addr+"/subscribe/"+id)
+	viewer := wtDial(t, h.clientTLS, "https://"+h.addr+"/subscribe/"+id)
 	if got := firstKeyframe(t, viewer); !bytes.Equal(got, kf) {
 		t.Fatal("prime differs")
 	}
-	if s := c.UplinkStats(); s.Legs != 1 {
+	if s := p.client.UplinkStats(); s.Legs != 1 {
 		t.Fatalf("legs = %d", s.Legs)
 	}
 	viewer.CloseWithError(0, "")
 	WaitFor(t, "4013 ends the want", func() bool {
-		for _, b := range c.UplinkBroadcasts() {
+		for _, b := range p.client.UplinkBroadcasts() {
 			if b.ID == id {
 				return !b.Wanted && !b.Forwarded
 			}
 		}
 		return false
 	})
-	if owner, ok := up.ReservedFor(id); !ok || owner != "lan-party" {
+	if owner, ok := h.up.ReservedFor(id); !ok || owner != "lan-party" {
 		t.Fatal("the reservation did not survive the linger")
 	}
 }

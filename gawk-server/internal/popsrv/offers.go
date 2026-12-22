@@ -235,28 +235,28 @@ func newOfferMetrics(reg prometheus.Registerer) *offerMetrics {
 		return nil
 	}
 	m := &offerMetrics{
-		offers: registerCounter(reg, prometheus.CounterOpts{
+		offers: registerCollector(reg, prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "gawk_pop_offers_total",
 			Help: "LocalRelayOffers this pod made to clients on a linked PoP's network (R74).",
-		}),
-		defers: registerCounter(reg, prometheus.CounterOpts{
+		})),
+		defers: registerCollector(reg, prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "gawk_pop_offer_defers_total",
 			Help: "Outside-viewer demands this pod held for -pop-offer-defer because the client announced lr=1 and was offered a PoP (R74).",
-		}),
+		})),
 	}
 	return m
 }
 
-// registerCounter registers a counter, reusing one already registered
-// under the same name (a re-wire on the same registry).
-func registerCounter(reg prometheus.Registerer, opts prometheus.CounterOpts) prometheus.Counter {
-	c := prometheus.NewCounter(opts)
-	if err := reg.Register(c); err != nil {
-		var are prometheus.AlreadyRegisteredError
-		if errors.As(err, &are) {
-			if existing, ok := are.ExistingCollector.(prometheus.Counter); ok {
-				return existing
-			}
+// registerCollector registers c, or returns the one already registered under
+// its name (a re-wire on the same registry). A nil reg registers nothing.
+func registerCollector[C prometheus.Collector](reg prometheus.Registerer, c C) C {
+	if reg == nil {
+		return c
+	}
+	var are prometheus.AlreadyRegisteredError
+	if err := reg.Register(c); errors.As(err, &are) {
+		if existing, ok := are.ExistingCollector.(C); ok {
+			return existing
 		}
 	}
 	return c

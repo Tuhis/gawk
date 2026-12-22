@@ -39,7 +39,7 @@ import (
 
 const testPopCredential = "test-credential"
 
-// legPopHome authenticates one PoP by its credential.
+// legPopHome authenticates one PoP by its credential and holds its link.
 type legPopHome struct{ limits pops.Limits }
 
 func (h legPopHome) Authenticate(r *http.Request) (*pops.Pop, int, error) {
@@ -59,6 +59,8 @@ func (legPopHome) RedeemPairing(context.Context, *pops.Pop) (*pops.Pop, string, 
 
 func (legPopHome) ServeLink(context.Context, *pops.Pop, poplink.Session, string) error { return nil }
 func (legPopHome) RecordAddr(string, netip.Addr)                                       {}
+func (legPopHome) LinkHolder(string) (string, int64, bool)                             { return "", 1, true }
+func (legPopHome) HoldsLink(string) (int64, bool)                                      { return 1, true }
 
 // fakeDownlinkSource is a linked PoP's link, as popclient.Client reports it.
 type fakeDownlinkSource struct {
