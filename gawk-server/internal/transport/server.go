@@ -1910,7 +1910,11 @@ func (s *Server) attachSubscriber(r *http.Request, req subscribeRequest, sess *w
 		// share composes unchanged.
 		sp.Stripe = &req.stripeLeg
 	} else {
-		sp.Mode, sp.BufferMs, sp.Owner = req.mode, req.bufferMs, owner
+		sp.Mode, sp.BufferMs = req.mode, req.bufferMs
+		if req.mode != wire.DeliveryReliable {
+			// Only a datagram or DVR primary can stripe (docs/91 OD4).
+			sp.Owner = owner
+		}
 	}
 	return s.registry.Subscribe(req.id, adapter, sp)
 }

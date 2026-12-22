@@ -58,7 +58,8 @@ type SubscribeSpec struct {
 	ParityServed    int
 
 	// Owner is the viewer's validated ?owner= token tying its sessions
-	// together, or empty, which bars striping. It reaps a primary's legs with
+	// together, or empty, which bars striping. Always empty for reliable
+	// delivery, which cannot stripe (docs/91 OD4). It reaps a primary's legs with
 	// it (docs/35 §14, docs/91 D7).
 	Owner string
 
@@ -86,6 +87,9 @@ type SubscribeSpec struct {
 func (sp SubscribeSpec) normalized(opts *Options) (SubscribeSpec, error) {
 	internal := sp.Internal || sp.Leg != nil
 	if internal && (sp.Stripe != nil || sp.Mode != wire.DeliveryDatagrams || sp.Owner != "") {
+		return sp, ErrInvalidSubscribe
+	}
+	if sp.Mode == wire.DeliveryReliable && sp.Owner != "" {
 		return sp, ErrInvalidSubscribe
 	}
 	sp.Internal = internal
