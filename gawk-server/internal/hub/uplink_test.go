@@ -169,7 +169,11 @@ func (u *uplinkSide) dvrContents(t *testing.T) [][][]byte {
 	defer b.dvr.mu.RUnlock()
 	var out [][][]byte
 	for _, g := range b.dvr.gops {
-		out = append(out, append([][]byte{g.keyframe}, g.records...))
+		gop := [][]byte{g.keyframe}
+		for _, rec := range g.records {
+			gop = append(gop, rec.data)
+		}
+		out = append(out, gop)
 	}
 	return out
 }

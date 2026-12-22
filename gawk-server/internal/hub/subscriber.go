@@ -179,11 +179,14 @@ type Subscriber struct {
 	dvrLagMs      atomic.Int64
 	dvrProgressAt atomic.Int64
 	dvrCursorAtMs atomic.Int64
-	dvrPace       *dvrPacer
-	dvrAudio      *DVRAudioRing
-	dvrAudioCur   DVRAudioCursor
-	dvrAudioCar   audioCarrier
-	dvrGopSeq     atomic.Int64
+	// dvrVideoAt is the position the audio drain is held to (UnixNano, 0
+	// until the video drain has something to send): dvrNoteVideoAt.
+	dvrVideoAt  atomic.Int64
+	dvrPace     *dvrPacer
+	dvrAudio    *DVRAudioRing
+	dvrAudioCur DVRAudioCursor
+	dvrAudioCar audioCarrier
+	dvrGopSeq   atomic.Int64
 	// dvrFailing is set by a failed stream open or write and cleared by the
 	// next progress. Owned by the video drain. While set, skipping another
 	// connection's GOP is not counted as idleness (dvrSkipGop).
@@ -478,24 +481,13 @@ func (s *Subscriber) sendSidebandDatagram(dgram []byte) {
 // reconnect gets a fresh session (and fresh stream credit); a zombie simply
 // stops costing fan-out work. Fired at most once per subscriber (the
 // `evicting` latch) from its own goroutine.
-func (s *Subscriber) evict() {
-	s.hub.log.Warn("evicting unreachable subscriber: keyframe stream opens failing persistently",
-		"subscriber", s.statsKey, "consecutive_open_failures", KeyframeOpenFailEvictThreshold)
-	s.closeUnresponsive()
-}
-
-// evictStalled is the same eviction for a subscriber whose keyframe streams
-// open fine but never drain. Logged
-// separately from evict(): the two causes want different first questions of an
-// operator — exhausted stream credit vs. a wedged stream/flow-control path on a
-// session that is still happily taking datagrams.
-func (s *Subscriber) evictStalled() {
-	s.hub.log.Warn("evicting unreachable subscriber: keyframe stream writes stalling persistently",
-		"subscriber", s.statsKey, "consecutive_slow_keyframes", KeyframeSlowEvictThreshold)
-	s.closeUnresponsive()
-}
-
-func (s *Subscriber) closeUnresponsive() {
+//
+// cause and its attributes are the log line: exhausted stream credit and a
+// wedged flow-control path on a session still taking datagrams want different
+// first questions of an operator.
+func (s *Subscriber) evict(cause string, attrs ...any) {
+	s.hub.log.Warn("evicting unreachable subscriber: "+cause,
+		append([]any{"subscriber", s.statsKey}, attrs...)...)
 	_ = s.sender.CloseWithError(uint32(wire.CloseCodeSubscriberUnresponsive), "subscriber unresponsive")
 	s.Close()
 }
@@ -622,6 +614,15 @@ func (s *Subscriber) SetTelemetrySession(sessionID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s.sessionID = sessionID
+}
+
+// SetParityRequested records the parity level the viewer asked for, for
+// /statusz beside the one it is served (NegotiateParity returns both).
+func (s *Subscriber) SetParityRequested(n int) {
+	r := s.hub.registry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s.parityRequested = n
 }
 
 // Dropped reports dropped datagrams count.

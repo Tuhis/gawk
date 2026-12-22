@@ -27,8 +27,15 @@ func (s *Subscriber) noteKeyframeOpenFailed() {
 	evict := s.noteKeyframeOpenFailedLocked()
 	s.kfMu.Unlock()
 	if evict {
-		go s.evict()
+		s.evictOpenFailed()
 	}
+}
+
+// evictOpenFailed evicts for the keyframe-open streak, off-goroutine: Close
+// takes the registry lock and CloseWithError is a network op.
+func (s *Subscriber) evictOpenFailed() {
+	go s.evict("keyframe stream opens failing persistently",
+		"consecutive_open_failures", KeyframeOpenFailEvictThreshold)
 }
 
 // noteKeyframeOpenSucceeded clears the streak; only consecutive failures mean
@@ -50,7 +57,8 @@ func (s *Subscriber) noteCarrierOpenFailed() {
 	}
 	s.kfMu.Unlock()
 	if evict {
-		go s.evict()
+		go s.evict("carrier stream opens failing persistently",
+			"consecutive_open_failures", CarrierOpenFailEvictThreshold)
 	}
 }
 
@@ -187,7 +195,7 @@ func (s *Subscriber) sendKeyframe(msg []byte, seq uint64) {
 		// while the session still exists.
 		s.noteKeyframeOutcome(handedAt, false)
 		if evict {
-			go s.evict()
+			s.evictOpenFailed()
 		}
 		return
 	}
@@ -258,7 +266,8 @@ func (s *Subscriber) writeKeyframe(stream KeyframeStream, msg []byte, handedAt t
 		// Off-goroutine for the same reason as the open-failure path: Close
 		// takes the registry lock and CloseWithError is a network op.
 		if evict {
-			go s.evictStalled()
+			go s.evict("keyframe stream writes stalling persistently",
+				"consecutive_slow_keyframes", KeyframeSlowEvictThreshold)
 		}
 		return
 	}

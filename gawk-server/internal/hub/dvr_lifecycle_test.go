@@ -1,7 +1,10 @@
 package hub
 
 import (
+	"bytes"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -190,5 +193,112 @@ func TestDVRCloseCancelsABlockedAudioWrite(t *testing.T) {
 	if took := time.Since(start); took > CarrierWriteTimeout/2 {
 		t.Fatalf("Close took %v with an audio write parked: it waited out the write deadline (%v) instead of cancelling the stream",
 			took, CarrierWriteTimeout)
+	}
+}
+
+// A keyframe the catch-up pacer refuses is a wait for tokens, not for data:
+// the drain used to park until the next append, so with the broadcaster gone
+// quiet its backlog was never sent, and the append that ended the silence
+// found DVRProgressTimeout expired and evicted a viewer whose link was fine.
+func TestDVRPacedKeyframeIsRetriedWithoutAnAppend(t *testing.T) {
+	synctest.Test(t, testDVRPacedKeyframeIsRetriedWithoutAnAppend)
+}
+
+func testDVRPacedKeyframeIsRetriedWithoutAnAppend(t *testing.T) {
+	r := NewRegistry(discardLog, Options{
+		DVR:           DVROptions{Window: 30 * time.Second, MaxBytes: 8 << 20},
+		DVRMaxCatchup: 1,
+	})
+	endAllAtCleanup(t, r)
+	id, p, err := r.StartPublish("")
+	if err != nil {
+		t.Fatalf("StartPublish: %v", err)
+	}
+	big := strings.Repeat("K", 20000)
+	ingestKeyframe(t, p, keyframeMsg(t, 0, "vp8", big))
+	f := &fakeSender{kfBlock: make(chan struct{})}
+	if _, err := r.SubscribeDVR(id, f, 3000, 0, ""); err != nil {
+		t.Fatalf("SubscribeDVR: %v", err)
+	}
+	const gops = 6
+	for g := 1; g < gops; g++ {
+		time.Sleep(150 * time.Millisecond)
+		ingestKeyframe(t, p, keyframeMsg(t, uint32(g*100), "vp8", big))
+	}
+	close(f.kfBlock) // the link recovers; the broadcaster is now silent
+
+	time.Sleep(10 * time.Second)
+	if got := len(f.receivedKeyframes()); got != gops {
+		t.Errorf("%d of %d keyframes after 10 s of a healthy link", got, gops)
+	}
+	ingestKeyframe(t, p, keyframeMsg(t, gops*100, "vp8", "K"))
+	time.Sleep(time.Second)
+	if code, closed := f.getCloseInfo(); closed {
+		t.Errorf("a healthy viewer was closed with %d when the broadcaster came back", code)
+	}
+}
+
+// A new publisher session starts a new frameID space, so a joiner between the
+// claim and the new session's first keyframe is primed with nothing, as on
+// every other delivery mode (docs/07). The ring handed it the previous
+// session's keyframe. A viewer already on the ring keeps the seconds it has
+// not been sent yet.
+func TestDVRJoinerAfterAReclaimGetsNoStaleKeyframe(t *testing.T) {
+	for name, endSession := range map[string]func(r *Registry, id string, p *Publisher) *Publisher{
+		"reclaim": func(r *Registry, id string, p *Publisher) *Publisher {
+			p.Close()
+			_, next, err := r.ResumePublish(id)
+			if err != nil {
+				t.Fatalf("ResumePublish: %v", err)
+			}
+			return next
+		},
+		"edge upstream lost": func(r *Registry, id string, p *Publisher) *Publisher {
+			r.InvalidatePrimes(id)
+			return p
+		},
+	} {
+		t.Run(name, inBubble(func(t *testing.T) {
+			r := NewRegistry(discardLog, Options{
+				DVR: DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
+			})
+			endAllAtCleanup(t, r)
+			id, p, err := r.StartPublish("")
+			if err != nil {
+				t.Fatalf("StartPublish: %v", err)
+			}
+			ingestKeyframe(t, p, keyframeMsg(t, 100, "vp8", "OLD"))
+			stalled := &fakeSender{}
+			block := make(chan struct{})
+			stalled.setCarBlock(block)
+			if _, err := r.SubscribeDVR(id, stalled, 3000, 0, ""); err != nil {
+				t.Fatalf("SubscribeDVR: %v", err)
+			}
+			p.HandleDatagram(chunkDgram(t, false, 101, 0, 1, "old tail"))
+
+			p = endSession(r, id, p)
+			joiner := &fakeSender{}
+			if _, err := r.SubscribeDVR(id, joiner, 3000, 0, ""); err != nil {
+				t.Fatalf("SubscribeDVR: %v", err)
+			}
+			synctest.Wait()
+			if got := len(joiner.receivedKeyframes()); got != 0 {
+				t.Errorf("the joiner was sent %d keyframes of a session that is over", got)
+			}
+
+			fresh := keyframeMsg(t, 1, "vp8", "NEW")
+			ingestKeyframe(t, p, fresh)
+			close(block)
+			time.Sleep(time.Second)
+			if got := joiner.receivedKeyframes(); len(got) != 1 || !bytes.Equal(got[0], fresh) {
+				t.Errorf("the joiner has %d keyframes, want the new session's one", len(got))
+			}
+			if got := len(stalled.carrierRecords(t)); got != 1 {
+				t.Errorf("the viewer already on the ring got %d of the 1 record it was owed", got)
+			}
+			if got := len(stalled.receivedKeyframes()); got != 2 {
+				t.Errorf("the viewer already on the ring got %d keyframes, want both sessions'", got)
+			}
+		}))
 	}
 }

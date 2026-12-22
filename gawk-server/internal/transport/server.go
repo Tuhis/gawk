@@ -1071,6 +1071,9 @@ func (s *Server) reserveClaim(w http.ResponseWriter, r *http.Request, src reques
 			"id", normID, "remote", src.remote, "origin", r.Header.Get("Origin"), "err", err)
 		if errors.Is(err, hub.ErrMaxBroadcasts) {
 			s.metrics.Connection("publish", metrics.OutcomeLimitRejected)
+			// The edge hub this claim would have made an origin keeps its
+			// viewers, so give it back the pull stopped above.
+			s.resumePull(normID)
 			w.WriteHeader(http.StatusTooManyRequests)
 			return "", nil, false
 		}
@@ -1896,6 +1899,15 @@ func (s *Server) attachSubscriber(r *http.Request, req subscribeRequest, sess *w
 	if hub.ValidOwnerToken(req.ownerParam) {
 		owner = req.ownerParam
 	}
+	sub, err := s.subscribeSession(req, adapter, owner)
+	if err == nil {
+		sub.SetParityRequested(req.parityRequested)
+	}
+	return sub, err
+}
+
+// subscribeSession picks the hub's constructor for the negotiated mode.
+func (s *Server) subscribeSession(req subscribeRequest, adapter hub.Conn, owner string) (*hub.Subscriber, error) {
 	switch {
 	case req.isStripeLeg:
 		// A datagram leg is a plain datagram subscriber with a per-leg share
