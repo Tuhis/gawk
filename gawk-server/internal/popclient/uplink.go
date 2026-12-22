@@ -31,9 +31,9 @@ import (
 //     or under maxMbps (item 27). Admission dials /pop/publish/{id} — the
 //     leg — and a refusal is a refuse{budget} record.
 //   - The leg is open exactly while the broadcast is wanted, live and
-//     admitted (item 19): it closes when the broadcaster goes away and is
-//     redialled when they return, or when it dies; home's 4013 PopNoDemand
-//     ends the want.
+//     admitted (item 19): it closes when the broadcaster goes away, and
+//     their return is admitted against the budget again; it is redialled
+//     when it dies; home's 4013 PopNoDemand ends the want.
 //   - state records tell home each forwardable broadcast's live/away state;
 //     release records give up the reservation of one that ended.
 //
@@ -404,8 +404,8 @@ func (u *uplink) onWant(rec any) {
 			return
 		}
 	}
-	// Admitted; or not live, in which case the want is kept and the leg
-	// dials when the broadcaster is back (item 19).
+	// Admitted; or not live, in which case the want is kept and tick admits
+	// it when the broadcaster is back (item 19).
 	b.wanted, b.refused = true, false
 	start := live && b.leg == nil
 	if start {
@@ -473,7 +473,8 @@ func (u *uplink) tick(now time.Time) {
 		return
 	}
 	var states []poplink.State
-	var released []string
+	var released, refused []string
+	var returned []*upBroadcast // wanted, live, and without a leg
 	u.mu.Lock()
 	for id, b := range u.bcasts {
 		live, _, known := reg.BroadcastState(id)
@@ -498,14 +499,29 @@ func (u *uplink) tick(now time.Time) {
 			// The broadcaster went away: close the leg, keep the want.
 			u.stopLegLocked(b)
 		case b.leg == nil && live && b.wanted && b.res == resOK && u.linked:
-			u.startLegLocked(b)
+			returned = append(returned, b)
 		}
+	}
+	// A kept want passes the budget now, once every leg that ended this
+	// tick is out of the count: other broadcasts may have taken its place
+	// while the broadcaster was away (items 19 and 27). Refused, the want is
+	// dropped, so home hears it once and asks again if viewers still wait.
+	for _, b := range returned {
+		if u.admitLocked(b) == "" {
+			u.startLegLocked(b)
+			continue
+		}
+		b.wanted, b.refused = false, true
+		refused = append(refused, b.id)
 	}
 	u.mu.Unlock()
 	for _, st := range states {
 		if err := u.c.Send(st); err != nil {
 			u.c.log.Debug("state not sent", "err", err)
 		}
+	}
+	for _, id := range refused {
+		u.refuse(id, poplink.RefuseBudget)
 	}
 	if len(released) > 0 {
 		slices.Sort(released)

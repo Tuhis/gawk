@@ -238,32 +238,35 @@ func (s *Server) resumePull(id string) {
 	}()
 }
 
-// popOwnership checks id is reserved for pop before anything is touched:
-// 0 when it is (or the cache has not seen it yet — the claim decides then),
-// else the status to refuse with.
-func (s *Server) popOwnership(id string, pop *pops.Pop) int {
+// popOwner names the PoP that broadcast id belongs to, from the Lease cache
+// in cluster mode and the reservation set on a single-pod home. known false
+// is an ID neither has seen; a known one with no owner is a home broadcast
+// (the cache's answer only: the reservation set knows no home broadcasts).
+func (s *Server) popOwner(id string) (pop string, known bool) {
 	if coord := s.clusterCoord(); coord != nil {
 		origin, _, _, ok := coord.Lookup(id)
-		if ok && origin.Pop != pop.Name {
-			return http.StatusConflict
-		}
-		if s.popCoord() == nil {
-			return http.StatusNotFound
-		}
+		return origin.Pop, ok
+	}
+	if h := s.popDemand(); h != nil {
+		return h.ReservedFor(id)
+	}
+	return "", false
+}
+
+// popOwnership checks id is reserved for pop before anything is touched:
+// 0 when it is, else the status to refuse with. An ID a cluster's cache has
+// not seen yet passes: the claim decides then.
+func (s *Server) popOwnership(id string, pop *pops.Pop) int {
+	owner, known := s.popOwner(id)
+	switch {
+	case known && owner != pop.Name:
+		return http.StatusConflict
+	case known:
+		return 0
+	case s.popCoord() != nil:
 		return 0
 	}
-	h := s.popDemand()
-	if h == nil {
-		return http.StatusNotFound
-	}
-	owner, ok := h.ReservedFor(id)
-	switch {
-	case !ok:
-		return http.StatusNotFound
-	case owner != pop.Name:
-		return http.StatusConflict
-	}
-	return 0
+	return http.StatusNotFound
 }
 
 // claimForPop takes id's Lease as origin for pop's leg (cluster mode; a

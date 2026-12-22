@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -36,6 +38,8 @@ type TelemetryOptions struct {
 	// ObsMaxAge drops a PoP observation not refreshed in this long
 	// (default 45 s: three of the PoP's 10 s reports, and some).
 	ObsMaxAge time.Duration
+	// Prom registers the refusal counter; nil registers nothing.
+	Prom prometheus.Registerer
 }
 
 // Telemetry is the home side of D1–D7 on one pod.
@@ -46,7 +50,7 @@ type Telemetry struct {
 	mu      sync.Mutex
 	buckets map[string]*tokenBucket
 	obs     map[string]map[string]*popObs // pop → raw ID → latest snapshot
-	refused map[string]uint64             // reason → count
+	refused *prometheus.CounterVec        // by reason
 }
 
 type popObs struct {
@@ -82,7 +86,7 @@ func (m *Manager) StartTelemetry(o TelemetryOptions) *Telemetry {
 		opts:    o,
 		buckets: map[string]*tokenBucket{},
 		obs:     map[string]map[string]*popObs{},
-		refused: map[string]uint64{},
+		refused: newRefusedCounter(o.Prom),
 	}
 	m.telemetry.Store(t)
 	m.OnLinkRecord(poplink.TTelemetryMint, func(pop string, rec any) {
@@ -100,6 +104,19 @@ func (m *Manager) StartTelemetry(o TelemetryOptions) *Telemetry {
 	return t
 }
 
+// newRefusedCounter is the pod's refused mint requests (D4), one series per
+// reason home answers with. No PoP label, as for the offer counters.
+func newRefusedCounter(reg prometheus.Registerer) *prometheus.CounterVec {
+	c := registerCollector(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "gawk_pop_telemetry_refused_total",
+		Help: "PoP telemetry token requests this pod refused, by reason (R77).",
+	}, []string{"reason"}))
+	for _, reason := range []string{poplink.TelemetryRefusedScope, poplink.TelemetryRefusedRate, poplink.TelemetryRefusedError} {
+		c.WithLabelValues(reason)
+	}
+	return c
+}
+
 // Telemetry is the pod's PoP telemetry, or nil while home collects none.
 func (m *Manager) Telemetry() *Telemetry { return m.telemetry.Load() }
 
@@ -114,9 +131,7 @@ func (t *Telemetry) config() *poplink.TelemetryConfig {
 // mint answers one TelemetryMint (D4).
 func (t *Telemetry) mint(pop string, r poplink.TelemetryMint) {
 	refuse := func(reason string) {
-		t.mu.Lock()
-		t.refused[reason]++
-		t.mu.Unlock()
+		t.refused.WithLabelValues(reason).Inc()
 		_ = t.m.SendToLink(pop, poplink.TelemetryRefused{ID: r.ID, Role: r.Role, Reason: reason})
 	}
 	l := t.m.local(pop)
@@ -212,17 +227,6 @@ func (t *Telemetry) observe(pop string, r *poplink.TelemetryObs) {
 	}
 	o.at = now
 	o.subscribers = append(o.subscribers, r.Subscribers...)
-}
-
-// Refused is how many mint requests were refused, by reason.
-func (t *Telemetry) Refused() map[string]uint64 {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	out := make(map[string]uint64, len(t.refused))
-	for k, v := range t.refused {
-		out[k] = v
-	}
-	return out
 }
 
 // PopsDoc is GET /internal/telemetry/pops's body: the linked PoPs' latest

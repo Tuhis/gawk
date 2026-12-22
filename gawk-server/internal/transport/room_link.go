@@ -520,15 +520,8 @@ const popVouchParam = "vouch"
 // still needs home's own token.
 func (s *Server) popVouch(pop string) func(id string) bool {
 	return func(id string) bool {
-		if coord := s.clusterCoord(); coord != nil {
-			o, _, _, ok := coord.Lookup(id)
-			return ok && o.Pop == pop
-		}
-		if h := s.popDemand(); h != nil {
-			owner, ok := h.ReservedFor(id)
-			return ok && owner == pop
-		}
-		return false
+		owner, known := s.popOwner(id)
+		return known && owner == pop
 	}
 }
 

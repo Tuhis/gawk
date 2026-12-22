@@ -47,7 +47,7 @@ func newLegCapServer(t *testing.T, loc PopHome) *Server {
 func TestLegSlotWaitsOutALinkFailover(t *testing.T) {
 	loc := &failoverLocator{visibleAt: time.Now().Add(300 * time.Millisecond)}
 	srv := newLegCapServer(t, loc)
-	slot, err := srv.acquireFleetPopLeg(context.Background(), testPop, "K7XQ2M", 20)
+	slot, err := srv.acquirePopLeg(context.Background(), testPop, "K7XQ2M", 20)
 	if err != nil {
 		t.Fatalf("acquire across a 300 ms failover: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestLegSlotWithNoLinkFailsClosedAfterTheWindow(t *testing.T) {
 	loc := &failoverLocator{visibleAt: time.Now().Add(time.Hour)}
 	srv := newLegCapServer(t, loc)
 	start := time.Now()
-	_, err := srv.acquireFleetPopLeg(context.Background(), testPop, "K7XQ2M", 20)
+	_, err := srv.acquirePopLeg(context.Background(), testPop, "K7XQ2M", 20)
 	if !errors.Is(err, errPopUnlinked) {
 		t.Fatalf("acquire with no link = %v, want errPopUnlinked", err)
 	}

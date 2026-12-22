@@ -17,6 +17,12 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/pops"
 )
 
+// LeaseStale is how long after its last renewal another pod still believes a
+// PoP's link (status.lease.renewedAt): six missed renewals. Rooms allow three,
+// but their lease decides who serves, and this one only whether to offer a
+// guest the relay, so it leaves more room for a slow API server.
+const LeaseStale = 6 * poplink.LeaseRenew
+
 // ErrNotHolder: SendToLink on a pod that does not hold the PoP's link.
 var ErrNotHolder = errors.New("popsrv: this pod does not hold the PoP's link")
 
@@ -195,7 +201,8 @@ func (m *Manager) HoldsLink(pop string) (gen int64, ok bool) {
 }
 
 // Linked lists the PoPs linked anywhere in the fleet: this pod's links from
-// memory, the others from status.link as the source last saw it.
+// memory, the others from status.link as the source last saw it, while their
+// lease is still renewed.
 func (m *Manager) Linked() []LinkedPop {
 	m.mu.Lock()
 	locals := make([]*link, 0, len(m.links))
@@ -215,7 +222,7 @@ func (m *Manager) Linked() []LinkedPop {
 	if m.opts.Source != nil {
 		for _, p := range m.opts.Source.List() {
 			if seen[p.Name] || p.Status.Link == nil || !p.Status.Link.Connected ||
-				p.Status.Lease == nil || p.Status.Lease.Holder == "" || p.Spec.Revoked {
+				!m.leaseLive(p.Status.Lease) || p.Spec.Revoked {
 				continue
 			}
 			lp := LinkedPop{
@@ -239,6 +246,12 @@ func (m *Manager) Linked() []LinkedPop {
 		return 0
 	})
 	return out
+}
+
+// leaseLive reports whether some pod held l within LeaseStale. A pod that
+// died never cleared status.link.connected; its lease only stopped moving.
+func (m *Manager) leaseLive(l *pops.Lease) bool {
+	return l != nil && l.Holder != "" && l.RenewedAt != nil && m.now().Sub(l.RenewedAt.Time) <= LeaseStale
 }
 
 func (m *Manager) local(name string) *link {

@@ -439,6 +439,80 @@ func TestWantWaitsForTheBroadcaster(t *testing.T) {
 	p.waitRow(t, id, func(_ BroadcastUplink, found bool) bool { return !found })
 }
 
+// A kept want is admitted when its broadcaster returns, not before
+// (docs/76 items 19 and 27): the budget may have gone to another broadcast
+// meanwhile. Then home is told once, as for any want over the budget, and the
+// want is dropped, so a later want is what opens the leg.
+func TestAReturningBroadcasterIsAdmittedAgain(t *testing.T) {
+	p := newUplinkPoP(t, poplink.Config{PopName: "p", Uplink: pops.Budget{MaxStreams: 1}})
+	a, apub := p.publish(t)
+	p.reserve(t, a, poplink.ReservedOK)
+	b, bpub := p.publish(t)
+	defer bpub.Close()
+	p.reserve(t, b, poplink.ReservedOK)
+	p.l.send(poplink.Want{ID: a})
+	p.nextLeg(t)
+	apub.Close()
+	// The leg's place in the budget is free, not only its session gone.
+	eventually(t, func() bool {
+		p.c.up.mu.Lock()
+		defer p.c.up.mu.Unlock()
+		return p.c.up.bcasts[a].wanted && p.c.up.bcasts[a].leg == nil
+	}, "the away broadcast's leg to close")
+	p.l.send(poplink.Want{ID: b})
+	legB := p.nextLeg(t)
+	p.waitRow(t, b, func(r BroadcastUplink, _ bool) bool { return r.Forwarded })
+
+	_, apub2, err := p.r.ResumePublish(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer apub2.Close()
+	if r := expect[*poplink.Refuse](t, p.l); r.ID != a || r.Reason != poplink.RefuseBudget {
+		t.Fatalf("returning broadcaster over the budget: %+v", r)
+	}
+	if row, _ := p.row(a); row.Wanted || !row.BudgetFull {
+		t.Fatalf("refused row %+v", row)
+	}
+	// Once: the next ticks neither repeat it nor dial.
+	none[*poplink.Refuse](t, p.l, 3*uplinkTick)
+	if n := len(p.f.dialsTo("/pop/publish/")); n != 2 {
+		t.Fatalf("%d leg dials, want 2", n)
+	}
+
+	legB.homeClose(wire.CloseCodePopNoDemand)
+	p.waitRow(t, a, func(r BroadcastUplink, _ bool) bool { return !r.BudgetFull })
+	p.l.send(poplink.Want{ID: a})
+	p.nextLeg(t)
+}
+
+// One tick that sees a broadcaster leave and another return gives the slot
+// over, whichever of the two it looks at first.
+func TestALeavingBroadcasterFreesTheBudgetInTheSameTick(t *testing.T) {
+	for range 8 { // the broadcasts are a map: try several orders
+		p := newUplinkPoP(t, poplink.Config{PopName: "p", Uplink: pops.Budget{MaxStreams: 1}})
+		a, apub := p.publish(t)
+		p.reserve(t, a, poplink.ReservedOK)
+		b, bpub := p.publish(t)
+		p.reserve(t, b, poplink.ReservedOK)
+		apub.Close()
+		p.l.send(poplink.Want{ID: a}) // kept: a is away
+		p.l.send(poplink.Want{ID: b})
+		p.nextLeg(t)
+		p.waitRow(t, a, func(r BroadcastUplink, _ bool) bool { return r.Wanted })
+
+		p.c.up.mu.Lock() // hold the tick off while both change
+		bpub.Close()
+		_, apub2, err := p.r.ResumePublish(a)
+		p.c.up.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.waitRow(t, a, func(r BroadcastUplink, _ bool) bool { return r.Forwarded })
+		apub2.Close()
+	}
+}
+
 // Home refusing a leg: 404/409 means the reservation is gone (reserve
 // again, drop the want); 451/401/403/426 drop the want; anything else is
 // retried.

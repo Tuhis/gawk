@@ -778,9 +778,15 @@ well as or better than datagrams on the downlink in every cell.
 19. **The leg is open exactly while the broadcast is wanted, live and
     admitted.** If the party broadcaster goes away, the PoP closes the leg,
     C enters the ordinary grace and outsiders see the "broadcaster away"
-    state. When the broadcaster returns, the PoP redials, the new leg
+    state. When the broadcaster returns, the PoP checks the budget again
+    (item 27) and redials, the new leg
     force-takes the Lease, and the docs/22 origin-move path re-homes the
-    edges. A leg that dies mid-stream is the same case.
+    edges. A leg that dies mid-stream is the same case, except that it
+    kept its place in the budget.
+
+    *Built:* if other broadcasts took the budget while the broadcaster was
+    away, the PoP sends `refuse{budget}` once and forgets the want. Home
+    asks again while viewers wait, and each want is answered as in item 27.
 
 20. **Release.** When C's hub for X has had no downstream (local viewers or
     edge sessions) for `-pop-uplink-linger` (default 30 s), C closes the leg
@@ -898,7 +904,8 @@ well as or better than datagrams on the downlink in every cell.
 
     When the link moves, a live leg takes its slot again at the new link
     home within 15 s, or ends with `4003` and re-dials into the cap. A
-    single-pod home counts locally.
+    single-pod home holds every link itself, so its count is the same one,
+    under the same rules.
 
     Verified by `internal/popsrv/downlink_cap_test.go`:
     - the 21st distinct broadcast is refused across three pods;
@@ -1229,7 +1236,9 @@ well as or better than datagrams on the downlink in every cell.
     offer is valid for one hour. Metrics: `gawk_pop_offers_total` and
     `gawk_pop_offer_defers_total`, with no PoP label, because a PoP's name
     is its default wall code; `/internal/admin/pops` rows carry
-    `offersSent`, counted per pod.
+    `offersSent`, counted per pod. A pod offers a PoP linked elsewhere only
+    while `status.lease.renewedAt` is at most 30 s old (six missed
+    renewals): a link-home pod that died leaves `status.link` connected.
 
 43. **The switch** (OD3), in every client:
     1. **Only on a fresh offer.** A remembered PoP never triggers a switch on

@@ -746,7 +746,8 @@ func TestLinkedFromStatus(t *testing.T) {
 		p := pops.FilePop{Name: name, UID: fileUID}.ToPop()
 		p.Spec.Revoked = revoked
 		p.Status.Link = &pops.Link{Connected: connected, PublicAddrs: []string{"198.51.100.4", "2001:db8::/64", "junk"}}
-		p.Status.Lease = &pops.Lease{Holder: holder}
+		now := metav1.Now()
+		p.Status.Lease = &pops.Lease{Holder: holder, RenewedAt: &now}
 		h.src.pops[name] = &p
 		h.src.mu.Unlock()
 	}

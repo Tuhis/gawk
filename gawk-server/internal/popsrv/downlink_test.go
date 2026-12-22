@@ -23,6 +23,7 @@ import (
 	"github.com/quic-go/webtransport-go"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
+	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/popclient"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/relaystate"
@@ -186,6 +187,11 @@ func rawLeg(t *testing.T, f *popsrvtest.HomeFleet, pod *popsrvtest.HomePod, pop 
 	return rawDial(t, f, pod, "/pop/subscribe/"+id+"?"+q.Encode(), h)
 }
 
+// legsServed is how many downlink legs a pod has accepted.
+func legsServed(pod *popsrvtest.HomePod) int {
+	return int(pod.Metrics.ConnectionCount("pop_subscribe", metrics.OutcomeAccepted))
+}
+
 // --- PP9 rows -----------------------------------------------------------
 
 // Ten party viewers of one home broadcast ride one leg (counted at home
@@ -210,10 +216,10 @@ func TestDownlinkTenPartyViewersShareOneLegAndCountInG(t *testing.T) {
 			t.Fatalf("viewer %d: keyframe %d, want the primed 0", i, got)
 		}
 	}
-	if got := f.Pods[1].Server.PopLegs(popName); got != 1 {
+	if got := legsServed(f.Pods[1]); got != 1 {
 		t.Fatalf("legs at home pod 1 = %d, want 1 for ten party viewers", got)
 	}
-	if got := f.Pods[0].Server.PopLegs(popName); got != 0 {
+	if got := legsServed(f.Pods[0]); got != 0 {
 		t.Fatalf("legs at home pod 0 = %d, want 0", got)
 	}
 	use := pop.Server.PopDownlinkUse()
@@ -257,7 +263,7 @@ func TestDownlinkLegCapRefusesThe21stBroadcast(t *testing.T) {
 	for _, id := range ids[:pops.DefaultMaxDownlinkStreams] {
 		partyViewer(t, f, pop, id)
 	}
-	if got := f.Pods[0].Server.PopLegs(popName); got != pops.DefaultMaxDownlinkStreams {
+	if got := f.Pods[0].Server.PopLegSlots(popName); got != pops.DefaultMaxDownlinkStreams {
 		t.Fatalf("legs = %d, want %d", got, pops.DefaultMaxDownlinkStreams)
 	}
 	refusedFull(t, f, "https://"+pop.Addr()+"/subscribe/"+ids[pops.DefaultMaxDownlinkStreams], "the 21st broadcast")
@@ -280,7 +286,7 @@ func TestDownlinkBudgetRefusesAtThePoP(t *testing.T) {
 	_, b := homeBroadcast(t, f, f.Pods[0])
 	partyViewer(t, f, pop, a)
 	refusedFull(t, f, "https://"+pop.Addr()+"/subscribe/"+b, "over the PoP's budget")
-	if got := f.Pods[0].Server.PopLegs(popName); got != 1 {
+	if got := f.Pods[0].Server.PopLegSlots(popName); got != 1 {
 		t.Fatalf("legs at home = %d, want 1", got)
 	}
 }
