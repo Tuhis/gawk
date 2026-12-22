@@ -1461,9 +1461,12 @@
     bottom: 55vh;
   }
 
+  /* The sheet leaves the stage less height than the header, the call bar
+     and a card need, so the card ran under both. It steps aside while the
+     sheet is open and returns when it closes; the room link stays in the
+     header's code pill and More options. */
   .center[data-panel='true'] {
-    right: 0;
-    bottom: 55vh;
+    display: none;
   }
 
   .panel {
