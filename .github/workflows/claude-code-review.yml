@@ -61,10 +61,10 @@ jobs:
 
       - name: Run Claude Code Review
         id: claude-review
-        # Pinned to main for Claude Code 2.1.280: the v1 tag still installs 2.1.278,
-        # which the API rejects for --model claude-opus-5-5 (400
-        # claude_code_version_too_old). Return to @v1 once a release ships 2.1.280+.
-        uses: anthropics/claude-code-action@6b6870e649b5ff408753befeaee5fc7989d4e6a9
+        # v1.0.298 installs Claude Code 2.1.345. It logs claude-opus-5-6 as an
+        # unrecognized model but runs it with the right (1M) context window; native
+        # support starts in 2.1.354.
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The action refuses runs started by a bot unless it is listed; pushes
@@ -81,7 +81,7 @@ jobs:
           # (gh pr comment), so every review since #331 ended silently. All of
           # these are gh reads except gh pr comment, which the plugin needs for
           # the summary; nothing here builds or runs PR code.
-          claude_args: '--model claude-opus-5-5 --allowedTools "Bash(gh issue view:*),Bash(gh search:*),Bash(gh issue list:*),Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr list:*),mcp__github_inline_comment__create_inline_comment"'
+          claude_args: '--model claude-opus-5-6 --allowedTools "Bash(gh issue view:*),Bash(gh search:*),Bash(gh issue list:*),Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr list:*),mcp__github_inline_comment__create_inline_comment"'
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
 
