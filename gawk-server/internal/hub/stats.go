@@ -153,36 +153,25 @@ type Stats struct {
 	// ViewersGlobal is the global viewer count this pod computes as origin
 	// (local viewers + Σ edge downstream reports); always 0 on edge hubs,
 	// which receive the number from upstream instead (docs/23).
-	ViewersGlobal             uint32 `json:"viewersGlobal"`
-	FramesRelayed             uint64 `json:"framesRelayed"`    // deltas (datagram, chunk 0) + keyframes (stream)
-	DatagramsRelayed          uint64 `json:"datagramsRelayed"` // delta datagrams fanned out (before per-sub drops)
-	DatagramsDropped          uint64 `json:"datagramsDropped"` // per-subscriber datagram drops: queue overflows + bandwidth-limit drops
-	BadDatagrams              uint64 `json:"badDatagrams"`     // unparseable/unknown datagrams dropped
-	BandwidthDroppedDatagrams uint64 `json:"bandwidthDroppedDatagrams"`
-	BandwidthDroppedBytes     uint64 `json:"bandwidthDroppedBytes"`
-	HasConfig                 bool   `json:"hasConfig"`        // cached keyframe embeds a decoder config
-	CachedKeyframeID          uint32 `json:"cachedKeyframeId"` // frameID of the cached keyframe (stream)
-	CachedKeyframeBytes       int    `json:"cachedKeyframeBytes"`
-	KeyframeStreamsIn         uint64 `json:"keyframeStreamsIn"`       // keyframes ingested from the publisher
-	KeyframeBytesIn           uint64 `json:"keyframeBytesIn"`         // total bytes of ingested keyframes
-	KeyframeStreamsSent       uint64 `json:"keyframeStreamsSent"`     // keyframe streams fully delivered to subscribers
-	KeyframeStreamsDropped    uint64 `json:"keyframeStreamsDropped"`  // sum of KeyframeDrops causes
-	KeyframeStreamsOversize   uint64 `json:"keyframeStreamsOversize"` // publisher streams rejected over MaxKeyframeBytes
-	GraceRemainingSeconds     int    `json:"graceRemainingSeconds"`   // 0 while publisher is active
+	ViewersGlobal uint32 `json:"viewersGlobal"`
+
+	// Everything counted for this broadcast, its live subscribers included.
+	Counters
+	KeyframeStreamsDropped uint64 `json:"keyframeStreamsDropped"` // sum of KeyframeDrops causes
+
+	HasConfig             bool   `json:"hasConfig"`        // cached keyframe embeds a decoder config
+	CachedKeyframeID      uint32 `json:"cachedKeyframeId"` // frameID of the cached keyframe (stream)
+	CachedKeyframeBytes   int    `json:"cachedKeyframeBytes"`
+	GraceRemainingSeconds int    `json:"graceRemainingSeconds"` // 0 while publisher is active
 	// PublisherStalled: connected, but no datagram for PublisherStallTimeout;
 	// StalledSeconds is how long it has been silent (0 unless stalled).
 	PublisherStalled bool `json:"publisherStalled"`
 	StalledSeconds   int  `json:"stalledSeconds"`
 
-	// Ingress = publisher→relay, egress = relay→subscribers (docs/13); the
-	// lost counters come from the ingress window (ingress.go).
-	KeyframeDrops        KeyframeDrops `json:"keyframeDrops"`
-	SendErrors           uint64        `json:"sendErrors"`           // datagram write failures to subscribers
-	IngressDatagramBytes uint64        `json:"ingressDatagramBytes"` // valid delta/config datagram bytes from the publisher
-	EgressDatagramBytes  uint64        `json:"egressDatagramBytes"`  // datagram bytes actually written to subscribers
-	EgressKeyframeBytes  uint64        `json:"egressKeyframeBytes"`  // keyframe stream bytes fully delivered
-	IngressFramesLost    uint64        `json:"ingressFramesLost"`    // frames the publisher sent that never arrived
-	IngressChunksLost    uint64        `json:"ingressChunksLost"`    // missing chunks of frames that did arrive
+	// The ingress window's losses (ingress.go) on the leg this hub's
+	// publisher is on.
+	IngressFramesLost uint64 `json:"ingressFramesLost"` // frames the publisher sent that never arrived
+	IngressChunksLost uint64 `json:"ingressChunksLost"` // missing chunks of frames that did arrive
 	// Leg-A loss in frames (docs/75 RU0): a frame that arrived with a chunk
 	// missing is as lost to a viewer as one that never came. Expected counts
 	// are the populations the losses are a share of, counted when the same
@@ -194,56 +183,19 @@ type Stats struct {
 	IngressChunksExpected uint64            `json:"ingressChunksExpected"` // chunks of the frames that arrived
 	SubscriberDetails     []SubscriberStats `json:"subscriberDetails"`
 
-	// Forward parity (docs/34): symbols forwarded vs. suppressed for this
-	// broadcast. Omitted when zero.
-	ParityDatagramsForwarded uint64 `json:"parityDatagramsForwarded,omitempty"`
-	ParitySuppressed         uint64 `json:"paritySuppressed,omitempty"`
-	// EgressParityBytes is parity's share of EgressDatagramBytes and, for
-	// carrier delivery (docs/75 D11), of EgressCarrierBytes — a SLICE of those
-	// totals, not a sibling; summing them would double-count.
-	EgressParityBytes uint64 `json:"egressParityBytes,omitempty"`
-
 	// Striped delivery. StripeLegs (also counted in Subscribers) are live leg
 	// sessions; StripedPrimaries are viewers whose primary is currently
 	// suppressed. Omitted when zero.
-	StripeLegs                int    `json:"stripeLegs,omitempty"`
-	StripedPrimaries          int    `json:"stripedPrimaries,omitempty"`
-	StripeSuppressedDatagrams uint64 `json:"stripeSuppressedDatagrams,omitempty"`
-	StripeTransitions         uint64 `json:"stripeTransitions,omitempty"`
-	// StripeLegsReaped counts leg sessions the relay ended as orphaned (owner
-	// closed, or lease expired). Non-zero says viewers are losing primaries
-	// without tearing their legs down.
-	StripeLegsReaped uint64 `json:"stripeLegsReaped,omitempty"`
+	StripeLegs       int `json:"stripeLegs,omitempty"`
+	StripedPrimaries int `json:"stripedPrimaries,omitempty"`
 
-	// Uplink carriers (R73, docs/75 D2/D8): publisher→relay reliable
-	// carriers. UplinkCarriers counts carriers accepted, UplinkRecords the
-	// records ingested from them, UplinkRecordsStale records dropped because
-	// a newer keyframe had already been ingested, UplinkCarriersRejected
-	// carriers refused over the per-publisher limit. Omitted when zero, so a
-	// relay with -uplink-carriers=false renders /statusz as before.
-	UplinkCarriers         uint64 `json:"uplinkCarriers,omitempty"`
-	UplinkRecords          uint64 `json:"uplinkRecords,omitempty"`
-	UplinkRecordsStale     uint64 `json:"uplinkRecordsStale,omitempty"`
-	UplinkCarriersRejected uint64 `json:"uplinkCarriersRejected,omitempty"`
-
-	// Reliable delivery (docs/24).
-	ReliableSubscribers   int    `json:"reliableSubscribers"`   // live local subscribers in reliable mode
-	CarrierStreams        uint64 `json:"carrierStreams"`        // carrier streams opened
-	CarrierRecords        uint64 `json:"carrierRecords"`        // records fully written to carriers
-	CarrierRecordsDropped uint64 `json:"carrierRecordsDropped"` // records dropped: dead carrier, open/write failure
-	// CarrierQueueOverflow counts deltas dropped at the queue because a
-	// reliable subscriber's drain fell behind — a slice of DatagramsDropped,
-	// not a separate budget.
-	CarrierQueueOverflow uint64 `json:"carrierQueueOverflow"`
-	EgressCarrierBytes   uint64 `json:"egressCarrierBytes"` // carrier bytes written (prologues + records)
+	ReliableSubscribers int `json:"reliableSubscribers"` // live local subscribers in reliable mode
 
 	// DVR. DVRRingBytes/DVRRingGops is what the window costs right now — the
-	// number to watch against -dvr-max-bytes. DVRResyncs counts viewers whose
-	// stall outlived the ring.
-	DVRSubscribers int    `json:"dvrSubscribers,omitempty"`
-	DVRRingBytes   int    `json:"dvrRingBytes,omitempty"`
-	DVRRingGops    int    `json:"dvrRingGops,omitempty"`
-	DVRResyncs     uint64 `json:"dvrResyncs,omitempty"`
+	// number to watch against -dvr-max-bytes.
+	DVRSubscribers int `json:"dvrSubscribers,omitempty"`
+	DVRRingBytes   int `json:"dvrRingBytes,omitempty"`
+	DVRRingGops    int `json:"dvrRingGops,omitempty"`
 
 	// Usage labels (docs/61), metrics-only: never on /statusz.
 	// Client is the publisher's self-description; Codec is the codec family
@@ -255,31 +207,18 @@ type Stats struct {
 
 // TotalStats aggregates stats across all active and past broadcasts.
 type TotalStats struct {
-	Broadcasts                int    `json:"broadcasts"`
-	Subscribers               int    `json:"subscribers"`
-	FramesRelayed             uint64 `json:"framesRelayed"`
-	DatagramsRelayed          uint64 `json:"datagramsRelayed"`
-	DatagramsDropped          uint64 `json:"datagramsDropped"`
-	BadDatagrams              uint64 `json:"badDatagrams"`
-	BandwidthDroppedDatagrams uint64 `json:"bandwidthDroppedDatagrams"`
-	BandwidthDroppedBytes     uint64 `json:"bandwidthDroppedBytes"`
-	KeyframeStreamsIn         uint64 `json:"keyframeStreamsIn"`
-	KeyframeBytesIn           uint64 `json:"keyframeBytesIn"`
-	KeyframeStreamsSent       uint64 `json:"keyframeStreamsSent"`
-	KeyframeStreamsDropped    uint64 `json:"keyframeStreamsDropped"`
-	KeyframeStreamsOversize   uint64 `json:"keyframeStreamsOversize"`
+	Broadcasts  int `json:"broadcasts"`
+	Subscribers int `json:"subscribers"`
 
-	// See the Stats field comments.
-	KeyframeDrops         KeyframeDrops `json:"keyframeDrops"`
-	SendErrors            uint64        `json:"sendErrors"`
-	IngressDatagramBytes  uint64        `json:"ingressDatagramBytes"`
-	EgressDatagramBytes   uint64        `json:"egressDatagramBytes"`
-	EgressKeyframeBytes   uint64        `json:"egressKeyframeBytes"`
-	IngressFramesLost     uint64        `json:"ingressFramesLost"`
-	IngressChunksLost     uint64        `json:"ingressChunksLost"`
-	IngressFramesDamaged  uint64        `json:"ingressFramesDamaged"`
-	IngressFramesExpected uint64        `json:"ingressFramesExpected"`
-	IngressChunksExpected uint64        `json:"ingressChunksExpected"`
+	Counters
+	KeyframeStreamsDropped uint64 `json:"keyframeStreamsDropped"`
+
+	// The broadcaster leg's ingress loss — see the Stats field comments.
+	IngressFramesLost     uint64 `json:"ingressFramesLost"`
+	IngressChunksLost     uint64 `json:"ingressChunksLost"`
+	IngressFramesDamaged  uint64 `json:"ingressFramesDamaged"`
+	IngressFramesExpected uint64 `json:"ingressFramesExpected"`
+	IngressChunksExpected uint64 `json:"ingressChunksExpected"`
 
 	// The edge-leg (origin→edge) loss windows, from EDGE hubs only — never
 	// mixed with the broadcaster-leg numbers above: the two legs have
@@ -299,31 +238,10 @@ type TotalStats struct {
 	PopLegIngressFramesExpected uint64 `json:"popLegIngressFramesExpected"`
 	PopLegIngressChunksExpected uint64 `json:"popLegIngressChunksExpected"`
 
-	// Reliable delivery — see the Stats field comments.
-	ReliableSubscribers   int    `json:"reliableSubscribers"`
-	CarrierStreams        uint64 `json:"carrierStreams"`
-	CarrierRecords        uint64 `json:"carrierRecords"`
-	CarrierRecordsDropped uint64 `json:"carrierRecordsDropped"`
-	CarrierQueueOverflow  uint64 `json:"carrierQueueOverflow"`
-	EgressCarrierBytes    uint64 `json:"egressCarrierBytes"`
-	// Fleet-wide parity forwarding, omitted when zero. EgressParityBytes is a
-	// SLICE of EgressDatagramBytes + EgressCarrierBytes (see Stats).
-	ParityDatagramsForwarded uint64 `json:"parityDatagramsForwarded,omitempty"`
-	ParitySuppressed         uint64 `json:"paritySuppressed,omitempty"`
-	EgressParityBytes        uint64 `json:"egressParityBytes,omitempty"`
-	// Fleet-wide stripe accounting. Omitted when zero.
-	StripeLegs                int    `json:"stripeLegs,omitempty"`
-	StripedPrimaries          int    `json:"stripedPrimaries,omitempty"`
-	StripeSuppressedDatagrams uint64 `json:"stripeSuppressedDatagrams,omitempty"`
-	StripeTransitions         uint64 `json:"stripeTransitions,omitempty"`
-	StripeLegsReaped          uint64 `json:"stripeLegsReaped,omitempty"`
-	// Uplink carriers — see the Stats field comments. Omitted when zero.
-	UplinkCarriers         uint64 `json:"uplinkCarriers,omitempty"`
-	UplinkRecords          uint64 `json:"uplinkRecords,omitempty"`
-	UplinkRecordsStale     uint64 `json:"uplinkRecordsStale,omitempty"`
-	UplinkCarriersRejected uint64 `json:"uplinkCarriersRejected,omitempty"`
-	// DVR — see the Stats field comment. Omitted when zero.
-	DVRResyncs uint64 `json:"dvrResyncs,omitempty"`
+	ReliableSubscribers int `json:"reliableSubscribers"`
+	// Fleet-wide stripe sessions. Omitted when zero.
+	StripeLegs       int `json:"stripeLegs,omitempty"`
+	StripedPrimaries int `json:"stripedPrimaries,omitempty"`
 }
 
 // RegistryStats is the full response structure of GET /statusz.
@@ -376,7 +294,7 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 
 		// Per-subscriber counters are folded into the hub only when the
 		// subscriber closes; sum the live ones here for a current view.
-		sum := b.hubCounters
+		sum := b.Counters
 		reliableSubs := 0
 		dvrSubs := 0
 		details := make([]SubscriberStats, 0, len(b.subs))
@@ -421,21 +339,21 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 				Key:                   s.statsKey,
 				SessionID:             s.sessionID,
 				QueueDepth:            len(s.queue),
-				Dropped:               sc.datagramsDropped,
-				SendErrors:            sc.sendErrors,
-				KeyframesSent:         sc.keyframeStreamsSent,
-				KeyframesDropped:      sc.keyframeDrops.Total(),
+				Dropped:               sc.DatagramsDropped,
+				SendErrors:            sc.SendErrors,
+				KeyframesSent:         sc.KeyframeStreamsSent,
+				KeyframesDropped:      sc.KeyframeDrops.Total(),
 				Internal:              s.internal,
 				Reliable:              s.reliable,
-				CarrierStreams:        sc.carrierStreams,
-				CarrierRecords:        sc.carrierRecords,
-				CarrierRecordsDropped: sc.carrierRecordsDropped,
-				CarrierQueueOverflow:  sc.carrierQueueOverflow,
+				CarrierStreams:        sc.CarrierStreams,
+				CarrierRecords:        sc.CarrierRecords,
+				CarrierRecordsDropped: sc.CarrierRecordsDropped,
+				CarrierQueueOverflow:  sc.CarrierQueueOverflow,
 				DVR:                   s.dvr != nil,
 				DVRBufferMs:           s.dvrBufferMs,
 				DVRLagMs:              s.dvrLagMs.Load(),
 				DVRGopSeq:             s.dvrGopSeq.Load(),
-				DVRResyncs:            sc.dvrResyncs,
+				DVRResyncs:            sc.DVRResyncs,
 				UndeliverableNotices:  s.undeliverableNotices.Load(),
 				ParityK:               s.parityK,
 				ParityRequested:       s.parityRequested,
@@ -447,7 +365,7 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 				StripeDraining:        s.StripeDraining(),
 			})
 		}
-		sum.addTo(&totals)
+		totals.Counters.add(&sum)
 		totals.ReliableSubscribers += reliableSubs
 		totals.StripeLegs += stripeLegs
 		totals.StripedPrimaries += stripedPrimaries
@@ -478,43 +396,44 @@ func (r *Registry) statsWith(key func(id string) string, ownerKeys bool) Registr
 		}
 		obf := key(id)
 		st := Stats{
-			PublisherActive:       b.publisherActive,
-			PublisherSessionID:    b.publisherSessionID,
-			PublisherKind:         b.publisherKind,
-			Kind:                  cameraKind(b),
-			IngestCapDroppedBytes: b.ingestCapDroppedBytes,
-			Role:                  role,
-			Subscribers:           b.externalSubsLocked(),
-			ViewersGlobal:         viewersGlobal,
-			ReliableSubscribers:   reliableSubs,
-			StripeLegs:            stripeLegs,
-			StripedPrimaries:      stripedPrimaries,
-			DVRSubscribers:        dvrSubs,
-			DVRRingBytes:          ringBytes,
-			DVRRingGops:           ringGops,
-			EdgeSessions:          edgeSessions,
-			HasConfig:             b.cachedKeyframeHasConfig,
-			Client:                b.client,
-			Codec:                 b.codec,
-			CodedHeight:           b.codedHeight,
-			CachedKeyframeID:      b.cachedKeyframeID,
-			CachedKeyframeBytes:   len(b.cachedKeyframe),
-			GraceRemainingSeconds: graceRemaining,
-			PublisherStalled:      stalled,
-			StalledSeconds:        stalledFor,
-			IngressFramesLost:     b.ingressLoss.framesLost,
-			IngressChunksLost:     b.ingressLoss.chunksLost,
-			IngressFramesDamaged:  b.ingressLoss.framesDamaged,
-			IngressFramesExpected: b.ingressLoss.framesExpected,
-			IngressChunksExpected: b.ingressLoss.chunksExpected,
-			SubscriberDetails:     details,
+			Counters:               sum,
+			KeyframeStreamsDropped: sum.KeyframeDrops.Total(),
+			PublisherActive:        b.publisherActive,
+			PublisherSessionID:     b.publisherSessionID,
+			PublisherKind:          b.publisherKind,
+			Kind:                   cameraKind(b),
+			IngestCapDroppedBytes:  b.ingestCapDroppedBytes,
+			Role:                   role,
+			Subscribers:            b.externalSubsLocked(),
+			ViewersGlobal:          viewersGlobal,
+			ReliableSubscribers:    reliableSubs,
+			StripeLegs:             stripeLegs,
+			StripedPrimaries:       stripedPrimaries,
+			DVRSubscribers:         dvrSubs,
+			DVRRingBytes:           ringBytes,
+			DVRRingGops:            ringGops,
+			EdgeSessions:           edgeSessions,
+			HasConfig:              b.cachedKeyframeHasConfig,
+			Client:                 b.client,
+			Codec:                  b.codec,
+			CodedHeight:            b.codedHeight,
+			CachedKeyframeID:       b.cachedKeyframeID,
+			CachedKeyframeBytes:    len(b.cachedKeyframe),
+			GraceRemainingSeconds:  graceRemaining,
+			PublisherStalled:       stalled,
+			StalledSeconds:         stalledFor,
+			IngressFramesLost:      b.ingressLoss.framesLost,
+			IngressChunksLost:      b.ingressLoss.chunksLost,
+			IngressFramesDamaged:   b.ingressLoss.framesDamaged,
+			IngressFramesExpected:  b.ingressLoss.framesExpected,
+			IngressChunksExpected:  b.ingressLoss.chunksExpected,
+			SubscriberDetails:      details,
 		}
-		sum.setOn(&st)
 		broadcasts[obf] = st
 	}
 
 	// Add the counters folded from expired broadcasts / closed subscribers.
-	r.folded.addTo(&totals)
+	totals.Counters.add(&r.folded)
 	totals.addIngress(legBroadcaster, r.totalIngress)
 	totals.addIngress(legEdge, r.totalEdgeIngress)
 	totals.addIngress(legPop, r.totalPopLegIngress)

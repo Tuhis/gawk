@@ -194,7 +194,7 @@ func (p *Publisher) relayViewerCount(dgram []byte) {
 	if p.closed || !b.edge {
 		return
 	}
-	b.ingressDatagramBytes += uint64(len(dgram))
+	b.IngressDatagramBytes += uint64(len(dgram))
 	b.cacheAndFanViewerCountLocked(dgram)
 }
 
@@ -211,7 +211,7 @@ func (p *Publisher) relayClockMapping(dgram []byte) {
 		return
 	}
 	b.cachedClockMapping = msg
-	b.ingressDatagramBytes += uint64(len(msg))
+	b.IngressDatagramBytes += uint64(len(msg))
 	b.fanOutLocked(msg)
 }
 
@@ -229,7 +229,7 @@ func (p *Publisher) relayAudioConfig(dgram []byte) {
 		return
 	}
 	b.cachedAudioConfig = msg
-	b.ingressDatagramBytes += uint64(len(msg))
+	b.IngressDatagramBytes += uint64(len(msg))
 	b.fanOutLocked(msg)
 }
 
@@ -312,9 +312,9 @@ func (p *Publisher) onKeyframe(msg []byte, hdr wire.StreamFrameHeader) {
 	b.cachedKeyframeHasConfig = hdr.ConfigLen > 0
 	b.keyframeSeq++
 	seq := b.keyframeSeq
-	b.keyframeStreamsIn++
-	b.keyframeBytesIn += uint64(len(msg))
-	b.framesRelayed++
+	b.KeyframeStreamsIn++
+	b.KeyframeBytesIn += uint64(len(msg))
+	b.FramesRelayed++
 	b.ingressLoss.add(b.ingress.observeFrame(hdr.FrameID))
 	subs := make([]*Subscriber, 0, len(b.subs))
 	for s := range b.subs {
@@ -419,14 +419,14 @@ func (b *broadcastHub) countBad() {
 	r := b.registry
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	b.sinkLocked().badDatagrams++
+	b.sinkLocked().BadDatagrams++
 }
 
 func (b *broadcastHub) countKeyframeOversize() {
 	r := b.registry
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	b.sinkLocked().keyframeStreamsOversize++
+	b.sinkLocked().KeyframeStreamsOversize++
 }
 
 // relayDatagram forwards a datagram verbatim to all subscribers (no caching).
@@ -438,7 +438,7 @@ func (p *Publisher) relayDatagram(dgram []byte) {
 	if p.closed {
 		return
 	}
-	b.ingressDatagramBytes += uint64(len(dgram))
+	b.IngressDatagramBytes += uint64(len(dgram))
 	b.fanOutLocked(dgram)
 }
 
@@ -451,9 +451,9 @@ func (p *Publisher) relayVideoChunk(hdr wire.VideoChunkHeader, dgram []byte) {
 		return
 	}
 	if hdr.ChunkIndex == 0 {
-		b.framesRelayed++
+		b.FramesRelayed++
 	}
-	b.ingressDatagramBytes += uint64(len(dgram))
+	b.IngressDatagramBytes += uint64(len(dgram))
 	b.ingressLoss.add(b.ingress.observeChunk(hdr.FrameID, int(hdr.ChunkIndex), int(hdr.ChunkCount)))
 	b.fanOutLocked(dgram)
 }

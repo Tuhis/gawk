@@ -333,7 +333,7 @@ func (s *Subscriber) orphanedLegsLocked() []*Subscriber {
 		}
 	}
 	if len(legs) > 0 {
-		b.stripeLegsReaped += uint64(len(legs))
+		b.StripeLegsReaped += uint64(len(legs))
 	}
 	return legs
 }
@@ -361,7 +361,7 @@ func (b *broadcastHub) countStripeLegsReaped(n uint64) {
 	r := b.registry
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	b.sinkLocked().stripeLegsReaped += n
+	b.sinkLocked().StripeLegsReaped += n
 }
 
 // stripeStatN is the /statusz stripe width of a subscriber row: a leg's

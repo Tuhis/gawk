@@ -62,8 +62,8 @@ func (b *broadcastHub) countBandwidthDrop(n int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := b.sinkLocked()
-	c.bandwidthDroppedDatagrams++
-	c.bandwidthDroppedBytes += uint64(n)
+	c.BandwidthDroppedDatagrams++
+	c.BandwidthDroppedBytes += uint64(n)
 }
 
 // countBandwidthDropBytes records the bytes of a bandwidth-limited *keyframe*
@@ -74,5 +74,5 @@ func (b *broadcastHub) countBandwidthDropBytes(n int) {
 	r := b.registry
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	b.sinkLocked().bandwidthDroppedBytes += uint64(n)
+	b.sinkLocked().BandwidthDroppedBytes += uint64(n)
 }

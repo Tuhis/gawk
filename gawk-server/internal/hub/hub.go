@@ -180,7 +180,7 @@ type Registry struct {
 	// folded holds the counters of everything whose owner is gone: expired
 	// broadcasts, and subscribers that closed after their hub did
 	// (counters.go). The three ingress tallies are folded per leg.
-	folded             hubCounters
+	folded             Counters
 	totalIngress       ingressTally
 	totalEdgeIngress   ingressTally
 	totalPopLegIngress ingressTally
@@ -298,7 +298,7 @@ type broadcastHub struct {
 
 	// This broadcast's counters: its own traffic, plus what its closed
 	// subscribers folded in; live subscribers are summed per snapshot.
-	hubCounters
+	Counters
 	// Ingress-loss window: cumulative counters live here — not on the
 	// window — so a publisher-restart window reset can't lose them.
 	ingress     ingressWindow
@@ -502,7 +502,7 @@ func (r *Registry) IngressBytes(id string) (n uint64, ok bool) {
 	if !ok {
 		return 0, false
 	}
-	return b.ingressDatagramBytes + b.keyframeBytesIn, true
+	return b.IngressDatagramBytes + b.KeyframeBytesIn, true
 }
 
 // newHubLocked creates and registers an empty hub. Caller holds r.mu.
@@ -523,7 +523,7 @@ func (r *Registry) newHubLocked(id string) *broadcastHub {
 func (r *Registry) UplinkCarriersEnabled() bool { return r.opts.UplinkCarriers }
 
 func (b *broadcastHub) fanOutLocked(dgram []byte) {
-	b.datagramsRelayed++
+	b.DatagramsRelayed++
 	// The DVR ring is fed ONCE per broadcast, not per subscriber (docs/26).
 	// Only media is retained: control traffic is live-edge by nature and goes
 	// straight out through the sideband, so a DVR subscriber's keepalive is
@@ -572,15 +572,15 @@ func (b *broadcastHub) fanOutLocked(dgram []byte) {
 					classify()
 					if stripeIsDelta && !s.wantsDeltaLocked(stripeOrd, stripeNow) {
 						if !s.stripeLeg {
-							b.stripeSuppressedDatagrams++
+							b.StripeSuppressedDatagrams++
 						}
 						continue
 					}
 				}
 				s.enqueueLocked(dgram)
-				b.parityDatagramsForwarded++
+				b.ParityDatagramsForwarded++
 			} else {
-				b.paritySuppressed++
+				b.ParitySuppressed++
 			}
 		}
 		return
@@ -600,7 +600,7 @@ func (b *broadcastHub) fanOutLocked(dgram []byte) {
 			}
 			if stripeIsDelta && !s.wantsDeltaLocked(stripeOrd, stripeNow) {
 				if !s.stripeLeg {
-					b.stripeSuppressedDatagrams++
+					b.StripeSuppressedDatagrams++
 				}
 				continue
 			}
