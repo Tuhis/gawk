@@ -99,7 +99,7 @@ changes the policy in the same PR (§9).
 | **Diagnostics** | See §3.3. | | |
 | **Resume token, room tokens, publish secret** | A resume token is an HMAC of the broadcast ID. The relay recomputes it to check it and **stores none**. The static Room CR keeps only an 8-byte fingerprint of a room creator token. The publish secret is relay config; a permanent room's attach secret sits in a Kubernetes Secret (`gawk-admin/internal/kube/rooms.go`). Both are set by the operator. | `internal/transport/resume.go`; `crd-room.yaml` | as code |
 | **OBS (WHIP)** | The gateway hashes the stream key and logs a 4-byte prefix of the hash. It keeps in-memory status records with no IP for 10 min. It reads the client IP for rate limiting and forwards it to the relay, which logs it as above. | `gawk-whip-gateway/internal/streamkey`, `internal/status`, `internal/clientip` | gateway on |
-| **Local relay offer** | The relay compares the client's public IP with linked party relays' (IPv4 exact, IPv6 /64) to offer a relay on the same network. Nothing is stored. Anyone behind the venue's public IP receives the party relay's LAN address and name. Apps **switch to it automatically** (docs/76 OD3); its host then sees the client's IP and stream and, for a room, forwards the join query and room records home, which carry the nickname and any room key (docs/76 item 36, `internal/poplink/records.go` `RawQuery`). Publish secrets are not sent to it. | docs/76 §6, OD3 | as code |
+| **Local relay offer** | The relay compares the client's public IP with linked party relays' (IPv4 exact, IPv6 /64) to offer a relay on the same network. Nothing is stored. Anyone behind the venue's public IP receives the party relay's LAN address and name. The web, desktop and iOS apps **switch to it automatically** (docs/76 OD3); Android doesn't follow offers (`followOffers = false`). The host's relay then carries the client's IP and the streams it sends and watches; for a room it forwards the join query and room records home, which carry the nickname and any room key (docs/76 item 36, `internal/poplink/records.go` `RawQuery`). A stream goes home only while someone outside the event watches it (docs/76 OD4); the party relay reports each live broadcaster's LAN address home (`popclient/stats.go`, docs/76 item 30); a broadcast joins the party wall unless hidden (OD11, item 34). Whether every client keeps its publish secret off a party relay is PY1's check, not a stated fact. | docs/76 §6, OD3 | as code |
 | **Telemetry "Ask"** | The operator's question box sends a model only the schema and the question, never a row. | `gawk-telemetry/internal/ask/ask.go` | on; no personal data leaves |
 
 ### 3.2 On the device
@@ -241,14 +241,14 @@ and stores nothing. At an event whose host runs such a local relay, the
 apps may switch to it by themselves (see section 10).
 
 **4. Bans and reports.** To stop abuse, the Operator may ban a broadcast or the IP
-address (or address range) a broadcast came from. *[With R100's RB4:]*
+address (or address range) a broadcast came from. *[with R100's RB4/RB8:]*
 the Operator may also ban the IP address of a person in a room who has no
 broadcast, such as someone only in voice. A ban record keeps that
 address, the reason, who made the ban and when. **Ban records, including
 the address, are kept indefinitely, also after the ban ends**, as the
 record of the decision.
 
-*[Lands with R100's RB4 and RB8; until then PY1 ships without it.]* If you
+*[with R100's RB4/RB8:]* If you
 report a stream or a person, the Operator keeps your report: what you
 chose, any note you wrote, your nickname if you were in a room, and a
 scrambled form of your IP address that lets the Operator see whether
@@ -300,8 +300,8 @@ summary of each session is kept, with the same random session ID and
 scrambled codes, and still no ID of you or your device.
 
 **7. What stays on your device.** The apps store your settings, your
-server list, your nickname and your recent rooms on your device, and,
-*[with R100's RB5:]* the streams and people you blocked (never
+server list, your nickname and your recent rooms on your device
+*[with R100's RB5:]*, and the streams and people you blocked (never
 sent anywhere). They
 also store the credentials that let you resume a broadcast or reopen
 your room after a restart: per-server publish secrets, resume tokens and
@@ -349,9 +349,13 @@ is run by its own operator**, who receives the data described here and
 handles it under their own policy. Where that server names its policy,
 the apps link to it. **At an event with its own local relay, the apps
 may switch to it by themselves**, without your adding it. Its host then
-receives your IP address and your stream and, in a room, your nickname
-and the room's code or key, and relays them to the Operator. This
-policy covers only servers run by the Operator.
+receives your IP address, the streams you send and watch and, in a
+room, your nickname and the room's code or key. It passes room details to
+the Operator, and your stream while someone outside the event watches
+it. It also tells the Operator your device's address on the local
+network while you broadcast. If the event has a party wall, your
+broadcast is listed there unless you hide it. This policy covers only
+servers run by the Operator.
 
 **11. Who receives data.** The Operator runs the Service on its own
 equipment. No hosting provider, content-delivery network or analytics
@@ -545,6 +549,7 @@ Each chunk lands test-first (`CODE-REVIEW.md`).
 |---|---|
 | `#/privacy` parses and renders `BundledPrivacy` in the terms chrome, with the four placeholders filled | `routing.test.ts`; component test |
 | `privacyUrl` override renders sanitized; 404, error or timeout falls back to bundled; never blank; no fetch at boot | `PrivacyPage` test with mocked fetch (ok / 404 / reject); boot test asserts no `/privacy.html` request |
+| No client sends a publish secret to a party relay it was switched to, on any route (broadcast, room, call); the policy's section 7 rests on it | a test per client; PY1 does not ship until it passes |
 | Every R100-gated piece ships only with its chunk, each marked *[with …]* before the words it gates: the reports paragraph and the participant-ban sentence (section 4, RB4/RB8), the reports legal basis (section 12, RB4) and the blocked-list clause (section 7, RB5). PY1 before them omits all four | content review; a `BundledPrivacy` test keyed to R100's report notice support |
 | `logRetention` unset reads "for as long as the Operator's logging system keeps them" | component test |
 | Links: landing footer, broadcaster Settings, viewer "⋮" menu (new tab, as terms), and the call lobby's and start card's diagnostics box | component tests per surface |
