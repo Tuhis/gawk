@@ -453,7 +453,8 @@ func TestAReturningBroadcasterIsAdmittedAgain(t *testing.T) {
 	p.l.send(poplink.Want{ID: a})
 	p.nextLeg(t)
 	apub.Close()
-	// The leg's place in the budget is free, not only its session gone.
+	// Wait for the budget slot itself: the row also reads "not forwarded"
+	// before the leg's session has started.
 	eventually(t, func() bool {
 		p.c.up.mu.Lock()
 		defer p.c.up.mu.Unlock()
