@@ -92,6 +92,9 @@ func fromConsole(console string) (target, error) {
 		return target{}, fmt.Errorf("console: %w", err)
 	}
 	defer r.Body.Close()
+	if r.StatusCode == http.StatusOK {
+		return target{}, fmt.Errorf("console /api/state: %s", r.Status)
+	}
 	var st struct {
 		Join struct {
 			URL string `json:"url"`
@@ -106,6 +109,16 @@ func fromConsole(console string) (target, error) {
 	t, err := parseJoin(st.Join.URL)
 	t.Source = "console " + console
 	return t, err
+}
+
+// appendLine adds one line to the file at path, creating it if needed.
+func appendLine(path string, line []byte) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(line, '\n'))
+	return errors.Join(err, f.Close())
 }
 
 func selfSigned() (tls.Certificate, error) {
@@ -223,9 +236,8 @@ func main() {
 		mu.Lock()
 		defer mu.Unlock()
 		if *out != "" {
-			if f, err := os.OpenFile(*out, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-				f.Write(append(body, '\n'))
-				f.Close()
+			if err := appendLine(*out, body); err != nil {
+				log.Printf("result not saved: %v", err)
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
