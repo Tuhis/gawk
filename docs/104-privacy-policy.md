@@ -284,8 +284,9 @@ Whether they are sent depends on the app:
   its measurements itself.
 
 The measurements are kept in full for **30 days**. After that, only a
-summary of each session is kept, with the same scrambled code and no
-other identifier.
+summary of each session is kept, with the same random session ID and
+scrambled codes, and still nothing that follows you from one session to
+the next.
 
 **7. What stays on your device.** The apps store your settings, your
 server list, your nickname and your recent rooms on your device, and,
@@ -298,8 +299,18 @@ are in a file encrypted with a key from the Android Keystore, excluded
 from backups. On Windows they are encrypted for your user account. On
 macOS and Linux they are in a settings file only your user account can
 read. In a browser they are in the site's local storage. The Service does
-not receive or keep a copy of these settings. Removing the app, or
-clearing the site's data, deletes them.
+not receive or keep a copy of these settings. To delete them:
+
+- **Browser**: clear the site's data.
+- **Android**: uninstall the app, or clear its storage.
+- **iOS**: deleting the app removes its settings, but iOS may keep the
+  credentials in the Keychain after the app is deleted, and they come
+  back if you install it again. Deleting a server in Settings removes
+  its publish secret, but not the resume token or room keys stored for
+  it.
+- **Desktop**: removing the app leaves its settings file in place. Delete
+  the `gawk` folder in `%APPDATA%` on Windows, in
+  `~/Library/Application Support` on macOS, or in `~/.config` on Linux.
 
 **8. Permissions.** The apps ask for a permission only when you use what
 needs it: screen capture when you broadcast, the microphone for room
@@ -350,9 +361,9 @@ withdraw consent at any time, without affecting earlier processing.
 Write to **{{operatorContact}}**. Because there are no accounts, please
 include what identifies your data: for example your IP address and the
 time you used the Service, a broadcast or room code, or your nickname
-and the room. The Operator answers within one month. Diagnostics carry
-nothing that identifies you, so the Operator may be unable to find yours
-(GDPR Art. 11). You also have the right to complain to a data-protection
+and the room. The Operator answers within one month. Diagnostics are not
+linked to you; to find yours, the Operator needs the broadcast or room
+code they were sent for. You also have the right to complain to a data-protection
 authority, in particular where you live or work. In Finland that is the
 Data Protection Ombudsman (tietosuoja.fi).
 
@@ -477,8 +488,10 @@ this table.
 
 `BundledTerms.tsx` §7 becomes:
 
-- the recording paragraph, unchanged in substance: present operation, not
-  a warranty (docs/29 D3); camera pictures not kept;
+- the recording paragraph: present operation, not a warranty (docs/29
+  D3); camera pictures not kept. Its parenthetical that IP addresses "may
+  appear transiently in operational logs" goes: the policy states log and
+  ban retention, and "transiently" contradicts 30 days and indefinite bans;
 - one sentence: "How the Service handles personal data — what it keeps,
   for how long, and your rights — is described in the **Privacy Policy**",
   linking `#/privacy`.
@@ -511,7 +524,7 @@ Each chunk lands test-first (`CODE-REVIEW.md`).
 
 | Goal | Verified by |
 |---|---|
-| §7 is the recording paragraph plus the policy link; the diagnostics and updater paragraphs are gone | content review; `BundledTerms` test asserts the `#/privacy` link and no "14 days" |
+| §7 is the recording paragraph plus the policy link; the diagnostics and updater paragraphs are gone | content review; `BundledTerms` test asserts the `#/privacy` link, no "14 days" and no "transiently" |
 | `BUNDLED_TERMS_VERSION` bumped; an earlier acceptance re-prompts | existing `acceptance.test.ts` with the new version |
 | docs/29 §11 gains the row | doc review |
 
@@ -600,6 +613,15 @@ new stats field reaches storage without the server noticing.
 - **Desktop secrets in plain text on macOS and Linux** (§3.2) are stated
   as fact, not fixed here. Moving them to the Keychain or Secret Service
   is a separate desktop change.
+- **The web call box still says "Send anonymous diagnostics"**
+  (`lobbyCopy.ts`, `DIAGNOSTICS_LABEL`). OD11 kept the label, while the
+  policy avoids the word, because the records are pseudonymous. Renaming
+  it to "Send diagnostics", as iOS and Android say, is a one-line copy
+  change for the owner to decide; the policy quotes whatever the label is.
+- **No in-app "forget everything"**. iOS Keychain items and the desktop
+  settings file outlive removing the app (policy section 7). An in-app
+  action that clears every credential would make deletion one step on
+  every client.
 - **R100's reports and blocks** are stated now (§3.1 row, policy
   section 4, section 7) and ship in the policy with RB4, RB5 and RB8.
   If R100's design changes before it is built, §9's rule applies to it.
