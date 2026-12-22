@@ -31,10 +31,25 @@ import {
 import type { RoomVisibility } from './roomPrefs';
 import type { ObsStatus } from './useRoomShareActions';
 
-// One card in the middle of the stage, clear of the panel.
-function RoomCard({ sideOpen, title, body, actions }: { sideOpen: boolean; title: string; body: string; actions?: ReactNode }) {
+// One card in the middle of the stage, clear of the panel. `idle`: a quiet
+// stage's card (nobody streaming, invite people), which steps aside for a
+// phone's bottom sheet (room.module.css); a card that ends the room or
+// offers the way out never does.
+function RoomCard({
+  sideOpen,
+  title,
+  body,
+  actions,
+  idle = false,
+}: {
+  sideOpen: boolean;
+  title: string;
+  body: string;
+  actions?: ReactNode;
+  idle?: boolean;
+}) {
   return (
-    <div className={styles.center} data-panel={sideOpen ? 'true' : 'false'}>
+    <div className={styles.center} data-panel={sideOpen ? 'true' : 'false'} data-idle={idle ? 'true' : undefined}>
       <GlassPanel className={styles.card}>
         <h2 className={styles.cardTitle}>{title}</h2>
         <p className={styles.cardText}>{body}</p>
@@ -64,7 +79,7 @@ function InviteCard({
   inviteAskLine: string | null;
 }) {
   return (
-    <div className={styles.center} data-panel={sideOpen ? 'true' : 'false'}>
+    <div className={styles.center} data-panel={sideOpen ? 'true' : 'false'} data-idle="true">
       <GlassPanel className={styles.card} data-testid="invite-card">
         <h2 className={styles.cardTitle}>{INVITE_CARD.title}</h2>
         <p className={styles.inviteLink} data-testid="invite-link">
@@ -198,8 +213,8 @@ export function RoomCards({
   // started and then failed is a room like any other.
   const failureCard = (kind: RoomFailureKind) =>
     target.kind === 'call' && !everJoined ? callErrorCard(kind, target.publishSecret !== undefined) : errorCard(kind);
-  const card = (title: string, body: string, actions?: ReactNode) => (
-    <RoomCard sideOpen={sideOpen} title={title} body={body} actions={actions} />
+  const card = (title: string, body: string, actions?: ReactNode, idle = false) => (
+    <RoomCard sideOpen={sideOpen} title={title} body={body} actions={actions} idle={idle} />
   );
   // The gated-out state takes the empty stage's card; with tiles (or under
   // None, where a card already owns the middle) it is a pill instead, so it
@@ -309,6 +324,7 @@ export function RoomCards({
               )}
             </>
           ) : undefined,
+          true,
         )}
       {aloneInCall && !ownRemoved && visibility !== 'none' && attachmentCount === 0 && !gatedOut && (
         <InviteCard

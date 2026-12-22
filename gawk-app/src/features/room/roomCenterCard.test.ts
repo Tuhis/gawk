@@ -27,14 +27,22 @@ describe('room centre card under a phone sheet', () => {
     return out;
   };
 
-  it('hides the centre card while the sheet is open', () => {
-    const blocks = phoneBlocks();
-    expect(blocks.length).toBeGreaterThan(0);
-    const bodies = blocks.flatMap((b) =>
+  const bodiesOf = (selector: string) =>
+    phoneBlocks().flatMap((b) =>
       [...b.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-        .filter((m) => m[1].split(',').some((s) => s.trim() === ".center[data-panel='true']"))
+        .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
         .map((m) => m[2]),
     );
-    expect(bodies.join(';')).toMatch(/display:\s*none/);
+
+  it('hides an idle centre card while the sheet is open', () => {
+    expect(bodiesOf(".center[data-panel='true'][data-idle='true']").join(';')).toMatch(/display:\s*none/);
+  });
+
+  // An error, ended or removed card carries the way out (Retry, Leave): it
+  // stays, above the sheet (RoomCards.test.tsx marks which cards are idle).
+  it('keeps every other centre card above the sheet', () => {
+    const body = bodiesOf(".center[data-panel='true']").join(';');
+    expect(body).not.toMatch(/display:\s*none/);
+    expect(body).toMatch(/bottom:\s*55vh/);
   });
 });
