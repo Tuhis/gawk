@@ -249,11 +249,11 @@ func (p *Publisher) acquireUplinkCarrier() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if p.uplinkCarriersOpen >= MaxUplinkCarriers {
-		b.uplinkCarriersRejected++
+		b.UplinkCarriersRejected++
 		return false
 	}
 	p.uplinkCarriersOpen++
-	b.uplinkCarriers++
+	b.UplinkCarriers++
 	return true
 }
 
@@ -277,9 +277,9 @@ func (p *Publisher) admitUplinkRecord(frameID uint32) bool {
 		return false
 	}
 	if b.cachedKeyframe != nil && int32(frameID-b.cachedKeyframeID) < 0 {
-		b.uplinkRecordsStale++
+		b.UplinkRecordsStale++
 		return false
 	}
-	b.uplinkRecords++
+	b.UplinkRecords++
 	return true
 }

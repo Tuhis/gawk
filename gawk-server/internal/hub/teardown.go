@@ -133,7 +133,7 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 	r.setPublisherKindLocked(b, "")
 	b.publisher = nil
 
-	r.folded.add(&b.hubCounters)
+	r.folded.add(&b.Counters)
 	r.foldIngressLocked(b)
 
 	// A pending grace timer must not fire against the next hub registered

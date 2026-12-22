@@ -223,6 +223,9 @@ func TestTerminateBroadcastFoldsEveryCounter(t *testing.T) {
 			nonZero++
 		}
 	}
+	if n := reflect.TypeFor[Counters]().NumField(); len(counterFields(before)) < n {
+		t.Fatalf("the walk found %d counters; Counters alone has %d", len(counterFields(before)), n)
+	}
 	if nonZero == 0 {
 		t.Fatal("test setup produced no non-zero counters; the fold assertion would be vacuous")
 	}
@@ -258,10 +261,9 @@ func counterFields(t TotalStats) []string {
 		"StripeLegs": true, "StripedPrimaries": true,
 	}
 	var out []string
-	rt := reflect.TypeOf(t)
-	for i := range rt.NumField() {
-		f := rt.Field(i)
-		if gauges[f.Name] {
+	// VisibleFields: most of them are promoted from the embedded Counters.
+	for _, f := range reflect.VisibleFields(reflect.TypeOf(t)) {
+		if gauges[f.Name] || f.Anonymous {
 			continue
 		}
 		switch f.Type.Kind() {

@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 )
@@ -17,30 +18,23 @@ func fillCounters(t *testing.T, v reflect.Value, next *uint64) {
 			fillCounters(t, v.Field(i), next)
 		}
 	default:
-		t.Fatalf("hubCounters holds a %s; it is counters (uint64) and structs of them only", v.Kind())
+		t.Fatalf("Counters holds a %s; it is counters (uint64) and structs of them only", v.Kind())
 	}
 }
 
-// reflect.Value of an unexported field is not settable through the usual
-// route; the counters struct is ours, so address it.
-func filledCounters(t *testing.T) hubCounters {
+func filledCounters(t *testing.T) Counters {
 	t.Helper()
-	var c hubCounters
+	var c Counters
 	var n uint64
-	v := reflect.ValueOf(&c).Elem()
-	for i := range v.NumField() {
-		f := reflect.NewAt(v.Field(i).Type(), v.Field(i).Addr().UnsafePointer()).Elem()
-		fillCounters(t, f, &n)
-	}
+	fillCounters(t, reflect.ValueOf(&c).Elem(), &n)
 	return c
 }
 
-// One list is left to keep by hand per direction (add, and the two views
-// /statusz serves); these pin each of them to the struct, so a counter
-// added to hubCounters and forgotten in any of the three fails here.
-func TestHubCountersAddCarriesEveryField(t *testing.T) {
+// add is the one list left to keep by hand: a counter added to Counters and
+// forgotten in it fails here.
+func TestCountersAddCarriesEveryField(t *testing.T) {
 	c := filledCounters(t)
-	var sum hubCounters
+	var sum Counters
 	sum.add(&c)
 	sum.add(&c)
 	want := filledCounters(t)
@@ -54,46 +48,40 @@ func TestHubCountersAddCarriesEveryField(t *testing.T) {
 			return
 		}
 		if s.Uint() != 2*w.Uint() {
-			t.Errorf("hubCounters%s: add carried %d of %d", path, s.Uint(), 2*w.Uint())
+			t.Errorf("Counters%s: add carried %d of %d", path, s.Uint(), 2*w.Uint())
 		}
 	}
 	check("", wv, sv)
 }
 
-func TestHubCountersReachBothStatsViews(t *testing.T) {
+// Both /statusz views embed Counters, so every counter is a key of each under
+// its own tag, at the top level. A field of Stats or TotalStats with the same
+// name or tag would shadow it silently.
+func TestCountersReachBothStatsViews(t *testing.T) {
 	c := filledCounters(t)
-	n := reflect.TypeOf(c).NumField()
-
-	nonZero := func(v reflect.Value) int {
-		count := 0
-		for i := range v.NumField() {
-			f := v.Field(i)
-			switch f.Kind() {
-			case reflect.Uint64:
-				if f.Uint() != 0 {
-					count++
-				}
-			case reflect.Struct:
-				if !f.IsZero() {
-					count++
-				}
+	want := marshalled(t, c)
+	if n := reflect.TypeOf(c).NumField(); len(want) != n {
+		t.Fatalf("Counters marshals to %d keys for its %d fields", len(want), n)
+	}
+	for name, view := range map[string]any{"Stats": Stats{Counters: c}, "TotalStats": TotalStats{Counters: c}} {
+		got := marshalled(t, view)
+		for key, v := range want {
+			if !reflect.DeepEqual(got[key], v) {
+				t.Errorf("%s has %s = %v, want %v", name, key, got[key], v)
 			}
 		}
-		return count
 	}
+}
 
-	var totals TotalStats
-	c.addTo(&totals)
-	// KeyframeStreamsDropped is the drops' sum, set once at the end of a
-	// snapshot, so it is not one of the mapped fields.
-	if got := nonZero(reflect.ValueOf(totals)); got != n {
-		t.Errorf("addTo(TotalStats) set %d fields; hubCounters has %d", got, n)
+func marshalled(t *testing.T, v any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	var st Stats
-	c.setOn(&st)
-	// Stats also derives KeyframeStreamsDropped, from the same struct.
-	if got := nonZero(reflect.ValueOf(st)); got != n+1 {
-		t.Errorf("setOn(Stats) set %d fields; hubCounters has %d (+1 derived)", got, n)
+	m := map[string]any{}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
 	}
+	return m
 }
