@@ -56,7 +56,7 @@ func TestKeyframeCarrierKeyframeLandsBeforeFIN(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestKeyframeCarrierRejectsBadKeyframes(t *testing.T) {
 				t.Fatalf("StartPublish: %v", err)
 			}
 			f := &fakeSender{}
-			s, err := r.Subscribe(id, f)
+			s, err := r.Subscribe(id, f, SubscribeSpec{})
 			if err != nil {
 				t.Fatalf("Subscribe: %v", err)
 			}
@@ -315,7 +315,7 @@ func TestKeyframeCarrierMalformedRecordAfterKeyframe(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}

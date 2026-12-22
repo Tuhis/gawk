@@ -24,7 +24,7 @@ func TestPublisherStopEndsTheBroadcastNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	viewer := &fakeSender{}
-	sub, err := r.Subscribe(id, viewer)
+	sub, err := r.Subscribe(id, viewer, SubscribeSpec{})
 	if err != nil {
 		t.Fatal(err)
 	}

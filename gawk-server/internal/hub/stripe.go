@@ -157,46 +157,6 @@ func NegotiateStripe(stripeParam, legParam, ownerParam string, enabled, reliable
 	return leg, true, nil
 }
 
-// SubscribeStripeLeg subscribes one stripe leg (docs/35 §5.1): a plain
-// datagram subscriber that receives only its share of delta datagrams —
-// never keyframe streams, audio, control datagrams or join primes (the
-// primary already has all of those). parityK is the leg's served parity
-// prefix, negotiated exactly like the primary's.
-//
-// A leg counts against MaxSubscribers/MaxTotalSubscribers like any external
-// session (the caps are what bound a counterfeit leg flood) but never in the
-// viewer count — one watching human is one count.
-//
-// A leg with BufferMs > 0 is a DVR leg (docs/91 D3): a full DVR subscriber
-// with its own cursor, served only the ring's GOPs of its residue, and still
-// without audio, control datagrams or join primes.
-func (r *Registry) SubscribeStripeLeg(id string, conn Conn, leg StripeLeg, parityK int) (*Subscriber, error) {
-	if leg.N < 1 || leg.N > wire.MaxStripeLegs || leg.Member < 0 || leg.Member >= leg.N {
-		return nil, ErrStripeRejected
-	}
-	// Defence in depth: NegotiateStripe already rejects unowned legs
-	// pre-upgrade, and one admitted here would be an unreapable orphan.
-	if !ValidOwnerToken(leg.Owner) {
-		return nil, ErrStripeRejected
-	}
-	so := subscribeOpts{
-		stripeLeg:       true,
-		stripeN:         uint8(leg.N),
-		stripeMember:    uint8(leg.Member),
-		owner:           leg.Owner,
-		parityK:         parityK,
-		parityRequested: parityK,
-	}
-	if leg.BufferMs > 0 {
-		// The same rules NegotiateStripe applies, for the same reason.
-		if !r.opts.StripedDVR || leg.Member < 1 {
-			return nil, ErrStripeRejected
-		}
-		so.reliable, so.dvr, so.bufferMs = true, true, leg.BufferMs
-	}
-	return r.subscribeOpts(id, conn, so)
-}
-
 // ApplyStripeState applies a viewer's StripeState (0x10) to its primary
 // session. Only an external, non-leg, OWNED subscriber may stripe: a
 // datagram-delivery one, or since R87 a DVR one on a relay with StripedDVR

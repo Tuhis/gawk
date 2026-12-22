@@ -71,12 +71,12 @@ func TestUndeliverableNoticeWhileKeyframesMoveNoBytes(t *testing.T) {
 
 	wedged := &fakeSender{kfBlock: make(chan struct{})} // never released
 	healthy := &fakeSender{}
-	sw, err := r.Subscribe(id, wedged)
+	sw, err := r.Subscribe(id, wedged, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe(wedged): %v", err)
 	}
 	defer sw.Close()
-	sh, _ := r.Subscribe(id, healthy)
+	sh, _ := r.Subscribe(id, healthy, SubscribeSpec{})
 	defer sh.Close()
 
 	const first = 1000
@@ -120,7 +120,7 @@ func TestUndeliverableNoticeOnKeyframeOpenFailuresPrecedesEviction(t *testing.T)
 	defer p.Close()
 
 	f := &fakeSender{kfOpenErr: errors.New("no stream credit")}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	for i := range KeyframeOpenFailEvictThreshold {
@@ -146,7 +146,7 @@ func TestNoUndeliverableNoticeOnStaticScreen(t *testing.T) {
 	defer p.Close()
 
 	f := &fakeSender{kfWriteErr: errors.New("write deadline exceeded")}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	ingestKeyframe(t, p, keyframeMsg(t, 1, "vp8", "KEY"))
@@ -174,7 +174,7 @@ func TestNoUndeliverableNoticeWhileBytesStillMove(t *testing.T) {
 	defer p.Close()
 
 	f := &fakeSender{kfWriteErr: errors.New("write deadline exceeded"), kfWriteN: 3}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	// Fewer keyframes than KeyframeSlowEvictThreshold, spanning six notice
@@ -198,7 +198,7 @@ func TestUndeliverableStreakResetsOnDeliveredKeyframe(t *testing.T) {
 	defer p.Close()
 
 	f := &fakeSender{kfWriteErr: errors.New("stall")}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	accounted := func(n uint64) {
@@ -231,9 +231,9 @@ func TestUndeliverableNoticeReachesReliableViewerOnDatagrams(t *testing.T) {
 	defer p.Close()
 
 	f := &fakeSender{kfBlock: make(chan struct{})} // every keyframe write parks
-	sub, err := r.SubscribeReliable(id, f, 0)
+	sub, err := r.subscribeReliable(id, f, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 	feedKeyframes(t, p, 1, 30*time.Millisecond, 3*undeliverableAfterForTest)
 	waitFor(t, 5*time.Second, func() bool { return len(undeliverableNotices(t, f)) > 0 },
@@ -260,8 +260,8 @@ func TestUndeliverableNoticeReachesDVRViewer(t *testing.T) {
 	// A failing write, not a parked one: drainDVR writes keyframes inline,
 	// and the fake ignores write deadlines.
 	f := &fakeSender{kfWriteErr: errors.New("write deadline exceeded")}
-	if _, err := r.SubscribeDVR(id, f, 30000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := r.subscribeDVR(id, f, 30000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	feedKeyframes(t, p, 1, 30*time.Millisecond, 3*undeliverableAfterForTest)
 	waitFor(t, 5*time.Second, func() bool { return len(undeliverableNotices(t, f)) > 0 },
@@ -277,9 +277,9 @@ func TestNoUndeliverableNoticeToInternalSubscriber(t *testing.T) {
 	defer p.Close()
 
 	f := &fakeSender{kfBlock: make(chan struct{})} // parked, superseded: never evicted
-	sub, err := r.SubscribeInternal(id, f)
+	sub, err := r.subscribeInternal(id, f)
 	if err != nil {
-		t.Fatalf("SubscribeInternal: %v", err)
+		t.Fatalf("subscribeInternal: %v", err)
 	}
 	defer sub.Close()
 	feedKeyframes(t, p, 1, 30*time.Millisecond, 4*undeliverableAfterForTest)
@@ -303,7 +303,7 @@ func TestUndeliverableNoticesStopAfterTheEpisodeCap(t *testing.T) {
 	defer p.Close()
 
 	f := &fakeSender{kfBlock: make(chan struct{})}
-	sub, err := r.Subscribe(id, f)
+	sub, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -329,7 +329,7 @@ func TestUndeliverableEpisodeSurvivesABroadcasterRestart(t *testing.T) {
 	defer old.Close()
 
 	f := &fakeSender{kfBlock: make(chan struct{})}
-	sub, err := r.Subscribe(id, f)
+	sub, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}

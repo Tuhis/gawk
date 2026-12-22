@@ -201,7 +201,7 @@ func TestKeyframeDropReasons(t *testing.T) {
 		r := NewRegistry(discardLog, Options{MaxBandwidthBytes: 1})
 		id, pub, _ := r.StartPublish("")
 		f := &fakeSender{}
-		sub, err := r.Subscribe(id, f)
+		sub, err := r.Subscribe(id, f, SubscribeSpec{})
 		if err != nil {
 			t.Fatalf("Subscribe: %v", err)
 		}
@@ -224,7 +224,7 @@ func TestKeyframeDropReasons(t *testing.T) {
 		r := NewRegistry(discardLog, Options{})
 		id, pub, _ := r.StartPublish("")
 		f := &fakeSender{kfOpenErr: errors.New("stream limit reached")}
-		sub, err := r.Subscribe(id, f)
+		sub, err := r.Subscribe(id, f, SubscribeSpec{})
 		if err != nil {
 			t.Fatalf("Subscribe: %v", err)
 		}
@@ -243,7 +243,7 @@ func TestKeyframeDropReasons(t *testing.T) {
 		r := NewRegistry(discardLog, Options{KeyframeWriteTimeout: 50 * time.Millisecond})
 		id, pub, _ := r.StartPublish("")
 		f := &fakeSender{kfWriteErr: errors.New("deadline exceeded")}
-		sub, err := r.Subscribe(id, f)
+		sub, err := r.Subscribe(id, f, SubscribeSpec{})
 		if err != nil {
 			t.Fatalf("Subscribe: %v", err)
 		}
@@ -258,7 +258,7 @@ func TestKeyframeDropReasons(t *testing.T) {
 		r := NewRegistry(discardLog, Options{})
 		id, pub, _ := r.StartPublish("")
 		f := &fakeSender{kfBlock: make(chan struct{})}
-		sub, err := r.Subscribe(id, f)
+		sub, err := r.Subscribe(id, f, SubscribeSpec{})
 		if err != nil {
 			t.Fatalf("Subscribe: %v", err)
 		}
@@ -287,11 +287,11 @@ func TestSendErrorsAndEgressBytesExposed(t *testing.T) {
 
 	ok := &fakeSender{}
 	failing := &fakeSender{err: errors.New("send failed")}
-	subOK, err := r.Subscribe(id, ok)
+	subOK, err := r.Subscribe(id, ok, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe ok: %v", err)
 	}
-	subFail, err := r.Subscribe(id, failing)
+	subFail, err := r.Subscribe(id, failing, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe failing: %v", err)
 	}
@@ -341,12 +341,12 @@ func TestSubscriberDetailsInStats(t *testing.T) {
 	defer pub.Close()
 
 	f1, f2 := &fakeSender{}, &fakeSender{}
-	s1, err := r.Subscribe(id, f1)
+	s1, err := r.Subscribe(id, f1, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe 1: %v", err)
 	}
 	defer s1.Close()
-	s2, err := r.Subscribe(id, f2)
+	s2, err := r.Subscribe(id, f2, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe 2: %v", err)
 	}
@@ -510,12 +510,12 @@ func TestSubscriberDetailsCarryPathStats(t *testing.T) {
 		SmoothedRTT: 41500 * time.Microsecond, MinRTT: 40 * time.Millisecond,
 		BytesSent: 123456, PacketsSent: 1000, PacketsLost: 5,
 	}}
-	s1, err := r.Subscribe(id, withStats)
+	s1, err := r.Subscribe(id, withStats, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe with stats: %v", err)
 	}
 	defer s1.Close()
-	s2, err := r.Subscribe(id, &fakeSender{})
+	s2, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe without stats: %v", err)
 	}

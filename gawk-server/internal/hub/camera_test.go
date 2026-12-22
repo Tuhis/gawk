@@ -98,7 +98,7 @@ func TestStopBroadcastClosesWith4014(t *testing.T) {
 		t.Fatal("BindConn")
 	}
 	viewer := &fakeSender{}
-	if _, err := r.Subscribe(id, viewer); err != nil {
+	if _, err := r.Subscribe(id, viewer, SubscribeSpec{}); err != nil {
 		t.Fatal(err)
 	}
 	if !r.StopBroadcast(id) {
@@ -304,7 +304,7 @@ func TestACameraEndingClosesItsViewersWith4014(t *testing.T) {
 			pubConn := &fakePublisherConn{}
 			pub.BindConn(pubConn)
 			viewer := &fakeSender{}
-			if _, err := r.Subscribe(id, viewer); err != nil {
+			if _, err := r.Subscribe(id, viewer, SubscribeSpec{}); err != nil {
 				t.Fatal(err)
 			}
 			if tc.name != "stall kick" {

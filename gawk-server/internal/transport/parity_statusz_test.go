@@ -33,7 +33,6 @@ func TestStatuszParityRequestedIsWhatTheViewerAskedFor(t *testing.T) {
 	waitFor(t, 5*time.Second, func() bool {
 		return r.Stats().Totals.Subscribers == len(queries)
 	}, "every session registered")
-	time.Sleep(50 * time.Millisecond) // requested is recorded just after the row appears
 	for _, d := range r.Stats().Broadcasts[r.ObfuscateID(id)].SubscriberDetails {
 		if d.ParityRequested != 2 || d.ParityK != 1 {
 			t.Errorf("row reliable=%v dvr=%v leg=%v: requested %d, served %d, want 2 and 1",

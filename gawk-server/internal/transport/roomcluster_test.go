@@ -747,7 +747,7 @@ func TestRoomBroadcastsAnswersLocalHubThenOriginLease(t *testing.T) {
 	if st, known := src.BroadcastState(id); !known || !st.Live || st.Viewers != 0 {
 		t.Fatalf("fresh publisher: %+v, known=%v", st, known)
 	}
-	if _, err := r.Subscribe(id, nopHubConn{}); err != nil {
+	if _, err := r.Subscribe(id, nopHubConn{}, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	if st, known := src.BroadcastState(id); !known || !st.Live || st.Viewers != 1 {

@@ -73,12 +73,12 @@ func TestAudioFrameFannedOutVerbatim(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	s1, s2 := &fakeSender{}, &fakeSender{}
-	sub1, err := r.Subscribe(id, s1)
+	sub1, err := r.Subscribe(id, s1, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s1: %v", err)
 	}
 	defer sub1.Close()
-	sub2, err := r.Subscribe(id, s2)
+	sub2, err := r.Subscribe(id, s2, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s2: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestAudioConfigRelayedCachedAndPrimed(t *testing.T) {
 	}
 
 	s1 := &fakeSender{}
-	sub1, err := r.Subscribe(id, s1)
+	sub1, err := r.Subscribe(id, s1, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s1: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestAudioConfigRelayedCachedAndPrimed(t *testing.T) {
 
 	// Late joiner: primed from the cache without a broadcaster re-send.
 	s2 := &fakeSender{}
-	sub2, err := r.Subscribe(id, s2)
+	sub2, err := r.Subscribe(id, s2, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s2: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestAudioConfigRelayedCachedAndPrimed(t *testing.T) {
 	cfg2 := audioConfigDgram(t, 44100)
 	p.HandleDatagram(cfg2)
 	s3 := &fakeSender{}
-	sub3, err := r.Subscribe(id, s3)
+	sub3, err := r.Subscribe(id, s3, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s3: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestAudioConfigRelayedCachedAndPrimed(t *testing.T) {
 		t.Fatalf("StartPublish reclaim: %v", err)
 	}
 	s4 := &fakeSender{}
-	sub4, err := r.Subscribe(id, s4)
+	sub4, err := r.Subscribe(id, s4, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s4: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestAudioConfigInvalidatedOnInvalidatePrimes(t *testing.T) {
 	r.InvalidatePrimes(id)
 
 	s := &fakeSender{}
-	sub, err := r.Subscribe(id, s)
+	sub, err := r.Subscribe(id, s, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestAudioMalformedDropped(t *testing.T) {
 				t.Fatalf("StartPublish: %v", err)
 			}
 			s := &fakeSender{}
-			sub, err := r.Subscribe(id, s)
+			sub, err := r.Subscribe(id, s, SubscribeSpec{})
 			if err != nil {
 				t.Fatalf("Subscribe: %v", err)
 			}
@@ -248,7 +248,7 @@ func TestAudioEdgeHubReingestsAndPrimes(t *testing.T) {
 	}
 
 	s1 := &fakeSender{}
-	sub1, err := r.Subscribe(id, s1)
+	sub1, err := r.Subscribe(id, s1, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s1: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestAudioEdgeHubReingestsAndPrimes(t *testing.T) {
 
 	// Edge hub primes late joiners from its own cache.
 	s2 := &fakeSender{}
-	sub2, err := r.Subscribe(id, s2)
+	sub2, err := r.Subscribe(id, s2, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s2: %v", err)
 	}
@@ -330,9 +330,9 @@ func TestAudioToReliableSubscriberRidesItsOwnCarrier(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	sub, err := r.SubscribeReliable(id, f, 0)
+	sub, err := r.subscribeReliable(id, f, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 	defer sub.Close()
 
@@ -393,7 +393,7 @@ func TestLiveEdgeAudioRidesCarrierWhenEnabled(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	sub, err := r.Subscribe(id, f)
+	sub, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -437,7 +437,7 @@ func TestLiveEdgeAudioStaysDatagramsByDefault(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	sub, err := r.Subscribe(id, f)
+	sub, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -463,9 +463,9 @@ func TestReliableAudioCarrierSurvivesVideoGOPRotation(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	sub, err := r.SubscribeReliable(id, f, 0)
+	sub, err := r.subscribeReliable(id, f, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 	defer sub.Close()
 

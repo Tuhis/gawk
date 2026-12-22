@@ -1904,31 +1904,15 @@ func (s *Server) attachSubscriber(r *http.Request, req subscribeRequest, sess *w
 	if hub.ValidOwnerToken(req.ownerParam) {
 		owner = req.ownerParam
 	}
-	sub, err := s.subscribeSession(req, adapter, owner)
-	if err == nil {
-		sub.SetParityRequested(req.parityRequested)
+	sp := hub.SubscribeSpec{ParityRequested: req.parityRequested, ParityServed: req.parityServed}
+	if req.isStripeLeg {
+		// Its parity prefix matches the primary's negotiation, so the parity
+		// share composes unchanged.
+		sp.Stripe = &req.stripeLeg
+	} else {
+		sp.Mode, sp.BufferMs, sp.Owner = req.mode, req.bufferMs, owner
 	}
-	return sub, err
-}
-
-// subscribeSession picks the hub's constructor for the negotiated mode.
-func (s *Server) subscribeSession(req subscribeRequest, adapter hub.Conn, owner string) (*hub.Subscriber, error) {
-	switch {
-	case req.isStripeLeg:
-		// A datagram leg is a plain datagram subscriber with a per-leg share
-		// filter, a DVR leg a DVR subscriber over its GOP residue (docs/91
-		// D3); either way its parity prefix matches the primary's
-		// negotiation so the parity share composes unchanged.
-		return s.registry.SubscribeStripeLeg(req.id, adapter, req.stripeLeg, req.parityServed)
-	case req.mode == wire.DeliveryDVR:
-		// The owner lets a DVR primary stripe and reaps its legs with it
-		// (docs/91 D7).
-		return s.registry.SubscribeDVR(req.id, adapter, req.bufferMs, req.parityServed, owner)
-	case req.mode == wire.DeliveryReliable:
-		return s.registry.SubscribeReliable(req.id, adapter, req.parityServed)
-	default:
-		return s.registry.SubscribeParity(req.id, adapter, req.parityServed, owner)
-	}
+	return s.registry.Subscribe(req.id, adapter, sp)
 }
 
 // refuseAttachedSubscriber closes an upgraded session attachSubscriber
@@ -2152,7 +2136,7 @@ func (s *Server) handleInternalSubscribe(w http.ResponseWriter, r *http.Request)
 
 	// No close notice: the edge client reads every uni stream here as a
 	// keyframe, and it reads close codes itself (it is Go, not Chrome).
-	sub, err := s.registry.SubscribeInternal(normID, &webtransportSessionAdapter{Session: sess})
+	sub, err := s.registry.Subscribe(normID, &webtransportSessionAdapter{Session: sess}, hub.SubscribeSpec{Internal: true})
 	if err != nil {
 		// The hub vanished between the fence and now (GC race): 4000 tells
 		// the edge the broadcast is over (its own lease watch will agree).

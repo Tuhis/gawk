@@ -126,17 +126,17 @@ func newUplinkSide(t *testing.T) *uplinkSide {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	u := &uplinkSide{r: r, id: id, pub: pub, datagram: &fakeSender{}, reliable: &fakeSender{}, dvr: &fakeSender{}}
-	s1, err := r.SubscribeParity(id, u.datagram, 2, "")
+	s1, err := r.subscribeParity(id, u.datagram, 2, "")
 	if err != nil {
-		t.Fatalf("SubscribeParity: %v", err)
+		t.Fatalf("subscribeParity: %v", err)
 	}
-	s2, err := r.SubscribeReliable(id, u.reliable, 2)
+	s2, err := r.subscribeReliable(id, u.reliable, 2)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
-	s3, err := r.SubscribeDVR(id, u.dvr, 30_000, 2, "")
+	s3, err := r.subscribeDVR(id, u.dvr, 30_000, 2, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	u.subs = []*Subscriber{s1, s2, s3}
 	return u
@@ -367,7 +367,7 @@ func TestUplinkCarrierMalformedRecordEndsCarrier(t *testing.T) {
 				t.Fatalf("StartPublish: %v", err)
 			}
 			f := &fakeSender{}
-			s, err := r.Subscribe(id, f)
+			s, err := r.Subscribe(id, f, SubscribeSpec{})
 			if err != nil {
 				t.Fatalf("Subscribe: %v", err)
 			}
@@ -407,7 +407,7 @@ func TestUplinkCarrierDropsRecordsBehindNewestKeyframe(t *testing.T) {
 				t.Fatalf("StartPublish: %v", err)
 			}
 			f := &fakeSender{}
-			s, err := r.Subscribe(id, f)
+			s, err := r.Subscribe(id, f, SubscribeSpec{})
 			if err != nil {
 				t.Fatalf("Subscribe: %v", err)
 			}

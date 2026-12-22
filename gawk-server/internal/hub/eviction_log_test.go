@@ -35,9 +35,9 @@ func testEvictionLog(t *testing.T, f *fakeSender, dvr bool, want ...string) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	if dvr {
-		_, err = r.SubscribeDVR(id, f, 30000, 0, "")
+		_, err = r.subscribeDVR(id, f, 30000, 0, "")
 	} else {
-		_, err = r.SubscribeReliable(id, f, 0)
+		_, err = r.subscribeReliable(id, f, 0)
 	}
 	if err != nil {
 		t.Fatalf("subscribe: %v", err)

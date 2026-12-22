@@ -709,12 +709,6 @@ func (s *Subscriber) evictOnce() {
 	}
 }
 
-// DVRResyncs is how many times this subscriber fell off the ring's tail.
-func (s *Subscriber) DVRResyncs() uint64 { return s.dvrResyncs.Load() }
-
-// DVRLagMs is how far behind the live edge this subscriber's cursor sits.
-func (s *Subscriber) DVRLagMs() int64 { return s.dvrLagMs.Load() }
-
 // --- negotiation -----------------------------------------------------------
 
 // NegotiateDelivery turns the subscribe query into a delivery mode and an

@@ -31,7 +31,7 @@ const popReasonLegLimit = "downlink-limit"
 // PoP's leg cap. No rateLimited or IP-ban check, as on every /pop/* route
 // (pop_routes.go): the credential is the gate.
 //
-// The leg is home's leg writer (hub.SubscribeLeg): an internal subscriber,
+// The leg is home's leg writer (hub.SubscribeSpec.Leg): an internal subscriber,
 // exempt from the viewer caps and out of the local count, whose reported
 // ViewerCount is accepted (docs/76 item 25, the credential as docs/23 D6's
 // peer proof). ?delivery=carrier asks for carrier delivery (OD16): deltas
@@ -135,7 +135,7 @@ func (s *Server) handlePopSubscribe(w http.ResponseWriter, r *http.Request) {
 	// No close notice and no session notices: the PoP's pump reads every uni
 	// stream as media (by prologue), and it reads close codes itself.
 	carrier := r.URL.Query().Get("delivery") == "carrier"
-	sub, err := s.registry.SubscribeLeg(id, &webtransportSessionAdapter{Session: sess}, hub.LegOptions{Carrier: carrier})
+	sub, err := s.registry.Subscribe(id, &webtransportSessionAdapter{Session: sess}, hub.SubscribeSpec{Leg: &hub.LegOptions{Carrier: carrier}})
 	if err != nil {
 		// The hub vanished between the check and now: 4000 tells the PoP the
 		// broadcast is over.

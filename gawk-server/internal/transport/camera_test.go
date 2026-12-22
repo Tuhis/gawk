@@ -305,7 +305,7 @@ func TestCameraPublishAndWatchOverTheWire(t *testing.T) {
 	view := viewTicket(t, alice)
 	viewer := dial(t, ctx, sub+"?camera="+view, relay.tls)
 	defer viewer.CloseWithError(0, "")
-	waitFor(t, 5*time.Second, func() bool { return relay.hub.ViewerSubscribers(id) == 1 }, "the camera viewer to be subscribed")
+	waitFor(t, 5*time.Second, func() bool { return localViewers(relay.hub, id) == 1 }, "the camera viewer to be subscribed")
 	// The ticket is reusable inside its lifetime, and refused after it.
 	second := dial(t, ctx, sub+"?camera="+view, relay.tls)
 	second.CloseWithError(0, "")
@@ -313,7 +313,7 @@ func TestCameraPublishAndWatchOverTheWire(t *testing.T) {
 	expectStatus(t, ctx, sub+"?camera="+view, relay.tls, http.StatusForbidden)
 	// The session opened with it stays: a ticket is checked when a session
 	// opens.
-	if relay.hub.ViewerSubscribers(id) != 1 {
+	if localViewers(relay.hub, id) != 1 {
 		t.Fatal("the open viewer session was closed when its ticket expired")
 	}
 
@@ -454,7 +454,7 @@ func TestCameraEndsWithItsOwnerAndLeavingRevokesTheView(t *testing.T) {
 	bobView := viewTicket(t, bob)
 	bobSess := dial(t, ctx, sub+"?camera="+bobView, relay.tls)
 	carolSess := dial(t, ctx, sub+"?camera="+viewTicket(t, carol), relay.tls)
-	waitFor(t, 5*time.Second, func() bool { return relay.hub.ViewerSubscribers(id) == 2 }, "both viewers")
+	waitFor(t, 5*time.Second, func() bool { return localViewers(relay.hub, id) == 2 }, "both viewers")
 
 	// Bob leaves: his session is closed by the relay, terminally, and his
 	// ticket opens nothing more. Carol and the camera are untouched.
@@ -463,8 +463,8 @@ func TestCameraEndsWithItsOwnerAndLeavingRevokesTheView(t *testing.T) {
 		t.Fatalf("the leaver's camera session closed with %d, want 4000", code)
 	}
 	expectStatus(t, ctx, sub+"?camera="+bobView, relay.tls, http.StatusForbidden)
-	if relay.hub.ViewerSubscribers(id) != 1 || !hubHas(relay.hub, id) {
-		t.Fatalf("a leave disturbed the camera: %d viewers", relay.hub.ViewerSubscribers(id))
+	if localViewers(relay.hub, id) != 1 || !hubHas(relay.hub, id) {
+		t.Fatalf("a leave disturbed the camera: %d viewers", localViewers(relay.hub, id))
 	}
 
 	// Alice's control session drops: the camera ends at once.
@@ -521,7 +521,7 @@ func TestCameraKillBarsItsOwner(t *testing.T) {
 	alice, _ := joinCamera(t, ctx, relay.url("/room/faces"), relay.tls, "alice")
 	_, id, _ := startCamera(t, ctx, alice, relay.url(""), relay.tls)
 	viewer := dial(t, ctx, relay.url("/subscribe/"+id+"?camera="+viewTicket(t, alice)), relay.tls)
-	waitFor(t, 5*time.Second, func() bool { return relay.hub.ViewerSubscribers(id) == 1 }, "the viewer")
+	waitFor(t, 5*time.Second, func() bool { return localViewers(relay.hub, id) == 1 }, "the viewer")
 
 	relay.srv.HandleBanAdded(idBan(id, "kill"))
 	if code := camCloseCode(t, ctx, viewer); code != wire.CloseCodeTerminatedByOperator {
@@ -728,7 +728,7 @@ func TestCameraIPBanRevokesTheViewer(t *testing.T) {
 	pub, id, _ := startCamera(t, ctx, alice, relay.url(""), relay.tls)
 	sub := relay.url("/subscribe/" + id)
 	viewer := dial(t, ctx, sub+"?camera="+viewTicket(t, bob), relay.tls)
-	waitFor(t, 5*time.Second, func() bool { return relay.hub.ViewerSubscribers(id) == 1 }, "bob's camera session")
+	waitFor(t, 5*time.Second, func() bool { return localViewers(relay.hub, id) == 1 }, "bob's camera session")
 	pub.CloseWithError(0, "network drop")
 	for {
 		if e := rosterWith(t, alice, id); !e.Cameras[0].Live {
@@ -745,4 +745,16 @@ func TestCameraIPBanRevokesTheViewer(t *testing.T) {
 	if !hubHas(relay.hub, id) {
 		t.Fatal("the ban ended the camera it did not name")
 	}
+}
+
+// localViewers is how many watching humans r serves on broadcast id: edge
+// sessions and stripe legs are not viewers.
+func localViewers(r *hub.Registry, id string) int {
+	n := 0
+	for _, d := range r.Stats().Broadcasts[r.ObfuscateID(id)].SubscriberDetails {
+		if !d.Internal && !d.StripeLeg {
+			n++
+		}
+	}
+	return n
 }

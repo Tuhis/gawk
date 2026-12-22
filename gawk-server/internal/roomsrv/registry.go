@@ -104,7 +104,7 @@ type BroadcastState struct {
 	// Live is true while the publisher session is up; false means "away"
 	// (within the broadcast grace).
 	Live bool
-	// Viewers is the human viewer count (R18 ViewerSubscribers).
+	// Viewers is the human viewer count (R18).
 	Viewers int
 }
 

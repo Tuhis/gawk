@@ -149,7 +149,7 @@ func testStallSweepEndsTheBroadcastAfterGraceWhenOptedIn(t *testing.T) {
 		t.Fatal("BindConn = false on a fresh publisher")
 	}
 	f := &fakeSender{}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -201,7 +201,7 @@ func testStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
 		t.Fatal("BindConn = false on a fresh publisher")
 	}
 	f := &fakeSender{}
-	sub, err := r.Subscribe(id, f)
+	sub, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}

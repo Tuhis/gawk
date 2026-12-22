@@ -17,20 +17,20 @@ func TestEdgeDemandCountsPopLegs(t *testing.T) {
 		t.Fatalf("empty edge hub: EdgeDemand = %d, %d; want 0, 0", serving, viewers)
 	}
 
-	viewer, err := r.Subscribe(id, &fakeSender{})
+	viewer, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
-	leg, err := r.SubscribeLeg(id, &fakeSender{}, LegOptions{})
+	leg, err := r.subscribeLeg(id, &fakeSender{}, LegOptions{})
 	if err != nil {
-		t.Fatalf("SubscribeLeg: %v", err)
+		t.Fatalf("subscribeLeg: %v", err)
 	}
 	leg.RecordDownstreamViewers(10)
 	if serving, viewers := r.EdgeDemand(id); serving != 2 || viewers != 11 {
 		t.Fatalf("a viewer and a leg reporting 10: EdgeDemand = %d, %d; want 2, 11", serving, viewers)
 	}
-	if got := r.ViewerSubscribers(id); got != 1 {
-		t.Fatalf("ViewerSubscribers = %d, want 1 (a leg is never a viewer itself)", got)
+	if got := r.viewerSubscribers(id); got != 1 {
+		t.Fatalf("viewerSubscribers = %d, want 1 (a leg is never a viewer itself)", got)
 	}
 
 	// With only the leg left, the hub is still in use: the linger-out

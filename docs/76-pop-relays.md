@@ -758,14 +758,14 @@ well as or better than datagrams on the downlink in every cell.
     Cubic. Table O's Cubic rows (§3) are the case for OD15, and PP8 repeats
     them with this sender.
 
-    *Built:* the writer is `hub.SubscribeLeg` (`internal/hub/leg.go`). A
+    *Built:* the writer is `hub.SubscribeSpec.Leg` (`internal/hub/leg.go`). A
     leg is an internal subscriber: exempt from the caps, outside the local
     viewer count, served every parity symbol, with no audio lane. With
     `LegOptions.Carrier` its records have no write deadline; the superseded
     carrier is finished at rotation and reset `LegResetDelay` (150 ms)
     later, and the oldest is reset first if a third would open. Slow
     keyframe streams on a leg are logged and counted but never evict it.
-    Without `Carrier` the leg is byte-identical to `SubscribeInternal`. The
+    Without `Carrier` the leg is byte-identical to an edge session. The
     edge pump (`classifyUniStream`, `transport/edge_streams.go`) reads each
     upstream uni stream's prologue: a carrier gives its keyframe slot back
     and goes to `Publisher.IngestUplinkCarrier`, and a refused or failed
@@ -1843,7 +1843,7 @@ in §6 and §7:
 ### 11.2 PP8 lab: the PoP's leg writer (2026-10-22)
 
 Measured with `tools/uplinklab` on the agent host. The sender is
-`gawk-uplinklab legsend`, the hub's `SubscribeLeg` writer, on quic-go's
+`gawk-uplinklab legsend`, the hub's leg writer, on quic-go's
 Cubic. The lab binary is byte-identical (`cmp`) to a fresh `go build` of
 `./cmd/gawk-uplinklab` at `ccb2f870` (r74/w3-uplink; `04f9c177` after it
 changes no Go). Go's embedded VCS stamp reads `d0da1e64` for every build in
@@ -1997,7 +1997,7 @@ direction the venue's downlink: the leg's media and an `iperf3 -R -P 4`
 download (kernel Cubic; `-P 8` in one cell) from 20 s through one tbf with
 a 50 ms drop-tail queue, 5 ms netem each way (10 ms RTT, as table O),
 acknowledgements back unshaped; the leg for 80 s. The sender is
-`gawk-uplinklab legsend`, `hub.SubscribeLeg`, the writer `/pop/subscribe`
+`gawk-uplinklab legsend`, `hub.SubscribeSpec.Leg`, the writer `/pop/subscribe`
 runs at home (`transport/pop_subscribe.go`), with `LegOptions.Carrier`
 from `?delivery=carrier`; the lab's adapter differs from home's
 `webtransportSessionAdapter` only in having no `PathStats`, which the leg
