@@ -33,7 +33,7 @@ func TestWirePopsInstallsTheModerationReach(t *testing.T) {
 	if got, _ := res.Reserve(context.Background(), "ABC234", "lan-party", 0); got != popsrv.ReserveOK {
 		t.Fatal(got)
 	}
-	m, err := wirePops(t.Context(), Wired{Registry: r, Server: transport.New(cfg, r, nil, log, nil), Cfg: cfg,
+	m, err := wirePops(t.Context(), Wired{Env: &Env{}, Registry: r, Server: transport.New(cfg, r, nil, log, nil), Cfg: cfg,
 		Bans: moderation.NewSet(), Reservations: res}, log)
 	if err != nil || m == nil {
 		t.Fatalf("wirePops: %v %v", m, err)

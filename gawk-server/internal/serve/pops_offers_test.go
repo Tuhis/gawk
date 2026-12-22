@@ -30,7 +30,7 @@ func TestWirePopsInstallsOffers(t *testing.T) {
 	}
 	cfg := config.Config{Pops: true, PopsFile: path, Addr: ":4433", PopOfferDefer: 2 * time.Second}
 	prom := prometheus.NewRegistry()
-	m, err := wirePops(t.Context(), Wired{Registry: r, Server: transport.New(cfg, r, nil, log, nil), Cfg: cfg, Prom: prom}, log)
+	m, err := wirePops(t.Context(), Wired{Env: &Env{}, Registry: r, Server: transport.New(cfg, r, nil, log, nil), Cfg: cfg, Prom: prom}, log)
 	if err != nil || m == nil {
 		t.Fatalf("wirePops: %v %v", m, err)
 	}

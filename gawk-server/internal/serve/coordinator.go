@@ -1,9 +1,7 @@
 package serve
 
 import (
-	"fmt"
 	"log/slog"
-	"net"
 
 	"k8s.io/client-go/kubernetes"
 
@@ -14,31 +12,14 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 )
 
-// buildCoordinator constructs the cluster coordinator from the in-cluster
-// Kubernetes config and the downward-API pod identity. Only called when
+// buildCoordinator constructs the cluster coordinator. Only called when
 // -cluster-mode is on: single-pod deployments never touch the k8s API.
-func buildCoordinator(cfg config.Config, hooks coordinatorHooks, log *slog.Logger) (*cluster.Coordinator, string, error) {
-	return buildCoordinatorIn(nil, cfg, hooks, log)
-}
-
-// buildCoordinatorIn is buildCoordinator in a given Env (nil: the pod's own).
-func buildCoordinatorIn(env *Env, cfg config.Config, hooks coordinatorHooks, log *slog.Logger) (*cluster.Coordinator, string, error) {
-	env, err := envOr(env)
+func buildCoordinator(env *Env, cfg config.Config, hooks coordinatorHooks, log *slog.Logger) (*cluster.Coordinator, error) {
+	advertise, err := env.advertise(cfg.Addr)
 	if err != nil {
-		return nil, "", fmt.Errorf("cluster-mode requires in-cluster kubernetes config: %w", err)
+		return nil, err
 	}
-	if env.PodName == "" || env.PodIP == "" || env.Namespace == "" {
-		return nil, "", fmt.Errorf("cluster-mode requires POD_NAME, POD_IP and POD_NAMESPACE (downward API)")
-	}
-	_, port, err := net.SplitHostPort(cfg.Addr)
-	if err != nil {
-		return nil, "", fmt.Errorf("cluster-mode: cannot derive advertise port from -addr %q: %w", cfg.Addr, err)
-	}
-	coord, err := cluster.New(clusterOptions(cfg, hooks, env.Kube, env.Namespace, env.PodName, net.JoinHostPort(env.PodIP, port), log))
-	if err != nil {
-		return nil, "", err
-	}
-	return coord, env.PodName, nil
+	return cluster.New(clusterOptions(cfg, hooks, env.Kube, env.Namespace, env.PodName, advertise, log))
 }
 
 // coordinatorHooks are the coordinator's informer dispatches into the
@@ -77,31 +58,17 @@ func clusterOptions(cfg config.Config, hooks coordinatorHooks, client kubernetes
 // -cluster-mode and -rooms on: a single-pod relay with rooms never touches
 // the k8s API. The Room CRD and the `rooms`/`rooms/status`/`secrets` RBAC ride
 // the chart's rooms.enabled.
-func buildRoomStore(cfg config.Config, reg *roomsrv.Registry, obfuscate func(string) string, onLeaseLost, onStaticVoiceRoom func(string),
-	onRoomObserved func(*rooms.Room, bool), log *slog.Logger) (*roomcluster.Store, string, error) {
-	return buildRoomStoreIn(nil, cfg, reg, obfuscate, onLeaseLost, onStaticVoiceRoom, onRoomObserved, log)
-}
-
-// buildRoomStoreIn is buildRoomStore in a given Env (nil: the pod's own).
-func buildRoomStoreIn(env *Env, cfg config.Config, reg *roomsrv.Registry, obfuscate func(string) string, onLeaseLost, onStaticVoiceRoom func(string),
-	onRoomObserved func(*rooms.Room, bool), log *slog.Logger) (*roomcluster.Store, string, error) {
-	env, err := envOr(env)
+func buildRoomStore(env *Env, cfg config.Config, reg *roomsrv.Registry, obfuscate func(string) string, onLeaseLost, onStaticVoiceRoom func(string),
+	onRoomObserved func(*rooms.Room, bool), log *slog.Logger) (*roomcluster.Store, error) {
+	advertise, err := env.advertise(cfg.Addr)
 	if err != nil {
-		return nil, "", fmt.Errorf("rooms in cluster-mode require in-cluster kubernetes config: %w", err)
+		return nil, err
 	}
-	client, podName, podIP, namespace := env.Dynamic, env.PodName, env.PodIP, env.Namespace
-	if podName == "" || podIP == "" || namespace == "" {
-		return nil, "", fmt.Errorf("rooms in cluster-mode require POD_NAME, POD_IP and POD_NAMESPACE (downward API)")
-	}
-	_, port, err := net.SplitHostPort(cfg.Addr)
-	if err != nil {
-		return nil, "", fmt.Errorf("cluster-mode: cannot derive advertise port from -addr %q: %w", cfg.Addr, err)
-	}
-	store, err := roomcluster.New(roomcluster.Options{
-		Client:        client,
-		Namespace:     namespace,
-		PodName:       podName,
-		AdvertiseAddr: net.JoinHostPort(podIP, port),
+	return roomcluster.New(roomcluster.Options{
+		Client:        env.Dynamic,
+		Namespace:     env.Namespace,
+		PodName:       env.PodName,
+		AdvertiseAddr: advertise,
 		MaxRooms:      cfg.MaxRooms,
 		EmptyGrace:    cfg.RoomEmptyGrace,
 		Registry:      reg,
@@ -115,8 +82,4 @@ func buildRoomStoreIn(env *Env, cfg config.Config, reg *roomsrv.Registry, obfusc
 		// R97 (docs/100 D26): the open period's heartbeat.
 		Occupied: reg.Occupied,
 	})
-	if err != nil {
-		return nil, "", err
-	}
-	return store, podName, nil
 }

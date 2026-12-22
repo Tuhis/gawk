@@ -19,7 +19,7 @@ func TestWirePops(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r := hub.NewRegistry(log, hub.Options{})
 	off := config.Config{}
-	m, err := wirePops(t.Context(), Wired{Registry: r, Server: transport.New(off, r, nil, log, nil), Cfg: off}, log)
+	m, err := wirePops(t.Context(), Wired{Env: &Env{}, Registry: r, Server: transport.New(off, r, nil, log, nil), Cfg: off}, log)
 	if err != nil || m != nil {
 		t.Fatalf("-pops off: %v %v", m, err)
 	}
@@ -30,7 +30,7 @@ func TestWirePops(t *testing.T) {
 		t.Fatal(err)
 	}
 	on := config.Config{Pops: true, PopsFile: path, Addr: ":4433", AllowedOrigins: []string{"http://localhost:5173", "https://gawk.example"}}
-	m, err = wirePops(t.Context(), Wired{Registry: r, Server: transport.New(on, r, nil, log, nil), Cfg: on}, log)
+	m, err = wirePops(t.Context(), Wired{Env: &Env{}, Registry: r, Server: transport.New(on, r, nil, log, nil), Cfg: on}, log)
 	if err != nil || m == nil {
 		t.Fatalf("-pops-file: %v %v", m, err)
 	}
@@ -42,7 +42,7 @@ func TestWirePops(t *testing.T) {
 		t.Fatalf("AdminPops with no link = %+v", rows)
 	}
 
-	if _, err := wirePops(t.Context(), Wired{Registry: r, Server: transport.New(on, r, nil, log, nil),
+	if _, err := wirePops(t.Context(), Wired{Env: &Env{}, Registry: r, Server: transport.New(on, r, nil, log, nil),
 		Cfg: config.Config{Pops: true}}, log); err == nil {
 		t.Fatal("-pops with neither source wired")
 	}
