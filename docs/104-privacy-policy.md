@@ -8,8 +8,8 @@ decisions OD1–OD18 (§2) on 2026-12-22 and 2026-12-23. Chunk prefix `PY`
 at `#/privacy` and overridable the way the terms are (docs/29). It
 covers what the policy says, where it is hosted, how a deployment's
 operator replaces it, how a relay tells the native apps where its
-operator's policy and terms are (two new appended fields of
-`RelayIdentity`), where each app links to it, the App Store privacy
+operator's policy is (one appended field of `RelayIdentity`, after
+R100's `termsUrl`), where each app links to it, the App Store privacy
 labels and `PrivacyInfo.xcprivacy` that must agree with it, and the
 change to terms §7 that points at it.
 
@@ -94,7 +94,7 @@ changes the policy in the same PR (§9).
 | **Publisher IP, live** | Held in memory for ban matching and per-address limits. Returned to the operator's admin API as `publisherRemoteIp`, which is never routed publicly. | `internal/ops/admin.go`; `adminapi/adminapi.go` | as code |
 | **Reports** (R100, designed, not built) | A report is queued on the relay (24 h at most) and pulled into `gawk-admin`. Stored there: category, note, the reporter's nickname (in a room) and a **keyed hash** of the reporter's address (`HMAC-SHA256(-report-hash-key)`, 16 hex characters; the raw address is never stored), and an incident with the reported person's nickname, broadcast IDs, room code and voice name. **Kept forever** (docs/103 OD27). A reported person's address is read only for a Remove-and-ban, and goes into the `bans` row only. | docs/103 D8, D10, D15, §6 | not deployed yet |
 | **IP bans** | `gawk-admin` stores the ban target **raw** (a normalised CIDR; IPv6 widened to /64 by default), with a reason, the moderator's OIDC email and times. Expiry changes the row's state; **no code path deletes a ban row**. The ban event in `moderation_events` carries the raw IP and is never pruned. Webhooks get the target *type* only. | `gawk-admin/migrations/0001_initial_schema.up.sql`; `gawk-server/moderation/moderation.go`; `internal/store/store.go:418-421` | admin on; **kept indefinitely** (OD9) |
-| **Nickname** | Sent to the relay in the room hello (≤ 32 bytes) and kept in memory for the room's life plus a rejoin window. The relay doesn't log it. It is in `room.participant_joined/left/updated` events, which `gawk-admin` keeps as activity rows for `-activity-retention` (default **72 h**). It is also delivered to webhooks that opt in to participant events. A broadcast's tile label (the nickname, on iOS) is on the static Room CR while the broadcast is attached. | `gawk-server/wire/room.go`; `events/data.go`; `gawk-admin/internal/store/activity.go`; `crd-room.yaml` | 72 h; NATS stream `GAWK_EVENTS` bounded at 256 MB; webhook `mumisija` (OD10) |
+| **Nickname** | Sent to the relay in the room hello (≤ 32 bytes) and kept in memory for the room's life plus a rejoin window. The relay doesn't log it. It is in `room.participant_joined/left/updated` events, which `gawk-admin` keeps as activity rows for `-activity-retention` (default **72 h**). It is also delivered to webhooks that opt in to participant events. Every client sends the nickname as its stream's room label (`gawk-app/src/features/room/useOwnAttach.ts`, `gawk-rust-core/crates/engine/src/room.rs`); in cluster mode the relay writes attachments with labels to the Room resource's status (`internal/roomcluster/store.go`, `AttachmentsChanged`), static and dynamic rooms alike, while the stream is attached. | `gawk-server/wire/room.go`; `events/data.go`; `gawk-admin/internal/store/activity.go`; `crd-room.yaml` | 72 h; NATS stream `GAWK_EVENTS` bounded at 256 MB; webhook `mumisija` (OD10) |
 | **Content screening** | The sampler fetches the cached keyframe, decodes it in an ffmpeg subprocess and scores it **in memory**. Frames are never written, logged or posted, and a test enforces that. Scores ≥ the 0.3 floor are kept with the broadcast ID and time for `-screening-sample-retention` (30 d). Scores behind a real flag are part of the moderation record and are never pruned. A person decides what happens to a flag. | `gawk-sampler/cmd/gawk-sampler/d8_test.go`; docs/71 D8, D17, D20 | `flag` mode; auto-kill and deadline **off**, so a person decides |
 | **Diagnostics** | See §3.3. | | |
 | **Resume token, room tokens, publish secret** | A resume token is an HMAC of the broadcast ID. The relay recomputes it to check it and **stores none**. The static Room CR keeps only an 8-byte fingerprint of a room creator token. | `internal/transport/resume.go`; `crd-room.yaml` | as code |
@@ -224,11 +224,12 @@ Mumble client can record what they hear, as with any call.
 
 **2. Your nickname.** In a room you may give a nickname. Everyone in the
 room sees it, and it is sent to the voice server if you use voice. The
-Service keeps it in memory while the room exists. If the Operator runs
-the moderation tools, a record of who joined and left a room, with
-nicknames, is kept for **72 hours**. The Operator may also pass these room
-events to its own tools. On the iOS app, your nickname is also the label
-of your broadcast in a room.
+Service keeps it while the room exists. When you share a stream in a
+room, your nickname is also its label, and it is stored with the room
+until the stream leaves or the room ends. If the Operator runs the
+moderation tools, a record of who joined and left a room, with
+nicknames, is kept for **72 hours**. The Operator may also pass these
+room events to its own tools.
 
 **3. Your IP address.** Your device's IP address is needed to deliver the
 stream to you. The Service's servers log it with each connection, for
@@ -239,7 +240,9 @@ your local network, it compares your public address with that relay's,
 and stores nothing.
 
 **4. Bans and reports.** To stop abuse, the Operator may ban a broadcast or the IP
-address (or address range) a broadcast came from. A ban record keeps that
+address (or address range) a broadcast came from. *[With R100's RB4:]*
+the Operator may also ban the IP address of a person in a room who has no
+broadcast, such as someone only in voice. A ban record keeps that
 address, the reason, who made the ban and when. **Ban records, including
 the address, are kept indefinitely, also after the ban ends**, as the
 record of the decision.
@@ -248,7 +251,9 @@ record of the decision.
 report a stream or a person, the Operator keeps your report: what you
 chose, any note you wrote, your nickname if you were in a room, and a
 scrambled form of your IP address that lets the Operator see whether
-reports come from the same place without keeping the address itself. The
+reports come from the same place. The server holds your address with the
+report for at most 24 hours until the scrambled form is made; the report
+itself never keeps the address. The
 report also records the reported stream or person: their broadcast, room
 and nickname. **Reports are kept indefinitely.** The reported person is
 never shown who reported them.
@@ -303,8 +308,10 @@ room keys. On iOS these credentials are in the Keychain. On Android they
 are in a file encrypted with a key from the Android Keystore, excluded
 from backups. On Windows they are encrypted for your user account. On
 macOS and Linux they are in a settings file only your user account can
-read. In a browser they are in the site's local storage. The Service does
-not receive or keep a copy of these settings. To delete them:
+read. In a browser they are in the site's local storage. The apps send
+your nickname and these credentials only to the server they belong to,
+when they are needed; the Service does not store your credentials. To
+delete them:
 
 - **Browser**: clear the site's data.
 - **Android**: uninstall the app, or clear its storage.
@@ -322,7 +329,8 @@ needs it: screen capture when you broadcast, the microphone for room
 voice, the camera when you turn your camera on, and, on iOS, the local
 network when there is a relay on your network. On Android, the recording
 permission is what lets the app capture other apps' sound; the Android app
-does not record your microphone.
+does not record your microphone. The Android app also asks to show
+notifications while it broadcasts.
 
 **9. Updates on desktop.** The desktop broadcasters check GitHub for a
 newer version at launch, and when you ask. The request goes to GitHub,
@@ -349,7 +357,8 @@ Operator discloses data to authorities only where the law requires it.
 nicknames to provide the Service you asked for (performance of a
 contract, GDPR Art. 6(1)(b)). It keeps logs, bans and screening scores,
 and collects web and desktop diagnostics, for its legitimate interests in
-running a working, safe Service (Art. 6(1)(f)); you can object (see
+running a working, safe Service (Art. 6(1)(f)), as it does reports *[with
+R100's RB4]*; you can object (see
 section 14). Diagnostics from the iOS and Android apps are sent on your
 consent (Art. 6(1)(a)), which you withdraw with the switch. Data needed
 to answer an authority is processed to comply with a legal obligation
@@ -430,19 +439,27 @@ rest      reserved extension bytes — parsers MUST ignore them
 ```
 
 - With `-privacy-url` set and no `-terms-url`, `termsUrlLen` is written
-  as 0. A relay with neither sends exactly R100's bytes, and so R37's.
+  as 0. A relay with neither sends exactly R100's bytes; those equal
+  R37's only when the notices byte is also 0 (no `-reports`, no
+  screening notice).
 - **Parsing**: an older client ignores the new bytes. A new client that
   finds the field overrunning the message, failing the URL rules, or
   absent treats **the privacy URL as absent** and keeps the rest of the
-  identity, as R100 D21 does for `termsUrl`. The flags byte stays strict.
-- **Sent wherever `RelayIdentity` goes**: `/echo` probes, publish sessions
-  with the screening notice, and R100 D3's `/subscribe` and room sessions
-  when `-reports` or `-terms-url` is on. `-privacy-url` alone puts the
-  identity on no new session: the apps read it from the `/echo` probe
-  their server list already runs.
+  identity, as R100 D21 does for `termsUrl`. If `termsUrlLen` itself
+  overruns, the privacy field can't be located and is absent too. The flags byte stays strict.
+- **Sent in every `RelayIdentity` the relay sends**, on whichever sessions
+  R100 RB2 sends it. `/echo` always; publish sessions with the screening
+  notice; R100 D3's `/subscribe` and room sessions when `-reports` or
+  `-terms-url` is on. Whether `-reports` or `-terms-url` alone also puts
+  it on publish sessions is ambiguous in docs/103 (its §5.2 table against
+  D3) and is RB2's to settle; R101 adds no rule of its own.
+  `-privacy-url` alone puts the identity on no new session: the apps
+  read it from an `/echo` probe of the selected server (iOS's server list
+  and the desktop already run one; Android needs one, PY5).
 - **Depends on RB1 and RB2.** PY3 starts after them so the field order is
   fixed; the vectors extend R100's: privacy only (with `termsUrlLen` 0),
-  both URLs, both with notices `0x03`, privacy overrun, non-https privacy
+  both URLs, both with notices `0x03`, privacy overrun, `termsUrlLen`
+  overrun (both URLs absent), non-https privacy
   URL, trailing extension bytes after it. Mirrored in `wire.ts` and
   `gawk-rust-core/crates/wire`, byte-identical.
 - Not a credential: no rule against logging it. The display rules of the
@@ -474,6 +491,7 @@ longer than needed to serve the request in real time. With OD12:
 | **Performance Data** | Yes | No | No | App Functionality | Opt-in broadcaster diagnostics, kept 30 days raw. "Not linked" holds with the recurring broadcast HMAC (§3.3): it groups one broadcast's sessions, but it names no person, account or device, and the Operator does not join it to one |
 | **Other Diagnostic Data** | Yes | No | No | App Functionality | Error messages and the encoder name in the same reports |
 | Audio Data, Photos or Videos, Other User Content | No | — | — | — | Relayed in real time; in-memory caches only; screening keeps scores, not frames |
+| *R100 report notes* | **Open, for the owner at RB6** | | | | From RB6, the iOS app sends a report's free-text note (≤ 280 characters), kept forever with the reporter's nickname. That is likely Other User Content (or Customer Support), collected and linked. OD12 fixed today's list; the label for notes is decided with RB6 and lands in §6, the plist list and the App Store entry together (§11) |
 | Crash Data | No | — | — | — | No crash reporter, no MetricKit |
 | Contact Info, Location, Device ID, Usage Data, Browsing, Search, Purchases, Financial, Health, Sensitive, Contacts | No | — | — | — | Not handled. IP addresses: no Apple category, no location derived (OD12) |
 | Tracking (`NSPrivacyTracking`) | No | | | | No tracking domains, no SDKs |
@@ -558,6 +576,7 @@ Each chunk lands test-first (`CODE-REVIEW.md`).
 | Goal | Verified by |
 |---|---|
 | Settings → About gains "Privacy policy", resolved per §5.3 (its missing terms link comes with R100's RB7) | Compose test; shared `gawk-client` test |
+| Settings probes the selected server's `/echo` and keeps its identity URLs; today Android probes only inside the add/edit dialog and keeps a display string. `ServerProbe`/`ProbeResult` carry the URLs | Kotlin test with a fake probe; `gawk-client` probe test |
 | The diagnostics footer links to the policy | Compose test |
 | `gawk-android/` commit in the PR | `core-coupling` check |
 
@@ -573,7 +592,7 @@ Each chunk lands test-first (`CODE-REVIEW.md`).
 
 | Goal | Verified by |
 |---|---|
-| `PrivacyInfo.xcprivacy` declares exactly §6's three types with §6's linked/tracking/purpose values | `ios.yml` step parsing the plist against a checked-in list derived from §6 |
+| `PrivacyInfo.xcprivacy` declares exactly §6's types (three today; the report-notes row joins when RB6 ships, as the owner decides it) with §6's linked/tracking/purpose values | `ios.yml` step parsing the plist against a checked-in list derived from §6 |
 | §6 is the one source: changing a type means changing §6, the list and the policy text in one PR | PR template line; §9 rule |
 
 ### PY8 — The official deployment (owner)
@@ -582,7 +601,7 @@ Each chunk lands test-first (`CODE-REVIEW.md`).
 |---|---|
 | `Tuhis/ioio`: `gawk-app` `operatorName: Tuhis Media`, `operatorContact: info@tuhismedia.fi`, `logRetention: 30 days`; `gawk-server` `privacyUrl`/`termsUrl` set to `https://gawk.ioio.fi/#/privacy` and `#/terms` | page shows them; an iOS probe of the default server shows the advertised links |
 | App Store Connect: Privacy Policy URL `https://gawk.ioio.fi/#/privacy`; labels as §6 | owner's entry; screenshot in the R101 status |
-| Murmur's own data store holds no long-lived per-user IP beyond its logs (unchecked today, §11) | owner reads the murmur DB once; the result recorded here |
+| Murmur's own data store holds no long-lived per-user IP beyond its logs, and whether murmur's log lines carry user names (which would put nicknames in the 30-day logs; policy section 2 then says so) (unchecked today, §11) | owner reads the murmur DB and a day of its logs once; the result recorded here |
 
 ### PY9 — Self-hosting docs
 
@@ -627,6 +646,7 @@ new stats field reaches storage without the server noticing.
   settings file outlive removing the app (policy section 7). An in-app
   action that clears every credential would make deletion one step on
   every client.
+- **The App Store label for R100 report notes** (§6) is decided with RB6.
 - **R100's reports and blocks** are stated now (§3.1 row, policy
   section 4, section 7) and ship in the policy with RB4, RB5 and RB8.
   If R100's design changes before it is built, §9's rule applies to it.
