@@ -7,7 +7,6 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,7 +19,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
-	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
 // Cluster-mode rooms (docs/44 §4.5). A public CONNECT /room/{code} on a pod
@@ -257,102 +255,16 @@ func roomProxyPath(code string, gen int64, q url.Values) string {
 
 // proxyRoom forwards one participant's control session to the home pod.
 func (s *Server) proxyRoom(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code string, home roomcluster.Home) {
-	const route = "room-proxy"
-	log := s.log.With("route", route, "room_key", s.broadcastKey(code), "home", home.Holder)
-	dialCtx, cancel := context.WithTimeout(r.Context(), edgeAttachTimeout)
-	status, up, err := rc.dial(dialCtx, home.Addr, roomProxyPath(code, home.Generation, r.URL.Query()))
-	cancel()
-	if err != nil {
-		if status != 0 {
-			// The home answered pre-upgrade: pass its status through.
-			s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-			log.Info("room proxy: home rejected pre-upgrade", "status", status)
-			w.WriteHeader(status)
-			return
-		}
-		// Dead upstream, but the lease is still live by the cache's clock,
-		// so not adoptable yet; the client's reconnect adopts after staleness.
-		s.metrics.Connection(route, metrics.OutcomeError)
-		log.Warn("room proxy: home unreachable", "err", err)
-		w.WriteHeader(http.StatusServiceUnavailable)
-		return
-	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		up.close(0, "participant upgrade failed")
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		log.Warn("room proxy upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden)
-		return
-	}
-	defer s.trackSession(sess)()
-	s.sendSessionNotices(sess, r, kindRoom)
-	defer s.trackProxied(code, home.Kind)()
-	s.metrics.Connection(route, metrics.OutcomeAccepted)
-	log = log.With("remote", sess.RemoteAddr())
-
-	ctx := r.Context()
-	helloCtx, cancel := context.WithTimeout(ctx, roomHelloTimeout)
-	client, err := sess.AcceptStream(helloCtx)
-	cancel()
-	if err != nil {
-		log.Warn("room proxy: participant opened no control stream", "err", err)
-		sess.CloseWithError(roomCloseBadRequest, "no control stream")
-		up.close(0, "participant left")
-		return
-	}
-	upstream, err := up.sess.OpenStreamSync(ctx)
-	if err != nil {
-		log.Warn("room proxy: upstream stream open failed", "err", err)
-		sess.CloseWithError(webtransport.SessionErrorCode(wire.CloseCodeServerDraining), "room home lost")
-		up.close(0, "stream open failed")
-		return
-	}
-	log.Info("room proxy session started", "generation", home.Generation)
-
-	// Pipe both ways; whichever side ends first decides the other's fate.
-	// The participant leaving closes the upstream cleanly. The upstream
-	// ending closes the participant with the home's own code when it sent
-	// one (RoomEnded 4007 must reach the client to be terminal), else with
-	// the non-terminal draining code so it reconnects wherever the room
-	// lands. The copies are raced: a quiet room sends nothing that would
-	// fail against a dead participant, so waiting on home→participant
-	// alone would leave a departed participant on the roster.
-	fromClient := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(upstream, client)
-		fromClient <- err
-	}()
-	fromHome := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(client, upstream)
-		fromHome <- err
-	}()
-	participantLeft := func(err error) {
-		log.Info("room proxy session ended", "reason", sessionEndReason(ctx, err))
-		sess.CloseWithError(0, "")
-		up.close(0, "participant left")
-	}
-	select {
-	case err := <-fromClient:
-		participantLeft(err)
-	case upErr := <-fromHome:
-		select {
-		case err := <-fromClient:
-			// Both ended at once: a dead participant also fails the
-			// home→participant write.
-			participantLeft(err)
-			return
-		default:
-		}
-		code, reason := uint32(wire.CloseCodeServerDraining), "room home lost"
-		if se := upstreamSessionError(upErr, func() error { return sessionCloseError(up.sess, time.Second) }); se != nil {
-			code, reason = uint32(se.ErrorCode), "room home closed"
-		}
-		log.Info("room proxy upstream ended", "close_code", code, "err", upErr)
-		sess.CloseWithError(webtransport.SessionErrorCode(code), reason)
-		up.close(0, "")
-	}
+	s.proxyToHome(w, r, rc, code, home, homeProxy{
+		route: "room-proxy", what: "room proxy", peer: "participant",
+		path:    roomProxyPath(code, home.Generation, r.URL.Query()),
+		refused: metrics.OutcomeUnauthorized,
+		started: func(sess *webtransport.Session) func() {
+			s.sendSessionNotices(sess, r, kindRoom)
+			return s.trackProxied(code, home.Kind)
+		},
+		open: openTwoWay(roomHelloTimeout),
+	})
 }
 
 // handleInternalRoom is the home's side of proxying. Gates, in order: 404
@@ -510,19 +422,30 @@ func (s *Server) internalHomeGate(w http.ResponseWriter, r *http.Request, route,
 		w.WriteHeader(http.StatusNotFound)
 		return nil, "", false
 	}
-	heldGen, held := rc.store.Holding(norm)
-	if !held {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		s.log.Warn(what+" rejected: not home", "room_key", s.broadcastKey(norm), "remote", r.RemoteAddr)
-		w.WriteHeader(http.StatusNotFound)
-		return nil, "", false
-	}
-	if gen, err := strconv.ParseInt(q.Get("gen"), 10, 64); err != nil || gen != heldGen {
-		s.metrics.Connection(route, metrics.OutcomeConflict)
-		s.log.Warn(what+" rejected: stale generation", "room_key", s.broadcastKey(norm),
-			"remote", r.RemoteAddr, "got", q.Get("gen"), "held", heldGen)
-		w.WriteHeader(http.StatusConflict)
+	if !s.homeFence(w, r, rc, norm, route, what) {
 		return nil, "", false
 	}
 	return reg, norm, true
+}
+
+// homeFence is the lease half of internalHomeGate: 404 when this pod does
+// not hold the room's home lease, 409 when the caller dialled another
+// generation of it.
+func (s *Server) homeFence(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code, route, what string) bool {
+	heldGen, held := rc.store.Holding(code)
+	if !held {
+		s.metrics.Connection(route, metrics.OutcomeNotFound)
+		s.log.Warn(what+" rejected: not home", "room_key", s.broadcastKey(code), "remote", r.RemoteAddr)
+		w.WriteHeader(http.StatusNotFound)
+		return false
+	}
+	got := r.URL.Query().Get("gen")
+	if gen, err := strconv.ParseInt(got, 10, 64); err != nil || gen != heldGen {
+		s.metrics.Connection(route, metrics.OutcomeConflict)
+		s.log.Warn(what+" rejected: stale generation", "room_key", s.broadcastKey(code),
+			"remote", r.RemoteAddr, "got", got, "held", heldGen)
+		w.WriteHeader(http.StatusConflict)
+		return false
+	}
+	return true
 }

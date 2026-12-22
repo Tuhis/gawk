@@ -102,16 +102,7 @@ func (s *Server) handleInternalVoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if fleet {
-		heldGen, held := rc.store.Holding(norm)
-		if !held {
-			s.metrics.Connection(route, metrics.OutcomeNotFound)
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if gen, err := strconv.ParseInt(q.Get("gen"), 10, 64); err != nil || gen != heldGen {
-			s.metrics.Connection(route, metrics.OutcomeConflict)
-			s.log.Warn("internal voice rejected: stale generation", "room_key", s.broadcastKey(norm), "got", q.Get("gen"), "held", heldGen)
-			w.WriteHeader(http.StatusConflict)
+		if !s.homeFence(w, r, rc, norm, route, "internal voice") {
 			return
 		}
 	} else if s.homedElsewhere(w, r, norm, s.proxyVoice) {
@@ -244,70 +235,15 @@ func (s *Server) pumpVoiceLink(log *slog.Logger, stream io.Reader, vs *roomsrv.V
 
 // proxyVoice forwards one session link to the room's home (a non-home pod in
 // cluster mode): the home's /internal/voice with the cluster PSK and the
-// lease generation, one stream piped both ways, the upstream's close code
-// passed through.
+// lease generation. The home's Close message travels the pipe, so the close
+// that follows it settles first.
 func (s *Server) proxyVoice(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code string, home roomcluster.Home) {
-	const route = "voice-proxy"
-	log := s.log.With("route", route, "room_key", s.broadcastKey(code), "home", home.Holder)
-	dialCtx, cancel := context.WithTimeout(r.Context(), edgeAttachTimeout)
-	status, up, err := rc.dial(dialCtx, home.Addr, voice.SessionPath+code+"?gen="+strconv.FormatInt(home.Generation, 10))
-	cancel()
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeError)
-		log.Warn("voice proxy: home unreachable", "status", status, "err", err)
-		if status == 0 {
-			status = http.StatusServiceUnavailable
-		}
-		w.WriteHeader(status)
-		return
-	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		up.close(0, "bridge upgrade failed")
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		w.WriteHeader(http.StatusForbidden)
-		return
-	}
-	defer s.trackSession(sess)()
-	s.metrics.Connection(route, metrics.OutcomeAccepted)
-	ctx := r.Context()
-	actx, cancel := context.WithTimeout(ctx, voiceRegisterTimeout)
-	client, err := sess.AcceptStream(actx)
-	cancel()
-	if err != nil {
-		_ = sess.CloseWithError(roomCloseBadRequest, "no link stream")
-		up.close(0, "bridge left")
-		return
-	}
-	upstream, err := up.sess.OpenStreamSync(ctx)
-	if err != nil {
-		_ = sess.CloseWithError(webtransport.SessionErrorCode(wire.CloseCodeServerDraining), "room home lost")
-		up.close(0, "")
-		return
-	}
-	fromBridge := make(chan error, 1)
-	go func() { _, err := io.Copy(upstream, client); fromBridge <- err }()
-	fromHome := make(chan error, 1)
-	go func() { _, err := io.Copy(client, upstream); fromHome <- err }()
-	select {
-	case <-fromBridge:
-		_ = sess.CloseWithError(0, "")
-		up.close(0, "bridge left")
-	case upErr := <-fromHome:
-		cc, reason := uint32(wire.CloseCodeServerDraining), "room home lost"
-		// The home closed the stream cleanly after its Close message, or
-		// its session close reset the stream: either way the code is on
-		// the session, a moment later.
-		if se := upstreamSessionError(upErr, func() error { return sessionCloseError(up.sess, time.Second) }); se != nil {
-			cc, reason = uint32(se.ErrorCode), se.Message
-		}
-		// The home's Close message is on its way to the bridge; let it be
-		// read before this session's close discards it.
-		select {
-		case <-fromBridge:
-		case <-time.After(voiceCloseSettle):
-		}
-		_ = sess.CloseWithError(webtransport.SessionErrorCode(cc), reason)
-		up.close(0, "")
-	}
+	s.proxyToHome(w, r, rc, code, home, homeProxy{
+		route: "voice-proxy", what: "voice proxy", peer: "bridge",
+		path:      voice.SessionPath + code + "?gen=" + strconv.FormatInt(home.Generation, 10),
+		refused:   metrics.OutcomeError,
+		open:      openTwoWay(voiceRegisterTimeout),
+		settle:    voiceCloseSettle,
+		ownReason: true,
+	})
 }
