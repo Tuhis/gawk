@@ -458,9 +458,7 @@ func (r *Registry) applyAdvanceLocked(rm *room, epoch uint32) {
 	} else if len(rm.ask.knocks) > 0 {
 		// The room stopped asking while this advance was due: the knocks
 		// held for it are let in now, with passes of the new period.
-		for _, c := range r.admitLocked(rm, 0, 0) {
-			go c()
-		}
+		r.admitLocked(rm, 0, 0)
 	}
 }
 
@@ -556,7 +554,6 @@ func (p *Participant) setAskToJoin(cmd wire.RoomCommand) {
 		return
 	}
 
-	var closes []func()
 	r.mu.Lock()
 	if rm.ended {
 		r.mu.Unlock()
@@ -568,13 +565,10 @@ func (p *Participant) setAskToJoin(cmd wire.RoomCommand) {
 			r.sendPassLocked(rm, q)
 		}
 	} else {
-		closes = r.admitLocked(rm, 0, p.id)
+		r.admitLocked(rm, 0, p.id)
 	}
 	r.askChangedLocked(rm)
 	r.mu.Unlock()
-	for _, c := range closes {
-		c()
-	}
 	r.log.Info("room ask to join set", "room_key", r.opts.Obfuscate(code), "on", on)
 }
 
@@ -596,9 +590,7 @@ func (r *Registry) applyAskSpecLocked(rm *room, spec bool) (cleared bool) {
 			r.sendPassLocked(rm, p)
 		}
 	} else if !rm.ask.due {
-		for _, c := range r.admitLocked(rm, 0, 0) {
-			go c()
-		}
+		r.admitLocked(rm, 0, 0)
 	}
 	// While an advance is due the waiting knocks stay queued: a pass now
 	// would be the ending period's. applyAdvanceLocked lets them in.

@@ -348,6 +348,44 @@ func (s *Store) updateStatus(ctx context.Context, r *rooms.Room) (*rooms.Room, e
 	return roomFrom(out)
 }
 
+// casStatus reads the CR, has fn change it, and writes its status, again
+// from a fresh read for as long as the write conflicts (claimRetries). fn
+// holds the caller's fence: it judges the CR just read, every time, and an
+// error from it ends the loop with nothing written. what names the write in
+// the error of a loop that ran out.
+func (s *Store) casStatus(ctx context.Context, norm, what string, fn func(*rooms.Room) error) error {
+	var lastErr error
+	for range claimRetries {
+		r, err := s.get(ctx, norm)
+		if err != nil {
+			return err
+		}
+		if err := fn(r); err != nil {
+			return err
+		}
+		if _, err = s.updateStatus(ctx, r); err == nil {
+			return nil
+		} else if !apierrors.IsConflict(err) {
+			return unavailable(err)
+		}
+		lastErr = err
+	}
+	return fmt.Errorf("roomcluster: %s retries exhausted: %w", what, apiError{lastErr})
+}
+
+// deleteFenced deletes the CR if it is still the version r is. One that
+// moved belongs to whoever moved it, and one already gone is fine: neither
+// is an error, and deleted says whether this call removed it.
+func (s *Store) deleteFenced(ctx context.Context, r *rooms.Room) (deleted bool, err error) {
+	err = s.rooms().Delete(ctx, r.Name, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{ResourceVersion: &r.ResourceVersion},
+	})
+	if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // stale reports whether a lease's renewedAt is older than window.
 func (s *Store) stale(l *rooms.Lease, window time.Duration) bool {
 	if l == nil || l.RenewedAt == nil {
@@ -546,43 +584,34 @@ func (s *Store) Reserve(ctx context.Context, room *rooms.Room) error {
 	return nil
 }
 
-// RoomEnded is roomsrv.Store: stop renewing and, for a
-// dynamic room this pod holds (or whose lease was released), delete the CR
-// so every pod's informer sees the end. Holder-gated for the reason
-// cluster.Delete is: a stale home reaching its grace expiry must not end a
-// room that lives on under a new home.
+// RoomEnded is roomsrv.Store: stop renewing and, for a dynamic room this pod
+// holds (or whose lease was released), delete the CR so every pod's informer
+// sees the end. Holder-gated for the reason cluster.Delete is: a stale home
+// reaching its grace expiry must not end a room that lives on under a new
+// home.
 func (s *Store) RoomEnded(code string) {
-	s.stopRenew(code)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	r, err := s.get(ctx, code)
-	if err != nil {
-		if !errors.Is(err, ErrNotFound) {
-			s.opts.Log.Warn("room end: get failed", "room_key", s.opts.Obfuscate(code), "err", err)
-		}
-		return
-	}
-	if r.Spec.Kind != rooms.KindDynamic {
-		return
-	}
-	if l := r.Status.Lease; l != nil && l.Holder != "" && l.Holder != s.opts.PodName {
-		return
-	}
-	err = s.rooms().Delete(ctx, r.Name, metav1.DeleteOptions{
-		Preconditions: &metav1.Preconditions{ResourceVersion: &r.ResourceVersion},
+	s.giveBack(ctx, code, "room end", func(r *rooms.Room) bool {
+		l := r.Status.Lease
+		return r.Spec.Kind == rooms.KindDynamic && (l == nil || l.Holder == "" || l.Holder == s.opts.PodName)
 	})
-	if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
-		s.opts.Log.Warn("room end: delete failed", "room_key", s.opts.Obfuscate(code), "err", err)
-	}
 }
 
-// Unreserve is roomsrv.Store: Reserve created the CR and
-// started renewing its lease, then Mint found the code taken locally (an
-// adoption raced the mint). Give both back — the CR would otherwise count
-// against -max-rooms until the janitor's long window. The delete is fenced
-// on the version this pod wrote; a CR that moved since belongs to whoever
-// moved it, and one already gone is fine.
+// Unreserve is roomsrv.Store: Reserve created the CR and started renewing
+// its lease, then the mint was lost (an adoption or another mint raced it).
+// Give both back — the CR would otherwise count against -max-rooms until the
+// janitor's long window.
 func (s *Store) Unreserve(ctx context.Context, code string) {
+	s.giveBack(ctx, code, "room unreserve", func(r *rooms.Room) bool {
+		l := r.Status.Lease
+		return l != nil && l.Holder == s.opts.PodName
+	})
+}
+
+// giveBack stops renewing the room's lease and deletes its CR when ours says
+// it is this pod's to delete.
+func (s *Store) giveBack(ctx context.Context, code, what string, ours func(*rooms.Room) bool) {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
 		return
@@ -591,18 +620,15 @@ func (s *Store) Unreserve(ctx context.Context, code string) {
 	r, err := s.get(ctx, norm)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
-			s.opts.Log.Warn("room unreserve: get failed", "room_key", s.opts.Obfuscate(norm), "err", err)
+			s.opts.Log.Warn(what+": get failed", "room_key", s.opts.Obfuscate(norm), "err", err)
 		}
 		return
 	}
-	if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName {
+	if !ours(r) {
 		return
 	}
-	err = s.rooms().Delete(ctx, r.Name, metav1.DeleteOptions{
-		Preconditions: &metav1.Preconditions{ResourceVersion: &r.ResourceVersion},
-	})
-	if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
-		s.opts.Log.Warn("room unreserve: delete failed", "room_key", s.opts.Obfuscate(norm), "err", describe(err))
+	if _, err := s.deleteFenced(ctx, r); err != nil {
+		s.opts.Log.Warn(what+": delete failed", "room_key", s.opts.Obfuscate(norm), "err", describe(err))
 	}
 }
 
@@ -766,30 +792,20 @@ func (s *Store) patchStatus(ctx context.Context, code string, fn func(*rooms.Roo
 	if err != nil {
 		return ErrNotFound
 	}
-	var lastErr error
-	for range claimRetries {
+	if s.heldLease(norm) == nil {
+		return errLost // without asking the API
+	}
+	return s.casStatus(ctx, norm, "status write", func(r *rooms.Room) error {
 		h := s.heldLease(norm)
 		if h == nil {
 			return errLost
-		}
-		r, err := s.get(ctx, norm)
-		if err != nil {
-			return err
 		}
 		if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName || l.Generation != h.generation {
 			return errLost
 		}
 		fn(&r.Status)
-		if _, err := s.updateStatus(ctx, r); err != nil {
-			if apierrors.IsConflict(err) {
-				lastErr = err
-				continue
-			}
-			return unavailable(err)
-		}
 		return nil
-	}
-	return fmt.Errorf("roomcluster: status write retries exhausted: %w", apiError{lastErr})
+	})
 }
 
 // --- lease ------------------------------------------------------------
@@ -803,17 +819,13 @@ func (s *Store) Claim(ctx context.Context, code string, force bool) (int64, erro
 	if err != nil {
 		return 0, ErrNotFound
 	}
-	var lastErr error
-	for range claimRetries {
-		r, err := s.get(ctx, norm)
-		if err != nil {
-			return 0, err
-		}
+	var gen int64
+	err = s.casStatus(ctx, norm, "claim", func(r *rooms.Room) error {
 		home := s.homeOf(r)
 		if home.Live && home.Holder != s.opts.PodName && !force {
-			return 0, fmt.Errorf("%w: %s", ErrHeldElsewhere, home.Holder)
+			return fmt.Errorf("%w: %s", ErrHeldElsewhere, home.Holder)
 		}
-		gen := home.Generation + 1
+		gen = home.Generation + 1
 		now := metav1.NewTime(s.now())
 		// A static room's open period ends in this same write when it is
 		// due (docs/100 D26): read against the lease as it was before this
@@ -829,17 +841,13 @@ func (s *Store) Claim(ctx context.Context, code string, force bool) (int64, erro
 			// the first join clears this through RoomEmpty.
 			r.Status.EmptySince = &now
 		}
-		if _, err := s.updateStatus(ctx, r); err != nil {
-			if apierrors.IsConflict(err) {
-				lastErr = err
-				continue
-			}
-			return 0, unavailable(err)
-		}
-		s.startRenew(norm, gen)
-		return gen, nil
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
-	return 0, fmt.Errorf("roomcluster: claim retries exhausted for room: %w", apiError{lastErr})
+	s.startRenew(norm, gen)
+	return gen, nil
 }
 
 // advanceOnClaim advances a static camera room's pass epoch in the claim's
@@ -1284,40 +1292,30 @@ func (s *Store) stopRenew(code string) *heldLease {
 	return h
 }
 
+// errNotOurs ends a Release of a lease this pod does not hold.
+var errNotOurs = errors.New("roomcluster: lease not held by this pod")
+
 // Release clears this pod's holdership without touching the generation
 // (the drain, docs/44 §4.5): the next join claims without waiting for
 // staleness.
 func (s *Store) Release(ctx context.Context, code string) error {
 	s.stopRenew(code)
-	// A Conflict is retried from a fresh Get, as patchStatus does (PR #302):
-	// the drain closes this pod's sessions first, and the RoomEmpty stamp
-	// their leaving triggers is a status write racing this one. Losing that
-	// CAS and giving up left the holder in place, so the reconnect had to
-	// wait out the staleness window instead of adopting at once.
-	var lastErr error
-	for range claimRetries {
-		r, err := s.get(ctx, code)
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return nil
-			}
-			return err
-		}
+	// The retry on a conflict matters here (PR #302): the drain closes this
+	// pod's sessions first, and the RoomEmpty stamp their leaving triggers is
+	// a status write racing this one. Giving up left the holder in place, so
+	// the reconnect had to wait out the staleness window.
+	err := s.casStatus(ctx, code, "release", func(r *rooms.Room) error {
 		l := r.Status.Lease
 		if l == nil || l.Holder != s.opts.PodName {
-			return nil
+			return errNotOurs
 		}
 		l.Holder, l.Addr = "", ""
-		if _, err := s.updateStatus(ctx, r); err != nil {
-			if apierrors.IsConflict(err) {
-				lastErr = err
-				continue
-			}
-			return unavailable(err)
-		}
+		return nil
+	})
+	if errors.Is(err, errNotOurs) || errors.Is(err, ErrNotFound) {
 		return nil
 	}
-	return fmt.Errorf("roomcluster: release retries exhausted: %w", apiError{lastErr})
+	return err
 }
 
 // ReleaseAll releases every room lease this pod holds (drain), and has it
@@ -1549,14 +1547,12 @@ func (s *Store) JanitorSweep(ctx context.Context) {
 		if now.Sub(r.Status.EmptySince.Time) <= s.opts.EmptyGrace {
 			continue
 		}
-		err = s.rooms().Delete(ctx, r.Name, metav1.DeleteOptions{
-			Preconditions: &metav1.Preconditions{ResourceVersion: &r.ResourceVersion},
-		})
-		if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+		deleted, err := s.deleteFenced(ctx, r)
+		if err != nil {
 			s.opts.Log.Warn("room janitor delete failed", "room_key", r.Status.Key, "err", describe(err))
 			continue
 		}
-		if err == nil {
+		if deleted {
 			s.opts.Log.Info("room janitor deleted a stale empty room", "room_key", r.Status.Key)
 		}
 	}

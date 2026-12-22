@@ -338,7 +338,7 @@ func (s *Server) handleRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	// Normalize before hashing: room_key in logs must match the key
 	// /statusz, RoomState and the CR's status.key publish. A code that
-	// does not normalize stays as typed and 404s in CheckJoin.
+	// does not normalize stays as typed and 404s in CheckJoinWith.
 	if norm, err := rooms.NormalizeCode(code); err == nil {
 		code = norm
 	}
@@ -373,7 +373,7 @@ func joinCreds(q url.Values) roomsrv.JoinCreds {
 	}
 }
 
-// roomJoinStatus maps CheckJoin's sentinels onto the join route's status
+// roomJoinStatus maps CheckJoinWith's sentinels onto the join route's status
 // vocabulary; shared by the public and the internal route.
 func roomJoinStatus(err error) (int, string) {
 	switch {

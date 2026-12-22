@@ -153,7 +153,7 @@ func TestVoiceRosterMergesObserverAndSessionsAndGoesOnlyToVoiceClients(t *testin
 	if acc.Channel != "Friends/Gaming" || acc.Temporary || acc.Code != "friends" {
 		t.Fatalf("accepted = %+v", acc)
 	}
-	vs.Joined(9, "Alice [web]", false, false)
+	vs.Joined(9, false, false)
 	e = nextEv(t, c, wire.RoomEventVoiceRosterUpdated)
 	if len(e.VoiceRoster) != 2 || e.VoiceRoster[1].Kind != wire.RoomVoiceKindGawk || e.VoiceRoster[1].ParticipantID != p.ID() ||
 		e.VoiceRoster[1].Flags != wire.RoomVoiceUserSelfMute || e.VoiceRoster[0].Kind != wire.RoomVoiceKindMumble {
@@ -173,7 +173,7 @@ func TestVoiceRosterMergesObserverAndSessionsAndGoesOnlyToVoiceClients(t *testin
 	}
 	// The observer losing the channel empties the roster and says so.
 	id := f.reg.VoiceRooms()[0].ID
-	f.reg.VoiceObserverDown("friends", id, "link lost")
+	f.reg.VoiceObserverDown("friends", id)
 	if e = nextEv(t, c, wire.RoomEventVoiceRosterUpdated); e.VoiceFlags != 0 || len(e.VoiceRoster) != 0 {
 		t.Fatalf("roster while down = %+v", e)
 	}
@@ -232,7 +232,7 @@ func TestSecondVoiceRegistrationClosesTheFirst(t *testing.T) {
 		t.Fatal("the newer session was closed")
 	}
 	// The replaced session's late reports change nothing.
-	vs1.Joined(7, "x", false, false)
+	vs1.Joined(7, false, false)
 	vs1.Left()
 	if row := f.reg.Stats()["friends"]; row.VoiceSessions != 1 {
 		t.Fatalf("sessions = %d, want the newer one", row.VoiceSessions)

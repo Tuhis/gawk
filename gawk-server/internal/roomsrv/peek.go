@@ -107,7 +107,7 @@ type Peeker struct {
 func (p *Peeker) Done() <-chan struct{} { return p.closed }
 
 // CheckPeek is the pre-upgrade gate of CONNECT /room/{code}/peek: the room
-// exists (ErrNotFound, as CheckJoin answers an unknown code) and has a peek
+// exists (ErrNotFound, as CheckJoinWith answers an unknown code) and has a peek
 // slot free (ErrPeekLimit). It takes no credential: looking needs none, as
 // joining to watch needs none.
 func (r *Registry) CheckPeek(code string) error {
@@ -155,16 +155,11 @@ func (r *Registry) AcquirePeekAddr(src netip.Addr) (release func(), err error) {
 	}, nil
 }
 
-// Peek adds a peek session to a room after the transport has upgraded it,
-// and sends the first RoomPeek. It re-checks the room and the per-room cap
-// under the lock, as Join re-checks the participant limit. The peeker's
-// writer runs until Leave.
-func (r *Registry) Peek(code string, conn Conn) (*Peeker, error) {
-	return r.PeekWith(code, false, conn)
-}
-
-// PeekWith is Peek for a peek that may or may not understand Ask to join
-// (?ask=1, docs/100 D14).
+// PeekWith adds a peek session to a room after the transport has upgraded
+// it, and sends the first RoomPeek. It re-checks the room and the per-room
+// cap under the lock, as Join re-checks the participant limit. wantAsk: the
+// peek understands Ask to join (?ask=1, docs/100 D14). The peeker's writer
+// runs until Leave.
 func (r *Registry) PeekWith(code string, wantAsk bool, conn Conn) (*Peeker, error) {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {

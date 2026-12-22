@@ -129,8 +129,6 @@ type voiceRoom struct {
 	// users are what it last reported.
 	linkUp    bool
 	available bool
-	reason    string
-	problems  []string
 	users     []voice.User
 	sessions  map[uint16]*VoiceSession
 	// lastRoster is the last pushed roster (encoded at seq 0), so a report
@@ -157,7 +155,6 @@ type VoiceSession struct {
 	remote netip.Addr
 	// mumble is the bridged user's Mumble session once Joined; 0 before.
 	mumble uint32
-	name   string
 	// joined is set by the link's Joined; private is what that message
 	// said of the channel's lock (docs/95 D13). Only joined sessions count
 	// toward the room's VoicePrivacy.
@@ -620,14 +617,14 @@ func (vs *VoiceSession) Participant() uint16 { return vs.pid }
 // channel's lock back (docs/95 D13). listenOnly is the message's too: the
 // browser's hello said this session never sends voice (docs/95 OD15). A
 // bridge that does not know a field never sets it.
-func (vs *VoiceSession) Joined(session uint32, name string, private, listenOnly bool) {
+func (vs *VoiceSession) Joined(session uint32, private, listenOnly bool) {
 	r := vs.reg
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if vs.closed || vs.room.ended {
 		return
 	}
-	vs.mumble, vs.name = session, name
+	vs.mumble = session
 	vs.joined, vs.private, vs.listenOnly = true, private, listenOnly
 	r.pushVoiceRosterLocked(vs.room)
 }
@@ -788,8 +785,6 @@ func (r *Registry) ApplyVoiceRoster(code string, id uint64, m voice.Message) {
 	vr := rm.voice
 	vr.linkUp = true
 	vr.available = m.Available
-	vr.reason = m.Reason
-	vr.problems = append([]string(nil), m.Problems...)
 	if m.Available {
 		vr.users = append([]voice.User(nil), m.Users...)
 	} else {
@@ -800,7 +795,7 @@ func (r *Registry) ApplyVoiceRoster(code string, id uint64, m voice.Message) {
 
 // VoiceObserverDown marks voice state id unavailable: its observer link
 // dropped (or never came up). The roster empties and says so.
-func (r *Registry) VoiceObserverDown(code string, id uint64, reason string) {
+func (r *Registry) VoiceObserverDown(code string, id uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rm := r.voiceRoomLocked(code, id)
@@ -808,7 +803,7 @@ func (r *Registry) VoiceObserverDown(code string, id uint64, reason string) {
 		return
 	}
 	vr := rm.voice
-	vr.linkUp, vr.available, vr.users, vr.reason = false, false, nil, reason
+	vr.linkUp, vr.available, vr.users = false, false, nil
 	r.pushVoiceRosterLocked(rm)
 }
 

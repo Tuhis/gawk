@@ -134,7 +134,6 @@ func TestRoomOptionsMapEveryField(t *testing.T) {
 		"Tokens":          run,
 		"Obfuscate":       run,
 		"Log":             run,
-		"PodName":         run,
 		"Now":             "test seam",
 		"AfterFunc":       "test seam",
 		"RefreshInterval": fixed,

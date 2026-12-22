@@ -394,7 +394,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	reg = roomsrv.NewRegistry(roomsrv.Options{
 		Cameras: camOpts, CameraConfirm: camHooks.CameraConfirm, OnCameraEnd: camHooks.OnCameraEnd, OnCameraRevoked: camHooks.OnCameraRevoked,
 		Voice: voiceOpts, OnVoiceChanged: onVoice,
-		Broadcasts: srv.RoomBroadcasts(), Obfuscate: r.ObfuscateID, Log: discardLog, EmptyGrace: time.Hour, PodName: podName,
+		Broadcasts: srv.RoomBroadcasts(), Obfuscate: r.ObfuscateID, Log: discardLog, EmptyGrace: time.Hour,
 		RefreshInterval: 100 * time.Millisecond,
 		Ask:             roomsrv.AskOptions{Coalesce: 20 * time.Millisecond},
 	})

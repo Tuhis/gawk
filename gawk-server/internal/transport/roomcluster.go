@@ -270,7 +270,7 @@ func (s *Server) proxyRoom(w http.ResponseWriter, r *http.Request, rc *roomClust
 
 // handleInternalRoom is the home's side of proxying. Gates, in order: 404
 // without cluster wiring, 401 bad PSK, 404 not the home, 409 stale
-// generation, then the ordinary join gate (CheckJoin with the forwarded
+// generation, then the ordinary join gate (CheckJoinWith with the forwarded
 // params) and serveRoomSession. No rate limit or ban check: the proxying pod
 // already applied both.
 func (s *Server) handleInternalRoom(w http.ResponseWriter, r *http.Request) {

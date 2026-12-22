@@ -258,18 +258,15 @@ func (m *voiceManager) observe(ctx context.Context, run *observerRun) {
 	defer close(run.done)
 	spec := run.spec
 	log := m.s.log.With("room_key", m.s.broadcastKey(spec.Code))
-	down := func(reason string) {
-		if reg := m.s.roomRegistry(); reg != nil {
-			reg.VoiceObserverDown(spec.Code, spec.ID, reason)
-		}
-	}
 	backoff := m.backoffBase
 	for {
 		got, err := m.observeOnce(ctx, spec)
 		if ctx.Err() != nil {
 			return
 		}
-		down("observer link lost")
+		if reg := m.s.roomRegistry(); reg != nil {
+			reg.VoiceObserverDown(spec.Code, spec.ID)
+		}
 		if got {
 			backoff = m.backoffBase
 			log.Info("voice observer link dropped, redialling", "err", err)
