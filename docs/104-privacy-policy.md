@@ -94,12 +94,12 @@ changes the policy in the same PR (§9).
 | **Publisher IP, live** | Held in memory for ban matching and per-address limits. Returned to the operator's admin API as `publisherRemoteIp`, which is never routed publicly. | `internal/ops/admin.go`; `adminapi/adminapi.go` | as code |
 | **Reports** (R100, designed, not built) | A report is queued on the relay (24 h at most) and pulled into `gawk-admin`. Stored there: category, note, the reporter's nickname (in a room) and a **keyed hash** of the reporter's address (`HMAC-SHA256(-report-hash-key)`, 16 hex characters; the raw address is never stored), and an incident with the reported person's nickname, broadcast IDs, room code and voice name. **Kept forever** (docs/103 OD27). A reported person's address is read only for a Remove-and-ban, and goes into the `bans` row only. | docs/103 D8, D10, D15, §6 | not deployed yet |
 | **IP bans** | `gawk-admin` stores the ban target **raw** (a normalised CIDR; IPv6 widened to /64 by default), with a reason, the moderator's OIDC email and times. Expiry changes the row's state; **no code path deletes a ban row**. The ban event in `moderation_events` carries the raw IP and is never pruned. Webhooks get the target *type* only. | `gawk-admin/migrations/0001_initial_schema.up.sql`; `gawk-server/moderation/moderation.go`; `internal/store/store.go:418-421` | admin on; **kept indefinitely** (OD9) |
-| **Nickname** | Sent to the relay in the room hello (≤ 32 bytes) and kept in memory for the room's life plus a rejoin window. The relay doesn't log it. It is in `room.participant_joined/left/updated` events, which `gawk-admin` keeps as activity rows for `-activity-retention` (default **72 h**). It is also delivered to webhooks that opt in to participant events. Every client sends the nickname as its stream's room label (`gawk-app/src/features/room/useOwnAttach.ts`, `gawk-rust-core/crates/engine/src/room.rs`); in cluster mode the relay writes attachments with labels to the Room resource's status (`internal/roomcluster/store.go`, `AttachmentsChanged`), static and dynamic rooms alike, while the stream is attached. | `gawk-server/wire/room.go`; `events/data.go`; `gawk-admin/internal/store/activity.go`; `crd-room.yaml` | 72 h; NATS stream `GAWK_EVENTS` bounded at 256 MB; webhook `mumisija` (OD10) |
+| **Nickname** | Sent to the relay in the room hello (≤ 32 bytes) and kept in memory while the participant is in the room; the relay drops it when they leave (`internal/roomsrv/registry.go`). The relay doesn't log it. It is in `room.participant_joined/left/updated` events, and as the stream label in `room.attached` (`internal/roomsrv/eventbus.go`), which `gawk-admin` keeps as activity rows for `-activity-retention` (default **72 h**). It is also delivered to webhooks that opt in to participant or attach events. Every client sends the nickname as its stream's room label (`gawk-app/src/features/room/useOwnAttach.ts`, `gawk-rust-core/crates/engine/src/room.rs`); in cluster mode the relay writes attachments with labels to the Room resource's status (`internal/roomcluster/store.go`, `AttachmentsChanged`), static and dynamic rooms alike, while the stream is attached. | `gawk-server/wire/room.go`; `events/data.go`; `gawk-admin/internal/store/activity.go`; `crd-room.yaml` | 72 h; NATS stream `GAWK_EVENTS` bounded at 256 MB; webhook `mumisija` (OD10) |
 | **Content screening** | The sampler fetches the cached keyframe, decodes it in an ffmpeg subprocess and scores it **in memory**. Frames are never written, logged or posted, and a test enforces that. Scores ≥ the 0.3 floor are kept with the broadcast ID and time for `-screening-sample-retention` (30 d). Scores behind a real flag are part of the moderation record and are never pruned. A person decides what happens to a flag. | `gawk-sampler/cmd/gawk-sampler/d8_test.go`; docs/71 D8, D17, D20 | `flag` mode; auto-kill and deadline **off**, so a person decides |
 | **Diagnostics** | See §3.3. | | |
-| **Resume token, room tokens, publish secret** | A resume token is an HMAC of the broadcast ID. The relay recomputes it to check it and **stores none**. The static Room CR keeps only an 8-byte fingerprint of a room creator token. | `internal/transport/resume.go`; `crd-room.yaml` | as code |
+| **Resume token, room tokens, publish secret** | A resume token is an HMAC of the broadcast ID. The relay recomputes it to check it and **stores none**. The static Room CR keeps only an 8-byte fingerprint of a room creator token. The publish secret is relay config; a permanent room's attach secret sits in a Kubernetes Secret (`gawk-admin/internal/kube/rooms.go`). Both are set by the operator. | `internal/transport/resume.go`; `crd-room.yaml` | as code |
 | **OBS (WHIP)** | The gateway hashes the stream key and logs a 4-byte prefix of the hash. It keeps in-memory status records with no IP for 10 min. It reads the client IP for rate limiting and forwards it to the relay, which logs it as above. | `gawk-whip-gateway/internal/streamkey`, `internal/status`, `internal/clientip` | gateway on |
-| **Local relay offer** | The relay compares the client's public IP with linked party relays' (IPv4 exact, IPv6 /64) to offer a relay on the same network. Nothing is stored. Anyone behind the venue's public IP receives the party relay's LAN address and name. | docs/76 §6 | as code |
+| **Local relay offer** | The relay compares the client's public IP with linked party relays' (IPv4 exact, IPv6 /64) to offer a relay on the same network. Nothing is stored. Anyone behind the venue's public IP receives the party relay's LAN address and name. Apps **switch to it automatically** (docs/76 OD3); its host then sees the client's IP and stream and, for a room, forwards the join query and room records home, which carry the nickname and any room key (docs/76 item 36, `internal/poplink/records.go` `RawQuery`). Publish secrets are not sent to it. | docs/76 §6, OD3 | as code |
 | **Telemetry "Ask"** | The operator's question box sends a model only the schema and the question, never a row. | `gawk-telemetry/internal/ask/ask.go` | on; no personal data leaves |
 
 ### 3.2 On the device
@@ -224,12 +224,12 @@ Mumble client can record what they hear, as with any call.
 
 **2. Your nickname.** In a room you may give a nickname. Everyone in the
 room sees it, and it is sent to the voice server if you use voice. The
-Service keeps it while the room exists. When you share a stream in a
-room, your nickname is also its label, and it is stored with the room
-until the stream leaves or the room ends. If the Operator runs the
-moderation tools, a record of who joined and left a room, with
-nicknames, is kept for **72 hours**. The Operator may also pass these
-room events to its own tools.
+Service keeps it while you are in the room. When you share a stream in a
+room, your nickname is also its label, stored with the room until the
+stream leaves or the room ends. If the Operator runs the moderation
+tools, a record of who joined and left and which streams were shared,
+with nicknames, is kept for **72 hours**. The Operator may also pass
+these room events to its own tools.
 
 **3. Your IP address.** Your device's IP address is needed to deliver the
 stream to you. The Service's servers log it with each connection, for
@@ -237,7 +237,8 @@ running the Service, fixing faults and preventing abuse. These logs are
 kept {{logRetention}} and then deleted. If you use room voice, the voice
 server also sees and logs your address. If the Service offers a relay on
 your local network, it compares your public address with that relay's,
-and stores nothing.
+and stores nothing. At an event whose host runs such a local relay, the
+apps may switch to it by themselves (see section 10).
 
 **4. Bans and reports.** To stop abuse, the Operator may ban a broadcast or the IP
 address (or address range) a broadcast came from. *[With R100's RB4:]*
@@ -300,7 +301,7 @@ scrambled codes, and still no ID of you or your device.
 
 **7. What stays on your device.** The apps store your settings, your
 server list, your nickname and your recent rooms on your device, and,
-once the apps offer Block, the streams and people you blocked (never
+*[with R100's RB5:]* the streams and people you blocked (never
 sent anywhere). They
 also store the credentials that let you resume a broadcast or reopen
 your room after a restart: per-server publish secrets, resume tokens and
@@ -309,9 +310,12 @@ are in a file encrypted with a key from the Android Keystore, excluded
 from backups. On Windows they are encrypted for your user account. On
 macOS and Linux they are in a settings file only your user account can
 read. In a browser they are in the site's local storage. The apps send
-your nickname and these credentials only to the server they belong to,
-when they are needed; the Service does not store your credentials. To
-delete them:
+your nickname to the server whose room you join, and each credential
+only to the server it is for (or, in a room, through a local relay you
+were switched to; see section 10). The Service does not store resume
+tokens or the key to a room you created. Publish secrets and the keys of
+permanent rooms are set by the Operator, who holds them. To delete
+them:
 
 - **Browser**: clear the site's data.
 - **Android**: uninstall the app, or clear its storage.
@@ -343,13 +347,17 @@ it only when you choose to.
 people. **A server you add, or reach through a link to another server,
 is run by its own operator**, who receives the data described here and
 handles it under their own policy. Where that server names its policy,
-the apps link to it. This policy covers only servers run by the
-Operator.
+the apps link to it. **At an event with its own local relay, the apps
+may switch to it by themselves**, without your adding it. Its host then
+receives your IP address and your stream and, in a room, your nickname
+and the room's code or key, and relays them to the Operator. This
+policy covers only servers run by the Operator.
 
 **11. Who receives data.** The Operator runs the Service on its own
 equipment. No hosting provider, content-delivery network or analytics
 company receives your data. The people in your room or watching your
-broadcast receive what you share. Distributors (Apple's App Store,
+broadcast receive what you share. The host of a local relay you are
+switched to receives what section 10 describes. Distributors (Apple's App Store,
 GitHub) handle downloading the apps under their own policies. The
 Operator discloses data to authorities only where the law requires it.
 
@@ -357,8 +365,8 @@ Operator discloses data to authorities only where the law requires it.
 nicknames to provide the Service you asked for (performance of a
 contract, GDPR Art. 6(1)(b)). It keeps logs, bans and screening scores,
 and collects web and desktop diagnostics, for its legitimate interests in
-running a working, safe Service (Art. 6(1)(f)), as it does reports *[with
-R100's RB4]*; you can object (see
+running a working, safe Service (Art. 6(1)(f)); *[with R100's RB4:]* it
+keeps reports on the same basis; you can object (see
 section 14). Diagnostics from the iOS and Android apps are sent on your
 consent (Art. 6(1)(a)), which you withdraw with the switch. Data needed
 to answer an authority is processed to comply with a legal obligation
@@ -537,7 +545,7 @@ Each chunk lands test-first (`CODE-REVIEW.md`).
 |---|---|
 | `#/privacy` parses and renders `BundledPrivacy` in the terms chrome, with the four placeholders filled | `routing.test.ts`; component test |
 | `privacyUrl` override renders sanitized; 404, error or timeout falls back to bundled; never blank; no fetch at boot | `PrivacyPage` test with mocked fetch (ok / 404 / reject); boot test asserts no `/privacy.html` request |
-| The bracketed reports paragraph (§4 section 4) and the blocked-list clause (section 7) ship only with R100's RB4/RB8 and RB5; PY1 before them omits both | content review; a `BundledPrivacy` test keyed to R100's report notice support |
+| Every R100-gated piece ships only with its chunk, each marked *[with …]* before the words it gates: the reports paragraph and the participant-ban sentence (section 4, RB4/RB8), the reports legal basis (section 12, RB4) and the blocked-list clause (section 7, RB5). PY1 before them omits all four | content review; a `BundledPrivacy` test keyed to R100's report notice support |
 | `logRetention` unset reads "for as long as the Operator's logging system keeps them" | component test |
 | Links: landing footer, broadcaster Settings, viewer "⋮" menu (new tab, as terms), and the call lobby's and start card's diagnostics box | component tests per surface |
 | Chart: `config.privacyVersion/privacyUrl/privacyHtml/logRetention`, ConfigMap mount over `public/privacy.html`; README lists the defaults the bundled text asserts (§5.1) | `helm lint` and template render; README review |
@@ -600,7 +608,7 @@ Each chunk lands test-first (`CODE-REVIEW.md`).
 | Goal | Verified by |
 |---|---|
 | `Tuhis/ioio`: `gawk-app` `operatorName: Tuhis Media`, `operatorContact: info@tuhismedia.fi`, `logRetention: 30 days`; `gawk-server` `privacyUrl`/`termsUrl` set to `https://gawk.ioio.fi/#/privacy` and `#/terms` | page shows them; an iOS probe of the default server shows the advertised links |
-| App Store Connect: Privacy Policy URL `https://gawk.ioio.fi/#/privacy`; labels as §6 | owner's entry; screenshot in the R101 status |
+| App Store Connect: Privacy Policy URL `https://gawk.ioio.fi/#/privacy`; labels as §6, with the report-notes row decided by the owner before an entry that includes RB6 (R100 RB10) | owner's entry; screenshot in the R101 status |
 | Murmur's own data store holds no long-lived per-user IP beyond its logs, and whether murmur's log lines carry user names (which would put nicknames in the 30-day logs; policy section 2 then says so) (unchecked today, §11) | owner reads the murmur DB and a day of its logs once; the result recorded here |
 
 ### PY9 — Self-hosting docs
