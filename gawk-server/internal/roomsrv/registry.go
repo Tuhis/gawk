@@ -174,7 +174,8 @@ type Options struct {
 	// OnRoomEnded / OnRoomEmpty / OnAttachmentsChanged are the cluster
 	// seams (RM3): a store reacts to them to delete the CR, stamp
 	// emptySince, or rewrite status.attachments. All optional, all called
-	// OUTSIDE the registry lock.
+	// OUTSIDE the registry lock. OnRoomEnded is not called for a room that
+	// moved to another home (Rehome): it lives on there.
 	// OnEvent, when set, receives one R50 bus event per transition this pod
 	// publishes (docs/51 D4). It MUST NOT block — it is called under the
 	// registry lock, and the publisher's contract is a non-blocking send.
@@ -1554,7 +1555,9 @@ func (p *Participant) attach(cmd wire.RoomCommand) {
 	if limit <= 0 {
 		limit = r.opts.MaxBroadcasts
 	}
-	if len(rm.attachments) >= limit {
+	// The shares this attach ends free their slots, or a swap in a full room
+	// would be refused (docs/100 D21: the newest wins).
+	if len(rm.attachments)-r.supersededByLocked(rm, p, cmd.BroadcastID) >= limit {
 		r.mu.Unlock()
 		p.reject(cmd.Kind, wire.RoomRejectLimit, "room has no free broadcast slot")
 		return
@@ -2060,11 +2063,12 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	for _, a := range rm.attachments {
 		delete(r.slotsLocked(rm), a.id)
 	}
+	releasing := rm.releasing
 	// A room that is only moving ends for nobody: RoomEnding is what a
 	// client shows as "the room ended" (and all Chrome acts on, since it
 	// never reads the close code), so a re-home sends none and its sessions
 	// just close, which every client answers by reconnecting.
-	if !rm.releasing {
+	if !releasing {
 		r.broadcastLocked(rm, wire.RoomEvent{Kind: wire.RoomEventRoomEnding, Reason: reason}, 0)
 	}
 	r.busRoomClosedLocked(rm, reason)
@@ -2076,7 +2080,7 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	// with the non-terminal 4002 when it is only moving to another home —
 	// the browser rejoins voice with a fresh ticket from the new one.
 	voiceCode, voiceReason := uint32(wire.CloseCodeVoiceRemoved), voiceReasonRoomEnded
-	if rm.releasing {
+	if releasing {
 		voiceCode, voiceReason = wire.CloseCodeServerDraining, voiceReasonRoomMoved
 	}
 	voiceCloses := r.closeVoiceSessionsLocked(rm, voiceCode, voiceReason)
@@ -2101,7 +2105,7 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	// moving, as its voice, peek and knock sessions above already get, so
 	// every session reconnects wherever the room now lives.
 	partCode, partReason := uint32(wire.CloseCodeRoomEnded), "room ended"
-	if rm.releasing {
+	if releasing {
 		partCode, partReason = wire.CloseCodeServerDraining, "room re-homed"
 	}
 	for _, p := range parts {
@@ -2109,7 +2113,9 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 		// close is what the client acts on, the event is what it shows.
 		p.closeAfterDrain(partCode, partReason)
 	}
-	if r.opts.OnRoomEnded != nil {
+	// A room that only moved did not end: the store would delete the CR it
+	// lives on in at its next home.
+	if r.opts.OnRoomEnded != nil && !releasing {
 		r.opts.OnRoomEnded(norm, reason)
 	}
 }

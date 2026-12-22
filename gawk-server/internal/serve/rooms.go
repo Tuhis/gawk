@@ -68,8 +68,7 @@ func wireRoomClusterSeams(ro *roomsrv.Options, store func() *roomcluster.Store) 
 		if st == nil {
 			return 0, false
 		}
-		gen, held := st.Holding(code)
-		return uint64(gen), held
+		return st.Epoch(code)
 	}
 	// R97 (docs/100 D13, D26): the admission state lives on the CR. Without
 	// the store every write fails closed.
