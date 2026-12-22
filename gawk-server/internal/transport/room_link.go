@@ -497,8 +497,7 @@ func (s *Server) pipeRoomStreamHome(ctx context.Context, st linkStream, rc *room
 		up.close(0, "participant left")
 	case upErr := <-fromHome:
 		code, reason := uint32(wire.CloseCodeServerDraining), "room home lost"
-		var se *webtransport.SessionError
-		if errors.As(upErr, &se) {
+		if se := upstreamSessionError(upErr, func() error { return sessionCloseError(up.sess, time.Second) }); se != nil {
 			code, reason = uint32(se.ErrorCode), "room home closed"
 		}
 		_ = st.SetWriteDeadline(time.Now().Add(roomWriteTimeout))

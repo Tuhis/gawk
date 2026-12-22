@@ -318,9 +318,12 @@ func (r *Registry) roomsOfLocked(id string) []*room {
 }
 
 type room struct {
-	// notifyMu orders this room's attachment-list writes to the cluster
-	// seam (notifyAttachments). Lock order: notifyMu, then Registry.mu.
-	notifyMu sync.Mutex
+	// statusMu orders this room's status writes to the cluster seam
+	// (notifyAttachments, notifyEmpty, and the keeper's override in ask.go).
+	// Each holds it across reading what to write and the write, which is
+	// I/O, so the last write is always the newest value. Lock order:
+	// statusMu, then Registry.mu; never the other way round.
+	statusMu sync.Mutex
 
 	code          string // normalized (CR name)
 	display       string // as shown
@@ -621,7 +624,7 @@ func (r *Registry) UpsertStatic(def StaticRoom) error {
 		voiceChanged, voiceCloses = r.applyMumbleLocked(rm, mumble)
 		cameraFx = r.applyCamerasLocked(rm, def.Cameras)
 		if r.applyAskSpecLocked(rm, def.Ask.AskToJoin) {
-			go r.clearOverride(rm.code)
+			go r.clearOverride(rm)
 		}
 		return nil
 	}
@@ -1246,8 +1249,8 @@ func (r *Registry) Join(code string, hello wire.RoomHello, grants Grants, creato
 	p.firstState = nil
 	rm.voiceOnly = false
 	r.mu.Unlock()
-	if wasEmpty && r.opts.OnRoomEmpty != nil {
-		r.opts.OnRoomEmpty(norm, false)
+	if wasEmpty {
+		r.notifyEmpty(rm)
 	}
 	if stampOccupied {
 		go r.askOpts().Store.Occupied(norm)
@@ -1311,8 +1314,8 @@ func (p *Participant) Leave() {
 		}
 		close(p.closed)
 		r.mu.Unlock()
-		if nowEmpty && rm.kind == rooms.KindDynamic && r.opts.OnRoomEmpty != nil {
-			r.opts.OnRoomEmpty(rm.code, true)
+		if nowEmpty && rm.kind == rooms.KindDynamic {
+			r.notifyEmpty(rm)
 		}
 	})
 }
@@ -2261,17 +2264,30 @@ func (r *Registry) RunRefresh(ctx context.Context) {
 	}
 }
 
+// notifyEmpty tells the cluster seam whether the room is empty: as it is when
+// the write starts, not as it was when the caller changed it, so a last
+// departure and a first arrival cannot land the wrong way round.
+func (r *Registry) notifyEmpty(rm *room) {
+	if r.opts.OnRoomEmpty == nil {
+		return
+	}
+	rm.statusMu.Lock()
+	defer rm.statusMu.Unlock()
+	r.mu.Lock()
+	ended, empty := rm.ended, len(rm.participants) == 0
+	r.mu.Unlock()
+	if !ended {
+		r.opts.OnRoomEmpty(rm.code, empty)
+	}
+}
+
 // notifyAttachments hands the cluster seam the current attachment list.
 func (r *Registry) notifyAttachments(rm *room) {
 	if r.opts.OnAttachmentsChanged == nil {
 		return
 	}
-	// Held across the snapshot AND the write: the write is I/O on the
-	// caller's goroutine, so two changes could otherwise land in the reverse
-	// of the order they were snapshotted in, and the older list would stay
-	// written. Taken before r.mu, never under it.
-	rm.notifyMu.Lock()
-	defer rm.notifyMu.Unlock()
+	rm.statusMu.Lock()
+	defer rm.statusMu.Unlock()
 	r.mu.Lock()
 	if rm.ended {
 		r.mu.Unlock()
