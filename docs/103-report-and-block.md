@@ -327,7 +327,10 @@ R92's doc takes this up; nothing here waits for it.
   deliver `report.received`.
 - **Retention**: everything is kept (OD27), including reporters' nicknames,
   hashes and notes. The bundled terms' personal-data section and
-  `docs/self-hosting.md` say what is kept. Hashes are keyed, so rotating
+  `docs/self-hosting.md` say what is kept. *(Revised 2026-12-23 by R101,
+  [docs/104](104-privacy-policy.md) OD3: terms §7 now points at the
+  privacy policy, so the policy's section 4 states this, and R101's
+  `privacyUrl` is appended after D2's `termsUrl`.)* Hashes are keyed, so rotating
   `-report-hash-key` unlinks old ones.
 - **Prohibitions** (each enforced by a test in its chunk):
   - No IP address in any event, webhook or telemetry (the standing rule).
@@ -383,7 +386,7 @@ R92's doc takes this up; nothing here waits for it.
 | **RB7** | Android: the same as RB6, and the About section | Compose UI tests matching RB6's list |
 | **RB8** | Web: Report and Block in the room view, People and the standalone player; `#/blocked`; contact in the footer, terms page and sheets; the bundled terms clause, paragraph and version | vitest component tests matching RB6's list; the terms version change re-prompts a broadcaster |
 | **RB9** | e2e: a `--reports` step in `e2e/run.mjs` (relay, `gawk-admin`, a webhook sink, two browsers) and its `e2e-cluster` counterpart with the reported person on a non-home pod | A stream report and a person report each produce one `report.received` at the sink with no address in the body; a second reporter updates the count without a second delivery; Remove and ban ends the person's session and refuses their rejoin with 451; Block in the second browser unsubscribes the stream (`/statusz` subscribers drop) |
-| **RB10** | Owner pass and App Review: the three apps on the reference deployment, the App Review notes (where Report, Block, Contact and the rules are; a demo room code), the submission | The review outcome recorded in §10; a rejection on OD3, OD10 or OD15 goes back to the owner |
+| **RB10** | Owner pass and App Review: the three apps on the reference deployment, the App Review notes (where Report, Block, Contact and the rules are; a demo room code), the submission | The review outcome recorded in §10; a rejection on OD3, OD10 or OD15 goes back to the owner; the App Store label for report notes decided first (*added 2026-12-23 by R101*, [docs/104](104-privacy-policy.md) §6) |
 
 ## 10. Verification
 
