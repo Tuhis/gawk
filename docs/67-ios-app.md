@@ -651,7 +651,8 @@ display name.
 
 - **TestFlight and App Store distribution.** A follow-up milestone covers
   signing in CI, App Store Connect upload, the privacy manifest and labels,
-  user-generated-content report and block (guideline 1.2, with R39/R40),
+  user-generated-content report and block (guideline 1.2, with R39/R40;
+  taken up by R100, [docs/103](103-report-and-block.md)),
   universal links with an AASA file served by `gawk-app`, and how the
   compiled-in default relay is presented in review.
 - Mic audio and commentary (OD8); camera broadcasting (OD1).
