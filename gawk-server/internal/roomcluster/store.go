@@ -98,8 +98,9 @@ type Options struct {
 	Obfuscate func(string) string
 	Log       *slog.Logger
 	// OnLeaseLost fires when a room this pod holds turns out to be held by
-	// someone else (force-taken after a stale renew). The transport closes
-	// the room's sessions non-terminally and drops the local copy.
+	// someone else (force-taken after a stale renew), or when its lease went
+	// while the room was being adopted. The transport closes the room's
+	// sessions non-terminally and drops the local copy, if there is one.
 	OnLeaseLost func(code string)
 	// OnStaticVoiceRoom fires when the informer sees a static CR with a
 	// Mumble mapping that this pod does not hold (R79, docs/80 D12): the
@@ -1046,6 +1047,7 @@ func (s *Store) adoptOnce(ctx context.Context, norm string, voiceOnly bool) erro
 	if err != nil {
 		return err
 	}
+	h := s.heldLease(norm)
 	// Re-read: the CR's attachments may have moved since the first Get.
 	if r, err = s.get(ctx, norm); err != nil {
 		s.stopRenew(norm)
@@ -1069,6 +1071,15 @@ func (s *Store) adoptOnce(ctx context.Context, norm string, voiceOnly bool) erro
 			s.stopRenew(norm)
 			return err
 		}
+	}
+	// The lease or the CR may have gone while the room was being inserted, and
+	// whoever noticed found no room here to drop. Drop it now, or this pod
+	// keeps a copy with no lease behind it. The caller asks again.
+	if h == nil || s.heldLease(norm) != h {
+		if s.opts.OnLeaseLost != nil {
+			s.opts.OnLeaseLost(norm)
+		}
+		return fmt.Errorf("%w: the room's lease was lost while adopting it", roomsrv.ErrUnavailable)
 	}
 	s.opts.Log.Info("room adopted", "room_key", s.opts.Obfuscate(norm), "kind", r.Spec.Kind, "generation", gen, "previous_holder", home.Holder)
 	return nil

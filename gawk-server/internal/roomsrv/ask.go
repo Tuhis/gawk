@@ -546,6 +546,10 @@ func (p *Participant) setAskToJoin(cmd wire.RoomCommand) {
 	r := p.reg
 	rm := p.room
 	on := cmd.AskFlags&wire.RoomAskFlagOn != 0
+	// Across the write and the change it makes here, so the stored override
+	// is the one in effect (room.statusMu).
+	rm.statusMu.Lock()
+	defer rm.statusMu.Unlock()
 	r.mu.Lock()
 	switch {
 	case rm.ended:
@@ -630,16 +634,25 @@ func (r *Registry) applyAskSpecLocked(rm *room, spec bool) (cleared bool) {
 	return cleared
 }
 
-// clearOverride writes the cleared override after an operator edit.
-func (r *Registry) clearOverride(code string) {
+// clearOverride writes the cleared override after an operator edit, unless a
+// keeper has set a newer one by the time it runs.
+func (r *Registry) clearOverride(rm *room) {
 	st := r.askOpts().Store
 	if st == nil {
 		return
 	}
+	rm.statusMu.Lock()
+	defer rm.statusMu.Unlock()
+	r.mu.Lock()
+	moot := rm.ended || rm.ask.override != nil
+	r.mu.Unlock()
+	if moot {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), askStoreTimeout)
 	defer cancel()
-	if err := st.SetOverride(ctx, code, nil); err != nil {
-		r.log.Warn("room ask to join override clear failed", "room_key", r.opts.Obfuscate(code), "err", err)
+	if err := st.SetOverride(ctx, rm.code, nil); err != nil {
+		r.log.Warn("room ask to join override clear failed", "room_key", r.opts.Obfuscate(rm.code), "err", err)
 	}
 }
 
