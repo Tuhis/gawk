@@ -7,7 +7,7 @@ package config
 
 import (
 	"encoding/hex"
-	"flag"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -448,660 +448,356 @@ func ValidatePublishProxy(c Config) error {
 	return nil
 }
 
-// envLookups returns the two env readers every flag default goes through,
-// and the errors the boolean one collected.
-//
-// envBool reads a boolean env var with a default. The plain
-// `env(...) == "true"` idiom cannot express a default-true flag: unset and
-// an explicit "false" both read as empty there, so it could never be
-// turned off. A value it does not understand is an error, reported by
-// envErr once the flags are parsed: falling back to the default turned
-// GAWK_DVR_AUDIO=off into "on" without a word.
-func envLookups(getenv func(string) string) (env func(key, def string) string, envBool func(key string, def bool) bool, envErr func() error) {
-	var bad []string
-	envBool = func(key string, def bool) bool {
-		raw := getenv(key)
-		switch strings.ToLower(strings.TrimSpace(raw)) {
-		case "true", "1", "yes":
-			return true
-		case "false", "0", "no":
-			return false
-		case "":
-			return def
-		default:
-			bad = append(bad, fmt.Sprintf("%s=%q", key, raw))
-			return def
-		}
+// parse is the one flag list, with the profile's defaults substituted in.
+// register, when non-nil, adds a binary's own knobs (gawk-relay's) to the
+// same set.
+func parse(args []string, getenv func(string) string, p Profile, register func(*knobs)) (Config, error) {
+	k := newKnobs(p.Name, getenv)
+	var c Config
+	c.register(k, p)
+	if register != nil {
+		register(k)
 	}
-	envErr = func() error {
-		if len(bad) == 0 {
-			return nil
-		}
-		return fmt.Errorf("not a boolean (want true/false, 1/0 or yes/no): %s", strings.Join(bad, ", "))
+	if err := k.parse(args); err != nil {
+		return Config{}, err
 	}
-	env = func(key, def string) string {
-		if v := getenv(key); v != "" {
-			return v
-		}
-		return def
+	if err := c.validate(); err != nil {
+		return Config{}, err
 	}
-	return env, envBool, envErr
+	return c, nil
 }
 
-// parse is the one flag list, with the profile's defaults substituted in.
-// register, when non-nil, adds a binary's own flags to the same FlagSet and
-// returns the validation to run after Parse (gawk-relay's knobs).
-func parse(args []string, getenv func(string) string, p Profile, register func(fs *flag.FlagSet, getenv func(string) string) func() error) (Config, error) {
-	env, envBool, envErr := envLookups(getenv)
-
-	fs := flag.NewFlagSet(p.Name, flag.ContinueOnError)
-	var finish func() error
-	if register != nil {
-		finish = register(fs, getenv)
-	}
-	addr := fs.String("addr", env("GAWK_ADDR", p.Addr), "UDP listen address")
-	certFile := fs.String("cert-file", env("GAWK_CERT_FILE", ""), "path to PEM certificate")
-	keyFile := fs.String("key-file", env("GAWK_KEY_FILE", ""), "path to PEM private key")
-	devCert := fs.Bool("dev-cert", envBool("GAWK_DEV_CERT", false),
+// register binds every shared flag to its field: name, default, what a valid
+// value is, and usage, in one place. The env name follows from the flag name
+// (envName). A rule about one knob alone goes here; a rule relating several
+// goes in validate.
+//
+// Every knob is parsed whether or not its feature is on, so a bad value fails
+// at deploy time rather than the day the feature is turned on.
+//
+// Credentials an HTTP route compares against a presented one are trimmed,
+// because the route trims what is presented: a templated Secret's trailing
+// newline would otherwise match nobody.
+func (c *Config) register(k *knobs, p Profile) {
+	k.str(&c.Addr, "addr", p.Addr,
+		"UDP listen address")
+	k.str(&c.CertFile, "cert-file", "",
+		"path to PEM certificate")
+	k.str(&c.KeyFile, "key-file", "",
+		"path to PEM private key")
+	k.boolean(&c.DevCert, "dev-cert", false,
 		"generate an in-memory ephemeral dev certificate")
-	devCertHosts := fs.String("dev-cert-hosts", env("GAWK_DEV_CERT_HOSTS", "localhost,127.0.0.1"),
+	k.str(&c.DevCertHosts, "dev-cert-hosts", "localhost,127.0.0.1",
 		"comma-separated hosts for the dev certificate")
-	logLevel := fs.String("log-level", env("GAWK_LOG_LEVEL", "info"), "log level: debug|info|warn|error")
-	logFormat := fs.String("log-format", env("GAWK_LOG_FORMAT", "text"), "log format: text|json")
-	maxSubs := fs.String("max-subscribers", env("GAWK_MAX_SUBSCRIBERS", p.MaxSubscribers), "maximum concurrent subscribers")
-	origins := fs.String("allowed-origins", env("GAWK_ALLOWED_ORIGINS", ""),
-		"comma-separated allowed Origin values; empty allows all")
-	maxIdle := fs.String("max-idle-timeout", env("GAWK_MAX_IDLE_TIMEOUT", "30s"),
+	k.parsed("log-level", "info", "log level: debug|info|warn|error",
+		func(v string) (err error) {
+			c.LogLevel, err = parseLogLevel(v)
+			return err
+		})
+	k.parsed("log-format", "text", "log format: text|json",
+		func(v string) error {
+			c.LogFormat = v
+			return want(v == "text" || v == "json", "text or json")
+		})
+	k.integer(&c.MaxSubscribers, "max-subscribers", p.MaxSubscribers, atLeast(1),
+		"maximum concurrent subscribers")
+	k.parsed("allowed-origins", "", "comma-separated allowed Origin values; empty allows all",
+		func(v string) error {
+			c.AllowedOrigins = splitNonEmpty(v)
+			return nil
+		})
+	k.duration(&c.MaxIdleTimeout, "max-idle-timeout", "30s", positive,
 		"QUIC idle timeout for all sessions")
-	keepalive := fs.String("keepalive-period", env("GAWK_KEEPALIVE_PERIOD", "10s"),
+	k.duration(&c.KeepAlivePeriod, "keepalive-period", "10s", nonNegative,
 		"QUIC keepalive PING interval; keeps idle viewers alive while the broadcaster is away; 0 disables")
-	quietProbeLogs := fs.Bool("quiet-probe-logs",
-		envBool("GAWK_QUIET_PROBE_LOGS", false),
+	k.boolean(&c.QuietProbeLogs, "quiet-probe-logs", false,
 		"suppress INFO logs for loopback /echo sessions (k8s exec probes)")
-	broadcastGrace := fs.String("broadcast-grace", env("GAWK_BROADCAST_GRACE", "5m"),
+	k.duration(&c.BroadcastGrace, "broadcast-grace", "5m", positive,
 		"broadcast GC grace period after publisher disconnects")
-	publisherStall := fs.String("publisher-stall-timeout", env("GAWK_PUBLISHER_STALL_TIMEOUT", "90s"),
+	k.duration(&c.PublisherStallTimeout, "publisher-stall-timeout", "90s", nonNegative,
 		"a connected publisher that sends no datagram at all (not even TimeSync/ClockMapping) for this long is reported stalled (not live); 0 disables; keep >= 90s, a hidden Chrome tab pings once a minute")
-	publisherStallEnds := fs.Bool("publisher-stall-ends", envBool("GAWK_PUBLISHER_STALL_ENDS", false),
+	k.boolean(&c.PublisherStallEnds, "publisher-stall-ends", false,
 		"end a broadcast stalled for broadcast-grace with the terminal 'broadcast ended' and free its slot (default: report only)")
-	maxBroadcasts := fs.String("max-broadcasts", env("GAWK_MAX_BROADCASTS", p.MaxBroadcasts),
+	k.integer(&c.MaxBroadcasts, "max-broadcasts", p.MaxBroadcasts, atLeast(1),
 		"maximum concurrent broadcasts")
-	maxTotalSubs := fs.String("max-total-subscribers", env("GAWK_MAX_TOTAL_SUBSCRIBERS", p.MaxTotalSubscribers),
+	k.integer(&c.MaxTotalSubscribers, "max-total-subscribers", p.MaxTotalSubscribers, atLeast(1),
 		"maximum total subscribers across all broadcasts")
-	pubSecret := fs.String("publish-secret", env("GAWK_PUBLISH_SECRET", ""),
+	k.str(&c.PublishSecret, "publish-secret", "",
 		"shared secret required to publish")
-	connRateLimit := fs.String("conn-rate-limit", env("GAWK_CONN_RATE_LIMIT", "3.0"),
-		"connection attempts rate limit per client IP per second; 0 disables")
-	connBurstLimit := fs.String("conn-burst-limit", env("GAWK_CONN_BURST_LIMIT", "10"),
+	k.parsed("conn-rate-limit", "3.0", "connection attempts rate limit per client IP per second; 0 disables",
+		func(v string) (err error) {
+			c.ConnRateLimit, err = strconv.ParseFloat(v, 64)
+			return want(err == nil && !(c.ConnRateLimit < 0), "a non-negative float")
+		})
+	k.integer(&c.ConnBurstLimit, "conn-burst-limit", "10", atLeast(1),
 		"connection attempts burst limit per client IP")
-	maxBandwidth := fs.String("max-bandwidth", env("GAWK_MAX_BANDWIDTH", "0"),
+	k.bandwidth(&c.MaxBandwidthBytes, "max-bandwidth", "0",
 		"global egress bandwidth limit; e.g. 10mbps")
-	maxKeyframeBytes := fs.String("max-keyframe-bytes", env("GAWK_MAX_KEYFRAME_BYTES", "8388608"),
+	k.integer(&c.MaxKeyframeBytes, "max-keyframe-bytes", "8388608", atLeast(1),
 		"maximum bytes for a single reliable keyframe stream (default 8 MiB)")
-	keyframeWriteTimeout := fs.String("keyframe-write-timeout", env("GAWK_KEYFRAME_WRITE_TIMEOUT", "1s"),
+	k.duration(&c.KeyframeWriteTimeout, "keyframe-write-timeout", "1s", positive,
 		"how long a keyframe write to one subscriber may block before the stream is cancelled")
-	dvrWindow := fs.String("dvr-window", env("GAWK_DVR_WINDOW", "3s"),
+	k.duration(&c.DVRWindow, "dvr-window", "3s", positive,
 		"R21 DVR ring depth per broadcast: how long a stall a resilient viewer can ride out")
-	dvrMaxBytes := fs.String("dvr-max-bytes", env("GAWK_DVR_MAX_BYTES", "25165824"),
+	k.integer(&c.DVRMaxBytes, "dvr-max-bytes", "25165824", atLeast(1),
 		"maximum bytes one broadcast's DVR ring may retain (default 24 MiB)")
-	dvrMaxCatchup := fs.String("dvr-max-catchup", env("GAWK_DVR_MAX_CATCHUP", "4"),
-		"how much faster than live a recovering DVR subscriber may send, as a multiple of the broadcast bitrate; negative disables")
-	dvrAudio := fs.Bool("dvr-audio", envBool("GAWK_DVR_AUDIO", true),
+	k.parsed("dvr-max-catchup", "4", "how much faster than live a recovering DVR subscriber may send, as a multiple of the broadcast bitrate; negative disables",
+		func(v string) (err error) {
+			// Below 1x the ceiling would throttle a subscriber BELOW live and
+			// manufacture the backlog it exists to bound: always an operator
+			// mistake, never a policy.
+			c.DVRMaxCatchup, err = strconv.ParseFloat(v, 64)
+			return want(err == nil && !(c.DVRMaxCatchup >= 0 && c.DVRMaxCatchup < 1), "a number >= 1 (or negative to disable)")
+		})
+	k.boolean(&c.DVRAudio, "dvr-audio", true,
 		"put audio in the DVR ring too, on its own stream (R21 DV5); off leaves audio live-edge")
-	liveEdgeAudioOnReliableStream := fs.Bool("live-edge-audio-on-reliable-stream", envBool("GAWK_LIVE_EDGE_AUDIO_ON_RELIABLE_STREAM", false),
+	k.boolean(&c.LiveEdgeAudioOnReliableStream, "live-edge-audio-on-reliable-stream", false,
 		"deliver live-edge viewers' audio on its own reliable stream instead of datagrams; video stays unreliable")
-	parityDefault := fs.String("parity-default", env("GAWK_PARITY_DEFAULT", "2"),
+	k.integer(&c.ParityDefault, "parity-default", "2", between(0, wire.MaxParitySymbols),
 		"forward-parity symbols producers emit per delta frame, and the per-subscriber ceiling (R29); 0 disables fleet-wide")
-	stripedDelivery := fs.Bool("striped-delivery", envBool("GAWK_STRIPED_DELIVERY", true),
+	k.boolean(&c.StripedDelivery, "striped-delivery", true,
 		"accept R30 stripe-leg subscribe sessions (?stripe=N&leg=j) and StripeState suppression; off is byte-identical to pre-R30")
-	stripedDVR := fs.Bool("striped-dvr", envBool("GAWK_STRIPED_DVR", true),
+	k.boolean(&c.StripedDVR, "striped-dvr", true,
 		"also stripe R21 DVR delivery across connections, one GOP per connection (R87); needs -striped-delivery; off refuses DVR legs as before")
-	uplinkCarriers := fs.Bool("uplink-carriers", envBool("GAWK_UPLINK_CARRIERS", true),
+	k.boolean(&c.UplinkCarriers, "uplink-carriers", true,
 		"accept R73 reliable uplink carriers and R84 keyframe carriers from broadcasters (advertised to publishers); off is byte-identical to pre-R73")
-	uplinkMaxBitrate := fs.String("uplink-max-bitrate", env("GAWK_UPLINK_MAX_BITRATE", "50mbps"),
+	k.bandwidth(&c.UplinkMaxBitrateBytes, "uplink-max-bitrate", "50mbps",
 		"highest broadcaster bitrate the initial QUIC receive windows are sized for (R73, docs/75 D10); 0 keeps quic-go's defaults")
-	metricsAddr := fs.String("metrics-addr", env("GAWK_METRICS_ADDR", p.MetricsAddr),
-		"TCP listen address for the ops endpoint (/metrics, /healthz, /statusz); \"off\" disables")
-	statelessResetKey := fs.String("stateless-reset-key", env("GAWK_STATELESS_RESET_KEY", ""),
+	k.parsed("metrics-addr", p.MetricsAddr, "TCP listen address for the ops endpoint (/metrics, /healthz, /statusz); \"off\" disables",
+		func(v string) error {
+			// "off" (not "") disables: an empty env var reads as unset and
+			// would fall back to the default instead of disabling.
+			if v = strings.TrimSpace(v); strings.EqualFold(v, "off") {
+				v = ""
+			}
+			c.MetricsAddr = v
+			return nil
+		})
+	k.key32(&c.StatelessResetKey, "stateless-reset-key", "",
 		"QUIC stateless reset key as 64 hex chars (32 bytes), shared across all relay pods; empty disables")
-	resumeTokenKey := fs.String("resume-token-key", env("GAWK_RESUME_TOKEN_KEY", ""),
+	k.key32(&c.ResumeTokenKey, "resume-token-key", "",
 		"resume-token HMAC key as 64 hex chars (32 bytes), shared across relay pods; wins over the publish-secret derivation when set; empty = derive from the publish secret, else per-process random")
-	clusterMode := fs.Bool("cluster-mode",
-		envBool("GAWK_CLUSTER_MODE", false),
+	k.boolean(&c.ClusterMode, "cluster-mode", false,
 		"enable multi-pod federation (per-broadcast k8s origin Leases, edge pulls); off = single-pod behavior")
-	internalPSK := fs.String("internal-psk", env("GAWK_INTERNAL_PSK", ""),
+	k.str(&c.InternalPSK, "internal-psk", "",
 		"pre-shared key gating the pod-to-pod /internal/subscribe route; required with -cluster-mode")
-	internalServerName := fs.String("internal-server-name", env("GAWK_INTERNAL_SERVER_NAME", ""),
+	k.str(&c.InternalServerName, "internal-server-name", "",
 		"TLS server name edge pods verify when dialing an origin's pod IP (the public cert hostname); required with -cluster-mode")
-	popsFlag := fs.Bool("pops", envBool("GAWK_POPS", false),
+	k.boolean(&c.Pops, "pops", false,
 		"accept R74 PoP relays (docs/76): serve the /pop/* link and leg routes; requires -cluster-mode or -pops-file")
-	popsFile := fs.String("pops-file", env("GAWK_POPS_FILE", ""),
+	k.trimmed(&c.PopsFile, "pops-file", "",
 		"Pop definitions for non-Kubernetes deployments (the -rooms-file shape); reloaded on change")
-	popUplinkLinger := fs.String("pop-uplink-linger", env("GAWK_POP_UPLINK_LINGER", "30s"),
+	k.duration(&c.PopUplinkLinger, "pop-uplink-linger", "30s", positive,
 		"how long a PoP broadcast's uplink leg lingers after its last outside viewer leaves")
-	popOfferDefer := fs.String("pop-offer-defer", env("GAWK_POP_OFFER_DEFER", "2s"),
+	k.duration(&c.PopOfferDefer, "pop-offer-defer", "2s", positive,
 		"how long the home waits before offering a guest the switch to a PoP")
-	popDemandTimeout := fs.String("pop-demand-timeout", env("GAWK_POP_DEMAND_TIMEOUT", "5s"),
+	k.duration(&c.PopDemandTimeout, "pop-demand-timeout", "5s", positive,
 		"how long an outside viewer's subscribe waits for a PoP to start forwarding a reserved broadcast")
-	publishProxyToken := fs.String("publish-proxy-token", env("GAWK_PUBLISH_PROXY_TOKEN", ""),
+	k.trimmed(&c.PublishProxyToken, "publish-proxy-token", "",
 		"bearer token of a trusted publish proxy (gawk-whip-gateway, docs/83 D4): a CONNECT /publish presenting it names its client in Gawk-Publisher-Ip, which then drives the rate limit, IP ban and publisher-IP fields; requires -resume-token-key; empty trusts no proxy")
-	trustedCIDRs := fs.String("trusted-cidrs", env("GAWK_TRUSTED_CIDRS", ""),
-		"comma-separated CIDRs that bypass the per-IP connection rate limiter (node/pod CIDRs under SNAT)")
-	statsKey := fs.String("stats-key", env("GAWK_STATS_KEY", ""),
+	k.parsed("trusted-cidrs", "", "comma-separated CIDRs that bypass the per-IP connection rate limiter (node/pod CIDRs under SNAT)",
+		func(v string) (err error) {
+			c.TrustedCIDRs, err = parseCIDRs(v)
+			return err
+		})
+	k.key32(&c.StatsKey, "stats-key", "",
 		"statusz/metrics obfuscation key (broadcast IDs, stripe owners) as 64 hex chars (32 bytes), shared fleet-wide; empty = per-process random")
-	telemetryKey := fs.String("telemetry-key", env("GAWK_TELEMETRY_KEY", ""),
+	k.key32(&c.TelemetryKey, "telemetry-key", "",
 		"R28 telemetry session-token HMAC key as 64 hex chars (32 bytes), shared with the gawk-telemetry service; empty disables telemetry entirely (no hello is sent)")
-	telemetryReportInterval := fs.String("telemetry-report-interval", env("GAWK_TELEMETRY_REPORT_INTERVAL", "2s"),
-		"sampling cadence the relay asks telemetry clients to use")
-	telemetryAdvertiseURL := fs.String("telemetry-advertise-url", env("GAWK_TELEMETRY_ADVERTISE_URL", ""),
+	k.parsed("telemetry-report-interval", "2s", "sampling cadence the relay asks telemetry clients to use",
+		func(v string) (err error) {
+			c.TelemetryReportInterval, err = time.ParseDuration(v)
+			return want(err == nil && c.TelemetryReportInterval >= MinTelemetryReportInterval && c.TelemetryReportInterval <= MaxTelemetryReportInterval,
+				fmt.Sprintf("a duration from %v to %v", MinTelemetryReportInterval, MaxTelemetryReportInterval))
+		})
+	k.str(&c.TelemetryAdvertiseURL, "telemetry-advertise-url", "",
 		"absolute https URL of this fleet's telemetry ingest, advertised to clients in-band (R37 wire 0x12); empty advertises nothing")
-	serverName := fs.String("server-name", env("GAWK_SERVER_NAME", ""),
+	k.str(&c.ServerName, "server-name", "",
 		"operator display name advertised to server pickers over /echo (R37 wire 0x11); empty leaves the relay unnamed")
-	moderationSource := fs.String("moderation-source", env("GAWK_MODERATION_SOURCE", "off"),
+	k.trimmed(&c.ModerationSource, "moderation-source", "off",
 		"R39 ban source: off | k8s (Ban CRs in POD_NAMESPACE) | file:<path> (JSON array, reloaded on change and SIGHUP)")
-	roomsFlag := fs.Bool("rooms", envBool("GAWK_ROOMS", p.Rooms),
+	k.boolean(&c.Rooms, "rooms", p.Rooms,
 		"enable R42 rooms: the /room/ routes and the room registry; off is byte-identical to pre-R42")
-	roomEmptyGrace := fs.String("room-empty-grace", env("GAWK_ROOM_EMPTY_GRACE", "60s"),
+	k.duration(&c.RoomEmptyGrace, "room-empty-grace", "60s", positive,
 		"how long a dynamic room survives with no participant before it ends")
-	maxRooms := fs.String("max-rooms", env("GAWK_MAX_ROOMS", "10"),
+	k.integer(&c.MaxRooms, "max-rooms", "10", atLeast(1),
 		"maximum live dynamic rooms (per pod; fleet-wide in cluster mode)")
-	maxRoomBroadcasts := fs.String("max-room-broadcasts", env("GAWK_MAX_ROOM_BROADCASTS", "4"),
+	k.integer(&c.MaxRoomBroadcasts, "max-room-broadcasts", "4", atLeast(1),
 		"maximum broadcasts attached to one room (a static Room CR may override it)")
-	maxRoomParticipants := fs.String("max-room-participants", env("GAWK_MAX_ROOM_PARTICIPANTS", "50"),
+	k.integer(&c.MaxRoomParticipants, "max-room-participants", "50", atLeast(1),
 		"maximum control sessions in one room")
-	roomCameras := fs.Bool("room-cameras", envBool("GAWK_ROOM_CAMERAS", false),
+	k.boolean(&c.RoomCameras, "room-cameras", false,
 		"allow a room to be created with cameras (R89): participants of such a room may publish a camera without the publish secret and watch each other's with a room ticket; requires -rooms; off is byte-identical to a relay without cameras")
-	maxRoomCameras := fs.String("max-room-cameras", env("GAWK_MAX_ROOM_CAMERAS", "8"),
+	k.integer(&c.MaxRoomCameras, "max-room-cameras", "8", between(1, wire.MaxRoomCameras),
 		"maximum cameras in one room, on or starting (1-255)")
-	cameraMaxBandwidth := fs.String("camera-max-bandwidth", env("GAWK_CAMERA_MAX_BANDWIDTH", "2mbps"),
+	k.bandwidth(&c.CameraMaxBandwidthBytes, "camera-max-bandwidth", "2mbps",
 		"ingest limit of one room camera, e.g. 2mbps; what a camera sends above it is dropped; 0 disables")
-	roomCalls := fs.Bool("room-calls", envBool("GAWK_ROOM_CALLS", false),
+	k.boolean(&c.RoomCalls, "room-calls", false,
 		"allow CONNECT /room/new?call=1 (R91): a room with cameras, and voice where a bridge is configured, created with no broadcast; requires -rooms and -room-cameras; with -publish-secret set the secret is required to start one")
-	maxCallsPerIP := fs.String("max-calls-per-ip", env("GAWK_MAX_CALLS_PER_IP", "2"),
+	k.integer(&c.MaxCallsPerIP, "max-calls-per-ip", "2", atLeast(0),
 		"maximum call rooms one source address may have open on this pod (not fleet-wide; -max-rooms is); loopback and -trusted-cidrs are exempt; 0 disables")
-	roomMaxPeeks := fs.String("room-max-peeks", env("GAWK_ROOM_MAX_PEEKS", "50"),
+	k.integer(&c.RoomMaxPeeks, "room-max-peeks", "50", atLeast(1),
 		"maximum sessions looking at one room without joining it (CONNECT /room/{code}/peek, R91: the app's lobby and after-call screen), on the room's home pod; a peek over it is refused and the app joins as it did before peeks")
-	roomMaxPeeksPerIP := fs.String("room-max-peeks-per-ip", env("GAWK_ROOM_MAX_PEEKS_PER_IP", "8"),
+	k.integer(&c.RoomMaxPeeksPerIP, "room-max-peeks-per-ip", "8", atLeast(0),
 		"maximum peeks one source address may have open through this pod (not fleet-wide); loopback and -trusted-cidrs are exempt; 0 disables")
-	roomMaxKnocks := fs.String("room-max-knocks", env("GAWK_ROOM_MAX_KNOCKS", "10"),
+	k.integer(&c.RoomMaxKnocks, "room-max-knocks", "10", between(1, wire.MaxRoomKnocks),
 		"maximum people waiting to be let into one room that asks before people join (R97 Ask to join, CONNECT /room/{code}/knock), on the room's home pod; at most 32")
-	roomMaxKnocksPerIP := fs.String("room-max-knocks-per-ip", env("GAWK_ROOM_MAX_KNOCKS_PER_IP", "4"),
+	k.integer(&c.RoomMaxKnocksPerIP, "room-max-knocks-per-ip", "4", atLeast(0),
 		"maximum knocks one source address may have open through this pod (not fleet-wide); loopback and -trusted-cidrs are exempt; 0 disables")
-	roomKnockTimeout := fs.String("room-knock-timeout", env("GAWK_ROOM_KNOCK_TIMEOUT", "10m"),
+	k.duration(&c.RoomKnockTimeout, "room-knock-timeout", "10m", positive,
 		"how long a knock waits for someone in the room to answer before it ends as unanswered (R97)")
-	roomCreateSecret := fs.String("room-create-secret", env("GAWK_ROOM_CREATE_SECRET", ""),
+	k.str(&c.RoomCreateSecret, "room-create-secret", "",
 		"when set, required (as ?create=) to mint a dynamic room; static rooms are unaffected")
-	voiceBridgeAddr := fs.String("voice-bridge-addr", env("GAWK_VOICE_BRIDGE_ADDR", ""),
+	k.trimmed(&c.VoiceBridgeAddr, "voice-bridge-addr", "",
 		"R79 room voice: gawk-mumble-bridge's internal QUIC address (host:port) the home pod dials for observer links; voice needs this, -voice-bridge-public-url, -voice-bridge-psk and -voice-ticket-secret, and -rooms")
-	voiceBridgePublicURL := fs.String("voice-bridge-public-url", env("GAWK_VOICE_BRIDGE_PUBLIC_URL", ""),
+	k.trimmed(&c.VoiceBridgePublicURL, "voice-bridge-public-url", "",
 		"R79 room voice: the bridge's https URL browsers open a voice session on, sent in every VoiceTicket")
-	voiceBridgePSK := fs.String("voice-bridge-psk", env("GAWK_VOICE_BRIDGE_PSK", ""),
+	k.str(&c.VoiceBridgePSK, "voice-bridge-psk", "",
 		"R79 room voice: pre-shared key gating the observer link and the bridge's /internal/voice/ session links")
-	voiceTicketSecret := fs.String("voice-ticket-secret", env("GAWK_VOICE_TICKET_SECRET", ""),
+	k.str(&c.VoiceTicketSecret, "voice-ticket-secret", "",
 		"R79 room voice: HMAC key for voice tickets and temporary channel names, shared with the bridge; at least 16 bytes")
-	voiceBridgeServerName := fs.String("voice-bridge-server-name", env("GAWK_VOICE_BRIDGE_SERVER_NAME", ""),
+	k.trimmed(&c.VoiceBridgeServerName, "voice-bridge-server-name", "",
 		"R79 room voice: TLS server name verified on the observer dial; empty = the host of -voice-bridge-addr")
-	voiceBridgeCAFile := fs.String("voice-bridge-ca-file", env("GAWK_VOICE_BRIDGE_CA_FILE", ""),
+	k.trimmed(&c.VoiceBridgeCAFile, "voice-bridge-ca-file", "",
 		"R79 room voice: PEM roots for the observer dial (a self-signed bridge certificate); empty = the system roots")
-	voiceMaxRooms := fs.String("voice-max-rooms", env("GAWK_VOICE_MAX_ROOMS", "10"),
+	k.integer(&c.VoiceMaxRooms, "voice-max-rooms", "10", atLeast(1),
 		"R79 room voice: maximum voice-live dynamic rooms (per pod; fleet-wide in cluster mode); a mint over it gets a room without voice")
-	voiceMaxUsers := fs.String("voice-max-users-per-room", env("GAWK_VOICE_MAX_USERS_PER_ROOM", "25"),
+	k.integer(&c.VoiceMaxUsersPerRoom, "voice-max-users-per-room", "25", atLeast(1),
 		"R79 room voice: maximum voice sessions in one room")
-	eventBusURL := fs.String("eventbus-url", env("GAWK_EVENTBUS_URL", ""),
+	k.trimmed(&c.EventBusURL, "eventbus-url", "",
 		"R50 NATS JetStream URL for lifecycle events (e.g. tls://nats:4222); empty disables the bus entirely")
-	eventBusCredsFile := fs.String("eventbus-creds-file", env("GAWK_EVENTBUS_CREDS_FILE", ""),
+	k.trimmed(&c.EventBusCredsFile, "eventbus-creds-file", "",
 		"path to the NATS .creds file for the relay's publish-only user")
-	eventBusTLSCert := fs.String("eventbus-tls-cert", env("GAWK_EVENTBUS_TLS_CERT", ""),
+	k.trimmed(&c.EventBusTLSCert, "eventbus-tls-cert", "",
 		"client certificate for NATS mTLS; with verify_and_map its subject DN is the NATS user")
-	eventBusTLSKey := fs.String("eventbus-tls-key", env("GAWK_EVENTBUS_TLS_KEY", ""),
+	k.trimmed(&c.EventBusTLSKey, "eventbus-tls-key", "",
 		"private key for -eventbus-tls-cert")
-	eventBusCAFile := fs.String("eventbus-ca-file", env("GAWK_EVENTBUS_CA_FILE", ""),
+	k.trimmed(&c.EventBusCAFile, "eventbus-ca-file", "",
 		"CA bundle verifying the NATS server; empty uses the platform trust store")
-	eventBusSubjectPrefix := fs.String("eventbus-subject-prefix", env("GAWK_EVENTBUS_SUBJECT_PREFIX", "gawk"),
+	k.trimmed(&c.EventBusSubjectPrefix, "eventbus-subject-prefix", "gawk",
 		"first token of every event subject (<prefix>.<scope>.<key>.<event>)")
-	eventBusViewerInterval := fs.String("eventbus-viewer-interval", env("GAWK_EVENTBUS_VIEWER_INTERVAL", "5s"),
+	k.duration(&c.EventBusViewerInterval, "eventbus-viewer-interval", "5s", positive,
 		"coalescing interval for viewer-count and attachment deltas on the event bus")
-	eventBusInsecure := fs.Bool("eventbus-insecure", envBool("GAWK_EVENTBUS_INSECURE", false),
+	k.boolean(&c.EventBusInsecure, "eventbus-insecure", false,
 		"skip NATS TLS verification (local development only; warns at startup)")
-	roomsFile := fs.String("rooms-file", env("GAWK_ROOMS_FILE", ""),
+	k.trimmed(&c.RoomsFile, "rooms-file", "",
 		"JSON array of static room definitions for non-Kubernetes deployments; reloaded on change and SIGHUP")
-	adminAPIToken := fs.String("admin-api-token", env("GAWK_ADMIN_API_TOKEN", ""),
+	k.trimmed(&c.AdminAPIToken, "admin-api-token", "",
 		"static bearer token for the R39 admin API on the ops listener (/internal/admin/*); empty and no OIDC issuer leaves those routes unregistered (404)")
-	adminOIDCIssuer := fs.String("admin-oidc-issuer", env("GAWK_ADMIN_OIDC_ISSUER", ""),
+	k.trimmed(&c.AdminOIDCIssuer, "admin-oidc-issuer", "",
 		"OIDC issuer URL whose JWTs are accepted on /internal/admin/*; must be set together with -admin-oidc-audience")
-	adminOIDCAudience := fs.String("admin-oidc-audience", env("GAWK_ADMIN_OIDC_AUDIENCE", ""),
+	k.trimmed(&c.AdminOIDCAudience, "admin-oidc-audience", "",
 		"OIDC audience (client ID) a JWT must carry on /internal/admin/*; must be set together with -admin-oidc-issuer")
-	adminOIDCRolesClaim := fs.String("admin-oidc-roles-claim", env("GAWK_ADMIN_OIDC_ROLES_CLAIM", DefaultAdminOIDCRolesClaim),
+	k.trimmed(&c.AdminOIDCRolesClaim, "admin-oidc-roles-claim", DefaultAdminOIDCRolesClaim,
 		"dot-path to the roles array inside an admin JWT; {audience} is substituted into each segment")
-	adminOIDCRole := fs.String("admin-oidc-role", env("GAWK_ADMIN_OIDC_ROLE", DefaultAdminOIDCRole),
+	k.trimmed(&c.AdminOIDCRole, "admin-oidc-role", DefaultAdminOIDCRole,
 		"role an admin JWT must carry in the roles claim")
-	screeningToken := fs.String("screening-token", env("GAWK_SCREENING_TOKEN", ""),
+	k.trimmed(&c.ScreeningToken, "screening-token", "",
 		"static bearer token for the R40 keyframe route on the ops listener (/internal/screening/*), held by gawk-sampler; must differ from -admin-api-token; empty leaves the route unregistered (404)")
-	screeningNotice := fs.Bool("screening-notice", envBool("GAWK_SCREENING_NOTICE", false),
+	k.boolean(&c.ScreeningNotice, "screening-notice", false,
 		"tell every broadcaster this server automatically screens streams for explicit content (R40 RelayIdentity notice on /echo and publish sessions)")
+}
 
-	if err := fs.Parse(args); err != nil {
-		return Config{}, err
+// validate checks the rules that relate several knobs.
+func (c *Config) validate() error {
+	if (c.CertFile == "") != (c.KeyFile == "") {
+		return errors.New("cert-file and key-file must be set together")
 	}
-	if err := envErr(); err != nil {
-		return Config{}, err
+	if c.KeepAlivePeriod > 0 && c.KeepAlivePeriod >= c.MaxIdleTimeout {
+		return fmt.Errorf("keepalive-period %v must be less than max-idle-timeout %v", c.KeepAlivePeriod, c.MaxIdleTimeout)
 	}
-	if finish != nil {
-		if err := finish(); err != nil {
-			return Config{}, err
-		}
-	}
-
-	// The admin-API knobs are trimmed ONCE, here, so the validation below and
-	// the Config literal see the same string. If they disagree, a stray
-	// whitespace value from a templated Secret passes the pair check and then
-	// arrives empty: the admin routes silently never register (a mystery 404).
-	// The token is trimmed because AdminAuth.authorize trims the PRESENTED
-	// credential; an untrimmed configured token would match nobody (a silent
-	// 401 for every caller).
-	// The screening token is trimmed for the same reason as the admin one: the
-	// route trims the presented credential.
-	// The publish-proxy token is trimmed for the same reason: a templated
-	// Secret's trailing newline would otherwise match no gateway.
-	for _, p := range []*string{
-		adminAPIToken, adminOIDCIssuer, adminOIDCAudience, adminOIDCRolesClaim, adminOIDCRole,
-		screeningToken, publishProxyToken,
-	} {
-		*p = strings.TrimSpace(*p)
+	if c.PublisherStallTimeout > c.BroadcastGrace {
+		return fmt.Errorf("publisher-stall-timeout %v must not exceed broadcast-grace %v", c.PublisherStallTimeout, c.BroadcastGrace)
 	}
 	// One token for both routes would hand the sampler publisher IPs and the
-	// portal a frame tap — the least-privilege split docs/71 D1 exists for.
-	if *screeningToken != "" && *screeningToken == *adminAPIToken {
-		return Config{}, fmt.Errorf("screening-token must differ from admin-api-token")
+	// portal a frame tap: the least-privilege split docs/71 D1 exists for.
+	if c.ScreeningToken != "" && c.ScreeningToken == c.AdminAPIToken {
+		return errors.New("screening-token must differ from admin-api-token")
 	}
 	// The publish secret is handed to every broadcaster; as the proxy token it
 	// would let any of them claim an arbitrary publisher IP (docs/83 §9).
-	if *publishProxyToken != "" && *publishProxyToken == *pubSecret {
-		return Config{}, fmt.Errorf("publish-proxy-token must differ from publish-secret")
+	if c.PublishProxyToken != "" && c.PublishProxyToken == c.PublishSecret {
+		return errors.New("publish-proxy-token must differ from publish-secret")
 	}
-
-	level, err := parseLogLevel(*logLevel)
-	if err != nil {
-		return Config{}, err
+	if c.ClusterMode && (c.InternalPSK == "" || c.InternalServerName == "") {
+		return errors.New("cluster-mode requires -internal-psk and -internal-server-name")
 	}
-	if *logFormat != "text" && *logFormat != "json" {
-		return Config{}, fmt.Errorf("invalid log format %q: want text or json", *logFormat)
+	if c.Pops && !c.ClusterMode && c.PopsFile == "" {
+		return errors.New("pops requires -cluster-mode or -pops-file")
 	}
-	n, err := strconv.Atoi(*maxSubs)
-	if err != nil || n < 1 {
-		return Config{}, fmt.Errorf("invalid max-subscribers %q: want a positive integer", *maxSubs)
-	}
-	if (*certFile == "") != (*keyFile == "") {
-		return Config{}, fmt.Errorf("cert-file and key-file must be set together")
-	}
-	idleTimeout, err := time.ParseDuration(*maxIdle)
-	if err != nil || idleTimeout <= 0 {
-		return Config{}, fmt.Errorf("invalid max-idle-timeout %q: want a positive duration", *maxIdle)
-	}
-	keepalivePeriod, err := time.ParseDuration(*keepalive)
-	if err != nil || keepalivePeriod < 0 {
-		return Config{}, fmt.Errorf("invalid keepalive-period %q: want a non-negative duration", *keepalive)
-	}
-	if keepalivePeriod > 0 && keepalivePeriod >= idleTimeout {
-		return Config{}, fmt.Errorf("keepalive-period %v must be less than max-idle-timeout %v", keepalivePeriod, idleTimeout)
-	}
-	graceDuration, err := time.ParseDuration(*broadcastGrace)
-	if err != nil || graceDuration <= 0 {
-		return Config{}, fmt.Errorf("invalid broadcast-grace %q: want a positive duration", *broadcastGrace)
-	}
-	stallDuration, err := time.ParseDuration(*publisherStall)
-	if err != nil || stallDuration < 0 {
-		return Config{}, fmt.Errorf("invalid publisher-stall-timeout %q: want a non-negative duration (0 disables)", *publisherStall)
-	}
-	if stallDuration > graceDuration {
-		return Config{}, fmt.Errorf("publisher-stall-timeout %v must not exceed broadcast-grace %v", stallDuration, graceDuration)
-	}
-	parityDef, err := strconv.Atoi(*parityDefault)
-	if err != nil || parityDef < 0 || parityDef > wire.MaxParitySymbols {
-		return Config{}, fmt.Errorf("invalid parity-default %q: want an integer in [0, %d]", *parityDefault, wire.MaxParitySymbols)
-	}
-	maxB, err := strconv.Atoi(*maxBroadcasts)
-	if err != nil || maxB < 1 {
-		return Config{}, fmt.Errorf("invalid max-broadcasts %q: want a positive integer", *maxBroadcasts)
-	}
-	maxTotal, err := strconv.Atoi(*maxTotalSubs)
-	if err != nil || maxTotal < 1 {
-		return Config{}, fmt.Errorf("invalid max-total-subscribers %q: want a positive integer", *maxTotalSubs)
-	}
-	rateLimit, err := strconv.ParseFloat(*connRateLimit, 64)
-	if err != nil || rateLimit < 0 {
-		return Config{}, fmt.Errorf("invalid conn-rate-limit %q: want a non-negative float", *connRateLimit)
-	}
-	burstLimit, err := strconv.Atoi(*connBurstLimit)
-	if err != nil || burstLimit < 1 {
-		return Config{}, fmt.Errorf("invalid conn-burst-limit %q: want a positive integer", *connBurstLimit)
-	}
-	bandwidthBytes, err := parseBandwidth(*maxBandwidth)
-	if err != nil {
-		return Config{}, err
-	}
-	uplinkMaxBitrateBytes, err := parseBandwidth(*uplinkMaxBitrate)
-	if err != nil {
-		return Config{}, fmt.Errorf("invalid uplink-max-bitrate: %w", err)
-	}
-	kfBytes, err := strconv.Atoi(*maxKeyframeBytes)
-	if err != nil || kfBytes < 1 {
-		return Config{}, fmt.Errorf("invalid max-keyframe-bytes %q: want a positive integer", *maxKeyframeBytes)
-	}
-	kfWriteTimeout, err := time.ParseDuration(*keyframeWriteTimeout)
-	if err != nil || kfWriteTimeout <= 0 {
-		return Config{}, fmt.Errorf("invalid keyframe-write-timeout %q: want a positive duration", *keyframeWriteTimeout)
-	}
-	dvrWin, err := time.ParseDuration(*dvrWindow)
-	if err != nil || dvrWin <= 0 {
-		return Config{}, fmt.Errorf("invalid dvr-window %q: want a positive duration", *dvrWindow)
-	}
-	dvrBytes, err := strconv.Atoi(*dvrMaxBytes)
-	if err != nil || dvrBytes < 1 {
-		return Config{}, fmt.Errorf("invalid dvr-max-bytes %q: want a positive integer", *dvrMaxBytes)
-	}
-	dvrCatchup, err := strconv.ParseFloat(*dvrMaxCatchup, 64)
-	if err != nil {
-		return Config{}, fmt.Errorf("invalid dvr-max-catchup %q: want a number", *dvrMaxCatchup)
-	}
-	if dvrCatchup >= 0 && dvrCatchup < 1 {
-		// Below 1x the ceiling would throttle a subscriber BELOW live and
-		// manufacture the backlog it exists to bound — always an operator
-		// mistake, never a policy.
-		return Config{}, fmt.Errorf("invalid dvr-max-catchup %q: want >= 1 (or negative to disable)", *dvrMaxCatchup)
-	}
-	// "off" (not "") disables: an empty env var reads as unset and would fall
-	// back to the default instead of disabling.
-	mAddr := strings.TrimSpace(*metricsAddr)
-	if strings.EqualFold(mAddr, "off") {
-		mAddr = ""
-	}
-	resetKey, err := parseHexKey32("stateless-reset-key", *statelessResetKey)
-	if err != nil {
-		return Config{}, err
-	}
-	resumeKey, err := parseHexKey32("resume-token-key", *resumeTokenKey)
-	if err != nil {
-		return Config{}, err
-	}
-	if *clusterMode && (*internalPSK == "" || *internalServerName == "") {
-		return Config{}, fmt.Errorf("cluster-mode requires -internal-psk and -internal-server-name")
-	}
-	popsFileV := strings.TrimSpace(*popsFile)
-	if *popsFlag && !*clusterMode && popsFileV == "" {
-		return Config{}, fmt.Errorf("pops requires -cluster-mode or -pops-file")
-	}
-	positive := func(name, v string) (time.Duration, error) {
-		d, err := time.ParseDuration(v)
-		if err != nil || d <= 0 {
-			return 0, fmt.Errorf("invalid %s %q: want a positive duration", name, v)
-		}
-		return d, nil
-	}
-	popLinger, err := positive("pop-uplink-linger", *popUplinkLinger)
-	if err != nil {
-		return Config{}, err
-	}
-	popDefer, err := positive("pop-offer-defer", *popOfferDefer)
-	if err != nil {
-		return Config{}, err
-	}
-	popDemand, err := positive("pop-demand-timeout", *popDemandTimeout)
-	if err != nil {
-		return Config{}, err
-	}
-	cidrs, err := parseCIDRs(*trustedCIDRs)
-	if err != nil {
-		return Config{}, err
-	}
-	statsKeyBytes, err := parseHexKey32("stats-key", *statsKey)
-	if err != nil {
-		return Config{}, err
-	}
-	telemetryKeyBytes, err := parseHexKey32("telemetry-key", *telemetryKey)
-	if err != nil {
-		return Config{}, err
-	}
-	telemetryInterval, err := time.ParseDuration(*telemetryReportInterval)
-	if err != nil {
-		return Config{}, fmt.Errorf("invalid telemetry-report-interval %q: %w", *telemetryReportInterval, err)
-	}
-	if telemetryInterval < MinTelemetryReportInterval || telemetryInterval > MaxTelemetryReportInterval {
-		return Config{}, fmt.Errorf("invalid telemetry-report-interval %q: want %v-%v",
-			*telemetryReportInterval, MinTelemetryReportInterval, MaxTelemetryReportInterval)
-	}
-
-	if *telemetryAdvertiseURL != "" {
+	if c.TelemetryAdvertiseURL != "" {
 		// The wire package owns the one URL rule (absolute https, bounded).
-		if _, err := wire.AppendTelemetryEndpoint(nil, *telemetryAdvertiseURL); err != nil {
-			return Config{}, fmt.Errorf("invalid telemetry-advertise-url %q: %w", *telemetryAdvertiseURL, err)
+		if _, err := wire.AppendTelemetryEndpoint(nil, c.TelemetryAdvertiseURL); err != nil {
+			return fmt.Errorf("invalid telemetry-advertise-url %q: %w", c.TelemetryAdvertiseURL, err)
 		}
 	}
-	if _, _, err := moderationsrc.Parse(*moderationSource); err != nil {
-		return Config{}, err
-	}
-	// The OIDC pair is all-or-nothing. An issuer with no audience would
-	// accept a token minted for ANY client of that IdP; an audience with no
-	// issuer is inert. Both are silent failures, so neither starts.
-	if (*adminOIDCIssuer == "") != (*adminOIDCAudience == "") {
-		return Config{}, fmt.Errorf("admin-oidc-issuer and admin-oidc-audience must be set together")
-	}
-	if *adminOIDCIssuer != "" {
-		// Blanking either of these would leave signature+issuer+audience
-		// checked and AUTHORIZATION off — every token holder an operator.
-		// Whitespace counts as blank (trimmed above).
-		if *adminOIDCRolesClaim == "" {
-			return Config{}, fmt.Errorf("admin-oidc-roles-claim must not be empty when admin OIDC is configured")
-		}
-		if *adminOIDCRole == "" {
-			return Config{}, fmt.Errorf("admin-oidc-role must not be empty when admin OIDC is configured")
-		}
-	}
-	if *serverName != "" {
-		// Same source of truth for the name limits ("x" stands in for the
+	if c.ServerName != "" {
+		// The same source of truth for the name limits ("x" stands in for the
 		// version, which main stamps later).
-		if _, err := wire.AppendRelayIdentity(nil, wire.RelayIdentity{ServerVersion: "x", Name: *serverName}); err != nil {
-			return Config{}, fmt.Errorf("invalid server-name %q: %w", *serverName, err)
+		if _, err := wire.AppendRelayIdentity(nil, wire.RelayIdentity{ServerVersion: "x", Name: c.ServerName}); err != nil {
+			return fmt.Errorf("invalid server-name %q: %w", c.ServerName, err)
 		}
 	}
+	if _, _, err := moderationsrc.Parse(c.ModerationSource); err != nil {
+		return err
+	}
+	if err := c.validateAdminOIDC(); err != nil {
+		return err
+	}
+	if (c.EventBusTLSCert == "") != (c.EventBusTLSKey == "") {
+		return errors.New("-eventbus-tls-cert and -eventbus-tls-key must be set together")
+	}
+	if c.EventBusSubjectPrefix == "" {
+		return errors.New("invalid eventbus-subject-prefix: want a non-empty token")
+	}
+	if err := c.validateRooms(); err != nil {
+		return err
+	}
+	return c.validateVoice()
+}
 
-	if (strings.TrimSpace(*eventBusTLSCert) == "") != (strings.TrimSpace(*eventBusTLSKey) == "") {
-		return Config{}, fmt.Errorf("-eventbus-tls-cert and -eventbus-tls-key must be set together")
+func (c *Config) validateAdminOIDC() error {
+	// The pair is all-or-nothing. An issuer with no audience would accept a
+	// token minted for ANY client of that IdP; an audience with no issuer is
+	// inert. Both are silent failures, so neither starts.
+	if (c.AdminOIDCIssuer == "") != (c.AdminOIDCAudience == "") {
+		return errors.New("admin-oidc-issuer and admin-oidc-audience must be set together")
 	}
-	eventBusViewer, err := time.ParseDuration(*eventBusViewerInterval)
-	if err != nil || eventBusViewer <= 0 {
-		return Config{}, fmt.Errorf("invalid eventbus-viewer-interval %q: want a positive duration", *eventBusViewerInterval)
+	if c.AdminOIDCIssuer == "" {
+		return nil
 	}
-	if strings.TrimSpace(*eventBusSubjectPrefix) == "" {
-		return Config{}, fmt.Errorf("invalid eventbus-subject-prefix: want a non-empty token")
+	// Blanking either of these would leave signature+issuer+audience checked
+	// and AUTHORIZATION off: every token holder an operator. Whitespace counts
+	// as blank (both are trimmed).
+	if c.AdminOIDCRolesClaim == "" {
+		return errors.New("admin-oidc-roles-claim must not be empty when admin OIDC is configured")
 	}
+	if c.AdminOIDCRole == "" {
+		return errors.New("admin-oidc-role must not be empty when admin OIDC is configured")
+	}
+	return nil
+}
 
-	roomGrace, err := time.ParseDuration(*roomEmptyGrace)
-	if err != nil || roomGrace <= 0 {
-		return Config{}, fmt.Errorf("invalid room-empty-grace %q: want a positive duration", *roomEmptyGrace)
+func (c *Config) validateRooms() error {
+	if c.RoomCameras && !c.Rooms {
+		return errors.New("room cameras (-room-cameras) require -rooms")
 	}
-	maxRoomsN, err := strconv.Atoi(*maxRooms)
-	if err != nil || maxRoomsN < 1 {
-		return Config{}, fmt.Errorf("invalid max-rooms %q: want a positive integer", *maxRooms)
-	}
-	maxRoomB, err := strconv.Atoi(*maxRoomBroadcasts)
-	if err != nil || maxRoomB < 1 {
-		return Config{}, fmt.Errorf("invalid max-room-broadcasts %q: want a positive integer", *maxRoomBroadcasts)
-	}
-	// The camera caps parse with cameras off too, so a bad value fails at
-	// deploy time rather than the day they are turned on.
-	maxRoomC, err := strconv.Atoi(*maxRoomCameras)
-	if err != nil || maxRoomC < 1 || maxRoomC > wire.MaxRoomCameras {
-		return Config{}, fmt.Errorf("invalid max-room-cameras %q: want an integer from 1 to %d", *maxRoomCameras, wire.MaxRoomCameras)
-	}
-	cameraBandwidthBytes, err := parseBandwidth(*cameraMaxBandwidth)
-	if err != nil {
-		return Config{}, fmt.Errorf("invalid camera-max-bandwidth: %w", err)
-	}
-	if *roomCameras && !*roomsFlag {
-		return Config{}, fmt.Errorf("room cameras (-room-cameras) require -rooms")
-	}
-	if *roomCameras && *clusterMode && len(resumeKey) == 0 {
+	if c.RoomCameras && c.ClusterMode && len(c.ResumeTokenKey) == 0 {
 		// Camera tickets are signed with a key derived from an explicit
 		// resume-token key, and any pod must verify what another minted
 		// (docs/93 D7). A key derived from -publish-secret is not enough:
 		// every broadcaster holds the secret, and could forge view tickets.
-		return Config{}, fmt.Errorf("-room-cameras in -cluster-mode requires -resume-token-key: every pod must derive the same camera ticket key, and never from -publish-secret, which every broadcaster holds")
+		return errors.New("-room-cameras in -cluster-mode requires -resume-token-key: every pod must derive the same camera ticket key, and never from -publish-secret, which every broadcaster holds")
 	}
-	// Parsed with calls off too, for the camera caps' reason.
-	maxCalls, err := strconv.Atoi(*maxCallsPerIP)
-	if err != nil || maxCalls < 0 {
-		return Config{}, fmt.Errorf("invalid max-calls-per-ip %q: want a non-negative integer", *maxCallsPerIP)
+	if c.RoomCalls && !c.Rooms {
+		return errors.New("calls (-room-calls) require -rooms")
 	}
-	// Parsed with rooms off too: a bad value is a startup error either way.
-	maxPeeks, err := strconv.Atoi(*roomMaxPeeks)
-	if err != nil || maxPeeks < 1 {
-		return Config{}, fmt.Errorf("invalid room-max-peeks %q: want a positive integer", *roomMaxPeeks)
+	if c.RoomCalls && !c.RoomCameras {
+		// A call is a room with cameras (docs/95 D1): without them the route
+		// could only mint a room nobody can do anything in.
+		return errors.New("calls (-room-calls) require -room-cameras")
 	}
-	maxPeeksIP, err := strconv.Atoi(*roomMaxPeeksPerIP)
-	if err != nil || maxPeeksIP < 0 {
-		return Config{}, fmt.Errorf("invalid room-max-peeks-per-ip %q: want a non-negative integer", *roomMaxPeeksPerIP)
-	}
-	maxKnocks, err := strconv.Atoi(*roomMaxKnocks)
-	if err != nil || maxKnocks < 1 || maxKnocks > 32 {
-		return Config{}, fmt.Errorf("invalid room-max-knocks %q: want an integer from 1 to 32", *roomMaxKnocks)
-	}
-	maxKnocksIP, err := strconv.Atoi(*roomMaxKnocksPerIP)
-	if err != nil || maxKnocksIP < 0 {
-		return Config{}, fmt.Errorf("invalid room-max-knocks-per-ip %q: want a non-negative integer", *roomMaxKnocksPerIP)
-	}
-	knockTimeout, err := time.ParseDuration(*roomKnockTimeout)
-	if err != nil || knockTimeout <= 0 {
-		return Config{}, fmt.Errorf("invalid room-knock-timeout %q: want a positive duration", *roomKnockTimeout)
-	}
-	if *roomCalls && !*roomsFlag {
-		return Config{}, fmt.Errorf("calls (-room-calls) require -rooms")
-	}
-	if *roomCalls && !*roomCameras {
-		// A call is a room with cameras (docs/95 D1): without them the
-		// route could only mint a room nobody can do anything in.
-		return Config{}, fmt.Errorf("calls (-room-calls) require -room-cameras")
-	}
-	maxRoomP, err := strconv.Atoi(*maxRoomParticipants)
-	if err != nil || maxRoomP < 1 {
-		return Config{}, fmt.Errorf("invalid max-room-participants %q: want a positive integer", *maxRoomParticipants)
-	}
-
-	voiceCfg, err := parseVoice(*roomsFlag, *voiceBridgeAddr, *voiceBridgePublicURL, *voiceBridgePSK, *voiceTicketSecret,
-		*voiceBridgeServerName, *voiceBridgeCAFile, *voiceMaxRooms, *voiceMaxUsers)
-	if err != nil {
-		return Config{}, err
-	}
-
-	return Config{
-		VoiceBridgeAddr:       voiceCfg.VoiceBridgeAddr,
-		VoiceBridgePublicURL:  voiceCfg.VoiceBridgePublicURL,
-		VoiceBridgePSK:        voiceCfg.VoiceBridgePSK,
-		VoiceTicketSecret:     voiceCfg.VoiceTicketSecret,
-		VoiceBridgeServerName: voiceCfg.VoiceBridgeServerName,
-		VoiceBridgeCAFile:     voiceCfg.VoiceBridgeCAFile,
-		VoiceMaxRooms:         voiceCfg.VoiceMaxRooms,
-		VoiceMaxUsersPerRoom:  voiceCfg.VoiceMaxUsersPerRoom,
-
-		Addr:           *addr,
-		CertFile:       *certFile,
-		KeyFile:        *keyFile,
-		DevCert:        *devCert,
-		DevCertHosts:   *devCertHosts,
-		LogLevel:       level,
-		LogFormat:      *logFormat,
-		MaxSubscribers: n,
-		AllowedOrigins: splitNonEmpty(*origins),
-		QuietProbeLogs: *quietProbeLogs,
-
-		MaxBroadcasts:       maxB,
-		MaxTotalSubscribers: maxTotal,
-		PublishSecret:       *pubSecret,
-		ConnRateLimit:       rateLimit,
-		ConnBurstLimit:      burstLimit,
-		MaxBandwidthBytes:   bandwidthBytes,
-
-		MaxKeyframeBytes:              kfBytes,
-		KeyframeWriteTimeout:          kfWriteTimeout,
-		DVRWindow:                     dvrWin,
-		DVRMaxBytes:                   dvrBytes,
-		DVRMaxCatchup:                 dvrCatchup,
-		DVRAudio:                      *dvrAudio,
-		LiveEdgeAudioOnReliableStream: *liveEdgeAudioOnReliableStream,
-		ParityDefault:                 parityDef,
-		StripedDelivery:               *stripedDelivery,
-		StripedDVR:                    *stripedDVR,
-		UplinkCarriers:                *uplinkCarriers,
-		UplinkMaxBitrateBytes:         uplinkMaxBitrateBytes,
-
-		TelemetryAdvertiseURL: *telemetryAdvertiseURL,
-		ServerName:            *serverName,
-		ModerationSource:      strings.TrimSpace(*moderationSource),
-
-		// Already trimmed right after fs.Parse; never re-trim here.
-		AdminAPIToken:       *adminAPIToken,
-		AdminOIDCIssuer:     *adminOIDCIssuer,
-		AdminOIDCAudience:   *adminOIDCAudience,
-		AdminOIDCRolesClaim: *adminOIDCRolesClaim,
-		AdminOIDCRole:       *adminOIDCRole,
-
-		ScreeningToken:  *screeningToken,
-		ScreeningNotice: *screeningNotice,
-
-		Rooms:               *roomsFlag,
-		RoomEmptyGrace:      roomGrace,
-		MaxRooms:            maxRoomsN,
-		MaxRoomBroadcasts:   maxRoomB,
-		MaxRoomParticipants: maxRoomP,
-		RoomCreateSecret:    *roomCreateSecret,
-
-		RoomCameras:             *roomCameras,
-		MaxRoomCameras:          maxRoomC,
-		CameraMaxBandwidthBytes: cameraBandwidthBytes,
-		RoomCalls:               *roomCalls,
-		MaxCallsPerIP:           maxCalls,
-		RoomMaxPeeks:            maxPeeks,
-		RoomMaxPeeksPerIP:       maxPeeksIP,
-		RoomMaxKnocks:           maxKnocks,
-		RoomMaxKnocksPerIP:      maxKnocksIP,
-		RoomKnockTimeout:        knockTimeout,
-
-		EventBusURL:            strings.TrimSpace(*eventBusURL),
-		EventBusCredsFile:      strings.TrimSpace(*eventBusCredsFile),
-		EventBusTLSCert:        strings.TrimSpace(*eventBusTLSCert),
-		EventBusTLSKey:         strings.TrimSpace(*eventBusTLSKey),
-		EventBusCAFile:         strings.TrimSpace(*eventBusCAFile),
-		EventBusSubjectPrefix:  strings.TrimSpace(*eventBusSubjectPrefix),
-		EventBusViewerInterval: eventBusViewer,
-		EventBusInsecure:       *eventBusInsecure,
-		RoomsFile:              strings.TrimSpace(*roomsFile),
-
-		MetricsAddr:        mAddr,
-		ClusterMode:        *clusterMode,
-		InternalPSK:        *internalPSK,
-		InternalServerName: *internalServerName,
-		TrustedCIDRs:       cidrs,
-		StatsKey:           statsKeyBytes,
-		ResumeTokenKey:     resumeKey,
-		StatelessResetKey:  resetKey,
-		PublishProxyToken:  *publishProxyToken,
-
-		TelemetryKey:            telemetryKeyBytes,
-		TelemetryReportInterval: telemetryInterval,
-
-		MaxIdleTimeout:  idleTimeout,
-		KeepAlivePeriod: keepalivePeriod,
-		BroadcastGrace:  graceDuration,
-
-		PublisherStallTimeout: stallDuration,
-		PublisherStallEnds:    *publisherStallEnds,
-
-		Pops:             *popsFlag,
-		PopsFile:         popsFileV,
-		PopUplinkLinger:  popLinger,
-		PopOfferDefer:    popDefer,
-		PopDemandTimeout: popDemand,
-	}, nil
+	return nil
 }
 
 func parseLogLevel(s string) (slog.Level, error) {
@@ -1115,7 +811,7 @@ func parseLogLevel(s string) (slog.Level, error) {
 	case "error":
 		return slog.LevelError, nil
 	}
-	return 0, fmt.Errorf("invalid log level %q: want debug, info, warn or error", s)
+	return 0, errors.New("want debug, info, warn or error")
 }
 
 func splitNonEmpty(s string) []string {
@@ -1134,20 +830,17 @@ func parseCIDRs(s string) ([]*net.IPNet, error) {
 	for _, part := range splitNonEmpty(s) {
 		_, ipnet, err := net.ParseCIDR(part)
 		if err != nil {
-			return nil, fmt.Errorf("invalid trusted-cidrs entry %q: %w", part, err)
+			return nil, err // names the entry
 		}
 		out = append(out, ipnet)
 	}
 	return out, nil
 }
 
-// ParseHexKey32 is parseHexKey32 for the relay's state directory, which
-// stores its persisted keys in the flag's own format.
-func ParseHexKey32(name, s string) ([]byte, error) { return parseHexKey32(name, s) }
-
-// parseHexKey32 decodes a 32-byte hex-encoded key flag: empty (disabled) or
-// exactly 64 hex chars. The decoded bytes are never logged.
-func parseHexKey32(name, s string) ([]byte, error) {
+// ParseHexKey32 decodes a 32-byte hex-encoded key flag: empty (disabled) or
+// exactly 64 hex chars. The decoded bytes are never logged. Exported for
+// gawk-relay's state directory, which stores its keys in the flag's format.
+func ParseHexKey32(name, s string) ([]byte, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return nil, nil
@@ -1183,7 +876,7 @@ func parseBandwidth(s string) (int64, error) {
 	}
 	val, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
 	if err != nil || val < 0 {
-		return 0, fmt.Errorf("invalid bandwidth format %q", s)
+		return 0, errors.New("want a rate such as 10mbps or 500kbps")
 	}
 	return val * multiplier, nil
 }

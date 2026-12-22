@@ -1,11 +1,10 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
-	"strconv"
-	"strings"
 
 	"github.com/Tuhis/gawk/gawk-server/voice"
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -20,57 +19,41 @@ func (c Config) VoiceConfigured() bool {
 		c.VoiceBridgePSK != "" && c.VoiceTicketSecret != ""
 }
 
-// parseVoice validates the voice knobs. With none of the four set, voice is
-// off and only the caps are checked (they still parse, so a bad value fails
-// at deploy time rather than the day voice is turned on). The returned
-// Config carries only the voice fields.
-func parseVoice(roomsOn bool, addr, publicURL, psk, secret, serverName, caFile, maxRooms, maxUsers string) (Config, error) {
-	addr, publicURL = strings.TrimSpace(addr), strings.TrimSpace(publicURL)
-	serverName, caFile = strings.TrimSpace(serverName), strings.TrimSpace(caFile)
-	var c Config
-	n, err := strconv.Atoi(maxRooms)
-	if err != nil || n < 1 {
-		return c, fmt.Errorf("invalid voice-max-rooms %q: want a positive integer", maxRooms)
-	}
-	c.VoiceMaxRooms = n
-	if n, err = strconv.Atoi(maxUsers); err != nil || n < 1 {
-		return c, fmt.Errorf("invalid voice-max-users-per-room %q: want a positive integer", maxUsers)
-	}
-	c.VoiceMaxUsersPerRoom = n
-
+// validateVoice checks the voice knobs against each other and defaults the
+// TLS server name to the bridge's host. With none of the four bridge knobs
+// set, voice is off.
+func (c *Config) validateVoice() error {
 	set := 0
-	for _, v := range []string{addr, publicURL, psk, secret} {
+	for _, v := range []string{c.VoiceBridgeAddr, c.VoiceBridgePublicURL, c.VoiceBridgePSK, c.VoiceTicketSecret} {
 		if v != "" {
 			set++
 		}
 	}
 	if set == 0 {
-		if serverName != "" || caFile != "" {
-			return c, fmt.Errorf("voice-bridge-server-name and voice-bridge-ca-file need voice configured (-voice-bridge-addr, -voice-bridge-public-url, -voice-bridge-psk, -voice-ticket-secret)")
+		if c.VoiceBridgeServerName != "" || c.VoiceBridgeCAFile != "" {
+			return errors.New("voice-bridge-server-name and voice-bridge-ca-file need voice configured (-voice-bridge-addr, -voice-bridge-public-url, -voice-bridge-psk, -voice-ticket-secret)")
 		}
-		return c, nil
+		return nil
 	}
 	if set != 4 {
-		return c, fmt.Errorf("room voice needs all of -voice-bridge-addr, -voice-bridge-public-url, -voice-bridge-psk and -voice-ticket-secret (%d of 4 set)", set)
+		return fmt.Errorf("room voice needs all of -voice-bridge-addr, -voice-bridge-public-url, -voice-bridge-psk and -voice-ticket-secret (%d of 4 set)", set)
 	}
-	if !roomsOn {
-		return c, fmt.Errorf("room voice (-voice-bridge-addr …) requires -rooms")
+	if !c.Rooms {
+		return errors.New("room voice (-voice-bridge-addr …) requires -rooms")
 	}
-	host, port, err := net.SplitHostPort(addr)
+	host, port, err := net.SplitHostPort(c.VoiceBridgeAddr)
 	if err != nil || host == "" || port == "" {
-		return c, fmt.Errorf("invalid voice-bridge-addr %q: want host:port", addr)
+		return fmt.Errorf("invalid voice-bridge-addr %q: want host:port", c.VoiceBridgeAddr)
 	}
-	u, err := url.Parse(publicURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || len(publicURL) > wire.MaxVoiceURLLen {
-		return c, fmt.Errorf("invalid voice-bridge-public-url %q: want an absolute https URL of at most %d bytes", publicURL, wire.MaxVoiceURLLen)
+	u, err := url.Parse(c.VoiceBridgePublicURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || len(c.VoiceBridgePublicURL) > wire.MaxVoiceURLLen {
+		return fmt.Errorf("invalid voice-bridge-public-url %q: want an absolute https URL of at most %d bytes", c.VoiceBridgePublicURL, wire.MaxVoiceURLLen)
 	}
-	if len(secret) < voice.MinSecretLen {
-		return c, fmt.Errorf("voice-ticket-secret is %d bytes, want at least %d", len(secret), voice.MinSecretLen)
+	if len(c.VoiceTicketSecret) < voice.MinSecretLen {
+		return fmt.Errorf("voice-ticket-secret is %d bytes, want at least %d", len(c.VoiceTicketSecret), voice.MinSecretLen)
 	}
-	if serverName == "" {
-		serverName = host
+	if c.VoiceBridgeServerName == "" {
+		c.VoiceBridgeServerName = host
 	}
-	c.VoiceBridgeAddr, c.VoiceBridgePublicURL, c.VoiceBridgePSK, c.VoiceTicketSecret = addr, publicURL, psk, secret
-	c.VoiceBridgeServerName, c.VoiceBridgeCAFile = serverName, caFile
-	return c, nil
+	return nil
 }
