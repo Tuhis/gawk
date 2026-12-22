@@ -32,7 +32,7 @@ func TestPairingLinksAndStoresTheCredential(t *testing.T) {
 	o := testOptions(t, f)
 	c := New(o)
 	configs := make(chan string, 8)
-	c.OnRecord(poplink.TConfig, func(rec any) { configs <- rec.(*poplink.Config).PopName })
+	c.OnRecord(poplink.TConfig, func(rec poplink.Record) { configs <- rec.(*poplink.Config).PopName })
 	run(t, c)
 
 	tok, err := pops.NewPairingToken()

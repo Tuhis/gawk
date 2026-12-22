@@ -18,7 +18,7 @@ import (
 // drained, the new holder's status.lease not yet in this pod's cache), then
 // shows up held by this pod.
 type failoverLocator struct {
-	PopHome
+	noPopHome
 	visibleAt time.Time
 	holds     atomic.Bool
 }

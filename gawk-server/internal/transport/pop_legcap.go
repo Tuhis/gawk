@@ -60,21 +60,6 @@ const (
 	popLegSlotCheck = 250 * time.Millisecond
 )
 
-// popLinkLocator is the slice of PopHome the count needs
-// (*popsrv.Manager): where a PoP's link is, and whether this pod holds it.
-type popLinkLocator interface {
-	// LinkHolder is the pod address and link generation of pop's link
-	// (status.lease), ok false when it is not linked.
-	LinkHolder(pop string) (addr string, gen int64, ok bool)
-	// HoldsLink is this pod's own link for pop and its generation.
-	HoldsLink(pop string) (gen int64, ok bool)
-}
-
-func (s *Server) popLinkLocator() popLinkLocator {
-	l, _ := s.popHomeOrNil().(popLinkLocator)
-	return l
-}
-
 // popLegCount is the link-home pod's count for one PoP: distinct
 // broadcasts, each with the number of slots (sessions) holding it, under
 // the link generation it was taken in.
@@ -98,23 +83,23 @@ var errPopLegCap = errors.New("transport: the PoP's downlink leg cap is full")
 // this pod when it holds the link, else at the link-home pod. Any error
 // refuses the leg; errPopLegCap is the cap itself.
 func (s *Server) acquirePopLeg(ctx context.Context, pop, id string, limit int) (*popLegSlot, error) {
-	loc := s.popLinkLocator()
+	home := s.popHomeOrNil()
 	em := s.edgeManager()
-	if loc == nil {
-		return nil, errors.New("transport: no PoP link locator")
+	if home == nil {
+		return nil, errPopUnlinked
 	}
 	ctx, cancel := context.WithTimeout(ctx, popLegSlotTimeout)
 	defer cancel()
 	var last error
 	for {
-		if gen, ok := loc.HoldsLink(pop); ok {
-			return s.acquireLocalPopLegSlot(loc, pop, gen, id, limit)
+		if gen, ok := home.HoldsLink(pop); ok {
+			return s.acquireLocalPopLegSlot(home, pop, gen, id, limit)
 		}
 		// A link moving between pods is briefly invisible here (its holder
 		// drained, the new holder's status.lease not yet in this pod's
 		// cache): that is retried like a stale holder, inside the same
 		// window, and only refuses the leg once the window ends.
-		if addr, gen, ok := loc.LinkHolder(pop); !ok || addr == "" || em == nil {
+		if addr, gen, ok := home.LinkHolder(pop); !ok || addr == "" || em == nil {
 			last = errPopUnlinked
 		} else {
 			// Dialled under the server's lifetime, not the request's: the
@@ -158,7 +143,7 @@ func remotePopLegSlot(base context.Context, up edgeUpstream) *popLegSlot {
 // link generation gen. It is lost when this pod stops holding the link at
 // gen; a newer generation's first slot starts the count afresh, since
 // every older slot is then lost and releasing.
-func (s *Server) acquireLocalPopLegSlot(loc popLinkLocator, pop string, gen int64, id string, limit int) (*popLegSlot, error) {
+func (s *Server) acquireLocalPopLegSlot(home PopHome, pop string, gen int64, id string, limit int) (*popLegSlot, error) {
 	s.popSlotsMu.Lock()
 	if s.popSlots == nil {
 		s.popSlots = map[string]*popLegCount{}
@@ -184,7 +169,7 @@ func (s *Server) acquireLocalPopLegSlot(loc popLinkLocator, pop string, gen int6
 			case <-stop:
 				return
 			case <-t.C:
-				if held, ok := loc.HoldsLink(pop); !ok || held != gen {
+				if held, ok := home.HoldsLink(pop); !ok || held != gen {
 					close(lost)
 					return
 				}
@@ -250,11 +235,11 @@ func (s *Server) keepPopLegSlot(ctx context.Context, slot *popLegSlot, pop, id s
 // leg slots for, fleet-wide, as counted on this pod: the link-home pod's
 // count, 0 elsewhere.
 func (s *Server) PopLegSlots(pop string) int {
-	loc := s.popLinkLocator()
-	if loc == nil {
+	home := s.popHomeOrNil()
+	if home == nil {
 		return 0
 	}
-	gen, ok := loc.HoldsLink(pop)
+	gen, ok := home.HoldsLink(pop)
 	if !ok {
 		return 0
 	}
@@ -271,11 +256,11 @@ func (s *Server) PopLegSlots(pop string) int {
 // which is also the only pod that mints the PoP's telemetry tokens
 // (docs/78 D4).
 func (s *Server) PopServesDownlink(pop, id string) bool {
-	loc := s.popLinkLocator()
-	if loc == nil {
+	home := s.popHomeOrNil()
+	if home == nil {
 		return false
 	}
-	gen, ok := loc.HoldsLink(pop)
+	gen, ok := home.HoldsLink(pop)
 	if !ok {
 		return false
 	}
@@ -294,14 +279,14 @@ func (s *Server) PopServesDownlink(pop, id string) bool {
 // link (closed with 4003, so the asker takes its slot at the new holder).
 func (s *Server) handleInternalPopLeg(w http.ResponseWriter, r *http.Request, pop string, q url.Values) {
 	const route = "internal_pop"
-	loc := s.popLinkLocator()
+	home := s.popHomeOrNil()
 	id, err := broadcastid.Normalize(q.Get("leg"))
-	if loc == nil || err != nil || pop == "" {
+	if home == nil || err != nil || pop == "" {
 		s.metrics.Connection(route, metrics.OutcomeNotFound)
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	held, ok := loc.HoldsLink(pop)
+	held, ok := home.HoldsLink(pop)
 	if !ok {
 		s.metrics.Connection(route, metrics.OutcomeNotFound)
 		w.WriteHeader(http.StatusNotFound)
@@ -315,7 +300,7 @@ func (s *Server) handleInternalPopLeg(w http.ResponseWriter, r *http.Request, po
 	// The asker's limit is the Pop's spec as its informer reads it; both
 	// pods read the same CR.
 	limit, _ := strconv.Atoi(q.Get("max"))
-	slot, err := s.acquireLocalPopLegSlot(loc, pop, held, id, limit)
+	slot, err := s.acquireLocalPopLegSlot(home, pop, held, id, limit)
 	if err != nil {
 		s.metrics.Connection(route, metrics.OutcomeLimitRejected)
 		popRefuse(w, http.StatusTooManyRequests, popReasonLegLimit)

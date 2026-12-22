@@ -347,7 +347,7 @@ func (u *uplink) heldIDs() []string {
 }
 
 // onReserved applies home's answer for one ID.
-func (u *uplink) onReserved(rec any) {
+func (u *uplink) onReserved(rec poplink.Record) {
 	r, ok := rec.(*poplink.Reserved)
 	if !ok {
 		return
@@ -379,7 +379,7 @@ func (u *uplink) onReserved(rec any) {
 }
 
 // onWant admits or refuses one want.
-func (u *uplink) onWant(rec any) {
+func (u *uplink) onWant(rec poplink.Record) {
 	w, ok := rec.(*poplink.Want)
 	if !ok {
 		return

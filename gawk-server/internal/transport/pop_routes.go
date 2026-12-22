@@ -5,15 +5,17 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/netip"
+	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
+	"github.com/Tuhis/gawk/gawk-server/moderation"
 	"github.com/Tuhis/gawk/gawk-server/pops"
+	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// PopHome is the home side of R74 PoP links (docs/76 §6.3) as the /pop/*
-// routes call it: *popsrv.Manager. An interface so transport never imports
-// popsrv (popsrv's test harness builds on transport).
+// PopHome is the home side of R74 PoP relays (docs/76): *popsrv.Manager. An
+// interface because popsrv imports transport, never the reverse.
 type PopHome interface {
 	// Authenticate checks a /pop/* request's Bearer credential: the Pop, or
 	// the status to refuse with (401 / 403 / 429).
@@ -29,13 +31,43 @@ type PopHome interface {
 	ServeLink(ctx context.Context, p *pops.Pop, sess poplink.Session, issued string) error
 	// RecordAddr records the address a /pop/addr dial came from.
 	RecordAddr(pop string, remote netip.Addr)
+
+	// LinkHolder is where pop's link is held: the pod address and the
+	// link's generation (status.lease), ok false when it is not linked.
+	LinkHolder(pop string) (addr string, gen int64, ok bool)
+	// HoldsLink reports this pod's own link for pop and its generation.
+	HoldsLink(pop string) (gen int64, ok bool)
+
+	// ReservedFor names the PoP id is reserved for. Cluster mode reads the
+	// Lease instead (popOwner).
+	ReservedFor(id string) (pop string, ok bool)
+	// Want forwards want{id} on pop's link, which this pod must hold, one
+	// want per broadcast however many pods ask, and waits for the PoP's
+	// answer up to the demand timeout or ctx: the refusal reason
+	// (poplink.Refuse*), or "" when the PoP admitted it or did not answer.
+	Want(ctx context.Context, pop, id string) (refusal string, err error)
+
+	// Offer suggests a PoP relay to a client on that PoP's network (docs/76
+	// items 41-42). remote is the session's canonical peer address (invalid
+	// when unknown); lr reports the client sent lr=1, i.e. it will follow an
+	// offer. ok false means no offer. Called on its own goroutine, once per
+	// session.
+	Offer(remote netip.Addr, lr bool) (offer wire.LocalRelayOffer, ok bool)
+	// Defer is how long to hold the demand of a session at remote (item 21):
+	// a guest who follows an offer to the PoP costs the venue nothing.
+	Defer(remote netip.Addr, lr bool) time.Duration
+
+	// HandleBan is told of every record HandleBanAdded sees, expired and
+	// unparseable ones included. It runs on the ban source's callback, before
+	// the local kill, and must not block.
+	HandleBan(rec moderation.Record)
 }
 
 type popHomeBox struct{ h PopHome }
 
-// SetPopHome installs the PoP link manager (serve's wirePops, with -pops
-// on). Until then, and with -pops off, every /pop/* route answers 404.
-// Safe while serving.
+// SetPopHome installs the home side (serve's wirePops, with -pops on); nil
+// removes it. Until then, and with -pops off, every /pop/* route answers 404
+// and a miss on a PoP's reservation is an ordinary miss. Safe while serving.
 func (s *Server) SetPopHome(h PopHome) {
 	if h == nil {
 		s.popHome.Store(nil)

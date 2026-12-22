@@ -144,7 +144,7 @@ type Client struct {
 	wmu sync.Mutex
 
 	hmu      sync.RWMutex
-	handlers map[string][]func(rec any)
+	handlers map[string][]func(rec poplink.Record)
 
 	// up is the uplink (uplink.go): reservations, wants and legs.
 	up *uplink
@@ -181,7 +181,7 @@ func New(o Options) *Client {
 		log:      o.Log.With("component", "pop-link"),
 		kick:     make(chan struct{}, 1),
 		subs:     map[int]func(LinkState){},
-		handlers: map[string][]func(any){},
+		handlers: map[string][]func(poplink.Record){},
 	}
 	c.dial = o.Dial
 	if c.dial == nil {
@@ -246,13 +246,13 @@ func (c *Client) setState(fn func(s *LinkState)) {
 // arriving from home. Handlers run on the link's reader goroutine, in
 // order, and must not block. The extension point every Wave 3 subsystem
 // uses on the PoP.
-func (c *Client) OnRecord(t string, fn func(rec any)) {
+func (c *Client) OnRecord(t string, fn func(rec poplink.Record)) {
 	c.hmu.Lock()
 	defer c.hmu.Unlock()
 	c.handlers[t] = append(c.handlers[t], fn)
 }
 
-func (c *Client) dispatch(t string, rec any) {
+func (c *Client) dispatch(t string, rec poplink.Record) {
 	c.hmu.RLock()
 	hs := c.handlers[t]
 	c.hmu.RUnlock()
@@ -262,7 +262,7 @@ func (c *Client) dispatch(t string, rec any) {
 }
 
 // Send writes rec on the link's control stream.
-func (c *Client) Send(rec any) error {
+func (c *Client) Send(rec poplink.Record) error {
 	c.mu.Lock()
 	st := c.stream
 	c.mu.Unlock()

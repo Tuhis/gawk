@@ -175,12 +175,12 @@ func (s *Server) sendRelayIdentity(sess *webtransport.Session, log *slog.Logger)
 // ever adds the notice: a relay started with -screening-notice keeps it
 // whatever this says. Safe while serving; it applies to sessions that start
 // afterwards.
-func (s *Server) SetScreeningNotice(on bool) { s.popMod.screening.Store(on) }
+func (s *Server) SetScreeningNotice(on bool) { s.homeScreens.Store(on) }
 
 // screeningNoticeOn is the effective notice: the relay's own flag, or the
 // override home set.
 func (s *Server) screeningNoticeOn() bool {
-	return s.cfg.ScreeningNotice || s.popMod.screening.Load()
+	return s.cfg.ScreeningNotice || s.homeScreens.Load()
 }
 
 // PopTelemetry is a PoP's source of telemetry identities (R77, docs/78):

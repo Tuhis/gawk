@@ -1,6 +1,6 @@
 // R74 PP10 (docs/76 §6.9) on the transport: a linked PoP mirrors home's
-// screening notice in its own RelayIdentity (item 32), the ban observers a
-// home's PoP forwarder chains on, and the /pop/* routes' exemption from IP
+// screening notice in its own RelayIdentity (item 32), the ban records a
+// home's PoP forwarder is told of, and the /pop/* routes' exemption from IP
 // bans (item 30).
 package transport
 
@@ -75,18 +75,26 @@ func TestScreeningNoticeOverrideNeverClearsTheRelaysOwn(t *testing.T) {
 	}
 }
 
-// Every record HandleBanAdded sees reaches the observers, expired and IP
-// ones included (the observer filters), each observer once per record.
-func TestBanObserversSeeEveryRecord(t *testing.T) {
+// banHome is a PopHome recording the ban records it is told of.
+type banHome struct {
+	noPopHome
+	fn func(moderation.Record)
+}
+
+func (h banHome) HandleBan(r moderation.Record) { h.fn(r) }
+
+// Every record HandleBanAdded sees reaches the PoP home once, expired and IP
+// ones included (the home filters).
+func TestThePopHomeSeesEveryBanRecord(t *testing.T) {
 	srv := New(noticeConfig(false), hub.NewRegistry(discardLog, hub.Options{MaxSubscribers: 2}), nil, discardLog,
 		metrics.NewServerMetrics(prometheus.NewRegistry()))
 	var mu sync.Mutex
 	var got []moderation.Record
-	srv.AddBanObserver(func(r moderation.Record) {
+	srv.SetPopHome(banHome{fn: func(r moderation.Record) {
 		mu.Lock()
 		got = append(got, r)
 		mu.Unlock()
-	})
+	}})
 	past := time.Now().Add(-time.Hour)
 	recs := []moderation.Record{
 		{Target: moderation.Target{Type: moderation.TargetBroadcastID, Value: "ABC234"}},
@@ -99,7 +107,7 @@ func TestBanObserversSeeEveryRecord(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if len(got) != len(recs) {
-		t.Fatalf("observers saw %d records, want %d", len(got), len(recs))
+		t.Fatalf("the home saw %d records, want %d", len(got), len(recs))
 	}
 	for i := range recs {
 		if got[i].Target != recs[i].Target {

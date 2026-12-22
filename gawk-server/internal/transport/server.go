@@ -192,14 +192,12 @@ type Server struct {
 	mintGate           atomic.Pointer[mintGateBox]
 	publishObserversMu sync.Mutex
 	publishObservers   atomic.Pointer[[]PublishObserver]
-	// localRelay (a PoP) and offerer (a home) feed the per-session R74
-	// notices (session_notices.go).
+	// localRelay feeds a PoP's per-session notices (session_notices.go).
 	localRelay atomic.Pointer[localRelayBox]
-	offerer    atomic.Pointer[offererBox]
-	// popHome serves the /pop/* routes on a home with -pops (pop_routes.go).
+	// popHome is the home side of PoP relays, with -pops (pop_routes.go).
 	popHome atomic.Pointer[popHomeBox]
-	// uplink is the R74 uplink's state: the demand hooks and loops on a
-	// home, the legs' linger watchers (pop_demand.go, pop_publish.go).
+	// uplink is a home's R74 uplink state: the demand loops and the legs'
+	// linger watchers (pop_demand.go, pop_publish.go).
 	uplink popUplinkState
 	// popDown is a PoP relay's downlink (pop_downlink.go), built on the
 	// first local miss once a link source exists; popDownSrc an explicit
@@ -214,8 +212,9 @@ type Server struct {
 	// testHookPopLegTransport adjusts the downlink's leg dialer before each
 	// dial (a test's packet tap and tracer). Atomic, as above.
 	testHookPopLegTransport atomic.Pointer[func(*webtransport.Transport)]
-	// popMod is the R74 moderation reach (pop_moderation.go, telemetry.go).
-	popMod popModeration
+	// homeScreens is home's screening notice, mirrored by a linked PoP
+	// (SetScreeningNotice).
+	homeScreens atomic.Bool
 	// roomForwarder sends a linked PoP's room joins home (room_link.go).
 	roomForwarder atomic.Pointer[roomForwarderBox]
 	// voice is R79's observer-link manager (voice_observer.go); nil until
@@ -749,7 +748,7 @@ func (s *Server) SetCluster(c ClusterCoordinator, podName string) {
 	// Every pod that held a killed broadcast counts its own kill, and an
 	// edge's usually arrives as its origin's 4006 rather than a Ban event.
 	em.terminated = s.metrics.Termination
-	// A no-op until SetPopDemand installs the uplink. Set here, before the
+	// A no-op until SetPopHome installs the home side. Set here, before the
 	// manager is published, so installing it while serving writes nothing a
 	// subscribe miss reads.
 	em.onReserved = s.onReservedMiss

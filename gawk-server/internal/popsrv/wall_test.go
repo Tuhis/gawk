@@ -50,10 +50,6 @@ func startWallFleet(t *testing.T) *wallFleet {
 	if err := reg.UpsertStatic(roomsrv.StaticRoom{Code: wallCode, DisplayCode: wallCode, Pop: popName, MaxBroadcasts: 40, MaxParticipants: 500}); err != nil {
 		t.Fatal(err)
 	}
-	res := popsrv.NewClusterReservations(home.Coord)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	popsrv.StartWall(ctx, home.Manager, popsrv.WallOptions{Host: home.Server, Owner: res, Log: popsrvtest.Log(t)})
 	pairLinked(t, f, pop)
 	f.UpdateSpec(t, popName, func(s *pops.PopSpec) { s.Wall = &pops.Wall{RoomCode: wallCode} })
 	popsrvtest.WaitFor(t, "the PoP's config to carry the wall", func() bool {
@@ -61,7 +57,7 @@ func startWallFleet(t *testing.T) *wallFleet {
 		return c != nil && c.WallCode == wallCode
 	})
 	popsrvtest.WaitFor(t, "the PoP's local wall", func() bool { _, ok := pop.Rooms.WallPop(wallCode); return ok })
-	return &wallFleet{f: f, pop: pop, home: home, reg: reg, res: res}
+	return &wallFleet{f: f, pop: pop, home: home, reg: reg, res: home.Reservations}
 }
 
 // publisher is a broadcaster session at the PoP, with every uni-stream

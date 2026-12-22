@@ -37,25 +37,8 @@ type linkSHA struct {
 	sha string
 }
 
-// EnableNamed turns on the named tier's link records on m: the PoP's CSRs
-// reach status.tls.csr and issued chains reach the PoP. wirePopNamed calls
-// it under -pops; the returned func stops following the source.
-func (m *Manager) EnableNamed() (stop func()) {
-	n := &namedCerts{m: m, asked: map[string]linkSHA{}, sent: map[string]linkSHA{}}
-	m.OnLinkRecord(poplink.TCSR, func(pop string, rec any) {
-		if r, ok := rec.(*poplink.CSR); ok {
-			n.onCSR(pop, r.PEM)
-		}
-	})
-	m.OnLinkRecord(poplink.THello, func(pop string, _ any) { go n.deliver(pop) })
-	if m.opts.Source == nil {
-		return func() {}
-	}
-	return m.opts.Source.Subscribe(func(name string) {
-		if m.local(name) != nil {
-			go n.deliver(name)
-		}
-	})
+func newNamedCerts(m *Manager) *namedCerts {
+	return &namedCerts{m: m, asked: map[string]linkSHA{}, sent: map[string]linkSHA{}}
 }
 
 // onCSR runs on the link's reader goroutine: the check is cheap, the

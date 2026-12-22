@@ -17,7 +17,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
-	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -32,26 +31,14 @@ const OfferValidity = time.Hour
 // another with its LAN address (gawk-relay -addr).
 const PopRelayPort = poplink.DefaultRelayPort
 
-// OffersOptions configures an Offers.
-type OffersOptions struct {
-	// Defer is -pop-offer-defer: how long a matching lr=1 session's demand
-	// is held (docs/76 item 21). Zero turns the hold off.
-	Defer time.Duration
-	// Prom registers the offer counters; nil registers nothing.
-	Prom prometheus.Registerer
-	Log  *slog.Logger
-}
-
-// Offers is the home fleet's transport.Offerer: it compares a client
+// offers matches guests to PoPs: it compares a client
 // session's remote address with every linked PoP's public addresses
 // (IPv4 exactly, IPv6 on the /64, as RecordAddr keys them) and, on a match
-// with a PoP that auto-switches guests, builds the LocalRelayOffer. It also
-// answers W3-uplink's demand deferrer (Defer). Every pod runs one; the
-// match reads Manager.Linked, which covers the links other pods hold
+// with a PoP that auto-switches guests, builds the LocalRelayOffer. Every pod
+// has one, since a guest's session can land on any of them; the match reads Manager.Linked, which covers the links other pods hold
 // through status.link.
-type Offers struct {
+type offers struct {
 	m       *Manager
-	defer_  time.Duration
 	log     *slog.Logger
 	metrics *offerMetrics
 
@@ -59,29 +46,20 @@ type Offers struct {
 	sent map[string]int // offers made, by PoP name
 }
 
-var _ transport.Offerer = (*Offers)(nil)
-
-// NewOffers builds the matcher over m and hangs it on m, so m's admin rows
-// carry this pod's offer counts.
-func NewOffers(m *Manager, o OffersOptions) *Offers {
-	if o.Log == nil {
-		o.Log = m.log
-	}
-	of := &Offers{
+func newOffers(m *Manager) *offers {
+	return &offers{
 		m:       m,
-		defer_:  max(o.Defer, 0),
-		log:     o.Log.With("component", "pop-offers"),
-		metrics: newOfferMetrics(o.Prom),
+		log:     m.log.With("component", "pop-offers"),
+		metrics: newOfferMetrics(m.opts.Prom),
 		sent:    map[string]int{},
 	}
-	m.offers.Store(of)
-	return of
 }
 
-// Offer implements transport.Offerer. lr does not change the answer: a
+// Offer implements transport.PopHome. lr does not change the answer: a
 // client that will not follow an offer still gets one (it may show the
 // chip, docs/76 item 43); lr only gates Defer.
-func (o *Offers) Offer(remote netip.Addr, lr bool) (wire.LocalRelayOffer, bool) {
+func (m *Manager) Offer(remote netip.Addr, _ bool) (wire.LocalRelayOffer, bool) {
+	o := m.offers
 	lp, offer, ok := o.match(remote)
 	if !ok {
 		return wire.LocalRelayOffer{}, false
@@ -93,24 +71,24 @@ func (o *Offers) Offer(remote netip.Addr, lr bool) (wire.LocalRelayOffer, bool) 
 	return offer, true
 }
 
-// Defer is the demand deferrer W3-uplink's pop_demand.go consults: how
-// long to hold an outside viewer's demand for a reserved broadcast before
+// Defer implements transport.PopHome: how long to hold an outside viewer's demand for a reserved broadcast before
 // asking the PoP to forward it. Only a session that announced lr=1 AND
 // gets an offer is held, for -pop-offer-defer; everyone else is served at
 // once (docs/76 item 21).
-func (o *Offers) Defer(remote netip.Addr, lr bool) time.Duration {
-	if !lr || o.defer_ <= 0 {
+func (m *Manager) Defer(remote netip.Addr, lr bool) time.Duration {
+	o := m.offers
+	if !lr || m.opts.OfferDefer <= 0 {
 		return 0
 	}
 	if _, _, ok := o.match(remote); !ok {
 		return 0
 	}
 	o.metrics.deferred()
-	return o.defer_
+	return m.opts.OfferDefer
 }
 
-// Sent is the number of offers this pod made for the PoP.
-func (o *Offers) Sent(pop string) int {
+// count is the number of offers this pod made for the PoP.
+func (o *offers) count(pop string) int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.sent[pop]
@@ -118,7 +96,7 @@ func (o *Offers) Sent(pop string) int {
 
 // match finds the first linked PoP (by name) whose public addresses hold
 // remote and that has somewhere to send a guest.
-func (o *Offers) match(remote netip.Addr) (LinkedPop, wire.LocalRelayOffer, bool) {
+func (o *offers) match(remote netip.Addr) (LinkedPop, wire.LocalRelayOffer, bool) {
 	if !remote.IsValid() {
 		return LinkedPop{}, wire.LocalRelayOffer{}, false
 	}

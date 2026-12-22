@@ -45,7 +45,7 @@ type Moderation struct {
 // home's screening notice. It runs until ctx ends. Call it before Run.
 func (c *Client) EnableModeration(ctx context.Context, bans *moderation.Set) *Moderation {
 	m := &Moderation{c: c, bans: bans, now: time.Now, forwarded: map[string]moderation.Record{}}
-	c.OnRecord(poplink.TBan, func(rec any) {
+	c.OnRecord(poplink.TBan, func(rec poplink.Record) {
 		if b, ok := rec.(*poplink.Ban); ok {
 			m.apply(*b)
 		}
