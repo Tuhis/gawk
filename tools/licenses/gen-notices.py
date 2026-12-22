@@ -70,12 +70,19 @@ COPYRIGHT_RE = re.compile(r"^\s*(?:#\s*)?copyright\s", re.IGNORECASE)
 # gets scraped as though it were a copyright holder.
 COPYRIGHT_EVIDENCE_RE = re.compile(r"(\b(19|20)\d{2}\b|\(c\)|©)", re.IGNORECASE)
 
-# Ordered: the first pattern that matches wins, so the narrower tests for the
-# copyleft families come before the permissive ones they textually resemble.
-CLASSIFIERS = [
+# The GNU licences are recognised by their title standing on a line of its
+# own, as every GNU text opens. A mere mention is not that licence: MPL-2.0
+# names the GNU GPL as a "Secondary License", and AWS-LC's LICENSE says it
+# does NOT take a bundled library's GPL side. Matched as a substring, both
+# were headed "GPL" in the apps' licence screens.
+GNU_TITLES = [
     ("AGPL-3.0", "GNU AFFERO GENERAL PUBLIC LICENSE"),
     ("LGPL", "GNU LESSER GENERAL PUBLIC LICENSE"),
     ("GPL", "GNU GENERAL PUBLIC LICENSE"),
+]
+# Ordered: the first pattern that matches wins, so the narrower tests for the
+# copyleft families come before the permissive ones they textually resemble.
+CLASSIFIERS = [
     ("MPL-2.0", "Mozilla Public License"),
     ("Apache-2.0", "Apache License"),
     ("Unlicense", "released into the public domain"),
@@ -109,7 +116,9 @@ def classify(text: str) -> str:
     joined rather than resolved to the first hit.
     """
     lowered = text.lower()
-    matches = [spdx for spdx, needle in CLASSIFIERS if needle.lower() in lowered]
+    lines = {" ".join(line.split()) for line in lowered.splitlines()}
+    matches = [spdx for spdx, title in GNU_TITLES if title.lower() in lines]
+    matches += [spdx for spdx, needle in CLASSIFIERS if needle.lower() in lowered]
     if not matches:
         return "UNKNOWN"
     for spdx in matches:
@@ -693,14 +702,25 @@ def render(component: str, blurb: str, sources: str, packages: list[Package]) ->
             if not norm:
                 continue
             group = groups.setdefault(
-                norm, {"text": text, "spdx": classify(text), "packages": []}
+                norm,
+                {"text": text, "spdx": classify(text), "packages": [], "declared": set()},
             )
             if pkg.name not in group["packages"]:
                 group["packages"].append(pkg.name)
+            group["declared"].add(pkg.spdx)
             # Prefer the shortest verbatim copy as the representative: they are
             # equal modulo copyright lines, and the shortest has least cruft.
             if len(text) < len(group["text"]):
                 group["text"] = text
+
+    # A text the classifier can't name (memchr's COPYING pointing at its two
+    # licences, libvpx's PATENTS) is headed by what its packages declare when
+    # they all declare the same thing, rather than "UNKNOWN".
+    for group in groups.values():
+        if group["spdx"] == "UNKNOWN" and len(group["declared"]) == 1:
+            (only,) = group["declared"]
+            if "UNKNOWN" not in only:
+                group["spdx"] = only
 
     lines += [
         "## License texts",

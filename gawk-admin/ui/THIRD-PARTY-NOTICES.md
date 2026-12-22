@@ -174,6 +174,14 @@ SOFTWARE.
 
 ### 6. MIT — 1 package
 
+Applies to: `@redocly/redoc-opentelemetry`
+
+```
+(c) Copyright 2025 Redocly Inc, all rights reserved.
+```
+
+### 7. MIT — 1 package
+
 Applies to: `camelize`
 
 ```
@@ -197,7 +205,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 7. MIT — 1 package
+### 8. MIT — 1 package
 
 Applies to: `cookie-es`
 
@@ -230,13 +238,5 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### 8. UNKNOWN — 1 package
-
-Applies to: `@redocly/redoc-opentelemetry`
-
-```
-(c) Copyright 2025 Redocly Inc, all rights reserved.
 ```
 
