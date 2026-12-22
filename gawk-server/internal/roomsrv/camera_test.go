@@ -255,7 +255,7 @@ func TestCamerasOffPathChangesNothing(t *testing.T) {
 
 	var reserved *rooms.Room
 	f := newFixture(t, func(o *Options) {
-		o.Reserve = func(_ context.Context, r *rooms.Room) error { reserved = r.DeepCopy(); return nil }
+		storeHooks(o).reserve = func(_ context.Context, r *rooms.Room) error { reserved = r.DeepCopy(); return nil }
 	})
 	f.bc.set("ABCDEF", BroadcastState{Live: true})
 	res, err := f.reg.Mint(context.Background(), MintRequest{BroadcastID: "ABCDEF", ResumeToken: f.tokens.MintResume("ABCDEF"), Cameras: true})
@@ -280,7 +280,7 @@ func TestCamerasAreAPerRoomChoiceAtMint(t *testing.T) {
 	f := newFixture(t, func(o *Options) {
 		o.Cameras = CameraOptions{Enabled: true}
 		h.install(o)
-		o.Reserve = func(_ context.Context, r *rooms.Room) error { reserved = append(reserved, r.DeepCopy()); return nil }
+		storeHooks(o).reserve = func(_ context.Context, r *rooms.Room) error { reserved = append(reserved, r.DeepCopy()); return nil }
 	})
 	f.bc.set("ABCDEF", BroadcastState{Live: true})
 	plain, err := f.reg.Mint(context.Background(), MintRequest{BroadcastID: "ABCDEF", ResumeToken: f.tokens.MintResume("ABCDEF")})
@@ -355,7 +355,7 @@ func TestCameraStartAttachAndRoster(t *testing.T) {
 	nextEv(t, ac, wire.RoomEventParticipantJoined)
 
 	tk := startCam(t, alice, ac)
-	epoch, _ := f.reg.VoiceEpoch("faces")
+	epoch, _ := f.reg.Epoch("faces")
 	got, err := VerifyCameraTicket(f.tokens.CameraKey(), tk.CameraTicket, CameraTicketPublish, now)
 	if err != nil || got.Code != "faces" || got.Participant != alice.ID() || got.Epoch != epoch ||
 		!bytes.Equal(got.Nonce[:], tk.CameraNonce) || !got.Expiry.Equal(now.Add(DefaultCameraPublishTTL)) {
@@ -670,7 +670,7 @@ func TestCameraRefreshFollowsTheBroadcastSource(t *testing.T) {
 	var mu sync.Mutex
 	f := newCamFixture(t, func(o *Options) {
 		o.Now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-		o.UnknownIsExpired = true
+		storeHooks(o).shared = true
 		o.Cameras.PublisherGrace = time.Hour
 	})
 	p, c := f.joinCam(t, "alice")
@@ -723,7 +723,7 @@ func TestCameraEnds(t *testing.T) {
 	if e := nextEv(t, wc, wire.RoomEventCameraRosterUpdated); len(e.Cameras) != 0 {
 		t.Fatalf("roster after the leave = %+v", e.Cameras)
 	}
-	epoch, _ := f.reg.VoiceEpoch("faces")
+	epoch, _ := f.reg.Epoch("faces")
 	if revs := f.hooks.revocations(); len(revs) != 1 || revs[0].Participant != pid || revs[0].Epoch != epoch || revs[0].Code != "faces" {
 		t.Fatalf("revocations = %+v", revs)
 	}

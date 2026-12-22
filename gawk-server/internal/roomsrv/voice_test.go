@@ -109,7 +109,7 @@ func TestVoiceTicketVerifiesWithSharedSecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyTicket: %v", err)
 	}
-	epoch, _ := f.reg.VoiceEpoch("friends")
+	epoch, _ := f.reg.Epoch("friends")
 	if tk.Code != "friends" || tk.Participant != p.ID() || tk.Nickname != "alice" || tk.Epoch != epoch || !tk.Expiry.Equal(now.Add(voice.TicketTTL)) {
 		t.Fatalf("ticket = %+v (epoch %d)", tk, epoch)
 	}
@@ -283,7 +283,7 @@ func TestVoiceTicketFromAnotherEpochIsRefused(t *testing.T) {
 	gen := uint64(4)
 	held := true
 	f := voiceRoomFixture(t, func(o *Options) {
-		o.VoiceEpoch = func(string) (uint64, bool) { mu.Lock(); defer mu.Unlock(); return gen, held }
+		storeHooks(o).epoch = func(string) (uint64, bool) { mu.Lock(); defer mu.Unlock(); return gen, held }
 	})
 	p, c := f.joinVoice(t, "friends", "alice", true)
 	raw := f.ticket(t, p, c)
@@ -306,8 +306,8 @@ func TestVoiceTicketFromAnotherEpochIsRefused(t *testing.T) {
 	}
 	// A single pod's epoch is random per process.
 	a, b := newFixture(t, voiceOpts), newFixture(t, voiceOpts)
-	ea, _ := a.reg.VoiceEpoch("x")
-	eb, _ := b.reg.VoiceEpoch("x")
+	ea, _ := a.reg.Epoch("x")
+	eb, _ := b.reg.Epoch("x")
 	if ea == eb {
 		t.Fatal("two registries share an epoch")
 	}
@@ -616,7 +616,7 @@ func TestMintWithVoiceAndTheVoiceRoomCap(t *testing.T) {
 	f := newFixture(t, func(o *Options) {
 		voiceOpts(o)
 		o.OnVoiceChanged = func() { changed++ }
-		o.Reserve = func(_ context.Context, r *rooms.Room) error { reserved = append(reserved, r.DeepCopy()); return nil }
+		storeHooks(o).reserve = func(_ context.Context, r *rooms.Room) error { reserved = append(reserved, r.DeepCopy()); return nil }
 	})
 	mint := func(id string, wantVoice bool) MintResult {
 		t.Helper()
@@ -651,7 +651,7 @@ func TestMintWithVoiceAndTheVoiceRoomCap(t *testing.T) {
 		t.Fatalf("OnVoiceChanged = %d", changed)
 	}
 	// The fleet count, when the cluster supplies it, is what binds.
-	g := newFixture(t, func(o *Options) { voiceOpts(o); o.VoiceRoomsInUse = func() int { return 2 } })
+	g := newFixture(t, func(o *Options) { voiceOpts(o); storeHooks(o).voiceRooms = func() int { return 2 } })
 	g.bc.set("EEEEEE", BroadcastState{Live: true})
 	if res, _ := g.reg.Mint(context.Background(), MintRequest{BroadcastID: "EEEEEE", ResumeToken: g.tokens.MintResume("EEEEEE"), Voice: true}); res.Voice {
 		t.Fatal("the fleet-wide voice cap did not bind")

@@ -172,7 +172,7 @@ func (p *Participant) shareHandoff() {
 		p.reject(wire.RoomCommandShareHandoff, wire.RoomRejectForbidden, "a companion cannot hand off")
 		return
 	}
-	epoch, ok := r.epochFor(rm.code)
+	epoch, ok := r.store.Epoch(rm.code)
 	r.mu.Lock()
 	key := r.shareKeyLocked()
 	if !rm.ended && (rm.cam == nil || key == nil || !ok) {
@@ -224,7 +224,7 @@ func (r *Registry) shareKeyLocked() []byte {
 // share ticket, single use on the home pod, or a companion key. It passes
 // the Ask to join gate on that alone.
 func (r *Registry) checkCompanion(norm string, c JoinCreds) (Grants, error) {
-	epoch, epochOK := r.epochFor(norm)
+	epoch, epochOK := r.store.Epoch(norm)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rm, ok := r.rooms[norm]

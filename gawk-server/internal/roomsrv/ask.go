@@ -89,9 +89,6 @@ type AskOptions struct {
 	// LeaseDuration is added to the empty grace for the open period's due
 	// time; <= 0 means DefaultAskLeaseDuration.
 	LeaseDuration time.Duration
-	// Store persists the admission state on the Room CR (cluster mode).
-	// Nil keeps it in memory: a single pod, or a rooms-file room.
-	Store AskStore
 	// Coalesce paces the knock queue and a knocker's waiting records; zero
 	// means DefaultPeekCoalesce. A test seam.
 	Coalesce time.Duration
@@ -122,27 +119,6 @@ func withAskDefaults(o AskOptions) AskOptions {
 		o.AdvanceBackoff = defaultAskAdvanceBackoff
 	}
 	return o
-}
-
-// AskStore writes the admission state to the room's CR status (docs/100
-// D13, D26). Every method writes only as the room's home, under the lease
-// fence, and may block on the API server: the registry calls it outside its
-// lock.
-type AskStore interface {
-	// SetOverride writes status.askToJoin; nil clears it.
-	SetOverride(ctx context.Context, code string, o *rooms.AskToJoinOverride) error
-	// Revoke adds a pass ID to status.passesRevoked for epoch. An error
-	// means it is not written, and the removal it guards does not happen.
-	Revoke(ctx context.Context, code string, epoch uint32, passID uint32) error
-	// Advance ends the open period: in one write, passEpoch from+1, and
-	// passesRevoked, the override cleared. due is asked on the fresh CR's
-	// status.lastOccupied on every attempt (a conflict re-reads); false
-	// cancels the advance. It returns the epoch the CR holds afterwards
-	// and whether this call advanced it.
-	Advance(ctx context.Context, code string, from uint32, due func(lastOccupied *time.Time) bool) (uint32, bool, error)
-	// Occupied stamps status.lastOccupied now: the join that filled an
-	// empty room. Best effort; must not block the caller for long.
-	Occupied(code string)
 }
 
 // askRoom is a room's admission state, under r.mu.
@@ -295,7 +271,7 @@ func (r *Registry) mintPassLocked(rm *room) ([]byte, uint32) {
 // passBaseFor is the high half of a room's pass IDs: the home's epoch (the
 // lease generation in cluster mode), so a new home never reissues an ID.
 func (r *Registry) passBaseFor(code string) uint32 {
-	gen, _ := r.epochFor(code)
+	gen, _ := r.store.Epoch(code)
 	return uint32(gen&0xFFFF) << 16
 }
 
@@ -421,15 +397,12 @@ func (r *Registry) settleAdvance(code string) {
 	from := rm.ask.epoch
 	r.mu.Unlock()
 
-	epoch, advanced, err := from+1, true, error(nil)
-	if st := r.askOpts().Store; st != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), askStoreTimeout)
-		threshold := r.EmptyAfter()
-		epoch, advanced, err = st.Advance(ctx, code, from, func(last *time.Time) bool {
-			return last == nil || r.opts.Now().Sub(*last) > threshold
-		})
-		cancel()
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), askStoreTimeout)
+	threshold := r.EmptyAfter()
+	epoch, advanced, err := r.store.Advance(ctx, code, from, func(last *time.Time) bool {
+		return last == nil || r.opts.Now().Sub(*last) > threshold
+	})
+	cancel()
 
 	r.mu.Lock()
 	rm.ask.advancing = false
@@ -534,7 +507,7 @@ func (r *Registry) occupiedLocked(rm *room, wasEmpty bool) bool {
 		return false
 	}
 	rm.ask.lastOccupied = r.opts.Now()
-	return wasEmpty && r.epochMattersLocked(rm) && r.askOpts().Store != nil
+	return wasEmpty && r.epochMattersLocked(rm)
 }
 
 // --- the commands -----------------------------------------------------------
@@ -574,15 +547,13 @@ func (p *Participant) setAskToJoin(cmd wire.RoomCommand) {
 	code := rm.code
 	r.mu.Unlock()
 
-	if st := r.askOpts().Store; st != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), askStoreTimeout)
-		err := st.SetOverride(ctx, code, o)
-		cancel()
-		if err != nil {
-			r.log.Warn("room ask to join write failed", "room_key", r.opts.Obfuscate(code), "err", err)
-			p.reject(cmd.Kind, wire.RoomRejectUnavailable, "the setting could not be saved")
-			return
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), askStoreTimeout)
+	err := r.store.SetOverride(ctx, code, o)
+	cancel()
+	if err != nil {
+		r.log.Warn("room ask to join write failed", "room_key", r.opts.Obfuscate(code), "err", err)
+		p.reject(cmd.Kind, wire.RoomRejectUnavailable, "the setting could not be saved")
+		return
 	}
 
 	var closes []func()
@@ -637,10 +608,6 @@ func (r *Registry) applyAskSpecLocked(rm *room, spec bool) (cleared bool) {
 // clearOverride writes the cleared override after an operator edit, unless a
 // keeper has set a newer one by the time it runs.
 func (r *Registry) clearOverride(rm *room) {
-	st := r.askOpts().Store
-	if st == nil {
-		return
-	}
 	rm.statusMu.Lock()
 	defer rm.statusMu.Unlock()
 	r.mu.Lock()
@@ -651,7 +618,7 @@ func (r *Registry) clearOverride(rm *room) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), askStoreTimeout)
 	defer cancel()
-	if err := st.SetOverride(ctx, rm.code, nil); err != nil {
+	if err := r.store.SetOverride(ctx, rm.code, nil); err != nil {
 		r.log.Warn("room ask to join override clear failed", "room_key", r.opts.Obfuscate(rm.code), "err", err)
 	}
 }
@@ -695,15 +662,13 @@ func (p *Participant) remove(cmd wire.RoomCommand) {
 	passID, epoch, code := target.passID, rm.ask.epoch, rm.code
 	r.mu.Unlock()
 
-	if st := r.askOpts().Store; st != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), askStoreTimeout)
-		err := st.Revoke(ctx, code, epoch, passID)
-		cancel()
-		if err != nil {
-			r.log.Warn("room removal refused: revocation not written", "room_key", r.opts.Obfuscate(code), "err", err)
-			p.reject(cmd.Kind, wire.RoomRejectUnavailable, "the removal could not be saved")
-			return
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), askStoreTimeout)
+	err := r.store.Revoke(ctx, code, epoch, passID)
+	cancel()
+	if err != nil {
+		r.log.Warn("room removal refused: revocation not written", "room_key", r.opts.Obfuscate(code), "err", err)
+		p.reject(cmd.Kind, wire.RoomRejectUnavailable, "the removal could not be saved")
+		return
 	}
 
 	r.mu.Lock()
@@ -774,13 +739,13 @@ func AskStateFromCR(cr *rooms.Room) AskState {
 }
 
 // seedAskLocked sets a room's admission state when this pod starts homing
-// it. A rooms-file room (no store) starts its epoch at a random value: a
+// it. A single pod's static room starts its epoch at a random value: a
 // restart ends every session, and passes from before it must not work.
 func (r *Registry) seedAskLocked(rm *room, st AskState) {
 	rm.ask.spec = st.AskToJoin
 	rm.ask.override = st.Override
 	rm.ask.epoch = st.PassEpoch
-	if rm.kind == rooms.KindStatic && r.askOpts().Store == nil {
+	if rm.kind == rooms.KindStatic && !r.store.Shared() {
 		rm.ask.epoch = uint32(randomEpoch())
 	}
 	rm.ask.revoked = nil

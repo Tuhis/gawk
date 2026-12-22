@@ -72,7 +72,7 @@ type VoiceOptions struct {
 	// (-voice-ticket-secret); the bridge holds the same.
 	TicketSecret []byte
 	// MaxRooms caps voice-live DYNAMIC rooms (-voice-max-rooms): per pod,
-	// fleet-wide in cluster mode through Options.VoiceRoomsInUse.
+	// fleet-wide in cluster mode through Store.VoiceRooms.
 	MaxRooms int
 	// MaxUsersPerRoom caps voice sessions per room
 	// (-voice-max-users-per-room).
@@ -224,19 +224,9 @@ func randomEpoch() uint64 {
 	return binary.BigEndian.Uint64(b[:])
 }
 
-// epochFor is the room's current epoch: the lease generation in cluster
-// mode (Options.VoiceEpoch), this process's random value otherwise. Called
-// WITHOUT r.mu: the cluster seam takes the store's lock.
-func (r *Registry) epochFor(code string) (uint64, bool) {
-	if r.opts.VoiceEpoch != nil {
-		return r.opts.VoiceEpoch(code)
-	}
-	return r.epoch, true
-}
-
-// VoiceEpoch exposes epochFor to the observer link, which carries it on
-// Observe for the bridge's logs.
-func (r *Registry) VoiceEpoch(code string) (uint64, bool) { return r.epochFor(code) }
+// Epoch is the room's current epoch (Store.Epoch), for the observer link,
+// which carries it on Observe for the bridge's logs.
+func (r *Registry) Epoch(code string) (uint64, bool) { return r.store.Epoch(code) }
 
 // validMumble applies rooms.ValidateMumble at the registry boundary: an
 // invalid mapping (a CR applied by hand, a typo in the rooms file) is a room
@@ -491,7 +481,7 @@ func (p *Participant) voiceJoin() {
 		p.reject(cmd, wire.RoomRejectUnsupported, "unsupported command")
 		return
 	}
-	epoch, haveEpoch := r.epochFor(rm.code)
+	epoch, haveEpoch := r.store.Epoch(rm.code)
 	nonce, err := voice.NewNonce()
 	if err != nil {
 		p.reject(cmd, wire.RoomRejectUnavailable, "voice is unavailable right now")
@@ -566,7 +556,7 @@ func (r *Registry) RegisterVoice(code string, raw []byte, remote netip.Addr, lin
 	if t.Code != norm {
 		return nil, VoiceAccepted{}, ErrVoiceWrongRoom
 	}
-	if epoch, ok := r.epochFor(norm); !ok || epoch != t.Epoch {
+	if epoch, ok := r.store.Epoch(norm); !ok || epoch != t.Epoch {
 		return nil, VoiceAccepted{}, ErrVoiceEpoch
 	}
 	r.mu.Lock()

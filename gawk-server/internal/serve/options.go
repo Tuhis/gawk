@@ -124,8 +124,7 @@ func roomOptions(cfg config.Config) roomsrv.Options {
 			MaxPerRoom: cfg.RoomMaxPeeks,
 			MaxPerIP:   cfg.RoomMaxPeeksPerIP,
 		},
-		// R97 (docs/100 §5.8): the knock caps and timeout. The store seam is
-		// cluster mode's, installed by wireRoomClusterSeams.
+		// R97 (docs/100 §5.8): the knock caps and timeout.
 		Ask: roomsrv.AskOptions{
 			MaxPerRoom: cfg.RoomMaxKnocks,
 			MaxPerIP:   cfg.RoomMaxKnocksPerIP,

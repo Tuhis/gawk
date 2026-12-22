@@ -299,7 +299,7 @@ func TestErrorsAndLogsNeverCarryTheRoomCode(t *testing.T) {
 	leaks("Release(forbidden)", a.Release(ctx, code))
 	_, err = a.Claim(ctx, code, false)
 	leaks("Claim(forbidden)", err)
-	a.RoomEnded(code, 0)
+	a.RoomEnded(code)
 	a.RoomEmpty(code, true)
 
 	if logs.contains(code) || logs.contains("brokenroom") {

@@ -127,32 +127,24 @@ func TestRegistryOptionsMapEveryField(t *testing.T) {
 }
 
 func TestRoomOptionsMapEveryField(t *testing.T) {
-	const run = "wiring: Run and the cluster seams install it, not the config"
+	const run = "wiring: Run installs it, not the config"
 	const fixed = "no knob by design: the registry's default is the product's"
 	checkMapped(t, "roomsrv.Options", roomOptions(filledConfig(t)), map[string]string{
-		"Broadcasts":           run,
-		"Tokens":               run,
-		"Obfuscate":            run,
-		"Log":                  run,
-		"PodName":              run,
-		"Now":                  "test seam",
-		"AfterFunc":            "test seam",
-		"RefreshInterval":      fixed,
-		"UnknownIsExpired":     run,
-		"OnEvent":              run,
-		"OnRoomEnded":          run,
-		"OnRoomEmpty":          run,
-		"OnAttachmentsChanged": run,
-		"Reserve":              run,
-		"Unreserve":            run,
-		"AttachSecret":         run,
-		"VoiceEpoch":           run,
-		"VoiceRoomsInUse":      run,
-		"OnVoiceChanged":       run,
-		"CameraConfirm":        run,
-		"OnCameraEnd":          run,
-		"OnCameraRevoked":      run,
-		"CallTelemetry":        run,
+		"Broadcasts":      run,
+		"Tokens":          run,
+		"Obfuscate":       run,
+		"Log":             run,
+		"PodName":         run,
+		"Now":             "test seam",
+		"AfterFunc":       "test seam",
+		"RefreshInterval": fixed,
+		"Store":           run,
+		"OnEvent":         run,
+		"OnVoiceChanged":  run,
+		"CameraConfirm":   run,
+		"OnCameraEnd":     run,
+		"OnCameraRevoked": run,
+		"CallTelemetry":   run,
 		// Ticket lifetimes and coalescing intervals are protocol constants
 		// (docs/93 §5.2, docs/95 §5.9, docs/100 §5.8), not operator knobs.
 		"Cameras.PublishTicketTTL": fixed,
@@ -165,7 +157,6 @@ func TestRoomOptionsMapEveryField(t *testing.T) {
 		// The room lease's duration, which the store owns; the registry's
 		// default restates it.
 		"Ask.LeaseDuration": fixed,
-		"Ask.Store":         run,
 	})
 }
 

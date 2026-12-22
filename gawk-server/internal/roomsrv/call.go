@@ -77,9 +77,9 @@ func (r *Registry) MintCall(ctx context.Context, req MintCallRequest) (MintResul
 		cameras: true,
 		ask:     req.Ask,
 		source:  req.Source,
-		// Run again once a cluster reservation returned: two mints from one
+		// Run again once the code is reserved: two mints from one
 		// address may both have passed while the lock was free.
-		admit: func(bool) (*MintResult, error) {
+		admit: func() (*MintResult, error) {
 			if max := r.opts.Calls.MaxPerIP; max > 0 && r.callCountLocked(req.Source) >= max {
 				return nil, ErrMaxCalls
 			}

@@ -120,7 +120,7 @@ func TestAttachSecretIsResolvedAtJoinTime(t *testing.T) {
 		fail   bool
 	)
 	f := newFixture(t, func(o *Options) {
-		o.AttachSecret = func(code string) (string, bool, error) {
+		storeHooks(o).attachSecret = func(code string) (string, bool, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if code != "tuhisroom" {
@@ -178,13 +178,13 @@ func TestMintUnreservesOnTheLocalRace(t *testing.T) {
 		raced      bool
 	)
 	f := newFixture(t, func(o *Options) {
-		o.Unreserve = func(_ context.Context, code string) {
+		storeHooks(o).unreserve = func(_ context.Context, code string) {
 			mu.Lock()
 			defer mu.Unlock()
 			unreserved = append(unreserved, code)
 		}
 	})
-	f.reg.opts.Reserve = func(_ context.Context, cr *rooms.Room) error {
+	f.reg.store.(*hookStore).reserve = func(_ context.Context, cr *rooms.Room) error {
 		// The first reservation is beaten by an adoption of the same code
 		// landing between Mint's pre-check and its insert.
 		mu.Lock()

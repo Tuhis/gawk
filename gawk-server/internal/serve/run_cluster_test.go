@@ -4,10 +4,13 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -15,8 +18,10 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
+	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
+	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
 // Run itself, in cluster mode with rooms and PoPs on, against fake clients:
@@ -54,12 +59,16 @@ func TestRunWiresClusterModeFromTheInjectedEnv(t *testing.T) {
 
 	cfg := parseCfg(t, "-addr", "127.0.0.1:0", "-metrics-addr", "off",
 		"-cluster-mode", "-internal-psk", "psk", "-internal-server-name", "relay.example",
-		"-rooms", "-pops")
+		"-rooms", "-room-cameras", "-room-calls", "-resume-token-key", strings.Repeat("ab", 32), "-pops")
 	env := &Env{PodName: "relay-0", PodIP: "10.0.0.7", Namespace: "gawk", Kube: kube, Dynamic: dyn}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	var wired Wired
+	var (
+		wired   Wired
+		callErr error
+		reached = map[string]bool{}
+	)
 	done := make(chan error, 1)
 	go func() {
 		done <- Run(ctx, cfg, devCertFunc(t), slog.New(slog.DiscardHandler), Options{
@@ -74,6 +83,18 @@ func TestRunWiresClusterModeFromTheInjectedEnv(t *testing.T) {
 						break
 					}
 					time.Sleep(10 * time.Millisecond)
+				}
+				// The registry writes through the cluster's store: a room minted
+				// here is a Room CR that this pod leases, not a room of its own.
+				var res roomsrv.MintResult
+				if res, callErr = w.Rooms.MintCall(ctx, roomsrv.MintCallRequest{}); callErr == nil {
+					_, err := dyn.Resource(rooms.GroupVersionResource).Namespace("gawk").Get(ctx, res.Code, metav1.GetOptions{})
+					reached["Reserve writes the CR"] = err == nil
+					epoch, ok := w.Rooms.Epoch(res.Code)
+					reached["the epoch is the lease generation"] = ok && epoch == 1
+					w.Rooms.EndRoom(res.Code, wire.RoomEndReasonOperator)
+					_, err = dyn.Resource(rooms.GroupVersionResource).Namespace("gawk").Get(ctx, res.Code, metav1.GetOptions{})
+					reached["ending the room deletes the CR"] = apierrors.IsNotFound(err)
 				}
 				cancel()
 				<-ctx.Done()
@@ -93,6 +114,14 @@ func TestRunWiresClusterModeFromTheInjectedEnv(t *testing.T) {
 	if wired.Coord == nil || wired.Rooms == nil || wired.Reservations == nil {
 		t.Fatalf("cluster wiring incomplete: coord=%v rooms=%v reservations=%v",
 			wired.Coord != nil, wired.Rooms != nil, wired.Reservations != nil)
+	}
+	if callErr != nil {
+		t.Errorf("minting a call through the wired registry: %v", callErr)
+	}
+	for what, ok := range reached {
+		if !ok {
+			t.Errorf("the room registry does not use the cluster store: not true that %s", what)
+		}
 	}
 	for _, what := range []string{"gawk/leases", "gawk/rooms", "gawk/pops"} {
 		if !saw(what) {

@@ -7,8 +7,7 @@
 // It sits between the room registry (internal/roomsrv, which knows nothing
 // about Kubernetes) and the Kubernetes API (a dynamic client, the R39 Ban
 // pattern: hand-written types, no code generator, no controller-runtime).
-// The registry's cluster seams — Reserve, OnRoomEnded, OnRoomEmpty,
-// OnAttachmentsChanged — are implemented here; the transport asks it who
+// It is the registry's roomsrv.Store; the transport asks it who
 // homes a room (Resolve), whether this pod does (Holding), and to take one
 // over (Adopt).
 //
@@ -432,7 +431,7 @@ func (s *Store) Holding(code string) (int64, bool) {
 	return h.generation, true
 }
 
-// Epoch is roomsrv.Options.VoiceEpoch: the generation of the lease this pod
+// Epoch is roomsrv.Store: the generation of the lease this pod
 // holds, known from the claim on, since the registry reads it while it
 // inserts an adopted room.
 func (s *Store) Epoch(code string) (uint64, bool) {
@@ -475,9 +474,9 @@ func (s *Store) UnhomedVoiceRooms() []string {
 	return out
 }
 
-// CountVoiceDynamic counts the voice-live dynamic rooms fleet-wide, from the
-// CR cache: -voice-max-rooms's fleet count (roomsrv.Options.VoiceRoomsInUse).
-func (s *Store) CountVoiceDynamic() int {
+// VoiceRooms is roomsrv.Store: the voice-live dynamic rooms fleet-wide, from
+// the CR cache.
+func (s *Store) VoiceRooms() int {
 	n := 0
 	for _, obj := range s.informer.GetStore().List() {
 		if r, err := roomFrom(obj); err == nil && r.Spec.Kind == rooms.KindDynamic && voiceMapped(r) {
@@ -497,9 +496,14 @@ func (s *Store) countDynamic() int {
 	return n
 }
 
-// --- registry seams ---------------------------------------------------
+// --- roomsrv.Store ----------------------------------------------------
 
-// Reserve is roomsrv.Options.Reserve: the CR create is the atomic
+var _ roomsrv.Store = (*Store)(nil)
+
+// Shared is roomsrv.Store: every pod reads the CRs.
+func (s *Store) Shared() bool { return true }
+
+// Reserve is roomsrv.Store: the CR create is the atomic
 // reservation of a dynamic code (docs/44 §4.2). The fleet-wide -max-rooms
 // binds here, counted from the informer cache. AlreadyExists means the code
 // is taken (any error other than the two pass-throughs makes Mint re-mint);
@@ -542,12 +546,12 @@ func (s *Store) Reserve(ctx context.Context, room *rooms.Room) error {
 	return nil
 }
 
-// RoomEnded is roomsrv.Options.OnRoomEnded: stop renewing and, for a
+// RoomEnded is roomsrv.Store: stop renewing and, for a
 // dynamic room this pod holds (or whose lease was released), delete the CR
 // so every pod's informer sees the end. Holder-gated for the reason
 // cluster.Delete is: a stale home reaching its grace expiry must not end a
 // room that lives on under a new home.
-func (s *Store) RoomEnded(code string, _ uint8) {
+func (s *Store) RoomEnded(code string) {
 	s.stopRenew(code)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -572,7 +576,7 @@ func (s *Store) RoomEnded(code string, _ uint8) {
 	}
 }
 
-// Unreserve is roomsrv.Options.Unreserve: Reserve created the CR and
+// Unreserve is roomsrv.Store: Reserve created the CR and
 // started renewing its lease, then Mint found the code taken locally (an
 // adoption raced the mint). Give both back — the CR would otherwise count
 // against -max-rooms until the janitor's long window. The delete is fenced
@@ -602,7 +606,7 @@ func (s *Store) Unreserve(ctx context.Context, code string) {
 	}
 }
 
-// RoomEmpty is roomsrv.Options.OnRoomEmpty: stamp or clear
+// RoomEmpty is roomsrv.Store: stamp or clear
 // status.emptySince (docs/44 §4.4 step 3).
 func (s *Store) RoomEmpty(code string, empty bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -620,7 +624,7 @@ func (s *Store) RoomEmpty(code string, empty bool) {
 	}
 }
 
-// AttachmentsChanged is roomsrv.Options.OnAttachmentsChanged: rewrite
+// AttachmentsChanged is roomsrv.Store: rewrite
 // status.attachments so the next home can rebuild them (docs/44 D5).
 func (s *Store) AttachmentsChanged(code string, list []rooms.Attachment) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -822,7 +826,7 @@ func (s *Store) Claim(ctx context.Context, code string, force bool) (int64, erro
 		}
 		if r.Spec.Kind == rooms.KindDynamic {
 			// The adopting pod starts with an empty roster (docs/44 §4.5);
-			// the first join clears this through OnRoomEmpty.
+			// the first join clears this through RoomEmpty.
 			r.Status.EmptySince = &now
 		}
 		if _, err := s.updateStatus(ctx, r); err != nil {
@@ -871,7 +875,7 @@ func advanceStatus(st *rooms.RoomStatus, now time.Time) {
 	st.AskToJoin = nil
 }
 
-// SetOverride is roomsrv.AskStore: write status.askToJoin (R97).
+// SetOverride is roomsrv.Store: write status.askToJoin (R97).
 func (s *Store) SetOverride(ctx context.Context, code string, o *rooms.AskToJoinOverride) error {
 	return s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
 		if o == nil {
@@ -886,7 +890,7 @@ func (s *Store) SetOverride(ctx context.Context, code string, o *rooms.AskToJoin
 // errRevokedFull refuses a removal the revocation list cannot hold.
 var errRevokedFull = errors.New("roomcluster: passesRevoked is full")
 
-// Revoke is roomsrv.AskStore: add a pass ID to status.passesRevoked for
+// Revoke is roomsrv.Store: add a pass ID to status.passesRevoked for
 // epoch (R97, docs/100 D13). A revocation for an epoch that has already
 // ended is moot and succeeds.
 func (s *Store) Revoke(ctx context.Context, code string, epoch uint32, passID uint32) error {
@@ -913,7 +917,7 @@ func (s *Store) Revoke(ctx context.Context, code string, epoch uint32, passID ui
 	return err
 }
 
-// Advance is roomsrv.AskStore: end the open period from `from` when due
+// Advance is roomsrv.Store: end the open period from `from` when due
 // holds on the fresh CR (R97, docs/100 D26). patchStatus re-runs the check
 // on every attempt, against the lastOccupied it just read.
 func (s *Store) Advance(ctx context.Context, code string, from uint32, due func(*time.Time) bool) (uint32, bool, error) {
@@ -945,7 +949,7 @@ func (s *Store) Advance(ctx context.Context, code string, from uint32, due func(
 	return epoch, advanced, nil
 }
 
-// Occupied is roomsrv.AskStore: the join that filled an empty room stamps
+// Occupied is roomsrv.Store: the join that filled an empty room stamps
 // status.lastOccupied now (R97, docs/100 D26). Best effort: the next lease
 // renewal stamps it too.
 func (s *Store) Occupied(code string) {
@@ -1123,7 +1127,7 @@ func (s *Store) readAttachSecret(ctx context.Context, ref *rooms.SecretKeyRef) (
 	return string(raw), nil
 }
 
-// AttachSecret is roomsrv.Options.AttachSecret: the attach secret of a
+// AttachSecret is roomsrv.Store: the attach secret of a
 // static room resolved AT JOIN TIME from its Secret (review finding A). The
 // portal rotates the Secret in place and never touches the CR, so a copy
 // taken at adoption would keep admitting the old value; reading per join

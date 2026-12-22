@@ -131,7 +131,7 @@ func TestMintCallWithoutVoiceIsStillACall(t *testing.T) {
 		t.Fatalf("voice rooms = %d, want 2", n)
 	}
 	// The fleet count, where the cluster supplies it, is the one that binds.
-	h := newFixture(t, func(o *Options) { callOpts(o); voiceOpts(o); o.VoiceRoomsInUse = func() int { return 2 } })
+	h := newFixture(t, func(o *Options) { callOpts(o); voiceOpts(o); storeHooks(o).voiceRooms = func() int { return 2 } })
 	if r := h.mintCall(t, callAddrA); r.Voice {
 		t.Fatal("the fleet-wide voice cap did not bind a call")
 	}
@@ -338,7 +338,7 @@ func TestMintCallArmsTheEmptyGrace(t *testing.T) {
 	}
 }
 
-// Cluster mode: the code is reserved through Options.Reserve with a CR that
+// Cluster mode: the code is reserved through the store with a CR that
 // says cameras and voice, the reservation's failures pass through and leave
 // nothing behind, and a pod that adopts that CR has a room with cameras and
 // voice (a re-homed call is still a call).
@@ -351,7 +351,7 @@ func TestMintCallReserveSeamAndAdoption(t *testing.T) {
 	f := newFixture(t, func(o *Options) {
 		callOpts(o)
 		voiceOpts(o)
-		o.Reserve = func(_ context.Context, cr *rooms.Room) error {
+		storeHooks(o).reserve = func(_ context.Context, cr *rooms.Room) error {
 			mu.Lock()
 			defer mu.Unlock()
 			seen = append(seen, cr.DeepCopy())
@@ -425,14 +425,14 @@ func TestMintCallRechecksTheCapAfterTheReservation(t *testing.T) {
 	f := newFixture(t, func(o *Options) {
 		callOpts(o)
 		o.Calls.MaxPerIP = 1
-		o.Unreserve = func(_ context.Context, code string) {
+		storeHooks(o).unreserve = func(_ context.Context, code string) {
 			mu.Lock()
 			defer mu.Unlock()
 			unreserved = append(unreserved, code)
 		}
 	})
 	var outerCode string
-	f.reg.opts.Reserve = func(ctx context.Context, cr *rooms.Room) error {
+	f.reg.store.(*hookStore).reserve = func(ctx context.Context, cr *rooms.Room) error {
 		mu.Lock()
 		first := !nested
 		nested = true

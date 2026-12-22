@@ -283,7 +283,7 @@ func TestObserverLinkRedialsAfterDrop(t *testing.T) {
 		t.Fatal(err)
 	}
 	obs := b.nextLink(t)
-	epoch, _ := reg.VoiceEpoch("friends")
+	epoch, _ := reg.Epoch("friends")
 	if m := obs.observe; m.Type != voice.TypeObserve || m.Code != "friends" || m.DisplayCode != "Friends" || m.Channel != "Friends/Gaming" || m.Temporary || m.Epoch != epoch {
 		t.Fatalf("observe = %+v (epoch %d)", m, epoch)
 	}
