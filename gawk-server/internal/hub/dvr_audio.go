@@ -51,14 +51,6 @@ func NewDVRAudioRing(opts DVROptions) *DVRAudioRing {
 	return &DVRAudioRing{opts: opts, wake: make(chan struct{})}
 }
 
-// Wait returns a channel closed by the next append; take it before the final
-// read or an append landing in between is missed.
-func (r *DVRAudioRing) Wait() <-chan struct{} {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.wake
-}
-
 // Append retains one audio datagram (frame or config), copied — the ring
 // outlives the caller's buffer by seconds.
 func (r *DVRAudioRing) Append(dgram []byte, at time.Time) {
@@ -92,17 +84,6 @@ func (r *DVRAudioRing) Purge() {
 	r.wake = make(chan struct{})
 }
 
-// Oldest is a cursor at the ring's tail — where a subscriber resyncs to after
-// falling off, and where a joiner starts (any audio packet is an entry point).
-func (r *DVRAudioRing) Oldest() DVRAudioCursor {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if len(r.packets) == 0 {
-		return DVRAudioCursor{seq: r.nextSeq}
-	}
-	return DVRAudioCursor{seq: r.packets[0].seq}
-}
-
 // Newest is a cursor past the last packet — where a DVR subscriber that is
 // caught up sits.
 func (r *DVRAudioRing) Newest() DVRAudioCursor {
@@ -111,28 +92,33 @@ func (r *DVRAudioRing) Newest() DVRAudioCursor {
 	return DVRAudioCursor{seq: r.nextSeq}
 }
 
-// At resolves a cursor. ok is false at the head of the ring (nothing new yet)
-// and for a cursor that fell off the tail — the caller tells them apart with
-// FellOffTail.
-func (r *DVRAudioRing) At(c DVRAudioCursor) ([]byte, time.Time, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	for i := range r.packets {
-		if r.packets[i].seq == c.seq {
-			return r.packets[i].data, r.packets[i].at, true
-		}
-	}
-	return nil, time.Time{}, false
+// dvrAudioView is what the ring holds for a cursor, read in one step.
+type dvrAudioView struct {
+	// state is dvrRecordReady, dvrEvicted or dvrPending (nothing new yet).
+	state dvrState
+	data  []byte
+	at    time.Time
+	// oldest is the ring's tail, where a subscriber that fell off it
+	// resyncs: any audio packet is an entry point.
+	oldest DVRAudioCursor
+	// wake is closed by the first append after this view.
+	wake <-chan struct{}
 }
 
-// FellOffTail reports that this cursor's packets have been evicted.
-func (r *DVRAudioRing) FellOffTail(c DVRAudioCursor) bool {
+// Read returns what the ring holds for a cursor right now.
+func (r *DVRAudioRing) Read(c DVRAudioCursor) dvrAudioView {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if len(r.packets) == 0 {
-		return false
+	v := dvrAudioView{wake: r.wake, oldest: DVRAudioCursor{seq: r.nextSeq - int64(len(r.packets))}}
+	i := c.seq - v.oldest.seq
+	switch {
+	case len(r.packets) == 0 || i >= int64(len(r.packets)):
+	case i < 0:
+		v.state = dvrEvicted
+	default:
+		v.state, v.data, v.at = dvrRecordReady, r.packets[i].data, r.packets[i].at
 	}
-	return c.seq < r.packets[0].seq
+	return v
 }
 
 // DueFor reports whether a packet that arrived at packetAt may be released to
@@ -163,21 +149,19 @@ func (s *Subscriber) drainDVRAudio() {
 		if s.closed.Load() {
 			return
 		}
-		wake := s.dvrAudio.Wait()
-
-		if s.dvrAudio.FellOffTail(s.dvrAudioCur) {
+		v := s.dvrAudio.Read(s.dvrAudioCur)
+		if v.state == dvrEvicted {
 			// Past the ring: rejoin at the tail. The config may be needed
 			// before the broadcaster's next 1 Hz re-send, so re-emit the
 			// cached one first (the video path gets this for free — config
 			// rides every keyframe).
-			s.dvrAudioCur = s.dvrAudio.Oldest()
+			s.dvrAudioCur = v.oldest
 			s.sendCachedAudioConfig(&scratch)
 			continue
 		}
-		pkt, at, ok := s.dvrAudio.At(s.dvrAudioCur)
-		if !ok {
+		if v.state == dvrPending {
 			select {
-			case <-wake:
+			case <-v.wake:
 			case <-s.dvrStop:
 				return
 			}
@@ -187,7 +171,7 @@ func (s *Subscriber) drainDVRAudio() {
 		// video cursor still draining its backlog — and the viewer, holding
 		// audio against the video schedule, would overflow-drop exactly what
 		// the ring just rescued.
-		if !s.dvrAudio.DueFor(at, s.dvrVideoCursorAt(), AudioSkewBudget) {
+		if !s.dvrAudio.DueFor(v.at, s.dvrVideoCursorAt(), AudioSkewBudget) {
 			select {
 			case <-s.dvrStop:
 				return
@@ -195,7 +179,7 @@ func (s *Subscriber) drainDVRAudio() {
 			}
 			continue
 		}
-		if !s.writeAudioRecord(pkt, &scratch) {
+		if !s.writeAudioRecord(v.data, &scratch) {
 			select {
 			case <-s.dvrStop:
 				return
@@ -236,7 +220,7 @@ func (s *Subscriber) writeAudioRecord(dgram []byte, scratch *[]byte) bool {
 	if !ok {
 		return true // undeliverable by construction; skip it
 	}
-	if !s.dvrPace.allow(n, s.dvrPaceBps()) {
+	if !s.dvrPace.allow(n, s.dvrPaceBps(s.dvr.LiveRateBps())) {
 		return false
 	}
 	if !s.chargeEgress(n) {

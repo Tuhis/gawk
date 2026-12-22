@@ -58,9 +58,6 @@ type dvrGop struct {
 	// did not parse.
 	kfID   uint32
 	kfIDOK bool
-	// complete is set when the next keyframe arrives: no more records will
-	// ever be appended to this GOP.
-	complete bool
 }
 
 // dvrRecord is one retained delta record and when it reached the ring.
@@ -97,9 +94,6 @@ func (c DVRCursor) Next() DVRCursor {
 // GopSeq is the GOP this cursor is in — the /statusz and metrics identity.
 func (c DVRCursor) GopSeq() int64 { return c.gopSeq }
 
-// NeedsKeyframe reports whether this cursor still owes its GOP's keyframe.
-func (c DVRCursor) NeedsKeyframe() bool { return c.recordIdx < 0 }
-
 // DVRRing is a bounded window of one broadcast, read by cursor.
 type DVRRing struct {
 	opts DVROptions
@@ -111,22 +105,13 @@ type DVRRing struct {
 	// EndSession.
 	sessionSeq int64
 	bytes      int
-	// Closed and replaced on every append; see Wait.
+	// Closed and replaced on every append (dvrView.wake).
 	wake chan struct{}
 }
 
 // NewDVRRing returns an empty ring bounded by opts.
 func NewDVRRing(opts DVROptions) *DVRRing {
 	return &DVRRing{opts: opts, wake: make(chan struct{})}
-}
-
-// Wait returns a channel closed by the next append. Take it BEFORE the final
-// read, or an append landing in between is missed and the drain sleeps on
-// data that already arrived.
-func (r *DVRRing) Wait() <-chan struct{} {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.wake
 }
 
 // wakeLocked releases everyone waiting and arms the next wait. Caller holds
@@ -136,15 +121,12 @@ func (r *DVRRing) wakeLocked() {
 	r.wake = make(chan struct{})
 }
 
-// AppendKeyframe starts a new GOP, completing the previous one. msg is the
+// AppendKeyframe starts a new GOP; the previous one can no longer grow. msg is the
 // full StreamFrame message bytes, exactly as they would go on a keyframe
 // stream — copied, because the ring outlives the caller's buffer by seconds.
 func (r *DVRRing) AppendKeyframe(msg []byte, at time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if n := len(r.gops); n > 0 {
-		r.gops[n-1].complete = true
-	}
 	g := &dvrGop{
 		seq:      r.nextSeq,
 		at:       at,
@@ -210,14 +192,6 @@ func (r *DVRRing) NewCursor() DVRCursor {
 	return c
 }
 
-// ResyncCursor is where a subscriber that fell behind lands: the newest GOP's
-// keyframe, whichever session it is from.
-func (r *DVRRing) ResyncCursor() DVRCursor {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.newestCursorLocked()
-}
-
 func (r *DVRRing) newestCursorLocked() DVRCursor {
 	if len(r.gops) == 0 {
 		return DVRCursor{gopSeq: r.nextSeq, recordIdx: -1}
@@ -225,77 +199,102 @@ func (r *DVRRing) newestCursorLocked() DVRCursor {
 	return DVRCursor{gopSeq: r.gops[len(r.gops)-1].seq, recordIdx: -1}
 }
 
-// Keyframe returns the keyframe bytes at the cursor's GOP. ok is false when
-// the GOP has been evicted (the cursor fell off the tail) or does not exist
-// yet. The returned slice is the ring's own and must not be modified.
-func (r *DVRRing) Keyframe(c DVRCursor) ([]byte, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	g := r.findLocked(c.gopSeq)
-	if g == nil {
-		return nil, false
-	}
-	return g.keyframe, true
+// dvrState is what the ring holds for a cursor.
+type dvrState uint8
+
+const (
+	// dvrPending: the cursor's GOP has not arrived yet (or the ring was
+	// purged under it).
+	dvrPending dvrState = iota
+	// dvrEvicted: the cursor's GOP has left the ring; it fell off the tail.
+	dvrEvicted
+	// dvrKeyframe: data is the GOP's keyframe, which the cursor still owes.
+	dvrKeyframe
+	// dvrRecordReady: data is the record at the cursor.
+	dvrRecordReady
+	// dvrGopDone: every record of a GOP that can no longer grow has been
+	// read; next is the GOP after it.
+	dvrGopDone
+	// dvrLiveEdge: every record so far has been read, and the GOP is still
+	// growing.
+	dvrLiveEdge
+)
+
+// dvrView is everything a drain decides on, read from the ring in one step so
+// that its parts always describe the same moment.
+type dvrView struct {
+	state dvrState
+	// data is the ring's own slice and must not be modified; at is when it
+	// arrived.
+	data []byte
+	at   time.Time
+
+	// The cursor's GOP, zero when it is pending or evicted, and how far its
+	// start is behind the newest GOP's.
+	gop   dvrGopIdentity
+	lagMs int64
+
+	// next is the keyframe of the GOP after the cursor's, when hasNext.
+	next    DVRCursor
+	hasNext bool
+	// newest is where a resync lands: the newest GOP's keyframe, whichever
+	// publisher session it is from. newestAt is its arrival, zero on an empty
+	// ring.
+	newest   DVRCursor
+	newestAt time.Time
+
+	liveBps int
+	// wake is closed by the first append after this view, so waiting on it
+	// misses nothing.
+	wake <-chan struct{}
 }
 
-// Record returns the record at the cursor and when it arrived. ok is false at
-// the end of the GOP's currently-known records; see GopFinished.
-func (r *DVRRing) Record(c DVRCursor) (rec []byte, at time.Time, ok bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	g := r.findLocked(c.gopSeq)
-	if g == nil || c.recordIdx < 0 || c.recordIdx >= len(g.records) {
-		return nil, time.Time{}, false
-	}
-	return g.records[c.recordIdx].data, g.records[c.recordIdx].at, true
-}
-
-// GopFinished reports that the cursor has read all of a GOP that can no
-// longer grow, so the reader may advance. A reader that has run out of
-// records must wait on an incomplete GOP and advance past a finished one;
-// conflating the two either skips live records or wedges.
-//
-// It looks at the cursor's position and not only at the GOP: a record and the
-// next keyframe can both land between a reader's Record miss and this call,
-// and "complete" alone would then send the reader past that record.
-func (r *DVRRing) GopFinished(c DVRCursor) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	g := r.findLocked(c.gopSeq)
-	return g != nil && g.complete && c.recordIdx >= len(g.records)
-}
-
-// NextGop advances to the following GOP's keyframe. ok is false when there is
-// no newer GOP yet.
-func (r *DVRRing) NextGop(c DVRCursor) (DVRCursor, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	for _, g := range r.gops {
-		if g.seq > c.gopSeq {
-			return DVRCursor{gopSeq: g.seq, recordIdx: -1}, true
-		}
-	}
-	return c, false
-}
-
-// dvrGopIdentity is what a striped connection needs to decide whether the
-// cursor's GOP is its own (dvrServesGop).
+// dvrGopIdentity is a GOP's arrival time and its keyframe's frameID, what a
+// striped connection needs to decide whether the GOP is its own
+// (dvrServesGop).
 type dvrGopIdentity struct {
 	at     time.Time
 	kfID   uint32
 	kfIDOK bool
 }
 
-// GopIdentity returns the cursor's GOP's arrival time and keyframe frameID.
-// ok is false when the GOP has been evicted or does not exist yet.
-func (r *DVRRing) GopIdentity(c DVRCursor) (dvrGopIdentity, bool) {
+// Read returns what the ring holds for a cursor right now.
+func (r *DVRRing) Read(c DVRCursor) dvrView {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	g := r.findLocked(c.gopSeq)
-	if g == nil {
-		return dvrGopIdentity{}, false
+	v := dvrView{wake: r.wake, newest: r.newestCursorLocked(), liveBps: r.liveRateLocked()}
+	if len(r.gops) == 0 {
+		return v
 	}
-	return dvrGopIdentity{at: g.at, kfID: g.kfID, kfIDOK: g.kfIDOK}, true
+	newest := r.gops[len(r.gops)-1]
+	v.newestAt = newest.at
+	// Sequence numbers in the ring are contiguous.
+	i := c.gopSeq - r.gops[0].seq
+	if i < 0 {
+		v.state = dvrEvicted
+		return v
+	}
+	if i >= int64(len(r.gops)) {
+		return v
+	}
+	g := r.gops[i]
+	v.gop = dvrGopIdentity{at: g.at, kfID: g.kfID, kfIDOK: g.kfIDOK}
+	v.lagMs = newest.at.Sub(g.at).Milliseconds()
+	if g != newest {
+		v.next, v.hasNext = DVRCursor{gopSeq: g.seq + 1, recordIdx: -1}, true
+	}
+	switch {
+	case c.recordIdx < 0:
+		v.state, v.data, v.at = dvrKeyframe, g.keyframe, g.at
+	case c.recordIdx < len(g.records):
+		rec := g.records[c.recordIdx]
+		v.state, v.data, v.at = dvrRecordReady, rec.data, rec.at
+	case v.hasNext:
+		v.state = dvrGopDone
+	default:
+		v.state = dvrLiveEdge
+	}
+	return v
 }
 
 // NewestGopSeq is the newest GOP's sequence, or one below the next one when
@@ -307,53 +306,6 @@ func (r *DVRRing) NewestGopSeq() int64 {
 		return r.nextSeq - 1
 	}
 	return r.gops[len(r.gops)-1].seq
-}
-
-// FellOffTail reports that the cursor's GOP has been evicted.
-func (r *DVRRing) FellOffTail(c DVRCursor) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if len(r.gops) == 0 {
-		return false
-	}
-	return c.gopSeq < r.gops[0].seq
-}
-
-// LagMs is how far behind the newest GOP this cursor sits, in ms. The staleness
-// bound compares it against the viewer's declared buffer.
-func (r *DVRRing) LagMs(c DVRCursor, now time.Time) int64 {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	g := r.findLocked(c.gopSeq)
-	if g == nil || len(r.gops) == 0 {
-		return 0
-	}
-	newest := r.gops[len(r.gops)-1]
-	return newest.at.Sub(g.at).Milliseconds()
-}
-
-// OldestGopSeq is the tail's sequence — the eviction frontier.
-func (r *DVRRing) OldestGopSeq() int64 {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if len(r.gops) == 0 {
-		return r.nextSeq
-	}
-	return r.gops[0].seq
-}
-
-// GopAt is the arrival time of the cursor's GOP. Falls back to the newest GOP
-// when the cursor's is gone; zero when the ring is empty.
-func (r *DVRRing) GopAt(c DVRCursor) time.Time {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if g := r.findLocked(c.gopSeq); g != nil {
-		return g.at
-	}
-	if len(r.gops) > 0 {
-		return r.gops[len(r.gops)-1].at
-	}
-	return time.Time{}
 }
 
 // Bytes is the retained payload size, for the byte cap and /statusz.
@@ -369,6 +321,10 @@ func (r *DVRRing) Bytes() int {
 func (r *DVRRing) LiveRateBps() int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	return r.liveRateLocked()
+}
+
+func (r *DVRRing) liveRateLocked() int {
 	if len(r.gops) < 2 {
 		return 0
 	}
@@ -384,25 +340,6 @@ func (r *DVRRing) Gops() int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return len(r.gops)
-}
-
-// EvictTo drops every GOP older than seq. Exported for tests; production
-// eviction is driven by the bounds on append.
-func (r *DVRRing) EvictTo(seq int64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for len(r.gops) > 0 && r.gops[0].seq < seq {
-		r.dropOldestLocked()
-	}
-}
-
-func (r *DVRRing) findLocked(seq int64) *dvrGop {
-	for _, g := range r.gops {
-		if g.seq == seq {
-			return g
-		}
-	}
-	return nil
 }
 
 // evictLocked enforces both bounds. The newest GOP is never evicted, however
@@ -467,107 +404,104 @@ func (s *Subscriber) drainDVR() {
 			s.evictOnce()
 			return
 		}
-		// Take the wake channel BEFORE reading; see DVRRing.Wait.
-		wake := s.dvr.Wait()
+		v := s.dvr.Read(s.dvrCursor)
+		behind := s.dvrFellBehind(v)
 
 		// A draining leg past its point owes nothing more; checked before
 		// any keyframe, so it never serves a GOP newer than the point. One
 		// that falls behind ends its drain there instead of resyncing: the
 		// backlog it abandons was a superseded leg's, not the viewer's
 		// frame loss, so it must not count as a resync.
-		if s.dvrDrainDone() || (s.StripeDraining() && s.dvrFellBehind()) {
+		if s.dvrDrainDone() || (s.StripeDraining() && behind) {
 			s.finishDrain()
 			return
 		}
-		if s.dvrFellBehind() {
-			s.dvrResync()
+		if behind {
+			s.dvrResync(v)
 			continue
 		}
-		if s.dvrCursor.NeedsKeyframe() {
-			if serve, known := s.dvrServesGop(); known && !serve {
+
+		// Set by a state that must wait: for the next append, and with retry
+		// also for dvrRetryFloor, when what is missing is not data. idle says
+		// the wait is not a failure to deliver (dvrNoteIdle), noted after the
+		// wait and not before: the wait itself is the idle time, and an away
+		// broadcaster's can be minutes.
+		var retry, idle bool
+		switch v.state {
+		case dvrPending:
+			// A joiner on an away broadcast sits here for as long as the
+			// broadcaster is gone.
+			idle = true
+		case dvrKeyframe:
+			s.dvrNoteCursor(v.gop)
+			if !s.dvrServesGop(v.gop) {
 				// Another connection of this viewer's stripe serves this GOP
-				// (docs/91 D3).
-				if !s.dvrSkipGop(wake, drain) {
-					return
+				// (docs/91 D3). A skip is idleness, not a stall: a connection
+				// whose residue had no GOP for a while must not be evicted for
+				// it. Except while the connection's last write failed: then a
+				// skip proves nothing about reachability, and counting it would
+				// let a dead connection that keeps resyncing onto other
+				// connections' GOPs dodge DVRProgressTimeout forever.
+				idle = !s.dvrFailing
+				if v.hasNext {
+					s.dvrCursor = v.next
+					if idle {
+						s.dvrNoteIdle()
+					}
+					continue
 				}
+				s.dvrNoteVideoLive()
+				break
+			}
+			s.dvrNoteVideoAt(v.at)
+			if s.dvrSendKeyframe(v) {
 				continue
 			}
-			if !s.dvrSendKeyframe() {
-				// Either the ring has no keyframe for this cursor yet (a
-				// joiner on an away broadcast sits here for as long as the
-				// broadcaster is gone), or the catch-up ceiling is throttling
-				// us. Only the first is idleness.
-				// Throttled means the data is here and only tokens are
-				// missing, which no append announces: retry, or a silent
-				// broadcaster leaves the backlog unsent until its return
-				// finds this viewer "stalled" and evicts it.
-				_, available := s.dvr.Keyframe(s.dvrCursor)
-				var retry <-chan time.Time
-				if available {
-					retry = time.After(dvrRetryFloor)
-				}
-				select {
-				case <-wake:
-				case <-drain:
-				case <-retry:
-				case <-s.dvrStop:
-					return
-				}
-				if !available {
-					s.dvrNoteIdle()
-				}
-				continue
-			}
-			continue
-		}
-		rec, at, ok := s.dvr.Record(s.dvrCursor)
-		if ok {
-			s.dvrNoteVideoAt(at)
+			// The data is here and only the pacer's tokens are missing, which
+			// no append announces: without the retry a silent broadcaster
+			// leaves the backlog unsent until its return finds this viewer
+			// "stalled" and evicts it.
+			retry = true
+		case dvrRecordReady:
+			s.dvrNoteVideoAt(v.at)
 			// The ring holds every parity symbol the producer emitted; this
 			// cursor is served its own prefix, as the live fan-out serves a
 			// queue (docs/75 D11).
-			if idx := parityIndexIfParity(rec); idx >= s.parityK {
+			if idx := parityIndexIfParity(v.data); idx >= s.parityK {
 				s.dvrCursor = s.dvrCursor.Next()
 				continue
 			}
-			if s.dvrWriteRecord(rec, &scratch) {
+			if s.dvrWriteRecord(v, &scratch) {
 				continue
 			}
 			// The write did not land. Do NOT skip the GOP: waiting is the
 			// point of the ring, and the checks at the top of this loop bound
 			// the wait. writeCarrier already cancelled the dead stream, so the
 			// next attempt opens a fresh one.
-			select {
-			case <-wake:
-			case <-drain:
-			case <-s.dvrStop:
-				return
-			case <-time.After(dvrRetryFloor):
-			}
+			retry = true
+		case dvrGopDone:
+			s.retireCarrier()
+			s.dvrCursor = v.next
 			continue
+		case dvrLiveEdge:
+			s.dvrNoteVideoLive()
+			idle = true
 		}
-		// Out of records: wait on a growing GOP, advance past a finished one.
-		// A record that landed since the miss above makes this false, and the
-		// wake taken at the top has already fired for it.
-		if s.dvr.GopFinished(s.dvrCursor) {
-			if next, advanced := s.dvr.NextGop(s.dvrCursor); advanced {
-				s.retireCarrier()
-				s.dvrCursor = next
-				s.dvrNoteCursor()
-				continue
-			}
+
+		var retryAfter <-chan time.Time
+		if retry {
+			retryAfter = time.After(dvrRetryFloor)
 		}
-		// Caught up at the live edge. Idle is noted after the wait, not
-		// before: the wait itself is the idle time, and an away
-		// broadcaster's can be minutes.
-		s.dvrNoteVideoLive()
 		select {
-		case <-wake:
+		case <-v.wake:
 		case <-drain:
+		case <-retryAfter:
 		case <-s.dvrStop:
 			return
 		}
-		s.dvrNoteIdle()
+		if idle {
+			s.dvrNoteIdle()
+		}
 	}
 }
 
@@ -585,18 +519,17 @@ func (s *Subscriber) drainControlSideband() {
 // dvrFellBehind reports the two ways a cursor stops being worth serving: the
 // ring evicted its GOP, or it has fallen further behind than the viewer's
 // declared buffer, so everything it would replay is already past due there.
-func (s *Subscriber) dvrFellBehind() bool {
-	if s.dvr.FellOffTail(s.dvrCursor) {
+func (s *Subscriber) dvrFellBehind(v dvrView) bool {
+	if v.state == dvrEvicted {
 		return true
 	}
-	lag := s.dvr.LagMs(s.dvrCursor, time.Now())
-	s.dvrLagMs.Store(lag)
-	return s.dvrBufferMs > 0 && lag > int64(s.dvrBufferMs)
+	s.dvrLagMs.Store(v.lagMs)
+	return s.dvrBufferMs > 0 && v.lagMs > int64(s.dvrBufferMs)
 }
 
 // dvrResync jumps the cursor to the newest keyframe — the mode's only frame
 // loss, and the one signal operators should watch.
-func (s *Subscriber) dvrResync() {
+func (s *Subscriber) dvrResync(v dvrView) {
 	// Debug, not Info: a viewer on a short link resyncs every few seconds,
 	// and fleet-wide that is noise; the counters carry the rate. What only a
 	// log can say is which connection of a striped viewer fell behind, and
@@ -605,21 +538,19 @@ func (s *Subscriber) dvrResync() {
 		s.hub.log.Debug("dvr resync",
 			"subscriber", s.statsKey,
 			"stripe_leg", s.stripeLeg, "stripe_member", int(s.stripeMember),
-			"off_tail", s.dvr.FellOffTail(s.dvrCursor), "lag_ms", s.dvrResyncLagMs(),
+			"off_tail", v.state == dvrEvicted, "lag_ms", s.dvrResyncLagMs(v.newestAt),
 			"buffer_ms", s.dvrBufferMs, "gop_seq", s.dvrCursor.GopSeq())
 	}
 	s.retireCarrier()
-	s.dvrCursor = s.dvr.ResyncCursor()
+	s.dvrCursor = v.newest
 	s.dvrResyncs.Add(1)
-	s.dvrNoteCursor()
 }
 
 // dvrResyncLagMs is the cursor's lag behind the newest GOP right now. It
 // reads the cursor's published GOP time, because a cursor that fell off the
 // tail has no GOP left in the ring to measure from.
-func (s *Subscriber) dvrResyncLagMs() int64 {
+func (s *Subscriber) dvrResyncLagMs(newest time.Time) int64 {
 	at := s.dvrCursorAtMs.Load()
-	newest := s.dvr.GopAt(DVRCursor{gopSeq: s.dvr.NewestGopSeq()})
 	if at == 0 || newest.IsZero() {
 		return 0
 	}
@@ -639,30 +570,26 @@ func (s *Subscriber) dvrNoteVideoLive() { s.dvrVideoAt.Store(math.MaxInt64) }
 
 // dvrNoteCursor publishes the cursor's GOP as atomics, for /statusz and the
 // resync log.
-func (s *Subscriber) dvrNoteCursor() {
+func (s *Subscriber) dvrNoteCursor(gop dvrGopIdentity) {
 	s.dvrGopSeq.Store(s.dvrCursor.GopSeq())
-	s.dvrCursorAtMs.Store(s.dvr.GopAt(s.dvrCursor).UnixMilli())
+	s.dvrCursorAtMs.Store(gop.at.UnixMilli())
 }
 
 // dvrSendKeyframe writes the cursor's keyframe on its own stream, reusing the
-// live path's accounting. Returns false when the keyframe is not available yet
-// (the caller waits) — a failed *write* still advances, because the GOP's
-// records are useless without it and blocking here would wedge the cursor.
-func (s *Subscriber) dvrSendKeyframe() bool {
-	msg, ok := s.dvr.Keyframe(s.dvrCursor)
-	if !ok {
-		return false
-	}
-	s.dvrNoteVideoAt(s.dvr.GopAt(s.dvrCursor))
+// live path's accounting. Returns false when the catch-up ceiling holds it
+// back (the caller retries) — a failed *write* still advances, because the
+// GOP's records are useless without it and blocking here would wedge the
+// cursor.
+func (s *Subscriber) dvrSendKeyframe(v dvrView) bool {
+	msg := v.data
 	// The ceiling covers keyframes too: they are the largest single thing a
 	// recovering cursor sends, so exempting them would leave the biggest
 	// bursts unbounded. Not-yet is a wait, not a drop — the caller retries.
-	if !s.dvrPace.allow(len(msg), s.dvrPaceBps()) {
+	if !s.dvrPace.allow(len(msg), s.dvrPaceBps(v.liveBps)) {
 		return false
 	}
 	if !s.chargeKeyframe(len(msg)) {
 		s.dvrCursor = s.dvrCursor.AtFirstRecord()
-		s.dvrNoteCursor()
 		return true
 	}
 	// The undeliverable-video tracker names the newest keyframe handed off;
@@ -684,7 +611,6 @@ func (s *Subscriber) dvrSendKeyframe() bool {
 		s.kfDroppedOpenFailed.Add(1)
 		s.dvrFailing = true
 		s.dvrCursor = s.dvrCursor.AtFirstRecord()
-		s.dvrNoteCursor()
 		return true
 	}
 	s.noteKeyframeOpenSucceeded()
@@ -706,13 +632,13 @@ func (s *Subscriber) dvrSendKeyframe() bool {
 		s.dvrFailing = false
 	}
 	s.dvrCursor = s.dvrCursor.AtFirstRecord()
-	s.dvrNoteCursor()
 	return true
 }
 
 // dvrWriteRecord frames and writes one record, opening this GOP's carrier
 // lazily. Returns false when the carrier could not take it.
-func (s *Subscriber) dvrWriteRecord(rec []byte, scratch *[]byte) bool {
+func (s *Subscriber) dvrWriteRecord(v dvrView, scratch *[]byte) bool {
+	rec := v.data
 	needsOpen := s.currentCarrier() == nil
 	framed, n, ok := frameCarrierRecord(rec, scratch, needsOpen)
 	if !ok {
@@ -722,7 +648,7 @@ func (s *Subscriber) dvrWriteRecord(rec []byte, scratch *[]byte) bool {
 	}
 	// Catch-up ceiling (see dvrPacer). Checked before the global cap so a
 	// throttled record is a retry rather than a charged drop.
-	if !s.dvrPace.allow(n, s.dvrPaceBps()) {
+	if !s.dvrPace.allow(n, s.dvrPaceBps(v.liveBps)) {
 		return false
 	}
 	if !s.chargeEgress(n) {

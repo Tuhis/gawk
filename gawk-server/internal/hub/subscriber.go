@@ -189,7 +189,7 @@ type Subscriber struct {
 	dvrGopSeq   atomic.Int64
 	// dvrFailing is set by a failed stream open or write and cleared by the
 	// next progress. Owned by the video drain. While set, skipping another
-	// connection's GOP is not counted as idleness (dvrSkipGop).
+	// connection's GOP is not counted as idleness (drainDVR).
 	dvrFailing bool
 	// dvrDrain is a draining DVR leg's drain point, nil while not draining.
 	// Set once by drainDVRLeg, whose winning CompareAndSwap alone closes

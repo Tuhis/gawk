@@ -63,8 +63,7 @@ func (s *Subscriber) dvrStripeShare(nowNanos int64) (member, n int, since int64)
 }
 
 // dvrServesGop reports whether the GOP at the cursor is this connection's to
-// serve. known is false when the GOP is not in the ring (evicted or not yet
-// arrived); the drain's own checks handle both.
+// serve.
 //
 // Two rules keep a GOP from being served by nobody:
 //   - A keyframe that did not parse has no frameID to hash. Residue 0 takes
@@ -77,50 +76,18 @@ func (s *Subscriber) dvrStripeShare(nowNanos int64) (member, n int, since int64)
 //     current legs cover. A primary that engages while seconds behind live
 //     serves its backlog in full instead of skipping GOPs no leg will ever
 //     see.
-func (s *Subscriber) dvrServesGop() (serve, known bool) {
+func (s *Subscriber) dvrServesGop(id dvrGopIdentity) bool {
 	member, n, since := s.dvrStripeShare(time.Now().UnixNano())
 	if n < 2 {
-		return true, true
-	}
-	id, ok := s.dvr.GopIdentity(s.dvrCursor)
-	if !ok {
-		return false, false
+		return true
 	}
 	if !s.stripeLeg && id.at.UnixNano() < since {
-		return true, true
+		return true
 	}
 	if !id.kfIDOK {
-		return member == 0, true
+		return member == 0
 	}
-	return wire.StripeGOPResidue(id.kfID, n) == member, true
-}
-
-// dvrSkipGop moves the cursor past a GOP another connection serves, or
-// waits for the next GOP to arrive. It returns false when the subscriber is
-// stopping.
-//
-// A skip is idleness, not a stall (D3): a connection whose residue had no
-// GOP for a while must not be evicted for it. Except while the connection's
-// last write failed: then a skip proves nothing about reachability, and
-// counting it would let a dead connection that keeps resyncing onto other
-// connections' GOPs dodge DVRProgressTimeout forever.
-func (s *Subscriber) dvrSkipGop(wake, drain <-chan struct{}) bool {
-	if next, ok := s.dvr.NextGop(s.dvrCursor); ok {
-		s.dvrCursor = next
-		s.dvrNoteCursor()
-	} else {
-		s.dvrNoteVideoLive() // the GOP is another connection's to deliver
-		select {
-		case <-wake:
-		case <-drain:
-		case <-s.dvrStop:
-			return false
-		}
-	}
-	if !s.dvrFailing {
-		s.dvrNoteIdle()
-	}
-	return true
+	return wire.StripeGOPResidue(id.kfID, n) == member
 }
 
 // dvrStripeMinConnCatchup is the least catch-up, as a multiple of the live
@@ -132,11 +99,10 @@ func (s *Subscriber) dvrSkipGop(wake, drain <-chan struct{}) bool {
 const dvrStripeMinConnCatchup = 1.5
 
 // dvrPaceBps is the live rate this connection's catch-up pacer is scaled
-// by: the ring's rate divided by the stripe width (D4), so a stripe's
+// by: live, the ring's rate, divided by the stripe width (D4), so a stripe's
 // connections together catch up no faster than one unstriped viewer, but
 // never below dvrStripeMinConnCatchup × live for any one connection.
-func (s *Subscriber) dvrPaceBps() int {
-	live := s.dvr.LiveRateBps()
+func (s *Subscriber) dvrPaceBps(live int) int {
 	_, n, _ := s.dvrStripeShare(time.Now().UnixNano())
 	return stripePaceBps(live, n, s.dvrPace.multiple)
 }

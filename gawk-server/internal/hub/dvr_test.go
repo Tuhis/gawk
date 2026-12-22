@@ -29,6 +29,9 @@ func appendGop(r *DVRRing, seq int, records int, at time.Time) {
 	}
 }
 
+// oldestGopSeq is the eviction frontier.
+func oldestGopSeq(r *DVRRing) int64 { return r.gops[0].seq }
+
 func TestDVRRingReplaysGopsVerbatim(t *testing.T) {
 	r := NewDVRRing(DVROptions{Window: time.Minute, MaxBytes: 1 << 20})
 	t0 := time.Now()
@@ -43,32 +46,33 @@ func TestDVRRingReplaysGopsVerbatim(t *testing.T) {
 	}
 
 	for g := range 3 {
-		kf, ok := r.Keyframe(c)
-		if !ok {
-			t.Fatalf("gop %d: no keyframe at cursor", g)
+		v := r.Read(c)
+		if v.state != dvrKeyframe {
+			t.Fatalf("gop %d: no keyframe at cursor (state %d)", g, v.state)
 		}
-		if !bytes.Equal(kf, gopBytes(g)) {
-			t.Fatalf("gop %d keyframe = %x, want %x", g, kf, gopBytes(g))
+		if !bytes.Equal(v.data, gopBytes(g)) {
+			t.Fatalf("gop %d keyframe = %x, want %x", g, v.data, gopBytes(g))
 		}
 		c = c.AtFirstRecord()
 		for i := range 4 {
-			rec, _, ok := r.Record(c)
-			if !ok {
-				t.Fatalf("gop %d record %d missing", g, i)
+			v := r.Read(c)
+			if v.state != dvrRecordReady {
+				t.Fatalf("gop %d record %d missing (state %d)", g, i, v.state)
 			}
-			if !bytes.Equal(rec, recordBytes(g, i)) {
-				t.Fatalf("gop %d record %d = %q, want %q", g, i, rec, recordBytes(g, i))
+			if !bytes.Equal(v.data, recordBytes(g, i)) {
+				t.Fatalf("gop %d record %d = %q, want %q", g, i, v.data, recordBytes(g, i))
 			}
 			c = c.Next()
 		}
-		if _, _, ok := r.Record(c); ok {
-			t.Fatalf("gop %d yielded a 5th record", g)
+		v = r.Read(c)
+		want := dvrGopDone
+		if g == 2 {
+			want = dvrLiveEdge
 		}
-		var advanced bool
-		c, advanced = r.NextGop(c)
-		if g < 2 && !advanced {
-			t.Fatalf("gop %d: cursor would not advance to the next gop", g)
+		if v.state != want || v.hasNext != (g < 2) {
+			t.Fatalf("gop %d after its 4 records: state %d, hasNext %v, want state %d", g, v.state, v.hasNext, want)
 		}
+		c = v.next
 	}
 }
 
@@ -92,11 +96,11 @@ func TestDVRRingOwnsItsBytes(t *testing.T) {
 	}
 
 	c := r.NewCursor()
-	got, _ := r.Keyframe(c)
+	got := r.Read(c).data
 	if !bytes.Equal(got, []byte("KEYFRAME")) {
 		t.Errorf("keyframe = %q, want KEYFRAME — the ring aliased the caller's buffer", got)
 	}
-	gotRec, _, _ := r.Record(c.AtFirstRecord())
+	gotRec := r.Read(c.AtFirstRecord()).data
 	if !bytes.Equal(gotRec, []byte("RECORD")) {
 		t.Errorf("record = %q, want RECORD — the ring aliased the caller's buffer", gotRec)
 	}
@@ -112,13 +116,13 @@ func TestDVRRingEvictsByWindow(t *testing.T) {
 	for g := range 6 {
 		appendGop(r, g, 2, t0.Add(time.Duration(g)*500*time.Millisecond))
 	}
-	if got := r.OldestGopSeq(); got != 0 {
-		t.Errorf("OldestGopSeq = %d, want 0 (GOP 0 still ends inside the window)", got)
+	if got := oldestGopSeq(r); got != 0 {
+		t.Errorf("oldest GOP = %d, want 0 (GOP 0 still ends inside the window)", got)
 	}
 	// One more GOP pushes the frontier along by exactly one.
 	appendGop(r, 6, 2, t0.Add(3*time.Second))
-	if got := r.OldestGopSeq(); got != 1 {
-		t.Errorf("OldestGopSeq = %d, want 1 after the window slid", got)
+	if got := oldestGopSeq(r); got != 1 {
+		t.Errorf("oldest GOP = %d, want 1 after the window slid", got)
 	}
 }
 
@@ -133,8 +137,7 @@ func TestDVRRingKeepsAGopUntilAllOfItLeavesTheWindow(t *testing.T) {
 	for g := range 7 { // GOPs at t0 … t0+3000 ms
 		appendGop(r, g, 2, t0.Add(time.Duration(g)*500*time.Millisecond))
 	}
-	cursor := r.ResyncCursor()
-	cursor.gopSeq = 0
+	cursor := DVRCursor{gopSeq: 0, recordIdx: -1}
 	tests := []struct {
 		name    string
 		at      time.Duration // a record of the newest GOP arriving this long after t0
@@ -147,8 +150,8 @@ func TestDVRRingKeepsAGopUntilAllOfItLeavesTheWindow(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			r.AppendRecord(recordBytes(6, 99), t0.Add(tc.at))
-			if got := r.FellOffTail(cursor); got != tc.offTail {
-				t.Errorf("FellOffTail = %v, want %v", got, tc.offTail)
+			if got := r.Read(cursor).state == dvrEvicted; got != tc.offTail {
+				t.Errorf("evicted = %v, want %v", got, tc.offTail)
 			}
 		})
 	}
@@ -165,13 +168,13 @@ func TestDVRRingEvictsByBytesWhicheverBindsFirst(t *testing.T) {
 	if r.Bytes() > 200 {
 		t.Errorf("ring holds %d bytes, want <= 200 — the byte cap did not bind", r.Bytes())
 	}
-	if r.OldestGopSeq() == 0 {
+	if oldestGopSeq(r) == 0 {
 		t.Error("nothing was evicted despite the byte cap")
 	}
 }
 
 func TestDVRRingCursorFallsOffTheTail(t *testing.T) {
-	r := NewDVRRing(DVROptions{Window: time.Hour, MaxBytes: 1 << 20})
+	r := NewDVRRing(DVROptions{Window: time.Hour, MaxBytes: 200})
 	t0 := time.Now()
 	appendGop(r, 0, 2, t0)
 	c := r.NewCursor()
@@ -180,23 +183,19 @@ func TestDVRRingCursorFallsOffTheTail(t *testing.T) {
 	for g := 1; g < 40; g++ {
 		appendGop(r, g, 2, t0)
 	}
-	r.EvictTo(30)
 
-	if _, ok := r.Keyframe(c); ok {
-		t.Fatal("a cursor into an evicted GOP still resolved — that is a read of freed history")
-	}
-	if !r.FellOffTail(c) {
-		t.Fatal("FellOffTail did not report the stale cursor")
+	v := r.Read(c)
+	if v.state != dvrEvicted || v.data != nil {
+		t.Fatalf("a cursor into an evicted GOP read state %d with %d bytes, want evicted and none", v.state, len(v.data))
 	}
 	// Resync lands on the newest complete GOP, which is the only decodable
 	// entry point (docs/26 Decision 4).
-	c = r.ResyncCursor()
-	kf, ok := r.Keyframe(c)
-	if !ok {
+	v = r.Read(v.newest)
+	if v.state != dvrKeyframe {
 		t.Fatal("resynced cursor does not resolve")
 	}
-	if !bytes.Equal(kf, gopBytes(39)) {
-		t.Errorf("resync landed on %x, want the newest GOP %x", kf, gopBytes(39))
+	if !bytes.Equal(v.data, gopBytes(39)) {
+		t.Errorf("resync landed on %x, want the newest GOP %x", v.data, gopBytes(39))
 	}
 }
 
@@ -205,11 +204,11 @@ func TestDVRRingLagTracksTheLiveEdge(t *testing.T) {
 	t0 := time.Now()
 	appendGop(r, 0, 2, t0)
 	c := r.NewCursor()
-	if lag := r.LagMs(c, t0); lag != 0 {
+	if lag := r.Read(c).lagMs; lag != 0 {
 		t.Errorf("fresh cursor lag = %d ms, want 0", lag)
 	}
 	appendGop(r, 1, 2, t0.Add(2*time.Second))
-	if lag := r.LagMs(c, t0.Add(2*time.Second)); lag != 2000 {
+	if lag := r.Read(c).lagMs; lag != 2000 {
 		t.Errorf("lag = %d ms, want 2000 — a cursor two seconds behind the newest GOP", lag)
 	}
 }
@@ -243,12 +242,15 @@ func TestDVRRingConcurrentAppendAndReaders(t *testing.T) {
 					return
 				default:
 				}
-				if _, _, ok := r.Record(c); ok {
+				switch v := r.Read(c); v.state {
+				case dvrKeyframe, dvrRecordReady:
+					if len(v.data) == 0 {
+						t.Error("a ready view without data")
+						return
+					}
 					c = c.Next()
-					continue
-				}
-				if next, ok := r.NextGop(c); ok {
-					c = next.AtFirstRecord()
+				case dvrGopDone:
+					c = v.next
 				}
 			}
 		}()
@@ -747,9 +749,8 @@ func TestDVRResyncsSurviveSubscriberAndBroadcastEnd(t *testing.T) {
 }
 
 // TestDVRRingGopNotFinishedWhileARecordIsUnread pins the drain's advance
-// rule. A reader at the live edge finds no record and then asks whether to
-// move on. A record and the next keyframe can both land between those two
-// reads, and a reader told "finished" there skips that record: the GOP's
+// rule. A record and the next keyframe can both land while a reader is at the
+// live edge, and a reader told "finished" then skips that record: the GOP's
 // last frame never reaches the viewer.
 func TestDVRRingGopNotFinishedWhileARecordIsUnread(t *testing.T) {
 	r := NewDVRRing(DVROptions{Window: time.Minute})
@@ -757,21 +758,17 @@ func TestDVRRingGopNotFinishedWhileARecordIsUnread(t *testing.T) {
 	r.AppendKeyframe([]byte("K0"), now)
 	r.AppendRecord([]byte("d0"), now)
 	c := r.NewCursor().AtFirstRecord().Next() // d0 read; at the live edge
-	if _, _, ok := r.Record(c); ok {
-		t.Fatal("a record at the live edge before one was appended")
+	if v := r.Read(c); v.state != dvrLiveEdge {
+		t.Fatalf("state %d at the live edge before a record was appended", v.state)
 	}
 
 	r.AppendRecord([]byte("d1"), now)
 	r.AppendKeyframe([]byte("K1"), now)
 
-	if r.GopFinished(c) {
-		t.Fatal("GOP reported finished with d1 unread; the drain would skip it")
+	if v := r.Read(c); v.state != dvrRecordReady || string(v.data) != "d1" {
+		t.Fatalf("state %d, data %q; want d1, which the drain would otherwise skip", v.state, v.data)
 	}
-	rec, _, ok := r.Record(c)
-	if !ok || string(rec) != "d1" {
-		t.Fatalf("Record = %q, %v; want d1", rec, ok)
-	}
-	if c = c.Next(); !r.GopFinished(c) {
-		t.Fatal("GOP not finished after its last record was read")
+	if v := r.Read(c.Next()); v.state != dvrGopDone {
+		t.Fatalf("state %d after the GOP's last record, want it done", v.state)
 	}
 }

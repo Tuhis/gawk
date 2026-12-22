@@ -259,11 +259,11 @@ func TestDVRRingRetainsParity(t *testing.T) {
 	c := ring.NewCursor().AtFirstRecord()
 	var got [][]byte
 	for {
-		rec, _, ok := ring.Record(c)
-		if !ok {
+		v := ring.Read(c)
+		if v.state != dvrRecordReady {
 			break
 		}
-		got = append(got, rec)
+		got = append(got, v.data)
 		c = c.Next()
 	}
 	want := [][]byte{chunk, p0, p1}
