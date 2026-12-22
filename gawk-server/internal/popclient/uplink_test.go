@@ -453,7 +453,12 @@ func TestAReturningBroadcasterIsAdmittedAgain(t *testing.T) {
 	p.l.send(poplink.Want{ID: a})
 	p.nextLeg(t)
 	apub.Close()
-	p.waitRow(t, a, func(r BroadcastUplink, _ bool) bool { return r.Wanted && !r.Forwarded })
+	// The leg's place in the budget is free, not only its session gone.
+	eventually(t, func() bool {
+		p.c.up.mu.Lock()
+		defer p.c.up.mu.Unlock()
+		return p.c.up.bcasts[a].wanted && p.c.up.bcasts[a].leg == nil
+	}, "the away broadcast's leg to close")
 	p.l.send(poplink.Want{ID: b})
 	legB := p.nextLeg(t)
 	p.waitRow(t, b, func(r BroadcastUplink, _ bool) bool { return r.Forwarded })
