@@ -79,4 +79,20 @@ describe('centre cards under a phone sheet', () => {
     render(<RoomCards {...base({ status: 'ended', joined: false })} />);
     expect(screen.getByRole('button', { name: 'Leave' }).closest('[data-panel]')?.getAttribute('data-idle')).toBeNull();
   });
+
+  // The rest stay too: the gated card's button is the only way to the
+  // secret prompt, and Hidden / None chosen point back to the footer's What
+  // to show, which the sheet covers on a phone.
+  it.each([
+    ['removed', { status: 'ended', joined: false, removed: true }],
+    ['own-removed', { ownRemoved: true }],
+    ['hidden', { visibility: 'none' }],
+    ['none chosen', { visibility: 'some', attachmentCount: 1 }],
+    ['gated', { gatedOut: true, ownId: 'ABC234' }],
+  ] as [string, Partial<RoomCardsProps>][])('never marks the %s card', (_, over) => {
+    const { container } = render(<RoomCards {...base(over)} />);
+    const centres = container.querySelectorAll('[data-panel]');
+    expect(centres).toHaveLength(1);
+    expect(centres[0].getAttribute('data-idle')).toBeNull();
+  });
 });

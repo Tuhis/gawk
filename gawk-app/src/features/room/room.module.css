@@ -1469,8 +1469,8 @@
   /* The sheet leaves the stage less height than the header, the call bar
      and a card need, so a quiet stage's card (nobody streaming, invite
      people) ran under both. It steps aside while the sheet is open and
-     returns when it closes; the room link stays in the header's code pill
-     and More options. A card that ends the room or offers the way out
+     returns when it closes; the room link stays in the header's code
+     pill. A card that ends the room or offers the way out
      (Retry, Leave) is never idle and stays. */
   .center[data-panel='true'][data-idle='true'] {
     display: none;
