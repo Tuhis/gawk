@@ -52,7 +52,7 @@ func TestDVRRingReplaysGopsVerbatim(t *testing.T) {
 		}
 		c = c.AtFirstRecord()
 		for i := range 4 {
-			rec, ok := r.Record(c)
+			rec, _, ok := r.Record(c)
 			if !ok {
 				t.Fatalf("gop %d record %d missing", g, i)
 			}
@@ -61,7 +61,7 @@ func TestDVRRingReplaysGopsVerbatim(t *testing.T) {
 			}
 			c = c.Next()
 		}
-		if _, ok := r.Record(c); ok {
+		if _, _, ok := r.Record(c); ok {
 			t.Fatalf("gop %d yielded a 5th record", g)
 		}
 		var advanced bool
@@ -96,7 +96,7 @@ func TestDVRRingOwnsItsBytes(t *testing.T) {
 	if !bytes.Equal(got, []byte("KEYFRAME")) {
 		t.Errorf("keyframe = %q, want KEYFRAME — the ring aliased the caller's buffer", got)
 	}
-	gotRec, _ := r.Record(c.AtFirstRecord())
+	gotRec, _, _ := r.Record(c.AtFirstRecord())
 	if !bytes.Equal(gotRec, []byte("RECORD")) {
 		t.Errorf("record = %q, want RECORD — the ring aliased the caller's buffer", gotRec)
 	}
@@ -243,7 +243,7 @@ func TestDVRRingConcurrentAppendAndReaders(t *testing.T) {
 					return
 				default:
 				}
-				if _, ok := r.Record(c); ok {
+				if _, _, ok := r.Record(c); ok {
 					c = c.Next()
 					continue
 				}
@@ -757,7 +757,7 @@ func TestDVRRingGopNotFinishedWhileARecordIsUnread(t *testing.T) {
 	r.AppendKeyframe([]byte("K0"), now)
 	r.AppendRecord([]byte("d0"), now)
 	c := r.NewCursor().AtFirstRecord().Next() // d0 read; at the live edge
-	if _, ok := r.Record(c); ok {
+	if _, _, ok := r.Record(c); ok {
 		t.Fatal("a record at the live edge before one was appended")
 	}
 
@@ -767,7 +767,7 @@ func TestDVRRingGopNotFinishedWhileARecordIsUnread(t *testing.T) {
 	if r.GopFinished(c) {
 		t.Fatal("GOP reported finished with d1 unread; the drain would skip it")
 	}
-	rec, ok := r.Record(c)
+	rec, _, ok := r.Record(c)
 	if !ok || string(rec) != "d1" {
 		t.Fatalf("Record = %q, %v; want d1", rec, ok)
 	}

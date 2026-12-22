@@ -109,6 +109,7 @@ func (s *Subscriber) dvrSkipGop(wake, drain <-chan struct{}) bool {
 		s.dvrCursor = next
 		s.dvrNoteCursor()
 	} else {
+		s.dvrNoteVideoLive() // the GOP is another connection's to deliver
 		select {
 		case <-wake:
 		case <-drain:

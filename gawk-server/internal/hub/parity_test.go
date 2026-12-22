@@ -259,7 +259,7 @@ func TestDVRRingRetainsParity(t *testing.T) {
 	c := ring.NewCursor().AtFirstRecord()
 	var got [][]byte
 	for {
-		rec, ok := ring.Record(c)
+		rec, _, ok := ring.Record(c)
 		if !ok {
 			break
 		}

@@ -166,7 +166,7 @@ func (s *Server) onReservedMiss(ctx context.Context, id string, o cluster.Origin
 // edge pulls, no Lease): it makes the broadcast's hub in the state a
 // waiting edge hub is in — known, nothing primed, no publisher — so
 // the viewer upgrades and waits, and starts the demand. The PoP's leg then
-// claims that very hub (ResumePublish). False leaves the miss a 404.
+// claims that very hub (ResumePopLeg). False leaves the miss a 404.
 func (s *Server) popWaitSinglePod(ctx context.Context, id string) bool {
 	if s.clusterCoord() != nil {
 		return false
@@ -182,7 +182,7 @@ func (s *Server) popWaitSinglePod(ctx context.Context, id string) bool {
 	// Made as an edge hub, as cluster mode's waiting hub is: home never had
 	// this broadcast, so making and removing the hub must not look like one
 	// starting and ending (no broadcast.started/ended, no publisher-away
-	// hook, no usage sample). The leg's ResumePublish makes it an origin.
+	// hook, no usage sample). The leg's ResumePopLeg makes it an origin.
 	switch _, pub, err := s.registry.EdgePublish(id); {
 	case err == nil:
 		pub.Close()

@@ -31,8 +31,8 @@ const KindCamera = "camera"
 func (r *Registry) StartCameraPublish(room string, ingestBytesPerSec int64) (string, *Publisher, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.opts.MaxBroadcasts > 0 && len(r.hubs) >= r.opts.MaxBroadcasts {
-		return "", nil, ErrMaxBroadcasts
+	if err := r.originSlotLocked(nil); err != nil {
+		return "", nil, err
 	}
 	id, err := r.drawIDLocked()
 	if err != nil {

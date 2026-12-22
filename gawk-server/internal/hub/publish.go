@@ -24,8 +24,8 @@ func (r *Registry) StartPublish(id string) (string, *Publisher, error) {
 		}
 		id = normID
 	} else {
-		if r.opts.MaxBroadcasts > 0 && len(r.hubs) >= r.opts.MaxBroadcasts {
-			return "", nil, ErrMaxBroadcasts
+		if err := r.originSlotLocked(nil); err != nil {
+			return "", nil, err
 		}
 		newID, err := r.drawIDLocked()
 		if err != nil {
@@ -39,10 +39,14 @@ func (r *Registry) StartPublish(id string) (string, *Publisher, error) {
 	if !exists {
 		return "", nil, ErrNotFound
 	}
+	if err := r.originSlotLocked(b); err != nil {
+		return "", nil, err
+	}
 	pub, err := r.claimPublisherLocked(b)
 	if err != nil {
 		return "", nil, err
 	}
+	b.popFed = false
 	// A real publisher claim makes (or re-makes) this hub the origin — a
 	// prior demote-to-edge is over when the broadcaster comes home.
 	r.setRoleLocked(b, false)
@@ -84,8 +88,21 @@ func (r *Registry) MintUnusedID() (string, error) {
 // creating the hub when this process doesn't know it (docs/22). The caller
 // MUST have verified a resume token first — the proof of ownership that
 // makes an unknown ID a legitimate resume rather than a 404. Creating counts
-// against MaxBroadcasts like a mint.
+// against MaxBroadcasts like a mint, and so does turning an exempt edge hub
+// into an origin (checked before the slot, so an attached pull does not hide
+// a full relay behind ErrPublisherActive).
 func (r *Registry) ResumePublish(id string) (string, *Publisher, error) {
+	return r.resumePublish(id, false)
+}
+
+// ResumePopLeg is ResumePublish for a PoP's uplink leg (docs/76): its
+// broadcast counts against that PoP's own limit, never MaxBroadcasts, so the
+// claim is not refused at the cap and the hub takes none of it.
+func (r *Registry) ResumePopLeg(id string) (string, *Publisher, error) {
+	return r.resumePublish(id, true)
+}
+
+func (r *Registry) resumePublish(id string, popLeg bool) (string, *Publisher, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -94,16 +111,19 @@ func (r *Registry) ResumePublish(id string) (string, *Publisher, error) {
 		return "", nil, ErrNotFound
 	}
 	b, exists := r.hubs[normID]
-	if !exists {
-		if r.opts.MaxBroadcasts > 0 && len(r.hubs) >= r.opts.MaxBroadcasts {
-			return "", nil, ErrMaxBroadcasts
+	if !popLeg {
+		if err := r.originSlotLocked(b); err != nil {
+			return "", nil, err
 		}
+	}
+	if !exists {
 		b = r.newHubLocked(normID)
 	}
 	pub, err := r.claimPublisherLocked(b)
 	if err != nil {
 		return "", nil, err
 	}
+	b.popFed = popLeg
 	// The broadcaster re-homed onto this pod: origin again.
 	r.setRoleLocked(b, false)
 	r.busStarted(normID, cameraKind(b))
@@ -172,25 +192,18 @@ func (r *Registry) claimPublisherLocked(b *broadcastHub) (*Publisher, error) {
 	// sends still stalls) and a fresh onset log.
 	b.stalledSince = time.Time{}
 
-	// Reset the keyframe cache on a new publisher session (frameIDs reset, the
-	// codec may differ). keyframeSeq is intentionally NOT reset so a keyframe
-	// from the new session always outranks any stale prime still in flight.
-	b.cachedKeyframe = nil
-	b.cachedKeyframeID = 0
-	b.cachedKeyframeHasConfig = false
+	// A new publisher session: frameIDs reset, the codec may differ, the clock
+	// timeline and the audio config are its own. keyframeSeq is intentionally
+	// NOT reset so a keyframe from the new session always outranks any stale
+	// prime still in flight.
+	b.endReplaySessionLocked()
 	// The codec may differ too; the new session's first config and keyframe
 	// re-probe it. The client is re-stamped by the transport.
 	b.codec = ""
 	b.avccConfig = false
 	b.codedHeight = 0
-	// New session, new clock timeline: the old mapping is meaningless.
-	b.cachedClockMapping = nil
-	// New session, possibly new (or no) audio config; the 1 Hz re-send
-	// refills it.
-	b.cachedAudioConfig = nil
-	// Not session-bound, but clearing keeps the cache lifecycle uniform, and
-	// resetting the emit tracking guarantees a fresh emit on the next tick.
-	b.cachedViewerCount = nil
+	// The viewer-count prime went with the others; resetting the emit tracking
+	// guarantees a fresh emit on the next tick.
 	b.viewerCountEverEmitted = false
 	// New session, new frameID space: reset the ingress-loss window (its
 	// cumulative counters live on the hub and survive).
@@ -269,8 +282,32 @@ func (r *Registry) TakeOverPublish(id string) (string, *Publisher, error) {
 func (r *Registry) CheckPublishNew() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.opts.MaxBroadcasts > 0 && len(r.hubs) >= r.opts.MaxBroadcasts {
+	return r.originSlotLocked(nil)
+}
+
+// originSlotLocked is the one MaxBroadcasts check: may b (nil for a hub not
+// made yet) be published to by a broadcaster on this relay? A hub that
+// already counts needs nothing more; a new one, or an exempt one becoming an
+// origin, needs a free slot. TakeOverPublish does not ask: ResumePublish
+// refused before the upgrade. Caller holds r.mu.
+func (r *Registry) originSlotLocked(b *broadcastHub) error {
+	if b != nil && b.countsAsBroadcast() {
+		return nil
+	}
+	n := 0
+	for _, h := range r.hubs {
+		if h.countsAsBroadcast() {
+			n++
+		}
+	}
+	if n >= r.opts.MaxBroadcasts {
 		return ErrMaxBroadcasts
 	}
 	return nil
 }
+
+// countsAsBroadcast reports whether the hub fills a MaxBroadcasts slot: an
+// origin hub does, through its grace too. An edge hub is derived state
+// (docs/22 Decision 10), and a PoP-fed one counts against its PoP's own limit
+// (docs/76 item 14). Caller holds r.mu.
+func (b *broadcastHub) countsAsBroadcast() bool { return !b.edge && !b.popFed }

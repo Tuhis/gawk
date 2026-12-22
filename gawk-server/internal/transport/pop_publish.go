@@ -107,15 +107,11 @@ func (s *Server) handlePopPublish(w http.ResponseWriter, r *http.Request) {
 	if edges := s.edgeManager(); edges != nil {
 		edges.StopEdge(id)
 	}
-	_, pub, err := s.registry.ResumePublish(id)
+	_, pub, err := s.registry.ResumePopLeg(id)
 	if err != nil && !errors.Is(err, hub.ErrPublisherActive) {
 		s.metrics.Connection(route, metrics.OutcomeError)
 		s.log.Warn("pop uplink leg refused", "pop", pop.Name, "broadcast_key", s.broadcastKey(id), "err", err)
-		if errors.Is(err, hub.ErrMaxBroadcasts) {
-			w.WriteHeader(http.StatusTooManyRequests)
-		} else {
-			w.WriteHeader(http.StatusBadRequest)
-		}
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	var gen int64
@@ -225,8 +221,8 @@ func (s *Server) handlePopPublish(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// resumePull puts back the pull handlePopPublish stopped for a leg whose
-// claim could not be decided, when anyone is still downstream of the hub
+// resumePull puts back the pull stopped for a claim that then failed (a PoP
+// leg's that could not be decided, a reclaim refused at the cap), when anyone is still downstream of the hub
 // (HandleLeaseLost's self-demote, for a hub this pod never held).
 func (s *Server) resumePull(id string) {
 	edges := s.edgeManager()
@@ -237,7 +233,7 @@ func (s *Server) resumePull(id string) {
 		ctx, cancel := context.WithTimeout(context.Background(), edgeAttachTimeout)
 		defer cancel()
 		if err := edges.EnsureEdge(ctx, id); err != nil {
-			s.log.Warn("pop uplink leg: pull not resumed", "broadcast_key", s.broadcastKey(id), "err", err)
+			s.log.Warn("edge pull not resumed after a refused claim", "broadcast_key", s.broadcastKey(id), "err", err)
 		}
 	}()
 }

@@ -39,6 +39,11 @@ func (r *Registry) SweepStalledPublishers(now time.Time) {
 		id, kind string
 		stalled  bool
 	}
+	// Asked again under the lock that removes the hub: the hooks below do
+	// Kubernetes I/O, long enough for the broadcaster to come back.
+	overdue := func(b *broadcastHub) bool {
+		return r.opts.PublisherStallEnds && b.stalledLocked(now) && b.silentForLocked(now) >= r.opts.BroadcastGrace
+	}
 	var kicks []kick
 	var transitions []transition
 	r.mu.Lock()
@@ -55,13 +60,13 @@ func (r *Registry) SweepStalledPublishers(now time.Time) {
 		silent := b.silentForLocked(now).Truncate(time.Second)
 		if b.stalledSince.IsZero() {
 			b.stalledSince = now
-			if r.opts.PublisherStallEnds && r.opts.BroadcastGrace > 0 {
+			if r.opts.PublisherStallEnds {
 				b.log.Warn("publisher stalled: connected, no datagrams", "silent", silent, "ends_after", r.opts.BroadcastGrace)
 			} else {
 				b.log.Warn("publisher stalled: connected, no datagrams", "silent", silent)
 			}
 		}
-		if r.opts.PublisherStallEnds && r.opts.BroadcastGrace > 0 && b.silentForLocked(now) >= r.opts.BroadcastGrace {
+		if overdue(b) {
 			kicks = append(kicks, kick{id: id, silent: silent})
 		}
 	}
@@ -78,7 +83,7 @@ func (r *Registry) SweepStalledPublishers(now time.Time) {
 	}
 	for _, k := range kicks {
 		reason := fmt.Sprintf("no datagrams from the publisher for %s", k.silent)
-		if r.TerminateBroadcast(k.id, uint32(wire.CloseCodeBroadcastEnded), reason) {
+		if r.removeBroadcast(k.id, overdue, true, uint32(wire.CloseCodeBroadcastEnded), reason) {
 			r.log.Warn("stalled broadcast ended", "broadcast_id", k.id, "silent", k.silent)
 		}
 	}

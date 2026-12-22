@@ -207,16 +207,16 @@ func (s *Subscriber) drainDVRAudio() {
 	}
 }
 
-// dvrVideoCursorAt is the arrival time of the GOP the video cursor is in,
-// read from the atomic dvrNoteCursor publishes.
+// dvrVideoCursorAt is how far the video drain has got, in arrival time, as
+// dvrNoteVideoAt and dvrNoteVideoLive publish it.
 func (s *Subscriber) dvrVideoCursorAt() time.Time {
-	ms := s.dvrCursorAtMs.Load()
-	if ms == 0 {
+	at := s.dvrVideoAt.Load()
+	if at == 0 {
 		// The video drain has not placed its cursor yet. Hold audio rather
 		// than racing ahead of a video position that does not exist.
 		return time.Time{}
 	}
-	return time.UnixMilli(ms)
+	return time.Unix(0, at)
 }
 
 func (s *Subscriber) sendCachedAudioConfig(scratch *[]byte) {

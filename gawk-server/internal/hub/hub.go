@@ -192,6 +192,33 @@ type Registry struct {
 	statsKey []byte
 }
 
+// primes is what a hub replays to a late joiner. All of it belongs to one
+// publisher session and is dropped together, by resetting the struct: a cache
+// added here needs no reset of its own.
+type primes struct {
+	// cachedKeyframe holds the full StreamFrame message of the last complete
+	// keyframe, replayed verbatim to prime late joiners; immutable once set.
+	cachedKeyframe          []byte
+	cachedKeyframeID        uint32
+	cachedKeyframeHasConfig bool
+
+	// cachedClockMapping holds the latest ClockMapping datagram verbatim
+	// (docs/15): relayed live, replayed to prime late joiners, and
+	// invalidated on a new publisher session (a new clock timeline).
+	cachedClockMapping []byte
+
+	// cachedAudioConfig holds the latest AudioConfig datagram, with the
+	// ClockMapping lifecycle (docs/20). The broadcaster re-sends it at 1 Hz,
+	// so a cleared cache heals within a second.
+	cachedAudioConfig []byte
+
+	// cachedViewerCount holds the latest global ViewerCount datagram verbatim,
+	// with the ClockMapping lifecycle (docs/23). On an origin the count pump
+	// produces it; on an edge it arrives from upstream and is forwarded
+	// verbatim (counts are pod-independent, no per-hop rewrite).
+	cachedViewerCount []byte
+}
+
 // broadcastHub is the per-broadcast session unit.
 type broadcastHub struct {
 	registry *Registry
@@ -231,33 +258,17 @@ type broadcastHub struct {
 	// and the Lease, not grace, is its liveness truth. Flipped only through
 	// setRoleLocked so ingress-loss counts never cross legs.
 	edge bool
+	// popFed marks an origin hub whose publisher is a PoP's uplink leg, or was
+	// until the grace it is in: unlike publisherKind it outlives the session,
+	// and only a broadcaster's claim clears it (countsAsBroadcast).
+	popFed bool
 
 	subs map[*Subscriber]struct{}
 
-	// cachedKeyframe holds the full StreamFrame message of the last complete
-	// keyframe, replayed verbatim to prime late joiners; immutable once set.
+	primes
 	// keyframeSeq is a per-hub monotonic counter (never reset, even across
 	// publisher restarts) so a late prime can't supersede a newer keyframe.
-	cachedKeyframe          []byte
-	cachedKeyframeID        uint32
-	cachedKeyframeHasConfig bool
-	keyframeSeq             uint64
-
-	// cachedClockMapping holds the latest ClockMapping datagram verbatim
-	// (docs/15): relayed live, replayed to prime late joiners, and
-	// invalidated on a new publisher session (a new clock timeline).
-	cachedClockMapping []byte
-
-	// cachedAudioConfig holds the latest AudioConfig datagram, with the
-	// ClockMapping lifecycle (docs/20). The broadcaster re-sends it at 1 Hz,
-	// so a cleared cache heals within a second.
-	cachedAudioConfig []byte
-
-	// cachedViewerCount holds the latest global ViewerCount datagram verbatim,
-	// with the ClockMapping lifecycle (docs/23). On an origin the count pump
-	// produces it; on an edge it arrives from upstream and is forwarded
-	// verbatim (counts are pod-independent, no per-hop rewrite).
-	cachedViewerCount []byte
+	keyframeSeq uint64
 
 	// startedAt is when this hub was registered — the BROADCAST's age (it
 	// survives grace and reclaims) for GET /internal/admin/broadcasts
@@ -381,13 +392,7 @@ func (r *Registry) InvalidatePrimes(id string) {
 	if !exists {
 		return
 	}
-	b.cachedKeyframe = nil
-	b.cachedKeyframeID = 0
-	b.cachedKeyframeHasConfig = false
-	b.cachedClockMapping = nil
-	// Audio config follows the same rule; the 1 Hz re-send refills it.
-	b.cachedAudioConfig = nil
-	b.cachedViewerCount = nil
+	b.endReplaySessionLocked()
 }
 
 // CloseInternalSubscribers closes every downstream edge session of a

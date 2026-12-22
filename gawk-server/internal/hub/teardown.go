@@ -232,17 +232,22 @@ func (b *broadcastHub) endSummaryLocked() *BroadcastEnd {
 	}
 }
 
+// endReplaySessionLocked is the publisher session boundary for everything a
+// joiner could be served from: the join primes go, and the DVR ring starts no
+// joiner on a GOP of the session that ended. Caller holds r.mu.
+func (b *broadcastHub) endReplaySessionLocked() {
+	b.primes = primes{}
+	if b.dvr != nil {
+		b.dvr.EndSession()
+	}
+}
+
 // purgeReplayLocked drops everything that could replay this broadcast's
 // media: the join primes and the DVR rings. Removal calls it so a
 // not-yet-closed subscriber can't be fed (possibly banned) content from a
 // deleted hub. Caller holds r.mu.
 func (b *broadcastHub) purgeReplayLocked() {
-	b.cachedKeyframe = nil
-	b.cachedKeyframeID = 0
-	b.cachedKeyframeHasConfig = false
-	b.cachedClockMapping = nil
-	b.cachedAudioConfig = nil
-	b.cachedViewerCount = nil
+	b.primes = primes{}
 	// Emptied, not only dropped: each DVR subscriber holds the ring itself
 	// and drains it until its own turn in removeBroadcast's close loop.
 	if b.dvr != nil {
