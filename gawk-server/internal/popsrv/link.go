@@ -52,6 +52,13 @@ type link struct {
 	wmu   sync.Mutex
 	ready atomic.Bool
 
+	// bansSent is ID -> until key of the bans forwarded on this link
+	// (bans.go). It lives and dies with the link: a relink, or a restarted
+	// PoP that lost its bans, gets every ban again. banMu is held across the
+	// write, so the PoP reads bans and lifts in the order they were decided.
+	banMu    sync.Mutex
+	bansSent map[string]string
+
 	mu          sync.Mutex
 	hello       poplink.Hello
 	stats       poplink.Stats

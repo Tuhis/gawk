@@ -45,35 +45,15 @@ type banForwarder struct {
 
 	mu    sync.Mutex
 	known map[string]map[string]struct{} // pop -> IDs it named on the link
-	sent  map[string]map[string]string   // pop -> ID -> until key last forwarded
-	// sentGen is the link generation sent[pop] describes. A new link (a
-	// relink, or a restarted PoP that lost its local bans) has a new
-	// generation, which starts sent[pop] afresh so every ban goes out on it
-	// again. Keying on the generation rather than clearing on the hello
-	// matters: a sweep may forward on the new link before its hello is
-	// read, and clearing then would send that ban twice.
-	sentGen map[string]int64
-}
-
-// sentOn is pop's sent set for the link of generation gen, reset when the
-// link changed. f.mu must be held.
-func (f *banForwarder) sentOn(pop string, gen int64) map[string]string {
-	if f.sentGen[pop] != gen || f.sent[pop] == nil {
-		f.sent[pop] = map[string]string{}
-		f.sentGen[pop] = gen
-	}
-	return f.sent[pop]
 }
 
 func newBanForwarder(m *Manager) *banForwarder {
 	return &banForwarder{
-		m:       m,
-		bans:    m.opts.Bans,
-		res:     m.opts.Reservations,
-		log:     m.log.With("subsystem", "moderation"),
-		known:   map[string]map[string]struct{}{},
-		sent:    map[string]map[string]string{},
-		sentGen: map[string]int64{},
+		m:     m,
+		bans:  m.opts.Bans,
+		res:   m.opts.Reservations,
+		log:   m.log.With("subsystem", "moderation"),
+		known: map[string]map[string]struct{}{},
 	}
 }
 
@@ -128,64 +108,60 @@ func (f *banForwarder) owners(id string) []string {
 // ban (same ID, same end) has not gone out on this link already. rec nil
 // reads the ban set; an ID that is not banned (any more) is cleared so a
 // later ban goes out again.
+//
+// Reading the set, comparing with what the link was sent and writing the
+// record are one step under l.banMu. Apart, a sweep's lift could be written
+// after a newer ban: the PoP dropped the ban, and l.bansSent said it had it.
 func (f *banForwarder) forward(pop, id string, rec *moderation.Record) {
 	l := f.m.local(pop)
 	if l == nil {
 		return // another pod holds the link, or none does
 	}
+	l.banMu.Lock()
+	defer l.banMu.Unlock()
 	if rec == nil {
 		r, banned := f.bans.BannedID(id, f.m.now())
 		if !banned {
-			f.lift(pop, id, l.gen)
+			f.liftLocked(l, id)
 			return
 		}
 		rec = &r
 	}
 	key := untilKey(rec.ExpiresAt)
-	f.mu.Lock()
-	sent := f.sentOn(pop, l.gen)
-	if prev, ok := sent[id]; ok && prev == key {
-		f.mu.Unlock()
+	if prev, ok := l.bansSent[id]; ok && prev == key {
 		return
 	}
-	sent[id] = key
-	f.mu.Unlock()
-
 	var until *time.Time
 	if rec.ExpiresAt != nil {
 		t := rec.ExpiresAt.UTC()
 		until = &t
 	}
-	if err := f.m.SendToLink(pop, poplink.Ban{ID: id, Until: until}); err != nil {
-		f.mu.Lock()
-		if f.sentGen[pop] == l.gen && f.sent[pop][id] == key {
-			delete(f.sent[pop], id)
-		}
-		f.mu.Unlock()
+	if err := l.write(poplink.Ban{ID: id, Until: until}); err != nil {
 		f.log.Debug("pop ban not forwarded; the next sweep retries", "pop", pop, "err", err)
 		return
 	}
+	if l.bansSent == nil {
+		l.bansSent = map[string]string{}
+	}
+	l.bansSent[id] = key
 	f.log.Info("ban forwarded to pop", "pop", pop, "permanent", until == nil)
 }
 
-// lift tells pop that a ban forwarded on this link no longer holds (an
-// operator removed it, or a cooldown ended early or ran out), so the PoP
-// stops refusing the ID; a ban never forwarded here sends nothing.
-func (f *banForwarder) lift(pop, id string, gen int64) {
-	f.mu.Lock()
-	on := f.sentOn(pop, gen)
-	_, sent := on[id]
-	delete(on, id)
-	f.mu.Unlock()
-	if !sent {
+// liftLocked tells the PoP that a ban forwarded on this link no longer holds
+// (an operator removed it, or a cooldown ended early or ran out), so the PoP
+// stops refusing the ID; a ban never forwarded here sends nothing. l.banMu
+// must be held.
+func (f *banForwarder) liftLocked(l *link, id string) {
+	if _, sent := l.bansSent[id]; !sent {
 		return
 	}
 	until := poplink.BanLifted
-	if err := f.m.SendToLink(pop, poplink.Ban{ID: id, Until: &until}); err != nil {
-		f.log.Debug("pop ban lift not sent", "pop", pop, "err", err)
+	if err := l.write(poplink.Ban{ID: id, Until: &until}); err != nil {
+		f.log.Debug("pop ban lift not sent; the next sweep retries", "pop", l.name, "err", err)
 		return
 	}
-	f.log.Info("ban lifted at pop", "pop", pop)
+	delete(l.bansSent, id)
+	f.log.Info("ban lifted at pop", "pop", l.name)
 }
 
 // sweepPop forwards every active ban on one PoP's IDs.
@@ -272,8 +248,6 @@ func (f *banForwarder) checkRevoked(ctx context.Context, name string, event bool
 	}
 	f.mu.Lock()
 	delete(f.known, name)
-	delete(f.sent, name)
-	delete(f.sentGen, name)
 	f.mu.Unlock()
 	f.log.Info("pop reservations released", "pop", name, "deleted", !found)
 }

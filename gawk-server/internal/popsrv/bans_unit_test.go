@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -113,11 +115,10 @@ func TestBanForwarderWithoutTheLink(t *testing.T) {
 	_ = set.Upsert(idBan("K7XQ2M", nil))
 	f.forward("lan", "K7XQ2M", nil)
 	f.sweepPop("lan")
-	f.mu.Lock()
-	n := len(f.sent["lan"])
-	f.mu.Unlock()
-	if n != 0 {
-		t.Fatalf("%d bans remembered as sent without a link", n)
+	// Nothing was remembered as sent: the link, once it is here, gets it.
+	_, c, _ := h.up(t, poplink.Hello{})
+	if b := nextBan(t, c); b.ID != "K7XQ2M" {
+		t.Fatalf("ban on the new link %+v, want K7XQ2M", b)
 	}
 	// No reservation store: a revoke releases nothing and does not panic.
 	f.checkRevoked(context.Background(), "missing", true)
@@ -236,6 +237,58 @@ func TestABanIsResentOnANewLinkToTheSamePod(t *testing.T) {
 	_, c2, _ := h.up(t, poplink.Hello{})
 	if b := nextBan(t, c2); b.ID != "K7XQ2M" {
 		t.Fatalf("second link's ban %+v", b)
+	}
+}
+
+// A ban that is lifted and set again while a sweep runs must reach the PoP
+// in that order. The sweep used to decide on a lift, and write it, in two
+// steps: a new ban forwarded in between was overtaken by the lift, so the
+// PoP dropped a ban this pod had on record as delivered, for as long as the
+// link lasted.
+func TestALiftNeverOvertakesANewerBan(t *testing.T) {
+	const id = "K7XQ2M"
+	set := moderation.NewSet()
+	h := newUnitHome(t, func(o *Options) { o.Bans, o.BanSweep = set, time.Hour })
+	f := h.m.bans
+	_, c, _ := h.up(t, poplink.Hello{})
+	f.learn("lan", id)
+
+	// last is what the PoP holds: the newest record it read for the ID.
+	var last atomic.Pointer[poplink.Ban]
+	go func() {
+		for {
+			rec, err := poplink.Read(c)
+			if err != nil {
+				return
+			}
+			if b, ok := rec.(*poplink.Ban); ok {
+				last.Store(b)
+			}
+		}
+	}()
+	banned := func() bool { b := last.Load(); return b != nil && b.Until == nil }
+
+	rec := idBan(id, nil)
+	for round := range 3000 {
+		_ = set.Upsert(rec)
+		f.sweepPop("lan")
+		_ = set.Remove(rec.Target)
+		var wg sync.WaitGroup
+		wg.Go(func() { f.sweepPop("lan") })
+		wg.Go(func() {
+			_ = set.Upsert(rec)
+			f.forward("lan", id, &rec)
+		})
+		wg.Wait()
+		// The next sweep repairs whatever this pod knows it still owes.
+		f.sweepPop("lan")
+		deadline := time.Now().Add(5 * time.Second)
+		for !banned() {
+			if time.Now().After(deadline) {
+				t.Fatalf("round %d: the ID is banned and the sweep has run, but the PoP's last record is %+v", round, last.Load())
+			}
+			time.Sleep(50 * time.Microsecond)
+		}
 	}
 }
 
