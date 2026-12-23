@@ -171,7 +171,7 @@ func TestEveryHomeProxyPassesTheHomesCloseCode(t *testing.T) {
 			t.Errorf("%s ended with %v, want the home's %d", tc.path, err, wire.CloseCodeRoomEnded)
 		}
 	}
-	proxied := 0
+	seen := map[string]int{}
 	for line := range strings.Lines(logs.String()) {
 		var rec map[string]any
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
@@ -181,12 +181,17 @@ func TestEveryHomeProxyPassesTheHomesCloseCode(t *testing.T) {
 		if !strings.HasSuffix(route, "-proxy") {
 			continue
 		}
-		proxied++
+		seen[route]++
 		if _, addr := rec["remote"]; addr && route != "room-proxy" {
 			t.Errorf("a %s line carries the client's address: %s", route, line)
 		}
 	}
-	if proxied == 0 {
-		t.Error("no line from a proxied session was captured")
+	for _, route := range []string{"room-proxy", "voice-proxy", "room-peek-proxy", "room-knock-proxy"} {
+		if seen[route] == 0 {
+			t.Errorf("no %s line was captured", route)
+		}
+	}
+	if strings.Contains(logs.String(), "Mikko") {
+		t.Error("a log line carries the knocker's name")
 	}
 }

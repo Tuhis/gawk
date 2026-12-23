@@ -245,7 +245,6 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		ro.Broadcasts = srv.RoomBroadcasts()
 		ro.Obfuscate = r.ObfuscateID
 		ro.OnEvent = busHook
-		ro.PodName = env.PodName
 		ro.Log = log
 		if cfg.VoiceConfigured() {
 			ro.OnVoiceChanged = srv.VoiceChanged

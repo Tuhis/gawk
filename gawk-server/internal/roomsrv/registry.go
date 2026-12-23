@@ -155,10 +155,7 @@ type Options struct {
 	// Obfuscate keys rooms in /statusz and metrics (docs/44 D16). Nil means
 	// the raw code is used — tests only; main always passes the hub's HMAC.
 	Obfuscate func(string) string
-	// PodName names this pod. Nothing in the registry reads it; the cluster
-	// store has its own (roomcluster.Options.PodName).
-	PodName string
-	Log     *slog.Logger
+	Log       *slog.Logger
 	// Now and AfterFunc are test seams; zero values mean wall clock.
 	Now       func() time.Time
 	AfterFunc func(time.Duration, func()) *time.Timer
@@ -251,9 +248,6 @@ type Registry struct {
 	// knockOutcomes and removals are R97's counters (the metrics' totals).
 	knockOutcomes KnockOutcomes
 	removals      uint64
-	// shareNonces are the share tickets consumed, until their expiry
-	// (companion.go, docs/100 D19).
-	shareNonces map[[wire.CameraNonceSize]byte]time.Time
 }
 
 // slotsLocked is the map rm's attachments are recorded in: walls for a
@@ -357,11 +351,9 @@ type room struct {
 	// since: voice-live is not live, so AdminRooms leaves it out.
 	voiceOnly bool
 
-	// cameras is the room's own setting (docs/93 D25); cam is non-nil
-	// exactly while the room has cameras, which also needs -room-cameras
-	// (camera.go).
-	cameras bool
-	cam     *cameraRoom
+	// cam is non-nil exactly while the room has cameras: its own setting
+	// (docs/93 D25) and -room-cameras both say so (camera.go).
+	cam *cameraRoom
 
 	// peekers are the sessions looking at the room without being in it
 	// (peek.go). Nothing that counts, lists or keeps a room alive reads it.
@@ -446,7 +438,6 @@ func NewRegistry(opts Options) *Registry {
 		cameraByID:  make(map[string]cameraOwner),
 		peekAddrs:   make(map[netip.Addr]int),
 		knockAddrs:  make(map[netip.Addr]int),
-		shareNonces: make(map[[wire.CameraNonceSize]byte]time.Time),
 	}
 }
 
@@ -604,21 +595,49 @@ func (r *Registry) UpsertStatic(def StaticRoom) error {
 		code: norm, display: display, name: def.DisplayName, kind: rooms.KindStatic,
 		attachSecret: def.AttachSecret, maxBroadcasts: def.MaxBroadcasts,
 		maxParticipants: def.MaxParticipants, pop: def.Pop,
-		createdAt: r.opts.Now(), nextPID: 1, participants: make(map[uint16]*Participant),
+		createdAt: r.opts.Now(),
 	}
-	r.seedAskLocked(rm, def.Ask)
-	voiceChanged, _ = r.applyMumbleLocked(rm, mumble)
-	r.applyCamerasLocked(rm, def.Cameras)
+	voiceChanged = r.homeLocked(rm, roomSeed{ask: def.Ask, mumble: mumble, cameras: def.Cameras, attachments: states})
 	rm.voiceOnly = def.VoiceOnly && rm.voice != nil
-	r.rooms[norm] = rm
-	delete(r.moved, norm) // here again: no longer "moved" (Rehome)
-	for i := range states {
-		if _, taken := r.slotsLocked(rm)[states[i].id]; taken {
-			continue
-		}
-		r.attachLocked(rm, states[i].id, states[i].label, states[i].state, 0)
-	}
 	return nil
+}
+
+// roomSeed is what a room this pod starts homing has from the start: from
+// its definition, from its mint or from the CR of its last home.
+type roomSeed struct {
+	ask     AskState
+	mumble  *rooms.MumbleIntegration // validated (validMumble)
+	cameras bool
+	// attachments are the broadcasts already in it, asked about before the
+	// lock was taken (prefetchStates). One that is in another room by now is
+	// left out.
+	attachments []prefetched
+	// announce publishes the room's own bus event ahead of its streams'.
+	announce func()
+}
+
+// homeLocked makes rm one of this pod's rooms: the one way in for a static
+// room, a minted one and an adopted one. Its identity and limits are set by
+// the caller. An empty dynamic room starts its grace, so a mint or an
+// adoption nobody follows up on still ends. It reports whether the room is
+// voice-live: the caller owes notifyVoiceChanged once the lock is free.
+func (r *Registry) homeLocked(rm *room, seed roomSeed) (voiceChanged bool) {
+	rm.nextPID, rm.participants = 1, make(map[uint16]*Participant)
+	r.rooms[rm.code] = rm
+	delete(r.moved, rm.code) // here again: no longer "moved" (Rehome)
+	r.seedAskLocked(rm, seed.ask)
+	voiceChanged, _ = r.applyMumbleLocked(rm, seed.mumble)
+	r.applyCamerasLocked(rm, seed.cameras)
+	if seed.announce != nil {
+		seed.announce()
+	}
+	for _, a := range seed.attachments {
+		if _, taken := r.slotsLocked(rm)[a.id]; !taken {
+			r.attachLocked(rm, a.id, a.label, a.state, 0)
+		}
+	}
+	r.startEmptyGraceLocked(rm)
+	return voiceChanged
 }
 
 // prefetchStates asks the hub about each CR attachment BEFORE the registry
@@ -697,22 +716,18 @@ type Grants struct {
 	VouchedBy func(broadcastID string) bool
 }
 
-// CheckJoin is the pre-upgrade gate for CONNECT /room/{code}: it resolves
-// the code, verifies the optional creator token and attach secret, and
-// checks the participant limit. It returns the grants the session will
-// carry. ErrNotFound → 404, ErrForbidden → 403, ErrFull → 429.
+// CheckJoinWith is the pre-upgrade gate for CONNECT /room/{code}: it
+// resolves the code, verifies what the join presents and checks the
+// participant limit. It returns the grants the session will carry.
+// ErrNotFound → 404, ErrForbidden → 403, ErrFull → 429.
 //
 // A wrong attach secret is refused even though a viewer needs none: a
 // broadcaster that typed the key wrong must learn it now, not after its
 // first attach command (docs/44 §4.2, §4.9 "wrong attach secret" state).
-func (r *Registry) CheckJoin(code, creatorToken string, attachSecret string, haveAttachSecret bool) (Grants, error) {
-	return r.CheckJoinWith(code, JoinCreds{CreatorToken: creatorToken, AttachSecret: attachSecret, HaveAttach: haveAttachSecret})
-}
-
-// CheckJoinWith is CheckJoin with every credential a join may present
-// (R97): in a room that asks, the Ask to join gate follows the creator
-// token and attach secret checks (docs/100 §5.5), and a desktop companion's
-// share ticket or key is checked in place of a participant's (D20).
+//
+// In a room that asks, the Ask to join gate follows the creator token and
+// attach secret checks (R97, docs/100 §5.5), and a desktop companion's share
+// ticket or key is checked in place of a participant's (D20).
 func (r *Registry) CheckJoinWith(code string, c JoinCreds) (Grants, error) {
 	creatorToken, attachSecret, haveAttachSecret := c.CreatorToken, c.AttachSecret, c.HaveAttach
 	norm, err := rooms.NormalizeCode(code)
@@ -891,7 +906,7 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 			// The other room's code stays out of the error text (D16).
 			return nil, fmt.Errorf("%w: broadcast is in another room", ErrAlreadyAttached)
 		},
-		populate: func(rm *room) { r.attachLocked(rm, id, req.Label, state, 0) },
+		attachments: []prefetched{{id: id, label: req.Label, state: state}},
 	})
 	if err != nil {
 		return MintResult{}, err
@@ -934,9 +949,9 @@ type mintPlan struct {
 	// result answers the mint with an existing room; an error refuses it. It
 	// runs before the -max-rooms check.
 	admit func() (*MintResult, error)
-	// populate runs under r.mu on the inserted room, after voice and
-	// cameras are applied and before the empty grace is armed. Optional.
-	populate func(rm *room)
+	// attachments are in the room from the start: the broadcast it is minted
+	// from.
+	attachments []prefetched
 }
 
 // mintDynamic is the part of minting every dynamic room shares: a free
@@ -995,7 +1010,6 @@ func (r *Registry) mintDynamic(ctx context.Context, plan mintPlan) (MintResult, 
 		rm := &room{
 			code: norm, display: raw, kind: rooms.KindDynamic,
 			creatorFP: rooms.Fingerprint(token), createdAt: now, minter: plan.minter, source: plan.source,
-			nextPID: 1, participants: make(map[uint16]*Participant),
 		}
 		cr := &rooms.Room{Spec: rooms.RoomSpec{Kind: rooms.KindDynamic, Cameras: plan.cameras, AskToJoin: ask}}
 		var mumble *rooms.MumbleIntegration
@@ -1032,15 +1046,9 @@ func (r *Registry) mintDynamic(ctx context.Context, plan mintPlan) (MintResult, 
 			}
 			continue
 		}
-		r.rooms[norm] = rm
-		delete(r.moved, norm) // here again: no longer "moved" (Rehome)
-		r.seedAskLocked(rm, AskState{AskToJoin: ask})
-		voiceChanged, _ := r.applyMumbleLocked(rm, mumble)
-		r.applyCamerasLocked(rm, plan.cameras)
-		if plan.populate != nil {
-			plan.populate(rm)
-		}
-		r.startEmptyGraceLocked(rm)
+		voiceChanged := r.homeLocked(rm, roomSeed{
+			ask: AskState{AskToJoin: ask}, mumble: mumble, cameras: plan.cameras, attachments: plan.attachments,
+		})
 		rm.openedPublished = true
 		r.busRoomOpenedLocked(rm)
 		r.mu.Unlock()
@@ -1122,7 +1130,7 @@ func (p *Participant) Nickname() string {
 }
 
 // Join adds a control session to a room after the transport has upgraded
-// it and read its RoomHello. grants come from CheckJoin (or from Mint for
+// it and read its RoomHello. grants come from CheckJoinWith (or from Mint for
 // the minting session, with creatorToken set so the first RoomState
 // carries it). It re-checks the participant limit under lock — the
 // pre-upgrade check and this one bracket a race window exactly as
@@ -2055,7 +2063,7 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	// neither the roster nor the nonces, so nothing carries over.
 	cameraFx := r.closeCamerasLocked(rm)
 	peekCloses := r.endPeeksLocked(rm)
-	peekCloses = append(peekCloses, r.endKnocksLocked(rm)...)
+	r.endKnocksLocked(rm)
 	peekCloses = append(peekCloses, r.endCompanionsLocked(rm)...)
 	r.mu.Unlock()
 	runVoiceCloses(voiceCloses)
@@ -2250,16 +2258,22 @@ func (r *Registry) notifyAttachments(rm *room) {
 		r.mu.Unlock()
 		return
 	}
-	list := make([]rooms.Attachment, 0, len(rm.attachments))
-	for _, a := range rm.attachments {
-		list = append(list, rooms.Attachment{BroadcastID: a.id, Label: a.label, AttachedAt: metaTime(a.attachedAt)})
-	}
+	list := rm.attachmentList()
 	r.mu.Unlock()
 	r.store.AttachmentsChanged(rm.code, list)
 }
 
-// Attachments returns the current attachments of a room (cluster adoption
-// and tests).
+// attachmentList is the room's attachments as the store keeps them. Under
+// Registry.mu.
+func (rm *room) attachmentList() []rooms.Attachment {
+	list := make([]rooms.Attachment, 0, len(rm.attachments))
+	for _, a := range rm.attachments {
+		list = append(list, rooms.Attachment{BroadcastID: a.id, Label: a.label, AttachedAt: metaTime(a.attachedAt)})
+	}
+	return list
+}
+
+// Attachments returns the current attachments of a room.
 func (r *Registry) Attachments(code string) []rooms.Attachment {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
@@ -2271,11 +2285,7 @@ func (r *Registry) Attachments(code string) []rooms.Attachment {
 	if !ok {
 		return nil
 	}
-	list := make([]rooms.Attachment, 0, len(rm.attachments))
-	for _, a := range rm.attachments {
-		list = append(list, rooms.Attachment{BroadcastID: a.id, Label: a.label, AttachedAt: metaTime(a.attachedAt)})
-	}
-	return list
+	return rm.attachmentList()
 }
 
 // AdoptDynamic recreates a dynamic room from its CR on this pod (cluster
@@ -2303,7 +2313,6 @@ func (r *Registry) AdoptDynamic(cr *rooms.Room) bool {
 	rm := &room{
 		code: norm, display: rooms.DisplayCode(cr), kind: rooms.KindDynamic,
 		creatorFP: cr.Status.CreatorTokenFingerprint, createdAt: r.opts.Now(),
-		nextPID: 1, participants: make(map[uint16]*Participant),
 	}
 	// This room is not being born here; the participants that dial this pod
 	// within the window are rejoining, and their bus events say so
@@ -2313,15 +2322,6 @@ func (r *Registry) AdoptDynamic(cr *rooms.Room) bool {
 	if cr.Status.CreatedAt != nil {
 		rm.createdAt = cr.Status.CreatedAt.Time
 	}
-	// A room minted with voice keeps it across a re-home: the CR carries
-	// the mapping and -voice-max-rooms was paid at mint.
-	voiceChanged, _ = r.applyMumbleLocked(rm, mumble)
-	// So does its camera setting (docs/93 D25). The cameras themselves do
-	// not: the roster and the nonces stayed with the old home.
-	r.seedAskLocked(rm, AskStateFromCR(cr))
-	r.applyCamerasLocked(rm, camerasWanted(cr))
-	r.rooms[norm] = rm
-	delete(r.moved, norm) // here again: no longer "moved" (Rehome)
 	// The room arrived here from somewhere else. Say so BEFORE the streams
 	// that came with it: room.home_changed, then a room.attached per stream,
 	// then the rejoining participants — the order is how a consumer tells a
@@ -2333,14 +2333,14 @@ func (r *Registry) AdoptDynamic(cr *rooms.Room) bool {
 	if cr.Status.Lease != nil {
 		previousPod = cr.Status.Lease.Holder
 	}
-	r.busHomeChangedLocked(rm, previousPod)
-	for i := range states {
-		if _, taken := r.slotsLocked(rm)[states[i].id]; taken {
-			continue
-		}
-		r.attachLocked(rm, states[i].id, states[i].label, states[i].state, 0)
-	}
-	r.startEmptyGraceLocked(rm)
+	// A room minted with voice keeps it across a re-home: the CR carries the
+	// mapping and -voice-max-rooms was paid at mint. So does its camera
+	// setting (docs/93 D25). The cameras themselves do not: the roster and
+	// the nonces stayed with the old home.
+	voiceChanged = r.homeLocked(rm, roomSeed{
+		ask: AskStateFromCR(cr), mumble: mumble, cameras: camerasWanted(cr), attachments: states,
+		announce: func() { r.busHomeChangedLocked(rm, previousPod) },
+	})
 	return true
 }
 

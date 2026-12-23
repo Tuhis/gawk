@@ -658,6 +658,11 @@ func TestCameraPublisherGrace(t *testing.T) {
 	if e := nextEv(t, c, wire.RoomEventCameraRosterUpdated); len(e.Cameras) != 0 {
 		t.Fatalf("roster after the grace = %+v", e.Cameras)
 	}
+	// The hook runs once the registry's lock is free, just after the roster.
+	deadline := time.Now().Add(5 * time.Second)
+	for len(f.hooks.endedIDs()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
 	if ids := f.hooks.endedIDs(); len(ids) != 2 || ids[1] != "GHJKMN" {
 		t.Fatalf("ended %v", ids)
 	}

@@ -212,7 +212,6 @@ func (c *cameraRoom) slots() int {
 // place a client learns either. Losing them ends every camera, forgets every
 // publish ticket and revokes every view ticket (§5.2 step 0).
 func (r *Registry) applyCamerasLocked(rm *room, want bool) cameraEffects {
-	rm.cameras = want
 	on := r.opts.Cameras.Enabled && want
 	switch {
 	case rm.cam == nil && on:

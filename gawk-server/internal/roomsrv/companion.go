@@ -245,8 +245,10 @@ func (r *Registry) checkCompanion(norm string, c JoinCreds) (Grants, error) {
 		if err != nil || t.Code != norm || !epochOK || t.Epoch != epoch {
 			return Grants{}, fmt.Errorf("%w: share ticket", ErrForbidden)
 		}
+		// Single use: the handoff goes with the first join on it, and nothing
+		// puts a nonce back.
 		h, pending := rm.handoffs[t.Nonce]
-		if _, used := r.shareNonces[t.Nonce]; used || !pending || h.owner != t.Participant {
+		if !pending || h.owner != t.Participant {
 			return Grants{}, fmt.Errorf("%w: share ticket used", ErrForbidden)
 		}
 		owner := rm.participants[t.Participant]
@@ -254,12 +256,6 @@ func (r *Registry) checkCompanion(norm string, c JoinCreds) (Grants, error) {
 			return Grants{}, fmt.Errorf("%w: the ticket's owner has left", ErrForbidden)
 		}
 		delete(rm.handoffs, t.Nonce)
-		for n, exp := range r.shareNonces {
-			if !now.Before(exp) {
-				delete(r.shareNonces, n)
-			}
-		}
-		r.shareNonces[t.Nonce] = t.Expiry
 		var cn companionNonce
 		copy(cn[:], t.Nonce[:])
 		return Grants{AttachOK: owner.grants.AttachOK, Companion: &companionBind{nonce: cn, owner: t.Participant, fresh: true}}, nil
