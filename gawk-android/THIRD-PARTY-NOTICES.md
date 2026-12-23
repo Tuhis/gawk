@@ -181,7 +181,7 @@ script for what counts as a dependency here and why.
 | `aws-lc-sys` | 0.48.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | Copyright (c) 2014-2024 Google Inc<br>Copyright (c) 2025-2026 Google Inc<br>Copyright (c) 1998-2011 The OpenSSL Project. All rights reserved<br>Copyright (c) 1995-1998 Eric Young (eay@cryptsoft.com). All rights reserved<br>Copyright (c) The mlkem-native project authors<br>Copyright (c) The mldsa-native project authors<br>Copyright (c) 2015-2020 the fiat-crypto authors<br>Copyright (C) 2017 - 2025, Stephan Mueller <smueller@chronox.de><br>Copyright 2008 Google Inc<br>Copyright (c) The Go Authors. All rights reserved |
 | `base64` | 0.23.1 | `MIT OR Apache-2.0` | Copyright (c) 2025 Alice Maz, Marshall Pierce |
 | `bitflags` | 2.13.2 | `MIT OR Apache-2.0` | Copyright (c) 2014 The Rust Project Developers |
-| `block-buffer` | 0.12.2 | `MIT OR Apache-2.0` | Copyright (c) 2018-2025 The RustCrypto Project Developers |
+| `block-buffer` | 0.12.3 | `MIT OR Apache-2.0` | Copyright (c) 2018-2025 The RustCrypto Project Developers |
 | `bytes` | 1.12.2 | `MIT` | Copyright (c) 2018 Carl Lerche |
 | `camino` | 1.2.6 | `MIT OR Apache-2.0` | Copyright (c) The camino Contributors |
 | `cargo-platform` | 0.3.3 | `MIT OR Apache-2.0` | — |
@@ -228,7 +228,7 @@ script for what counts as a dependency here and why.
 | `jni-sys` | 0.4.1 | `MIT OR Apache-2.0` | Copyright (c) 2015 The rust-jni-sys Developers |
 | `jni-sys` | 0.3.1 | `MIT OR Apache-2.0` | Copyright (c) 2015 The rust-jni-sys Developers |
 | `lazy_static` | 1.5.1 | `MIT OR Apache-2.0` | Copyright 2016 lazy-static.rs Developers |
-| `libc` | 0.2.191 | `MIT OR Apache-2.0` | Copyright (c) The Rust Project Developers |
+| `libc` | 0.2.192 | `MIT OR Apache-2.0` | Copyright (c) The Rust Project Developers |
 | `libopus` | 1.6.1 | `BSD-3-Clause` | Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, |
 | `linux-raw-sys` | 0.12.1 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | — |
 | `litemap` | 0.8.3 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
@@ -265,7 +265,7 @@ script for what counts as a dependency here and why.
 | `org.jetbrains:annotations` | 23.0.0 | `Apache-2.0` | — |
 | `org.jspecify:jspecify` | 1.0.0 | `Apache-2.0` | — |
 | `org.rustls:rustls-platform-verifier` | 0.2.0 | `MIT OR Apache-2.0` | — |
-| `pem` | 4.0.0 | `MIT` | Copyright (c) 2016 Jonathan Creekmore |
+| `pem` | 4.0.1 | `MIT` | Copyright (c) 2016 Jonathan Creekmore |
 | `percent-encoding` | 2.3.2 | `MIT OR Apache-2.0` | Copyright (c) 2013-2025 The rust-url developers |
 | `pin-project-lite` | 0.2.19 | `Apache-2.0 OR MIT` | — |
 | `potential_utf` | 0.1.6 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
@@ -281,9 +281,9 @@ script for what counts as a dependency here and why.
 | `regex-automata` | 0.4.19 | `MIT OR Apache-2.0` | Copyright (c) 2014 The Rust Project Developers |
 | `regex-syntax` | 0.8.12 | `MIT OR Apache-2.0` | Copyright (c) 2014 The Rust Project Developers |
 | `ring` | 0.17.14 | `Apache-2.0 AND ISC` | Copyright (c) 2009 The Go Authors. All rights reserved<br>Copyright 2015 The Chromium Authors. All rights reserved<br>Copyright 2015-2025 Brian Smith |
-| `rustc-hash` | 2.1.4 | `Apache-2.0 OR MIT` | — |
+| `rustc-hash` | 2.1.5 | `Apache-2.0 OR MIT` | — |
 | `rusticata-macros` | 4.1.0 | `MIT/Apache-2.0` | Copyright (c) 2017 Pierre Chifflier |
-| `rustix` | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | — |
+| `rustix` | 1.1.7 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | — |
 | `rustls` | 0.23.49 | `Apache-2.0 OR ISC OR MIT` | Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com><br>Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com> |
 | `rustls-native-certs` | 0.8.5 | `Apache-2.0 OR ISC OR MIT` | Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com><br>Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com> |
 | `rustls-pki-types` | 1.16.0 | `MIT OR Apache-2.0` | Copyright 2023 Dirkjan Ochtman<br>Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl> |
@@ -299,7 +299,7 @@ script for what counts as a dependency here and why.
 | `simd_cesu8` | 1.2.1 | `Apache-2.0 OR MIT` | — |
 | `simdutf8` | 0.1.5 | `MIT OR Apache-2.0` | — |
 | `slab` | 0.4.12 | `MIT` | Copyright (c) 2019 Carl Lerche |
-| `smallvec` | 1.16.6 | `MIT OR Apache-2.0` | Copyright (c) 2018 The Servo Project Developers |
+| `smallvec` | 1.16.7 | `MIT OR Apache-2.0` | Copyright (c) 2018 The Servo Project Developers |
 | `socket2` | 0.6.7 | `MIT OR Apache-2.0` | Copyright (c) 2014 Alex Crichton |
 | `stable_deref_trait` | 1.2.1 | `MIT OR Apache-2.0` | Copyright (c) 2017 Robert Grosse |
 | `static_assertions` | 1.1.0 | `MIT OR Apache-2.0` | Copyright (c) 2017 Nikolai Vazquez |
@@ -310,8 +310,8 @@ script for what counts as a dependency here and why.
 | `time-core` | 0.1.9 | `MIT OR Apache-2.0` | Copyright (c) Jacob Pratt et al |
 | `tinystr` | 0.8.5 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
 | `tinyvec` | 1.13.3 | `Zlib OR Apache-2.0 OR MIT` | Copyright (c) 2019 Daniel "Lokathor" Gee |
-| `tokio` | 1.54.2 | `MIT` | Copyright (c) Tokio Contributors |
-| `tracing` | 0.1.44 | `MIT` | Copyright (c) 2019 Tokio Contributors |
+| `tokio` | 1.55.0 | `MIT` | Copyright (c) Tokio Contributors |
+| `tracing` | 0.1.45 | `MIT` | Copyright (c) 2019 Tokio Contributors |
 | `tracing-core` | 0.1.37 | `MIT` | Copyright (c) 2019 Tokio Contributors |
 | `typenum` | 1.20.1 | `MIT OR Apache-2.0` | Copyright 2014 Paho Lurie-Gregg<br>Copyright (c) 2014 Paho Lurie-Gregg |
 | `uniffi` | 0.33.0 | `MPL-2.0` | — |
