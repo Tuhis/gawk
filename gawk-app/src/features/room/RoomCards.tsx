@@ -33,8 +33,8 @@ import type { ObsStatus } from './useRoomShareActions';
 
 // One card in the middle of the stage, clear of the panel. `idle`: a quiet
 // stage's card (nobody streaming, invite people), which steps aside for a
-// phone's bottom sheet (room.module.css); a card that ends the room or
-// offers the way out never does.
+// phone's bottom sheet (room.module.css). Every other card is never idle
+// and stays above the sheet.
 function RoomCard({
   sideOpen,
   title,

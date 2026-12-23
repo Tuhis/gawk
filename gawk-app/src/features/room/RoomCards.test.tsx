@@ -2,7 +2,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { RoomCards, type RoomCardsProps } from './RoomCards';
-import { EMPTY_ROOM_CARD, INVITE_CARD } from './roomCopy';
+import { REMOVED_TITLE } from './lobby/lobbyCopy';
+import {
+  ATTACH_GATED_CARD,
+  EMPTY_ROOM_CARD,
+  HIDDEN_CARD,
+  INVITE_CARD,
+  NONE_CHOSEN_CARD,
+  OWN_REMOVED_CARD,
+} from './roomCopy';
 
 // Which centre cards may step aside for a phone's bottom sheet
 // (room.module.css, roomCenterCard.test.ts). Only the idle cards of a quiet
@@ -83,16 +91,19 @@ describe('centre cards under a phone sheet', () => {
   // The rest stay too: the gated card's button is the only way to the
   // secret prompt, and Hidden / None chosen point back to the footer's What
   // to show, which the sheet covers on a phone.
-  it.each([
-    ['removed', { status: 'ended', joined: false, removed: true }],
-    ['own-removed', { ownRemoved: true }],
-    ['hidden', { visibility: 'none' }],
-    ['none chosen', { visibility: 'some', attachmentCount: 1 }],
-    ['gated', { gatedOut: true, ownId: 'ABC234' }],
-  ] as [string, Partial<RoomCardsProps>][])('never marks the %s card', (_, over) => {
+  // Typed, not cast, so a renamed prop fails the excess-property check.
+  const stays: [string, string, Partial<RoomCardsProps>][] = [
+    ['removed', REMOVED_TITLE, { status: 'ended', joined: false, removed: true }],
+    ['own-removed', OWN_REMOVED_CARD.title, { ownRemoved: true }],
+    ['hidden', HIDDEN_CARD.title, { visibility: 'none' }],
+    ['none chosen', NONE_CHOSEN_CARD.title, { visibility: 'some', attachmentCount: 1 }],
+    ['gated', ATTACH_GATED_CARD.title, { gatedOut: true, ownId: 'ABC234' }],
+  ];
+  it.each(stays)('never marks the %s card', (_, title, over) => {
     const { container } = render(<RoomCards {...base(over)} />);
     const centres = container.querySelectorAll('[data-panel]');
     expect(centres).toHaveLength(1);
+    expect(centres[0]).toBe(centreOf(title));
     expect(centres[0].getAttribute('data-idle')).toBeNull();
   });
 });

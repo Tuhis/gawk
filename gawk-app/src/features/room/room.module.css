@@ -1470,8 +1470,7 @@
      and a card need, so a quiet stage's card (nobody streaming, invite
      people) ran under both. It steps aside while the sheet is open and
      returns when it closes; the room link stays in the header's code
-     pill. A card that ends the room or offers the way out
-     (Retry, Leave) is never idle and stays. */
+     pill. Every other card is never idle and stays above the sheet. */
   .center[data-panel='true'][data-idle='true'] {
     display: none;
   }
