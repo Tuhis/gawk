@@ -1757,8 +1757,8 @@ operator-facing setup is [`docs/self-hosting.md`](self-hosting.md) §14.
   `transport/connection.ts` `webTransportInit` pins every hash, from a
   comma-separated `certHashHex` and/or `certHashes`; `probe.ts` finds
   `RelayIdentity` by its type byte, not by stream order.
-- R74's own code, as built: `cmd/gawk-relay` (`run` builds the PoP link, the named
-  tier and the console, `pop.go` and `console.go`),
+- R74's own code, as built: `cmd/gawk-relay` (`run` builds the
+  PoP link, the named tier and the console, `pop.go` and `console.go`),
   `internal/serve` (the shared relay body), `internal/relayconsole`,
   `internal/relaystate`, `internal/lanaddr`, `internal/tlsutil/rolling.go`,
   `internal/poplink`, `internal/popclient` (the PoP side),
