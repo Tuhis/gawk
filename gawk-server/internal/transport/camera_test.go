@@ -76,8 +76,10 @@ func startCamRelay(t *testing.T, ctx context.Context, cfgMutate func(*config.Con
 	var reg *roomsrv.Registry
 	r := hub.NewRegistry(discardLog, hub.Options{
 		MaxSubscribers: cfg.MaxSubscribers, BroadcastGrace: cfg.BroadcastGrace, MaxBroadcasts: cfg.MaxBroadcasts,
-		OnPublisherClosed:  func(id string) { reg.PublisherClosed(id) },
-		OnBroadcastExpired: func(id string) { reg.BroadcastExpired(id) },
+		Hooks: hub.Hooks{
+			OnPublisherClosed:  func(id string) { reg.PublisherClosed(id) },
+			OnBroadcastExpired: func(id string) { reg.BroadcastExpired(id) },
+		},
 	})
 	srv := New(cfg, r, func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }, discardLog,
 		metrics.NewServerMetrics(prometheus.NewRegistry()))

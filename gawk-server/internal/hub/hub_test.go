@@ -1981,15 +1981,17 @@ func TestEndBroadcastAndClusterHooks(t *testing.T) {
 	var expiredIDs []string
 	var mu sync.Mutex
 	r := NewRegistry(discardLog, Options{
-		OnPublisherClosed: func(id string) {
-			mu.Lock()
-			closedIDs = append(closedIDs, id)
-			mu.Unlock()
-		},
-		OnBroadcastExpired: func(id string) {
-			mu.Lock()
-			expiredIDs = append(expiredIDs, id)
-			mu.Unlock()
+		Hooks: Hooks{
+			OnPublisherClosed: func(id string) {
+				mu.Lock()
+				closedIDs = append(closedIDs, id)
+				mu.Unlock()
+			},
+			OnBroadcastExpired: func(id string) {
+				mu.Lock()
+				expiredIDs = append(expiredIDs, id)
+				mu.Unlock()
+			},
 		},
 	})
 

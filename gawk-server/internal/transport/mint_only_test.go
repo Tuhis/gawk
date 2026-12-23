@@ -103,7 +103,9 @@ func startBusServer(t *testing.T, ctx context.Context, cfg config.Config) busSer
 		MaxSubscribers: cfg.MaxSubscribers,
 		BroadcastGrace: cfg.BroadcastGrace,
 		MaxBroadcasts:  cfg.MaxBroadcasts,
-		OnEvent:        bus.hook,
+		Hooks: hub.Hooks{
+			OnEvent: bus.hook,
+		},
 	})
 	sm := metrics.NewServerMetrics(prometheus.NewRegistry())
 	srv := New(cfg, reg, func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }, discardLog, sm)

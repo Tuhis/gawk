@@ -337,14 +337,16 @@ func (f *HomeFleet) startPod(t testing.TB, parent context.Context, name string, 
 		MaxSubscribers: cfg.MaxSubscribers,
 		MaxBroadcasts:  cfg.MaxBroadcasts,
 		BroadcastGrace: cfg.BroadcastGrace,
-		OnPublisherClosed: func(id string) {
-			leaseOp(func(ctx context.Context) error { return coord.EnterGrace(ctx, id) })
-		},
-		OnBroadcastExpired: func(id string) {
-			leaseOp(func(ctx context.Context) error { return coord.Delete(ctx, id) })
-		},
-		OnPublisherStalled: func(id string, stalled bool) {
-			leaseOp(func(ctx context.Context) error { return coord.SetStalled(ctx, id, stalled) })
+		Hooks: hub.Hooks{
+			OnPublisherClosed: func(id string) {
+				leaseOp(func(ctx context.Context) error { return coord.EnterGrace(ctx, id) })
+			},
+			OnBroadcastExpired: func(id string) {
+				leaseOp(func(ctx context.Context) error { return coord.Delete(ctx, id) })
+			},
+			OnPublisherStalled: func(id string, stalled bool) {
+				leaseOp(func(ctx context.Context) error { return coord.SetStalled(ctx, id, stalled) })
+			},
 		},
 	})
 	sm := metrics.NewServerMetrics(prometheus.NewRegistry())

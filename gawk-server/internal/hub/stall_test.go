@@ -235,7 +235,7 @@ func testStallSweepReportsTransitionsOnce(t *testing.T) {
 	var mu sync.Mutex
 	var calls []bool
 	r := stallRegistry(20*time.Millisecond, time.Hour, func(o *Options) {
-		o.OnPublisherStalled = func(_ string, stalled bool) {
+		o.Hooks.OnPublisherStalled = func(_ string, stalled bool) {
 			mu.Lock()
 			calls = append(calls, stalled)
 			mu.Unlock()
@@ -317,7 +317,7 @@ func TestStallSweepSparesABroadcastThatCameBack(t *testing.T) {
 			var p *Publisher
 			r = stallRegistry(20*time.Millisecond, 40*time.Millisecond, func(o *Options) {
 				o.PublisherStallEnds = true
-				o.OnPublisherStalled = func(id string, stalled bool) {
+				o.Hooks.OnPublisherStalled = func(id string, stalled bool) {
 					time.Sleep(10 * time.Millisecond) // the Lease update
 					comeBack(r, id, p)
 				}

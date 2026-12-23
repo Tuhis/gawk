@@ -108,26 +108,26 @@ func checkMapped(t *testing.T, name string, opts any, notMapped map[string]strin
 }
 
 func TestRegistryOptionsMapEveryField(t *testing.T) {
-	const run = "wiring: Run installs it, not the config"
+	const run = "wiring: bound by hubHooks, not the config (TestHubHooksBindEveryHook)"
 	const fixed = "no knob by design: the hub's default is the product's"
 	checkMapped(t, "hub.Options", registryOptions(filledConfig(t)), map[string]string{
-		"QueueDepth":         fixed,
-		"StripeLegLease":     fixed,
-		"StripeDrainLinger":  fixed,
-		"UndeliverableAfter": fixed,
-		"DVRProgressTimeout": fixed,
-		"OnPublisherClosed":  run,
-		"OnBroadcastExpired": run,
-		"OnPublisherStalled": run,
-		"OnOriginEnded":      run,
-		"OnEvent":            run,
-		"IDReserved":         run,
-		"PopOf":              run,
+		"QueueDepth":               fixed,
+		"StripeLegLease":           fixed,
+		"StripeDrainLinger":        fixed,
+		"UndeliverableAfter":       fixed,
+		"DVRProgressTimeout":       fixed,
+		"Hooks.OnPublisherClosed":  run,
+		"Hooks.OnBroadcastExpired": run,
+		"Hooks.OnPublisherStalled": run,
+		"Hooks.OnOriginEnded":      run,
+		"Hooks.OnEvent":            run,
+		"Hooks.IDReserved":         run,
+		"Hooks.PopOf":              run,
 	})
 }
 
 func TestRoomOptionsMapEveryField(t *testing.T) {
-	const run = "wiring: Run installs it, not the config"
+	const run = "wiring: bound by hubHooks, not the config (TestHubHooksBindEveryHook)"
 	const fixed = "no knob by design: the registry's default is the product's"
 	checkMapped(t, "roomsrv.Options", roomOptions(filledConfig(t)), map[string]string{
 		"Broadcasts":      run,

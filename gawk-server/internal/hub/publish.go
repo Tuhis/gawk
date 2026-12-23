@@ -55,7 +55,7 @@ func (r *Registry) StartPublish(id string) (string, *Publisher, error) {
 }
 
 // drawIDLocked draws a fresh broadcast ID that names no hub this process
-// knows (live, graced or edge) and no reserved code (Options.IDReserved: a
+// knows (live, graced or edge) and no reserved code (Hooks.IDReserved: a
 // live room, an R74 PoP reservation). Caller holds r.mu.
 func (r *Registry) drawIDLocked() (string, error) {
 	for range 10 {

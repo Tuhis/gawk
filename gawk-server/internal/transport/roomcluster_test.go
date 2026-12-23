@@ -340,20 +340,22 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	r := hub.NewRegistry(discardLog, hub.Options{
 		MaxSubscribers: cfg.MaxSubscribers, BroadcastGrace: cfg.BroadcastGrace, StatsKey: cfg.StatsKey,
 		PublisherStallTimeout: f.publisherStall,
-		// Errors are dropped as main only logs them (and the hooks can fire
-		// during teardown, after the test has ended).
-		OnPublisherClosed: func(id string) {
-			_ = coord.EnterGrace(context.Background(), id)
-			reg.PublisherClosed(id)
+		Hooks: hub.Hooks{
+			// Errors are dropped as main only logs them (and the hooks can fire
+			// during teardown, after the test has ended).
+			OnPublisherClosed: func(id string) {
+				_ = coord.EnterGrace(context.Background(), id)
+				reg.PublisherClosed(id)
+			},
+			OnBroadcastExpired: func(id string) {
+				_ = coord.Delete(context.Background(), id)
+				reg.BroadcastExpired(id)
+			},
+			OnPublisherStalled: func(id string, stalled bool) {
+				_ = coord.SetStalled(context.Background(), id, stalled)
+			},
+			IDReserved: func(id string) bool { return reg.Has(id) },
 		},
-		OnBroadcastExpired: func(id string) {
-			_ = coord.Delete(context.Background(), id)
-			reg.BroadcastExpired(id)
-		},
-		OnPublisherStalled: func(id string, stalled bool) {
-			_ = coord.SetStalled(context.Background(), id, stalled)
-		},
-		IDReserved: func(id string) bool { return reg.Has(id) },
 	})
 	coord, err = cluster.New(cluster.Options{
 		Client: f.cs, Namespace: "gawk", PodName: podName, AdvertiseAddr: cfg.Addr,
