@@ -184,6 +184,36 @@ func installRoomCAS(client *dynamicfake.FakeDynamicClient) {
 		obj.SetResourceVersion(strconv.Itoa(n + 1))
 		return false, nil, nil
 	})
+	// A patch is a write like any other: without the bump a renewal that read
+	// the CR just before it would still pass the check above and write the
+	// old spec back.
+	client.PrependReactor("patch", "rooms", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		cur, err := client.Tracker().Get(rooms.GroupVersionResource, action.GetNamespace(), action.(k8stesting.PatchAction).GetName())
+		if err != nil {
+			return false, nil, nil // the tracker answers it
+		}
+		obj := cur.(*unstructured.Unstructured).DeepCopy()
+		n, _ := strconv.Atoi(obj.GetResourceVersion())
+		obj.SetResourceVersion(strconv.Itoa(n + 1))
+		return false, nil, client.Tracker().Update(rooms.GroupVersionResource, obj, action.GetNamespace())
+	})
+}
+
+// A renewal that read a room before an operator's patch must not undo it.
+func TestRoomFleetRoomsRejectAWriteFromBeforeAPatch(t *testing.T) {
+	ctx := context.Background()
+	f := newRoomFleet(t, staticCameraRoomObject(t, "faces", false))
+	res := f.client.Resource(rooms.GroupVersionResource).Namespace("gawk")
+	read, err := res.Get(ctx, "faces", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.setRoomCameras(t, ctx, "faces", true)
+	if _, err := res.UpdateStatus(ctx, read, metav1.UpdateOptions{}); !apierrors.IsConflict(err) {
+		t.Fatalf("a write from before the patch = %v, want a conflict", err)
+	}
 }
 
 // The fleet's broadcast leases reject a stale write, as the API server
