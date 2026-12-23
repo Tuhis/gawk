@@ -1466,6 +1466,15 @@
     bottom: 55vh;
   }
 
+  /* The sheet leaves the stage less height than the header, the call bar
+     and a card need, so a quiet stage's card (nobody streaming, invite
+     people) ran under both. It steps aside while the sheet is open and
+     returns when it closes; the room link stays in the header's code
+     pill. Every other card is never idle and stays above the sheet. */
+  .center[data-panel='true'][data-idle='true'] {
+    display: none;
+  }
+
   .panel {
     top: auto;
     left: 0;
