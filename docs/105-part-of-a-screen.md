@@ -108,10 +108,14 @@ constraints stay.
 
 **The first frame after an edit** (D5). The editor closes first, and the
 first frame captured after it has gone from the page is the one sent, as a
-keyframe. A frame from before could show the editor, with the whole screen
+keyframe. Arrival time doesn't show that: the capture loop stamps frames as
+they arrive, and one captured before the close can arrive after it. So
+frames are skipped until a margin after the page has painted without the
+editor. PA0 measures the margin and sets it above the longest
+capture-to-arrival delay seen. A frame from before could show the editor, with the whole screen
 in its preview, when gawk's page is inside the area. On a still screen no
 such frame may come, so while an area is set the pipeline keeps the newest
-captured frame, uncropped. If nothing arrives within 250 ms, the kept frame
+captured frame, uncropped. If nothing arrives within 250 ms after the margin, the kept frame
 is sent: closing the editor would have changed the screen if the editor had
 been on it. The kept frame skips the fps gate, which would reject a frame it
 has already accepted, and is stamped with the current time: viewers use
@@ -133,8 +137,10 @@ clone of the track; the page keeps the original for the preview.
 **Flow.** **Start a stream** is unchanged. A **Part of a screen** choice
 beside it opens the same browser picker inside the same click, then the
 editor over the live picture of the pick, then **Go live**. The connection
-is dialled on the click as now, and the pipeline is given the picked stream
-only on **Go live**. **Cancel** stops the tracks and ends the unused
+is dialled on the click as now. The pipeline gets the picked stream at the
+pick and starts held (D4), so it already has a kept frame on **Go live**.
+Until then it sends no sound either: this first hold is before anything has
+been shared, unlike D5's. **Cancel** stops the tracks and ends the unused
 broadcast. In a room, the Share arrow's menu has the same choice. Picking a
 window or a tab after asking for part of a screen is let through where the
 browser doesn't say what was picked: the area still applies, under D4's
@@ -219,24 +225,35 @@ arrange the windows and come back. Phones don't offer the choice.
   could still arrive after it (§5.2).
 - **A pick from the system's menu-bar control** can arrive while live and
   is applied at once today (`Pipeline::repick`, docs/64 D12). While an area
-  is set, a pick from anywhere stops the capture and opens the editor on the
-  new display. With **Part of a screen** on, the picker is limited to
+  is set, a pick from that control stops the capture and opens the editor on
+  the new display. Picking in gawk with **Part of a screen** off still
+  shares a whole display or a window, which is the broadcaster's choice
+  (D4). With **Part of a screen** on, the picker is limited to
   `SingleDisplay`.
 - `ScreenCaptureKit` scales every frame to the size asked for, so a display
   change can't be seen in the frames. The rectangle is in points, so after a
   change the same numbers cover another part of the screen. The hold is
   therefore set in the system's display-reconfiguration callback, which also
   fires before the change (`kCGDisplayBeginConfigurationFlag`), and is
-  checked in the frame callback, never on the shell's 250 ms tick. Then
-  D4's check runs on the new display size: the same aspect restarts the
-  capture with a new `sourceRect`, anything else asks for a new area. PA0
-  measures whether a frame can slip through first.
+  checked in the frame callback, never on the shell's 250 ms tick. The
+  callback only holds. That hold is separate from the editor's and from a
+  pause: the capture starts again only when none of the three is on, so a
+  display change never puts the editor on air or ends a pause.
+- **D4's check and the `sourceRect` are computed before every start** from
+  the display as it is then: Go live, Resume, after an edit and after a
+  display change. The same aspect starts with the new rectangle, anything
+  else stays held and asks for a new area. PA0 measures whether a frame can
+  slip through between a change and the callback.
 - **Sound shares the picture's `SCStream`**, so stopping that stream would
   silence the broadcast for the whole edit. When the editor opens over a
   live broadcast, the running stream keeps its sound and loses its picture
   output, and stays as the sound's stream. Pictures from then on come from a
-  second stream, which is the one that stops and starts. Both use a display
-  filter, whose sound is the whole system's either way. PA0 checks two
+  second stream, which is the one that stops and starts. **Share this area**
+  points the sound's stream at the committed display's filter, so going from
+  a window to an area also goes from that app's sound to the screen's
+  (D10). If either stream's display goes away, the picture is held and the
+  sound restarts on a remaining display. Today a stream's error ends the
+  broadcast; with an area set, a lost display must not. PA0 checks two
   streams side by side and that removing the picture output leaves the sound
   intact.
 - The system picker returns an opaque filter. To draw on the right display
@@ -312,11 +329,11 @@ arrange the windows and come back. Phones don't offer the choice.
 | Chunk | What | Acceptance |
 |---|---|---|
 | **PA0** | Measurements, before code | A table in this document: zero-copy crop through **hardware** H.264 in Chrome on Windows and macOS, and in Safari and Firefox (or canvas there); the cost of the canvas path at 1440p60; the delivered width for a >3840 source with the caps lifted, by `applyConstraints` and by the request; `sourceRect` from a stream's start; on macOS two streams side by side, the sound surviving the loss of the picture output, and whether a frame slips through a display change; the Linux readback cost and the Plasma region pick; on each desktop, whether a freshly started capture delivers a picture on a still screen, how soon, and free of the editor; holding one captured frame in Chrome. Every "no" has its fallback chosen here |
-| **PA1** | Web pipeline: the area in the preprocessor, held state, caps lifted, ladder on the area's size, the worker message | Unit tests, written first: pixel rectangles are even and inside the source for every rounding case, and the same area has the same pixel size at every position; no frame reaches the encoder before an area, during a hold, or after an aspect change; a frame captured before the editor closed is never sent when a later one arrives; Cancel after an aspect change stays held; Share this area and Cancel with no further source frame each encode one keyframe, at a 30 fps setting too, stamped with the current time; dragging in the editor encodes nothing; with an area the capture constraint is not the quality setting's; 2560×1440 of 5120×1440 under 1080p configures 1920×1080; a same-size move doesn't recreate the encoder and a resize does; with no area the frame object passes through unchanged |
-| **PA2** | Web UI: the choice, the editor, Change area, the cropped preview and room tile, last area, the diagnostics boolean | Component tests: Go live is impossible without an area; before going live Cancel stops every track and ends the broadcast, while live it resumes; the own room tile reports the area's shape; the editor works by keyboard; the last area needs a click; the report has the boolean, no position, and no size field beyond the encoded one. Browser e2e: a source with one colour inside the area and another outside, and a viewer that never decodes the outside colour, across start, move and resize, and once with gawk's page inside the area and the outside colour in the editor's preview |
-| **PA3** | Desktop core: `area.rs`, the shell's source value, the Sharing row, the in-window editor | Host tests for the geometry with PA1's cases, hold from the editor opening to Share this area or Cancel, an edit while paused starting nothing, Cancel staying held when the old area is no longer valid, a pick with Part of a screen on commits and restarts nothing until Share this area, Back and Cancel leaving the source alone, Pause and Resume keeping the area, crash recovery not applying it; Slint layout tests at the window's smallest size |
+| **PA1** | Web pipeline: the area in the preprocessor, held state, caps lifted, ladder on the area's size, the worker message | Unit tests, written first: pixel rectangles are even and inside the source for every rounding case, and the same area has the same pixel size at every position; no frame reaches the encoder before an area, during a hold, or after an aspect change; a frame captured before the editor closed and delivered after it, within the margin, is not sent; the first Go live with no further source frame sends one keyframe, and no picture or sound is sent before it; Cancel after an aspect change stays held; Share this area and Cancel with no further source frame each encode one keyframe, at a 30 fps setting too, stamped with the current time; dragging in the editor encodes nothing; with an area the capture constraint is not the quality setting's; 2560×1440 of 5120×1440 under 1080p configures 1920×1080; a same-size move doesn't recreate the encoder and a resize does; with no area the frame object passes through unchanged |
+| **PA2** | Web UI: the choice, the editor, Change area, the cropped preview and room tile, last area, the diagnostics boolean | Component tests: Go live is impossible without an area; before going live Cancel stops every track and ends the broadcast, while live it resumes; the preview and the own room tile show only the area outside an edit, and the tile reports its shape; the editor works by keyboard; the last area needs a click; the report has the boolean, no position, and no size field beyond the encoded one. Browser e2e: a source with one colour inside the area and another outside, and a viewer that never decodes the outside colour, across start, move and resize, and once with gawk's page inside the area and the outside colour in the editor's preview |
+| **PA3** | Desktop core: `area.rs`, the shell's source value, the Sharing row, the in-window editor | Host tests for the geometry with PA1's cases, hold from the editor opening to Share this area or Cancel, an edit while paused starting nothing, Cancel staying held when the old area is no longer valid, a pick with Part of a screen on commits and restarts nothing until Share this area, Back and Cancel leaving the source alone, Pause and Resume keeping the area, crash recovery not applying it; with no area, the source value, the encode size and the start path are today's on all three platforms; Slint layout tests at the window's smallest size |
 | **PA4** | Windows: the source rectangle, thumbnails, the on-desktop editor, the frame | WARP test: a colour-coded texture converts to only the inside colour, for the NV12 and the thumbnail pass, including the edge pixels. Manual: two monitors at different scales, an ultrawide, a borderless game, move and resize while live (same code, no picker), a move on a still screen (viewers see the new area at once, and so does one who joins after it), no picture with the editor in it, Cancel resuming the old area, the Ready and Live pictures show only the area, a display unplugged while live (holds), a resolution change of the same and of another aspect |
-| **PA5** | macOS: `sourceRect`, display changes, the editor, the frame | Host tests for points against pixels at scale 1 and 2, for the display match, for a menu-bar pick with an area set (nothing is applied, the editor opens), and for the rectangle after a display change (recomputed on the same aspect, held on another, and no frame passed between the callback and the restart); manual: PA4's list, Retina and external displays, and the sound uninterrupted by an edit and a move |
+| **PA5** | macOS: `sourceRect`, display changes, the editor, the frame | Host tests for points against pixels at scale 1 and 2, for the display match, for a menu-bar pick with an area set (nothing is applied, the editor opens), and for the rectangle after a display change (recomputed on the same aspect, held on another, and no frame passed between the callback and the restart), a display change while the editor is open and while paused (nothing starts), a changed display before Go live and before Resume (checked first), and the sound stream's filter after window-to-area; manual: PA4's list, Retina and external displays, the sound uninterrupted by an edit and a move, and unplugging the shared display and one shared earlier (the picture holds or carries on, the broadcast doesn't end, the sound returns) |
 | **PA6** | Linux: the crop per encoder path as PA0 decided | Pipeline-plan tests for each candidate with and without an area; the plan without one is exactly today's; a converter that doesn't report crop support is never given a crop to do. A pipeline test per cropping path runs a colour-coded source and finds only the inside colour in the output, including when the source changes size mid-stream: system memory in CI, VA-API and NVIDIA on a machine with the hardware, with the result recorded here. Tests with the scripted launcher: a changed size recomputes the margins before the pinned start, and a failed check or a lost source holds without ending the broadcast. Host test: a 1920×1080 area of a 3840×2160 screen at 150 % is sent as 1920×1080. Manual on GNOME and KDE, on NVIDIA and on AMD or Intel: move and resize while live (same code, no picker, the sound uninterrupted by a move), a move on a still screen, a display unplugged while live (holds), a resolution change of the same and of another aspect, Cancel after a new pick keeping the old source, and the Ready and Live pictures show only the area |
 | **PA7** | Owner's pass and docs | On the reference deployment: an ultrawide shared to a phone and into a room; README, download page and desktop READMEs name the feature; new gotchas in `docs/gotchas.md` |
 
