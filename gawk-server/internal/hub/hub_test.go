@@ -502,7 +502,7 @@ func TestVerbatimForwarding(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -545,7 +545,7 @@ func TestSubscribeFull(t *testing.T) {
 	r := NewRegistry(discardLog, Options{MaxSubscribers: 2})
 	id, _, _ := r.StartPublish("")
 
-	s1, err := r.Subscribe(id, &fakeSender{})
+	s1, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("first Subscribe: %v", err)
 	}
@@ -553,7 +553,7 @@ func TestSubscribeFull(t *testing.T) {
 		t.Errorf("CheckSubscribe should not fail: %v", err)
 	}
 
-	_, err = r.Subscribe(id, &fakeSender{})
+	_, err = r.Subscribe(id, &fakeSender{}, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("second Subscribe: %v", err)
 	}
@@ -561,11 +561,11 @@ func TestSubscribeFull(t *testing.T) {
 		t.Errorf("CheckSubscribe error = %v, want ErrFull", err)
 	}
 
-	if _, err := r.Subscribe(id, &fakeSender{}); !errors.Is(err, ErrFull) {
+	if _, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{}); !errors.Is(err, ErrFull) {
 		t.Fatalf("third Subscribe error = %v, want ErrFull", err)
 	}
 	s1.Close()
-	if _, err := r.Subscribe(id, &fakeSender{}); err != nil {
+	if _, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe after a slot freed: %v", err)
 	}
 }
@@ -579,7 +579,7 @@ func TestLateJoinerPrimedWithStreamKeyframe(t *testing.T) {
 	ingestKeyframe(t, p, kf)
 
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -604,7 +604,7 @@ func TestPrimingSurvivesPublisherClose(t *testing.T) {
 	p.Close()
 
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -645,7 +645,7 @@ func TestNewKeyframeSupersedesStale(t *testing.T) {
 	id, p, _ := r.StartPublish("")
 
 	f := &fakeSender{kfBlock: make(chan struct{})}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -671,7 +671,7 @@ func TestNewKeyframeSupersedesStale(t *testing.T) {
 	waitKeyframes(t, f, 1)
 	s.Close()
 
-	if got := s.KeyframesDropped(); got < 1 {
+	if got := s.keyframeDrops().Total(); got < 1 {
 		t.Errorf("keyframesDropped = %d, want >= 1 (superseded first)", got)
 	}
 	kfs := f.receivedKeyframes()
@@ -702,7 +702,7 @@ func TestPublisherRestartResetsKeyframeCache(t *testing.T) {
 		t.Fatalf("caches after publisher close = %+v, want config + keyframe 41", st)
 	}
 	away := &fakeSender{}
-	sa, _ := r.Subscribe(id, away)
+	sa, _ := r.Subscribe(id, away, SubscribeSpec{})
 	waitKeyframes(t, away, 1)
 	sa.Close()
 	if kfs := away.receivedKeyframes(); len(kfs) != 1 || !bytes.Equal(kfs[0], oldKf) {
@@ -722,7 +722,7 @@ func TestPublisherRestartResetsKeyframeCache(t *testing.T) {
 	ingestKeyframe(t, p2, newKf)
 
 	late := &fakeSender{}
-	sl, _ := r.Subscribe(id, late)
+	sl, _ := r.Subscribe(id, late, SubscribeSpec{})
 	waitKeyframes(t, late, 1)
 	sl.Close()
 	if kfs := late.receivedKeyframes(); len(kfs) != 1 || !bytes.Equal(kfs[0], newKf) {
@@ -740,8 +740,8 @@ func TestSlowKeyframeStreamDropsHealthyPeerUnaffected(t *testing.T) {
 
 	healthy := &fakeSender{}
 	blocked := &fakeSender{kfBlock: make(chan struct{})}
-	sh, _ := r.Subscribe(id, healthy)
-	sb, _ := r.Subscribe(id, blocked)
+	sh, _ := r.Subscribe(id, healthy, SubscribeSpec{})
+	sb, _ := r.Subscribe(id, blocked, SubscribeSpec{})
 
 	for i := range n {
 		// Ingest returns promptly regardless of the blocked subscriber — the
@@ -757,7 +757,7 @@ func TestSlowKeyframeStreamDropsHealthyPeerUnaffected(t *testing.T) {
 
 	close(blocked.kfBlock)
 	sb.Close()
-	if got := sb.KeyframesDropped(); got == 0 {
+	if got := sb.keyframeDrops().Total(); got == 0 {
 		t.Error("blocked subscriber recorded no keyframe drops")
 	}
 	if st := r.Stats().Totals.KeyframeStreamsDropped; st == 0 {
@@ -778,9 +778,9 @@ func TestUnreachableSubscriberEvictedAfterConsecutiveOpenFailures(t *testing.T) 
 
 	healthy := &fakeSender{}
 	zombie := &fakeSender{kfOpenErr: errors.New("too many open streams")}
-	sh, _ := r.Subscribe(id, healthy)
+	sh, _ := r.Subscribe(id, healthy, SubscribeSpec{})
 	defer sh.Close()
-	if _, err := r.Subscribe(id, zombie); err != nil {
+	if _, err := r.Subscribe(id, zombie, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe(zombie): %v", err)
 	}
 
@@ -815,7 +815,7 @@ func TestOpenFailureStreakResetsOnSuccess(t *testing.T) {
 	id, p, _ := r.StartPublish("")
 
 	flaky := &fakeSender{kfOpenErr: errors.New("transient")}
-	if _, err := r.Subscribe(id, flaky); err != nil {
+	if _, err := r.Subscribe(id, flaky, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -857,9 +857,9 @@ func TestStalledSubscriberEvictedAfterConsecutiveSlowKeyframes(t *testing.T) {
 	healthy := &fakeSender{}
 	// Opens succeed, writes fail: the stalled-stream shape, not the zombie one.
 	stalled := &fakeSender{kfWriteErr: errors.New("write deadline exceeded")}
-	sh, _ := r.Subscribe(id, healthy)
+	sh, _ := r.Subscribe(id, healthy, SubscribeSpec{})
 	defer sh.Close()
-	if _, err := r.Subscribe(id, stalled); err != nil {
+	if _, err := r.Subscribe(id, stalled, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe(stalled): %v", err)
 	}
 
@@ -911,7 +911,7 @@ func TestSlowStreakResetsOnDeliveredKeyframe(t *testing.T) {
 	id, p, _ := r.StartPublish("")
 
 	flaky := &fakeSender{kfWriteErr: errors.New("transient stall")}
-	if _, err := r.Subscribe(id, flaky); err != nil {
+	if _, err := r.Subscribe(id, flaky, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -944,7 +944,7 @@ func TestBadDatagramsDroppedAndCounted(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
 	id, p, _ := r.StartPublish("")
 	f := &fakeSender{}
-	s, _ := r.Subscribe(id, f)
+	s, _ := r.Subscribe(id, f, SubscribeSpec{})
 
 	bad := [][]byte{
 		nil,
@@ -977,8 +977,8 @@ func testSlowSubscriberDropsHealthyPeerUnaffected(t *testing.T) {
 
 	healthy := &fakeSender{}
 	blocked := &fakeSender{block: make(chan struct{})}
-	sh, _ := r.Subscribe(id, healthy)
-	sb, _ := r.Subscribe(id, blocked)
+	sh, _ := r.Subscribe(id, healthy, SubscribeSpec{})
+	sb, _ := r.Subscribe(id, blocked, SubscribeSpec{})
 
 	var sent [][]byte
 	for i := range n {
@@ -1014,14 +1014,14 @@ func TestSixteenthSubscriberRejectedAtDefaultCap(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
 	id, _, _ := r.StartPublish("")
 	for i := range 15 {
-		if _, err := r.Subscribe(id, &fakeSender{}); err != nil {
+		if _, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{}); err != nil {
 			t.Fatalf("Subscribe %d: %v", i+1, err)
 		}
 	}
 	if err := r.CheckSubscribe(id); !errors.Is(err, ErrFull) {
 		t.Error("CheckSubscribe did not return ErrFull")
 	}
-	if _, err := r.Subscribe(id, &fakeSender{}); !errors.Is(err, ErrFull) {
+	if _, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{}); !errors.Is(err, ErrFull) {
 		t.Fatalf("16th Subscribe error = %v, want ErrFull", err)
 	}
 }
@@ -1047,12 +1047,12 @@ func testFifteenSubscribersOneBlocked(t *testing.T) {
 	healthySubs := make([]*Subscriber, healthyCount)
 	for i := range healthy {
 		healthy[i] = &fakeSender{}
-		if healthySubs[i], err = r.Subscribe(id, healthy[i]); err != nil {
+		if healthySubs[i], err = r.Subscribe(id, healthy[i], SubscribeSpec{}); err != nil {
 			t.Fatalf("Subscribe healthy %d: %v", i, err)
 		}
 	}
 	blocked := &fakeSender{block: make(chan struct{})}
-	blockedSub, err := r.Subscribe(id, blocked)
+	blockedSub, err := r.Subscribe(id, blocked, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe blocked: %v", err)
 	}
@@ -1110,7 +1110,7 @@ func TestSubscriberCloseIdempotentAndConcurrent(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
 	id, _, _ := r.StartPublish("")
 	f := &fakeSender{}
-	s, _ := r.Subscribe(id, f)
+	s, _ := r.Subscribe(id, f, SubscribeSpec{})
 
 	var wg sync.WaitGroup
 	for range 4 {
@@ -1133,7 +1133,7 @@ func TestSendErrorsDoNotStopDrain(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
 	id, p, _ := r.StartPublish("")
 	f := &fakeSender{err: errors.New("session gone")}
-	s, _ := r.Subscribe(id, f)
+	s, _ := r.Subscribe(id, f, SubscribeSpec{})
 
 	for i := range 3 {
 		p.HandleDatagram(chunkDgram(t, false, uint32(i), 0, 1, "x"))
@@ -1175,7 +1175,7 @@ func TestConcurrentPublishSubscribeChurn(t *testing.T) {
 	for range 3 {
 		churn.Go(func() {
 			for range 50 {
-				s, err := r.Subscribe(id, &fakeSender{})
+				s, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{})
 				if err != nil {
 					continue
 				}
@@ -1209,11 +1209,11 @@ func TestBroadcastIsolation(t *testing.T) {
 	f1 := &fakeSender{}
 	f2 := &fakeSender{}
 
-	s1, err := r.Subscribe(id1, f1)
+	s1, err := r.Subscribe(id1, f1, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe 1: %v", err)
 	}
-	s2, err := r.Subscribe(id2, f2)
+	s2, err := r.Subscribe(id2, f2, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe 2: %v", err)
 	}
@@ -1252,7 +1252,7 @@ func testGraceLifecycle(t *testing.T) {
 	}
 
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -1297,7 +1297,7 @@ func testGraceReclaim(t *testing.T) {
 	}
 
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -1369,7 +1369,7 @@ func testTakeOverSupersedesActivePublisher(t *testing.T) {
 	ingestKeyframe(t, p1, keyframeMsg(t, 7, "avc1.42E02A", "kf"))
 
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -1486,7 +1486,7 @@ func TestGraceExpiryStaleGenerationIsNoOp(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -1584,19 +1584,19 @@ func TestMaxTotalSubscribersLimit(t *testing.T) {
 	id1, _, _ := r.StartPublish("")
 	id2, _, _ := r.StartPublish("")
 
-	s1, err := r.Subscribe(id1, &fakeSender{})
+	s1, err := r.Subscribe(id1, &fakeSender{}, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe 1: %v", err)
 	}
 	defer s1.Close()
 
-	s2, err := r.Subscribe(id1, &fakeSender{})
+	s2, err := r.Subscribe(id1, &fakeSender{}, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe 2: %v", err)
 	}
 	defer s2.Close()
 
-	s3, err := r.Subscribe(id2, &fakeSender{})
+	s3, err := r.Subscribe(id2, &fakeSender{}, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe 3: %v", err)
 	}
@@ -1606,7 +1606,7 @@ func TestMaxTotalSubscribersLimit(t *testing.T) {
 	if err := r.CheckSubscribe(id2); !errors.Is(err, ErrTotalSubscribers) {
 		t.Fatalf("CheckSubscribe 4 error = %v, want ErrTotalSubscribers", err)
 	}
-	if _, err := r.Subscribe(id2, &fakeSender{}); !errors.Is(err, ErrTotalSubscribers) {
+	if _, err := r.Subscribe(id2, &fakeSender{}, SubscribeSpec{}); !errors.Is(err, ErrTotalSubscribers) {
 		t.Fatalf("Subscribe 4 error = %v, want ErrTotalSubscribers", err)
 	}
 }
@@ -1621,7 +1621,7 @@ func TestOversizedDatagramDroppedAndCounted(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -1658,7 +1658,7 @@ func testBandwidthDropsSurviveSubscriberClose(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{block: make(chan struct{})}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -1708,7 +1708,7 @@ func testBandwidthDropsSurviveHubGC(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{block: make(chan struct{})}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -1753,15 +1753,15 @@ func testSecondCloseWaitsForTheFold(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	primaryConn := &fakeSender{}
-	primary, err := r.SubscribeParity(id, primaryConn, 0, testOwner)
+	primary, err := r.subscribeParity(id, primaryConn, 0, testOwner)
 	if err != nil {
-		t.Fatalf("SubscribeParity(primary): %v", err)
+		t.Fatalf("subscribeParity(primary): %v", err)
 	}
 	legConn := &fakeSender{block: make(chan struct{})}
 	releaseLeg := sync.OnceFunc(func() { close(legConn.block) })
 	t.Cleanup(releaseLeg) // a failed check must not strand the parked drain
-	if _, err := r.SubscribeStripeLeg(id, legConn, StripeLeg{N: 1, Member: 0, Owner: testOwner}, 0); err != nil {
-		t.Fatalf("SubscribeStripeLeg: %v", err)
+	if _, err := r.subscribeStripeLeg(id, legConn, StripeLeg{N: 1, Member: 0, Owner: testOwner}, 0); err != nil {
+		t.Fatalf("subscribeStripeLeg: %v", err)
 	}
 
 	d := chunkDgram(t, false, 1, 0, 1, "payload")
@@ -1857,7 +1857,7 @@ func testClockMappingRelayedCachedAndPrimed(t *testing.T) {
 	}
 
 	s1 := &fakeSender{}
-	sub1, err := r.Subscribe(id, s1)
+	sub1, err := r.Subscribe(id, s1, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s1: %v", err)
 	}
@@ -1870,7 +1870,7 @@ func testClockMappingRelayedCachedAndPrimed(t *testing.T) {
 	// Late joiner: primed with the cached mapping without the broadcaster
 	// re-sending anything.
 	s2 := &fakeSender{}
-	sub2, err := r.Subscribe(id, s2)
+	sub2, err := r.Subscribe(id, s2, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s2: %v", err)
 	}
@@ -1881,7 +1881,7 @@ func testClockMappingRelayedCachedAndPrimed(t *testing.T) {
 	mapping2 := wire.AppendClockMapping(nil, -42)
 	p.HandleDatagram(mapping2)
 	s3 := &fakeSender{}
-	sub3, err := r.Subscribe(id, s3)
+	sub3, err := r.Subscribe(id, s3, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s3: %v", err)
 	}
@@ -1894,7 +1894,7 @@ func testClockMappingRelayedCachedAndPrimed(t *testing.T) {
 		t.Fatalf("StartPublish reclaim: %v", err)
 	}
 	s4 := &fakeSender{}
-	sub4, err := r.Subscribe(id, s4)
+	sub4, err := r.Subscribe(id, s4, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe s4: %v", err)
 	}
@@ -1916,7 +1916,7 @@ func testClockMappingMalformedDropped(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	s := &fakeSender{}
-	sub, err := r.Subscribe(id, s)
+	sub, err := r.Subscribe(id, s, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -1998,7 +1998,7 @@ func TestEndBroadcastAndClusterHooks(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -2062,7 +2062,7 @@ func TestExpireEdgeIfViewerless(t *testing.T) {
 	// A viewer that raced the linger window keeps the hub, untouched.
 	epub.Close()
 	f := &fakeSender{}
-	sub, err := r.Subscribe(id, f)
+	sub, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -2139,9 +2139,9 @@ func TestReliableSubscriberCarrierDelivery(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	sub, err := r.SubscribeReliable(id, f, 0)
+	sub, err := r.subscribeReliable(id, f, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 	defer sub.Close()
 
@@ -2242,12 +2242,12 @@ func TestMixedAudienceIndependentDelivery(t *testing.T) {
 	}
 	reliable := &fakeSender{}
 	normal := &fakeSender{}
-	subR, err := r.SubscribeReliable(id, reliable, 0)
+	subR, err := r.subscribeReliable(id, reliable, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 	defer subR.Close()
-	subN, err := r.Subscribe(id, normal)
+	subN, err := r.Subscribe(id, normal, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -2294,9 +2294,9 @@ func TestStalledCarrierCancelledAfterDeadline(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	sub, err := r.SubscribeReliable(id, f, 0)
+	sub, err := r.subscribeReliable(id, f, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 	defer sub.Close()
 
@@ -2355,9 +2355,9 @@ func TestStalledCarrierAbandonedOnItsOwnDeadline(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	sub, err := r.SubscribeReliable(id, f, 0)
+	sub, err := r.subscribeReliable(id, f, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 	defer sub.Close()
 
@@ -2429,8 +2429,8 @@ func TestCarrierOpenFailuresFeedEvictionStreak(t *testing.T) {
 	}
 	openErr := errors.New("stream credit exhausted")
 	f := &fakeSender{kfOpenErr: openErr, carOpenErr: openErr}
-	if _, err := r.SubscribeReliable(id, f, 0); err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+	if _, err := r.subscribeReliable(id, f, 0); err != nil {
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 
 	// One GOP contributes one failure to EACH streak (they are independent
@@ -2492,14 +2492,14 @@ func TestReliableQueueOverflowCountedApartFromDatagramDrops(t *testing.T) {
 
 	reliable := &fakeSender{}
 	reliable.setCarBlock(make(chan struct{})) // the carrier write parks
-	subR, err := r.SubscribeReliable(id, reliable, 0)
+	subR, err := r.subscribeReliable(id, reliable, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 	// The control: a normal viewer, equally stuck, whose drops must stay out of
 	// the carrier bucket.
 	normal := &fakeSender{block: make(chan struct{})}
-	subN, err := r.Subscribe(id, normal)
+	subN, err := r.Subscribe(id, normal, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -2604,9 +2604,9 @@ func TestReliableQueueOverflowPurgesGopAndKeepsKeepalive(t *testing.T) {
 
 	f := &fakeSender{}
 	f.setCarBlock(make(chan struct{})) // every carrier write parks
-	sub, err := r.SubscribeReliable(id, f, 0)
+	sub, err := r.subscribeReliable(id, f, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 
 	// d0 is pulled by the drain, which opens a carrier and parks on the prologue
@@ -2664,9 +2664,9 @@ func TestCarrierBandwidthCapDropsRecords(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	sub, err := r.SubscribeReliable(id, f, 0)
+	sub, err := r.subscribeReliable(id, f, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 	defer sub.Close()
 
@@ -2749,9 +2749,9 @@ func TestDeadCarrierRecordsDoNotDebitEgressCap(t *testing.T) {
 	// Every carrier open fails, so the GOP dies on its first record and the
 	// whole tail behind it is dropped without a stream ever existing.
 	f := &fakeSender{carOpenErr: errors.New("stream credit exhausted")}
-	sub, err := r.SubscribeReliable(id, f, 0)
+	sub, err := r.subscribeReliable(id, f, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 	defer sub.Close()
 
@@ -2807,9 +2807,9 @@ func TestCarrierPrologueChargedOncePerGOP(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	sub, err := r.SubscribeReliable(id, f, 0)
+	sub, err := r.subscribeReliable(id, f, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 	defer sub.Close()
 
@@ -2870,8 +2870,8 @@ func TestCarrierOpenFailuresEvictWhenKeyframeOpensSucceed(t *testing.T) {
 	}
 	// Keyframe opens succeed (kfOpenErr nil); only the carrier cannot open.
 	f := &fakeSender{carOpenErr: errors.New("stream credit exhausted")}
-	if _, err := r.SubscribeReliable(id, f, 0); err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+	if _, err := r.subscribeReliable(id, f, 0); err != nil {
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 
 	for i := 0; i < CarrierOpenFailEvictThreshold; i++ {
@@ -2897,8 +2897,8 @@ func TestCarrierOpenFailureStreakResetsOnSuccess(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{carOpenErr: errors.New("transient")}
-	if _, err := r.SubscribeReliable(id, f, 0); err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+	if _, err := r.subscribeReliable(id, f, 0); err != nil {
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 
 	for i := 0; i < CarrierOpenFailEvictThreshold*2; i++ {
@@ -2939,9 +2939,9 @@ func TestReliableOverflowShedsGopTailUntilRotation(t *testing.T) {
 	}
 	f := &fakeSender{}
 	f.setCarBlock(make(chan struct{})) // the carrier write parks: nothing drains
-	sub, err := r.SubscribeReliable(id, f, 0)
+	sub, err := r.subscribeReliable(id, f, 0)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 
 	for i := range deltas {
@@ -2988,8 +2988,8 @@ func TestAudioSidebandFlowsWhileCarrierWriteIsParked(t *testing.T) {
 	}
 	f := &fakeSender{}
 	f.blockVideoCarriersOnly(make(chan struct{})) // the video drain parks forever
-	if _, err := r.SubscribeReliable(id, f, 0); err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+	if _, err := r.subscribeReliable(id, f, 0); err != nil {
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 
 	// Wedge the video drain first, so audio is provably not just winning a race.

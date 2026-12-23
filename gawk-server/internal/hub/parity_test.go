@@ -69,17 +69,17 @@ func TestParityFanOutIsPerSubscriberPrefix(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f2, f1, f0 := &fakeSender{}, &fakeSender{}, &fakeSender{}
-	s2, err := r.SubscribeParity(id, f2, 2, "")
+	s2, err := r.subscribeParity(id, f2, 2, "")
 	if err != nil {
-		t.Fatalf("SubscribeParity(2): %v", err)
+		t.Fatalf("subscribeParity(2): %v", err)
 	}
-	s1, err := r.SubscribeParity(id, f1, 1, "")
+	s1, err := r.subscribeParity(id, f1, 1, "")
 	if err != nil {
-		t.Fatalf("SubscribeParity(1): %v", err)
+		t.Fatalf("subscribeParity(1): %v", err)
 	}
-	s0, err := r.SubscribeParity(id, f0, 0, "")
+	s0, err := r.subscribeParity(id, f0, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeParity(0): %v", err)
+		t.Fatalf("subscribeParity(0): %v", err)
 	}
 
 	p.HandleDatagram(chunkDgram(t, false, 7, 0, 1, "aa"))
@@ -115,9 +115,9 @@ func TestParityPrefixServesPNotQ(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	s, err := r.SubscribeParity(id, f, 1, "")
+	s, err := r.subscribeParity(id, f, 1, "")
 	if err != nil {
-		t.Fatalf("SubscribeParity: %v", err)
+		t.Fatalf("subscribeParity: %v", err)
 	}
 	// Deliberately send Q first, so passing cannot be an artefact of order.
 	p.HandleDatagram(parityDgram(t, 7, 1))
@@ -146,9 +146,9 @@ func subscribeCarrier(t *testing.T, r *Registry, id string, f *fakeSender, dvr b
 	var s *Subscriber
 	var err error
 	if dvr {
-		s, err = r.SubscribeDVR(id, f, 3000, k, "")
+		s, err = r.subscribeDVR(id, f, 3000, k, "")
 	} else {
-		s, err = r.SubscribeReliable(id, f, k)
+		s, err = r.subscribeReliable(id, f, k)
 	}
 	if err != nil {
 		t.Fatalf("subscribe (dvr=%v, k=%d): %v", dvr, k, err)
@@ -328,9 +328,9 @@ func TestParityForwardedVerbatim(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	s, err := r.SubscribeParity(id, f, 2, "")
+	s, err := r.subscribeParity(id, f, 2, "")
 	if err != nil {
-		t.Fatalf("SubscribeParity: %v", err)
+		t.Fatalf("subscribeParity: %v", err)
 	}
 	want := parityDgram(t, 99, 1)
 	p.HandleDatagram(want)
@@ -358,9 +358,9 @@ func TestParityDoesNotCountAsFrame(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	s, err := r.SubscribeParity(id, f, 2, "")
+	s, err := r.subscribeParity(id, f, 2, "")
 	if err != nil {
-		t.Fatalf("SubscribeParity: %v", err)
+		t.Fatalf("subscribeParity: %v", err)
 	}
 	p.HandleDatagram(chunkDgram(t, false, 7, 0, 1, "aa"))
 	p.HandleDatagram(parityDgram(t, 7, 0))
@@ -391,9 +391,9 @@ func TestParityReachesEdgeSessionsWhole(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	edge := &fakeSender{}
-	s, err := r.SubscribeInternal(id, edge)
+	s, err := r.subscribeInternal(id, edge)
 	if err != nil {
-		t.Fatalf("SubscribeInternal: %v", err)
+		t.Fatalf("subscribeInternal: %v", err)
 	}
 	p.HandleDatagram(chunkDgram(t, false, 7, 0, 1, "aa"))
 	p.HandleDatagram(parityDgram(t, 7, 0))
@@ -423,9 +423,9 @@ func TestParitySurvivesTheCascade(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	upstream := &fakeSender{}
-	edgeSess, err := origin.SubscribeInternal(id, upstream)
+	edgeSess, err := origin.subscribeInternal(id, upstream)
 	if err != nil {
-		t.Fatalf("SubscribeInternal: %v", err)
+		t.Fatalf("subscribeInternal: %v", err)
 	}
 
 	// The edge pod: its own registry, whose publisher is fed by what the
@@ -436,13 +436,13 @@ func TestParitySurvivesTheCascade(t *testing.T) {
 		t.Fatalf("edge EdgePublish: %v", err)
 	}
 	f2, f1 := &fakeSender{}, &fakeSender{}
-	v2, err := edge.SubscribeParity(edgeID, f2, 2, "")
+	v2, err := edge.subscribeParity(edgeID, f2, 2, "")
 	if err != nil {
-		t.Fatalf("edge SubscribeParity(2): %v", err)
+		t.Fatalf("edge subscribeParity(2): %v", err)
 	}
-	v1, err := edge.SubscribeParity(edgeID, f1, 1, "")
+	v1, err := edge.subscribeParity(edgeID, f1, 1, "")
 	if err != nil {
-		t.Fatalf("edge SubscribeParity(1): %v", err)
+		t.Fatalf("edge subscribeParity(1): %v", err)
 	}
 
 	pub.HandleDatagram(chunkDgram(t, false, 7, 0, 1, "aa"))
@@ -477,9 +477,9 @@ func TestParityFleetOffSuppressesEverything(t *testing.T) {
 	if served != 0 {
 		t.Fatalf("served = %d with the fleet off, want 0 (requested %d)", served, req)
 	}
-	s, err := r.SubscribeParity(id, f, served, "")
+	s, err := r.subscribeParity(id, f, served, "")
 	if err != nil {
-		t.Fatalf("SubscribeParity: %v", err)
+		t.Fatalf("subscribeParity: %v", err)
 	}
 	p.HandleDatagram(parityDgram(t, 7, 0))
 	s.Close()
@@ -507,9 +507,9 @@ func TestParityFleetOffIsByteIdenticalInEveryMode(t *testing.T) {
 		// Each mode as the transport negotiates it: no ?parity=, fleet off.
 		_, k := NegotiateParity("", 0)
 		fd, fr, fv := &fakeSender{}, &fakeSender{}, &fakeSender{}
-		sd, err := r.SubscribeParity(id, fd, k, "")
+		sd, err := r.subscribeParity(id, fd, k, "")
 		if err != nil {
-			t.Fatalf("SubscribeParity: %v", err)
+			t.Fatalf("subscribeParity: %v", err)
 		}
 		sr := subscribeCarrier(t, r, id, fr, false, k)
 		sv := subscribeCarrier(t, r, id, fv, true, k)

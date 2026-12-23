@@ -24,16 +24,16 @@ func TestDVRRingIsFreedWithTheLastDVRSubscriber(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	first, err := r.SubscribeDVR(id, &fakeSender{}, 3000, 0, "")
+	first, err := r.subscribeDVR(id, &fakeSender{}, 3000, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
-	second, err := r.SubscribeDVR(id, &fakeSender{}, 3000, 0, "")
+	second, err := r.subscribeDVR(id, &fakeSender{}, 3000, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	// A live-edge viewer keeps the hub populated and must not keep the ring.
-	if _, err := r.Subscribe(id, &fakeSender{}); err != nil {
+	if _, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	ingestKeyframe(t, p, keyframeMsg(t, 1, "vp8", "KEY"))
@@ -63,8 +63,8 @@ func TestDVRRingIsFreedWithTheLastDVRSubscriber(t *testing.T) {
 	// from the cached keyframe like the first one was.
 	p.HandleDatagram(chunkDgram(t, false, 3, 0, 1, "delta2"))
 	f := &fakeSender{}
-	if _, err := r.SubscribeDVR(id, f, 3000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR after the free: %v", err)
+	if _, err := r.subscribeDVR(id, f, 3000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR after the free: %v", err)
 	}
 	waitFor(t, 10*time.Second, func() bool { return len(f.receivedKeyframes()) >= 1 },
 		"a DVR joiner after the free to be primed from the cached keyframe")
@@ -77,8 +77,8 @@ func TestDVRRingIsFreedWithTheLastDVRSubscriber(t *testing.T) {
 // that is not closed yet.
 func TestTerminateBroadcastEmptiesTheRingsCursorsHold(t *testing.T) {
 	lb := newLiveBroadcast(t, Options{DVRAudio: true, BroadcastGrace: time.Hour})
-	if _, err := lb.r.SubscribeDVR(lb.id, &fakeSender{}, 1000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := lb.r.subscribeDVR(lb.id, &fakeSender{}, 1000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	ingestKeyframe(t, lb.pub, keyframeMsg(t, 1, "avc1.42E01F", "keyframe-payload"))
 	lb.pub.HandleDatagram(chunkDgram(t, false, 2, 0, 1, "delta"))
@@ -121,9 +121,9 @@ func TestDVRCloseWaitsForTheControlSideband(t *testing.T) {
 	}
 	block := make(chan struct{})
 	f := &fakeSender{block: block} // the control datagram's send parks
-	sub, err := r.SubscribeDVR(id, f, 3000, 0, "")
+	sub, err := r.subscribeDVR(id, f, 3000, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	mapping := wire.AppendClockMapping(nil, 1234)
 	p.HandleDatagram(mapping)
@@ -173,9 +173,9 @@ func TestDVRCloseCancelsABlockedAudioWrite(t *testing.T) {
 	f := &fakeSender{}
 	block := make(chan struct{})
 	defer close(block)
-	sub, err := r.SubscribeDVR(id, f, 3000, 0, "")
+	sub, err := r.subscribeDVR(id, f, 3000, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	ingestKeyframe(t, p, keyframeMsg(t, 1, "vp8", "KEY"))
 	p.HandleDatagram(chunkDgram(t, false, 2, 0, 1, "d"))
@@ -217,8 +217,8 @@ func testDVRPacedKeyframeIsRetriedWithoutAnAppend(t *testing.T) {
 	big := strings.Repeat("K", 20000)
 	ingestKeyframe(t, p, keyframeMsg(t, 0, "vp8", big))
 	f := &fakeSender{kfBlock: make(chan struct{})}
-	if _, err := r.SubscribeDVR(id, f, 3000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := r.subscribeDVR(id, f, 3000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	const gops = 6
 	for g := 1; g < gops; g++ {
@@ -271,15 +271,15 @@ func TestDVRJoinerAfterAReclaimGetsNoStaleKeyframe(t *testing.T) {
 			stalled := &fakeSender{}
 			block := make(chan struct{})
 			stalled.setCarBlock(block)
-			if _, err := r.SubscribeDVR(id, stalled, 3000, 0, ""); err != nil {
-				t.Fatalf("SubscribeDVR: %v", err)
+			if _, err := r.subscribeDVR(id, stalled, 3000, 0, ""); err != nil {
+				t.Fatalf("subscribeDVR: %v", err)
 			}
 			p.HandleDatagram(chunkDgram(t, false, 101, 0, 1, "old tail"))
 
 			p = endSession(r, id, p)
 			joiner := &fakeSender{}
-			if _, err := r.SubscribeDVR(id, joiner, 3000, 0, ""); err != nil {
-				t.Fatalf("SubscribeDVR: %v", err)
+			if _, err := r.subscribeDVR(id, joiner, 3000, 0, ""); err != nil {
+				t.Fatalf("subscribeDVR: %v", err)
 			}
 			synctest.Wait()
 			if got := len(joiner.receivedKeyframes()); got != 0 {

@@ -166,7 +166,7 @@ func TestCameraAcrossPods(t *testing.T) {
 		bobSessions = append(bobSessions, dial(t, ctx, p.url(sub+"?camera="+view), f.clientTLS))
 	}
 	waitFor(t, 15*time.Second, func() bool {
-		return a.hub.ViewerSubscribers(camID) == 1 && b.hub.ViewerSubscribers(camID) == 1 && c.hub.ViewerSubscribers(camID) == 1
+		return localViewers(a.hub, camID) == 1 && localViewers(b.hub, camID) == 1 && localViewers(c.hub, camID) == 1
 	}, "bob's camera sessions on all three pods")
 	carol, _ := joinCamera(t, ctx, c.url("/room/"+code), f.clientTLS, "carol")
 	carolSess := dial(t, ctx, c.url(sub+"?camera="+viewTicket(t, carol)), f.clientTLS)
@@ -187,7 +187,7 @@ func TestCameraAcrossPods(t *testing.T) {
 	if cr := f.roomCR(t, code); len(cr.Status.CameraDenied) != 1 || cr.Status.CameraDenied[0].Generation != 1 {
 		t.Fatalf("CR deny-list = %+v", cr.Status.CameraDenied)
 	}
-	if c.hub.ViewerSubscribers(camID) != 1 {
+	if localViewers(c.hub, camID) != 1 {
 		t.Fatal("bob's removal closed carol's session too")
 	}
 
@@ -346,7 +346,7 @@ func TestCamerasAcrossAHomeMove(t *testing.T) {
 	}, "dave's denial in the CR")
 	erin, _ := joinCamera(t, ctx, a.url("/room/faces"), f.clientTLS, "erin")
 	erinSess := dial(t, ctx, c.url("/subscribe/"+oldID+"?camera="+viewTicket(t, erin)), f.clientTLS)
-	waitFor(t, 15*time.Second, func() bool { return c.hub.ViewerSubscribers(oldID) == 1 }, "erin's camera session on pod-c")
+	waitFor(t, 15*time.Second, func() bool { return localViewers(c.hub, oldID) == 1 }, "erin's camera session on pod-c")
 
 	// pod-a drains. The first rejoin lands on pod-b, which adopts the room
 	// at generation 2, with its cameras.
@@ -387,7 +387,7 @@ func TestCamerasAcrossAHomeMove(t *testing.T) {
 	awaitRoomOn(t, "faces", "pod-b", 2, c)
 	frankSess := dial(t, ctx, c.url("/subscribe/"+newID+"?camera="+viewTicket(t, frank)), f.clientTLS)
 	defer frankSess.CloseWithError(0, "")
-	waitFor(t, 15*time.Second, func() bool { return c.hub.ViewerSubscribers(newID) == 1 }, "frank's camera session on pod-c")
+	waitFor(t, 15*time.Second, func() bool { return localViewers(c.hub, newID) == 1 }, "frank's camera session on pod-c")
 }
 
 // A static room takes its setting from the CR on every pod, and turning it
@@ -416,7 +416,7 @@ func TestStaticRoomCRCamerasOffAcrossPods(t *testing.T) {
 	onEdge := dial(t, ctx, c.url(sub), f.clientTLS)
 	onOrigin := dial(t, ctx, b.url(sub), f.clientTLS)
 	waitFor(t, 15*time.Second, func() bool {
-		return c.hub.ViewerSubscribers(camID) == 1 && b.hub.ViewerSubscribers(camID) == 1
+		return localViewers(c.hub, camID) == 1 && localViewers(b.hub, camID) == 1
 	}, "bob's camera sessions")
 	pending, _ := cameraTicket(t, bob)
 
@@ -526,7 +526,7 @@ func TestCameraViewTicketsAtANonHomePod(t *testing.T) {
 		expectStatus(t, ctx, p.url(sub+"?camera="+stale), f.clientTLS, http.StatusForbidden)
 	}
 	edgeView := dial(t, ctx, c.url(sub+"?camera="+viewTicket(t, bob)), f.clientTLS)
-	waitFor(t, 15*time.Second, func() bool { return c.hub.ViewerSubscribers(camID) == 1 }, "bob's fresh ticket to be admitted on the edge")
+	waitFor(t, 15*time.Second, func() bool { return localViewers(c.hub, camID) == 1 }, "bob's fresh ticket to be admitted on the edge")
 
 	// The publisher drops (it shares the test's one address with bob, and a
 	// live one would be killed by the ban); the camera stays in its grace.

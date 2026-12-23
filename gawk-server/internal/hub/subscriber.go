@@ -21,7 +21,7 @@ type Subscriber struct {
 	// subscriber's traffic missing from the counts.
 	folded chan struct{}
 	// The audio lane, so a parked video write can't freeze audio. Nil unless
-	// the subscriber gets an audio carrier (see subscribeOpts).
+	// the subscriber gets an audio carrier (see Subscribe).
 	audioQueue chan []byte
 	audioDone  chan struct{}
 	// audioCar is that lane's carrier (carrier.go): written by
@@ -150,7 +150,7 @@ type Subscriber struct {
 	carMu        sync.Mutex
 	carCurrent   KeyframeStream
 
-	// PoP leg (docs/76 item 18, leg.go). leg is set on every SubscribeLeg
+	// PoP leg (docs/76 item 18, leg.go). leg is set on every PoP leg
 	// subscriber; legCarrier selects the leg writer. Read-only after
 	// subscribe. Under carMu: legFinishing is the superseded carrier still
 	// finishing and legFinishStop its reset timer; legWriting says the drain
@@ -616,24 +616,8 @@ func (s *Subscriber) SetTelemetrySession(sessionID string) {
 	s.sessionID = sessionID
 }
 
-// SetParityRequested records the parity level the viewer asked for, for
-// /statusz beside the one it is served (NegotiateParity returns both).
-func (s *Subscriber) SetParityRequested(n int) {
-	r := s.hub.registry
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	s.parityRequested = n
-}
-
 // Dropped reports dropped datagrams count.
 func (s *Subscriber) Dropped() uint64 { return s.dropped.Load() }
-
-// KeyframesSent reports keyframe streams fully delivered to this subscriber.
-func (s *Subscriber) KeyframesSent() uint64 { return s.keyframesSent.Load() }
-
-// KeyframesDropped reports keyframe streams dropped for this subscriber
-// (superseded, slow, bandwidth-limited, or open failures).
-func (s *Subscriber) KeyframesDropped() uint64 { return s.keyframeDrops().Total() }
 
 // newSubscriberStatsKey mints the random per-session key naming a subscriber
 // in /statusz subscriberDetails.

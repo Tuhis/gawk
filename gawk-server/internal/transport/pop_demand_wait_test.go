@@ -39,9 +39,9 @@ func TestTheDemandLoopKeepsAskingForAWaitingPoPLeg(t *testing.T) {
 	if l.stillWaiting(false) {
 		t.Fatal("still waiting with nobody downstream")
 	}
-	leg, err := reg.SubscribeLeg("K7XQ2M", &edgeConn{}, hub.LegOptions{})
+	leg, err := reg.Subscribe("K7XQ2M", &edgeConn{}, hub.SubscribeSpec{Leg: &hub.LegOptions{}})
 	if err != nil {
-		t.Fatalf("SubscribeLeg: %v", err)
+		t.Fatalf("Subscribe: %v", err)
 	}
 	defer leg.Close()
 	if !l.stillWaiting(false) {
@@ -91,7 +91,7 @@ func TestAnEndedLegsWaitingViewersAskThePoPAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := reg.Subscribe("K7XQ2M", &edgeConn{})
+	v, err := reg.Subscribe("K7XQ2M", &edgeConn{}, hub.SubscribeSpec{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestADemandMeetingAnEndingLoopIsStillAsked(t *testing.T) {
 			pub.Close()
 		}
 		var err error
-		if v, err = reg.Subscribe("K7XQ2M", &edgeConn{}); err != nil {
+		if v, err = reg.Subscribe("K7XQ2M", &edgeConn{}, hub.SubscribeSpec{}); err != nil {
 			t.Errorf("Subscribe: %v", err)
 		}
 		srv.startDemandNow(context.Background(), "K7XQ2M", testPop)

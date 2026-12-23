@@ -188,7 +188,7 @@ func TestRoomMintJoinAttachAndEnd(t *testing.T) {
 	}
 	sub := dialSubscriber(t, ctx, port, id2, clientTLS)
 	defer sub.CloseWithError(0, "")
-	waitFor(t, 5*time.Second, func() bool { return r.ViewerSubscribers(id2) == 1 }, "subscriber counted")
+	waitFor(t, 5*time.Second, func() bool { return localViewers(r, id2) == 1 }, "subscriber counted")
 	// The refresh pump is not running in this fixture, so drive it: the
 	// viewer count the hub reports reaches the room as a delta.
 	reg.Refresh()

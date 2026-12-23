@@ -105,8 +105,8 @@ func TestDVRAudioSurvivesAStall(t *testing.T) {
 	f := &fakeSender{}
 	block := make(chan struct{})
 	f.setCarBlock(block)
-	if _, err := r.SubscribeDVR(id, f, 3000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := r.subscribeDVR(id, f, 3000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 
 	const packets = 30
@@ -160,8 +160,8 @@ func TestDVRAudioIsNotHeldBackAtTheLiveEdge(t *testing.T) {
 				t.Fatalf("StartPublish: %v", err)
 			}
 			f := &fakeSender{}
-			if _, err := r.SubscribeDVR(id, f, 3000, 0, ""); err != nil {
-				t.Fatalf("SubscribeDVR: %v", err)
+			if _, err := r.subscribeDVR(id, f, 3000, 0, ""); err != nil {
+				t.Fatalf("subscribeDVR: %v", err)
 			}
 			ingestKeyframe(t, p, keyframeMsg(t, 0, "vp8", "KEY"))
 			for i := range 100 { // 2 s into the GOP
@@ -197,8 +197,8 @@ func testDVRAudioWaitsForAStuckVideoCursor(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{carBlockVideoOnly: true}
-	if _, err := r.SubscribeDVR(id, f, 3000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := r.subscribeDVR(id, f, 3000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	ingestKeyframe(t, p, keyframeMsg(t, 0, "vp8", "KEY"))
 	time.Sleep(time.Second) // caught up, and well into the GOP

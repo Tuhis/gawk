@@ -32,11 +32,11 @@ func TestParityMetricsExposeForwardedSuppressedAndBytes(t *testing.T) {
 	}
 	// One subscriber served both symbols, one served none: the suppressed
 	// counter only means something with a subscriber declining them.
-	if _, err := r.SubscribeParity(id, fakeConn{}, 2, ""); err != nil {
-		t.Fatalf("SubscribeParity(2): %v", err)
+	if _, err := r.Subscribe(id, fakeConn{}, hub.SubscribeSpec{ParityRequested: 2, ParityServed: 2}); err != nil {
+		t.Fatalf("Subscribe(2): %v", err)
 	}
-	if _, err := r.SubscribeParity(id, fakeConn{}, 0, ""); err != nil {
-		t.Fatalf("SubscribeParity(0): %v", err)
+	if _, err := r.Subscribe(id, fakeConn{}, hub.SubscribeSpec{ParityRequested: 0, ParityServed: 0}); err != nil {
+		t.Fatalf("Subscribe(0): %v", err)
 	}
 
 	pub.HandleDatagram(deltaDgram(t, 1))
@@ -83,9 +83,9 @@ func TestParityBytesAreASliceOfDatagramEgress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	sub, err := r.SubscribeParity(id, fakeConn{}, 2, "")
+	sub, err := r.Subscribe(id, fakeConn{}, hub.SubscribeSpec{ParityRequested: 2, ParityServed: 2})
 	if err != nil {
-		t.Fatalf("SubscribeParity: %v", err)
+		t.Fatalf("Subscribe: %v", err)
 	}
 	pub.HandleDatagram(deltaDgram(t, 1))
 	pub.HandleDatagram(parityDgram(t, 1, 0))
@@ -115,7 +115,7 @@ func TestParityMetricsZeroWhenFleetOff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	if _, err := r.Subscribe(id, fakeConn{}); err != nil {
+	if _, err := r.Subscribe(id, fakeConn{}, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	pub.HandleDatagram(deltaDgram(t, 1))

@@ -442,24 +442,6 @@ func (r *Registry) ExternalSubscribers(id string) int {
 	return b.externalSubsLocked()
 }
 
-// ViewerSubscribers reports the local WATCHING-HUMAN count for a broadcast —
-// the number an edge reports upstream. Unlike ExternalSubscribers it
-// excludes stripe legs: a leg keeps an edge alive but must never inflate the
-// audience number.
-func (r *Registry) ViewerSubscribers(id string) int {
-	normID, err := broadcastid.Normalize(id)
-	if err != nil {
-		return 0
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	b, exists := r.hubs[normID]
-	if !exists {
-		return 0
-	}
-	return b.externalHumansLocked()
-}
-
 // idReserved is the mint-time room-code check (see Options.IDReserved).
 func (r *Registry) idReserved(id string) bool {
 	return r.opts.IDReserved != nil && r.opts.IDReserved(id)

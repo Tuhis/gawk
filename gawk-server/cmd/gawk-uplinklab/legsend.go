@@ -25,7 +25,7 @@ import (
 
 // runLegSend is the R74 PoP's own sender (docs/76 item 18, PP8): a hub with a
 // synthetic publisher, and the receiver dialled as an uplink leg through
-// hub.SubscribeLeg — the leg writer that ships, carrier or datagram — so the
+// hub.SubscribeSpec.Leg — the leg writer that ships, carrier or datagram — so the
 // lab measures exactly what a PoP puts on a venue's uplink. The QUIC timers
 // are the leg's (poplink.LinkIdleTimeout / LinkKeepAlive).
 //
@@ -101,7 +101,7 @@ func runLegSend(args []string) error {
 		return err
 	}
 	defer pub.Close()
-	sub, err := reg.SubscribeLeg(id, &labLegConn{sess: sess}, hub.LegOptions{Carrier: *mode == "carrier"})
+	sub, err := reg.Subscribe(id, &labLegConn{sess: sess}, hub.SubscribeSpec{Leg: &hub.LegOptions{Carrier: *mode == "carrier"}})
 	if err != nil {
 		return err
 	}

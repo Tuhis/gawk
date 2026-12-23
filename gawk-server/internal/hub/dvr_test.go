@@ -277,9 +277,9 @@ func TestDVRSubscriberLosesNothingAcrossAStall(t *testing.T) {
 	f := &fakeSender{}
 	block := make(chan struct{})
 	f.setCarBlock(block) // the link is down: every carrier write parks
-	sub, err := r.SubscribeDVR(id, f, 3000, 0, "")
+	sub, err := r.subscribeDVR(id, f, 3000, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 
 	// Same-conditions control: an R19 reliable subscriber, equally stalled.
@@ -288,8 +288,8 @@ func TestDVRSubscriberLosesNothingAcrossAStall(t *testing.T) {
 	control := &fakeSender{}
 	controlBlock := make(chan struct{})
 	control.setCarBlock(controlBlock)
-	if _, err := r.SubscribeReliable(id, control, 0); err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+	if _, err := r.subscribeReliable(id, control, 0); err != nil {
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 
 	// Four GOPs go by while the link is down — 2 s at the 500 ms default.
@@ -323,7 +323,7 @@ func TestDVRSubscriberLosesNothingAcrossAStall(t *testing.T) {
 			t.Fatalf("record %d = %q, want %q — the replay is not verbatim or not in order", i, got[i], want[i])
 		}
 	}
-	if n := sub.DVRResyncs(); n != 0 {
+	if n := sub.dvrResyncs.Load(); n != 0 {
 		t.Errorf("dvrResyncs = %d, want 0 — nothing should have fallen off a 30 s ring", n)
 	}
 
@@ -350,9 +350,9 @@ func TestDVRSubscriberResyncsWhenItFallsOffTheTail(t *testing.T) {
 	f := &fakeSender{}
 	block := make(chan struct{})
 	f.setCarBlock(block)
-	sub, err := r.SubscribeDVR(id, f, 3000, 0, "")
+	sub, err := r.subscribeDVR(id, f, 3000, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 
 	for g := range 12 {
@@ -363,7 +363,7 @@ func TestDVRSubscriberResyncsWhenItFallsOffTheTail(t *testing.T) {
 	}
 	close(block)
 
-	waitFor(t, 10*time.Second, func() bool { return sub.DVRResyncs() > 0 },
+	waitFor(t, 10*time.Second, func() bool { return sub.dvrResyncs.Load() > 0 },
 		"the subscriber to notice it fell off the tail")
 	// Recovery, not a wedge: fresh content still flows afterwards.
 	ingestKeyframe(t, p, keyframeMsg(t, 9000, "vp8", "KEY"))
@@ -428,9 +428,9 @@ func TestDVRLaggingButAdvancingSubscriberIsNotEvicted(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	sub, err := r.SubscribeDVR(id, f, 30000, 0, "")
+	sub, err := r.subscribeDVR(id, f, 30000, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 
 	// Well past every eviction threshold in GOP count, and always making
@@ -463,8 +463,8 @@ func TestDVRStuckSubscriberIsEvicted(t *testing.T) {
 	}
 	f := &fakeSender{}
 	f.setCarBlock(make(chan struct{})) // writes park forever: no progress, ever
-	if _, err := r.SubscribeDVR(id, f, 30000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := r.subscribeDVR(id, f, 30000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 
 	for g := range 6 {
@@ -498,8 +498,8 @@ func TestDVRDefaultProgressTimeoutBracketsSixSeconds(t *testing.T) {
 	}
 	f := &fakeSender{}
 	f.setCarBlock(make(chan struct{})) // every record write parks: no progress, ever
-	if _, err := r.SubscribeDVR(id, f, 30000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := r.subscribeDVR(id, f, 30000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 
 	// A short burst, then the publisher goes quiet. Keyframe writes succeed in
@@ -545,8 +545,8 @@ func TestDVRSubscriberSurvivesAnAwayBroadcaster(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	if _, err := r.SubscribeDVR(id, f, 30000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := r.subscribeDVR(id, f, 30000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 
 	ingestKeyframe(t, p, keyframeMsg(t, 100, "vp8", "KEY"))
@@ -588,8 +588,8 @@ func TestDVRKeyframeOpenFailuresEvict(t *testing.T) {
 	}
 	f := &fakeSender{}
 	f.setKfOpenErr(errors.New("no stream credit"))
-	if _, err := r.SubscribeDVR(id, f, 30000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := r.subscribeDVR(id, f, 30000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 
 	for g := range KeyframeOpenFailEvictThreshold + 2 {
@@ -619,16 +619,16 @@ func TestDVRDoesNotDisturbOtherModesEviction(t *testing.T) {
 	// A stuck DVR subscriber alongside healthy viewers on the other two modes.
 	stuck := &fakeSender{}
 	stuck.setCarBlock(make(chan struct{}))
-	if _, err := r.SubscribeDVR(id, stuck, 30000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := r.subscribeDVR(id, stuck, 30000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	plain := &fakeSender{}
-	if _, err := r.Subscribe(id, plain); err != nil {
+	if _, err := r.Subscribe(id, plain, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	reliable := &fakeSender{}
-	if _, err := r.SubscribeReliable(id, reliable, 0); err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+	if _, err := r.subscribeReliable(id, reliable, 0); err != nil {
+		t.Fatalf("subscribeReliable: %v", err)
 	}
 
 	for g := range 8 {
@@ -671,8 +671,8 @@ func TestDVRSubscriberGetsKeyframesOnlyFromItsCursor(t *testing.T) {
 	ingestKeyframe(t, p, keyframeMsg(t, 1, "vp8", "PRIME"))
 
 	f := &fakeSender{}
-	if _, err := r.SubscribeDVR(id, f, 3000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := r.subscribeDVR(id, f, 3000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 
 	const gops = 5
@@ -708,9 +708,9 @@ func TestDVRResyncsSurviveSubscriberAndBroadcastEnd(t *testing.T) {
 	f := &fakeSender{}
 	block := make(chan struct{})
 	f.setCarBlock(block)
-	sub, err := r.SubscribeDVR(id, f, 3000, 0, "")
+	sub, err := r.subscribeDVR(id, f, 3000, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	for g := range 12 {
 		ingestKeyframe(t, p, keyframeMsg(t, uint32(g*100), "vp8", "KEY"))
@@ -719,7 +719,7 @@ func TestDVRResyncsSurviveSubscriberAndBroadcastEnd(t *testing.T) {
 		}
 	}
 	close(block)
-	waitFor(t, 10*time.Second, func() bool { return sub.DVRResyncs() > 0 },
+	waitFor(t, 10*time.Second, func() bool { return sub.dvrResyncs.Load() > 0 },
 		"the subscriber to fall off the tail")
 
 	key := r.ObfuscateID(id)

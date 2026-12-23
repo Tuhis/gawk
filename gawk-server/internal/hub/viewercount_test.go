@@ -82,10 +82,10 @@ func TestViewerCountReachesViewersAndPublisher(t *testing.T) {
 	push.bind(t, pub)
 
 	f1, f2 := &fakeSender{}, &fakeSender{}
-	if _, err := r.Subscribe(id, f1); err != nil {
+	if _, err := r.Subscribe(id, f1, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
-	if _, err := r.Subscribe(id, f2); err != nil {
+	if _, err := r.Subscribe(id, f2, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -105,7 +105,7 @@ func TestViewerCountReachesViewersAndPublisher(t *testing.T) {
 
 	// A change is emitted on the next tick.
 	f3 := &fakeSender{}
-	if _, err := r.Subscribe(id, f3); err != nil {
+	if _, err := r.Subscribe(id, f3, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	r.PumpViewerCounts(now.Add(ViewerCountInterval))
@@ -141,7 +141,7 @@ func TestViewerCountChangeDrivenWithKeepalive(t *testing.T) {
 	push := &pubPush{}
 	push.bind(t, pub)
 	f := &fakeSender{}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -173,7 +173,7 @@ func TestViewerCountJoinPrimedImmediately(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f1 := &fakeSender{}
-	if _, err := r.Subscribe(id, f1); err != nil {
+	if _, err := r.Subscribe(id, f1, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	r.PumpViewerCounts(time.Now())
@@ -182,7 +182,7 @@ func TestViewerCountJoinPrimedImmediately(t *testing.T) {
 	// A late joiner sees the cached count at subscribe, without a tick. The
 	// primed value is the last emitted one (1) — the next tick corrects it.
 	f2 := &fakeSender{}
-	if _, err := r.Subscribe(id, f2); err != nil {
+	if _, err := r.Subscribe(id, f2, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	waitViewerCounts(t, f2, []uint32{1})
@@ -195,7 +195,7 @@ func TestViewerCountStormEmitsOncePerTick(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	stable := &fakeSender{}
-	if _, err := r.Subscribe(id, stable); err != nil {
+	if _, err := r.Subscribe(id, stable, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	now := time.Now()
@@ -207,7 +207,7 @@ func TestViewerCountStormEmitsOncePerTick(t *testing.T) {
 	// spam clients (Decision 4 storm resistance).
 	for range 20 {
 		churn := &fakeSender{}
-		s, err := r.Subscribe(id, churn)
+		s, err := r.Subscribe(id, churn, SubscribeSpec{})
 		if err != nil {
 			t.Fatalf("Subscribe: %v", err)
 		}
@@ -228,11 +228,11 @@ func TestViewerCountDropsOnSubscriberClose(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f1, f2 := &fakeSender{}, &fakeSender{}
-	s1, err := r.Subscribe(id, f1)
+	s1, err := r.Subscribe(id, f1, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
-	if _, err := r.Subscribe(id, f2); err != nil {
+	if _, err := r.Subscribe(id, f2, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	now := time.Now()
@@ -251,7 +251,7 @@ func TestViewerCountCacheClearedOnNewPublisherAndInvalidatePrimes(t *testing.T) 
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f1 := &fakeSender{}
-	if _, err := r.Subscribe(id, f1); err != nil {
+	if _, err := r.Subscribe(id, f1, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	r.PumpViewerCounts(time.Now())
@@ -260,7 +260,7 @@ func TestViewerCountCacheClearedOnNewPublisherAndInvalidatePrimes(t *testing.T) 
 	// InvalidatePrimes clears the cache: a joiner gets no stale prime.
 	r.InvalidatePrimes(id)
 	f2 := &fakeSender{}
-	if _, err := r.Subscribe(id, f2); err != nil {
+	if _, err := r.Subscribe(id, f2, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -278,7 +278,7 @@ func TestViewerCountCacheClearedOnNewPublisherAndInvalidatePrimes(t *testing.T) 
 		t.Fatalf("StartPublish reclaim: %v", err)
 	}
 	f3 := &fakeSender{}
-	if _, err := r.Subscribe(id, f3); err != nil {
+	if _, err := r.Subscribe(id, f3, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -302,19 +302,19 @@ func TestViewerCountClusterAggregation(t *testing.T) {
 	push := &pubPush{}
 	push.bind(t, pub)
 	v1, v2 := &fakeSender{}, &fakeSender{}
-	if _, err := r.Subscribe(id, v1); err != nil {
+	if _, err := r.Subscribe(id, v1, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
-	if _, err := r.Subscribe(id, v2); err != nil {
+	if _, err := r.Subscribe(id, v2, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
 	// Attaching an edge session changes nothing: it is plumbing, not a
 	// viewer, and it hasn't reported any downstream viewers yet.
 	edge := &fakeSender{}
-	edgeSub, err := r.SubscribeInternal(id, edge)
+	edgeSub, err := r.subscribeInternal(id, edge)
 	if err != nil {
-		t.Fatalf("SubscribeInternal: %v", err)
+		t.Fatalf("subscribeInternal: %v", err)
 	}
 	now := time.Now()
 	r.PumpViewerCounts(now)
@@ -354,7 +354,7 @@ func TestViewerCountEdgeHubForwardsAndPrimes(t *testing.T) {
 		t.Fatalf("EdgePublish: %v", err)
 	}
 	f1 := &fakeSender{}
-	if _, err := r.Subscribe(id, f1); err != nil {
+	if _, err := r.Subscribe(id, f1, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -371,7 +371,7 @@ func TestViewerCountEdgeHubForwardsAndPrimes(t *testing.T) {
 
 	// Late joiners are primed from the forwarded cache.
 	f2 := &fakeSender{}
-	if _, err := r.Subscribe(id, f2); err != nil {
+	if _, err := r.Subscribe(id, f2, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	waitViewerCounts(t, f2, []uint32{7})
@@ -387,7 +387,7 @@ func TestViewerCountFromBroadcasterIgnoredOnOrigin(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f1 := &fakeSender{}
-	if _, err := r.Subscribe(id, f1); err != nil {
+	if _, err := r.Subscribe(id, f1, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -398,7 +398,7 @@ func TestViewerCountFromBroadcasterIgnoredOnOrigin(t *testing.T) {
 	}
 	// Not cached either: a joiner gets no prime.
 	f2 := &fakeSender{}
-	if _, err := r.Subscribe(id, f2); err != nil {
+	if _, err := r.Subscribe(id, f2, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -426,7 +426,7 @@ func TestViewerCountKeepaliveContinuesWhilePublisherAway(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -464,13 +464,13 @@ func TestBroadcastStateReportsFleetGlobalViewers(t *testing.T) {
 	}
 	defer pub.Close()
 	for range 2 {
-		if _, err := origin.Subscribe(id, &fakeSender{}); err != nil {
+		if _, err := origin.Subscribe(id, &fakeSender{}, SubscribeSpec{}); err != nil {
 			t.Fatalf("Subscribe: %v", err)
 		}
 	}
-	edgeSub, err := origin.SubscribeInternal(id, &fakeSender{})
+	edgeSub, err := origin.subscribeInternal(id, &fakeSender{})
 	if err != nil {
-		t.Fatalf("SubscribeInternal: %v", err)
+		t.Fatalf("subscribeInternal: %v", err)
 	}
 	if live, viewers, known := origin.BroadcastState(id); !known || !live || viewers != 2 {
 		t.Fatalf("origin before the edge reports: live=%v viewers=%d known=%v, want true/2/true", live, viewers, known)
@@ -487,7 +487,7 @@ func TestBroadcastStateReportsFleetGlobalViewers(t *testing.T) {
 		t.Fatalf("EdgePublish: %v", err)
 	}
 	defer edgePub.Close()
-	if _, err := edge.Subscribe(edgeID, &fakeSender{}); err != nil {
+	if _, err := edge.Subscribe(edgeID, &fakeSender{}, SubscribeSpec{}); err != nil {
 		t.Fatalf("edge Subscribe: %v", err)
 	}
 	if live, viewers, known := edge.BroadcastState(edgeID); !known || !live || viewers != 1 {
