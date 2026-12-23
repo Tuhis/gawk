@@ -66,8 +66,9 @@ type Options struct {
 	// same context; the first error cancels everything. Return nil on
 	// cancellation.
 	Extra []func(ctx context.Context, w Wired) error
-	// PreRun hooks run once everything is connected and before anything
-	// starts (e.g. installing a local-relay info provider).
+	// PreRun hooks run once everything is connected and before the start
+	// phase: no session, ban or room event has arrived yet (e.g. making the
+	// relay a PoP).
 	PreRun []func(w Wired) error
 	// Env overrides where cluster mode finds its pod identity and its
 	// Kubernetes clients. Nil, as both binaries leave it, reads the pod's
@@ -115,15 +116,18 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	// transport, the coordinator and the rooms all refer to each other, so
 	// each is built before anything is connected.
 	//
-	// Connect hands each subsystem its peers. No source, informer or
-	// listener runs yet, so nothing can observe a half-connected relay and no
-	// peer needs a "not built yet" branch.
+	// Connect hands each subsystem its peers. The coordinator, the ban and
+	// room sources and the listeners do not run yet, so none of them can
+	// observe a half-connected relay and no peer needs a "not built yet"
+	// branch.
 	//
-	// Three constructors do start goroutines. The event bus's sender and the
-	// connection limiter's cleanup reach no peer. The PoP manager's loops do,
-	// so it is built last, over peers that are already connected.
+	// Some goroutines do start before the start phase. The event bus's and the
+	// connection limiter's reach no peer. The Pop source and the PoP manager
+	// that follows it do, so wirePops comes last, over peers that are already
+	// connected.
 	//
-	// Start (startSources, then the listeners) sets the relay going.
+	// Start sets the relay going: the coordinator, the ban and room sources,
+	// the rooms' own loops, then the listeners.
 
 	// Build.
 	promReg := metrics.NewBaseRegistry(o.Version)

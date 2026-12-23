@@ -330,8 +330,8 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 		cfg.VoiceBridgeAddr, cfg.VoiceBridgePublicURL, cfg.VoiceBridgePSK, cfg.VoiceTicketSecret = v.VoiceBridgeAddr, v.VoiceBridgePublicURL, v.VoiceBridgePSK, v.VoiceTicketSecret
 		cfg.VoiceMaxRooms, cfg.VoiceMaxUsersPerRoom = v.VoiceMaxRooms, v.VoiceMaxUsersPerRoom
 	}
-	// The hooks close over the late-bound coordinator and registry, as in
-	// main: cluster mode's lease stamp/delete first, then the room hook.
+	// The hooks do what serve's hubHooks do, over variables assigned below:
+	// cluster mode's lease stamp/delete first, then the room hook.
 	var (
 		coord *cluster.Coordinator
 		reg   *roomsrv.Registry

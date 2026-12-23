@@ -70,8 +70,8 @@ func startCamRelay(t *testing.T, ctx context.Context, cfgMutate func(*config.Con
 	port := pc.LocalAddr().(*net.UDPAddr).Port
 	pc.Close()
 	cfg.Addr = fmt.Sprintf("127.0.0.1:%d", port)
-	// The hub's lifecycle hooks reach the room registry, late-bound, as
-	// serve wires them: a camera's 4014 and its publisher's drop are told to
+	// The hub's lifecycle hooks reach the room registry, as serve's
+	// hubHooks do: a camera's 4014 and its publisher's drop are told to
 	// the roster by them.
 	var reg *roomsrv.Registry
 	r := hub.NewRegistry(discardLog, hub.Options{
