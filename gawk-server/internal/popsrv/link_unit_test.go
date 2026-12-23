@@ -17,7 +17,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrc"
-	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 )
 
@@ -134,6 +133,7 @@ func (f *flakyStatus) RedeemPairing(ctx context.Context, name, tokenSHA, credSHA
 }
 
 type renewRecorder struct {
+	Reservations
 	mu  sync.Mutex
 	n   int
 	err error
@@ -172,8 +172,7 @@ func newUnitHome(t *testing.T, mutate func(*Options)) *unitHome {
 	if mutate != nil {
 		mutate(&o)
 	}
-	m := New(o)
-	t.Cleanup(m.Close)
+	m := New(t.Context(), o)
 	return &unitHome{m: m, src: src, status: st, pop: p.DeepCopy()}
 }
 
@@ -211,7 +210,7 @@ func ctrlStream(t *testing.T, pop poplink.Session) io.ReadWriteCloser {
 	return st
 }
 
-func mustWrite(t *testing.T, w io.Writer, rec any) {
+func mustWrite(t *testing.T, w io.Writer, rec poplink.Record) {
 	t.Helper()
 	if err := poplink.Write(w, rec); err != nil {
 		t.Fatal(err)
@@ -222,7 +221,7 @@ func mustWrite(t *testing.T, w io.Writer, rec any) {
 func next(t *testing.T, r io.Reader) any {
 	t.Helper()
 	type res struct {
-		rec any
+		rec poplink.Record
 		err error
 	}
 	ch := make(chan res, 1)
@@ -469,7 +468,7 @@ func TestLinkRecheckClosesASupersededLink(t *testing.T) {
 // Each renewal tick renews the lease and the PoP's reservations; a failed
 // write only warns, and a lease another pod took ends the link.
 func TestRenewLoopRenewsAndYieldsToANewerLease(t *testing.T) {
-	rr := &renewRecorder{err: errors.New("janitor down")}
+	rr := &renewRecorder{Reservations: NewMemReservations(), err: errors.New("janitor down")}
 	h := newUnitHome(t, func(o *Options) { o.LeaseRenew = 20 * time.Millisecond; o.Reservations = rr })
 	h.status.renewErr = errors.New("api slow")
 	pop, _, done := h.up(t, poplink.Hello{})
@@ -539,9 +538,9 @@ func TestRecordAddr(t *testing.T) {
 // refusal reaching every waiter.
 func TestUplinkOverALink(t *testing.T) {
 	r := hub.NewRegistry(harnessLog(t), hub.Options{})
-	h := newUnitHome(t, func(o *Options) { o.Registry = r })
 	res := NewMemReservations()
-	u := h.m.StartUplink(UplinkOptions{Reservations: res, DemandTimeout: 300 * time.Millisecond})
+	h := newUnitHome(t, func(o *Options) { o.Registry, o.Reservations, o.DemandTimeout = r, res, 300*time.Millisecond })
+	u := h.m.uplink
 	if u.timeout != 300*time.Millisecond {
 		t.Fatal("timeout not taken")
 	}
@@ -554,15 +553,15 @@ func TestUplinkOverALink(t *testing.T) {
 			t.Fatalf("reserved %+v, want %s ok", got, want)
 		}
 	}
-	if owner, ok := u.ReservedFor("ABC234"); !ok || owner != "lan" {
+	if owner, ok := h.m.ReservedFor("ABC234"); !ok || owner != "lan" {
 		t.Fatalf("ReservedFor = %q %v", owner, ok)
 	}
 	mustWrite(t, c, poplink.Release{IDs: []string{"ABC234", "NEVER1"}})
 	WaitFor(t, "release", func() bool { _, ok := res.Owner("ABC234"); return !ok })
-	if addr, _, ok := u.LinkHolder("lan"); !ok || addr != "10.0.0.1:4433" {
+	if addr, _, ok := h.m.LinkHolder("lan"); !ok || addr != "10.0.0.1:4433" {
 		t.Fatalf("LinkHolder = %q %v", addr, ok)
 	}
-	if _, ok := u.HoldsLink("lan"); !ok {
+	if _, ok := h.m.HoldsLink("lan"); !ok {
 		t.Fatal("HoldsLink false on the link-home pod")
 	}
 
@@ -574,7 +573,7 @@ func TestUplinkOverALink(t *testing.T) {
 	answers := make(chan ans, 2)
 	for range 2 {
 		go func() {
-			reason, err := u.Want(context.Background(), "lan", "K7XQ2M")
+			reason, err := h.m.Want(context.Background(), "lan", "K7XQ2M")
 			answers <- ans{reason, err}
 		}()
 	}
@@ -608,7 +607,7 @@ func TestUplinkOverALink(t *testing.T) {
 	start := time.Now()
 	unanswered := make(chan ans, 1)
 	go func() {
-		reason, err := u.Want(context.Background(), "lan", "ZZZ999")
+		reason, err := h.m.Want(context.Background(), "lan", "ZZZ999")
 		unanswered <- ans{reason, err}
 	}()
 	if w, ok := next(t, c).(*poplink.Want); !ok || w.ID != "ZZZ999" {
@@ -623,7 +622,7 @@ func TestUplinkOverALink(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancelled := make(chan ans, 1)
 	go func() {
-		reason, err := u.Want(ctx, "lan", "YYY888")
+		reason, err := h.m.Want(ctx, "lan", "YYY888")
 		cancelled <- ans{reason, err}
 	}()
 	if w, ok := next(t, c).(*poplink.Want); !ok || w.ID != "YYY888" {
@@ -645,16 +644,16 @@ func TestUplinkOverALink(t *testing.T) {
 
 func TestUplinkWantNeedsTheLink(t *testing.T) {
 	h := newUnitHome(t, nil)
-	u := h.m.StartUplink(UplinkOptions{})
+	u := h.m.uplink
 	if u.timeout != 5*time.Second {
 		t.Fatalf("default demand timeout %v", u.timeout)
 	}
-	if _, err := u.Want(context.Background(), "lan", "K7XQ2M"); !errors.Is(err, transport.ErrPopNotHolder) {
+	if _, err := h.m.Want(context.Background(), "lan", "K7XQ2M"); !errors.Is(err, ErrNotHolder) {
 		t.Fatalf("Want without the link = %v", err)
 	}
 	// No reservation set: nothing is reserved, every reserve is a conflict,
 	// release is a no-op, and there is no registry to key with.
-	if _, ok := u.ReservedFor("K7XQ2M"); ok {
+	if _, ok := h.m.ReservedFor("K7XQ2M"); ok {
 		t.Fatal("ReservedFor without reservations")
 	}
 	if got := u.reserveOne("lan", "K7XQ2M"); got != poplink.ReservedConflict {
@@ -671,13 +670,13 @@ func TestUplinkWantNeedsTheLink(t *testing.T) {
 
 // A want whose write fails returns the error and leaves no pending wait.
 func TestUplinkWantWriteFailure(t *testing.T) {
-	h := newUnitHome(t, nil)
-	u := h.m.StartUplink(UplinkOptions{Reservations: NewMemReservations(), DemandTimeout: time.Second})
+	h := newUnitHome(t, func(o *Options) { o.Reservations, o.DemandTimeout = NewMemReservations(), time.Second })
+	u := h.m.uplink
 	pop, c, _ := h.up(t, poplink.Hello{})
 	_ = c.Close()
 	_ = pop
 	WaitFor(t, "link gone or write failing", func() bool {
-		_, err := u.Want(context.Background(), "lan", "K7XQ2M")
+		_, err := h.m.Want(context.Background(), "lan", "K7XQ2M")
 		return err != nil
 	})
 	u.mu.Lock()
@@ -701,8 +700,8 @@ func (failingReservations) Release(context.Context, string, string) error {
 // A reservation that could not be decided is a conflict (the broadcast
 // stays party-only); a failed release only logs.
 func TestUplinkReserveFailureIsAConflict(t *testing.T) {
-	h := newUnitHome(t, nil)
-	u := h.m.StartUplink(UplinkOptions{Reservations: failingReservations{}})
+	h := newUnitHome(t, func(o *Options) { o.Reservations = failingReservations{} })
+	u := h.m.uplink
 	if got := u.reserveOne("lan", "K7XQ2M"); got != poplink.ReservedConflict {
 		t.Fatalf("reserveOne on a failing store = %q", got)
 	}
@@ -725,7 +724,7 @@ func TestLinkHolderFromTheSourceLease(t *testing.T) {
 	if _, _, ok := h.m.LinkHolder("missing"); ok {
 		t.Fatal("LinkHolder for a missing Pop")
 	}
-	bare := New(Options{Log: harnessLog(t)})
+	bare := New(t.Context(), Options{Log: harnessLog(t)})
 	if _, _, ok := bare.LinkHolder("lan"); ok {
 		t.Fatal("LinkHolder with no source")
 	}

@@ -7,13 +7,16 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrc"
+	"github.com/Tuhis/gawk/gawk-server/internal/transport"
+	"github.com/Tuhis/gawk/gawk-server/moderation"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 )
 
@@ -29,14 +32,6 @@ var ErrNotHolder = errors.New("popsrv: this pod does not hold the PoP's link")
 // LinkSession is a link session as the home side sees it.
 type LinkSession = poplink.Session
 
-// ReservationRenewer is the slice of the reservation store the link needs:
-// the link-home pod renews a PoP's dormant reservations every LeaseRenew
-// (docs/76 item 14). W2-cluster's popsrv.Reservations satisfies it; nil
-// renews nothing.
-type ReservationRenewer interface {
-	RenewAll(ctx context.Context, pop string) error
-}
-
 // Options wires a Manager.
 type Options struct {
 	// Pod and PodAddr name this pod in status.lease (POD_NAME, POD_IP:port).
@@ -46,8 +41,25 @@ type Options struct {
 	// Coord is nil in single-pod mode.
 	Coord    *cluster.Coordinator
 	Registry *hub.Registry
-	// Reservations renews the linked PoPs' reservations; nil skips it.
-	Reservations ReservationRenewer
+	// Reservations is the fleet's reservation set (nil in tests that need
+	// none: nothing is ever reserved then).
+	Reservations Reservations
+	// Bans is this pod's ban set, the one its ban source fills.
+	Bans *moderation.Set
+	// Wall is the transport half of the party wall; nil with -rooms off:
+	// config tells the PoPs, and their rooms stay local.
+	Wall WallHost
+	// Telemetry is what home's own sessions report with; without a key home
+	// collects none, and so neither does a PoP.
+	Telemetry TelemetryOptions
+	// DemandTimeout is -pop-demand-timeout: how long a want waits for the
+	// PoP's answer (default 5 s).
+	DemandTimeout time.Duration
+	// OfferDefer is -pop-offer-defer: how long a matching lr=1 session's
+	// demand is held (docs/76 item 21). Zero turns the hold off.
+	OfferDefer time.Duration
+	// Prom registers the PoP counters; nil registers nothing.
+	Prom prometheus.Registerer
 	// HomeOrigin is the home app origin config tells a PoP
 	// (https://host[:port], no path).
 	HomeOrigin string
@@ -59,6 +71,10 @@ type Options struct {
 
 	// LeaseRenew overrides poplink.LeaseRenew (tests).
 	LeaseRenew time.Duration
+	// BanSweep is how often every linked PoP's IDs are checked against the
+	// ban set, and every Pop for a revoke or a passed end date (default
+	// poplink.LeaseRenew).
+	BanSweep time.Duration
 	// HelloTimeout bounds the wait for a PoP's first record (default 10s).
 	HelloTimeout time.Duration
 	// ByeGrace is how long a Bye gets to reach the PoP before the 4006
@@ -77,7 +93,9 @@ type LinkedPop struct {
 	AutoSwitch             bool
 }
 
-// Manager is the home side of the PoP links on one pod.
+// Manager is the home side of the PoP links on one pod: transport's PopHome,
+// installed by one SetPopHome. Its parts read the links it holds and handle
+// the records that arrive on them (link.handle).
 type Manager struct {
 	opts    Options
 	log     *slog.Logger
@@ -86,24 +104,21 @@ type Manager struct {
 	mu    sync.Mutex
 	links map[string]*link // by Pop name: the links THIS pod serves
 
-	hmu      sync.RWMutex
-	handlers map[string][]func(pop string, rec any)
-	// streams serves a link's extra bidi streams (wall.go: room joins).
-	streams atomic.Pointer[linkStreamHandler]
-
-	unsubscribe func()
-
-	// offers is this pod's offer matcher (NewOffers), for the admin rows'
-	// OffersSent; nil when none is wired.
-	offers atomic.Pointer[Offers]
-	// telemetry mints this pod's links' tokens (StartTelemetry, docs/78);
-	// nil while home collects no telemetry.
-	telemetry atomic.Pointer[Telemetry]
+	uplink *uplink
+	bans   *banForwarder
+	named  *namedCerts
+	offers *offers
+	// wall is nil with -rooms off, telemetry while home collects none.
+	wall      *wall
+	telemetry *Telemetry
 }
 
-// New builds a Manager. It subscribes to the Pop source so a Re-pair,
-// revoke or end date ends a live link at once.
-func New(o Options) *Manager {
+var _ transport.PopHome = (*Manager)(nil)
+
+// New builds the Manager with every part of the home side, and runs it until
+// ctx ends. It follows the Pop source, so a Re-pair, revoke or end date ends a
+// live link at once. Live links end with their sessions.
+func New(ctx context.Context, o Options) *Manager {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -119,55 +134,45 @@ func New(o Options) *Manager {
 	if o.ByeGrace <= 0 {
 		o.ByeGrace = time.Second
 	}
-	m := &Manager{
-		opts:     o,
-		log:      o.Log.With("component", "pops"),
-		limiter:  newFailLimiter(o.Now),
-		links:    map[string]*link{},
-		handlers: map[string][]func(string, any){},
+	if o.BanSweep <= 0 {
+		o.BanSweep = poplink.LeaseRenew
 	}
+	if o.DemandTimeout <= 0 {
+		o.DemandTimeout = 5 * time.Second
+	}
+	m := &Manager{
+		opts:    o,
+		log:     o.Log.With("component", "pops"),
+		limiter: newFailLimiter(o.Now),
+		links:   map[string]*link{},
+	}
+	m.uplink = newUplink(m)
+	m.bans = newBanForwarder(m)
+	m.named = newNamedCerts(m)
+	m.offers = newOffers(m)
+	if o.Wall != nil {
+		m.wall = newWall(ctx, m)
+	}
+	m.telemetry = newTelemetry(m)
 	if o.Source != nil {
-		m.unsubscribe = o.Source.Subscribe(func(name string) {
+		context.AfterFunc(ctx, o.Source.Subscribe(func(name string) {
 			if l := m.local(name); l != nil {
 				go l.recheck()
+				go m.named.deliver(name)
 			}
-		})
+			go m.bans.checkRevoked(ctx, name, true)
+		}))
 	}
+	go m.bans.sweepLoop(ctx)
 	return m
-}
-
-// Close stops following the source. Live links end with their sessions.
-func (m *Manager) Close() {
-	if m.unsubscribe != nil {
-		m.unsubscribe()
-	}
 }
 
 // Source is the Pop source the manager reads.
 func (m *Manager) Source() popsrc.Source { return m.opts.Source }
 
-// OnLinkRecord registers fn for every record of type t (a poplink.T*
-// name) arriving on a link this pod holds. Handlers run on the link's
-// reader goroutine, in order: they must not block (hand slow work off).
-// Registering is the extension point every Wave 3 subsystem uses.
-func (m *Manager) OnLinkRecord(t string, fn func(pop string, rec any)) {
-	m.hmu.Lock()
-	defer m.hmu.Unlock()
-	m.handlers[t] = append(m.handlers[t], fn)
-}
-
-func (m *Manager) dispatch(pop, t string, rec any) {
-	m.hmu.RLock()
-	hs := m.handlers[t]
-	m.hmu.RUnlock()
-	for _, fn := range hs {
-		fn(pop, rec)
-	}
-}
-
 // SendToLink writes rec on the PoP's control stream. Only the link-home
-// pod can: elsewhere it is ErrNotHolder (W3 forwards via /internal/pop).
-func (m *Manager) SendToLink(pop string, rec any) error {
+// pod can: elsewhere it is ErrNotHolder.
+func (m *Manager) SendToLink(pop string, rec poplink.Record) error {
 	l := m.local(pop)
 	if l == nil {
 		return ErrNotHolder
@@ -312,8 +317,8 @@ func (m *Manager) config(p *pops.Pop) poplink.Config {
 		t := p.Spec.NotAfter.Time
 		c.NotAfter = &t
 	}
-	if tel := m.telemetry.Load(); tel != nil {
-		c.Telemetry = tel.config()
+	if m.telemetry != nil {
+		c.Telemetry = m.telemetry.config()
 	}
 	return c
 }

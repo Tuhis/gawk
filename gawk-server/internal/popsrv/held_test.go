@@ -19,9 +19,8 @@ import (
 // The held record is the PoP saying what it has; home drops the rest.
 func TestHeldRecordReleasesWhatThePoPNoLongerHas(t *testing.T) {
 	r := hub.NewRegistry(harnessLog(t), hub.Options{})
-	h := newUnitHome(t, func(o *Options) { o.Registry = r })
 	res := NewMemReservations()
-	h.m.StartUplink(UplinkOptions{Reservations: res})
+	h := newUnitHome(t, func(o *Options) { o.Registry, o.Reservations = r, res })
 	_, c, _ := h.up(t, poplink.Hello{})
 
 	mustWrite(t, c, poplink.Reserve{IDs: []string{"K7XQ2M", "ABC234", "DEF567"}})
@@ -72,10 +71,9 @@ func (s *slowReservations) Reserve(ctx context.Context, id, pop string, limit in
 // after its release, and held for good.
 func TestReserveAndReleaseAreHandledInOrder(t *testing.T) {
 	r := hub.NewRegistry(harnessLog(t), hub.Options{})
-	h := newUnitHome(t, func(o *Options) { o.Registry = r })
 	mem := NewMemReservations()
 	slow := &slowReservations{Reservations: mem, entered: make(chan struct{}), release: make(chan struct{})}
-	h.m.StartUplink(UplinkOptions{Reservations: slow})
+	h := newUnitHome(t, func(o *Options) { o.Registry, o.Reservations = r, slow })
 	_, c, _ := h.up(t, poplink.Hello{})
 
 	mustWrite(t, c, poplink.Reserve{IDs: []string{"K7XQ2M"}})

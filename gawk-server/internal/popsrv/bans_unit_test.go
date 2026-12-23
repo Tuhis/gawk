@@ -37,19 +37,16 @@ func idBan(id string, until *time.Time) moderation.Record {
 // ban is lifted, IP and expired bans are not this subsystem's, and every
 // path is idempotent across sweeps.
 func TestBanForwarderOverALink(t *testing.T) {
-	h := newUnitHome(t, nil)
 	set := moderation.NewSet()
 	res := NewMemReservations()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	if _, err := res.Reserve(ctx, "K7XQ2M", "lan", 0); err != nil {
+	h := newUnitHome(t, func(o *Options) { o.Bans, o.Reservations, o.BanSweep = set, res, 30*time.Millisecond })
+	if _, err := res.Reserve(t.Context(), "K7XQ2M", "lan", 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := set.Upsert(idBan("k7xq2m", nil)); err != nil {
 		t.Fatal(err)
 	}
-	f := h.m.EnableModeration(ctx, ModerationOptions{Bans: set, Reservations: res, Sweep: 30 * time.Millisecond})
-	t.Cleanup(f.Stop)
+	f := h.m.bans
 
 	_, c, _ := h.up(t, poplink.Hello{})
 	if b := nextBan(t, c); b.ID != "K7XQ2M" || b.Until != nil {
@@ -61,22 +58,27 @@ func TestBanForwarderOverALink(t *testing.T) {
 	mustWrite(t, c, poplink.Wall{Op: "attach", ID: "DEF567"})
 	mustWrite(t, c, poplink.Stats{Broadcasts: []adminapi.PopBroadcast{{ID: "GHJ789"}, {ID: "not-an-id"}}})
 	mustWrite(t, c, poplink.Reserve{IDs: []string{"K7XQ2M", "bad"}})
-	WaitFor(t, "IDs learned", func() bool { return len(f.ids("lan")) == 4 })
+	learned := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.known["lan"])
+	}
+	WaitFor(t, "IDs learned", func() bool { return learned() == 4 })
 
 	exp := time.Now().Add(time.Hour).Truncate(time.Second)
 	rec := idBan("def567", &exp)
 	_ = set.Upsert(rec)
-	f.HandleBan(rec)
+	h.m.HandleBan(rec)
 	if b := nextBan(t, c); b.ID != "DEF567" || b.Until == nil || !b.Until.Equal(exp) {
 		t.Fatalf("ban %+v, want DEF567 until %v", b, exp)
 	}
 	// Not ours: an IP ban, an expired ban, a malformed one, and an ID no
 	// PoP owns or named.
-	f.HandleBan(moderation.Record{Target: moderation.Target{Type: moderation.TargetIP, Value: "198.51.100.1"}})
+	h.m.HandleBan(moderation.Record{Target: moderation.Target{Type: moderation.TargetIP, Value: "198.51.100.1"}})
 	past := time.Now().Add(-time.Minute)
-	f.HandleBan(idBan("GHJ789", &past))
-	f.HandleBan(idBan("bad!", nil))
-	f.HandleBan(idBan("MNP234", nil))
+	h.m.HandleBan(idBan("GHJ789", &past))
+	h.m.HandleBan(idBan("bad!", nil))
+	h.m.HandleBan(idBan("MNP234", nil))
 	if owners := f.owners("K7XQ2M"); len(owners) != 1 || owners[0] != "lan" {
 		t.Fatalf("owners = %v; reservation and naming are one PoP", owners)
 	}
@@ -91,7 +93,7 @@ func TestBanForwarderOverALink(t *testing.T) {
 
 	// A released ID is forgotten.
 	mustWrite(t, c, poplink.Release{IDs: []string{"GHJ789", "junk"}})
-	WaitFor(t, "ID forgotten", func() bool { return len(f.ids("lan")) == 3 })
+	WaitFor(t, "ID forgotten", func() bool { return learned() == 3 })
 
 	// A revoke releases the PoP's reservations.
 	h.src.edit("lan", func(p *pops.Pop) { p.Spec.Revoked = true })
@@ -101,12 +103,11 @@ func TestBanForwarderOverALink(t *testing.T) {
 // A ban for a PoP whose link this pod does not hold goes nowhere and is not
 // remembered as sent, so the link-home pod's sweep still sends it.
 func TestBanForwarderWithoutTheLink(t *testing.T) {
-	h := newUnitHome(t, nil)
 	set := moderation.NewSet()
-	f := h.m.EnableModeration(context.Background(), ModerationOptions{Bans: set})
-	defer f.Stop()
-	if f.o.Sweep != poplink.LeaseRenew {
-		t.Fatalf("default sweep %v", f.o.Sweep)
+	h := newUnitHome(t, func(o *Options) { o.Bans = set })
+	f := h.m.bans
+	if d := h.m.opts.BanSweep; d != poplink.LeaseRenew {
+		t.Fatalf("default sweep %v", d)
 	}
 	f.learn("lan", "K7XQ2M")
 	_ = set.Upsert(idBan("K7XQ2M", nil))
@@ -122,7 +123,7 @@ func TestBanForwarderWithoutTheLink(t *testing.T) {
 	f.checkRevoked(context.Background(), "missing", true)
 }
 
-type failingRelease struct{ ModerationReservations }
+type failingRelease struct{ Reservations }
 
 func (failingRelease) ReleaseAll(context.Context, string) error { return errors.New("api down") }
 func (failingRelease) List(string) []string                     { return []string{"K7XQ2M"} }
@@ -130,19 +131,21 @@ func (failingRelease) List(string) []string                     { return []strin
 // A failed release keeps what the forwarder knows, so the sweep retries;
 // the sweep skips a Pop whose cache shows no reservations.
 func TestCheckRevokedRetriesAFailedRelease(t *testing.T) {
-	h := newUnitHome(t, nil)
-	h.src.edit("lan", func(p *pops.Pop) { p.Spec.Revoked = true })
-	f := h.m.EnableModeration(context.Background(), ModerationOptions{Bans: moderation.NewSet(), Reservations: failingRelease{}, Sweep: time.Hour})
-	defer f.Stop()
+	revoked := func(res Reservations) *banForwarder {
+		h := newUnitHome(t, func(o *Options) { o.Reservations, o.BanSweep = res, time.Hour })
+		h.src.mu.Lock()
+		h.src.pops["lan"].Spec.Revoked = true // no event: the test asks
+		h.src.mu.Unlock()
+		return h.m.bans
+	}
+	f := revoked(failingRelease{})
 	f.learn("lan", "K7XQ2M")
 	f.checkRevoked(context.Background(), "lan", false)
 	if len(f.ids("lan")) == 0 {
 		t.Fatal("a failed release forgot the PoP's IDs")
 	}
 
-	res := NewMemReservations()
-	g := h.m.EnableModeration(context.Background(), ModerationOptions{Bans: moderation.NewSet(), Reservations: res, Sweep: time.Hour})
-	defer g.Stop()
+	g := revoked(NewMemReservations())
 	g.learn("lan", "ABC234")
 	g.checkRevoked(context.Background(), "lan", false) // nothing reserved: skipped
 	if len(g.ids("lan")) != 1 {
@@ -155,9 +158,7 @@ func TestCheckRevokedRetriesAFailedRelease(t *testing.T) {
 }
 
 func TestLearnIsBounded(t *testing.T) {
-	h := newUnitHome(t, nil)
-	f := h.m.EnableModeration(context.Background(), ModerationOptions{Bans: moderation.NewSet(), Sweep: time.Hour})
-	defer f.Stop()
+	f := newUnitHome(t, nil).m.bans
 	f.mu.Lock()
 	f.known["lan"] = map[string]struct{}{}
 	for i := range maxKnownPerPop {
@@ -179,15 +180,13 @@ func TestLearnIsBounded(t *testing.T) {
 // the PoP would get the same ban twice (the flake in
 // TestForwardedBansAreIdempotentAcrossResyncs, which counts exactly 2).
 func TestABanSweptBeforeTheHelloIsNotSentTwice(t *testing.T) {
-	h := newUnitHome(t, nil)
 	set := moderation.NewSet()
 	res := NewMemReservations()
+	h := newUnitHome(t, func(o *Options) { o.Bans, o.Reservations, o.BanSweep = set, res, time.Hour })
 	if _, err := res.Reserve(context.Background(), "K7XQ2M", "lan", 0); err != nil {
 		t.Fatal(err)
 	}
 	_ = set.Upsert(idBan("K7XQ2M", nil))
-	f := h.m.EnableModeration(context.Background(), ModerationOptions{Bans: set, Reservations: res, Sweep: time.Hour})
-	t.Cleanup(f.Stop)
 
 	pop, _ := h.serve(t, "")
 	c := ctrlStream(t, pop)
@@ -201,7 +200,7 @@ func TestABanSweptBeforeTheHelloIsNotSentTwice(t *testing.T) {
 		return l.ctrl != nil
 	})
 	// The sweep tick lands in that window.
-	go f.sweepPop("lan")
+	go h.m.bans.sweepPop("lan")
 	if b := nextBan(t, c); b.ID != "K7XQ2M" {
 		t.Fatalf("swept ban %+v", b)
 	}
@@ -225,13 +224,11 @@ func TestABanSweptBeforeTheHelloIsNotSentTwice(t *testing.T) {
 // A relink (to this pod or another) is a new link: what went out on the
 // old one is sent again, because a restarted PoP may have lost it.
 func TestABanIsResentOnANewLinkToTheSamePod(t *testing.T) {
-	h := newUnitHome(t, nil)
 	set := moderation.NewSet()
 	res := NewMemReservations()
+	h := newUnitHome(t, func(o *Options) { o.Bans, o.Reservations, o.BanSweep = set, res, time.Hour })
 	_, _ = res.Reserve(context.Background(), "K7XQ2M", "lan", 0)
 	_ = set.Upsert(idBan("K7XQ2M", nil))
-	f := h.m.EnableModeration(context.Background(), ModerationOptions{Bans: set, Reservations: res, Sweep: time.Hour})
-	t.Cleanup(f.Stop)
 	_, c1, _ := h.up(t, poplink.Hello{})
 	if b := nextBan(t, c1); b.ID != "K7XQ2M" {
 		t.Fatalf("first link's ban %+v", b)
@@ -248,7 +245,6 @@ func TestAPassedEndDateReleasesTheReservations(t *testing.T) {
 	src := &fakeSource{pops: map[string]*pops.Pop{}}
 	end := metav1.NewTime(time.Now().Add(150 * time.Millisecond))
 	src.pops[popName] = &pops.Pop{ObjectMeta: metav1.ObjectMeta{Name: popName, UID: types.UID("u")}, Spec: pops.PopSpec{NotAfter: &end}}
-	m := New(Options{Source: src})
 	res := NewMemReservations()
 	if r, _ := res.Reserve(context.Background(), "ABC234", popName, 0); r != ReserveOK {
 		t.Fatal(r)
@@ -256,9 +252,7 @@ func TestAPassedEndDateReleasesTheReservations(t *testing.T) {
 	if r, _ := res.Reserve(context.Background(), "ABC235", "other", 0); r != ReserveOK {
 		t.Fatal(r)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	m.EnableModeration(ctx, ModerationOptions{Bans: moderation.NewSet(), Reservations: res, Sweep: 50 * time.Millisecond})
+	New(t.Context(), Options{Source: src, Reservations: res, BanSweep: 50 * time.Millisecond})
 	WaitFor(t, "the expired PoP's reservation released", func() bool { return len(res.List(popName)) == 0 })
 	if _, ok := res.Owner("ABC235"); !ok {
 		t.Fatal("another PoP's reservation was released too")
@@ -268,12 +262,9 @@ func TestAPassedEndDateReleasesTheReservations(t *testing.T) {
 // A deleted Pop CR releases its reservations on the source event.
 func TestADeletedPopReleasesItsReservations(t *testing.T) {
 	src := &fakeSource{pops: map[string]*pops.Pop{popName: {ObjectMeta: metav1.ObjectMeta{Name: popName}}}}
-	m := New(Options{Source: src})
 	res := NewMemReservations()
 	_, _ = res.Reserve(context.Background(), "ABC234", popName, 0)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	m.EnableModeration(ctx, ModerationOptions{Bans: moderation.NewSet(), Reservations: res, Sweep: time.Hour})
+	New(t.Context(), Options{Source: src, Reservations: res, BanSweep: time.Hour})
 	time.Sleep(50 * time.Millisecond)
 	if len(res.List(popName)) != 1 {
 		t.Fatal("a live Pop's reservation was released")

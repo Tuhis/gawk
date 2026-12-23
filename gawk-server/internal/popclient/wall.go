@@ -138,7 +138,7 @@ func (w *wall) sync(id string) {
 // onConfig follows home's wall: a new or changed wall code rebuilds the
 // local wall, and every config (the first after a relink included) resyncs
 // the attachments home, so a relink repairs whatever the outage missed.
-func (w *wall) onConfig(rec any) {
+func (w *wall) onConfig(rec poplink.Record) {
 	cfg, ok := rec.(*poplink.Config)
 	if !ok {
 		return

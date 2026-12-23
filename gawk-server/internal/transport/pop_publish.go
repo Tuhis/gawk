@@ -225,7 +225,7 @@ func (s *Server) popOwner(id string) (pop string, known bool) {
 		origin, _, _, ok := coord.Lookup(id)
 		return origin.Pop, ok
 	}
-	if h := s.popDemand(); h != nil {
+	if h := s.popHomeOrNil(); h != nil {
 		return h.ReservedFor(id)
 	}
 	return "", false

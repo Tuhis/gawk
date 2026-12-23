@@ -30,16 +30,11 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// moderated is the harness with the moderation reach wired as serve wires
-// it: every home pod gets a ban set, the cluster reservation store and a
-// forwarder chained on its ban callback; the PoP gets its own ban set and
-// EnableModeration.
+// moderated is the harness with a quick ban sweep at home and the PoP's own
+// ban set and EnableModeration.
 type moderated struct {
 	f      *popsrvtest.HomeFleet
 	pop    *popsrvtest.PoP
-	sets   []*moderation.Set
-	res    []popsrv.Reservations
-	fws    []*popsrv.BanForwarder
 	popBan *moderation.Set
 	popMod *popclient.Moderation
 	bans   atomic.Int32 // ban records the PoP received
@@ -47,36 +42,23 @@ type moderated struct {
 
 func startModerated(t *testing.T, n int, opts ...popsrvtest.HarnessOption) *moderated {
 	t.Helper()
+	opts = append(opts, popsrvtest.WithManager(func(o *popsrv.Options) { o.BanSweep = 100 * time.Millisecond }))
 	f, pop := popsrvtest.StartHomeAndPop(t, n, opts...)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	h := &moderated{f: f, pop: pop}
-	for _, pod := range f.Pods {
-		set := moderation.NewSet()
-		pod.Server.SetModeration(set)
-		res := popsrv.NewClusterReservations(pod.Coord)
-		fw := pod.Manager.EnableModeration(ctx, popsrv.ModerationOptions{Bans: set, Reservations: res, Sweep: 100 * time.Millisecond})
-		// The home answers the PoP's reserve records, as serve wires it in
-		// production: the PoP's mint gate waits on that answer before a
-		// party broadcaster's identity is sent.
-		pod.Manager.StartUplink(popsrv.UplinkOptions{Reservations: res})
-		pod.Server.AddBanObserver(fw.HandleBan)
-		h.sets = append(h.sets, set)
-		h.res = append(h.res, res)
-		h.fws = append(h.fws, fw)
-	}
 	h.popBan = moderation.NewSet()
 	pop.Server.SetModeration(h.popBan)
 	h.popMod = pop.Client.EnableModeration(ctx, h.popBan)
-	pop.Client.OnRecord(poplink.TBan, func(any) { h.bans.Add(1) })
+	pop.Client.OnRecord(poplink.TBan, func(poplink.Record) { h.bans.Add(1) })
 	return h
 }
 
 // ban applies rec on every home pod as its ban source would: into the set,
 // then the callback.
 func (h *moderated) ban(rec moderation.Record) {
-	for i, pod := range h.f.Pods {
-		_ = h.sets[i].Upsert(rec)
+	for _, pod := range h.f.Pods {
+		_ = pod.Bans.Upsert(rec)
 		pod.Server.HandleBanAdded(rec)
 	}
 }
@@ -154,7 +136,7 @@ func TestAKillAtHomeEndsThePartyBroadcastWith4006(t *testing.T) {
 	idx := podIndex(h.f, holder)
 	// The PoP's mint reserved the ID through the home's uplink subsystem.
 	popsrvtest.WaitFor(t, "the reservation in the link-home pod's cache", func() bool {
-		p, ok := h.res[idx].Owner(id)
+		p, ok := h.f.Pods[idx].Reservations.Owner(id)
 		return ok && p == popName
 	})
 
@@ -188,7 +170,7 @@ func TestAKillReachesAPartyOnlyBroadcastTheLinkNamed(t *testing.T) {
 	if err := h.pop.Client.Send(poplink.State{ID: id, Live: true}); err != nil {
 		t.Fatal(err)
 	}
-	popsrvtest.WaitFor(t, "home learned the ID", func() bool { return len(h.fws[0].Owners(id)) == 1 })
+	popsrvtest.WaitFor(t, "home learned the ID", func() bool { return len(h.f.Pods[0].Manager.Owners(id)) == 1 })
 	h.ban(killRecord(id, time.Minute))
 	if notice, code := closeCode(t, pub); notice != wire.CloseCodeTerminatedByOperator || code != wire.CloseCodeTerminatedByOperator {
 		t.Fatalf("party-only broadcaster: notice %d close %d, want 4006", notice, code)
@@ -205,10 +187,10 @@ func TestForwardedBansAreIdempotentAcrossResyncs(t *testing.T) {
 	pairLinked(t, h.f, h.pop)
 	const id = "ABC234"
 	holder := h.f.LinkHolder(popName)
-	if _, err := h.res[podIndex(h.f, holder)].Reserve(pairCtx(t), id, popName, 0); err != nil {
+	if _, err := holder.Reservations.Reserve(pairCtx(t), id, popName, 0); err != nil {
 		t.Fatal(err)
 	}
-	popsrvtest.WaitFor(t, "reservation cached", func() bool { _, ok := h.res[podIndex(h.f, holder)].Owner(id); return ok })
+	popsrvtest.WaitFor(t, "reservation cached", func() bool { _, ok := holder.Reservations.Owner(id); return ok })
 	rec := moderation.Record{Target: moderation.Target{Type: moderation.TargetBroadcastID, Value: id}}
 	for range 5 {
 		h.ban(rec)
@@ -247,13 +229,13 @@ func TestLiftingAForwardedBanAtHomeLiftsItAtThePoP(t *testing.T) {
 	pairLinked(t, h.f, h.pop)
 	const id, own = "ABC234", "ABC235"
 	for _, x := range []string{id, own} {
-		if _, err := h.res[0].Reserve(pairCtx(t), x, popName, 0); err != nil {
+		if _, err := h.f.Pods[0].Reservations.Reserve(pairCtx(t), x, popName, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
 	popsrvtest.WaitFor(t, "reservations cached", func() bool {
-		_, a := h.res[0].Owner(id)
-		_, b := h.res[0].Owner(own)
+		_, a := h.f.Pods[0].Reservations.Owner(id)
+		_, b := h.f.Pods[0].Reservations.Owner(own)
 		return a && b
 	})
 	target := func(x string) moderation.Target {
@@ -268,7 +250,7 @@ func TestLiftingAForwardedBanAtHomeLiftsItAtThePoP(t *testing.T) {
 	popsrvtest.WaitFor(t, "the bans reach the PoP", func() bool { return len(h.popMod.Active()) == 2 })
 
 	for _, x := range []string{id, own} {
-		if err := h.sets[0].Remove(target(x)); err != nil {
+		if err := h.f.Pods[0].Bans.Remove(target(x)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -294,11 +276,11 @@ func TestARevokeReleasesTheReservationsAndLeavesThePoPStandalone(t *testing.T) {
 	pairLinked(t, h.f, h.pop)
 	_, id := popPublisher(t, h)
 	holder := h.f.LinkHolder(popName)
-	if _, err := h.res[podIndex(h.f, holder)].Reserve(pairCtx(t), id, popName, 0); err != nil {
+	if _, err := holder.Reservations.Reserve(pairCtx(t), id, popName, 0); err != nil {
 		t.Fatal(err)
 	}
 	outside := h.f.Pods[1-podIndex(h.f, holder)]
-	popsrvtest.WaitFor(t, "reservation cached on the outside pod", func() bool { _, ok := h.res[podIndex(h.f, outside)].Owner(id); return ok })
+	popsrvtest.WaitFor(t, "reservation cached on the outside pod", func() bool { _, ok := outside.Reservations.Owner(id); return ok })
 	viewer := clientDial(t, h.f, "https://"+outside.Addr()+"/subscribe/"+id)
 	popsrvtest.WaitFor(t, "the outside viewer waits on the reservation", func() bool { return outside.Registry.Stats().Totals.Subscribers == 1 })
 	if len(outside.Manager.Linked()) != 1 {

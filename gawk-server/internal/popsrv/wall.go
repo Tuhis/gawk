@@ -25,34 +25,25 @@ type WallHost interface {
 	ServeRoomStream(ctx context.Context, pop, path, rawQuery string, stream io.ReadWriteCloser)
 }
 
-// ReservationOwner names the PoP a broadcast ID is reserved for
-// (Reservations.Owner).
-type ReservationOwner interface {
-	Owner(id string) (pop string, ok bool)
-}
+const (
+	// wallOwnerWait bounds how long an attach waits for its reservation to
+	// show in the owner cache (the informer lags the PoP's reserve by a
+	// moment, and a relink's re-reserve may still be in flight), polled every
+	// wallOwnerPoll.
+	wallOwnerWait = 10 * time.Second
+	wallOwnerPoll = 100 * time.Millisecond
+	// wallOpenTimeout bounds the RoomOpen read on a new link stream.
+	wallOpenTimeout = 10 * time.Second
+)
 
-// WallOptions wires StartWall.
-type WallOptions struct {
-	Host  WallHost
-	Owner ReservationOwner
-	// OwnerWait bounds how long an attach waits for its reservation to show
-	// in the Owner cache (the informer lags the PoP's reserve by a moment,
-	// and a relink's re-reserve may still be in flight). Default 10 s.
-	OwnerWait time.Duration
-	// OwnerPoll is the wait's poll interval (default 100 ms).
-	OwnerPoll time.Duration
-	// OpenTimeout bounds the RoomOpen read on a new link stream (default
-	// 10 s).
-	OpenTimeout time.Duration
-	Log         *slog.Logger
-}
-
-// Wall is the home side of every linked PoP's party wall on this pod.
-type Wall struct {
-	m   *Manager
-	o   WallOptions
-	log *slog.Logger
-	ctx context.Context
+// wall is the home side of every linked PoP's party wall on this pod.
+type wall struct {
+	m    *Manager
+	host WallHost
+	log  *slog.Logger
+	ctx  context.Context
+	// ownerWait and ownerPoll are the constants, but in tests.
+	ownerWait, ownerPoll time.Duration
 
 	// Ops are driven per broadcast, latest wins: one broadcast waiting for
 	// its reservation never holds up another (a relink resyncs them all at
@@ -64,33 +55,16 @@ type Wall struct {
 
 type wallKey struct{ pop, id string }
 
-// StartWall registers the wall on m: wall records from any link this pod
-// holds, and room streams on those links. It runs until ctx ends.
-func StartWall(ctx context.Context, m *Manager, o WallOptions) *Wall {
-	if o.OwnerWait <= 0 {
-		o.OwnerWait = 10 * time.Second
-	}
-	if o.OwnerPoll <= 0 {
-		o.OwnerPoll = 100 * time.Millisecond
-	}
-	if o.OpenTimeout <= 0 {
-		o.OpenTimeout = 10 * time.Second
-	}
-	if o.Log == nil {
-		o.Log = m.log
-	}
-	w := &Wall{m: m, o: o, log: o.Log.With("subsystem", "wall"), ctx: ctx,
+func newWall(ctx context.Context, m *Manager) *wall {
+	return &wall{m: m, host: m.opts.Wall, log: m.log.With("subsystem", "wall"), ctx: ctx,
+		ownerWait: wallOwnerWait, ownerPoll: wallOwnerPoll,
 		pending: map[wallKey]*poplink.Wall{}, running: map[wallKey]bool{}}
-	m.OnLinkRecord(poplink.TWall, w.onRecord)
-	m.setLinkStreams(w.serveStream)
-	return w
 }
 
 // onRecord records a wall record as its broadcast's latest op and makes
 // sure a driver applies it; it never blocks the link's reader.
-func (w *Wall) onRecord(pop string, rec any) {
-	r, ok := rec.(*poplink.Wall)
-	if !ok || r.ID == "" {
+func (w *wall) onRecord(pop string, r *poplink.Wall) {
+	if r.ID == "" {
 		return
 	}
 	k := wallKey{pop: pop, id: r.ID}
@@ -105,7 +79,7 @@ func (w *Wall) onRecord(pop string, rec any) {
 }
 
 // drive applies one broadcast's ops in order until none is pending.
-func (w *Wall) drive(k wallKey) {
+func (w *wall) drive(k wallKey) {
 	for {
 		w.mu.Lock()
 		r := w.pending[k]
@@ -121,7 +95,7 @@ func (w *Wall) drive(k wallKey) {
 }
 
 // superseded reports a newer op for k arrived while one was in hand.
-func (w *Wall) superseded(k wallKey) bool {
+func (w *wall) superseded(k wallKey) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.pending[k] != nil
@@ -132,7 +106,7 @@ func (w *Wall) superseded(k wallKey) bool {
 // reservation ties the broadcast to it. A detach needs no reservation (it
 // may be the broadcast's end, after its release), and the registry only
 // lets a PoP detach from its own wall.
-func (w *Wall) apply(k wallKey, r *poplink.Wall) {
+func (w *wall) apply(k wallKey, r *poplink.Wall) {
 	pop := k.pop
 	p, ok := w.m.pop(pop)
 	if !ok || p.Spec.Wall == nil || p.Spec.Wall.RoomCode == "" {
@@ -155,7 +129,7 @@ func (w *Wall) apply(k wallKey, r *poplink.Wall) {
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
 	defer cancel()
-	err := w.o.Host.VouchWall(ctx, pop, r.Op, code, r.ID, r.Label)
+	err := w.host.VouchWall(ctx, pop, r.Op, code, r.ID, r.Label)
 	switch {
 	case err == nil:
 	case errors.Is(err, roomsrv.ErrNotFound) && r.Op == poplink.WallDetach:
@@ -175,16 +149,13 @@ const (
 
 // waitOwner waits up to OwnerWait for k's ID to read as k's PoP's
 // reservation, giving up early when a newer op for it arrives.
-func (w *Wall) waitOwner(k wallKey) ownerVerdict {
-	if w.o.Owner == nil {
-		return ownerMissing
-	}
-	deadline := time.Now().Add(w.o.OwnerWait)
+func (w *wall) waitOwner(k wallKey) ownerVerdict {
+	deadline := time.Now().Add(w.ownerWait)
 	for {
 		if w.superseded(k) {
 			return ownerSuperseded
 		}
-		if owner, ok := w.o.Owner.Owner(k.id); ok && owner == k.pop {
+		if owner, ok := w.m.ReservedFor(k.id); ok && owner == k.pop {
 			return ownerOK
 		}
 		if time.Now().After(deadline) {
@@ -193,16 +164,16 @@ func (w *Wall) waitOwner(k wallKey) ownerVerdict {
 		select {
 		case <-w.ctx.Done():
 			return ownerMissing
-		case <-time.After(w.o.OwnerPoll):
+		case <-time.After(w.ownerPoll):
 		}
 	}
 }
 
 // serveStream reads a link stream's RoomOpen and hands the join to the
 // transport. Anything else on a stream is closed.
-func (w *Wall) serveStream(ctx context.Context, pop string, s io.ReadWriteCloser) {
+func (w *wall) serveStream(ctx context.Context, pop string, s io.ReadWriteCloser) {
 	if d, ok := s.(interface{ SetReadDeadline(time.Time) error }); ok {
-		_ = d.SetReadDeadline(time.Now().Add(w.o.OpenTimeout))
+		_ = d.SetReadDeadline(time.Now().Add(wallOpenTimeout))
 	}
 	rec, err := poplink.Read(s)
 	if d, ok := s.(interface{ SetReadDeadline(time.Time) error }); ok {
@@ -214,20 +185,15 @@ func (w *Wall) serveStream(ctx context.Context, pop string, s io.ReadWriteCloser
 		_ = s.Close()
 		return
 	}
-	w.o.Host.ServeRoomStream(ctx, pop, open.Path, open.RawQuery, s)
+	w.host.ServeRoomStream(ctx, pop, open.Path, open.RawQuery, s)
 }
-
-// linkStreamHandler serves one extra bidirectional stream of a link.
-type linkStreamHandler func(ctx context.Context, pop string, s io.ReadWriteCloser)
-
-func (m *Manager) setLinkStreams(h linkStreamHandler) { m.streams.Store(&h) }
 
 // ServesLinkStreams reports whether a wall serves the links' extra streams
 // (wiring tests).
-func (m *Manager) ServesLinkStreams() bool { return m.streams.Load() != nil }
+func (m *Manager) ServesLinkStreams() bool { return m.wall != nil }
 
 // acceptStreams serves the link's extra bidirectional streams (the control
-// stream was the first) until the session ends. With no handler a stream
+// stream was the first) until the session ends. With no wall a stream
 // is closed at once.
 func (l *link) acceptStreams(ctx context.Context) {
 	for {
@@ -235,11 +201,10 @@ func (l *link) acceptStreams(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		h := l.m.streams.Load()
-		if h == nil {
+		if l.m.wall == nil {
 			_ = s.Close()
 			continue
 		}
-		go (*h)(ctx, l.name, s)
+		go l.m.wall.serveStream(ctx, l.name, s)
 	}
 }

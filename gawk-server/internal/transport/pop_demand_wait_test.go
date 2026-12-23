@@ -18,6 +18,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
+	"github.com/Tuhis/gawk/gawk-server/pops"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -49,9 +50,10 @@ func TestTheDemandLoopKeepsAskingForAWaitingPoPLeg(t *testing.T) {
 	}
 }
 
-// fakeDemandHome is a PopDemandHome that holds every link and records the
+// fakeDemandHome is a PopHome that holds every link and records the
 // wants it is asked to forward.
 type fakeDemandHome struct {
+	noPopHome
 	mu    sync.Mutex
 	wants []string
 }
@@ -85,7 +87,7 @@ func TestAnEndedLegsWaitingViewersAskThePoPAgain(t *testing.T) {
 	}}
 	srv.SetCluster(coord, "pod-self")
 	home := &fakeDemandHome{}
-	srv.SetPopDemand(home)
+	srv.SetPopHome(home)
 
 	_, pub, err := reg.ResumePublish("K7XQ2M")
 	if err != nil {
@@ -115,7 +117,7 @@ func TestAnEndedLegsWaitingViewersAskThePoPAgain(t *testing.T) {
 	}, "the demand loop to end once another pod's leg holds the Lease")
 }
 
-// lateViewerHome is a single-pod PopDemandHome whose reservation is gone when
+// lateViewerHome is a single-pod PopHome whose reservation is gone when
 // a demand loop looks, and back, with a new viewer asking, before that loop
 // has left.
 type lateViewerHome struct {
@@ -150,7 +152,7 @@ func TestADemandMeetingAnEndingLoopIsStillAsked(t *testing.T) {
 		}
 		srv.startDemandNow(context.Background(), "K7XQ2M", testPop)
 	}
-	srv.SetPopDemand(home)
+	srv.SetPopHome(home)
 	srv.startDemandNow(context.Background(), "K7XQ2M", testPop)
 	waitFor(t, 5*time.Second, func() bool { return home.count() >= 1 }, "the late viewer's want")
 	// Nobody waits any more: the loop goes.
@@ -181,7 +183,7 @@ func TestTheSinglePodWaitingHubIsNoBroadcastLifecycle(t *testing.T) {
 	})
 	srv := New(config.Config{Addr: "127.0.0.1:0", PopDemandTimeout: 50 * time.Millisecond}, reg, nil, discardLog,
 		metrics.NewServerMetrics(prometheus.NewRegistry()))
-	srv.SetPopDemand(&fakeDemandHome{})
+	srv.SetPopHome(&fakeDemandHome{})
 	if !srv.popWaitSinglePod(context.Background(), "K7XQ2M") {
 		t.Fatal("no waiting hub")
 	}
@@ -196,7 +198,7 @@ func TestTheSinglePodWaitingHubIsNoBroadcastLifecycle(t *testing.T) {
 	}
 }
 
-// refusingDemandHome is a single-pod PopDemandHome whose PoP refuses every
+// refusingDemandHome is a single-pod PopHome whose PoP refuses every
 // want for its budget, once release closes.
 type refusingDemandHome struct {
 	fakeDemandHome
@@ -230,7 +232,7 @@ func TestARefusedWantReachesAViewerStillUpgrading(t *testing.T) {
 		PopDemandTimeout: 5 * time.Second,
 	}, discardLog)
 	home := &refusingDemandHome{release: make(chan struct{})}
-	srv.SetPopDemand(home)
+	srv.SetPopHome(home)
 
 	var askedEarly atomic.Bool
 	var once sync.Once
@@ -277,12 +279,16 @@ func (f reservingFakeCoordinator) Resolve(_ context.Context, id string) (cluster
 	return o, nil
 }
 
-// linkedPopHome is fakePopHome holding every PoP's link on this pod, the
-// fleet-wide leg count's locator.
-type linkedPopHome struct{ *fakePopHome }
+// refusingLegHome is refusingDemandHome admitting PoP dials as fakePopHome
+// does: this pod holds the link, so it counts the legs too.
+type refusingLegHome struct {
+	*refusingDemandHome
+	auth *fakePopHome
+}
 
-func (linkedPopHome) LinkHolder(string) (string, int64, bool) { return "", 1, true }
-func (linkedPopHome) HoldsLink(string) (int64, bool)          { return 1, true }
+func (h refusingLegHome) Authenticate(r *http.Request) (*pops.Pop, int, error) {
+	return h.auth.Authenticate(r)
+}
 
 // Another PoP's downlink leg on a reservation waits on the hub like a
 // viewer, so its want goes once the leg is on the hub too. Asked before,
@@ -291,12 +297,11 @@ func (linkedPopHome) HoldsLink(string) (int64, bool)          { return 1, true }
 // a refusal it retries.
 func TestARefusedWantReachesADownlinkLegStillUpgrading(t *testing.T) {
 	port, clientTLS, srv, fph := startPopHome(t, nil)
-	srv.SetPopHome(linkedPopHome{fph})
 	srv.SetCluster(reservingFakeCoordinator{&fakeCoordinator{leases: map[string]fakeLease{
 		"K7XQ2M": {origin: cluster.Origin{Pop: testPop}},
 	}}}, "pod-self")
 	home := &refusingDemandHome{release: make(chan struct{})}
-	srv.SetPopDemand(home)
+	srv.SetPopHome(refusingLegHome{home, fph})
 	reg := srv.registry
 
 	var askedEarly atomic.Bool
@@ -345,11 +350,11 @@ func TestARefusedWantReachesADownlinkLegStillUpgrading(t *testing.T) {
 	}
 }
 
-// SetPopDemand is safe while serving, as its doc says: installing the
+// SetPopHome is safe while serving, as its doc says: installing the
 // uplink must not write the edge manager's onReserved under a subscribe
 // miss reading it (-race; serve wires the uplink after the relay is up,
 // and so does popsrv's harness).
-func TestSetPopDemandWhileAMissReadsOnReserved(t *testing.T) {
+func TestSetPopHomeWhileAMissReadsOnReserved(t *testing.T) {
 	reg := hub.NewRegistry(discardLog, hub.Options{})
 	srv := New(config.Config{Addr: "127.0.0.1:0"}, reg, nil, discardLog,
 		metrics.NewServerMetrics(prometheus.NewRegistry()))
@@ -359,7 +364,7 @@ func TestSetPopDemandWhileAMissReadsOnReserved(t *testing.T) {
 	em := srv.edgeManager()
 	defer em.Stop()
 	var wg sync.WaitGroup
-	wg.Go(func() { srv.SetPopDemand(&fakeDemandHome{}) })
+	wg.Go(func() { srv.SetPopHome(&fakeDemandHome{}) })
 	wg.Go(func() {
 		if err := em.EnsureEdge(context.Background(), "K7XQ2M"); err != nil {
 			t.Errorf("EnsureEdge: %v", err)

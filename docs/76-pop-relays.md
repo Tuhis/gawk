@@ -1577,7 +1577,7 @@ and Rust, with no platform URL parser. The golden vectors live in
 `gawk-server/wire/localrelay_test.go` and are restated in `wire.test.ts`
 and `crates/wire/tests/golden.rs`. Code: `wire/localrelay.go`, `wire.go`
 (4012/4013), `internal/transport/session_notices.go` (`SetLocalRelay` on a
-PoP, `SetOfferer` at home), `closenotice.go` (4012 in `noticedCloseCode`).
+PoP, `SetPopHome` at home), `closenotice.go` (4012 in `noticedCloseCode`).
 
 The link records are JSON in `internal/poplink`, not wire types (item 10).
 The room protocol does not change (item 35). The legs need no allocation:

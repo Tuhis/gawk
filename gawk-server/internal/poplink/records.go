@@ -265,81 +265,64 @@ type RoomOpen struct {
 	RawQuery string `json:"rawQuery,omitempty"`
 }
 
+// Record is one of this package's record types, by value or by pointer. Read
+// returns pointers.
+type Record interface{ recordType() string }
+
+func (Hello) recordType() string            { return THello }
+func (Reserve) recordType() string          { return TReserve }
+func (Release) recordType() string          { return TRelease }
+func (Held) recordType() string             { return THeld }
+func (State) recordType() string            { return TState }
+func (Wall) recordType() string             { return TWall }
+func (Refuse) recordType() string           { return TRefuse }
+func (CSR) recordType() string              { return TCSR }
+func (Stats) recordType() string            { return TStats }
+func (Health) recordType() string           { return THealth }
+func (TelemetryMint) recordType() string    { return TTelemetryMint }
+func (TelemetryObs) recordType() string     { return TTelemetryObs }
+func (Credential) recordType() string       { return TCredential }
+func (Config) recordType() string           { return TConfig }
+func (Reserved) recordType() string         { return TReserved }
+func (Want) recordType() string             { return TWant }
+func (Ban) recordType() string              { return TBan }
+func (Certificate) recordType() string      { return TCertificate }
+func (Bye) recordType() string              { return TBye }
+func (TelemetryTokens) recordType() string  { return TTelemetryTokens }
+func (TelemetryRefused) recordType() string { return TTelemetryRefused }
+func (RoomOpen) recordType() string         { return TRoomOpen }
+
+// TypeOf returns a record's type name.
+func TypeOf(rec Record) string { return rec.recordType() }
+
 // factories maps a type name to a fresh record.
-var factories = map[string]func() any{
-	THello:       func() any { return new(Hello) },
-	TReserve:     func() any { return new(Reserve) },
-	TRelease:     func() any { return new(Release) },
-	THeld:        func() any { return new(Held) },
-	TState:       func() any { return new(State) },
-	TWall:        func() any { return new(Wall) },
-	TRefuse:      func() any { return new(Refuse) },
-	TCSR:         func() any { return new(CSR) },
-	TStats:       func() any { return new(Stats) },
-	THealth:      func() any { return new(Health) },
-	TCredential:  func() any { return new(Credential) },
-	TConfig:      func() any { return new(Config) },
-	TReserved:    func() any { return new(Reserved) },
-	TWant:        func() any { return new(Want) },
-	TBan:         func() any { return new(Ban) },
-	TCertificate: func() any { return new(Certificate) },
-	TBye:         func() any { return new(Bye) },
-	TRoomOpen:    func() any { return new(RoomOpen) },
-
-	TTelemetryMint:    func() any { return new(TelemetryMint) },
-	TTelemetryObs:     func() any { return new(TelemetryObs) },
-	TTelemetryTokens:  func() any { return new(TelemetryTokens) },
-	TTelemetryRefused: func() any { return new(TelemetryRefused) },
-}
-
-// TypeOf returns a record's type name, value or pointer, or "" for
-// anything that is not a record.
-func TypeOf(rec any) string {
-	switch rec.(type) {
-	case Hello, *Hello:
-		return THello
-	case Reserve, *Reserve:
-		return TReserve
-	case Release, *Release:
-		return TRelease
-	case Held, *Held:
-		return THeld
-	case State, *State:
-		return TState
-	case Wall, *Wall:
-		return TWall
-	case Refuse, *Refuse:
-		return TRefuse
-	case CSR, *CSR:
-		return TCSR
-	case Stats, *Stats:
-		return TStats
-	case Health, *Health:
-		return THealth
-	case Credential, *Credential:
-		return TCredential
-	case Config, *Config:
-		return TConfig
-	case Reserved, *Reserved:
-		return TReserved
-	case Want, *Want:
-		return TWant
-	case Ban, *Ban:
-		return TBan
-	case Certificate, *Certificate:
-		return TCertificate
-	case Bye, *Bye:
-		return TBye
-	case RoomOpen, *RoomOpen:
-		return TRoomOpen
-	case TelemetryMint, *TelemetryMint:
-		return TTelemetryMint
-	case TelemetryObs, *TelemetryObs:
-		return TTelemetryObs
-	case TelemetryTokens, *TelemetryTokens:
-		return TTelemetryTokens
-	case TelemetryRefused, *TelemetryRefused:
-		return TTelemetryRefused
+var factories = func() map[string]func() Record {
+	m := map[string]func() Record{}
+	for _, mk := range []func() Record{
+		func() Record { return new(Hello) },
+		func() Record { return new(Reserve) },
+		func() Record { return new(Release) },
+		func() Record { return new(Held) },
+		func() Record { return new(State) },
+		func() Record { return new(Wall) },
+		func() Record { return new(Refuse) },
+		func() Record { return new(CSR) },
+		func() Record { return new(Stats) },
+		func() Record { return new(Health) },
+		func() Record { return new(TelemetryMint) },
+		func() Record { return new(TelemetryObs) },
+		func() Record { return new(Credential) },
+		func() Record { return new(Config) },
+		func() Record { return new(Reserved) },
+		func() Record { return new(Want) },
+		func() Record { return new(Ban) },
+		func() Record { return new(Certificate) },
+		func() Record { return new(Bye) },
+		func() Record { return new(TelemetryTokens) },
+		func() Record { return new(TelemetryRefused) },
+		func() Record { return new(RoomOpen) },
+	} {
+		m[TypeOf(mk())] = mk
 	}
-	return ""
-}
+	return m
+}()

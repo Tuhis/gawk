@@ -36,11 +36,8 @@ func (s *Server) handleInternalPop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	// ?leg= is the fleet-wide downlink leg cap's slot (pop_legcap.go),
-	// which needs the link manager only, not the uplink subsystem.
-	isLeg := q.Has("leg")
-	h := s.popDemand()
-	if (h == nil && !isLeg) || s.clusterCoord() == nil {
+	h := s.popHomeOrNil()
+	if h == nil || s.clusterCoord() == nil {
 		s.metrics.Connection(route, metrics.OutcomeNotFound)
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -57,7 +54,7 @@ func (s *Server) handleInternalPop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pop := r.PathValue("name")
-	if isLeg {
+	if q.Has("leg") {
 		s.handleInternalPopLeg(w, r, pop, q)
 		return
 	}

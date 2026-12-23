@@ -50,9 +50,6 @@ func signAs(t *testing.T, csrPEM string) string {
 // it and announces the name, and home's offer view then lists it.
 func TestTheNamedTierOverTheLink(t *testing.T) {
 	f, pop := popsrvtest.StartHomeAndPop(t, 2)
-	for _, pod := range f.Pods {
-		t.Cleanup(pod.Manager.EnableNamed())
-	}
 	lan := netip.MustParseAddr("192.168.1.20")
 	named := popclient.NewNamed(pop.Client, popclient.NamedOptions{
 		StateDir: pop.StateDir,

@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,7 +39,10 @@ import (
 const testPopCredential = "test-credential"
 
 // legPopHome authenticates one PoP by its credential and holds its link.
-type legPopHome struct{ limits pops.Limits }
+type legPopHome struct {
+	noPopHome
+	limits pops.Limits
+}
 
 func (h legPopHome) Authenticate(r *http.Request) (*pops.Pop, int, error) {
 	if poplink.BearerToken(r.Header.Get("Authorization")) != testPopCredential {
@@ -49,18 +51,8 @@ func (h legPopHome) Authenticate(r *http.Request) (*pops.Pop, int, error) {
 	return &pops.Pop{ObjectMeta: metav1.ObjectMeta{Name: "party"}, Spec: pops.PopSpec{Limits: h.limits}}, http.StatusOK, nil
 }
 
-func (legPopHome) CheckPairing(*http.Request) (*pops.Pop, int, error) {
-	return nil, http.StatusNotFound, errors.New("no pairing")
-}
-
-func (legPopHome) RedeemPairing(context.Context, *pops.Pop) (*pops.Pop, string, int, error) {
-	return nil, "", http.StatusNotFound, errors.New("no pairing")
-}
-
-func (legPopHome) ServeLink(context.Context, *pops.Pop, poplink.Session, string) error { return nil }
-func (legPopHome) RecordAddr(string, netip.Addr)                                       {}
-func (legPopHome) LinkHolder(string) (string, int64, bool)                             { return "", 1, true }
-func (legPopHome) HoldsLink(string) (int64, bool)                                      { return 1, true }
+func (legPopHome) LinkHolder(string) (string, int64, bool) { return "", 1, true }
+func (legPopHome) HoldsLink(string) (int64, bool)          { return 1, true }
 
 // fakeDownlinkSource is a linked PoP's link, as popclient.Client reports it.
 type fakeDownlinkSource struct {

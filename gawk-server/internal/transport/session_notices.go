@@ -47,19 +47,8 @@ type LocalRelayProvider interface {
 	LocalRelayInfo(publishID string) wire.LocalRelayInfo
 }
 
-// Offerer is what a home fleet installs (R74, docs/76 items 41-42) to
-// suggest a PoP relay to a client on that PoP's network. remote is the
-// session's canonical peer address (invalid when unknown); lr reports the
-// client sent lr=1, i.e. it will follow an offer. ok false means no offer.
-// Called on its own goroutine, once per session.
-type Offerer interface {
-	Offer(remote netip.Addr, lr bool) (offer wire.LocalRelayOffer, ok bool)
-}
-
-// localRelayBox / offererBox wrap the interfaces so they fit an
-// atomic.Pointer.
+// localRelayBox wraps the interface so it fits an atomic.Pointer.
 type localRelayBox struct{ p LocalRelayProvider }
-type offererBox struct{ o Offerer }
 
 // SetLocalRelay installs the PoP's LocalRelayInfo provider; nil removes it.
 // Safe while serving.
@@ -69,16 +58,6 @@ func (s *Server) SetLocalRelay(p LocalRelayProvider) {
 		return
 	}
 	s.localRelay.Store(&localRelayBox{p: p})
-}
-
-// SetOfferer installs the home's LocalRelayOffer source; nil removes it.
-// Safe while serving.
-func (s *Server) SetOfferer(o Offerer) {
-	if o == nil {
-		s.offerer.Store(nil)
-		return
-	}
-	s.offerer.Store(&offererBox{o: o})
 }
 
 // sendSessionNotices sends the per-session R74 notices (docs/76) at the tail
@@ -124,8 +103,8 @@ func (s *Server) sendNotices(sess *webtransport.Session, r *http.Request, src re
 		go s.sendRelayIdentity(sess, s.log.With("remote", src.remote, "route", k.String()))
 	}
 	lr := s.localRelay.Load()
-	of := s.offerer.Load()
-	if lr == nil && of == nil {
+	home := s.popHomeOrNil()
+	if lr == nil && home == nil {
 		return
 	}
 	if k != kindPublish {
@@ -135,10 +114,10 @@ func (s *Server) sendNotices(sess *webtransport.Session, r *http.Request, src re
 	if lr != nil {
 		go s.sendLocalRelayInfo(sess, lr.p, publishID, log)
 	}
-	if of != nil && r.Header.Get("Origin") != popOrigin {
+	if home != nil && r.Header.Get("Origin") != popOrigin {
 		remote := src.addr
 		follows := r.URL.Query().Get("lr") == "1"
-		go s.sendLocalRelayOffer(sess, of.o, remote, follows, log)
+		go s.sendLocalRelayOffer(sess, home, remote, follows, log)
 	}
 }
 
@@ -156,10 +135,10 @@ func (s *Server) sendLocalRelayInfo(sess *webtransport.Session, p LocalRelayProv
 	s.watchLocalRelayInfo(sess, p, publishID, msg, log) // R74: the on-wall state follows Hide/Show
 }
 
-// sendLocalRelayOffer asks the Offerer and, on a match, sends one
+// sendLocalRelayOffer asks home and, on a match, sends one
 // LocalRelayOffer. Same logging rule as sendLocalRelayInfo.
-func (s *Server) sendLocalRelayOffer(sess *webtransport.Session, o Offerer, remote netip.Addr, lr bool, log *slog.Logger) {
-	offer, ok := o.Offer(remote, lr)
+func (s *Server) sendLocalRelayOffer(sess *webtransport.Session, home PopHome, remote netip.Addr, lr bool, log *slog.Logger) {
+	offer, ok := home.Offer(remote, lr)
 	if !ok {
 		return
 	}

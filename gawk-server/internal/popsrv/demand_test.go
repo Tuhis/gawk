@@ -31,9 +31,8 @@ func TestReserveRecordsAreAnsweredPerID(t *testing.T) {
 		"lan": {Spec: pops.PopSpec{Limits: pops.Limits{MaxBroadcasts: 2}}},
 	}}
 	src.pops["lan"].Name = "lan"
-	m := New(Options{Source: src, Registry: r, Log: harnessLog(t)})
 	res := NewMemReservations()
-	u := m.StartUplink(UplinkOptions{Reservations: res})
+	m := New(t.Context(), Options{Source: src, Registry: r, Reservations: res, Log: harnessLog(t)})
 	if _, err := res.Reserve(context.Background(), "OTHER2", "elsewhere", 0); err != nil {
 		t.Fatal(err)
 	}
@@ -45,11 +44,11 @@ func TestReserveRecordsAreAnsweredPerID(t *testing.T) {
 		{"ABC234", poplink.ReservedOK},
 		{"DEF567", poplink.ReservedLimit},
 	} {
-		if got := u.reserveOne("lan", tc.id); got != tc.want {
+		if got := m.uplink.reserveOne("lan", tc.id); got != tc.want {
 			t.Errorf("reserve %s = %q, want %q", tc.id, got, tc.want)
 		}
 	}
-	if owner, ok := u.ReservedFor("K7XQ2M"); !ok || owner != "lan" {
+	if owner, ok := m.ReservedFor("K7XQ2M"); !ok || owner != "lan" {
 		t.Errorf("ReservedFor = %q, %v", owner, ok)
 	}
 }
@@ -84,7 +83,7 @@ func TestSinglePodHomeServesAPoPBroadcastOnDemand(t *testing.T) {
 		}
 		return false
 	})
-	if owner, ok := h.up.ReservedFor(id); !ok || owner != "lan-party" {
+	if owner, ok := h.m.ReservedFor(id); !ok || owner != "lan-party" {
 		t.Fatal("the reservation did not survive the linger")
 	}
 }
