@@ -2,6 +2,8 @@ package serve
 
 import (
 	"errors"
+	"fmt"
+	"net"
 	"os"
 
 	"k8s.io/client-go/dynamic"
@@ -13,68 +15,74 @@ import (
 // POD_NAME, POD_IP and POD_NAMESPACE) and its Kubernetes clients. Only
 // cluster mode reads it; a single-pod relay never touches the API.
 //
-// Run resolves it from the pod's own environment unless Options.Env supplies
-// one. It exists so the real wiring can be run against fake clients: each
-// cluster builder used to call rest.InClusterConfig and os.Getenv itself, so
-// no test could start Run in cluster mode, and the tests that needed a
-// fleet assembled one by hand, which is the "wired only in the test helper"
-// failure CODE-REVIEW.md describes.
+// Run resolves it once, from the pod's own environment unless Options.Env
+// supplies one, so the real wiring can be run against fake clients: a fleet
+// assembled by hand in a test is the "wired only in the test helper" failure
+// CODE-REVIEW.md describes.
 type Env struct {
 	PodName   string
 	PodIP     string
 	Namespace string
 	// Kube serves the broadcast and PoP Leases; Dynamic the Room and Pop CRs.
+	// Both are nil without cluster mode.
 	Kube    kubernetes.Interface
 	Dynamic dynamic.Interface
 }
 
-// errNotInCluster wraps what rest.InClusterConfig said; each builder adds
-// what it needed the cluster for.
-var errNotInCluster = errors.New("no in-cluster kubernetes config")
+// resolveEnv returns the environment every builder reads: env when one was
+// supplied, else the pod's own. In cluster mode it also has both Kubernetes
+// clients and a complete pod identity, or it fails.
+func resolveEnv(env *Env, clusterMode bool) (*Env, error) {
+	if env == nil {
+		env = &Env{
+			PodName:   os.Getenv("POD_NAME"),
+			PodIP:     os.Getenv("POD_IP"),
+			Namespace: os.Getenv("POD_NAMESPACE"),
+		}
+		if clusterMode {
+			if err := env.connect(); err != nil {
+				return nil, fmt.Errorf("cluster-mode requires in-cluster kubernetes config: %w", err)
+			}
+		}
+	}
+	if clusterMode && (env.PodName == "" || env.PodIP == "" || env.Namespace == "") {
+		return nil, errors.New("cluster-mode requires POD_NAME, POD_IP and POD_NAMESPACE (downward API)")
+	}
+	return env, nil
+}
 
-// inClusterEnv reads the pod's environment and builds both clients.
-func inClusterEnv() (*Env, error) {
+// connect builds both clients from the in-cluster config.
+func (e *Env) connect() error {
 	restCfg, err := rest.InClusterConfig()
 	if err != nil {
-		return nil, errors.Join(errNotInCluster, err)
+		return err
 	}
-	kube, err := kubernetes.NewForConfig(restCfg)
+	if e.Kube, err = kubernetes.NewForConfig(restCfg); err != nil {
+		return err
+	}
+	e.Dynamic, err = dynamic.NewForConfig(restCfg)
+	return err
+}
+
+// identity names this process: POD_NAME in a cluster, the hostname
+// otherwise, so a single-node deployment is still attributable, and fallback
+// when neither is available.
+func (e *Env) identity(fallback string) string {
+	if e.PodName != "" {
+		return e.PodName
+	}
+	if host, err := os.Hostname(); err == nil && host != "" {
+		return host
+	}
+	return fallback
+}
+
+// advertise is the address other pods dial: the pod's IP with the relay's
+// port.
+func (e *Env) advertise(listen string) (string, error) {
+	_, port, err := net.SplitHostPort(listen)
 	if err != nil {
-		return nil, err
+		return "", fmt.Errorf("cluster-mode: cannot derive advertise port from -addr %q: %w", listen, err)
 	}
-	dyn, err := dynamic.NewForConfig(restCfg)
-	if err != nil {
-		return nil, err
-	}
-	return &Env{
-		PodName:   os.Getenv("POD_NAME"),
-		PodIP:     os.Getenv("POD_IP"),
-		Namespace: os.Getenv("POD_NAMESPACE"),
-		Kube:      kube,
-		Dynamic:   dyn,
-	}, nil
-}
-
-// envOr returns env when one was supplied and the pod's own otherwise.
-func envOr(env *Env) (*Env, error) {
-	if env != nil {
-		return env, nil
-	}
-	return inClusterEnv()
-}
-
-// podName is the pod's name from a supplied Env, else POD_NAME.
-func podName(env *Env) string {
-	if env != nil && env.PodName != "" {
-		return env.PodName
-	}
-	return os.Getenv("POD_NAME")
-}
-
-// podIP is the pod's address from a supplied Env, else POD_IP.
-func podIP(env *Env) string {
-	if env != nil && env.PodIP != "" {
-		return env.PodIP
-	}
-	return os.Getenv("POD_IP")
+	return net.JoinHostPort(e.PodIP, port), nil
 }

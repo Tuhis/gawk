@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net"
-	"os"
 	"strings"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
@@ -24,11 +22,11 @@ func wirePops(ctx context.Context, w Wired, log *slog.Logger) (*popsrv.Manager, 
 	if !cfg.Pops {
 		return nil, nil
 	}
-	src, status, err := popSourceIn(ctx, w.Env, cfg, log)
+	src, status, err := popSource(ctx, w.Env, cfg, log)
 	if err != nil {
 		return nil, err
 	}
-	pod, podAddr := popPodIdentityIn(cfg, w.Env)
+	pod, podAddr := popPodIdentity(w.Env, cfg)
 	m := popsrv.New(popsrv.Options{
 		Pod:             pod,
 		PodAddr:         podAddr,
@@ -62,12 +60,7 @@ func wirePops(ctx context.Context, w Wired, log *slog.Logger) (*popsrv.Manager, 
 // popSource builds the Pop source and the matching status writer. An
 // explicit -pops-file wins (a single-pod home: no shared status, so the
 // lease and link live in memory); otherwise cluster mode reads the CRs.
-func popSource(ctx context.Context, cfg config.Config, log *slog.Logger) (popsrc.Source, popsrc.StatusWriter, error) {
-	return popSourceIn(ctx, nil, cfg, log)
-}
-
-// popSourceIn is popSource in a given Env (nil: the pod's own).
-func popSourceIn(ctx context.Context, env *Env, cfg config.Config, log *slog.Logger) (popsrc.Source, popsrc.StatusWriter, error) {
+func popSource(ctx context.Context, env *Env, cfg config.Config, log *slog.Logger) (popsrc.Source, popsrc.StatusWriter, error) {
 	if cfg.PopsFile != "" {
 		if cfg.ClusterMode {
 			log.Warn("-pops-file set in cluster mode: PoP links are per pod and the lease is not shared; use the Pop CRs on a fleet")
@@ -80,13 +73,6 @@ func popSourceIn(ctx context.Context, env *Env, cfg config.Config, log *slog.Log
 	}
 	if !cfg.ClusterMode {
 		return nil, nil, fmt.Errorf("-pops requires -cluster-mode or -pops-file")
-	}
-	env, err := envOr(env)
-	if err != nil {
-		return nil, nil, fmt.Errorf("pops in cluster-mode require in-cluster kubernetes config: %w", err)
-	}
-	if env.Namespace == "" {
-		return nil, nil, fmt.Errorf("pops in cluster-mode require POD_NAMESPACE (downward API)")
 	}
 	src, err := popsrc.StartK8s(ctx, env.Dynamic, env.Namespace, log)
 	if err != nil {
@@ -104,23 +90,14 @@ func popSourceName(cfg config.Config) string {
 
 // popPodIdentity names this pod in status.lease: the downward API's
 // POD_NAME and POD_IP with the relay's port, else the hostname and -addr.
-func popPodIdentity(cfg config.Config) (pod, addr string) {
-	return popPodIdentityIn(cfg, nil)
-}
-
-// popPodIdentityIn is popPodIdentity in a given Env (nil: the pod's own).
-func popPodIdentityIn(cfg config.Config, env *Env) (pod, addr string) {
-	pod = podName(env)
-	if pod == "" {
-		pod, _ = os.Hostname()
-	}
+func popPodIdentity(env *Env, cfg config.Config) (pod, addr string) {
 	addr = cfg.Addr
-	if ip := podIP(env); ip != "" {
-		if _, port, err := net.SplitHostPort(cfg.Addr); err == nil {
-			addr = net.JoinHostPort(ip, port)
+	if env.PodIP != "" {
+		if a, err := env.advertise(cfg.Addr); err == nil {
+			addr = a
 		}
 	}
-	return pod, addr
+	return env.identity(""), addr
 }
 
 // HomeOrigin is the home app origin a linked PoP is told (docs/76 item

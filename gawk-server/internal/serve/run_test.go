@@ -382,22 +382,19 @@ func TestRunFailsOnUnwireableConfig(t *testing.T) {
 	}
 }
 
-// Off-cluster, both k8s builders refuse with an error naming the missing
-// in-cluster config, never a nil coordinator/store.
-func TestClusterBuildersRefuseOffCluster(t *testing.T) {
+// Off-cluster, cluster mode refuses with an error naming the missing
+// in-cluster config; with a client but no downward API, naming the variables.
+// Without cluster mode neither is looked at.
+func TestResolveEnvRefusesOffCluster(t *testing.T) {
 	noKube(t)
-	log := slog.New(slog.DiscardHandler)
-	c, pod, err := buildCoordinator(config.Config{Addr: ":4433"}, coordinatorHooks{}, log)
-	if err == nil || c != nil || pod != "" || !strings.Contains(err.Error(), "cluster-mode requires in-cluster") {
-		t.Errorf("buildCoordinator off-cluster = %v %q %v", c, pod, err)
+	if env, err := resolveEnv(nil, true); err == nil || env != nil || !strings.Contains(err.Error(), "cluster-mode requires in-cluster") {
+		t.Errorf("resolveEnv off-cluster = %v %v", env, err)
 	}
-	st, pod, err := buildRoomStore(config.Config{Addr: ":4433"}, nil, nil, nil, nil, nil, log)
-	if err == nil || st != nil || pod != "" || !strings.Contains(err.Error(), "rooms in cluster-mode require in-cluster") {
-		t.Errorf("buildRoomStore off-cluster = %v %q %v", st, pod, err)
+	if env, err := resolveEnv(&Env{PodName: "relay-0", Namespace: "gawk"}, true); err == nil || env != nil || !strings.Contains(err.Error(), "POD_IP") {
+		t.Errorf("resolveEnv without POD_IP = %v %v", env, err)
 	}
-	src, status, err := popSource(t.Context(), config.Config{Pops: true, ClusterMode: true}, log)
-	if err == nil || src != nil || status != nil || !strings.Contains(err.Error(), "pops in cluster-mode require in-cluster") {
-		t.Errorf("popSource off-cluster = %v %v %v", src, status, err)
+	if env, err := resolveEnv(nil, false); err != nil || env == nil || env.Kube != nil || env.Dynamic != nil {
+		t.Errorf("resolveEnv single-pod = %v %v, want an identity and no clients", env, err)
 	}
 }
 
@@ -407,7 +404,7 @@ func TestPopSourceFileWinsInClusterModeAndWarns(t *testing.T) {
 	logs := &syncBuffer{}
 	log := slog.New(slog.NewTextHandler(logs, nil))
 	cfg := config.Config{Pops: true, ClusterMode: true, PopsFile: writePopsFile(t)}
-	src, status, err := popSource(t.Context(), cfg, log)
+	src, status, err := popSource(t.Context(), &Env{}, cfg, log)
 	if err != nil || src == nil || status == nil {
 		t.Fatalf("popSource = %v %v %v", src, status, err)
 	}
@@ -440,9 +437,7 @@ func TestPopPodIdentity(t *testing.T) {
 		{"ipv6 pod ip", "relay-2", "fd00::5", "0.0.0.0:4433", "relay-2", "[fd00::5]:4433"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("POD_NAME", tc.podName)
-			t.Setenv("POD_IP", tc.podIP)
-			pod, addr := popPodIdentity(config.Config{Addr: tc.addr})
+			pod, addr := popPodIdentity(&Env{PodName: tc.podName, PodIP: tc.podIP}, config.Config{Addr: tc.addr})
 			if pod != tc.wantPod || addr != tc.wantAddr {
 				t.Errorf("popPodIdentity = %q %q, want %q %q", pod, addr, tc.wantPod, tc.wantAddr)
 			}
@@ -452,17 +447,24 @@ func TestPopPodIdentity(t *testing.T) {
 
 // Events are attributed to POD_NAME, else the hostname.
 func TestPodIdentity(t *testing.T) {
+	identity := func() string {
+		env, err := resolveEnv(nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return env.identity("gawk-relay")
+	}
 	t.Setenv("POD_NAME", "relay-7")
-	if got := podIdentity("gawk-relay"); got != "relay-7" {
-		t.Errorf("podIdentity with POD_NAME = %q", got)
+	if got := identity(); got != "relay-7" {
+		t.Errorf("identity with POD_NAME = %q", got)
 	}
 	t.Setenv("POD_NAME", "")
 	want := "gawk-relay"
 	if h, err := os.Hostname(); err == nil && h != "" {
 		want = h
 	}
-	if got := podIdentity("gawk-relay"); got != want {
-		t.Errorf("podIdentity without POD_NAME = %q, want %q", got, want)
+	if got := identity(); got != want {
+		t.Errorf("identity without POD_NAME = %q, want %q", got, want)
 	}
 }
 

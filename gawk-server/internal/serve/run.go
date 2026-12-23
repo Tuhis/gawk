@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -52,8 +51,7 @@ type Wired struct {
 	// Reservations is the R74 PoP reservation set the hub's mint consults
 	// (docs/76 item 14); nil with -pops off.
 	Reservations popsrv.Reservations
-	// Env is Options.Env: nil outside a test, where the pod's own
-	// environment is read.
+	// Env is where this process runs; never nil.
 	Env *Env
 }
 
@@ -105,6 +103,10 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	// it already, and gawk-relay's state directory has filled the resume key
 	// by now, so this fires only for a Config handed to Run unvalidated.
 	if err := config.ValidatePublishProxy(cfg); err != nil {
+		return err
+	}
+	env, err := resolveEnv(o.Env, cfg.ClusterMode)
+	if err != nil {
 		return err
 	}
 	// Late-bound subsystems. The hub's hooks are built before these exist and
@@ -211,7 +213,6 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	// and closed last; with -eventbus-url unset New returns a nil publisher
 	// and every hook is a no-op.
 	busMetrics := eventBusMetrics(cfg, promReg)
-	var err error
 	bus, err = eventbus.New(eventbus.Options{
 		URL:            cfg.EventBusURL,
 		CredsFile:      cfg.EventBusCredsFile,
@@ -219,7 +220,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		TLSKeyFile:     cfg.EventBusTLSKey,
 		CAFile:         cfg.EventBusCAFile,
 		SubjectPrefix:  cfg.EventBusSubjectPrefix,
-		Pod:            podIdentityIn(o.Env, o.Identity),
+		Pod:            env.identity(o.Identity),
 		ViewerInterval: cfg.EventBusViewerInterval,
 		Insecure:       cfg.EventBusInsecure,
 		Logger:         log,
@@ -244,7 +245,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		ro.Broadcasts = srv.RoomBroadcasts()
 		ro.Obfuscate = r.ObfuscateID
 		ro.OnEvent = busHook
-		ro.PodName = podName(o.Env)
+		ro.PodName = env.PodName
 		ro.Log = log
 		if cfg.VoiceConfigured() {
 			ro.OnVoiceChanged = srv.VoiceChanged
@@ -257,7 +258,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	// Publishing `coord` happens inside the ordered wiring step, not at the
 	// call site: wireSubsystems only guarantees the ORDER of what it calls.
 	buildCoord := func() (transport.ClusterCoordinator, string, error) {
-		c, podName, cerr := buildCoordinatorIn(o.Env, cfg, coordinatorHooks{
+		c, cerr := buildCoordinator(env, cfg, coordinatorHooks{
 			OnLeaseDeleted:  srv.HandleLeaseDeleted,
 			OnLeaseLost:     srv.HandleLeaseLost,
 			OnOriginClaimed: srv.HandleOriginClaimed,
@@ -270,7 +271,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 			popRes = popReservationsFor(cfg, c)
 		}
 		go coord.Run(runCtx)
-		return c, podName, nil
+		return c, env.PodName, nil
 	}
 	// The room store is published here for the same reason coord is.
 	var buildRooms func() (transport.RoomCluster, string, func(), error)
@@ -285,14 +286,14 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 			if cfg.RoomCameras {
 				onRoom = srv.HandleRoomObserved
 			}
-			st, podName, rerr := buildRoomStoreIn(o.Env, cfg, roomReg, r.ObfuscateID, srv.HandleRoomLeaseLost, onVoice, onRoom, log)
+			st, rerr := buildRoomStore(env, cfg, roomReg, r.ObfuscateID, srv.HandleRoomLeaseLost, onVoice, onRoom, log)
 			if rerr != nil {
 				return nil, "", nil, rerr
 			}
 			// Before installRooms makes the registry reachable by a session.
 			roomReg.SetStore(st)
 			roomStore = st
-			return st, podName, func() { go st.Run(runCtx) }, nil
+			return st, env.PodName, func() { go st.Run(runCtx) }, nil
 		}
 	}
 	if err := wireSubsystems(runCtx, cfg, srv, bans, log, buildCoord, buildRooms); err != nil {
@@ -309,7 +310,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		Cfg:      cfg,
 
 		Reservations: popRes,
-		Env:          o.Env,
+		Env:          env,
 	}
 	// R74 (docs/76): the home side of PoP relays, after the cluster and ban
 	// wiring it builds on.
@@ -379,7 +380,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	adminOpts := &ops.AdminOptions{
 		Registry:        r,
 		Config:          cfg,
-		Pod:             podName(o.Env),
+		Pod:             env.PodName,
 		Version:         o.Version,
 		PublisherRemote: srv.PublisherRemote,
 		Auth:            adminAuth,
@@ -472,23 +473,6 @@ func LogCertIdentity(log *slog.Logger, leaf *x509.Certificate, msg, remedy strin
 			"remedy", remedy,
 		)
 	}
-}
-
-// podIdentity names this process in every event's source and id (docs/51).
-// POD_NAME in a cluster; the hostname otherwise, so a single-node deployment's
-// events are still attributable and its ids still unique per producer;
-// fallback when neither is available.
-func podIdentity(fallback string) string { return podIdentityIn(nil, fallback) }
-
-// podIdentityIn is podIdentity in a given Env (nil: the pod's own).
-func podIdentityIn(env *Env, fallback string) string {
-	if name := podName(env); name != "" {
-		return name
-	}
-	if host, err := os.Hostname(); err == nil && host != "" {
-		return host
-	}
-	return fallback
 }
 
 // eventBusMetrics registers the bus counters, and only when there is a bus: a
