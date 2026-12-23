@@ -234,6 +234,7 @@ func TestVouchWallRefusals(t *testing.T) {
 // fakeForwarder is a PoP's link as transport sees it: OpenRoom pipes into
 // a "home" relay's ServeRoomStream.
 type fakeForwarder struct {
+	noHomeLink
 	home   *Server
 	ctx    context.Context
 	wall   string
@@ -281,7 +282,7 @@ func TestPopForwardsWallJoinsHomeAndInterceptsHideShow(t *testing.T) {
 	upsertWall(t, homeReg)
 	popPort, clientTLS, _, pop, popReg := startRoomServer(t, ctx, nil)
 	fwd := &fakeForwarder{home: home, ctx: ctx, wall: testWallPop}
-	pop.SetRoomForwarder(fwd)
+	pop.SetHomeLink(fwd)
 
 	url := func(p string) string { return fmt.Sprintf("https://127.0.0.1:%d%s", popPort, p) }
 	expectStatus(t, ctx, url("/room/no-such-room"), clientTLS, http.StatusNotFound)
@@ -351,7 +352,7 @@ func TestPopLostHomeIsDraining(t *testing.T) {
 	popPort, clientTLS, _, pop, _ := startRoomServer(t, ctx, nil)
 	var homeEnd net.Conn
 	ready := make(chan struct{})
-	pop.SetRoomForwarder(roomForwarderFunc(func(path, q string) (io.ReadWriteCloser, error) {
+	pop.SetHomeLink(roomForwarderFunc{open: func(path, q string) (io.ReadWriteCloser, error) {
 		a, b := net.Pipe()
 		homeEnd = b
 		go func() {
@@ -362,7 +363,7 @@ func TestPopLostHomeIsDraining(t *testing.T) {
 			_, _ = io.Copy(io.Discard, b)
 		}()
 		return a, nil
-	}))
+	}})
 	c := openControl(t, ctx, fmt.Sprintf("https://127.0.0.1:%d/room/assembly-2026", popPort), clientTLS, "guest")
 	<-ready
 	time.Sleep(50 * time.Millisecond)
@@ -372,13 +373,15 @@ func TestPopLostHomeIsDraining(t *testing.T) {
 	}
 }
 
-type roomForwarderFunc func(path, rawQuery string) (io.ReadWriteCloser, error)
+type roomForwarderFunc struct {
+	noHomeLink
+	open func(path, rawQuery string) (io.ReadWriteCloser, error)
+}
 
 func (f roomForwarderFunc) ForwardRoom(string, bool) bool { return true }
 func (f roomForwarderFunc) OpenRoom(_ context.Context, p, q string) (io.ReadWriteCloser, error) {
-	return f(p, q)
+	return f.open(p, q)
 }
-func (f roomForwarderFunc) WallCommand(string, wire.RoomCommand) bool { return false }
 
 func wallRoomObject(t *testing.T, name, pop string) *unstructured.Unstructured {
 	t.Helper()

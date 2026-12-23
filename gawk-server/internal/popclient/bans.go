@@ -30,7 +30,7 @@ const banReassert = 2 * time.Second
 // forwardedBanCreator is the CreatedBy of a forwarded ban in the PoP's set.
 const forwardedBanCreator = "home"
 
-// Moderation is the PoP's moderation reach, installed by EnableModeration.
+// Moderation is the PoP's moderation reach.
 type Moderation struct {
 	c    *Client
 	bans *moderation.Set
@@ -40,28 +40,26 @@ type Moderation struct {
 	forwarded map[string]moderation.Record // normalized ID -> record
 }
 
-// EnableModeration makes the PoP enforce the bans home forwards into bans
-// (the relay's own ban set, which its publish path consults) and mirror
-// home's screening notice. It runs until ctx ends. Call it before Run.
-func (c *Client) EnableModeration(ctx context.Context, bans *moderation.Set) *Moderation {
+// newModeration makes the PoP enforce the bans home forwards into bans, the
+// relay's own set, which its publish path consults.
+func newModeration(c *Client, bans *moderation.Set) *Moderation {
 	m := &Moderation{c: c, bans: bans, now: time.Now, forwarded: map[string]moderation.Record{}}
 	c.OnRecord(poplink.TBan, func(rec poplink.Record) {
 		if b, ok := rec.(*poplink.Ban); ok {
 			m.apply(*b)
 		}
 	})
-	if srv := c.opts.Server; srv != nil {
-		cancel := c.Subscribe(func(s LinkState) {
-			srv.SetScreeningNotice(s.Header == HeaderLinked && s.Config != nil && s.Config.ScreeningNotice)
-		})
-		go func() {
-			<-ctx.Done()
-			cancel()
-		}()
-	}
-	go m.reassertLoop(ctx)
 	return m
 }
+
+// ScreeningNotice implements transport.HomeLink (item 32).
+func (c *Client) ScreeningNotice() bool {
+	st := c.State()
+	return st.Header == HeaderLinked && st.Config != nil && st.Config.ScreeningNotice
+}
+
+// Moderation is the PoP's moderation reach, nil without Options.Bans.
+func (c *Client) Moderation() *Moderation { return c.mod }
 
 // apply enforces one forwarded ban: into the set first, so a reclaim racing
 // the kill is refused, then the kill itself (4006 to the publisher and the

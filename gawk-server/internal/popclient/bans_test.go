@@ -22,15 +22,16 @@ func (c *banClock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// moderated is a PoP with EnableModeration running on the wall clock.
+// moderated is a PoP with a ban set, its reassert loop on the wall clock.
 func moderated(t *testing.T) (*Client, *Moderation, *moderation.Set) {
 	t.Helper()
 	r, srv := relayParts(t)
-	c := New(Options{Log: discard(), Registry: r, Server: srv})
 	set := moderation.NewSet()
+	c := New(Options{Log: discard(), Registry: r, Server: srv, Bans: set})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	return c, c.EnableModeration(ctx, set), set
+	go c.mod.reassertLoop(ctx)
+	return c, c.mod, set
 }
 
 // clockedModeration is the moderation reach on a test clock, without its

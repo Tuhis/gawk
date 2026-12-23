@@ -78,12 +78,6 @@ type PopDownlinkTarget struct {
 	Dial PopLegDial
 }
 
-// PopDownlinkSource is what the downlink needs from the PoP's link:
-// popclient.Client implements it. ok false means not linked.
-type PopDownlinkSource interface {
-	PopDownlink() (PopDownlinkTarget, bool)
-}
-
 // PopLegSession is a dialed leg session: a *webtransport.Session behind
 // poplink's narrow CloseWithError.
 type PopLegSession interface {
@@ -123,35 +117,9 @@ type PopDownlinkUse struct {
 	LegsOpened uint64
 }
 
-type popDownlinkBox struct{ src PopDownlinkSource }
-
-// SetPopDownlink installs the downlink's link source. Without it the
-// LocalRelayProvider (SetLocalRelay) is used when it implements
-// PopDownlinkSource, as popclient.Client does, so a relay wires the
-// downlink by installing its link. Safe while serving.
-func (s *Server) SetPopDownlink(src PopDownlinkSource) {
-	if src == nil {
-		s.popDownSrc.Store(nil)
-		return
-	}
-	s.popDownSrc.Store(&popDownlinkBox{src: src})
-}
-
-func (s *Server) popDownlinkSource() PopDownlinkSource {
-	if b := s.popDownSrc.Load(); b != nil {
-		return b.src
-	}
-	if b := s.localRelay.Load(); b != nil {
-		if src, ok := b.p.(PopDownlinkSource); ok {
-			return src
-		}
-	}
-	return nil
-}
-
 func (s *Server) popTarget() (PopDownlinkTarget, bool) {
-	if src := s.popDownlinkSource(); src != nil {
-		return src.PopDownlink()
+	if link := s.homeLinkOrNil(); link != nil {
+		return link.PopDownlink()
 	}
 	return PopDownlinkTarget{}, false
 }
@@ -165,12 +133,12 @@ type popDownlink struct {
 }
 
 // popDownlinkManager returns the downlink, built on first use; nil when
-// this relay has no link source (a home pod, or a plain server).
+// this relay has no home link (a home pod, or a plain server).
 func (s *Server) popDownlinkManager() *popDownlink {
 	if d := s.popDown.Load(); d != nil {
 		return d
 	}
-	if s.popDownlinkSource() == nil {
+	if s.homeLinkOrNil() == nil {
 		return nil
 	}
 	s.popDownMu.Lock()

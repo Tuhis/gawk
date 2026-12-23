@@ -318,9 +318,10 @@ func sessionCloseCode(t *testing.T, sess *webtransport.Session) int {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := sess.AcceptUniStream(ctx)
-	if err == nil {
-		return -1
+	st, err := sess.AcceptUniStream(ctx)
+	for err == nil { // the notices every session gets (session_notices.go)
+		st.CancelRead(0)
+		st, err = sess.AcceptUniStream(ctx)
 	}
 	var se *webtransport.SessionError
 	if errors.As(err, &se) {

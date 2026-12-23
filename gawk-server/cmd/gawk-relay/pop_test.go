@@ -41,9 +41,6 @@ func TestStandaloneRelaySendsLocalRelayInfo(t *testing.T) {
 		if info.Linked || info.HomeOrigin != "" || info.Name == "" {
 			t.Fatalf("standalone 0x18 = %+v", info)
 		}
-		if popLink == nil || popLink.State().Header != "standalone" {
-			t.Fatalf("link state = %+v", popLink)
-		}
 		return
 	}
 }

@@ -147,7 +147,7 @@ const (
 	ownerSuperseded
 )
 
-// waitOwner waits up to OwnerWait for k's ID to read as k's PoP's
+// waitOwner waits up to ownerWait for k's ID to read as k's PoP's
 // reservation, giving up early when a newer op for it arrives.
 func (w *wall) waitOwner(k wallKey) ownerVerdict {
 	deadline := time.Now().Add(w.ownerWait)

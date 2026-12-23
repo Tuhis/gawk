@@ -21,7 +21,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/broadcastid"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
-	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -55,10 +54,6 @@ func newWall(c *Client) *wall {
 	w := &wall{c: c, entries: map[string]*wallEntry{}, watchers: map[string]map[int]func(){}}
 	c.OnRecord(poplink.TConfig, w.onConfig)
 	c.Subscribe(func(LinkState) { w.notifyAll() })
-	if s := c.opts.Server; s != nil {
-		s.AddPublishObserver(w)
-		s.SetRoomForwarder(w)
-	}
 	return w
 }
 
@@ -78,7 +73,7 @@ func (w *wall) linkedWall() bool {
 	return st.Header == HeaderLinked && w.homeRooms && w.code != ""
 }
 
-// PublisherLive is transport's PublishObserver: a party broadcast goes on
+// PublisherLive hears of every accepted publisher: a party broadcast goes on
 // the wall at publish, labelled with the broadcaster's ?name= or "Stream
 // n", unless it is hidden (wall=hidden now, or a Hide remembered for this
 // ID). It must not block: the sync runs on its own goroutine.
@@ -239,7 +234,16 @@ func (w *wall) sweep() {
 	}
 }
 
-// ForwardRoom is transport's RoomForwarder: while linked to a home that
+// ForwardRoom, OpenRoom and WallCommand implement transport.RoomForwarder.
+func (c *Client) ForwardRoom(code string, local bool) bool { return c.wall.ForwardRoom(code, local) }
+func (c *Client) OpenRoom(ctx context.Context, path, rawQuery string) (io.ReadWriteCloser, error) {
+	return c.wall.OpenRoom(ctx, path, rawQuery)
+}
+func (c *Client) WallCommand(code string, cmd wire.RoomCommand) bool {
+	return c.wall.WallCommand(code, cmd)
+}
+
+// ForwardRoom decides where a room join goes: while linked to a home that
 // runs rooms, the wall goes home, and so does any code this relay does not
 // hold (docs/76 item 16: codes typed on the PoP resolve upwards). Rooms
 // minted here stay here.
@@ -272,7 +276,7 @@ func (w *wall) OpenRoom(ctx context.Context, path, rawQuery string) (io.ReadWrit
 	return s, nil
 }
 
-// WallCommand is transport's Hide/Show hook: an Attach (Show) or Detach
+// WallCommand is Hide and Show: an Attach (Show) or Detach
 // (Hide) of a broadcast its sender proved it publishes here, on the wall.
 func (w *wall) WallCommand(code string, cmd wire.RoomCommand) bool {
 	id, err := broadcastid.Normalize(cmd.BroadcastID)
@@ -349,7 +353,7 @@ func (c *Client) WallRow(id string) (wall, label string) {
 	return wall, e.label
 }
 
-// WatchLocalRelayInfo is transport's LocalRelayWatcher: changed runs when a
+// WatchLocalRelayInfo implements transport.HomeLink: changed runs when a
 // publish session's 0x18 may have changed (Hide, Show, the wall or the link
 // changing), and the transport re-sends it if it did.
 func (c *Client) WatchLocalRelayInfo(publishID string, changed func()) (cancel func()) {
@@ -397,8 +401,3 @@ func (w *wall) notifyAll() {
 		fn()
 	}
 }
-
-var (
-	_ transport.PublishObserver = (*wall)(nil)
-	_ transport.RoomForwarder   = (*wall)(nil)
-)

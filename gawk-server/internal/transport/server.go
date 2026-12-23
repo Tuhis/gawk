@@ -186,25 +186,18 @@ type Server struct {
 	// every test. Atomic, as above.
 	testHookOriginCheckLoopback atomic.Bool
 
-	// R74 PoP seams (docs/76). mintGate is consulted on the mint path
-	// (mint_gate.go); publishObservers are told of every accepted publisher
-	// (publish_observer.go), copy-on-write under publishObserversMu.
-	mintGate           atomic.Pointer[mintGateBox]
-	publishObserversMu sync.Mutex
-	publishObservers   atomic.Pointer[[]PublishObserver]
-	// localRelay feeds a PoP's per-session notices (session_notices.go).
-	localRelay atomic.Pointer[localRelayBox]
+	// homeLink is a PoP relay's link to its home fleet (home_link.go); nil
+	// on every other relay.
+	homeLink atomic.Pointer[homeLinkBox]
 	// popHome is the home side of PoP relays, with -pops (pop_routes.go).
 	popHome atomic.Pointer[popHomeBox]
 	// uplink is a home's R74 uplink state: the demand loops and the legs'
 	// linger watchers (pop_demand.go, pop_publish.go).
 	uplink popUplinkState
 	// popDown is a PoP relay's downlink (pop_downlink.go), built on the
-	// first local miss once a link source exists; popDownSrc an explicit
-	// source (SetPopDownlink). popDownMu serialises the build.
-	popDown    atomic.Pointer[popDownlink]
-	popDownSrc atomic.Pointer[popDownlinkBox]
-	popDownMu  sync.Mutex
+	// first local miss. popDownMu serialises the build.
+	popDown   atomic.Pointer[popDownlink]
+	popDownMu sync.Mutex
 	// popSlots is the downlink leg cap's count on a PoP's link-home pod
 	// (pop_legcap.go), per PoP, under popSlotsMu.
 	popSlotsMu sync.Mutex
@@ -212,11 +205,6 @@ type Server struct {
 	// testHookPopLegTransport adjusts the downlink's leg dialer before each
 	// dial (a test's packet tap and tracer). Atomic, as above.
 	testHookPopLegTransport atomic.Pointer[func(*webtransport.Transport)]
-	// homeScreens is home's screening notice, mirrored by a linked PoP
-	// (SetScreeningNotice).
-	homeScreens atomic.Bool
-	// roomForwarder sends a linked PoP's room joins home (room_link.go).
-	roomForwarder atomic.Pointer[roomForwarderBox]
 	// voice is R79's observer-link manager (voice_observer.go); nil until
 	// StartVoice, which runs only with voice configured.
 	voice atomic.Pointer[voiceManagerBox]
@@ -1304,7 +1292,7 @@ func (s *Server) attachPublisher(r *http.Request, src requestSource, slot publis
 		closeWithNotice(sess, wire.CloseCodeTerminatedByOperator, terminationReason)
 		return false
 	}
-	s.publisherLive(r, id, pub)
+	s.publisherLive(r, id)
 
 	// Bind the session so a later token-bearing claim can depose it. False
 	// means a takeover already won since the pre-upgrade claim.

@@ -31,12 +31,12 @@ const OfferValidity = time.Hour
 // another with its LAN address (gawk-relay -addr).
 const PopRelayPort = poplink.DefaultRelayPort
 
-// offers matches guests to PoPs: it compares a client
-// session's remote address with every linked PoP's public addresses
-// (IPv4 exactly, IPv6 on the /64, as RecordAddr keys them) and, on a match
-// with a PoP that auto-switches guests, builds the LocalRelayOffer. Every pod
-// has one, since a guest's session can land on any of them; the match reads Manager.Linked, which covers the links other pods hold
-// through status.link.
+// offers matches guests to PoPs: it compares a client session's remote
+// address with every linked PoP's public addresses (IPv4 exactly, IPv6 on
+// the /64, as RecordAddr keys them) and, on a match with a PoP that
+// auto-switches guests, builds the LocalRelayOffer. Every pod has one, since
+// a guest's session can land on any of them; the match reads Manager.Linked,
+// which covers the links other pods hold through status.link.
 type offers struct {
 	m       *Manager
 	log     *slog.Logger
@@ -49,7 +49,7 @@ type offers struct {
 func newOffers(m *Manager) *offers {
 	return &offers{
 		m:       m,
-		log:     m.log.With("component", "pop-offers"),
+		log:     m.log.With("subsystem", "offers"),
 		metrics: newOfferMetrics(m.opts.Prom),
 		sent:    map[string]int{},
 	}
@@ -71,10 +71,10 @@ func (m *Manager) Offer(remote netip.Addr, _ bool) (wire.LocalRelayOffer, bool) 
 	return offer, true
 }
 
-// Defer implements transport.PopHome: how long to hold an outside viewer's demand for a reserved broadcast before
-// asking the PoP to forward it. Only a session that announced lr=1 AND
-// gets an offer is held, for -pop-offer-defer; everyone else is served at
-// once (docs/76 item 21).
+// Defer implements transport.PopHome: how long to hold an outside viewer's
+// demand for a reserved broadcast before asking the PoP to forward it. Only a
+// session that announced lr=1 AND gets an offer is held, for
+// -pop-offer-defer; everyone else is served at once (docs/76 item 21).
 func (m *Manager) Defer(remote netip.Addr, lr bool) time.Duration {
 	o := m.offers
 	if !lr || m.opts.OfferDefer <= 0 {
