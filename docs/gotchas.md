@@ -2488,8 +2488,10 @@ entries still describe code `gawk-pubsim` runs (now
   coordinator. Started earlier, that is a data race, and a kill in the
   window tears the broadcast down locally but never deletes its origin
   Lease, so the rest of the fleet keeps routing viewers to a dead origin.
-  `wireSubsystems` (`internal/serve/wiring.go` since R74, shared by
-  `gawk-server` and `gawk-relay`) fixes the order, and a test asserts it. ([docs/42](42-admin-moderation-portal.md))
+  `serve.Run` (shared by `gawk-server` and `gawk-relay`) builds every
+  subsystem, connects them, and only then starts the sources
+  (`startSources`); `TestABanPresentAtStartupKillsThroughAConnectedRelay`
+  asserts it. ([docs/42](42-admin-moderation-portal.md))
 
 **Rooms (R42)**
 
@@ -2500,7 +2502,7 @@ entries still describe code `gawk-pubsim` runs (now
   "gawk-room-creator-v1" ‖ 0x00 ‖ code)`; the broadcast construction is
   untouched. The same rule applies to the mint-time mirror check: the hub
   never mints an ID that names a live room and the room registry never
-  mints a code that names a live broadcast (`hub.Options.IDReserved`).
+  mints a code that names a live broadcast (`hub.Hooks.IDReserved`).
   ([docs/44](44-rooms.md) D3, §11)
 - **A client cannot compute an HMAC'd key it does not hold the key for.**
   Anything that must be reported by a client under the fleet's obfuscated

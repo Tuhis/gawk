@@ -157,7 +157,7 @@ func TestCameraIngestCap(t *testing.T) {
 // stream's events carry no kind, which is what they carried before R89.
 func TestCameraEventsCarryTheKind(t *testing.T) {
 	rec := &busRecorder{}
-	r := NewRegistry(discardLog, Options{OnEvent: rec.hook})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook}})
 	camID, _, err := r.StartCameraPublish("faces", 0)
 	if err != nil {
 		t.Fatal(err)

@@ -378,6 +378,12 @@ func NewRegistry(log *slog.Logger, opts Options) *Registry {
 	}
 }
 
+// Bind installs the hooks. The registry and the subsystems its hooks reach
+// refer to each other, so a relay builds the registry first and binds once
+// the rest exists. Call it before anything uses the registry: the hooks are
+// read without a lock.
+func (r *Registry) Bind(h Hooks) { r.opts.Hooks = h }
+
 // InvalidatePrimes clears the cached primes NOW, when an edge's upstream
 // session ends, so a viewer joining before the re-attach is never served
 // origin A's prime alongside origin B's deltas. keyframeSeq is not reset.
@@ -442,9 +448,9 @@ func (r *Registry) ExternalSubscribers(id string) int {
 	return b.externalSubsLocked()
 }
 
-// idReserved is the mint-time room-code check (see Options.IDReserved).
+// idReserved is the mint-time room-code check (see Hooks.IDReserved).
 func (r *Registry) idReserved(id string) bool {
-	return r.opts.IDReserved != nil && r.opts.IDReserved(id)
+	return r.opts.Hooks.IDReserved != nil && r.opts.Hooks.IDReserved(id)
 }
 
 // BroadcastState is the one-lock read a room needs about an attachment

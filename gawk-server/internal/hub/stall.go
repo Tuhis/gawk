@@ -71,7 +71,7 @@ func (r *Registry) SweepStalledPublishers(now time.Time) {
 		}
 	}
 	r.mu.Unlock()
-	if hook := r.opts.OnPublisherStalled; hook != nil {
+	if hook := r.opts.Hooks.OnPublisherStalled; hook != nil {
 		for _, tr := range transitions {
 			hook(tr.id, tr.stalled)
 		}

@@ -176,10 +176,12 @@ func TestTheSinglePodWaitingHubIsNoBroadcastLifecycle(t *testing.T) {
 		seen = append(seen, s)
 	}
 	reg := hub.NewRegistry(discardLog, hub.Options{
-		BroadcastGrace:    time.Minute,
-		OnEvent:           func(ev eventbus.Event) { note(ev.Type) },
-		OnPublisherClosed: func(string) { note("publisher closed") },
-		OnOriginEnded:     func(hub.BroadcastEnd) { note("origin ended") },
+		BroadcastGrace: time.Minute,
+		Hooks: hub.Hooks{
+			OnEvent:           func(ev eventbus.Event) { note(ev.Type) },
+			OnPublisherClosed: func(string) { note("publisher closed") },
+			OnOriginEnded:     func(hub.BroadcastEnd) { note("origin ended") },
+		},
 	})
 	srv := New(config.Config{Addr: "127.0.0.1:0", PopDemandTimeout: 50 * time.Millisecond}, reg, nil, discardLog,
 		metrics.NewServerMetrics(prometheus.NewRegistry()))

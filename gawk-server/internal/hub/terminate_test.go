@@ -339,7 +339,9 @@ func TestTerminateBroadcastFiresExpiredHookForOriginOnly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var expired []string
 			r := NewRegistry(discardLog, Options{
-				OnBroadcastExpired: func(id string) { expired = append(expired, id) },
+				Hooks: Hooks{
+					OnBroadcastExpired: func(id string) { expired = append(expired, id) },
+				},
 			})
 			var id string
 			var pub *Publisher
@@ -408,8 +410,10 @@ func TestGCGuardStillHoldsForEndBroadcast(t *testing.T) {
 func TestTerminatedPublisherCloseArmsNoGraceTimer(t *testing.T) {
 	var graced []string
 	r := NewRegistry(discardLog, Options{
-		BroadcastGrace:    time.Hour,
-		OnPublisherClosed: func(id string) { graced = append(graced, id) },
+		BroadcastGrace: time.Hour,
+		Hooks: Hooks{
+			OnPublisherClosed: func(id string) { graced = append(graced, id) },
+		},
 	})
 	id, pub, err := r.StartPublish("")
 	if err != nil {

@@ -13,10 +13,10 @@ import (
 
 // wirePops builds the home side of R74 PoP relays (docs/76) when -pops is
 // on, over the Pop source (the CRs in cluster mode, else -pops-file) and its
-// status writer, and installs it on the server. Run calls it after
-// wireSubsystems, so the cluster and the ban source it reads are wired. It
-// returns the manager (nil with -pops off) for the admin and telemetry
-// routes.
+// status writer, and installs it on the server. Run calls it last in the
+// connect phase: the cluster is connected, and the ban source has not started
+// yet, so no ban passes the PoPs by. It returns the manager (nil with -pops
+// off) for the admin and telemetry routes.
 func wirePops(ctx context.Context, w Wired, log *slog.Logger) (*popsrv.Manager, error) {
 	cfg := w.Cfg
 	if !cfg.Pops {
@@ -59,22 +59,6 @@ func wirePops(ctx context.Context, w Wired, log *slog.Logger) (*popsrv.Manager, 
 	w.Server.SetPopHome(m)
 	log.Info("pop relays enabled", "source", popSourceName(cfg), "pod", pod, "home_origin", HomeOrigin(cfg))
 	return m, nil
-}
-
-// popOfFor is hub.Options.PopOf on a -pops home: the PoP a broadcast is
-// reserved for (and so published through), for the broadcast events'
-// additive pop field. res is late-bound like popIDReserved's — cluster
-// mode builds the set after the hub — and nil names none. Owner is
-// non-blocking, as PopOf runs under the hub's lock.
-func popOfFor(res func() popsrv.Reservations) func(string) string {
-	return func(id string) string {
-		r := res()
-		if r == nil {
-			return ""
-		}
-		pop, _ := r.Owner(id)
-		return pop
-	}
 }
 
 // popSource builds the Pop source and the matching status writer. An

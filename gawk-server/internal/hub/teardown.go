@@ -9,7 +9,7 @@ import (
 )
 
 // BroadcastEnd is one origin broadcast's lifetime, reported through
-// Options.OnOriginEnded when its hub is removed. Duration runs from the hub's
+// Hooks.OnOriginEnded when its hub is removed. Duration runs from the hub's
 // creation to its publisher's last disconnect, so the grace period is not
 // counted; PeakViewers is the largest global viewer count the origin
 // computed (stripe legs excluded).
@@ -197,11 +197,11 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 
 	// ORIGIN hubs only: an edge's expiry deleting the origin's Lease would
 	// kill the broadcast fleet-wide.
-	if !edge && r.opts.OnBroadcastExpired != nil {
-		r.opts.OnBroadcastExpired(id)
+	if !edge && r.opts.Hooks.OnBroadcastExpired != nil {
+		r.opts.Hooks.OnBroadcastExpired(id)
 	}
-	if end != nil && r.opts.OnOriginEnded != nil {
-		r.opts.OnOriginEnded(*end)
+	if end != nil && r.opts.Hooks.OnOriginEnded != nil {
+		r.opts.Hooks.OnOriginEnded(*end)
 	}
 	// Origin only, like the lease delete above. The reason comes from the
 	// CLOSE CODE, not from `force`: the stall sweep also removes forcefully,

@@ -227,10 +227,10 @@ func TestRunWiresASinglePodRelayAndReturnsTheFirstExtraError(t *testing.T) {
 	}
 }
 
-// The hub's lifecycle hooks Run installs reach their late-bound targets: a
+// The hub's lifecycle hooks Run binds reach their targets: a
 // mint consults the rooms + PoP IDReserved chain, a publisher close and the
 // broadcast's end run the rooms hooks, and the origin's end lands in the
-// usage histograms (sm is assigned after the hub exists).
+// usage histograms.
 func TestRunWiresTheHubLifecycleHooks(t *testing.T) {
 	noKube(t)
 	cfg := parseCfg(t, "-addr", "127.0.0.1:0", "-metrics-addr", "off",
