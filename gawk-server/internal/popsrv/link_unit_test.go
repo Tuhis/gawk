@@ -1,6 +1,7 @@
 package popsrv
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -249,17 +250,32 @@ func waitDone(t *testing.T, done <-chan error) error {
 	}
 }
 
-// link up: Hello in, Config out.
+// link up: Hello in, Config out. A sweep may forward a ban on the link
+// before that (TestABanSweptBeforeTheHelloIsNotSentTwice); the caller reads
+// it from the stream as if it came after the Config.
 func (h *unitHome) up(t *testing.T, hello poplink.Hello) (poplink.Session, io.ReadWriteCloser, <-chan error) {
 	t.Helper()
 	pop, done := h.serve(t, "")
 	c := ctrlStream(t, pop)
 	mustWrite(t, c, hello)
-	if cfg, ok := next(t, c).(*poplink.Config); !ok || cfg.PopName != "lan" || cfg.DisplayName != "LAN" {
-		t.Fatalf("first record after the hello: %+v", cfg)
+	var early bytes.Buffer
+	rec := next(t, c)
+	for b, ok := rec.(*poplink.Ban); ok; b, ok = rec.(*poplink.Ban) {
+		mustWrite(t, &early, *b)
+		rec = next(t, c)
+	}
+	if cfg, ok := rec.(*poplink.Config); !ok || cfg.PopName != "lan" || cfg.DisplayName != "LAN" {
+		t.Fatalf("first record after the hello: %+v", rec)
 	}
 	WaitFor(t, "link ready", func() bool { l := h.m.local("lan"); return l != nil && l.ready.Load() })
-	return pop, c, done
+	return pop, earlyStream{io.MultiReader(&early, c), c}, done
+}
+
+// earlyStream is a control stream with records already read from it put back
+// in front.
+type earlyStream struct {
+	io.Reader
+	io.WriteCloser
 }
 
 func closeCodeOf(t *testing.T, s poplink.Session) uint32 {
