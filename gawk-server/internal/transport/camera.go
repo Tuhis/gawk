@@ -290,13 +290,6 @@ func (s *Server) handleInternalRoomCamera(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// cameraClaimer is the coordinator's camera mint claim (cluster.Coordinator
-// implements it). A coordinator without it cannot mark the Lease, and an
-// unmarked camera would be a stream to every edge, so the publish fails.
-type cameraClaimer interface {
-	ClaimCamera(ctx context.Context, broadcastID, room string) (int64, error)
-}
-
 // isCameraBroadcast reports whether id is a camera, by this pod's hub or, in
 // cluster mode, by the origin Lease as the informer last saw it.
 func (s *Server) isCameraBroadcast(id string) bool {

@@ -7,7 +7,6 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
-	"github.com/Tuhis/gawk/gawk-server/pops"
 )
 
 // handlePopLink is CONNECT /pop/link (docs/76 §6.3): a PoP's link to the
@@ -21,40 +20,15 @@ import (
 // session code (Go reads it, as the mint path's 429).
 func (s *Server) handlePopLink(w http.ResponseWriter, r *http.Request) {
 	const route = "pop_link"
-	if s.rejectedDraining(w, route) {
-		return
-	}
-	home := s.popHomeOrNil()
-	if home == nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	if _, err := poplink.CheckProto(r.URL.Query()); err != nil {
-		s.metrics.Connection(route, metrics.OutcomeError)
-		s.log.Warn("pop link protocol skew", "remote", r.RemoteAddr, "proto", r.URL.Query().Get("proto"))
-		popRefuse(w, http.StatusUpgradeRequired, poplink.ReasonProto)
-		return
-	}
 	pairing := r.URL.Query().Has("pair")
-	var check func(*http.Request) (*pops.Pop, int, error)
+	check := PopHome.Authenticate
 	if pairing {
-		check = home.CheckPairing
-	} else {
-		check = home.Authenticate
+		check = PopHome.CheckPairing
 	}
-	pop, status, err := check(r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-		reason := poplink.RefusalReason(err)
-		if status == http.StatusTooManyRequests {
-			reason = poplink.ReasonLimited
-		}
-		s.log.Info("pop link refused", "remote", r.RemoteAddr, "status", status, "reason", reason, "pairing", pairing)
-		popRefuse(w, status, reason)
+	home, pop := s.admitPop(w, r, route, check)
+	if pop == nil {
 		return
 	}
-
 	sess, ok := s.upgrade(w, r, route, "pop link", http.StatusInternalServerError)
 	if !ok {
 		return

@@ -504,75 +504,79 @@ func (c *Coordinator) stopRenew(broadcastID string) *heldLease {
 	return h
 }
 
-// EnterGrace marks the broadcaster as away (docs/22 Decision 8): renewals
-// stop, holdership is kept, and a grace deadline is stamped so the janitor
-// on any pod can GC the lease if nobody comes back.
-func (c *Coordinator) EnterGrace(ctx context.Context, broadcastID string) error {
-	c.stopRenew(broadcastID)
-	lease, err := c.leases().Get(ctx, leaseName(broadcastID), metav1.GetOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-	if parseOrigin(lease).Holder != c.opts.PodName {
-		return nil // no longer ours to grace
-	}
-	updated := lease.DeepCopy()
-	if updated.Annotations == nil {
-		updated.Annotations = map[string]string{}
-	}
-	deadline := c.opts.Now().Add(c.opts.BroadcastGrace)
-	updated.Annotations[annotationGraceDeadline] = deadline.UTC().Format(time.RFC3339)
-	_, err = c.leases().Update(ctx, updated, metav1.UpdateOptions{})
-	return err
-}
-
-// SetStalled stamps (stalled) or clears the origin's stall annotation — the
-// hub's OnPublisherStalled hook, fired once per transition. Holder-gated
-// like EnterGrace: only the holder-of-record may write it, and a missing
-// lease is a no-op (the broadcast ended in between). No write when the lease
-// already says what is asked. The Get + Update races the renew loop on the
-// same object, and the hub reports each transition exactly once, so a CAS
-// loss is retried here (PR #302 review) rather than left for the next
-// transition — a lost onset would show other pods' rooms a live tile for
-// the whole stall, a lost recovery an away tile until the next stall.
-func (c *Coordinator) SetStalled(ctx context.Context, broadcastID string, stalled bool) error {
-	var lastErr error
+// updateHeld applies change to the broadcast's Lease while this pod holds it
+// at one generation: the given one, or with 0 whatever the first read finds.
+// The renew loop, a stall stamp and another pod's claim all write the same
+// object, so a lost CAS is retried from a fresh read; the retry stops when the
+// Lease is gone, held elsewhere or claimed anew, here too: a write meant for
+// the old session must not land on the new one. change edits the Lease in
+// place and returns false to write nothing. written reports a write.
+func (c *Coordinator) updateHeld(ctx context.Context, broadcastID string, generation int64, change func(*coordv1.Lease) bool) (written bool, err error) {
 	for range claimRetries {
-		lease, err := c.leases().Get(ctx, leaseName(broadcastID), metav1.GetOptions{})
+		var lease *coordv1.Lease
+		lease, err = c.leases().Get(ctx, leaseName(broadcastID), metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
 		if err != nil {
-			if apierrors.IsNotFound(err) {
-				return nil
-			}
-			return err
+			return false, err
 		}
-		if parseOrigin(lease).Holder != c.opts.PodName {
-			return nil
+		origin := parseOrigin(lease)
+		if generation == 0 {
+			generation = origin.Generation
 		}
-		if _, has := lease.Annotations[annotationStalledSince]; has == stalled {
-			return nil
+		if origin.Holder != c.opts.PodName || origin.Generation != generation {
+			return false, nil
 		}
 		updated := lease.DeepCopy()
 		if updated.Annotations == nil {
 			updated.Annotations = map[string]string{}
 		}
-		if stalled {
-			updated.Annotations[annotationStalledSince] = c.opts.Now().UTC().Format(time.RFC3339)
-		} else {
-			delete(updated.Annotations, annotationStalledSince)
+		if !change(updated) {
+			return false, nil
 		}
-		if _, err := c.leases().Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
-			if apierrors.IsConflict(err) {
-				lastErr = err
-				continue // the renewer moved the object; re-read and stamp again
-			}
-			return err
+		if _, err = c.leases().Update(ctx, updated, metav1.UpdateOptions{}); err == nil {
+			return true, nil
 		}
-		return nil
+		if !apierrors.IsConflict(err) {
+			return false, err
+		}
 	}
-	return fmt.Errorf("cluster: stall stamp retries exhausted for %s: %w", broadcastID, lastErr)
+	return false, fmt.Errorf("cluster: lease write retries exhausted for %s: %w", broadcastID, err)
+}
+
+// EnterGrace marks the broadcaster as away (docs/22 Decision 8): renewals
+// stop, holdership is kept, and a grace deadline is stamped so the janitor
+// on any pod can GC the lease if nobody comes back.
+func (c *Coordinator) EnterGrace(ctx context.Context, broadcastID string) error {
+	c.stopRenew(broadcastID)
+	_, err := c.updateHeld(ctx, broadcastID, 0, func(l *coordv1.Lease) bool {
+		deadline := c.opts.Now().Add(c.opts.BroadcastGrace)
+		l.Annotations[annotationGraceDeadline] = deadline.UTC().Format(time.RFC3339)
+		return true
+	})
+	return err
+}
+
+// SetStalled stamps (stalled) or clears the origin's stall annotation — the
+// hub's OnPublisherStalled hook, fired once per transition, so the write is
+// retried here rather than left for the next one (PR #302 review): a lost
+// onset would show other pods' rooms a live tile for the whole stall, a lost
+// recovery an away tile until the next stall. No write when the lease already
+// says what is asked.
+func (c *Coordinator) SetStalled(ctx context.Context, broadcastID string, stalled bool) error {
+	_, err := c.updateHeld(ctx, broadcastID, 0, func(l *coordv1.Lease) bool {
+		if _, has := l.Annotations[annotationStalledSince]; has == stalled {
+			return false
+		}
+		if stalled {
+			l.Annotations[annotationStalledSince] = c.opts.Now().UTC().Format(time.RFC3339)
+		} else {
+			delete(l.Annotations, annotationStalledSince)
+		}
+		return true
+	})
+	return err
 }
 
 // Delete removes the broadcast's lease (local grace-GC expired, or the
@@ -618,35 +622,24 @@ func (c *Coordinator) Delete(ctx context.Context, broadcastID string) error {
 // needed and no TTL wait.
 func (c *Coordinator) Release(ctx context.Context, broadcastID string) error {
 	c.stopRenew(broadcastID)
-	lease, err := c.leases().Get(ctx, leaseName(broadcastID), metav1.GetOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-	if parseOrigin(lease).Holder != c.opts.PodName {
-		return nil
-	}
-	_, err = c.leases().Update(ctx, c.released(lease), metav1.UpdateOptions{})
+	_, err := c.updateHeld(ctx, broadcastID, 0, c.clearHolder)
 	return err
 }
 
-// released is lease with this pod's holdership cleared.
-func (c *Coordinator) released(lease *coordv1.Lease) *coordv1.Lease {
+// clearHolder gives up this pod's holdership of l.
+func (c *Coordinator) clearHolder(l *coordv1.Lease) bool {
 	empty := ""
-	updated := lease.DeepCopy()
-	updated.Spec.HolderIdentity = &empty
-	if isPopLease(updated) {
+	l.Spec.HolderIdentity = &empty
+	if isPopLease(l) {
 		// Back to a dormant reservation (the 4013 linger, docs/76 item 17):
 		// the janitor exempts those from the grace deadline only while the
 		// link-home pod renews them, so start that clock now and drop the
 		// stamp the leg's grace left.
-		delete(updated.Annotations, annotationGraceDeadline)
+		delete(l.Annotations, annotationGraceDeadline)
 		now := metav1.NewMicroTime(c.opts.Now())
-		updated.Spec.RenewTime = &now
+		l.Spec.RenewTime = &now
 	}
-	return updated
+	return true
 }
 
 // ReleaseGeneration is Release fenced on one claim: it clears this pod's
@@ -656,38 +649,12 @@ func (c *Coordinator) released(lease *coordv1.Lease) *coordv1.Lease {
 // leg redialling onto this pod while the linger hands the old one back —
 // keeps both. released reports whether this call cleared the holder.
 func (c *Coordinator) ReleaseGeneration(ctx context.Context, broadcastID string, generation int64) (released bool, err error) {
-	var lastErr error
-	for range claimRetries {
-		if h := c.heldAt(broadcastID); h != nil && h.generation != generation {
-			return false, nil // a newer claim here
-		}
-		lease, err := c.leases().Get(ctx, leaseName(broadcastID), metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if o := parseOrigin(lease); o.Holder != c.opts.PodName || o.Generation != generation {
-			return false, nil
-		}
+	return c.updateHeld(ctx, broadcastID, generation, func(l *coordv1.Lease) bool {
+		// Only once the Lease reads as this claim's, and before the write,
+		// so its renewal cannot follow the release.
 		c.stopRenewAt(broadcastID, generation)
-		if _, err := c.leases().Update(ctx, c.released(lease), metav1.UpdateOptions{}); err != nil {
-			if apierrors.IsConflict(err) {
-				lastErr = err
-				continue // a renewal or a newer claim moved it; re-check
-			}
-			return false, err
-		}
-		return true, nil
-	}
-	return false, fmt.Errorf("cluster: release retries exhausted for %s: %w", broadcastID, lastErr)
-}
-
-func (c *Coordinator) heldAt(broadcastID string) *heldLease {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.held[broadcastID]
+		return c.clearHolder(l)
+	})
 }
 
 // stopRenewAt is stopRenew for the claim at generation only.

@@ -795,6 +795,94 @@ func TestSetStalledRetriesThroughAConflict(t *testing.T) {
 	}
 }
 
+// racedLease claims K7XQ2M on a pod whose next lease write loses its CAS to
+// other, a write of the same Lease from elsewhere.
+func racedLease(t *testing.T, other func(*coordv1.Lease)) (*Coordinator, *fake.Clientset) {
+	t.Helper()
+	cs := fake.NewClientset()
+	a := newTestCoordinator(t, cs, "pod-a", newFakeClock(), func(o *Options) { o.RenewInterval = time.Hour })
+	if _, err := a.Claim(context.Background(), "K7XQ2M", false); err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	gvr := coordv1.SchemeGroupVersion.WithResource("leases")
+	var raced atomic.Bool
+	cs.PrependReactor("update", "leases", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if raced.Swap(true) {
+			return false, nil, nil
+		}
+		obj, err := cs.Tracker().Get(gvr, "gawk", leaseName("K7XQ2M"))
+		if err != nil {
+			return true, nil, err
+		}
+		l := obj.(*coordv1.Lease).DeepCopy()
+		other(l)
+		if err := cs.Tracker().Update(gvr, l, "gawk"); err != nil {
+			return true, nil, err
+		}
+		return true, nil, apierrors.NewConflict(gvr.GroupResource(), l.Name, errors.New("raced"))
+	})
+	t.Cleanup(func() {
+		if !raced.Load() {
+			t.Error("no write raced")
+		}
+	})
+	return a, cs
+}
+
+// The grace stamp and the drain's release are each written once, by a pod
+// that then forgets the Lease: losing the CAS to another write (a stall
+// stamp) must not lose them. Without the stamp a dead broadcast lingers until
+// its renewTime goes stale; without the release the broadcaster's reconnect
+// finds a live-looking holder.
+func TestGraceAndReleaseSurviveARacingWrite(t *testing.T) {
+	ctx := context.Background()
+	stall := func(l *coordv1.Lease) { l.Annotations[annotationStalledSince] = "2026-07-16T12:00:00Z" }
+	t.Run("grace", func(t *testing.T) {
+		a, cs := racedLease(t, stall)
+		if err := a.EnterGrace(ctx, "K7XQ2M"); err != nil {
+			t.Fatalf("EnterGrace: %v", err)
+		}
+		if l := leaseOf(t, cs, "K7XQ2M"); l.Annotations[annotationGraceDeadline] == "" || l.Annotations[annotationStalledSince] == "" {
+			t.Fatalf("annotations %v, want both writes", l.Annotations)
+		}
+	})
+	t.Run("release", func(t *testing.T) {
+		a, cs := racedLease(t, stall)
+		if err := a.Release(ctx, "K7XQ2M"); err != nil {
+			t.Fatalf("Release: %v", err)
+		}
+		if o := parseOrigin(leaseOf(t, cs, "K7XQ2M")); o.Holder != "" {
+			t.Fatalf("still held by %q", o.Holder)
+		}
+	})
+}
+
+// A retry never lands on a newer claim: the broadcaster came back (on this
+// pod, so the holder reads the same) while the old session's write was in
+// flight, and the live broadcast must not be graced, released or marked
+// stalled in its place.
+func TestARetriedLeaseWriteLeavesANewerClaimAlone(t *testing.T) {
+	ctx := context.Background()
+	reclaim := func(l *coordv1.Lease) { l.Annotations[annotationGeneration] = "2" }
+	for name, write := range map[string]func(*Coordinator) error{
+		"grace":   func(c *Coordinator) error { return c.EnterGrace(ctx, "K7XQ2M") },
+		"release": func(c *Coordinator) error { return c.Release(ctx, "K7XQ2M") },
+		"stall":   func(c *Coordinator) error { return c.SetStalled(ctx, "K7XQ2M", true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, cs := racedLease(t, reclaim)
+			if err := write(a); err != nil {
+				t.Fatal(err)
+			}
+			l := leaseOf(t, cs, "K7XQ2M")
+			if o := parseOrigin(l); o.Holder != "pod-a" || o.Generation != 2 ||
+				l.Annotations[annotationGraceDeadline] != "" || l.Annotations[annotationStalledSince] != "" {
+				t.Fatalf("the newer claim was written over: %+v %v", o, l.Annotations)
+			}
+		})
+	}
+}
+
 // R74 (docs/76): a PoP reservation is a broadcast Lease carrying the gawk/pop
 // label, and the Origin view surfaces which PoP holds it so EnsureEdge can
 // tell a reservation from a vanished origin. A Lease without the label reads
