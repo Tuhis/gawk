@@ -538,6 +538,13 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return s.Serve(ctx, udpConn)
+}
+
+// Serve is Run on a socket that is already bound, and closes it. A test
+// binds port 0 itself and serves on that: a port picked, released and bound
+// again can be taken by another process in between.
+func (s *Server) Serve(ctx context.Context, udpConn *net.UDPConn) error {
 	tr := &quic.Transport{Conn: udpConn}
 	if len(s.cfg.StatelessResetKey) == 32 {
 		key := quic.StatelessResetKey(s.cfg.StatelessResetKey)

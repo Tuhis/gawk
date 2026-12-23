@@ -443,12 +443,8 @@ func garbageHome(t *testing.T, ctx context.Context) (port int, clientTLS *tls.Co
 	if err != nil {
 		t.Fatal(err)
 	}
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port = pc.LocalAddr().(*net.UDPAddr).Port
-	pc.Close()
+	udpConn := listenLoopback(t)
+	port = udpConn.LocalAddr().(*net.UDPAddr).Port
 	cfg := uplinkTestConfig(true)
 	cfg.Addr = fmt.Sprintf("127.0.0.1:%d", port)
 	srv := New(cfg, hub.NewRegistry(discardLog, hub.Options{}), func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil },
@@ -483,7 +479,7 @@ func garbageHome(t *testing.T, ctx context.Context) (port int, clientTLS *tls.Co
 			}
 		}
 	})
-	go func() { _ = srv.Run(ctx) }()
+	go func() { _ = srv.Serve(ctx, udpConn) }()
 	pool := x509.NewCertPool()
 	pool.AddCert(cert.Leaf)
 	return port, &tls.Config{RootCAs: pool, ServerName: "localhost", NextProtos: []string{http3.NextProtoH3}}, resetCh

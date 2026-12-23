@@ -26,14 +26,16 @@ func WaitFor(t testing.TB, what string, cond func() bool) {
 	}
 }
 
-func freeUDPPort(t testing.TB) int {
+// listenUDP is popsrvtest.ListenUDP, which this package's own tests cannot
+// import.
+func listenUDP(t testing.TB) *net.UDPConn {
 	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pc.Close()
-	return pc.LocalAddr().(*net.UDPAddr).Port
+	t.Cleanup(func() { conn.Close() })
+	return conn
 }
 
 func harnessLog(testing.TB) *slog.Logger {

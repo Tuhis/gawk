@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -50,8 +51,12 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
-func newTestCoordinator(t *testing.T, cs *fake.Clientset, pod string, clock *fakeClock, mutate func(*Options)) *Coordinator {
-	t.Helper()
+// newLeaseClient is a fake clientset with the two rules of the real API
+// server that this package depends on and the fake lacks. They are installed
+// before any coordinator runs: adding a reactor while a renew loop uses the
+// clientset is a data race.
+func newLeaseClient() *fake.Clientset {
+	cs := fake.NewClientset()
 	// The real API server rejects non-RFC-1123 Lease names; the fake
 	// clientset validates nothing — exactly how the uppercase lease-name bug
 	// escaped this suite and surfaced on the first on-cluster mint (docs/22
@@ -65,6 +70,30 @@ func newTestCoordinator(t *testing.T, cs *fake.Clientset, pod string, clock *fak
 		}
 		return false, nil, nil
 	})
+	// An update must carry the stored resourceVersion or it is a Conflict.
+	// Without it a renew that read the Lease just before another write puts
+	// its old copy back, and a stall stamp is lost. The clientset runs one
+	// action at a time, so the check and the write that follows are one step.
+	gvr := coordv1.SchemeGroupVersion.WithResource("leases")
+	cs.PrependReactor("update", "leases", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		lease := action.(k8stesting.UpdateAction).GetObject().(*coordv1.Lease)
+		obj, err := cs.Tracker().Get(gvr, action.GetNamespace(), lease.Name)
+		if err != nil {
+			return true, nil, err
+		}
+		version := obj.(*coordv1.Lease).ResourceVersion
+		if lease.ResourceVersion != version {
+			return true, nil, apierrors.NewConflict(gvr.GroupResource(), lease.Name, errors.New("resourceVersion mismatch"))
+		}
+		n, _ := strconv.Atoi(version)
+		lease.ResourceVersion = strconv.Itoa(n + 1)
+		return false, nil, nil
+	})
+	return cs
+}
+
+func newTestCoordinator(t *testing.T, cs *fake.Clientset, pod string, clock *fakeClock, mutate func(*Options)) *Coordinator {
+	t.Helper()
 	opts := Options{
 		Client:         cs,
 		Namespace:      "gawk",
@@ -137,7 +166,7 @@ func waitFor(t *testing.T, timeout time.Duration, cond func() bool, what string)
 }
 
 func TestClaimCreatesLease(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	ctx := context.Background()
@@ -173,7 +202,7 @@ func TestClaimCreatesLease(t *testing.T) {
 // Two claimants, one winner: a live (renewing, non-stale) holder beats any
 // non-force claim.
 func TestSecondClaimantLosesToLiveHolder(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	b := newTestCoordinator(t, cs, "pod-b", clock, nil)
@@ -190,7 +219,7 @@ func TestSecondClaimantLosesToLiveHolder(t *testing.T) {
 // A force-take (verified resume token in hand) beats a live holder, and the
 // loser's renew loop notices and reports the loss.
 func TestForceTakeBeatsLiveHolderAndLoserNotices(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	var lostID atomic.Value
 	a := newTestCoordinator(t, cs, "pod-a", clock, func(o *Options) {
@@ -233,7 +262,7 @@ func TestForceTakeBeatsLiveHolderAndLoserNotices(t *testing.T) {
 // every downstream edge and self-demoted a healthy origin (SRV-8). The renew
 // is driven by hand so the race is deterministic.
 func TestSupersededRenewLoopDoesNotReportLeaseLost(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	var lost atomic.Int32
 	a := newTestCoordinator(t, cs, "pod-a", clock, func(o *Options) {
@@ -272,9 +301,9 @@ func TestSupersededRenewLoopDoesNotReportLeaseLost(t *testing.T) {
 // A CAS conflict (another claimant updated between Get and Update) is
 // retried with a fresh Get instead of failing or blind-writing.
 func TestClaimRetriesThroughCASConflict(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
-	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
+	a := newTestCoordinator(t, cs, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
 	ctx := context.Background()
 
 	// Seed a stale-holder lease so the claim goes down the update path.
@@ -310,7 +339,7 @@ func TestClaimRetriesThroughCASConflict(t *testing.T) {
 
 // Cluster-wide MaxBroadcasts binds at Lease-create (docs/22 Decision 13).
 func TestClaimEnforcesClusterMaxBroadcasts(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, func(o *Options) { o.MaxBroadcasts = 1 })
 	ctx := context.Background()
@@ -330,7 +359,7 @@ func TestClaimEnforcesClusterMaxBroadcasts(t *testing.T) {
 // API budget (docs/22 Decision 8): at most one renew per lease per interval,
 // and none at all during grace.
 func TestRenewCadenceAndGraceStopsRenewals(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	ctx := context.Background()
@@ -377,7 +406,7 @@ func TestRenewCadenceAndGraceStopsRenewals(t *testing.T) {
 // Release (the drain) clears holdership without deleting the lease, so the
 // broadcaster's instant reconnect claims it on another pod with no force.
 func TestReleaseClearsHolderForNextClaim(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	b := newTestCoordinator(t, cs, "pod-b", clock, nil)
@@ -407,7 +436,7 @@ func TestReleaseClearsHolderForNextClaim(t *testing.T) {
 }
 
 func TestDeleteRemovesLease(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	ctx := context.Background()
@@ -430,7 +459,7 @@ func TestDeleteRemovesLease(t *testing.T) {
 // The janitor deletes only leases stale past the grace period: an expired
 // grace deadline, or (crash case) a renewTime stale past grace+duration.
 func TestJanitorDeletesOnlyStalePastGrace(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	ctx := context.Background()
@@ -501,7 +530,7 @@ func leaseWatchRegistered(cs *fake.Clientset) <-chan struct{} {
 // The informer surfaces lease deletions (cluster-wide "broadcast ended") and
 // force-takes (holdership loss) as callbacks.
 func TestInformerCallbacks(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	var deleted atomic.Value
 	var lost atomic.Value
@@ -568,7 +597,7 @@ func TestInformerCallbacks(t *testing.T) {
 // gone stale — the crash case, no stamp ever written) is in grace; a
 // deleted lease is unknown again.
 func TestLookupServesTheLeaseCache(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	b := newTestCoordinator(t, cs, "pod-b", clock, nil)
@@ -625,7 +654,7 @@ func TestLookupServesTheLeaseCache(t *testing.T) {
 // holder). Only the holder-of-record — or anyone, once a drain Release
 // cleared the holder — may delete.
 func TestDeleteOnlyRemovesOwnLease(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	b := newTestCoordinator(t, cs, "pod-b", clock, nil)
@@ -677,7 +706,7 @@ func TestDeleteOnlyRemovesOwnLease(t *testing.T) {
 // cache, a fresh claim starts clean, and a pod that is not the holder cannot
 // stamp someone else's lease.
 func TestLookupCarriesTheStallStamp(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	b := newTestCoordinator(t, cs, "pod-b", clock, nil)
@@ -746,36 +775,30 @@ func TestLookupCarriesTheStallStamp(t *testing.T) {
 // a live tile for the whole stall, and a lost recovery an away tile until
 // the next transition.
 func TestSetStalledRetriesThroughAConflict(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
-	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
+	a := newTestCoordinator(t, cs, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
 	ctx := context.Background()
 	if _, err := a.Claim(ctx, "K7XQ2M", false); err != nil {
 		t.Fatalf("Claim: %v", err)
 	}
-	// Atomic, not a plain int: the reactor also runs on the renew goroutine
-	// Claim started (every lease Update goes through it), so the test body
-	// resetting the budget below races that goroutine's decrement. CI's
-	// -race run caught exactly that (PR #342).
-	var conflicts atomic.Int32
-	conflicts.Store(2)
+	// A plain int: with no renew in the test's lifetime, only SetStalled
+	// writes, so the reactor neither races this budget nor has it spent by
+	// a renewal.
+	conflicts := 2
 	cs.PrependReactor("update", "leases", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		for {
-			n := conflicts.Load()
-			if n <= 0 {
-				return false, nil, nil
-			}
-			if conflicts.CompareAndSwap(n, n-1) {
-				return true, nil, apierrors.NewConflict(
-					schema.GroupResource{Group: "coordination.k8s.io", Resource: "leases"},
-					"gawk-bc-k7xq2m", errors.New("simulated renew race"))
-			}
+		if conflicts == 0 {
+			return false, nil, nil
 		}
+		conflicts--
+		return true, nil, apierrors.NewConflict(
+			schema.GroupResource{Group: "coordination.k8s.io", Resource: "leases"},
+			"gawk-bc-k7xq2m", errors.New("simulated renew race"))
 	})
 	if err := a.SetStalled(ctx, "K7XQ2M", true); err != nil {
 		t.Fatalf("SetStalled through conflicts: %v", err)
 	}
-	if conflicts.Load() != 0 {
+	if conflicts != 0 {
 		t.Fatal("conflict reactor never fired")
 	}
 	lease, err := cs.CoordinationV1().Leases(a.opts.Namespace).Get(ctx, leaseName("K7XQ2M"), metav1.GetOptions{})
@@ -785,7 +808,7 @@ func TestSetStalledRetriesThroughAConflict(t *testing.T) {
 	if _, has := lease.Annotations[annotationStalledSince]; !has {
 		t.Fatal("stall stamp lost to a CAS conflict")
 	}
-	conflicts.Store(2)
+	conflicts = 2
 	if err := a.SetStalled(ctx, "K7XQ2M", false); err != nil {
 		t.Fatalf("SetStalled(false) through conflicts: %v", err)
 	}
@@ -799,7 +822,7 @@ func TestSetStalledRetriesThroughAConflict(t *testing.T) {
 // other, a write of the same Lease from elsewhere.
 func racedLease(t *testing.T, other func(*coordv1.Lease)) (*Coordinator, *fake.Clientset) {
 	t.Helper()
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	a := newTestCoordinator(t, cs, "pod-a", newFakeClock(), func(o *Options) { o.RenewInterval = time.Hour })
 	if _, err := a.Claim(context.Background(), "K7XQ2M", false); err != nil {
 		t.Fatalf("Claim: %v", err)
@@ -888,7 +911,7 @@ func TestARetriedLeaseWriteLeavesANewerClaimAlone(t *testing.T) {
 // tell a reservation from a vanished origin. A Lease without the label reads
 // Pop "".
 func TestResolveSurfacesPopLabel(t *testing.T) {
-	cs := fake.NewSimpleClientset()
+	cs := newLeaseClient()
 	c := newTestCoordinator(t, cs, "pod-a", newFakeClock(), nil)
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -936,7 +959,7 @@ func leaseOf(t *testing.T, cs *fake.Clientset, id string) *coordv1.Lease {
 // generation 0, so the PoP's first claim is generation 1. A second Reserve
 // of the same ID is a conflict, whoever asks.
 func TestReserveCreatesAHolderlessPopLease(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	ctx := context.Background()
@@ -973,7 +996,7 @@ func TestReserveCreatesAHolderlessPopLease(t *testing.T) {
 // the cap counts gawk/lease=broadcast,!gawk/pop. Reserve itself applies no
 // fleet cap (the PoP's own limit is enforced by the link-home pod).
 func TestDormantReservationsDoNotCountAgainstTheFleetCap(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, func(o *Options) { o.MaxBroadcasts = 1 })
 	ctx := context.Background()
@@ -1007,7 +1030,7 @@ func TestDormantReservationsDoNotCountAgainstTheFleetCap(t *testing.T) {
 // Claim refuses a gawk/pop Lease to every claimant, with or without force,
 // and leaves it untouched; only ClaimForPop with the matching PoP takes it.
 func TestClaimRefusesAReservation(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	ctx := context.Background()
@@ -1061,7 +1084,7 @@ func TestClaimRefusesAReservation(t *testing.T) {
 // Release clears a grace stamp so the janitor does not reap it at the
 // deadline. DeleteReservation is the explicit end.
 func TestReleaseReturnsALeaseToAReservationThatDeleteKeeps(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	b := newTestCoordinator(t, cs, "pod-b", clock, nil)
@@ -1127,7 +1150,7 @@ func TestReleaseReturnsALeaseToAReservationThatDeleteKeeps(t *testing.T) {
 // redial racing the linger) keeps its holdership and its renew loop; a
 // graced claim (EnterGrace stopped renewing) is still released.
 func TestReleaseGenerationReleasesOnlyThatClaim(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	a := newTestCoordinator(t, cs, "pod-a", newFakeClock(), nil)
 	ctx := context.Background()
 	if err := a.Reserve(ctx, "K7XQ2M", "lan-party"); err != nil {
@@ -1171,7 +1194,7 @@ func TestReleaseGenerationReleasesOnlyThatClaim(t *testing.T) {
 // a link-home pod that died with nobody taking the link over). Only the
 // named PoP's holder-less reservations are renewed.
 func TestJanitorKeepsRenewedReservations(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	ctx := context.Background()
@@ -1220,7 +1243,7 @@ func TestJanitorKeepsRenewedReservations(t *testing.T) {
 // A dormant reservation is never reaped for a grace stamp it carries from
 // an earlier leg: only a stale renewal ends it.
 func TestJanitorExemptsHolderlessReservationsFromTheGraceDeadline(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	ctx := context.Background()
@@ -1241,11 +1264,13 @@ func TestJanitorExemptsHolderlessReservationsFromTheGraceDeadline(t *testing.T) 
 // for an ordinary broadcast's claim after a drain release, and not for a
 // force-take of a reservation that already had a holder.
 func TestOnOriginClaimedAndListReservations(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	var mu sync.Mutex
 	var claimed []string
-	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
+	// No renewals: at the tests' 20 ms, on a loaded machine, pod-a's could
+	// win the CAS every time pod-c's force-take below tries it.
+	a := newTestCoordinator(t, cs, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
 	b := newTestCoordinator(t, cs, "pod-b", clock, func(o *Options) {
 		o.OnOriginClaimed = func(id string, o Origin) {
 			mu.Lock()
@@ -1253,8 +1278,6 @@ func TestOnOriginClaimedAndListReservations(t *testing.T) {
 			mu.Unlock()
 		}
 	})
-	// Built up front: newTestCoordinator adds a reactor, which races the
-	// renew loops of claims made later.
 	c := newTestCoordinator(t, cs, "pod-c", clock, nil)
 	seen := func() []string {
 		mu.Lock()

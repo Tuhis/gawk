@@ -6,14 +6,13 @@ import (
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes/fake"
 )
 
 // R89 (docs/93 §5.2 step 5): a camera's origin Lease names its room from the
 // write that creates it, so the read by which an edge finds the origin also
 // tells it the broadcast needs a view ticket. A stream's Lease says nothing.
 func TestClaimCameraMarksTheLeaseAtCreation(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	b := newTestCoordinator(t, cs, "pod-b", clock, nil)
@@ -64,7 +63,7 @@ func TestClaimCameraMarksTheLeaseAtCreation(t *testing.T) {
 
 // A camera counts toward the fleet-wide -max-broadcasts like any broadcast.
 func TestCameraCountsTowardClusterMaxBroadcasts(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	a := newTestCoordinator(t, cs, "pod-a", newFakeClock(), func(o *Options) { o.MaxBroadcasts = 1 })
 	ctx := context.Background()
 	if _, err := a.ClaimCamera(ctx, "K7XQ2M", "faces"); err != nil {
@@ -83,7 +82,7 @@ func TestCameraCountsTowardClusterMaxBroadcasts(t *testing.T) {
 // so the refusal does not depend on the caller's informer cache having seen
 // the camera mark: forced or not, live holder or stale, on any pod.
 func TestClaimRefusesAPlainReclaimOfACameraLease(t *testing.T) {
-	cs := fake.NewClientset()
+	cs := newLeaseClient()
 	clock := newFakeClock()
 	a := newTestCoordinator(t, cs, "pod-a", clock, nil)
 	b := newTestCoordinator(t, cs, "pod-b", clock, nil)

@@ -300,12 +300,8 @@ func installLeaseCAS(cs *fake.Clientset) {
 // lease sync, as main orders it).
 func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName string) *roomPod {
 	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := pc.LocalAddr().(*net.UDPAddr).Port
-	pc.Close()
+	udpConn := listenLoopback(t)
+	port := udpConn.LocalAddr().(*net.UDPAddr).Port
 
 	cfg := config.Config{
 		Addr:               fmt.Sprintf("127.0.0.1:%d", port),
@@ -357,6 +353,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 			IDReserved: func(id string) bool { return reg.Has(id) },
 		},
 	})
+	var err error
 	coord, err = cluster.New(cluster.Options{
 		Client: f.cs, Namespace: "gawk", PodName: podName, AdvertiseAddr: cfg.Addr,
 		BroadcastGrace: cfg.BroadcastGrace, Log: discardLog, MaxBroadcasts: f.maxBroadcasts,
@@ -437,7 +434,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	go r.RunViewerCountPump(ctx) // also the stall sweep, as in main
 
 	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
+	go func() { done <- srv.Serve(ctx, udpConn) }()
 	return &roomPod{name: podName, port: port, srv: srv, hub: r, reg: reg, store: store, coord: coord, done: done}
 }
 
