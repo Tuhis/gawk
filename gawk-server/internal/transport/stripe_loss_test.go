@@ -117,30 +117,36 @@ func (l *burstLink) peer(addr *net.UDPAddr) *net.UDPConn {
 // relay's replies and the client, drained on a fixed cadence. One goroutine
 // reads into the queue, one drains it — eviction happens at the queue, which
 // is the whole model.
+//
+// The cadence is counted from the clock, not from ticks: a goroutine that ran
+// late first drains what was due meanwhile. Otherwise a loaded machine slows
+// the drain and the model evicts packets that never made up a burst.
 func (l *burstLink) pumpDownlink(up *net.UDPConn, client *net.UDPAddr) {
-	type packet []byte
 	var qmu sync.Mutex
-	queue := make([]packet, 0, l.depth+1)
+	queue := make([][]byte, 0, l.depth+1)
+	var due time.Time // when the head of a non-empty queue leaves
+
+	// drainLocked sends every packet whose time has come.
+	drainLocked := func() error {
+		for now := time.Now(); len(queue) > 0 && !due.After(now); due = due.Add(l.drainEvery) {
+			if _, err := l.front.WriteToUDP(queue[0], client); err != nil {
+				return err
+			}
+			queue = queue[1:]
+		}
+		return nil
+	}
 
 	go func() {
 		tick := time.NewTicker(l.drainEvery)
 		defer tick.Stop()
 		for range tick.C {
 			qmu.Lock()
-			if l.closed.Load() && len(queue) == 0 {
-				qmu.Unlock()
-				return
-			}
-			var out packet
-			if len(queue) > 0 {
-				out = queue[0]
-				queue = queue[1:]
-			}
+			err := drainLocked()
+			done := l.closed.Load() && len(queue) == 0
 			qmu.Unlock()
-			if out != nil {
-				if _, err := l.front.WriteToUDP(out, client); err != nil {
-					return
-				}
+			if err != nil || done {
+				return
 			}
 		}
 	}()
@@ -159,10 +165,15 @@ func (l *burstLink) pumpDownlink(up *net.UDPConn, client *net.UDPAddr) {
 			}
 			continue
 		}
-		pkt := make(packet, n)
-		copy(pkt, buf[:n])
 		qmu.Lock()
-		queue = append(queue, pkt)
+		if err := drainLocked(); err != nil {
+			qmu.Unlock()
+			return
+		}
+		if len(queue) == 0 {
+			due = time.Now().Add(l.drainEvery)
+		}
+		queue = append(queue, append([]byte(nil), buf[:n]...))
 		if len(queue) > l.depth {
 			// Evict OLDEST — the head of the burst dies, its tail survives
 			// (docs/34 finding 4's signature, parity-spared included).
@@ -224,6 +235,13 @@ func (a *arrivalSet) readInto(ctx context.Context, sess *webtransport.Session, l
 	}
 }
 
+// arrived is how many chunks of a frame are in so far.
+func (a *arrivalSet) arrived(id uint32) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.frames[id])
+}
+
 // tally reports (expected, got, complete, total) over the frame range sent.
 func (a *arrivalSet) tally(firstID, lastID uint32) (exp, got, complete, total int) {
 	a.mu.Lock()
@@ -249,6 +267,7 @@ func (a *arrivalSet) tally(firstID, lastID uint32) (exp, got, complete, total in
 const (
 	burstTestChunks = 18 // every delta in this test — well past the depth
 	burstTestDepth  = 8  // the modeled buffer (docs/34 finding 4's ~8)
+	burstTestDrain  = 10 * time.Millisecond
 	burstTestFrames = 60
 )
 
@@ -265,7 +284,7 @@ func TestStripedDeliveryBeatsBurstThresholdLoss(t *testing.T) {
 	pub, id := dialPublisherAndGetID(t, ctx, port, clientTLS)
 	defer pub.CloseWithError(0, "")
 
-	link := startBurstLink(t, port, burstTestDepth, 3*time.Millisecond)
+	link := startBurstLink(t, port, burstTestDepth, burstTestDrain)
 	base := fmt.Sprintf("https://127.0.0.1:%d/subscribe/%s", link.port(), id)
 
 	control := dial(t, ctx, base, clientTLS)
@@ -296,6 +315,23 @@ func TestStripedDeliveryBeatsBurstThresholdLoss(t *testing.T) {
 		}
 		return false
 	}, "primary suppression armed")
+	// The viewer repeats its state every second, on the primary and on every
+	// leg. Without that the primary's suppression lapses after 5 s and the
+	// relay reaps the legs after 20 s, which a slow run reached.
+	go func() {
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			for _, s := range append([]*webtransport.Session{primary}, legs...) {
+				_ = s.SendDatagram(striped)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
 
 	stripedSet := newArrivalSet()
 	controlSet := newArrivalSet()
@@ -308,9 +344,11 @@ func TestStripedDeliveryBeatsBurstThresholdLoss(t *testing.T) {
 	go controlSet.readInto(readCtx, control, -1, -1)
 
 	link.arm()
-	// 18-chunk frames sent back-to-back (the burst), one frame per 100 ms so
-	// the modeled queue fully drains between frames — eviction then measures
-	// burst length, not average rate, which is the threshold's whole point.
+	// 18-chunk frames sent back-to-back (the burst), with the modeled queues
+	// empty again before the next: eviction then measures burst length, not
+	// average rate, which is the threshold's whole point. A frame is over when
+	// the striped viewer has it, or a second after it was sent: on a loaded
+	// machine a fixed 100 ms per frame ran two frames into one burst.
 	const firstID = 100
 	payload := make([]byte, 1100)
 	for f := 0; f < burstTestFrames; f++ {
@@ -327,7 +365,10 @@ func TestStripedDeliveryBeatsBurstThresholdLoss(t *testing.T) {
 				t.Fatalf("SendDatagram: %v", err)
 			}
 		}
-		time.Sleep(100 * time.Millisecond)
+		for sent := time.Now(); stripedSet.arrived(frameID) < burstTestChunks && time.Since(sent) < time.Second; {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(burstTestDepth*burstTestDrain + 20*time.Millisecond)
 	}
 	// Let the drains flush the queued tails before tallying.
 	time.Sleep(2 * time.Second)
