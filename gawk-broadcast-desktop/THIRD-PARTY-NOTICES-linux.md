@@ -21,11 +21,11 @@ script for what counts as a dependency here and why.
 
 **Scope:** `cargo tree -e normal --target x86_64-unknown-linux-gnu` — build- and dev-dependencies (proc macros, bindgen, test harnesses) are excluded because they are not part of the shipped executable.
 
-## Summary — 374 packages
+## Summary — 376 packages
 
 | License (as declared) | Packages |
 |---|---:|
-| `MIT OR Apache-2.0` | 146 |
+| `MIT OR Apache-2.0` | 148 |
 | `MIT` | 86 |
 | `Apache-2.0 OR MIT` | 46 |
 | `Unicode-3.0` | 22 |
@@ -59,7 +59,7 @@ script for what counts as a dependency here and why.
 
 | Package | Version | License | Copyright |
 |---|---|---|---|
-| `ab_glyph` | 0.2.32 | `Apache-2.0` | — |
+| `ab_glyph` | 0.2.33 | `Apache-2.0` | — |
 | `ab_glyph_rasterizer` | 0.1.10 | `Apache-2.0` | — |
 | `accesskit` | 0.25.2 | `MIT OR Apache-2.0` | Copyright 2021 The AccessKit Authors. All rights reserved |
 | `accesskit_atspi_common` | 0.21.2 | `MIT OR Apache-2.0` | Copyright 2022 The AccessKit Authors. All rights reserved |
@@ -67,7 +67,7 @@ script for what counts as a dependency here and why.
 | `accesskit_unix` | 0.24.2 | `MIT OR Apache-2.0` | Copyright 2022 The AccessKit Authors. All rights reserved |
 | `accesskit_winit` | 0.34.3 | `Apache-2.0` | Copyright 2022 The AccessKit Authors. All rights reserved |
 | `adler2` | 2.0.1 | `0BSD OR MIT OR Apache-2.0` | Copyright (C) Jonas Schievink <jonasschievink@gmail.com> |
-| `ahash` | 0.8.16 | `MIT OR Apache-2.0` | Copyright (c) 2018 Tom Kaitchuck |
+| `ahash` | 0.8.17 | `MIT OR Apache-2.0` | Copyright (c) 2018 Tom Kaitchuck |
 | `allocator-api2` | 0.2.22 | `MIT OR Apache-2.0` | — |
 | `arboard` | 3.7.0 | `MIT OR Apache-2.0` | Copyright (c) 2022 The Arboard contributors |
 | `arc-swap` | 1.9.5 | `MIT OR Apache-2.0` | Copyright (c) 2017 arc-swap developers |
@@ -79,7 +79,7 @@ script for what counts as a dependency here and why.
 | `async-broadcast` | 0.7.2 | `MIT OR Apache-2.0` | Copyright 2020 Yoshua Wuyts<br>Copyright (c) 2020 Yoshua Wuyts |
 | `async-channel` | 2.5.0 | `Apache-2.0 OR MIT` | — |
 | `async-executor` | 1.14.1 | `Apache-2.0 OR MIT` | — |
-| `async-io` | 2.6.0 | `Apache-2.0 OR MIT` | — |
+| `async-io` | 2.7.0 | `Apache-2.0 OR MIT` | — |
 | `async-lock` | 3.5.0 | `Apache-2.0 OR MIT` | — |
 | `async-process` | 2.6.0 | `Apache-2.0 OR MIT` | — |
 | `async-signal` | 0.2.15 | `Apache-2.0 OR MIT` | — |
@@ -89,11 +89,11 @@ script for what counts as a dependency here and why.
 | `atspi` | 0.29.0 | `Apache-2.0 OR MIT` | Copyright (c) 2022 Tait Hoyem <tait@tait.tech> |
 | `atspi-common` | 0.13.0 | `Apache-2.0 OR MIT` | Copyright (c) 2022 Tait Hoyem <tait@tait.tech> |
 | `atspi-proxies` | 0.13.0 | `Apache-2.0 OR MIT` | Copyright (c) 2022 Tait Hoyem <tait@tait.tech> |
-| `aws-lc-rs` | 1.19.0 | `ISC AND (Apache-2.0 OR ISC)` | Copyright 2015-2016 Brian Smith |
-| `aws-lc-sys` | 0.47.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | Copyright (c) 2014-2024 Google Inc<br>Copyright (c) 2025-2026 Google Inc<br>Copyright (c) 1998-2011 The OpenSSL Project. All rights reserved<br>Copyright (c) 1995-1998 Eric Young (eay@cryptsoft.com). All rights reserved<br>Copyright (c) The mlkem-native project authors<br>Copyright (c) The mldsa-native project authors<br>Copyright (c) 2015-2020 the fiat-crypto authors<br>Copyright (C) 2017 - 2025, Stephan Mueller <smueller@chronox.de><br>Copyright 2008 Google Inc<br>Copyright (c) The Go Authors. All rights reserved |
+| `aws-lc-rs` | 1.20.0 | `ISC AND (Apache-2.0 OR ISC)` | Copyright 2015-2016 Brian Smith |
+| `aws-lc-sys` | 0.48.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | Copyright (c) 2014-2024 Google Inc<br>Copyright (c) 2025-2026 Google Inc<br>Copyright (c) 1998-2011 The OpenSSL Project. All rights reserved<br>Copyright (c) 1995-1998 Eric Young (eay@cryptsoft.com). All rights reserved<br>Copyright (c) The mlkem-native project authors<br>Copyright (c) The mldsa-native project authors<br>Copyright (c) 2015-2020 the fiat-crypto authors<br>Copyright (C) 2017 - 2025, Stephan Mueller <smueller@chronox.de><br>Copyright 2008 Google Inc<br>Copyright (c) The Go Authors. All rights reserved |
 | `base64` | 0.23.1 | `MIT OR Apache-2.0` | Copyright (c) 2025 Alice Maz, Marshall Pierce |
 | `bitflags` | 2.13.2 | `MIT OR Apache-2.0` | Copyright (c) 2014 The Rust Project Developers |
-| `block-buffer` | 0.12.1 | `MIT OR Apache-2.0` | Copyright (c) 2018-2025 The RustCrypto Project Developers |
+| `block-buffer` | 0.12.3 | `MIT OR Apache-2.0` | Copyright (c) 2018-2025 The RustCrypto Project Developers |
 | `blocking` | 1.7.0 | `Apache-2.0 OR MIT` | — |
 | `bytemuck` | 1.25.2 | `Zlib OR Apache-2.0 OR MIT` | Copyright (c) 2019 Daniel "Lokathor" Gee |
 | `byteorder-lite` | 0.1.0 | `Unlicense OR MIT` | Copyright (c) 2015 Andrew Gallant |
@@ -101,17 +101,17 @@ script for what counts as a dependency here and why.
 | `calloop` | 0.13.0 | `MIT` | Copyright (c) 2018 Victor Berger |
 | `calloop` | 0.14.5 | `MIT` | Copyright (c) 2018 Victor Berger |
 | `calloop-wayland-source` | 0.3.0 | `MIT` | Copyright (c) 2023 Kirill Chibisov |
-| `calloop-wayland-source` | 0.4.1 | `MIT` | Copyright (c) 2023 Kirill Chibisov |
+| `calloop-wayland-source` | 0.4.2 | `MIT` | Copyright (c) 2023 Kirill Chibisov |
 | `cfg-if` | 1.0.5 | `MIT OR Apache-2.0` | Copyright (c) 2014 Alex Crichton |
 | `chacha20` | 0.10.2 | `MIT OR Apache-2.0` | Copyright (c) 2019-2026 The RustCrypto Project Developers |
-| `chrono` | 0.4.45 | `MIT OR Apache-2.0` | Copyright (c) 2014, Kang Seonghoon |
+| `chrono` | 0.4.46 | `MIT OR Apache-2.0` | Copyright (c) 2014, Kang Seonghoon |
 | `clru` | 0.6.3 | `MIT` | Copyright (c) 2020 Élie ROUDNINSKI (marmeladema) <xademax@gmail.com> |
 | `color_quant` | 1.1.0 | `MIT` | Copyright (c) 2016 PistonDevelopers |
 | `concurrent-queue` | 2.5.0 | `Apache-2.0 OR MIT` | — |
 | `const-field-offset` | 0.2.1 | `MIT OR Apache-2.0` | Copyright © SixtyFPS GmbH <info@slint.dev> |
 | `const-oid` | 0.10.3 | `Apache-2.0 OR MIT` | Copyright (c) 2020-2026 The RustCrypto Project Developers |
 | `cookie-factory` | 0.3.3 | `MIT` | — |
-| `cpufeatures` | 0.3.1 | `MIT OR Apache-2.0` | Copyright (c) 2020-2026 The RustCrypto Project Developers |
+| `cpufeatures` | 0.3.2 | `MIT OR Apache-2.0` | Copyright (c) 2020-2026 The RustCrypto Project Developers |
 | `crc32fast` | 1.5.6 | `MIT OR Apache-2.0` | Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors |
 | `critical-section` | 1.2.0 | `MIT OR Apache-2.0` | Copyright (c) 2022 The critical-section authors |
 | `crossbeam-queue` | 0.3.14 | `MIT OR Apache-2.0` | Copyright (c) 2019 The Crossbeam Project Developers |
@@ -139,7 +139,7 @@ script for what counts as a dependency here and why.
 | `fastrand` | 2.5.0 | `Apache-2.0 OR MIT` | — |
 | `fdeflate` | 0.3.7 | `MIT OR Apache-2.0` | — |
 | `femtovg` | 0.28.0 | `MIT OR Apache-2.0` | Copyright 2021 femtovg contributors<br>Copyright 2021 Developers of the femtovg project |
-| `field-offset` | 0.3.6 | `MIT OR Apache-2.0` | Copyright (c) 2016-2021 Diggory Blake, and other contributors |
+| `field-offset` | 0.3.7 | `MIT OR Apache-2.0` | Copyright (c) 2016-2021 Diggory Blake, and other contributors |
 | `filetime` | 0.2.30 | `MIT/Apache-2.0` | Copyright (c) 2014 Alex Crichton |
 | `fixed_decimal` | 0.7.3 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
 | `flate2` | 1.1.11 | `MIT OR Apache-2.0` | Copyright (c) 2014-2026 Alex Crichton |
@@ -161,7 +161,7 @@ script for what counts as a dependency here and why.
 | `futures-util` | 0.3.34 | `MIT OR Apache-2.0` | Copyright (c) 2016 Alex Crichton<br>Copyright (c) 2017 The Tokio Authors |
 | `gethostname` | 1.1.0 | `Apache-2.0` | — |
 | `getrandom` | 0.2.17 | `MIT OR Apache-2.0` | Copyright (c) 2018-2024 The rust-random Project Developers<br>Copyright (c) 2014 The Rust Project Developers |
-| `getrandom` | 0.4.3 | `MIT OR Apache-2.0` | Copyright (c) 2018-2026 The rust-random Project Developers<br>Copyright (c) 2014 The Rust Project Developers |
+| `getrandom` | 0.4.4 | `MIT OR Apache-2.0` | Copyright (c) 2018-2026 The rust-random Project Developers<br>Copyright (c) 2014 The Rust Project Developers |
 | `gif` | 0.14.2 | `MIT OR Apache-2.0` | Copyright (c) 2015 nwin |
 | `gio-sys` | 0.22.11 | `MIT` | — |
 | `glib` | 0.22.11 | `MIT` | — |
@@ -188,7 +188,7 @@ script for what counts as a dependency here and why.
 | `httlib-huffman` | 0.3.4 | `MIT` | — |
 | `http` | 1.6.0 | `MIT OR Apache-2.0` | Copyright 2017 http-rs authors<br>Copyright (c) 2017 http-rs authors |
 | `httparse` | 1.10.1 | `MIT OR Apache-2.0` | Copyright (c) 2015-2025 Sean McArthur |
-| `hybrid-array` | 0.4.15 | `MIT OR Apache-2.0` | Copyright (c) 2022-2026 The RustCrypto Project Developers |
+| `hybrid-array` | 0.4.16 | `MIT OR Apache-2.0` | Copyright (c) 2022-2026 The RustCrypto Project Developers |
 | `i-slint-backend-selector` | 1.19.1 | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` | Copyright © SixtyFPS GmbH <info@slint.dev> |
 | `i-slint-backend-winit` | 1.19.1 | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` | Copyright © SixtyFPS GmbH <info@slint.dev> |
 | `i-slint-common` | 1.19.1 | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` | Copyright © SixtyFPS GmbH <info@slint.dev> |
@@ -217,9 +217,9 @@ script for what counts as a dependency here and why.
 | `imgref` | 1.12.3 | `CC0-1.0 OR Apache-2.0` | — |
 | `itertools` | 0.15.0 | `MIT OR Apache-2.0` | Copyright (c) 2015 |
 | `itoa` | 1.0.19 | `MIT OR Apache-2.0` | — |
-| `ksni` | 0.3.8 | `Unlicense` | — |
+| `ksni` | 0.3.9 | `Unlicense` | — |
 | `kstring` | 2.0.5 | `MIT OR Apache-2.0` | Copyright (c) Individual contributors |
-| `kurbo` | 0.13.1 | `Apache-2.0 OR MIT` | Copyright (c) 2018 Raph Levien |
+| `kurbo` | 0.13.2 | `Apache-2.0 OR MIT` | Copyright (c) 2018 Raph Levien |
 | `lazy_static` | 1.5.1 | `MIT OR Apache-2.0` | Copyright 2016 lazy-static.rs Developers |
 | `libc` | 0.2.192 | `MIT OR Apache-2.0` | Copyright (c) The Rust Project Developers |
 | `libloading` | 0.8.9 | `ISC` | Copyright © 2015, Simonas Kazlauskas |
@@ -242,11 +242,11 @@ script for what counts as a dependency here and why.
 | `memmap2` | 0.9.12 | `MIT OR Apache-2.0` | Copyright (c) 2020 Yevhenii Reizner<br>Copyright (c) 2015 Dan Burkert |
 | `memoffset` | 0.9.1 | `MIT` | Copyright (c) 2017 Gilad Naaman |
 | `minimal-lexical` | 0.2.1 | `MIT/Apache-2.0` | Copyright (c) 2009 The Go Authors. All rights reserved |
-| `minisign-verify` | 0.3.0 | `MIT` | Copyright (c) 2019-2025 Frank Denis<br>Copyright (c) 2006-2009 Graydon Hoare<br>Copyright (c) 2009-2013 Mozilla Foundation |
+| `minisign-verify` | 0.3.2 | `MIT` | Copyright (c) 2019-2026 Frank Denis<br>Copyright (c) 2006-2009 Graydon Hoare<br>Copyright (c) 2009-2013 Mozilla Foundation |
 | `miniz_oxide` | 0.9.1 | `MIT OR Zlib OR Apache-2.0` | Copyright 2013-2014 RAD Game Tools and Valve Software<br>Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC<br>Copyright (c) 2017 Frommi<br>Copyright (c) 2017-2024 oyvindln<br>Copyright (c) 2020 Frommi |
 | `miniz_oxide` | 0.8.9 | `MIT OR Zlib OR Apache-2.0` | Copyright 2013-2014 RAD Game Tools and Valve Software<br>Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC<br>Copyright (c) 2017 Frommi<br>Copyright (c) 2017-2024 oyvindln<br>Copyright (c) 2020 Frommi |
-| `mio` | 1.2.5 | `MIT` | Copyright (c) 2014 Carl Lerche and other MIO contributors |
-| `moxcms` | 0.8.1 | `BSD-3-Clause OR Apache-2.0` | Copyright 2024 Radzivon Bartoshyk<br>Copyright (c) Radzivon Bartoshyk. All rights reserved |
+| `mio` | 1.2.6 | `MIT` | Copyright (c) 2014 Carl Lerche and other MIO contributors |
+| `moxcms` | 0.8.2 | `BSD-3-Clause OR Apache-2.0` | Copyright 2024 Radzivon Bartoshyk<br>Copyright (c) Radzivon Bartoshyk. All rights reserved |
 | `muldiv` | 1.0.1 | `MIT` | Copyright (c) 2017 Sebastian Dröge <sebastian@centricular.com> |
 | `nom` | 7.1.3 | `MIT` | Copyright (c) 2014-2019 Geoffroy Couprie |
 | `nom` | 8.0.0 | `MIT` | Copyright (c) 2014-2019 Geoffroy Couprie |
@@ -262,8 +262,8 @@ script for what counts as a dependency here and why.
 | `option-operations` | 0.6.1 | `MIT/Apache-2.0` | — |
 | `opus` | 0.4.0 | `MIT/Apache-2.0` | Copyright (c) 2016 Tad Hardesty |
 | `opusic-sys` | 0.7.9 | `BSD-3-Clause` | Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, |
-| `ordered-stream` | 0.2.0 | `MIT OR Apache-2.0` | — |
-| `owned_ttf_parser` | 0.25.1 | `Apache-2.0` | — |
+| `ordered-stream` | 0.2.1 | `MIT OR Apache-2.0` | — |
+| `owned_ttf_parser` | 0.25.3 | `Apache-2.0` | — |
 | `parking` | 2.2.1 | `Apache-2.0 OR MIT` | Copyright 2014-2020 The Rust Project Developers |
 | `parking_lot` | 0.12.5 | `MIT OR Apache-2.0` | Copyright (c) 2016 The Rust Project Developers |
 | `parking_lot_core` | 0.9.12 | `MIT OR Apache-2.0` | Copyright (c) 2016 The Rust Project Developers |
@@ -272,7 +272,7 @@ script for what counts as a dependency here and why.
 | `parley_data` | 0.12.0 | `Apache-2.0 OR MIT` | Copyright 2020 the Parley Authors |
 | `parley_emoji` | 0.12.0 | `MIT` | Copyright 2020 the Parley Authors<br>Copyright (c) 2026 Christian Hansen <chansen@cpan.org> |
 | `parley_engine` | 0.12.0 | `Apache-2.0 OR MIT` | Copyright 2025 the Parley Authors |
-| `pem` | 4.0.0 | `MIT` | Copyright (c) 2016 Jonathan Creekmore |
+| `pem` | 4.0.1 | `MIT` | Copyright (c) 2016 Jonathan Creekmore |
 | `percent-encoding` | 2.3.2 | `MIT OR Apache-2.0` | Copyright (c) 2013-2025 The rust-url developers |
 | `phf` | 0.14.0 | `MIT` | Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi |
 | `phf_shared` | 0.14.0 | `MIT` | Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi |
@@ -291,27 +291,28 @@ script for what counts as a dependency here and why.
 | `powerfmt` | 0.2.1 | `MIT OR Apache-2.0` | Copyright 2023 Jacob Pratt et al<br>Copyright (c) 2023 Jacob Pratt et al |
 | `proc-macro2` | 1.0.107 | `MIT OR Apache-2.0` | — |
 | `pulldown-cmark` | 0.13.6 | `MIT` | Copyright 2015 Google Inc. All rights reserved |
-| `pxfm` | 0.1.30 | `BSD-3-Clause OR Apache-2.0` | Copyright 2024 Radzivon Bartoshyk<br>Copyright (c) Radzivon Bartoshyk. All rights reserved |
+| `pxfm` | 0.2.2 | `BSD-3-Clause OR Apache-2.0` | Copyright 2024 Radzivon Bartoshyk<br>Copyright (c) Radzivon Bartoshyk. All rights reserved |
 | `quick-error` | 2.0.1 | `MIT/Apache-2.0` | Copyright (c) 2015 The quick-error Developers |
 | `quinn` | 0.11.12 | `MIT OR Apache-2.0` | Copyright (c) 2018 The quinn Developers |
 | `quinn-proto` | 0.11.19 | `MIT OR Apache-2.0` | Copyright (c) 2018 The quinn Developers |
 | `quinn-udp` | 0.5.16 | `MIT OR Apache-2.0` | Copyright (c) 2018 The quinn Developers |
 | `quote` | 1.0.47 | `MIT OR Apache-2.0` | — |
-| `rand` | 0.10.4 | `MIT OR Apache-2.0` | Copyright 2018 Developers of the Rand project<br>Copyright (c) 2014 The Rust Project Developers |
+| `rand` | 0.10.5 | `MIT OR Apache-2.0` | Copyright 2018 Developers of the Rand project<br>Copyright (c) 2014 The Rust Project Developers |
 | `rand_core` | 0.10.1 | `MIT OR Apache-2.0` | Copyright (c) 2018-2026 The Rand Project Developers |
 | `rand_pcg` | 0.10.3 | `MIT OR Apache-2.0` | Copyright (c) 2014-2017 Melissa O'Neill and PCG Project contributors<br>Copyright 2018 Developers of the Rand project |
 | `raw-window-handle` | 0.6.2 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) 2019 Osspial<br>Copyright (c) 2020 Osspial |
-| `rcgen` | 0.14.11 | `MIT OR Apache-2.0` | Copyright (c) 2019-2026 est31 <MTest31@outlook.com> and contributors |
+| `rcgen` | 0.14.12 | `MIT OR Apache-2.0` | Copyright (c) 2019-2026 est31 <MTest31@outlook.com> and contributors |
 | `read-fonts` | 0.41.0 | `MIT OR Apache-2.0` | Copyright 2019 Fontations Developers<br>Copyright (c) 2019 Fontations Developers |
+| `read-fonts` | 0.47.0 | `MIT OR Apache-2.0` | Copyright 2019 Fontations Developers<br>Copyright (c) 2019 Fontations Developers |
 | `resvg` | 0.49.0 | `Apache-2.0 OR MIT` | Copyright 2017 the Resvg Authors |
 | `rgb` | 0.8.53 | `MIT` | Copyright (c) 2019 Kornel |
 | `ring` | 0.17.14 | `Apache-2.0 AND ISC` | Copyright (c) 2009 The Go Authors. All rights reserved<br>Copyright 2015 The Chromium Authors. All rights reserved<br>Copyright 2015-2025 Brian Smith |
-| `roxmltree` | 0.21.2 | `MIT OR Apache-2.0` | Copyright (c) 2018 Yevhenii Reizner |
-| `rustc-hash` | 2.1.4 | `Apache-2.0 OR MIT` | — |
+| `roxmltree` | 0.21.3 | `MIT OR Apache-2.0` | Copyright (c) 2018 Yevhenii Reizner |
+| `rustc-hash` | 2.1.5 | `Apache-2.0 OR MIT` | — |
 | `rusticata-macros` | 4.1.0 | `MIT/Apache-2.0` | Copyright (c) 2017 Pierre Chifflier |
-| `rustix` | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | — |
+| `rustix` | 1.1.7 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | — |
 | `rustix` | 0.38.44 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | — |
-| `rustls` | 0.23.48 | `Apache-2.0 OR ISC OR MIT` | Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com><br>Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com> |
+| `rustls` | 0.23.49 | `Apache-2.0 OR ISC OR MIT` | Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com><br>Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com> |
 | `rustls-native-certs` | 0.8.5 | `Apache-2.0 OR ISC OR MIT` | Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com><br>Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com> |
 | `rustls-pki-types` | 1.16.0 | `MIT OR Apache-2.0` | Copyright 2023 Dirkjan Ochtman<br>Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl> |
 | `rustls-webpki` | 0.103.17 | `ISC` | Copyright 2015 Brian Smith |
@@ -326,17 +327,18 @@ script for what counts as a dependency here and why.
 | `signal-hook-registry` | 1.4.9 | `MIT OR Apache-2.0` | Copyright (c) 2017 tokio-jsonrpc developers |
 | `simd-adler32` | 0.3.10 | `MIT` | — |
 | `simplecss` | 0.2.2 | `Apache-2.0 OR MIT` | Copyright (c) 2018 Reizner Evgeniy |
-| `siphasher` | 1.0.4 | `MIT OR Apache-2.0` | Copyright 2012-2016 The Rust Project Developers<br>Copyright 2016-2026 Frank Denis |
+| `siphasher` | 1.0.5 | `MIT OR Apache-2.0` | Copyright 2012-2016 The Rust Project Developers<br>Copyright 2016-2026 Frank Denis |
 | `skrifa` | 0.44.0 | `MIT OR Apache-2.0` | Copyright 2019 Fontations Developers<br>Copyright (c) 2019 Fontations Developers |
+| `skrifa` | 0.50.0 | `MIT OR Apache-2.0` | Copyright 2019 Fontations Developers<br>Copyright (c) 2019 Fontations Developers |
 | `slab` | 0.4.12 | `MIT` | Copyright (c) 2019 Carl Lerche |
 | `slint` | 1.19.1 | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` | Copyright © SixtyFPS GmbH <info@slint.dev> |
 | `slotmap` | 1.1.1 | `Zlib` | Copyright (c) 2021 Orson Peters <orsonpeters@gmail.com> |
-| `smallvec` | 1.16.6 | `MIT OR Apache-2.0` | Copyright (c) 2018 The Servo Project Developers |
+| `smallvec` | 1.16.7 | `MIT OR Apache-2.0` | Copyright (c) 2018 The Servo Project Developers |
 | `smithay-client-toolkit` | 0.19.2 | `MIT` | Copyright (c) 2018 Victor Berger |
 | `smithay-client-toolkit` | 0.20.0 | `MIT` | Copyright (c) 2018 Victor Berger |
 | `smithay-clipboard` | 0.7.3 | `MIT` | Copyright (c) 2018 Lucas Timmins & Victor Berger |
 | `smol_str` | 0.2.2 | `MIT OR Apache-2.0` | — |
-| `socket2` | 0.6.5 | `MIT OR Apache-2.0` | Copyright (c) 2014 Alex Crichton |
+| `socket2` | 0.6.7 | `MIT OR Apache-2.0` | Copyright (c) 2014 Alex Crichton |
 | `softbuffer` | 0.4.8 | `MIT OR Apache-2.0` | Copyright 2022 Kirill Chibisov |
 | `stable_deref_trait` | 1.2.1 | `MIT OR Apache-2.0` | Copyright (c) 2017 Robert Grosse |
 | `static_assertions` | 1.1.0 | `MIT OR Apache-2.0` | Copyright (c) 2017 Nikolai Vazquez |
@@ -344,11 +346,11 @@ script for what counts as a dependency here and why.
 | `strum` | 0.28.0 | `MIT` | Copyright (c) 2019 Peter Glotfelty |
 | `subtle` | 2.6.1 | `BSD-3-Clause` | Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved<br>Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved |
 | `svgtypes` | 0.16.2 | `Apache-2.0 OR MIT` | Copyright (c) 2018 Yevhenii Reizner |
-| `swash` | 0.2.10 | `Apache-2.0 OR MIT` | Copyright (c) 2020 Chad Brokaw |
+| `swash` | 0.2.11 | `Apache-2.0 OR MIT` | Copyright (c) 2020 Chad Brokaw |
 | `syn` | 3.0.10 | `MIT OR Apache-2.0` | — |
 | `sys-locale` | 0.3.2 | `MIT OR Apache-2.0` | Copyright (c) 2021 1Password |
 | `taffy` | 0.15.1 | `MIT` | — |
-| `tar` | 0.4.46 | `MIT OR Apache-2.0` | Copyright (c) The tar-rs Project Contributors |
+| `tar` | 0.4.47 | `MIT OR Apache-2.0` | Copyright (c) The tar-rs Project Contributors |
 | `task-local` | 0.1.1 | `MIT OR Apache-2.0` | Copyright 2025 Bugen Zhao<br>Copyright (c) 2025 Bugen Zhao |
 | `thiserror` | 2.0.21 | `MIT OR Apache-2.0` | — |
 | `thiserror` | 1.0.69 | `MIT OR Apache-2.0` | — |
@@ -361,9 +363,9 @@ script for what counts as a dependency here and why.
 | `tiny-xlib` | 0.2.5 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) 2023 John Nunley |
 | `tinystr` | 0.8.5 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
 | `tinyvec` | 1.13.3 | `Zlib OR Apache-2.0 OR MIT` | Copyright (c) 2019 Daniel "Lokathor" Gee |
-| `tokio` | 1.54.2 | `MIT` | Copyright (c) Tokio Contributors |
-| `tracing` | 0.1.44 | `MIT` | Copyright (c) 2019 Tokio Contributors |
-| `tracing-core` | 0.1.36 | `MIT` | Copyright (c) 2019 Tokio Contributors |
+| `tokio` | 1.55.0 | `MIT` | Copyright (c) Tokio Contributors |
+| `tracing` | 0.1.45 | `MIT` | Copyright (c) 2019 Tokio Contributors |
+| `tracing-core` | 0.1.37 | `MIT` | Copyright (c) 2019 Tokio Contributors |
 | `ttf-parser` | 0.25.1 | `MIT OR Apache-2.0` | Copyright (c) 2018 Yevhenii Reizner |
 | `typenum` | 1.20.1 | `MIT OR Apache-2.0` | Copyright 2014 Paho Lurie-Gregg<br>Copyright (c) 2014 Paho Lurie-Gregg |
 | `unicase` | 2.10.0 | `MIT OR Apache-2.0` | Copyright (c) 2014-2026 Sean McArthur |
@@ -371,7 +373,7 @@ script for what counts as a dependency here and why.
 | `unicode-ident` | 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | Copyright © 1991-2023 Unicode, Inc |
 | `unicode-linebreak` | 0.1.5 | `Apache-2.0` | — |
 | `unicode-script` | 0.5.9 | `MIT OR Apache-2.0` | Copyright 2021 The Unicode-rs Developers<br>Copyright (c) 2019 Manish Goregaokar |
-| `unicode-segmentation` | 1.13.3 | `MIT OR Apache-2.0` | Copyright (c) 2015 The Rust Project Developers |
+| `unicode-segmentation` | 1.14.0 | `MIT OR Apache-2.0` | Copyright (c) 2015 The Rust Project Developers |
 | `unicode-vo` | 0.1.0 | `MIT/Apache-2.0` | Copyright (c) 2018 Reizner Evgeniy |
 | `untrusted` | 0.9.0 | `ISC` | Copyright 2015-2021 Brian Smith |
 | `ureq` | 3.6.0 | `MIT OR Apache-2.0` | Copyright (c) 2019 Martin Algesten |
@@ -381,7 +383,7 @@ script for what counts as a dependency here and why.
 | `utf8-zero` | 0.8.1 | `MIT OR Apache-2.0` | — |
 | `utf8_iter` | 1.1.0 | `Apache-2.0 OR MIT` | — |
 | `utf_types` | 1.0.0 | `Apache-2.0 OR MIT` | — |
-| `uuid` | 1.29.3 | `Apache-2.0 OR MIT` | Copyright (c) 2014 The Rust Project Developers<br>Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon |
+| `uuid` | 1.30.0 | `Apache-2.0 OR MIT` | Copyright (c) 2014 The Rust Project Developers<br>Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon |
 | `vtable` | 0.5.1 | `MIT OR Apache-2.0` | Copyright © SixtyFPS GmbH <info@slint.dev> |
 | `wayland-backend` | 0.3.17 | `MIT` | Copyright (c) 2015 Elinor Berger |
 | `wayland-client` | 0.31.15 | `MIT` | Copyright (c) 2015 Elinor Berger |
@@ -429,8 +431,8 @@ script for what counts as a dependency here and why.
 | `zmij` | 1.0.23 | `MIT` | — |
 | `zocket` | 0.2.1 | `MIT` | Copyright (c) 2026 Zeeshan Ali Khan & zocket contributors |
 | `zruntime` | 0.2.5 | `MIT` | Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors<br>Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan |
-| `zune-core` | 0.5.4 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) zune-image developers |
-| `zune-jpeg` | 0.5.15 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) zune-image developers |
+| `zune-core` | 0.5.5 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) zune-image developers |
+| `zune-jpeg` | 0.5.17 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) zune-image developers |
 | `zvariant` | 5.15.1 | `MIT` | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
 | `zvariant_utils` | 4.2.0 | `MIT` | — |
 
@@ -1899,25 +1901,6 @@ Software.
 
 ### 11. Apache-2.0 — 2 packages
 
-Applies to: `rand`, `rand_pcg`
-
-```
-Copyrights in the Rand project are retained by their contributors. No
-copyright assignment is required to contribute to the Rand project.
-
-For full authorship information, see the version control history.
-
-Except as otherwise noted (below and/or in individual files), Rand is
-licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
-<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
-<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
-
-The Rand project includes code from the Rust project
-published under these same licenses.
-```
-
-### 12. Apache-2.0 — 2 packages
-
 Applies to: `rand_core`, `rand_pcg`
 
 ```
@@ -2110,7 +2093,7 @@ APPENDIX: How to apply the Apache License to your work.
    identification within third-party archives.
 ```
 
-### 13. Apache-2.0 — 1 package
+### 12. Apache-2.0 — 1 package
 
 Applies to: `adler2`
 
@@ -2318,7 +2301,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### 14. Apache-2.0 — 1 package
+### 13. Apache-2.0 — 1 package
 
 Applies to: `femtovg`
 
@@ -2338,7 +2321,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### 15. Apache-2.0 — 1 package
+### 14. Apache-2.0 — 1 package
 
 Applies to: `getrandom`
 
@@ -2546,7 +2529,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### 16. Apache-2.0 — 1 package
+### 15. Apache-2.0 — 1 package
 
 Applies to: `linux-raw-sys`
 
@@ -2582,7 +2565,7 @@ is licensed under:
 at your option.
 ```
 
-### 17. Apache-2.0 — 1 package
+### 16. Apache-2.0 — 1 package
 
 Applies to: `parking`
 
@@ -2596,6 +2579,25 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
 option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
+```
+
+### 17. Apache-2.0 — 1 package
+
+Applies to: `rand`
+
+```
+Copyrights in the Rand project are retained by their contributors. No
+copyright assignment is required to contribute to the Rand project.
+
+For full authorship information, see the version control history.
+
+Except as otherwise noted (below and/or in individual files), Rand is
+licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
+<https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT> or <https://opensource.org/license/mit>, at your option.
+
+The Rand project includes code from the Rust project
+published under these same licenses.
 ```
 
 ### 18. Apache-2.0 — 1 package
@@ -2799,6 +2801,25 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 
 ### 20. Apache-2.0 — 1 package
 
+Applies to: `rand_pcg`
+
+```
+Copyrights in the Rand project are retained by their contributors. No
+copyright assignment is required to contribute to the Rand project.
+
+For full authorship information, see the version control history.
+
+Except as otherwise noted (below and/or in individual files), Rand is
+licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
+<http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+<LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
+
+The Rand project includes code from the Rust project
+published under these same licenses.
+```
+
+### 21. Apache-2.0 — 1 package
+
 Applies to: `rustix`
 
 ```
@@ -2833,7 +2854,7 @@ is licensed under:
 at your option.
 ```
 
-### 21. Apache-2.0 — 1 package
+### 22. Apache-2.0 — 1 package
 
 Applies to: `rustls-native-certs`
 
@@ -2849,7 +2870,7 @@ respectively.  You may use this software under the terms of any
 of these licenses, at your option.
 ```
 
-### 22. Apache-2.0 — 1 package
+### 23. Apache-2.0 — 1 package
 
 Applies to: `siphasher`
 
@@ -2863,7 +2884,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option.
 ```
 
-### 23. Apache-2.0 — 1 package
+### 24. Apache-2.0 — 1 package
 
 Applies to: `task-local`
 
@@ -2876,7 +2897,7 @@ This project is licensed under either of
 at your option.
 ```
 
-### 24. Apache-2.0 — 1 package
+### 25. Apache-2.0 — 1 package
 
 Applies to: `task-local`
 
@@ -2900,7 +2921,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### 25. Apache-2.0 — 1 package
+### 26. Apache-2.0 — 1 package
 
 Applies to: `unicode-bidi`
 
@@ -2915,7 +2936,7 @@ carrying such notice may not be copied, modified, or distributed except
 according to those terms.
 ```
 
-### 26. Apache-2.0 — 1 package
+### 27. Apache-2.0 — 1 package
 
 Applies to: `utf8_iter`
 
@@ -2964,7 +2985,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ```
 
-### 27. Apache-2.0 — 1 package
+### 28. Apache-2.0 — 1 package
 
 Applies to: `utf_types`
 
@@ -2991,7 +3012,7 @@ Test code is dedicated to the Public Domain when so designated (see
 the individual files for PD/CC0-dedicated sections).
 ```
 
-### 28. Apache-2.0 OR BSD-3-Clause — 1 package
+### 29. Apache-2.0 OR BSD-3-Clause — 1 package
 
 Applies to: `ring`
 
@@ -3269,7 +3290,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 29. Apache-2.0 OR ISC — 1 package
+### 30. Apache-2.0 OR ISC — 1 package
 
 Applies to: `aws-lc-rs`
 
@@ -3478,7 +3499,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 30. Apache-2.0 OR MIT — 2 packages
+### 31. Apache-2.0 OR MIT — 2 packages
 
 Applies to: `atomic-waker`, `futures-lite`
 
@@ -3530,7 +3551,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 31. Apache-2.0 OR MIT — 1 package
+### 32. Apache-2.0 OR MIT — 1 package
 
 Applies to: `chrono`
 
@@ -3776,7 +3797,7 @@ limitations under the License.
 ~~~~
 ```
 
-### 32. Apache-2.0 OR MIT — 1 package
+### 33. Apache-2.0 OR MIT — 1 package
 
 Applies to: `libm`
 
@@ -4041,7 +4062,7 @@ have been licensed under extremely permissive terms.
 Copyright notices are retained in src/* files where relevant.
 ```
 
-### 33. Apache-2.0 OR MIT — 1 package
+### 34. Apache-2.0 OR MIT — 1 package
 
 Applies to: `rcgen`
 
@@ -4262,7 +4283,7 @@ Apache License, version 2.0
    END OF TERMS AND CONDITIONS
 ```
 
-### 34. BSD-2-Clause — 1 package
+### 35. BSD-2-Clause — 1 package
 
 Applies to: `arrayref`
 
@@ -4295,7 +4316,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 35. BSD-2-Clause — 1 package
+### 36. BSD-2-Clause — 1 package
 
 Applies to: `octets`
 
@@ -4325,7 +4346,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 36. BSD-2-Clause — 1 package
+### 37. BSD-2-Clause — 1 package
 
 Applies to: `zerocopy`
 
@@ -4356,7 +4377,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 37. BSD-3-Clause — 3 packages
+### 38. BSD-3-Clause — 3 packages
 
 Applies to: `moxcms`, `pxfm`, `subtle`
 
@@ -4389,7 +4410,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 38. BSD-3-Clause — 2 packages
+### 39. BSD-3-Clause — 2 packages
 
 Applies to: `libopus`, `opusic-sys`
 
@@ -4440,7 +4461,7 @@ Broadcom Corporation:
 https://datatracker.ietf.org/ipr/1526/
 ```
 
-### 39. BSD-3-Clause — 2 packages
+### 40. BSD-3-Clause — 2 packages
 
 Applies to: `tiny-skia`, `tiny-skia-path`
 
@@ -4477,7 +4498,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 40. BSD-3-Clause — 1 package
+### 41. BSD-3-Clause — 1 package
 
 Applies to: `minimal-lexical`
 
@@ -4521,7 +4542,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 41. GPL — 7 packages
+### 42. GPL — 7 packages
 
 Applies to: `i-slint-backend-selector`, `i-slint-backend-winit`, `i-slint-common`, `i-slint-core`, `i-slint-renderer-femtovg`, `i-slint-renderer-software`, `slint`
 
@@ -4571,7 +4592,7 @@ SixtyFPS is only liable for conflicting rights of third parties if SixtyFPS was 
 Unless required by law, SixtyFPS won't be liable for any direct, indirect, incidental, or consequential damages arising in any way out of the use of the Software.
 ```
 
-### 42. GPL — 7 packages
+### 43. GPL — 7 packages
 
 Applies to: `i-slint-backend-selector`, `i-slint-backend-winit`, `i-slint-common`, `i-slint-core`, `i-slint-renderer-femtovg`, `i-slint-renderer-software`, `slint`
 
@@ -4695,7 +4716,7 @@ The following can be purchased as an Add-On
 (c) GUI Test Framework.
 ```
 
-### 43. GPL — 1 package
+### 44. GPL — 1 package
 
 Applies to: `aws-lc-sys`
 
@@ -5018,7 +5039,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 44. ISC — 2 packages
+### 45. ISC — 2 packages
 
 Applies to: `rustls`, `rustls-native-certs`
 
@@ -5040,7 +5061,7 @@ ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### 45. ISC — 1 package
+### 46. ISC — 1 package
 
 Applies to: `adler2`
 
@@ -5059,7 +5080,7 @@ AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 46. ISC — 1 package
+### 47. ISC — 1 package
 
 Applies to: `libloading`
 
@@ -5078,7 +5099,7 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE US
 THIS SOFTWARE.
 ```
 
-### 47. ISC — 1 package
+### 48. ISC — 1 package
 
 Applies to: `ring`
 
@@ -5098,7 +5119,7 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 48. ISC — 1 package
+### 49. ISC — 1 package
 
 Applies to: `rustls-webpki`
 
@@ -5124,7 +5145,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 ```
 
-### 49. ISC — 1 package
+### 50. ISC — 1 package
 
 Applies to: `untrusted`
 
@@ -5144,7 +5165,7 @@ Applies to: `untrusted`
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 50. MIT — 221 packages
+### 51. MIT — 221 packages
 
 Applies to: `adler2`, `ahash`, `allocator-api2`, `arc-swap`, `arrayvec`, `as-raw-xcb-connection`, `asn1-rs`, `async-channel`, `async-executor`, `async-io`, `async-lock`, `async-process` — and 209 more
 
@@ -5174,7 +5195,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 51. MIT — 30 packages
+### 52. MIT — 30 packages
 
 Applies to: `arboard`, `ashpd`, `atomic_refcell`, `const-field-offset`, `crc32fast`, `fdeflate`, `field-offset`, `image`, `image-webp`, `imagesize`, `linebender_resource_handle`, `miniz_oxide` — and 18 more
 
@@ -5206,7 +5227,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 52. MIT — 24 packages
+### 53. MIT — 24 packages
 
 Applies to: `async-broadcast`, `base64`, `byteorder-lite`, `color_quant`, `crossbeam-queue`, `crossbeam-utils`, `data-encoding`, `derive_more`, `fontdb`, `gif`, `harfrust`, `htmlparser` — and 12 more
 
@@ -5234,7 +5255,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 53. MIT — 22 packages
+### 54. MIT — 22 packages
 
 Applies to: `fixed_decimal`, `icu_collections`, `icu_decimal`, `icu_decimal_data`, `icu_locale_core`, `icu_locale_fallback`, `icu_locale_fallback_data`, `icu_normalizer`, `icu_normalizer_data`, `icu_properties`, `icu_properties_data`, `icu_provider` — and 10 more
 
@@ -5287,7 +5308,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### 54. MIT — 4 packages
+### 55. MIT — 4 packages
 
 Applies to: `libspa`, `libspa-sys`, `pipewire`, `pipewire-sys`
 
@@ -5314,7 +5335,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 55. MIT — 2 packages
+### 56. MIT — 2 packages
 
 Applies to: `phf`, `phf_shared`
 
@@ -5341,7 +5362,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 56. MIT — 1 package
+### 57. MIT — 1 package
 
 Applies to: `bytemuck`
 
@@ -5357,7 +5378,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 57. MIT — 1 package
+### 58. MIT — 1 package
 
 Applies to: `dpi`
 
@@ -5415,7 +5436,7 @@ have been licensed under extremely permissive terms.
 ------------------------------------------------------------------------------
 ```
 
-### 58. MIT — 1 package
+### 59. MIT — 1 package
 
 Applies to: `glutin-winit`
 
@@ -5441,12 +5462,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 59. MIT — 1 package
+### 60. MIT — 1 package
 
 Applies to: `minisign-verify`
 
 ```
-Copyright (c) 2019-2025 Frank Denis
+Copyright (c) 2019-2026 Frank Denis
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -5474,7 +5495,11 @@ DEALINGS IN THE SOFTWARE.
 
 --
 
-Code in the src/crypto folder is derived from the rust-crypto project:
+The sha512.rs, sha256.rs and slh_dsa.rs files in the src/crypto folder
+are covered by the license above.
+
+The other files in the src/crypto folder (blake2b.rs, cryptoutil.rs,
+curve25519.rs and ed25519.rs) are derived from the rust-crypto project:
 https://github.com/DaGenix/rust-crypto
 
 Original ISC license follows:
@@ -5507,7 +5532,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 60. MIT — 1 package
+### 61. MIT — 1 package
 
 Applies to: `parley_emoji`
 
@@ -5541,7 +5566,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 61. MIT — 1 package
+### 62. MIT — 1 package
 
 Applies to: `pulldown-cmark`
 
@@ -5569,7 +5594,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### 62. MIT — 1 package
+### 63. MIT — 1 package
 
 Applies to: `unicode-ident`
 
@@ -5615,7 +5640,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### 63. MIT — 1 package
+### 64. MIT — 1 package
 
 Applies to: `zruntime`
 
@@ -5653,7 +5678,7 @@ benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
 Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 ```
 
-### 64. UNKNOWN — 1 package
+### 65. UNKNOWN — 1 package
 
 Applies to: `glib`
 
@@ -5674,7 +5699,7 @@ LGPL or other licenses. For more information check the license of each GNOME
 library.
 ```
 
-### 65. UNKNOWN — 1 package
+### 66. UNKNOWN — 1 package
 
 Applies to: `imgref`
 
@@ -5802,7 +5827,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 ```
 
-### 66. UNKNOWN — 1 package
+### 67. UNKNOWN — 1 package
 
 Applies to: `memchr`
 
@@ -5812,7 +5837,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ```
 
-### 67. UNKNOWN — 1 package
+### 68. UNKNOWN — 1 package
 
 Applies to: `ring`
 
@@ -5828,7 +5853,7 @@ See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
 for the license to code that was sourced from the once_cell project.
 ```
 
-### 68. UNKNOWN — 1 package
+### 69. UNKNOWN — 1 package
 
 Applies to: `typenum`
 
@@ -5836,7 +5861,7 @@ Applies to: `typenum`
 MIT OR Apache-2.0
 ```
 
-### 69. UNKNOWN — 1 package
+### 70. UNKNOWN — 1 package
 
 Applies to: `webpki-roots`
 
@@ -5904,7 +5929,7 @@ of Data, including for example machine learning models and models'
 insights.
 ```
 
-### 70. Unlicense — 3 packages
+### 71. Unlicense — 3 packages
 
 Applies to: `byteorder-lite`, `ksni`, `memchr`
 
@@ -5935,7 +5960,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-### 71. Zlib — 11 packages
+### 72. Zlib — 11 packages
 
 Applies to: `bytemuck`, `cursor-icon`, `foldhash`, `glow`, `lru-slab`, `miniz_oxide`, `raw-window-handle`, `slotmap`, `tiny-xlib`, `tinyvec`, `xkeysym`
 
@@ -5957,7 +5982,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### 72. Zlib — 2 packages
+### 73. Zlib — 2 packages
 
 Applies to: `zune-core`, `zune-jpeg`
 
