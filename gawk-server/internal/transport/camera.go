@@ -371,10 +371,12 @@ func (s *Server) endCameraPublish(cp *cameraPublish) {
 	sess := cp.sess
 	cp.sess = nil
 	s.cams.mu.Unlock()
+	// Detach first, so the hub's removal finds no publisher to close: this
+	// is the one place that closes it, after the in-band notice. A second
+	// caller (the expiry and the home's end can come together) finds sess
+	// taken, and must not get to the removal before the first has detached.
+	cp.pub.Close()
 	if sess != nil {
-		// Detach first, so the hub's removal finds no publisher to close
-		// with its own code.
-		cp.pub.Close()
 		closeWithNoticeAsync(sess, cameraPublisherEndCode, cameraEndedReason)
 	}
 	s.registry.StopBroadcast(cp.id)
