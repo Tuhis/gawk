@@ -993,7 +993,7 @@ the manual pass outcome.
   shape)"; the room registry is its own object, so it has its own
   carry-all mapping in `cmd/gawk-server/main.go` and its own
   `TestRoomOptionsCarryAllKnobs`. The one room fact the hub needs — "is
-  this ID a live room code" — is `hub.Options.IDReserved`.
+  this ID a live room code" — is `hub.Hooks.IDReserved`.
 - **`/statusz` gains its section through `ops.StatuszHandler`, not
   `hub.RegistryStats`**, so the hub stays room-free; with `-rooms` off the
   section is omitted and the document is byte-identical.

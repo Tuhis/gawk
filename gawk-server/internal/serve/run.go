@@ -111,15 +111,17 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	}
 	// Startup has three phases, and the order between them is the point.
 	//
-	// Build constructs every subsystem; none of them runs yet. The hub, the
+	// Build constructs every subsystem; none of them acts yet. The hub, the
 	// transport, the coordinator and the rooms all refer to each other, so
 	// each is built before anything is connected.
 	//
 	// Connect hands each subsystem its peers. No source, informer or
 	// listener runs yet, so nothing can observe a half-connected relay and no
-	// peer needs a "not built yet" branch. The one exception is the PoP
-	// manager, which starts its own loops as it is built: it comes last, over
-	// peers that are already connected.
+	// peer needs a "not built yet" branch.
+	//
+	// Three constructors do start goroutines. The event bus's sender and the
+	// connection limiter's cleanup reach no peer. The PoP manager's loops do,
+	// so it is built last, over peers that are already connected.
 	//
 	// Start (startSources, then the listeners) sets the relay going.
 

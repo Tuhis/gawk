@@ -1,12 +1,17 @@
 package serve
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
@@ -35,6 +40,25 @@ func TestHubHooksBindEveryHook(t *testing.T) {
 		if h.Field(i).IsNil() {
 			t.Errorf("hub.Hooks.%s is not bound", h.Type().Field(i).Name)
 		}
+	}
+}
+
+// A failed stall stamp says which way it was going: a failed clear is the one
+// that leaves a live tile showing as away on the other pods.
+func TestAFailedStallStampSaysWhichWay(t *testing.T) {
+	kube := fake.NewClientset()
+	kube.PrependReactor("*", "leases", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("api down")
+	})
+	coord, err := cluster.New(cluster.Options{Client: kube, Namespace: "gawk", PodName: "pod-a", AdvertiseAddr: "pod-a:4433"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	h := hubHooks(hubPeers{coord: coord}, slog.New(slog.NewTextHandler(&buf, nil)))
+	h.OnPublisherStalled("K7XQ2M", false)
+	if got := buf.String(); !strings.Contains(got, "lease stall stamp failed") || !strings.Contains(got, "stalled=false") {
+		t.Errorf("log = %q, want the failure and stalled=false", got)
 	}
 }
 

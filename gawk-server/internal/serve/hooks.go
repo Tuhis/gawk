@@ -36,11 +36,11 @@ func hubHooks(p hubPeers, log *slog.Logger) hub.Hooks {
 		OnEvent:       p.bus.Publish,
 		OnOriginEnded: p.metrics.BroadcastEnded,
 	}
-	leaseOp := func(what, id string, op func(context.Context) error) {
+	leaseOp := func(what, id string, op func(context.Context) error, attrs ...any) {
 		ctx, cancel := context.WithTimeout(context.Background(), leaseOpTimeout)
 		defer cancel()
 		if err := op(ctx); err != nil {
-			log.Warn(what+" failed", "broadcast_id", id, "err", err)
+			log.Warn(what+" failed", append([]any{"broadcast_id", id, "err", err}, attrs...)...)
 		}
 	}
 	h.OnPublisherClosed = func(id string) {
@@ -65,7 +65,7 @@ func hubHooks(p hubPeers, log *slog.Logger) hub.Hooks {
 		// recovery, so a room homed on another pod reads the tile away from
 		// Lookup.
 		h.OnPublisherStalled = func(id string, stalled bool) {
-			leaseOp("lease stall stamp", id, func(ctx context.Context) error { return p.coord.SetStalled(ctx, id, stalled) })
+			leaseOp("lease stall stamp", id, func(ctx context.Context) error { return p.coord.SetStalled(ctx, id, stalled) }, "stalled", stalled)
 		}
 	}
 	// A mint never draws a room's code, homed here or (in cluster mode) on

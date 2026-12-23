@@ -127,7 +127,7 @@ func TestRegistryOptionsMapEveryField(t *testing.T) {
 }
 
 func TestRoomOptionsMapEveryField(t *testing.T) {
-	const run = "wiring: bound by hubHooks, not the config (TestHubHooksBindEveryHook)"
+	const run = "wiring: Run installs it, not the config"
 	const fixed = "no knob by design: the registry's default is the product's"
 	checkMapped(t, "roomsrv.Options", roomOptions(filledConfig(t)), map[string]string{
 		"Broadcasts":      run,

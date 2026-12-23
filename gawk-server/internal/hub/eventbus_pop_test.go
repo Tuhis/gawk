@@ -7,7 +7,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/events"
 )
 
-// TestBroadcastEventsCarryThePop: with Options.PopOf naming a broadcast's
+// TestBroadcastEventsCarryThePop: with Hooks.PopOf naming a broadcast's
 // R74 PoP relay (docs/76 §6.4, PP8), every broadcast event the hub publishes
 // for it says so, and a home broadcast's events carry none.
 func TestBroadcastEventsCarryThePop(t *testing.T) {
