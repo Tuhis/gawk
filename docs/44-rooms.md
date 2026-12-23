@@ -1107,7 +1107,7 @@ the manual pass outcome.
   fire on the **origin** pod, which need not be the room's home, so on
   the home the refresh poll is the lifecycle for an off-pod attachment —
   it flips the tile to away when the lease enters grace and, with
-  `roomsrv.Options.UnknownIsExpired` (set only by the cluster seams),
+  a shared store (`roomsrv.Store.Shared`, true only in cluster mode),
   removes the attachment with reason expired once the lease is gone,
   notifying participants and rewriting `status.attachments`. §6's "away
   within the broadcast grace; detached and removed from the CR after it"

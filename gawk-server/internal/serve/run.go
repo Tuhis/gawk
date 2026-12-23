@@ -252,9 +252,6 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		if cfg.RoomCameras {
 			wireRoomCameraSeams(&ro, srv)
 		}
-		if cfg.ClusterMode {
-			wireRoomClusterSeams(&ro, func() *roomcluster.Store { return roomStore })
-		}
 		roomReg = roomsrv.NewRegistry(ro)
 	}
 	// Publishing `coord` happens inside the ordered wiring step, not at the
@@ -292,6 +289,8 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 			if rerr != nil {
 				return nil, "", nil, rerr
 			}
+			// Before installRooms makes the registry reachable by a session.
+			roomReg.SetStore(st)
 			roomStore = st
 			return st, podName, func() { go st.Run(runCtx) }, nil
 		}
@@ -343,7 +342,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	}
 	if roomReg != nil {
 		// The refresh poll turns "no lease" into an expiry in cluster mode
-		// (UnknownIsExpired), so it must not run against a lease cache that
+		// (roomsrv.Store.Shared), so it must not run against a lease cache that
 		// has not synced yet — an empty cache is not "no leases", and would
 		// remove an adopted room's attachments.
 		go func() {

@@ -27,6 +27,14 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 )
 
+// refusingStore refuses every reservation of a code with err.
+type refusingStore struct {
+	roomsrv.LocalStore
+	err error
+}
+
+func (s refusingStore) Reserve(context.Context, *rooms.Room) error { return s.err }
+
 // newRoomOutcomeServer is newOutcomeServer with -rooms on and a registry
 // installed, unless withRegistry is false (the "SetRooms never called"
 // shape).
@@ -260,7 +268,7 @@ func TestRoomMintStatusVocabulary(t *testing.T) {
 	})
 	t.Run("store unavailable is 503 error", func(t *testing.T) {
 		srv, sm, r, _ := newRoomOutcomeServer(t, config.Config{}, true, func(o *roomsrv.Options) {
-			o.Reserve = func(context.Context, *rooms.Room) error { return roomsrv.ErrUnavailable }
+			o.Store = refusingStore{err: roomsrv.ErrUnavailable}
 		})
 		id, tok := liveBroadcast(t, srv, r)
 		w := httptest.NewRecorder()
@@ -277,7 +285,7 @@ func TestRoomMintStatusVocabulary(t *testing.T) {
 		// is spent and returns a collision error no case maps — the
 		// catch-all must be a 500, never a misleading client-side status.
 		srv, sm, r, _ := newRoomOutcomeServer(t, config.Config{}, true, func(o *roomsrv.Options) {
-			o.Reserve = func(context.Context, *rooms.Room) error { return errors.New("taken") }
+			o.Store = refusingStore{err: errors.New("taken")}
 		})
 		id, tok := liveBroadcast(t, srv, r)
 		w := httptest.NewRecorder()

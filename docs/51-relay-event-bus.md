@@ -122,8 +122,8 @@ What already exists, so the reader does not go looking:
 - **Room fan-out points**: `roomsrv.Registry.broadcastLocked` emits every
   `wire.RoomEvent` (`RoomEventParticipantJoined/Left/Updated`,
   `AttachmentAdded/Removed/Updated`, `RoomEnding`) to participants; the
-  `Options.OnRoomEnded / OnRoomEmpty / OnAttachmentsChanged` callbacks
-  (`registry.go:142-148`) already carry the same transitions to the
+  `Store.RoomEnded / RoomEmpty / AttachmentsChanged` methods
+  (`roomsrv/store.go`) already carry the same transitions to the
   cluster store. `Refresh()` (`registry.go:1275`) is the one *internal*
   poll — attachment live/viewer state, on an interval, inside one process
   — and is out of scope: it feeds `AttachmentUpdated`, which becomes the

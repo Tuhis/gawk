@@ -184,6 +184,36 @@ func installRoomCAS(client *dynamicfake.FakeDynamicClient) {
 		obj.SetResourceVersion(strconv.Itoa(n + 1))
 		return false, nil, nil
 	})
+	// A patch is a write like any other: without the bump a renewal that read
+	// the CR just before it would still pass the check above and write the
+	// old spec back.
+	client.PrependReactor("patch", "rooms", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		cur, err := client.Tracker().Get(rooms.GroupVersionResource, action.GetNamespace(), action.(k8stesting.PatchAction).GetName())
+		if err != nil {
+			return false, nil, nil // the tracker answers it
+		}
+		obj := cur.(*unstructured.Unstructured).DeepCopy()
+		n, _ := strconv.Atoi(obj.GetResourceVersion())
+		obj.SetResourceVersion(strconv.Itoa(n + 1))
+		return false, nil, client.Tracker().Update(rooms.GroupVersionResource, obj, action.GetNamespace())
+	})
+}
+
+// A renewal that read a room before an operator's patch must not undo it.
+func TestRoomFleetRoomsRejectAWriteFromBeforeAPatch(t *testing.T) {
+	ctx := context.Background()
+	f := newRoomFleet(t, staticCameraRoomObject(t, "faces", false))
+	res := f.client.Resource(rooms.GroupVersionResource).Namespace("gawk")
+	read, err := res.Get(ctx, "faces", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.setRoomCameras(t, ctx, "faces", true)
+	if _, err := res.UpdateStatus(ctx, read, metav1.UpdateOptions{}); !apierrors.IsConflict(err) {
+		t.Fatalf("a write from before the patch = %v, want a conflict", err)
+	}
 }
 
 // The fleet's broadcast leases reject a stale write, as the API server
@@ -342,15 +372,12 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	srv.SetCluster(coord, podName)
 	srv.edgeManager().dial = newEdgeDialer(cfg.InternalServerName, cfg.InternalPSK, f.pool, discardLog)
 
-	var store *roomcluster.Store
 	var voiceOpts roomsrv.VoiceOptions
-	var voiceEpoch func(string) (uint64, bool)
 	var onVoice func()
 	var onStaticVoice func(string)
 	if cfg.VoiceConfigured() {
 		voiceOpts = roomsrv.VoiceOptions{Enabled: true, PublicURL: cfg.VoiceBridgePublicURL, TicketSecret: []byte(cfg.VoiceTicketSecret),
 			MaxRooms: cfg.VoiceMaxRooms, MaxUsersPerRoom: cfg.VoiceMaxUsersPerRoom}
-		voiceEpoch = func(code string) (uint64, bool) { return store.Epoch(code) }
 		onVoice = srv.VoiceChanged
 		onStaticVoice = srv.StaticVoiceRoomSeen
 	}
@@ -359,25 +386,19 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	camHooks := roomsrv.Options{}
 	if f.cameras {
 		camOpts.Enabled, camOpts.MaxPerRoom = true, cfg.MaxRoomCameras
-		// As in serve: the epoch seam in cluster mode, the three camera
-		// hooks, and the store's dispatch of every Room CR.
-		voiceEpoch = func(code string) (uint64, bool) { return store.Epoch(code) }
+		// As in serve: the three camera hooks, and the store's dispatch of
+		// every Room CR.
 		wireCameraHooks(&camHooks, srv)
 		onRoomObserved = srv.HandleRoomObserved
 	}
 	reg = roomsrv.NewRegistry(roomsrv.Options{
 		Cameras: camOpts, CameraConfirm: camHooks.CameraConfirm, OnCameraEnd: camHooks.OnCameraEnd, OnCameraRevoked: camHooks.OnCameraRevoked,
-		Voice: voiceOpts, VoiceEpoch: voiceEpoch, OnVoiceChanged: onVoice,
+		Voice: voiceOpts, OnVoiceChanged: onVoice,
 		Broadcasts: srv.RoomBroadcasts(), Obfuscate: r.ObfuscateID, Log: discardLog, EmptyGrace: time.Hour, PodName: podName,
-		RefreshInterval: 100 * time.Millisecond, UnknownIsExpired: true,
-		Reserve:              func(ctx context.Context, room *rooms.Room) error { return store.Reserve(ctx, room) },
-		OnRoomEnded:          func(code string, reason uint8) { store.RoomEnded(code, reason) },
-		OnRoomEmpty:          func(code string, empty bool) { store.RoomEmpty(code, empty) },
-		OnAttachmentsChanged: func(code string, list []rooms.Attachment) { store.AttachmentsChanged(code, list) },
-		// R97 (docs/100 D26): as serve wires it.
-		Ask: roomsrv.AskOptions{Store: lateAskStore{&store}, Coalesce: 20 * time.Millisecond},
+		RefreshInterval: 100 * time.Millisecond,
+		Ask:             roomsrv.AskOptions{Coalesce: 20 * time.Millisecond},
 	})
-	store, err = roomcluster.New(roomcluster.Options{
+	store, err := roomcluster.New(roomcluster.Options{
 		Client: f.client, Namespace: "gawk", PodName: podName, AdvertiseAddr: cfg.Addr,
 		Registry: reg, Obfuscate: r.ObfuscateID, Log: discardLog,
 		OnLeaseLost:       srv.HandleRoomLeaseLost,
@@ -389,6 +410,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	if err != nil {
 		t.Fatalf("roomcluster.New: %v", err)
 	}
+	reg.SetStore(store)
 	srv.SetRoomCluster(store, podName)
 	// The fleet's cert is self-signed: point the proxy dialer at its pool.
 	srv.roomClusterWiring().dial = newRoomProxyDialer(cfg.InternalServerName, cfg.InternalPSK, f.pool)

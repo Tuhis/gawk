@@ -49,7 +49,7 @@ func TestEmptySinceWritesLandInOrder(t *testing.T) {
 		slow   = newParkOnce()
 	)
 	f := newFixture(t, func(o *Options) {
-		o.OnRoomEmpty = func(_ string, empty bool) {
+		storeHooks(o).roomEmpty = func(_ string, empty bool) {
 			slow.pass() // a slow API server
 			mu.Lock()
 			stored = empty

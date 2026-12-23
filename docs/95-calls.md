@@ -145,7 +145,7 @@ canvas shows it:
 - **Mint**: `handleRoomNew` (`gawk-server/internal/transport/room.go`)
   and `Registry.Mint` (`internal/roomsrv/registry.go`). `Mint` requires a
   known broadcast and its resume token and attaches it. A call needs a
-  sibling path that reserves the code the same way (`Options.Reserve` in
+  sibling path that reserves the code the same way (`Store.Reserve` in
   cluster mode), applies cameras and voice, arms the empty grace and
   attaches nothing. `AdoptDynamic` and the janitor need nothing from an
   attachment, so a re-homed call is restored from its CR as any room is.

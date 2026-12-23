@@ -416,7 +416,7 @@ func TestWallVouchAndLinkJoinReachTheWallsHomePod(t *testing.T) {
 	}, "pod-b to resolve the wall's home")
 	// A vouched broadcast is one the PoP reserved: its Lease is what keeps
 	// the attachment through the home's refresh, which expires an
-	// attachment the fleet does not know (UnknownIsExpired).
+	// attachment the fleet does not know (roomsrv.Store.Shared).
 	reserveForWall(t, ctx, "ABCDEF", a, b)
 
 	if err := b.srv.VouchWall(ctx, testWallPop, WallOpAttach, "assembly-2026", "ABCDEF", "Stream 1"); err != nil {

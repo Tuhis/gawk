@@ -16,9 +16,7 @@ import (
 
 	"github.com/quic-go/webtransport-go"
 
-	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
-	"github.com/Tuhis/gawk/gawk-server/rooms"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -238,21 +236,6 @@ func isLogMethod(name string) bool {
 	}
 	return false
 }
-
-// lateAskStore is serve's askStoreSeam for the fleet tests: the store is
-// built after the registry.
-type lateAskStore struct{ s **roomcluster.Store }
-
-func (l lateAskStore) SetOverride(ctx context.Context, code string, o *rooms.AskToJoinOverride) error {
-	return (*l.s).SetOverride(ctx, code, o)
-}
-func (l lateAskStore) Revoke(ctx context.Context, code string, epoch, id uint32) error {
-	return (*l.s).Revoke(ctx, code, epoch, id)
-}
-func (l lateAskStore) Advance(ctx context.Context, code string, from uint32, due func(*time.Time) bool) (uint32, bool, error) {
-	return (*l.s).Advance(ctx, code, from, due)
-}
-func (l lateAskStore) Occupied(code string) { (*l.s).Occupied(code) }
 
 // docs/100 §5.7, D26: a knock on a pod that is not the home reaches the
 // home's queue and its answer comes back; the pass joins through that pod

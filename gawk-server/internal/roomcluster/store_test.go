@@ -506,10 +506,10 @@ func TestStaleGenerationLosesOnRenewAndWritesNothing(t *testing.T) {
 		t.Errorf("status after the fence = %+v", got.Status)
 	}
 	// a ending "its" room must not delete b's CR.
-	a.RoomEnded("k7xq2m", wire.RoomEndReasonEmpty)
+	a.RoomEnded("k7xq2m")
 	getRoom(t, client, "k7xq2m")
 	// b ending it does.
-	b.RoomEnded("k7xq2m", wire.RoomEndReasonCreator)
+	b.RoomEnded("k7xq2m")
 	if _, err := client.Resource(rooms.GroupVersionResource).Namespace(testNamespace).Get(ctx, "k7xq2m", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Errorf("CR after the home ended the room: err=%v, want NotFound", err)
 	}

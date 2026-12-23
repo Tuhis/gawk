@@ -323,15 +323,13 @@ func TestDroppingALostRoomKeepsItsCR(t *testing.T) {
 	ctx := context.Background()
 	clock := newFakeClock()
 	client := newFakeDynamic(t, roomObject(t, dynamicCR("k7xq2m", nil, nil)))
-	var st *Store
-	reg := roomsrv.NewRegistry(roomsrv.Options{Broadcasts: noBroadcasts{}, EmptyGrace: time.Hour, Log: discardLog,
-		OnRoomEnded: func(code string, reason uint8) { st.RoomEnded(code, reason) }})
+	reg := roomsrv.NewRegistry(roomsrv.Options{Broadcasts: noBroadcasts{}, EmptyGrace: time.Hour, Log: discardLog})
 	a := newTestStore(t, client, "pod-a", clock, func(o *Options) {
 		o.Registry = reg
 		o.OnLeaseLost = reg.Rehome
 		o.RenewInterval = time.Hour
 	})
-	st = a.Store
+	reg.SetStore(a.Store)
 	if err := a.Adopt(ctx, "k7xq2m"); err != nil {
 		t.Fatal(err)
 	}
