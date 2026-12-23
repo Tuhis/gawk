@@ -459,15 +459,12 @@ func (s *Server) ServeRoomStream(ctx context.Context, pop, path, rawQuery string
 // as the close record.
 func (s *Server) pipeRoomStreamHome(ctx context.Context, st linkStream, rc *roomClusterWiring, code, pop string,
 	home roomcluster.Home, q url.Values, log *slog.Logger) {
-	dialCtx, cancel := context.WithTimeout(ctx, edgeAttachTimeout)
-	path := roomProxyPath(code, home.Generation, q) + "&" + popVouchParam + "=" + url.QueryEscape(pop)
-	status, up, err := rc.dial(dialCtx, home.Addr, path)
-	cancel()
-	if err != nil {
-		if status == 0 {
-			status = http.StatusServiceUnavailable
-			log.Warn("pop room: home unreachable", "err", err)
-		}
+	p := homeProxy{
+		what: "pop room", peer: "participant",
+		path: roomProxyPath(code, home.Generation, q) + "&" + popVouchParam + "=" + url.QueryEscape(pop),
+	}
+	up, status := s.dialHome(ctx, rc, home, p, log)
+	if up == nil {
 		_ = writeRoomLinkStatus(st, status)
 		return
 	}
@@ -482,28 +479,10 @@ func (s *Server) pipeRoomStreamHome(ctx context.Context, st linkStream, rc *room
 		return
 	}
 	defer s.trackProxied(code, home.Kind)()
-	fromPop := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(upstream, st)
-		fromPop <- err
-	}()
-	fromHome := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(st, upstream)
-		fromHome <- err
-	}()
-	select {
-	case <-fromPop:
-		up.close(0, "participant left")
-	case upErr := <-fromHome:
-		code, reason := uint32(wire.CloseCodeServerDraining), "room home lost"
-		if se := upstreamSessionError(upErr, func() error { return sessionCloseError(up.sess, time.Second) }); se != nil {
-			code, reason = uint32(se.ErrorCode), "room home closed"
-		}
+	pipeToHome(ctx, log, up, twoWay(st, upstream), p, func(code uint32, reason string) {
 		_ = st.SetWriteDeadline(time.Now().Add(roomWriteTimeout))
 		_, _ = st.Write(appendRoomLinkClose(nil, code, reason))
-		up.close(0, "")
-	}
+	})
 }
 
 // popVouchParam names, on /internal/room, the PoP whose link a piped room
