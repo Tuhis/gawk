@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,14 +130,16 @@ func openThenClose(code uint32) func(*webtransport.Session) {
 
 // Every session a pod proxies to a room's home ends with the home's own
 // close code, whatever the copy from it ended with. The PoP link's half is
-// TestAPipedPopGuestGetsTheHomesCloseCode.
+// TestAPipedPopGuestGetsTheHomesCloseCode. And only a join's log lines carry
+// the client's address: a knocker's is never beside the room (docs/100 §6).
 func TestEveryHomeProxyPassesTheHomesCloseCode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	fc := &fakeRoomCluster{}
+	logs := &syncBuffer{}
 	cfg := voiceConfig("127.0.0.1:1")
 	cfg.ClusterMode, cfg.InternalPSK, cfg.InternalServerName = true, "fleet-psk", "localhost"
-	port, clientTLS, r, _, srv := startTestServerCfgLogSrv(t, ctx, cfg, discardLog)
+	port, clientTLS, r, _, srv := startTestServerCfgLogSrv(t, ctx, cfg, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	srv.SetRoomCluster(fc, "pod-a")
 	srv.SetRooms(roomsrv.NewRegistry(roomsrv.Options{Broadcasts: srv.RoomBroadcasts(), Obfuscate: r.ObfuscateID, Log: discardLog}))
 	for _, tc := range []struct {
@@ -165,5 +170,23 @@ func TestEveryHomeProxyPassesTheHomesCloseCode(t *testing.T) {
 		if err := sessionCloseError(sess, 10*time.Second); !errors.As(err, &se) || uint32(se.ErrorCode) != wire.CloseCodeRoomEnded {
 			t.Errorf("%s ended with %v, want the home's %d", tc.path, err, wire.CloseCodeRoomEnded)
 		}
+	}
+	proxied := 0
+	for line := range strings.Lines(logs.String()) {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatal(err)
+		}
+		route, _ := rec["route"].(string)
+		if !strings.HasSuffix(route, "-proxy") {
+			continue
+		}
+		proxied++
+		if _, addr := rec["remote"]; addr && route != "room-proxy" {
+			t.Errorf("a %s line carries the client's address: %s", route, line)
+		}
+	}
+	if proxied == 0 {
+		t.Error("no line from a proxied session was captured")
 	}
 }

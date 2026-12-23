@@ -263,7 +263,8 @@ func (s *Server) proxyRoom(w http.ResponseWriter, r *http.Request, rc *roomClust
 			s.sendSessionNotices(sess, r, kindRoom)
 			return s.trackProxied(code, home.Kind)
 		},
-		open: openTwoWay(roomHelloTimeout),
+		open:      openTwoWay(roomHelloTimeout),
+		logRemote: true,
 	})
 }
 

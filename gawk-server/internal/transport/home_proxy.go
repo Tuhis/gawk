@@ -38,6 +38,10 @@ type homeProxy struct {
 	// settle holds the close back so a last record in the pipe is read
 	// before it, unless the near end goes first.
 	settle time.Duration
+	// logRemote puts the near end's address on the log lines, which name the
+	// room. Never for a knock: its address is not written beside the room
+	// (docs/100 §6).
+	logRemote bool
 	// ownReason passes the home's close reason on with its code.
 	ownReason bool
 }
@@ -127,7 +131,9 @@ func (s *Server) proxyToHome(w http.ResponseWriter, r *http.Request, rc *roomClu
 		defer p.started(sess)()
 	}
 	s.metrics.Connection(p.route, metrics.OutcomeAccepted)
-	log = log.With("remote", sess.RemoteAddr())
+	if p.logRemote {
+		log = log.With("remote", sess.RemoteAddr())
+	}
 
 	st, refusal, err := p.open(r.Context(), sess, up)
 	if err != nil {
