@@ -119,6 +119,7 @@ feature set exists).
 | R99 | [An OBS stream in a room](#r99--an-obs-stream-in-a-room) | 🔧 implemented 2026-12-11 (OB1–OB6; owner decisions OD1–OD3 2026-12-09 and 2026-12-11), open: OB7, the owner's pass with a real OBS — Share from OBS in a call's Share arrow, and "…or from OBS" in other rooms: the room view attaches this browser's OBS key's broadcast as the person, every time the gateway reads live, so OBS's Stop and Start need no click; the OBS page gets Show it in a room (Join, or Create a new room, minted from the OBS broadcast once it is live). Closes docs/83 §12.4's missing Room row. Web app only: no relay, wire or gateway change ([docs/102](docs/102-obs-in-rooms.md)) |
 | R100 | [Report, block and contact in the apps](#r100--report-block-and-contact-in-the-apps) | 🔧 designed 2026-12-23 with the owner (OD1–OD28), not started (RB0–RB10) — what App Review guideline 1.2 asks of the iOS app, on iOS, Android and the web: Report a stream or a person (a category and an optional note) over the room or `/subscribe` session already open, behind a relay switch (`-reports`) advertised as a new `RelayIdentity` notice bit, hidden where the server doesn't advertise it; the relay rate-limits and queues reports, `gawk-admin` pulls them into incidents that page (`report.received`) and re-page hourly, with Remove and Remove and ban for a person in a room. Block is on the device and covers the IDs seen. A compiled-in contact, community rules agreed before the first watch or broadcast in the native apps, a relay-advertised terms URL (`-terms-url`), and the zero-tolerance clause in the web's bundled terms. No event carries an IP or the reporter ([docs/103](docs/103-report-and-block.md)) |
 | R101 | [A privacy policy](#r101--a-privacy-policy) | 🔧 designed 2026-12-23, not started (PY1–PY9; owner decisions OD1–OD18 2026-12-22 and 2026-12-23) — one privacy policy for every client, bundled in `gawk-app` at `#/privacy` and overridden like the terms (`privacyUrl`/`privacyHtml`). Written from data handling checked in the code and on the reference deployment: nicknames 72 h, relay-log IPs 30 days, IP bans kept indefinitely, diagnostics 30 days raw with summaries kept, no media stored. The relay names its operator's policy (`-privacy-url`, appended to `RelayIdentity` after R100's `termsUrl`), so the native apps link to the selected server's. States R100's report retention. Links in Settings and in the diagnostics setting on iOS, Android, desktop and web (Android gains its missing terms link). App Store labels and `PrivacyInfo.xcprivacy` (User ID, Performance Data, Other Diagnostic Data) held to one table. Terms §7 shrinks to point at it ([docs/104](docs/104-privacy-policy.md)) |
+| R102 | [Share part of a screen](#r102--share-part-of-a-screen) | 🔧 designed 2026-12-23, not started (PA0–PA7; questions OD1–OD6 open for the owner, each with a recommendation) — draw a rectangle and share only that, on the web and in the Windows, macOS and Linux broadcasters. A crop before the encoder, so the relay, the wire and viewers don't change, and before scaling, so half an ultrawide arrives twice as large at the same quality setting. Nothing outside the area is ever encoded: the stream holds its last picture while the area is edited or when the display changes, and never falls back to the whole screen ([docs/105](docs/105-part-of-a-screen.md)) |
 
 ---
 
@@ -6371,6 +6372,29 @@ against; terms §7 pointing at the policy.
 **Acceptance**: docs/104 §1 (milestone) and §8 (per chunk).
 
 **Status**: 🔧 designed 2026-12-23, not started.
+
+---
+
+## R102 — Share part of a screen
+
+**Goal**: a broadcaster draws a rectangle on their screen and shares only
+that, in the web app and in the desktop broadcasters.
+
+**Why**: a whole ultrawide desktop reaches viewers as a thin strip, and a
+window share can't show two applications or leave out a game's chat. Zoom
+and Webex have it. Discord users ask for it and install virtual monitor
+drivers to get it.
+
+**Design**: [docs/105](docs/105-part-of-a-screen.md). A crop on the
+broadcaster's machine before scaling and encoding, a hold that sends
+nothing while the area is edited or no longer valid, a frame on the desktop
+drawn outside the area (Windows, macOS), and an editor in the page or the
+window where the desktop can't be drawn on. Web first is recommended (OD1).
+
+**Acceptance**: docs/105 §2 (milestone) and §7 (per chunk).
+
+**Status**: 🔧 designed 2026-12-23, not started. OD1–OD6 are open for the
+owner.
 
 ---
 
