@@ -388,6 +388,47 @@ func TestCameraReclaimNeedsThePublishSecret(t *testing.T) {
 	expectStatus(t, ctx, reclaim(id, tok, ""), relay.tls, http.StatusUnauthorized)
 }
 
+// hubCloseRecorder is a publisher connection as the hub sees it.
+type hubCloseRecorder struct{ codes chan uint32 }
+
+func (c hubCloseRecorder) CloseWithError(code uint32, _ string) error {
+	c.codes <- code
+	return nil
+}
+
+// Two callers can end one camera at once (its ticket expiring and the home's
+// end). The first takes the session to close it; the second finds it taken
+// and goes on to the hub's removal, which must not find the publisher still
+// attached: closing it there skips the in-band notice.
+func TestCameraEndedTwiceLeavesThePublisherToTheFirst(t *testing.T) {
+	r := hub.NewRegistry(discardLog, hub.Options{BroadcastGrace: time.Minute})
+	s := &Server{registry: r, log: discardLog}
+	id, pub, err := r.StartCameraPublish("faces", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := hubCloseRecorder{codes: make(chan uint32, 1)}
+	if !pub.BindConn(conn) {
+		t.Fatal("BindConn")
+	}
+	cp := s.trackCameraPublish(roomsrv.CameraTicket{Code: "faces", Expiry: time.Now().Add(time.Hour)}, id, pub, &fakeDrainSession{})
+
+	// The first caller, stopped between taking the session and detaching.
+	s.cams.mu.Lock()
+	cp.sess = nil
+	s.cams.mu.Unlock()
+
+	s.endCameraPublish(cp)
+	if hubHas(r, id) {
+		t.Fatal("the camera survived its end")
+	}
+	select {
+	case code := <-conn.codes:
+		t.Fatalf("the hub closed the publisher itself, with %d", code)
+	default:
+	}
+}
+
 // A camera publish that is never attached is ended by the pod holding it at
 // the ticket's expiry (D7).
 func TestCameraNeverAttachedIsEnded(t *testing.T) {
