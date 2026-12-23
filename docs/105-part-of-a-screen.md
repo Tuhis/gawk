@@ -47,7 +47,7 @@ So product copy must not say that nobody else has it.
 | The area can be moved and resized while live, on the same code, without a new picker | PA2, PA4–PA6 |
 | Every picture of "what viewers see" (Ready, Live, own room tile) shows the area only | PA2 and PA4–PA6 tests |
 | With no area set, nothing changes: same frames, same zero-copy paths, same encoder sizes | Existing suites unchanged; PA1 and PA3 passthrough tests |
-| No area's position or size leaves the device in diagnostics | PA2 test on the report |
+| Diagnostics never carry an area's position, and its size only as the encoded size every broadcast already reports | PA2 test on the report |
 
 ## 3. Questions for the owner (open)
 
@@ -65,16 +65,16 @@ So product copy must not say that nobody else has it.
 | # | Decision | Why |
 |---|---|---|
 | D1 | **An area is a crop of a picked screen, applied on the broadcaster's machine before encoding.** The relay, the wire and viewers see an ordinary stream of that size. The capture API still grants the whole screen, so the browser's or system's own indicator says "sharing your screen". | Nothing downstream has to know. Rooms, layouts, screening and the DVR ring work on what was encoded. |
-| D2 | **Stored as fractions of the source (0–1), turned into pixels per frame from the frame in hand.** Left and top round down and right and bottom round up to even pixels, inside the source. | The same area holds when the capture is delivered at another scale, and the project rule is to trust the frame, not metadata. Even pixels are required, not a preference: Chromium refuses an odd offset on a 4:2:0 frame (§5.1). |
-| D3 | **Crop first, then scale.** The quality setting, the auto ladder, the encoder probe and `encode_size` all take the area's size as the source size. | Otherwise the setting shrinks the desktop and the area is cut from the shrunken picture, which loses the sharpness this exists for. |
+| D2 | **Stored as fractions of the source (0–1), turned into pixels per frame from the frame in hand.** Stored as left, top, width and height. Width and height are rounded to even pixels on their own; then left and top are rounded to even and moved inside the source. So an area has the same pixel size wherever it is moved. "The area" everywhere in this document is the rounded rectangle, at most a pixel off what was drawn, and the editor draws the rounded one. | The same area holds when the capture is delivered at another scale, and the project rule is to trust the frame, not metadata. Even pixels are required, not a preference: Chromium refuses an odd offset on a 4:2:0 frame (§5.1). |
+| D3 | **Crop first, then scale.** The quality setting, the auto ladder, the encoder probe and the desktop's fit all take the area's size as the source size, **in pixels of the captured frame**, never in display points or compositor units. | Otherwise the setting shrinks the desktop and the area is cut from the shrunken picture, which loses the sharpness this exists for. |
 | D4 | **Nothing is encoded until an area is confirmed, and an invalid area means nothing is sent.** When an area was asked for, the pipeline starts held. If the source's aspect ratio changes, the display goes away, or the area can't be resolved, it goes back to held and asks for a new area. **There is no path from "area" to "whole screen" except the broadcaster choosing it.** An aspect change under 1 % is rounding, not a change. A same-aspect resolution change (1440p to 1080p) keeps the area. | A crop that falls back to the full screen is a leak. The relay keeps the last keyframe and a few seconds of DVR, so a leak can't be recalled. |
-| D5 | **Held = no video frames go to the encoder.** The session, the code and the sound carry on. Viewers keep the last picture, and a new viewer gets the cached keyframe, which is of the old area. Dragging or resizing holds; release applies the new area and resumes. | To a viewer this is a still screen, which the pipeline already handles: capture is damage-driven, and the viewer's stall watchdog doesn't treat a still picture as a fault (`viewer.test.ts`). |
+| D5 | **Held = no video frames go to the encoder.** The session, the code and the sound carry on. Viewers keep the last picture, and a new viewer gets the cached keyframe, which is of the old area. Dragging or resizing holds (on Linux, opening the editor does, §5.5). **Release sends a keyframe of the new area at once, without waiting for the screen to change**: on a still screen no new frame may come, and viewers and joiners would stay on the old area, which may have been moved to hide something. §5 says where that frame comes from. | To a viewer this is a still screen, which the pipeline already handles: capture is damage-driven, and the viewer's stall watchdog doesn't treat a still picture as a fault (`viewer.test.ts`). |
 | D6 | **On Windows and macOS a thin frame stays on the desktop around the area, drawn outside it** with a 2-pixel gap, click-through, never focused. A side with no room (the area touches the screen's edge) is left out, never moved inward. | Outside the area it can't be captured, so no exclusion API is needed. On macOS none is dependable: developers report `NSWindow.sharingType = .none` [ignored by ScreenCaptureKit since 15.4](https://developer.apple.com/forums/thread/792152). The gap keeps the scaler from blending the frame into the edge pixels. |
-| D7 | **Move in place, resize by restart.** A same-shape move changes one rectangle. A new size re-creates the encoder: on the web that already happens when the frame size changes; on the desktop it is docs/64 D8's restart on the same code. The restart happens on release, never during the drag. | The desktop encoders' size is fixed for the session, and black bars around a chosen area would look like a bug. |
+| D7 | **Move in place, resize by restart.** A same-size move changes one rectangle (not on Linux, §5.5). A new size re-creates the encoder: on the web that already happens when the frame size changes; on the desktop it is docs/64 D8's restart on the same code. The restart happens on release, never during the drag. | The desktop encoders' size is fixed for the session, and black bars around a chosen area would look like a bug. |
 | D8 | **The last area is remembered per source shape, on the device** (`localStorage` on the web, the config file on the desktop), and offered as **Last area** in the editor. It is never applied without a click. R101's policy lists on-device storage and gains this item. | People reuse one spot. Applying it silently on a rearranged desktop would share the wrong thing. |
 | D9 | **Limits.** The smallest area is 320×180 source pixels. Snapping: 16:9, the source's edges, halves and thirds; Alt turns it off. An area covering the whole source is still an area (D4 applies). | Small enough for a widget, large enough for every hardware encoder's minimum. |
 | D10 | **Sound is not cropped, and the editor says so in one line.** Where the platform can choose whose sound is sent, that row is unchanged. A share of a screen has the screen's sound rules. | There is no sound "of an area". Silence about it would surprise someone who shares half a screen to hide the other half. |
-| D11 | **Diagnostics carry one boolean: an area was used.** Never its position or size. The encoded size is already reported. | Enough for OD1's question. |
+| D11 | **Diagnostics carry one boolean: an area was used.** Never its position. Its size shows only through the encoded size every broadcast already reports, which equals the area's when nothing is scaled; viewers see that size anyway. | Enough for OD1's question. |
 
 ## 5. Design per platform
 
@@ -105,6 +105,12 @@ lifted while an area is set:
 PA0 checks whether `applyConstraints` can go above the width first asked
 for, or whether the picker request itself must ask for more. Frame rate
 constraints stay.
+
+**The frame on release** (D5). While an area is set, the pipeline keeps the
+newest captured frame, uncropped, and replaces it as frames arrive. Release
+encodes it with the new area, as a keyframe. It costs one frame of the
+capture's pool; PA0 checks that Chrome's delivery doesn't stall on it.
+It never leaves the pipeline and is closed on stop.
 
 **Ladder.** `updateAutoLadder` and `maybeRefineMatrix` get the area's size
 (D3). `maybeRefineMatrix` only ever refines upward, which stays right: a
@@ -139,10 +145,23 @@ arrange the windows and come back. Phones don't offer the choice.
 - `gawk-rust-core/crates/capture` gains `area.rs`: fractions to an even
   pixel rectangle, the aspect check, snapping, minimum size, and the hold
   state (D2, D4, D5, D9). Pure, host-tested, used by all three.
-- The encode size is `encode_size(area_w, area_h, …)` in place of the
-  source's size.
-- The shell's source value (docs/64 D14) gains an optional area, so the
-  picker's draft, **Switch**, **Pause** and **Resume** carry it. Crash
+- With an area, the encode size is `encode_size(area_w, area_h, …)`, with
+  the area in frame pixels. Without one, each platform's fit is unchanged,
+  including Linux's `fit_within` on the portal's size (docs/58 F-7).
+- **The frame on release** (D5): if no frame arrives within 100 ms of a
+  release, the capture (not the publish session) is restarted, since a
+  fresh capture delivers the current picture. PA0 checks that it does on a
+  still screen on each platform, and how long it takes.
+- **Part of a screen is chosen before the display.** A click on a display in
+  the picker commits it at once (docs/64 D14 as amended 2026-10-06), and
+  while live that restarts the broadcast on the whole display. So the
+  choice sits above the display list on Windows, and beside **Choose what
+  to share** on macOS and Linux, where the system owns the picker. With it
+  on, a pick opens the editor and commits nothing. **Share this area**
+  commits display and area together; Back and Cancel leave the current
+  source alone. **Change area** on the Sharing row skips the picker.
+- The shell's source value (docs/64 D14) gains an optional area, so a
+  commit, **Pause** and **Resume** carry it. Crash
   recovery offers it as the last area and does not resume into it (D8).
 - The Sharing row reads "Part of Display 1 · 2560×1440" with **Change ›**.
 - The 1 Hz pictures on Ready and Live are cropped. Today's Windows
@@ -188,6 +207,20 @@ arrange the windows and come back. Phones don't offer the choice.
   the still docs/65's preview already produces. That still is 320 pixels
   wide, so the editor asks for a larger one. There is no frame on the
   desktop.
+- **Changing the area while live** has no picture to draw on: docs/65's
+  preview runs only while idle, the portal node takes one consumer
+  (docs/65 D5), and the live thumbnail exists only on the system-memory
+  rung and would be cropped already. So **Change area** stops the video
+  pipeline alone; the session and the sound carry on. That starts D5's hold
+  when the editor opens, not at the first drag. The preview then runs on
+  the same grant, and **Share this area** or **Cancel** stops it and
+  rebuilds the pipeline, which also delivers D5's first frame. This makes
+  an exception to docs/65 D4, and D7's move in place doesn't apply on
+  Linux.
+- **The area's pixels** come from the negotiated frame size. The portal's
+  size is in compositor units: a 3840×2160 screen at 150 % reports
+  2560×1440, and an area computed from that would be sent at two thirds of
+  its size.
 - **KDE Plasma 6's own share dialog** has a rectangular region option
   ([KDE's merge request](https://invent.kde.org/plasma/xdg-desktop-portal-kde/-/merge_requests/161)).
   Such a pick should reach gawk as an ordinary source, so it may work
@@ -229,13 +262,13 @@ arrange the windows and come back. Phones don't offer the choice.
 
 | Chunk | What | Acceptance |
 |---|---|---|
-| **PA0** | Measurements, before code | A table in this document: zero-copy crop through **hardware** H.264 in Chrome on Windows and macOS, and in Safari and Firefox (or canvas there); the cost of the canvas path at 1440p60; the delivered width for a >3840 source with the caps lifted, by `applyConstraints` and by the request; `sourceRect` moved on a live stream; the Linux readback cost and the Plasma region pick. Every "no" has its fallback chosen here |
-| **PA1** | Web pipeline: the area in the preprocessor, held state, caps lifted, ladder on the area's size, the worker message | Unit tests, written first: pixel rectangles are even and inside the source for every rounding case; no frame reaches the encoder before an area, during a hold, or after an aspect change; with an area the capture constraint is not the quality setting's; 2560×1440 of 5120×1440 under 1080p configures 1920×1080; a same-size move doesn't recreate the encoder and a resize does; with no area the frame object passes through unchanged |
-| **PA2** | Web UI: the choice, the editor, Change area, the cropped preview and room tile, last area, the diagnostics boolean | Component tests: Go live is impossible without an area; Cancel stops every track and ends the broadcast; the editor works by keyboard; the last area needs a click; the report has the boolean and no coordinates. Browser e2e: a source with one colour inside the area and another outside, and a viewer that never decodes the outside colour, across start, move and resize |
-| **PA3** | Desktop core: `area.rs`, the shell's source value, the Sharing row, the in-window editor | Host tests for the geometry with PA1's cases, hold transitions, picker draft and Back, Pause and Resume keeping the area, crash recovery not applying it; Slint layout tests at the window's smallest size |
-| **PA4** | Windows: the source rectangle, thumbnails, the on-desktop editor, the frame | WARP test: a colour-coded texture converts to only the inside colour, for the NV12 and the thumbnail pass, including the edge pixels. Manual: two monitors at different scales, an ultrawide, a borderless game, a display unplugged while live (holds), a resolution change of the same and of another aspect |
+| **PA0** | Measurements, before code | A table in this document: zero-copy crop through **hardware** H.264 in Chrome on Windows and macOS, and in Safari and Firefox (or canvas there); the cost of the canvas path at 1440p60; the delivered width for a >3840 source with the caps lifted, by `applyConstraints` and by the request; `sourceRect` moved on a live stream; the Linux readback cost and the Plasma region pick; the frame on release on a still screen, per platform, and holding one captured frame in Chrome. Every "no" has its fallback chosen here |
+| **PA1** | Web pipeline: the area in the preprocessor, held state, caps lifted, ladder on the area's size, the worker message | Unit tests, written first: pixel rectangles are even and inside the source for every rounding case, and the same area has the same pixel size at every position; no frame reaches the encoder before an area, during a hold, or after an aspect change; a release with no further source frame still encodes one keyframe of the new area; with an area the capture constraint is not the quality setting's; 2560×1440 of 5120×1440 under 1080p configures 1920×1080; a same-size move doesn't recreate the encoder and a resize does; with no area the frame object passes through unchanged |
+| **PA2** | Web UI: the choice, the editor, Change area, the cropped preview and room tile, last area, the diagnostics boolean | Component tests: Go live is impossible without an area; Cancel stops every track and ends the broadcast; the editor works by keyboard; the last area needs a click; the report has the boolean, no position, and no size field beyond the encoded one. Browser e2e: a source with one colour inside the area and another outside, and a viewer that never decodes the outside colour, across start, move and resize |
+| **PA3** | Desktop core: `area.rs`, the shell's source value, the Sharing row, the in-window editor | Host tests for the geometry with PA1's cases, hold transitions, a pick with Part of a screen on commits and restarts nothing until Share this area, Back and Cancel leaving the source alone, Pause and Resume keeping the area, crash recovery not applying it; Slint layout tests at the window's smallest size |
+| **PA4** | Windows: the source rectangle, thumbnails, the on-desktop editor, the frame | WARP test: a colour-coded texture converts to only the inside colour, for the NV12 and the thumbnail pass, including the edge pixels. Manual: two monitors at different scales, an ultrawide, a borderless game, move and resize while live (same code, no picker), a move on a still screen (viewers see the new area at once), the Ready and Live pictures show only the area, a display unplugged while live (holds), a resolution change of the same and of another aspect |
 | **PA5** | macOS: `sourceRect`, display changes, the editor, the frame | Host tests for points against pixels at scale 1 and 2 and for the display match; manual: PA4's list, Retina and external displays |
-| **PA6** | Linux: the crop per encoder path as PA0 decided | Pipeline-plan tests for each candidate with and without an area; the plan without one is exactly today's; a converter that doesn't report crop support is never given a crop to do. Manual on GNOME and KDE, on NVIDIA and on AMD or Intel |
+| **PA6** | Linux: the crop per encoder path as PA0 decided | Pipeline-plan tests for each candidate with and without an area; the plan without one is exactly today's; a converter that doesn't report crop support is never given a crop to do. A pipeline test per cropping path runs a colour-coded source and finds only the inside colour in the output: system memory in CI, VA-API and NVIDIA on a machine with the hardware, with the result recorded here. Host test: a 1920×1080 area of a 3840×2160 screen at 150 % is sent as 1920×1080. Manual on GNOME and KDE, on NVIDIA and on AMD or Intel: move and resize while live (same code, no picker, sound uninterrupted), a move on a still screen, and the Ready and Live pictures show only the area |
 | **PA7** | Owner's pass and docs | On the reference deployment: an ultrawide shared to a phone and into a room; README, download page and desktop READMEs name the feature; new gotchas in `docs/gotchas.md` |
 
 PA1–PA2 and PA3–PA4 are independent of each other. PA5 and PA6 need PA3.
