@@ -7,6 +7,7 @@ import { HOME } from '../../routing';
 import { getTermsUrl } from '../../config';
 import { BundledTerms } from './BundledTerms';
 import { sanitizeTermsHtml } from './sanitize';
+import { ContactLine } from '../report/Contact';
 
 // The terms surface, reachable from every surface and gated behind nothing.
 // Renders the bundled default unless the operator has set config.termsUrl,
@@ -55,6 +56,9 @@ export function TermsPage() {
             <BundledTerms />
           )}
         </article>
+        {/* R100 (docs/103 OD25): the deployment's contact, whichever text is
+            shown above; nothing when it is unset. */}
+        <ContactLine className={styles.contact} />
       </GlassPanel>
     </div>
   );
