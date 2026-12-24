@@ -257,7 +257,7 @@ func TestPumpPrintsVoiceLinesAndJoinsVoiceOnce(t *testing.T) {
 
 	var out, sent bytes.Buffer
 	joins := 0
-	err := pumpWith(&stream, json.NewEncoder(&out), io.Discard, func() error {
+	err := pumpWith(&stream, json.NewEncoder(&out), io.Discard, func(wire.RoomState) error {
 		joins++
 		return sendCommand(&sent, wire.RoomCommand{Kind: wire.RoomCommandVoiceJoin})
 	})
@@ -296,7 +296,7 @@ func TestPumpPrintsVoiceLinesAndJoinsVoiceOnce(t *testing.T) {
 	var again bytes.Buffer
 	again.Write(stateRec(t, wire.RoomState{Seq: 1, Code: "friends"}))
 	boom := errors.New("write failed")
-	if err := pumpWith(&again, json.NewEncoder(io.Discard), io.Discard, func() error { return boom }); err != boom {
+	if err := pumpWith(&again, json.NewEncoder(io.Discard), io.Discard, func(wire.RoomState) error { return boom }); err != boom {
 		t.Fatalf("pump = %v, want the write error", err)
 	}
 }
