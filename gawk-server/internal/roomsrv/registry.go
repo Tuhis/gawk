@@ -33,6 +33,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/events"
 	"github.com/Tuhis/gawk/gawk-server/internal/broadcastid"
 	"github.com/Tuhis/gawk/gawk-server/internal/eventbus"
+	"github.com/Tuhis/gawk/gawk-server/internal/reports"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 	"github.com/Tuhis/gawk/gawk-server/voice"
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -210,6 +211,11 @@ type Options struct {
 	// telemetry and no participant gets a RoomEventTelemetryHello. The
 	// transport installs it with SetCallTelemetry, since it owns the key.
 	CallTelemetry CallTelemetryFunc
+
+	// Reports is R100's report queue (docs/103 D6, D8); nil means this
+	// relay does not take reports and RoomCommandReport is refused
+	// Unsupported.
+	Reports *reports.Queue
 }
 
 // Registry is the single-pod room registry.
@@ -714,6 +720,12 @@ type Grants struct {
 	// 34). The PoP's own resume token never travels home, and home could
 	// not check it. Set by the transport only, never from a request.
 	VouchedBy func(broadcastID string) bool
+	// RemoteAddr is the participant's address, set by the transport from
+	// the session (or, behind a proxying pod, from the PSK-gated forward):
+	// a report's reporter address and D15's Remove and ban read it
+	// (docs/103 D6, D15). Never logged, never in an event; invalid when
+	// the pod cannot tell (a PoP guest).
+	RemoteAddr netip.Addr
 }
 
 // CheckJoinWith is the pre-upgrade gate for CONNECT /room/{code}: it
@@ -1104,6 +1116,9 @@ type Participant struct {
 	// firstState carries the creator token into the very first RoomState
 	// after a mint (docs/44 §4.4); nil otherwise.
 	firstState []byte
+	// reportSess is the participant's R100 report limiter (docs/103 D7),
+	// made on their first report.
+	reportSess *reports.Session
 
 	outbox    chan []byte
 	closed    chan struct{}
@@ -1443,6 +1458,8 @@ func (p *Participant) HandleCommand(cmd wire.RoomCommand) {
 		p.shareHandoff()
 	case wire.RoomCommandClaimShare:
 		p.claimShare(cmd)
+	case wire.RoomCommandReport:
+		p.report(cmd)
 	default:
 		p.reject(cmd.Kind, wire.RoomRejectUnsupported, "unsupported command")
 	}
@@ -2468,6 +2485,15 @@ func (r *Registry) AdminRooms() []adminapi.Room {
 		sort.Slice(row.Participants, func(i, j int) bool { return row.Participants[i].ID < row.Participants[j].ID })
 		out = append(out, row)
 	}
+	r.mu.Unlock()
+	// The store is read outside r.mu, as everywhere else (docs/103 D15:
+	// the participant routes take the epoch this row shows).
+	for i := range out {
+		if e, ok := r.store.Epoch(out[i].Code); ok {
+			out[i].Epoch = e
+		}
+	}
+	r.mu.Lock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Code < out[j].Code })
 	return out
 }

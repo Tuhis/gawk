@@ -26,6 +26,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/ops"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/internal/reports"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
@@ -53,6 +54,8 @@ type Wired struct {
 	Reservations popsrv.Reservations
 	// Env is where this process runs; never nil.
 	Env *Env
+	// Reports is R100's report queue (docs/103 D8); nil with -reports off.
+	Reports *reports.Queue
 }
 
 // Options is what differs between the binaries.
@@ -160,6 +163,17 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 
 	r := hub.NewRegistry(log, registryOptions(cfg))
 	srv := transport.New(cfg, r, getCert, log, sm)
+	// R100 (docs/103 D8): the report queue, with -reports only. The
+	// counters are registered either way, so "off" and "on and quiet" read
+	// apart on /metrics.
+	var reportQ *reports.Queue
+	reportMetrics := metrics.NewReportMetrics(promReg)
+	if cfg.Reports {
+		qo := reportsOptions(cfg)
+		qo.Metrics = reportMetrics
+		reportQ = reports.New(qo)
+		srv.SetReports(reportQ)
+	}
 	var coord *cluster.Coordinator // nil without -cluster-mode
 	if cfg.ClusterMode {
 		coord, err = buildCoordinator(env, cfg, coordinatorHooks{
@@ -181,6 +195,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		ro.Obfuscate = r.ObfuscateID
 		ro.OnEvent = bus.Publish
 		ro.Log = log
+		ro.Reports = reportQ
 		if cfg.VoiceConfigured() {
 			ro.OnVoiceChanged = srv.VoiceChanged
 		}
@@ -236,6 +251,7 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 
 		Reservations: popRes,
 		Env:          env,
+		Reports:      reportQ,
 	}
 	// R74 (docs/76): the home side of PoP relays, over the peers above.
 	popMgr, err := wirePops(runCtx, w, log)
@@ -316,6 +332,11 @@ func opsHandler(ctx context.Context, w Wired, version string, roomStats metrics.
 	}
 	if w.Rooms != nil {
 		admin.Rooms = w.Rooms.AdminRooms
+		admin.RoomParticipant = adminRoomParticipant(w.Rooms)
+		admin.RoomRemove = adminRoomRemove(w.Rooms)
+	}
+	if w.Reports != nil {
+		admin.Reports = w.Reports
 	}
 	var extra []ops.Route
 	if popMgr != nil {

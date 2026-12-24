@@ -73,7 +73,13 @@ func (s *Server) sendNotices(sess *webtransport.Session, r *http.Request, src re
 	if p := r.URL.Path; strings.HasPrefix(p, "/internal/") || strings.HasPrefix(p, "/pop/") {
 		return
 	}
-	if k == kindPublish && !s.cfg.ScreeningNotice && s.screeningNoticeOn() {
+	if (k == kindSubscribe || k == kindRoom) && s.viewerIdentityOn() {
+		// R100 (docs/103 D3): a viewer's session says whether Report exists
+		// and where the terms are. A proxied room session gets it from the
+		// pod the client reached; /internal/room returned above.
+		go s.sendRelayIdentity(sess, s.log.With("remote", src.remote, "route", k.String()))
+	}
+	if k == kindPublish && !s.publishIdentityOn() && s.screeningNoticeOn() {
 		// Home's screening notice mirrored by a linked PoP (docs/76 item
 		// 32). With the relay's own -screening-notice the publish route
 		// sends it already.

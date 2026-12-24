@@ -2887,6 +2887,24 @@ jobs:
           if helm template "$chart" --set screening.token=t --set metrics.enabled=false >/dev/null 2>&1; then
             echo "::error::a screening token rendered with the ops listener off"; exit 1; fi
 
+      # R100 (docs/103 D1, D7): the report knobs reach the relay's env, a
+      # default render carries none of them, and reports without the ops
+      # listener (where gawk-admin pulls the queue) refuse to render.
+      - name: relay chart report knobs
+        run: |
+          set -euo pipefail
+          chart=gawk-server/deploy/charts/gawk-server
+          if helm template "$chart" | grep -qE 'GAWK_REPORT|GAWK_TERMS_URL'; then
+            echo "::error::a default render carries report env"; exit 1; fi
+          out=$(helm template "$chart" --set reports.enabled=true --set reports.ratePerSession=3 \
+            --set reports.ratePerIP=9 --set config.termsUrl=https://gawk.example/terms)
+          grep -A1 'name: GAWK_REPORTS$' <<<"$out" | grep -q 'value: "true"'
+          grep -A1 'name: GAWK_REPORT_RATE_SESSION' <<<"$out" | grep -q 'value: "3"'
+          grep -A1 'name: GAWK_REPORT_RATE_IP' <<<"$out" | grep -q 'value: "9"'
+          grep -A1 'name: GAWK_TERMS_URL' <<<"$out" | grep -q 'value: "https://gawk.example/terms"'
+          if helm template "$chart" --set reports.enabled=true --set metrics.enabled=false >/dev/null 2>&1; then
+            echo "::error::reports rendered with the ops listener off"; exit 1; fi
+
       # R40 (docs/71 D1, D11, D14, D15): the portal's screening knobs render,
       # screening is off by default, both automatic kills are `off` by default
       # (OD1, OD2), a policy survives Helm's comma-splitting, and an emptied

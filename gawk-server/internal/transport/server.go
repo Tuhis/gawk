@@ -30,6 +30,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/ops"
+	"github.com/Tuhis/gawk/gawk-server/internal/reports"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/moderation"
 	"github.com/Tuhis/gawk/gawk-server/voice"
@@ -102,6 +103,8 @@ type ClusterCoordinator interface {
 
 // Server wraps a webtransport.Server with the gawk routes.
 type Server struct {
+	// reports is R100's queue (SetReports); nil with -reports off.
+	reports  *reports.Queue
 	cfg      config.Config
 	registry *hub.Registry
 	log      *slog.Logger
@@ -1395,10 +1398,11 @@ func (s *Server) startPublisherSession(r *http.Request, req publishRequest, isCa
 	// The endpoint record — where the telemetry goes — composes with the
 	// hello and is never sent on /internal/subscribe.
 	s.sendSessionTelemetry(sess.Context(), sess, id, wire.TelemetryRoleBroadcaster, pub.SetTelemetrySession, log)
-	// R40's screening notice (docs/71 D13): the broadcaster is told on the
+	// R40's screening notice (docs/71 D13), and since R100 the reports
+	// notice and terms URL (docs/103 §5.2): the broadcaster is told on the
 	// session it always opens. Off its own goroutine like the /echo send —
 	// the datagram loop below must not wait on a client's uni credit.
-	if s.cfg.ScreeningNotice {
+	if s.publishIdentityOn() {
 		go s.sendRelayIdentity(sess, log)
 	}
 
@@ -2012,6 +2016,12 @@ func (s *Server) serveViewer(r *http.Request, sess *webtransport.Session, req su
 	// Same endpoint advertisement as the publish route.
 	s.sendSessionTelemetry(sess.Context(), sess, req.id, wire.TelemetryRoleViewer, sub.SetTelemetrySession, log)
 	s.sendSessionNotices(sess, r, kindSubscribe)
+	if s.reports != nil {
+		// R100 (docs/103 D4): this viewer may report the stream it watches.
+		// Its own logger: the session's names the viewer's address, and no
+		// report line may (docs/103 §6).
+		go s.acceptReports(sess, req.id, peerSource(r).addr, s.log.With("route", "subscribe-report", "broadcast_key", s.broadcastKey(req.id)))
+	}
 
 	log.Info("subscriber session started")
 	tsLimiter := newTimeSyncLimiter()

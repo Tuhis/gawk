@@ -391,3 +391,37 @@ R92's doc takes this up; nothing here waits for it.
 ## 10. Verification
 
 Filled in as chunks land.
+
+### RB0 — the code paths, re-read 2026-12-24
+
+| §3/§4 says | Found | Note |
+|---|---|---|
+| `RelayIdentity` and its notices byte in `wire.go` | `AppendRelayIdentity`/`ParseRelayIdentity`, `gawk-server/wire/wire.go` | As described |
+| `0x22`, `0x23` free; `0xA0` free in room commands and events | `TypeRoomPeek = 0x20` (`roompeek.go`), `TypeRoomKnock = 0x21` (`roomknock.go`); room events end at `0x92`, commands at `0x91` (`room.go`) | Allocated in `report.go` |
+| A proxying pod forwards a room report on the room link | A participant on a non-home pod is a byte pipe to `/internal/room` on the home (`proxyRoom`, `internal/transport/roomcluster.go`); commands reach the home's `runRoomControl` unchanged | **The home did not know the participant's address.** RB2 adds a PSK-gated `peer=` the proxy appends and the home reads (`roomPeerParam`, `roomSessionAddr`), stripped from anything a public request carries. A PoP's piped guest has none: its report is queued without an address and without the per-address limit |
+| The relay scan's leader loop | `gawk-admin/internal/relayscan` | RB4 |
+| The home epoch D15 checks | `roomsrv.Store.Epoch`, the home lease's generation (`roomcluster.Store.Epoch`) | The `/internal/admin/rooms` row now carries it (`adminapi.Room.Epoch`) |
+| D4's report fields | — | The room form gains a `uint16 reportID` the client chooses and the ack echoes, so a client with two sheets open matches each answer. The standalone form needs none: the stream is the correlation |
+
+### RB1 — wire
+
+`gawk-server/wire/report.go` (with `report_test.go`), `wire.ts` (with
+`wire-report.test.ts`) and `gawk-rust-core/crates/wire/src/report.rs` (with
+`tests/golden.rs`) restate the same seven vectors byte for byte: a Report,
+a ReportAck, a room report about a stream, a person and a Mumble user, its
+ack, and RelayIdentity with only the reports bit, only a terms URL (and its
+zero notices byte) and both; the R37 vector is unchanged. A non-https,
+host-less, spaced or overrunning terms URL parses with the field dropped.
+
+### RB2 — relay
+
+| Acceptance | Test |
+|---|---|
+| Unit tests per message, limit and refusal | `internal/reports/queue_test.go`; `internal/roomsrv/report_test.go` (person, stream, unowned stream, Mumble user, yourself, unknown, no queue → Unsupported) |
+| Both knobs off: subscribe and room sessions unchanged | `TestScreeningNoticeOffLeavesPublishSessionsAlone` (subscribe), `TestWithoutTheKnobsRoomSessionsStayAsTheyWere`; the whole existing transport suite |
+| Identity on viewer and room sessions | `TestViewerAndRoomSessionsAreToldTheIdentity`, `TestTermsURLAloneSendsTheIdentity` |
+| A report on a proxying pod lands in the home's queue | `TestProxiedRoomReportLandsInTheHomeQueue` |
+| Queue bound and 24 h expiry | `TestQueueBoundDropsOldest`, `TestQueueExpiresAfterMaxAge` |
+| Remove and the address read refuse a stale epoch | `TestAdminParticipantAndRemove`, `internal/ops/reports_test.go` |
+| Carry-all options | `TestReportsOptionsMapEveryField`, `TestRoomOptionsMapEveryField`, `TestLimitsCoverEveryFeatureSwitch`, `TestReportKnobs`; the `relay chart report knobs` CI step |
+| No address in a log call, metric label or `/statusz` | `TestReportCodeLogsNoAddress` walks `transport/reports.go`, `reports/queue.go`, `roomsrv/report.go`, `ops/reports.go` and `metrics/reports.go`. Writing it found the subscribe session's logger (which names the viewer) handed to the report code; the report code now gets its own |

@@ -396,6 +396,7 @@ func roomJoinStatus(err error) (int, string) {
 // until the session or the room ends.
 func (s *Server) serveRoomSession(r *http.Request, sess *webtransport.Session, reg *roomsrv.Registry, code string, grants roomsrv.Grants, creatorToken []byte) {
 	const route = "room"
+	grants.RemoteAddr = roomSessionAddr(r)
 	defer s.trackSession(sess)()
 	s.sendSessionNotices(sess, r, kindRoom)
 	s.metrics.Connection(route, metrics.OutcomeAccepted)
