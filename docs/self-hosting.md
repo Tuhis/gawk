@@ -1294,9 +1294,23 @@ a server that says it takes reports ([docs/103](103-report-and-block.md) D19).
 That is one relay switch, and **the relay cannot see whether anyone reads what
 it collects**, so turn it on only together with the rest:
 
-1. `gawk-admin` installed and scanning this fleet (§9.2): its leader pulls
-   every pod's report queue from `GET /internal/admin/reports` on the ops
-   listener, on the relay scan's tick.
+1. `gawk-admin` installed and scanning this fleet (§9.2), with a reporter
+   hash key. Its leader pulls every pod's report queue from
+   `GET /internal/admin/reports` on the ops listener every 15 s. Without the
+   key it refuses reports (they stay on the relay for 24 h) and the portal
+   says so in a banner:
+
+   ```sh
+   kubectl -n gawk create secret generic gawk-admin-report-hash \
+     --from-literal=key=$(openssl rand -hex 32)
+   ```
+
+   ```yaml
+   # gawk-admin values
+   reports:
+     hashKeyRef: {name: gawk-admin-report-hash, key: key}
+     repage: 1h            # how often an unacknowledged, live incident re-pages
+   ```
 2. A webhook that delivers `report.received` (§9.5) to someone who will
    look. Unacknowledged incidents re-page every hour (`report.reminded`)
    while their target is live.
