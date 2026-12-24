@@ -44,8 +44,8 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
-	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/reports"
+	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
@@ -326,7 +326,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 		Pops: true,
 		// R89: the camera routes and gates exist only with the flag.
 		RoomCameras: f.cameras, MaxRoomCameras: 8,
-		Reports:     f.reports,
+		Reports: f.reports,
 	}
 	if b := f.voiceBridge; b != nil {
 		v := voiceConfig(b.addr)

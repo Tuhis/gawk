@@ -257,4 +257,3 @@ func sendStandaloneReport(ctx context.Context, sess *webtransport.Session, rep w
 	}
 	return wire.ParseReportAck(ack)
 }
-
