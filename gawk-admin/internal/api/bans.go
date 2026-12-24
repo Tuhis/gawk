@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Tuhis/gawk/gawk-admin/internal/store"
+	"github.com/Tuhis/gawk/gawk-server/events"
 	"github.com/Tuhis/gawk/gawk-server/moderation"
 )
 
@@ -225,6 +226,15 @@ func (a *API) handleCreateBan(w http.ResponseWriter, r *http.Request) {
 		a.resolveFlagsForKill(r.Context(), target.Value, id.Actor())
 	case source != "":
 		a.resolveFlagsForKill(r.Context(), source, id.Actor())
+	}
+	// A ban of one of a report incident's broadcasts resolves it `banned`
+	// (docs/103 D12): an ID ban names it, and an IP ban placed from a live
+	// broadcast — Kill and ban's first half — is about that one.
+	switch {
+	case target.Type == moderation.TargetBroadcastID:
+		a.resolveReportsForBroadcast(r.Context(), target.Value, events.ReportResolutionBanned, id.Actor())
+	case source != "":
+		a.resolveReportsForBroadcast(r.Context(), source, events.ReportResolutionBanned, id.Actor())
 	}
 	a.afterMutation()
 

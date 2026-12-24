@@ -446,3 +446,45 @@ func TestStaticWebhookEventFilter(t *testing.T) {
 		t.Fatalf("ConfigWebhooks = %+v", hooks)
 	}
 }
+
+// R100 (docs/103 D10, D14): the report knobs. The hash key comes from a
+// Secret through the env, is never logged, and an empty one is allowed —
+// the leader then refuses reports and warns — while a short one is refused
+// at start, because it would make the keyed hash guessable.
+func TestReportKnobs(t *testing.T) {
+	cfg, err := ParseFlags(nil, envFrom(minimal()))
+	if err != nil {
+		t.Fatalf("ParseFlags: %v", err)
+	}
+	if cfg.ReportRepage != time.Hour || cfg.ReportHashKey != nil {
+		t.Errorf("defaults: repage %v, key %q; want 1h and none", cfg.ReportRepage, cfg.ReportHashKey)
+	}
+
+	env := minimal()
+	env["GAWK_ADMIN_REPORT_REPAGE"] = "20m"
+	env["GAWK_ADMIN_REPORT_HASH_KEY"] = "HASHKEYSENTINEL-0123456789"
+	cfg, err = ParseFlags(nil, envFrom(env))
+	if err != nil {
+		t.Fatalf("ParseFlags: %v", err)
+	}
+	if cfg.ReportRepage != 20*time.Minute || string(cfg.ReportHashKey) != "HASHKEYSENTINEL-0123456789" {
+		t.Errorf("from env: repage %v, key %q", cfg.ReportRepage, cfg.ReportHashKey)
+	}
+	joined := strings.Join(asStrings(cfg.LogAttrs()), " ")
+	if strings.Contains(joined, "HASHKEYSENTINEL") || !strings.Contains(joined, "reportHashKey <set>") {
+		t.Errorf("startup log must say the key is set and never what it is: %s", joined)
+	}
+	if !strings.Contains(joined, "reportRepage 20m0s") {
+		t.Errorf("startup log is missing the repage: %s", joined)
+	}
+
+	for _, args := range [][]string{
+		{"-report-repage", "0s"},
+		{"-report-repage", "hourly"},
+		{"-report-hash-key", "short"},
+	} {
+		if _, err := ParseFlags(args, envFrom(minimal())); err == nil {
+			t.Errorf("ParseFlags(%v) succeeded, want an error", args)
+		}
+	}
+}

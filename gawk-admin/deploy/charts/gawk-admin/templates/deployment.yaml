@@ -170,6 +170,21 @@ spec:
               value: {{ .Values.screening.sustainedAfter | quote }}
             - name: GAWK_ADMIN_CONTENT_FLAG_REJOIN
               value: {{ .Values.screening.contentFlag.rejoin | default "off" | quote }}
+            # R100 viewers' reports (docs/103 §5.5). The hash key comes from a
+            # Secret and is rendered only when one is named; without it the
+            # portal refuses reports and says so (D10).
+            - name: GAWK_ADMIN_REPORT_REPAGE
+              value: {{ .Values.reports.repage | default "1h" | quote }}
+            {{- if .Values.reports.hashKeyRef }}
+            - name: GAWK_ADMIN_REPORT_HASH_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "reports.hashKeyRef.name is required" .Values.reports.hashKeyRef.name | quote }}
+                  key: {{ required "reports.hashKeyRef.key is required" .Values.reports.hashKeyRef.key | quote }}
+            {{- else if .Values.reports.hashKey }}
+            - name: GAWK_ADMIN_REPORT_HASH_KEY
+              value: {{ .Values.reports.hashKey | quote }}
+            {{- end }}
             {{- with .Values.notifications.webhooks }}
             # Chart-defined webhooks (docs/42 D9). This knob carries names,
             # URLs and the NAME of each signing key's environment variable —

@@ -162,6 +162,13 @@ type Options struct {
 	Fleet Fleet
 	// Bus reports event-bus health on /relays. nil when the bus is off.
 	Bus BusHealth
+	// Relay calls the R100 relay routes: the report queue the leader pulls
+	// and the two room actions (docs/103 D8, D15). Implemented by
+	// *relayscan.Scanner; nil turns the pull off and makes Remove answer 503.
+	Relay RelayOps
+	// OnReport counts each pulled report's outcome
+	// (gawk_admin_reports_total); nil counts nothing.
+	OnReport func(outcome string)
 	// Rooms manages Room CRs (R42). nil means rooms are OFF: no /rooms route
 	// is registered (the catch-all answers 404) and /me reports the feature
 	// absent, so the SPA shows no rooms view. main.go sets it only under
@@ -223,6 +230,9 @@ type API struct {
 	// own explanation.
 	readyMu   sync.Mutex
 	lastReady *bool
+
+	// reports is the R100 pull's in-memory half (reports.go).
+	reports reportState
 }
 
 // New builds an API.
@@ -456,6 +466,22 @@ var routeTable = []routeEntry{
 	// 404 for every room when rooms are off (docs/71 D11).
 	{Route{Method: "PATCH", Pattern: "/api/v1/rooms/{name}", Roles: []string{RoleOperator}, Requires: RequiresScreening},
 		func(a *API) http.HandlerFunc { return a.handlePatchRoom }},
+
+	// R100 report incidents (docs/103 §5.5). Always served: a deployment
+	// whose relays take no reports lists none. Operator-only: the incident
+	// view is the one place a reporter's nickname and hash are shown.
+	{Route{Method: "GET", Pattern: "/api/v1/reports", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleListReports }},
+	{Route{Method: "GET", Pattern: "/api/v1/reports/{id}", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleGetReport }},
+	{Route{Method: "POST", Pattern: "/api/v1/reports/{id}/acknowledge", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleAcknowledgeReport }},
+	{Route{Method: "POST", Pattern: "/api/v1/reports/{id}/dismiss", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleDismissReport }},
+	{Route{Method: "POST", Pattern: "/api/v1/reports/{id}/remove", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleRemoveReported }},
+	{Route{Method: "POST", Pattern: "/api/v1/reports/{id}/remove-and-ban", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleRemoveAndBanReported }},
 
 	// R74 PoPs (docs/76 §7.2), only with -pops. Operator-only: a pairing
 	// string is a credential until redeemed, and a PoP's live view carries

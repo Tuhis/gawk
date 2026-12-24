@@ -256,6 +256,12 @@ channels:
         $ref: '#/components/messages/contentFlagResolved'
       contentFlagObserved:
         $ref: '#/components/messages/contentFlagObserved'
+      reportReceived:
+        $ref: '#/components/messages/reportReceived'
+      reportReminded:
+        $ref: '#/components/messages/reportReminded'
+      reportResolved:
+        $ref: '#/components/messages/reportResolved'
       roomCreated:
         $ref: '#/components/messages/roomCreated'
       roomEnded:
@@ -327,6 +333,9 @@ operations:
       - $ref: '#/channels/webhook/messages/contentFlagReminded'
       - $ref: '#/channels/webhook/messages/contentFlagResolved'
       - $ref: '#/channels/webhook/messages/contentFlagObserved'
+      - $ref: '#/channels/webhook/messages/reportReceived'
+      - $ref: '#/channels/webhook/messages/reportReminded'
+      - $ref: '#/channels/webhook/messages/reportResolved'
       - $ref: '#/channels/webhook/messages/roomCreated'
       - $ref: '#/channels/webhook/messages/roomEnded'
       - $ref: '#/channels/webhook/messages/roomSecretRotated'
@@ -521,6 +530,51 @@ components:
                 const: fi.ioio.gawk.content_flag.observed
               data:
                 $ref: './schema/fi.ioio.gawk.content_flag.observed.json'
+    reportReceived:
+      name: fi.ioio.gawk.report.received
+      title: Report received
+      summary: Viewers reported a stream or a person and an incident opened; review it in the portal. Names the target, never the reporter.
+      x-gawk-since: R100
+      x-gawk-status: stable
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/cloudEvent'
+          - type: object
+            properties:
+              type:
+                const: fi.ioio.gawk.report.received
+              data:
+                $ref: './schema/fi.ioio.gawk.report.received.json'
+    reportReminded:
+      name: fi.ioio.gawk.report.reminded
+      title: Report reminded
+      summary: A report incident is still unacknowledged and its target live; sent every repage interval until someone acts.
+      x-gawk-since: R100
+      x-gawk-status: stable
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/cloudEvent'
+          - type: object
+            properties:
+              type:
+                const: fi.ioio.gawk.report.reminded
+              data:
+                $ref: './schema/fi.ioio.gawk.report.reminded.json'
+    reportResolved:
+      name: fi.ioio.gawk.report.resolved
+      title: Report resolved
+      summary: A report incident ended — dismissed, killed, banned, removed from the room, or removed and banned.
+      x-gawk-since: R100
+      x-gawk-status: stable
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/cloudEvent'
+          - type: object
+            properties:
+              type:
+                const: fi.ioio.gawk.report.resolved
+              data:
+                $ref: './schema/fi.ioio.gawk.report.resolved.json'
     roomCreated:
       name: fi.ioio.gawk.room.created
       title: Room created

@@ -2318,6 +2318,24 @@ jobs:
           grep -A1 'GAWK_ADMIN_ROOMS_MANAGER_ROLE' <<<"$off" | grep -q '"off"' || {
             echo "::error::oidc.roomsManagerRole='' did not render GAWK_ADMIN_ROOMS_MANAGER_ROLE=off — the role stays granted"; exit 1; }
 
+      # R100 (docs/103 D10, D14): the report knobs reach the binary, the hash
+      # key only ever from a Secret or an explicit literal, and with neither
+      # no key variable renders at all (the portal then refuses reports).
+      - name: admin chart renders the report knobs (R100)
+        run: |
+          set -euo pipefail
+          chart=gawk-admin/deploy/charts/gawk-admin
+          def=$(helm template "$chart" $ADMIN_PG --show-only templates/deployment.yaml)
+          grep -A1 'GAWK_ADMIN_REPORT_REPAGE' <<<"$def" | grep -q '"1h"'
+          if grep -q 'GAWK_ADMIN_REPORT_HASH_KEY' <<<"$def"; then
+            echo "::error::a report hash key rendered with none configured"; exit 1
+          fi
+          out=$(helm template "$chart" $ADMIN_PG --set reports.repage=20m \
+            --set reports.hashKeyRef.name=gawk-admin-report-hash --set reports.hashKeyRef.key=key \
+            --show-only templates/deployment.yaml)
+          grep -A1 'GAWK_ADMIN_REPORT_REPAGE' <<<"$out" | grep -q '"20m"'
+          grep -A4 'GAWK_ADMIN_REPORT_HASH_KEY' <<<"$out" | grep -q 'name: "gawk-admin-report-hash"'
+
       # HA of the moderation plane is a chart property (docs/42 D16), not a
       # later migration.
       - name: admin chart defaults to 2 replicas with a PodDisruptionBudget

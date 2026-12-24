@@ -163,6 +163,16 @@ type Config struct {
 	// (docs/72 D3); 0 resolves clears at once, as R40 did.
 	ContentFlagRejoin time.Duration
 
+	// ReportRepage is how often an open report incident whose target is
+	// live re-pages (R100, docs/103 D14).
+	ReportRepage time.Duration
+	// ReportHashKey keys the reporter's hash (docs/103 D10), from a Secret.
+	// Empty refuses every report: the leader warns at startup and counts
+	// what it refuses, because storing a report without a hash would lose
+	// the one thing that tells thirty reports from two sources apart, and
+	// storing an address instead is forbidden.
+	ReportHashKey []byte
+
 	// EventBus* configure the R50 consumer (docs/51 D6). Operator-provided
 	// NATS, default off: an empty URL means no client, no stream, no activity
 	// rows — and the reconciler's room sweep keeps running, which is what
@@ -334,6 +344,10 @@ func ParseFlags(args []string, getenv func(string) string) (Config, error) {
 		"how long a run above the threshold lasts before the moderation timeline calls it sustained")
 	contentFlagRejoin := fs.String("content-flag-rejoin", env("GAWK_ADMIN_CONTENT_FLAG_REJOIN", "10m"),
 		"hold a clear of an unacknowledged flag this long, so a re-trip is the same incident and does not page again: off, or a duration")
+	reportRepage := fs.String("report-repage", env("GAWK_ADMIN_REPORT_REPAGE", "1h"),
+		"how often an unacknowledged report incident whose target is live re-pages (R100)")
+	reportHashKey := fs.String("report-hash-key", env("GAWK_ADMIN_REPORT_HASH_KEY", ""),
+		"key of the reporter's HMAC-SHA256 hash, at least 16 bytes, from a Secret (R100); empty refuses reports")
 	popsOn := fs.String("pops", env("GAWK_ADMIN_POPS", "false"),
 		"enable R74 PoP management (docs/76 §7.2): /api/v1/pops, the PoPs view and the named-tier reconciler; needs the chart's pops.enabled RBAC")
 	popHomeEndpoint := fs.String("pop-home-endpoint", env("GAWK_ADMIN_POP_HOME_ENDPOINT", ""),
@@ -405,6 +419,10 @@ func ParseFlags(args []string, getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if err := parseTimeline(&cfg, *screeningCritical, *sustainedAfter, *contentFlagRejoin); err != nil {
+		return Config{}, err
+	}
+
+	if err := parseReports(&cfg, *reportRepage, *reportHashKey); err != nil {
 		return Config{}, err
 	}
 
@@ -581,6 +599,26 @@ func parseScreening(cfg *Config, on, repage, mute, staleAfter, autoKill, deadlin
 
 // parseTimeline resolves the R70 knobs (docs/72 §4), validated whether or not
 // -screening is on, like parseScreening's.
+// MinReportHashKey is the shortest -report-hash-key accepted: a key short
+// enough to guess makes the keyed hash an unkeyed one over a small space
+// (IPv4), which is exactly the address the hash exists not to keep.
+const MinReportHashKey = 16
+
+func parseReports(cfg *Config, repage, key string) error {
+	d, err := time.ParseDuration(strings.TrimSpace(repage))
+	if err != nil || d <= 0 {
+		return fmt.Errorf("invalid -report-repage %q (want a positive duration, e.g. 1h)", repage)
+	}
+	cfg.ReportRepage = d
+	if key != "" && len(key) < MinReportHashKey {
+		return fmt.Errorf("invalid -report-hash-key: %d bytes, want at least %d", len(key), MinReportHashKey)
+	}
+	if key != "" {
+		cfg.ReportHashKey = []byte(key)
+	}
+	return nil
+}
+
 func parseTimeline(cfg *Config, critical, sustained, rejoin string) error {
 	c, err := strconv.ParseFloat(strings.TrimSpace(critical), 64)
 	if err != nil || math.IsNaN(c) || c <= 0 || c > 1 {
@@ -724,6 +762,8 @@ func (c Config) LogAttrs() []any {
 		"eventBusCaFile", c.EventBusCAFile,
 		"eventBusInsecure", c.EventBusInsecure,
 		"activityRetention", c.ActivityRetention.String(),
+		"reportRepage", c.ReportRepage.String(),
+		"reportHashKey", set(string(c.ReportHashKey)),
 		"logLevel", c.LogLevel.String(),
 		"logFormat", c.LogFormat,
 	}
