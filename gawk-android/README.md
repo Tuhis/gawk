@@ -51,7 +51,9 @@ adb shell am start -n fi.ioio.gawk/.MainActivity \
   --es devRelay https://10.0.2.2:4933 --ez devTestSource true --ez devGoLive true
 ```
 
-`scripts/emulator-e2e.sh` does that and more, and is what CI runs.
+`scripts/emulator-e2e.sh` does that and more, and is what CI runs. Add
+`--ez devAgreed true` to skip the community rules' agreement, which comes
+up before the first watch or broadcast (R100, docs/103 D20).
 
 ## Things that will bite you
 

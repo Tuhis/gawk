@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import fi.ioio.gawk.data.AppSettings
+import fi.ioio.gawk.data.Safety
 import fi.ioio.gawk.data.hostOf
 import fi.ioio.gawk.player.PlayerActivity
 import kotlinx.coroutines.launch
@@ -43,8 +44,7 @@ fun WatchScreen(settings: AppSettings) {
     var looking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    fun join() {
-        val code = parseRoomInput(input)?.code ?: return
+    fun lookUp(code: String) {
         looking = true
         scope.launch {
             val target = JoinResolver.resolve(prefs.relay, code, prefs.nickname, prefs.insecure, settings.server(prefs.relay).certHashes)
@@ -54,6 +54,12 @@ fun WatchScreen(settings: AppSettings) {
                 JoinTarget.Broadcast -> PlayerActivity.watch(context, code)
             }
         }
+    }
+
+    fun join() {
+        val code = parseRoomInput(input)?.code ?: return
+        // R100 (docs/103 D20): the community rules before the first watch.
+        Safety.gate { lookUp(code) }
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

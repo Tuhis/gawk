@@ -10,12 +10,15 @@ import uniffi.gawk_client.H264Sample
 import uniffi.gawk_client.Nv12Frame
 import uniffi.gawk_client.PcmBlock
 import uniffi.gawk_client.Preset
+import uniffi.gawk_client.ReportCategory
+import uniffi.gawk_client.ReportException
 import uniffi.gawk_client.VideoSize
 import uniffi.gawk_client.Viewer
 import uniffi.gawk_client.ViewerListener
 import uniffi.gawk_client.ViewerOptions
 import uniffi.gawk_client.ViewerStats
 import uniffi.gawk_client.ViewerStatus
+import uniffi.gawk_client.offersReport
 
 /** One watched stream's state, as the player draws it. */
 data class ViewerUi(
@@ -24,6 +27,8 @@ data class ViewerUi(
     val unsupportedCodec: String? = null,
     /** The decoded picture's size, once known: the surface is letterboxed to it. */
     val videoSize: VideoSize? = null,
+    /** R100 (docs/103 D19): the session's relay takes reports, so Report is offered. */
+    val reportOffered: Boolean = false,
 )
 
 /**
@@ -50,8 +55,11 @@ class ViewerSession(
         override fun onStats(stats: ViewerStats) {
             // A Stats already in flight can arrive after close(); the
             // destroyed viewer can't be asked then.
-            val size = synchronized(this@ViewerSession) { if (closed) return else viewer.videoSize() }
-            _ui.update { it.copy(stats = stats, videoSize = size) }
+            // R100: the relay's identity rides the session; the tick reads it.
+            val (size, identity) = synchronized(this@ViewerSession) {
+                if (closed) return else viewer.videoSize() to viewer.relayIdentity()
+            }
+            _ui.update { it.copy(stats = stats, videoSize = size, reportOffered = offersReport(identity)) }
         }
         override fun onUnsupportedCodec(codec: String) = _ui.update { it.copy(unsupportedCodec = codec) }
         override fun onH264(sample: H264Sample) {}
@@ -83,6 +91,16 @@ class ViewerSession(
     fun detach() = NativeBridge.detachSurface(id)
 
     fun setPreset(preset: Preset) = viewer.setPreset(preset)
+
+    /**
+     * R100 (docs/103 D4): reports this stream on its session and waits for
+     * the relay's ack, at most ten seconds. Blocking: off the main thread.
+     * Throws when it wasn't acked.
+     */
+    fun report(category: ReportCategory, note: String) {
+        val v = synchronized(this) { if (closed) null else viewer } ?: throw ReportException.NoAnswer()
+        v.report(category, note)
+    }
 
     private var closed = false
 
