@@ -109,3 +109,43 @@ func New(t testing.TB) *store.Store {
 	t.Cleanup(s.Close)
 	return s
 }
+
+// TablesContaining lists every table of the store's schema with a row whose
+// text form contains needle — the R100 check that an address is stored in
+// the bans table and nowhere else (docs/103 D10, D15). The table names come
+// from the catalogue, so a table added later is searched too.
+func TablesContaining(t testing.TB, s *store.Store, needle string) []string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rows, err := s.Pool().Query(ctx, `SELECT quote_ident(table_name) FROM information_schema.tables
+		WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name`)
+	if err != nil {
+		t.Fatalf("list tables: %v", err)
+	}
+	var tables []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		tables = append(tables, name)
+	}
+	rows.Close()
+	if len(tables) < 5 {
+		t.Fatalf("only %d tables found: the walk is not seeing the schema", len(tables))
+	}
+	var out []string
+	for _, table := range tables {
+		var found bool
+		// The name is quote_ident's, from the catalogue: nothing to inject.
+		if err := s.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+table+` AS r WHERE strpos(r::text, $1) > 0)`,
+			needle).Scan(&found); err != nil {
+			t.Fatalf("search %s: %v", table, err)
+		}
+		if found {
+			out = append(out, table)
+		}
+	}
+	return out
+}
