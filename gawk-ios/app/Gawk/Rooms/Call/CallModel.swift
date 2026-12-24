@@ -73,6 +73,14 @@ final class CallModel {
     @ObservationIgnored private var rejoining = false
     /// The face whose volume is open (docs/95 FaceMenu).
     var volumeFor: CallPerson?
+    /// R100 (docs/103 D18): participants this device blocked. They are on
+    /// no stage and in no face; People shows them collapsed.
+    var hiddenPeople: Set<UInt16> = []
+    /// R100: a face's menu. Set by the room player; Report only where the
+    /// session offers it (D19).
+    @ObservationIgnored var reportPerson: ((CallPerson) -> Void)?
+    @ObservationIgnored var blockPerson: ((CallPerson) -> Void)?
+    var reportOffered = false
     /// Hold to talk is held: the chrome stays up until it is let go.
     private(set) var talkHeld = false
     /// The camera in use: the self view mirrors only the front one (D11).
@@ -483,7 +491,7 @@ final class CallModel {
         let listed = Set(out.compactMap(\.participantId))
         let owners = Dictionary(
             room.streamOwners.map { ($0.participantId, $0.broadcastId) }, uniquingKeysWith: { a, _ in a })
-        for p in room.people where !listed.contains(p.id) {
+        for p in room.people where !listed.contains(p.id) && !hiddenPeople.contains(p.id) {
             if p.id == room.yourId {
                 out.insert(selfPerson(in: room), at: 0)
             } else {

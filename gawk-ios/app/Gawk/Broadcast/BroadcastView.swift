@@ -8,6 +8,7 @@ struct BroadcastView: View {
     @Environment(Capture.self) private var capture
     @Environment(AppRouter.self) private var router
     @Environment(LocalRelaySwitcher.self) private var switcher
+    @Environment(Safety.self) private var safety
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showRoomPicker = false
     @State private var showRoomManager = false
@@ -139,8 +140,11 @@ struct BroadcastView: View {
         let again = session.summary != nil && session.lastCode != nil
         return VStack(spacing: 8) {
             Button {
-                settings.sawCaptureNote = true
-                capture.start(session: session, settings: settings, switcher: switcher)
+                // R100 (docs/103 D20): the community rules come first.
+                safety.gate {
+                    settings.sawCaptureNote = true
+                    capture.start(session: session, settings: settings, switcher: switcher)
+                }
             } label: {
                 HStack(spacing: 10) {
                     Circle().fill(Theme.live).frame(width: 10, height: 10)

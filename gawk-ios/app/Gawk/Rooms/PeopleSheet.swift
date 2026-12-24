@@ -7,7 +7,11 @@ import SwiftUI
 struct PeopleSheet: View {
     let model: RoomPlayerModel
     @Environment(AppSettings.self) private var settings
+    @Environment(Safety.self) private var safety
     @Environment(\.dismiss) private var dismiss
+    /// R100 (docs/103 §5.4, §5.6): Report and Block from a row's menu.
+    @State private var reporting: ReportRequest?
+    @State private var blocking: BlockRequest?
     @State private var editing = false
     @State private var newName = ""
     /// The voice row whose volume is open (docs/98 D14).
@@ -42,6 +46,15 @@ struct PeopleSheet: View {
                                 }
                             }
                             .accessibilityIdentifier("people.stream.\(tile.broadcastId)")
+                            .contextMenu {
+                                // R100: the room's stream list, never your own.
+                                if model.sharedId != tile.broadcastId {
+                                    safetyItems(
+                                        id: tile.broadcastId, reportLabel: "Report stream", blockLabel: "Block stream",
+                                        report: { reporting = model.reportRequest(stream: tile, safety: safety) },
+                                        block: { blocking = model.blockRequest(stream: tile, safety: safety) })
+                                }
+                            }
                             .gawkRow()
                         }
                     } header: {
@@ -58,6 +71,9 @@ struct PeopleSheet: View {
                         // You first, where Edit is in reach; then the
                         // relay's order.
                         ForEach(room.people.filter { $0.id == room.yourId } + room.people.filter { $0.id != room.yourId }, id: \.id) { p in
+                            if model.blocks.people.contains(p.id) && p.id != room.yourId {
+                                blockedRow(p.id)
+                            } else {
                             HStack(spacing: 12) {
                                 HStack(spacing: 12) {
                                     Avatars(people: [p])
@@ -80,9 +96,17 @@ struct PeopleSheet: View {
                                     .foregroundStyle(Theme.accentText)
                                     .accessibilityLabel("Edit your nickname")
                                     .accessibilityIdentifier("people.edit")
+                                } else {
+                                    personMenu(id: "p\(p.id)", name: p.nickname) {
+                                        safetyItems(
+                                            id: "p\(p.id)", reportLabel: "Report", blockLabel: "Block",
+                                            report: { reporting = model.reportRequest(participant: p.id, name: p.nickname, safety: safety) },
+                                            block: { blocking = model.blockRequest(participant: p.id, name: p.nickname, safety: safety) })
+                                    }
                                 }
                             }
                             .gawkRow()
+                            }
                         }
                     } header: {
                         SectionHeader("People")
@@ -108,6 +132,8 @@ struct PeopleSheet: View {
                     Button("Close", systemImage: "xmark") { dismiss() }
                 }
             }
+            .sheet(item: $reporting) { ReportSheet(request: $0) }
+            .sheet(item: $blocking) { BlockSheet(request: $0) }
             .alert("Your nickname", isPresented: $editing) {
                 TextField("Nickname", text: $newName)
                     .textInputAutocapitalization(.words)
@@ -187,26 +213,28 @@ struct PeopleSheet: View {
                         .foregroundStyle(Theme.accentText)
                         .accessibilityLabel("Volume of \(p.name)")
                     }
-                    if canRemove(p, in: room) {
-                        // D13: a keeper's Remove, in the row's menu, in a
-                        // call that asks only.
-                        Menu {
-                            Button(CallCopy.removeLabel, systemImage: "person.fill.xmark", role: .destructive) {
-                                removing = p
+                    if !p.isYou {
+                        // D13: a keeper's Remove, in a call that asks only;
+                        // R100: Report and Block for everyone else.
+                        personMenu(id: p.id, name: p.name) {
+                            if canRemove(p, in: room) {
+                                Button(CallCopy.removeLabel, systemImage: "person.fill.xmark", role: .destructive) {
+                                    removing = p
+                                }
+                                .accessibilityIdentifier("people.remove.\(p.id)")
                             }
-                            .accessibilityIdentifier("people.remove.\(p.id)")
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .frame(width: 44, height: 44)
-                                .contentShape(.rect)
+                            safetyItems(
+                                id: p.id, reportLabel: "Report", blockLabel: "Block",
+                                report: { reporting = model.reportRequest(person: p, safety: safety) },
+                                block: { blocking = model.blockRequest(person: p, safety: safety) })
                         }
-                        .foregroundStyle(Theme.accentText)
-                        .accessibilityLabel(CallCopy.personMenu(p.name))
-                        .accessibilityIdentifier("people.menu.\(p.id)")
                     }
                 }
                 .accessibilityIdentifier("people.person.\(p.id)")
                 .gawkRow()
+            }
+            ForEach(model.blockedHere, id: \.self) { id in
+                blockedRow(id)
             }
         } header: {
             SectionHeader("People · \(people.count)")
@@ -390,6 +418,15 @@ struct PeopleSheet: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(p.isYou ? "\(p.name), you" : "\(p.name): volume")
+                    .contextMenu {
+                        // R100: Report and Block, a native Mumble user too.
+                        if !p.isYou {
+                            safetyItems(
+                                id: p.id, reportLabel: "Report", blockLabel: "Block",
+                                report: { reporting = model.reportRequest(person: p, safety: safety) },
+                                block: { blocking = model.blockRequest(person: p, safety: safety) })
+                        }
+                    }
                     if volumeOpen == p.id, let session = p.session {
                         HStack(spacing: 10) {
                             Image(systemName: "speaker.fill").foregroundStyle(Theme.muted)
@@ -428,6 +465,55 @@ struct PeopleSheet: View {
         } header: {
             SectionHeader("Voice · \(inVoice.count)")
         }
+    }
+
+    // MARK: Report and block (R100, docs/103 §5.4, §5.6)
+
+    /// A row's "…" menu.
+    private func personMenu<Items: View>(id: String, name: String, @ViewBuilder items: () -> Items) -> some View {
+        Menu {
+            items()
+        } label: {
+            Image(systemName: "ellipsis")
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+        }
+        .foregroundStyle(Theme.accentText)
+        .accessibilityLabel(CallCopy.personMenu(name))
+        .accessibilityIdentifier("people.menu.\(id)")
+    }
+
+    /// Report, where the session offers it (D19), and Block.
+    @ViewBuilder private func safetyItems(
+        id: String, reportLabel: String, blockLabel: String,
+        report: @escaping () -> Void, block: @escaping () -> Void
+    ) -> some View {
+        if model.reportOffered {
+            Button(reportLabel, systemImage: "flag", action: report)
+                .accessibilityIdentifier("people.report.\(id)")
+        }
+        Button(blockLabel, systemImage: "hand.raised", role: .destructive, action: block)
+            .accessibilityIdentifier("people.block.\(id)")
+    }
+
+    /// D18: a blocked participant, without their nickname, with Unblock.
+    private func blockedRow(_ id: UInt16) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "hand.raised")
+                .foregroundStyle(Theme.muted)
+                .frame(width: 30, height: 30)
+                .background(Theme.s3, in: .circle)
+                .accessibilityHidden(true)
+            Text("Blocked person")
+                .foregroundStyle(Theme.muted)
+            Spacer(minLength: 8)
+            Button("Unblock") { model.unblock(participant: id, safety: safety) }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Theme.accentText)
+                .accessibilityIdentifier("people.unblock.\(id)")
+        }
+        .accessibilityIdentifier("people.blocked.\(id)")
+        .gawkRow()
     }
 
     /// The room hears it at once (SetNickname, 0x03), and it becomes

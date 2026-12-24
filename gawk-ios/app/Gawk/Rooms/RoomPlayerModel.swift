@@ -111,6 +111,21 @@ final class RoomPlayerModel {
     /// Called with each new room picture, and whether it's the first.
     @ObservationIgnored var onRoom: ((_ room: RoomView, _ first: Bool) -> Void)?
 
+    // MARK: Report and block (R100, docs/103)
+
+    /// D18 for a room picture, from the core's matching (`Safety`); the
+    /// screen sets it. Unset, nothing is hidden.
+    @ObservationIgnored var blocker: ((RoomView) -> RoomBlocks)?
+    /// The room as the relay last sent it; `room` is it with the blocked
+    /// streams, cameras and voices taken out.
+    @ObservationIgnored private(set) var rawRoom: RoomView?
+    /// What D18 hides here now.
+    private(set) var blocks = RoomBlocks(streams: [], cameras: [], people: [], voiceSessions: [])
+    /// The Report and Block sheets over the room player (a tile's or a
+    /// face's menu sets them).
+    var reporting: ReportRequest?
+    var blocking: BlockRequest?
+
     init(
         code: String, relayUrl: String, insecure: Bool, nickname: String, certHashes: [String] = [],
         followOffers: Bool = false, localRelay: LocalRelaySwitcher.Held? = nil, home: WatchModel.Endpoint? = nil,
@@ -247,6 +262,60 @@ final class RoomPlayerModel {
         layout = .focus
     }
 
+    /// The server this room's blocks are kept under: home, even while it
+    /// is watched on a party's local relay.
+    var server: String { home?.url ?? relayUrl }
+
+    /// D19: this room session's relay takes reports.
+    var reportOffered: Bool { room?.takesReports ?? false }
+
+    /// Sends a report about `target` on the room session (docs/103 D4).
+    /// Blocking for up to ten seconds: the Report sheet runs it off the
+    /// main actor.
+    func reportSender(_ target: RoomReportTarget) -> @Sendable (ReportCategory, String) throws -> Void {
+        let watcher = watcher
+        return { category, note in
+            guard let watcher else { throw ReportError.NoAnswer }
+            try watcher.report(category: category, target: target, note: note)
+        }
+    }
+
+    /// A block changed: the room is shown again through the new blocks.
+    func blocksChanged() {
+        guard let raw = rawRoom else { return }
+        show(raw)
+        reconcile()
+        call.showFaces(call.pictured(call.people(in: room ?? raw)))
+    }
+
+    /// `raw` with what D18 hides taken out: the blocked streams (never
+    /// subscribed), cameras (never dialled) and voices (muted on this
+    /// device too), and the stream owners of blocked people. People keeps
+    /// everyone: it shows a blocked person as one collapsed row.
+    nonisolated static func hiding(_ b: RoomBlocks, in raw: RoomView) -> RoomView {
+        guard !(b.streams.isEmpty && b.cameras.isEmpty && b.people.isEmpty && b.voiceSessions.isEmpty) else {
+            return raw
+        }
+        var r = raw
+        r.tiles = raw.tiles.filter { !b.streams.contains($0.broadcastId) }
+        r.cameras = raw.cameras.filter { !b.cameras.contains($0.broadcastId) && !b.people.contains($0.participantId) }
+        r.voice = raw.voice.filter { !b.voiceSessions.contains($0.session) }
+        r.streamOwners = raw.streamOwners.filter {
+            !b.people.contains($0.participantId) && !b.streams.contains($0.broadcastId)
+        }
+        return r
+    }
+
+    private func show(_ raw: RoomView) {
+        let b = blocker?(raw) ?? RoomBlocks(streams: [], cameras: [], people: [], voiceSessions: [])
+        if b != blocks { blocks = b }
+        let hidden = Set(b.people)
+        if call.hiddenPeople != hidden { call.hiddenPeople = hidden }
+        if call.reportOffered != raw.takesReports { call.reportOffered = raw.takesReports }
+        watcher?.voiceSetBlocked(sessions: b.voiceSessions)
+        room = Self.hiding(b, in: raw)
+    }
+
     func apply(_ room: RoomView) {
         let first = self.room == nil
         if !room.code.isEmpty, room.code != code {
@@ -256,15 +325,17 @@ final class RoomPlayerModel {
         }
         if !room.code.isEmpty { mintCall = false }
         if !room.creatorTokenHex.isEmpty { creatorToken = room.creatorTokenHex }
-        self.room = room
+        rawRoom = room
+        show(room)
         reconnectAttempt = nil
         if localRelay != nil { joinedOnLocalRelay = true }
         knocksChanged(room.knocks)
         onRoom?(room, first)
         applyCallLayout()
         reconcile()
-        call.showFaces(call.pictured(call.people(in: room)))
-        call.roomChanged(room)
+        let shown = self.room ?? room
+        call.showFaces(call.pictured(call.people(in: shown)))
+        call.roomChanged(shown)
     }
 
     // MARK: Ask to join (R97, docs/100 §5.4–§5.6)
