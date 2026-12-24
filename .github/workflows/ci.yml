@@ -4150,6 +4150,12 @@ jobs:
       # rollup rows from late batches, an unimplemented relayCoverage join, a
       # false-positive diagnose() verdict on a clean stream, and legitimate
       # nulls counted as data-quality anomalies.
+      - name: Run the Report and Block E2E (R100)
+        if: matrix.group == 'viewer'
+        run: node reports.mjs
+        working-directory: e2e
+        env:
+          GAWK_E2E_OUT_DIR: out-reports
       - name: Run the telemetry E2E (R28)
         if: matrix.group == 'publish'
         run: node run.mjs --telemetry
@@ -4289,6 +4295,7 @@ jobs:
             e2e/out-rooms-gated/
             e2e/out-cameras/
             e2e/out-ask-to-join/
+            e2e/out-reports/
             e2e/out-screening-notice/
             e2e/out-pop-pinned/
             e2e/out-pop-uplink-full/
