@@ -1970,6 +1970,7 @@ mod live_tests {
                 server_version: "1.42.0",
                 name: "",
                 notices: wire::RELAY_NOTICE_SCREENING,
+                terms_url: "",
             },
         )
         .unwrap();

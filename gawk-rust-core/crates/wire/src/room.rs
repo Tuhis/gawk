@@ -171,6 +171,10 @@
 
 use crate::error::WireError;
 use crate::messages::TelemetryHello;
+use crate::report::{
+    MAX_REPORT_NOTE_BYTES, REPORT_CATEGORY_MAX, REPORT_TARGET_PERSON, REPORT_TARGET_STREAM,
+    REPORT_TARGET_VOICE_USER, Report, parse_report_note, valid_report_body,
+};
 use crate::{
     BROADCAST_ID_ALPHABET, FLAG_TELEMETRY_ENABLED, MAX_TELEMETRY_ENDPOINT_URL_LEN,
     MAX_VOICE_NAME_LEN, MAX_VOICE_ROSTER_ENTRIES, MAX_VOICE_TICKET_LEN, MAX_VOICE_URL_LEN,
@@ -392,6 +396,9 @@ pub const ROOM_EVENT_COMPANION_KEY: u8 = 0x91;
 /// Tells a companion, or the owner whose browser share moved to the desktop
 /// app, why the share ended (R97, docs/100 D21). Out of sequence.
 pub const ROOM_EVENT_SHARE_ENDED: u8 = 0x92;
+/// 0xA0–0xAF is moderation (R100, docs/103 D4): the answer to a
+/// [`ROOM_COMMAND_REPORT`], out of sequence, to the reporter only.
+pub const ROOM_EVENT_REPORT_ACK: u8 = 0xA0;
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
 pub const ROOM_COMMAND_ATTACH: u8 = 0x01;
@@ -435,6 +442,12 @@ pub const ROOM_COMMAND_SHARE_HANDOFF: u8 = 0x90;
 /// Rebinds a companion to the caller after a reload (R97, docs/100 D23),
 /// with the claim key its ShareHandoff carried.
 pub const ROOM_COMMAND_CLAIM_SHARE: u8 = 0x91;
+/// A participant's report about a stream, a person or a native Mumble user
+/// (R100, docs/103 D4). Payload: uint16 reportID, uint8 category, uint8
+/// targetKind, the target (stream: broadcast ID; person: uint16 participant
+/// ID, never 0; voice user: uint32 session + str8 name, never empty), then
+/// uint16 noteLen + note.
+pub const ROOM_COMMAND_REPORT: u8 = 0xA0;
 
 // AskToJoin flags (ROOM_EVENT_ASK_TO_JOIN; SetAskToJoin carries the first
 // only).
@@ -682,6 +695,8 @@ pub struct RoomEvent<'a> {
     /// A CompanionKey event's key, exactly [`COMPANION_KEY_SIZE`] bytes
     /// (R97); borrows the input.
     pub companion_key: &'a [u8],
+    /// A ReportAck event's report ID: the reporter's own number (R100).
+    pub report_id: u16,
 }
 
 /// One person waiting to be let in (R97, docs/100 §5.4, KnockQueue).
@@ -756,6 +771,27 @@ pub struct RoomCommand<'a> {
     /// ClaimShare's key, exactly [`SHARE_CLAIM_KEY_SIZE`] bytes (R97).
     /// Borrows the input on parse.
     pub claim_key: &'a [u8],
+    /// A Report's own number, echoed in its ack (R100).
+    pub report_id: u16,
+    /// A Report's category and note (R100); the note borrows the input.
+    pub report: Report<'a>,
+    /// A Report's target (R100).
+    pub report_target: ReportTarget<'a>,
+}
+
+/// Who or what a room report is about (R100). Which fields are set depends
+/// on `kind` (`REPORT_TARGET_*`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReportTarget<'a> {
+    pub kind: u8,
+    /// A stream target's broadcast (normalized).
+    pub broadcast_id: String,
+    /// A person target's participant ID.
+    pub participant_id: u16,
+    /// A native Mumble user's roster session.
+    pub voice_session: u32,
+    /// A native Mumble user's name; borrows the input on parse.
+    pub voice_name: &'a str,
 }
 
 // --- record framing ----------------------------------------------------------
@@ -1344,6 +1380,10 @@ pub fn append_room_event(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), Wir
                 Ok(())
             }
         }
+        ROOM_EVENT_REPORT_ACK => {
+            dst.extend_from_slice(&e.report_id.to_be_bytes());
+            Ok(())
+        }
         kind => Err(WireError::UnknownRoomKind { seq: e.seq, kind }),
     };
     // Every kind is bounded by one record (R79 added the check on the Go
@@ -1692,6 +1732,9 @@ pub fn parse_room_event(msg: &[u8]) -> Result<RoomEvent<'_>, WireError> {
                 return r.fail();
             }
         }
+        ROOM_EVENT_REPORT_ACK => {
+            e.report_id = r.u16()?;
+        }
         kind => return Err(WireError::UnknownRoomKind { seq, kind }),
     }
     r.done()?;
@@ -1776,6 +1819,7 @@ pub fn append_room_command(dst: &mut Vec<u8>, c: &RoomCommand<'_>) -> Result<(),
                 Ok(())
             }
         }
+        ROOM_COMMAND_REPORT => append_room_report(dst, c),
         ROOM_COMMAND_END_ROOM
         | ROOM_COMMAND_RESYNC
         | ROOM_COMMAND_VOICE_JOIN
@@ -1789,6 +1833,44 @@ pub fn append_room_command(dst: &mut Vec<u8>, c: &RoomCommand<'_>) -> Result<(),
         dst.truncate(start);
     }
     res
+}
+
+/// RoomCommandReport's payload (R100).
+fn append_room_report(dst: &mut Vec<u8>, c: &RoomCommand<'_>) -> Result<(), WireError> {
+    if !valid_report_body(c.report.category, c.report.note) {
+        return Err(WireError::BadRoomCommand);
+    }
+    dst.extend_from_slice(&c.report_id.to_be_bytes());
+    dst.push(c.report.category);
+    dst.push(c.report_target.kind);
+    let t = &c.report_target;
+    match t.kind {
+        REPORT_TARGET_STREAM => {
+            append_broadcast_id(dst, &t.broadcast_id, WireError::BadRoomCommand)?
+        }
+        REPORT_TARGET_PERSON => {
+            if t.participant_id == 0 {
+                return Err(WireError::BadRoomCommand);
+            }
+            dst.extend_from_slice(&t.participant_id.to_be_bytes());
+        }
+        REPORT_TARGET_VOICE_USER => {
+            if t.voice_name.is_empty() {
+                return Err(WireError::BadRoomCommand);
+            }
+            dst.extend_from_slice(&t.voice_session.to_be_bytes());
+            append_str8(
+                dst,
+                t.voice_name,
+                MAX_VOICE_NAME_LEN,
+                WireError::BadRoomCommand,
+            )?;
+        }
+        _ => return Err(WireError::BadRoomCommand),
+    }
+    dst.extend_from_slice(&(c.report.note.len() as u16).to_be_bytes());
+    dst.extend_from_slice(c.report.note.as_bytes());
+    Ok(())
 }
 
 /// Parses a RoomCommand message. The returned `resume_token` and
@@ -1855,6 +1937,36 @@ pub fn parse_room_command(msg: &[u8]) -> Result<RoomCommand<'_>, WireError> {
         }
         ROOM_COMMAND_CLAIM_SHARE => {
             c.claim_key = r.take(SHARE_CLAIM_KEY_SIZE)?;
+        }
+        ROOM_COMMAND_REPORT => {
+            c.report_id = r.u16()?;
+            c.report.category = r.u8()?;
+            if !(1..=REPORT_CATEGORY_MAX).contains(&c.report.category) {
+                return r.fail();
+            }
+            c.report_target.kind = r.u8()?;
+            match c.report_target.kind {
+                REPORT_TARGET_STREAM => c.report_target.broadcast_id = r.broadcast_id()?,
+                REPORT_TARGET_PERSON => {
+                    c.report_target.participant_id = r.u16()?;
+                    if c.report_target.participant_id == 0 {
+                        return r.fail();
+                    }
+                }
+                REPORT_TARGET_VOICE_USER => {
+                    c.report_target.voice_session = r.u32()?;
+                    c.report_target.voice_name = r.str8(MAX_VOICE_NAME_LEN)?;
+                    if c.report_target.voice_name.is_empty() {
+                        return r.fail();
+                    }
+                }
+                _ => return r.fail(),
+            }
+            let note = r.bytes16(MAX_REPORT_NOTE_BYTES)?;
+            c.report.note = match parse_report_note(note) {
+                Some(n) => n,
+                None => return r.fail(),
+            };
         }
         ROOM_COMMAND_END_ROOM
         | ROOM_COMMAND_RESYNC

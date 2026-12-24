@@ -108,6 +108,7 @@ fn identity_with(name: &str, notices: u8) -> Vec<u8> {
             server_version: "1.42.0",
             name,
             notices,
+            terms_url: "",
         },
     )
     .unwrap();

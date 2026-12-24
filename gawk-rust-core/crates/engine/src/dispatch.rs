@@ -183,6 +183,7 @@ mod tests {
                     server_version: "1.42.0",
                     name: "",
                     notices,
+                    terms_url: "",
                 },
             )
             .unwrap();

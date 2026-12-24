@@ -27,6 +27,7 @@ mod error;
 mod localrelay;
 mod messages;
 mod parity;
+mod report;
 mod room;
 mod stripe;
 mod voice;
@@ -42,6 +43,7 @@ pub use parity::{
     append_relay_capabilities, compute_parity, parse_parity_chunk, parse_relay_capabilities,
     recover_chunks,
 };
+pub use report::*;
 pub use room::*;
 pub use stripe::{
     MAX_STRIPE_LEGS, STRIPE_STATE_SIZE, StripeState, append_stripe_state, parse_stripe_state,
