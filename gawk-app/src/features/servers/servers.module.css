@@ -179,6 +179,16 @@
   white-space: nowrap;
 }
 
+/* R100 (docs/103 D21): the server's terms, as quiet as the screening mark. */
+.rowTerms {
+  font-size: 0.82rem;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+  white-space: nowrap;
+  width: fit-content;
+}
+
 .rowProbe {
   display: inline-flex;
   align-items: center;

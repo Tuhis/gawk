@@ -207,6 +207,10 @@ ctx.onmessage = (e: MessageEvent) => {
     case 'stop':
       void core?.stop();
       break;
+    case 'report':
+      if (core) core.report(cmd.id, cmd.report);
+      else ctx.postMessage({ type: 'reportResult', id: cmd.id, reply: null });
+      break;
     case 'playout':
       // Worker-context module state; the live pipeline reads it on every
       // advance/decode. Valid before/after init and start alike. Leaving

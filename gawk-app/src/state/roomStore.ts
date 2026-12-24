@@ -44,6 +44,7 @@ import {
   ROOM_STATE_FLAG_ATTACH_OK,
   ROOM_STATE_FLAG_CREATOR,
   ROOM_STATE_FLAG_DYNAMIC,
+  type RelayIdentityMessage,
   type RoomCamera,
   type RoomEvent,
   type RoomKnockEntry,
@@ -168,6 +169,11 @@ export interface RoomStoreState {
   setError: (kind: RoomFailureKind, message: string) => void;
   setRemoved: () => void;
   clearRejection: () => void;
+  // R100 (docs/103 D3, D19): the relay's identity on the control session,
+  // null until (and unless) it sends one. Report is offered only when it has
+  // the reports bit.
+  relayIdentity: RelayIdentityMessage | null;
+  setRelayIdentity: (identity: RelayIdentityMessage) => void;
   reset: () => void;
 }
 
@@ -296,6 +302,7 @@ const INITIAL = {
   lastKnockAnswer: null as RoomKnockAnswer | null,
   removed: false,
   lastShareEnded: null as RoomShareEnd | null,
+  relayIdentity: null as RelayIdentityMessage | null,
 };
 
 export const useRoomStore = create<RoomStoreState>((set, get) => ({
@@ -411,6 +418,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   setRemoved: () => set({ status: 'ended', retryNote: null, removed: true, knocks: NOBODY_WAITING }),
 
   clearRejection: () => set({ lastRejection: null }),
+
+  setRelayIdentity: (relayIdentity) => set({ relayIdentity }),
 
   reset: () => set({ ...INITIAL }),
 }));

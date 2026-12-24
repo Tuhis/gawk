@@ -37,6 +37,8 @@ import {
   saveTalkModeChosen,
 } from './voicePrefs';
 import type { VoiceActions } from './useRoomVoice';
+import { useBlockMatcher } from '../../report/useBlockMatcher';
+import { BLOCKED_PERSON } from '../../report/reportCopy';
 import { voiceCaptureSupported } from './voiceCapture';
 import { useTouch } from '../../../lib/touch';
 import { REMOVED_MESSAGE } from './voiceController';
@@ -62,7 +64,13 @@ function useVoiceRows(snapshot: RoomState): VoiceRosterRow[] {
   const roster = useRoomStore((st) => st.voiceRoster);
   const ownSession = useVoiceStore((s) => s.ownSession);
   const listening = useRoomStore((st) => st.voiceListening);
-  return mergeVoiceRoster(roster ?? [], snapshot.participants, snapshot.yourId, ownSession, listening);
+  // R100 (docs/103 D18): a blocked person's row in the dock, the thumb bar
+  // and the roster says "Blocked person", never their name.
+  const blocks = useBlockMatcher(snapshot.code);
+  const rows = mergeVoiceRoster(roster ?? [], snapshot.participants, snapshot.yourId, ownSession, listening);
+  return rows.map((r) =>
+    !r.you && blocks.voice({ session: r.session, participantId: r.participantId ?? 0 }) ? { ...r, label: BLOCKED_PERSON } : r,
+  );
 }
 
 // Who is speaking right now, as this browser hears it (OD14: only in voice).
@@ -397,9 +405,19 @@ export function VoicePeople({
   renderPerson,
   sub,
   trailing,
+  personBlocked,
+  outsideTrailing,
+  outsideBlocked,
 }: {
   snapshot: RoomState;
   actions: VoiceActions;
+  // R100 (docs/103 D18): a blocked participant gets the room's own row
+  // (renderPerson draws it collapsed) rather than a voice row with their
+  // name; a native Mumble user's row gets its own actions, or a collapsed
+  // row of its own when blocked.
+  personBlocked?: (p: RoomParticipant) => boolean;
+  outsideTrailing?: (row: VoiceRosterRow) => ReactNode;
+  outsideBlocked?: (row: VoiceRosterRow) => ReactNode | null;
   // The room's own row, for someone not in voice.
   renderPerson: (p: RoomParticipant) => ReactNode;
   // The room's kind line and the own row's actions, for a voice row.
@@ -414,7 +432,7 @@ export function VoicePeople({
   for (const r of rows) if (r.participantId !== null) byParticipant.set(r.participantId, r);
   const ids = new Set(snapshot.participants.map((p) => p.id));
   const outside = rows.filter((r) => r.participantId === null || !ids.has(r.participantId));
-  const voiceRow = (row: VoiceRosterRow, p?: RoomParticipant) => (
+  const voiceRow = (row: VoiceRosterRow, p?: RoomParticipant, extra?: ReactNode) => (
     <RosterRow
       key={`v${row.session}`}
       row={row}
@@ -424,16 +442,16 @@ export function VoicePeople({
       onToggle={() => setOpenSession((o) => (o === row.session ? null : row.session))}
       actions={actions}
       sub={p ? sub(p) : undefined}
-      trailing={p ? trailing(p) : undefined}
+      trailing={p ? trailing(p) : extra}
     />
   );
   return (
     <ul className={roomStyles.list}>
       {snapshot.participants.map((p) => {
         const row = byParticipant.get(p.id);
-        return row ? voiceRow(row, p) : renderPerson(p);
+        return row && !personBlocked?.(p) ? voiceRow(row, p) : renderPerson(p);
       })}
-      {outside.map((row) => voiceRow(row))}
+      {outside.map((row) => outsideBlocked?.(row) ?? voiceRow(row, undefined, outsideTrailing?.(row)))}
     </ul>
   );
 }

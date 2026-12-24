@@ -38,4 +38,14 @@ describe('terms acceptance', () => {
     localStorage.setItem(TERMS_ACCEPTED_KEY, 'some-old-version');
     expect(hasAcceptedCurrentTerms()).toBe(false);
   });
+
+  // R100 (docs/103 §5.8, docs/29 D7): the bundled terms gained the
+  // zero-tolerance clause and the Report and Block paragraph, and their
+  // version moved, so a broadcaster who agreed to the R89 terms is asked
+  // again.
+  it('re-prompts a broadcaster who accepted the terms before R100', () => {
+    localStorage.setItem(TERMS_ACCEPTED_KEY, '2026-11-29');
+    expect(BUNDLED_TERMS_VERSION).not.toBe('2026-11-29');
+    expect(hasAcceptedCurrentTerms()).toBe(false);
+  });
 });

@@ -26,6 +26,10 @@ import {
 import { fetchServerDirectory, type DirectoryOffer } from './directory';
 import { sanitizeIdentityName } from './probe';
 import { SCREENING_LABEL, SCREENING_NOTICE } from './screening';
+import { validTermsUrl } from '../../transport/wire';
+
+// The server's terms link (docs/103 D21).
+export const SERVER_TERMS_LABEL = 'Server terms';
 import { useServerProbe, type ProbeFn, type RowProbeState } from './useServerProbe';
 
 interface Props {
@@ -106,6 +110,34 @@ function ScreeningMark({ probe }: { probe: RowProbeState | undefined }) {
     <span className={styles.rowScreening} title={SCREENING_NOTICE} data-testid="server-screening">
       <CheckIcon />
       {SCREENING_LABEL}
+    </span>
+  );
+}
+
+// R100 (docs/103 D21, OD19, OD22): the server's own terms, when its identity
+// advertises them (an https URL the parser already checked), beside the host
+// and never in place of it. A span, as the row's Edit and Remove are: the
+// row itself is the option's button.
+function TermsMark({ probe }: { probe: RowProbeState | undefined }) {
+  const url = probe?.state === 'ok' ? probe.identity?.termsUrl : undefined;
+  if (!url || !validTermsUrl(url)) return null;
+  const open = (e: { stopPropagation: () => void }) => {
+    e.stopPropagation();
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+  return (
+    <span
+      className={styles.rowTerms}
+      role="link"
+      tabIndex={0}
+      title={url}
+      data-testid="server-terms"
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') open(e);
+      }}
+    >
+      {SERVER_TERMS_LABEL}
     </span>
   );
 }
@@ -473,6 +505,7 @@ export function ServerPickerPanel({ onClose, probeFn, fetchFn }: Props) {
                 <span className={styles.rowLabel}>This deployment</span>
                 <span className={styles.rowHost}>{relayHost(defaultUrl)}</span>
                 <ScreeningMark probe={probeResults[DEFAULT_SERVER_ID]} />
+                <TermsMark probe={probeResults[DEFAULT_SERVER_ID]} />
               </span>
               <ProbeCell probe={probeResults[DEFAULT_SERVER_ID]} />
               <span className={styles.rowActions}>
@@ -510,6 +543,7 @@ export function ServerPickerPanel({ onClose, probeFn, fetchFn }: Props) {
                   <span className={styles.rowLabel}>{entry.label || relayHost(entry.url)}</span>
                   <span className={styles.rowHost}>{relayHost(entry.url)}</span>
                   <ScreeningMark probe={probeResults[entry.id]} />
+                  <TermsMark probe={probeResults[entry.id]} />
                 </span>
                 <ProbeCell probe={probeResults[entry.id]} />
                 <span className={styles.rowActions}>
@@ -576,6 +610,7 @@ export function ServerPickerPanel({ onClose, probeFn, fetchFn }: Props) {
                           </span>
                           <span className={styles.rowHost}>{relayHost(offer.url)}</span>
                           <ScreeningMark probe={probeResults[key]} />
+                          <TermsMark probe={probeResults[key]} />
                         </span>
                         <ProbeCell probe={probeResults[key]} />
                         <span className={styles.rowActions}>

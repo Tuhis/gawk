@@ -147,6 +147,21 @@ export function BundledTerms() {
         screening&rdquo;. An automated score is not a finding: a person decides what happens to a
         flagged broadcast.
       </p>
+      <p>
+        <strong>There is no tolerance for objectionable content or abusive users.</strong> Do not
+        share or say anything sexual, violent, hateful, harassing, threatening or illegal, and do
+        not share anything involving a minor in a sexual or harmful way. Content or users that break
+        these rules may be removed and banned without notice.
+      </p>
+      <p>
+        <strong>Report and block.</strong> Where a server takes reports, you can use Report on a
+        stream or on a person in a room to tell the server&rsquo;s operator, who reviews reports. A
+        report says what kind of problem it is and may carry a short note of your own; it never
+        carries pictures or sound. Use Block to stop seeing and hearing someone on this device: a
+        block is kept in your browser only, is never sent anywhere, and the person you block is not
+        told. A block covers the streams and person you saw; someone who starts a new broadcast or
+        rejoins under a new session is not blocked.
+      </p>
 
       <h2>7. Recording and data.</h2>
       <p>
