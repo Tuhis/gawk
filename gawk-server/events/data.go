@@ -113,7 +113,42 @@ const (
 	// like every other broadcast.
 	RoomScreeningExempt   = "exempt"
 	RoomScreeningScreened = "screened"
+
+	// Report categories (R100, docs/103 §5.3): the reporter's one choice,
+	// wire.ReportCategoryName's words. A new category is a wire change.
+	ReportCategorySexual     = "sexual"
+	ReportCategoryViolence   = "violence"
+	ReportCategoryHarassment = "harassment"
+	ReportCategorySpam       = "spam"
+	ReportCategoryIllegal    = "illegal"
+	ReportCategoryOther      = "other"
+
+	// What a report is about (docs/103 D4): a stream, a person in a room, or
+	// a native Mumble user in a room's voice. adminapi.ReportTarget*'s words.
+	ReportTargetStream    = "stream"
+	ReportTargetPerson    = "person"
+	ReportTargetVoiceUser = "voiceUser"
+
+	// How a report incident ended (docs/103 D12). Every incident ends in
+	// exactly one of them, carried by report.resolved.
+	ReportResolutionDismissed     = "dismissed"
+	ReportResolutionKilled        = "killed"
+	ReportResolutionBanned        = "banned"
+	ReportResolutionRemoved       = "removed"
+	ReportResolutionRemovedBanned = "removed_banned"
 )
+
+// ReportCategories returns the report category vocabulary in wire order.
+func ReportCategories() []string {
+	return []string{ReportCategorySexual, ReportCategoryViolence, ReportCategoryHarassment,
+		ReportCategorySpam, ReportCategoryIllegal, ReportCategoryOther}
+}
+
+// ReportResolutions returns the report resolution vocabulary.
+func ReportResolutions() []string {
+	return []string{ReportResolutionDismissed, ReportResolutionKilled, ReportResolutionBanned,
+		ReportResolutionRemoved, ReportResolutionRemovedBanned}
+}
 
 // ---------------------------------------------------------------------------
 // Moderation events (portal-originated; one per moderation_events row)
@@ -244,6 +279,77 @@ type ContentFlagResolvedData struct {
 	// Resolution is one of the ContentFlagResolution* values.
 	Resolution string `json:"resolution"`
 	// Reason qualifies it: `deadline` or `policy` for an automatic kill.
+	Reason string `json:"reason,omitempty"`
+	Delivery
+}
+
+// ReportIncident is what every report event says about its incident
+// (docs/103 D11, D13): the target and the reports so far. It names the
+// TARGET only. There is deliberately no field for the reporter — not their
+// address, their nickname or their keyed hash (OD9, OD16): those live in the
+// portal, behind OIDC, and a schema test refuses a property that could carry
+// one.
+type ReportIncident struct {
+	// IncidentID identifies the incident in the portal; received, reminded
+	// and resolved carry the same number.
+	IncidentID int64 `json:"incidentId"`
+	// Categories are every category reported so far, in wire order.
+	Categories []string `json:"categories"`
+	// Count is the number of reports the incident holds; Reporters how many
+	// distinct reporters made them.
+	Count     int `json:"count"`
+	Reporters int `json:"reporters"`
+	// TargetKind is one of the ReportTarget* words.
+	TargetKind string `json:"targetKind"`
+	// BroadcastIDs are the raw IDs of the target's stream and camera.
+	// Sensitive (D9): delivered.
+	BroadcastIDs []string `json:"broadcastIds,omitempty"`
+	// RoomCode is the raw code of the room the target was in, absent for a
+	// standalone stream. Sensitive (D9): delivered.
+	RoomCode string `json:"roomCode,omitempty"`
+	// TargetNickname is the target's nickname as the room showed it, or a
+	// native Mumble user's name.
+	TargetNickname string `json:"targetNickname,omitempty"`
+	// Note is the newest non-empty note: the reporter's own words about the
+	// target, at most 280 characters.
+	Note string `json:"note,omitempty"`
+}
+
+// ReportReceivedData is `fi.ioio.gawk.report.received`: a report opened an
+// incident (R100, docs/103 D13). The webhook IS the page. A further report on
+// the open incident updates it and pages nothing.
+type ReportReceivedData struct {
+	// Actor is `system`: reports arrive from the relay scan.
+	Actor string `json:"actor"`
+	ReportIncident
+	Delivery
+}
+
+// ReportRemindedData is `fi.ioio.gawk.report.reminded`: an incident is still
+// open — nobody has acknowledged it — and its target is still live (D14).
+// Sent every -report-repage until someone acts.
+type ReportRemindedData struct {
+	// Actor is `system`: the portal re-pages on its own.
+	Actor string `json:"actor"`
+	ReportIncident
+	// FirstReportAt is when the incident's first report arrived, RFC 3339
+	// UTC.
+	FirstReportAt string `json:"firstReportAt,omitempty"`
+	// Reminder counts this incident's reminders, 1 for the first.
+	Reminder int `json:"reminder"`
+	Delivery
+}
+
+// ReportResolvedData is `fi.ioio.gawk.report.resolved`: an incident ended
+// (D12), dismissed by an operator or answered by a kill, a ban or a removal.
+type ReportResolvedData struct {
+	// Actor is the operator who resolved it.
+	Actor string `json:"actor"`
+	ReportIncident
+	// Resolution is one of the ReportResolution* values.
+	Resolution string `json:"resolution"`
+	// Reason qualifies a dismissal: `not_a_violation`, `duplicate` or
+	// `other`.
 	Reason string `json:"reason,omitempty"`
 	Delivery
 }
