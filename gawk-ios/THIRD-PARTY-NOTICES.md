@@ -171,7 +171,7 @@ script for what counts as a dependency here and why.
 | `static_assertions` | 1.1.0 | `MIT OR Apache-2.0` | Copyright (c) 2017 Nikolai Vazquez |
 | `subtle` | 2.6.1 | `BSD-3-Clause` | Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved<br>Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved |
 | `tempfile` | 3.27.0 | `MIT OR Apache-2.0` | Copyright (c) 2015 Steven Allen |
-| `thiserror` | 2.0.21 | `MIT OR Apache-2.0` | — |
+| `thiserror` | 2.0.24 | `MIT OR Apache-2.0` | — |
 | `time` | 0.3.55 | `MIT OR Apache-2.0` | Copyright (c) Jacob Pratt et al |
 | `time-core` | 0.1.9 | `MIT OR Apache-2.0` | Copyright (c) Jacob Pratt et al |
 | `tinystr` | 0.8.5 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
