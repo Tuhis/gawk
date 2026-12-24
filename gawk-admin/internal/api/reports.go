@@ -521,6 +521,27 @@ func (a *API) removalTarget(w http.ResponseWriter, r *http.Request) (store.Repor
 	return inc, addr, true
 }
 
+// confirmPerson reads the incident's participant from the room's home and
+// refuses (409 report_target_gone) unless they still carry the nickname the
+// incident recorded. A static room deleted and created again restarts at
+// home epoch 1 with participant IDs from 1, so (code, epoch, ID) alone can
+// name someone else (BUGS.md); nicknames are unique within a room, so a
+// match is the same person. A reported person who renamed is refused too:
+// the safe side, and the message says what to do.
+func (a *API) confirmPerson(w http.ResponseWriter, r *http.Request, inc store.ReportIncident, podAddr string) (relayscan.RoomParticipantAddress, bool) {
+	participant, err := a.opts.Relay.ParticipantAddress(r.Context(), podAddr, inc.RoomCode, inc.ParticipantID, inc.RoomEpoch)
+	if err != nil {
+		a.relayActionError(w, r, "read the person's address", err)
+		return relayscan.RoomParticipantAddress{}, false
+	}
+	if inc.TargetNickname != "" && participant.Nickname != inc.TargetNickname {
+		writeError(w, http.StatusConflict, CodeReportTargetGone,
+			"someone else now has this person's place in the room, or they changed their nickname; act from the room's current roster instead")
+		return relayscan.RoomParticipantAddress{}, false
+	}
+	return participant, true
+}
+
 // relayActionError maps a participant route's answer onto this route's.
 func (a *API) relayActionError(w http.ResponseWriter, r *http.Request, what string, err error) {
 	switch {
@@ -545,6 +566,9 @@ func (a *API) handleRemoveReported(w http.ResponseWriter, r *http.Request) {
 	}
 	inc, podAddr, ok := a.removalTarget(w, r)
 	if !ok {
+		return
+	}
+	if _, ok := a.confirmPerson(w, r, inc, podAddr); !ok {
 		return
 	}
 	if err := a.opts.Relay.RemoveParticipant(r.Context(), podAddr, inc.RoomCode, inc.ParticipantID, inc.RoomEpoch); err != nil {
@@ -588,9 +612,8 @@ func (a *API) handleRemoveAndBanReported(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	participant, err := a.opts.Relay.ParticipantAddress(r.Context(), podAddr, inc.RoomCode, inc.ParticipantID, inc.RoomEpoch)
-	if err != nil {
-		a.relayActionError(w, r, "read the person's address", err)
+	participant, ok := a.confirmPerson(w, r, inc, podAddr)
+	if !ok {
 		return
 	}
 	participantAddr, ok := parsePeerAddr(participant.RemoteIP)

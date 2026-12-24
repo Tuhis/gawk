@@ -506,6 +506,12 @@ anything durable they taught us into the relevant `docs/NN-*.md` gotchas).
   so only a recreated static room reaches this.
 - **Cause**: the home epoch is the generation of the room's lease, and the
   lease lives in the Room CR's status, so it starts over with the CR.
+- **Mitigated 2026-12-24** (same PR): Remove and Remove and ban now read the
+  participant first and refuse unless they carry the nickname the incident
+  recorded (`confirmPerson`, `gawk-admin/internal/api/reports.go`). Room
+  nicknames are unique, so this acts on no one else unless a new person in
+  the recreated room took the reported person's exact nickname and
+  participant ID. That residue is what the fix below closes.
 - **Where a fix starts**: a design decision for the owner. An epoch that
   survives the CR (one that encodes the CR's UID or creation time), or the
   CR's UID carried with the room in `adminapi.Room` and the report record

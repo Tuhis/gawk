@@ -43,6 +43,9 @@ type fakeRelay struct {
 	epoch   uint64
 	present bool
 	addr    string
+	// nickname is who holds the reported participant ID now; "" is the
+	// reported person ("Alice").
+	nickname string
 	// banCheck reports whether the participant's address is banned at the
 	// moment of a remove.
 	banCheck       func() bool
@@ -78,8 +81,12 @@ func (f *fakeRelay) ParticipantAddress(_ context.Context, addr, code string, id 
 	if !f.present || id != reportedPerson {
 		return relayscan.RoomParticipantAddress{}, relayscan.ErrNotFound
 	}
+	nick := f.nickname
+	if nick == "" {
+		nick = "Alice"
+	}
 	return relayscan.RoomParticipantAddress{Schema: relayscan.SchemaRoomParticipantAddress, Pod: reportPod,
-		Code: code, Epoch: epoch, ID: id, Nickname: "Alice", RemoteIP: f.addr}, nil
+		Code: code, Epoch: epoch, ID: id, Nickname: nick, RemoteIP: f.addr}, nil
 }
 
 func (f *fakeRelay) RemoveParticipant(_ context.Context, addr, code string, id int, epoch uint64) error {
@@ -526,6 +533,34 @@ func TestRemoveRefusals(t *testing.T) {
 	}
 	if code := h.errorCode("POST", person+"/remove", map[string]any{}, 409); code != api.CodeReportState {
 		t.Errorf("a resolved incident: %s", code)
+	}
+}
+
+// BUGS.md "A recreated static room reuses its home epoch": a static room
+// deleted and created again restarts at epoch 1, so the incident's (code,
+// epoch, participant) can name someone else. Room nicknames are unique, so
+// both removals check the nickname the incident recorded and refuse, acting
+// on no one, when the participant ID now belongs to another.
+func TestRemoveRefusesWhenSomeoneElseHoldsTheID(t *testing.T) {
+	clock := &testClock{t: time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)}
+	relay := &fakeRelay{boot: "boot-a", epoch: 3, present: true, addr: participantIP, nickname: "Bystander"}
+	h := newReportHarness(t, relay, reportHashKey, clock)
+	relay.push(personReport(1, clock.Now(), reporterAddr, reporterNick))
+	h.api.ReportsTick(t.Context())
+	var page wireReportsPage
+	h.decode("GET", "/api/v1/reports", nil, 200, &page)
+	person := fmt.Sprintf("/api/v1/reports/%d", page.Reports[0].ID)
+	if code := h.errorCode("POST", person+"/remove", map[string]any{}, 409); code != api.CodeReportTargetGone {
+		t.Errorf("remove: %s", code)
+	}
+	if code := h.errorCode("POST", person+"/remove-and-ban", map[string]any{"reason": "x"}, 409); code != api.CodeReportTargetGone {
+		t.Errorf("remove and ban: %s", code)
+	}
+	if slices.ContainsFunc(relay.log(), func(c string) bool { return strings.HasPrefix(c, "remove ") }) {
+		t.Fatalf("removed someone else: %v", relay.log())
+	}
+	if tables := storetest.TablesContaining(t, h.store, participantIP); len(tables) != 0 {
+		t.Fatalf("banned someone else: their address is in %v", tables)
 	}
 }
 
