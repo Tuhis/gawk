@@ -408,6 +408,16 @@ docs/42 D15's "451 so a native broadcaster can say *banned*" testable rather
 than merely intended. Both are diagnostics: without the flag loadgen behaves
 exactly as before, and pubsim's extra line only appears on a refused dial.
 
+`./reports-cluster-assert.sh gawk-e2e <admin-token>` (R100, the chart's
+`reports.enabled=true`) puts a static room's home on one pod and joins the
+reported person and the reporter through the other, retrying a join until
+the proxy's `/statusz` row counts it. It asserts that the report is in the
+home pod's queue only, at the epoch the home's `/internal/admin/rooms`
+gives the room, and that the relay's Remove route answers 404 on the proxy,
+409 to a stale epoch and 204 to the room's, closing the proxied session
+with 4021. It never bans: through the kind port mapping every client shares
+one address.
+
 ## Env knobs
 
 | Var | Default | Meaning |

@@ -4590,6 +4590,7 @@ jobs:
             --set rooms.enabled=true \
             --set rooms.cameras.enabled=true \
             --set rooms.calls.enabled=true \
+            --set reports.enabled=true \
             --set pops.enabled=true \
             --set pops.uplinkLinger=2s \
             --set-json 'extraEnv=[{"name":"SSL_CERT_FILE","value":"/tls/tls.crt"}]' \
@@ -4719,6 +4720,8 @@ jobs:
       # the portal tier below never sees them. ~25s (22s locally).
       - name: Assert the party wall with a linked PoP (R74 PP11)
         run: ./e2e/pop-wall-assert.sh gawk-e2e 90
+      - name: Assert a report from a proxying pod and its removal (R100 RB9)
+        run: ./e2e/reports-cluster-assert.sh gawk-e2e "$ADMIN_API_TOKEN" 120
       # R39 (docs/42 §11.1's kind-tier row): the PORTAL half of the tier —
       # gawk-admin installed for real (waited install, so the migrate hook and
       # /readyz gate genuinely converge), a throwaway Postgres, a TEST-ONLY
