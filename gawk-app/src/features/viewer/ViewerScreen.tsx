@@ -9,6 +9,7 @@ import { Button } from '../../ui/Button';
 import {
   FullscreenExitIcon,
   FullscreenIcon,
+  HomeIcon,
   LeaveIcon,
   MoreIcon,
   SpeakerIcon,
@@ -57,6 +58,19 @@ import { HOME } from '../../routing';
 import { ServerIndicator } from '../servers/ServerIndicator';
 import { ServerPickerPanel } from '../servers/ServerPickerPanel';
 import { enterStream } from '../pop/switch';
+import { encodeReport, parseReportAck, relayTakesReports } from '../../transport/wire';
+import { SafetySheet, type SafetySheetMode } from '../report/SafetySheet';
+import { useBlockMatcher } from '../report/useBlockMatcher';
+import { useBlockStore } from '../report/blockStore';
+import { ContactLine } from '../report/Contact';
+import {
+  BLOCKED_STREAM_TITLE,
+  BLOCK_STREAM_LABEL,
+  REPORT_STREAM_LABEL,
+  UNBLOCK_LABEL,
+  streamName,
+} from '../report/reportCopy';
+import reportStyles from '../report/report.module.css';
 
 const CONTROL_IDLE_MS = 3000;
 
@@ -185,10 +199,34 @@ const LIVE_STATE: Record<ViewerStatus, LiveState> = {
   error: 'error',
 };
 
+// R100 (docs/103 D18, OD14): a stream this browser blocked shows a card with
+// Unblock instead of playing; nothing is dialled until it is unblocked.
+export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
+  const blocks = useBlockMatcher(null);
+  const unblockStream = useBlockStore((s) => s.unblockStream);
+  if (blocks.stream(broadcastId)) {
+    return (
+      <div className={reportStyles.blockedScreen} data-testid="blocked-stream">
+        <GlassPanel className={reportStyles.blockedCard}>
+          <h1 className={reportStyles.title}>{BLOCKED_STREAM_TITLE}</h1>
+          <div className={reportStyles.actions}>
+            <Button variant="secondary" onClick={() => (window.location.hash = HOME)}>
+              <HomeIcon /> Home
+            </Button>
+            <Button onClick={() => unblockStream(blocks.server, broadcastId)}>{UNBLOCK_LABEL}</Button>
+          </div>
+          <ContactLine className={reportStyles.contact} />
+        </GlassPanel>
+      </div>
+    );
+  }
+  return <ViewerPlayer broadcastId={broadcastId} />;
+}
+
 // The cinematic viewer: the decoded stream fills the viewport (letterboxed,
 // never cropped); controls auto-hide; a stats overlay opens from a hotkey and
 // the right-click menu.
-export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
+function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   // The root is the menus' portal host: it is what goes fullscreen.
   const [rootEl, attachRoot] = usePortalHost(rootRef);
@@ -299,6 +337,8 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
     telemetrySessionId,
     presentation,
     audio,
+    relayIdentity,
+    sendReport,
   } = useViewerConnection(
     broadcastId,
     canvasRef,
@@ -308,6 +348,23 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
     deliveryMode,
     parityChoice === 'auto' ? undefined : parityChoice,
     stripeMode,
+  );
+
+  // R100: the Report or Block sheet, while open.
+  const [safetySheet, setSafetySheet] = useState<SafetySheetMode | null>(null);
+  const safetyBlocks = useBlockMatcher(null);
+  const sendStreamReport = useCallback(
+    async (category: number, note: string): Promise<boolean> => {
+      const reply = await sendReport(encodeReport({ category, note }));
+      if (reply === null) return false;
+      try {
+        parseReportAck(reply);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [sendReport],
   );
 
   const [showStats, setShowStats] = useState(false);
@@ -774,6 +831,10 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
       : []),
     { label: 'Settings…', onSelect: () => setShowSettings(true) },
     { label: 'Copy link', onSelect: copyLink },
+    // R100 (docs/103 §5.4, §5.6): Report only where this session's relay
+    // takes reports (D19); Block everywhere.
+    ...(relayTakesReports(relayIdentity) ? [{ label: REPORT_STREAM_LABEL, onSelect: () => setSafetySheet('report') }] : []),
+    { label: BLOCK_STREAM_LABEL, onSelect: () => setSafetySheet('block') },
     ...(allowCustomRelays()
       ? [{ label: 'Server…', onSelect: () => setShowServerPicker(true) }]
       : []),
@@ -1064,6 +1125,17 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
           anchorRef={narrow ? menuButtonRef : presetButtonRef}
           sheet={menuSheet}
           onClose={() => setPresetMenu(null)}
+        />
+      )}
+
+      {safetySheet && (
+        <SafetySheet
+          mode={safetySheet}
+          target={{ kind: 'stream', name: streamName(broadcastId), broadcastIds: [broadcastId] }}
+          server={safetyBlocks.server}
+          host={safetyBlocks.host}
+          {...(relayTakesReports(relayIdentity) ? { send: sendStreamReport } : {})}
+          onClose={() => setSafetySheet(null)}
         />
       )}
 

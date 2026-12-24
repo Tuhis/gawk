@@ -35,6 +35,20 @@ import { sanitizeNickname } from './roomPrefs';
 import { useSheetDrag } from '../../lib/useSheetDrag';
 import { VoicePeople, VoiceSection } from './voice/VoicePanel';
 import type { VoiceActions } from './voice/useRoomVoice';
+import type { VoiceRosterRow } from './voice/voiceRoster';
+import type { RoomAttachment } from '../../transport/wire';
+import type { MenuItem } from '../../ui/ContextMenu';
+import reportStyles from '../report/report.module.css';
+import {
+  BLOCKED_PERSON,
+  BLOCK_PERSON_LABEL,
+  BLOCK_STREAM_LABEL,
+  REPORT_PERSON_LABEL,
+  REPORT_STREAM_LABEL,
+  UNBLOCK_LABEL,
+  streamName,
+} from '../report/reportCopy';
+import type { VoiceUserRef } from './useRoomSafety';
 
 interface Props {
   // A bottom sheet on a narrow screen (mobile review F7): a grabber that
@@ -78,6 +92,37 @@ interface Props {
   // section above People, and Remove from call in a person's row menu (a
   // keeper, in a room that asks).
   ask?: PanelAsk;
+  // R100 (docs/103 §5.4, §5.6, D18): Report and Block on a person's row, a
+  // stream's row and a native Mumble user's voice row, and a blocked
+  // person's one collapsed row with Unblock.
+  safety?: PanelSafety;
+}
+
+export interface PanelSafety {
+  // D19: Report is offered at all.
+  reports: boolean;
+  personBlocked: (participantId: number) => boolean;
+  streamBlocked: (broadcastId: string) => boolean;
+  voiceBlocked: (v: { session: number; participantId: number }) => boolean;
+  onReportPerson: (p: RoomParticipant) => void;
+  onBlockPerson: (p: RoomParticipant) => void;
+  onUnblock: (who: { participantId?: number; voiceSession?: number }) => void;
+  onReportStream: (a: RoomAttachment) => void;
+  onBlockStream: (a: RoomAttachment) => void;
+  onReportVoiceUser: (u: VoiceUserRef) => void;
+  onBlockVoiceUser: (u: VoiceUserRef) => void;
+}
+
+// D18: one collapsed row instead of a blocked person, without their name.
+export function BlockedPersonRow({ onUnblock }: { onUnblock: () => void }) {
+  return (
+    <li className={reportStyles.blockedRow} data-testid="blocked-person-row">
+      <span>{BLOCKED_PERSON}</span>
+      <button type="button" className={reportStyles.unblock} onClick={onUnblock}>
+        {UNBLOCK_LABEL}
+      </button>
+    </li>
+  );
 }
 
 export interface PanelAsk {
@@ -124,6 +169,7 @@ export function RoomPanel({
   call = false,
   sheet = false,
   ask,
+  safety,
 }: Props) {
   const sheetDrag = useSheetDrag(onClose);
   const creator = isRoomCreator(snapshot);
@@ -137,6 +183,11 @@ export function RoomPanel({
   // by participant ID.
   const canRemove = ask !== undefined && ask.keeper && ask.on;
   const [rowMenu, setRowMenu] = useState<{ id: number; x: number; y: number } | null>(null);
+  // R100: a stream row's menu (by broadcast ID) and a native Mumble user's
+  // voice row menu (by session).
+  const [streamMenu, setStreamMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [voiceMenu, setVoiceMenu] = useState<{ row: VoiceRosterRow; x: number; y: number } | null>(null);
+  if (streamMenu && !snapshot.attachments.some((a) => a.broadcastId === streamMenu.id)) setStreamMenu(null);
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
   // A person who leaves (a reload rejoins under a new ID) closes their row
   // menu: left open, its Remove would name someone no longer here.
@@ -149,8 +200,9 @@ export function RoomPanel({
       {kindLabel(p.kind, p.flags)}
     </span>
     );
+  const hasPersonMenu = canRemove || safety !== undefined;
   const ownActions = (p: RoomParticipant) =>
-    canRemove && p.id !== snapshot.yourId ? (
+    hasPersonMenu && p.id !== snapshot.yourId ? (
       <span className={styles.rowActions}>
         <IconButton
           label={personMenuLabel(p.nickname)}
@@ -176,7 +228,10 @@ export function RoomPanel({
         </IconButton>
       </span>
     ) : null;
-  const personRow = (p: RoomParticipant) => (
+  const personRow = (p: RoomParticipant) =>
+    safety && p.id !== snapshot.yourId && safety.personBlocked(p.id) ? (
+      <BlockedPersonRow key={p.id} onUnblock={() => safety.onUnblock({ participantId: p.id })} />
+    ) : (
     <li key={p.id} className={styles.row} data-testid="person-row" data-voice={voice ? 'off' : undefined}>
       {/* In a room with voice, someone not in voice gets a colourless
           avatar (a person in voice gets the voice row, VoicePeople), so the
@@ -201,7 +256,38 @@ export function RoomPanel({
       </span>
       {ownActions(p)}
     </li>
-  );
+    );
+
+  // A person's row menu (R97's Remove, R100's Report and Block).
+  const personMenuItems = (id: number): MenuItem[] => {
+    const p = snapshot.participants.find((x) => x.id === id);
+    if (!p) return [];
+    return [
+      ...(safety?.reports ? [{ label: REPORT_PERSON_LABEL, onSelect: () => safety.onReportPerson(p) }] : []),
+      ...(safety ? [{ label: BLOCK_PERSON_LABEL, onSelect: () => safety.onBlockPerson(p) }] : []),
+      ...(canRemove ? [{ label: REMOVE_LABEL, note: REMOVE_LINE, onSelect: () => setConfirmRemove(id) }] : []),
+    ];
+  };
+  // A native Mumble user's voice row: Report (by name) and Block.
+  const voiceUserActions = (row: VoiceRosterRow) =>
+    safety && row.mumble && !row.you ? (
+      <span className={styles.rowActions}>
+        <IconButton
+          label={personMenuLabel(row.label)}
+          aria-haspopup="menu"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setVoiceMenu({ row, x: r.right, y: r.bottom + 4 });
+          }}
+        >
+          <MoreIcon />
+        </IconButton>
+      </span>
+    ) : null;
+  const blockedVoiceUser = (row: VoiceRosterRow) =>
+    safety && row.participantId === null && !row.you && safety.voiceBlocked({ session: row.session, participantId: 0 }) ? (
+      <BlockedPersonRow key={`v${row.session}`} onUnblock={() => safety.onUnblock({ voiceSession: row.session })} />
+    ) : null;
 
   return (
     <GlassPanel
@@ -267,7 +353,7 @@ export function RoomPanel({
                 <span className={a.live ? styles.liveDot : styles.awayDot} aria-hidden="true" />
                 <span className={styles.rowMain}>
                   <span className={styles.rowLabel}>
-                    {i + 1}. {a.label || a.broadcastId}
+                    {i + 1}. {safety?.streamBlocked(a.broadcastId) ? streamName(a.broadcastId) : a.label || a.broadcastId}
                     {a.broadcastId === ownBroadcastId && <> <YouChip /></>}
                   </span>
                   <span className={styles.rowSub}>
@@ -290,6 +376,18 @@ export function RoomPanel({
                       <CloseIcon />
                     </IconButton>
                   )}
+                  {safety && a.broadcastId !== ownBroadcastId && (
+                    <IconButton
+                      label={`More for stream ${a.label || a.broadcastId}`}
+                      aria-haspopup="menu"
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setStreamMenu({ id: a.broadcastId, x: r.right, y: r.bottom + 4 });
+                      }}
+                    >
+                      <MoreIcon />
+                    </IconButton>
+                  )}
                 </span>
               </li>
             ))}
@@ -310,6 +408,9 @@ export function RoomPanel({
             renderPerson={personRow}
             sub={kindLine}
             trailing={ownActions}
+            personBlocked={safety ? (p) => p.id !== snapshot.yourId && safety.personBlocked(p.id) : undefined}
+            outsideTrailing={voiceUserActions}
+            outsideBlocked={blockedVoiceUser}
           />
         ) : (
           <ul className={styles.list}>{snapshot.participants.map(personRow)}</ul>
@@ -336,20 +437,50 @@ export function RoomPanel({
             </div>
           </div>
         )}
-        {canRemove && rowMenu && (
+        {hasPersonMenu && rowMenu && (
           <ContextMenu
-            items={[
-              {
-                label: REMOVE_LABEL,
-                note: REMOVE_LINE,
-                onSelect: () => setConfirmRemove(rowMenu.id),
-              },
-            ]}
+            items={personMenuItems(rowMenu.id)}
             x={rowMenu.x}
             y={rowMenu.y}
             onClose={() => setRowMenu(null)}
           />
         )}
+        {safety && voiceMenu && (
+          <ContextMenu
+            items={[
+              ...(safety.reports
+                ? [
+                    {
+                      label: REPORT_PERSON_LABEL,
+                      onSelect: () => safety.onReportVoiceUser({ session: voiceMenu.row.session, name: voiceMenu.row.mumbleName }),
+                    },
+                  ]
+                : []),
+              {
+                label: BLOCK_PERSON_LABEL,
+                onSelect: () => safety.onBlockVoiceUser({ session: voiceMenu.row.session, name: voiceMenu.row.mumbleName }),
+              },
+            ]}
+            x={voiceMenu.x}
+            y={voiceMenu.y}
+            onClose={() => setVoiceMenu(null)}
+          />
+        )}
+        {safety && streamMenu && (() => {
+          const a = snapshot.attachments.find((x) => x.broadcastId === streamMenu.id);
+          if (!a) return null;
+          return (
+            <ContextMenu
+              items={[
+                ...(safety.reports ? [{ label: REPORT_STREAM_LABEL, onSelect: () => safety.onReportStream(a) }] : []),
+                { label: BLOCK_STREAM_LABEL, onSelect: () => safety.onBlockStream(a) },
+              ]}
+              x={streamMenu.x}
+              y={streamMenu.y}
+              onClose={() => setStreamMenu(null)}
+            />
+          );
+        })()}
         {editing && (
           <form
             className={styles.nickForm}

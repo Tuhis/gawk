@@ -10,6 +10,8 @@ import { isEditable } from '../../../lib/useHotkey';
 import { webTransportInit } from '../../../transport/connection';
 import { selectCertHashList, useTransportStore } from '../../../state/transportStore';
 import { roomHasVoice, useRoomStore } from '../../../state/roomStore';
+import { useBlockStore } from '../../report/blockStore';
+import { blockMatcherNow } from '../../report/useBlockMatcher';
 import type { RoomAudioMixer } from '../roomAudio';
 import type { RoomCommands, RoomVoiceEvents } from '../useRoomSession';
 import { VoiceController, type RoomVoiceReadiness, type VoiceMeter } from './voiceController';
@@ -89,6 +91,16 @@ function speakerName(session: number): string | null {
   return useRoomStore.getState().voiceRoster?.find((e) => e.session === session)?.name ?? null;
 }
 
+// R100 (docs/103 D18): a voice roster entry matching a blocked participant
+// or voice session is muted at playout on this device. Its audio still
+// arrives from the bridge; only the gain is zero.
+export function speakerBlocked(session: number): boolean {
+  const { voiceRoster, snapshot } = useRoomStore.getState();
+  const entry = voiceRoster?.find((e) => e.session === session);
+  if (!entry || !snapshot) return false;
+  return blockMatcherNow(snapshot.code).voice(entry);
+}
+
 export function useRoomVoice({
   mixerRef,
   commandsRef,
@@ -125,6 +137,7 @@ export function useRoomVoice({
         createPlayback: (cb) => {
           const output = () => mixerRef.current?.voiceOutput() ?? null;
           const volumeFor = (session: number) => {
+            if (speakerBlocked(session)) return 0;
             const name = speakerName(session);
             if (name === null) return 1;
             return mutedRef.current.has(name) ? 0 : loadSpeakerVolume(name);
@@ -149,7 +162,27 @@ export function useRoomVoice({
       },
     );
     ctrlRef.current = ctrl;
+    // R100: a block (or an unblock, or a roster that now names a blocked
+    // person) changes the gain of the speakers it covers, now.
+    let blockedNow = new Set<number>();
+    const applyBlocks = () => {
+      const next = new Set<number>();
+      for (const e of useRoomStore.getState().voiceRoster ?? []) if (speakerBlocked(e.session)) next.add(e.session);
+      for (const session of next) if (!blockedNow.has(session)) ctrl.setSpeakerVolume(session, 0);
+      for (const session of blockedNow) {
+        if (next.has(session)) continue;
+        const name = speakerName(session);
+        if (name !== null) ctrl.setSpeakerVolume(session, mutedRef.current.has(name) ? 0 : loadSpeakerVolume(name));
+      }
+      blockedNow = next;
+    };
+    const offBlocks = useBlockStore.subscribe(applyBlocks);
+    const offRoster = useRoomStore.subscribe((st, prev) => {
+      if (st.voiceRoster !== prev.voiceRoster) applyBlocks();
+    });
     return () => {
+      offBlocks();
+      offRoster();
       if (ctrlRef.current === ctrl) ctrlRef.current = null;
       ctrl.dispose();
       useVoiceStore.getState().reset();
@@ -225,7 +258,7 @@ export function useRoomVoice({
         if (muted) mutedRef.current.add(name);
         else mutedRef.current.delete(name);
         saveSpeakerVolume(name, volume);
-        ctrlRef.current?.setSpeakerVolume(session, muted ? 0 : volume);
+        ctrlRef.current?.setSpeakerVolume(session, muted || speakerBlocked(session) ? 0 : volume);
       },
       isSpeakerMuted: (name) => mutedRef.current.has(name),
       setNoiseMode: (mode) => {

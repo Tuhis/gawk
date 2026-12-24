@@ -58,6 +58,8 @@ export type Route =
   // decides. Broadcast-alphabet codes only: static room slugs are link-only.
   | ({ view: 'join'; code: string } & RouteQuery)
   | { view: 'terms' }
+  // R100 (docs/103 §5.6): the people and streams this browser blocked.
+  | { view: 'blocked' }
   | { view: 'debug-index' }
   | { view: 'debug-broadcast' }
   | { view: 'debug-view' }
@@ -257,6 +259,7 @@ export function parseRoute(hash: string): Route {
   if (path === 'broadcast/obs') return { view: 'broadcaster-obs', forRoom: parseForParam(query), ...parseQuery(query) };
   if (path === 'broadcast/obs/room') return { view: 'obs-room', ...parseQuery(query) };
   if (path === 'terms') return { view: 'terms' };
+  if (path === 'blocked') return { view: 'blocked' };
 
   if (path === 'view' || path.startsWith('view/')) {
     const id = path.slice('view/'.length).toUpperCase();

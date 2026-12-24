@@ -11,6 +11,8 @@ import { useCallback, useMemo, useState } from 'react';
 import { useRoomStore } from '../../../state/roomStore';
 import type { RoomState } from '../../../transport/wire';
 import { useVoiceStore } from '../voice/voiceStore';
+import { useBlockMatcher } from '../../report/useBlockMatcher';
+import { BLOCKED_PERSON } from '../../report/reportCopy';
 import {
   loadFaceSpots,
   loadFacesDocked,
@@ -83,6 +85,15 @@ export interface CallStage {
   setSpot: (kind: SpotKind, person: StagePerson, spot: Spot | null) => void;
 }
 
+// R100 (docs/103 D18): the stage's people with every blocked one's name
+// replaced, on the face and on its voice row.
+export function maskBlocked(people: StagePerson[], blocked: (p: StagePerson) => boolean): StagePerson[] {
+  if (!people.some(blocked)) return people;
+  return people.map((p) =>
+    blocked(p) ? { ...p, name: BLOCKED_PERSON, voice: p.voice ? { ...p.voice, label: BLOCKED_PERSON } : null } : p,
+  );
+}
+
 export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownIds, focusedId, mode }: Options): CallStage {
   const voiceRoster = useRoomStore((s) => s.voiceRoster);
   const voiceListening = useRoomStore((s) => s.voiceListening);
@@ -93,21 +104,30 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
   const speaking = useVoiceStore((s) => s.speaking);
   const talking = useVoiceStore((s) => s.talking);
 
+  // R100 (docs/103 D18): a blocked person's face shows no nickname.
+  const blocks = useBlockMatcher(roomKey === '' ? null : roomKey);
   const people = useMemo(
     () =>
       capable && snapshot
-        ? stagePeople({
-            participants: snapshot.participants,
-            yourId: snapshot.yourId,
-            voice: voiceRoster,
-            listening: voiceListening,
-            ownSession,
-            cameras: cameraRoster,
-            owners,
-            attachmentIds,
-          })
+        ? maskBlocked(
+            stagePeople({
+              participants: snapshot.participants,
+              yourId: snapshot.yourId,
+              voice: voiceRoster,
+              listening: voiceListening,
+              ownSession,
+              cameras: cameraRoster,
+              owners,
+              attachmentIds,
+            }),
+            (person) =>
+              !person.you &&
+              (person.participantId !== null
+                ? blocks.person(person.participantId)
+                : person.voice !== null && blocks.voice({ session: person.voice.session, participantId: 0 })),
+          )
         : NOBODY,
-    [capable, snapshot, voiceRoster, voiceListening, ownSession, cameraRoster, owners, attachmentIds],
+    [capable, snapshot, voiceRoster, voiceListening, ownSession, cameraRoster, owners, attachmentIds, blocks],
   );
 
   const [docked, setDocked] = useState(loadFacesDocked);

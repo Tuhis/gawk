@@ -765,8 +765,10 @@ describe('ViewerScreen menu button (touch reachability)', () => {
       expect(screen.queryByText(pattern)).toBeNull();
     }
     // Stats, Fullscreen, Playback settings…, Copy link, Terms of use, Leave —
-    // plus Mute on a stream that carries audio.
-    expect(rows.length).toBeLessThanOrEqual(7);
+    // plus Mute on a stream that carries audio, and R100's Block stream…
+    // (Report stream… only on a relay that takes reports; this one sent no
+    // identity).
+    expect(rows.length).toBeLessThanOrEqual(8);
     devEnv.value = true;
   });
 
