@@ -1,7 +1,8 @@
 # R100 — Report, block and contact in the apps
 
 **Status**: designed 2026-12-23, with the owner deciding each open question
-in an interview (§2, OD1–OD28). Not started. Chunks **RB0–RB10** (`RB` =
+in an interview (§2, OD1–OD28). **RB0–RB9 implemented 2026-12-24** (§10);
+RB10, the owner's pass and App Review, is open. Chunks **RB0–RB10** (`RB` =
 Report and Block).
 
 **Scope**: viewers on iOS, Android and the web app; the relay (one public
