@@ -23,7 +23,7 @@ func buildCoordinator(env *Env, cfg config.Config, hooks coordinatorHooks, log *
 }
 
 // coordinatorHooks are the coordinator's informer dispatches into the
-// transport, all late-bound through the server.
+// transport, which is built first.
 type coordinatorHooks struct {
 	// OnLeaseDeleted is the cluster-wide "broadcast ended" dispatch (edge
 	// stop + local hub expiry).

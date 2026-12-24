@@ -72,8 +72,9 @@ func startSinglePodHome(t *testing.T, mod func(*config.Config), names ...string)
 		t.Fatal(err)
 	}
 
+	udpConn := listenUDP(t)
 	cfg := config.Config{
-		Addr: fmt.Sprintf("127.0.0.1:%d", freeUDPPort(t)), MaxSubscribers: 4, MaxIdleTimeout: 30 * time.Second,
+		Addr: udpConn.LocalAddr().String(), MaxSubscribers: 4, MaxIdleTimeout: 30 * time.Second,
 		KeepAlivePeriod: 10 * time.Second, BroadcastGrace: time.Minute, Pops: true, PopsFile: path,
 		UplinkCarriers: true, PopUplinkLinger: time.Second, PopDemandTimeout: time.Second,
 	}
@@ -93,13 +94,14 @@ func startSinglePodHome(t *testing.T, mod func(*config.Config), names ...string)
 		Log:       log, LeaseRenew: 100 * time.Millisecond, ByeGrace: 200 * time.Millisecond})
 	srv.SetPopHome(m)
 	done := make(chan struct{})
-	go func() { _ = srv.Run(ctx); close(done) }()
+	go func() { _ = srv.Serve(ctx, udpConn); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 
 	h := &singlePodHome{addr: cfg.Addr, srv: srv, m: m, prom: prom, pops: map[string]*filePoP{},
 		clientTLS: &tls.Config{RootCAs: certPool(cert), ServerName: "localhost", NextProtos: []string{http3.NextProtoH3}}}
 	for _, name := range names {
-		pcfg := config.Config{Addr: fmt.Sprintf("127.0.0.1:%d", freeUDPPort(t)), MaxSubscribers: 4,
+		popConn := listenUDP(t)
+		pcfg := config.Config{Addr: popConn.LocalAddr().String(), MaxSubscribers: 4,
 			MaxIdleTimeout: 30 * time.Second, KeepAlivePeriod: 10 * time.Second, BroadcastGrace: time.Minute}
 		pr := hub.NewRegistry(log, hub.Options{MaxSubscribers: 4, BroadcastGrace: time.Minute})
 		psrv := transport.New(pcfg, pr, getCert, log, metrics.NewServerMetrics(prometheus.NewRegistry()))
@@ -109,7 +111,7 @@ func startSinglePodHome(t *testing.T, mod func(*config.Config), names ...string)
 			RetryMin: 50 * time.Millisecond, RetryMax: 200 * time.Millisecond, TerminalRetry: 200 * time.Millisecond,
 		})
 		pdone, cdone := make(chan struct{}), make(chan struct{})
-		go func() { _ = psrv.Run(ctx); close(pdone) }()
+		go func() { _ = psrv.Serve(ctx, popConn); close(pdone) }()
 		go func() { _ = c.Run(ctx); close(cdone) }()
 		t.Cleanup(func() { cancel(); <-pdone; <-cdone })
 		if err := c.Pair(ctx, popclient.CredentialPrefix+cfg.Addr+"/"+creds[name]); err != nil {

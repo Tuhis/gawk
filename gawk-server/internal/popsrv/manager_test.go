@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -62,9 +61,9 @@ func TestPopsFileCredentialsLinkWithoutPairing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := freeUDPPort(t)
+	udpConn := listenUDP(t)
 	cfg := config.Config{
-		Addr: fmt.Sprintf("127.0.0.1:%d", port), MaxSubscribers: 4, MaxIdleTimeout: 30 * time.Second,
+		Addr: udpConn.LocalAddr().String(), MaxSubscribers: 4, MaxIdleTimeout: 30 * time.Second,
 		KeepAlivePeriod: 10 * time.Second, BroadcastGrace: time.Minute, Pops: true, PopsFile: path,
 	}
 	r := hub.NewRegistry(log, hub.Options{MaxSubscribers: 4, BroadcastGrace: time.Minute})
@@ -78,7 +77,7 @@ func TestPopsFileCredentialsLinkWithoutPairing(t *testing.T) {
 		HomeOrigin: "https://gawk.example", Log: log, LeaseRenew: 100 * time.Millisecond, ByeGrace: 200 * time.Millisecond})
 	srv.SetPopHome(m)
 	done := make(chan struct{})
-	go func() { _ = srv.Run(ctx); close(done) }()
+	go func() { _ = srv.Serve(ctx, udpConn); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 
 	pool := certPool(cert)
@@ -91,7 +90,7 @@ func TestPopsFileCredentialsLinkWithoutPairing(t *testing.T) {
 	go func() { _ = c.Run(cctx); close(cdone) }()
 	t.Cleanup(func() { ccancel(); <-cdone })
 
-	endpoint := fmt.Sprintf("127.0.0.1:%d", port)
+	endpoint := udpConn.LocalAddr().String()
 	if err := c.Pair(ctx, popclient.CredentialPrefix+endpoint+"/"+cred); err != nil {
 		t.Fatal(err)
 	}

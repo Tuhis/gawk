@@ -283,7 +283,8 @@ func StartHomeAndPop(t testing.TB, n int, opts ...HarnessOption) (*HomeFleet, *P
 
 func (f *HomeFleet) startPod(t testing.TB, parent context.Context, name string, log *slog.Logger, ho harnessOpts) *HomePod {
 	t.Helper()
-	port := FreeUDPPort(t)
+	udpConn := ListenUDP(t)
+	port := udpConn.LocalAddr().(*net.UDPAddr).Port
 	cfg := config.Config{
 		Addr:               fmt.Sprintf("127.0.0.1:%d", port),
 		MaxSubscribers:     8,
@@ -398,7 +399,7 @@ func (f *HomeFleet) startPod(t testing.TB, parent context.Context, name string, 
 	m := popsrv.New(ctx, mo)
 	srv.SetPopHome(m)
 	done := make(chan struct{})
-	go func() { _ = srv.Run(ctx); close(done) }()
+	go func() { _ = srv.Serve(ctx, udpConn); close(done) }()
 	pod := &HomePod{Name: name, Port: port, Registry: r, Coord: coord, Server: srv, Manager: m, Source: src, Metrics: sm,
 		Bans: bans, Reservations: mo.Reservations, cancel: cancel, done: done}
 	t.Cleanup(func() {
@@ -411,7 +412,8 @@ func (f *HomeFleet) startPod(t testing.TB, parent context.Context, name string, 
 
 func (f *HomeFleet) startPoP(t testing.TB, parent context.Context, log *slog.Logger, ho harnessOpts) *PoP {
 	t.Helper()
-	port := FreeUDPPort(t)
+	udpConn := ListenUDP(t)
+	port := udpConn.LocalAddr().(*net.UDPAddr).Port
 	cfg := config.Config{
 		Addr:            fmt.Sprintf("127.0.0.1:%d", port),
 		MaxSubscribers:  8,
@@ -476,7 +478,7 @@ func (f *HomeFleet) startPoP(t testing.TB, parent context.Context, log *slog.Log
 	c := popclient.New(po)
 	done := make(chan struct{})
 	clientDone := make(chan struct{})
-	go func() { _ = srv.Run(ctx); <-clientDone; close(done) }()
+	go func() { _ = srv.Serve(ctx, udpConn); <-clientDone; close(done) }()
 	go func() { _ = c.Run(ctx); close(clientDone) }()
 	p := &PoP{Port: port, Registry: r, Server: srv, Client: c, Rooms: rooms, Bans: bans, StateDir: stateDir, cancel: cancel, done: done,
 		Dialed: func() []string {
@@ -669,6 +671,21 @@ func installPopCAS(client *dynamicfake.FakeDynamicClient) {
 		}
 		return false, nil, nil
 	})
+	// A patch is a write like any other: without the bump a status write
+	// that read the Pop just before it passes the check above and puts the
+	// old copy back, and the patch is lost.
+	client.PrependReactor("patch", "pops", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		cur, err := client.Tracker().Get(pops.GroupVersionResource, action.GetNamespace(), action.(k8stesting.PatchAction).GetName())
+		if err != nil {
+			return false, nil, nil // the tracker answers it
+		}
+		obj := cur.(*unstructured.Unstructured).DeepCopy()
+		n, _ := strconv.Atoi(obj.GetResourceVersion())
+		obj.SetResourceVersion(strconv.Itoa(n + 1))
+		return false, nil, client.Tracker().Update(pops.GroupVersionResource, obj, action.GetNamespace())
+	})
 }
 
 // installLeaseCAS gives the fake tracker resourceVersion semantics for
@@ -708,15 +725,17 @@ func WaitFor(t testing.TB, what string, cond func() bool) {
 	}
 }
 
-// FreeUDPPort is a UDP port that was free a moment ago.
-func FreeUDPPort(t testing.TB) int {
+// ListenUDP binds a loopback socket for a relay to serve on
+// (transport.Server.Serve). A port picked, released and bound again can be
+// taken by another process in between.
+func ListenUDP(t testing.TB) *net.UDPConn {
 	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pc.Close()
-	return pc.LocalAddr().(*net.UDPAddr).Port
+	t.Cleanup(func() { conn.Close() })
+	return conn
 }
 
 // Log logs to the test with -v, and drops what straggling

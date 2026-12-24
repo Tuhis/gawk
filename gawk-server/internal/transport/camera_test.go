@@ -63,12 +63,8 @@ func startCamRelay(t *testing.T, ctx context.Context, cfgMutate func(*config.Con
 	if err != nil {
 		t.Fatalf("GenerateDevCert: %v", err)
 	}
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := pc.LocalAddr().(*net.UDPAddr).Port
-	pc.Close()
+	udpConn := listenLoopback(t)
+	port := udpConn.LocalAddr().(*net.UDPAddr).Port
 	cfg.Addr = fmt.Sprintf("127.0.0.1:%d", port)
 	// The hub's lifecycle hooks reach the room registry, as serve's
 	// hubHooks do: a camera's 4014 and its publisher's drop are told to
@@ -91,7 +87,7 @@ func startCamRelay(t *testing.T, ctx context.Context, cfgMutate func(*config.Con
 	}
 	reg = roomsrv.NewRegistry(opts)
 	srv.SetRooms(reg)
-	go func() { _ = srv.Run(ctx) }()
+	go func() { _ = srv.Serve(ctx, udpConn) }()
 	pool := x509.NewCertPool()
 	pool.AddCert(cert.Leaf)
 	tlsCfg := &tls.Config{RootCAs: pool, ServerName: "localhost", NextProtos: []string{"h3"}}

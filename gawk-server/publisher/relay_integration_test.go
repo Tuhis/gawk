@@ -672,10 +672,14 @@ func TestSubscriberReceivesAUsableStream(t *testing.T) {
 //
 // The same reasoning as the video test above, one lane over: the relay's own
 // accounting says only that datagrams arrived, and every interop risk in a
-// second audio producer lives at the viewer's end — whether the config leads
-// the frames (a frame that arrives first is thrown away, because there is
-// nothing to configure the decoder with), whether the sequence space is its
-// own, and whether the packets are single, unchunked Opus.
+// second audio producer lives at the viewer's end — whether a config reaches
+// it to configure the decoder with, whether the sequence space is its own,
+// and whether the packets are single, unchunked Opus.
+//
+// Datagrams may be lost or arrive out of order, on a loaded loopback too, so
+// this holds the lane only to what survives that. The order and the numbers
+// the publisher sends are send_audio_test.go's
+// (TestAudioConfigLeadsTheFirstPacket, TestAudioSeqIsItsOwnSpace).
 //
 // It publishes through the real relay with pubsim's audio source, which is the
 // same lane gawk-pubsim -audio drives in CI.
@@ -722,14 +726,20 @@ func TestSubscriberReceivesAudio(t *testing.T) {
 	}
 	defer viewer.CloseWithError(0, "")
 
+	// Five packets in a row, whatever order they came in: the sequence space
+	// is audio's own, with no gap the publisher put there. The run starts
+	// anywhere, since the packets sent before this viewer attached never
+	// reach it, and a lost packet only starts it later.
+	const wantRun = 5
 	var (
 		sawConfig bool
-		seqs      []uint32
+		run       uint32
+		seqs      = map[uint32]bool{}
 	)
-	for len(seqs) < 5 {
+	for run < wantRun {
 		dgram, err := viewer.ReceiveDatagram(ctx)
 		if err != nil {
-			t.Fatalf("datagram read after %d audio frames (config seen: %v): %v", len(seqs), sawConfig, err)
+			t.Fatalf("datagram read after %d audio frames, no %d in a row (config seen: %v): %v", len(seqs), wantRun, sawConfig, err)
 		}
 		_, typ, err := wire.PeekType(dgram)
 		if err != nil {
@@ -747,7 +757,7 @@ func TestSubscriberReceivesAudio(t *testing.T) {
 			sawConfig = true
 		case wire.TypeAudioFrame:
 			if !sawConfig {
-				t.Fatal("an audio frame arrived before any config: the viewer would have nothing to configure its decoder with")
+				continue // nothing to configure a decoder with yet: a viewer drops it
 			}
 			h, payload, err := wire.ParseAudioFrame(dgram)
 			if err != nil {
@@ -761,24 +771,17 @@ func TestSubscriberReceivesAudio(t *testing.T) {
 			if payload[0]>>3 != 31 || payload[0]&0x04 == 0 {
 				t.Errorf("payload does not begin with a stereo fullband TOC: %#02x", payload[0])
 			}
-			seqs = append(seqs, h.Seq)
-		}
-	}
-
-	// Audio's own sequence space, monotonic and gapless on a loopback link —
-	// anchored on the FIRST seq observed, never on 0.
-	//
-	// Audio frames are unreliable datagrams with no per-frame join prime (the
-	// hub caches the audio *config*, not the packets), so anything the
-	// publisher emitted before this subscriber attached was never fanned out
-	// to it. Demanding seqs[0] == 0 asserts that the viewer won a startup race
-	// the relay never promised; it lost that race on a loaded CI runner
-	// (2026-07-28, seqs 1..5) and turned an unrelated PR red. Contiguity of
-	// what the viewer *does* receive is the real claim, and it still fails on
-	// a genuine drop.
-	for i, seq := range seqs {
-		if want := seqs[0] + uint32(i); seq != want {
-			t.Errorf("audio seq[%d] = %d, want %d (gap in a loopback stream)", i, seq, want)
+			if seqs[h.Seq] {
+				t.Errorf("audio seq %d arrived twice", h.Seq)
+			}
+			seqs[h.Seq] = true
+			first := h.Seq
+			for first > 0 && seqs[first-1] {
+				first--
+			}
+			for run = 0; seqs[first+run]; {
+				run++
+			}
 		}
 	}
 
