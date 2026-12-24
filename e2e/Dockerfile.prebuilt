@@ -49,6 +49,10 @@ FROM gcr.io/distroless/static-debian12:nonroot AS pubsim
 COPY gawk-pubsim /gawk-pubsim
 ENTRYPOINT ["/gawk-pubsim"]
 
+FROM gcr.io/distroless/static-debian12:nonroot AS roomsim
+COPY gawk-roomsim /gawk-roomsim
+ENTRYPOINT ["/gawk-roomsim"]
+
 FROM gcr.io/distroless/static-debian13:nonroot AS whip-gateway
 COPY gawk-whip-gateway /gawk-whip-gateway
 EXPOSE 8080/tcp 8081/tcp 9090/tcp 8189/udp 8189/tcp
