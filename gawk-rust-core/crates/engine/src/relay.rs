@@ -146,6 +146,13 @@ pub trait RelaySession: Send + Sync + 'static {
     fn open_uplink_carrier(&self) -> BoxFuture<'_, Result<Box<dyn CarrierStream>, String>> {
         Box::pin(async { Err("this transport has no uplink carriers".to_owned()) })
     }
+    /// R100 (docs/103 D4): one request and its answer on a client-opened
+    /// bidirectional stream: writes `msg`, finishes the send side, and reads
+    /// the answer to its end, erroring past `limit` bytes. The caller bounds
+    /// the time. A transport without bidirectional streams errors.
+    fn request_bidi(&self, _msg: Vec<u8>, _limit: usize) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        Box::pin(async { Err("this transport has no bidirectional streams".to_owned()) })
+    }
 }
 
 /// Dials a reclaim of the running broadcast (`/publish/{id}?resume=…`): the

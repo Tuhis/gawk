@@ -819,6 +819,21 @@ impl RelaySession for WtSession {
             Ok(Box::new(WtCarrier { stream }) as Box<dyn CarrierStream>)
         })
     }
+
+    fn request_bidi(&self, msg: Vec<u8>, limit: usize) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        Box::pin(async move {
+            let (mut send, recv) = self
+                .conn
+                .open_bi()
+                .await
+                .map_err(|e| e.to_string())?
+                .await
+                .map_err(|e| e.to_string())?;
+            send.write_all(&msg).await.map_err(|e| e.to_string())?;
+            send.finish().await.map_err(|e| e.to_string())?;
+            WtServerStream { stream: recv }.read_to_end(limit).await
+        })
+    }
 }
 
 /// An uplink carrier on a wtransport uni stream (docs/75 D1).

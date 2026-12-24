@@ -21,6 +21,11 @@ gawk-wire.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 thiserror = "2"
 uniffi.workspace = true
+# R100 (docs/103 D17): the block store's file. Already in every app's graph
+# through the engine.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+url = "2"
 
 # Android (docs/99 D15, D16): the viewer's MediaCodec and AAudio outputs.
 [target.'cfg(target_os = "android")'.dependencies]
@@ -33,5 +38,6 @@ default = ["vpx"]
 vpx = ["gawk-viewer/vpx"]
 
 [dev-dependencies]
-# Paused time for the broadcaster's run-loop tests (`broadcast`).
-tokio = { version = "1", features = ["rt", "sync", "time", "macros", "test-util"] }
+# Paused time for the broadcaster's run-loop tests (`broadcast`); the
+# multi-threaded runtime for R100's real-relay test (`tests/relay_report`).
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "test-util"] }

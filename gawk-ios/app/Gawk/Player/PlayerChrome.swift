@@ -215,6 +215,8 @@ struct PlayerCard: View {
     let card: WatchStatusText.Card
     var close: () -> Void
     var retry: () -> Void
+    /// R100: the blocked-stream card's Unblock takes Try again's place.
+    var retryTitle = "Try again"
 
     var body: some View {
         VStack(spacing: 14) {
@@ -225,18 +227,20 @@ struct PlayerCard: View {
             Text(card.title)
                 .font(.title3.bold())
                 .foregroundStyle(Theme.text)
-            Text(card.body)
-                .font(.subheadline)
-                .foregroundStyle(Theme.muted)
-                .multilineTextAlignment(.center)
+            if !card.body.isEmpty {
+                Text(card.body)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.muted)
+                    .multilineTextAlignment(.center)
+            }
             HStack(spacing: 12) {
                 Button("Close", action: close)
                     .buttonStyle(.gawkGlass)
                     .accessibilityIdentifier("player.cardClose")
                 if card.canRetry {
-                    Button("Try again", action: retry)
+                    Button(retryTitle, action: retry)
                         .buttonStyle(.gawkPrimary)
-                        .accessibilityIdentifier("player.retry")
+                        .accessibilityIdentifier(retryTitle == "Try again" ? "player.retry" : "player.unblock")
                 }
             }
             .padding(.top, 4)

@@ -45,6 +45,7 @@ import fi.ioio.gawk.broadcast.BroadcastUi
 import fi.ioio.gawk.broadcast.Encoders
 import fi.ioio.gawk.broadcast.Phase
 import fi.ioio.gawk.data.AppSettings
+import fi.ioio.gawk.data.Safety
 import uniffi.gawk_android_core.encoderRefusal
 import uniffi.gawk_client.Quality
 import uniffi.gawk_client.RoomGrant
@@ -144,7 +145,8 @@ private fun Ready(settings: AppSettings, ui: BroadcastUi) {
     Pinned(pinned = {
         PrimaryButton(
             if (again) "Go live again" else "Go live",
-            onClick = ::start,
+            // R100 (docs/103 D20): the community rules before the first broadcast.
+            onClick = { Safety.gate(::start) },
             enabled = refusal == null || (prefs.testSource && BuildConfig.DEBUG),
             live = true,
             modifier = Modifier.testTag("broadcast.goLive"),

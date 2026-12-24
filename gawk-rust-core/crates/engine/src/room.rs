@@ -420,6 +420,30 @@ pub enum RoomRequest {
     /// R97 (D13, OD4): remove a participant from an Ask to join room (Remove
     /// with its participant ID). Keepers only.
     RemoveParticipant(u16),
+    /// R100 (docs/103 D4): report a stream, a person or a native Mumble user
+    /// to the server's operator (RoomCommandReport). Answered with
+    /// [`RoomCallEvent::ReportAck`] carrying the same `report_id`, or, on a
+    /// relay without `-reports`, a [`RoomCallEvent::Rejected`] for
+    /// `ROOM_COMMAND_REPORT`. Any participant may.
+    Report {
+        report_id: u16,
+        /// One of the wire's `REPORT_CATEGORY_*`.
+        category: u8,
+        target: ReportTarget,
+        /// At most `wire::MAX_REPORT_NOTE_CHARS` characters.
+        note: String,
+    },
+}
+
+/// Who or what a room report is about (R100, docs/103 D4), owned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportTarget {
+    /// One of the room's streams (or a camera), by broadcast ID.
+    Stream(String),
+    /// A participant, by participant ID.
+    Person(u16),
+    /// A native Mumble user in the voice roster.
+    VoiceUser { session: u32, name: String },
 }
 
 /// R94 (docs/98 D9): the room session's answers to the call requests. The
@@ -440,11 +464,27 @@ pub enum RoomCallEvent {
         ticket: Vec<u8>,
     },
     /// The relay refused one of the call commands (`command` is its
-    /// `ROOM_COMMAND_*`, `reason` the `ROOM_REJECT_*`).
+    /// `ROOM_COMMAND_*`, `reason` the `ROOM_REJECT_*`). R100: a relay
+    /// without `-reports` refuses `ROOM_COMMAND_REPORT` with
+    /// `ROOM_REJECT_UNSUPPORTED`; the refusal names no report ID.
     Rejected {
         command: u8,
         reason: u8,
         message: String,
+    },
+    /// R100 (docs/103 D4, D5): the relay received the report with this ID.
+    /// It says nothing else, on purpose.
+    ReportAck {
+        report_id: u16,
+    },
+    /// R100 (docs/103 D3): the relay's RelayIdentity on this room session,
+    /// sent once at its start when the relay takes reports or advertises
+    /// terms. `takes_reports` is D19's gate for Report; `terms_url` is
+    /// empty for none (already checked https by the wire parser). Any room
+    /// session may get it; a relay with neither knob sends none.
+    RelayIdentity {
+        takes_reports: bool,
+        terms_url: String,
     },
 }
 
@@ -474,6 +514,18 @@ impl std::fmt::Debug for RoomCallEvent {
                 .field("command", command)
                 .field("reason", reason)
                 .field("message", message)
+                .finish(),
+            RoomCallEvent::ReportAck { report_id } => f
+                .debug_struct("ReportAck")
+                .field("report_id", report_id)
+                .finish(),
+            RoomCallEvent::RelayIdentity {
+                takes_reports,
+                terms_url,
+            } => f
+                .debug_struct("RelayIdentity")
+                .field("takes_reports", takes_reports)
+                .field("terms_url", terms_url)
                 .finish(),
         }
     }
@@ -615,6 +667,7 @@ fn is_call_command(command: u8) -> bool {
             | wire::ROOM_COMMAND_DECLINE
             | wire::ROOM_COMMAND_SET_ASK_TO_JOIN
             | wire::ROOM_COMMAND_REMOVE
+            | wire::ROOM_COMMAND_REPORT
     )
 }
 
@@ -721,14 +774,19 @@ fn join_url(cfg: &RoomConfig) -> Result<String, String> {
     })
 }
 
-/// Reads the session's server-opened uni streams for a room participant
-/// that follows offers (docs/76 items 42, 45): a `0x19` is reported as
-/// [`EngineEvent::LocalRelayOffer`], a `0x18` as [`EngineEvent::LocalRelay`],
-/// and any other type is skipped. Each stream is read detached, bounded and
-/// deadlined, as on a publish session; the reads end with the task.
-async fn read_local_relay_streams(
+/// Reads a room session's server-opened uni streams. R74: a participant
+/// that follows offers (docs/76 items 42, 45) gets a `0x19` reported as
+/// [`EngineEvent::LocalRelayOffer`] and a `0x18` as
+/// [`EngineEvent::LocalRelay`]; one that doesn't skips both. R100 (docs/103
+/// D3): every session reports a RelayIdentity (`0x11`) as
+/// [`RoomCallEvent::RelayIdentity`]. Any other type, or a stream that fails
+/// to read or parse, is skipped and never ends the session. Each stream is
+/// read detached, bounded and deadlined, as on a publish session; the reads
+/// end with the task.
+async fn read_server_streams(
     conn: Arc<dyn RoomConn>,
     events: mpsc::UnboundedSender<EngineEvent>,
+    follow_offers: bool,
 ) {
     use crate::dispatch::{
         SERVER_STREAM_READ_LIMIT, SERVER_STREAM_READ_TIMEOUT_MS, ServerMessage,
@@ -744,11 +802,20 @@ async fn read_local_relay_streams(
             )
             .await;
             let Ok(Ok(msg)) = read else { return };
+            if matches!(wire::peek_type(&msg), Ok((_, wire::TYPE_RELAY_IDENTITY))) {
+                if let Ok(id) = wire::parse_relay_identity(&msg) {
+                    let _ = events.send(EngineEvent::RoomCall(RoomCallEvent::RelayIdentity {
+                        takes_reports: id.takes_reports(),
+                        terms_url: id.terms_url.to_owned(),
+                    }));
+                }
+                return;
+            }
             match dispatch_server_message(&msg) {
-                Ok(ServerMessage::LocalRelayOffer(o)) => {
+                Ok(ServerMessage::LocalRelayOffer(o)) if follow_offers => {
                     let _ = events.send(EngineEvent::LocalRelayOffer(o));
                 }
-                Ok(ServerMessage::LocalRelayInfo(i)) => {
+                Ok(ServerMessage::LocalRelayInfo(i)) if follow_offers => {
                     let _ = events.send(EngineEvent::LocalRelay(i));
                 }
                 _ => {}
@@ -1278,11 +1345,13 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
             }
         })
     };
-    // R74: only a participant that follows offers reads them.
-    let local_relay = ctx
-        .cfg
-        .follow_offers
-        .then(|| tokio::spawn(read_local_relay_streams(conn.clone(), ctx.events.clone())));
+    // R74: only a participant that follows offers takes them; R100: every
+    // session reads the relay's identity (docs/103 D3).
+    let server_streams = tokio::spawn(read_server_streams(
+        conn.clone(),
+        ctx.events.clone(),
+        ctx.cfg.follow_offers,
+    ));
 
     let mut local = Local {
         summary: RoomSummary::default(),
@@ -1415,9 +1484,7 @@ async fn serve_room(ctx: &mut RoomCtx, conn: Arc<dyn RoomConn>) -> Serve {
         }
     };
     reader.abort();
-    if let Some(t) = local_relay {
-        t.abort();
-    }
+    server_streams.abort();
 
     let Serve::Lost = end else { return end };
     if local.removed {
@@ -1542,6 +1609,40 @@ async fn write_call_request(conn: &dyn RoomConn, req: RoomRequest) -> Result<(),
             participant_id: *id,
             ..wire::RoomCommand::default()
         }),
+        // R100 (docs/103 D4).
+        RoomRequest::Report {
+            report_id,
+            category,
+            target,
+            note,
+        } => {
+            let mut t = wire::ReportTarget::default();
+            match target {
+                ReportTarget::Stream(id) => {
+                    t.kind = wire::REPORT_TARGET_STREAM;
+                    t.broadcast_id = id.clone();
+                }
+                ReportTarget::Person(id) => {
+                    t.kind = wire::REPORT_TARGET_PERSON;
+                    t.participant_id = *id;
+                }
+                ReportTarget::VoiceUser { session, name } => {
+                    t.kind = wire::REPORT_TARGET_VOICE_USER;
+                    t.voice_session = *session;
+                    t.voice_name = name;
+                }
+            }
+            command_record(&wire::RoomCommand {
+                kind: wire::ROOM_COMMAND_REPORT,
+                report_id: *report_id,
+                report: wire::Report {
+                    category: *category,
+                    note,
+                },
+                report_target: t,
+                ..wire::RoomCommand::default()
+            })
+        }
         _ => return Ok(()),
     };
     // A command the wire refuses to build (a malformed attach) is dropped,
@@ -1769,6 +1870,15 @@ fn handle_event(
         }
         wire::ROOM_EVENT_ROOM_ENDING => {
             local.ending_reason = Some(ev.reason);
+            return Ok(None);
+        }
+        // R100 (docs/103 D4): out of sequence, to the reporter only.
+        wire::ROOM_EVENT_REPORT_ACK => {
+            let _ = ctx
+                .events
+                .send(EngineEvent::RoomCall(RoomCallEvent::ReportAck {
+                    report_id: ev.report_id,
+                }));
             return Ok(None);
         }
         wire::ROOM_EVENT_COMMAND_REJECTED if is_call_command(ev.command) => {
@@ -4629,6 +4739,123 @@ mod tests {
                 message: String::new(),
             })
         );
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    /// R100 (docs/103 D3): every room session reads the relay's identity,
+    /// whether or not it follows offers, and a stream it doesn't know never
+    /// ends the session.
+    #[tokio::test]
+    async fn every_room_session_hands_the_relay_identity_on() {
+        let (conn, mut relay) = scripted();
+        let mut h = Harness::start(watch_cfg(false), vec![Ok(conn)]);
+        relay.next().await;
+        relay.send_state(&snapshot(1, vec![]));
+        next_summary(&mut h).await;
+        relay.send_uni(&[0x01, 0x7f, 0x00]);
+        relay.send_uni(&offer_msg());
+        let mut msg = Vec::new();
+        wire::append_relay_identity(
+            &mut msg,
+            &wire::RelayIdentity {
+                server_version: "1.50.0",
+                name: "",
+                notices: wire::RELAY_NOTICE_REPORTS,
+                terms_url: "https://gawk.example/#/terms",
+            },
+        )
+        .unwrap();
+        relay.send_uni(&msg);
+        assert_eq!(
+            h.event_not_state().await,
+            EngineEvent::RoomCall(RoomCallEvent::RelayIdentity {
+                takes_reports: true,
+                terms_url: "https://gawk.example/#/terms".into(),
+            }),
+            "the offer is skipped, the identity handed on"
+        );
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    /// R100 (docs/103 D4, D5): a report is written as RoomCommandReport,
+    /// its ack handed on by ID, and an older relay's refusal as a call
+    /// rejection naming the report command.
+    #[tokio::test]
+    async fn a_report_is_written_and_its_ack_handed_on() {
+        let (conn, mut relay) = scripted();
+        let mut h = Harness::start(watch_cfg(false), vec![Ok(conn)]);
+        relay.next().await;
+        relay.send_state(&snapshot(1, vec![]));
+        next_summary(&mut h).await;
+        h.requests
+            .send(RoomRequest::Report {
+                report_id: 7,
+                category: wire::REPORT_CATEGORY_HARASSMENT,
+                target: ReportTarget::Person(3),
+                note: "said things".into(),
+            })
+            .unwrap();
+        let c = relay.next_command().await;
+        assert_eq!(c.kind, wire::ROOM_COMMAND_REPORT);
+        assert_eq!(c.report_id, 7);
+        assert_eq!(c.report.category, wire::REPORT_CATEGORY_HARASSMENT);
+        assert_eq!(c.report.note, "said things");
+        assert_eq!(
+            (c.report_target.kind, c.report_target.participant_id),
+            (wire::REPORT_TARGET_PERSON, 3)
+        );
+        h.requests
+            .send(RoomRequest::Report {
+                report_id: 8,
+                category: wire::REPORT_CATEGORY_OTHER,
+                target: ReportTarget::VoiceUser {
+                    session: 41,
+                    name: "Pekka".into(),
+                },
+                note: String::new(),
+            })
+            .unwrap();
+        let c = relay.next_command().await;
+        assert_eq!(
+            (c.report_target.voice_session, c.report_target.voice_name),
+            (41, "Pekka")
+        );
+        h.requests
+            .send(RoomRequest::Report {
+                report_id: 9,
+                category: wire::REPORT_CATEGORY_SPAM,
+                target: ReportTarget::Stream("K7XQ2M".into()),
+                note: String::new(),
+            })
+            .unwrap();
+        let c = relay.next_command().await;
+        assert_eq!(c.report_target.broadcast_id, "K7XQ2M");
+        relay.send_event(&wire::RoomEvent {
+            seq: 1,
+            kind: wire::ROOM_EVENT_REPORT_ACK,
+            report_id: 7,
+            ..wire::RoomEvent::default()
+        });
+        assert_eq!(
+            h.event_not_state().await,
+            EngineEvent::RoomCall(RoomCallEvent::ReportAck { report_id: 7 })
+        );
+        relay.send_event(&wire::RoomEvent {
+            seq: 1,
+            kind: wire::ROOM_EVENT_COMMAND_REJECTED,
+            command: wire::ROOM_COMMAND_REPORT,
+            reason: wire::ROOM_REJECT_UNSUPPORTED,
+            ..wire::RoomEvent::default()
+        });
+        assert!(matches!(
+            h.event_not_state().await,
+            EngineEvent::RoomCall(RoomCallEvent::Rejected {
+                command: wire::ROOM_COMMAND_REPORT,
+                ..
+            })
+        ));
         h.stop.send(true).unwrap();
         let _ = h.task.await;
     }

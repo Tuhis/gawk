@@ -5,9 +5,11 @@ struct GawkApp: App {
     @State private var settings: AppSettings
     @State private var broadcast: BroadcastSession
     @State private var capture: Capture
-    @State private var router = AppRouter()
+    @State private var router: AppRouter
     @State private var probes: ServerProbes
     @State private var switcher: LocalRelaySwitcher
+    /// R100 (docs/103): blocks and the community rules' agreement.
+    @State private var safety: Safety
     private let identity: IdentityStore
 
     init() {
@@ -17,7 +19,13 @@ struct GawkApp: App {
         self.identity = identity
         #if DEBUG
         DebugLaunch.resetIfAsked()
+        Safety.applyLaunchArguments(ProcessInfo.processInfo.arguments)
         #endif
+        let safety = Safety()
+        #if DEBUG
+        safety.applyAgreedArgument(ProcessInfo.processInfo.arguments)
+        #endif
+        _safety = State(initialValue: safety)
         let settings = AppSettings()
         #if DEBUG
         DebugLaunch.apply(to: settings, identity: identity)
@@ -50,6 +58,11 @@ struct GawkApp: App {
         }
         _probes = State(initialValue: probes)
         _switcher = State(initialValue: switcher)
+        // R100 D20: every watch, room and call the router opens asks
+        // first.
+        let router = AppRouter()
+        router.gate = { [safety] action in safety.gate(action) }
+        _router = State(initialValue: router)
     }
 
     var body: some Scene {
@@ -61,6 +74,7 @@ struct GawkApp: App {
                 .environment(router)
                 .environment(probes)
                 .environment(switcher)
+                .environment(safety)
                 // docs/70 D2: dark only, on the gawk tokens.
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
@@ -75,10 +89,12 @@ struct RootView: View {
     @Environment(AppRouter.self) private var router
     @Environment(BroadcastSession.self) private var broadcast
     @Environment(LocalRelaySwitcher.self) private var switcher
+    @Environment(Safety.self) private var safety
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         @Bindable var router = router
+        @Bindable var safety = safety
         TabView(selection: $router.tab) {
             Tab("Watch", systemImage: "play.rectangle", value: AppRouter.Tab.watch) {
                 WatchView()
@@ -91,6 +107,11 @@ struct RootView: View {
             }
         }
         .background(Theme.bg)
+        // R100 (docs/103 D20): the community rules before the first watch,
+        // room, call or broadcast, and again on a new version.
+        .sheet(isPresented: $safety.agreementShown, onDismiss: { safety.notNow() }) {
+            AgreementSheet(safety: safety)
+        }
         .fullScreenCover(item: $router.screen) { screen in
             Group {
                 switch screen {

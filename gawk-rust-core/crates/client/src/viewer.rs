@@ -310,6 +310,9 @@ struct LocalSeen {
     /// The latest fresh offer, until the app takes it.
     offer: Option<crate::localrelay::LocalRelayOffer>,
     info: Option<crate::localrelay::LocalRelayInfo>,
+    /// R100 (docs/103 D3): what the relay said about itself on this
+    /// viewer's session.
+    identity: Option<crate::reports::SessionIdentity>,
 }
 
 impl Bridge {
@@ -454,6 +457,15 @@ impl ViewerSink for Bridge {
             }
             ViewerEvent::LocalRelay(i) => {
                 self.local.lock().unwrap().info = Some((&i).into());
+            }
+            ViewerEvent::RelayIdentity {
+                takes_reports,
+                terms_url,
+            } => {
+                self.local.lock().unwrap().identity = Some(crate::reports::SessionIdentity::new(
+                    takes_reports,
+                    &terms_url,
+                ));
             }
             ViewerEvent::ViewerCount(_)
             | ViewerEvent::TelemetryHello { .. }
@@ -610,6 +622,46 @@ impl Viewer {
     /// about itself (`0x18`), if it is one.
     pub fn local_relay(&self) -> Option<crate::localrelay::LocalRelayInfo> {
         self.local.lock().unwrap().info.clone()
+    }
+
+    /// R100 (docs/103 D3, D19): what the relay said about itself on this
+    /// viewer's session; Report is offered only when it says it takes
+    /// reports ([`crate::reports::offers_report`]).
+    pub fn relay_identity(&self) -> Option<crate::reports::SessionIdentity> {
+        self.local.lock().unwrap().identity.clone()
+    }
+
+    /// R100 (docs/103 D4): reports this stream to the server's operator on
+    /// the session in hand and waits for the relay's ack, at most ten
+    /// seconds. Blocking: call it off the main thread.
+    pub fn report(
+        &self,
+        category: crate::reports::ReportCategory,
+        note: String,
+    ) -> Result<(), crate::reports::ReportError> {
+        use crate::reports::ReportError;
+        if note.chars().count() > gawk_wire::MAX_REPORT_NOTE_CHARS {
+            return Err(ReportError::Malformed);
+        }
+        let (req, answer) = session::ReportRequest::new(category.wire(), note);
+        self.commands
+            .send(Command::Report(req))
+            .map_err(|_| ReportError::NoAnswer)?;
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+        else {
+            return Err(ReportError::NoAnswer);
+        };
+        // The session bounds the exchange itself; this bounds a report that
+        // waits in the queue while the viewer redials.
+        match rt.block_on(tokio::time::timeout(
+            crate::reports::REPORT_ACK_TIMEOUT,
+            answer,
+        )) {
+            Ok(Ok(Ok(()))) => Ok(()),
+            _ => Err(ReportError::NoAnswer),
+        }
     }
 }
 

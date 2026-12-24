@@ -389,6 +389,19 @@ struct FaceView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: speaking)
+        // R100 (docs/103 §5.4, §5.6): a face's menu, never on yours.
+        .contextMenu {
+            if !person.isYou {
+                if call.reportOffered, let report = call.reportPerson {
+                    Button("Report", systemImage: "flag") { report(person) }
+                        .accessibilityIdentifier("face.report")
+                }
+                if let block = call.blockPerson {
+                    Button("Block", systemImage: "hand.raised", role: .destructive) { block(person) }
+                        .accessibilityIdentifier("face.block")
+                }
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label(speaking: speaking))
         .accessibilityIdentifier("face.\(person.id)")

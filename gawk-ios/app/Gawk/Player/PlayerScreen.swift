@@ -11,8 +11,12 @@ struct PlayerScreen: View {
     @Environment(AppSettings.self) private var settings
     @Environment(AppRouter.self) private var router
     @Environment(LocalRelaySwitcher.self) private var switcher
+    @Environment(Safety.self) private var safety
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: WatchModel?
+    /// R100 (docs/103 §5.4, §5.6): the Report and Block sheets.
+    @State private var reporting: ReportRequest?
+    @State private var blocking: BlockRequest?
     @State private var controls = ControlsVisibility()
     @State private var showStats = false
 
@@ -36,7 +40,10 @@ struct PlayerScreen: View {
                     .ignoresSafeArea()
                     .onTapGesture { controls.toggle() }
                     .accessibilityHidden(true)
-                if let model {
+                if blocked {
+                    // D18: a blocked stream shows this instead of playing.
+                    PlayerCard(card: WatchStatusText.blocked, close: close, retry: unblock, retryTitle: "Unblock")
+                } else if let model {
                     centre(model)
                     chrome(model, landscape: landscape)
                 }
@@ -63,10 +70,35 @@ struct PlayerScreen: View {
         .sheet(isPresented: $showStats) {
             if let model { StatsDrawer(model: model) }
         }
+        .sheet(item: $reporting) { ReportSheet(request: $0) }
+        .sheet(item: $blocking) { BlockSheet(request: $0) }
+    }
+
+    /// The server blocks are kept under: the link's, or Settings' choice.
+    private var server: String { linkRelay ?? settings.relayURL }
+
+    private var blocked: Bool { safety.isStreamBlocked(relay: server, broadcastId: code) }
+
+    private func unblock() {
+        safety.unblockStream(relay: server, broadcastId: code)
+        start()
+    }
+
+    private func report(_ model: WatchModel) {
+        reporting = ReportRequest(
+            subject: .stream, relay: server, send: model.reportSender(), block: blockRequest())
+    }
+
+    private func blockRequest() -> BlockRequest {
+        BlockRequest(relay: server, nickname: "") { [safety, server, code] in
+            safety.blockStream(relay: server, broadcastId: code, label: "")
+            model?.stop()
+            model = nil
+        }
     }
 
     private func start() {
-        guard model == nil else { return }
+        guard model == nil, !blocked else { return }
         let m: WatchModel
         if linkRelay == nil || linkRelay == settings.relayURL {
             // R74 (docs/76 §6.12): on home, a held party relay takes the
@@ -149,10 +181,10 @@ struct PlayerScreen: View {
         } bottomTrailing: {
             PlayerSettingsMenu(
                 preset: Binding(get: { model.preset }, set: { model.preset = $0; controls.touch() }),
-                shareURL: watchLink(broadcastId: code, relay: linkRelay ?? settings.relayURL)
-            ) {
-                showStats = true
-            }
+                shareURL: watchLink(broadcastId: code, relay: linkRelay ?? settings.relayURL),
+                stats: { showStats = true },
+                report: model.reportOffered ? { report(model) } : nil,
+                block: { blocking = blockRequest() })
             FullScreenButton(isLandscape: landscape)
         }
     }
@@ -176,6 +208,10 @@ struct PlayerSettingsMenu: View {
     @Binding var preset: Preset
     let shareURL: String
     var stats: (() -> Void)?
+    /// R100 (docs/103 §5.4, §5.6): Report stream, only where the session
+    /// offers it (D19), and Block stream.
+    var report: (() -> Void)?
+    var block: (() -> Void)?
 
     var body: some View {
         Menu {
@@ -191,6 +227,18 @@ struct PlayerSettingsMenu: View {
             }
             if let stats {
                 Button("Stats", systemImage: "chart.bar", action: stats)
+            }
+            if report != nil || block != nil {
+                Section {
+                    if let report {
+                        Button("Report stream", systemImage: "flag", action: report)
+                            .accessibilityIdentifier("player.report")
+                    }
+                    if let block {
+                        Button("Block stream", systemImage: "hand.raised", role: .destructive, action: block)
+                            .accessibilityIdentifier("player.block")
+                    }
+                }
             }
         } label: {
             GlassCircleLabel(systemImage: "gearshape")

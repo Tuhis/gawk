@@ -17,7 +17,7 @@ final class TypingUITests: XCTestCase {
             app.launchEnvironment["DYLD_INSERT_LIBRARIES"] = checker
             app.launchEnvironment["MTC_CRASH_ON_REPORT"] = "1"
         }
-        app.launchArguments = ["-gawkReset"]
+        app.launchArguments = ["-gawkReset", "-gawkAgreed"]
         app.launch()
     }
 
