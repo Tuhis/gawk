@@ -425,3 +425,55 @@ host-less, spaced or overrunning terms URL parses with the field dropped.
 | Remove and the address read refuse a stale epoch | `TestAdminParticipantAndRemove`, `internal/ops/reports_test.go` |
 | Carry-all options | `TestReportsOptionsMapEveryField`, `TestRoomOptionsMapEveryField`, `TestLimitsCoverEveryFeatureSwitch`, `TestReportKnobs`; the `relay chart report knobs` CI step |
 | No address in a log call, metric label or `/statusz` | `TestReportCodeLogsNoAddress` walks `transport/reports.go`, `reports/queue.go`, `roomsrv/report.go`, `ops/reports.go` and `metrics/reports.go`. Writing it found the subscribe session's logger (which names the viewer) handed to the report code; the report code now gets its own |
+
+### RB9 — e2e
+
+Three lanes, because no one of them can carry the whole acceptance cell: a
+browser can't page, the compose stack has one relay, and every client
+reaches kind from one SNAT'd address, so a ban there would take the
+reporter too. The reporter in the two non-browser lanes is `gawk-roomsim`
+(`-report person:<nick>|stream:<id>`, `-report-standalone <id>`), the
+browser-shaped room participant `rooms-assert.sh` already drives; no relay
+code changed for it.
+
+| Acceptance | Lane and step |
+|---|---|
+| A stream report and a person report through the real UI, with the thank-you | `e2e/reports.mjs` 1, 2 (CI: `e2e`, `viewer` group): Report stream… on a tile, Report… in People, the app's own words |
+| The relay holds both, with the right targets and the reporter's nickname | `reports.mjs` 3: `/internal/admin/reports` has the stream (owned by the streamer) and the person, each from alice, at the epoch `/internal/admin/rooms` gives the room; 5 adds the standalone player's report (no room, no nickname) |
+| Block in the second browser unsubscribes the stream | `reports.mjs` 4: the broadcast's primary subscribers on `/statusz` go 2 → 1 and the whole count falls; bob stays in the room |
+| No Report without `-reports` | `reports.mjs` 6: tile, People and player menus offer Block only |
+| A stream report and a person report each produce one `report.received`, with no address in the body | `e2e/reports-assert.sh` 1–3 (CI: `dev-stack-reports`, `dev/compose.reports.yml`): every string of every delivered body checked for IPv4 and IPv6, and for the reporters' and mallory's addresses, nicknames and hashes; again at the end, after the fold, the removal and the dismissal |
+| A second reporter updates the count without a second delivery | `reports-assert.sh` 4: count and reporters 2, still one page after another pull |
+| Remove and ban ends the session and refuses the rejoin with 451 | `reports-assert.sh` 5: the ban is mallory's /32, mallory's session closes with 4021, `report.resolved` says `removed_banned`, and a rejoin from mallory's address (a `docker compose run` in the same network namespace) gets 451; 6 dismisses the stream incident |
+| The person on a non-home pod | `e2e/reports-cluster-assert.sh` (CI: `e2e-cluster`, relay with `reports.enabled=true`): the reported person and the reporter join through the proxy pod; the report is in the home pod's queue only, at the home's epoch; Remove on the relay's route answers 404 on the proxy, 409 to a stale epoch and 204 to the room's, and the proxied session closes with 4021 |
+
+Run locally on the dev host: all three lanes (the compose lane on the
+fast path, `.github/scripts/dev-stack-prebuilt.sh --reports`, with the
+relay on another UDP port; kind with another `hostPort`), the compose and
+kind lanes more than once against the same stack.
+
+Found:
+
+- **A room epoch at or above 2^63 came back as 0 from `gawk-admin`'s
+  store** (fixed, `fix(gawk-admin)`, test first). A single relay's epoch
+  is a random uint64, so half of all relay starts produce one; the store
+  wrote it into a `bigint` bit for bit but read it back only when
+  positive, and Remove and Remove and ban would then have named epoch 0
+  and been refused as stale. The browser lane's runs hit such epochs.
+- **Open, for the owner: a static room deleted and recreated under the
+  same code starts again at epoch 1**, with participant IDs from 1 again.
+  The home epoch is the Room CR's lease generation, and the lease lives in
+  the CR's status, so it goes with the CR. An incident from the first
+  room's life then names (code, 1, participant N), which in the new room
+  can be someone else, and Remove would remove them. The kind lane shows
+  it: three runs, each a new `rb9room`, each at epoch 1. Dynamic codes are
+  random, so this needs an operator to delete and recreate a static room
+  and then act on an incident from before. Not changed here: the fix is a
+  choice (an epoch that survives the CR, or the CR's UID in the incident
+  key) for the owner.
+- Docker details the compose lane works around, noted so nobody "fixes"
+  them back: a reporter that is a YAML merge of mallory keeps mallory's
+  `network_mode` (so it would report from mallory's address), and a
+  `run --rm` container's address goes straight to the next one (so the
+  first reporter stays in the room while the second reports, or both hash
+  the same).
