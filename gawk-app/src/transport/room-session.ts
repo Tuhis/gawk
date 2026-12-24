@@ -55,6 +55,7 @@ import {
   ROOM_COMMAND_CAMERA_WATCH,
   ROOM_COMMAND_DETACH,
   ROOM_COMMAND_END_ROOM,
+  ROOM_COMMAND_REPORT,
   ROOM_COMMAND_RESYNC,
   ROOM_COMMAND_SET_NICKNAME,
   ROOM_COMMAND_VOICE_JOIN,
@@ -70,6 +71,7 @@ import {
   ROOM_EVENT_KNOCK_QUEUE,
   ROOM_EVENT_PASS,
   ROOM_EVENT_REMOVED,
+  ROOM_EVENT_REPORT_ACK,
   ROOM_EVENT_SHARE_ENDED,
   ROOM_EVENT_SHARE_HANDOFF,
   ROOM_ASK_FLAG_ON,
@@ -88,6 +90,8 @@ import {
   encodeRoomRecord,
   parseRoomEvent,
   parseRoomState,
+  type RelayIdentityMessage,
+  type ReportTarget,
   type RoomCommand,
   type RoomEvent,
   type RoomState,
@@ -273,6 +277,13 @@ export interface RoomSessionCallbacks {
   // R74: a PoP's LocalRelayInfo (0x18) or home's LocalRelayOffer (0x19),
   // from each (re)connect's session.
   onLocalRelay?: (ev: LocalRelayEvent) => void;
+  // R100 (docs/103 D3): the relay's RelayIdentity, sent on its own uni
+  // stream at the start of each (re)connect's session when the relay takes
+  // reports or advertises terms. None arrives otherwise.
+  onRelayIdentity?: (identity: RelayIdentityMessage) => void;
+  // R100 (docs/103 D4): the relay received the report sendReport() sent
+  // with this ID. Out of sequence; never through onEvent.
+  onReportAck?: (reportId: number) => void;
 }
 
 // Post-upgrade close codes the relay uses for join failures:
@@ -491,6 +502,14 @@ export class RoomSession {
     return this.sendJoined({ kind: ROOM_COMMAND_CLAIM_SHARE, claimKey });
   }
 
+  // R100 (docs/103 D4): a report about a stream, a person or a native
+  // Mumble user, answered by onReportAck with the same ID, or by a
+  // CommandRejected (Unsupported on a relay without -reports). Never
+  // re-sent after a reconnect.
+  sendReport(reportId: number, category: number, target: ReportTarget, note: string): boolean {
+    return this.sendJoined({ kind: ROOM_COMMAND_REPORT, reportId, category, target, note });
+  }
+
   private sendJoined(cmd: RoomCommand): boolean {
     const a = this.attempt;
     if (!a || a.settled || !a.gotState) return false;
@@ -623,10 +642,20 @@ export class RoomSession {
       });
     }
     this.cb.onConnected();
-    if (this.cb.onLocalRelay) {
-      void readLocalRelayStreams(wt, (ev) => {
-        if (this.attempt === attempt && !this.stopped) this.cb.onLocalRelay?.(ev);
-      });
+    if (this.cb.onLocalRelay || this.cb.onRelayIdentity) {
+      const current = () => this.attempt === attempt && !this.stopped;
+      void readLocalRelayStreams(
+        wt,
+        this.cb.onLocalRelay
+          ? (ev) => {
+              if (current()) this.cb.onLocalRelay?.(ev);
+            }
+          : null,
+        undefined,
+        (identity) => {
+          if (current()) this.cb.onRelayIdentity?.(identity);
+        },
+      );
     }
     void this.readLoop(attempt, stream.readable, closeInfo);
   }
@@ -801,6 +830,12 @@ export class RoomSession {
       if (ev.kind === ROOM_EVENT_COMPANION_KEY) {
         // For a desktop companion only; a browser is never one.
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        return;
+      }
+      // R100's ReportAck (docs/103 D4): out of sequence, to the reporter only.
+      if (ev.kind === ROOM_EVENT_REPORT_ACK) {
+        if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        this.cb.onReportAck?.(ev.reportId);
         return;
       }
       if (ev.kind === ROOM_EVENT_REMOVED) {

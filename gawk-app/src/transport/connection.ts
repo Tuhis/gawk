@@ -11,7 +11,10 @@ import {
   STREAM_FRAME_HEADER_SIZE,
   TELEMETRY_HELLO_SIZE,
   TYPE_RELAY_CAPABILITIES,
+  TYPE_RELAY_IDENTITY,
   TYPE_RELIABLE_CARRIER,
+  parseRelayIdentity,
+  type RelayIdentityMessage,
   TYPE_SESSION_CLOSING,
   SESSION_CLOSING_SIZE,
   parseSessionClosing,
@@ -315,6 +318,10 @@ export function newCarrierCounters(): CarrierCounters {
   return { streamsOpened: 0, recordsReceived: 0, streamsAborted: 0, malformed: 0, keyframeBytesReceived: 0 };
 }
 
+// Far past a RelayIdentity's largest legal size (a 255-byte version, a
+// 64-byte name, the notices byte, a 200-byte terms URL and room to grow).
+const RELAY_IDENTITY_STREAM_MAX_BYTES = 1024;
+
 export interface ServerStreamCallbacks {
   onKeyframe: (kf: KeyframeStreamFrame) => void;
   // This session's telemetry identity, arriving on its own reliable uni
@@ -335,6 +342,10 @@ export interface ServerStreamCallbacks {
   // R74: a PoP's LocalRelayInfo (0x18) or home's LocalRelayOffer (0x19).
   // Optional: without it both are read and dropped, never counted malformed.
   onLocalRelay?: (ev: LocalRelayEvent) => void;
+  // R100 (docs/103 D3): the relay's RelayIdentity on a /subscribe session,
+  // sent when it takes reports or advertises terms. Optional: without it the
+  // stream is read and dropped, never counted malformed.
+  onRelayIdentity?: (identity: RelayIdentityMessage) => void;
   // One verbatim datagram record off a reliable carrier stream. The
   // transport feeds it into the same handler as a received datagram — the
   // whole point of the carrier design.
@@ -434,6 +445,7 @@ async function readOneServerStream(
         head1 !== TYPE_TELEMETRY_ENDPOINT &&
         head1 !== TYPE_RELAY_CAPABILITIES &&
         head1 !== TYPE_SESSION_CLOSING &&
+        head1 !== TYPE_RELAY_IDENTITY &&
         !isLocalRelayType(head1))
     ) {
       // Unknown stream kind or version: cancel without wedging the accept
@@ -509,6 +521,26 @@ async function readOneServerStream(
       } catch (e) {
         carrier.malformed++;
         log.warn('session closing notice unreadable:', e);
+      }
+      return;
+    }
+
+    if (head1 === TYPE_RELAY_IDENTITY) {
+      // Small (a version, a name, a notices byte, a terms URL); read to EOF,
+      // bounded. An unreadable one costs only Report and the terms link.
+      for (;;) {
+        if (total > RELAY_IDENTITY_STREAM_MAX_BYTES) {
+          void reader.cancel().catch(() => {});
+          carrier.malformed++;
+          return;
+        }
+        if (!(await readMore())) break;
+      }
+      try {
+        cb.onRelayIdentity?.(parseRelayIdentity(concatChunks(chunks, total)));
+      } catch (e) {
+        carrier.malformed++;
+        log.warn('relay identity unreadable:', e);
       }
       return;
     }
