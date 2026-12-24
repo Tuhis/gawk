@@ -492,6 +492,25 @@ anything durable they taught us into the relevant `docs/NN-*.md` gotchas).
   "`granted` → switch silently" for Firefox. Re-check on each Firefox
   release: `tools/popprobe/headless.sh`.
 
+## A recreated static room reuses its home epoch, so an old report can name a new person
+
+- **Found**: 2026-12-24, R100 RB9's kind lane (`e2e/reports-cluster-assert.sh`,
+  `docs/103` §10): three runs, each a newly created Room CR `rb9room`, each
+  homed at epoch 1 with participant IDs counting from 1 again.
+- **Impact**: a report incident names its person as (room code, home
+  epoch, participant ID), and Remove and Remove and ban refuse only a
+  *different* epoch (D15). If an operator deletes a static room and
+  creates one with the same code, an incident from the first room's life
+  matches whoever now holds that participant ID, and Remove (or Remove and
+  ban, which bans their address) acts on them. Dynamic codes are random,
+  so only a recreated static room reaches this.
+- **Cause**: the home epoch is the generation of the room's lease, and the
+  lease lives in the Room CR's status, so it starts over with the CR.
+- **Where a fix starts**: a design decision for the owner. An epoch that
+  survives the CR (one that encodes the CR's UID or creation time), or the
+  CR's UID carried with the room in `adminapi.Room` and the report record
+  and checked by the participant routes.
+
 (The "Viewer latency metrics emit session-age values" entry was resolved
 2026-09-25 by #376: a frame whose parity arrived before its data kept
 timestamp 0, so the metrics measured from the broadcaster tab's time origin.
