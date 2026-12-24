@@ -103,7 +103,9 @@ func startBusServer(t *testing.T, ctx context.Context, cfg config.Config) busSer
 		MaxSubscribers: cfg.MaxSubscribers,
 		BroadcastGrace: cfg.BroadcastGrace,
 		MaxBroadcasts:  cfg.MaxBroadcasts,
-		OnEvent:        bus.hook,
+		Hooks: hub.Hooks{
+			OnEvent: bus.hook,
+		},
 	})
 	sm := metrics.NewServerMetrics(prometheus.NewRegistry())
 	srv := New(cfg, reg, func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }, discardLog, sm)
@@ -340,11 +342,11 @@ func TestMintOnlyPassesEveryPublishGate(t *testing.T) {
 			want: http.StatusTooManyRequests, outcome: metrics.OutcomeLimitRejected,
 		},
 		{
-			// A PoP relay (a MintGate installed) would draw an ID its home
+			// A PoP relay would draw an ID its home
 			// fleet never checked: no mint-only there (docs/83 §12.1).
 			name: "on a PoP relay", target: "https://relay/publish?mint=1",
 			setup: func(_ *testing.T, srv *Server, _ *hub.Registry) {
-				srv.SetMintGate(&recordingMintGate{localOnly: true})
+				srv.SetHomeLink(noHomeLink{})
 			},
 			want: http.StatusNotFound, outcome: metrics.OutcomeNotFound,
 		},

@@ -57,6 +57,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
+	"github.com/Tuhis/gawk/gawk-server/moderation"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 )
 
@@ -83,9 +84,13 @@ type HomePod struct {
 	Manager  *popsrv.Manager
 	Source   popsrc.Source
 	Metrics  *metrics.ServerMetrics
-	cancel   context.CancelFunc
-	done     chan struct{}
-	stopped  atomic.Bool
+	// Bans is the pod's ban set; feed it and Server.HandleBanAdded as a ban
+	// source would. Reservations is what the Manager keeps them in.
+	Bans         *moderation.Set
+	Reservations popsrv.Reservations
+	cancel       context.CancelFunc
+	done         chan struct{}
+	stopped      atomic.Bool
 }
 
 // Addr is the pod's UDP address.
@@ -142,7 +147,9 @@ type PoP struct {
 	Server   *transport.Server
 	Client   *popclient.Client
 	// Rooms is the PoP's own room registry (the relay profile runs -rooms).
-	Rooms    *roomsrv.Registry
+	Rooms *roomsrv.Registry
+	// Bans is the PoP's own ban set, home's forwarded bans included.
+	Bans     *moderation.Set
 	StateDir string
 	// Dialed records the home pod each link dial went to.
 	Dialed func() []string
@@ -202,7 +209,7 @@ func WithPops(ps ...*pops.Pop) HarnessOption {
 
 // StartHomeAndPop boots n home pods (cluster mode, -pops, -rooms, the
 // docs/22 finding-11 Lease-name reactor and resourceVersion CAS on the
-// Pop CRs) and one PoP relay that is not yet paired. Everything stops at
+// Leases and Pop CRs) and one PoP relay that is not yet paired. Everything stops at
 // test cleanup.
 func StartHomeAndPop(t testing.TB, n int, opts ...HarnessOption) (*HomeFleet, *PoP) {
 	t.Helper()
@@ -233,6 +240,7 @@ func StartHomeAndPop(t testing.TB, n int, opts ...HarnessOption) (*HomeFleet, *P
 		}
 		return false, nil, nil
 	})
+	installLeaseCAS(f.Leases)
 	var seed []runtime.Object
 	for _, p := range ho.pops {
 		seed = append(seed, PopObject(p))
@@ -331,14 +339,16 @@ func (f *HomeFleet) startPod(t testing.TB, parent context.Context, name string, 
 		MaxSubscribers: cfg.MaxSubscribers,
 		MaxBroadcasts:  cfg.MaxBroadcasts,
 		BroadcastGrace: cfg.BroadcastGrace,
-		OnPublisherClosed: func(id string) {
-			leaseOp(func(ctx context.Context) error { return coord.EnterGrace(ctx, id) })
-		},
-		OnBroadcastExpired: func(id string) {
-			leaseOp(func(ctx context.Context) error { return coord.Delete(ctx, id) })
-		},
-		OnPublisherStalled: func(id string, stalled bool) {
-			leaseOp(func(ctx context.Context) error { return coord.SetStalled(ctx, id, stalled) })
+		Hooks: hub.Hooks{
+			OnPublisherClosed: func(id string) {
+				leaseOp(func(ctx context.Context) error { return coord.EnterGrace(ctx, id) })
+			},
+			OnBroadcastExpired: func(id string) {
+				leaseOp(func(ctx context.Context) error { return coord.Delete(ctx, id) })
+			},
+			OnPublisherStalled: func(id string, stalled bool) {
+				leaseOp(func(ctx context.Context) error { return coord.SetStalled(ctx, id, stalled) })
+			},
 		},
 	})
 	sm := metrics.NewServerMetrics(prometheus.NewRegistry())
@@ -352,6 +362,9 @@ func (f *HomeFleet) startPod(t testing.TB, parent context.Context, name string, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	bans := moderation.NewSet()
+	srv.SetModeration(bans)
+	// As serve's wirePops builds it.
 	mo := popsrv.Options{
 		Pod:             name,
 		PodAddr:         cfg.Addr,
@@ -362,23 +375,36 @@ func (f *HomeFleet) startPod(t testing.TB, parent context.Context, name string, 
 		HomeOrigin:      HarnessHomeOrigin,
 		HomeRooms:       cfg.Rooms,
 		ScreeningNotice: cfg.ScreeningNotice,
-		Log:             log,
-		LeaseRenew:      200 * time.Millisecond,
-		ByeGrace:        500 * time.Millisecond,
+		Reservations:    popsrv.NewClusterReservations(coord),
+		Bans:            bans,
+		DemandTimeout:   cfg.PopDemandTimeout,
+		OfferDefer:      cfg.PopOfferDefer,
+		Telemetry: popsrv.TelemetryOptions{
+			Key:              cfg.TelemetryKey,
+			ReportIntervalMs: srv.TelemetryReportIntervalMs(),
+			AdvertiseURL:     cfg.TelemetryAdvertiseURL,
+			ServesDownlink:   srv.PopServesDownlink,
+		},
+		Log:        log,
+		LeaseRenew: 200 * time.Millisecond,
+		ByeGrace:   500 * time.Millisecond,
+	}
+	if cfg.Rooms {
+		mo.Wall = srv
 	}
 	if ho.homeO != nil {
 		ho.homeO(&mo)
 	}
-	m := popsrv.New(mo)
+	m := popsrv.New(ctx, mo)
 	srv.SetPopHome(m)
 	done := make(chan struct{})
 	go func() { _ = srv.Run(ctx); close(done) }()
-	pod := &HomePod{Name: name, Port: port, Registry: r, Coord: coord, Server: srv, Manager: m, Source: src, Metrics: sm, cancel: cancel, done: done}
+	pod := &HomePod{Name: name, Port: port, Registry: r, Coord: coord, Server: srv, Manager: m, Source: src, Metrics: sm,
+		Bans: bans, Reservations: mo.Reservations, cancel: cancel, done: done}
 	t.Cleanup(func() {
 		pod.stopped.Store(true)
 		cancel()
 		<-done
-		m.Close()
 	})
 	return pod
 }
@@ -417,7 +443,10 @@ func (f *HomeFleet) startPoP(t testing.TB, parent context.Context, log *slog.Log
 	var dialed []string
 	base := popclient.Dialer(f.Pool)
 	stateDir := t.TempDir()
+	bans := moderation.NewSet()
+	srv.SetModeration(bans)
 	po := popclient.Options{
+		Bans:     bans,
 		StateDir: stateDir,
 		Version:  "test",
 		Registry: r,
@@ -445,12 +474,11 @@ func (f *HomeFleet) startPoP(t testing.TB, parent context.Context, log *slog.Log
 		ho.popO(&po)
 	}
 	c := popclient.New(po)
-	srv.SetLocalRelay(c)
 	done := make(chan struct{})
 	clientDone := make(chan struct{})
 	go func() { _ = srv.Run(ctx); <-clientDone; close(done) }()
 	go func() { _ = c.Run(ctx); close(clientDone) }()
-	p := &PoP{Port: port, Registry: r, Server: srv, Client: c, Rooms: rooms, StateDir: stateDir, cancel: cancel, done: done,
+	p := &PoP{Port: port, Registry: r, Server: srv, Client: c, Rooms: rooms, Bans: bans, StateDir: stateDir, cancel: cancel, done: done,
 		Dialed: func() []string {
 			dmu.Lock()
 			defer dmu.Unlock()
@@ -640,6 +668,31 @@ func installPopCAS(client *dynamicfake.FakeDynamicClient) {
 			obj.Object["status"] = cur.(*unstructured.Unstructured).Object["status"]
 		}
 		return false, nil, nil
+	})
+}
+
+// installLeaseCAS gives the fake tracker resourceVersion semantics for
+// Leases, as installPopCAS does for Pops: the link-home pod's reservation
+// renewals race a leg's claim of the same Lease, and only the CAS keeps a
+// renewal read before the claim from undoing it.
+func installLeaseCAS(client *fake.Clientset) {
+	gvr := coordv1.SchemeGroupVersion.WithResource("leases")
+	var mu sync.Mutex
+	client.PrependReactor("update", "leases", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		lease := action.(k8stesting.UpdateAction).GetObject().(*coordv1.Lease).DeepCopy()
+		cur, err := client.Tracker().Get(gvr, action.GetNamespace(), lease.Name)
+		if err != nil {
+			return true, nil, err
+		}
+		rv := cur.(*coordv1.Lease).ResourceVersion
+		if lease.ResourceVersion != rv {
+			return true, nil, apierrors.NewConflict(gvr.GroupResource(), lease.Name, errors.New("resourceVersion mismatch"))
+		}
+		n, _ := strconv.Atoi(rv)
+		lease.ResourceVersion = strconv.Itoa(n + 1)
+		return true, lease, client.Tracker().Update(gvr, lease, action.GetNamespace())
 	})
 }
 

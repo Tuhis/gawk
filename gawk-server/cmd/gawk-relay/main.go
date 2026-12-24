@@ -19,6 +19,8 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/lanaddr"
+	"github.com/Tuhis/gawk/gawk-server/internal/popclient"
+	"github.com/Tuhis/gawk/gawk-server/internal/relayconsole"
 	"github.com/Tuhis/gawk/gawk-server/internal/relaystate"
 	"github.com/Tuhis/gawk/gawk-server/internal/serve"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
@@ -65,16 +67,6 @@ type Relay struct {
 	Log      *slog.Logger
 }
 
-// Part is one feature of the binary in its own file (the console, the PoP
-// link): it returns goroutines and pre-run hooks for serve.Run. Parts
-// register from init so adding one never edits this file.
-type Part func(r *Relay) (extra []func(ctx context.Context, w serve.Wired) error, preRun []func(w serve.Wired) error, err error)
-
-var parts []Part
-
-// registerPart adds a Part; call it from an init func.
-func registerPart(p Part) { parts = append(parts, p) }
-
 // run is main without the process, so the tests drive the real startup.
 func run(ctx context.Context, args []string, getenv func(string) string) error {
 	cfg, rc, err := config.ParseRelayFlags(args, getenv)
@@ -113,7 +105,6 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
-	getCert = withNamedCert(getCert) // pop_named.go
 
 	serve.LogStartup(log, cfg, version, "relay", rc.Sanitized(), "lan_address", lan.Current().String())
 	if r.Rolling != nil {
@@ -122,10 +113,35 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 			"dir", filepath.Join(rc.StateDir, certsSubdir))
 	}
 
+	// The PoP link needs the server and the registry serve.Run builds, so
+	// it, the named tier over it and the console's view of both are built in
+	// the pre-run hook: before the relay takes a session and before any
+	// Extra goroutine starts.
+	var (
+		link  *popclient.Client
+		named *popclient.Named
+		cons  = newConsole(r)
+	)
+	getCert = withNamedCert(getCert, func() *popclient.Named { return named })
 	opts := serve.Options{
 		Version:  version,
 		Identity: identity,
-		Extra:    []func(ctx context.Context, w serve.Wired) error{func(ctx context.Context, _ serve.Wired) error { return lan.Run(ctx) }},
+		PreRun: []func(w serve.Wired) error{func(w serve.Wired) error {
+			link = newPopLink(r, w)
+			named = newNamedTier(r, link)
+			cons.attach(w.Registry, popConsoleLink{c: link, n: named})
+			return nil
+		}},
+		Extra: []func(ctx context.Context, w serve.Wired) error{
+			func(ctx context.Context, _ serve.Wired) error { return lan.Run(ctx) },
+			func(ctx context.Context, _ serve.Wired) error { return link.Run(ctx) },
+			func(ctx context.Context, _ serve.Wired) error { return named.Run(ctx) },
+			func(ctx context.Context, _ serve.Wired) error { return cons.serve(ctx) },
+			func(ctx context.Context, _ serve.Wired) error { return cons.watchUpdates(ctx) },
+		},
+	}
+	if relayconsole.FirewallSupported {
+		opts.Extra = append(opts.Extra, func(ctx context.Context, _ serve.Wired) error { return cons.watchFirewall(ctx) })
 	}
 	if r.Rolling != nil {
 		opts.Extra = append(opts.Extra, func(ctx context.Context, _ serve.Wired) error {
@@ -140,14 +156,6 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 				}
 			}
 		})
-	}
-	for _, p := range parts {
-		extra, pre, err := p(r)
-		if err != nil {
-			return err
-		}
-		opts.Extra = append(opts.Extra, extra...)
-		opts.PreRun = append(opts.PreRun, pre...)
 	}
 	return serve.Run(ctx, cfg, getCert, log, opts)
 }

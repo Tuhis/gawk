@@ -713,7 +713,7 @@ func TestRoomPeekOnALinkedPop(t *testing.T) {
 	defer cancel()
 	relay := peekRelay(t, ctx, nil, nil)
 	opened := 0
-	relay.srv.SetRoomForwarder(popPeekForwarder{open: func() { opened++ }})
+	relay.srv.SetHomeLink(popPeekForwarder{open: func() { opened++ }})
 	if err := relay.reg.UpsertStatic(roomsrv.StaticRoom{Code: "the-wall"}); err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +732,10 @@ func TestRoomPeekOnALinkedPop(t *testing.T) {
 	}
 }
 
-type popPeekForwarder struct{ open func() }
+type popPeekForwarder struct {
+	noHomeLink
+	open func()
+}
 
 func (popPeekForwarder) ForwardRoom(code string, local bool) bool {
 	return code == "the-wall" || !local
@@ -741,4 +744,3 @@ func (f popPeekForwarder) OpenRoom(context.Context, string, string) (io.ReadWrit
 	f.open()
 	return nil, errors.New("no link in this test")
 }
-func (popPeekForwarder) WallCommand(string, wire.RoomCommand) bool { return false }

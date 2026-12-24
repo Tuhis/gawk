@@ -1,6 +1,6 @@
 // R74 PP10 (docs/76 §6.9) on the transport: a linked PoP mirrors home's
-// screening notice in its own RelayIdentity (item 32), the ban observers a
-// home's PoP forwarder chains on, and the /pop/* routes' exemption from IP
+// screening notice in its own RelayIdentity (item 32), the ban records a
+// home's PoP forwarder is told of, and the /pop/* routes' exemption from IP
 // bans (item 30).
 package transport
 
@@ -25,7 +25,15 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// SetScreeningNotice(true) on a relay started with the notice off gives its
+// screeningLink is a HomeLink whose home's screening notice is on or off.
+type screeningLink struct {
+	noHomeLink
+	on bool
+}
+
+func (l screeningLink) ScreeningNotice() bool { return l.on }
+
+// A home link with the notice on, on a relay started with the notice off gives its
 // publish sessions exactly one RelayIdentity with the screening bit and
 // /echo the bit too; turning it off again restores the -screening-notice=off
 // shape (no identity on publish, no notices byte on /echo).
@@ -35,7 +43,7 @@ func TestScreeningNoticeOverrideMirrorsHome(t *testing.T) {
 	defer cancel()
 	port, clientTLS, _, _, srv := startTestServerCfgLogSrv(t, ctx, noticeConfig(false), discardLog)
 
-	srv.SetScreeningNotice(true)
+	srv.SetHomeLink(screeningLink{on: true})
 	pub := dial(t, ctx, fmt.Sprintf("https://127.0.0.1:%d/publish", port), clientTLS)
 	_, _, consumed := readPublisherHandshakeMsgs(t, ctx, pub)
 	ident, n := identityFrom(t, append(consumed, collectUniMessages(t, pub, 1500*time.Millisecond)...))
@@ -47,7 +55,7 @@ func TestScreeningNoticeOverrideMirrorsHome(t *testing.T) {
 		t.Fatalf("echo with the override on: %d identities %+v, want the screening bit", n, ident)
 	}
 
-	srv.SetScreeningNotice(false)
+	srv.SetHomeLink(screeningLink{on: false})
 	pub2 := dial(t, ctx, fmt.Sprintf("https://127.0.0.1:%d/publish", port), clientTLS)
 	_, _, consumed = readPublisherHandshakeMsgs(t, ctx, pub2)
 	if _, n := identityFrom(t, append(consumed, collectUniMessages(t, pub2, 1500*time.Millisecond)...)); n != 0 {
@@ -66,7 +74,7 @@ func TestScreeningNoticeOverrideNeverClearsTheRelaysOwn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	port, clientTLS, _, _, srv := startTestServerCfgLogSrv(t, ctx, noticeConfig(true), discardLog)
-	srv.SetScreeningNotice(false)
+	srv.SetHomeLink(screeningLink{on: false})
 	pub := dial(t, ctx, fmt.Sprintf("https://127.0.0.1:%d/publish", port), clientTLS)
 	_, _, consumed := readPublisherHandshakeMsgs(t, ctx, pub)
 	ident, n := identityFrom(t, append(consumed, collectUniMessages(t, pub, 1500*time.Millisecond)...))
@@ -75,18 +83,26 @@ func TestScreeningNoticeOverrideNeverClearsTheRelaysOwn(t *testing.T) {
 	}
 }
 
-// Every record HandleBanAdded sees reaches the observers, expired and IP
-// ones included (the observer filters), each observer once per record.
-func TestBanObserversSeeEveryRecord(t *testing.T) {
+// banHome is a PopHome recording the ban records it is told of.
+type banHome struct {
+	noPopHome
+	fn func(moderation.Record)
+}
+
+func (h banHome) HandleBan(r moderation.Record) { h.fn(r) }
+
+// Every record HandleBanAdded sees reaches the PoP home once, expired and IP
+// ones included (the home filters).
+func TestThePopHomeSeesEveryBanRecord(t *testing.T) {
 	srv := New(noticeConfig(false), hub.NewRegistry(discardLog, hub.Options{MaxSubscribers: 2}), nil, discardLog,
 		metrics.NewServerMetrics(prometheus.NewRegistry()))
 	var mu sync.Mutex
 	var got []moderation.Record
-	srv.AddBanObserver(func(r moderation.Record) {
+	srv.SetPopHome(banHome{fn: func(r moderation.Record) {
 		mu.Lock()
 		got = append(got, r)
 		mu.Unlock()
-	})
+	}})
 	past := time.Now().Add(-time.Hour)
 	recs := []moderation.Record{
 		{Target: moderation.Target{Type: moderation.TargetBroadcastID, Value: "ABC234"}},
@@ -99,7 +115,7 @@ func TestBanObserversSeeEveryRecord(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if len(got) != len(recs) {
-		t.Fatalf("observers saw %d records, want %d", len(got), len(recs))
+		t.Fatalf("the home saw %d records, want %d", len(got), len(recs))
 	}
 	for i := range recs {
 		if got[i].Target != recs[i].Target {

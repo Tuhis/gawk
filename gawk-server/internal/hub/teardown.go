@@ -9,7 +9,7 @@ import (
 )
 
 // BroadcastEnd is one origin broadcast's lifetime, reported through
-// Options.OnOriginEnded when its hub is removed. Duration runs from the hub's
+// Hooks.OnOriginEnded when its hub is removed. Duration runs from the hub's
 // creation to its publisher's last disconnect, so the grace period is not
 // counted; PeakViewers is the largest global viewer count the origin
 // computed (stripe legs excluded).
@@ -171,9 +171,15 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 		"subscribers", len(subs), "publisher_closed", deposed != nil, "close_code", code)
 
 	// The publisher first, so no new media arrives mid-teardown. Outside the
-	// lock, like every session close in this package.
+	// lock, like every session close in this package. The relay never sends
+	// 4014 to a publisher (wire.go): that is the publisher's own word for
+	// stopping. One whose broadcast is stopped for it reads 4000.
 	if deposed != nil {
-		_ = deposed.CloseWithError(code, reason)
+		pubCode, pubReason := code, reason
+		if code == uint32(wire.CloseCodeBroadcasterStopped) {
+			pubCode, pubReason = uint32(wire.CloseCodeBroadcastEnded), "broadcast ended"
+		}
+		_ = deposed.CloseWithError(pubCode, pubReason)
 	}
 
 	// Then EVERY subscriber kind: viewers, internal edge sessions (so
@@ -185,7 +191,7 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 	// viewer's access was revoked (transport/camera.go), so every expiry
 	// that would say 4000 (the grace, a Lease gone, the stall kick) says
 	// 4014, camera ended, instead. The publisher above keeps 4000: a camera
-	// never reconnects (D6), and the relay never sends 4014 to a publisher.
+	// never reconnects (D6).
 	subCode, subReason := code, reason
 	if b.cameraRoom != "" && code == uint32(wire.CloseCodeBroadcastEnded) {
 		subCode, subReason = uint32(wire.CloseCodeBroadcasterStopped), "camera ended"
@@ -197,11 +203,11 @@ func (r *Registry) removeBroadcast(id string, ok func(*broadcastHub) bool, force
 
 	// ORIGIN hubs only: an edge's expiry deleting the origin's Lease would
 	// kill the broadcast fleet-wide.
-	if !edge && r.opts.OnBroadcastExpired != nil {
-		r.opts.OnBroadcastExpired(id)
+	if !edge && r.opts.Hooks.OnBroadcastExpired != nil {
+		r.opts.Hooks.OnBroadcastExpired(id)
 	}
-	if end != nil && r.opts.OnOriginEnded != nil {
-		r.opts.OnOriginEnded(*end)
+	if end != nil && r.opts.Hooks.OnOriginEnded != nil {
+		r.opts.Hooks.OnOriginEnded(*end)
 	}
 	// Origin only, like the lease delete above. The reason comes from the
 	// CLOSE CODE, not from `force`: the stall sweep also removes forcefully,

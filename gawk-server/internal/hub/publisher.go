@@ -385,8 +385,8 @@ func (p *Publisher) Close() {
 
 	// Outside the lock (k8s API I/O). ORIGIN hubs only: an edge's upstream
 	// pull ending has no business touching the origin's lease.
-	if !edge && r.opts.OnPublisherClosed != nil {
-		r.opts.OnPublisherClosed(id)
+	if !edge && r.opts.Hooks.OnPublisherClosed != nil {
+		r.opts.Hooks.OnPublisherClosed(id)
 	}
 }
 

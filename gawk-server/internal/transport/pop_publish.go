@@ -147,7 +147,7 @@ func (s *Server) handlePopPublish(w http.ResponseWriter, r *http.Request) {
 		closeWithNotice(sess, wire.CloseCodeTerminatedByOperator, terminationReason)
 		return
 	}
-	s.publisherLive(r, id, pub)
+	s.publisherLive(r, id)
 	if !pub.BindConn(&webtransportSessionAdapter{Session: sess}) {
 		s.metrics.Connection(route, metrics.OutcomeConflict)
 		sess.CloseWithError(webtransport.SessionErrorCode(wire.CloseCodePublisherSuperseded), "superseded by a newer leg")
@@ -225,7 +225,7 @@ func (s *Server) popOwner(id string) (pop string, known bool) {
 		origin, _, _, ok := coord.Lookup(id)
 		return origin.Pop, ok
 	}
-	if h := s.popDemand(); h != nil {
+	if h := s.popHomeOrNil(); h != nil {
 		return h.ReservedFor(id)
 	}
 	return "", false

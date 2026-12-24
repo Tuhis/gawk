@@ -29,7 +29,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/popclient"
-	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -37,8 +36,7 @@ import (
 
 const upPop = "assembly-2026"
 
-// uplinkFleet is the harness with the uplink wired on every home pod, as
-// serve's wirePopUplink does.
+// uplinkFleet is the harness with the viewer-count pumps running.
 type uplinkFleet struct {
 	f   *popsrvtest.HomeFleet
 	pop *popsrvtest.PoP
@@ -65,13 +63,6 @@ func startUplinkFleet(t *testing.T, n int, o fleetOpts) *uplinkFleet {
 		opts = append(opts, popsrvtest.WithPopClient(o.popO))
 	}
 	f, pop := popsrvtest.StartHomeAndPop(t, n, opts...)
-	for _, pod := range f.Pods {
-		u := pod.Manager.StartUplink(popsrv.UplinkOptions{
-			Reservations:  popsrv.NewClusterReservations(pod.Coord),
-			DemandTimeout: 2 * time.Second,
-		})
-		pod.Server.SetPopDemand(u)
-	}
 	// serve.Run starts each relay's viewer-count pump; the harness does not.
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

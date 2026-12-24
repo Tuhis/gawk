@@ -9,26 +9,16 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// LocalRelayWatcher is an optional LocalRelayProvider extension (R74 PP11):
-// a publish session's on-wall state follows Hide, Show and the link, so
-// the provider says when a broadcast's 0x18 may have changed and the
-// session gets it again. changed may run on any goroutine and must not
-// block; cancel stops it.
-type LocalRelayWatcher interface {
-	WatchLocalRelayInfo(publishID string, changed func()) (cancel func())
-}
-
 // watchLocalRelayInfo re-sends a publish session's 0x18 whenever its
 // encoding changes, until the session ends. first is the message already
 // sent.
-func (s *Server) watchLocalRelayInfo(sess *webtransport.Session, p LocalRelayProvider, publishID string, first []byte, log *slog.Logger) {
-	w, ok := p.(LocalRelayWatcher)
-	if !ok || publishID == "" {
+func (s *Server) watchLocalRelayInfo(sess *webtransport.Session, link HomeLink, publishID string, first []byte, log *slog.Logger) {
+	if publishID == "" {
 		return
 	}
 	last := first
 	pending := make(chan struct{}, 1)
-	cancel := w.WatchLocalRelayInfo(publishID, func() {
+	cancel := link.WatchLocalRelayInfo(publishID, func() {
 		select {
 		case pending <- struct{}{}:
 		default:
@@ -42,7 +32,7 @@ func (s *Server) watchLocalRelayInfo(sess *webtransport.Session, p LocalRelayPro
 				return
 			case <-pending:
 			}
-			msg, err := wire.AppendLocalRelayInfo(nil, p.LocalRelayInfo(publishID))
+			msg, err := wire.AppendLocalRelayInfo(nil, link.LocalRelayInfo(publishID))
 			if err != nil {
 				log.Warn("local relay info update skipped: encode failed", "err", err)
 				continue

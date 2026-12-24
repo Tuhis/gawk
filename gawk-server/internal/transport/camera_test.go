@@ -70,14 +70,16 @@ func startCamRelay(t *testing.T, ctx context.Context, cfgMutate func(*config.Con
 	port := pc.LocalAddr().(*net.UDPAddr).Port
 	pc.Close()
 	cfg.Addr = fmt.Sprintf("127.0.0.1:%d", port)
-	// The hub's lifecycle hooks reach the room registry, late-bound, as
-	// serve wires them: a camera's 4014 and its publisher's drop are told to
+	// The hub's lifecycle hooks reach the room registry, as serve's
+	// hubHooks do: a camera's 4014 and its publisher's drop are told to
 	// the roster by them.
 	var reg *roomsrv.Registry
 	r := hub.NewRegistry(discardLog, hub.Options{
 		MaxSubscribers: cfg.MaxSubscribers, BroadcastGrace: cfg.BroadcastGrace, MaxBroadcasts: cfg.MaxBroadcasts,
-		OnPublisherClosed:  func(id string) { reg.PublisherClosed(id) },
-		OnBroadcastExpired: func(id string) { reg.BroadcastExpired(id) },
+		Hooks: hub.Hooks{
+			OnPublisherClosed:  func(id string) { reg.PublisherClosed(id) },
+			OnBroadcastExpired: func(id string) { reg.BroadcastExpired(id) },
+		},
 	})
 	srv := New(cfg, r, func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }, discardLog,
 		metrics.NewServerMetrics(prometheus.NewRegistry()))
@@ -386,6 +388,47 @@ func TestCameraReclaimNeedsThePublishSecret(t *testing.T) {
 	expectStatus(t, ctx, reclaim(id, tok, ""), relay.tls, http.StatusUnauthorized)
 }
 
+// hubCloseRecorder is a publisher connection as the hub sees it.
+type hubCloseRecorder struct{ codes chan uint32 }
+
+func (c hubCloseRecorder) CloseWithError(code uint32, _ string) error {
+	c.codes <- code
+	return nil
+}
+
+// Two callers can end one camera at once (its ticket expiring and the home's
+// end). The first takes the session to close it; the second finds it taken
+// and goes on to the hub's removal, which must not find the publisher still
+// attached: closing it there skips the in-band notice.
+func TestCameraEndedTwiceLeavesThePublisherToTheFirst(t *testing.T) {
+	r := hub.NewRegistry(discardLog, hub.Options{BroadcastGrace: time.Minute})
+	s := &Server{registry: r, log: discardLog}
+	id, pub, err := r.StartCameraPublish("faces", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := hubCloseRecorder{codes: make(chan uint32, 1)}
+	if !pub.BindConn(conn) {
+		t.Fatal("BindConn")
+	}
+	cp := s.trackCameraPublish(roomsrv.CameraTicket{Code: "faces", Expiry: time.Now().Add(time.Hour)}, id, pub, &fakeDrainSession{})
+
+	// The first caller, stopped between taking the session and detaching.
+	s.cams.mu.Lock()
+	cp.sess = nil
+	s.cams.mu.Unlock()
+
+	s.endCameraPublish(cp)
+	if hubHas(r, id) {
+		t.Fatal("the camera survived its end")
+	}
+	select {
+	case code := <-conn.codes:
+		t.Fatalf("the hub closed the publisher itself, with %d", code)
+	default:
+	}
+}
+
 // A camera publish that is never attached is ended by the pod holding it at
 // the ticket's expiry (D7).
 func TestCameraNeverAttachedIsEnded(t *testing.T) {
@@ -660,7 +703,7 @@ func TestCameraRefusedByTheMintGateLeavesNoHub(t *testing.T) {
 	if err := relay.reg.UpsertStatic(roomsrv.StaticRoom{Code: "faces", Cameras: true}); err != nil {
 		t.Fatal(err)
 	}
-	relay.srv.SetMintGate(&recordingMintGate{err: errors.New("link down")})
+	relay.srv.SetHomeLink(&recordingHomeLink{recordingMintGate: recordingMintGate{err: errors.New("link down")}})
 	alice, _ := joinCamera(t, ctx, relay.url("/room/faces"), relay.tls, "alice")
 	ticket, _ := cameraTicket(t, alice)
 	pub := dial(t, ctx, relay.url("/publish?camera="+ticket), relay.tls)

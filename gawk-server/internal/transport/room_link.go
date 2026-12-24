@@ -67,8 +67,8 @@ const (
 	WallOpDetach = "detach"
 )
 
-// RoomForwarder is a linked PoP's way home for room joins (popclient
-// installs it). It must not block for long: the join waits on it.
+// RoomForwarder is a linked PoP's way home for room joins, part of
+// its HomeLink. It must not block for long: the join waits on it.
 type RoomForwarder interface {
 	// ForwardRoom reports whether a /room/{code} join is served by the home
 	// fleet. local says this relay's own registry has the room (a dynamic
@@ -84,21 +84,9 @@ type RoomForwarder interface {
 	WallCommand(code string, cmd wire.RoomCommand) bool
 }
 
-type roomForwarderBox struct{ f RoomForwarder }
-
-// SetRoomForwarder installs the PoP's room forwarder; nil removes it. Safe
-// while serving.
-func (s *Server) SetRoomForwarder(f RoomForwarder) {
-	if f == nil {
-		s.roomForwarder.Store(nil)
-		return
-	}
-	s.roomForwarder.Store(&roomForwarderBox{f: f})
-}
-
 func (s *Server) roomForwarderOrNil() RoomForwarder {
-	if b := s.roomForwarder.Load(); b != nil {
-		return b.f
+	if l := s.homeLinkOrNil(); l != nil {
+		return l
 	}
 	return nil
 }

@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,7 +39,10 @@ import (
 const testPopCredential = "test-credential"
 
 // legPopHome authenticates one PoP by its credential and holds its link.
-type legPopHome struct{ limits pops.Limits }
+type legPopHome struct {
+	noPopHome
+	limits pops.Limits
+}
 
 func (h legPopHome) Authenticate(r *http.Request) (*pops.Pop, int, error) {
 	if poplink.BearerToken(r.Header.Get("Authorization")) != testPopCredential {
@@ -49,21 +51,12 @@ func (h legPopHome) Authenticate(r *http.Request) (*pops.Pop, int, error) {
 	return &pops.Pop{ObjectMeta: metav1.ObjectMeta{Name: "party"}, Spec: pops.PopSpec{Limits: h.limits}}, http.StatusOK, nil
 }
 
-func (legPopHome) CheckPairing(*http.Request) (*pops.Pop, int, error) {
-	return nil, http.StatusNotFound, errors.New("no pairing")
-}
-
-func (legPopHome) RedeemPairing(context.Context, *pops.Pop) (*pops.Pop, string, int, error) {
-	return nil, "", http.StatusNotFound, errors.New("no pairing")
-}
-
-func (legPopHome) ServeLink(context.Context, *pops.Pop, poplink.Session, string) error { return nil }
-func (legPopHome) RecordAddr(string, netip.Addr)                                       {}
-func (legPopHome) LinkHolder(string) (string, int64, bool)                             { return "", 1, true }
-func (legPopHome) HoldsLink(string) (int64, bool)                                      { return 1, true }
+func (legPopHome) LinkHolder(string) (string, int64, bool) { return "", 1, true }
+func (legPopHome) HoldsLink(string) (int64, bool)          { return 1, true }
 
 // fakeDownlinkSource is a linked PoP's link, as popclient.Client reports it.
 type fakeDownlinkSource struct {
+	noHomeLink
 	mu  sync.Mutex
 	t   PopDownlinkTarget
 	ok  bool
@@ -183,7 +176,7 @@ func startPopRig(t *testing.T, ctx context.Context, popBitrate int64, delay time
 		Endpoint: fmt.Sprintf("127.0.0.1:%d", homePort), Credential: testPopCredential, Pop: "party",
 		Carrier: carrier, RootCAs: homeTLS.RootCAs,
 	}}
-	popSrv.SetPopDownlink(rig.src)
+	popSrv.SetHomeLink(rig.src)
 	hook := func(tr *webtransport.Transport) {
 		tr.QUICConfig.Tracer = func(context.Context, bool, quic.ConnectionID) qlogwriter.Trace { return rig.trace }
 		qtr := &quic.Transport{Conn: rig.conn}
@@ -404,7 +397,7 @@ func TestRateMeter(t *testing.T) {
 func TestPopDownlinkAdmit(t *testing.T) {
 	src := &fakeDownlinkSource{ok: true}
 	s := &Server{}
-	s.SetPopDownlink(src)
+	s.SetHomeLink(src)
 	now := time.Unix(1000, 0)
 	d := &popDownlink{s: s, meter: newRateMeter(func() time.Time { return now })}
 	if err := d.admit("A", 100); err != nil {
@@ -428,30 +421,18 @@ func TestPopDownlinkAdmit(t *testing.T) {
 	}
 }
 
-// A relay's LocalRelayProvider that is also a PopDownlinkSource (as
-// popclient.Client is) wires the downlink without SetPopDownlink.
-func TestPopDownlinkSourceFromTheLocalRelay(t *testing.T) {
-	s := &Server{}
-	if s.popDownlinkSource() != nil {
-		t.Fatal("a plain server has a downlink source")
+// Only a relay with a home link has a downlink.
+func TestPopDownlinkNeedsAHomeLink(t *testing.T) {
+	srv := New(uplinkTestConfig(true), hub.NewRegistry(discardLog, hub.Options{}), nil, discardLog,
+		metrics.NewServerMetrics(prometheus.NewRegistry()))
+	if srv.popDownlinkManager() != nil {
+		t.Fatal("a plain server has a downlink")
 	}
-	s.SetLocalRelay(relayWithDownlink{})
-	if s.popDownlinkSource() == nil {
-		t.Fatal("the local relay's downlink source was not picked up")
-	}
-	s.SetLocalRelay(relayOnly{})
-	if s.popDownlinkSource() != nil {
-		t.Fatal("a provider without PopDownlink became a source")
+	srv.SetHomeLink(noHomeLink{})
+	if srv.popDownlinkManager() == nil {
+		t.Fatal("a PoP relay has no downlink")
 	}
 }
-
-type relayOnly struct{}
-
-func (relayOnly) LocalRelayInfo(string) wire.LocalRelayInfo { return wire.LocalRelayInfo{} }
-
-type relayWithDownlink struct{ relayOnly }
-
-func (relayWithDownlink) PopDownlink() (PopDownlinkTarget, bool) { return PopDownlinkTarget{}, false }
 
 // garbageHome is a "home" whose /pop/subscribe opens one uni stream that is
 // neither a keyframe stream nor a carrier and keeps writing to it, never

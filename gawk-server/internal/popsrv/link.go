@@ -52,6 +52,13 @@ type link struct {
 	wmu   sync.Mutex
 	ready atomic.Bool
 
+	// bansSent is ID -> until key of the bans forwarded on this link
+	// (bans.go). It lives and dies with the link: a relink, or a restarted
+	// PoP that lost its bans, gets every ban again. banMu is held across the
+	// write, so the PoP reads bans and lifts in the order they were decided.
+	banMu    sync.Mutex
+	bansSent map[string]string
+
 	mu          sync.Mutex
 	hello       poplink.Hello
 	stats       poplink.Stats
@@ -164,7 +171,7 @@ func (m *Manager) ServeLink(ctx context.Context, p *pops.Pop, sess LinkSession, 
 
 	go l.renewLoop(ctx)
 	go l.acceptStreams(ctx) // room joins on extra streams (wall.go)
-	m.dispatch(p.Name, poplink.THello, hello)
+	l.greeted()
 	for {
 		rec, err := poplink.Read(ctrl)
 		if err != nil {
@@ -179,28 +186,71 @@ func (m *Manager) ServeLink(ctx context.Context, p *pops.Pop, sess LinkSession, 
 	}
 }
 
-func (l *link) handle(rec any) {
-	t := poplink.TypeOf(rec)
+// handle hands one record to the parts it is for. It runs on the link's
+// reader goroutine, in arrival order, so none of them may block: slow work
+// goes to a goroutine of its own.
+func (l *link) handle(rec poplink.Record) {
+	m := l.m
 	switch r := rec.(type) {
 	case *poplink.Hello:
 		// A re-sent hello (rotation, LAN address): status.link follows, so
 		// other pods' offers and gawk-admin's DNS record do too.
 		l.setHello(*r)
 		ctx, cancel := background()
-		if err := l.m.opts.Status.PatchLink(ctx, l.name, l.statusLink()); err != nil {
+		if err := m.opts.Status.PatchLink(ctx, l.name, l.statusLink()); err != nil {
 			l.log.Warn("pop link status write failed", "err", err)
 		}
 		cancel()
+		l.greeted()
+	case *poplink.Reserve:
+		// The ban forwarder first: it must know the PoP named the ID even
+		// when the reservation is refused.
+		m.bans.learn(l.name, r.IDs...)
+		m.uplink.onReserve(l.name, r.IDs)
+	case *poplink.Release:
+		m.bans.forget(l.name, r.IDs...)
+		m.uplink.onRelease(l.name, r.IDs)
+	case *poplink.Held:
+		m.uplink.onHeld(l.name, r.IDs)
+	case *poplink.State:
+		m.bans.learn(l.name, r.ID)
+	case *poplink.Refuse:
+		m.uplink.refused(l.name, r.ID, r.Reason)
+	case *poplink.Wall:
+		m.bans.learn(l.name, r.ID)
+		if m.wall != nil {
+			m.wall.onRecord(l.name, r)
+		}
+	case *poplink.CSR:
+		m.named.onCSR(l.name, r.PEM)
 	case *poplink.Stats:
 		l.mu.Lock()
 		l.stats = *r
 		l.mu.Unlock()
+		for _, b := range r.Broadcasts {
+			m.bans.learn(l.name, b.ID)
+		}
 	case *poplink.Health:
 		l.mu.Lock()
 		l.health = slices.Clone(r.Lines)
 		l.mu.Unlock()
+	case *poplink.TelemetryMint:
+		if m.telemetry != nil {
+			// Minting reads the reservation cache and writes to the link.
+			go m.telemetry.mint(l.name, *r)
+		}
+	case *poplink.TelemetryObs:
+		if m.telemetry != nil {
+			m.telemetry.observe(l.name, r)
+		}
 	}
-	l.m.dispatch(l.name, t, rec)
+}
+
+// greeted runs after every hello, the first one once the link is ready:
+// whatever the PoP may have lost with its last link goes out again.
+func (l *link) greeted() {
+	go l.m.bans.sweepPop(l.name)
+	go l.m.named.deliver(l.name)
 }
 
 func (l *link) setHello(h poplink.Hello) {
@@ -231,7 +281,7 @@ func (l *link) statusLink() pops.Link {
 }
 
 // write sends one record on the control stream.
-func (l *link) write(rec any) error {
+func (l *link) write(rec poplink.Record) error {
 	l.wmu.Lock()
 	defer l.wmu.Unlock()
 	if l.ctrl == nil {

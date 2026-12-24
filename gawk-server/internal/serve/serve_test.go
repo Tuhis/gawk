@@ -2,7 +2,6 @@ package serve
 
 import (
 	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -16,7 +15,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -29,7 +27,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
-	"github.com/Tuhis/gawk/gawk-server/moderation"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -269,184 +266,6 @@ func TestStartupLogCarriesTheSanitizedConfig(t *testing.T) {
 		if strings.Contains(out, "sentinel") {
 			t.Errorf("startup line leaks a secret:\n%s", out)
 		}
-	}
-}
-
-// R39 (PR #280 review): moderationsrc.Start launches the ban informer, whose
-// very first events can reach srv.HandleBanAdded -> terminate() within
-// milliseconds — and terminate() reads the edge manager and, through the hub
-// hooks, the cluster coordinator. Both must already be wired.
-//
-// The stake is not only the data race. A kill actuated before the coordinator
-// exists tears the broadcast down locally but never deletes its origin Lease,
-// so every other pod in the fleet keeps routing viewers to a dead origin
-// until something else cleans up. A pod that cold-started with Ban CRs
-// already present is exactly the case that hits it.
-//
-// The file source's startup load is synchronous, so a ban in the file
-// actuates inside wireSubsystems — which is what makes the ordering
-// observable at all.
-func TestWiringInstallsTheClusterBeforeTheBanSourceCanActuate(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "bans.json")
-	if err := os.WriteFile(path, []byte(
-		`[{"target":{"type":"broadcastId","value":"ABC23Z"},"reason":"kill"}]`), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-
-	srv := &recordingWiredServer{}
-	cfg := config.Config{ClusterMode: true, ModerationSource: "file:" + path}
-	built := false
-	buildCoord := func() (transport.ClusterCoordinator, string, error) {
-		built = true
-		return nil, "pod-0", nil
-	}
-
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := wireSubsystems(context.Background(), cfg, srv, moderation.NewSet(), log, buildCoord, nil); err != nil {
-		t.Fatalf("wireSubsystems: %v", err)
-	}
-	if !built {
-		t.Fatal("the coordinator was never built in cluster mode")
-	}
-
-	want := []string{"set-moderation", "set-cluster", "ban-added"}
-	if got := srv.calls(); !reflect.DeepEqual(got, want) {
-		t.Errorf("wiring order = %v, want %v", got, want)
-	}
-}
-
-// Without -cluster-mode there is no coordinator to build, and the ban source
-// still starts and still actuates: enforcement is not a federation feature
-// (docs/42 §4.3).
-func TestWiringWithoutClusterModeStillStartsTheBanSource(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "bans.json")
-	if err := os.WriteFile(path, []byte(
-		`[{"target":{"type":"broadcastId","value":"ABC23Z"},"reason":"kill"}]`), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-
-	srv := &recordingWiredServer{}
-	cfg := config.Config{ModerationSource: "file:" + path}
-	buildCoord := func() (transport.ClusterCoordinator, string, error) {
-		t.Error("the coordinator was built with -cluster-mode off")
-		return nil, "", nil
-	}
-
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := wireSubsystems(context.Background(), cfg, srv, moderation.NewSet(), log, buildCoord, nil); err != nil {
-		t.Fatalf("wireSubsystems: %v", err)
-	}
-	want := []string{"set-moderation", "ban-added"}
-	if got := srv.calls(); !reflect.DeepEqual(got, want) {
-		t.Errorf("wiring order = %v, want %v", got, want)
-	}
-}
-
-// A coordinator that cannot be built fails the process, and the ban source is
-// never started against a half-wired server.
-func TestWiringFailsBeforeStartingTheBanSourceWhenTheCoordinatorFails(t *testing.T) {
-	srv := &recordingWiredServer{}
-	cfg := config.Config{ClusterMode: true, ModerationSource: "off"}
-	buildCoord := func() (transport.ClusterCoordinator, string, error) {
-		return nil, "", errors.New("no kubeconfig")
-	}
-
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := wireSubsystems(context.Background(), cfg, srv, moderation.NewSet(), log, buildCoord, nil); err == nil {
-		t.Fatal("wireSubsystems returned nil, want the coordinator error")
-	}
-	for _, call := range srv.calls() {
-		if call == "set-cluster" {
-			t.Error("SetCluster ran with a coordinator that failed to build")
-		}
-	}
-}
-
-// recordingWiredServer records the order the wiring touches the server in.
-type recordingWiredServer struct {
-	mu  sync.Mutex
-	seq []string
-}
-
-func (s *recordingWiredServer) record(name string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.seq = append(s.seq, name)
-}
-
-func (s *recordingWiredServer) calls() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string(nil), s.seq...)
-}
-
-func (s *recordingWiredServer) SetModeration(*moderation.Set) { s.record("set-moderation") }
-func (s *recordingWiredServer) SetCluster(transport.ClusterCoordinator, string) {
-	s.record("set-cluster")
-}
-func (s *recordingWiredServer) SetRoomCluster(transport.RoomCluster, string) {
-	s.record("set-room-cluster")
-}
-func (s *recordingWiredServer) HandleBanAdded(moderation.Record) { s.record("ban-added") }
-
-// R42 RM3: the room store is installed AFTER the cluster (its drain hook
-// chains onto SetCluster's lease release, and adoption reads the cluster
-// wiring) and its informer starts AFTER the ban source — the rule that
-// governs the ban source itself, one informer over: its first events reach
-// the transport and the registry within milliseconds of starting.
-func TestWiringInstallsTheRoomStoreAfterTheClusterAndStartsItsInformerLast(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "bans.json")
-	if err := os.WriteFile(path, []byte(
-		`[{"target":{"type":"broadcastId","value":"ABC23Z"},"reason":"kill"}]`), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	srv := &recordingWiredServer{}
-	cfg := config.Config{ClusterMode: true, Rooms: true, ModerationSource: "file:" + path}
-	buildCoord := func() (transport.ClusterCoordinator, string, error) { return nil, "pod-0", nil }
-	buildRooms := func() (transport.RoomCluster, string, func(), error) {
-		srv.record("build-rooms")
-		return nil, "pod-0", func() { srv.record("rooms-informer-started") }, nil
-	}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := wireSubsystems(context.Background(), cfg, srv, moderation.NewSet(), log, buildCoord, buildRooms); err != nil {
-		t.Fatalf("wireSubsystems: %v", err)
-	}
-	want := []string{"set-moderation", "set-cluster", "build-rooms", "set-room-cluster", "ban-added", "rooms-informer-started"}
-	if got := srv.calls(); !reflect.DeepEqual(got, want) {
-		t.Errorf("wiring order = %v, want %v", got, want)
-	}
-
-	// A store that cannot be built fails the process before the ban source
-	// starts against a half-wired server.
-	srv = &recordingWiredServer{}
-	failing := func() (transport.RoomCluster, string, func(), error) {
-		return nil, "", nil, errors.New("no kubeconfig")
-	}
-	if err := wireSubsystems(context.Background(), cfg, srv, moderation.NewSet(), log, buildCoord, failing); err == nil {
-		t.Fatal("wireSubsystems returned nil, want the room store error")
-	}
-	for _, call := range srv.calls() {
-		if call == "set-room-cluster" || call == "ban-added" {
-			t.Errorf("%s ran after the room store failed to build", call)
-		}
-	}
-}
-
-// Without -cluster-mode there is no room store: Run passes a nil builder,
-// and the wiring must not touch SetRoomCluster — single-pod mode stays
-// byte-identical (docs/44 §4.3).
-func TestWiringWithoutARoomBuilderNeverInstallsARoomStore(t *testing.T) {
-	srv := &recordingWiredServer{}
-	cfg := config.Config{Rooms: true, ModerationSource: "off"}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := wireSubsystems(context.Background(), cfg, srv, moderation.NewSet(), log, nil, nil); err != nil {
-		t.Fatalf("wireSubsystems: %v", err)
-	}
-	if got := srv.calls(); !reflect.DeepEqual(got, []string{"set-moderation"}) {
-		t.Errorf("wiring calls = %v, want only set-moderation", got)
 	}
 }
 

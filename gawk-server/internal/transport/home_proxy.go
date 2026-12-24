@@ -40,7 +40,7 @@ type homeProxy struct {
 	settle time.Duration
 	// logRemote puts the near end's address on the log lines, which name the
 	// room. Never for a knock: its address is not written beside the room
-	// (docs/100 §6).
+	// (docs/100 §6), and without this no address in an error is either.
 	logRemote bool
 	// ownReason passes the home's close reason on with its code.
 	ownReason bool
@@ -110,9 +110,19 @@ func (s *Server) openToClient(_ context.Context, sess *webtransport.Session, up 
 	}, 0, nil
 }
 
+// homeProxyLog is the logger of one proxied session, free of addresses
+// unless p allows the near end's.
+func (s *Server) homeProxyLog(code, holder string, p homeProxy) *slog.Logger {
+	log := s.log.With("route", p.route, "room_key", s.broadcastKey(code), "home", holder)
+	if !p.logRemote {
+		log = withoutAddresses(log)
+	}
+	return log
+}
+
 // proxyToHome carries one session to the room's home pod.
 func (s *Server) proxyToHome(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code string, home roomcluster.Home, p homeProxy) {
-	log := s.log.With("route", p.route, "room_key", s.broadcastKey(code), "home", home.Holder)
+	log := s.homeProxyLog(code, home.Holder, p)
 	up, status := s.dialHome(r.Context(), rc, home, p, log)
 	if up == nil {
 		w.WriteHeader(status)

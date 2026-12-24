@@ -13,7 +13,7 @@ import (
 
 // Env is where this process runs: its pod identity (the downward API's
 // POD_NAME, POD_IP and POD_NAMESPACE) and its Kubernetes clients. Only
-// cluster mode reads it; a single-pod relay never touches the API.
+// cluster mode needs the clients; a single-pod relay never touches the API.
 //
 // Run resolves it once, from the pod's own environment unless Options.Env
 // supplies one, so the real wiring can be run against fake clients: a fleet
@@ -30,8 +30,8 @@ type Env struct {
 }
 
 // resolveEnv returns the environment every builder reads: env when one was
-// supplied, else the pod's own. In cluster mode it also has both Kubernetes
-// clients and a complete pod identity, or it fails.
+// supplied, else the pod's own. In cluster mode it requires a complete pod
+// identity and, for the pod's own, builds both Kubernetes clients.
 func resolveEnv(env *Env, clusterMode bool) (*Env, error) {
 	if env == nil {
 		env = &Env{

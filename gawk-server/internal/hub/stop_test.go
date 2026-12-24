@@ -15,9 +15,11 @@ func TestPublisherStopEndsTheBroadcastNow(t *testing.T) {
 	rec := &busRecorder{}
 	var expired []string
 	r := NewRegistry(discardLog, Options{
-		BroadcastGrace:     5 * time.Minute,
-		OnEvent:            rec.hook,
-		OnBroadcastExpired: func(id string) { expired = append(expired, id) },
+		BroadcastGrace: 5 * time.Minute,
+		Hooks: Hooks{
+			OnEvent:            rec.hook,
+			OnBroadcastExpired: func(id string) { expired = append(expired, id) },
+		},
 	})
 	id, pub, err := r.StartPublish("")
 	if err != nil {

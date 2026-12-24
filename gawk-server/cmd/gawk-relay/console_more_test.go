@@ -14,19 +14,8 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/popclient"
 	"github.com/Tuhis/gawk/gawk-server/internal/relayconsole"
 	"github.com/Tuhis/gawk/gawk-server/internal/relaystate"
-	"github.com/Tuhis/gawk/gawk-server/internal/serve"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
 )
-
-// noLink clears the process-wide console link and PoP link for one test:
-// an in-process run() installs both and nothing uninstalls them.
-func noLink(t *testing.T) {
-	t.Helper()
-	prevLink, prevPop := linkForConsole.Load(), popLink
-	linkForConsole.Store(nil)
-	popLink = nil
-	t.Cleanup(func() { linkForConsole.Store(prevLink); popLink = prevPop })
-}
 
 // A stored credential that has not connected yet is the link's "waiting",
 // not the console's own standalone header.
@@ -54,7 +43,6 @@ func healthLine(lines []adminapi.HealthLine, key string) (adminapi.HealthLine, b
 // The pinned certificate's Health line counts the days to its rotation
 // (singular for one), and its hashes are the console's to show.
 func TestConsoleHealthNamesThePinnedCertificate(t *testing.T) {
-	noLink(t)
 	c := testConsole(t)
 	rolling, err := tlsutil.NewRolling(tlsutil.RollingOptions{
 		Dir:   filepath.Join(c.r.StateDir, certsSubdir),
@@ -88,7 +76,6 @@ func TestConsoleHealthNamesThePinnedCertificate(t *testing.T) {
 // An explicit certificate is the host's own to renew; with no LAN address
 // the line says how to fix it; an available update flips the version line.
 func TestConsoleHealthLines(t *testing.T) {
-	noLink(t)
 	r := &Relay{StateDir: t.TempDir()}
 	r.Cfg.ReleaseVersion = "1.2.3"
 	c := newConsole(r)
@@ -121,7 +108,6 @@ func TestConsoleHealthLines(t *testing.T) {
 // Live rows are the origin broadcasts being published or in grace; an edge
 // hub (a broadcast pulled from elsewhere) is not this host's to list.
 func TestConsoleLiveRowsAreLocalOrigins(t *testing.T) {
-	noLink(t)
 	c := testConsole(t)
 	r := hub.NewRegistry(slog.New(slog.DiscardHandler), hub.Options{})
 	id, pub, err := r.StartPublish("")
@@ -134,7 +120,7 @@ func TestConsoleLiveRowsAreLocalOrigins(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer edge.Close()
-	c.wired.Store(&serve.Wired{Registry: r})
+	c.registry = r
 
 	live := c.State().Live
 	if len(live) != 1 || live[0].Code != id {
@@ -144,11 +130,8 @@ func TestConsoleLiveRowsAreLocalOrigins(t *testing.T) {
 
 // Pairing goes through the link when there is one.
 func TestConsolePairUsesTheLink(t *testing.T) {
-	noLink(t)
 	c := testConsole(t)
-	var l consoleLink = &budgetLink{}
-	linkForConsole.Store(&l)
-	t.Cleanup(func() { linkForConsole.Store(nil) })
+	c.link = &budgetLink{}
 	if err := c.Pair(context.Background(), "gawk-pair:x"); err != nil {
 		t.Fatalf("Pair through the link = %v, want its nil", err)
 	}
@@ -156,7 +139,6 @@ func TestConsolePairUsesTheLink(t *testing.T) {
 
 // A choice that cannot be saved is reported, and not half-applied.
 func TestConsoleRunStandaloneReportsASaveFailure(t *testing.T) {
-	noLink(t)
 	c := newConsole(&Relay{StateDir: filepath.Join(t.TempDir(), "missing")})
 	if err := c.RunStandalone(); err == nil || !strings.Contains(err.Error(), "could not save") {
 		t.Fatalf("RunStandalone = %v", err)
@@ -186,14 +168,13 @@ func TestBudgetStringAndAddrPort(t *testing.T) {
 // A dev build never checks for updates; a release build stops checking
 // when the relay does, without a request before the first-check delay.
 func TestWatchUpdatesStopsOnCancel(t *testing.T) {
-	noLink(t)
 	for _, v := range []string{"dev", "1.2.3"} {
 		r := &Relay{StateDir: t.TempDir(), Log: slog.New(slog.DiscardHandler)}
 		r.Cfg.ReleaseVersion = v
 		c := newConsole(r)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if err := c.watchUpdates(ctx, serve.Wired{}); err != nil {
+		if err := c.watchUpdates(ctx); err != nil {
 			t.Errorf("watchUpdates(%s) = %v", v, err)
 		}
 		if c.State().UpdateAvailable != "" {
@@ -206,7 +187,6 @@ func TestWatchUpdatesStopsOnCancel(t *testing.T) {
 // the state unknown (no Health line), and AllowFirewall refuses rather than
 // claiming a rule.
 func TestFirewallOffWindows(t *testing.T) {
-	noLink(t)
 	if relayconsole.FirewallSupported {
 		t.Skip("this build adds real Windows Firewall rules")
 	}
@@ -214,7 +194,7 @@ func TestFirewallOffWindows(t *testing.T) {
 	c.r.Log = slog.New(slog.DiscardHandler)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := c.watchFirewall(ctx, serve.Wired{}); err != nil {
+	if err := c.watchFirewall(ctx); err != nil {
 		t.Fatalf("watchFirewall = %v", err)
 	}
 	c.mu.Lock()
@@ -268,32 +248,5 @@ func TestPopConsoleLinkWithoutANamedTier(t *testing.T) {
 	}
 	if u := cl.Usage(); u.Outside != nil {
 		t.Errorf("unlinked Usage has an outside column: %+v", u)
-	}
-}
-
-// The named part refuses to start without the PoP link it builds on, and
-// its goroutine is a no-op while there is no named tier.
-func TestNamedPartNeedsThePopLink(t *testing.T) {
-	prevLink, prevNamed := popLink, namedTier.Load()
-	t.Cleanup(func() { popLink = prevLink; namedTier.Store(prevNamed) })
-	popLink = nil
-	namedTier.Store(nil)
-	extra, pre, err := namedPart(&Relay{StateDir: t.TempDir()})
-	if err != nil || len(extra) != 1 || len(pre) != 1 {
-		t.Fatalf("namedPart = %d %d %v", len(extra), len(pre), err)
-	}
-	if err := pre[0](serve.Wired{}); err == nil || !strings.Contains(err.Error(), "PoP link is not built") {
-		t.Errorf("pre-run without the link = %v", err)
-	}
-	if err := extra[0](context.Background(), serve.Wired{}); err != nil {
-		t.Errorf("run without a named tier = %v, want nil", err)
-	}
-
-	extra, _, err = popPart(&Relay{StateDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := extra[0](context.Background(), serve.Wired{}); err != nil {
-		t.Errorf("the PoP link's goroutine with no link = %v, want nil", err)
 	}
 }

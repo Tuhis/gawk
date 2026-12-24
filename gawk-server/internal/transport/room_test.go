@@ -318,9 +318,10 @@ func sessionCloseCode(t *testing.T, sess *webtransport.Session) int {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := sess.AcceptUniStream(ctx)
-	if err == nil {
-		return -1
+	st, err := sess.AcceptUniStream(ctx)
+	for err == nil { // the notices every session gets (session_notices.go)
+		st.CancelRead(0)
+		st, err = sess.AcceptUniStream(ctx)
 	}
 	var se *webtransport.SessionError
 	if errors.As(err, &se) {
@@ -458,9 +459,9 @@ func TestRoomsOffLeavesNoRoute(t *testing.T) {
 // names a live room.
 func TestPublishNeverMintsALiveRoomCode(t *testing.T) {
 	reserved := map[string]bool{}
-	r := hub.NewRegistry(discardLog, hub.Options{IDReserved: func(id string) bool { return reserved[id] }})
+	r := hub.NewRegistry(discardLog, hub.Options{Hooks: hub.Hooks{IDReserved: func(id string) bool { return reserved[id] }}})
 	// Reserve everything: minting must fail rather than hand out a taken ID.
-	all := hub.NewRegistry(discardLog, hub.Options{IDReserved: func(string) bool { return true }})
+	all := hub.NewRegistry(discardLog, hub.Options{Hooks: hub.Hooks{IDReserved: func(string) bool { return true }}})
 	if _, _, err := all.StartPublish(""); err == nil {
 		t.Fatal("minted an ID every one of which names a room")
 	}

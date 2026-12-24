@@ -169,31 +169,15 @@ func (s *Server) sendRelayIdentity(sess *webtransport.Session, log *slog.Logger)
 	}
 }
 
-// SetScreeningNotice sets the dynamic half of the R40 screening notice: a
-// linked PoP turns it on while home's is on (docs/76 item 32), so its party
-// broadcasters see the disclosure anyone streaming to home sees. It only
-// ever adds the notice: a relay started with -screening-notice keeps it
-// whatever this says. Safe while serving; it applies to sessions that start
-// afterwards.
-func (s *Server) SetScreeningNotice(on bool) { s.popMod.screening.Store(on) }
-
-// screeningNoticeOn is the effective notice: the relay's own flag, or the
-// override home set.
+// screeningNoticeOn is the effective R40 notice: the relay's own flag, or on a
+// linked PoP home's (docs/76 item 32), which only ever adds it. It applies to
+// sessions that start afterwards.
 func (s *Server) screeningNoticeOn() bool {
-	return s.cfg.ScreeningNotice || s.popMod.screening.Load()
-}
-
-// PopTelemetry is a PoP's source of telemetry identities (R77, docs/78):
-// home mints them over the PoP's link, so the fleet key never reaches the
-// PoP (D1). popclient.Client implements it; the transport finds it on the
-// installed LocalRelayProvider, as it finds PopDownlinkSource.
-type PopTelemetry interface {
-	// TelemetryHello returns a hello for one session of broadcast id in
-	// role — home's broadcast key and a token home minted — and the ingest
-	// URL to advertise (empty for none). It waits until ctx is done when no
-	// token is at hand; ok is false when there is none to give (home
-	// collects no telemetry, refused, or the wait ran out).
-	TelemetryHello(ctx context.Context, id string, role wire.TelemetryRole) (hello wire.TelemetryHello, advertiseURL string, ok bool)
+	if s.cfg.ScreeningNotice {
+		return true
+	}
+	link := s.homeLinkOrNil()
+	return link != nil && link.ScreeningNotice()
 }
 
 // popTelemetryWait bounds how long a session's hello may wait for home to
@@ -201,18 +185,14 @@ type PopTelemetry interface {
 // not at all.
 const popTelemetryWait = 5 * time.Second
 
-func (s *Server) popTelemetry() PopTelemetry {
+// telemetryLink is the home link to ask for session identities; nil on a
+// relay that holds the key and mints its own (a home pod: RelayProfile refuses
+// the key, so a PoP never does, docs/78 D1).
+func (s *Server) telemetryLink() HomeLink {
 	if s.telemetryEnabled() {
-		// A relay that holds the key mints its own (a home pod); RelayProfile
-		// refuses the key, so a PoP never does (D1).
 		return nil
 	}
-	if b := s.localRelay.Load(); b != nil {
-		if pt, ok := b.p.(PopTelemetry); ok {
-			return pt
-		}
-	}
-	return nil
+	return s.homeLinkOrNil()
 }
 
 // sendSessionTelemetry gives a session its telemetry identity and the
@@ -221,8 +201,8 @@ func (s *Server) popTelemetry() PopTelemetry {
 // record receives the sessionId, now or later, when there is one, and
 // always before the hello carrying it is written.
 func (s *Server) sendSessionTelemetry(ctx context.Context, sess *webtransport.Session, id string, role wire.TelemetryRole, record func(string), log *slog.Logger) {
-	if pt := s.popTelemetry(); pt != nil {
-		go s.sendPopTelemetry(ctx, pt, sess, id, role, record, log)
+	if link := s.telemetryLink(); link != nil {
+		go s.sendPopTelemetry(ctx, link, sess, id, role, record, log)
 		return
 	}
 	s.sendTelemetryHello(sess, id, role, record, log)
@@ -231,10 +211,10 @@ func (s *Server) sendSessionTelemetry(ctx context.Context, sess *webtransport.Se
 
 // sendPopTelemetry is a PoP session's hello (docs/78 D5): byte-identical to
 // a home pod's, with a token home minted. Runs on its own goroutine.
-func (s *Server) sendPopTelemetry(ctx context.Context, pt PopTelemetry, sess *webtransport.Session, id string, role wire.TelemetryRole, record func(string), log *slog.Logger) {
+func (s *Server) sendPopTelemetry(ctx context.Context, link HomeLink, sess *webtransport.Session, id string, role wire.TelemetryRole, record func(string), log *slog.Logger) {
 	wctx, cancel := context.WithTimeout(ctx, popTelemetryWait)
 	defer cancel()
-	hello, url, ok := pt.TelemetryHello(wctx, id, role)
+	hello, url, ok := link.TelemetryHello(wctx, id, role)
 	if !ok || ctx.Err() != nil {
 		return
 	}

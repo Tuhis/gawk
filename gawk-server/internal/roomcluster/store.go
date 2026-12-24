@@ -422,7 +422,7 @@ func (s *Store) cached(code string) (*rooms.Room, bool) {
 }
 
 // Known reports whether a Room CR exists for the code (any home). Chained
-// into hub.Options.IDReserved so /publish never mints an ID naming a room
+// into hub.Hooks.IDReserved so /publish never mints an ID naming a room
 // homed on another pod (docs/44 §4.2 mirror check).
 func (s *Store) Known(code string) bool {
 	_, ok := s.cached(code)

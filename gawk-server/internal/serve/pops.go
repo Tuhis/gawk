@@ -11,12 +11,12 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
 )
 
-// wirePops installs the home side of R74 PoP relays (docs/76) when -pops is
-// on: the Pop source (the CRs in cluster mode, else -pops-file), the
-// relays' status writer, the link manager behind the /pop/* routes, and
-// each Wave 3 subsystem on top of it. Run calls it after wireSubsystems, so
-// the cluster and the ban source it builds on are already wired. It returns
-// the manager (nil with -pops off) for the admin route.
+// wirePops builds the home side of R74 PoP relays (docs/76) when -pops is
+// on, over the Pop source (the CRs in cluster mode, else -pops-file) and its
+// status writer, and installs it on the server. Run calls it last in the
+// connect phase: the cluster is connected, and the ban source has not started
+// yet, so no ban passes the PoPs by. It returns the manager (nil with -pops
+// off) for the admin and telemetry routes.
 func wirePops(ctx context.Context, w Wired, log *slog.Logger) (*popsrv.Manager, error) {
 	cfg := w.Cfg
 	if !cfg.Pops {
@@ -27,7 +27,7 @@ func wirePops(ctx context.Context, w Wired, log *slog.Logger) (*popsrv.Manager, 
 		return nil, err
 	}
 	pod, podAddr := popPodIdentity(w.Env, cfg)
-	m := popsrv.New(popsrv.Options{
+	o := popsrv.Options{
 		Pod:             pod,
 		PodAddr:         podAddr,
 		Source:          src,
@@ -38,21 +38,25 @@ func wirePops(ctx context.Context, w Wired, log *slog.Logger) (*popsrv.Manager, 
 		HomeRooms:       cfg.Rooms,
 		ScreeningNotice: cfg.ScreeningNotice,
 		Reservations:    w.Reservations,
-		Log:             log,
-	})
-	w.Server.SetPopHome(m)
-	// The downlink (docs/76 §6.6) has no step here: /pop/subscribe
-	// authenticates through the manager just installed, reads each PoP's
-	// limits from the Pop that returns, and serves the leg from the registry
-	// and edge manager the server already has.
-	for _, wire := range []func(context.Context, Wired, *popsrv.Manager, *slog.Logger) error{
-		wirePopUplink, wirePopModeration, wirePopWall, wirePopNamed, wirePopOffers,
-		wirePopTelemetry,
-	} {
-		if err := wire(ctx, w, m, log); err != nil {
-			return nil, err
-		}
+		Bans:            w.Bans,
+		DemandTimeout:   cfg.PopDemandTimeout,
+		OfferDefer:      cfg.PopOfferDefer,
+		Telemetry: popsrv.TelemetryOptions{
+			Key:              cfg.TelemetryKey,
+			ReportIntervalMs: w.Server.TelemetryReportIntervalMs(),
+			AdvertiseURL:     cfg.TelemetryAdvertiseURL,
+			ServesDownlink:   w.Server.PopServesDownlink,
+		},
+		Log: log,
 	}
+	if w.Rooms != nil {
+		o.Wall = w.Server
+	}
+	if w.Prom != nil { // a nil *Registry in the interface would not be nil
+		o.Prom = w.Prom
+	}
+	m := popsrv.New(ctx, o)
+	w.Server.SetPopHome(m)
 	log.Info("pop relays enabled", "source", popSourceName(cfg), "pod", pod, "home_origin", HomeOrigin(cfg))
 	return m, nil
 }

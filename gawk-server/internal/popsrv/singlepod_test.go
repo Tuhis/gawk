@@ -36,7 +36,7 @@ type singlePodHome struct {
 	addr      string
 	srv       *transport.Server
 	m         *Manager
-	up        *Uplink
+	prom      *prometheus.Registry
 	clientTLS *tls.Config
 	pops      map[string]*filePoP
 }
@@ -82,21 +82,21 @@ func startSinglePodHome(t *testing.T, mod func(*config.Config), names ...string)
 	}
 	r := hub.NewRegistry(log, hub.Options{MaxSubscribers: 4, BroadcastGrace: time.Minute})
 	srv := transport.New(cfg, r, getCert, log, metrics.NewServerMetrics(prometheus.NewRegistry()))
+	prom := prometheus.NewRegistry()
 	src, err := popsrc.StartFile(ctx, path, log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := New(Options{Pod: "home", PodAddr: cfg.Addr, Source: src, Status: popsrc.NewMemStatus(src), Registry: r,
-		Log: log, LeaseRenew: 100 * time.Millisecond, ByeGrace: 200 * time.Millisecond})
-	t.Cleanup(m.Close)
+	m := New(ctx, Options{Pod: "home", PodAddr: cfg.Addr, Source: src, Status: popsrc.NewMemStatus(src), Registry: r,
+		Reservations: NewMemReservations(), DemandTimeout: cfg.PopDemandTimeout, Prom: prom,
+		Telemetry: TelemetryOptions{Key: cfg.TelemetryKey, ServesDownlink: srv.PopServesDownlink},
+		Log:       log, LeaseRenew: 100 * time.Millisecond, ByeGrace: 200 * time.Millisecond})
 	srv.SetPopHome(m)
-	up := m.StartUplink(UplinkOptions{Reservations: NewMemReservations(), DemandTimeout: time.Second})
-	srv.SetPopDemand(up)
 	done := make(chan struct{})
 	go func() { _ = srv.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 
-	h := &singlePodHome{addr: cfg.Addr, srv: srv, m: m, up: up, pops: map[string]*filePoP{},
+	h := &singlePodHome{addr: cfg.Addr, srv: srv, m: m, prom: prom, pops: map[string]*filePoP{},
 		clientTLS: &tls.Config{RootCAs: certPool(cert), ServerName: "localhost", NextProtos: []string{http3.NextProtoH3}}}
 	for _, name := range names {
 		pcfg := config.Config{Addr: fmt.Sprintf("127.0.0.1:%d", freeUDPPort(t)), MaxSubscribers: 4,
@@ -108,7 +108,6 @@ func startSinglePodHome(t *testing.T, mod func(*config.Config), names ...string)
 			Registry: pr, Server: psrv, Cfg: pcfg,
 			RetryMin: 50 * time.Millisecond, RetryMax: 200 * time.Millisecond, TerminalRetry: 200 * time.Millisecond,
 		})
-		psrv.SetLocalRelay(c)
 		pdone, cdone := make(chan struct{}), make(chan struct{})
 		go func() { _ = psrv.Run(ctx); close(pdone) }()
 		go func() { _ = c.Run(ctx); close(cdone) }()
@@ -126,7 +125,7 @@ func startSinglePodHome(t *testing.T, mod func(*config.Config), names ...string)
 func (h *singlePodHome) reserved(t *testing.T, id, pop string) {
 	t.Helper()
 	WaitFor(t, "the reservation at home", func() bool {
-		owner, ok := h.up.ReservedFor(id)
+		owner, ok := h.m.ReservedFor(id)
 		return ok && owner == pop
 	})
 }
@@ -197,22 +196,20 @@ func TestSinglePodHomeServesOnePoPsBroadcastToAnother(t *testing.T) {
 // pod.
 func TestSinglePodHomeMintsForADownlinkViewer(t *testing.T) {
 	t.Parallel()
-	h := startSinglePodHome(t, nil, "lan-party")
+	h := startSinglePodHome(t, func(c *config.Config) { c.TelemetryKey = bytes.Repeat([]byte{7}, wire.TelemetryKeySize) }, "lan-party")
 	id := announcedID(t, wtDial(t, h.clientTLS, "https://"+h.addr+"/publish"))
 	if h.srv.PopServesDownlink("lan-party", id) {
 		t.Fatal("a downlink before anyone watches")
 	}
-	prom := prometheus.NewRegistry()
-	tel := h.m.StartTelemetry(TelemetryOptions{Key: bytes.Repeat([]byte{7}, wire.TelemetryKeySize),
-		ServesDownlink: h.srv.PopServesDownlink, Prom: prom})
+	tel := h.m.telemetry
 	tel.mint("lan-party", poplink.TelemetryMint{ID: id, Role: "viewer", N: 1})
-	if err := testutil.GatherAndCompare(prom, strings.NewReader(`
+	if err := testutil.GatherAndCompare(h.prom, strings.NewReader(`
 # HELP gawk_pop_telemetry_refused_total PoP telemetry token requests this pod refused, by reason (R77).
 # TYPE gawk_pop_telemetry_refused_total counter
 gawk_pop_telemetry_refused_total{reason="error"} 0
 gawk_pop_telemetry_refused_total{reason="rate"} 0
 gawk_pop_telemetry_refused_total{reason="scope"} 1
-`)); err != nil {
+`), "gawk_pop_telemetry_refused_total"); err != nil {
 		t.Fatal(err)
 	}
 	viewer := wtDial(t, h.clientTLS, "https://"+h.pops["lan-party"].addr+"/subscribe/"+id)

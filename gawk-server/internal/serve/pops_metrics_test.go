@@ -34,7 +34,6 @@ func TestWirePopsInstallsOffers(t *testing.T) {
 	if err != nil || m == nil {
 		t.Fatalf("wirePops: %v %v", m, err)
 	}
-	defer m.Close()
 	families, err := prom.Gather()
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +68,6 @@ func TestWirePopsExportsTelemetryRefusals(t *testing.T) {
 		if err != nil || m == nil {
 			t.Fatalf("wirePops: %v %v", m, err)
 		}
-		defer m.Close()
 		families, err := prom.Gather()
 		if err != nil {
 			t.Fatal(err)

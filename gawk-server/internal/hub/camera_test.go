@@ -85,8 +85,9 @@ func TestEdgeHubOfACameraIsMarkedAtCreation(t *testing.T) {
 	}
 }
 
-// StopBroadcast ends a broadcast with 4014 to everyone on it, a live
-// publisher included: how the room's home ends a camera (§5.2 step 8).
+// StopBroadcast ends a broadcast with 4014 to everyone watching: how the
+// room's home ends a camera (§5.2 step 8). A live publisher gets 4000, as
+// the relay never sends 4014 to a publisher (wire.go).
 func TestStopBroadcastClosesWith4014(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
 	id, pub, err := r.StartCameraPublish("faces", 0)
@@ -109,6 +110,9 @@ func TestStopBroadcastClosesWith4014(t *testing.T) {
 	viewer.mu.Unlock()
 	if !closed || code != wire.CloseCodeBroadcasterStopped {
 		t.Fatalf("viewer closed=%v code=%d, want 4014", closed, code)
+	}
+	if code, closed := pubConn.getCloseInfo(); !closed || code != wire.CloseCodeBroadcastEnded {
+		t.Fatalf("publisher closed=%v code=%d, want 4000", closed, code)
 	}
 	if _, _, known := r.BroadcastState(id); known {
 		t.Fatal("the hub survived")
@@ -157,7 +161,7 @@ func TestCameraIngestCap(t *testing.T) {
 // stream's events carry no kind, which is what they carried before R89.
 func TestCameraEventsCarryTheKind(t *testing.T) {
 	rec := &busRecorder{}
-	r := NewRegistry(discardLog, Options{OnEvent: rec.hook})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook}})
 	camID, _, err := r.StartCameraPublish("faces", 0)
 	if err != nil {
 		t.Fatal(err)

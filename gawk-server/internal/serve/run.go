@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -26,7 +27,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/ops"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
-	"github.com/Tuhis/gawk/gawk-server/internal/roomsrc"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
@@ -38,7 +38,7 @@ import (
 type CertFunc = func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 
 // Wired is what Options.Extra and Options.PreRun see: every subsystem Run
-// built, after the ordered wiring step (so Coord is set in cluster mode).
+// built, connected to its peers.
 type Wired struct {
 	Registry *hub.Registry
 	Server   *transport.Server
@@ -66,8 +66,9 @@ type Options struct {
 	// same context; the first error cancels everything. Return nil on
 	// cancellation.
 	Extra []func(ctx context.Context, w Wired) error
-	// PreRun hooks run once everything is wired and before the relay
-	// accepts a session (e.g. installing a local-relay info provider).
+	// PreRun hooks run once everything is connected and before the start
+	// phase: no session, ban or room event has arrived yet (e.g. making the
+	// relay a PoP).
 	PreRun []func(w Wired) error
 	// Env overrides where cluster mode finds its pod identity and its
 	// Kubernetes clients. Nil, as both binaries leave it, reads the pod's
@@ -109,111 +110,34 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 	if err != nil {
 		return err
 	}
-	// Late-bound subsystems. The hub's hooks are built before these exist and
-	// close over the variables; every hook path is nil-safe until assignment
-	// (no publisher can connect before Run anyway).
+	// Startup has three phases, and the order between them is the point.
 	//
-	// coord: the cluster coordinator and the hub reference each other.
-	var coord *cluster.Coordinator
-	// roomReg: assigned right after the hub exists.
-	var roomReg *roomsrv.Registry
-	// roomStore: the cluster room store (Room CRs + home leases), assigned by
-	// the wiring step in cluster mode and nil otherwise.
-	var roomStore *roomcluster.Store
-	// bus: built after the metrics registry; a nil publisher's Publish is a
-	// no-op.
-	var bus *eventbus.Publisher
-	busHook := func(ev eventbus.Event) { bus.Publish(ev) }
-	hubOpts := registryOptions(cfg)
-	hubOpts.OnEvent = busHook
-	// sm: an origin broadcast's lifetime lands in the usage histograms; a nil
-	// *ServerMetrics records nothing.
-	var sm *metrics.ServerMetrics
-	hubOpts.OnOriginEnded = func(e hub.BroadcastEnd) { sm.BroadcastEnded(e) }
-	if cfg.ClusterMode {
-		hubOpts.OnPublisherClosed = func(id string) {
-			if coord == nil {
-				return
-			}
-			opCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := coord.EnterGrace(opCtx, id); err != nil {
-				log.Warn("lease grace stamp failed", "broadcast_id", id, "err", err)
-			}
-		}
-		hubOpts.OnBroadcastExpired = func(id string) {
-			if coord == nil {
-				return
-			}
-			opCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := coord.Delete(opCtx, id); err != nil {
-				log.Warn("lease delete failed", "broadcast_id", id, "err", err)
-			}
-		}
-		// The origin stamps its Lease at stall onset and clears it on
-		// recovery, so a room homed on another pod reads the tile away from
-		// Lookup.
-		hubOpts.OnPublisherStalled = func(id string, stalled bool) {
-			if coord == nil {
-				return
-			}
-			opCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := coord.SetStalled(opCtx, id, stalled); err != nil {
-				log.Warn("lease stall stamp failed", "broadcast_id", id, "stalled", stalled, "err", err)
-			}
-		}
-	}
-	if cfg.Rooms {
-		// Rooms need both lifecycle hooks in single-pod mode too (an
-		// attachment flips to "away" and is removed on expiry), so they chain
-		// onto whatever cluster mode installed.
-		hubOpts.OnPublisherClosed = chainHook(hubOpts.OnPublisherClosed, func(id string) {
-			if roomReg != nil {
-				roomReg.PublisherClosed(id)
-			}
-		})
-		hubOpts.OnBroadcastExpired = chainHook(hubOpts.OnBroadcastExpired, func(id string) {
-			if roomReg != nil {
-				roomReg.BroadcastExpired(id)
-			}
-		})
-		// The mirror check consults the local registry AND, in cluster mode,
-		// the Room CR cache: a room homed on another pod still reserves its
-		// code fleet-wide.
-		hubOpts.IDReserved = func(id string) bool {
-			return (roomReg != nil && roomReg.Has(id)) || (roomStore != nil && roomStore.Known(id))
-		}
-	}
-	// popRes: R74's reservation set, built here single-pod and with the
-	// coordinator in cluster mode; the mint never draws a reserved ID.
-	popRes := popReservationsFor(cfg, nil)
-	if cfg.Pops {
-		hubOpts.IDReserved = popIDReserved(hubOpts.IDReserved, func() popsrv.Reservations { return popRes })
-		hubOpts.PopOf = popOfFor(func() popsrv.Reservations { return popRes })
-	}
+	// Build constructs every subsystem; none of them acts yet. The hub, the
+	// transport, the coordinator and the rooms all refer to each other, so
+	// each is built before anything is connected.
+	//
+	// Connect hands each subsystem its peers. The coordinator, the ban and
+	// room sources and the listeners do not run yet, so none of them can
+	// observe a half-connected relay and no peer needs a "not built yet"
+	// branch.
+	//
+	// Some goroutines do start before the start phase. The event bus's and the
+	// connection limiter's reach no peer. The Pop source and the PoP manager
+	// that follows it do, so wirePops comes last, over peers that are already
+	// connected.
+	//
+	// Start sets the relay going: the coordinator, the ban and room sources,
+	// the rooms' own loops, then the listeners.
 
-	r := hub.NewRegistry(log, hubOpts)
-
-	// Prometheus wiring (docs/13), served by the TCP ops endpoint.
+	// Build.
 	promReg := metrics.NewBaseRegistry(o.Version)
-	promReg.MustRegister(metrics.NewRegistryCollector(r))
-	sm = metrics.NewServerMetrics(promReg)
-	promReg.MustRegister(metrics.NewLimitsCollector(limits(cfg)))
-
+	sm := metrics.NewServerMetrics(promReg)
 	// The ban set is always constructed and always scraped — with
 	// -moderation-source=off nothing feeds it and gawk_moderation_bans_active
 	// reads zero, which is how an operator tells "no bans" from "no
 	// moderation".
 	bans := moderation.NewSet()
-	promReg.MustRegister(metrics.NewModerationCollector(bans))
-
-	// Event bus (docs/51): constructed before anything can produce an event
-	// and closed last; with -eventbus-url unset New returns a nil publisher
-	// and every hook is a no-op.
-	busMetrics := eventBusMetrics(cfg, promReg)
-	bus, err = eventbus.New(eventbus.Options{
+	bus, err := eventbus.New(eventbus.Options{
 		URL:            cfg.EventBusURL,
 		CredsFile:      cfg.EventBusCredsFile,
 		TLSCertFile:    cfg.EventBusTLSCert,
@@ -224,27 +148,38 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		ViewerInterval: cfg.EventBusViewerInterval,
 		Insecure:       cfg.EventBusInsecure,
 		Logger:         log,
-		Metrics:        busMetrics,
+		Metrics:        eventBusMetrics(cfg, promReg),
 	})
 	if err != nil {
 		return fmt.Errorf("event bus: %w", err)
 	}
+	// Closed last: with -eventbus-url unset it is a nil publisher, a no-op.
 	defer bus.Close()
-
-	// The WebTransport (UDP) server and the ops (TCP) listener run together;
-	// either one failing tears the other down.
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+
+	r := hub.NewRegistry(log, registryOptions(cfg))
 	srv := transport.New(cfg, r, getCert, log, sm)
+	var coord *cluster.Coordinator // nil without -cluster-mode
+	if cfg.ClusterMode {
+		coord, err = buildCoordinator(env, cfg, coordinatorHooks{
+			OnLeaseDeleted:  srv.HandleLeaseDeleted,
+			OnLeaseLost:     srv.HandleLeaseLost,
+			OnOriginClaimed: srv.HandleOriginClaimed,
+		}, log)
+		if err != nil {
+			return err
+		}
+	}
+	popRes := popReservationsFor(cfg, coord)
+	var roomReg *roomsrv.Registry // nil with -rooms off
 	if cfg.Rooms {
 		ro := roomOptions(cfg)
 		// The registry's view of a broadcast is the transport's: the local
-		// hub first and, in cluster mode, the origin lease through the
-		// coordinator SetCluster installs below — read late-bound, so the
-		// registry can exist before it.
+		// hub first and, in cluster mode, the origin lease.
 		ro.Broadcasts = srv.RoomBroadcasts()
 		ro.Obfuscate = r.ObfuscateID
-		ro.OnEvent = busHook
+		ro.OnEvent = bus.Publish
 		ro.Log = log
 		if cfg.VoiceConfigured() {
 			ro.OnVoiceChanged = srv.VoiceChanged
@@ -254,50 +189,41 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		}
 		roomReg = roomsrv.NewRegistry(ro)
 	}
-	// Publishing `coord` happens inside the ordered wiring step, not at the
-	// call site: wireSubsystems only guarantees the ORDER of what it calls.
-	buildCoord := func() (transport.ClusterCoordinator, string, error) {
-		c, cerr := buildCoordinator(env, cfg, coordinatorHooks{
-			OnLeaseDeleted:  srv.HandleLeaseDeleted,
-			OnLeaseLost:     srv.HandleLeaseLost,
-			OnOriginClaimed: srv.HandleOriginClaimed,
-		}, log)
-		if cerr != nil {
-			return nil, "", cerr
-		}
-		coord = c
-		if cfg.Pops {
-			popRes = popReservationsFor(cfg, c)
-		}
-		go coord.Run(runCtx)
-		return c, env.PodName, nil
-	}
-	// The room store is published here for the same reason coord is.
-	var buildRooms func() (transport.RoomCluster, string, func(), error)
+	var roomStore *roomcluster.Store // nil unless -cluster-mode and -rooms
 	if cfg.ClusterMode && cfg.Rooms {
-		buildRooms = func() (transport.RoomCluster, string, func(), error) {
-			var onVoice func(string)
-			if cfg.VoiceConfigured() {
-				onVoice = srv.StaticVoiceRoomSeen
-			}
-			// R89: only with cameras on; the transport is the only reader.
-			var onRoom func(*rooms.Room, bool)
-			if cfg.RoomCameras {
-				onRoom = srv.HandleRoomObserved
-			}
-			st, rerr := buildRoomStore(env, cfg, roomReg, r.ObfuscateID, srv.HandleRoomLeaseLost, onVoice, onRoom, log)
-			if rerr != nil {
-				return nil, "", nil, rerr
-			}
-			// Before installRooms makes the registry reachable by a session.
-			roomReg.SetStore(st)
-			roomStore = st
-			return st, env.PodName, func() { go st.Run(runCtx) }, nil
+		var onVoice func(string)
+		if cfg.VoiceConfigured() {
+			onVoice = srv.StaticVoiceRoomSeen
+		}
+		// R89: only with cameras on; the transport is the only reader.
+		var onRoom func(*rooms.Room, bool)
+		if cfg.RoomCameras {
+			onRoom = srv.HandleRoomObserved
+		}
+		roomStore, err = buildRoomStore(env, cfg, roomReg, r.ObfuscateID, srv.HandleRoomLeaseLost, onVoice, onRoom, log)
+		if err != nil {
+			return err
 		}
 	}
-	if err := wireSubsystems(runCtx, cfg, srv, bans, log, buildCoord, buildRooms); err != nil {
-		return err
+
+	// Connect.
+	r.Bind(hubHooks(hubPeers{
+		coord: coord, rooms: roomReg, roomStore: roomStore, pops: popRes, bus: bus, metrics: sm,
+	}, log))
+	srv.SetModeration(bans)
+	if coord != nil {
+		srv.SetCluster(coord, env.PodName)
 	}
+	if roomStore != nil {
+		// After SetCluster: its drain hook chains onto the lease release.
+		srv.SetRoomCluster(roomStore, env.PodName)
+		roomReg.SetStore(roomStore)
+	}
+	// After the cluster (SetRooms hands the registry the transport's token
+	// key). installRooms pins the stats-source read after the install
+	// (docs/gotchas.md).
+	roomStats := installRooms(srv, roomReg)
+	registerCollectors(promReg, cfg, r, bans, roomStats)
 	w := Wired{
 		Registry: r,
 		Server:   srv,
@@ -311,110 +237,40 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 		Reservations: popRes,
 		Env:          env,
 	}
-	// R74 (docs/76): the home side of PoP relays, after the cluster and ban
-	// wiring it builds on.
+	// R74 (docs/76): the home side of PoP relays, over the peers above.
 	popMgr, err := wirePops(runCtx, w, log)
 	if err != nil {
 		return err
 	}
-	// Installed after the cluster wiring (SetRooms hands the registry the
-	// transport's token key), before Run. installRooms pins the stats-source
-	// read after the install (docs/gotchas.md).
-	roomStats := installRooms(srv, roomReg)
-	if roomStats != nil {
-		// One collector, one registry snapshot per scrape; the voice series
-		// only with voice configured, the camera and Ask to join series
-		// only with cameras on (docs/80, docs/93 D12, docs/100 §5.9).
-		promReg.MustRegister(metrics.NewRoomsCollector(roomStats, metrics.RoomSeries{
-			Voice:   cfg.VoiceConfigured(),
-			Cameras: cfg.RoomCameras,
-		}))
-	}
-	// R79 (docs/80): the observer links and the voice series, only with
-	// voice configured — without a bridge the relay dials nothing and
-	// exports no voice metric.
-	if roomReg != nil && cfg.VoiceConfigured() {
-		vb, err := voiceBridgeOptions(cfg)
-		if err != nil {
-			return err
-		}
-		srv.StartVoice(runCtx, vb)
-	}
-	if roomReg != nil {
-		// The refresh poll turns "no lease" into an expiry in cluster mode
-		// (roomsrv.Store.Shared), so it must not run against a lease cache that
-		// has not synced yet — an empty cache is not "no leases", and would
-		// remove an adopted room's attachments.
-		go func() {
-			if coord != nil && !coord.WaitLeaseSync(runCtx) {
-				return
-			}
-			roomReg.RunRefresh(runCtx)
-		}()
-		// The static-room file source starts last, like the ban source.
-		if cfg.RoomsFile != "" {
-			if err := roomsrc.StartFile(runCtx, cfg.RoomsFile, roomsrc.Options{Registry: roomReg, Log: log}); err != nil {
-				return err
-			}
-		}
-	}
-
-	// The viewer-count pump: one registry-wide goroutine, started explicitly
-	// here — never inside NewRegistry — so tests drive PumpViewerCounts ticks
-	// directly.
-	go r.RunViewerCountPump(runCtx)
-
-	// The credential-gated admin API on the ops listener (docs/42 §4.5).
-	// NewAdminAuth never blocks or fails on an unreachable IdP — discovery is
-	// retried in the background — so the relay starts whether or not the IdP
-	// is up. With neither credential configured, no admin route exists (404).
-	adminAuth := ops.NewAdminAuth(runCtx, ops.AdminAuthOptions{
-		Token:      cfg.AdminAPIToken,
-		Issuer:     cfg.AdminOIDCIssuer,
-		Audience:   cfg.AdminOIDCAudience,
-		RolesClaim: cfg.AdminOIDCRolesClaim,
-		Role:       cfg.AdminOIDCRole,
-		Log:        log,
-	})
-	adminOpts := &ops.AdminOptions{
-		Registry:        r,
-		Config:          cfg,
-		Pod:             env.PodName,
-		Version:         o.Version,
-		PublisherRemote: srv.PublisherRemote,
-		Auth:            adminAuth,
-		Log:             log,
-	}
-	if roomReg != nil {
-		adminOpts.Rooms = roomReg.AdminRooms
-	}
-	if popMgr != nil {
-		adminOpts.Pops = popMgr.AdminPops
-	}
-	// R40's keyframe route (docs/71 D1), under its own token and nothing
-	// else; an empty -screening-token leaves it unregistered (404).
-	screeningOpts := screeningOptions(cfg, r, log)
-
 	for _, pre := range o.PreRun {
 		if err := pre(w); err != nil {
 			return err
 		}
 	}
 
+	// Start.
+	if coord != nil {
+		go coord.Run(runCtx)
+	}
+	if err := startSources(runCtx, cfg, srv.HandleBanAdded, bans, roomStore, log); err != nil {
+		return err
+	}
+	if roomReg != nil {
+		if err := startRooms(runCtx, cfg, srv, roomReg, coord, log); err != nil {
+			return err
+		}
+	}
+	// The viewer-count pump: one registry-wide goroutine, never started
+	// inside NewRegistry, so tests drive PumpViewerCounts ticks directly.
+	go r.RunViewerCountPump(runCtx)
+
+	opsHandler := opsHandler(runCtx, w, o.Version, roomStats, popMgr, log)
+	// The WebTransport (UDP) server and the ops (TCP) listener run together;
+	// either one failing tears the other down.
 	n := 2 + len(o.Extra)
 	errCh := make(chan error, n)
 	go func() { errCh <- srv.Run(runCtx) }()
-	var opsExtra []ops.Route
-	if popMgr != nil {
-		if t := popMgr.Telemetry(); t != nil {
-			// docs/78 D7: the PoPs' relay-side views, ops listener only —
-			// /statusz is also public.
-			opsExtra = append(opsExtra, ops.Route{Pattern: "GET /internal/telemetry/pops", Handler: t.Handler()})
-		}
-	}
-	go func() {
-		errCh <- ops.Run(runCtx, cfg.MetricsAddr, ops.Handler(r, roomStats, promReg, log, srv.Ready, adminOpts, screeningOpts, opsExtra...), log)
-	}()
+	go func() { errCh <- ops.Run(runCtx, cfg.MetricsAddr, opsHandler, log) }()
 	for _, extra := range o.Extra {
 		go func() { errCh <- extra(runCtx, w) }()
 	}
@@ -432,6 +288,67 @@ func Run(ctx context.Context, cfg config.Config, getCert CertFunc, log *slog.Log
 
 	log.Info("shutting down")
 	return nil
+}
+
+// opsHandler builds the ops listener's routes (docs/13): metrics, health, the
+// uncached /statusz, and the credential-gated ones.
+func opsHandler(ctx context.Context, w Wired, version string, roomStats metrics.RoomStatsSource, popMgr *popsrv.Manager, log *slog.Logger) http.Handler {
+	cfg := w.Cfg
+	admin := &ops.AdminOptions{
+		Registry:        w.Registry,
+		Config:          cfg,
+		Pod:             w.Env.PodName,
+		Version:         version,
+		PublisherRemote: w.Server.PublisherRemote,
+		// The credential-gated admin API (docs/42 §4.5). NewAdminAuth never
+		// blocks or fails on an unreachable IdP — discovery is retried in the
+		// background — so the relay starts whether or not the IdP is up. With
+		// neither credential configured, no admin route exists (404).
+		Auth: ops.NewAdminAuth(ctx, ops.AdminAuthOptions{
+			Token:      cfg.AdminAPIToken,
+			Issuer:     cfg.AdminOIDCIssuer,
+			Audience:   cfg.AdminOIDCAudience,
+			RolesClaim: cfg.AdminOIDCRolesClaim,
+			Role:       cfg.AdminOIDCRole,
+			Log:        log,
+		}),
+		Log: log,
+	}
+	if w.Rooms != nil {
+		admin.Rooms = w.Rooms.AdminRooms
+	}
+	var extra []ops.Route
+	if popMgr != nil {
+		admin.Pops = popMgr.AdminPops
+		if t := popMgr.Telemetry(); t != nil {
+			// docs/78 D7: the PoPs' relay-side views, ops listener only —
+			// /statusz is also public.
+			extra = append(extra, ops.Route{Pattern: "GET /internal/telemetry/pops", Handler: t.Handler()})
+		}
+	}
+	// R40's keyframe route (docs/71 D1), under its own token and nothing
+	// else; an empty -screening-token leaves it unregistered (404).
+	screening := screeningOptions(cfg, w.Registry, log)
+	return ops.Handler(w.Registry, roomStats, w.Prom, log, w.Server.Ready, admin, screening, extra...)
+}
+
+// registerCollectors adds the snapshot collectors (docs/13) of the connected
+// subsystems.
+func registerCollectors(reg *prometheus.Registry, cfg config.Config, r *hub.Registry, bans *moderation.Set, roomStats metrics.RoomStatsSource) {
+	reg.MustRegister(
+		metrics.NewRegistryCollector(r),
+		metrics.NewLimitsCollector(limits(cfg)),
+		metrics.NewModerationCollector(bans),
+	)
+	if roomStats != nil {
+		// One collector, one registry snapshot per scrape; the voice series
+		// only with voice configured, the camera and Ask to join series
+		// only with cameras on (docs/80, docs/93 D12, docs/100 §5.9).
+		reg.MustRegister(metrics.NewRoomsCollector(roomStats, metrics.RoomSeries{
+			Voice:   cfg.VoiceConfigured(),
+			Cameras: cfg.RoomCameras,
+		}))
+	}
 }
 
 // certExpiryWarning is how close to NotAfter a certificate has to be before

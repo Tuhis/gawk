@@ -19,7 +19,7 @@ import (
 // returns, with its "t" set.
 func TestEveryRecordRoundTrips(t *testing.T) {
 	until := time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)
-	recs := []any{
+	recs := []Record{
 		&Hello{Version: "0.44.0", Proto: ProtoMajor, LanAddr: "192.168.1.20", LanCandidates: []string{"192.168.1.20", "10.0.0.5"},
 			PinnedHashes: []string{"aa", "bb"}, NamedHost: "p-7k2m9x.pop.gawk.ioio.fi",
 			Health: []adminapi.HealthLine{{Key: "firewall", OK: true}}},
@@ -147,9 +147,6 @@ func TestOversizeAndMalformedRecordsFail(t *testing.T) {
 	}
 	if _, err := Read(bytes.NewReader([]byte{0, 0, 0, 9, '{'})); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("truncated body = %v", err)
-	}
-	if err := Write(io.Discard, struct{}{}); err == nil {
-		t.Error("an unknown record type was written")
 	}
 }
 

@@ -37,50 +37,6 @@ func (k sessionKind) String() string {
 	return "unknown"
 }
 
-// LocalRelayProvider is what a PoP relay installs (R74, docs/76 item 45) so
-// every client session learns it is on a local relay: its name, whether it
-// is linked, the home app origin and the wall code. publishID is the
-// session's broadcast ID on a publish session (so the on-wall state can be
-// per broadcast) and "" on every other kind. Called on its own goroutine,
-// once per session; it must not block for long.
-type LocalRelayProvider interface {
-	LocalRelayInfo(publishID string) wire.LocalRelayInfo
-}
-
-// Offerer is what a home fleet installs (R74, docs/76 items 41-42) to
-// suggest a PoP relay to a client on that PoP's network. remote is the
-// session's canonical peer address (invalid when unknown); lr reports the
-// client sent lr=1, i.e. it will follow an offer. ok false means no offer.
-// Called on its own goroutine, once per session.
-type Offerer interface {
-	Offer(remote netip.Addr, lr bool) (offer wire.LocalRelayOffer, ok bool)
-}
-
-// localRelayBox / offererBox wrap the interfaces so they fit an
-// atomic.Pointer.
-type localRelayBox struct{ p LocalRelayProvider }
-type offererBox struct{ o Offerer }
-
-// SetLocalRelay installs the PoP's LocalRelayInfo provider; nil removes it.
-// Safe while serving.
-func (s *Server) SetLocalRelay(p LocalRelayProvider) {
-	if p == nil {
-		s.localRelay.Store(nil)
-		return
-	}
-	s.localRelay.Store(&localRelayBox{p: p})
-}
-
-// SetOfferer installs the home's LocalRelayOffer source; nil removes it.
-// Safe while serving.
-func (s *Server) SetOfferer(o Offerer) {
-	if o == nil {
-		s.offerer.Store(nil)
-		return
-	}
-	s.offerer.Store(&offererBox{o: o})
-}
-
 // sendSessionNotices sends the per-session R74 notices (docs/76) at the tail
 // of every client-facing session setup: /echo, /publish, a viewer's
 // /subscribe (never a stripe leg) and room sessions. It must not block the
@@ -123,29 +79,29 @@ func (s *Server) sendNotices(sess *webtransport.Session, r *http.Request, src re
 		// sends it already.
 		go s.sendRelayIdentity(sess, s.log.With("remote", src.remote, "route", k.String()))
 	}
-	lr := s.localRelay.Load()
-	of := s.offerer.Load()
-	if lr == nil && of == nil {
+	link := s.homeLinkOrNil()
+	home := s.popHomeOrNil()
+	if link == nil && home == nil {
 		return
 	}
 	if k != kindPublish {
 		publishID = ""
 	}
 	log := s.log.With("remote", src.remote, "route", k.String())
-	if lr != nil {
-		go s.sendLocalRelayInfo(sess, lr.p, publishID, log)
+	if link != nil {
+		go s.sendLocalRelayInfo(sess, link, publishID, log)
 	}
-	if of != nil && r.Header.Get("Origin") != popOrigin {
+	if home != nil && r.Header.Get("Origin") != popOrigin {
 		remote := src.addr
 		follows := r.URL.Query().Get("lr") == "1"
-		go s.sendLocalRelayOffer(sess, of.o, remote, follows, log)
+		go s.sendLocalRelayOffer(sess, home, remote, follows, log)
 	}
 }
 
 // sendLocalRelayInfo encodes and sends one LocalRelayInfo. Encode failure is
-// a provider bug (Warn); a send failure is the client's business (Debug).
-func (s *Server) sendLocalRelayInfo(sess *webtransport.Session, p LocalRelayProvider, publishID string, log *slog.Logger) {
-	msg, err := wire.AppendLocalRelayInfo(nil, p.LocalRelayInfo(publishID))
+// a HomeLink bug (Warn); a send failure is the client's business (Debug).
+func (s *Server) sendLocalRelayInfo(sess *webtransport.Session, link HomeLink, publishID string, log *slog.Logger) {
+	msg, err := wire.AppendLocalRelayInfo(nil, link.LocalRelayInfo(publishID))
 	if err != nil {
 		log.Warn("local relay info skipped: encode failed", "err", err)
 		return
@@ -153,13 +109,13 @@ func (s *Server) sendLocalRelayInfo(sess *webtransport.Session, p LocalRelayProv
 	if err := sendUniMessage(sess, msg); err != nil {
 		log.Debug("local relay info not sent", "err", err)
 	}
-	s.watchLocalRelayInfo(sess, p, publishID, msg, log) // R74: the on-wall state follows Hide/Show
+	s.watchLocalRelayInfo(sess, link, publishID, msg, log) // R74: the on-wall state follows Hide/Show
 }
 
-// sendLocalRelayOffer asks the Offerer and, on a match, sends one
+// sendLocalRelayOffer asks home and, on a match, sends one
 // LocalRelayOffer. Same logging rule as sendLocalRelayInfo.
-func (s *Server) sendLocalRelayOffer(sess *webtransport.Session, o Offerer, remote netip.Addr, lr bool, log *slog.Logger) {
-	offer, ok := o.Offer(remote, lr)
+func (s *Server) sendLocalRelayOffer(sess *webtransport.Session, home PopHome, remote netip.Addr, lr bool, log *slog.Logger) {
+	offer, ok := home.Offer(remote, lr)
 	if !ok {
 		return
 	}

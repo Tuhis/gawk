@@ -22,7 +22,7 @@ import (
 //
 //   - Reserve before announce. A local /publish mint on a linked PoP waits
 //     for home's reserved{id} before the broadcaster sees the ID
-//     (transport's MintGate): ok makes the broadcast forwardable; conflict
+//     (transport's HomeLink): ok makes the broadcast forwardable; conflict
 //     and limit leave it local-only ("party-only") until it ends. Unlinked,
 //     or with no answer in time, the mint is local and reserved on relink.
 //   - A want from home is admitted when the broadcast is live here and the
@@ -139,10 +139,6 @@ type upBroadcast struct {
 
 func newUplink(c *Client) *uplink {
 	u := &uplink{c: c, bcasts: map[string]*upBroadcast{}, waiters: map[string][]chan string{}, started: time.Now()}
-	if c.opts.Server != nil {
-		c.opts.Server.SetMintGate(u)
-		c.opts.Server.AddPublishObserver(u)
-	}
 	c.OnRecord(poplink.TReserved, u.onReserved)
 	c.OnRecord(poplink.TWant, u.onWant)
 	u.stopSubs = c.Subscribe(u.onState)
@@ -168,7 +164,19 @@ func (u *uplink) run(ctx context.Context) {
 	}
 }
 
-// ReserveMint implements transport.MintGate.
+// ReserveMint implements transport.HomeLink.
+func (c *Client) ReserveMint(ctx context.Context, id string) (bool, error) {
+	return c.up.ReserveMint(ctx, id)
+}
+
+// PublisherLive implements transport.HomeLink: the uplink reserves a
+// broadcast it does not know, and the wall shows it.
+func (c *Client) PublisherLive(r *http.Request, id string) {
+	c.up.PublisherLive(r, id)
+	c.wall.PublisherLive(r, id)
+}
+
+// ReserveMint reserves a fresh mint at home, waiting for the answer.
 func (u *uplink) ReserveMint(ctx context.Context, id string) (bool, error) {
 	u.reserveMu.Lock()
 	u.track(id)
@@ -201,7 +209,7 @@ func (u *uplink) ReserveMint(ctx context.Context, id string) (bool, error) {
 	return true, nil
 }
 
-// PublisherLive implements transport.PublishObserver: a reclaim (a
+// PublisherLive hears of every accepted publisher: a reclaim (a
 // broadcaster's resume, or a relay restart's unknown-ID create) of a
 // broadcast this uplink does not know yet is reserved like an unlinked
 // mint.
@@ -347,7 +355,7 @@ func (u *uplink) heldIDs() []string {
 }
 
 // onReserved applies home's answer for one ID.
-func (u *uplink) onReserved(rec any) {
+func (u *uplink) onReserved(rec poplink.Record) {
 	r, ok := rec.(*poplink.Reserved)
 	if !ok {
 		return
@@ -379,7 +387,7 @@ func (u *uplink) onReserved(rec any) {
 }
 
 // onWant admits or refuses one want.
-func (u *uplink) onWant(rec any) {
+func (u *uplink) onWant(rec poplink.Record) {
 	w, ok := rec.(*poplink.Want)
 	if !ok {
 		return

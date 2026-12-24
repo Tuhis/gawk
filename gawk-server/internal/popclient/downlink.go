@@ -3,9 +3,8 @@ package popclient
 // downlink.go: the downlink (docs/76 §6.6, items 23-24). A party viewer's
 // local miss is resolved at home through /pop/subscribe: the transport's
 // PoP edge manager (transport/pop_downlink.go) dials it. The Client is that
-// manager's link source: it implements transport.PopDownlinkSource, and
-// the relay installs it with SetLocalRelay, so installing the link wires
-// the downlink too.
+// manager's link source: it is the relay's
+// transport.HomeLink.
 
 import (
 	"context"
@@ -16,8 +15,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 )
-
-var _ transport.PopDownlinkSource = (*Client)(nil)
 
 // errNotMediaSession: Options.Dial returned a session the downlink cannot
 // read media from.

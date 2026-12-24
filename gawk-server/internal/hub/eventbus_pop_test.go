@@ -7,13 +7,13 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/events"
 )
 
-// TestBroadcastEventsCarryThePop: with Options.PopOf naming a broadcast's
+// TestBroadcastEventsCarryThePop: with Hooks.PopOf naming a broadcast's
 // R74 PoP relay (docs/76 §6.4, PP8), every broadcast event the hub publishes
 // for it says so, and a home broadcast's events carry none.
 func TestBroadcastEventsCarryThePop(t *testing.T) {
 	rec := &busRecorder{}
 	var pop string
-	r := NewRegistry(discardLog, Options{OnEvent: rec.hook, PopOf: func(string) string { return pop }})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook, PopOf: func(string) string { return pop }}})
 
 	pop = "assembly-2026"
 	id, pub, err := r.StartPublish("")
@@ -69,7 +69,7 @@ func TestBroadcastEventsCarryThePop(t *testing.T) {
 	// A home broadcast: PopOf says "", and the events carry no pop.
 	pop = ""
 	rec2 := &busRecorder{}
-	r2 := NewRegistry(discardLog, Options{OnEvent: rec2.hook, PopOf: func(string) string { return pop }})
+	r2 := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec2.hook, PopOf: func(string) string { return pop }}})
 	if _, _, err := r2.StartPublish(""); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestBroadcastEventsCarryThePop(t *testing.T) {
 	}
 	// Nil PopOf (every relay before R74) is the same.
 	rec3 := &busRecorder{}
-	r3 := NewRegistry(discardLog, Options{OnEvent: rec3.hook})
+	r3 := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec3.hook}})
 	if _, _, err := r3.StartPublish(""); err != nil {
 		t.Fatal(err)
 	}

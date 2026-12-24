@@ -52,19 +52,19 @@ type telemetryPool struct {
 type telemetry struct {
 	c *Client
 	// send writes a record home: c.Send, or a test's.
-	send  func(rec any) error
+	send  func(rec poplink.Record) error
 	mu    sync.Mutex
 	pools map[string]*telemetryPool
 }
 
 func newTelemetry(c *Client) *telemetry {
 	t := &telemetry{c: c, send: c.Send, pools: map[string]*telemetryPool{}}
-	c.OnRecord(poplink.TTelemetryTokens, func(rec any) {
+	c.OnRecord(poplink.TTelemetryTokens, func(rec poplink.Record) {
 		if r, ok := rec.(*poplink.TelemetryTokens); ok {
 			t.tokens(r)
 		}
 	})
-	c.OnRecord(poplink.TTelemetryRefused, func(rec any) {
+	c.OnRecord(poplink.TTelemetryRefused, func(rec poplink.Record) {
 		if r, ok := rec.(*poplink.TelemetryRefused); ok {
 			t.refused(r)
 		}
@@ -74,7 +74,7 @@ func newTelemetry(c *Client) *telemetry {
 
 func poolKey(id string, role wire.TelemetryRole) string { return id + "/" + string(role) }
 
-// TelemetryHello implements transport.PopTelemetry (docs/78 D5).
+// TelemetryHello implements transport.HomeLink (docs/78 D5).
 func (c *Client) TelemetryHello(ctx context.Context, id string, role wire.TelemetryRole) (wire.TelemetryHello, string, bool) {
 	cfg := c.State().Config
 	if cfg == nil || cfg.Telemetry == nil {

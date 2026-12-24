@@ -22,7 +22,7 @@ func TestAnUnansweredMintIsAskedAgain(t *testing.T) {
 	})
 	var mu sync.Mutex
 	var mints int
-	c.tel.send = func(rec any) error {
+	c.tel.send = func(rec poplink.Record) error {
 		if _, ok := rec.(poplink.TelemetryMint); ok {
 			mu.Lock()
 			mints++

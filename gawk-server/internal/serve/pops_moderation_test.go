@@ -38,7 +38,6 @@ func TestWirePopsInstallsTheModerationReach(t *testing.T) {
 	if err != nil || m == nil {
 		t.Fatalf("wirePops: %v %v", m, err)
 	}
-	defer m.Close()
 	time.Sleep(50 * time.Millisecond)
 	if len(res.List("lan-party")) != 1 {
 		t.Fatal("a live PoP's reservation was released")
