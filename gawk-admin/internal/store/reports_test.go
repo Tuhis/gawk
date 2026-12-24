@@ -102,6 +102,31 @@ func TestABrigadeIsOnePage(t *testing.T) {
 	}
 }
 
+// A single relay's home epoch is a random uint64 (roomsrv.randomEpoch), so
+// half of them are at or above 2^63. The incident must hand back the epoch
+// the relay gave, bit for bit, or Remove names a stale epoch and the relay
+// answers 409 (found by the R100 RB9 compose lane).
+func TestAnEpochAboveInt64RoundTrips(t *testing.T) {
+	s := storetest.New(t)
+	rec := reportRec(1, events.ReportTargetPerson, []string{"ABC234"}, "198.51.100.1", "Bob")
+	rec.RoomEpoch = 1<<63 + 12345
+	inc, _ := ingest(t, s, "p", "b", rec, t0)
+	got, err := s.GetReportIncident(t.Context(), inc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inc.RoomEpoch != rec.RoomEpoch || got.RoomEpoch != rec.RoomEpoch {
+		t.Fatalf("epoch = %d (ingest) / %d (read), want %d", inc.RoomEpoch, got.RoomEpoch, rec.RoomEpoch)
+	}
+	// And a second report in the same epoch still folds into it.
+	rec2 := reportRec(2, events.ReportTargetPerson, nil, "198.51.100.3", "Dan")
+	rec2.RoomEpoch = rec.RoomEpoch
+	joined, st := ingest(t, s, "p", "b", rec2, t0)
+	if st != store.IngestJoined || joined.ID != inc.ID || joined.RoomEpoch != rec.RoomEpoch {
+		t.Fatalf("same epoch, second report: %s %+v", st, joined)
+	}
+}
+
 // D9: a page read twice across a leader handover is stored once.
 func TestAReportReadTwiceIsStoredOnce(t *testing.T) {
 	s := storetest.New(t)

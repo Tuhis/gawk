@@ -294,9 +294,10 @@ func scanIncident(row pgx.Row) (ReportIncident, error) {
 	}
 	r.Resolution, r.ResolutionReason = derefString(resolution), derefString(reason)
 	r.AcknowledgedBy, r.ResolvedBy = derefString(ackBy), derefString(resolvBy)
-	if epoch > 0 {
-		r.RoomEpoch = uint64(epoch)
-	}
+	// The column holds the relay's uint64 bit for bit (a single relay's
+	// epoch is random, so half are at or above 2^63 and read back
+	// negative); 0 is "none".
+	r.RoomEpoch = uint64(epoch)
 	if pid != nil {
 		r.ParticipantID = int(*pid)
 	}
