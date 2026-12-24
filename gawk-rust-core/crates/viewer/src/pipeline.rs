@@ -92,6 +92,14 @@ pub enum ViewerEvent {
     /// to this viewer (0x19). The app probes it and, when it answers,
     /// reconnects there with the same code (item 43.3).
     LocalRelayOffer(gawk_engine::localrelay::Offer),
+    /// R100 (docs/103 D3): the relay's RelayIdentity on this subscribe
+    /// session, sent once at its start when it takes reports or advertises
+    /// terms. `takes_reports` is D19's gate for Report; `terms_url` is empty
+    /// for none (the wire parser already dropped a non-https one).
+    RelayIdentity {
+        takes_reports: bool,
+        terms_url: String,
+    },
     /// The session's diagnostics, every 500 ms.
     Stats(PipelineStats),
 }
@@ -414,6 +422,14 @@ impl Pipeline {
             gawk_wire::TYPE_LOCAL_RELAY_OFFER => {
                 if let Some(offer) = gawk_engine::localrelay::Offer::parse(msg) {
                     out.push(ViewerEvent::LocalRelayOffer(offer));
+                }
+            }
+            gawk_wire::TYPE_RELAY_IDENTITY => {
+                if let Ok(id) = gawk_wire::parse_relay_identity(msg) {
+                    out.push(ViewerEvent::RelayIdentity {
+                        takes_reports: id.takes_reports(),
+                        terms_url: id.terms_url.to_owned(),
+                    });
                 }
             }
             // Parity needs no negotiation on the viewer (the fleet default

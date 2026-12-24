@@ -41,6 +41,19 @@ impl RelaySession for FakeSession {
     fn receive_datagram(&self) -> BoxFuture<'_, Result<Vec<u8>, String>> {
         Box::pin(std::future::pending())
     }
+    /// R100: acks a well-formed Report, except one whose note is "hang",
+    /// which never gets an answer.
+    fn request_bidi(&self, msg: Vec<u8>, _limit: usize) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        Box::pin(async move {
+            let r = gawk_wire::parse_report(&msg).map_err(|e| e.to_string())?;
+            if r.note == "hang" {
+                std::future::pending::<()>().await;
+            }
+            let mut ack = Vec::new();
+            gawk_wire::append_report_ack(&mut ack);
+            Ok(ack)
+        })
+    }
     fn closed(&self) -> BoxFuture<'_, SessionClose> {
         let (close, after) = (self.close.clone(), self.live_for);
         Box::pin(async move {
@@ -520,4 +533,48 @@ async fn a_session_that_held_clears_the_young_death_ladder() {
     run_with(dialer.clone()).await;
     let gaps = dialer.gaps_ms();
     assert_eq!(gaps[3], SHORT_SESSION_MS + 1_000 + 250);
+}
+
+/// R100 (docs/103 D3, D4): the relay's identity on a subscribe session is
+/// handed on, and a standalone report is acked on the session in hand, or
+/// times out after ten seconds.
+#[tokio::test(start_paused = true)]
+async fn a_report_rides_the_session_and_the_identity_is_handed_on() {
+    let mut identity = Vec::new();
+    gawk_wire::append_relay_identity(
+        &mut identity,
+        &gawk_wire::RelayIdentity {
+            server_version: "1.50.0",
+            name: "",
+            notices: gawk_wire::RELAY_NOTICE_REPORTS,
+            terms_url: "",
+        },
+    )
+    .unwrap();
+    let dialer = FakeDialer::new(vec![Ok(FakeSession {
+        close: SessionClose::Abrupt("reset".into()),
+        live_for: Duration::from_secs(60),
+        stream: Mutex::new(Some(identity)),
+    })]);
+    let sink = Arc::new(Sink::default());
+    let (tx, rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(run(cfg(), dialer, sink.clone(), ViewerClock::new(), rx));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(sink.events.lock().unwrap().iter().any(|e| matches!(
+        e,
+        ViewerEvent::RelayIdentity {
+            takes_reports: true,
+            terms_url
+        } if terms_url.is_empty()
+    )));
+    let (req, answer) = ReportRequest::new(gawk_wire::REPORT_CATEGORY_SPAM, "a note".into());
+    tx.send(Command::Report(req)).unwrap();
+    assert_eq!(answer.await.unwrap(), Ok(()));
+    let (req, answer) = ReportRequest::new(gawk_wire::REPORT_CATEGORY_SPAM, "hang".into());
+    let sent = tokio::time::Instant::now();
+    tx.send(Command::Report(req)).unwrap();
+    assert!(answer.await.unwrap().is_err());
+    assert_eq!(sent.elapsed(), REPORT_ACK_TIMEOUT);
+    tx.send(Command::Stop).unwrap();
+    task.await.unwrap();
 }
