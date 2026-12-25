@@ -65,10 +65,11 @@ jobs:
 
       - name: Run Claude Code
         id: claude
-        # v1.0.298 installs Claude Code 2.1.345. It logs claude-opus-5-6 as an
-        # unrecognized model but runs it with the right (1M) context window; native
-        # support starts in 2.1.354.
-        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        # Unreleased commit on main, for Claude Code 2.1.358. The latest release,
+        # v1.0.298, installs 2.1.345, which caps claude-opus-5-6 at 32,000 output
+        # tokens per response instead of 128,000. Return to a release once one ships
+        # Claude Code 2.1.354 or later.
+        uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           settings: ${{ steps.otel.outputs.settings }}

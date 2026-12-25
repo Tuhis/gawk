@@ -52,8 +52,8 @@ script for what counts as a dependency here and why.
 | `github.com/jackc/pgerrcode` | v0.0.0-20220416144525-469b46aa5efa | `MIT` | Copyright (c) 2019 Jack Christensen |
 | `github.com/jackc/pgpassfile` | v1.0.0 | `MIT` | Copyright (c) 2019 Jack Christensen |
 | `github.com/jackc/pgservicefile` | v0.0.0-20240606120523-5a60cdf6a761 | `MIT` | Copyright (c) 2020 Jack Christensen |
-| `github.com/jackc/pgx/v5` | v5.13.0 | `MIT` | Copyright (c) 2013-2021 Jack Christensen |
-| `github.com/jackc/puddle/v2` | v2.2.3 | `MIT` | Copyright (c) 2018 Jack Christensen |
+| `github.com/jackc/pgx/v5` | v5.14.0 | `MIT` | Copyright (c) 2013-2021 Jack Christensen |
+| `github.com/jackc/puddle/v2` | v2.2.4 | `MIT` | Copyright (c) 2018 Jack Christensen |
 | `github.com/klauspost/compress` | v1.21.0 | `Apache-2.0 OR MIT OR BSD-3-Clause` | Copyright (c) 2012 The Go Authors. All rights reserved<br>Copyright (c) 2019 Klaus Post. All rights reserved<br>Copyright 2016-2017 The New York Times Company<br>Copyright (c) 2015 Klaus Post<br>Copyright (c) 2011 The Snappy-Go Authors. All rights reserved<br>Copyright 2016 The filepathx Authors |
 | `github.com/munnerz/goautoneg` | v0.0.0-20191010083416-a7dc8b61c822 | `BSD-3-Clause` | Copyright (c) 2011, Open Knowledge Foundation Ltd |
 | `github.com/nats-io/nats.go` | v1.56.0 | `Apache-2.0` | — |
