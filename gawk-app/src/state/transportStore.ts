@@ -487,6 +487,13 @@ function loadInitialState(): ResolutionInputs {
 
 // Custom entries as the picker lists them (the default's credentials record
 // is internal storage, not a row).
+// The relay this tab calls home: the resolution with a followed offer (R74)
+// set aside. What outlives a party's local relay keys by it (R100's blocks,
+// docs/103 D17), since the room codes and broadcast IDs there are home's.
+export function homeServerUrl(s: ResolutionInputs): string {
+  return resolve({ ...s, offerOverride: null, offerCertHashes: [] }).serverUrl;
+}
+
 export function customServers(servers: RelayServerEntry[]): RelayServerEntry[] {
   return servers.filter((s) => s.id !== DEFAULT_SERVER_ID);
 }

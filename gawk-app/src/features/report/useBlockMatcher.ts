@@ -5,7 +5,7 @@
 
 import { useMemo } from 'react';
 import { useRoomStore, type RoomStoreState } from '../../state/roomStore';
-import { useTransportStore } from '../../state/transportStore';
+import { homeServerUrl, useTransportStore } from '../../state/transportStore';
 import type { RoomState, VoiceRosterEntry } from '../../transport/wire';
 import {
   isPersonBlocked,
@@ -73,7 +73,8 @@ function matcher(
 }
 
 export function useBlockMatcher(room: string | null): BlockMatcher {
-  const serverUrl = useTransportStore((s) => s.serverUrl);
+  // Home's, even on a party's local relay (R74): blocks outlive it.
+  const serverUrl = useTransportStore(homeServerUrl);
   const entries = useBlockStore((s) => s.entries);
   const unblock = useBlockStore((s) => s.unblock);
   const snapshot = useRoomStore((s) => s.snapshot);
@@ -97,7 +98,7 @@ export function useBlockMatcher(room: string | null): BlockMatcher {
 
 // The same questions outside React (the voice playout's gain).
 export function blockMatcherNow(room: string | null): Pick<BlockMatcher, 'voice'> {
-  const server = serverKey(useTransportStore.getState().serverUrl);
+  const server = serverKey(homeServerUrl(useTransportStore.getState()));
   const entries = useBlockStore.getState().entries;
   return { voice: matcher(entries, server, room, useRoomStore.getState().snapshot).voice };
 }
