@@ -140,13 +140,21 @@ func (c *fakeConn) next(t *testing.T) any {
 	return nil
 }
 
+// nextState skips R100's stream owner events, which go to everyone out of
+// sequence (owners.go); owners_test.go checks them.
 func (c *fakeConn) nextState(t *testing.T) wire.RoomState {
 	t.Helper()
-	s, ok := c.next(t).(wire.RoomState)
-	if !ok {
+	for {
+		switch r := c.next(t).(type) {
+		case wire.RoomState:
+			return r
+		case wire.RoomEvent:
+			if r.Kind == wire.RoomEventStreamOwners {
+				continue
+			}
+		}
 		t.Fatal("expected a RoomState")
 	}
-	return s
 }
 
 func (c *fakeConn) nextEvent(t *testing.T, kind uint8) wire.RoomEvent {

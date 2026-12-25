@@ -287,8 +287,11 @@ type room struct {
 	// statusMu, then Registry.mu; never the other way round.
 	statusMu sync.Mutex
 
-	code          string // normalized (CR name)
-	display       string // as shown
+	code    string // normalized (CR name)
+	display string // as shown
+	// lastOwners is the last pushed stream owner list (encoded at seq 0,
+	// owners.go). Nil until the first push: an empty room tells nobody.
+	lastOwners    []byte
 	name          string // display name
 	kind          string // rooms.KindStatic / KindDynamic
 	attachSecret  string
@@ -1226,6 +1229,7 @@ func (r *Registry) Join(code string, hello wire.RoomHello, grants Grants, creato
 	p.enqueueLocked(r.stateRecordLocked(rm, p))
 	r.sendVoiceRosterToLocked(rm, p)
 	r.sendCameraRosterToLocked(rm, p)
+	r.sendStreamOwnersToLocked(rm, p)
 	r.sendTelemetryHelloToLocked(rm, p)
 	r.sendAskStateToLocked(rm, p)
 	if p.wantAsk {
@@ -1433,6 +1437,7 @@ func (p *Participant) HandleCommand(cmd wire.RoomCommand) {
 			p.enqueueLocked(r.stateRecordLocked(rm, p))
 			r.sendVoiceRosterToLocked(rm, p)
 			r.sendCameraRosterToLocked(rm, p)
+			r.sendStreamOwnersToLocked(rm, p)
 			r.sendAskStateToLocked(rm, p)
 		}
 		r.mu.Unlock()
@@ -1921,6 +1926,7 @@ func (r *Registry) broadcastLocked(rm *room, ev wire.RoomEvent, skip uint16) {
 	// The camera roster carries the stream owners (docs/93 D4), which any
 	// of these events may have changed; unchanged, nothing is sent.
 	r.pushCameraRosterLocked(rm)
+	r.pushStreamOwnersLocked(rm)
 	// Someone came, went or changed their name: what a peeker is shown may
 	// have changed too (peek.go). Unchanged, nothing is sent there either.
 	r.peekDirtyLocked(rm)
