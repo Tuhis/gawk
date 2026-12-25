@@ -5,6 +5,9 @@
 
 use crate::call::{CameraStatus, ViewTickets, VoiceStatus};
 use crate::camera::{self, Act, CamMsg, CameraCfg, CameraCtl};
+use gawk_client::reports::{
+    ReportBook, ReportCategory, ReportError, RoomReportTarget, SessionIdentity,
+};
 use gawk_engine::room::{
     self, Identity, RoomAskEvent, RoomCallEvent, RoomConfig, RoomRequest, RoomSummary,
 };
@@ -14,6 +17,7 @@ use gawk_voice::call::{CallHost, CallStatus, VoiceCall};
 use gawk_voice::gate::TalkMode;
 use gawk_voice::session::WtVoiceDialer;
 use gawk_wire as wire;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -159,6 +163,14 @@ pub struct RoomWatcher {
     share: watch::Sender<Option<Identity>>,
     /// Bumped on every share attach, so a publish resume re-attaches.
     share_generation: AtomicU64,
+    /// R100 (docs/103 D4): room reports waiting for their acks.
+    reports: Arc<ReportBook>,
+    identity: Arc<Mutex<Option<SessionIdentity>>>,
+    /// R100 (docs/103 D18): voice sessions muted on this device because
+    /// their person is blocked, and the volumes the user set, restored on
+    /// Unblock.
+    blocked_voice: Mutex<HashSet<u32>>,
+    gains: Mutex<HashMap<u32, f32>>,
 }
 
 /// What the watcher's loop keeps between events (R94).
@@ -176,6 +188,10 @@ struct CallLoop {
     creator_token_hex: String,
     /// R97: the names of knocks seen lately, by knock ID, newest last.
     recent_knocks: Vec<(u16, String)>,
+    /// R100: room reports waiting for their acks, and what the relay said
+    /// about itself on this session (shown on every room view).
+    reports: Arc<ReportBook>,
+    identity: Arc<Mutex<Option<SessionIdentity>>>,
 }
 
 impl CallLoop {
@@ -196,9 +212,35 @@ impl CallLoop {
         }
     }
 
+    /// The room view Swift sees for `s`.
+    fn view(&self, s: RoomSummary) -> RoomView {
+        RoomView {
+            creator_token_hex: self.creator_token_hex.clone(),
+            ..room_view(s)
+        }
+        .with_identity(self.identity.lock().unwrap().as_ref())
+    }
+
     fn event(&mut self, e: EngineEvent) {
         let now = Instant::now();
         match e {
+            // R100 (docs/103 D3, D4): the relay's identity redraws the room
+            // (Report appears), and the reports' answers go to their calls.
+            EngineEvent::RoomCall(RoomCallEvent::RelayIdentity {
+                takes_reports,
+                terms_url,
+            }) => {
+                *self.identity.lock().unwrap() =
+                    Some(SessionIdentity::new(takes_reports, &terms_url));
+                if let Some(s) = self.last.clone() {
+                    self.listener.on_room(self.view(s));
+                }
+            }
+            EngineEvent::RoomCall(ref c) if self.reports.on_event(c) => {}
+            EngineEvent::RoomEnded { reason } => {
+                self.reports.fail_all();
+                self.listener.on_ended(reason);
+            }
             EngineEvent::RoomState(s) => {
                 let new_session =
                     self.reconnecting || self.last.as_ref().is_some_and(|l| l.your_id != s.your_id);
@@ -223,10 +265,7 @@ impl CallLoop {
                 let over = self.recent_knocks.len().saturating_sub(RECENT_KNOCKS);
                 self.recent_knocks.drain(..over);
                 self.last = Some(s.clone());
-                self.listener.on_room(RoomView {
-                    creator_token_hex: self.creator_token_hex.clone(),
-                    ..room_view(s)
-                });
+                self.listener.on_room(self.view(s));
                 self.faces_due();
             }
             EngineEvent::RoomCreated {
@@ -255,6 +294,8 @@ impl CallLoop {
                     let acts = self.camera.on_ticket(nonce, ticket, now);
                     self.acts(acts);
                 }
+                // Taken above (R100).
+                RoomCallEvent::ReportAck { .. } | RoomCallEvent::RelayIdentity { .. } => {}
                 RoomCallEvent::Rejected {
                     command, reason, ..
                 } => match command {
@@ -417,6 +458,9 @@ impl RoomWatcher {
         );
         let camera_slot = camera.slot.clone();
         let (loop_requests, loop_voice) = (requests.clone(), voice.clone());
+        let reports = Arc::new(ReportBook::default());
+        let identity: Arc<Mutex<Option<SessionIdentity>>> = Arc::default();
+        let (loop_reports, loop_identity) = (reports.clone(), identity.clone());
         let origin = gawk_engine::defaults::origin().to_owned();
         std::thread::Builder::new()
             .name("gawk-room".into())
@@ -482,6 +526,8 @@ impl RoomWatcher {
                         reconnecting: false,
                         creator_token_hex: start_token,
                         recent_knocks: Vec::new(),
+                        reports: loop_reports,
+                        identity: loop_identity,
                     };
                     loop {
                         let wake = lp.next_wake();
@@ -507,6 +553,7 @@ impl RoomWatcher {
                     }
                     let acts = lp.camera.want(false, None, Instant::now());
                     drop(acts);
+                    lp.reports.fail_all();
                     let _ = session.await;
                 });
             })
@@ -519,7 +566,47 @@ impl RoomWatcher {
             camera_slot,
             share,
             share_generation: AtomicU64::new(0),
+            reports,
+            identity,
+            blocked_voice: Mutex::default(),
+            gains: Mutex::default(),
         })
+    }
+
+    // --- R100 (docs/103): report and block ---------------------------------
+
+    /// Reports `target` to the server's operator and waits for the relay's
+    /// ack, at most ten seconds. Blocking: call it off the main thread.
+    /// Offer it only when the room view's `takes_reports` is set (D19).
+    pub fn report(
+        &self,
+        category: ReportCategory,
+        target: RoomReportTarget,
+        note: String,
+    ) -> Result<(), ReportError> {
+        gawk_client::rooms::send_room_report(&self.reports, &self.requests, category, target, note)
+    }
+
+    /// What the relay said about itself on this session (R100), if it did.
+    pub fn relay_identity(&self) -> Option<SessionIdentity> {
+        self.identity.lock().unwrap().clone()
+    }
+
+    /// D18: the voice sessions of blocked people, muted on this device and
+    /// left out of the speaking rings. Replaces the previous set; a session
+    /// that leaves it gets back the volume the user set.
+    pub fn voice_set_blocked(&self, sessions: Vec<u32>) {
+        let new: HashSet<u32> = sessions.into_iter().collect();
+        let old = std::mem::replace(&mut *self.blocked_voice.lock().unwrap(), new.clone());
+        let gains = self.gains.lock().unwrap().clone();
+        if let Some(v) = self.voice.lock().unwrap().as_ref() {
+            for s in &new {
+                v.set_gain(*s, 0.0);
+            }
+            for s in old.difference(&new) {
+                v.set_gain(*s, gains.get(s).copied().unwrap_or(1.0));
+            }
+        }
     }
 
     // --- R94 (docs/98): the call -----------------------------------------
@@ -575,6 +662,11 @@ impl RoomWatcher {
 
     /// A voice member's volume, 0–2 (0–200 %), by Mumble session.
     pub fn voice_set_volume(&self, session: u32, gain: f32) {
+        self.gains.lock().unwrap().insert(session, gain);
+        // R100: a blocked person stays muted whatever the slider says.
+        if self.blocked_voice.lock().unwrap().contains(&session) {
+            return;
+        }
         if let Some(v) = self.voice.lock().unwrap().as_ref() {
             v.set_gain(session, gain);
         }
@@ -600,7 +692,11 @@ impl RoomWatcher {
     /// The Mumble sessions speaking now (the speaking rings).
     pub fn voice_speaking(&self) -> Vec<u32> {
         let v = self.voice.lock().unwrap().clone();
-        v.map(|v| v.speaking()).unwrap_or_default()
+        let mut speaking = v.map(|v| v.speaking()).unwrap_or_default();
+        // R100 (D18): a blocked person's ring never lights.
+        let blocked = self.blocked_voice.lock().unwrap();
+        speaking.retain(|s| !blocked.contains(s));
+        speaking
     }
 
     /// Whether you are being sent now (your own ring).
@@ -729,6 +825,12 @@ mod tests {
             if !room.creator_token_hex.is_empty() {
                 line += &format!(" creator {}", room.creator_token_hex);
             }
+            if room.takes_reports {
+                line += " reports";
+            }
+            if let Some(t) = &room.terms_url {
+                line += &format!(" terms {t}");
+            }
             self.0.lock().unwrap().push(line);
         }
         fn on_reconnecting(&self, attempt: u32) {
@@ -811,6 +913,8 @@ mod tests {
                 reconnecting: false,
                 creator_token_hex: String::new(),
                 recent_knocks: Vec::new(),
+                reports: Arc::new(ReportBook::default()),
+                identity: Arc::default(),
             },
             rx,
         )
@@ -933,6 +1037,46 @@ mod tests {
                 format!("room QX7P2K creator {}", "ab".repeat(16))
             ]
         );
+    }
+
+    /// R100 (docs/103 D3, D19): the relay's identity redraws the room with
+    /// Report offered and its terms, and a report's ack answers its call.
+    #[test]
+    fn the_relay_identity_offers_report_and_acks_answer_reports() {
+        let heard = Arc::new(Heard::default());
+        let (mut lp, mut rx) = call_loop(heard.clone());
+        lp.event(EngineEvent::RoomState(camera_room(7)));
+        lp.event(EngineEvent::RoomCall(RoomCallEvent::RelayIdentity {
+            takes_reports: true,
+            terms_url: "https://gawk.example/#/terms".into(),
+        }));
+        lp.event(EngineEvent::RoomState(camera_room(7)));
+        assert_eq!(
+            *heard.0.lock().unwrap(),
+            [
+                "room QX7P2K",
+                "room QX7P2K reports terms https://gawk.example/#/terms",
+                "room QX7P2K reports terms https://gawk.example/#/terms",
+            ]
+        );
+        let book = lp.reports.clone();
+        let (requests, _) = (lp.requests.clone(), ());
+        let call = std::thread::spawn(move || {
+            gawk_client::rooms::send_room_report(
+                &book,
+                &requests,
+                ReportCategory::Spam,
+                RoomReportTarget::Person { participant_id: 3 },
+                String::new(),
+            )
+        });
+        let Some(RoomRequest::Report { report_id, .. }) = rx.blocking_recv() else {
+            panic!("a report request");
+        };
+        lp.event(EngineEvent::RoomCall(RoomCallEvent::ReportAck {
+            report_id,
+        }));
+        assert_eq!(call.join().unwrap(), Ok(()));
     }
 
     /// R94 (docs/98 D9): a room view carries the call — the capabilities,

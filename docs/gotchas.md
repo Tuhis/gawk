@@ -34,6 +34,13 @@ Add to it when a new gotcha lands in `docs/`.
   The second fails in `vite:command-lock` and never listens, whatever port
   it was given, so an E2E script started while another's preview is up
   times out "waiting for vite preview". Stop the first. ([docs/93](93-room-cameras.md) §11.2)
+- **A compose service built as a YAML merge of one with `network_mode:
+  service:…` keeps that network mode**, and `!reset null` did not clear it
+  on Compose 5.4: every `docker compose run` of it shares the other's
+  address. And a `run --rm` container's freed address goes straight to the
+  next one, so two reporters run one after the other are one address. The
+  reports lane defines its reporter without the merge and keeps the first
+  reporter running while the second reports. ([docs/103](103-report-and-block.md) §10 RB9)
 - **Playwright closes the browser on SIGTERM by default**, before the
   script's own handler runs. A script that is told to stop with a signal and
   then reads the page once more must launch with `handleSIGTERM: false`

@@ -44,6 +44,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
+	"github.com/Tuhis/gawk/gawk-server/internal/reports"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
@@ -60,6 +61,8 @@ type roomPod struct {
 	store *roomcluster.Store
 	coord *cluster.Coordinator
 	done  chan error
+	// reports is the pod's R100 queue when the fleet takes reports.
+	reports *reports.Queue
 }
 
 func (p *roomPod) url(path string) string { return fmt.Sprintf("https://127.0.0.1:%d%s", p.port, path) }
@@ -87,6 +90,9 @@ type roomFleet struct {
 	// maxBroadcasts is the cluster-wide cap for every pod started after
 	// (0 = none): it binds when a minted ID's origin Lease is created.
 	maxBroadcasts int
+	// reports turns R100 reports on for every pod started after (-reports
+	// and a queue each).
+	reports bool
 	// cameras turns R89 cameras on for every pod started after
 	// (camera_cluster_test.go); cameraOpts overrides the registry's ticket
 	// lifetimes and publisher grace.
@@ -320,6 +326,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 		Pops: true,
 		// R89: the camera routes and gates exist only with the flag.
 		RoomCameras: f.cameras, MaxRoomCameras: 8,
+		Reports: f.reports,
 	}
 	if b := f.voiceBridge; b != nil {
 		v := voiceConfig(b.addr)
@@ -390,7 +397,13 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 		wireCameraHooks(&camHooks, srv)
 		onRoomObserved = srv.HandleRoomObserved
 	}
+	var reportQ *reports.Queue
+	if f.reports {
+		reportQ = reports.New(reports.Options{})
+		srv.SetReports(reportQ)
+	}
 	reg = roomsrv.NewRegistry(roomsrv.Options{
+		Reports: reportQ,
 		Cameras: camOpts, CameraConfirm: camHooks.CameraConfirm, OnCameraEnd: camHooks.OnCameraEnd, OnCameraRevoked: camHooks.OnCameraRevoked,
 		Voice: voiceOpts, OnVoiceChanged: onVoice,
 		Broadcasts: srv.RoomBroadcasts(), Obfuscate: r.ObfuscateID, Log: discardLog, EmptyGrace: time.Hour,
@@ -435,7 +448,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ctx, udpConn) }()
-	return &roomPod{name: podName, port: port, srv: srv, hub: r, reg: reg, store: store, coord: coord, done: done}
+	return &roomPod{name: podName, port: port, srv: srv, hub: r, reg: reg, store: store, coord: coord, done: done, reports: reportQ}
 }
 
 func (f *roomFleet) roomCR(t *testing.T, name string) *rooms.Room {

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -244,7 +246,7 @@ func roomProxyPath(code string, gen int64, q url.Values) string {
 	for k, v := range q {
 		// vouch is set only by a link stream's pipe (popVouchPath), never
 		// carried over from a public request.
-		if k == "psk" || k == "gen" || k == popVouchParam {
+		if k == "psk" || k == "gen" || k == popVouchParam || k == roomPeerParam {
 			continue
 		}
 		fwd[k] = v
@@ -257,7 +259,7 @@ func roomProxyPath(code string, gen int64, q url.Values) string {
 func (s *Server) proxyRoom(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code string, home roomcluster.Home) {
 	s.proxyToHome(w, r, rc, code, home, homeProxy{
 		route: "room-proxy", what: "room proxy", peer: "participant",
-		path:    roomProxyPath(code, home.Generation, r.URL.Query()),
+		path:    roomProxyPath(code, home.Generation, r.URL.Query()) + roomPeerQuery(r),
 		refused: metrics.OutcomeUnauthorized,
 		started: func(sess *webtransport.Session) func() {
 			s.sendSessionNotices(sess, r, kindRoom)
@@ -266,6 +268,36 @@ func (s *Server) proxyRoom(w http.ResponseWriter, r *http.Request, rc *roomClust
 		open:      openTwoWay(roomHelloTimeout),
 		logRemote: true,
 	})
+}
+
+// roomPeerParam names, on /internal/room, the participant's own address as
+// the proxying pod saw it (R100, docs/103 D6, D15): the home records it for
+// a report's reporter and for the operator's Remove and ban. PSK-gated like
+// the route, and stripped from anything a public request carried.
+const roomPeerParam = "peer"
+
+// roomPeerQuery is the "&peer=…" a proxying pod appends for r's client, or
+// "" when its address does not parse.
+func roomPeerQuery(r *http.Request) string {
+	a := remoteIP(r.RemoteAddr)
+	if !a.IsValid() {
+		return ""
+	}
+	return "&" + roomPeerParam + "=" + url.QueryEscape(a.Unmap().String())
+}
+
+// roomSessionAddr is the participant address a room session records: the
+// peer's own on a public route, the forwarded one on /internal/room, and
+// none when neither parses (a PoP's piped guest carries none).
+func roomSessionAddr(r *http.Request) netip.Addr {
+	if strings.HasPrefix(r.URL.Path, "/internal/") {
+		a, err := netip.ParseAddr(r.URL.Query().Get(roomPeerParam))
+		if err != nil {
+			return netip.Addr{}
+		}
+		return a.Unmap()
+	}
+	return remoteIP(r.RemoteAddr).Unmap()
 }
 
 // handleInternalRoom is the home's side of proxying. Gates, in order: 404

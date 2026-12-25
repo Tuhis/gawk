@@ -1,7 +1,8 @@
 # R100 — Report, block and contact in the apps
 
 **Status**: designed 2026-12-23, with the owner deciding each open question
-in an interview (§2, OD1–OD28). Not started. Chunks **RB0–RB10** (`RB` =
+in an interview (§2, OD1–OD28). **RB0–RB9 implemented 2026-12-24** (§10);
+RB10, the owner's pass and App Review, is open. Chunks **RB0–RB10** (`RB` =
 Report and Block).
 
 **Scope**: viewers on iOS, Android and the web app; the relay (one public
@@ -119,8 +120,8 @@ revise them in place.
 | D14 | **Re-page**: every `-report-repage` (default `1h`) while an incident is `open` and its target is live. Acknowledge stops it. | OD23. |
 | D15 | **Two new room actions on the ops listener**, for OD28: `GET /internal/admin/rooms/{code}/participants/{id}?epoch=` returns the participant's address, and `POST /internal/admin/rooms/{code}/participants/{id}/remove?epoch=` removes them as R97's Remove does (control session, camera and voice end; their camera viewers are revoked by docs/93 D22). `gawk-admin` runs **Remove and ban** as: read the address, write the IP `Ban` (docs/42 §4.7, tolerating `409 duplicate_active`), then remove. The address goes into the `Ban` row as every IP ban does, and nowhere else. A stale epoch is `409`. Response types in `gawk-server/adminapi`. | OD28. Ban first, then remove, so a rejoin between the two is refused (an IP ban already refuses room joins with 451 and ends voice with 4015). |
 | D16 | **No auto-kill, auto-ban or auto-hide on report counts, ever.** | OD8. |
-| D17 | **Blocks are a local list per server**: on iOS and Android in `gawk-client`'s store, on the web in `localStorage` under `gawk:blocked`. An entry holds the server, the kind (stream or person), the broadcast IDs, the participant ID with its room and home epoch, the voice roster session ID, the nickname as seen and the time. Never pruned (OD24). | OD13, OD15, OD24. `gawk-client` holds the native half once for iOS and Android. |
-| D18 | **What a block does**: any broadcast ID in the list is not subscribed (in a room, the R86 Choose mechanism; a standalone stream shows a "You blocked this stream" card with Unblock), a camera whose roster entry names a blocked participant or broadcast ID is never dialled, a voice roster entry matching a blocked participant or session ID is muted on this device, and People shows a blocked participant as one collapsed "Blocked person" row with Unblock, without their nickname. A tile or face shows no nickname for a blocked person either. | OD14. A muted voice is still received from the bridge; muting it at playout is the only device-side option, and voice costs little. |
+| D17 | **Blocks are a local list per server**: on iOS and Android in `gawk-client`'s store, on the web in `localStorage` under `gawk:blocked`. An entry holds the server, the kind (stream or person), the broadcast IDs, the participant ID with its room, the voice roster session ID, the nickname as seen and the time. Never pruned (OD24). A person matches by participant ID **and** the nickname together, a native Mumble user by session and name; a broadcast ID matches on its own (*changed 2026-12-25*: clients never see the home epoch, and IDs restart at 1 whenever a room starts on a pod, and Mumble sessions when murmur restarts, so an ID alone later named a stranger). | OD13, OD15, OD24. `gawk-client` holds the native half once for iOS and Android. |
+| D18 | **What a block does**: any broadcast ID in the list is not subscribed (in a room, the R86 Choose mechanism; a standalone stream shows a "You blocked this stream" card with Unblock), a camera whose roster entry names a blocked participant or broadcast ID is never dialled, a voice roster entry matching a blocked participant or session ID is muted on this device, and People shows a blocked participant as one collapsed "Blocked person" row with Unblock, without their nickname. A tile or face shows no nickname for a blocked person either. | OD14. A muted voice is still received from the bridge; muting it at playout is the only device-side option, and voice costs little. *Added 2026-12-25 (review of #1114)*: who attached each stream reached clients only in the camera roster, which a room without cameras never sends, so blocking a person there left their stream playing. Every room now sends `RoomEventStreamOwners` (0xA1, out of sequence) to every participant, after a RoomState when the list isn't empty and on every change; older clients skip it as an unknown kind, and an older relay never sends it. |
 | D19 | **Report is offered only where the session's `RelayIdentity` has `RelayNoticeReports`.** No identity, or no bit, means no Report entry. Block and Contact don't depend on the server. | OD3. |
 | D20 | **The native agreement is the community rules**, a bundled, versioned text (§5.7) in `gawk-client`, so iOS and Android show the same words. The sheet comes up before the first stream, room, call or broadcast, and again when `COMMUNITY_RULES_VERSION` changes. Declining returns to where the user was. The acceptance is a local record of the version, not sent anywhere. | OD18, OD19, OD20, OD26; the docs/29 no-identity model. |
 | D21 | **A server's page shows its terms link** when its identity carries `termsUrl`, beside the host and never in place of it (docs/40 F6). The URL must be `https:`; anything else is dropped as a malformed field without failing the identity. The iOS Settings "Terms of use" row becomes "Community rules" (in-app) plus the selected server's terms when it has some. | OD19, OD22. The terms URL is attacker-influenced like the server name. |
@@ -253,7 +254,8 @@ Any other value is a parse error. A new category is a wire change.
   and when, with Unblock.
 - **Applying it** (D18) is client-side in each app's room and player state;
   on iOS and Android the matching lives in `gawk-client`, so both apps
-  decide the same way from the same roster.
+  decide the same way from the same roster. A person block applies to a
+  participant ID only while it shows the nickname that was blocked (D17).
 - **Limits, stated in the confirmation's help text**: a block covers the
   streams and person you saw (OD15). Someone who starts a new broadcast or
   rejoins under a new session isn't blocked. Report them so the operator can
@@ -391,3 +393,89 @@ R92's doc takes this up; nothing here waits for it.
 ## 10. Verification
 
 Filled in as chunks land.
+
+### RB0 — the code paths, re-read 2026-12-24
+
+| §3/§4 says | Found | Note |
+|---|---|---|
+| `RelayIdentity` and its notices byte in `wire.go` | `AppendRelayIdentity`/`ParseRelayIdentity`, `gawk-server/wire/wire.go` | As described |
+| `0x22`, `0x23` free; `0xA0` free in room commands and events | `TypeRoomPeek = 0x20` (`roompeek.go`), `TypeRoomKnock = 0x21` (`roomknock.go`); room events end at `0x92`, commands at `0x91` (`room.go`) | Allocated in `report.go` |
+| A proxying pod forwards a room report on the room link | A participant on a non-home pod is a byte pipe to `/internal/room` on the home (`proxyRoom`, `internal/transport/roomcluster.go`); commands reach the home's `runRoomControl` unchanged | **The home did not know the participant's address.** RB2 adds a PSK-gated `peer=` the proxy appends and the home reads (`roomPeerParam`, `roomSessionAddr`), stripped from anything a public request carries. A PoP's piped guest has none: its report is queued without an address and without the per-address limit |
+| The relay scan's leader loop | `gawk-admin/internal/relayscan` | RB4 |
+| The home epoch D15 checks | `roomsrv.Store.Epoch`, the home lease's generation (`roomcluster.Store.Epoch`) | The `/internal/admin/rooms` row now carries it (`adminapi.Room.Epoch`) |
+| D4's report fields | — | The room form gains a `uint16 reportID` the client chooses and the ack echoes, so a client with two sheets open matches each answer. The standalone form needs none: the stream is the correlation |
+
+### RB1 — wire
+
+`gawk-server/wire/report.go` (with `report_test.go`), `wire.ts` (with
+`wire-report.test.ts`) and `gawk-rust-core/crates/wire/src/report.rs` (with
+`tests/golden.rs`) restate the same seven vectors byte for byte: a Report,
+a ReportAck, a room report about a stream, a person and a Mumble user, its
+ack, and RelayIdentity with only the reports bit, only a terms URL (and its
+zero notices byte) and both; the R37 vector is unchanged. A non-https,
+host-less, spaced or overrunning terms URL parses with the field dropped.
+
+### RB2 — relay
+
+| Acceptance | Test |
+|---|---|
+| Unit tests per message, limit and refusal | `internal/reports/queue_test.go`; `internal/roomsrv/report_test.go` (person, stream, unowned stream, Mumble user, yourself, unknown, no queue → Unsupported) |
+| Both knobs off: subscribe and room sessions unchanged | `TestScreeningNoticeOffLeavesPublishSessionsAlone` (subscribe), `TestWithoutTheKnobsRoomSessionsStayAsTheyWere`; the whole existing transport suite |
+| Identity on viewer and room sessions | `TestViewerAndRoomSessionsAreToldTheIdentity`, `TestTermsURLAloneSendsTheIdentity` |
+| A report on a proxying pod lands in the home's queue | `TestProxiedRoomReportLandsInTheHomeQueue` |
+| Queue bound and 24 h expiry | `TestQueueBoundDropsOldest`, `TestQueueExpiresAfterMaxAge` |
+| Remove and the address read refuse a stale epoch | `TestAdminParticipantAndRemove`, `internal/ops/reports_test.go` |
+| Carry-all options | `TestReportsOptionsMapEveryField`, `TestRoomOptionsMapEveryField`, `TestLimitsCoverEveryFeatureSwitch`, `TestReportKnobs`; the `relay chart report knobs` CI step |
+| No address in a log call, metric label or `/statusz` | `TestReportCodeLogsNoAddress` walks `transport/reports.go`, `reports/queue.go`, `roomsrv/report.go`, `ops/reports.go` and `metrics/reports.go`. Writing it found the subscribe session's logger (which names the viewer) handed to the report code; the report code now gets its own |
+
+### RB9 — e2e
+
+Three lanes, because no one of them can carry the whole acceptance cell: a
+browser can't page, the compose stack has one relay, and every client
+reaches kind from one SNAT'd address, so a ban there would take the
+reporter too. The reporter in the two non-browser lanes is `gawk-roomsim`
+(`-report person:<nick>|stream:<id>`, `-report-standalone <id>`), the
+browser-shaped room participant `rooms-assert.sh` already drives; no relay
+code changed for it.
+
+| Acceptance | Lane and step |
+|---|---|
+| A stream report and a person report through the real UI, with the thank-you | `e2e/reports.mjs` 1, 2 (CI: `e2e`, `viewer` group): Report stream… on a tile, Report… in People, the app's own words |
+| The relay holds both, with the right targets and the reporter's nickname | `reports.mjs` 3: `/internal/admin/reports` has the stream (owned by the streamer) and the person, each from alice, at the epoch `/internal/admin/rooms` gives the room; 5 adds the standalone player's report (no room, no nickname) |
+| Block in the second browser unsubscribes the stream | `reports.mjs` 4: the broadcast's primary subscribers on `/statusz` go 2 → 1 and the whole count falls; bob stays in the room |
+| No Report without `-reports` | `reports.mjs` 6: tile, People and player menus offer Block only |
+| A stream report and a person report each produce one `report.received`, with no address in the body | `e2e/reports-assert.sh` 1–3 (CI: `dev-stack-reports`, `dev/compose.reports.yml`): every string of every delivered body checked for IPv4 and IPv6, and for the reporters' and mallory's addresses, nicknames and hashes; again at the end, after the fold, the removal and the dismissal |
+| A second reporter updates the count without a second delivery | `reports-assert.sh` 4: count and reporters 2, still one page after another pull |
+| Remove and ban ends the session and refuses the rejoin with 451 | `reports-assert.sh` 5: the ban is mallory's /32, mallory's session closes with 4021, `report.resolved` says `removed_banned`, and a rejoin from mallory's address (a `docker compose run` in the same network namespace) gets 451; 6 dismisses the stream incident |
+| The person on a non-home pod | `e2e/reports-cluster-assert.sh` (CI: `e2e-cluster`, relay with `reports.enabled=true`): the reported person and the reporter join through the proxy pod; the report is in the home pod's queue only, at the home's epoch; Remove on the relay's route answers 404 on the proxy, 409 to a stale epoch and 204 to the room's, and the proxied session closes with 4021 |
+
+Run locally on the dev host: all three lanes (the compose lane on the
+fast path, `.github/scripts/dev-stack-prebuilt.sh --reports`, with the
+relay on another UDP port; kind with another `hostPort`), the compose and
+kind lanes more than once against the same stack.
+
+Found:
+
+- **A room epoch at or above 2^63 came back as 0 from `gawk-admin`'s
+  store** (fixed, `fix(gawk-admin)`, test first). A single relay's epoch
+  is a random uint64, so half of all relay starts produce one; the store
+  wrote it into a `bigint` bit for bit but read it back only when
+  positive, and Remove and Remove and ban would then have named epoch 0
+  and been refused as stale. The browser lane's runs hit such epochs.
+- **Open, for the owner: a static room deleted and recreated under the
+  same code starts again at epoch 1**, with participant IDs from 1 again.
+  The home epoch is the Room CR's lease generation, and the lease lives in
+  the CR's status, so it goes with the CR. An incident from the first
+  room's life then names (code, 1, participant N), which in the new room
+  can be someone else, and Remove would remove them. The kind lane shows
+  it: three runs, each a new `rb9room`, each at epoch 1. Dynamic codes are
+  random, so this needs an operator to delete and recreate a static room
+  and then act on an incident from before. Not changed here: the fix is a
+  choice (an epoch that survives the CR, or the CR's UID in the incident
+  key) for the owner.
+- Docker details the compose lane works around, noted so nobody "fixes"
+  them back: a reporter that is a YAML merge of mallory keeps mallory's
+  `network_mode` (so it would report from mallory's address), and a
+  `run --rm` container's address goes straight to the next one (so the
+  first reporter stays in the room while the second reports, or both hash
+  the same).

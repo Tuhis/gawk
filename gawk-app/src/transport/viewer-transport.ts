@@ -24,8 +24,10 @@ import {
   CLOSE_CODE_STRIPE_LEG_DRAINED,
   MAX_STRIPE_LEGS,
   encodeStripeState,
+  type RelayIdentityMessage,
   type TelemetryHelloMessage,
 } from './wire';
+import { sendReportOnSession } from './report';
 import type { RelayCapabilities } from './parity';
 import { TimeSyncClient, type TimeSyncStats } from './time-sync';
 
@@ -58,6 +60,9 @@ export interface ViewerTransportCallbacks {
   onRelayCapabilities?: (caps: RelayCapabilities) => void;
   // R74: 0x18 / 0x19, forwarded to the main thread (features/pop).
   onLocalRelay?: (ev: LocalRelayEvent) => void;
+  // R100 (docs/103 D3): the relay's identity, forwarded to the main thread,
+  // where it decides whether Report is offered (D19).
+  onRelayIdentity?: (identity: RelayIdentityMessage) => void;
   // The stripe width actually engaged (0 = unstriped). Fires on engage,
   // grow and fallback — the requested-vs-active distinction's active half.
   onStripeChange?: (active: number) => void;
@@ -100,6 +105,10 @@ export interface ViewerTransport {
   setStripe?(n: number, layout?: StripeLayout): void;
   // The live stripe tallies for stats (null before connect).
   sampleStripe?(): StripeTransportStats | null;
+  // R100 (docs/103 D4): sends one encoded Report on this session's own
+  // bidirectional stream and resolves to the relay's answer, or null when
+  // there was no session or the stream failed. Optional so fakes compile.
+  sendReport?(report: Uint8Array): Promise<Uint8Array | null>;
   close(): void;
 }
 
@@ -319,6 +328,7 @@ export class LocalViewerTransport implements ViewerTransport {
         onTelemetryEndpoint: (url) => cb.onTelemetryEndpoint?.(url),
         onRelayCapabilities: (caps) => cb.onRelayCapabilities?.(caps),
         onLocalRelay: (ev) => cb.onLocalRelay?.(ev),
+        onRelayIdentity: (identity) => cb.onRelayIdentity?.(identity),
         onSessionClosing: (code) => {
           this.noticedCloseCode = code;
         },
@@ -351,6 +361,12 @@ export class LocalViewerTransport implements ViewerTransport {
       return;
     }
     void this.transitionStripe(target);
+  }
+
+  sendReport(report: Uint8Array): Promise<Uint8Array | null> {
+    const wt = this.wt;
+    if (wt === null || this.closing) return Promise.resolve(null);
+    return sendReportOnSession(wt, report);
   }
 
   sampleStripe(): StripeTransportStats | null {

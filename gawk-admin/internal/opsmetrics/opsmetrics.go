@@ -26,6 +26,7 @@ type Metrics struct {
 	requests   *prometheus.CounterVec
 	events     *prometheus.CounterVec
 	deliveries *prometheus.CounterVec
+	reports    *prometheus.CounterVec
 }
 
 // New builds the registry: Go and process collectors, the build info, and the
@@ -56,8 +57,12 @@ func New(version string) *Metrics {
 			Name: "gawk_admin_webhook_deliveries_total",
 			Help: "Webhook delivery attempts by outcome: delivered, retry (scheduled on the ladder), failed (given up).",
 		}, []string{"outcome"}),
+		reports: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gawk_admin_reports_total",
+			Help: "Viewers' reports the leader pulled from the relays (R100), by outcome: opened (a new incident, paged), joined (folded into an open incident), duplicate (read before), invalid (a record this build cannot store), refused (no -report-hash-key).",
+		}, []string{"outcome"}),
 	}
-	reg.MustRegister(build, m.requests, m.events, m.deliveries)
+	reg.MustRegister(build, m.requests, m.events, m.deliveries, m.reports)
 	return m
 }
 
@@ -132,6 +137,15 @@ func (m *Metrics) Delivery(outcome string) {
 		return
 	}
 	m.deliveries.WithLabelValues(outcome).Inc()
+}
+
+// Report records one pulled report's outcome (R100). The label is the
+// outcome only: never a reporter, an address, a hash or a target.
+func (m *Metrics) Report(outcome string) {
+	if m == nil {
+		return
+	}
+	m.reports.WithLabelValues(outcome).Inc()
 }
 
 // Middleware counts every request by the pattern that served it. It must wrap

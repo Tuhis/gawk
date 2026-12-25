@@ -155,7 +155,7 @@ final class AccessibilityUITests: XCTestCase {
     /// AX5: the lists grow and no label is cut off.
     func testTheListsAtTheLargestTextSize() {
         let app = XCUIApplication()
-        app.launchArguments = ["-gawkReset", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchArguments = ["-gawkReset", "-gawkAgreed", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
         func check(_ screen: String) {
             do {

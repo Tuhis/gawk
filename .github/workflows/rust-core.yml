@@ -257,6 +257,13 @@ jobs:
       - name: Integration — publish, reject, resume, supersede vs the real relay
         run: cargo llvm-cov --no-report -p gawk-engine --test relay_integration -- --ignored --test-threads=1
 
+      # R100 RB5 (docs/103 §9): gawk-client's report calls against the real
+      # relay with -reports — a room report and a standalone report each
+      # acked, and both sessions told the identity. libvpx stays off here, as
+      # in this job's clippy.
+      - name: Integration — R100 reports vs the real relay
+        run: cargo test -p gawk-client --no-default-features --test relay_report -- --ignored --test-threads=1
+
       # R56 (docs/58 D12, LX3's G10 row): the live GStreamer pipeline to the
       # real relay through a rolling restart and the forced IDR re-prime.
       - name: Integration — the Linux pipeline to the real relay, resume re-prime

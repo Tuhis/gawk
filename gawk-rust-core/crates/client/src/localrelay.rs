@@ -139,24 +139,28 @@ pub fn probe_home(relay_url: String, insecure: bool, cert_hashes: Vec<String>) -
         };
     };
     let origin = gawk_engine::defaults::origin().to_owned();
-    match rt.block_on(probe::probe_home(
+    match rt.block_on(probe::probe_home_terms(
         &relay_url, &origin, insecure, &pins, true,
     )) {
-        ProbeResult::Ok {
-            rtt_ms,
-            name,
-            screens,
-            offer,
-            ..
-        } => HomeProbe {
+        (
+            ProbeResult::Ok {
+                rtt_ms,
+                name,
+                screens,
+                offer,
+                ..
+            },
+            terms_url,
+        ) => HomeProbe {
             probe: ServerProbe::Reachable {
                 rtt_ms,
                 name,
                 screens,
+                terms_url,
             },
             offer: offer.as_ref().map(Into::into),
         },
-        ProbeResult::Failed => HomeProbe {
+        (ProbeResult::Failed, _) => HomeProbe {
             probe: ServerProbe::Unreachable,
             offer: None,
         },

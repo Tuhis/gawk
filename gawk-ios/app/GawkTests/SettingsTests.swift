@@ -73,7 +73,7 @@ final class SettingsTests: XCTestCase {
     func testTheProbeKeepsTheScreeningNotice() async throws {
         let probes = ServerProbes()
         let url = "https://relay.example.net:4433"
-        var answer: ServerProbe = .reachable(rttMs: 5, name: nil, screens: true)
+        var answer: ServerProbe = .reachable(rttMs: 5, name: nil, screens: true, termsUrl: nil)
         probes.probe = { [answer] _, _, _ in HomeProbe(probe: answer, offer: nil) }
         probes.refresh(url, insecure: false)
         try await settle { probes.screens(url) }
@@ -85,6 +85,26 @@ final class SettingsTests: XCTestCase {
         probes.refresh(url, insecure: false)
         try await settle { !probes.screens(url) }
         XCTAssertFalse(probes.screens(url))
+    }
+
+    /// R100 (docs/103 D21): a server's terms URL is kept from its last
+    /// answer, for its page's Terms link, and one without terms has none.
+    func testTheProbeKeepsTheTermsURL() async throws {
+        let probes = ServerProbes()
+        let url = "https://relay.example.net:4433"
+        let terms = "https://relay.example.net/terms"
+        probes.probe = { _, _, _ in
+            HomeProbe(probe: .reachable(rttMs: 5, name: nil, screens: false, termsUrl: terms), offer: nil)
+        }
+        probes.refresh(url, insecure: false)
+        try await settle { probes.termsURL(url) != nil }
+        XCTAssertEqual(probes.termsURL(url)?.absoluteString, terms)
+        probes.probe = { _, _, _ in
+            HomeProbe(probe: .reachable(rttMs: 5, name: nil, screens: false, termsUrl: nil), offer: nil)
+        }
+        probes.refresh(url, insecure: false)
+        try await settle { probes.termsURL(url) == nil }
+        XCTAssertNil(probes.termsURL(url))
     }
 
     /// The mark shows when either the probe or the publish session says so,

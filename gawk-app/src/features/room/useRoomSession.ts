@@ -19,9 +19,11 @@ import {
   ROOM_COMMAND_CLAIM_SHARE,
   ROOM_COMMAND_DECLINE,
   ROOM_COMMAND_REMOVE,
+  ROOM_COMMAND_REPORT,
   ROOM_COMMAND_SET_ASK_TO_JOIN,
   ROOM_COMMAND_SHARE_HANDOFF,
   ROOM_EVENT_COMMAND_REJECTED,
+  type ReportTarget,
   type TelemetryHelloMessage,
 } from '../../transport/wire';
 import { voicePlaybackSupported } from './voice/voicePlayback';
@@ -63,7 +65,14 @@ export interface RoomCommands {
   // R97 (docs/100 D18, D23): the desktop share.
   shareHandoff: () => boolean;
   claimShare: (claimKey: Uint8Array) => boolean;
+  // R100 (docs/103 D4): a report; true once the relay acked it, false when
+  // it was refused, could not be sent, or no ack came in REPORT_ACK_TIMEOUT_MS.
+  report: (category: number, target: ReportTarget, note: string) => Promise<boolean>;
 }
+
+// R100 (docs/103 §5.4): how long a report waits for its ack before the sheet
+// says it couldn't be sent.
+export const REPORT_ACK_TIMEOUT_MS = 10_000;
 
 // R97: where the room session hands the admission and desktop-share code its
 // answers. Read through a ref, as RoomVoiceEvents is.
@@ -170,6 +179,10 @@ export function useRoomSession({
   telemetryEventsRef.current = telemetryEvents;
   const askEventsRef = useRef(askEvents);
   askEventsRef.current = askEvents;
+  // R100: reports waiting for their ack, by the report ID they were sent
+  // with. A rejection carries no ID, so it answers every one waiting.
+  const reportsRef = useRef(new Map<number, (acked: boolean) => void>());
+  const nextReportRef = useRef(1);
 
   // A stable identity for the target so a re-created object with the same
   // content does not re-dial.
@@ -219,7 +232,19 @@ export function useRoomSession({
           onConnected: () => useRoomStore.getState().noteConnected(),
           onLocalRelay: (ev) => noteLocalRelay(ev, 'room'),
           onState: (state) => useRoomStore.getState().replaceState(state),
+          onRelayIdentity: (identity) => useRoomStore.getState().setRelayIdentity(identity),
+          onReportAck: (reportId) => {
+            const done = reportsRef.current.get(reportId);
+            reportsRef.current.delete(reportId);
+            done?.(true);
+          },
           onEvent: (ev) => {
+            if (ev.kind === ROOM_EVENT_COMMAND_REJECTED && ev.command === ROOM_COMMAND_REPORT) {
+              const waiting = [...reportsRef.current.values()];
+              reportsRef.current.clear();
+              for (const done of waiting) done(false);
+              return;
+            }
             if (ev.kind === ROOM_EVENT_COMMAND_REJECTED && ev.command === ROOM_COMMAND_VOICE_JOIN) {
               voiceEventsRef.current?.onRejected(ev.reason, ev.message);
               return;
@@ -303,6 +328,30 @@ export function useRoomSession({
   const remove = useCallback((pid: number) => sessionRef.current?.sendRemove(pid) ?? false, []);
   const shareHandoff = useCallback(() => sessionRef.current?.sendShareHandoff() ?? false, []);
   const claimShare = useCallback((key: Uint8Array) => sessionRef.current?.sendClaimShare(key) ?? false, []);
+  const report = useCallback((category: number, target: ReportTarget, note: string): Promise<boolean> => {
+    const id = nextReportRef.current;
+    nextReportRef.current = id >= 0xffff ? 1 : id + 1;
+    return new Promise<boolean>((resolve) => {
+      let sent = false;
+      try {
+        sent = sessionRef.current?.sendReport(id, category, target, note) ?? false;
+      } catch (e) {
+        log.warn('report not sent:', e);
+      }
+      if (!sent) {
+        resolve(false);
+        return;
+      }
+      const timer = setTimeout(() => {
+        reportsRef.current.delete(id);
+        resolve(false);
+      }, REPORT_ACK_TIMEOUT_MS);
+      reportsRef.current.set(id, (acked) => {
+        clearTimeout(timer);
+        resolve(acked);
+      });
+    });
+  }, []);
 
   // One stable object: the room screen's attach effect depends on it.
   return useMemo(
@@ -322,6 +371,7 @@ export function useRoomSession({
       remove,
       shareHandoff,
       claimShare,
+      report,
     }),
     [
       attach,
@@ -339,6 +389,7 @@ export function useRoomSession({
       remove,
       shareHandoff,
       claimShare,
+      report,
     ],
   );
 }

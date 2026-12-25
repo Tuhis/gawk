@@ -39,6 +39,12 @@
 // the publish session is closed the sim prints
 // {"type":"publishClose","code":N} and exits.
 //
+// R100 (docs/103 RB9, report.go): -report person:<nickname> or
+// stream:<broadcastID> sends one RoomCommandReport after the first
+// RoomState and prints the relay's ack as {"type":"reportAck","reportID":1};
+// -report-standalone <broadcastID> reports from a /subscribe session
+// instead of a room, prints {"type":"reportAck"} and exits.
+//
 // A pre-upgrade refusal (404 unknown room, 403 wrong token or a rejected
 // Origin, 429 full, 451 banned, 503 no home reachable) is reported on stderr as
 //
@@ -99,6 +105,8 @@ type options struct {
 	// joins proving that broadcast (-publish, -wall-hidden).
 	publish     bool
 	publishPath string
+	// report is R100's -report / -report-standalone (report.go).
+	report reportOpts
 }
 
 func parseArgs(args []string) (options, error) {
@@ -123,8 +131,37 @@ func parseArgs(args []string) (options, error) {
 	fs.DurationVar(&o.duration, "duration", 10*time.Second, "how long to hold the control session; 0 = until the relay closes it or SIGTERM")
 	fs.BoolVar(&o.publish, "publish", false, "publish a (media-less) broadcast first and print its ID and every 0x18; with -code, join proving it and read hide/show from stdin")
 	wallHidden := fs.Bool("wall-hidden", false, "send wall=hidden on the -publish dial (a remembered Hide)")
+	fs.StringVar(&o.report.target, "report", "", "with -code: send one room report after the first RoomState, about person:<nickname> or stream:<broadcastID>, and print its ack")
+	fs.StringVar(&o.report.standalone, "report-standalone", "", "report this broadcast from a /subscribe session instead of joining a room, print the ack and exit")
+	category := fs.String("report-category", "other", "the report's category: sexual, violence, harassment, spam, illegal or other")
+	fs.StringVar(&o.report.note, "report-note", "", "the report's note (at most 280 characters)")
 	if err := fs.Parse(args); err != nil {
 		return o, err
+	}
+	if o.report.target != "" || o.report.standalone != "" {
+		c, err := reportCategory(*category)
+		if err != nil {
+			return o, err
+		}
+		o.report.category = c
+		if _, err := wire.AppendReport(nil, wire.Report{Category: c, Note: o.report.note}); err != nil {
+			return o, fmt.Errorf("-report-note: %w", err)
+		}
+	}
+	if o.report.standalone != "" {
+		if *code != "" || *mint || o.publish || o.report.target != "" {
+			return o, errors.New("-report-standalone excludes -code, -mint, -publish and -report")
+		}
+		o.url = strings.TrimRight(o.url, "/")
+		return o, nil
+	}
+	if o.report.target != "" {
+		if *code == "" {
+			return o, errors.New("-report requires -code")
+		}
+		if err := parseReportTarget(o.report.target); err != nil {
+			return o, err
+		}
 	}
 	if *wallHidden && !o.publish {
 		return o, errors.New("-wall-hidden requires -publish")
@@ -348,6 +385,9 @@ func run(o options) int {
 		hdr = http.Header{"Origin": {o.origin}}
 	}
 	enc := json.NewEncoder(&syncWriter{w: os.Stdout})
+	if o.report.standalone != "" {
+		return runStandaloneReport(ctx, d, o, hdr, enc)
+	}
 	var pub *publication
 	if o.publish {
 		var code int
@@ -398,9 +438,23 @@ func run(o options) int {
 	}
 
 	readErr := make(chan error, 1)
-	var onFirstState func() error
-	if o.voiceJoin {
-		onFirstState = func() error { return sendCommand(stream, wire.RoomCommand{Kind: wire.RoomCommandVoiceJoin}) }
+	var onFirstState func(wire.RoomState) error
+	if o.voiceJoin || o.report.target != "" {
+		onFirstState = func(st wire.RoomState) error {
+			if o.voiceJoin {
+				if err := sendCommand(stream, wire.RoomCommand{Kind: wire.RoomCommandVoiceJoin}); err != nil {
+					return err
+				}
+			}
+			if o.report.target != "" {
+				cmd, err := roomReportCommand(o.report, st)
+				if err != nil {
+					return err
+				}
+				return sendCommand(stream, cmd)
+			}
+			return nil
+		}
 	}
 	var pubClosed <-chan int
 	if pub != nil {
@@ -455,8 +509,8 @@ func sendCommand(w io.Writer, cmd wire.RoomCommand) error {
 }
 
 // pumpWith is pump with onFirstState run once, right after the first
-// RoomState is printed (-voice-join).
-func pumpWith(stream io.Reader, enc *json.Encoder, errw io.Writer, onFirstState func() error) error {
+// RoomState is printed (-voice-join, -report).
+func pumpWith(stream io.Reader, enc *json.Encoder, errw io.Writer, onFirstState func(wire.RoomState) error) error {
 	var hdr [wire.RoomRecordHeaderSize]byte
 	for {
 		if _, err := io.ReadFull(stream, hdr[:]); err != nil {
@@ -485,7 +539,7 @@ func pumpWith(stream io.Reader, enc *json.Encoder, errw io.Writer, onFirstState 
 			if onFirstState != nil {
 				first := onFirstState
 				onFirstState = nil
-				if err := first(); err != nil {
+				if err := first(st); err != nil {
 					return err
 				}
 			}
@@ -499,6 +553,12 @@ func pumpWith(stream io.Reader, enc *json.Encoder, errw io.Writer, onFirstState 
 			}
 			if err != nil {
 				return err
+			}
+			if e.Kind == wire.RoomEventReportAck {
+				if err := enc.Encode(reportAckJSON{Type: "reportAck", ReportID: e.ReportID}); err != nil {
+					return err
+				}
+				continue
 			}
 			if v := voiceLine(e); v != nil {
 				if err := enc.Encode(v); err != nil {

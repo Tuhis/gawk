@@ -220,8 +220,11 @@ jobs:
             exit 1
           fi
 
+      # assembleDebugAndroidTest compiles the instrumented UI tests (R100's
+      # SafetyUiTest among them), which nothing here runs on a device: a
+      # test that does not compile must still fail the PR.
       - name: Build, unit tests and lint
-        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
+        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest testDebugUnitTest lintDebug
 
       # D22: the Gradle dependencies' licences, against the same allowlist
       # as everything else, and D23's notices file still what the generator

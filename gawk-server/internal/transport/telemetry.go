@@ -153,10 +153,14 @@ func (s *Server) sendRelayIdentity(sess *webtransport.Session, log *slog.Logger)
 	if s.screeningNoticeOn() {
 		notices |= wire.RelayNoticeScreening
 	}
+	if s.cfg.Reports {
+		notices |= wire.RelayNoticeReports
+	}
 	msg, err := wire.AppendRelayIdentity(nil, wire.RelayIdentity{
 		ServerVersion: version,
 		Name:          s.cfg.ServerName,
 		Notices:       notices,
+		TermsURL:      s.cfg.TermsURL,
 	})
 	if err != nil {
 		// Config parsing validated the name; a bad build-stamped version is

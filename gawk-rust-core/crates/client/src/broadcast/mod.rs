@@ -1844,6 +1844,8 @@ mod live_tests {
     // --- the listener and the harness -------------------------------------
 
     #[derive(Debug, Clone, PartialEq)]
+    // A test's record of what it heard; RoomView's size is no concern.
+    #[allow(clippy::large_enum_variant)]
     enum Heard {
         Status(BroadcastStatus),
         Identity(String, String),
@@ -1970,6 +1972,7 @@ mod live_tests {
                 server_version: "1.42.0",
                 name: "",
                 notices: wire::RELAY_NOTICE_SCREENING,
+                terms_url: "",
             },
         )
         .unwrap();

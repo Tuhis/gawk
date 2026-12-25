@@ -11,8 +11,9 @@
 //! core until a second app joins calls (docs/99 §6). [`RoomWatch`] is the
 //! watch-only room session the Android room player runs.
 
+use crate::reports::{ReportBook, ReportCategory, ReportError, RoomReportTarget, SessionIdentity};
 use gawk_engine::link::{self, Link};
-use gawk_engine::room::{self, KnockAnswer, RoomConfig, RoomSummary};
+use gawk_engine::room::{self, KnockAnswer, RoomCallEvent, RoomConfig, RoomSummary};
 use gawk_engine::session::EngineEvent;
 use gawk_engine::transport::WtRoomDialer;
 use gawk_engine::{RoomGrant as EngineGrant, RoomInput as EngineInput};
@@ -294,6 +295,22 @@ pub struct RoomView {
     /// Who is waiting to be let in, oldest first (KnockQueue).
     #[uniffi(default)]
     pub knocks: Vec<Knocker>,
+    /// R100 (docs/103 D19): this room session's relay takes reports, so
+    /// Report is offered. Clear until (and unless) its RelayIdentity says so.
+    #[uniffi(default)]
+    pub takes_reports: bool,
+    /// The operator's terms from the same identity (D21), https only.
+    #[uniffi(default)]
+    pub terms_url: Option<String>,
+}
+
+impl RoomView {
+    /// The view with what the session's RelayIdentity said (R100).
+    pub fn with_identity(mut self, identity: Option<&crate::reports::SessionIdentity>) -> Self {
+        self.takes_reports = identity.is_some_and(|i| i.takes_reports);
+        self.terms_url = identity.and_then(|i| i.terms_url.clone());
+        self
+    }
 }
 
 /// The engine's room summary as the apps see it, for the viewer's room and
@@ -350,6 +367,8 @@ pub fn room_view(s: RoomSummary) -> RoomView {
         creator: s.creator,
         dynamic: s.dynamic,
         attach_ok: s.attach_ok,
+        takes_reports: false,
+        terms_url: None,
     }
 }
 
@@ -443,6 +462,10 @@ pub trait RoomWatchListener: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct RoomWatch {
     stop: Mutex<Option<watch::Sender<bool>>>,
+    /// R100: the session's requests (only Report, from the watcher).
+    requests: mpsc::UnboundedSender<room::RoomRequest>,
+    reports: Arc<ReportBook>,
+    identity: Arc<Mutex<Option<SessionIdentity>>>,
 }
 
 #[uniffi::export]
@@ -488,6 +511,15 @@ impl RoomWatch {
             insecure,
             pins,
         });
+        let (requests, requests_rx) = mpsc::unbounded_channel();
+        let reports = Arc::new(ReportBook::default());
+        let identity: Arc<Mutex<Option<SessionIdentity>>> = Arc::default();
+        let state = WatchState {
+            listener,
+            reports: reports.clone(),
+            identity: identity.clone(),
+            last: None,
+        };
         std::thread::Builder::new()
             .name("gawk-room".into())
             .spawn(move || {
@@ -495,12 +527,33 @@ impl RoomWatch {
                     .enable_all()
                     .build()
                     .expect("a tokio runtime");
-                rt.block_on(watch_loop(cfg, dialer, listener, stop_rx));
+                rt.block_on(watch_loop(cfg, dialer, state, stop_rx, requests_rx));
             })
             .expect("spawn the room thread");
         Arc::new(Self {
             stop: Mutex::new(Some(stop_tx)),
+            requests,
+            reports,
+            identity,
         })
+    }
+
+    /// R100 (docs/103 D4): reports `target` to the server's operator and
+    /// waits for the relay's ack, at most ten seconds. Blocking: call it
+    /// off the main thread. Offer it only when the room view's
+    /// `takes_reports` is set (D19).
+    pub fn report(
+        &self,
+        category: ReportCategory,
+        target: RoomReportTarget,
+        note: String,
+    ) -> Result<(), ReportError> {
+        send_room_report(&self.reports, &self.requests, category, target, note)
+    }
+
+    /// What the relay said about itself on this session (R100), if it did.
+    pub fn relay_identity(&self) -> Option<SessionIdentity> {
+        self.identity.lock().unwrap().clone()
     }
 
     pub fn stop(&self) {
@@ -516,16 +569,82 @@ impl Drop for RoomWatch {
     }
 }
 
-/// The room session, its events handed to `listener` until it ends.
+/// Sends one room report through a room session's `requests` and waits
+/// for its answer (R100): the watcher here and the iOS core's call share it.
+pub fn send_room_report(
+    book: &ReportBook,
+    requests: &mpsc::UnboundedSender<room::RoomRequest>,
+    category: ReportCategory,
+    target: RoomReportTarget,
+    note: String,
+) -> Result<(), ReportError> {
+    let pending = book.begin(&target, &note)?;
+    let sent = requests.send(room::RoomRequest::Report {
+        report_id: pending.report_id,
+        category: category.wire(),
+        target: target.engine(),
+        note,
+    });
+    if sent.is_err() {
+        book.fail_all();
+    }
+    book.wait(pending)
+}
+
+/// The watcher's side of the session's events: the last view, patched
+/// with the relay's identity when it arrives (R100), and the reports'
+/// answers.
+struct WatchState {
+    listener: Arc<dyn RoomWatchListener>,
+    reports: Arc<ReportBook>,
+    identity: Arc<Mutex<Option<SessionIdentity>>>,
+    last: Option<RoomView>,
+}
+
+impl WatchState {
+    /// Hands one room session event to the watch listener.
+    fn deliver(&mut self, e: EngineEvent) {
+        match e {
+            EngineEvent::RoomState(s) => {
+                let v = room_view(s).with_identity(self.identity.lock().unwrap().as_ref());
+                self.last = Some(v.clone());
+                self.listener.on_room(v);
+            }
+            EngineEvent::RoomReconnecting { attempt } => self.listener.on_reconnecting(attempt),
+            EngineEvent::RoomEnded { reason } => {
+                self.reports.fail_all();
+                self.listener.on_ended(reason)
+            }
+            EngineEvent::RoomCall(RoomCallEvent::RelayIdentity {
+                takes_reports,
+                terms_url,
+            }) => {
+                let id = SessionIdentity::new(takes_reports, &terms_url);
+                *self.identity.lock().unwrap() = Some(id.clone());
+                if let Some(v) = self.last.take() {
+                    let v = v.with_identity(Some(&id));
+                    self.last = Some(v.clone());
+                    self.listener.on_room(v);
+                }
+            }
+            EngineEvent::RoomCall(c) => {
+                self.reports.on_event(&c);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The room session, its events handed to the listener until it ends.
 async fn watch_loop(
     cfg: RoomConfig,
     dialer: Arc<dyn room::RoomDialer>,
-    listener: Arc<dyn RoomWatchListener>,
+    mut state: WatchState,
     stop: watch::Receiver<bool>,
+    requests_rx: mpsc::UnboundedReceiver<room::RoomRequest>,
 ) {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    // No requests and no share: the watcher only watches.
-    let (_requests, requests_rx) = mpsc::unbounded_channel();
+    // No share: the watcher only watches (and reports, R100).
     let (_share, share_rx) = watch::channel(None);
     let session = tokio::spawn(room::watch_room_with_identity(
         cfg,
@@ -536,19 +655,10 @@ async fn watch_loop(
         share_rx,
     ));
     while let Some(e) = rx.recv().await {
-        deliver_watch(listener.as_ref(), e);
+        state.deliver(e);
     }
+    state.reports.fail_all();
     let _ = session.await;
-}
-
-/// Hands one room session event to the watch listener.
-fn deliver_watch(listener: &dyn RoomWatchListener, e: EngineEvent) {
-    match e {
-        EngineEvent::RoomState(s) => listener.on_room(room_view(s)),
-        EngineEvent::RoomReconnecting { attempt } => listener.on_reconnecting(attempt),
-        EngineEvent::RoomEnded { reason } => listener.on_ended(reason),
-        _ => {}
-    }
 }
 
 #[cfg(test)]

@@ -29,6 +29,8 @@ import {
   ROOM_EVENT_SHARE_HANDOFF,
   ROOM_EVENT_COMPANION_KEY,
   ROOM_EVENT_SHARE_ENDED,
+  ROOM_EVENT_REPORT_ACK,
+  ROOM_EVENT_STREAM_OWNERS,
   ROOM_EVENT_VOICE_LISTENING,
   ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
@@ -43,6 +45,7 @@ import {
   ROOM_STATE_FLAG_ATTACH_OK,
   ROOM_STATE_FLAG_CREATOR,
   ROOM_STATE_FLAG_DYNAMIC,
+  type RelayIdentityMessage,
   type RoomCamera,
   type RoomEvent,
   type RoomKnockEntry,
@@ -167,6 +170,11 @@ export interface RoomStoreState {
   setError: (kind: RoomFailureKind, message: string) => void;
   setRemoved: () => void;
   clearRejection: () => void;
+  // R100 (docs/103 D3, D19): the relay's identity on the control session,
+  // null until (and unless) it sends one. Report is offered only when it has
+  // the reports bit.
+  relayIdentity: RelayIdentityMessage | null;
+  setRelayIdentity: (identity: RelayIdentityMessage) => void;
   reset: () => void;
 }
 
@@ -221,6 +229,8 @@ export function applyRoomEvent(state: RoomState, ev: RoomEvent): RoomState {
     case ROOM_EVENT_SHARE_HANDOFF:
     case ROOM_EVENT_COMPANION_KEY:
     case ROOM_EVENT_SHARE_ENDED:
+    case ROOM_EVENT_REPORT_ACK:
+    case ROOM_EVENT_STREAM_OWNERS:
       return state;
   }
 }
@@ -294,6 +304,7 @@ const INITIAL = {
   lastKnockAnswer: null as RoomKnockAnswer | null,
   removed: false,
   lastShareEnded: null as RoomShareEnd | null,
+  relayIdentity: null as RelayIdentityMessage | null,
 };
 
 export const useRoomStore = create<RoomStoreState>((set, get) => ({
@@ -353,6 +364,12 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       set({ cameraRoster: ev.cameras, streamOwners: ev.streamOwners });
       return;
     }
+    // R100 (docs/103 D18): the same owner list, in every room. What a
+    // person's block hides their streams through.
+    if (ev.kind === ROOM_EVENT_STREAM_OWNERS) {
+      set({ streamOwners: ev.streamOwners });
+      return;
+    }
     if (ev.kind === ROOM_EVENT_ASK_TO_JOIN) {
       set({
         askToJoin: { on: (ev.askFlags & ROOM_ASK_FLAG_ON) !== 0, keeper: (ev.askFlags & ROOM_ASK_FLAG_KEEPER) !== 0 },
@@ -409,6 +426,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   setRemoved: () => set({ status: 'ended', retryNote: null, removed: true, knocks: NOBODY_WAITING }),
 
   clearRejection: () => set({ lastRejection: null }),
+
+  setRelayIdentity: (relayIdentity) => set({ relayIdentity }),
 
   reset: () => set({ ...INITIAL }),
 }));

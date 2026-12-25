@@ -543,6 +543,7 @@ async fn a_relay_identity_stream_does_not_disturb_publishing() {
             server_version: "1.42.0",
             name: "gawk home",
             notices: gawk_wire::RELAY_NOTICE_SCREENING,
+            terms_url: "",
         },
     )
     .unwrap();

@@ -45,11 +45,11 @@ import { inVoice } from './voice/voiceStore';
 import { loadTalkModeChosen } from './voice/voicePrefs';
 import { enterStream, roomStreamKey } from '../pop/switch';
 import { CallBar, type BarPopover } from './stage/CallBar';
-import { FaceMenu } from './stage/FaceMenu';
+import { FaceMenu, type FaceSafety } from './stage/FaceMenu';
 import { PageDots, PhonePeoplePage, PhoneScreenTabs, PhoneSpeaker } from './stage/PhoneCall';
 import { SelfFace } from './stage/SelfFace';
 import { StagePeople } from './stage/StagePeople';
-import { SELF_SIDE_PX, columnCapacity, faceMenuHasParts, selfFaceSize } from './stage/stagePeople';
+import { SELF_SIDE_PX, columnCapacity, faceMenuHasParts, selfFaceSize, type StagePerson } from './stage/stagePeople';
 import stageStyles from './stage/stage.module.css';
 import { useCallTelemetryGate } from './telemetryConsent';
 import { useCallTelemetry } from './useCallTelemetry';
@@ -78,6 +78,7 @@ import { StageTiles } from './StageTiles';
 import { ObsStatusPill, RoomCards } from './RoomCards';
 import { RoomHeaderBar } from './RoomHeaderBar';
 import { RoomFooter } from './RoomFooter';
+import { useRoomSafety } from './useRoomSafety';
 
 export { LEAVE_DETACH_TIMEOUT_MS } from './useRoomLeave';
 export type { OwnBroadcast, RoomHeaderContext, RoomViewProps } from './roomViewTypes';
@@ -198,6 +199,8 @@ export function RoomView({
     askEvents,
   });
   commandsRef.current = commands;
+  // R100 (docs/103): Report and Block, and what blocking hides here.
+  const safety = useRoomSafety({ code, snapshot, commands });
 
   const joined = status === 'joined';
   const { ownId, ownLabel, you, shownNickname, leaving, setLeaving, gatedOut, detachOwn } = useOwnAttach({
@@ -213,7 +216,7 @@ export function RoomView({
   // Keyed by the code in lower case, as the grant handoff is.
   const picksKey = code.toLowerCase();
   const attachments: RoomAttachment[] = snapshot?.attachments ?? NO_ATTACHMENTS;
-  const layout = useRoomLayout({ picksKey, attachments });
+  const layout = useRoomLayout({ picksKey, attachments, blocked: safety.blockedStreams });
   const { visibility, changeVis, visOpen, setVisOpen, mode, setMode, callScreens, setCallScreens } = layout;
   const { numbered, roomIds, shown, shownIds, setFocusedId, focused, focus } = layout;
   const narrow = useMediaMatch(NARROW_QUERY);
@@ -460,7 +463,38 @@ export function RoomView({
     setBarPopover,
     menuSheet,
     leaveRoom,
+    tileSafety: (() => {
+      const a = menu?.tile ? attachments.find((x) => x.broadcastId === menu.tile) : undefined;
+      if (!a || a.broadcastId === ownId || a.broadcastId === own?.broadcastId) return null;
+      return {
+        onReport: safety.reports ? () => safety.reportStream(a) : null,
+        onBlock: () => safety.blockStream(a),
+      };
+    })(),
   });
+
+  // R100 (docs/103 §5.4, §5.6): Report and Block on someone else's face.
+  // A native Mumble user is reported by name; a blocked face has no menu
+  // but Unblock lives in People.
+  const faceSafety = (person: StagePerson): FaceSafety | null => {
+    if (person.you || snapshot === null) return null;
+    if (person.participantId !== null) {
+      const p = snapshot.participants.find((x) => x.id === person.participantId);
+      if (!p || safety.blocks.person(p.id)) return null;
+      return {
+        onReport: safety.reports ? () => safety.reportPerson(p) : null,
+        onBlock: () => safety.blockPerson(p),
+      };
+    }
+    const row = person.voice;
+    if (!row) return null;
+    const u = { session: row.session, name: row.mumbleName };
+    return {
+      onReport: safety.reports ? () => safety.reportVoiceUser(u) : null,
+      onBlock: () => safety.blockVoiceUser(u),
+    };
+  };
+  const hasFaceMenu = (person: StagePerson) => faceMenuHasParts(call.menuParts(person)) || faceSafety(person) !== null;
 
   const geometry = useStageGeometry({
     stageRef: callLayout.stageRef,
@@ -661,7 +695,7 @@ export function RoomView({
           onSpot={(person, spot) => call.setSpot('focus', person, spot)}
           isSpeaking={call.isSpeaking}
           canPlay={call.canPlay}
-          hasMenu={(person) => faceMenuHasParts(call.menuParts(person))}
+          hasMenu={hasFaceMenu}
           onMenu={openFaceMenu}
           onMore={() => setPanelOpen(true)}
         />
@@ -731,7 +765,7 @@ export function RoomView({
         <PhoneSpeaker
           face={phoneCall.speaker}
           video={phoneCall.plays(phoneCall.speaker.person)}
-          hasMenu={faceMenuHasParts(call.menuParts(phoneCall.speaker.person))}
+          hasMenu={hasFaceMenu(phoneCall.speaker.person)}
           onMenu={openFaceMenu}
           raised={sideOpen}
           liftPx={selfLiftPx}
@@ -744,7 +778,7 @@ export function RoomView({
           plays={phoneCall.plays}
           streams={(person) => person.streamIds.some((id) => shownIds.has(id))}
           isSpeaking={call.isSpeaking}
-          hasMenu={(person) => faceMenuHasParts(call.menuParts(person))}
+          hasMenu={hasFaceMenu}
           onMenu={openFaceMenu}
           onMore={() => setPanelOpen(true)}
           backLabel={phoneCall.twoPages ? (focused ? focused.label || 'stream' : 'stream') : null}
@@ -972,6 +1006,19 @@ export function RoomView({
                   }
                 : undefined
             }
+            safety={{
+              reports: safety.reports,
+              personBlocked: safety.blocks.person,
+              streamBlocked: (id) => safety.blockedStreams.has(id),
+              voiceBlocked: safety.blocks.voice,
+              onReportPerson: safety.reportPerson,
+              onBlockPerson: safety.blockPerson,
+              onUnblock: safety.blocks.unblockPerson,
+              onReportStream: safety.reportStream,
+              onBlockStream: safety.blockStream,
+              onReportVoiceUser: safety.reportVoiceUser,
+              onBlockVoiceUser: safety.blockVoiceUser,
+            }}
           />
         </div>
       )}
@@ -986,8 +1033,10 @@ export function RoomView({
           onToggleDocked={call.toggleDocked}
           onBack={(home) => call.setSpot(home === 'column' ? 'focus' : 'tile', faceMenuPerson, null)}
           onClose={closeFaceMenu}
+          safety={faceSafety(faceMenuPerson)}
         />
       )}
+      {safety.sheet}
 
       {menu && (
         <ContextMenu

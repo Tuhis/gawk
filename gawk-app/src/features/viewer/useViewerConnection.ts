@@ -12,7 +12,11 @@ import {
   type ViewerEndReason,
   type ViewerErrorKind,
 } from '../../transport/viewer-session';
-import { CLOSE_CODE_POP_UPLINK_FULL, CLOSE_CODE_SERVER_DRAINING } from '../../transport/wire';
+import {
+  CLOSE_CODE_POP_UPLINK_FULL,
+  CLOSE_CODE_SERVER_DRAINING,
+  type RelayIdentityMessage,
+} from '../../transport/wire';
 import { fullKind } from './fullRefusal';
 import { setInterpolationEnabled as setLocalInterpolation } from '../../transport/interpolation';
 import { setStripeMode as setLocalStripeMode, type StripeMode } from '../../transport/stripe';
@@ -147,6 +151,13 @@ export interface ViewerConnectionState {
   telemetrySessionId: string | null;
   presentation: PresentationState;
   audio: AudioState;
+  // R100 (docs/103 D3, D19): the relay's identity on this session, null
+  // until (and unless) the relay sends one. Report is offered only when it
+  // has the reports bit.
+  relayIdentity: RelayIdentityMessage | null;
+  // R100 (docs/103 D4): one encoded Report on this viewer's own /subscribe
+  // session; the relay's answer, or null when there was no session.
+  sendReport: (report: Uint8Array) => Promise<Uint8Array | null>;
 }
 
 // Mute and volume persist per browser. Default: unmuted at full volume.
@@ -228,6 +239,9 @@ export function useViewerConnection(
   const fullRef = useRef(false);
   const [stageStale, setStageStale] = useState(false);
   const stageStaleRef = useRef(false);
+  const [relayIdentity, setRelayIdentity] = useState<RelayIdentityMessage | null>(null);
+  // The main-thread path's live session, for sendReport.
+  const localSessionRef = useRef<ViewerSession | null>(null);
   // The MSE capability verdict, computed on the main thread from the
   // negotiated codec (the codec event re-computes it, so a mid-view codec
   // change — a broadcaster restart with a different encoder — updates the
@@ -437,6 +451,7 @@ export function useViewerConnection(
     fullRef.current = false;
     stageStaleRef.current = false;
     setStageStale(false);
+    setRelayIdentity(null);
   }, []);
 
   // Telemetry rides the SAME event funnel both paths
@@ -691,6 +706,13 @@ export function useViewerConnection(
       case 'localRelay':
         noteLocalRelay(ev.ev, 'viewer');
         break;
+      // R100: whether this server takes reports, and its terms.
+      case 'relayIdentity':
+        setRelayIdentity(ev.identity);
+        break;
+      case 'reportResult':
+        // Answered to WorkerViewerController.sendReport, never routed here.
+        break;
       case 'telemetryHello':
         // docs/97 D4: a closed gate never begins a session.
         if (!telemetryAllowedRef.current) break;
@@ -897,11 +919,15 @@ export function useViewerConnection(
         onLocalRelay: (ev) => {
           if (active) applyEvent({ type: 'localRelay', ev });
         },
+        onRelayIdentity: (identity) => {
+          if (active) applyEvent({ type: 'relayIdentity', identity });
+        },
         onTelemetryEndpoint: (url) => {
           if (active) applyEvent({ type: 'telemetryEndpoint', url });
         },
       },
     );
+    localSessionRef.current = session;
     session.start().catch((e) => {
       // First-connect failure is fatal by ViewerSession policy and fires no
       // callbacks — we never reached the stream.
@@ -913,6 +939,7 @@ export function useViewerConnection(
 
     return () => {
       active = false;
+      if (localSessionRef.current === session) localSessionRef.current = null;
       void session.stop();
       endTelemetrySession();
     };
@@ -936,6 +963,14 @@ export function useViewerConnection(
   const armPresentation = useCallback(() => {
     controllerRef.current?.armPresentation();
   }, []);
+
+  const sendReport = useCallback(
+    (report: Uint8Array): Promise<Uint8Array | null> => {
+      if (useWorker) return controllerRef.current?.sendReport(report) ?? Promise.resolve(null);
+      return localSessionRef.current?.sendReport(report) ?? Promise.resolve(null);
+    },
+    [useWorker],
+  );
 
   const setSegmentSink = useCallback((cb: ((seg: MuxSegmentEvent) => void) | null) => {
     segmentSinkRef.current = cb;
@@ -969,5 +1004,7 @@ export function useViewerConnection(
       resume: resumeAudio,
       setSuppressed: setAudioSuppressed,
     },
+    relayIdentity,
+    sendReport,
   };
 }

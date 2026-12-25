@@ -484,6 +484,17 @@ describe('BroadcasterScreen terms acknowledgment gate', () => {
     expect(screen.queryByText('Before you broadcast')).toBeNull();
   });
 
+  // R100 (docs/103 §5.8, docs/29 D7): the bundled terms moved with the
+  // zero-tolerance clause, so a broadcaster who agreed to the R89 terms
+  // (2026-11-29) is asked again before the next broadcast.
+  it('re-prompts a broadcaster who agreed to the terms before R100', () => {
+    localStorage.setItem('gawk:terms-accepted', '2026-11-29');
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    expect(screen.getByText('Before you broadcast')).toBeTruthy();
+    expect(created.length).toBe(0);
+  });
+
   it('re-prompts when the terms version has been bumped', () => {
     acceptCurrentTerms(); // accepts the bundled version
     window.__GAWK_CONFIG__ = { requirePublishSecret: false, termsVersion: '2099-01-01' };

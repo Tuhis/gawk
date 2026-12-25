@@ -12,6 +12,7 @@ import {
 } from './audio-decode';
 import type { ConnectOptions, KeyframeStreamFrame } from './connection';
 import type { LocalRelayEvent } from './local-relay';
+import type { RelayIdentityMessage } from './wire';
 import type { DatagramBufferStats } from './datagram-buffer';
 import type { TransportConnectionStats } from './net-stats';
 import {
@@ -550,6 +551,8 @@ export interface ViewerCallbacks {
   onTelemetryEndpoint?: (url: string) => void;
   // R74: 0x18 / 0x19, passed straight through to the main thread.
   onLocalRelay?: (ev: LocalRelayEvent) => void;
+  // R100 (docs/103 D3): the relay's identity, passed straight through.
+  onRelayIdentity?: (identity: RelayIdentityMessage) => void;
   // The encoded-AUDIO fork for the same muxer. Forked at the demux point, not
   // at a playout gate — the muxed timeline is built from broadcaster
   // timestamps, so arrival order is all this needs, and audio landing ahead of
@@ -898,6 +901,7 @@ export class ViewerPipeline {
         onTelemetryHello: (hello) => this.cb.onTelemetryHello?.(hello),
         onTelemetryEndpoint: (url) => this.cb.onTelemetryEndpoint?.(url),
         onLocalRelay: (ev) => this.cb.onLocalRelay?.(ev),
+        onRelayIdentity: (identity) => this.cb.onRelayIdentity?.(identity),
         // The striping gate. A relay without striping never sends the bit, so
         // a viewer against it never dials a leg — and a reliable viewer never
         // stripes live-edge chunks (nothing to win there). A deep-buffer
@@ -1708,6 +1712,12 @@ export class ViewerPipeline {
     fatal.fatal = true;
     this.cb.onError(fatal);
     void this.stop();
+  }
+
+  // R100 (docs/103 D4): one encoded Report on this attempt's session; null
+  // when it has none.
+  sendReport(report: Uint8Array): Promise<Uint8Array | null> {
+    return this.transport?.sendReport?.(report) ?? Promise.resolve(null);
   }
 
   async stop(): Promise<void> {

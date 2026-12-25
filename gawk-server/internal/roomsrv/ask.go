@@ -654,11 +654,7 @@ func (p *Participant) remove(cmd wire.RoomCommand) {
 	passID, epoch, code := target.passID, rm.ask.epoch, rm.code
 	r.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), askStoreTimeout)
-	err := r.store.Revoke(ctx, code, epoch, passID)
-	cancel()
-	if err != nil {
-		r.log.Warn("room removal refused: revocation not written", "room_key", r.opts.Obfuscate(code), "err", err)
+	if err := r.revokePass(rm, epoch, passID); err != nil {
 		p.reject(cmd.Kind, wire.RoomRejectUnavailable, "the removal could not be saved")
 		return
 	}
@@ -669,7 +665,29 @@ func (p *Participant) remove(cmd wire.RoomCommand) {
 		p.reject(cmd.Kind, wire.RoomRejectGone, "they have left")
 		return
 	}
-	if rm.ask.epoch == epoch {
+	r.removeParticipantLocked(rm, target, epoch, passID, true)
+	r.log.Info("room participant removed", "room_key", r.opts.Obfuscate(code), "participant", target.id, "by", p.id)
+}
+
+// revokePass writes a pass's revocation to the store; the removal waits for
+// it, so a removed person's pass is refused on every pod.
+func (r *Registry) revokePass(rm *room, epoch, passID uint32) error {
+	ctx, cancel := context.WithTimeout(context.Background(), askStoreTimeout)
+	err := r.store.Revoke(ctx, rm.code, epoch, passID)
+	cancel()
+	if err != nil {
+		r.log.Warn("room removal refused: revocation not written", "room_key", r.opts.Obfuscate(rm.code), "err", err)
+	}
+	return err
+}
+
+// removeParticipantLocked ends one participant's place in the room: their
+// pass revoked in memory (when revoke), the Removed record and 4021, their
+// voice, attachments and desktop shares. Called with r.mu held; it returns
+// with r.mu released. A keeper's Remove (R97) and the operator's (R100,
+// docs/103 D15) both end here.
+func (r *Registry) removeParticipantLocked(rm *room, target *Participant, epoch, passID uint32, revoke bool) {
+	if revoke && rm.ask.epoch == epoch {
 		if rm.ask.revoked == nil {
 			rm.ask.revoked = make(map[uint32]bool)
 		}
@@ -698,7 +716,6 @@ func (p *Participant) remove(cmd wire.RoomCommand) {
 	if len(gone) > 0 || sharesGone {
 		r.notifyAttachments(rm)
 	}
-	r.log.Info("room participant removed", "room_key", r.opts.Obfuscate(code), "participant", target.id, "by", p.id)
 }
 
 // --- seeding ----------------------------------------------------------------------

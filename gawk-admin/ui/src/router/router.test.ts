@@ -2,7 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { href, parseHash, popHref, timelineHref, useRoute } from './router.ts';
+import { href, parseHash, popHref, reportHref, timelineHref, useRoute } from './router.ts';
 
 describe('portal routes (§4.9)', () => {
   it('lands on broadcasts for an empty hash', () => {
@@ -28,6 +28,7 @@ describe('portal routes (§4.9)', () => {
   it('resolves every view', () => {
     for (const view of [
       'broadcasts',
+      'reports',
       'bans',
       'events',
       'relays',
@@ -46,6 +47,15 @@ describe('portal routes (§4.9)', () => {
     expect(route.view).toBe('pops');
     expect(route.detail).toBe('assembly-2026');
     expect(parseHash('#/pops').detail).toBe('');
+  });
+
+  it('resolves the incident a report page points at (R100)', () => {
+    // `portalUrl` on a report.* event is `<external-url>/#/reports/<id>`.
+    const payloadUrl = 'https://admin.example.com/#/reports/17';
+    const route = parseHash(payloadUrl.slice(payloadUrl.indexOf('#')));
+    expect(route.view).toBe('reports');
+    expect(route.detail).toBe('17');
+    expect(reportHref(17)).toBe('#/reports/17');
   });
 
   it('resolves the route a room webhook points at, key included (R42)', () => {

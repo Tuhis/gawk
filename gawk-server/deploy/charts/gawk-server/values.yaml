@@ -338,6 +338,24 @@ screening:
   # notice, never a gate.
   notice: false
 
+# R100 (docs/103): viewers' reports. OFF by default, and the relay's viewer
+# and room sessions are byte-identical to one predating R100 until this or
+# config.termsUrl is set.
+reports:
+  # Take reports: advertise them (a RelayIdentity notice bit, so the apps
+  # show Report), accept them on room and /subscribe sessions, and queue
+  # them for gawk-admin on GET /internal/admin/reports (ops listener). The
+  # relay cannot see whether anyone reads the queue: turn this on ONLY with
+  # gawk-admin scanning this fleet (moderation.adminApi) and a webhook that
+  # delivers report.received, or reports are acknowledged and expire unread
+  # after 24 hours (docs/103 §6).
+  enabled: false
+  # docs/103 D7: reports a minute per reporter session, and an hour per
+  # reporter address; the rest are acknowledged and dropped
+  # (gawk_reports_dropped_total{reason}).
+  ratePerSession: 5
+  ratePerIP: 20
+
 # R33 (docs/83 D4): trust gawk-whip-gateway, the OBS (WHIP) ingest, as a
 # publish proxy. A CONNECT /publish that presents this token as
 # `Authorization: Bearer` names its publisher in a Gawk-Publisher-Ip header,
@@ -432,6 +450,12 @@ config:
   # over /echo (wire 0x11), e.g. "Juho's homelab". Rendered by picker UIs
   # next to (never instead of) this relay's host. Empty leaves it unnamed.
   serverName: ""
+  # R100 (docs/103 D1, D22): an https URL of this server's terms, advertised
+  # in RelayIdentity so the iOS and Android apps link it from the server's
+  # page (never in place of the host). Printable ASCII, at most 200 bytes;
+  # the relay refuses to start with anything else. Empty advertises none.
+  # The official deployment sets "https://gawk.ioio.fi/#/terms".
+  termsUrl: ""
   maxSubscribers: 15
   maxBroadcasts: 5
   maxTotalSubscribers: 50
