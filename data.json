@@ -18,10 +18,10 @@
     },
     "gawk-app": {
       "component": "gawk-app",
-      "covered": 19057,
+      "covered": 19103,
       "label": "app",
       "pct": 90.4,
-      "total": 21083,
+      "total": 21129,
       "unit": "lines"
     },
     "gawk-broadcast-desktop": {
