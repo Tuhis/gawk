@@ -74,6 +74,7 @@ import {
   ROOM_EVENT_REPORT_ACK,
   ROOM_EVENT_SHARE_ENDED,
   ROOM_EVENT_SHARE_HANDOFF,
+  ROOM_EVENT_STREAM_OWNERS,
   ROOM_ASK_FLAG_ON,
   ROOM_EVENT_VOICE_LISTENING,
   ROOM_EVENT_VOICE_PRIVACY,
@@ -848,7 +849,9 @@ export class RoomSession {
         ev.kind === ROOM_EVENT_KNOCK_QUEUE ||
         ev.kind === ROOM_EVENT_KNOCK_ANSWERED ||
         ev.kind === ROOM_EVENT_ASK_TO_JOIN ||
-        ev.kind === ROOM_EVENT_SHARE_ENDED
+        ev.kind === ROOM_EVENT_SHARE_ENDED ||
+        // R100 (docs/103 D18): the room's stream owners, at the current seq.
+        ev.kind === ROOM_EVENT_STREAM_OWNERS
       ) {
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
         this.cb.onEvent(ev);

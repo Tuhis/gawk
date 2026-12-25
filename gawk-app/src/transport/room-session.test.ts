@@ -62,6 +62,7 @@ import {
   REPORT_TARGET_PERSON,
   ROOM_COMMAND_REPORT,
   ROOM_EVENT_REPORT_ACK,
+  ROOM_EVENT_STREAM_OWNERS,
   encodeLocalRelayOffer,
   encodeRelayIdentity,
   relayTakesReports,
@@ -1256,6 +1257,25 @@ describe('R100 report and the relay identity', () => {
     expect(seen).toHaveLength(1);
     expect(relayTakesReports(seen[0])).toBe(true);
     expect(seen[0].termsUrl).toBe('https://gawk.test/#/terms');
+    s.stop();
+  });
+
+  // R100 (docs/103 D18): StreamOwners carries the current seq without
+  // advancing it, right behind the RoomState; it must reach onEvent, and
+  // leave the next delta in sequence.
+  it('hands on the out-of-sequence StreamOwners event at the current seq', async () => {
+    const { s, events } = session();
+    await s.start();
+    await flush();
+    fakes[0].push(encodeRoomState(baseState()));
+    await flush();
+    const owners = [{ broadcastId: 'ABCDEF', participantId: 5 }];
+    fakes[0].push(encodeRoomEvent({ seq: 10, kind: ROOM_EVENT_STREAM_OWNERS, streamOwners: owners }));
+    await flush();
+    expect(events).toContainEqual({ seq: 10, kind: ROOM_EVENT_STREAM_OWNERS, streamOwners: owners });
+    fakes[0].push(encodeRoomEvent(joined(11, 9)));
+    await flush();
+    expect(commandsOf(fakes[0]).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);
     s.stop();
   });
 
