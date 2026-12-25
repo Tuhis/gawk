@@ -331,7 +331,8 @@ afterEach(() => {
 
 // ---- R100 -------------------------------------------------------------------
 
-import { useBlockStore } from '../report/blockStore';
+import { serverKey, useBlockStore } from '../report/blockStore';
+import { useTransportStore } from '../../state/transportStore';
 import { VoiceController } from './voice/voiceController';
 import { RELAY_NOTICE_REPORTS, RELAY_NOTICE_SCREENING, REPORT_CATEGORY_HARASSMENT, REPORT_TARGET_PERSON, REPORT_TARGET_VOICE_USER } from '../../transport/wire';
 
@@ -469,6 +470,21 @@ describe('Block hides everything of theirs (D18)', () => {
     expect(items).toEqual(expect.arrayContaining(['Report…', 'Block…']));
     fireEvent.click(within(screen.getByTestId('face-menu')).getByRole('menuitem', { name: 'Block…' }));
     expect(screen.getByRole('heading', { name: 'Block Aino?' })).toBeTruthy();
+  });
+
+  // Participant IDs restart when the room starts on another pod, so an old
+  // block of ID 2 must not hide whoever holds ID 2 now.
+  it('a person block made under another nickname hides no one', async () => {
+    const server = serverKey(useTransportStore.getState().serverUrl);
+    useBlockStore.getState().block({ server, kind: 'person', broadcastIds: [], room: 'ab2cd3', participantId: 2, nickname: 'Otso' });
+    useBlockStore.getState().block({ server, kind: 'person', broadcastIds: [], room: 'ab2cd3', voiceSession: 20, nickname: 'Someone' });
+    await join({ mode: 'grid', cameras: [[1, 2, 5]] });
+    expect(liveStreams()).toEqual(['AAAAAA', 'BBBBBB', 'CCCCCC']);
+    expect(liveFaces()).toContain('CAM002');
+    openPeople();
+    expect(screen.queryAllByTestId('blocked-person-row')).toHaveLength(0);
+    expect(panel().getAllByText('Mika').length).toBeGreaterThan(0);
+    expect(panel().getAllByText('Vera').length).toBeGreaterThan(0);
   });
 
   it('a block survives a reload of the store', async () => {

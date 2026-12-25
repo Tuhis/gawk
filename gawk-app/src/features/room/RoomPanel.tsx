@@ -103,7 +103,7 @@ export interface PanelSafety {
   reports: boolean;
   personBlocked: (participantId: number) => boolean;
   streamBlocked: (broadcastId: string) => boolean;
-  voiceBlocked: (v: { session: number; participantId: number }) => boolean;
+  voiceBlocked: (v: { session: number; participantId: number; name: string }) => boolean;
   onReportPerson: (p: RoomParticipant) => void;
   onBlockPerson: (p: RoomParticipant) => void;
   onUnblock: (who: { participantId?: number; voiceSession?: number }) => void;
@@ -285,7 +285,7 @@ export function RoomPanel({
       </span>
     ) : null;
   const blockedVoiceUser = (row: VoiceRosterRow) =>
-    safety && row.participantId === null && !row.you && safety.voiceBlocked({ session: row.session, participantId: 0 }) ? (
+    safety && row.participantId === null && !row.you && safety.voiceBlocked({ session: row.session, participantId: 0, name: row.mumbleName }) ? (
       <BlockedPersonRow key={`v${row.session}`} onUnblock={() => safety.onUnblock({ voiceSession: row.session })} />
     ) : null;
 

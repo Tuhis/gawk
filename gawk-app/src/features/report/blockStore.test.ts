@@ -93,15 +93,36 @@ describe('matching (D18)', () => {
     expect(isStreamBlocked(entries, SERVER, 'AB2CD3')).toBe(true);
     expect(isStreamBlocked(entries, OTHER, 'AB2CD3')).toBe(false);
     expect(isStreamBlocked(entries, SERVER, 'NEW234')).toBe(false);
-    expect(isPersonBlocked(entries, SERVER, 'TuhisRoom', 5)).toBe(true);
-    expect(isPersonBlocked(entries, SERVER, 'otherroom', 5)).toBe(false);
+    expect(isPersonBlocked(entries, SERVER, 'TuhisRoom', 5, 'Otso')).toBe(true);
+    expect(isPersonBlocked(entries, SERVER, 'otherroom', 5, 'Otso')).toBe(false);
     // A rejoin under a new participant ID is not blocked.
-    expect(isPersonBlocked(entries, SERVER, 'TuhisRoom', 6)).toBe(false);
-    // Voice: by participant, or by a native user's session.
-    expect(isVoiceBlocked(entries, SERVER, 'tuhisroom', { session: 99, participantId: 5 })).toBe(true);
-    expect(isVoiceBlocked(entries, SERVER, 'tuhisroom', { session: 77, participantId: 0 })).toBe(true);
-    expect(isVoiceBlocked(entries, SERVER, 'tuhisroom', { session: 78, participantId: 0 })).toBe(false);
-    expect(personEntry(entries, SERVER, 'tuhisroom', { voiceSession: 77 })?.nickname).toBe('Mumbler');
+    expect(isPersonBlocked(entries, SERVER, 'TuhisRoom', 6, 'Otso')).toBe(false);
+    // Voice: by participant, or by a native user's session and name.
+    expect(isVoiceBlocked(entries, SERVER, 'tuhisroom', { session: 99, participantId: 5, name: 'Otso [web]' }, 'Otso')).toBe(true);
+    expect(isVoiceBlocked(entries, SERVER, 'tuhisroom', { session: 77, participantId: 0, name: 'Mumbler' })).toBe(true);
+    expect(isVoiceBlocked(entries, SERVER, 'tuhisroom', { session: 78, participantId: 0, name: 'Mumbler' })).toBe(false);
+    expect(personEntry(entries, SERVER, 'tuhisroom', { voiceSession: 77, name: 'Mumbler' })?.nickname).toBe('Mumbler');
+  });
+
+  // Participant IDs restart at 1 whenever the room starts on a pod (a relay
+  // restart, a failover, a recreated static room) and Mumble sessions when
+  // murmur restarts, so an ID alone can name a stranger later. A person
+  // block needs the ID and the nickname it was made with.
+  it('does not hide a stranger who later holds the same ID', () => {
+    const s = useBlockStore.getState();
+    s.block({ server: SERVER, kind: 'person', broadcastIds: ['AB2CD3'], room: 'tuhisroom', participantId: 5, voiceSession: 41, nickname: 'Otso' });
+    s.block({ server: SERVER, kind: 'person', broadcastIds: [], room: 'tuhisroom', voiceSession: 77, nickname: 'Mumbler' });
+    const entries = useBlockStore.getState().entries;
+    expect(isPersonBlocked(entries, SERVER, 'tuhisroom', 5, 'Aino')).toBe(false);
+    expect(isVoiceBlocked(entries, SERVER, 'tuhisroom', { session: 12, participantId: 5, name: 'Aino [web]' }, 'Aino')).toBe(false);
+    expect(isVoiceBlocked(entries, SERVER, 'tuhisroom', { session: 77, participantId: 0, name: 'Someone' })).toBe(false);
+    // A gawk participant's own voice session is theirs only through the ID.
+    expect(isVoiceBlocked(entries, SERVER, 'tuhisroom', { session: 41, participantId: 0, name: 'Otso' })).toBe(false);
+    expect(personEntry(entries, SERVER, 'tuhisroom', { participantId: 5, name: 'Aino' })).toBeNull();
+    expect(personEntry(entries, SERVER, 'tuhisroom', { voiceSession: 77, name: 'Someone' })).toBeNull();
+    expect(personEntry(entries, SERVER, 'tuhisroom', { participantId: 5, name: 'Otso' })?.nickname).toBe('Otso');
+    // Their stream still matches on its own: a resumed broadcast keeps its ID.
+    expect(isStreamBlocked(entries, SERVER, 'AB2CD3')).toBe(true);
   });
 
   it('a standalone Unblock lifts every entry naming the stream', () => {

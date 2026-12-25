@@ -7,6 +7,7 @@ import { relayTakesReports, REPORT_TARGET_PERSON, REPORT_TARGET_STREAM, REPORT_T
 import type { RoomAttachment, RoomParticipant, RoomState, ReportTarget } from '../../transport/wire';
 import { cameraOf, useRoomStore } from '../../state/roomStore';
 import { SafetySheet, type SafetySheetMode, type SafetyTarget } from '../report/SafetySheet';
+import { seenNickname } from '../report/blockStore';
 import { useBlockMatcher, type BlockMatcher } from '../report/useBlockMatcher';
 import { streamName } from '../report/reportCopy';
 import type { RoomCommands } from './useRoomSession';
@@ -76,7 +77,7 @@ export function useRoomSafety({
     const session = voiceRoster?.find((v) => v.participantId === p.id)?.session;
     return {
       kind: 'person',
-      name: p.nickname || 'Guest',
+      name: seenNickname(p.nickname),
       broadcastIds: ids,
       room: code,
       participantId: p.id,

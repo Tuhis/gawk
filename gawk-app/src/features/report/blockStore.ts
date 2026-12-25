@@ -5,8 +5,12 @@
 // their voice session. Someone who starts a new broadcast or rejoins under a
 // new session isn't blocked.
 //
-// The web client sees no home epoch, so a person's entry keys their
-// participant ID by the room's code alone.
+// The web client sees no home epoch, and participant IDs restart at 1
+// whenever the room starts on a pod (a relay restart, a failover, a
+// recreated static room), as Mumble sessions do when murmur restarts. So a
+// person's entry matches by the room's code, the ID and the nickname it was
+// made with: an ID alone would later name a stranger. Their broadcast IDs
+// still match on their own.
 
 import { create } from 'zustand';
 import { readStored, writeStored } from '../../lib/storage';
@@ -31,7 +35,9 @@ export interface BlockEntry {
   participantId?: number;
   // Their voice roster session, when they were in voice.
   voiceSession?: number;
-  // The nickname (or stream label) as seen, for the Blocked page only.
+  // The nickname (or stream label) as seen: the Blocked page's row, and
+  // for a person half of the match (seenNickname; a native Mumble user's
+  // Mumble name).
   nickname: string;
   // When, in ms since the epoch.
   at: number;
@@ -105,50 +111,69 @@ export function isStreamBlocked(entries: readonly BlockEntry[], server: string, 
   return entries.some((e) => e.server === server && e.broadcastIds.includes(broadcastId));
 }
 
+// The nickname a person block records and matches: the room's, or 'Guest'
+// for an empty one, as the sheet names them.
+export function seenNickname(nickname: string): string {
+  return nickname || 'Guest';
+}
+
+function personMatch(e: BlockEntry, server: string, room: string): boolean {
+  return e.server === server && e.kind === 'person' && e.room === room;
+}
+
+// A gawk participant: their ID in this room and the nickname they show now.
+function participantMatch(e: BlockEntry, participantId: number, nickname: string): boolean {
+  return e.participantId === participantId && e.nickname === seenNickname(nickname);
+}
+
+// A native Mumble user: their session and Mumble name. A gawk participant's
+// own voice session is theirs only through their ID.
+function mumbleMatch(e: BlockEntry, session: number, name: string): boolean {
+  return e.participantId === undefined && e.voiceSession === session && e.nickname === name;
+}
+
 export function isPersonBlocked(
   entries: readonly BlockEntry[],
   server: string,
   room: string,
   participantId: number,
+  nickname: string,
 ): boolean {
   const r = room.toLowerCase();
-  return entries.some(
-    (e) => e.server === server && e.kind === 'person' && e.room === r && e.participantId === participantId,
-  );
+  return entries.some((e) => personMatch(e, server, r) && participantMatch(e, participantId, nickname));
 }
 
-// A voice roster entry matching a blocked participant or a blocked voice
-// session in this room.
+// A voice roster entry matching a blocked participant (nickname is theirs in
+// the room) or a blocked native user in this room.
 export function isVoiceBlocked(
   entries: readonly BlockEntry[],
   server: string,
   room: string,
-  v: Pick<VoiceRosterEntry, 'session' | 'participantId'>,
+  v: Pick<VoiceRosterEntry, 'session' | 'participantId' | 'name'>,
+  nickname?: string,
 ): boolean {
-  if (v.participantId !== 0 && isPersonBlocked(entries, server, room, v.participantId)) return true;
+  if (v.participantId !== 0) {
+    return nickname !== undefined && isPersonBlocked(entries, server, room, v.participantId, nickname);
+  }
   const r = room.toLowerCase();
-  return entries.some(
-    (e) => e.server === server && e.kind === 'person' && e.room === r && e.voiceSession === v.session,
-  );
+  return entries.some((e) => personMatch(e, server, r) && mumbleMatch(e, v.session, v.name));
 }
 
 // The entry an Unblock in a room acts on: the person's, by participant ID or
-// voice session.
+// voice session, with the name they show (as the match goes).
 export function personEntry(
   entries: readonly BlockEntry[],
   server: string,
   room: string,
-  who: { participantId?: number; voiceSession?: number },
+  who: { participantId?: number; voiceSession?: number; name: string },
 ): BlockEntry | null {
   const r = room.toLowerCase();
   return (
     entries.find(
       (e) =>
-        e.server === server &&
-        e.kind === 'person' &&
-        e.room === r &&
-        ((who.participantId !== undefined && e.participantId === who.participantId) ||
-          (who.voiceSession !== undefined && e.voiceSession === who.voiceSession)),
+        personMatch(e, server, r) &&
+        ((who.participantId !== undefined && participantMatch(e, who.participantId, who.name)) ||
+          (who.participantId === undefined && who.voiceSession !== undefined && mumbleMatch(e, who.voiceSession, who.name))),
     ) ?? null
   );
 }

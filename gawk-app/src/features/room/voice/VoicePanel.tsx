@@ -69,7 +69,7 @@ function useVoiceRows(snapshot: RoomState): VoiceRosterRow[] {
   const blocks = useBlockMatcher(snapshot.code);
   const rows = mergeVoiceRoster(roster ?? [], snapshot.participants, snapshot.yourId, ownSession, listening);
   return rows.map((r) =>
-    !r.you && blocks.voice({ session: r.session, participantId: r.participantId ?? 0 }) ? { ...r, label: BLOCKED_PERSON } : r,
+    !r.you && blocks.voice({ session: r.session, participantId: r.participantId ?? 0, name: r.mumbleName }) ? { ...r, label: BLOCKED_PERSON } : r,
   );
 }
 

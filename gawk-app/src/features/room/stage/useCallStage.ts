@@ -124,7 +124,7 @@ export function useCallStage({ capable, snapshot, roomKey, attachmentIds, shownI
               !person.you &&
               (person.participantId !== null
                 ? blocks.person(person.participantId)
-                : person.voice !== null && blocks.voice({ session: person.voice.session, participantId: 0 })),
+                : person.voice !== null && blocks.voice({ session: person.voice.session, participantId: 0, name: person.voice.mumbleName })),
           )
         : NOBODY,
     [capable, snapshot, voiceRoster, voiceListening, ownSession, cameraRoster, owners, attachmentIds, blocks],
