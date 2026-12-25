@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // R100 (docs/103 §5.4, §5.6, D22): the Report sheet and the Block
 // confirmation, with the copy the doc fixes.
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { SafetySheet, REPORT_TIMEOUT_MS, type SafetyTarget } from './SafetySheet';
@@ -99,6 +100,22 @@ describe('the Report sheet', () => {
       nickname: 'Otso',
     });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  // main.tsx renders StrictMode, which runs the mount effect's cleanup once
+  // before the real mount: the ack must still reach the sheet.
+  it('thanks under StrictMode too', async () => {
+    const send = vi.fn(() => Promise.resolve(true));
+    render(
+      <StrictMode>
+        <SafetySheet mode="report" target={PERSON} server={SERVER} host={HOST} send={send} onClose={vi.fn()} />
+      </StrictMode>,
+    );
+    fireEvent.click(screen.getByLabelText('Harassment or hate'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    });
+    expect(screen.getByText('Thanks. The operator of relay.test:4433 will review this.')).toBeTruthy();
   });
 
   it('says it couldn’t be sent, with the contact, when no ack comes in 10 s', async () => {

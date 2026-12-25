@@ -83,12 +83,13 @@ export function SafetySheet({ mode, target, server, host, send, onClose }: Props
   const noteId = useId();
   // A sheet closed while its report is in flight ignores the answer.
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Set here too: StrictMode runs the cleanup once before the real mount.
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   useEscape(step !== 'sending', onClose);
 
   const submit = () => {
