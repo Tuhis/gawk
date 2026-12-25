@@ -154,12 +154,12 @@ func NewReportIngest(pod, boot string, rec adminapi.ReportRecord, reporterHash s
 	}
 	in := ReportIngest{
 		Pod: pod, Boot: boot, Seq: rec.Seq, ReceivedAt: rec.ReceivedAt.UTC(),
-		Category: rec.Category, Note: clip(strings.TrimSpace(rec.Note), maxReportNote),
+		Category: rec.Category, Note: text(rec.Note, maxReportNote),
 		TargetKind: rec.TargetKind, RoomEpoch: rec.RoomEpoch,
-		TargetNickname:   clip(strings.TrimSpace(rec.TargetNickname), maxReportNickname),
-		VoiceName:        clip(strings.TrimSpace(rec.VoiceName), maxReportVoice),
+		TargetNickname:   text(rec.TargetNickname, maxReportNickname),
+		VoiceName:        text(rec.VoiceName, maxReportVoice),
 		VoiceLive:        rec.VoiceLive,
-		ReporterNickname: clip(strings.TrimSpace(rec.ReporterNickname), maxReportNickname),
+		ReporterNickname: text(rec.ReporterNickname, maxReportNickname),
 		ReporterHash:     reporterHash,
 	}
 	if code := strings.ToLower(strings.TrimSpace(rec.RoomCode)); len(code) <= maxReportRoomCode {
@@ -214,6 +214,13 @@ func isBroadcastID(s string) bool {
 }
 
 // clip cuts s to at most n runes, on a rune boundary.
+// text is a relay's text field as stored: without NUL, which is valid UTF-8
+// but which Postgres refuses in text (a refused record would stall its
+// pod's pull until the relay dropped it), trimmed and cut to n runes.
+func text(s string, n int) string {
+	return clip(strings.TrimSpace(strings.ReplaceAll(s, "\x00", "")), n)
+}
+
 func clip(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s
@@ -459,11 +466,26 @@ func foldReport(ctx context.Context, tx pgx.Tx, inc ReportIncident, in ReportIng
 			cats = append(cats, c)
 		}
 	}
+	// The person is the newest report's that names one: someone who
+	// rejoined under a new ID, or whose room moved home, and was reported
+	// again (through their stream's ID) is who Remove reaches. Their
+	// nickname goes with the ID, as Remove checks the two together. Pods
+	// are pulled one after another, so "newest" is the report's own time.
 	kind, room, epoch, pid := inc.TargetKind, inc.RoomCode, inc.RoomEpoch, inc.ParticipantID
-	if in.ParticipantID > 0 && (pid == 0 || kind == events.ReportTargetStream) {
+	nick := inc.TargetNickname
+	newer := !in.ReceivedAt.Before(inc.LastReportAt)
+	if in.ParticipantID > 0 && (pid == 0 || kind == events.ReportTargetStream || newer) {
 		kind, room, epoch, pid = events.ReportTargetPerson, in.RoomCode, in.RoomEpoch, in.ParticipantID
-	} else if room == "" && in.RoomCode != "" {
-		room, epoch = in.RoomCode, in.RoomEpoch
+		if in.TargetNickname != "" {
+			nick = in.TargetNickname
+		}
+	} else {
+		if room == "" && in.RoomCode != "" {
+			room, epoch = in.RoomCode, in.RoomEpoch
+		}
+		if in.TargetNickname != "" && (nick == "" || (pid == 0 && newer)) {
+			nick = in.TargetNickname
+		}
 	}
 	var pidArg *int32
 	if pid > 0 {
@@ -478,14 +500,14 @@ func foldReport(ctx context.Context, tx pgx.Tx, inc ReportIncident, in ReportIng
 		keys = $2, broadcast_ids = $3, categories = $4, target_kind = $5, room_code = $6, room_epoch = $7,
 		participant_id = $8,
 		voice_name = CASE WHEN $9 <> '' THEN $9 ELSE voice_name END,
-		target_nickname = CASE WHEN $10 <> '' THEN $10 ELSE target_nickname END,
+		target_nickname = $10,
 		note = CASE WHEN $11 <> '' THEN $11 ELSE note END,
 		report_count = (SELECT count(*) FROM reports WHERE incident_id = $1),
 		reporters = (SELECT count(DISTINCT reporter_hash) FILTER (WHERE reporter_hash <> '')
 		                  + count(*) FILTER (WHERE reporter_hash = '') FROM reports WHERE incident_id = $1),
 		last_report_at = $12, target_live = true
 		WHERE id = $1 RETURNING `+incidentColumns,
-		inc.ID, mergedKeys, ids, cats, kind, room, int64(epoch), pidArg, in.VoiceName, in.TargetNickname, in.Note, last))
+		inc.ID, mergedKeys, ids, cats, kind, room, int64(epoch), pidArg, in.VoiceName, nick, in.Note, last))
 	if err != nil {
 		return ReportIncident{}, fmt.Errorf("store: fold report: %w", err)
 	}
@@ -837,6 +859,11 @@ func reportEvent(typ string, r ReportIncident, actor string, at time.Time, summa
 		PayloadBroadcastIDs:   r.BroadcastIDs,
 		PayloadTargetNickname: r.TargetNickname,
 		PayloadNote:           r.Note,
+	}
+	if r.TargetNickname == "" && r.VoiceName != "" {
+		// A native Mumble user: the contract's "or a Mumble user's name",
+		// cut to the nickname bound (voice names run to 128).
+		payload[PayloadTargetNickname] = clip(r.VoiceName, maxReportNickname)
 	}
 	if r.RoomCode != "" {
 		payload[PayloadRoom] = r.RoomCode

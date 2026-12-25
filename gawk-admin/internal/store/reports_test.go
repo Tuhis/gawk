@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -409,5 +410,65 @@ func TestReportsKeepNoAddress(t *testing.T) {
 		if tables := storetest.TablesContaining(t, s, addr); len(tables) > 0 {
 			t.Errorf("%s is stored in %v", addr, tables)
 		}
+	}
+}
+
+// Review finding: U+0000 is valid UTF-8 but Postgres refuses it in text, and
+// a refused record would stall its pod's pull until the relay dropped it.
+// Every text field loses it before storage.
+func TestANULInAReportIsStrippedAndStored(t *testing.T) {
+	rec := reportRec(1, events.ReportTargetPerson, []string{"ABC234"}, "198.51.100.1", "Bo\x00b")
+	rec.Note, rec.TargetNickname, rec.VoiceName = "ru\x00de", "Ali\x00ce", "Mi\x00ke"
+	in, err := store.NewReportIngest("p", "b", rec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Note != "rude" || in.TargetNickname != "Alice" || in.VoiceName != "Mike" || in.ReporterNickname != "Bob" {
+		t.Fatalf("ingest = %+v", in)
+	}
+	s := storetest.New(t)
+	if inc, st := ingest(t, s, "p", "b", rec, t0); st != store.IngestOpened || inc.Note != "rude" {
+		t.Fatalf("stored: %s %+v", st, inc)
+	}
+}
+
+// Review finding: a person who rejoins under a new participant ID and is
+// reported again (joining through their stream's ID) moves the incident to
+// that ID and nickname, so Remove reaches them. A report received earlier,
+// pulled later from another pod, doesn't move it back.
+func TestARejoinedPersonMovesTheIncident(t *testing.T) {
+	s := storetest.New(t)
+	first, _ := ingest(t, s, "p0", "b", reportRec(1, events.ReportTargetPerson, []string{"ABC234"}, "198.51.100.1", "Bob"), t0)
+	rejoined := reportRec(5, events.ReportTargetPerson, []string{"ABC234"}, "198.51.100.2", "Carol")
+	rejoined.ParticipantID, rejoined.RoomEpoch, rejoined.TargetNickname = 9, 4, "Alice2"
+	moved, st := ingest(t, s, "p0", "b", rejoined, t0)
+	if st != store.IngestJoined || moved.ID != first.ID || moved.ParticipantID != 9 || moved.RoomEpoch != 4 || moved.TargetNickname != "Alice2" {
+		t.Fatalf("after the rejoin: %s %+v", st, moved)
+	}
+	older := reportRec(3, events.ReportTargetPerson, []string{"ABC234"}, "198.51.100.3", "Dan")
+	older.ParticipantID, older.TargetNickname = 7, "Someone"
+	kept, _ := ingest(t, s, "p1", "b", older, t0)
+	if kept.ParticipantID != 9 || kept.RoomEpoch != 4 || kept.TargetNickname != "Alice2" {
+		t.Fatalf("an older report moved the incident: %+v", kept)
+	}
+}
+
+// Review finding: a native Mumble user's report events carry their name as
+// targetNickname, as the event contract says.
+func TestAVoiceUserReportEventNamesThem(t *testing.T) {
+	s := storetest.New(t)
+	voice := reportRec(1, events.ReportTargetVoiceUser, nil, "198.51.100.1", "Bob")
+	voice.ParticipantID, voice.TargetNickname, voice.VoiceName = 0, "", "MumbleMike"
+	ingest(t, s, "p", "b", voice, t0)
+	evs := eventsOfType(t, s, store.EventReportReceived)
+	if len(evs) != 1 {
+		t.Fatalf("%d events", len(evs))
+	}
+	var p map[string]any
+	if err := json.Unmarshal(evs[0].Payload, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p[store.PayloadTargetNickname] != "MumbleMike" {
+		t.Fatalf("payload = %v", p)
 	}
 }
