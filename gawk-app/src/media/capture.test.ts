@@ -12,7 +12,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { DEFAULT_CAPTURE_CONFIG } from './types';
+import { areaCaptureConfig, DEFAULT_CAPTURE_CONFIG } from './types';
+import { acquireDisplayStream, AREA_NEEDS_SCREEN } from './capture';
 
 const AUDIO_CONFIG = { ...DEFAULT_CAPTURE_CONFIG, audio: true };
 
@@ -371,5 +372,35 @@ describe('the <video> path draws a frame upright when the frame does not say it 
     expect(got[1].src).toBe(video);
     expect(draws).toHaveLength(1);
     handle.stop();
+  });
+});
+
+// R102 (docs/105 OD4, D3).
+describe('acquireDisplayStream for part of a screen', () => {
+  const config = areaCaptureConfig({ ...DEFAULT_CAPTURE_CONFIG });
+  const picked = (displaySurface?: string) => {
+    const track = { getSettings: () => ({ displaySurface }), stop: vi.fn() };
+    const stream = { getVideoTracks: () => [track], getTracks: () => [track] };
+    return { track, stream: stream as unknown as MediaStream };
+  };
+
+  it('asks for a screen at its own size', async () => {
+    const getDisplayMedia = stubDisplayMedia(async () => picked('monitor').stream);
+    await acquireDisplayStream(config);
+    const video = getDisplayMedia.mock.calls[0]![0].video as MediaTrackConstraints & { displaySurface?: string };
+    expect(video.displaySurface).toBe('monitor');
+    expect((video.width as ConstrainULongRange).max).toBeGreaterThanOrEqual(7680);
+  });
+
+  it.each(['window', 'browser'])('refuses a %s and releases it', async (surface) => {
+    const { track, stream } = picked(surface);
+    stubDisplayMedia(async () => stream);
+    await expect(acquireDisplayStream(config)).rejects.toThrow(AREA_NEEDS_SCREEN);
+    expect(track.stop).toHaveBeenCalled();
+  });
+
+  it('lets a pick through where the browser does not say what it is', async () => {
+    stubDisplayMedia(async () => picked(undefined).stream);
+    await expect(acquireDisplayStream(config)).resolves.toBeTruthy();
   });
 });

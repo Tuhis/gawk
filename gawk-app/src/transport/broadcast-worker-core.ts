@@ -10,6 +10,7 @@
 import { trackMediaSource, type BroadcastMediaSourceFactory } from '../media/capture';
 import type { EncoderConfigured } from '../media/encoder';
 import type { FramerateSelection, ResolutionSelection } from '../media/ladder';
+import type { AreaCommand } from '../media/area';
 import type { CaptureConfig } from '../media/types';
 import {
   BroadcastPipeline,
@@ -56,6 +57,8 @@ export type BroadcastWorkerCommand =
   | { type: 'setLadder'; selection: ResolutionSelection; framerate: FramerateSelection }
   | { type: 'setEncoderSettings'; settings: EncoderSettings }
   | { type: 'setDelivery'; delivery: Delivery }
+  // R102: only after 'start' with a config that asked for an area.
+  | { type: 'setArea'; command: AreaCommand }
   // end: a deliberate Stop, closing the session with 4014 (docs/79 D9).
   // Absent on every other stop.
   | { type: 'stop'; end?: boolean };
@@ -82,6 +85,8 @@ export type BroadcastWorkerEvent =
   // Auto-resume progress: transport died / transport re-attached.
   | { type: 'reconnecting'; attempt: number; delayMs: number; reason: string; closeCode?: number | null }
   | { type: 'resumed' }
+  // R102: the area no longer fits the source; held until a new one comes.
+  | { type: 'areaNeeded' }
   | { type: 'stats'; stats: BroadcastStats }
   | { type: 'error'; message: string }
   | { type: 'ended' };
@@ -121,6 +126,7 @@ export type BroadcastPipelineLike = {
   setLadder(selection: ResolutionSelection, framerate: FramerateSelection): void;
   setEncoderSettings(settings: EncoderSettings): void;
   setDelivery(delivery: Delivery): void;
+  setArea(command: AreaCommand): void;
 };
 export type BroadcastPipelineFactory = (
   config: CaptureConfig,
@@ -220,6 +226,9 @@ export class BroadcastWorkerCore {
       onResumed: () => {
         if (current()) this.host.post({ type: 'resumed' });
       },
+      onAreaNeeded: () => {
+        if (current()) this.host.post({ type: 'areaNeeded' });
+      },
       onError: (err) => {
         if (current()) this.host.post({ type: 'error', message: err.message });
       },
@@ -288,6 +297,10 @@ export class BroadcastWorkerCore {
 
   setDelivery(delivery: Delivery): void {
     this.pipeline?.setDelivery(delivery);
+  }
+
+  setArea(command: AreaCommand): void {
+    this.pipeline?.setArea(command);
   }
 
   // Stops the live pipeline and always answers with 'ended' — the pipeline's

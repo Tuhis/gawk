@@ -9,6 +9,7 @@ import { TermsPage } from './features/terms/TermsPage';
 import { DebugShell } from './features/debug/DebugShell';
 import { DebugIndex } from './features/debug/DebugIndex';
 import { CameraProbe } from './features/debug/CameraProbe';
+import { AreaCropCheck } from './features/debug/AreaCropCheck';
 import { BroadcastPage } from './features/stream/BroadcastPage';
 import { ViewPage } from './features/stream/ViewPage';
 import { LoopbackPage } from './features/loopback/LoopbackPage';
@@ -101,6 +102,12 @@ function renderRoute(route: Route): ReactElement | null {
       return (
         <DebugShell active="#/debug/camera">
           <CameraProbe />
+        </DebugShell>
+      );
+    case 'debug-area-crop':
+      return (
+        <DebugShell active="#/debug/area-crop">
+          <AreaCropCheck />
         </DebugShell>
       );
     case 'redirect':

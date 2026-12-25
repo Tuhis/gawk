@@ -370,7 +370,7 @@ describe('joining a call joins voice, listening (D6)', () => {
     expect(callBar().textContent).toContain('Voice…');
     expect(within(callBar()).queryByRole('button', { name: 'Unmute' })).toBeNull();
     await voiceUp(room);
-    expect(barButtons()).toEqual(['Unmute', 'Turn camera on', 'Camera settings', 'Share screen', 'Deafen', 'Leave']);
+    expect(barButtons()).toEqual(['Unmute', 'Turn camera on', 'Camera settings', 'Share screen', 'More ways to share', 'Deafen', 'Leave']);
     expect(within(callBar()).queryByRole('button', { name: 'Microphone settings' })).toBeNull();
   });
 
@@ -397,7 +397,7 @@ describe('joining a call joins voice, listening (D6)', () => {
     h.capture.supported = false;
     const room = await join();
     await voiceUp(room);
-    expect(barButtons()).toEqual(['Turn camera on', 'Camera settings', 'Share screen', 'Deafen', 'Leave']);
+    expect(barButtons()).toEqual(['Turn camera on', 'Camera settings', 'Share screen', 'More ways to share', 'Deafen', 'Leave']);
   });
 
   // R91 CL8 (docs/95 OD9, D15): was "the People panel's Voice section shows
@@ -432,6 +432,7 @@ describe('Unmute (D7)', () => {
       'Turn camera on',
       'Camera settings',
       'Share screen',
+      'More ways to share',
       'Deafen',
       'Leave',
     ]);

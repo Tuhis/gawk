@@ -68,6 +68,18 @@
 //                             to the PoP with one freeze of at most 1 s, and
 //                             with it denied stays on home. Remaining
 //                             arguments (--allow-skip) are passed through.
+//   node run.mjs --part-of-screen
+//                             R102 (docs/105 PA2): a browser broadcaster
+//                             shares part of a screen, moves it and resizes
+//                             it. The source is green inside the area and red
+//                             outside, and all red while the editor is open,
+//                             as if gawk's page were inside the area. No red
+//                             may ever be encoded or shown to the viewer.
+//   node run.mjs --area-crop
+//                             R102 (docs/105 PA0): the #/debug/area-crop page
+//                             itself. It must pass this Chromium's encoder,
+//                             and fail one made to ignore the crop. Then the
+//                             --part-of-screen pass with the switch on.
 //   node run.mjs --muxer-check
 //                             R22 MF1 (docs/27 Decision 10) — the production
 //                             fMP4 muxer's output must PLAY in a real Chrome
@@ -107,6 +119,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, process.env.GAWK_E2E_OUT_DIR ?? 'out');
 const EXTERNAL = process.argv.includes('--external');
 const BROWSER_BROADCAST = process.argv.includes('--browser-broadcast');
+const PART_OF_SCREEN = process.argv.includes('--part-of-screen');
+const AREA_CROP = process.argv.includes('--area-crop');
 const MUXER_CHECK = process.argv.includes('--muxer-check');
 // R74 (docs/76 item 43): the local relay switch. Delegated to pop-switch.mjs,
 // which needs a stack of its own (home with -pops, a linked PoP).
@@ -2348,6 +2362,259 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
 // Main
 // ---------------------------------------------------------------------------
 
+// R102 (docs/105 §2): nothing outside the area leaves the machine.
+const PART_SOURCE = { width: 2560, height: 1080 };
+
+// In the broadcaster's page, before the app: getDisplayMedia answers with a
+// canvas playing the screen, and every frame given to a VideoEncoder is
+// checked for red.
+function installPartSource({ width, height }) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const state = { area: null, still: false, encoded: 0, uncopied: 0, red: [], sizes: new Set() };
+  window.__part = state;
+  let tick = 0;
+  let last = '';
+  const draw = () => {
+    // The page is on the screen: its editor shows the outside colour.
+    const editing = document.querySelector('[data-testid="area-editor"]') !== null;
+    const key = JSON.stringify([editing, state.area]);
+    if (state.still && key === last) return;
+    last = key;
+    ctx.fillStyle = '#ff0000';
+    ctx.fillRect(0, 0, width, height);
+    if (!editing && state.area) {
+      const { x, y, w, h } = state.area;
+      ctx.fillStyle = '#00a000';
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = '#0000ff';
+      ctx.fillRect(x + w / 2 - 60 + (tick++ % 60), y + h / 2 - 60, 120, 120);
+    }
+  };
+  setInterval(draw, 33);
+  draw();
+  navigator.mediaDevices.getDisplayMedia = async () => canvas.captureStream(30);
+
+  const probe = new OffscreenCanvas(160, 90);
+  const pctx = probe.getContext('2d', { willReadFrequently: true });
+  const encode = VideoEncoder.prototype.encode;
+  VideoEncoder.prototype.encode = function (frame, opts) {
+    state.encoded++;
+    if (frame.codedWidth > frame.displayWidth || frame.codedHeight > frame.displayHeight) state.uncopied++;
+    state.sizes.add(`${frame.displayWidth}x${frame.displayHeight}`);
+    // The four edges at their own pixels, then the whole picture.
+    const { displayWidth: w, displayHeight: h } = frame;
+    for (const [name, rect] of [
+      ['left', [0, 0, 1, h]],
+      ['right', [w - 1, 0, 1, h]],
+      ['top', [0, 0, w, 1]],
+      ['bottom', [0, h - 1, w, 1]],
+      ['all', [0, 0, w, h]],
+    ]) {
+      pctx.drawImage(frame, ...rect, 0, 0, 160, 90);
+      const { data } = pctx.getImageData(0, 0, 160, 90);
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 60 && data[i] > data[i + 1]) {
+          state.red.push(`frame ${state.encoded} ${name} rgb(${data[i]},${data[i + 1]},${data[i + 2]})`);
+          break;
+        }
+      }
+    }
+    return encode.call(this, frame, opts);
+  };
+}
+
+// The share of red in a viewer screenshot, and whether it shows the area.
+function viewerColours(png) {
+  const { data, width, height } = PNG.sync.read(png);
+  let red = 0;
+  let green = 0;
+  for (let i = 0; i < width * height * 4; i += 4) {
+    if (data[i] > 90 && data[i] > data[i + 1] * 1.5 && data[i] > data[i + 2] * 1.5) red++;
+    else if (data[i + 1] > 90 && data[i + 1] > data[i] * 1.5) green++;
+  }
+  return { red: red / (width * height), green: green / (width * height) };
+}
+
+// The captured screen: grey, with what the page shows as a window on it.
+function installPageSource({ ignoreCrop }) {
+  navigator.mediaDevices.getDisplayMedia = async () => {
+    const screen = document.createElement('canvas');
+    screen.width = 1600;
+    screen.height = 900;
+    const ctx = screen.getContext('2d', { alpha: false });
+    setInterval(() => {
+      ctx.fillStyle = '#888';
+      ctx.fillRect(0, 0, screen.width, screen.height);
+      const page = document.querySelector('canvas[aria-label="Test picture"]');
+      if (page) ctx.drawImage(page, 100, 60);
+    }, 33);
+    return screen.captureStream(30);
+  };
+  if (!ignoreCrop) return;
+  const encode = VideoEncoder.prototype.encode;
+  VideoEncoder.prototype.encode = function (frame, options) {
+    if (frame.codedWidth === frame.displayWidth && frame.codedHeight === frame.displayHeight) return encode.call(this, frame, options);
+    const whole = new VideoFrame(frame, {
+      visibleRect: { x: 0, y: 0, width: frame.codedWidth, height: frame.codedHeight },
+      displayWidth: frame.displayWidth,
+      displayHeight: frame.displayHeight,
+    });
+    encode.call(this, whole, options);
+    whole.close();
+  };
+}
+
+async function areaCropPass({ relayUrl, certHash }) {
+  const check = async (ignoreCrop) => {
+    const browser = await launchBrowser();
+    try {
+      const page = await (await newAppContext(browser, { relayUrl, certHash })).newPage();
+      wirePageLogs(page, `console-area-crop${ignoreCrop ? '-ignored' : ''}`);
+      await page.addInitScript(installPageSource, { ignoreCrop });
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.goto(`${APP_URL}/#/debug/area-crop`);
+      const results = page.getByTestId('area-crop-results');
+      const text = async () => (await results.textContent().catch(() => '')) ?? '';
+      const toggle = page.getByRole('checkbox');
+      const want = ignoreCrop ? 'FAIL' : 'PASS';
+      const run = async (button, title, last) => {
+        await page.getByRole('button', { name: button }).click();
+        await pollFor(async () => (await text()).includes(last) || (await text()).includes(`${title}: did not`), 90_000, 300, title);
+        await pollFor(async () => (await page.getByRole('status').textContent()) === '', 10_000, 100, `${title} to end`);
+        log(`${title}${ignoreCrop ? ', crop ignored' : ''}:\n${await text()}`);
+        if (!(await text()).includes(`${title}: ${want}`)) fail(`${title}: want ${want}`);
+      };
+      await run('1. Check with a drawn picture', 'Drawn picture', 'Drawn picture:');
+      if (!(await toggle.isDisabled())) fail('the drawn picture alone unlocked the switch');
+      // A failed check has nothing to time that matters here.
+      if (!ignoreCrop) await run('2. Check with this screen', 'Captured screen', 'Cost,');
+      else {
+        await page.getByRole('button', { name: '2. Check with this screen' }).click();
+        await pollFor(async () => (await text()).includes('Captured screen:'), 60_000, 300, 'the captured screen');
+        if (!(await text()).includes('Captured screen: FAIL')) fail(`an ignored crop was not noticed:\n${await text()}`);
+      }
+      await page.screenshot({ path: join(OUT, `area-crop${ignoreCrop ? '-ignored' : ''}.png`) });
+      if ((await toggle.isDisabled()) !== ignoreCrop) fail(`the switch is ${ignoreCrop ? 'on offer after a failed' : 'locked after a passed'} check`);
+      if (ignoreCrop) return;
+      await toggle.check();
+      if ((await page.evaluate(() => localStorage.getItem('gawk:area-crop'))) !== 'direct') fail('the switch was not kept');
+    } finally {
+      await browser.close();
+    }
+  };
+  await Promise.all([check(false), check(true)]);
+  await partOfScreenPass({ relayUrl, certHash, direct: true });
+}
+
+async function partOfScreenPass({ relayUrl, certHash, direct = false }) {
+  const browser = await launchBrowser();
+  let watcher = null;
+  try {
+    const context = await newAppContext(browser, { relayUrl, certHash });
+    const page = await context.newPage();
+    wirePageLogs(page, 'console-part-broadcaster');
+    await page.addInitScript(installPartSource, PART_SOURCE);
+    if (direct) await page.addInitScript(() => localStorage.setItem('gawk:area-crop', 'direct'));
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${APP_URL}/#/broadcast`);
+    const state = () => page.evaluate(() => ({ ...window.__part, sizes: [...window.__part.sizes] }));
+    const inside = (area) => page.evaluate((a) => void (window.__part.area = a), area);
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    const size = page.locator('[data-testid="area-editor"] [role="status"]');
+
+    await page.screenshot({ path: join(OUT, 'part-start.png') });
+    await button('Share part of a screen').click();
+    await page.getByTestId('area-editor').waitFor({ timeout: 30_000 });
+    await sleep(1500);
+    if ((await state()).encoded !== 0) fail('frames were encoded before an area was chosen');
+    if (!(await button('Go live').isDisabled())) fail('Go live is offered without an area');
+    await button('16:9 area').click();
+    if ((await size.textContent()) !== '1920 × 1080') fail(`the 16:9 area is ${await size.textContent()}`);
+    await page.screenshot({ path: join(OUT, 'part-editor.png') });
+    await inside({ x: 320, y: 0, w: 1920, h: 1080 });
+    await button('Go live').click();
+
+    const code = page.locator('code').first();
+    await pollFor(async () => /^[A-Z0-9]{6}$/.test(((await code.textContent().catch(() => '')) ?? '').trim()), 30_000, 200, 'the LIVE stage');
+    const id = (await code.textContent()).trim();
+    await pollFor(async () => (await state()).encoded > 30, 20_000, 200, 'encoded frames');
+    log(`part of a screen is LIVE as ${id}`);
+    await page.screenshot({ path: join(OUT, 'part-live.png') });
+
+    // Its own browser: a second tab would push the broadcaster's into the
+    // background, where the page neither paints nor takes clicks normally.
+    watcher = await launchBrowser();
+    const viewer = await (await newAppContext(watcher, { relayUrl, certHash })).newPage();
+    wirePageLogs(viewer, 'console-part-viewer');
+    await viewer.goto(`${APP_URL}/#/view/${id}`);
+    const canvas = viewer.locator('canvas').first();
+    const look = async () => viewerColours(await canvas.screenshot());
+    const seesArea = (what) => pollFor(async () => (await look()).green > 0.3, 20_000, 300, what);
+    await seesArea('the area at the viewer');
+    // Watches the viewer until `done`, failing on any red.
+    const watchWhile = async (what, work) => {
+      let running = true;
+      const watching = (async () => {
+        let looks = 0;
+        while (running) {
+          const c = await look();
+          looks++;
+          if (c.red > 0.001) fail(`${what}: the viewer shows the outside (${(c.red * 100).toFixed(2)} % red)`);
+        }
+        return looks;
+      })();
+      watching.catch(() => {}); // reported below, or behind work()'s own failure
+      try {
+        await work();
+      } finally {
+        running = false;
+      }
+      log(`${what}: ${await watching} viewer pictures, none with the outside`);
+    };
+
+    const edit = async (what, area, act, wantSize, { cancel = false } = {}) => {
+      await watchWhile(what, async () => {
+        // The bar has faded: a moving mouse brings it back.
+        await page.mouse.move(600, 400);
+        await page.mouse.move(640, 420);
+        await button('Change area').click();
+        await page.getByTestId('area-editor').waitFor();
+        await sleep(400); // what was in the encoder's queue at the hold
+        const held = (await state()).encoded;
+        await sleep(1500);
+        await act();
+        if ((await state()).encoded !== held) fail(`${what}: frames were encoded while the editor was open`);
+        if (!cancel && (await size.textContent()) !== wantSize) fail(`${what}: the editor says ${await size.textContent()}, want ${wantSize}`);
+        await inside(area);
+        await button(cancel ? 'Cancel' : 'Share this area').click();
+        await pollFor(async () => (await state()).encoded > held, 5000, 100, `${what}: a picture after the edit`);
+        await sleep(1500);
+      });
+      await seesArea(`${what}: the area at the viewer`);
+    };
+    const press = async (key, times) => {
+      await page.getByTestId('area').focus();
+      for (let i = 0; i < times; i++) await page.keyboard.press(key);
+    };
+    await edit('move', { x: 120, y: 0, w: 1920, h: 1080 }, () => press('ArrowLeft', 10), '1920 × 1080');
+    await edit('cancel', { x: 120, y: 0, w: 1920, h: 1080 }, () => press('ArrowRight', 5), '', { cancel: true });
+    // A still screen: only the picture kept from it can show the new area.
+    await page.evaluate(() => void (window.__part.still = true));
+    await edit('resize', { x: 120, y: 0, w: 1720, h: 880 }, () => press('Shift+ArrowLeft', 10).then(() => press('Shift+ArrowUp', 10)), '1720 × 880');
+
+    const end = await state();
+    if (end.red.length > 0) fail(`the outside was encoded in ${end.red.length} pictures: ${end.red.slice(0, 5).join('; ')}`);
+    if (direct ? end.uncopied !== end.encoded : end.uncopied !== 0) fail(`${end.uncopied} of ${end.encoded} pictures were cut without a copy`);
+    log(`part of a screen ok${direct ? ', without a copy' : ''}: ${end.encoded} frames encoded (${end.sizes.join(', ')}), none with the outside colour`);
+  } finally {
+    await watcher?.close();
+    await browser.close();
+  }
+}
+
 async function main() {
   mkdirSync(OUT, { recursive: true });
   watchdog = setTimeout(() => {
@@ -2461,7 +2728,7 @@ async function main() {
       log(`telemetry service up: ingest :${TM_INGEST_PORT}, read :${TM_READ_PORT}`);
     }
 
-    if (!BROWSER_BROADCAST && !ROOMS_CHECK && !ROOMS_GATED_CHECK && !SCREENING_NOTICE_CHECK) {
+    if (!BROWSER_BROADCAST && !ROOMS_CHECK && !ROOMS_GATED_CHECK && !SCREENING_NOTICE_CHECK && !PART_OF_SCREEN && !AREA_CROP) {
       const pubsim = launch('pubsim', PUBSIM_BIN, [
         '-url', relayUrl,
         '-insecure',
@@ -2502,6 +2769,18 @@ async function main() {
   // R40: the browser is the publisher, so it needs the preview server too.
   if (SCREENING_NOTICE_CHECK) {
     await screeningNoticePass({ relayUrl, certHash });
+    log('PASS');
+    return;
+  }
+
+  if (AREA_CROP) {
+    await areaCropPass({ relayUrl, certHash });
+    log('PASS');
+    return;
+  }
+
+  if (PART_OF_SCREEN) {
+    await partOfScreenPass({ relayUrl, certHash });
     log('PASS');
     return;
   }

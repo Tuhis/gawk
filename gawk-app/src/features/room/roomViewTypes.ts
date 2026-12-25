@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { RoomTarget } from '../../transport/room-session';
+import type { AreaTarget } from '../../media/area';
 import type { RoomGrant } from './grantHandoff';
 
 // What the web broadcaster brings into the room: its
@@ -14,6 +15,8 @@ export interface OwnBroadcast {
   // the publisher die, and the attach is re-sent (idempotent) to be sure.
   attachEpoch: number;
   preview: MediaStream | null;
+  // R102 (docs/105): the part of `preview` that is shared. Absent: all of it.
+  previewArea?: AreaTarget | null;
   // Controls for the own tile's glass bar. Null renders no bar: the
   // broadcaster page keeps Stop / Settings / Stats in its own topbar and
   // Detach in the panel.

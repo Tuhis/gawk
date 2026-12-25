@@ -12,6 +12,7 @@
 // detaches a track from this realm — the original must stay for the preview).
 
 import { acquireDisplayStream, type DisplayStreamGrant } from '../../media/capture';
+import type { AreaCommand } from '../../media/area';
 import type { CaptureConfig } from '../../media/types';
 import type { FramerateSelection, ResolutionSelection } from '../../media/ladder';
 import {
@@ -146,6 +147,12 @@ export class WorkerBroadcastSession implements BroadcastSessionLike {
     if (this.started) this.post({ type: 'setDelivery', delivery });
   }
 
+  // R102: the pipeline starts held by itself (CaptureConfig.area), so there is
+  // nothing to remember from before start().
+  setArea(command: AreaCommand): void {
+    if (this.started) this.post({ type: 'setArea', command });
+  }
+
   start(): Promise<void> {
     if (this.started) return Promise.reject(new Error('session already started'));
     this.started = true;
@@ -246,6 +253,9 @@ export class WorkerBroadcastSession implements BroadcastSessionLike {
         return;
       case 'resumed':
         this.cb.onResumed?.();
+        return;
+      case 'areaNeeded':
+        this.cb.onAreaNeeded?.();
         return;
       case 'stats':
         this.lastHeardAt = Date.now();

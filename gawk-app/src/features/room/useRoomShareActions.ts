@@ -190,6 +190,13 @@ export function useRoomShareActions({
     : startStreaming;
   // R99 (docs/102 §5): where Share from OBS is offered — a server that takes
   // OBS, a desktop, a view that could start a stream and isn't sharing one.
+  // R102 (docs/105): Share part of a screen, from here only.
+  const startPartHere = shareHere
+    ? () => {
+        if (obsArmedNow) takeObsOut();
+        share.startPart();
+      }
+    : null;
   const obsOffered = obs.offered && canStartStreaming && hostedOwn === null;
   const obsWaitingShown = obs.offered && (obs.phase === 'no-key' || obs.phase === 'waiting' || obs.phase === 'problem');
   const obsStatus = obsWaitingShown
@@ -212,6 +219,7 @@ export function useRoomShareActions({
     canStartStreaming,
     sharing,
     startHere,
+    startPartHere,
     obsOffered,
     obsStatus,
     barObs,

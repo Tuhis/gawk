@@ -1,3 +1,4 @@
+import type { AreaCrop } from './preprocess';
 import type { HwPreference } from './probe';
 
 export type PipelineStatus = 'idle' | 'starting' | 'capturing' | 'stopping' | 'error';
@@ -19,6 +20,13 @@ export interface CaptureConfig {
   // start and never live-applied: an audio track can't be added without
   // re-prompting.
   audio?: boolean;
+  // R102 (docs/105): this broadcast shares part of a screen. The picker is
+  // asked for a screen at its own size, and the pipeline starts held: no
+  // picture and no sound leave before the broadcaster confirms an area.
+  area?: boolean;
+  // How the area is cut; absent means 'copy'. The test switch on
+  // #/debug/area-crop sets it.
+  areaCrop?: AreaCrop;
 }
 
 // Ordered by preference. The encoder walks this list and picks the first one
@@ -51,6 +59,14 @@ export const DEFAULT_CAPTURE_CONFIG: CaptureConfig = {
   framerate: 60,
   keyframeIntervalMs: 500,
 };
+
+// The width asked for when an area will be cut out: more than any display, so
+// the browser doesn't shrink the screen first (docs/105 D3).
+export const AREA_CAPTURE_WIDTH = 15360;
+
+export function areaCaptureConfig(config: CaptureConfig, areaCrop: AreaCrop = 'copy'): CaptureConfig {
+  return { ...config, width: AREA_CAPTURE_WIDTH, area: true, areaCrop };
+}
 
 export interface PipelineStats {
   encodedFrames: number;

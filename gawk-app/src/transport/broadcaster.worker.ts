@@ -60,6 +60,9 @@ ctx.onmessage = (e: MessageEvent) => {
     case 'setDelivery':
       core.setDelivery(cmd.delivery);
       break;
+    case 'setArea':
+      core.setArea(cmd.command);
+      break;
     case 'stop':
       void core.stop({ end: cmd.end === true });
       break;

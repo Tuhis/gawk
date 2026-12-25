@@ -4,7 +4,10 @@ import { readVisibility } from '../../lib/visibility';
 import { createBroadcastSession } from './workerBroadcastSession';
 import { acquireDisplayStream, type DisplayStreamGrant } from '../../media/capture';
 import type { EncoderConfigured } from '../../media/encoder';
-import { DEFAULT_CAPTURE_CONFIG, type CaptureConfig } from '../../media/types';
+import { areaCaptureConfig, DEFAULT_CAPTURE_CONFIG, type CaptureConfig } from '../../media/types';
+import { areaCropSetting } from '../../state/areaCrop';
+import type { AreaTarget } from '../../media/area';
+import { useShareArea } from '../area/useShareArea';
 import {
   deliveryFromStore,
   encoderSettingsFromStore,
@@ -24,7 +27,9 @@ import { usePopStore } from '../pop/popStore';
 import { isWallHidden } from '../pop/wall';
 import { SECRET_MAYBE_REQUIRED_NOTE } from './PublishPrompts';
 
-export type Status = 'idle' | 'connecting' | 'broadcasting' | 'reconnecting' | 'stopping' | 'error';
+// 'area' (R102): the screen is picked and its area is being chosen; nothing
+// has been sent.
+export type Status = 'idle' | 'connecting' | 'area' | 'broadcasting' | 'reconnecting' | 'stopping' | 'error';
 
 // System audio is always requested. capture.ts owns the degradation (a
 // browser that can't start a source gets a video-only grant, reported as
@@ -67,6 +72,11 @@ export function usePublishSession({
   // never settles, and the share indicator would otherwise stay on.
   const grantRef = useRef<Promise<DisplayStreamGrant> | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  // R102 (docs/105): the shared part of the screen, and its editor.
+  const area = useShareArea(pipelineRef);
+  const { begin: beginArea, picked: areaPicked, needed: areaNeeded, confirm: applyArea } = area;
+  // The area is still being chosen before going live.
+  const choosingRef = useRef(false);
 
   const [status, setStatus] = useState<Status>('idle');
   const [sourceStream, setSourceStream] = useState<MediaStream | null>(null);
@@ -110,8 +120,9 @@ export function usePublishSession({
     if (sourceStream) void el.play().catch(() => { /* autoplay races on mount */ });
   }, [sourceStream]);
 
-  const handleStart = useCallback(async () => {
+  const handleStart = useCallback(async (part = false) => {
     if (pipelineRef.current) return;
+    const captureConfig = part ? areaCaptureConfig(BROADCASTER_CAPTURE_CONFIG, areaCropSetting()) : BROADCASTER_CAPTURE_CONFIG;
     // Open the screen picker now, inside the click, and hand the grant to the
     // session: Safari honours getDisplayMedia only from the user-gesture
     // handler itself, and the worker boot + relay connect that precede
@@ -119,7 +130,7 @@ export function usePublishSession({
     // handler"); Chromium's ~5 s activation window hides this. Nothing
     // may be awaited above this line. A reclaim that falls back to a mint
     // reuses the same grant — one picker per click.
-    const grant = acquireDisplayStream(BROADCASTER_CAPTURE_CONFIG);
+    const grant = acquireDisplayStream(captureConfig);
     // A cancelled picker surfaces through the session that consumes the
     // grant (phase 'capture'); this only keeps an unconsumed one quiet.
     grant.catch(() => {});
@@ -137,6 +148,8 @@ export function usePublishSession({
     setError(null);
     setErrorWhileLive(false);
     liveRef.current = false;
+    choosingRef.current = part;
+    beginArea(part);
     setStats(null);
     setEncoderInfo(null);
     // Fresh sample window per broadcast: the pipeline's cumulative counters
@@ -147,10 +160,16 @@ export function usePublishSession({
 
     const makeCallbacks = (afterFailedReclaim: boolean) => ({
       onSourceStream: (s: MediaStream) => {
-        liveRef.current = true;
         setSourceStream(s);
+        if (choosingRef.current) {
+          setStatus('area');
+          areaPicked();
+          return;
+        }
+        liveRef.current = true;
         setStatus('broadcasting');
       },
+      onAreaNeeded: () => areaNeeded(),
       onEncoderConfigured: (info: EncoderConfigured) => setEncoderInfo(info),
       onCapturePathChosen: () => {},
       onStats: (s: BroadcastStats) => {
@@ -187,12 +206,12 @@ export function usePublishSession({
       onReconnecting: (info: { attempt: number }) => {
         telemetry.event('reconnect', `attempt ${info.attempt}`);
         setResumeAttempt(info.attempt);
-        setStatus('reconnecting');
+        if (!choosingRef.current) setStatus('reconnecting');
       },
       onResumed: () => {
         telemetry.event('resumed');
         setResumeAttempt(null);
-        setStatus('broadcasting');
+        if (!choosingRef.current) setStatus('broadcasting');
         // The relay's grace GC may have dropped the attachment while the
         // publisher was away; the room view re-sends Attach (idempotent).
         setAttachEpoch((e) => e + 1);
@@ -209,6 +228,7 @@ export function usePublishSession({
       },
       onEnded: () => {
         liveRef.current = false;
+        beginArea(false);
         // The broadcast is over — final flush now rather than making the
         // service wait out an idle timeout to finalize the session.
         telemetry.event('ended');
@@ -250,7 +270,7 @@ export function usePublishSession({
       triedReclaim = true;
       setStatus('connecting');
       const pipeline = await createBroadcastSession(
-        BROADCASTER_CAPTURE_CONFIG,
+        captureConfig,
         serverUrl,
         // The reclaim needs the resume token from the prior session.
         { certHashHex, publishSecret, resumeToken: resumeTokenRef.current ?? undefined, ...localRelay },
@@ -297,7 +317,7 @@ export function usePublishSession({
 
     setStatus('connecting');
     const pipeline = await createBroadcastSession(
-      BROADCASTER_CAPTURE_CONFIG,
+      captureConfig,
       serverUrl,
       { certHashHex, publishSecret, ...localRelay },
       makeCallbacks(triedReclaim),
@@ -346,7 +366,20 @@ export function usePublishSession({
       setError(err.message);
       setStatus('error');
     }
-  }, [broadcastId, telemetry, leaveRoomWithBroadcast, askForSecret]);
+  }, [broadcastId, telemetry, leaveRoomWithBroadcast, askForSecret, beginArea, areaPicked, areaNeeded]);
+
+  // R102: Go live, or Share this area while live.
+  const confirmArea = useCallback(
+    (target: AreaTarget) => {
+      if (choosingRef.current) {
+        choosingRef.current = false;
+        liveRef.current = true;
+        setStatus('broadcasting');
+      }
+      applyArea(target);
+    },
+    [applyArea],
+  );
 
   const handleStop = useCallback(async () => {
     if (!pipelineRef.current) return;
@@ -355,6 +388,12 @@ export function usePublishSession({
     // see the ended card instead of a frozen frame (docs/79 D9).
     await pipelineRef.current.stop({ end: true });
   }, []);
+
+  // Cancel in the editor: before going live it ends the unused broadcast.
+  const cancelArea = () => {
+    if (choosingRef.current) void handleStop();
+    else area.cancel();
+  };
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -399,6 +438,7 @@ export function usePublishSession({
   return {
     pipelineRef,
     videoRef,
+    area: { ...area, confirm: confirmArea, cancel: cancelArea },
     status,
     sourceStream,
     stats,

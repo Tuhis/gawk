@@ -113,6 +113,7 @@ describe('U1: new users aren’t drawn in', () => {
     expect(cardControls()).toEqual(before);
     expect(before).toEqual([
       'button:Start a stream',
+      'button:Share part of a screen',
       'a:Open in the desktop app',
       'button:Sharing tips',
       // The collapsed tips' download links.

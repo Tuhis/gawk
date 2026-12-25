@@ -4189,6 +4189,23 @@ jobs:
         env:
           GAWK_E2E_OUT_DIR: out-ask-to-join
           GAWK_E2E_OLD_SERVER_BIN: ${{ runner.temp }}/gawk-server-pre-r97
+      # R102 PA2 (docs/105 §2): the browser shares part of a screen, moves it
+      # and resizes it, from a source that is red outside the area and all red
+      # while the editor is open. No red may be encoded or reach the viewer.
+      - name: Run the part-of-a-screen E2E (R102)
+        if: matrix.group == 'publish'
+        run: node run.mjs --part-of-screen
+        working-directory: e2e
+        env:
+          GAWK_E2E_OUT_DIR: out-part-of-screen
+      # R102 PA0: #/debug/area-crop passes this Chrome's encoder and fails one
+      # made to ignore the crop; then the pass above with the no-copy switch on.
+      - name: Run the area-crop check E2E (R102)
+        if: matrix.group == 'publish'
+        run: node run.mjs --area-crop
+        working-directory: e2e
+        env:
+          GAWK_E2E_OUT_DIR: out-area-crop
       # R40 CF7 (docs/71 D13): a relay with -screening-notice says so on the
       # publish session, and the web broadcaster shows the one line with no
       # server picker or probe involved. --browser-broadcast is the control.

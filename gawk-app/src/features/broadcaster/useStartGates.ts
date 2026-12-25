@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTransportStore } from '../../state/transportStore';
 import { requiresPublishSecret } from '../../config';
 import { acceptCurrentTerms, hasAcceptedCurrentTerms } from '../terms/acceptance';
@@ -37,7 +37,13 @@ export type PublishPrompts = ReturnType<typeof usePublishPrompts>;
 
 // "Start a stream" through its gates: terms first, then the secret where one
 // is called for, then the publish session's start.
-export function useStartFlow({ handleStart, prompts }: { handleStart: () => Promise<void>; prompts: PublishPrompts }) {
+export function useStartFlow({ handleStart, prompts }: {
+  handleStart: (part: boolean) => Promise<void>;
+  prompts: PublishPrompts;
+}) {
+  // R102: whether this start shares part of a screen, kept through the prompts
+  // and for Try again.
+  const partRef = useRef(false);
   const { secretDraft, setSecretPrompt, setSecretPromptNote, setTermsPrompt, askForSecret } = prompts;
 
   // Past the terms gate: ask for a publish secret first when one is called
@@ -60,20 +66,29 @@ export function useStartFlow({ handleStart, prompts }: { handleStart: () => Prom
       askForSecret(publishSecret, null);
       return;
     }
-    void handleStart();
+    void handleStart(partRef.current);
   }, [handleStart]);
 
   // "Start a stream" entry point. The terms acknowledgment gate comes
   // first — before connect, before the secret prompt — so nothing
   // touches the transport until the broadcaster has accepted (once per terms
   // version). Viewers are never gated; only broadcasting carries the gate.
-  const beginStart = useCallback(() => {
+  const begin = useCallback(() => {
     if (!hasAcceptedCurrentTerms()) {
       setTermsPrompt(true);
       return;
     }
     proceedStart();
   }, [proceedStart]);
+
+  const beginStart = useCallback(() => {
+    partRef.current = false;
+    begin();
+  }, [begin]);
+  const beginPartStart = useCallback(() => {
+    partRef.current = true;
+    begin();
+  }, [begin]);
 
   const acceptTermsAndContinue = useCallback(() => {
     acceptCurrentTerms();
@@ -88,8 +103,8 @@ export function useStartFlow({ handleStart, prompts }: { handleStart: () => Prom
     useTransportStore.getState().setPublishSecret(secretDraft.trim());
     setSecretPrompt(false);
     setSecretPromptNote(null);
-    void handleStart();
+    void handleStart(partRef.current);
   }, [secretDraft, handleStart]);
 
-  return { beginStart, acceptTermsAndContinue, submitSecret };
+  return { beginStart, beginPartStart, retryStart: begin, acceptTermsAndContinue, submitSecret };
 }

@@ -131,6 +131,8 @@ function isSourceStartFailure(e: unknown): boolean {
   return (e as { name?: unknown } | null)?.name === 'NotReadableError';
 }
 
+export const AREA_NEEDS_SCREEN = 'Sharing part of a screen needs a whole screen. Pick a screen, not a window or a tab.';
+
 async function requestDisplayStream(
   config: CaptureConfig,
   audio: boolean,
@@ -161,7 +163,11 @@ async function requestDisplayStream(
       // width and height makes Chrome pillarbox non-16:9 sources into the
       // constrained box, which is not what we want for ultrawide displays.
       width: { max: config.width },
+      // R102 (docs/105 OD4): part of a screen, so the picker opens on screens.
+      ...(config.area ? { displaySurface: 'monitor' } : {}),
     },
+    // Another tab under the same area would show what was never framed.
+    ...(config.area ? { surfaceSwitching: 'exclude', monitorTypeSurfaces: 'include' } : {}),
     ...(audio
       ? ({
           audio: {
@@ -178,6 +184,14 @@ async function requestDisplayStream(
 
   const track = stream.getVideoTracks()[0];
   if (!track) throw new Error('No video track from getDisplayMedia');
+  if (config.area) {
+    // Only where the browser says what was picked; else it is let through.
+    const surface = (track.getSettings?.() as { displaySurface?: string } | undefined)?.displaySurface;
+    if (surface === 'window' || surface === 'browser') {
+      for (const t of stream.getTracks()) t.stop();
+      throw new Error(AREA_NEEDS_SCREEN);
+    }
+  }
   return { stream, track };
 }
 

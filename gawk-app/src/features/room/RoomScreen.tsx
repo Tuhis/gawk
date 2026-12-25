@@ -393,7 +393,7 @@ export function RoomView({
     obsStop,
     showToast,
   });
-  const { desktop, desktopAction, obsArmedNow, canStartStreaming, sharing, startHere, obsOffered, obsStatus } = shareActions;
+  const { desktop, desktopAction, obsArmedNow, canStartStreaming, sharing, startHere, startPartHere, obsOffered, obsStatus } = shareActions;
   // The refs the session, the leave and the lifecycle read the desktop
   // app's share and OBS through, now that both exist.
   shareHandoffRef.current = desktop.onShareHandoff;
@@ -804,6 +804,8 @@ export function RoomView({
           onJoinVoice={callVoice.joinListening}
           onUnmute={callVoice.unmute}
           onShareScreen={canStartStreaming ? startHere : null}
+          onSharePart={canStartStreaming ? startPartHere : null}
+          onChangeArea={share.changeArea}
           onShareDesktop={desktopAction ? shareActions.shareFromDesktop : null}
           onShareObs={obsOffered ? shareActions.shareFromObs : null}
           obsNote={obsShareNote(obs.key?.broadcastId ?? null)}

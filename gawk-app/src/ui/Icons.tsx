@@ -288,6 +288,15 @@ export function ScreenIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+// R102 (docs/105): the shared part of a screen — crop marks.
+export function AreaIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M7 3v14h14M3 7h14v14" />
+    </svg>
+  );
+}
+
 // R99 (docs/102): OBS, as a broadcast source — a generic record mark (two
 // rings), never OBS's own logo.
 export function ObsIcon(props: SVGProps<SVGSVGElement>) {

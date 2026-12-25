@@ -15,7 +15,7 @@ import {
 import { BroadcastStartError, type BroadcastCallbacks, type BroadcastStats } from './broadcaster';
 import type { BroadcastMediaSourceFactory } from '../media/capture';
 import type { EncoderConfigured } from '../media/encoder';
-import { DEFAULT_CAPTURE_CONFIG } from '../media/types';
+import { DEFAULT_CAPTURE_CONFIG, type CaptureConfig } from '../media/types';
 
 function fakeHost() {
   const events: BroadcastWorkerEvent[] = [];
@@ -36,11 +36,13 @@ function makeFakePipeline() {
     setLadder: vi.fn(),
     setEncoderSettings: vi.fn(),
     setDelivery: vi.fn(),
+    setArea: vi.fn(),
   };
   return { pipeline, resolveStart, rejectStart };
 }
 
 interface Captured {
+  config: CaptureConfig;
   cbs: BroadcastCallbacks;
   mediaSource: BroadcastMediaSourceFactory;
   broadcastId: string | undefined;
@@ -52,8 +54,8 @@ function makeCore() {
   const { host, events } = fakeHost();
   const fake = makeFakePipeline();
   const captured: Captured[] = [];
-  const factory: BroadcastPipelineFactory = (_config, _url, _opts, cbs, broadcastId, mediaSource) => {
-    captured.push({ cbs, mediaSource, broadcastId });
+  const factory: BroadcastPipelineFactory = (config, _url, _opts, cbs, broadcastId, mediaSource) => {
+    captured.push({ config, cbs, mediaSource, broadcastId });
     return fake.pipeline;
   };
   const core = new BroadcastWorkerCore(host, factory);
@@ -108,6 +110,18 @@ describe('BroadcastWorkerCore start', () => {
     expect(fake.pipeline.setDelivery).toHaveBeenCalledWith('reliable');
     core.setDelivery('lowest-latency');
     expect(fake.pipeline.setDelivery).toHaveBeenLastCalledWith('lowest-latency');
+  });
+
+  // R102 (docs/105 D4): the config that asks for an area reaches the pipeline
+  // before any frame can, so the worker never pumps one it may not send.
+  it('carries the wanted area in the start config, its commands and the need for a new one', () => {
+    const { core, fake, events, captured } = makeCore();
+    core.start({ ...START_PARAMS, config: { ...DEFAULT_CAPTURE_CONFIG, area: true } });
+    expect(captured[0].config.area).toBe(true);
+    core.setArea({ op: 'hold' });
+    expect(fake.pipeline.setArea).toHaveBeenCalledWith({ op: 'hold' });
+    captured[0].cbs.onAreaNeeded?.();
+    expect(events).toContainEqual({ type: 'areaNeeded' });
   });
 
   it('accepts the R13 FramerateSelection auto on both ladder paths', () => {

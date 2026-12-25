@@ -160,6 +160,10 @@ const h = vi.hoisted(() => {
     setLadder() {}
     setEncoderSettings() {}
     setDelivery() {}
+    area: unknown[] = [];
+    setArea(c: unknown) {
+      this.area.push(c);
+    }
   }
   const broadcasts: FakeBroadcast[] = [];
   const pickers = { opened: 0 };
@@ -1339,6 +1343,7 @@ describe('the call bar (D17, D18; docs/95 D10)', () => {
       'Turn camera on',
       'Camera settings',
       'Share screen',
+      'More ways to share',
       'Leave',
     ]);
     expect(screen.queryByTestId('voice-dock')).toBeNull();
@@ -1361,6 +1366,7 @@ describe('the call bar (D17, D18; docs/95 D10)', () => {
       'Turn camera on',
       'Camera settings',
       'Share screen',
+      'More ways to share',
       'Deafen',
       'Leave',
     ]);
@@ -1526,6 +1532,44 @@ describe('Share screen keeps you in the call (D18, 2026-12-05)', () => {
     expect(useVoiceStore.getState().phase).toBe('connected');
   });
 
+  // R102 (docs/105 §5.1): the room must not see the stream before its area is
+  // chosen, and then only the area.
+  it('Share part of a screen: attached only once the area is chosen, and Change area sits on the arrow', async () => {
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get: () => 5120 });
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', { configurable: true, get: () => 1440 });
+    try {
+      const room = await join();
+      hears([]);
+      fireEvent.click(within(callBar()).getByRole('button', { name: 'More ways to share' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Share part of a screen' }));
+      expect(pickers.opened).toBe(1);
+      await flush();
+      const b = broadcasts[0];
+      act(() => {
+        b.cbs.onSourceStream(SCREEN);
+        b.cbs.onBroadcastId!('SCRN01');
+        b.cbs.onResumeToken!('beef');
+      });
+      await flush();
+      expect(room.attached.map(([id]) => id)).not.toContain('SCRN01');
+      fireEvent.click(screen.getByRole('button', { name: '16:9 area' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Go live' }));
+      await flush();
+      expect(room.attached.map(([id]) => id)).toContain('SCRN01');
+      listed(room);
+      expect(screen.getByTestId('own-preview-crop').style.aspectRatio).toBe('2560 / 1440');
+      await waitFor(() => expect(b.area).toHaveLength(1));
+
+      fireEvent.click(within(callBar()).getByRole('button', { name: 'More ways to share' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Change area' }));
+      expect(b.area.at(-1)).toEqual({ op: 'hold' });
+      expect(screen.getByTestId('area-editor').getAttribute('data-mode')).toBe('change');
+    } finally {
+      delete (HTMLVideoElement.prototype as unknown as Record<string, unknown>).videoWidth;
+      delete (HTMLVideoElement.prototype as unknown as Record<string, unknown>).videoHeight;
+    }
+  });
+
   it('the live screen is attached through the room session under your name, and the button is Stop sharing', async () => {
     const { room } = await sharing();
     expect(room.attached).toEqual([['SCRN01', 'beef', 'Sami']]);
@@ -1630,7 +1674,7 @@ describe('Share screen keeps you in the call (D18, 2026-12-05)', () => {
   it('listening: Unmute, Camera with its settings, Share screen, Deafen, Leave', async () => {
     await join();
     act(() => useVoiceStore.getState().set({ phase: 'connected', listenOnly: true, ownSession: 14 }));
-    expect(barNames()).toEqual(['Unmute', 'Turn camera on', 'Camera settings', 'Share screen', 'Deafen', 'Leave']);
+    expect(barNames()).toEqual(['Unmute', 'Turn camera on', 'Camera settings', 'Share screen', 'More ways to share', 'Deafen', 'Leave']);
   });
 
   // R91 CL9 (docs/95 §5.10): out of a call, Leave lands on the after-call
@@ -1720,7 +1764,7 @@ describe('Share screen keeps you in the call (D18, 2026-12-05)', () => {
       expect(arrow.getAttribute('aria-expanded')).toBe('false');
       const menu = openMenu();
       expect(arrow.getAttribute('aria-expanded')).toBe('true');
-      expect(menu.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Share from this browser', 'Share from the desktop app']);
+      expect(menu.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Share from this browser', 'Share part of a screen', 'Share from the desktop app']);
       // The arrow closes what it opened.
       fireEvent.click(arrow);
       expect(screen.queryByRole('menu')).toBeNull();
@@ -1763,12 +1807,11 @@ describe('Share screen keeps you in the call (D18, 2026-12-05)', () => {
       expect(screen.getByRole('menu')).toBeTruthy();
     });
 
-    it('is not drawn where the desktop app is not offered: there is no other way to offer', async () => {
+    it('offers part of a screen alone where the desktop app is not offered', async () => {
       window.__GAWK_CONFIG__ = { requirePublishSecret: false, desktopHandoff: false };
       await join();
       hears([]);
-      expect(within(callBar()).queryByRole('button', { name: 'More ways to share' })).toBeNull();
-      expect(within(callBar()).getByRole('button', { name: 'Share screen' })).toBeTruthy();
+      expect(openMenu().getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Share from this browser', 'Share part of a screen']);
     });
 
     it('is not on a phone’s bar', async () => {

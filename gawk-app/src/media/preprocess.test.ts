@@ -285,5 +285,113 @@ describe('FramePreprocessor', () => {
       expect(draws).toHaveLength(0);
     });
   });
-});
 
+  // R102 (docs/105 D3): cut from unscaled pixels first, then scale.
+  describe('an area', () => {
+    let draws: Array<{ to: number; args: unknown[] }>;
+    let context = true;
+    beforeEach(() => {
+      draws = [];
+      context = true;
+      vi.stubGlobal(
+        'OffscreenCanvas',
+        class extends MockOffscreenCanvas {
+          getContext() {
+            const to = this.width;
+            return (context ? { drawImage: (...args: unknown[]) => draws.push({ to, args }) } : null) as any;
+          }
+        },
+      );
+    });
+    const wide = () => new MockVideoFrame({ displayWidth: 5120, displayHeight: 1440 }) as unknown as VideoFrame;
+    const area = { x: 1280, y: 0, width: 2560, height: 1440 };
+
+    it('is cut at its own size, then scaled from the cut alone', () => {
+      const pre = new FramePreprocessor();
+      pre.setTarget(1080, 'native');
+      const frame = wide();
+      const out = pre.process(frame, { area })!;
+      expect([out.displayWidth, out.displayHeight]).toEqual([1920, 1080]);
+      expect(draws[0]).toEqual({ to: 2560, args: [frame, 1280, 0, 2560, 1440, 0, 0, 2560, 1440] });
+      expect(draws[1].to).toBe(1920);
+      expect(draws[1].args[0]).not.toBe(frame);
+      expect((frame as any).closed).toBe(true);
+    });
+
+    it('is only cut when nothing needs scaling', () => {
+      const pre = new FramePreprocessor();
+      const out = pre.process(wide(), { area })!;
+      expect([out.displayWidth, out.displayHeight]).toEqual([2560, 1440]);
+      expect(draws).toHaveLength(1);
+    });
+
+    describe('without a copy', () => {
+      class CropFrame extends MockVideoFrame {
+        visibleRect: any;
+        constructor(source: any, init: any = {}) {
+          super(source, init);
+          this.visibleRect = init.visibleRect ?? source.visibleRect ?? { x: 0, y: 0, width: this.displayWidth, height: this.displayHeight };
+          this.displayWidth = init.displayWidth ?? this.displayWidth;
+          this.displayHeight = init.displayHeight ?? this.displayHeight;
+        }
+      }
+      const screen = (init = {}) =>
+        new CropFrame({ displayWidth: 5120, displayHeight: 1440 }, { timestamp: 7, ...init }) as unknown as VideoFrame;
+      beforeEach(() => vi.stubGlobal('VideoFrame', CropFrame));
+
+      it('hands on the captured frame, cropped', () => {
+        const pre = new FramePreprocessor('direct');
+        const frame = screen();
+        const out = pre.process(frame, { area })!;
+        expect(out.visibleRect).toEqual(area);
+        expect([out.displayWidth, out.displayHeight, out.timestamp]).toEqual([2560, 1440, 7]);
+        expect(draws).toHaveLength(0);
+        expect((frame as any).closed).toBe(true);
+        expect(pre.getStats().directCrops).toBe(1);
+      });
+
+      it('counts from the corner of what the capture shows', () => {
+        const out = new FramePreprocessor('direct').process(screen({ visibleRect: { x: 0, y: 8, width: 5120, height: 1440 } }), { area })!;
+        expect(out.visibleRect).toEqual({ ...area, y: 8 });
+      });
+
+      it.each([
+        ['the area is scaled', 1080, {}, area],
+        ['the frame is shown at another size', 'native', { displayWidth: 5120, visibleRect: { x: 0, y: 0, width: 2560, height: 720 } }, area],
+        ['the corner is odd', 'native', { visibleRect: { x: 1, y: 0, width: 5120, height: 1440 } }, area],
+      ] as const)('copies when %s', (_, rung, init, part) => {
+        const pre = new FramePreprocessor('direct');
+        pre.setTarget(rung, 'native');
+        expect(pre.process(screen(init), { area: part })).not.toBeNull();
+        expect(draws.length).toBeGreaterThan(0);
+        expect(pre.getStats().directCrops).toBe(0);
+      });
+
+      it('copies when the browser keeps another crop than the one asked for', () => {
+        vi.stubGlobal(
+          'VideoFrame',
+          class extends CropFrame {
+            constructor(source: any, init: any = {}) {
+              super(source, { ...init, visibleRect: undefined });
+            }
+          },
+        );
+        const pre = new FramePreprocessor('direct');
+        expect(pre.process(screen(), { area })).not.toBeNull();
+        expect(draws).toHaveLength(1);
+      });
+
+      it('is never used unless asked for', () => {
+        new FramePreprocessor().process(screen(), { area });
+        expect(draws).toHaveLength(1);
+      });
+    });
+
+    it('sends nothing, never the whole frame, when it cannot be cut', () => {
+      context = false;
+      const frame = wide();
+      expect(new FramePreprocessor().process(frame, { area })).toBeNull();
+      expect((frame as any).closed).toBe(true);
+    });
+  });
+});

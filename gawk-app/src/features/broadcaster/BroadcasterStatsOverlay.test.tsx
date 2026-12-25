@@ -53,6 +53,7 @@ function fullStats(): BroadcastStats {
     pipelineContext: 'worker',
     pipelineFallbackReason: null,
     viewerCount: 4,
+    areaUsed: false,
     audioState: 'active',
     audioEncodedPackets: 1500,
     audioPacketsSent: 1498,

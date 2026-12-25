@@ -122,6 +122,7 @@ export function StageTiles({
                 edges={edges}
                 box={box}
                 preview={own.preview}
+                previewArea={own.previewArea}
                 ownControls={ownControls}
                 showChrome={showChrome}
                 onFocus={focus}
@@ -175,6 +176,7 @@ export function StageTiles({
         index={Math.max(1, attachments.findIndex((a) => a.broadcastId === own.broadcastId) + 1)}
         variant="focus"
         preview={own.preview}
+        previewArea={own.previewArea}
         ownControls={ownControls}
         showChrome={showChrome}
         onFocus={focus}

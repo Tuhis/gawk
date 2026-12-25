@@ -5,6 +5,8 @@ import styles from './room.module.css';
 import { Button } from '../../ui/Button';
 import { IconButton } from '../../ui/IconButton';
 import { OpenIcon, SpeakerIcon, SpeakerMutedIcon } from '../../ui/Icons';
+import type { AreaTarget } from '../../media/area';
+import { AreaVideo } from '../area/AreaVideo';
 import { useViewerConnection } from '../viewer/useViewerConnection';
 import { isFullErrorKind } from '../viewer/fullRefusal';
 import { StatsOverlay } from '../viewer/StatsOverlay';
@@ -551,6 +553,8 @@ interface OwnProps {
   edges?: TileEdges;
   box?: Rect;
   preview: MediaStream;
+  // R102: the shared part of it. Absent: all of it.
+  previewArea?: AreaTarget | null;
   ownControls?: ReactNode;
   showChrome: boolean;
   onFocus: (broadcastId: string) => void;
@@ -572,6 +576,7 @@ export function OwnPreviewTile({
   edges,
   box,
   preview,
+  previewArea,
   ownControls,
   showChrome,
   onFocus,
@@ -584,6 +589,14 @@ export function OwnPreviewTile({
   const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null);
   // docs/87 D7: the local preview's shape is the video's own size.
   const { broadcastId } = attachment;
+  // R102: a shared area's shape is the area's, never the screen's.
+  const onAreaSize = useCallback(
+    (width: number, height: number) => {
+      setFrameSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+      onAspect?.(broadcastId, width, height);
+    },
+    [onAspect, broadcastId],
+  );
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
@@ -628,7 +641,13 @@ export function OwnPreviewTile({
       status="preview"
       frames={0}
       onFocus={onFocus}
-      surface={<video ref={videoRef} className={styles.tileCanvas} muted playsInline data-testid="own-preview" />}
+      surface={
+        previewArea !== undefined ? (
+          <AreaVideo stream={preview} target={previewArea} onSize={onAreaSize} testId="own-preview" />
+        ) : (
+          <video ref={videoRef} className={styles.tileCanvas} muted playsInline data-testid="own-preview" />
+        )
+      }
       state={attachment.live ? null : <span>Your stream is reconnecting…</span>}
       face={face}
       speaking={speaking}

@@ -3544,3 +3544,9 @@ entries still describe code `gawk-pubsim` runs (now
   since that does not grow a timer chain. Measured over 12 minutes,
   headed under Xvfb over raw CDP. A loop of plain `setTimeout`s would be
   throttled. ([docs/102](102-obs-in-rooms.md) §8.1)
+- **A scaling `drawImage` with a source rectangle blends in pixels from
+  outside it.** The canvas specification says so: a filter that needs a pixel
+  outside the source rectangle but inside the image uses it. Where the outside
+  must not show (R102's shared area), copy the part at 1:1 to a canvas of its
+  own and scale from that (`FramePreprocessor`).
+  ([docs/105](105-part-of-a-screen.md) §5.1)

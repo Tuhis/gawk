@@ -4,7 +4,7 @@ import styles from './broadcaster.module.css';
 import { useCodecMatrices, useSupportMatrix } from '../stream/useSupportMatrix';
 import { IconButton } from '../../ui/IconButton';
 import { Toast } from '../../ui/Toast';
-import { FullscreenExitIcon, FullscreenIcon, GearIcon, MoreIcon, StatsIcon, StopIcon } from '../../ui/Icons';
+import { AreaIcon, FullscreenExitIcon, FullscreenIcon, GearIcon, MoreIcon, StatsIcon, StopIcon } from '../../ui/Icons';
 import { BroadcasterStatsOverlay } from './BroadcasterStatsOverlay';
 import { useBroadcastSettingsStore } from '../../state/broadcastSettingsStore';
 import { useTransportStore } from '../../state/transportStore';
@@ -29,6 +29,9 @@ import { usePublishSession } from './usePublishSession';
 import { useBroadcastPop, useLiveStageChrome, useStreamLink } from './useLiveStage';
 import { BroadcasterTopbar, PendingRoomChip } from './BroadcasterTopbar';
 import { RoomSheet, SettingsSheet } from './BroadcasterSheets';
+import { AreaEditor } from '../area/AreaEditor';
+import { AreaVideo } from '../area/AreaVideo';
+import { CHANGE_AREA_LABEL } from '../area/areaCopy';
 import { LiveHints, PrestartCard } from './PrestartCard';
 
 // The production broadcaster: the preview is the hero, controls float over it
@@ -63,7 +66,7 @@ export function BroadcasterScreen({
     leaveRoomWithBroadcast: room.leaveRoomWithBroadcast,
     askForSecret: prompts.askForSecret,
   });
-  const { pipelineRef, videoRef, status, sourceStream, stats, encoderInfo, broadcastId, resumeTokenRef, resumeReady } = session;
+  const { pipelineRef, videoRef, area, status, sourceStream, stats, encoderInfo, broadcastId, resumeTokenRef, resumeReady } = session;
 
   const resolutionSelection = useBroadcastSettingsStore((s) => s.resolutionSelection);
   // The upload notice's sentence, which describes its pill (docs/75 §6).
@@ -82,7 +85,7 @@ export function BroadcasterScreen({
   // R33 (docs/83 U3): a gateway, the deployment's own relay, a desktop.
   const obsWayIn = obsWayInOffered(resolvedServerUrl);
 
-  const { beginStart, acceptTermsAndContinue, submitSecret } = useStartFlow({ handleStart: session.handleStart, prompts });
+  const { beginStart, beginPartStart, retryStart, acceptTermsAndContinue, submitSecret } = useStartFlow({ handleStart: session.handleStart, prompts });
   const { copied, handleCopy, shareable, shareStream } = useStreamLink({ broadcastId, touch });
 
   useBroadcastPop({ status, resolvedServerUrl, pipelineRef });
@@ -100,6 +103,7 @@ export function BroadcasterScreen({
   );
   const running =
     status === 'connecting' ||
+    status === 'area' ||
     status === 'broadcasting' ||
     status === 'reconnecting' ||
     status === 'stopping';
@@ -182,8 +186,24 @@ export function BroadcasterScreen({
     />
   );
 
+  const areaEditor = area.editor && sourceStream && (
+    <AreaEditor
+      key={area.editor}
+      stream={sourceStream}
+      mode={area.editor}
+      current={area.target}
+      onConfirm={area.confirm}
+      onCancel={area.cancel}
+      onEnd={session.handleStop}
+    />
+  );
   const panelActions = (
     <>
+      {area.active && (
+        <IconButton label={CHANGE_AREA_LABEL} onClick={area.open}>
+          <AreaIcon />
+        </IconButton>
+      )}
       <IconButton label={showStats ? 'Hide stats' : 'Show stats'} onClick={() => setShowStats((s) => !s)}>
         <StatsIcon />
       </IconButton>
@@ -212,6 +232,7 @@ export function BroadcasterScreen({
             resumeTokenHex: resumeTokenRef.current,
             attachEpoch: session.attachEpoch,
             preview: sourceStream,
+            ...(area.active ? { previewArea: area.target } : {}),
             controls: null,
             onDetach: () => room.setOwnDetached(true),
           }
@@ -242,9 +263,14 @@ export function BroadcasterScreen({
         {statsOverlay}
         {settingsPanel}
         {showServerPicker && <ServerPickerPanel onClose={() => setShowServerPicker(false)} />}
+        {areaEditor}
       </div>
     );
   }
+
+  // R102 (docs/105 §5.1): the screen is picked, its area isn't, and nothing
+  // has been sent: the editor is the whole page.
+  if (status === 'area') return <div className={styles.root}>{areaEditor}</div>;
 
   // ── Live stage ──
   if (onStage) {
@@ -266,7 +292,11 @@ export function BroadcasterScreen({
     return (
       <PortalHost value={stageEl}>
       <div className={styles.root} ref={attachStage}>
-        <video ref={videoRef} className={styles.preview} muted playsInline />
+        {area.active && sourceStream ? (
+          <AreaVideo stream={sourceStream} target={area.target} testId="broadcast-preview" />
+        ) : (
+          <video ref={videoRef} className={styles.preview} muted playsInline />
+        )}
 
         {topbar(null)}
         {/* The shared order on every stage view: stats · settings · ⋮ ·
@@ -318,6 +348,7 @@ export function BroadcasterScreen({
         {roomPanel}
         {showServerPicker && <ServerPickerPanel onClose={() => setShowServerPicker(false)} />}
         <ServerIndicator />
+        {areaEditor}
       </div>
       </PortalHost>
     );
@@ -333,6 +364,8 @@ export function BroadcasterScreen({
           errorWhileLive={session.errorWhileLive}
           error={session.error}
           beginStart={beginStart}
+          beginPartStart={beginPartStart}
+          retryStart={retryStart}
           capture={capture}
           touch={touch}
           handoffOffered={handoff.handoffOffered}

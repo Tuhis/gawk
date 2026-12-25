@@ -33,6 +33,7 @@ import {
   cameraToggleLabel,
 } from '../camera/cameraCopy';
 import { useRoomCamera, type RoomCamera } from '../camera/RoomCamera';
+import { CHANGE_AREA_LABEL, PART_OF_SCREEN_LABEL } from '../../area/areaCopy';
 import {
   LEAVE_LABEL,
   MORE_SHARE_LABEL,
@@ -127,6 +128,10 @@ interface Props {
   // Share screen (D18, shared from the room itself since 2026-12-05); null
   // where it is not offered (already streaming).
   onShareScreen: (() => void) | null;
+  // R102 (docs/105): the Share arrow's "Share part of a screen", and while one
+  // is shared the arrow's "Change area". Null where not offered.
+  onSharePart?: (() => void) | null;
+  onChangeArea?: (() => void) | null;
   // The Share arrow's "Share from the desktop app" (docs/95 D11): opens the
   // desktop link and stays in the call. Null where the desktop handoff is
   // not offered; the arrow then has nothing more to offer and is not drawn.
@@ -192,6 +197,8 @@ export function CallBar({
   onJoinVoice,
   onUnmute,
   onShareScreen,
+  onSharePart = null,
+  onChangeArea = null,
   onShareDesktop,
   onShareObs = null,
   obsNote,
@@ -228,15 +235,18 @@ export function CallBar({
   // Where the Share arrow's menu opens: the arrow's top right, measured in
   // its click.
   const [shareAt, setShareAt] = useState<{ x: number; y: number } | null>(null);
-  // The Share arrow: only while not sharing, only where there is another
-  // way to offer, and not on a phone's bar.
+  // The Share arrow: while not sharing, only where there is another way to
+  // offer; while an area is shared, to change it; never on a phone's bar.
   const shareItems: MenuItem[] = [];
   if (onShareScreen) {
     shareItems.push({ label: SHARE_FROM_BROWSER_LABEL, onSelect: onShareScreen });
+    if (onSharePart) shareItems.push({ label: PART_OF_SCREEN_LABEL, onSelect: onSharePart });
     if (onShareDesktop) shareItems.push({ label: SHARE_FROM_DESKTOP_LABEL, onSelect: onShareDesktop });
     if (onShareObs) shareItems.push({ label: SHARE_FROM_OBS_LABEL, note: obsNote, onSelect: onShareObs });
   }
-  const shareSplit = (sharing === null || sharingFrom !== undefined) && obs === null && shareItems.length >= 2 && !narrow;
+  const changeArea = sharing === 'on' && sharingFrom === undefined ? onChangeArea : null;
+  if (changeArea) shareItems.splice(0, shareItems.length, { label: CHANGE_AREA_LABEL, onSelect: changeArea });
+  const shareSplit = changeArea !== null ? !narrow : (sharing === null || sharingFrom !== undefined) && obs === null && shareItems.length >= 2 && !narrow;
   // A popover left open never outlives what it belongs to.
   const shown =
     popover === 'mic' && !canTalk

@@ -52,7 +52,7 @@ export function useBroadcastPop({
     void probeHomeForOffer();
   }, [resolvedServerUrl]);
   // A live broadcast is never moved to a PoP (item 43.3).
-  const broadcastLive = status === 'connecting' || status === 'broadcasting' || status === 'reconnecting';
+  const broadcastLive = status === 'connecting' || status === 'area' || status === 'broadcasting' || status === 'reconnecting';
   useEffect(() => {
     setBroadcasterLive(broadcastLive);
   }, [broadcastLive]);

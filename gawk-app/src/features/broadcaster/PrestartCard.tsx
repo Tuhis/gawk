@@ -2,7 +2,7 @@ import styles from './broadcaster.module.css';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { IconButton } from '../../ui/IconButton';
-import { CloseIcon, GearIcon, HomeIcon, PeopleIcon, PlayIcon, ScreenIcon } from '../../ui/Icons';
+import { AreaIcon, CloseIcon, GearIcon, HomeIcon, PeopleIcon, PlayIcon, ScreenIcon } from '../../ui/Icons';
 import { SITE_DOWNLOAD_URL } from '../../config';
 import { HOME } from '../../routing';
 import type { ReactNode } from 'react';
@@ -17,6 +17,7 @@ import {
   type TipCopy,
   WHOLE_SCREEN_TIP,
 } from './captureGuidance';
+import { PART_OF_SCREEN_LABEL } from '../area/areaCopy';
 import { unsupportedCopy } from './phoneCapture';
 import type { BroadcastStats } from '../../transport/broadcaster';
 import type { CaptureGuidance } from './useCaptureGuidance';
@@ -45,6 +46,8 @@ export function PrestartCard({
   errorWhileLive,
   error,
   beginStart,
+  beginPartStart,
+  retryStart,
   capture,
   touch,
   handoffOffered,
@@ -60,6 +63,9 @@ export function PrestartCard({
   errorWhileLive: boolean;
   error: string | null;
   beginStart: () => void;
+  // R102: the same, sharing part of a screen.
+  beginPartStart: () => void;
+  retryStart: () => void;
   capture: CaptureGuidance;
   touch: boolean;
   handoffOffered: boolean;
@@ -81,7 +87,7 @@ export function PrestartCard({
         <>
           <h1 className={styles.title}>{errorWhileLive ? 'Your broadcast stopped' : 'Couldn’t start'}</h1>
           <p className={styles.errorText}>{error}</p>
-          <Button onClick={beginStart}>Try again</Button>
+          <Button onClick={retryStart}>Try again</Button>
         </>
       ) : status === 'connecting' || status === 'stopping' ? (
         <>
@@ -110,6 +116,11 @@ export function PrestartCard({
           <Button className={styles.startBtn} onClick={beginStart}>
             <PlayIcon /> Start a stream
           </Button>
+          {!touch && (
+            <button type="button" className={styles.handoffOffer} onClick={beginPartStart}>
+              <AreaIcon /> {PART_OF_SCREEN_LABEL}
+            </button>
+          )}
           {/* The anchor's own navigation is the launch: it carries the
               click's activation (docs/69 D4). */}
           {handoffOffered && (

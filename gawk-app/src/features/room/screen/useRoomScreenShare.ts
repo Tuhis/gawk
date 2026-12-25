@@ -19,7 +19,11 @@
 import { createElement, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { log } from '../../../lib/logger';
 import { acquireDisplayStream, type DisplayStreamGrant } from '../../../media/capture';
-import { DEFAULT_CAPTURE_CONFIG, type CaptureConfig } from '../../../media/types';
+import type { AreaTarget } from '../../../media/area';
+import { areaCaptureConfig, DEFAULT_CAPTURE_CONFIG, type CaptureConfig } from '../../../media/types';
+import { areaCropSetting } from '../../../state/areaCrop';
+import { AreaEditor } from '../../area/AreaEditor';
+import { useShareArea } from '../../area/useShareArea';
 import { requiresPublishSecret } from '../../../config';
 import {
   deliveryFromStore,
@@ -50,6 +54,8 @@ export interface SharedScreen {
   resumeTokenHex: string;
   attachEpoch: number;
   preview: MediaStream | null;
+  // R102: the shared part of it. Absent: all of it.
+  previewArea?: AreaTarget | null;
 }
 
 export interface ScreenShareNote {
@@ -63,9 +69,14 @@ export interface RoomScreenShare {
   shared: SharedScreen | null;
   // Call inside the click: the picker must open in the user gesture.
   start: () => void;
+  // R102 (docs/105): the same, sharing part of a screen, and the editor again
+  // while it is live. Null when what is shared has no area.
+  startPart: () => void;
+  changeArea: (() => void) | null;
   // Detach first (the caller's), then end the broadcast.
   stop: () => void;
-  // The terms or secret prompt, when one stands before the start.
+  // The terms or secret prompt, when one stands before the start, or the
+  // area editor.
   prompt: ReactNode;
 }
 
@@ -107,6 +118,12 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
   const pipelineRef = useRef<BroadcastSessionLike | null>(null);
   const grantRef = useRef<Promise<DisplayStreamGrant> | null>(null);
   const unmountedRef = useRef(false);
+  const area = useShareArea(pipelineRef);
+  const { begin: beginArea, picked: areaPicked, needed: areaNeeded, confirm: applyArea } = area;
+  // This start shares part of a screen, kept through the prompts.
+  const partRef = useRef(false);
+  // Its area is not chosen yet: the room must not be shown the stream.
+  const [choosing, setChoosing] = useState(false);
   // Set by the first stop: a second (the relay's removal of the screen
   // arriving after Stop sharing) asks for nothing more.
   const stoppingRef = useRef(false);
@@ -121,24 +138,30 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
     setToken(null);
     setPreview(null);
     setPhase('idle');
-  }, []);
+    setChoosing(false);
+    beginArea(false);
+  }, [beginArea]);
 
   const launch = useCallback(async () => {
     if (pipelineRef.current || unmountedRef.current) return;
     // Nothing may be awaited above this line (Safari's user-gesture rule,
     // BroadcasterScreen handleStart).
-    const grant = acquireDisplayStream(SHARE_CAPTURE_CONFIG);
+    const part = partRef.current;
+    const captureConfig = part ? areaCaptureConfig(SHARE_CAPTURE_CONFIG, areaCropSetting()) : SHARE_CAPTURE_CONFIG;
+    const grant = acquireDisplayStream(captureConfig);
     grant.catch(() => {});
     grantRef.current = grant;
     const run = ++runRef.current;
     const current = () => run === runRef.current && !unmountedRef.current;
     setPhase('starting');
+    setChoosing(part);
+    beginArea(part);
     const { serverUrl, publishSecret } = useTransportStore.getState();
     const certHashHex = selectCertHashList(useTransportStore.getState());
     let pipeline: BroadcastSessionLike;
     try {
       pipeline = await createBroadcastSession(
-        SHARE_CAPTURE_CONFIG,
+        captureConfig,
         serverUrl,
         // Never follows a PoP offer: the room's own session decides where
         // this page is, and a live broadcast is never moved (docs/76 43.3).
@@ -149,7 +172,14 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
           onSourceStream: (s) => {
             if (!current()) return;
             setPreview(s);
+            if (part) {
+              areaPicked();
+              return;
+            }
             setPhase((p) => (p === 'stopping' ? p : 'sharing'));
+          },
+          onAreaNeeded: () => {
+            if (current()) areaNeeded();
           },
           onEncoderConfigured: () => {},
           onCapturePathChosen: () => {},
@@ -211,7 +241,7 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
       }
       reset();
     }
-  }, [reset, setNote]);
+  }, [reset, setNote, beginArea, areaPicked, areaNeeded]);
 
   // Past the terms: the secret where one is called for, else the picker.
   const afterTerms = useCallback(() => {
@@ -224,19 +254,22 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
     void launch();
   }, [launch]);
 
-  const start = useCallback(() => {
+  const startAs = useCallback((part: boolean) => {
     if (phase !== 'idle' || pipelineRef.current) return;
     if (screenShareSupport() === 'none') {
       const copy = unsupportedCopy(typeof navigator === 'undefined' ? '' : navigator.userAgent);
       setNote({ text: copy.title, note: copy.body });
       return;
     }
+    partRef.current = part;
     if (!hasAcceptedCurrentTerms()) {
       setGate('terms');
       return;
     }
     afterTerms();
   }, [phase, afterTerms, setNote]);
+  const start = useCallback(() => startAs(false), [startAs]);
+  const startPart = useCallback(() => startAs(true), [startAs]);
 
   const stop = useCallback(() => {
     const pipeline = pipelineRef.current;
@@ -271,12 +304,39 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
   }, []);
 
   const shared = useMemo<SharedScreen | null>(
-    () => (id !== null && token !== null ? { broadcastId: id, resumeTokenHex: token, attachEpoch: epoch, preview } : null),
-    [id, token, epoch, preview],
+    () =>
+      id !== null && token !== null && !choosing
+        ? {
+            broadcastId: id,
+            resumeTokenHex: token,
+            attachEpoch: epoch,
+            preview,
+            ...(area.active ? { previewArea: area.target } : {}),
+          }
+        : null,
+    [id, token, epoch, preview, choosing, area.active, area.target],
   );
 
+  const confirmArea = (target: AreaTarget) => {
+    if (choosing) {
+      setChoosing(false);
+      setPhase((p) => (p === 'stopping' ? p : 'sharing'));
+    }
+    applyArea(target);
+  };
+
   const prompt: ReactNode =
-    gate === 'terms'
+    area.editor && preview
+      ? createElement(AreaEditor, {
+          key: area.editor,
+          stream: preview,
+          mode: area.editor,
+          current: area.target,
+          onConfirm: confirmArea,
+          onCancel: choosing ? stop : area.cancel,
+          onEnd: stop,
+        })
+      : gate === 'terms'
       ? createElement(TermsPromptModal, {
           onCancel: () => setGate(null),
           onAccept: () => {
@@ -299,5 +359,5 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
           })
         : null;
 
-  return { phase, shared, start, stop, prompt };
+  return { phase, shared, start, startPart, changeArea: area.active && !choosing ? area.open : null, stop, prompt };
 }

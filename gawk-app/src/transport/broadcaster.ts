@@ -38,8 +38,10 @@ import {
   type SupportMatrix,
 } from '../media/probe';
 import { FallbackController } from '../media/fallback';
+import type { AreaCommand, PixelRect } from '../media/area';
 import { FramePreprocessor } from '../media/preprocess';
-import type { CaptureConfig } from '../media/types';
+import { DEFAULT_CAPTURE_CONFIG, type CaptureConfig } from '../media/types';
+import { AreaStream } from './area-stream';
 import {
   bytesToHex,
   connectWebTransport,
@@ -229,6 +231,9 @@ export interface BroadcastStats {
   // first push lands; survives transport resumes (the new session re-pushes
   // within a tick).
   viewerCount: number | null;
+  // R102 (docs/105 D11): only part of the screen is shared. Never where, and
+  // its size shows only as the encoded size below.
+  areaUsed: boolean;
   // The audio lane. 'off' = audio not requested (zero audio code paths
   // ran); 'no-track' = requested but the grant had no audio track (Firefox,
   // unchecked picker box) — a state, not an error; 'unavailable' = the
@@ -330,6 +335,7 @@ const EMPTY_BROADCAST_STATS: BroadcastStats = {
   pipelineContext: 'main-thread',
   pipelineFallbackReason: null,
   viewerCount: null,
+  areaUsed: false,
   audioState: 'off',
   audioEncodedPackets: 0,
   audioPacketsSent: 0,
@@ -380,6 +386,9 @@ export interface BroadcastCallbacks {
   // R74: a PoP's LocalRelayInfo (0x18) or home's LocalRelayOffer (0x19),
   // once per transport session (features/pop decides what they mean).
   onLocalRelay?: (ev: LocalRelayEvent) => void;
+  // R102 (docs/105 D4): the area no longer fits the source, so no picture is
+  // sent until setArea() brings a new target.
+  onAreaNeeded?: () => void;
 }
 
 function roundDownToEven(n: number): number {
@@ -423,6 +432,9 @@ export interface BroadcastSessionLike {
   setEncoderSettings(settings: EncoderSettings): void;
   // The Delivery setting (docs/88 D6): applies at the next keyframe.
   setDelivery(delivery: Delivery): void;
+  // R102: only for a session whose CaptureConfig asked for an area. It starts
+  // held and sends neither picture nor sound until the first 'apply'.
+  setArea(command: AreaCommand): void;
 }
 
 // Default media source: the main-thread capture path.
@@ -509,12 +521,15 @@ export class BroadcastPipeline {
   // Ladder: gate + scale before encode. The encoder is recreated — not
   // reconfigured — whenever the preprocessed frames stop matching its
   // configured size, or a ladder change is flagged.
-  private preprocessor = new FramePreprocessor();
+  private preprocessor: FramePreprocessor;
   private ladderFps: FramerateSelection = 'native';
   private pendingEncoderReset = false;
   private encoderIniting = false;
   private encoderDims: { width: number; height: number } | null = null;
   private nativeFps: number | null = null;
+  // R102: the part of the screen that is shared, null for an ordinary
+  // broadcast, whose frames never touch it.
+  private area: AreaStream | null = null;
 
   // Probe matrix state. The matrix is probed once at start (pre-capture 4K
   // upper bound) and refined from real frame dims — but only
@@ -629,6 +644,7 @@ export class BroadcastPipeline {
     prober?: EncoderSupportProber,
   ) {
     this.config = config;
+    this.preprocessor = new FramePreprocessor(config.areaCrop);
     this.serverUrl = serverUrl;
     this.connectOpts = connectOpts;
     this.cb = callbacks;
@@ -641,7 +657,8 @@ export class BroadcastPipeline {
       now: () => this.now(),
       gopMs: config.keyframeIntervalMs,
       events: {
-        ended: (_gop, outcome, bytes) => {
+        ended: (gop, outcome, bytes) => {
+          if (outcome !== 'replaced') this.area?.keyframeEnded(gop, outcome === 'sent', gop === this.gop);
           if (outcome !== 'sent') return;
           this.stats.bytesSent += bytes;
           this.countSent();
@@ -649,6 +666,28 @@ export class BroadcastPipeline {
       },
     });
     this.carrier = new CarrierSender(this.keyframes);
+    if (config.area) {
+      if (config.areaCrop === 'direct') log.info('Test switch: the area is cut without a copy.');
+      this.area = new AreaStream({
+        now: () => this.now(),
+        canSend: () => this.sender !== null,
+        send: (frame, area, first) => this.submitFrame(frame, area, first),
+        onNeeded: () => {
+          if (!this.stopping) this.cb.onAreaNeeded?.();
+        },
+      });
+    }
+  }
+
+  // R102 (docs/105 D5). A broadcast that didn't ask for an area ignores it.
+  setArea(command: AreaCommand): void {
+    if (!this.area || this.stopping) return;
+    if (!this.area.command(command)) return;
+    this.stats.areaUsed = this.area.current !== 'whole';
+    this.controller.noteReset(this.now());
+    this.syncCaptureConstraints();
+    // The first hold is before anything has been shared: no sound either.
+    if (this.media && this.stats.audioState === 'off') this.startAudioLane(this.media);
   }
 
   // The Delivery setting (docs/88 D6). Safe any time; the next keyframe
@@ -1060,7 +1099,15 @@ export class BroadcastPipeline {
     const rung = this.resolutionSelection === 'auto' ? this.autoCeiling : this.resolutionSelection;
     const fps = this.effectiveFpsRung();
     const constraints: MediaTrackConstraints = {
-      width: { max: rungCapWidth(rung) ?? this.config.width },
+      // An area is cut from unscaled pixels, or it would lose the sharpness it
+      // is for (docs/105 D3): the quality setting then scales the area only.
+      width: {
+        max: !this.area
+          ? (rungCapWidth(rung) ?? this.config.width)
+          : this.area.current === 'whole'
+            ? (rungCapWidth(rung) ?? DEFAULT_CAPTURE_CONFIG.width)
+            : this.config.width,
+      },
       ...(fps === 'native' ? {} : { frameRate: { max: fps } }),
     };
     const key = JSON.stringify(constraints);
@@ -1101,7 +1148,7 @@ export class BroadcastPipeline {
       void this.stop(this.connectOpts.endOnSourceEnded ? { end: true } : undefined);
     });
 
-    this.startAudioLane(media);
+    if (!this.area?.isHeld) this.startAudioLane(media);
 
     this.lastStatsAt = this.now();
     this.uplinkSampledAt = this.lastStatsAt;
@@ -1115,45 +1162,56 @@ export class BroadcastPipeline {
       // Funnel stage 1: frames the capture path delivered, pre-gate.
       this.capturedSinceStats++;
 
-      // Auto mode resolves against a per-source effective ladder; the source
-      // (captured) dimensions determine which rungs actually shrink the
-      // picture. Read them from the raw frame before preprocessing consumes it.
-      if (this.resolutionSelection === 'auto') {
-        this.updateAutoLadder(frame.displayWidth, frame.displayHeight);
-      }
-
-      const processed = this.preprocessor.process(frame);
-      if (!processed) return; // fps gate drop; frame closed inside
-
-      // Encoder no longer matches what we're sending (ladder change, or the
-      // source itself changed dimensions): dispose and renegotiate from this
-      // frame, exactly like first-frame startup.
-      if (this.encoder && (this.pendingEncoderReset || this.dimsChanged(processed))) {
-        log.info('Encoder reset: ladder or source dimensions changed.');
-        this.encoder.dispose();
-        this.encoder = null;
-        this.encoderDims = null;
-      }
-
-      if (!this.encoder) {
-        if (this.encoderIniting) {
-          processed.close();
-          this.stats.droppedFrames++;
-          return;
-        }
-        this.initEncoder(processed);
-        return;
-      }
-
-      const accepted = this.encoder.encode(processed);
-      if (!accepted) this.stats.droppedFrames++;
-      processed.close();
-
-      // Feed every accept/reject outcome to the fallback controller and act
-      // on its decision. fps-gate drops never reach here — they are not
-      // encoder backpressure — so the ratio stays self-normalizing.
-      this.applyDecision(this.controller.record(accepted, this.now()));
+      if (this.area) this.area.offer(frame);
+      else this.submitFrame(frame);
     });
+  }
+
+  // One captured frame, all of it or the part shared, through the ladder and
+  // into the encoder. Takes the frame. `first` (R102): send it as a keyframe,
+  // whatever the fps gate says. True when the encoder took it.
+  private submitFrame(frame: VideoFrame, area: PixelRect | null = null, first = false): boolean {
+    // Auto mode resolves against a per-source effective ladder; the source
+    // (captured, or the shared part of it) dimensions determine which rungs
+    // actually shrink the picture. Read them from the raw frame before
+    // preprocessing consumes it.
+    if (this.resolutionSelection === 'auto') {
+      this.updateAutoLadder(area?.width ?? frame.displayWidth, area?.height ?? frame.displayHeight);
+    }
+
+    const processed = this.preprocessor.process(frame, { area, force: first });
+    if (!processed) return false; // fps gate drop; frame closed inside
+
+    // Encoder no longer matches what we're sending (ladder change, or the
+    // source itself changed dimensions): dispose and renegotiate from this
+    // frame, exactly like first-frame startup.
+    if (this.encoder && (this.pendingEncoderReset || this.dimsChanged(processed))) {
+      log.info('Encoder reset: ladder or source dimensions changed.');
+      this.encoder.dispose();
+      this.encoder = null;
+      this.encoderDims = null;
+    }
+
+    if (!this.encoder) {
+      if (this.encoderIniting) {
+        processed.close();
+        this.stats.droppedFrames++;
+        return false;
+      }
+      this.initEncoder(processed);
+      return true;
+    }
+
+    if (first) this.encoder.forceNextKeyframe();
+    const accepted = this.encoder.encode(processed);
+    if (!accepted) this.stats.droppedFrames++;
+    processed.close();
+
+    // Feed every accept/reject outcome to the fallback controller and act
+    // on its decision. fps-gate drops never reach here — they are not
+    // encoder backpressure — so the ratio stays self-normalizing.
+    this.applyDecision(this.controller.record(accepted, this.now()));
+    return accepted;
   }
 
   // Starts the audio lane when audio was requested and the environment can
@@ -1290,6 +1348,7 @@ export class BroadcastPipeline {
     );
     const width = roundDownToEven(firstFrame.displayWidth);
     const height = roundDownToEven(firstFrame.displayHeight);
+    const areaEpoch = this.area?.epoch;
     const fpsRung = this.effectiveFpsRung();
     const framerate = fpsRung === 'native' ? (this.nativeFps ?? this.config.framerate) : fpsRung;
 
@@ -1342,6 +1401,12 @@ export class BroadcastPipeline {
         this.stats.codec = chosen.codec;
         this.stats.acceleration = chosen.acceleration;
         this.cb.onEncoderConfigured(chosen);
+        if (this.area && this.area.epoch !== areaEpoch) {
+          // The stream was held while this encoder was set up (docs/105 D5):
+          // its frame is from before, and must not go out.
+          firstFrame.close();
+          return;
+        }
         const accepted = enc.encode(firstFrame);
         if (!accepted) this.stats.droppedFrames++;
         firstFrame.close();
@@ -1415,6 +1480,7 @@ export class BroadcastPipeline {
       this.stats.uplinkMode = mode;
       // Started now, or waiting its turn — see keyframe-sender.ts.
       this.keyframes.produce(this.gop, msg, { carrier: this.gopCarrier });
+      this.area?.keyframeEncoded(chunk.timestamp, this.gop);
       return;
     }
 
@@ -1633,6 +1699,7 @@ export class BroadcastPipeline {
     // works within ~RTT instead of up to one GOP. frameIDs continue — the
     // viewer sees an ordinary forward gap and recovers at this keyframe.
     this.encoder?.forceNextKeyframe();
+    this.area?.sessionResumed();
     this.cb.onResumed?.();
   }
 
@@ -1758,6 +1825,7 @@ export class BroadcastPipeline {
     this.timeSync?.stop();
     this.timeSync = null;
 
+    this.area?.close();
     this.audioLane?.stop();
     this.audioLane = null;
     this.keyframes.detach(false);

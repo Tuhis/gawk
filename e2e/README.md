@@ -278,6 +278,32 @@ HTTP status, so 403 and 404 are indistinguishable in the browser.
 Artifacts: `rooms-gated-card.png`, `rooms-gated-wrong-secret.png`,
 `rooms-gated-attached.png`, `console-broadcaster-gated.log`.
 
+## Part of a screen (R102)
+
+```sh
+cd e2e && node run.mjs --part-of-screen
+```
+
+R102 (docs/105 PA2): a browser broadcaster shares part of a screen, moves the
+area, cancels an edit, and resizes it while the screen is still.
+`getDisplayMedia` is replaced by a canvas that is green inside the area and
+red outside, and all red while the editor is open, as if gawk's page were
+inside the area. Every frame handed to the encoder is checked for red, at its
+edge pixels too, and so is what a viewer in a second browser shows.
+
+## Area crop check (R102)
+
+```sh
+cd e2e && node run.mjs --area-crop
+```
+
+Drives `#/debug/area-crop` (`docs/105` PA0), the page that finds out whether a
+machine's encoder honours a crop made without a copy. It must pass this
+Chromium, unlock the switch and time both ways. In a second browser whose
+encoder is made to ignore the crop, it must fail and keep the switch locked.
+Then the `--part-of-screen` pass runs again with the switch on, and checks that
+every picture really was cut without a copy.
+
 ## Screening notice (R40)
 
 ```sh
