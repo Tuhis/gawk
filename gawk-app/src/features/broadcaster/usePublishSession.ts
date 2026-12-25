@@ -89,6 +89,10 @@ export function usePublishSession({
   // The relay-minted resume token, kept next to the broadcast ID (a ref, not
   // state — nothing renders it) so a manual restart can reclaim.
   const resumeTokenRef = useRef<string | null>(null);
+  // The server that named the broadcast. Its ID and resume token mean nothing
+  // to another server, and a party's local relay must not see home's
+  // (docs/76 §8), so only a Start on this server reclaims.
+  const broadcastServerRef = useRef<string | null>(null);
   // The resume token is a ref (nothing renders it); this mirrors "the token
   // has arrived" for the pending-room effect (useBroadcastRoomActions).
   const [resumeReady, setResumeReady] = useState(false);
@@ -173,6 +177,7 @@ export function usePublishSession({
         }
       },
       onBroadcastId: (id: string) => {
+        broadcastServerRef.current = serverUrl;
         setBroadcastId(id);
         setReclaimFailedNote(
           afterFailedReclaim ? 'Reclaim failed (expired/taken); started a new stream.' : null,
@@ -245,6 +250,12 @@ export function usePublishSession({
       useBroadcastSettingsStore.getState();
     let activeId = broadcastId;
     let triedReclaim = false;
+    if (activeId && broadcastServerRef.current !== serverUrl) {
+      setBroadcastId(null);
+      resumeTokenRef.current = null;
+      setResumeReady(false);
+      activeId = null;
+    }
 
     if (activeId) {
       triedReclaim = true;

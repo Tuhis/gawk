@@ -165,11 +165,16 @@ final class RoomPlayerModel {
         }
     }
 
+    /// A room with a shared screen stays on home: the broadcast lives there,
+    /// and attaching it presents its resume token, which a party's local
+    /// relay must never receive (docs/76 §8).
+    static func mayMove(share: SharePhase) -> Bool { share == .idle }
+
     /// R74 (docs/76 item 43.3): a party's local relay answered, so the
     /// room and its streams are watched with the same code there: one
     /// reconnect, once.
     func switchTo(_ pop: LocalRelaySwitcher.Held) {
-        guard localRelay == nil, watcher != nil else { return }
+        guard localRelay == nil, watcher != nil, Self.mayMove(share: share) else { return }
         home = WatchModel.Endpoint(url: relayUrl, insecure: insecure, certHashes: certHashes)
         joinedOnLocalRelay = false
         relayUrl = pop.url

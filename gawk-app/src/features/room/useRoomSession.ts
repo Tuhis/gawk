@@ -28,6 +28,7 @@ import { voicePlaybackSupported } from './voice/voicePlayback';
 import { roomCamerasSupported } from './camera/cameraSupport';
 import { selectCertHashList, useTransportStore } from '../../state/transportStore';
 import { useRoomStore } from '../../state/roomStore';
+import { bytesToHex } from '../../transport/connection';
 import { log } from '../../lib/logger';
 import { DRAINING_NOTE, RECONNECTING_NOTE } from './roomCopy';
 import { leaveUnreachableLocalRelay, noteLocalRelay, willFollowOffers } from '../pop/switch';
@@ -39,6 +40,21 @@ import { leaveUnreachableLocalRelay, noteLocalRelay, willFollowOffers } from '..
 function leaveLocalRelayAfter(kind: string): void {
   if (kind === 'full' || kind === 'forbidden') return;
   if (useTransportStore.getState().resolvedSource === 'pop') leaveUnreachableLocalRelay();
+}
+
+// The target as dialed now. A call's publish secret is the one the store
+// holds for the server being dialed, never the one the target was built with:
+// the server may have changed since, and a PoP has none (docs/76 §8).
+function targetToDial(target: RoomTarget): RoomTarget {
+  if (target.kind !== 'call') return target;
+  const publishSecret = useTransportStore.getState().publishSecret;
+  const { kind, createSecret, ask } = target;
+  return {
+    kind,
+    ...(publishSecret !== '' ? { publishSecret } : {}),
+    ...(createSecret ? { createSecret } : {}),
+    ...(ask ? { ask } : {}),
+  };
 }
 
 export interface RoomCommands {
@@ -177,6 +193,12 @@ export function useRoomSession({
   const targetRef = useRef(target);
   targetRef.current = target;
 
+  // The room a mint or call target became, by that target's key. RoomSession
+  // turns its own mint into a join, but a re-dial (a server change) is a new
+  // session: it must join the room that exists, as its creator, not present
+  // the mint's credentials again and start a second room.
+  const mintedRef = useRef<{ key: string; code: string; grant: RoomSessionGrant | null } | null>(null);
+
   // The grant is the same kind of thing: content identity, and a CHANGE is a
   // deliberate re-dial (a server change already is one). It has to be — the
   // grant rides RoomHello, so a secret supplied inside the room cannot travel
@@ -188,6 +210,7 @@ export function useRoomSession({
     store.reset();
     const t = targetRef.current;
     if (t === null) return;
+    const minted = mintedRef.current?.key === targetKey ? mintedRef.current : null;
     store.setStatus('connecting');
     // Dial a macrotask later: StrictMode's development mount → cleanup →
     // mount would otherwise reach the relay twice, and a room mint that
@@ -198,10 +221,10 @@ export function useRoomSession({
         {
           serverUrl,
           certHashHex,
-          target: t,
+          target: minted ? { kind: 'join', code: minted.code } : targetToDial(t),
           nickname: nicknameRef.current,
           clientKind: clientKindRef.current,
-          grant: grantRef.current,
+          grant: minted?.grant ?? grantRef.current,
           // R74 (docs/76 item 43.7): lr=1 while this tab would follow an offer.
           followOffers: willFollowOffers(),
           // R79 (docs/80 §11.1 C2): ask for the voice roster where this
@@ -218,7 +241,22 @@ export function useRoomSession({
         {
           onConnected: () => useRoomStore.getState().noteConnected(),
           onLocalRelay: (ev) => noteLocalRelay(ev, 'room'),
-          onState: (state) => useRoomStore.getState().replaceState(state),
+          onState: (state) => {
+            if (t.kind !== 'join') {
+              // The token arrives only in the mint's own snapshot; a later
+              // one keeps what that one gave.
+              const known = mintedRef.current?.key === targetKey ? mintedRef.current.grant : null;
+              mintedRef.current = {
+                key: targetKey,
+                code: state.code,
+                grant:
+                  state.creatorToken.length > 0
+                    ? { kind: 'creator', tokenHex: bytesToHex(state.creatorToken) }
+                    : known,
+              };
+            }
+            useRoomStore.getState().replaceState(state);
+          },
           onEvent: (ev) => {
             if (ev.kind === ROOM_EVENT_COMMAND_REJECTED && ev.command === ROOM_COMMAND_VOICE_JOIN) {
               voiceEventsRef.current?.onRejected(ev.reason, ev.message);
