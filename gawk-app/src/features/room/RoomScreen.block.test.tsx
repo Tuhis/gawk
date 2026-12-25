@@ -334,7 +334,7 @@ afterEach(() => {
 import { serverKey, useBlockStore } from '../report/blockStore';
 import { useTransportStore } from '../../state/transportStore';
 import { VoiceController } from './voice/voiceController';
-import { RELAY_NOTICE_REPORTS, RELAY_NOTICE_SCREENING, REPORT_CATEGORY_HARASSMENT, REPORT_TARGET_PERSON, REPORT_TARGET_VOICE_USER } from '../../transport/wire';
+import { ROOM_EVENT_STREAM_OWNERS, RELAY_NOTICE_REPORTS, RELAY_NOTICE_SCREENING, REPORT_CATEGORY_HARASSMENT, REPORT_TARGET_PERSON, REPORT_TARGET_VOICE_USER } from '../../transport/wire';
 
 const openPeople = () => fireEvent.click(screen.getByRole('button', { name: /^People and chat/ }));
 const panel = () => within(screen.getByTestId('room-panel'));
@@ -470,6 +470,36 @@ describe('Block hides everything of theirs (D18)', () => {
     expect(items).toEqual(expect.arrayContaining(['Report…', 'Block…']));
     fireEvent.click(within(screen.getByTestId('face-menu')).getByRole('menuitem', { name: 'Block…' }));
     expect(screen.getByRole('heading', { name: 'Block Aino?' })).toBeTruthy();
+  });
+
+  // Review finding on #1114: in a room without cameras the camera roster
+  // never comes, so the owners reach the page through the stream owner
+  // event every room sends.
+  it('in a room without cameras, a blocked person’s stream is unsubscribed', async () => {
+    localStorage.setItem('gawk:nickname', 'Sami');
+    localStorage.setItem('gawk:room-mode', 'grid');
+    render(<RoomScreen code="AB2CD3" />);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    const room = roomSessions[0];
+    act(() => room.cbs.onState(callState({ caps: 0 })));
+    act(() =>
+      room.cbs.onEvent({
+        seq: 3,
+        kind: ROOM_EVENT_STREAM_OWNERS,
+        streamOwners: [
+          { broadcastId: 'AAAAAA', participantId: 2 },
+          { broadcastId: 'BBBBBB', participantId: 3 },
+        ],
+      }),
+    );
+    await flush();
+    expect(liveStreams()).toEqual(['AAAAAA', 'BBBBBB', 'CCCCCC']);
+    openPeople();
+    blockFromPeople('Mika');
+    await flush();
+    expect(liveStreams()).toEqual(['BBBBBB', 'CCCCCC']);
+    const [e] = useBlockStore.getState().entries;
+    expect(e?.broadcastIds).toEqual(['AAAAAA']);
   });
 
   // Participant IDs restart when the room starts on another pod, so an old

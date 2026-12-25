@@ -30,6 +30,7 @@ import {
   ROOM_EVENT_COMPANION_KEY,
   ROOM_EVENT_SHARE_ENDED,
   ROOM_EVENT_REPORT_ACK,
+  ROOM_EVENT_STREAM_OWNERS,
   ROOM_EVENT_VOICE_LISTENING,
   ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
@@ -229,6 +230,7 @@ export function applyRoomEvent(state: RoomState, ev: RoomEvent): RoomState {
     case ROOM_EVENT_COMPANION_KEY:
     case ROOM_EVENT_SHARE_ENDED:
     case ROOM_EVENT_REPORT_ACK:
+    case ROOM_EVENT_STREAM_OWNERS:
       return state;
   }
 }
@@ -360,6 +362,12 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     }
     if (ev.kind === ROOM_EVENT_CAMERA_ROSTER_UPDATED) {
       set({ cameraRoster: ev.cameras, streamOwners: ev.streamOwners });
+      return;
+    }
+    // R100 (docs/103 D18): the same owner list, in every room. What a
+    // person's block hides their streams through.
+    if (ev.kind === ROOM_EVENT_STREAM_OWNERS) {
+      set({ streamOwners: ev.streamOwners });
       return;
     }
     if (ev.kind === ROOM_EVENT_ASK_TO_JOIN) {
