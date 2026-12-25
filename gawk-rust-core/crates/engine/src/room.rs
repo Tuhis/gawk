@@ -233,6 +233,8 @@ pub struct RoomSummary {
     pub voice: Vec<VoiceUser>,
     /// The last CameraRosterUpdated (docs/93 D4): every camera in the room
     /// and who attached each of the room's streams. Kept like the voice.
+    /// The owners also come from R100's StreamOwners event, in every room
+    /// (docs/103 D18).
     pub cameras: Vec<wire::RoomCamera>,
     pub stream_owners: Vec<wire::RoomStreamOwner>,
     /// R91's VoicePrivacy (docs/95 D13): the room's Mumble channel is
@@ -1961,6 +1963,11 @@ fn handle_event(
         }
         wire::ROOM_EVENT_CAMERA_ROSTER_UPDATED => {
             local.summary.cameras = ev.cameras.clone();
+            local.summary.stream_owners = ev.stream_owners.clone();
+        }
+        // R100 (docs/103 D18): the same owner list, from every room, to
+        // every session; what a person's block hides their streams by.
+        wire::ROOM_EVENT_STREAM_OWNERS => {
             local.summary.stream_owners = ev.stream_owners.clone();
         }
         wire::ROOM_EVENT_CAMERA_TICKET => {
@@ -4775,6 +4782,40 @@ mod tests {
             }),
             "the offer is skipped, the identity handed on"
         );
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    /// R100 (docs/103 D18): every room tells every participant who attached
+    /// each stream, so a session without cameras learns it too; a
+    /// RoomState clears the list until the relay sends it again.
+    #[tokio::test]
+    async fn stream_owners_reach_a_session_without_cameras() {
+        let (conn, mut relay) = scripted();
+        let mut h = Harness::start(watch_cfg(false), vec![Ok(conn)]);
+        relay.next().await;
+        relay.send_state(&snapshot(4, vec![]));
+        next_summary(&mut h).await;
+        relay.send_event(&wire::RoomEvent {
+            seq: 4,
+            kind: wire::ROOM_EVENT_STREAM_OWNERS,
+            stream_owners: vec![wire::RoomStreamOwner {
+                broadcast_id: "ABCDEF".into(),
+                participant_id: 7,
+            }],
+            ..wire::RoomEvent::default()
+        });
+        let s = next_summary(&mut h).await;
+        assert_eq!(s.stream_owners.len(), 1);
+        assert_eq!(
+            (
+                s.stream_owners[0].broadcast_id.as_str(),
+                s.stream_owners[0].participant_id
+            ),
+            ("ABCDEF", 7)
+        );
+        relay.send_state(&snapshot(6, vec![]));
+        assert!(next_summary(&mut h).await.stream_owners.is_empty());
         h.stop.send(true).unwrap();
         let _ = h.task.await;
     }
