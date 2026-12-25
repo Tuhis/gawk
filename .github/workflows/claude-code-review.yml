@@ -64,8 +64,9 @@ jobs:
         # Unreleased commit on main, for Claude Code 2.1.358. The latest release,
         # v1.0.298, installs 2.1.345, which caps claude-opus-5-6 at 32,000 output
         # tokens per response instead of 128,000. Return to a release once one ships
-        # Claude Code 2.1.354 or later.
-        uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf
+        # Claude Code 2.1.354 or later: the version after the SHA is the release this
+        # commit follows, so that Renovate opens a PR for the next one (renovate.json5).
+        uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The action refuses runs started by a bot unless it is listed; pushes
