@@ -215,6 +215,8 @@ var BroadcasterFields = map[string]Kind{
 	"staleFramesDropped": KindNumber,
 	"staleAudioDropped":  KindNumber,
 	"uplinkWarning":      KindBool,
+	// R102 (docs/105 D11): the browser shares part of a screen.
+	"areaUsed": KindBool,
 
 	"connection":    KindObject,
 	"timeSyncRttMs": KindNumber,

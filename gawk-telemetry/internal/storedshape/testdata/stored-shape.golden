@@ -261,6 +261,7 @@ sessions.stats.TimeSyncRttMs number
 sessions.stats.ViewerCount number
 sessions.stats.Width number
 sessions.stats.acceleration string
+sessions.stats.areaUsed boolean
 sessions.stats.arrivalJitterMs number
 sessions.stats.audioAnchorReanchors number
 sessions.stats.audioApp string

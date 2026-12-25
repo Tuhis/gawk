@@ -330,6 +330,7 @@ var fieldMeta = map[string]meta{
 	"autoAtFloor":               {SemBool, "", "Whether the ladder has hit its floor and has nowhere left to step down."},
 	"encoderPressure":           {SemBool, "", "Whether the encoder is signalling pressure."},
 	"uplinkWarning":             {SemBool, "", "Whether the browser broadcaster was being told its upload can't keep up (five bad seconds raise it, fifteen good ones clear it)."},
+	"areaUsed":                  {SemBool, "", "Whether the browser broadcaster is sharing part of a screen (R102). Never where: its size shows only as the encoded size."},
 	"captureFpsAvailable":       {SemBool, "", "Whether the capture source reports a frame rate at all."},
 	"keyframeIntervalAvailable": {SemBool, "", "Whether the encoder reports its keyframe interval."},
 	"timeSyncAvailable":         {SemBool, "", "Whether clock sync is available on this path."},

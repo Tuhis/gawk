@@ -231,3 +231,16 @@ func TestPipelineFallbackReasonIsTyped(t *testing.T) {
 		}
 	}
 }
+
+// R102 (docs/105 D11): one boolean says part of a screen was shared.
+func TestAreaUsedIsTyped(t *testing.T) {
+	if _, an := SanitizeStats(map[string]any{"areaUsed": true}, BroadcasterFields); an.Total() != 0 {
+		t.Errorf("areaUsed sanitized with anomalies: %+v", an)
+	}
+	for _, f := range Catalogue() {
+		if f.Name == "areaUsed" && f.Desc != "" && f.Semantic == SemBool {
+			return
+		}
+	}
+	t.Error("areaUsed has no described boolean entry in the catalogue")
+}
