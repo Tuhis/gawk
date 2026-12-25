@@ -1530,6 +1530,13 @@ sign-off):
   `-telemetry-key`; home mints a PoP's telemetry tokens, docs/78 D1). A PoP holds its own keys
   and one credential that is scoped to its reservations and its legs. A
   party machine is not part of the fleet.
+- **No client credential of home's reaches a PoP either**, room grants aside
+  (a join is forwarded home, item 36). The publish secret is read for the
+  server being dialed; a resume token goes only to the server that minted
+  it. A room or call is therefore started on home and only its join moves:
+  the web client holds an offer until the room exists (`holdLocalRelay`),
+  and iOS starts a call without following offers and keeps a room with a
+  shared screen on home.
 - **`/pop/*` routes** require the credential, and are exempt from the per-IP
   limiter and IP bans (item 30). An unauthenticated or wrong-credential
   `/pop/*` request is refused before upgrade and logged at debug level.

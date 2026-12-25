@@ -21,6 +21,10 @@
 //      that stream stay on home, and joining another stream (enterStream) or
 //      ending the broadcast offers the PoP again. Never stored.
 //   7. A client that will follow offers says lr=1 on every CONNECT to home.
+//   8. While a room or call is being started (holdLocalRelay) an offer waits:
+//      the start presents home's credentials (the publish secret, the
+//      broadcast's resume token), which a PoP must never see (§8). Once the
+//      room exists the switch moves only its join.
 
 import { log } from '../../lib/logger';
 import { writeStored } from '../../lib/storage';
@@ -72,6 +76,9 @@ let lastHandle: string | null = null;
 // chose "Use … instead" on while there (item 43.6): one, in memory.
 let currentStream: string | null = null;
 let optedOut: { handle: string; stream: string | null } | null = null;
+// Rooms being started (holdLocalRelay), and the last offer that waited.
+let holds = 0;
+let heldOffer: { offer: LocalRelayOfferMessage; role: SessionRole; at: number } | null = null;
 
 export function setSwitchDepsForTest(d: Partial<SwitchDeps>): void {
   deps = { ...defaultDeps, ...d };
@@ -83,6 +90,8 @@ export function resetSwitchForTest(): void {
   lastHandle = null;
   currentStream = null;
   optedOut = null;
+  holds = 0;
+  heldOffer = null;
   usePopStore.setState({ ...INITIAL_POP_STATE });
 }
 
@@ -149,6 +158,23 @@ export function enterStream(key: string): void {
 
 // ---- The switch ----------------------------------------------------------------
 
+// Keeps this tab on its server until the returned release is called: what is
+// being started there presents that server's credentials. An offer meanwhile
+// is acted on at the release, if it is still valid.
+export function holdLocalRelay(): () => void {
+  holds++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    holds = Math.max(0, holds - 1);
+    if (holds > 0 || heldOffer === null) return;
+    const { offer, role, at } = heldOffer;
+    heldOffer = null;
+    void considerOffer(offer, role, at);
+  };
+}
+
 // Every session reader hands its 0x18 / 0x19 here.
 export function noteLocalRelay(ev: LocalRelayEvent, role: SessionRole): void {
   if (ev.kind === 'info') {
@@ -211,6 +237,10 @@ export async function considerOffer(offer: LocalRelayOfferMessage, role: Session
     usePopStore.setState({ phase: 'deferred', offer, offerAt: at, note: nextBroadcastNote(name) });
     return;
   }
+  if (holds > 0) {
+    heldOffer = { offer, role, at };
+    return;
+  }
 
   usePopStore.setState({ phase: 'probing', offer, offerAt: at, note: null, declined: null });
   let permission: LocalNetworkPermission = 'unknown';
@@ -259,6 +289,12 @@ export async function considerOffer(offer: LocalRelayOfferMessage, role: Session
     // Went live while the probe ran (the prompt can stay open for a
     // minute): the broadcast stays where it started, the next one moves.
     usePopStore.setState({ phase: 'deferred', note: nextBroadcastNote(name) });
+    return;
+  }
+  if (holds > 0) {
+    // A room began to start while the probe ran: as above.
+    heldOffer = { offer, role, at };
+    usePopStore.setState({ phase: 'idle' });
     return;
   }
   log.info(`local relay ${name}: switching to ${winner.url}`);

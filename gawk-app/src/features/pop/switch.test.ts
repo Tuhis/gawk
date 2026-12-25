@@ -13,6 +13,7 @@ import { usePopStore } from './popStore';
 import {
   LEGACY_OPT_OUT_KEY,
   enterStream,
+  holdLocalRelay,
   POP_PROMPT_PROBE_TIMEOUT_MS,
   considerOffer,
   noteLocalRelay,
@@ -316,6 +317,27 @@ describe('the broadcaster', () => {
     expect(useTransportStore.getState().resolvedSource).not.toBe('pop');
     expect(usePopStore.getState().phase).toBe('deferred');
     expect(usePopStore.getState().note).toBe('Assembly 2026 has a local relay. Your next broadcast will use it.');
+  });
+
+  it('a room beginning to start while the probe runs holds the switch until every hold is released', async () => {
+    const h = harness('granted');
+    noteLocalRelay({ kind: 'offer', offer: offer() }, 'viewer');
+    await flush();
+    const first = holdLocalRelay();
+    const second = holdLocalRelay();
+    h.probes[0].settle(OK);
+    await flush();
+    expect(useTransportStore.getState().resolvedSource).not.toBe('pop');
+    first();
+    first(); // releasing twice counts once
+    await flush();
+    expect(h.probes).toHaveLength(2);
+    second();
+    await flush();
+    expect(h.probes).toHaveLength(4);
+    h.probes[2].settle(OK);
+    await flush();
+    expect(useTransportStore.getState().resolvedSource).toBe('pop');
   });
 
   it('a viewer offer is followed even while this tab is not broadcasting', async () => {
