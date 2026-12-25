@@ -26,6 +26,11 @@ const (
 	goldenRoomReportVoiceHex = "0116" + "a0" + "0009" + "04" + "03" + "0000002a" + "03" + "426f62" + "0004" + "7370616d"
 	// RoomEventReportAck: seq 12 (out of sequence), reportID 7.
 	goldenRoomReportAckHex = "0115" + "0000000c" + "a0" + "0007"
+	// RoomEventStreamOwners: seq 12 (out of sequence), ABCDEF attached by
+	// participant 5 and GHJKMN by 9.
+	goldenRoomStreamOwnersHex = "0115" + "0000000c" + "a1" + "02" + "06414243444546" + "0005" + "0647484a4b4d4e" + "0009"
+	// With no owners.
+	goldenRoomStreamOwnersEmptyHex = "0115" + "0000000c" + "a1" + "00"
 
 	goldenTermsURL    = "https://gawk.ioio.fi/#/terms"
 	goldenTermsURLHex = "1c" + "68747470733a2f2f6761776b2e696f696f2e66692f232f7465726d73"
@@ -157,6 +162,51 @@ func TestGoldenRoomReport(t *testing.T) {
 	back, err := ParseRoomEvent(ev)
 	if err != nil || back.Kind != RoomEventReportAck || back.ReportID != 7 || back.Seq != 12 {
 		t.Fatalf("ack parse = %+v, %v", back, err)
+	}
+}
+
+// The stream owners every room sends (docs/103 D18): a person's block
+// reaches their streams in a room without cameras too.
+func TestGoldenRoomStreamOwners(t *testing.T) {
+	if RoomEventStreamOwners != 0xA1 {
+		t.Fatal("RoomEventStreamOwners moved")
+	}
+	for name, c := range map[string]struct {
+		hex    string
+		owners []RoomStreamOwner
+	}{
+		"two":  {goldenRoomStreamOwnersHex, []RoomStreamOwner{{BroadcastID: "ABCDEF", ParticipantID: 5}, {BroadcastID: "GHJKMN", ParticipantID: 9}}},
+		"none": {goldenRoomStreamOwnersEmptyHex, nil},
+	} {
+		ev := RoomEvent{Seq: 12, Kind: RoomEventStreamOwners, StreamOwners: c.owners}
+		got, err := AppendRoomEvent(nil, ev)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if h := hex.EncodeToString(got); h != c.hex {
+			t.Fatalf("%s = %s, want %s", name, h, c.hex)
+		}
+		back, err := ParseRoomEvent(got)
+		if err != nil || !reflect.DeepEqual(back, ev) {
+			t.Fatalf("%s: parse = %+v, %v", name, back, err)
+		}
+	}
+	two := mustHex(t, goldenRoomStreamOwnersHex)
+	for name, msg := range map[string][]byte{
+		"trailing":  append(append([]byte(nil), two...), 0),
+		"truncated": two[:len(two)-1],
+		"bad id":    func() []byte { b := append([]byte(nil), two...); b[9] = '!'; return b }(),
+	} {
+		if _, err := ParseRoomEvent(msg); err == nil || errors.Is(err, ErrUnknownRoomKind) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	many := make([]RoomStreamOwner, MaxRoomStreamOwners+1)
+	for i := range many {
+		many[i] = RoomStreamOwner{BroadcastID: "ABCDEF", ParticipantID: 1}
+	}
+	if _, err := AppendRoomEvent(nil, RoomEvent{Kind: RoomEventStreamOwners, StreamOwners: many}); err == nil {
+		t.Error("appended 256 owners")
 	}
 }
 

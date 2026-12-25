@@ -19,6 +19,7 @@ import {
   REPORT_TARGET_VOICE_USER,
   ROOM_COMMAND_REPORT,
   ROOM_EVENT_REPORT_ACK,
+  ROOM_EVENT_STREAM_OWNERS,
   RoomUnknownKindError,
   TYPE_REPORT,
   TYPE_REPORT_ACK,
@@ -26,6 +27,7 @@ import {
   TYPE_ROOM_PEEK,
   validTermsUrl,
   type RoomCommand,
+  type RoomEvent,
 } from './wire';
 
 // R100 golden vectors (docs/103 D2, D4), byte-identical to
@@ -38,6 +40,9 @@ const GOLDEN_ROOM_REPORT_PERSON_HEX = '0116' + 'a0' + '0008' + '03' + '02' + '00
 const GOLDEN_ROOM_REPORT_VOICE_HEX =
   '0116' + 'a0' + '0009' + '04' + '03' + '0000002a' + '03' + '426f62' + '0004' + '7370616d';
 const GOLDEN_ROOM_REPORT_ACK_HEX = '0115' + '0000000c' + 'a0' + '0007';
+const GOLDEN_ROOM_STREAM_OWNERS_HEX =
+  '0115' + '0000000c' + 'a1' + '02' + '06414243444546' + '0005' + '0647484a4b4d4e' + '0009';
+const GOLDEN_ROOM_STREAM_OWNERS_EMPTY_HEX = '0115' + '0000000c' + 'a1' + '00';
 const GOLDEN_TERMS_URL = 'https://gawk.ioio.fi/#/terms';
 const GOLDEN_TERMS_URL_HEX = '1c' + '68747470733a2f2f6761776b2e696f696f2e66692f232f7465726d73';
 const GOLDEN_RELAY_IDENTITY_REPORTS_HEX = GOLDEN_RELAY_IDENTITY_HEX + '02';
@@ -137,6 +142,40 @@ describe('R100 report wire (docs/103 D4)', () => {
       let err: unknown;
       try {
         parseRoomCommand(bad);
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeDefined();
+      expect(err).not.toBeInstanceOf(RoomUnknownKindError);
+    }
+  });
+});
+
+// The stream owners every room sends (docs/103 D18), byte-identical to Go's
+// TestGoldenRoomStreamOwners.
+describe('RoomEventStreamOwners', () => {
+  it('pins both shapes and refuses a malformed one as malformed', () => {
+    expect(ROOM_EVENT_STREAM_OWNERS).toBe(0xa1);
+    const two = {
+      seq: 12,
+      kind: ROOM_EVENT_STREAM_OWNERS,
+      streamOwners: [
+        { broadcastId: 'ABCDEF', participantId: 5 },
+        { broadcastId: 'GHJKMN', participantId: 9 },
+      ],
+    } as const;
+    expect(toHex(encodeRoomEvent({ ...two, streamOwners: [...two.streamOwners] }))).toBe(GOLDEN_ROOM_STREAM_OWNERS_HEX);
+    expect(parseRoomEvent(fromHex(GOLDEN_ROOM_STREAM_OWNERS_HEX))).toEqual(two);
+    const none: RoomEvent = { seq: 12, kind: ROOM_EVENT_STREAM_OWNERS, streamOwners: [] };
+    expect(toHex(encodeRoomEvent(none))).toBe(GOLDEN_ROOM_STREAM_OWNERS_EMPTY_HEX);
+    expect(parseRoomEvent(fromHex(GOLDEN_ROOM_STREAM_OWNERS_EMPTY_HEX))).toEqual(none);
+    const b = fromHex(GOLDEN_ROOM_STREAM_OWNERS_HEX);
+    const badId = b.slice();
+    badId[9] = 0x21;
+    for (const bad of [b.subarray(0, b.length - 1), badId, new Uint8Array([...b, 0])]) {
+      let err: unknown;
+      try {
+        parseRoomEvent(bad);
       } catch (e) {
         err = e;
       }

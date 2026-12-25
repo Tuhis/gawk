@@ -61,6 +61,17 @@ const RoomCommandReport = 0xA0
 // reporter only.
 const RoomEventReportAck = 0xA0
 
+// RoomEventStreamOwners is who attached each of the room's streams (docs/103
+// D18): what a person's block needs to reach their streams. The camera
+// roster carries the same list, but only in rooms with cameras and only to
+// participants that asked for them; this goes to every participant of
+// every room, after every RoomState and whenever the list changes. A
+// snapshot, replace never merge; out of sequence, like the report ack.
+// Older clients skip it as an unknown kind. Allocated 2026-12-25 (R100).
+//
+//	uint8 count, then count RoomStreamOwner records (room.go's layout)
+const RoomEventStreamOwners = 0xA1
+
 // Report categories (docs/103 §5.3). A new category is a wire change.
 const (
 	ReportCategorySexual     = 1

@@ -399,6 +399,11 @@ pub const ROOM_EVENT_SHARE_ENDED: u8 = 0x92;
 /// 0xA0–0xAF is moderation (R100, docs/103 D4): the answer to a
 /// [`ROOM_COMMAND_REPORT`], out of sequence, to the reporter only.
 pub const ROOM_EVENT_REPORT_ACK: u8 = 0xA0;
+/// Who attached each of the room's streams (R100, docs/103 D18), to every
+/// participant of every room: after a RoomState (when not empty) and on
+/// every change. A snapshot, replace never merge; out of sequence. The
+/// camera roster carries the same list in rooms with cameras.
+pub const ROOM_EVENT_STREAM_OWNERS: u8 = 0xA1;
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
 pub const ROOM_COMMAND_ATTACH: u8 = 0x01;
@@ -1384,6 +1389,17 @@ pub fn append_room_event(dst: &mut Vec<u8>, e: &RoomEvent<'_>) -> Result<(), Wir
             dst.extend_from_slice(&e.report_id.to_be_bytes());
             Ok(())
         }
+        ROOM_EVENT_STREAM_OWNERS => {
+            if e.stream_owners.len() > MAX_ROOM_STREAM_OWNERS {
+                return Err(WireError::BadRoomEvent);
+            }
+            dst.push(e.stream_owners.len() as u8);
+            for o in &e.stream_owners {
+                append_broadcast_id(dst, &o.broadcast_id, WireError::BadRoomEvent)?;
+                dst.extend_from_slice(&o.participant_id.to_be_bytes());
+            }
+            Ok(())
+        }
         kind => Err(WireError::UnknownRoomKind { seq: e.seq, kind }),
     };
     // Every kind is bounded by one record (R79 added the check on the Go
@@ -1734,6 +1750,13 @@ pub fn parse_room_event(msg: &[u8]) -> Result<RoomEvent<'_>, WireError> {
         }
         ROOM_EVENT_REPORT_ACK => {
             e.report_id = r.u16()?;
+        }
+        ROOM_EVENT_STREAM_OWNERS => {
+            let m = r.u8()? as usize;
+            e.stream_owners = Vec::with_capacity(m);
+            for _ in 0..m {
+                e.stream_owners.push(r.stream_owner()?);
+            }
         }
         kind => return Err(WireError::UnknownRoomKind { seq, kind }),
     }

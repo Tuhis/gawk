@@ -1730,6 +1730,11 @@ export const ROOM_EVENT_SHARE_ENDED = 0x92;
 // 0xA0–0xAF is moderation (R100, docs/103 D4). ReportAck answers a Report,
 // out of sequence, to the reporter only.
 export const ROOM_EVENT_REPORT_ACK = 0xa0;
+// StreamOwners (R100, docs/103 D18): who attached each of the room's
+// streams, to every participant of every room, after a RoomState (when not
+// empty) and on every change. A snapshot, replace never merge; out of
+// sequence. The camera roster carries the same list in rooms with cameras.
+export const ROOM_EVENT_STREAM_OWNERS = 0xa1;
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
 export const ROOM_COMMAND_ATTACH = 0x01;
@@ -2067,7 +2072,8 @@ export type RoomEvent =
       companionKey: Uint8Array; // exactly COMPANION_KEY_SIZE bytes; a view on parse
     }
   | { seq: number; kind: typeof ROOM_EVENT_SHARE_ENDED; reason: number } // ROOM_SHARE_ENDED_*
-  | { seq: number; kind: typeof ROOM_EVENT_REPORT_ACK; reportId: number };
+  | { seq: number; kind: typeof ROOM_EVENT_REPORT_ACK; reportId: number }
+  | { seq: number; kind: typeof ROOM_EVENT_STREAM_OWNERS; streamOwners: RoomStreamOwner[] };
 
 // One person waiting to be let in (KnockQueue, docs/100 §5.4).
 export interface RoomKnockEntry {
@@ -2761,6 +2767,16 @@ export function encodeRoomEvent(e: RoomEvent): Uint8Array<ArrayBuffer> {
     case ROOM_EVENT_REPORT_ACK:
       w.u16(e.reportId);
       break;
+    case ROOM_EVENT_STREAM_OWNERS:
+      if (e.streamOwners.length > MAX_ROOM_STREAM_OWNERS) {
+        w.fail(`${e.streamOwners.length} stream owners, max ${MAX_ROOM_STREAM_OWNERS}`);
+      }
+      w.u8(e.streamOwners.length);
+      for (const o of e.streamOwners) {
+        w.broadcastId(o.broadcastId);
+        w.u16(o.participantId);
+      }
+      break;
     default:
       throw new RoomUnknownKindError('event', kind, seq);
   }
@@ -2994,6 +3010,16 @@ export function parseRoomEvent(msg: Uint8Array): RoomEvent {
     case ROOM_EVENT_REPORT_ACK:
       e = { seq, kind, reportId: r.u16() };
       break;
+    case ROOM_EVENT_STREAM_OWNERS: {
+      const streamOwners: RoomStreamOwner[] = [];
+      const m = r.u8();
+      for (let i = 0; i < m; i++) {
+        const broadcastId = r.broadcastId();
+        streamOwners.push({ broadcastId, participantId: r.u16() });
+      }
+      e = { seq, kind, streamOwners };
+      break;
+    }
     default:
       throw new RoomUnknownKindError('event', kind, seq);
   }

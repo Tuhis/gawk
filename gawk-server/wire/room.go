@@ -362,7 +362,7 @@ const (
 // allocates 0x60 to 0x62), 0x70–0x7F is telemetry (R93 allocates 0x70),
 // 0x80–0x8F is admission (R97 allocates 0x80 to 0x84), 0x90–0x9F is the
 // desktop share (R97 allocates 0x90 to 0x92) and 0xA0–0xAF is moderation
-// (R100 allocates 0xA0, report.go); a parser returns
+// (R100 allocates 0xA0 to 0xA1, report.go); a parser returns
 // ErrUnknownRoomKind for any kind it does not know.
 const (
 	RoomEventParticipantJoined  = 0x01
@@ -734,7 +734,8 @@ type RoomEvent struct {
 	// the input record on parse.
 	CameraNonce  []byte
 	CameraTicket []byte
-	// Cameras and StreamOwners are a CameraRosterUpdated event's two lists.
+	// Cameras and StreamOwners are a CameraRosterUpdated event's two lists;
+	// StreamOwners alone is a StreamOwners event's (R100).
 	Cameras      []RoomCamera
 	StreamOwners []RoomStreamOwner
 	// CameraViewTicket and CameraViewTTLMillis are a CameraViewTicket
@@ -1465,6 +1466,17 @@ func AppendRoomEvent(dst []byte, e RoomEvent) ([]byte, error) {
 		dst = append(dst, e.Reason)
 	case RoomEventReportAck:
 		dst = binary.BigEndian.AppendUint16(dst, e.ReportID)
+	case RoomEventStreamOwners:
+		if len(e.StreamOwners) > MaxRoomStreamOwners {
+			return nil, fmt.Errorf("%w: %d stream owners, max %d", ErrBadRoomEvent, len(e.StreamOwners), MaxRoomStreamOwners)
+		}
+		dst = append(dst, uint8(len(e.StreamOwners)))
+		for _, o := range e.StreamOwners {
+			if dst, err = appendBroadcastID(dst, o.BroadcastID, ErrBadRoomEvent); err != nil {
+				return nil, err
+			}
+			dst = binary.BigEndian.AppendUint16(dst, o.ParticipantID)
+		}
 	default:
 		return nil, fmt.Errorf("%w: event 0x%02x", ErrUnknownRoomKind, e.Kind)
 	}
@@ -1670,6 +1682,14 @@ func ParseRoomEvent(msg []byte) (RoomEvent, error) {
 		}
 	case RoomEventReportAck:
 		e.ReportID = r.u16(ErrBadRoomEvent)
+	case RoomEventStreamOwners:
+		n := int(r.u8(ErrBadRoomEvent))
+		for i := 0; i < n && r.err == nil; i++ {
+			var o RoomStreamOwner
+			o.BroadcastID = r.broadcastID(ErrBadRoomEvent)
+			o.ParticipantID = r.u16(ErrBadRoomEvent)
+			e.StreamOwners = append(e.StreamOwners, o)
+		}
 	default:
 		return e, fmt.Errorf("%w: event 0x%02x", ErrUnknownRoomKind, e.Kind)
 	}

@@ -4627,6 +4627,17 @@ const GOLDEN_ROOM_REPORT_STREAM: &str = "0116a000070101064142434445460000";
 const GOLDEN_ROOM_REPORT_PERSON: &str = "0116a0000803020005000472756465";
 const GOLDEN_ROOM_REPORT_VOICE: &str = "0116a0000904030000002a03426f6200047370616d";
 const GOLDEN_ROOM_REPORT_ACK: &str = "01150000000ca00007";
+/// RoomEventStreamOwners (R100, docs/103 D18): seq 12, ABCDEF attached by
+/// participant 5 and GHJKMN by 9; and with no owners.
+const GOLDEN_ROOM_STREAM_OWNERS: &str = concat!(
+    "01150000000ca1",
+    "02",
+    "06414243444546",
+    "0005",
+    "0647484a4b4d4e",
+    "0009"
+);
+const GOLDEN_ROOM_STREAM_OWNERS_EMPTY: &str = "01150000000ca100";
 const GOLDEN_TERMS_URL: &str = "https://gawk.ioio.fi/#/terms";
 const GOLDEN_TERMS_URL_FIELD: &str = "1c68747470733a2f2f6761776b2e696f696f2e66692f232f7465726d73";
 
@@ -4801,6 +4812,42 @@ fn golden_room_report() {
     assert_eq!(to_hex(&ack), GOLDEN_ROOM_REPORT_ACK);
     let e = parse_room_event(&ack).unwrap();
     assert_eq!((e.seq, e.kind, e.report_id), (12, ROOM_EVENT_REPORT_ACK, 7));
+}
+
+#[test]
+fn golden_room_stream_owners() {
+    assert_eq!(ROOM_EVENT_STREAM_OWNERS, 0xA1);
+    let owner = |id: &str, pid| RoomStreamOwner {
+        broadcast_id: id.into(),
+        participant_id: pid,
+    };
+    for (hex, owners) in [
+        (
+            GOLDEN_ROOM_STREAM_OWNERS,
+            vec![owner("ABCDEF", 5), owner("GHJKMN", 9)],
+        ),
+        (GOLDEN_ROOM_STREAM_OWNERS_EMPTY, vec![]),
+    ] {
+        let ev = RoomEvent {
+            seq: 12,
+            kind: ROOM_EVENT_STREAM_OWNERS,
+            stream_owners: owners,
+            ..RoomEvent::default()
+        };
+        let mut got = Vec::new();
+        append_room_event(&mut got, &ev).unwrap();
+        assert_eq!(to_hex(&got), hex);
+        assert_eq!(parse_room_event(&got).unwrap(), ev);
+    }
+    let two = from_hex(GOLDEN_ROOM_STREAM_OWNERS);
+    let mut bad_id = two.clone();
+    bad_id[9] = b'!';
+    let mut trailing = two.clone();
+    trailing.push(0);
+    for bad in [&two[..two.len() - 1], &bad_id[..], &trailing[..]] {
+        let err = parse_room_event(bad).unwrap_err();
+        assert!(!matches!(err, WireError::UnknownRoomKind { .. }), "{err:?}");
+    }
 }
 
 #[test]
