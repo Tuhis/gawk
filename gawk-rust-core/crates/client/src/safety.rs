@@ -6,7 +6,8 @@
 //!   names (its own data directory), with the community rules' acceptance.
 //! - **Matching** ([`SafetyStore::room_blocks`]) is D18 from the room's
 //!   roster, so iOS and Android hide the same streams, cameras, voices and
-//!   nicknames. A block covers only the IDs seen (OD15): a resumed
+//!   nicknames. A person matches by participant ID and nickname together
+//!   (IDs are reused). A block covers only the IDs seen (OD15): a resumed
 //!   broadcast keeps its ID and stays blocked; a new broadcast or a rejoin
 //!   under a new participant ID is not.
 //! - The **community rules** (D20) are bundled text with a version; the
@@ -112,7 +113,8 @@ pub enum BlockKind {
 /// One block (D17). `server` is the relay's normalized origin
 /// ([`server_key`]); `room_code` and `participant_id` name a person in a
 /// room (empty and 0 otherwise); `voice_sessions` are their voice roster
-/// sessions (a native Mumble user is matched by these alone).
+/// sessions (a native Mumble user is matched by these and the name). A
+/// person matches by ID and `nickname` together, never the ID alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockEntry {
@@ -367,18 +369,9 @@ impl SafetyStore {
         room: RoomView,
         participant_id: u16,
     ) -> BlockEntry {
-        let nickname = room
-            .people
-            .iter()
-            .find(|p| p.id == participant_id)
-            .map(|p| p.nickname.clone())
-            .or_else(|| {
-                room.voice
-                    .iter()
-                    .find(|v| v.participant_id == participant_id)
-                    .map(|v| v.name.clone())
-            })
-            .unwrap_or_default();
+        let nickname = nickname_in(&room, participant_id)
+            .unwrap_or_default()
+            .to_owned();
         let mut broadcast_ids: Vec<String> = room
             .stream_owners
             .iter()
@@ -485,6 +478,24 @@ impl SafetyStore {
     }
 }
 
+/// The nickname `pid` shows in `room` now: the roster's, or their voice
+/// name. What a person block records and, with the ID, matches: participant
+/// IDs restart at 1 whenever a room starts on a pod (a relay restart, a
+/// failover, a recreated static room), so an ID alone later names a
+/// stranger.
+fn nickname_in(room: &RoomView, pid: u16) -> Option<&str> {
+    room.people
+        .iter()
+        .find(|p| p.id == pid)
+        .map(|p| p.nickname.as_str())
+        .or_else(|| {
+            room.voice
+                .iter()
+                .find(|v| v.participant_id == pid)
+                .map(|v| v.name.as_str())
+        })
+}
+
 /// The room a match is made in.
 struct RoomCtx<'a> {
     server: &'a str,
@@ -518,13 +529,16 @@ impl<'a> RoomCtx<'a> {
     }
 
     /// Whether person block `b` covers participant `pid` here: the same
-    /// participant in the same room, or someone who owns a broadcast the
-    /// block saw (a broadcaster who resumed keeps their ID, OD15).
+    /// participant in the same room under the nickname blocked
+    /// ([`nickname_in`]), or someone who owns a broadcast the block saw (a
+    /// broadcaster who resumed keeps their ID, OD15).
     fn blocks_person(&self, b: &BlockEntry, pid: u16) -> bool {
         if b.server != self.server || b.kind != BlockKind::Person || pid == 0 {
             return false;
         }
-        (b.participant_id == pid && b.room_code == self.code)
+        (b.participant_id == pid
+            && b.room_code == self.code
+            && nickname_in(self.room, pid) == Some(b.nickname.as_str()))
             || self.owned_ids(pid).any(|id| b.broadcast_ids.contains(&id))
     }
 }
@@ -581,9 +595,13 @@ fn room_blocks(blocks: &[BlockEntry], server: &str, room: &RoomView) -> RoomBloc
             (v.participant_id != 0 && people.contains(&v.participant_id))
                 || (v.native
                     && here.iter().any(|b| {
+                        // A native user: their session and name (murmur
+                        // reuses sessions after a restart).
                         b.kind == BlockKind::Person
+                            && b.participant_id == 0
                             && b.room_code == ctx.code
                             && b.voice_sessions.contains(&v.session)
+                            && b.nickname == v.name
                     }))
         })
         .map(|v| v.session)
@@ -766,6 +784,28 @@ mod tests {
         let b = store.room_blocks(RELAY.into(), room(7, "K7XQ2M"));
         assert_eq!(b.voice_sessions, [43]);
         assert!(b.people.is_empty());
+    }
+
+    // Participant IDs restart at 1 whenever the room starts on a pod (a
+    // relay restart, a failover, a recreated static room) and Mumble
+    // sessions when murmur restarts, so an ID alone later names a stranger.
+    // A person block needs the ID and the nickname it was made with; a
+    // broadcast ID still matches alone.
+    #[test]
+    fn a_stranger_who_later_holds_the_id_is_not_blocked() {
+        let store = SafetyStore::in_memory();
+        store.block_person(RELAY.into(), room(7, "K7XQ2M"), 7);
+        store.block_voice_user(RELAY.into(), "qx7p2k".into(), 43, "Pekka".into());
+        let mut later = room(7, "NEW123");
+        later.people[0].nickname = "Aino".into();
+        later.voice[0] = voice(50, 7, "Aino");
+        later.voice[2] = voice(43, 0, "Someone");
+        later.cameras[0].broadcast_id = "CAM999".into();
+        assert_eq!(
+            store.room_blocks(RELAY.into(), later.clone()),
+            RoomBlocks::default()
+        );
+        assert!(store.block_for_person(RELAY.into(), later, 7).is_none());
     }
 
     // D17, OD24: blocks and the rules' acceptance survive a restart, and
