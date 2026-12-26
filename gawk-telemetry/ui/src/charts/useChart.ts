@@ -12,9 +12,9 @@ import { echarts, type EChartsOption, type EChartsType } from './echarts.ts';
 //
 //   * **One instance per mounted element, disposed on unmount.** Nothing else
 //     may create one.
-//   * **Options are SET, never merged blindly.** `notMerge` is true by
-//     default: a chart whose series list shrank must lose the old series, and
-//     ECharts' default merge keeps them forever.
+//   * **Options are SET, never merged** (`notMerge`): a chart whose series
+//     list shrank must lose the old series, and ECharts' default merge keeps
+//     them forever.
 //   * **`connect` groups are joined on mount and left on unmount**, so a lane
 //     that disappears cannot keep governing the crosshair of the ones that
 //     remain.
@@ -26,8 +26,6 @@ export interface ChartOptions {
    * charts that happen to be stacked.
    */
   group?: string;
-  /** Passed to setOption. Defaults to true; see the note above. */
-  notMerge?: boolean;
   onInit?: (chart: EChartsType) => void;
 }
 
@@ -44,7 +42,7 @@ export function useChart(
 ): React.RefObject<HTMLDivElement | null> {
   const ref = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<EChartsType | null>(null);
-  const { group, notMerge = true, onInit } = opts;
+  const { group, onInit } = opts;
 
   useEffect(() => {
     const el = ref.current;
@@ -73,8 +71,8 @@ export function useChart(
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !option) return;
-    chart.setOption(option, { notMerge });
-  }, [option, notMerge]);
+    chart.setOption(option, { notMerge: true });
+  }, [option]);
 
   useEffect(() => {
     const chart = chartRef.current;

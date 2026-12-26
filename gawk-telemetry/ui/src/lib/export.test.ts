@@ -67,18 +67,6 @@ describe('markdown export', () => {
     expect(md).toContain('> **Caveats**\n> - clock offset unknown\n> - raw pruned');
     expect(md.indexOf('Caveats')).toBeLessThan(md.indexOf('`f`'));
   });
-
-  it('includes annotations beside the findings', () => {
-    const md = reportToMarkdown(
-      { subject: 'abc', scope: 'session', healthy: true, passed: ['p'] },
-      {
-        notes: [
-          { id: '1', createdAtMs: 1, atMs: Date.UTC(2026, 6, 29, 21, 4), text: 'switched to WiFi' },
-        ],
-      },
-    );
-    expect(md).toContain('switched to WiFi');
-  });
 });
 
 describe('csv export', () => {

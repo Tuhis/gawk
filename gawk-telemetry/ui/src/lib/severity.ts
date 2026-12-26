@@ -26,10 +26,6 @@ export function effectiveSeverity(own: Severity, worstViewer: Severity | undefin
   return worstViewer && rank(worstViewer) > rank(own) ? worstViewer : own;
 }
 
-export function isSeverity(v: string): v is Severity {
-  return v === 'ok' || v === 'warn' || v === 'bad' || v === 'unknown';
-}
-
 /**
  * Freshness -> the severity-ish tone a staleness label wears. Absence of
  * evidence is never `ok`: a side that has never reported is `unknown`, one that

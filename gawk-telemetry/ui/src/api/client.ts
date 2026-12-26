@@ -2,7 +2,6 @@ import { apiFetch, errorEnvelope } from '../auth/auth.ts';
 import type {
   Annotation,
   BroadcastDetail,
-  BroadcastPage,
   CallsPage,
   Cohort,
   Comparison,
@@ -150,18 +149,12 @@ export function fetchDiagnoseTrace(id: string, signal?: AbortSignal): Promise<Di
   return getJSON<DiagnoseTrace>(`v1/sessions/${id}/diagnose?trace=1`, signal);
 }
 
-export function fetchCompare(id: string, sinceMs?: number, signal?: AbortSignal): Promise<Comparison> {
-  return getJSON<Comparison>(
-    `v1/sessions/${id}/compare${qs({ since: sinceMs ? new Date(sinceMs).toISOString() : undefined })}`,
-    signal,
-  );
+export function fetchCompare(id: string, signal?: AbortSignal): Promise<Comparison> {
+  return getJSON<Comparison>(`v1/sessions/${id}/compare`, signal);
 }
 
-export function fetchDips(id: string, sinceMs?: number, signal?: AbortSignal): Promise<DipReport> {
-  return getJSON<DipReport>(
-    `v1/sessions/${id}/dips${qs({ since: sinceMs ? new Date(sinceMs).toISOString() : undefined })}`,
-    signal,
-  );
+export function fetchDips(id: string, signal?: AbortSignal): Promise<DipReport> {
+  return getJSON<DipReport>(`v1/sessions/${id}/dips`, signal);
 }
 
 // --- TH3: history -----------------------------------------------------------
@@ -211,10 +204,6 @@ export function fetchHistorySessions(p: HistoryParams, signal?: AbortSignal): Pr
   return getJSON<HistoryPage>(`v1/history/sessions${historyQuery(p)}`, signal);
 }
 
-export function fetchHistoryBroadcasts(p: HistoryParams, signal?: AbortSignal): Promise<BroadcastPage> {
-  return getJSON<BroadcastPage>(`v1/history/broadcasts${historyQuery(p)}`, signal);
-}
-
 /** R93 (docs/97 D12): calls — rooms with a call, camera or face session. */
 export function fetchHistoryCalls(
   p: Pick<HistoryParams, 'fromMs' | 'toMs' | 'cursor' | 'limit'>,
@@ -227,13 +216,11 @@ export function fetchHistoryCalls(
 
 export function fetchBroadcast(
   key: string,
-  p: { fromMs?: number; toMs?: number; sinceMs?: number } = {},
+  p: { sinceMs?: number } = {},
   signal?: AbortSignal,
 ): Promise<BroadcastDetail> {
   return getJSON<BroadcastDetail>(
     `v1/broadcasts/${key}${qs({
-      from: p.fromMs,
-      to: p.toMs,
       since: p.sinceMs ? new Date(p.sinceMs).toISOString() : undefined,
     })}`,
     signal,
@@ -266,8 +253,6 @@ export interface TrendParams {
   metric?: string;
   stat?: string;
   groupBy?: string;
-  role?: string;
-  bucketMs?: number;
 }
 
 export function fetchTrends(p: TrendParams, signal?: AbortSignal): Promise<Trend> {
@@ -278,8 +263,6 @@ export function fetchTrends(p: TrendParams, signal?: AbortSignal): Promise<Trend
       metric: p.metric,
       stat: p.stat,
       groupBy: p.groupBy,
-      role: p.role,
-      bucket: p.bucketMs,
     })}`,
     signal,
   );
@@ -288,14 +271,11 @@ export function fetchTrends(p: TrendParams, signal?: AbortSignal): Promise<Trend
 export interface CohortParams {
   metric?: string;
   stat?: string;
-  role?: string;
   groupBy?: string;
   a?: string;
   b?: string;
   aFromMs?: number;
-  aToMs?: number;
   bFromMs?: number;
-  bToMs?: number;
 }
 
 export function fetchCohorts(p: CohortParams, signal?: AbortSignal): Promise<Cohort> {
@@ -303,14 +283,11 @@ export function fetchCohorts(p: CohortParams, signal?: AbortSignal): Promise<Coh
     `v1/cohorts${qs({
       metric: p.metric,
       stat: p.stat,
-      role: p.role,
       groupBy: p.groupBy,
       a: p.a,
       b: p.b,
       aFrom: p.aFromMs,
-      aTo: p.aToMs,
       bFrom: p.bFromMs,
-      bTo: p.bToMs,
     })}`,
     signal,
   );
@@ -420,27 +397,6 @@ export async function resolveCode(code: string): Promise<string | null> {
   if (res.status === 404 || res.status === 501) return null;
   if (!res.ok) throw new ApiError(`HTTP ${res.status}`, res.status);
   return ((await res.json()) as { broadcastKey: string }).broadcastKey;
-}
-
-/**
- * Resolve a ROOM code (R42) to the HMAC'd room key the page groups by. Same
- * one-way, server-side posture as `resolveCode`; the server lower-cases (room
- * codes double as CR names) where broadcast codes upper-case, so the two never
- * share a digest even for the same six characters.
- */
-export async function resolveRoom(room: string): Promise<string | null> {
-  const res = await apiFetch('v1/resolve', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ room }),
-  });
-  if (res.status === 404 || res.status === 501) return null;
-  if (!res.ok) throw new ApiError(`HTTP ${res.status}`, res.status);
-  const body = (await res.json()) as { roomKey?: string };
-  // A backend predating R42 answers a `room` body with 400 (no code); one that
-  // ignores the field would return a broadcastKey and no roomKey — treat that
-  // as "not offered" rather than grouping by the wrong digest.
-  return body.roomKey ?? null;
 }
 
 /**
