@@ -190,8 +190,6 @@ var (
 const (
 	ExInvalidSecret   = "::MumbleServer::InvalidSecretException"
 	ExInvalidCallback = "::MumbleServer::InvalidCallbackException"
-	ExServerBooted    = "::MumbleServer::ServerBootedException"
-	ExInvalidServer   = "::MumbleServer::InvalidServerException"
 )
 
 // UserException is a Slice exception murmur raised.

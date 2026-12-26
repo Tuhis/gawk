@@ -145,10 +145,9 @@ func TestClientDecodesUsersChannelsVersion(t *testing.T) {
 }
 
 func TestVersionGate(t *testing.T) {
-	for v, unsafe := range map[string]bool{"1.5.939": false, "1.6.0": true, "1.6.870": true, "1.6.871": false, "1.6.1001": false, "1.7.0": false} {
-		pv, err := ParseVersion(v)
-		if err != nil || pv.CallbacksUnsafe() != unsafe {
-			t.Errorf("%s: unsafe %v, want %v (%v)", v, pv.CallbacksUnsafe(), unsafe, err)
+	for v, unsafe := range map[Version]bool{{1, 5, 939}: false, {1, 6, 0}: true, {1, 6, 870}: true, {1, 6, 871}: false, {1, 6, 1001}: false, {1, 7, 0}: false} {
+		if v.CallbacksUnsafe() != unsafe {
+			t.Errorf("%s: unsafe %v, want %v", v, v.CallbacksUnsafe(), unsafe)
 		}
 	}
 }
