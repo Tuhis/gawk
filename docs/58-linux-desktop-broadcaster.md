@@ -1145,7 +1145,8 @@ The Share card's source icon shows a window for a window pick
   Linux card is `data-dl-until-released` and `data-dl-superseded-by` hides
   the Go card only once the new card has a release, so there is no window
   in which the Linux download points at a release without a tarball. D13
-  said "switches".
+  said "switches". The new app has shipped since, so the Go card and the
+  switch are gone.
 - **CI**: since every Linux host build of the workspace now links GStreamer
   and PipeWire, the host clippy moved from `lint` to `test`, and `test` runs
   in the `ubuntu:24.04` container. The skip gates are `GAWK_REQUIRE_GST` and
