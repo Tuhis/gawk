@@ -24,8 +24,6 @@
 import { ScrollView, ListView } from "std-widgets.slint";
 
 export struct WindowRow {
-    hwnd: int,
-    pid: int,
     title: string,
     // The owning app's name ("Rocket League"), empty when unknown: the
     // Sound row names it.
@@ -35,7 +33,6 @@ export struct WindowRow {
 }
 
 export struct MonitorRow {
-    hmonitor: int,
     label: string,
 }
 
@@ -96,10 +93,8 @@ export struct RecentRow {
 // Everything the Live page's right-hand side shows: one value, so the
 // narrow and wide layouts (two instances of LiveSide) cannot drift apart.
 struct LiveView {
-    live: bool,
     paused: bool,
     starting: bool,
-    resuming: bool,
     code: string,
     code-chars: [string],
     join-link: string,
@@ -124,7 +119,6 @@ struct LiveView {
     room-code: string,
     room-link: string,
     room-status: string,
-    room-creator: bool,
     room-streaming: int,
     room-watching: int,
     room-rows: [RoomRow],
@@ -147,7 +141,6 @@ struct LiveView {
 // gawk-app/src/styles/global.css, verbatim where a value exists there.
 global T {
     out property <color> bg: #0a0b0d;
-    out property <color> chrome: #08090b;
     out property <color> s1: #121317;
     out property <color> s2: #171920;
     out property <color> s3: #1d2029;
@@ -173,7 +166,6 @@ global T {
     out property <color> warn-line: #d0a21552;
     out property <color> warn-text: #e6c14d;
     out property <color> scrim: #050506a8;
-    out property <color> glass: #000000a0;
     out property <color> tip: #262a33;
     out property <color> tip-line: #353a46;
 
@@ -214,7 +206,6 @@ global Icons {
     out property <string> link: "M10 14a4 4 0 0 0 5.7 0l3 -3a4 4 0 0 0 -5.7 -5.7l-1 1M14 10a4 4 0 0 0 -5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1 -1";
     out property <string> copy: "M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2zM16 8V6a2 2 0 0 0 -2 -2H6a2 2 0 0 0 -2 2v8a2 2 0 0 0 2 2h2";
     out property <string> external: "M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1 -2 2H6a2 2 0 0 1 -2 -2V8a2 2 0 0 1 2 -2h4";
-    out property <string> activity: "M3 12h4l3 -8 4 16 3 -8h4";
     out property <string> refresh: "M20 11a8 8 0 0 0 -14.9 -3M4 5v4h4M4 13a8 8 0 0 0 14.9 3M20 19v-4h-4";
     out property <string> star: "M12 3.5L14.6 8.8L20.5 9.7L16.2 13.8L17.2 19.6L12 16.9L6.8 19.6L7.8 13.8L3.5 9.7L9.4 8.8Z";
     out property <string> alert: "M12 4L21 20H3ZM12 10v4M12 17.5v0.5";
@@ -225,7 +216,6 @@ global Icons {
     out property <string> monitor: "M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V6a2 2 0 0 1 2 -2zM8 20h8M12 16v4";
     out property <string> window: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V6a2 2 0 0 1 2 -2zM3 9h18";
     out property <string> leave: "M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-4M10 16l-4 -4 4 -4M6 12h10";
-    out property <string> key: "M4 15a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M11 12l9 -9M17 6l3 3";
     out property <string> signal: "M12 20V10M7 20v-5M17 20V5";
     out property <string> server: "M5 4h14a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1H5a1 1 0 0 1 -1 -1V5a1 1 0 0 1 1 -1zM5 14h14a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1H5a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1zM8 7h.01M8 17h.01";
     out property <string> swap: "M7 7h11l-3 -3M17 17H6l3 3";
@@ -856,10 +846,6 @@ component Field inherits Rectangle {
         font-size: 14px;
         overflow: elide;
         accessible-role: none;
-    }
-
-    public function focus-field() {
-        ti.focus();
     }
 }
 
@@ -2178,7 +2164,6 @@ export component MainWindow inherits Window {
     // The Settings "Check now" button: in flight, and what it last found.
     in property <bool> update-checking: false;
     in property <string> update-status: "";
-    in property <string> state-label: "Not broadcasting";
     in property <bool> live: false;
     in property <bool> busy: false;            // starting, live or paused
     in property <bool> resuming: false;
@@ -2270,7 +2255,6 @@ export component MainWindow inherits Window {
     in property <string> room-pending: "";         // joins/creates when live
     in property <string> room-pending-detail: "";
     in property <bool> room-active: false;         // a room control session exists
-    in property <bool> room-attached: false;
     in property <string> room-code: "";
     in property <string> room-status: "";
     in property <string> room-link: "";
@@ -2327,7 +2311,6 @@ export component MainWindow inherits Window {
     in property <string> share-summary: "";      // what was picked; empty = nothing yet
     in property <string> share-mode-label: "";   // "Safari's audio" / "whole-system audio"
     in property <bool> share-window: false;       // the pick was one window (the card's icon)
-    in property <bool> share-picker-available: true;
     // What the Share card says before anything is picked: the platform's
     // picker is its own (macOS: SCContentSharingPicker; Linux: the portal).
     in property <string> share-empty-hint: "macOS shows its own picker. Choose one app window or a whole display.";
@@ -2501,13 +2484,10 @@ export component MainWindow inherits Window {
                 ? "Only " + root.windows[root.selected-window].app + "'s sound · follows what you share"
                 : "Only the shared app's sound · follows what you share")
             : "Everything you hear on this computer";
-    property <bool> can-change-source: !root.system-picker || root.share-picker-available;
 
     property <LiveView> lv: {
-        live: root.live,
         paused: root.paused,
         starting: root.busy && !root.live && !root.paused,
-        resuming: root.resuming,
         code: root.code,
         code-chars: root.code-chars,
         join-link: root.join-link,
@@ -2516,7 +2496,7 @@ export component MainWindow inherits Window {
         sharing-title: root.paused ? root.next-source : root.sharing-title,
         sharing-detail: root.paused ? (root.next-is-window ? "Window" : root.next-source != "" ? "Display" : "") : root.sharing-detail,
         sharing-window: root.paused ? root.next-is-window : root.sharing-window,
-        sharing-can-change: root.can-change-source && !(root.busy && !root.live && !root.paused),
+        sharing-can-change: !(root.busy && !root.live && !root.paused),
         audio-line: root.paused ? "Sound" : root.audio-line,
         audio-level: root.audio-level,
         audio-warn: root.call-share && root.call-sound-warn && !root.paused ? "Includes the call: people will hear themselves twice" : "",
@@ -2531,7 +2511,6 @@ export component MainWindow inherits Window {
         room-code: root.room-code,
         room-link: root.room-link,
         room-status: root.room-status,
-        room-creator: root.room-creator,
         room-streaming: root.room-streaming,
         room-watching: root.room-watching,
         room-rows: root.room-rows,
@@ -3046,7 +3025,7 @@ export component MainWindow inherits Window {
                                     text: "YOU'RE SHARING";
                                     horizontal-stretch: 1;
                                 }
-                                if root.can-change-source: RowLink {
+                                RowLink {
                                     text: "Change";
                                     clicked => {
                                         root.change-source();
@@ -3061,7 +3040,7 @@ export component MainWindow inherits Window {
                             border-radius: 12px;
                             border-width: 1px;
                             border-color: T.border;
-                            background: sta.has-hover && root.can-change-source ? T.s2 : T.s1;
+                            background: sta.has-hover ? T.s2 : T.s1;
                             accessible-role: button;
                             accessible-label: "You're sharing: " + (root.next-source != "" ? root.next-source : "nothing chosen yet");
                             accessible-action-default => {
@@ -3145,7 +3124,6 @@ export component MainWindow inherits Window {
                                 }
                             }
                             sta := TouchArea {
-                                enabled: root.can-change-source;
                                 mouse-cursor: pointer;
                                 clicked => {
                                     root.change-source();

@@ -109,7 +109,6 @@ pub(super) fn start_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, resum
     ui.set_can_mint(false);
     ui.set_busy(true);
     ui.set_live(false);
-    ui.set_state_label("Starting…".into());
     ui.set_copied_note("".into());
     ui.set_summary_visible(false);
     ui.set_crash_resume(false);
@@ -435,7 +434,6 @@ pub(super) fn end_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, error: 
     ui.set_live_quality("".into());
     ui.set_live_quality_detail("".into());
     ui.set_resuming(false);
-    ui.set_state_label("Not broadcasting".into());
     ui.set_status_line("".into());
     ui.set_watching(0);
     ui.set_watching_known(false);
@@ -558,7 +556,6 @@ pub(super) fn pause_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
     drop(guard);
     ui.set_paused(true);
     ui.set_live(false);
-    ui.set_state_label("Paused".into());
     ui.set_paused_elapsed(format_elapsed(0).into());
     ui.set_resuming(false);
     ui.set_status_line("".into());
@@ -600,7 +597,6 @@ pub(super) fn resume_from_pause(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
     ui.set_paused(false);
     ui.set_paused_elapsed("".into());
     ui.set_live(true);
-    ui.set_state_label("Live".into());
     republish(ui, shell, session, prepared);
 }
 

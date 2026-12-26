@@ -206,8 +206,6 @@ mod tests {
 
     fn window_row(title: &str) -> WindowRow {
         WindowRow {
-            hwnd: 1,
-            pid: 1,
             title: title.into(),
             app: "".into(),
             icon: slint::Image::default(),
@@ -226,7 +224,6 @@ mod tests {
             window_row("Counter-Strike 2"),
         ])));
         ui.set_monitors(ModelRc::new(VecModel::from(vec![MonitorRow {
-            hmonitor: 1,
             label: "Display 1".into(),
         }])));
         ui.set_picker_tab(0);
@@ -248,7 +245,6 @@ mod tests {
             window_row("Counter-Strike 2"),
         ])));
         ui.set_monitors(ModelRc::new(VecModel::from(vec![MonitorRow {
-            hmonitor: 1,
             label: "Display 1".into(),
         }])));
         ui
@@ -363,7 +359,6 @@ mod tests {
         game.app = "Rocket League".into();
         ui.set_windows(ModelRc::new(VecModel::from(vec![game])));
         ui.set_monitors(ModelRc::new(VecModel::from(vec![MonitorRow {
-            hmonitor: 1,
             label: "Display 1".into(),
         }])));
         ui.set_picker_tab(0);

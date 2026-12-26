@@ -394,7 +394,6 @@ pub(super) fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
                 log::info!("room mint requested");
                 session.room_create();
                 ui.set_room_active(true);
-                ui.set_room_attached(false);
                 ui.set_room_code("".into());
                 ui.set_room_link("".into());
                 ui.set_room_status("Creating a room…".into());
