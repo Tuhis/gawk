@@ -45,15 +45,11 @@
 /* Video edge to edge in every mode — no band is reserved for the overlays.
    Instead the chrome INSIDE a tile that touches a stage edge steps into the
    free part of the band: a top-row tile's label and controls sit below the
-   header, a bottom-row tile's own bar above the footer (see --chrome-*). */
+   header, a bottom-row tile's face above the footer (see --chrome-*). */
 .stage[data-mode='grid'] .tile[data-edge-top='true'] .tileHead {
   /* The floor for the letterbox placement below (mobile review F5). */
   --head-floor: var(--chrome-top);
   top: var(--chrome-top);
-}
-
-.stage[data-mode='grid'] .tile[data-edge-bottom='true'] .ownBar {
-  bottom: calc(var(--chrome-bottom) + 0.25rem);
 }
 
 /* R83 Fit (docs/87): every tile at its stream's own shape, placed by
@@ -71,10 +67,6 @@
 
 .stage[data-mode='fit'] .tile[data-edge-top='true'] .tileHead {
   top: var(--edge-top, var(--chrome-top));
-}
-
-.stage[data-mode='fit'] .tile[data-edge-bottom='true'] .ownBar {
-  bottom: calc(var(--edge-bottom, var(--chrome-bottom)) + 0.25rem);
 }
 
 .stage[data-panel='true'] {
@@ -117,18 +109,13 @@
   inset: 0;
 }
 
-/* The focused tile stays edge to edge (it IS the picture), so its label and
-   controls move into the bands the room chrome leaves free — level with the
-   small-tile strip at the top, above the footer at the bottom. */
+/* The focused tile stays edge to edge (it IS the picture), so its label
+   moves into the band the room chrome leaves free, level with the
+   small-tile strip at the top. */
 .stage[data-mode='focus'] .tile[data-variant='focus'] .tileHead,
 .stage[data-vis='none'] .tile[data-variant='focus'] .tileHead {
   top: var(--strip-top);
   left: 1rem;
-}
-
-.stage[data-mode='focus'] .tile[data-variant='focus'] .ownBar,
-.stage[data-vis='none'] .tile[data-variant='focus'] .ownBar {
-  bottom: calc(var(--chrome-bottom) + 0.25rem);
 }
 
 /* The broadcaster's "preview only" (None with a local preview, docs/90 D2):
@@ -360,30 +347,6 @@
 .tile[data-variant='small'] .tileLabel {
   font-size: 0.62rem;
   padding: 0.1rem 0.4rem;
-}
-
-/* The broadcaster's own glass bar inside their tile. */
-.ownBar {
-  position: absolute;
-  left: 50%;
-  bottom: 0.75rem;
-  transform: translateX(-50%);
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 0.15rem;
-  padding: 0.25rem 0.4rem;
-  border-radius: 999px;
-  transition: opacity var(--dur) var(--ease);
-}
-
-.ownBarLabel {
-  font-size: var(--fs-xs);
-  color: var(--accent);
-  font-weight: 600;
-  padding: 0 0.5rem 0 0.35rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 /* ── Header overlay ── */
@@ -1821,10 +1784,6 @@
 .root[data-phone-page='screens'] .stage[data-mode='focus'] .tile[data-variant='focus'] .tileHead {
   top: 0.4rem;
   left: 0.5rem;
-}
-
-.root[data-phone-page='screens'] .stage[data-mode='focus'] .tile[data-variant='focus'] .ownBar {
-  bottom: 0.25rem;
 }
 
 /* CM6 (docs/93 OD23): a phone in a call swipes sideways between its two

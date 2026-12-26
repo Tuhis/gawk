@@ -624,7 +624,6 @@ export function RoomView({
           fitEdges={geometry.fitEdges}
           own={own}
           ownLabel={ownLabel}
-          detachOwn={detachOwn}
           showChrome={showChrome}
           capable={capable}
           call={call}

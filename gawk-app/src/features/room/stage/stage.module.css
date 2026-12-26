@@ -256,7 +256,7 @@ button.picture:focus-visible {
 
 /* A tile on the stage's bottom edge: its name steps above the footer and the
    call bar, the lifted bar included (the room sets --chrome-bottom to the
-   bar's top there), as a stream tile's own bar does. */
+   bar's top there), as the face on a stream tile does. */
 .people[data-shape='tiles'] .face[data-kind='tile'][data-edge-bottom='true'] .name {
   bottom: calc(var(--chrome-bottom, 4rem) + 0.6rem);
 }

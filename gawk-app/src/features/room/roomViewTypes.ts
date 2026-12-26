@@ -3,8 +3,8 @@ import type { RoomTarget } from '../../transport/room-session';
 import type { RoomGrant } from './grantHandoff';
 
 // What the web broadcaster brings into the room: its
-// running broadcast (attached with the resume token as proof), the local
-// preview for its own tile, and the controls that ride on that tile.
+// running broadcast (attached with the resume token as proof) and the local
+// preview for its own tile.
 export interface OwnBroadcast {
   broadcastId: string;
   resumeTokenHex: string;
@@ -14,10 +14,6 @@ export interface OwnBroadcast {
   // the publisher die, and the attach is re-sent (idempotent) to be sure.
   attachEpoch: number;
   preview: MediaStream | null;
-  // Controls for the own tile's glass bar. Null renders no bar: the
-  // broadcaster page keeps Stop / Settings / Stats in its own topbar and
-  // Detach in the panel.
-  controls: ReactNode | null;
   onDetach: () => void;
 }
 
