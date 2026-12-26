@@ -269,10 +269,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Kept for the vendored libopus: audiopus_sys's CMakeLists predated CMake
-  # 4's floor. opusic-sys (opus 0.4+) needs only CMake 3.16, so this is now
-  # harmless belt-and-braces (gawk-audio's Cargo.toml).
-  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
   WINDOWS_TARGET: x86_64-pc-windows-msvc
   # The runner's _work volume is a 4Gi RAM-backed emptyDir (ioio
   # actions-runners/gawk.yaml) and it holds the checkout, the Go caches and

@@ -51,8 +51,6 @@ from here for the Android targets (`cargo ndk … clippy`, `android.yml`).
 
 Quirks that will bite you:
 
-- **libopus needs `CMAKE_POLICY_VERSION_MINIMUM=3.5`** in the environment:
-  the bundled source's CMakeLists predates CMake 4's floor.
 - **A Linux host needs GStreamer's and PipeWire's headers**, as for the
   desktop workspace (its README lists the Ubuntu packages). The Linux
   tests start a private PipeWire, WirePlumber and session bus
