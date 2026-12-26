@@ -465,10 +465,6 @@ func (p *Publisher) relayVideoChunk(hdr wire.VideoChunkHeader, dgram []byte) {
 // a keyframe ETag or a sample sequence.
 func newPublisherEpoch() string {
 	var buf [8]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		// Unreachable on supported platforms (crypto/rand.Read does not fail
-		// since Go 1.24); a constant here would merge every session.
-		panic("hub: crypto/rand unavailable: " + err.Error())
-	}
+	rand.Read(buf[:])
 	return hex.EncodeToString(buf[:])
 }

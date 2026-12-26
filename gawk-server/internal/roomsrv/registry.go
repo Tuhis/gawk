@@ -978,10 +978,7 @@ func (r *Registry) mintDynamic(ctx context.Context, plan mintPlan) (MintResult, 
 	}
 
 	for range 10 {
-		raw, err := broadcastid.Mint()
-		if err != nil {
-			return MintResult{}, nil, err
-		}
+		raw := broadcastid.Mint()
 		norm := strings.ToLower(raw)
 		// A dynamic code must not name a live broadcast either (docs/44
 		// §4.2): the join box would otherwise resolve it to the room and

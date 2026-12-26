@@ -623,8 +623,6 @@ func (s *Subscriber) Dropped() uint64 { return s.dropped.Load() }
 // in /statusz subscriberDetails.
 func newSubscriberStatsKey() string {
 	var buf [4]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "unknown"
-	}
+	rand.Read(buf[:])
 	return hex.EncodeToString(buf[:])
 }
