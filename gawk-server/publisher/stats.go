@@ -54,9 +54,8 @@ type Stats struct {
 
 	// KeyframeIntervalMs is an EMA of the wall-clock spacing between
 	// keyframes leaving the encoder, measured on AU arrival stamps.
-	// GOPMs is the *target*; the encoders take a frame count derived from
-	// the nominal fps, so damage-driven capture running under that rate
-	// stretches the real cadence proportionally — this stat is what makes
+	// The encoders take a frame count derived from the nominal fps, so
+	// damage-driven capture running under that rate stretches the real cadence proportionally — this stat is what makes
 	// that visible. Available is false until two keyframes have arrived.
 	KeyframeIntervalAvailable bool    `json:"keyframeIntervalAvailable"`
 	KeyframeIntervalMs        float64 `json:"keyframeIntervalMs"`
@@ -118,9 +117,8 @@ type Stats struct {
 	Resuming bool   `json:"resuming"`
 
 	// CaptureRestarts counts how many times the capture pipeline died
-	// mid-session and was rebuilt without ending the broadcast (RestartingSource
-	// — the native path's compositor-renegotiation recovery). It is the capture
-	// side of Resumes and reads the same way: a broadcast that rebuilds every
+	// mid-session and was rebuilt without ending the broadcast. Always 0 here:
+	// no source of this engine reports one. It is the capture side of Resumes and reads the same way: a broadcast that rebuilds every
 	// few minutes is a working broadcast on a failing path, and the viewer's
 	// only symptom is a freeze they cannot attribute.
 	CaptureRestarts uint64 `json:"captureRestarts"`
@@ -151,18 +149,4 @@ type Stats struct {
 	// never touches FramesDroppedAtSend, so a glance at the two separates a
 	// saturated uplink from an audio-only problem.
 	AudioPacketsDropped uint64 `json:"audioPacketsDropped"`
-
-	// Single-app sharing (R35, docs/39). Both are empty on a whole-screen
-	// broadcast, which is what makes them worth reporting: a viewer complaint
-	// about the wrong sound is answered by these two fields plus AudioState,
-	// without an ssh session.
-	//
-	// ShareMode is "screen" or "window" — what the desktop's picker returned
-	// (D1), in the user's vocabulary rather than the portal's.
-	ShareMode string `json:"shareMode,omitempty"`
-	// AudioApp is the captured application's binary
-	// (`application.process.binary`, AD2) in app mode. Empty means system
-	// audio, which is also what "window video, whole-system sound" looks
-	// like — a legal and explicitly offered combination.
-	AudioApp string `json:"audioApp,omitempty"`
 }

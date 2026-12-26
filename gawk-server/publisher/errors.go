@@ -88,18 +88,3 @@ func AsStartError(err error) (*StartError, bool) {
 	ok := errors.As(err, &se)
 	return se, ok
 }
-
-// ErrNoHardwareEncoder is returned when no candidate in the cascade actually
-// encodes on this machine (docs/19 Decision 4). It is deliberately terminal:
-// hardware encode is the entire reason this app exists, and the browser
-// broadcaster already covers software encode on Linux, so the engine refuses
-// and points there instead of quietly degrading.
-var ErrNoHardwareEncoder = errors.New("no working hardware H.264 encoder found")
-
-// ErrCaptureFormat is returned when every live pipeline died inside
-// pipewiresrc — the compositor's screencast stream and the GStreamer chain
-// could not agree on a frame format, so no frame ever reached an encoder.
-// Distinct from ErrNoHardwareEncoder for the same reason ErrNoLaunchBinary
-// is: reporting it as "no working hardware encoder" would send the user
-// chasing GPU drivers over a portal/compositor negotiation problem.
-var ErrCaptureFormat = errors.New("screen capture format negotiation failed")
