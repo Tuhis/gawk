@@ -2077,7 +2077,6 @@ mod tests {
 
     // --- the session, against a scripted control stream -------------------
 
-    use crate::relay::StartPhase;
     use std::collections::VecDeque;
     use std::sync::Mutex;
     use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -2249,12 +2248,10 @@ mod tests {
                 match next {
                     Some(Ok(c)) => Ok(c),
                     Some(Err(status)) => Err(StartError {
-                        phase: StartPhase::Connect,
                         status,
                         message: format!("status {status}"),
                     }),
                     None => Err(StartError {
-                        phase: StartPhase::Connect,
                         status: 0,
                         message: "no scripted connection".into(),
                     }),
@@ -3092,7 +3089,6 @@ mod tests {
         );
         assert!(room_new_call_url("http://relay.example", "", "").is_err());
         let refused = |status| StartError {
-            phase: StartPhase::Connect,
             status,
             message: format!("status {status}"),
         };
@@ -4114,7 +4110,6 @@ mod tests {
             assert!(!room_dial_terminal(s), "{s}");
         }
         let e = StartError {
-            phase: crate::relay::StartPhase::Connect,
             status: 409,
             message: "x".into(),
         };

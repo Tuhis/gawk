@@ -5,7 +5,7 @@
 //! "Start a new broadcast instead" is offered ONLY for connect-phase
 //! failures (R1's mint-fallback bug stays fixed in all shells).
 
-use gawk_engine::relay::{StartError, StartPhase};
+use gawk_engine::relay::StartError;
 
 /// The shell's classified start failure.
 pub enum StartFailure {
@@ -50,24 +50,16 @@ fn relay_message(se: &StartError) -> String {
         // browser broadcaster cannot read it at all, which is exactly why
         // spelling it out here is worth doing.
         451 => "This broadcast ID or your address is banned by the relay operator. Contact the operator if you think this is a mistake.".into(),
-        _ => match se.phase {
-            StartPhase::Connect => format!("Could not reach the relay: {}", se.message),
-            StartPhase::Capture => format!("Could not start capture: {}", se.message),
-        },
+        _ => format!("Could not reach the relay: {}", se.message),
     }
 }
 
 /// Whether the error card may offer "Start a new broadcast instead": only
-/// when the failure was in the connect phase — a capture-phase failure had a
-/// live publisher session on that ID, and silently minting strands viewers.
+/// when the connect failed — a capture failure had a live publisher session
+/// on that ID, and silently minting strands viewers (R1's orphaned-viewers
+/// bug).
 pub fn can_mint(failure: &StartFailure) -> bool {
-    matches!(
-        failure,
-        StartFailure::Relay(StartError {
-            phase: StartPhase::Connect,
-            ..
-        })
-    )
+    matches!(failure, StartFailure::Relay(_))
 }
 
 /// Notifications show only the first line — multi-line curated messages
@@ -80,9 +72,8 @@ pub fn first_line(s: &str) -> &str {
 mod tests {
     use super::*;
 
-    fn relay(phase: StartPhase, status: u16) -> StartFailure {
+    fn relay(status: u16) -> StartFailure {
         StartFailure::Relay(StartError {
-            phase,
             status,
             message: "dial tcp: refused".into(),
         })
@@ -97,15 +88,10 @@ mod tests {
             (429, "at capacity"),
             (451, "banned by the relay operator"),
         ] {
-            let m = message(&relay(StartPhase::Connect, status), "https://gawk.ioio.fi");
+            let m = message(&relay(status), "https://gawk.ioio.fi");
             assert!(m.contains(needle), "{status}: {m}");
         }
-        assert!(
-            message(&relay(StartPhase::Connect, 0), "x").starts_with("Could not reach the relay:")
-        );
-        assert!(
-            message(&relay(StartPhase::Capture, 0), "x").starts_with("Could not start capture:")
-        );
+        assert!(message(&relay(0), "x").starts_with("Could not reach the relay:"));
     }
 
     #[test]
@@ -124,8 +110,7 @@ mod tests {
 
     #[test]
     fn mint_is_offered_only_for_connect_phase_failures() {
-        assert!(can_mint(&relay(StartPhase::Connect, 429)));
-        assert!(!can_mint(&relay(StartPhase::Capture, 0)));
+        assert!(can_mint(&relay(429)));
         assert!(!can_mint(&StartFailure::NoHardwareEncoder));
         assert!(!can_mint(&StartFailure::Capture("wgc".into())));
     }

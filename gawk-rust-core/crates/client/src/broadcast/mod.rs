@@ -1600,7 +1600,7 @@ mod live_tests {
     use gawk_engine::media::AccessUnit;
     use gawk_engine::relay::{
         BoxFuture, CancelSignal, KeyframeOutcome, KeyframeWriter, PublishDialer, RelaySession,
-        SendDatagramError, ServerStream, SessionClose, StartPhase,
+        SendDatagramError, ServerStream, SessionClose,
     };
     use gawk_engine::room::{RoomConn, RoomDialer};
     use gawk_wire as wire;
@@ -1725,7 +1725,6 @@ mod live_tests {
             let leg = self.legs.lock().unwrap().pop_front();
             Box::pin(async move {
                 leg.map(|l| l as Arc<dyn RelaySession>).ok_or(StartError {
-                    phase: StartPhase::Connect,
                     status: 0,
                     message: "no scripted leg".into(),
                 })
@@ -1829,7 +1828,6 @@ mod live_tests {
             let conn = self.conns.lock().unwrap().pop_front();
             Box::pin(async move {
                 conn.ok_or(StartError {
-                    phase: StartPhase::Connect,
                     status: 0,
                     message: "no scripted room".into(),
                 })

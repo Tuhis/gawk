@@ -7,9 +7,7 @@ use crate::clock::Clock;
 use crate::dispatch::{
     SERVER_STREAM_READ_LIMIT, SERVER_STREAM_READ_TIMEOUT_MS, ServerMessage, dispatch_server_message,
 };
-use crate::relay::{
-    PublishDialer, RelaySession, SessionClose, StartError, StartPhase, publish_url,
-};
+use crate::relay::{PublishDialer, RelaySession, SessionClose, StartError, publish_url};
 use crate::resume::{
     RESUME_WINDOW, ResumeBackoff, close_code_message, resume_terminal, terminal_for_publisher,
 };
@@ -301,7 +299,6 @@ impl Session {
         }
         .map(|u| cfg.decorate_publish_url(&u))
         .map_err(|e| StartError {
-            phase: StartPhase::Connect,
             status: 0,
             message: e,
         })?;

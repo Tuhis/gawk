@@ -5,7 +5,7 @@
 use gawk_engine::clock::MonotonicClock;
 use gawk_engine::relay::{
     BoxFuture, CancelSignal, KeyframeOutcome, KeyframeWriter, PublishDialer, RelaySession,
-    SendDatagramError, ServerStream, SessionClose, StartError, StartPhase,
+    SendDatagramError, ServerStream, SessionClose, StartError,
 };
 use gawk_engine::resume;
 use gawk_engine::room::{RoomConn, RoomDialer};
@@ -177,7 +177,6 @@ impl PublishDialer for Reclaims {
         let leg = self.legs.lock().unwrap().pop_front();
         Box::pin(async move {
             leg.map(|l| l as Arc<dyn RelaySession>).ok_or(StartError {
-                phase: StartPhase::Connect,
                 status: 0,
                 message: "no scripted leg".into(),
             })
@@ -191,7 +190,6 @@ impl RoomDialer for NoRooms {
     fn dial(&self, _url: &str) -> BoxFuture<'_, Result<Arc<dyn RoomConn>, StartError>> {
         Box::pin(async {
             Err(StartError {
-                phase: StartPhase::Connect,
                 status: 0,
                 message: "no rooms here".into(),
             })
@@ -417,7 +415,6 @@ impl PublishDialer for Refusing {
         let status = self.0;
         Box::pin(async move {
             Err(StartError {
-                phase: StartPhase::Connect,
                 status,
                 message: format!("the relay refused the publish request (status {status})"),
             })
