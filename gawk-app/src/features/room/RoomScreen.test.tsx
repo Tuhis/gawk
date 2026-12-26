@@ -877,7 +877,7 @@ describe('RoomScreen Fit layout', () => {
       <RoomView
         target={{ kind: 'mint', broadcastId: 'AAAAAA', resumeTokenHex: 'b'.repeat(32), label: 'mine' }}
         presetNickname="me"
-        own={{ broadcastId: 'AAAAAA', resumeTokenHex: 'b'.repeat(32), attachEpoch: 0, preview, controls: null, onDetach: () => {} }}
+        own={{ broadcastId: 'AAAAAA', resumeTokenHex: 'b'.repeat(32), attachEpoch: 0, preview, onDetach: () => {} }}
         onLeave={() => {}}
       />,
     );
@@ -1356,7 +1356,6 @@ describe('RoomScreen people-and-chat panel', () => {
       label: name,
       attachEpoch: 0,
       preview: null,
-      controls: null,
       onDetach: () => {},
     };
     render(<RoomView target={{ kind: 'join', code: 'AB2CD3' }} own={own} presetNickname={name} onLeave={() => {}} />);
@@ -1503,7 +1502,7 @@ describe('RoomView under StrictMode', () => {
 });
 
 describe('RoomView with an own broadcast (RM5)', () => {
-  it('attaches on join, shows the own tile with its glass bar and no self-subscribe, and detach sends the command', async () => {
+  it('attaches on join, shows the own tile and no self-subscribe, and detach from the panel sends the command', async () => {
     localStorage.setItem('gawk:nickname', 'tuhis');
     const onDetach = vi.fn();
     const preview = { getTracks: () => [] } as unknown as MediaStream;
@@ -1515,7 +1514,6 @@ describe('RoomView with an own broadcast (RM5)', () => {
           resumeTokenHex: 'b'.repeat(32),
           attachEpoch: 0,
           preview,
-          controls: <button type="button">Stop</button>,
           onDetach,
         }}
         onLeave={() => {}}
@@ -1531,12 +1529,12 @@ describe('RoomView with an own broadcast (RM5)', () => {
     const ownTile = screen.getAllByTestId('room-tile').find((t) => t.getAttribute('data-own') === 'true');
     expect(ownTile).toBeTruthy();
     expect(screen.getByTestId('own-preview')).toBeTruthy();
-    expect(screen.getByTestId('own-bar').textContent).toContain('Stop');
     // The own broadcast is painted from the local preview: only the OTHER
     // two POVs get a /subscribe session.
     await waitFor(() => expect(activeViewerIds()).toEqual(['BBBBBB', 'CCCCCC']));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Detach from room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Detach alpha' }));
     expect(room.sent).toContainEqual({ kind: 'detach', broadcastId: 'AAAAAA' });
     expect(onDetach).toHaveBeenCalled();
   });
@@ -1553,7 +1551,6 @@ describe('RoomView with an own broadcast (RM5)', () => {
           resumeTokenHex: 'b'.repeat(32),
           attachEpoch: 0,
           preview: null,
-          controls: null,
           onDetach: () => {},
         }}
         onLeave={() => {}}
@@ -1590,7 +1587,6 @@ describe('RoomView with an own broadcast (RM5)', () => {
         resumeTokenHex: 'b'.repeat(32),
         attachEpoch: 0,
         preview: ownPreview,
-        controls: null,
         onDetach: () => {},
       }}
       onLeave={onLeave}
@@ -1768,7 +1764,6 @@ describe('a gated static room that refused the attach grant (D8)', () => {
     resumeTokenHex: 'b'.repeat(32),
     attachEpoch: 0,
     preview: null,
-    controls: null,
     onDetach: () => {},
   };
   const renderOwn = () =>

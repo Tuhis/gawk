@@ -1279,10 +1279,10 @@ well as or better than datagrams on the downlink in every cell.
     session screen calls `enterStream`: `viewer:<id>`, `room:<code>`, or
     `broadcast`, which ends when the broadcast does), and it stops `lr=1`
     for that PoP on that stream only. Builds before OD18 stored opt-outs
-    under `gawk.popOptOut`; the app clears that key at startup and never
-    reads it. Notices on the `/echo` probe each ride their own uni stream, and
-    home's `0x19` can arrive after the `0x10` identity, so the probe keeps
-    reading after the identity.
+    under `gawk.popOptOut`, which the app never reads. Notices on the
+    `/echo` probe each ride their own uni stream, and home's `0x19` can
+    arrive after the `0x10` identity, so the probe keeps reading after the
+    identity.
 
     *Built, native (2026-11-25):* the desktop Ready page and the iOS start
     screen, player and room probe home with `lr=1`, switch to a fresh

@@ -48,7 +48,6 @@
     "VideoOffIcon": "src/ui/Icons.tsx",
     "EditIcon": "src/ui/Icons.tsx",
     "OpenIcon": "src/ui/Icons.tsx",
-    "PinIcon": "src/ui/Icons.tsx",
     "ScreenIcon": "src/ui/Icons.tsx",
     "Toast": "src/ui/Toast.tsx",
     "NicknamePrompt": "src/features/room/NicknamePrompt.tsx",

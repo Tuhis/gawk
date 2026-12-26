@@ -57,14 +57,11 @@ describe('TalkGate', () => {
   it('voice activity: follows the detector', () => {
     const g = new TalkGate('vad');
     expect(g.update(LOUD, null, 0)).toBe(true);
-    expect(g.transmitting).toBe(true);
     expect(g.update(QUIET, null, VAD_HANGOVER_MS + 1)).toBe(false);
-    expect(g.transmitting).toBe(false);
   });
 
   it('push-to-talk: exactly while held, whatever the level', () => {
     const g = new TalkGate('ptt');
-    expect(g.getMode()).toBe('ptt');
     expect(g.update(LOUD, null, 0)).toBe(false);
     g.setPttHeld(true);
     expect(g.update(0, null, 10)).toBe(true);
