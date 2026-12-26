@@ -36,7 +36,7 @@ var knobs = []struct {
 	want        any
 }{
 	{"listen", "10.0.0.1:7000", func(s Serve) any { return s.Options().Listen }, "10.0.0.1:7000"},
-	{"ops-listen", "127.0.0.1:3000", func(s Serve) any { return s.OpsOptions(nil).Listen }, "127.0.0.1:3000"},
+	{"ops-listen", "127.0.0.1:3000", func(s Serve) any { return s.OpsListen }, "127.0.0.1:3000"},
 	{"murmur-port", "64740", func(s Serve) any { return []any{s.Options().MurmurPort, s.OpsOptions(nil).MurmurPort} }, []any{uint16(64740), uint16(64740)}},
 	{"route-table", "4242", func(s Serve) any { return s.Options().RouteTable }, uint32(4242)},
 	{"require-routes", "false", func(s Serve) any { return []any{s.Options().RequireRoutes, s.OpsOptions(nil).RequireRoutes} }, []any{false, false}},
