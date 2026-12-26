@@ -9,8 +9,8 @@ import (
 // auto-fallback, no mid-session changes in v1).
 //
 // The defaults are 1080p60. 60 fps tracks R13's framerate-first rule rather
-// than build-order item 11's 30 fps fan-out
-// default: item 11 capped at 30 because a browser broadcaster might be
+// than build-order item 11's 30 fps fan-out default: item 11 capped at 30
+// because a browser broadcaster might be
 // software-encoding, and this engine is hardware-encode by construction
 // (Decision 4) — so 1080p60 is coherent here rather than aspirational.
 //

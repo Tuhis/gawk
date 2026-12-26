@@ -55,8 +55,9 @@ type Stats struct {
 	// KeyframeIntervalMs is an EMA of the wall-clock spacing between
 	// keyframes leaving the encoder, measured on AU arrival stamps.
 	// The encoders take a frame count derived from the nominal fps, so
-	// damage-driven capture running under that rate stretches the real cadence proportionally — this stat is what makes
-	// that visible. Available is false until two keyframes have arrived.
+	// damage-driven capture running under that rate stretches the real
+	// cadence proportionally — this stat is what makes that visible.
+	// Available is false until two keyframes have arrived.
 	KeyframeIntervalAvailable bool    `json:"keyframeIntervalAvailable"`
 	KeyframeIntervalMs        float64 `json:"keyframeIntervalMs"`
 
@@ -118,9 +119,10 @@ type Stats struct {
 
 	// CaptureRestarts counts how many times the capture pipeline died
 	// mid-session and was rebuilt without ending the broadcast. Always 0 here:
-	// no source of this engine reports one. It is the capture side of Resumes and reads the same way: a broadcast that rebuilds every
-	// few minutes is a working broadcast on a failing path, and the viewer's
-	// only symptom is a freeze they cannot attribute.
+	// no source of this engine reports one. It is the capture side of Resumes
+	// and reads the same way: a broadcast that rebuilds every few minutes is a
+	// working broadcast on a failing path, and the viewer's only symptom is a
+	// freeze they cannot attribute.
 	CaptureRestarts uint64 `json:"captureRestarts"`
 
 	// System audio (R25, docs/28), mirroring the browser lane's audio stats

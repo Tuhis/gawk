@@ -119,7 +119,8 @@ func (s *Session) supervise(ctx context.Context, relay RelaySession) {
 
 		// Nothing forces a keyframe here: the engine has no such control over
 		// the GStreamer child, and the source's next keyframe refills the
-		// relay's invalidated keyframe cache. A viewer sees at most one GOP of "awaiting keyframe".
+		// relay's invalidated keyframe cache. A viewer sees at most one GOP of
+		// "awaiting keyframe".
 		relay = next
 	}
 }
