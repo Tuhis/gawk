@@ -203,7 +203,7 @@ func (c *PopClient) PatchSpec(ctx context.Context, name string, edit func(*pops.
 	if len(diff) == 0 {
 		return before, before, nil
 	}
-	after, err := c.patch(ctx, before, map[string]any{"spec": diff}, "")
+	after, err := c.patch(ctx, before, map[string]any{"spec": diff})
 	return before, after, err
 }
 
@@ -233,7 +233,7 @@ func (c *PopClient) Repair(ctx context.Context, name string, pairing pops.Pairin
 	for k, v := range raw {
 		body[k] = v
 	}
-	return c.patch(ctx, before, map[string]any{"spec": map[string]any{"pairing": body}}, "")
+	return c.patch(ctx, before, map[string]any{"spec": map[string]any{"pairing": body}})
 }
 
 // Revoke sets spec.revoked (docs/76 §6.9). Idempotent. What a revoke does —
@@ -247,7 +247,7 @@ func (c *PopClient) Revoke(ctx context.Context, name string) (PopObject, error) 
 	if before.Err == nil && before.Pop.Spec.Revoked {
 		return before, nil
 	}
-	return c.patch(ctx, before, map[string]any{"spec": map[string]any{"revoked": true}}, "")
+	return c.patch(ctx, before, map[string]any{"spec": map[string]any{"revoked": true}})
 }
 
 // Delete removes a Pop CR, returning what it was, or ErrPopNotFound. check,
@@ -315,7 +315,7 @@ func (c *PopClient) PatchTLSStatus(ctx context.Context, name string, tls pops.TL
 }
 
 // patch sends one merge patch bound to the UID read and decodes the answer.
-func (c *PopClient) patch(ctx context.Context, before PopObject, body map[string]any, subresource string) (PopObject, error) {
+func (c *PopClient) patch(ctx context.Context, before PopObject, body map[string]any) (PopObject, error) {
 	if uid := before.Pop.UID; uid != "" {
 		body["metadata"] = map[string]any{"uid": string(uid)}
 	}
@@ -323,11 +323,7 @@ func (c *PopClient) patch(ctx context.Context, before PopObject, body map[string
 	if err != nil {
 		return before, fmt.Errorf("kube: encode pop patch: %w", err)
 	}
-	var subs []string
-	if subresource != "" {
-		subs = []string{subresource}
-	}
-	u, err := c.ri.Patch(ctx, before.Name, types.MergePatchType, patch, metav1.PatchOptions{}, subs...)
+	u, err := c.ri.Patch(ctx, before.Name, types.MergePatchType, patch, metav1.PatchOptions{})
 	if err != nil {
 		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
 			return before, ErrPopNotFound
