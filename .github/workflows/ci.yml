@@ -1966,6 +1966,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
+      - name: The notices generator's own tests
+        run: python3 -m unittest discover -s tools/licenses -p 'test_*.py' -v
       - name: Go and npm dependencies are on the license allowlist
         run: python3 tools/licenses/gen-notices.py --check
       # A prebuilt binary, pinned: `cargo install cargo-deny` compiles for
