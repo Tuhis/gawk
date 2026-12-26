@@ -293,12 +293,6 @@ export class TelemetryCollector<T> {
     this.arm();
   }
 
-  // The cadence samples are kept at, from the hello (floored), for a caller
-  // that builds its samples on a clock of its own.
-  get reportInterval(): number {
-    return this.reportIntervalMs;
-  }
-
   // Record one stats object. Decimated to the relay-requested cadence: the
   // overlay keeps its 500 ms tick, and telemetry does not need every one of
   // them. Cheap enough to call from the stats handler.
@@ -476,17 +470,6 @@ export class TelemetryCollector<T> {
     if (hex === null || hex === '') return;
     this.chainId = hex;
     this.chainPinned = true;
-  }
-
-  // docs/97 D5: what the session's broadcast is; null removes the tag.
-  setMedia(media: TelemetryMedia | null): void {
-    this.media = media;
-  }
-
-  // True while batches are actually leaving for a relay-advertised (foreign)
-  // destination — the in-session indicator's disclosure reads this.
-  get reportingToAdvertised(): boolean {
-    return this.active && this.advertisedUrl !== null;
   }
 
   // An advertised URL wins; otherwise the configured URL is used on any relay.

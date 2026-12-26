@@ -1,5 +1,5 @@
-// Inline UI icons for the production surfaces (public/icons.svg holds only
-// social marks). All draw with currentColor so they inherit button color;
+// Inline UI icons for the production surfaces.
+// All draw with currentColor so they inherit button color;
 // sized 1em so they scale with font-size. Kept minimal and consistent
 // (1.6px stroke, round caps/joins) to match the restrained design language.
 import type { SVGProps } from 'react';

@@ -485,12 +485,6 @@ function loadInitialState(): ResolutionInputs {
   };
 }
 
-// Custom entries as the picker lists them (the default's credentials record
-// is internal storage, not a row).
-export function customServers(servers: RelayServerEntry[]): RelayServerEntry[] {
-  return servers.filter((s) => s.id !== DEFAULT_SERVER_ID);
-}
-
 // True when the RESOLVED server names the deployment's own relay — by
 // normalized-URL equality, not entry id: a user who manually
 // saved the deployment's relay as a custom entry is id-non-default but
