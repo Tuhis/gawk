@@ -34,9 +34,6 @@ type Client struct {
 // secret is sent as the "secret" request context on every call, unless
 // empty. timeout bounds each call and each dial.
 func NewClient(addr, secret string, timeout time.Duration) *Client {
-	if timeout <= 0 {
-		timeout = 2 * time.Second
-	}
 	return &Client{addr: addr, secret: secret, timeout: timeout}
 }
 
