@@ -226,20 +226,8 @@ func New(o Options) (*Server, error) {
 	if o.NewEngine == nil {
 		o.NewEngine = DefaultEngineFactory
 	}
-	if o.Relay.DialTimeout <= 0 {
-		o.Relay.DialTimeout = 10 * time.Second
-	}
-	if o.PeerTimeout <= 0 {
-		o.PeerTimeout = 200 * time.Millisecond
-	}
 	if o.MaxSessions <= 0 {
 		return nil, errors.New("gateway: MaxSessions must be positive")
-	}
-	if o.MaxSessionsHard < o.MaxSessions {
-		o.MaxSessionsHard = o.MaxSessions
-	}
-	if o.RecordTTL <= 0 {
-		o.RecordTTL = 10 * time.Minute
 	}
 	if o.Backoff.Initial <= 0 || o.Backoff.Max < o.Backoff.Initial {
 		return nil, errors.New("gateway: invalid backoff policy")

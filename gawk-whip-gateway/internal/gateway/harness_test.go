@@ -306,7 +306,7 @@ func testLogger(t *testing.T) *slog.Logger {
 func baseOptions(t *testing.T, relay *fakeRelay) Options {
 	reorder := media.DefaultReorderConfig()
 	return Options{
-		Relay:                  RelayOptions{URL: "https://relay.test:4433", PublishSecret: "s3cret", PublishProxyToken: "proxy-token"},
+		Relay:                  RelayOptions{URL: "https://relay.test:4433", PublishSecret: "s3cret", PublishProxyToken: "proxy-token", DialTimeout: 10 * time.Second},
 		MediaBind:              "127.0.0.1",
 		PublicAddress:          "127.0.0.1",
 		IncludeLoopback:        true,

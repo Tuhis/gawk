@@ -135,15 +135,6 @@ type Reorder struct {
 
 // NewReorder builds a reorder window.
 func NewReorder(cfg ReorderConfig) *Reorder {
-	if cfg.MaxPackets <= 0 {
-		cfg.MaxPackets = 4096
-	}
-	if cfg.MaxJump <= 0 {
-		cfg.MaxJump = 3000
-	}
-	if cfg.MaxNACK <= 0 {
-		cfg.MaxNACK = 512
-	}
 	return &Reorder{
 		cfg:   cfg,
 		rtt:   NewRTTEstimator(cfg.Window),
