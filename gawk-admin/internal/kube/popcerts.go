@@ -103,7 +103,6 @@ type PopReconciler struct {
 	opts       PopReconcilerOptions
 	issuerKind string
 	issuerName string
-	kick       chan struct{}
 
 	mu sync.Mutex
 	// refused remembers the CSR hash last refused per Pop, so a bad CSR is
@@ -133,7 +132,7 @@ func NewPopReconciler(opts PopReconcilerOptions) *PopReconciler {
 		opts.DNSTTL = 60 * time.Second
 	}
 	opts.Zone = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(opts.Zone)), ".")
-	r := &PopReconciler{opts: opts, kick: make(chan struct{}, 1), refused: map[string]string{}}
+	r := &PopReconciler{opts: opts, refused: map[string]string{}}
 	if opts.Issuer != "" {
 		// config validated it at startup; a bad value here leaves the
 		// reconciler idle rather than half-working.
@@ -149,14 +148,6 @@ func NewPopReconciler(opts PopReconcilerOptions) *PopReconciler {
 // configured is the named tier being on: a zone, an issuer and the clients.
 func (r *PopReconciler) configured() bool {
 	return r.opts.Zone != "" && r.issuerName != "" && r.opts.Pops != nil && r.opts.Dynamic != nil
-}
-
-// Kick asks for a pass now (non-blocking).
-func (r *PopReconciler) Kick() {
-	select {
-	case r.kick <- struct{}{}:
-	default:
-	}
 }
 
 // Run reconciles until ctx is cancelled — leadership lost or shutdown —
@@ -176,7 +167,6 @@ func (r *PopReconciler) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-		case <-r.kick:
 		}
 	}
 }

@@ -103,7 +103,7 @@ func TestRoomClientCreateStaticWritesSecretThenCRAndReturnsTheSecretOnce(t *test
 		t.Fatalf("attachSecretRef = %+v, want room-tuhisroom/attachSecret", spec.AttachSecretRef)
 	}
 	// The Secret holds the same value the caller was shown, and is stamped as
-	// the portal's so Delete may remove it.
+	// the portal's so DeleteExisting may remove it.
 	stored, ok := secretValue(t, cs, "room-tuhisroom", kube.RoomSecretKey)
 	if !ok || stored != secret {
 		t.Fatalf("stored secret = %q ok=%v, want the returned value", stored, ok)
@@ -277,11 +277,7 @@ func TestRoomClientDeleteRemovesAManagedRoomAndItsSecret(t *testing.T) {
 	if _, ok := secretValue(t, cs, "room-tuhisroom", kube.RoomSecretKey); ok {
 		t.Fatal("the portal's Secret outlived its room")
 	}
-	// Idempotent: already gone is success for Delete, and a named refusal
-	// for DeleteExisting.
-	if err := c.Delete(ctx, "tuhisroom"); err != nil {
-		t.Fatalf("second Delete: %v", err)
-	}
+	// Already gone is a named refusal.
 	if _, err := c.DeleteExisting(ctx, "tuhisroom", nil); !errors.Is(err, kube.ErrRoomNotFound) {
 		t.Fatalf("second DeleteExisting: err = %v, want ErrRoomNotFound", err)
 	}
@@ -299,8 +295,8 @@ func TestRoomClientDeleteLeavesAnOperatorsSecretAlone(t *testing.T) {
 	}, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("seed secret: %v", err)
 	}
-	if err := c.Delete(ctx, "ourroom"); err != nil {
-		t.Fatalf("Delete: %v", err)
+	if _, err := c.DeleteExisting(ctx, "ourroom", nil); err != nil {
+		t.Fatalf("DeleteExisting: %v", err)
 	}
 	if _, err := c.Get(ctx, "ourroom"); !errors.Is(err, kube.ErrRoomNotFound) {
 		t.Fatalf("the operator's room was not deleted on an explicit request: %v", err)
@@ -632,8 +628,8 @@ func TestRoomSweepRecordsARelayEndedDynamicRoomOnce(t *testing.T) {
 	}
 
 	// The relay ends it (CR deleted by someone other than the portal).
-	if err := roomsClient.Delete(ctx, "r7k3mx"); err != nil {
-		t.Fatalf("Delete: %v", err)
+	if _, err := roomsClient.DeleteExisting(ctx, "r7k3mx", nil); err != nil {
+		t.Fatalf("DeleteExisting: %v", err)
 	}
 	if err := r.SweepRoomsOnce(ctx); err != nil {
 		t.Fatalf("sweep: %v", err)
@@ -651,8 +647,8 @@ func TestRoomSweepRecordsARelayEndedDynamicRoomOnce(t *testing.T) {
 
 	// A further pass records nothing more; the static room's continued
 	// existence — or its deletion — is not the sweep's business.
-	if err := roomsClient.Delete(ctx, "ourroom"); err != nil {
-		t.Fatalf("Delete static: %v", err)
+	if _, err := roomsClient.DeleteExisting(ctx, "ourroom", nil); err != nil {
+		t.Fatalf("DeleteExisting static: %v", err)
 	}
 	if err := r.SweepRoomsOnce(ctx); err != nil {
 		t.Fatalf("third sweep: %v", err)
@@ -685,8 +681,8 @@ func TestRoomSweepDoesNotDuplicateAPortalRecordedEnd(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AppendEvent: %v", err)
 	}
-	if err := roomsClient.Delete(ctx, "r7k3mx"); err != nil {
-		t.Fatalf("Delete: %v", err)
+	if _, err := roomsClient.DeleteExisting(ctx, "r7k3mx", nil); err != nil {
+		t.Fatalf("DeleteExisting: %v", err)
 	}
 	if err := r.SweepRoomsOnce(ctx); err != nil {
 		t.Fatalf("sweep: %v", err)
@@ -712,8 +708,8 @@ func TestRoomSweepRecordsNothingWhilePostgresIsDown(t *testing.T) {
 	if err := r.SweepRoomsOnce(ctx); err != nil {
 		t.Fatalf("seed sweep: %v", err)
 	}
-	if err := roomsClient.Delete(ctx, "r7k3mx"); err != nil {
-		t.Fatalf("Delete: %v", err)
+	if _, err := roomsClient.DeleteExisting(ctx, "r7k3mx", nil); err != nil {
+		t.Fatalf("DeleteExisting: %v", err)
 	}
 	recs.setDown(true)
 	if err := r.SweepRoomsOnce(ctx); err != nil {

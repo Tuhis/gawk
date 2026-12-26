@@ -23,12 +23,9 @@ func TestScanCollectsPopsFromTheirLinkHomePods(t *testing.T) {
 	if len(snap.Pops) != 2 || snap.Pops[0].Name != "assembly-2026" || snap.Pops[1].Name != "lanparty" {
 		t.Fatalf("pops = %+v", snap.Pops)
 	}
-	p, ok := snap.Pop("assembly-2026")
-	if !ok || p.Pod != "gawk-server-0" || p.Live != 7 || p.Forwarded != 2 || p.LanAddr != "192.168.1.20" {
-		t.Fatalf("Pop(assembly-2026) = %+v, %v", p, ok)
-	}
-	if _, ok := snap.Pop("nosuchpop"); ok {
-		t.Fatal("found a PoP no pod reported")
+	p := snap.Pops[0]
+	if p.Pod != "gawk-server-0" || p.Live != 7 || p.Forwarded != 2 || p.LanAddr != "192.168.1.20" {
+		t.Fatalf("assembly-2026 = %+v", p)
 	}
 }
 
@@ -42,9 +39,11 @@ func TestALinkedReportBeatsAStaleOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
-	p, ok := snap.Pop("assembly-2026")
-	if !ok || !p.Linked || p.Pod != "gawk-server-1" || p.Live != 5 || len(snap.Pops) != 1 {
-		t.Fatalf("Pop = %+v, pops = %+v", p, snap.Pops)
+	if len(snap.Pops) != 1 {
+		t.Fatalf("pops = %+v, want one", snap.Pops)
+	}
+	if p := snap.Pops[0]; p.Name != "assembly-2026" || !p.Linked || p.Pod != "gawk-server-1" || p.Live != 5 {
+		t.Fatalf("pop = %+v", p)
 	}
 }
 

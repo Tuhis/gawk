@@ -225,16 +225,6 @@ func (s Snapshot) Broadcast(id string) (Aggregate, bool) {
 	return Aggregate{}, false
 }
 
-// Pop finds one PoP by name.
-func (s Snapshot) Pop(name string) (PopAggregate, bool) {
-	for _, p := range s.Pops {
-		if p.Name == name {
-			return p, true
-		}
-	}
-	return PopAggregate{}, false
-}
-
 // Room finds one live room by normalized code.
 func (s Snapshot) Room(code string) (RoomAggregate, bool) {
 	for _, r := range s.Rooms {
