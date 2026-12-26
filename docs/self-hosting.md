@@ -1451,6 +1451,38 @@ skip them (see [§12.6](#126-a-direct-subscriber)).
 terms cover cameras from version `2026-11-29`; if you serve your own
 (`termsUrl`), revise them to cover cameras and to say they are screened.
 
+### 10.2 Calls (R91)
+
+Optional, **off by default** ([`docs/95`](95-calls.md)). A call is a
+dynamic room with cameras, and voice where the bridge is installed
+([§15](#15-room-voice-through-mumble-r79)), created with no broadcast:
+**Start a call →** on the start page.
+
+Turn it on in both charts:
+
+- relay: `rooms.calls.enabled: true`. It needs `rooms.enabled` and
+  `rooms.cameras.enabled` ([§10.1](#101-cameras-in-a-room-r89)); the chart
+  refuses to render without them.
+- app: `config.startCalls: true`. The app cannot ask the relay, so without
+  it the link is not shown, and with it but no calls on the relay, the
+  link's request is refused.
+
+**Set `config.publishSecret`** on a relay that is not private. A call
+starts with no broadcast, so the publish secret (and
+`rooms.createSecret`, when set) is what gates it. Without one, anyone who
+reaches the relay can open `rooms.calls.maxPerIP` calls (default 2) of
+`rooms.cameras.maxPerRoom` cameras each. That cap is per pod and exact
+only with `service.externalTrafficPolicy: Local`; `rooms.maxRooms` bounds
+the fleet.
+
+Each camera in a call is a broadcast: size `config.maxBroadcasts` as
+§10.1 says.
+
+With voice, the bridge locks the call's temporary Mumble channel to the
+call before any audio goes there. Someone already in the channel, or
+listening to it, before the lock stays and is shown in the call's people
+list.
+
 ## 11. Troubleshooting
 
 | Symptom | Likely cause |
@@ -2235,6 +2267,8 @@ unset, nothing changes: no voice capability, no voice UI, no new route.
   removes the channel once the room has ended and everyone has left. Its
   name is `gawk <key>` by default, never the room code
   (`mumble.tempChannelTemplate`).
+- **A call** ([§10.2](#102-calls-r91)) always asks for voice, and gets it
+  under the same `rooms.voice.maxRooms` cap.
 
 ### 15.4 Is it working?
 
