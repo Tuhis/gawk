@@ -147,6 +147,10 @@ jobs:
             exit 1
           fi
 
+      - name: The privacy-manifest check's own tests
+        working-directory: .
+        run: python3 -m unittest discover -s gawk-ios/scripts -p 'test_*.py' -v
+
       - name: Format
         run: cargo fmt --all --check
 
@@ -217,6 +221,14 @@ jobs:
           xcodebuild -project Gawk.xcodeproj -scheme Gawk \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGNING_ALLOWED=NO build
+
+      # App Store Connect refuses an upload whose binaries use a
+      # required-reason API that PrivacyInfo.xcprivacy doesn't declare
+      # (ITMS-91053). The Rust core, libvpx and libopus are linked statically,
+      # so this scans the built bundle, not the sources.
+      - name: The privacy manifest declares every required-reason API
+        working-directory: .
+        run: gawk-ios/scripts/check-privacy-manifest.py "$RUNNER_TEMP/dd/Build/Products/Debug-iphoneos/Gawk.app"
 
       # docs/67 D24: the viewer core against the real relay and gawk-pubsim,
       # through induced datagram loss and a rolling relay restart. Both Go
