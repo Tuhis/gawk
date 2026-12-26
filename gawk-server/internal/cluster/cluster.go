@@ -892,14 +892,6 @@ func (c *Coordinator) WaitLeaseSync(ctx context.Context) bool {
 	}
 }
 
-// Held reports whether this pod currently believes it holds the broadcast's
-// lease at the given generation (the W4 generation fence for the internal
-// subscribe route).
-func (c *Coordinator) Held(broadcastID string, generation int64) bool {
-	gen, held := c.OriginGeneration(broadcastID)
-	return held && gen == generation
-}
-
 // OriginGeneration returns the generation at which this pod holds the
 // broadcast's lease, and whether it holds it at all — the 404 (not origin)
 // vs 409 (stale generation) split for the internal subscribe route (W4).

@@ -232,16 +232,18 @@ func TestLANPrefix(t *testing.T) {
 	}
 }
 
-// Before the named tier exists (or without one) the console's link view
-// shows no named host, no notice and no Health lines, and an unpaired
-// link's state maps onto the console's own header.
-func TestPopConsoleLinkWithoutANamedTier(t *testing.T) {
-	cl := popConsoleLink{c: popclient.New(popclient.Options{StateDir: t.TempDir(), Log: slog.New(slog.DiscardHandler)})}
+// Before home has given the PoP a name the console's link view shows no
+// named host, no notice and no Health lines, and an unpaired link's state
+// maps onto the console's own header.
+func TestPopConsoleLinkBeforeANameIsGiven(t *testing.T) {
+	dir, log := t.TempDir(), slog.New(slog.DiscardHandler)
+	link := popclient.New(popclient.Options{StateDir: dir, Log: log})
+	cl := popConsoleLink{c: link, n: popclient.NewNamed(link, popclient.NamedOptions{StateDir: dir, Log: log})}
 	if h := cl.Header(); h != "" {
 		t.Errorf("unpaired Header = %q, want the console's own", h)
 	}
 	if cl.NamedHost() != "" || cl.Notice() != "" || cl.Health() != nil {
-		t.Errorf("no named tier: host %q notice %q health %v", cl.NamedHost(), cl.Notice(), cl.Health())
+		t.Errorf("no name given: host %q notice %q health %v", cl.NamedHost(), cl.Notice(), cl.Health())
 	}
 	if cl.HomeOrigin() != "" || cl.DisplayName() != "" || cl.UplinkCeiling() != (config.Budget{}) {
 		t.Error("an unlinked PoP reports home's config")

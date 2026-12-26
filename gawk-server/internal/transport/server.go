@@ -1710,11 +1710,6 @@ func (s *Server) negotiateSubscribe(w http.ResponseWriter, r *http.Request) (sub
 	}
 
 	id := r.PathValue("id")
-	if id == "" {
-		s.metrics.Connection("subscribe", metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return subscribeRequest{}, false
-	}
 	q := r.URL.Query()
 
 	// ?delivery=reliable opts into carrier delivery (a query param: the
