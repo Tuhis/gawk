@@ -42,10 +42,10 @@
     },
     "gawk-mumble-bridge": {
       "component": "gawk-mumble-bridge",
-      "covered": 3267,
+      "covered": 3241,
       "label": "voice bridge",
-      "pct": 86.9,
-      "total": 3758,
+      "pct": 87.0,
+      "total": 3726,
       "unit": "statements"
     },
     "gawk-rust-core": {
