@@ -20,7 +20,6 @@ use windows::Graphics::Capture::{
     GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::DirectXPixelFormat;
-use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -582,10 +581,4 @@ pub fn universal_contract_level() -> u16 {
         .take_while(|&v| ApiInformation::IsApiContractPresentByMajor(&name, v).unwrap_or(false))
         .last()
         .unwrap_or(0)
-}
-
-/// The pool size a target starts at (also the sanity check that the item is
-/// alive). Exposed for the shell's pre-start validation.
-pub fn item_size(item: &GraphicsCaptureItem) -> Result<SizeInt32> {
-    item.Size()
 }

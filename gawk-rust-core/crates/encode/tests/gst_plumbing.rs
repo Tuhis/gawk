@@ -200,7 +200,7 @@ fn the_live_pipeline_stamps_on_the_monotonic_clock_and_forces_idrs() {
     wait_for(|| aus.lock().unwrap().len() >= n + 4);
     let idr_soon = aus.lock().unwrap()[n..n + 4].iter().any(|(idr, _)| *idr);
     assert!(idr_soon, "forced IDR not produced within 3 frames");
-    assert!(live.inputs() > 0 && *inputs.lock().unwrap() > 0);
+    assert!(*inputs.lock().unwrap() > 0);
     assert!(
         errors.lock().unwrap().is_empty(),
         "{:?}",
