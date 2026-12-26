@@ -46,7 +46,6 @@ pub struct PipelineCounters {
     pub dropped_no_content: u64,
     pub dropped_over_rate: u64,
     pub dropped_backpressure: u64,
-    pub dropped_no_encoder: u64,
     pub encoder_restarts: u64,
     /// Access units out of the encoder.
     pub encoded: u64,
@@ -924,7 +923,6 @@ fn fold(base: &PipelineCounters, current: &PipelineCounters) -> PipelineCounters
         dropped_no_content: base.dropped_no_content + current.dropped_no_content,
         dropped_over_rate: base.dropped_over_rate + current.dropped_over_rate,
         dropped_backpressure: base.dropped_backpressure + current.dropped_backpressure,
-        dropped_no_encoder: base.dropped_no_encoder + current.dropped_no_encoder,
         encoder_restarts: base.encoder_restarts + current.encoder_restarts,
         encoded: base.encoded + current.encoded,
         width: current.width,
@@ -1230,7 +1228,6 @@ mod stats_tests {
             dropped_no_content: 5,
             dropped_over_rate: 3,
             dropped_backpressure: 2,
-            dropped_no_encoder: 1,
             encoder_restarts: 1,
             encoded: 88,
             width: 884,
@@ -1251,10 +1248,9 @@ mod stats_tests {
                 t.dropped_no_content,
                 t.dropped_over_rate,
                 t.dropped_backpressure,
-                t.dropped_no_encoder,
                 t.encoder_restarts
             ),
-            (5, 3, 2, 1, 1)
+            (5, 3, 2, 1)
         );
         assert_eq!((t.width, t.height), (588, 1280), "the size in force");
     }

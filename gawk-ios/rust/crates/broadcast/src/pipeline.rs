@@ -90,8 +90,6 @@ pub struct Pipeline {
     /// past the check finishes before `close` returns.
     retired: Arc<Mutex<bool>>,
     pub dropped_backpressure: AtomicU64,
-    /// Frames dropped while no encoder could be built (iOS backgrounding).
-    dropped_no_encoder: AtomicU64,
     /// Encoders the system took away and the pipeline replaced.
     encoder_restarts: AtomicU64,
     pushed: AtomicU64,
@@ -165,7 +163,6 @@ impl Pipeline {
             failed: Arc::default(),
             retired: Arc::default(),
             dropped_backpressure: AtomicU64::new(0),
-            dropped_no_encoder: AtomicU64::new(0),
             encoder_restarts: AtomicU64::new(0),
             pushed: AtomicU64::new(0),
             encoded: Arc::new(AtomicU64::new(0)),
@@ -223,7 +220,6 @@ impl Pipeline {
             // in the background iOS may refuse new sessions until the app
             // is back in front.
             if v.rebuild_retry_at_us.is_some_and(|at| ts < at) {
-                self.dropped_no_encoder.fetch_add(1, Ordering::Relaxed);
                 return;
             }
             let had_encoder = v.lineages > 0;
@@ -234,7 +230,6 @@ impl Pipeline {
                     // The broadcast stays up (keepalive, audio); video
                     // returns with the next encoder that builds.
                     v.rebuild_retry_at_us = Some(ts + ENCODER_RETRY_US);
-                    self.dropped_no_encoder.fetch_add(1, Ordering::Relaxed);
                 }
                 return;
             }
@@ -483,7 +478,6 @@ impl Pipeline {
             dropped_no_content: v.admission.dropped_no_content,
             dropped_over_rate: v.admission.dropped_over_rate,
             dropped_backpressure: self.dropped_backpressure.load(Ordering::Relaxed),
-            dropped_no_encoder: self.dropped_no_encoder.load(Ordering::Relaxed),
             encoder_restarts: self.encoder_restarts.load(Ordering::Relaxed),
             encoded: self.encoded.load(Ordering::Relaxed),
             width,
