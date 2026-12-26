@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.49.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.49.0...gawk-server/v0.49.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **relay:** admit a returning PoP broadcaster, and serve a single-pod home's PoPs fully ([#1085](https://github.com/Tuhis/gawk/issues/1085)) ([9aebb72](https://github.com/Tuhis/gawk/commit/9aebb722d2449c0624356b9cca3da1ddfadc591b))
+* **relay:** adopt a room once per pod, keep a re-homed room's CR, let a full room swap a share ([#1084](https://github.com/Tuhis/gawk/issues/1084)) ([2183674](https://github.com/Tuhis/gawk/commit/218367491a066987c7a9a3fcf33968ba09df8253))
+* **relay:** close a camera's publisher with 4000 when two callers end it at once ([#1108](https://github.com/Tuhis/gawk/issues/1108)) ([f98994e](https://github.com/Tuhis/gawk/commit/f98994eaa94cf8d49a59e6bb63a22802738fddfe))
+* **relay:** count only real broadcasts against -max-broadcasts, and six more hub bugs ([#1082](https://github.com/Tuhis/gawk/issues/1082)) ([6413c96](https://github.com/Tuhis/gawk/commit/6413c96021bab92e1e612d46f4893fd5676db126))
+* **relay:** keep a knocker's address out of the errors logged beside the room ([#1107](https://github.com/Tuhis/gawk/issues/1107)) ([a0ce43d](https://github.com/Tuhis/gawk/commit/a0ce43d6503ea7754fd7ea728d30e940c31c05ad))
+* **relay:** keep a lease's grace stamp and drain release when another write races them ([#1097](https://github.com/Tuhis/gawk/issues/1097)) ([ab2d172](https://github.com/Tuhis/gawk/commit/ab2d17235d7d899108e1c6cb7f3650276519b76c))
+* **relay:** keep a lifted ban from overtaking a newer one on a PoP's link ([#1111](https://github.com/Tuhis/gawk/issues/1111)) ([1a5e75d](https://github.com/Tuhis/gawk/commit/1a5e75d12108f78055e5398d6677394ae118a8b0))
+* **relay:** keep a room's status writes in order, a PoP guest's close code, and no adopted room without a lease ([#1095](https://github.com/Tuhis/gawk/issues/1095)) ([a972b70](https://github.com/Tuhis/gawk/commit/a972b7031de8fb85ce669d40e131f299428b7ebd))
+
 ## [0.49.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.48.1...gawk-server/v0.49.0) (2026-12-17)
 
 

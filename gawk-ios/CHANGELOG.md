@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.1](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.16.0...gawk-ios/v1.16.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* start rooms and calls on home before following a local relay ([#1123](https://github.com/Tuhis/gawk/issues/1123)) ([da711f0](https://github.com/Tuhis/gawk/commit/da711f03af475fc0eb7b226343e879aaaf4d5a7a))
+
 ## [1.16.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.15.1...gawk-ios/v1.16.0) (2026-12-17)
 
 
