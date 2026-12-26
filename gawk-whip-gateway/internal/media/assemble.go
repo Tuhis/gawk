@@ -96,9 +96,6 @@ func (a *Assembler) SetParameterSets(sps, pps []byte) {
 // Dropped records that frames were lost: deltas wait for the next IDR.
 func (a *Assembler) Dropped() { a.needIDR = true }
 
-// WaitingForIDR reports whether deltas are being discarded.
-func (a *Assembler) WaitingForIDR() bool { return a.needIDR }
-
 // Frame assembles one complete frame.
 func (a *Assembler) Frame(f Frame) AssembleResult {
 	nals, err := depacketize(f.Payloads)
