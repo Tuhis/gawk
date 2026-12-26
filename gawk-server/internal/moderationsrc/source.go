@@ -95,11 +95,6 @@ type Options struct {
 	Namespace string
 	// PollInterval overrides the file source's mtime poll cadence (tests).
 	PollInterval time.Duration
-	// SyncTimeout overrides how long the k8s source waits for the informer's
-	// first LIST before warning that it is enforcing an empty ban set.
-	SyncTimeout time.Duration
-	// ResyncInterval overrides the k8s source's store→Set reconcile cadence.
-	ResyncInterval time.Duration
 }
 
 // Start brings up the configured source and returns once it is running (or

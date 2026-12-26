@@ -20,7 +20,7 @@ func (fakeAskRooms) TotalStats() roomsrv.Totals {
 // R97 (docs/100 §5.9): the gauges and the two counters, labelled by
 // outcome only.
 func TestAskCollector(t *testing.T) {
-	c := NewAskCollector(fakeAskRooms{})
+	c := NewRoomsCollector(fakeAskRooms{}, RoomSeries{Cameras: true})
 	if _, err := testutil.CollectAndLint(c); err != nil {
 		t.Fatal(err)
 	}
@@ -46,10 +46,8 @@ gawk_room_removals_total 4
 # TYPE gawk_rooms_asking gauge
 gawk_rooms_asking 2
 `
-	if err := testutil.CollectAndCompare(c, strings.NewReader(want)); err != nil {
+	if err := testutil.CollectAndCompare(c, strings.NewReader(want), "gawk_room_companions", "gawk_room_knocks_total",
+		"gawk_room_knocks_waiting", "gawk_room_removals_total", "gawk_rooms_asking"); err != nil {
 		t.Fatal(err)
-	}
-	if n := testutil.CollectAndCount(NewAskCollector(nil)); n != 0 {
-		t.Fatalf("a nil source yields %d series", n)
 	}
 }

@@ -978,10 +978,7 @@ func (r *Registry) mintDynamic(ctx context.Context, plan mintPlan) (MintResult, 
 	}
 
 	for range 10 {
-		raw, err := broadcastid.Mint()
-		if err != nil {
-			return MintResult{}, nil, err
-		}
+		raw := broadcastid.Mint()
 		norm := strings.ToLower(raw)
 		// A dynamic code must not name a live broadcast either (docs/44
 		// §4.2): the join box would otherwise resolve it to the room and
@@ -1584,22 +1581,6 @@ func (p *Participant) detach(cmd wire.RoomCommand) {
 	}
 	r.mu.Unlock()
 	r.notifyAttachments(rm)
-}
-
-// WallPop names the PoP whose party wall code is (spec.pop), ok false for
-// any other room or none.
-func (r *Registry) WallPop(code string) (pop string, ok bool) {
-	norm, err := rooms.NormalizeCode(code)
-	if err != nil {
-		return "", false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	rm, found := r.rooms[norm]
-	if !found || rm.ended || rm.pop == "" {
-		return "", false
-	}
-	return rm.pop, true
 }
 
 // AttachVouched puts a party broadcast on its PoP's wall (docs/76 item 34).

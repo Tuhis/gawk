@@ -124,7 +124,6 @@ func run() error {
 	roomAttach := flag.String("room-attach-secret", "", "a static room's attach secret, for -room")
 	roomVoice := flag.Bool("room-voice", false, "with -room-new: mint a voice room (R79, ?voice=1)")
 	roomCreate := flag.String("room-create-secret", "", "the relay's room-create secret, for -room-new (env GAWK_ROOM_CREATE_SECRET)")
-	label := flag.String("label", "", "deprecated and ignored: the nickname (-nick) names the tile now")
 	nick := flag.String("nick", "pubsim", "the simulated broadcaster's name in the room: roster entry and tile label")
 	// R87 SG0 (docs/91 §4): the committed clips are far below a real 1080p60
 	// stream, and a throughput measurement needs the real one's bitrate and
@@ -158,9 +157,6 @@ func run() error {
 		level = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	if *label != "" {
-		log.Warn("the nickname names the tile now; -label is ignored (use -nick)")
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

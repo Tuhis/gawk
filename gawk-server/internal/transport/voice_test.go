@@ -341,6 +341,17 @@ func TestObserverLinkRedialsAfterDrop(t *testing.T) {
 	waitFor(t, 5*time.Second, func() bool { return len(srv.voice.Load().m.running()) == 0 }, "observer link stopped")
 }
 
+// running reports the observed rooms.
+func (m *voiceManager) running() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, 0, len(m.runs))
+	for code := range m.runs {
+		out = append(out, code)
+	}
+	return out
+}
+
 func roomStatszFrom(t *testing.T, body []byte) map[string]roomsrv.RoomStats {
 	t.Helper()
 	var doc struct {

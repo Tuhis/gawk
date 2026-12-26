@@ -14,10 +14,6 @@ import (
 // to prove ownership of, and the cap that stands in for "one room per
 // broadcast" (D3).
 
-// DefaultMaxCallsPerIP is -max-calls-per-ip's default. It lives with the
-// flag: Options.Calls.MaxPerIP is taken as given, and 0 there is unlimited.
-const DefaultMaxCallsPerIP = 2
-
 // CallOptions is the registry's half of R91; the zero value is the off-path.
 type CallOptions struct {
 	// Enabled is -room-calls. Calls also need Cameras.Enabled (D2).

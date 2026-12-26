@@ -90,7 +90,7 @@ func TestPumpPrintsEveryRelayRecordAsOneJSONLine(t *testing.T) {
 	stream.Write(commandRec(t, wire.RoomCommand{Kind: wire.RoomCommandResync}))
 
 	var out, errs bytes.Buffer
-	if err := pump(&stream, json.NewEncoder(&out), &errs); err != io.EOF {
+	if err := pumpWith(&stream, json.NewEncoder(&out), &errs, nil); err != io.EOF {
 		t.Fatalf("pump at a clean end: %v, want io.EOF", err)
 	}
 	if !strings.Contains(errs.String(), "unexpected record type 0x16 ignored") {
@@ -192,7 +192,7 @@ func TestPumpStopsOnMalformedInput(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
-			err := pump(bytes.NewReader(tc.in), json.NewEncoder(&out), io.Discard)
+			err := pumpWith(bytes.NewReader(tc.in), json.NewEncoder(&out), io.Discard, nil)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}

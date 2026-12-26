@@ -580,8 +580,8 @@ func TestRoomDialRefusedIsATypedErrorWithoutRetry(t *testing.T) {
 
 	select {
 	case err := <-errs:
-		re, ok := AsRoomError(err)
-		if !ok {
+		var re *RoomError
+		if !errors.As(err, &re) {
 			t.Fatalf("error %T (%v), want *RoomError", err, err)
 		}
 		if re.Status != http.StatusForbidden || re.Op != "join" {

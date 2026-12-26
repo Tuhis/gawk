@@ -584,12 +584,6 @@ func (s *Server) cameraGoneForTicket(q url.Values) bool {
 	return ok
 }
 
-// cameraViewerAllowed is cameraViewerCheck's verdict alone.
-func (s *Server) cameraViewerAllowed(v *cameraViewer) bool {
-	ok, _ := s.cameraViewerCheck(v)
-	return ok
-}
-
 // cameraViewerCheck is the part of the gate that can change after a ticket
 // was minted. The room's home asks its registry, which knows who is in the
 // room. Any other pod reads the Room CR its informer holds: the cameras

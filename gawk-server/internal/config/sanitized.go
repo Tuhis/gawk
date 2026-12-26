@@ -346,7 +346,3 @@ func cidrStrings(nets []*net.IPNet) []string {
 	}
 	return out
 }
-
-// Compile-time check that LogLevel is an slog.Level, whose String method
-// Sanitized renders.
-var _ slog.Level = Config{}.LogLevel

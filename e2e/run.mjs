@@ -2034,7 +2034,7 @@ async function roomsPass({ relayUrl, certHash, opsUrl }) {
   // control session for the process lifetime, so the room's participant
   // count is 2 + the browser.
   const pubA = launch('pubsim-room-a', PUBSIM_BIN, [
-    '-url', relayUrl, '-insecure', '-duration', '300s', '-room-new', '-label', 'alpha', '-nick', 'alpha',
+    '-url', relayUrl, '-insecure', '-duration', '300s', '-room-new', '-nick', 'alpha',
   ]);
   const idA = await waitForLine(pubA, /GAWK_PUBSIM_ID=([A-Z0-9]{6})/, 20_000, 'publisher A\'s broadcast code');
   const code = await waitForLine(pubA, /^ROOM ([A-Z0-9]{6}) [0-9a-f]{32}$/m, 20_000, 'the minted room code');
@@ -2042,7 +2042,7 @@ async function roomsPass({ relayUrl, certHash, opsUrl }) {
   const pubB = launch('pubsim-room-b', PUBSIM_BIN, [
     // The large (1280×720, 16:9) fixture beside A's 320×240 (4:3): two
     // shapes for the Fit step (R83, docs/87).
-    '-url', relayUrl, '-insecure', '-duration', '300s', '-room', code, '-label', 'bravo', '-nick', 'bravo',
+    '-url', relayUrl, '-insecure', '-duration', '300s', '-room', code, '-nick', 'bravo',
     '-fixture', 'large',
   ]);
   const idB = await waitForLine(pubB, /GAWK_PUBSIM_ID=([A-Z0-9]{6})/, 20_000, 'publisher B\'s broadcast code');

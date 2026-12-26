@@ -365,9 +365,7 @@ func NewRegistry(log *slog.Logger, opts Options) *Registry {
 	statsKey := opts.StatsKey
 	if len(statsKey) != 32 {
 		statsKey = make([]byte, 32)
-		if _, err := rand.Read(statsKey); err != nil {
-			panic("hub: crypto/rand unavailable: " + err.Error())
-		}
+		rand.Read(statsKey)
 	}
 	return &Registry{
 		log:      log,

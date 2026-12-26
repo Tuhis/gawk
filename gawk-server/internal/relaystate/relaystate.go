@@ -92,9 +92,7 @@ func LoadOrCreateKey(dir, name string) ([]byte, error) {
 		return nil, fmt.Errorf("relaystate: %w", err)
 	}
 	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, fmt.Errorf("relaystate: %w", err)
-	}
+	rand.Read(key)
 	if err := writeAtomic(dir, name, []byte(hex.EncodeToString(key)+"\n")); err != nil {
 		return nil, err
 	}
