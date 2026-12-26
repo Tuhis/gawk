@@ -140,10 +140,9 @@ type Missing struct {
 }
 
 // Facts is everything a rule may read about one subject: the client's own
-// numbers, the relay's, and the fleet's for comparison. Every lookup is
-// explicitly "present or not" — there is no zero value standing in for
-// "unknown", because that is precisely how a rule fires on evidence that does
-// not exist.
+// numbers and the relay's. Every lookup is explicitly "present or not" — there
+// is no zero value standing in for "unknown", because that is precisely how a
+// rule fires on evidence that does not exist.
 type Facts struct {
 	Subject string
 	Scope   string
@@ -156,7 +155,6 @@ type Facts struct {
 
 	client map[string]float64
 	relay  map[string]float64
-	fleet  map[string]float64
 	text   map[string]string
 
 	// Caveats accumulated by the caller (anomaly counts, coverage).
@@ -169,7 +167,6 @@ func NewFacts(subject, scope, role string) *Facts {
 		Subject: subject, Scope: scope, Role: role,
 		client: map[string]float64{},
 		relay:  map[string]float64{},
-		fleet:  map[string]float64{},
 		text:   map[string]string{},
 	}
 }
@@ -179,9 +176,6 @@ func (f *Facts) SetClient(name string, v float64) { f.client[name] = v }
 
 // SetRelay records a relay-counted number (the anchor).
 func (f *Facts) SetRelay(name string, v float64) { f.relay[name] = v }
-
-// SetFleet records the fleet median of a signal, for comparison.
-func (f *Facts) SetFleet(name string, v float64) { f.fleet[name] = v }
 
 // SetText records a configuration string (delivery mode, renderer…).
 func (f *Facts) SetText(name, v string) { f.text[name] = v }
@@ -195,20 +189,17 @@ func (f *Facts) Client(name string) (float64, bool) { v, ok := f.client[name]; r
 // Relay reads a relay-counted number.
 func (f *Facts) Relay(name string) (float64, bool) { v, ok := f.relay[name]; return v, ok }
 
-// Fleet reads a fleet median.
-func (f *Facts) Fleet(name string) (float64, bool) { v, ok := f.fleet[name]; return v, ok }
-
 // Names lists every fact present, qualified by side. It exists so a producer
 // can be checked against the inventory a rule is allowed to require
 // (ProducibleFacts): review finding 5 was a rule requiring a signal nothing
 // anywhere produced, which is invisible at runtime — the rule simply reads
 // `unavailable` forever, honestly and uselessly.
 func (f *Facts) Names() []string {
-	out := make([]string, 0, len(f.client)+len(f.relay)+len(f.fleet)+len(f.text))
+	out := make([]string, 0, len(f.client)+len(f.relay)+len(f.text))
 	for _, pair := range []struct {
 		side string
 		m    map[string]float64
-	}{{"client", f.client}, {"relay", f.relay}, {"fleet", f.fleet}} {
+	}{{"client", f.client}, {"relay", f.relay}} {
 		for k := range pair.m {
 			out = append(out, pair.side+"."+k)
 		}
@@ -236,9 +227,6 @@ func (f *Facts) has(qualified string) bool {
 		return present
 	case "client":
 		_, present := f.client[name]
-		return present
-	case "fleet":
-		_, present := f.fleet[name]
 		return present
 	case "text":
 		_, present := f.text[name]
@@ -348,7 +336,7 @@ func Catalogue(rs []Rule) []RuleDoc {
 				sides[side] = true
 			}
 		}
-		for _, side := range []string{"relay", "client", "fleet", "text"} {
+		for _, side := range []string{"relay", "client", "text"} {
 			if sides[side] {
 				doc.Provenance = append(doc.Provenance, side)
 			}
@@ -462,8 +450,6 @@ func (f *Facts) readAll(requires []string) (map[string]float64, map[string]strin
 			m = f.relay
 		case "client":
 			m = f.client
-		case "fleet":
-			m = f.fleet
 		}
 		if v, present := m[name]; present {
 			if nums == nil {

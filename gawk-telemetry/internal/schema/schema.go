@@ -33,10 +33,8 @@ package schema
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"sort"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -126,7 +124,6 @@ func (a Anomalies) Total() int { return a.Dropped + a.Coerced + a.Unknown }
 var (
 	ErrTooManySamples = errors.New("schema: too many samples in batch")
 	ErrTooManyEvents  = errors.New("schema: too many events in batch")
-	ErrBodyTooLarge   = errors.New("schema: body exceeds the size limit")
 )
 
 // SanitizeStats walks one stats object, applying the tolerant-payload rules,
@@ -471,13 +468,4 @@ func Bool(stats map[string]any, field string) (bool, bool) {
 func Nested(stats map[string]any, field string) map[string]any {
 	m, _ := stats[field].(map[string]any)
 	return m
-}
-
-// DescribeKinds renders the known-field table for diagnostics/docs.
-func DescribeKinds(known map[string]Kind) string {
-	names := make([]string, 0, len(known))
-	for k := range known {
-		names = append(names, k)
-	}
-	return fmt.Sprintf("%d known fields: %s", len(names), strings.Join(names, ", "))
 }

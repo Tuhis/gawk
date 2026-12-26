@@ -1801,7 +1801,7 @@ second says *why*:
 
 | Rule | Fires when | Verdict |
 |---|---|---|
-| `intermittent-fps-dips` | ≥1 episode in the window; `bad` at ≥ `DipShareBad` (0.1) of the window or ≥ `DipCountBad` (4) episodes, else `warn` | "Intermittent frame-rate collapse — episodes a median hides" |
+| `intermittent-fps-dips` | ≥1 episode in the window; `bad` at ≥ `dipShareBad` (0.1) of the window or ≥ `dipCountBad` (4) episodes, else `warn` | "Intermittent frame-rate collapse — episodes a median hides" |
 | `keyframe-only-delivery` | during dips, `resyncs ≥ keyframes × 0.5` with ≥2 keyframes seen | "Delta loss is eating whole GOPs — only keyframes are surviving, so the viewer sees the keyframe cadence as its framerate" |
 
 `keyframe-only-delivery` is deliberately **not** a replacement for

@@ -96,13 +96,13 @@ func TestPathLossRatioAndStreamBitrate(t *testing.T) {
 
 	prev := Broadcast{IngressDatagramBytes: 1_000_000, KeyframeBytesIn: 500_000}
 	cur := Broadcast{IngressDatagramBytes: 5_000_000, KeyframeBytesIn: 3_000_000}
-	if got, ok := StreamBitrateBps(prev, cur, 0, 5000); !ok || got != 10.4e6 {
-		t.Errorf("StreamBitrateBps = %v, %v; want 10.4e6", got, ok)
+	if got, _, ok := StreamRates(prev, cur, 0, 5000); !ok || got != 10.4e6 {
+		t.Errorf("StreamRates bitrate = %v, %v; want 10.4e6", got, ok)
 	}
-	if _, ok := StreamBitrateBps(cur, prev, 0, 5000); ok {
+	if _, _, ok := StreamRates(cur, prev, 0, 5000); ok {
 		t.Error("a counter that went backwards measured a bitrate")
 	}
-	if _, ok := StreamBitrateBps(Broadcast{}, Broadcast{}, 0, 5000); ok {
+	if _, _, ok := StreamRates(Broadcast{}, Broadcast{}, 0, 5000); ok {
 		t.Error("a relay that reports no ingress bytes measured a bitrate of 0")
 	}
 }
