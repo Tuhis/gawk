@@ -12,7 +12,6 @@ enum CallCopy {
     static let stopSharing = "Stop sharing"
     static let sharingStarting = "Starting…"
     static let micSettings = "Microphone settings"
-    static let cameraSettings = "Camera settings"
 
     // Voice (docs/95 D6, D7, D14; §5.8).
     static let listeningLine = "You’re listening. The others can’t hear you until you unmute."
@@ -21,7 +20,6 @@ enum CallCopy {
     static let privateNotice = "Only people in this call can hear you."
     static let sharedNotice = "This is a Mumble channel shared with people outside gawk; anyone in it can hear you."
     static let cameraNotice = "Your camera is seen only by people in this gawk room."
-    static let voiceUnavailable = "Voice is unavailable right now."
     static let micRefused =
         "Couldn’t use the microphone. You’re still listening. Allow microphone access for gawk in Settings, then try again."
     static let micBusy = "Couldn’t use the microphone. Another app may be using it. You’re still listening."
@@ -44,7 +42,6 @@ enum CallCopy {
     static let startCallHint = "A room with cameras and voice, and nobody streaming."
     static let callStarting = "Starting the call…"
     static let callFailedTitle = "Call not started"
-    static let callsNotOffered = "This server doesn’t offer calls."
 
     // Share screen (docs/93 D18).
     static let shareFailed = "Couldn’t share your screen"

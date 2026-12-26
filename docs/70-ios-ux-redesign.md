@@ -140,7 +140,7 @@ additions (`s3`, the `-text` colours, `glass`) come from `main.slint`'s
 | `accentText` | `#aebeff` | Accent-coloured text; the copied code pill's icon |
 | `accentSoft` / `accentLine` | `rgba(107, 138, 254, 0.14)` / `#6b8afe59` | Info banners, the summary card, tinted buttons, the copied pill |
 | `live` / `liveSoft` / `liveText` / `dangerLine` / `dangerText` | `#e5484d` / `#e5484d24` / `#ff8589` / `#e5484d80` / `#f0686c` | LIVE, the Go live dot, the End outline |
-| `ok` / `okText` | `#30a46c` / `#8fdcb2` | Connected, Steady |
+| `ok` | `#30a46c` | Connected, Steady |
 | `warn` / `warnSoft` / `warnLine` / `warnText` | `#d0a215` / `#d0a21517` / `#d0a21552` / `#e6c14d` | Reconnecting, away, unreachable |
 
 There is no brand-purple token. The mark appears only as the app icon,
