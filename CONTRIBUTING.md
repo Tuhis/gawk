@@ -311,10 +311,13 @@ this is not something you can forget — but it is quicker to run it than to
 learn about it from a red check. It needs Go, Node, Python and cargo on your
 PATH, and it goes to the network.
 
-The Android app's file needs its Gradle dependencies' licences first, so
-it is regenerated only when named: `./gradlew :app:runtimeLicenses` in
+The Android app's file takes its Gradle dependencies' licences from
+`gawk-android/app/runtime-licenses.json`, a committed report, so the run
+above covers it without Gradle. When you change a Gradle dependency,
+refresh the report first: `./gradlew :app:runtimeLicenses` in
 `gawk-android/`, then `python3 tools/licenses/gen-notices.py android`.
-`android.yml` fails when it is stale.
+`android.yml` fails when either file is stale, and its failed run uploads
+both as the `gawk-android-licences-<sha>` artifact.
 
 The native apps **embed** their file (`gawk-broadcast-desktop/THIRD-PARTY-NOTICES*.md`,
 `gawk-ios/THIRD-PARTY-NOTICES.md`, `gawk-android/THIRD-PARTY-NOTICES.md`) and show it under Settings → Open-source

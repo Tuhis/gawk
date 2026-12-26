@@ -225,18 +225,40 @@ jobs:
 
       # D22: the Gradle dependencies' licences, against the same allowlist
       # as everything else, and D23's notices file still what the generator
-      # writes for the Rust core and those dependencies.
-      - name: Maven licences are on the allowlist; the notices are fresh
+      # writes for the Rust core and those dependencies. The task's report is
+      # committed (app/runtime-licenses.json) so that the generator needs no
+      # Gradle and Renovate's post-upgrade run keeps the notices fresh on a
+      # Rust bump; this is where a stale report is caught. ci.yml's
+      # licenses-fresh checks the notices against the committed report.
+      - name: Maven licences are on the allowlist; the report and notices are fresh
         run: |
+          # No .git here (the checkout is an archive): compare with copies.
+          cp app/runtime-licenses.json "$RUNNER_TEMP/runtime-licenses.committed.json"
+          cp THIRD-PARTY-NOTICES.md "$RUNNER_TEMP/notices.committed.md"
           ./gradlew --no-daemon runtimeLicenses
           python3 ../tools/licenses/gen-notices.py --check android
-          # No .git here (the checkout is an archive): compare with a copy.
-          cp THIRD-PARTY-NOTICES.md "$RUNNER_TEMP/notices.committed.md"
           python3 ../tools/licenses/gen-notices.py android
-          if ! diff -u "$RUNNER_TEMP/notices.committed.md" THIRD-PARTY-NOTICES.md; then
-            echo "::error::gawk-android/THIRD-PARTY-NOTICES.md is stale: run ./gradlew :app:runtimeLicenses, then python3 tools/licenses/gen-notices.py android"
-            exit 1
+          stale=0
+          if ! diff -u "$RUNNER_TEMP/runtime-licenses.committed.json" app/runtime-licenses.json; then
+            echo "::error::gawk-android/app/runtime-licenses.json is stale: run ./gradlew :app:runtimeLicenses in gawk-android (or take it from this run's gawk-android-licences artifact), then python3 tools/licenses/gen-notices.py android"
+            stale=1
           fi
+          if ! diff -u "$RUNNER_TEMP/notices.committed.md" THIRD-PARTY-NOTICES.md; then
+            echo "::error::gawk-android/THIRD-PARTY-NOTICES.md is stale: run python3 tools/licenses/gen-notices.py android"
+            stale=1
+          fi
+          exit "$stale"
+      # What the step above generated, so a Gradle dependency bump can take
+      # the fresh report and notices without an Android SDK of its own.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: gawk-android-licences-${{ github.sha }}
+          path: |
+            gawk-android/app/runtime-licenses.json
+            gawk-android/THIRD-PARTY-NOTICES.md
+          if-no-files-found: ignore
+          retention-days: 14
 
       - uses: actions/upload-artifact@v7
         with:
