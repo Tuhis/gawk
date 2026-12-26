@@ -125,7 +125,6 @@ var testHookSweepBeforeGzip func(path string)
 type openFile struct {
 	f        *os.File
 	w        *bufio.Writer
-	path     string
 	lastUsed time.Time
 }
 
@@ -136,15 +135,6 @@ type Options struct {
 	// Now is injectable so tests drive partitioning and idle timeouts without
 	// wall clocks.
 	Now func() time.Time
-	// OnOrphan is called for each orphaned session the sweep finalizes, with
-	// its stored lines, BEFORE it is compressed. It is how a session that was
-	// open when the process died still gets its permanent rollup row: this
-	// package cannot compute one (the rollup layer imports this one), so the
-	// recovery hook is injected from where both are in scope.
-	//
-	// Optional. With no hook the sweep is what it always was: a directory scan
-	// that gzips.
-	OnOrphan func(SessionRef, [][]byte)
 }
 
 // New opens (and creates) the data directory.
@@ -162,13 +152,19 @@ func New(opts Options) (*Store, error) {
 	}
 	return &Store{
 		root: opts.Root, open: map[string]*openFile{},
-		claimed: map[string]bool{}, nowFn: opts.Now, onOrphan: opts.OnOrphan,
+		claimed: map[string]bool{}, nowFn: opts.Now,
 	}, nil
 }
 
-// SetOrphanHook installs the recovery hook after construction. The hook needs
-// the rollup and read layers, which need the store — so the cycle is broken by
-// wiring it in run() once everything exists, before the first sweep.
+// SetOrphanHook installs the recovery hook, called for each orphaned session
+// the sweep finalizes, with its stored lines, BEFORE it is compressed. It is
+// how a session that was open when the process died still gets its permanent
+// rollup row. The hook needs the rollup and read layers, which need the store —
+// so the cycle is broken by wiring it in run() once everything exists, before
+// the first sweep.
+//
+// Optional. With no hook the sweep is what it always was: a directory scan
+// that gzips.
 func (s *Store) SetOrphanHook(fn func(SessionRef, [][]byte)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -264,7 +260,7 @@ func (s *Store) append(path string, lines [][]byte) error {
 		if err != nil {
 			return err
 		}
-		of = &openFile{f: f, w: bufio.NewWriterSize(f, 64<<10), path: path}
+		of = &openFile{f: f, w: bufio.NewWriterSize(f, 64<<10)}
 		s.open[path] = of
 	}
 	of.lastUsed = s.nowFn()
@@ -553,14 +549,6 @@ func (s *Store) ReadSession(r SessionRef) ([][]byte, error) {
 		return nil, err
 	}
 	s.sessionReads.Add(1)
-	// Flush anything buffered for this session so a read during a live session
-	// sees what has been appended.
-	s.mu.Lock()
-	if of, ok := s.open[s.sessionPath(r, false)]; ok {
-		_ = of.w.Flush()
-	}
-	s.mu.Unlock()
-
 	// BOTH parts, in order. A session can have a .gz and a plain file at once:
 	// one that goes quiet long enough to be finalized and then comes back — a
 	// phone out of a tunnel, R19's own target user — appends to a fresh plain
@@ -642,15 +630,6 @@ func (s *Store) ReadRollups(since time.Time) ([][]byte, error) {
 	}
 	sort.Strings(names)
 
-	// Flush live rollup handles so a just-finalized session is visible.
-	s.mu.Lock()
-	for _, of := range s.open {
-		if strings.Contains(of.path, string(os.PathSeparator)+rollupsDir+string(os.PathSeparator)) {
-			_ = of.w.Flush()
-		}
-	}
-	s.mu.Unlock()
-
 	var out [][]byte
 	for _, n := range names {
 		lines, err := readLines(filepath.Join(s.root, rollupsDir, n))
@@ -671,14 +650,6 @@ func (s *Store) ReadRelay(date string) ([][]byte, error) {
 		return nil, fmt.Errorf("%w: date %q", ErrBadIdentifier, date)
 	}
 	dir := filepath.Join(s.root, relayDir, "date="+date)
-
-	s.mu.Lock()
-	for _, of := range s.open {
-		if strings.HasPrefix(of.path, dir) {
-			_ = of.w.Flush()
-		}
-	}
-	s.mu.Unlock()
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -727,11 +698,6 @@ func (s *Store) RollupDates() ([]string, error) {
 	sort.Strings(out)
 	return out, nil
 }
-
-// SessionDates lists the date partitions that still hold RAW session files,
-// sorted oldest-first. The complement of RollupDates: what the prune loop has
-// not yet taken.
-func (s *Store) SessionDates() ([]string, error) { return s.dates(sessionsDir) }
 
 // dates lists the date partitions under one top-level directory, sorted.
 func (s *Store) dates(dir string) ([]string, error) {

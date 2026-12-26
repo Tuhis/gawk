@@ -281,26 +281,6 @@ func TestCoverageNeverOverclaims(t *testing.T) {
 	}
 }
 
-func TestScraperCoverageTracksWhatItSaw(t *testing.T) {
-	origin := podServing(t, originStatusz)
-	sink := newFakeSink()
-	now := time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC)
-	s, _ := New(Options{
-		Resolve: StaticResolver([]string{addrOf(origin)}), Sink: sink,
-		Now: func() time.Time { return now },
-	})
-	s.ScrapeOnce(context.Background())
-
-	start := now.Add(-time.Minute)
-	if got := s.Coverage("111111111111111111111111", start, now); got != "full" {
-		t.Errorf("observed session coverage = %q, want full", got)
-	}
-	// A session the relay never saw — one that lived and died between scrapes.
-	if got := s.Coverage("ffffffffffffffffffffffff", start, now); got != "none" {
-		t.Errorf("unobserved session coverage = %q, want none", got)
-	}
-}
-
 func TestPodNameIsFilenameSafe(t *testing.T) {
 	for addr, want := range map[string]string{
 		"10.42.0.7:2112": "10-42-0-7",

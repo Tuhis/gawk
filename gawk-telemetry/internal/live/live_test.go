@@ -25,6 +25,14 @@ func newProj() (*Projection, *clock) {
 	return New(c.now), c
 }
 
+// noteEnded files a ready-made view under the ended group, the way
+// endBroadcastLocked files a rendered one.
+func noteEnded(p *Projection, v BroadcastView) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.appendEndedLocked(v, p.now())
+}
+
 func batch(sessionID, role string, stats map[string]any) ingest.Accepted {
 	return ingest.Accepted{
 		SessionID: sessionID, BroadcastKey: "1a2b3c4d5e6f", Role: role,
@@ -386,7 +394,7 @@ func TestLiveAndEndedNeverInterleave(t *testing.T) {
 	p.ObserveClient(batch("dddddddddddddddddddddddd", "viewer", warn), "Chrome 152", "Windows", "0.33.2")
 	p.ObserveRelay(relayRound(relayscrape.Subscriber{SessionID: "dddddddddddddddddddddddd"}))
 
-	p.NoteEnded(BroadcastView{
+	noteEnded(p, BroadcastView{
 		BroadcastKey: "999999999999", Severity: rules.SeverityBad,
 		WorstViewer: rules.SeverityBad, EndedAgoMs: 60000, Viewers: 2,
 	})
@@ -422,7 +430,7 @@ func TestLiveAndEndedNeverInterleave(t *testing.T) {
 func TestEndedGroupIsBoundedAndNewestFirst(t *testing.T) {
 	p, _ := newProj()
 	for i := range MaxRecentEnded + 5 {
-		p.NoteEnded(BroadcastView{
+		noteEnded(p, BroadcastView{
 			BroadcastKey: string(rune('a'+i)) + "00000000000",
 			Severity:     rules.SeverityOK, EndedAgoMs: int64(i) * 1000,
 		})
@@ -575,7 +583,7 @@ func TestEndSessionRemovesItFromTheView(t *testing.T) {
 
 // --- lifecycle (review finding 1) -----------------------------------------
 //
-// Before this, `EndSession`/`NoteEnded` had no production caller at all: the
+// Before this, the end methods had no production caller at all: the
 // Ended group could never appear, and nothing ever left `bcasts`/`sessions`.
 // The tests below drive the lifecycle the way production does — through scrape
 // rounds and the clock — rather than by calling the end methods directly,
@@ -684,7 +692,7 @@ func TestAQuietSessionIsEvictedFromItsBroadcast(t *testing.T) {
 
 func TestEndedRowsAgeOut(t *testing.T) {
 	p, c := newProj()
-	p.NoteEnded(BroadcastView{BroadcastKey: "5b5b5b5b5b5b"})
+	noteEnded(p, BroadcastView{BroadcastKey: "5b5b5b5b5b5b"})
 	if len(p.Snapshot().Ended) != 1 {
 		t.Fatal("ended row missing immediately after it ended")
 	}

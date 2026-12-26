@@ -264,7 +264,6 @@ Every flag has a `GAWK_TELEMETRY_*` environment fallback
 | `-dev-oidc-proxy` | `GAWK_TELEMETRY_DEV_OIDC_PROXY` | (empty; dev only — serves `/idp/` from this URL, never in the chart) |
 | `-ingest-rate` / `-ingest-burst` | `GAWK_TELEMETRY_INGEST_RATE` / `_BURST` | `300` / `1200` (global) |
 | `-ingest-session-rate` / `-ingest-session-burst` | `GAWK_TELEMETRY_INGEST_SESSION_RATE` / `_SESSION_BURST` | `1` / `10` (per session) |
-| `-cors-origin` | `GAWK_TELEMETRY_CORS_ORIGIN` | (empty) |
 | `-log-level` | `GAWK_TELEMETRY_LOG_LEVEL` | `info` |
 | `-log-format` | `GAWK_TELEMETRY_LOG_FORMAT` | `json` |
 

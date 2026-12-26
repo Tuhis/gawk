@@ -277,7 +277,6 @@ func relayMovers(lines [][]byte, sessionID string, fromMs, toMs int64) []Mover {
 		}
 		p.last = v
 	}
-	var any bool
 	for _, ln := range lines {
 		var o relayObservation
 		if err := json.Unmarshal(ln, &o); err != nil {
@@ -287,7 +286,6 @@ func relayMovers(lines [][]byte, sessionID string, fromMs, toMs int64) []Mover {
 			continue
 		}
 		if o.viewerOf(sessionID) {
-			any = true
 			record("subscriberDropped", float64(o.Subscriber.Dropped))
 			record("keyframesDropped", float64(o.Subscriber.KeyframesDropped))
 			record("carrierQueueOverflow", float64(o.Subscriber.CarrierQueueOverflow))
@@ -301,14 +299,10 @@ func relayMovers(lines [][]byte, sessionID string, fromMs, toMs int64) []Mover {
 			record("queueDepth", float64(o.Subscriber.QueueDepth))
 		}
 		if o.Broadcast != nil && !relayscrape.IsEdgeRole(o.Role) {
-			any = true
 			record("ingressFramesLost", float64(o.Broadcast.IngressFramesLost))
 			record("datagramsDropped", float64(o.Broadcast.DatagramsDropped))
 			record("bandwidthDroppedDatagrams", float64(o.Broadcast.BandwidthDroppedDatagrams))
 		}
-	}
-	if !any {
-		return nil
 	}
 	var out []Mover
 	for name, p := range seen {

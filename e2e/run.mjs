@@ -2451,10 +2451,9 @@ async function main() {
         // viewer. Short enough to still finalize inside the run (the sweep
         // cadence follows this knob).
         '-session-idle', '15s',
-        // The harness serves the app from a different port, so this exercises
-        // the split-origin path D1 documents — including the preflight, which
-        // is the part that would silently break.
-        '-cors-origin', APP_URL,
+        // No CORS flag: the harness serves the app from a different port, so
+        // this exercises ingest's wildcard CORS (docs/40 D17) — including the
+        // preflight, which is the part that would silently break.
         '-log-level', 'debug',
       ]);
       await waitForHttp(`http://127.0.0.1:${TM_INGEST_PORT}/healthz`, 15_000, 'the telemetry ingest listener');

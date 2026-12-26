@@ -584,7 +584,7 @@ func TestMissingSignalsAppearAsUnavailable(t *testing.T) {
 		// The signal names are QUALIFIED, so "the relay is not scraped" is
 		// distinguishable from "this client stopped reporting".
 		for _, s := range m.Signals {
-			if side, _, ok := splitSignal(s); !ok || (side != "relay" && side != "client" && side != "fleet" && side != "text") {
+			if side, _, ok := splitSignal(s); !ok || (side != "relay" && side != "client" && side != "text") {
 				t.Errorf("missing signal %q is not side-qualified", s)
 			}
 		}

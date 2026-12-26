@@ -173,9 +173,7 @@ func run() error {
 		log.Info("recovered orphaned sessions from a previous run", "count", n)
 	}
 
-	// R37 (docs/40 D17): ingest CORS is wildcard and unconditional now; the
-	// old -cors-origins allowlist is parsed but inert (see the deprecation
-	// warning below) so existing deployments upgrade without a flag change.
+	// R37 (docs/40 D17): ingest CORS is wildcard and unconditional.
 	handler, err := ingest.New(ingest.Options{
 		Key: cfg.key, Sink: writer, Log: log,
 		RatePerSec: cfg.rateLimit, Burst: cfg.rateBurst,
@@ -230,9 +228,6 @@ func run() error {
 		// is never logged; only that one was supplied.
 		"resolve_enabled", len(cfg.statsKey) > 0,
 	)
-	if len(cfg.corsOrigins) > 0 {
-		log.Warn("-cors-origins is deprecated and ignored since R37: the ingest listener serves wildcard CORS (docs/40 D17)")
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -678,7 +673,6 @@ type config struct {
 	rateBurst    float64
 	sessionRate  float64
 	sessionBurst float64
-	corsOrigins  []string
 	logFormat    string
 	logLevel     string
 }
@@ -829,8 +823,6 @@ func parseFlags(args []string, env func(string) string) (config, error) {
 		"per-VERIFIED-SESSION ingest requests per second — the fairness tier, applied after the token check")
 	sessionBurst := fs.Float64("ingest-session-burst", orFloat(env("GAWK_TELEMETRY_INGEST_SESSION_BURST"), ingest.DefaultSessionBurst),
 		"per-verified-session ingest burst")
-	corsOrigins := fs.String("cors-origin", env("GAWK_TELEMETRY_CORS_ORIGIN"),
-		"comma-separated origins allowed to POST cross-origin — the SPLIT-ORIGIN deployment only; empty (the default, same-origin) adds no CORS surface at all")
 	fs.StringVar(&c.logLevel, "log-level", or(env("GAWK_TELEMETRY_LOG_LEVEL"), "info"), "debug|info|warn|error")
 	fs.StringVar(&c.logFormat, "log-format", or(env("GAWK_TELEMETRY_LOG_FORMAT"), "json"), "text|json")
 
@@ -907,11 +899,6 @@ func parseFlags(args []string, env func(string) string) (config, error) {
 	}
 	c.rateLimit, c.rateBurst = *rate, *burst
 	c.sessionRate, c.sessionBurst = *sessionRate, *sessionBurst
-	for _, o := range strings.Split(*corsOrigins, ",") {
-		if o = strings.TrimSpace(o); o != "" {
-			c.corsOrigins = append(c.corsOrigins, o)
-		}
-	}
 	return c, nil
 }
 

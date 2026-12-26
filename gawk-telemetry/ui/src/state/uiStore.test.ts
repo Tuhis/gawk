@@ -12,7 +12,7 @@ import { hasEscalated, opensByDefault, useUiStore } from './uiStore.ts';
 // is the operator's DISAGREEMENT with the default.
 describe('card open state', () => {
   beforeEach(() => {
-    useUiStore.setState({ cardOverrides: {}, openTimelines: {}, foundKey: null });
+    useUiStore.setState({ cardOverrides: {}, foundKey: null });
   });
 
   it('follows severity when the operator has not intervened', () => {
@@ -106,16 +106,7 @@ describe('watch list', () => {
   });
 });
 
-describe('timelines and palette', () => {
-  it('toggles a session’s timeline panel independently of others', () => {
-    useUiStore.setState({ openTimelines: {} });
-    const s = useUiStore.getState();
-    s.toggleTimeline('s1');
-    s.toggleTimeline('s2');
-    s.toggleTimeline('s1');
-    expect(useUiStore.getState().openTimelines).toEqual({ s1: false, s2: true });
-  });
-
+describe('pruning', () => {
   it('keeps the same state when nothing was pruned', () => {
     useUiStore.setState({ cardOverrides: { a: true } });
     const before = useUiStore.getState();

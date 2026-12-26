@@ -4,10 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { useThemeStore } from '../state/theme.ts';
 import { axisStyle, hatchPattern } from './echarts.ts';
-import { readPalette, severityColor, severityTint, usePalette } from './palette.ts';
+import { readPalette, usePalette } from './palette.ts';
 
-// The chart layer's colours come from the stylesheet's tokens (docs/86 TU3),
-// and a severity's hue is never invented for `unknown`.
+// The chart layer's colours come from the stylesheet's tokens (docs/86 TU3).
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -23,12 +22,6 @@ describe('palette', () => {
     expect(p.bad).toBe('#ff0000');
     expect(p.ok).toBe('#46c25a');
     expect(p.series).toHaveLength(5);
-  });
-
-  it('maps a severity to its tint and solid colour; unknown has no hue', () => {
-    const p = readPalette('dark');
-    expect(['bad', 'warn', 'ok', 'unknown'].map((s) => severityTint(p, s))).toEqual([p.badBg, p.warnBg, p.okBg, p.hatch]);
-    expect(['bad', 'warn', 'ok', 'unknown'].map((s) => severityColor(p, s))).toEqual([p.bad, p.warn, p.ok, p.text3]);
   });
 
   it('gives a new palette only when the theme changes', () => {

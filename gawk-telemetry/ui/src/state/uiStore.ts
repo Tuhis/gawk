@@ -16,8 +16,6 @@ interface UiState {
    * with the choice the entry is dropped and severity speaks again.
    */
   cardOverrides: Record<string, boolean>;
-  /** Expanded timeline panels, keyed by sessionId. Purely the operator's call. */
-  openTimelines: Record<string, boolean>;
   /** Obfuscated key the find box matched, highlighted until cleared. */
   foundKey: string | null;
   /**
@@ -39,7 +37,6 @@ interface UiState {
 
   setCardOpen: (key: string, open: boolean, byDefault: boolean) => void;
   isCardOpen: (key: string, byDefault: boolean) => boolean;
-  toggleTimeline: (sessionId: string) => void;
   setFoundKey: (key: string | null) => void;
   toggleWatch: (key: string) => void;
   observeSeverity: (key: string, severity: Severity) => void;
@@ -49,7 +46,6 @@ interface UiState {
 
 export const useUiStore = create<UiState>((set, get) => ({
   cardOverrides: {},
-  openTimelines: {},
   foundKey: null,
   watched: {},
   watchSeverity: {},
@@ -68,9 +64,6 @@ export const useUiStore = create<UiState>((set, get) => ({
     const o = get().cardOverrides[key];
     return o === undefined ? byDefault : o;
   },
-
-  toggleTimeline: (sessionId) =>
-    set((s) => ({ openTimelines: { ...s.openTimelines, [sessionId]: !s.openTimelines[sessionId] } })),
 
   setFoundKey: (foundKey) => set({ foundKey }),
 

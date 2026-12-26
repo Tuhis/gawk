@@ -88,7 +88,3 @@ func (a *API) handleAnnotationDelete(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
-
-// AnnotationsEnabled says whether the write path exists here, so the UI can hide
-// an affordance that would only ever 501.
-func (a *API) AnnotationsEnabled() bool { return a.annotations != nil }

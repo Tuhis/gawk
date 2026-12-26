@@ -110,19 +110,3 @@ export function usePalette(): Palette {
   const theme = useThemeStore((s) => s.theme);
   return useMemo(() => readPalette(theme), [theme]);
 }
-
-/** A severity's band colour: the token's own tint, so it matches the pills. */
-export function severityTint(p: Palette, sev: string): string {
-  if (sev === 'bad') return p.badBg;
-  if (sev === 'warn') return p.warnBg;
-  if (sev === 'ok') return p.okBg;
-  return p.hatch;
-}
-
-/** A severity's solid colour. `unknown` has no hue, deliberately. */
-export function severityColor(p: Palette, sev: string): string {
-  if (sev === 'bad') return p.bad;
-  if (sev === 'warn') return p.warn;
-  if (sev === 'ok') return p.ok;
-  return p.text3;
-}

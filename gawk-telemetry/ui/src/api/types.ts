@@ -312,29 +312,6 @@ export interface HistoryPage {
   coverage: Coverage;
 }
 
-export interface BroadcastRow {
-  broadcastKey: string;
-  /** R42: the room any of this broadcast's sessions reported. */
-  roomKey?: string;
-  sessions: number;
-  viewers: number;
-  firstSeenMs: number;
-  lastSeenMs: number;
-  worstVerdict: Severity;
-  live: boolean;
-  broadcasterSessionId?: string;
-  appVersion?: string;
-  findings: number;
-  rollupOnly?: boolean;
-}
-
-export interface BroadcastPage {
-  rows: BroadcastRow[];
-  total: number;
-  nextCursor?: string;
-  coverage: Coverage;
-}
-
 /** R93 (docs/97 D12, §5.5): one call — a room with a call, camera or face session. */
 export interface CallRow {
   roomKey: string;

@@ -66,7 +66,7 @@ func do(t *testing.T, method, url, body string) (int, string) {
 // nothing to special-case.
 func TestAnnotationsWithoutAStoreAreNotImplemented(t *testing.T) {
 	f, srv := annotationServer(t, nil)
-	if f.api.AnnotationsEnabled() || f.api.Meta().Annotations {
+	if f.api.Meta().Annotations {
 		t.Error("an API with no store claims annotations are enabled")
 	}
 	if code, _ := do(t, http.MethodPost, srv.URL+"/v1/annotations", `{"sessionId":"0c0000000000000000000001","text":"x"}`); code != http.StatusNotImplemented {
@@ -84,7 +84,7 @@ func TestAnnotationsWithoutAStoreAreNotImplemented(t *testing.T) {
 func TestAnnotationCRUDOverHTTP(t *testing.T) {
 	var notes *annotations.Store
 	f, srv := annotationServer(t, func(f *fixture) AnnotationStore { notes = realNotes(t, f); return notes })
-	if !f.api.AnnotationsEnabled() || !f.api.Meta().Annotations {
+	if !f.api.Meta().Annotations {
 		t.Error("an API with a store does not report annotations as enabled")
 	}
 	sid := "0c0000000000000000000001"

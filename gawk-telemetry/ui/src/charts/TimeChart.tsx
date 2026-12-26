@@ -33,14 +33,11 @@ export interface Series {
   label: string;
   /** `[timestampMs, value | null]`. A null is a BREAK, not a zero. */
   data: Array<[number, number | null]>;
-  color?: string;
   unit?: string;
-  dashed?: boolean;
   /** Draw as a step line: correct for a state that holds until it changes. */
   step?: boolean;
   /** Right-hand axis, for a series whose unit differs (TH5). */
   axis?: 0 | 1;
-  area?: boolean;
   /**
    * Points too thin to draw as a line (a trend bucket under five sessions),
    * shown as hollow, unconnected circles: present, but claiming nothing.
@@ -53,32 +50,20 @@ export interface Series {
   points?: boolean;
 }
 
-/** A shaded span: a hidden tab, a dip episode, a degraded band. */
+/** A veiled span, hatched: "was not here". */
 export interface Band {
   fromMs: number;
   toMs: number;
   label?: string;
-  /** veil: hatched "was not here". Otherwise a tint (severity or neutral). */
-  kind?: 'veil' | 'dip' | 'tint';
-}
-
-/** A vertical marker: a stored event, an annotation, a re-home. */
-export interface Marker {
-  atMs: number;
-  label: string;
-  kind?: 'event' | 'note';
 }
 
 interface Props {
   series: Series[];
   bands?: Band[];
-  markers?: Marker[];
   /** The axis extent. */
   fromMs?: number;
   toMs?: number;
   height?: number;
-  /** ECharts connect group. */
-  group?: string;
   /** Unit labels for the left and right axes. */
   unit?: string;
   unitRight?: string;
@@ -90,18 +75,14 @@ interface Props {
   overlay?: React.ReactNode;
   showZoom?: boolean;
   ariaLabel?: string;
-  /** An HTML legend above the plot. Defaults to on for two or more series. */
-  legend?: boolean;
 }
 
 export function TimeChart({
   series,
   bands,
-  markers,
   fromMs,
   toMs,
   height = 160,
-  group,
   unit,
   unitRight,
   note,
@@ -109,10 +90,9 @@ export function TimeChart({
   overlay,
   showZoom,
   ariaLabel,
-  legend,
 }: Props) {
   const p = usePalette();
-  const colorOf = (s: Series, i: number) => s.color ?? p.series[i % p.series.length];
+  const colorOf = (i: number) => p.series[i % p.series.length];
 
   const option = useMemo<EChartsOption | null>(() => {
     if (series.length === 0) return null;
@@ -129,23 +109,10 @@ export function TimeChart({
             {
               xAxis: b.fromMs,
               name: b.label,
-              itemStyle: { color: b.kind === 'veil' ? veil : b.kind === 'dip' ? p.badBg : p.hatch },
+              itemStyle: { color: veil },
             },
             { xAxis: b.toMs },
           ]),
-        }
-      : undefined;
-
-    const markLine = markers?.length
-      ? {
-          silent: true,
-          symbol: ['none', 'none'] as [string, string],
-          label: { show: false },
-          data: markers.map((m) => ({
-            xAxis: m.atMs,
-            name: m.label,
-            lineStyle: { color: m.kind === 'note' ? p.accent : p.text3, type: 'dashed' as const, width: 1 },
-          })),
         }
       : undefined;
 
@@ -161,14 +128,12 @@ export function TimeChart({
       connectNulls: false,
       step: s.step ? ('end' as const) : undefined,
       yAxisIndex: s.axis === 1 ? 1 : 0,
-      lineStyle: { width: 1.5, color: colorOf(s, i), type: s.dashed ? ('dashed' as const) : ('solid' as const) },
-      itemStyle: { color: colorOf(s, i) },
-      areaStyle: s.area ? { color: p.accentBg, opacity: 1 } : undefined,
+      lineStyle: { width: 1.5, color: colorOf(i), type: 'solid' as const },
+      itemStyle: { color: colorOf(i) },
       data: s.data,
-      // Marks ride the FIRST series only; ECharts would otherwise draw one
+      // Bands ride the FIRST series only; ECharts would otherwise draw one
       // copy per series and turn a single event into a picket fence.
       markArea: i === 0 ? markArea : undefined,
-      markLine: i === 0 ? markLine : undefined,
     }));
     const hollows = series.flatMap((s, i) =>
       s.hollow?.some(([, v]) => v !== null)
@@ -183,7 +148,7 @@ export function TimeChart({
               symbolSize: 7,
               lineStyle: { width: 0, opacity: 0 },
               // Hollow: the plot's own colour inside, the series' outline.
-              itemStyle: { color: p.surface1, borderColor: colorOf(s, i), borderWidth: 1.5, opacity: 0.85 },
+              itemStyle: { color: p.surface1, borderColor: colorOf(i), borderWidth: 1.5, opacity: 0.85 },
               yAxisIndex: s.axis === 1 ? 1 : 0,
             },
           ]
@@ -282,18 +247,18 @@ export function TimeChart({
     } as EChartsOption;
     // colorOf closes over p only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p, series, bands, markers, fromMs, toMs, unit, unitRight, showZoom]);
+  }, [p, series, bands, fromMs, toMs, unit, unitRight, showZoom]);
 
-  const ref = useChart(option, { group });
-  const showLegend = legend ?? series.length > 1;
+  const ref = useChart(option);
 
   return (
     <figure className={styles.wrap}>
-      {showLegend && option !== null && (
+      {/* An HTML legend above the plot, for two or more series. */}
+      {series.length > 1 && option !== null && (
         <div className={styles.legend}>
           {series.map((s, i) => (
             <span key={s.key}>
-              <i style={{ background: colorOf(s, i) }} />
+              <i style={{ background: colorOf(i) }} />
               {s.label}
             </span>
           ))}

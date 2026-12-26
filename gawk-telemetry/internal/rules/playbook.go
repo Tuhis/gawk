@@ -88,11 +88,12 @@ const (
 	// a full link N connections split one total and each falls to ~1/N.
 	stripeConnectionFlatRatio = 0.75
 	// D16: where an intermittent collapse stops being "degraded" and becomes
-	// "broken from a viewer's point of view". Mirrors of the rollup's
-	// DipShareBad/DipCountBad — kept as rule-side constants for the same reason
-	// every other threshold here is: the live dashboard evaluates these SAME
-	// rules over a rolling window, and a threshold that drifted between the two
-	// would put two disagreeing truths about one stream in front of an operator.
+	// "broken from a viewer's point of view": a tenth of a session spent
+	// collapsed, or four separate collapses, is not a blip. Rule-side constants
+	// for the same reason every other threshold here is: the live dashboard
+	// evaluates these SAME rules over a rolling window, and a threshold that
+	// drifted between the two would put two disagreeing truths about one stream
+	// in front of an operator.
 	dipShareBad = 0.1
 	dipCountBad = 4
 	// D17: how far under its configured target a broadcast may sit before the
