@@ -23,7 +23,6 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/quic-go/webtransport-go"
 
-	"github.com/Tuhis/gawk/gawk-server/adminapi"
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/lanaddr"
@@ -729,11 +728,6 @@ func (c *Client) stats() poplink.Stats {
 		DownlinkStreams: c.DownlinkUse().Streams,
 		// Health is reported on its own record.
 	}
-}
-
-// SendHealth reports the PoP's self-check (sent when it changes).
-func (c *Client) SendHealth(lines []adminapi.HealthLine) error {
-	return c.Send(poplink.Health{Lines: lines})
 }
 
 // recordOtherFamily dials /pop/addr over the address family the link did

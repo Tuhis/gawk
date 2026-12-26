@@ -47,9 +47,7 @@ const (
 	WallDetach = "detach"
 
 	RefuseBudget  = "budget"
-	RefuseNotLive = "not-live"
 	RefuseUnknown = "unknown"
-	RefuseBanned  = "banned"
 
 	ReservedOK       = "ok"
 	ReservedConflict = "conflict"
@@ -64,7 +62,6 @@ const (
 	// TelemetryRefused reasons (docs/78 D4).
 	TelemetryRefusedScope = "scope"
 	TelemetryRefusedRate  = "rate"
-	TelemetryRefusedOff   = "off"
 	// TelemetryRefusedError: home failed to mint; ask again later.
 	TelemetryRefusedError = "error"
 )
@@ -82,13 +79,12 @@ const DefaultRelayPort = 4433
 // can tell a fresh install from a restart. LanAddr is an IP literal, with
 // ":port" when the relay listens elsewhere than DefaultRelayPort.
 type Hello struct {
-	Version       string                `json:"version,omitempty"`
-	Proto         int                   `json:"proto,omitempty"`
-	LanAddr       string                `json:"lanAddr,omitempty"`
-	LanCandidates []string              `json:"lanCandidates,omitempty"`
-	PinnedHashes  []string              `json:"pinnedHashes,omitempty"`
-	NamedHost     string                `json:"namedHost,omitempty"`
-	Health        []adminapi.HealthLine `json:"health,omitempty"`
+	Version       string   `json:"version,omitempty"`
+	Proto         int      `json:"proto,omitempty"`
+	LanAddr       string   `json:"lanAddr,omitempty"`
+	LanCandidates []string `json:"lanCandidates,omitempty"`
+	PinnedHashes  []string `json:"pinnedHashes,omitempty"`
+	NamedHost     string   `json:"namedHost,omitempty"`
 }
 
 // Reserve asks home to reserve broadcast IDs minted at the PoP; home

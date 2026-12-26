@@ -31,9 +31,6 @@ const (
 	// DefaultMaxKnocks is -room-max-knocks' default: knockers waiting at
 	// one room.
 	DefaultMaxKnocks = 10
-	// DefaultMaxKnocksPerIP is -room-max-knocks-per-ip's default. It lives
-	// with the flag; AskOptions.MaxPerIP is taken as given (0 unlimited).
-	DefaultMaxKnocksPerIP = 4
 	// DefaultKnockTimeout is -room-knock-timeout's default (docs/100 D8).
 	DefaultKnockTimeout = 10 * time.Minute
 	// DefaultAskLeaseDuration is what the open period's due time adds to the

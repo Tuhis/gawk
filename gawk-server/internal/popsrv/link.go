@@ -257,9 +257,6 @@ func (l *link) setHello(h poplink.Hello) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.hello = h
-	if h.Health != nil {
-		l.health = slices.Clone(h.Health)
-	}
 }
 
 // statusLink is status.link for this link: connected, since, the PoP's

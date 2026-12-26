@@ -98,10 +98,9 @@ type Message struct {
 
 	// Roster: the channel's users and whether the observer is in it.
 	// Listeners: Users alone, the whole current set (empty clears it).
-	Available bool     `json:"available,omitempty"`
-	Users     []User   `json:"users,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
-	Problems  []string `json:"problems,omitempty"`
+	Available bool   `json:"available,omitempty"`
+	Users     []User `json:"users,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 
 	// Register: the raw ticket and the voice client's address.
 	Ticket []byte `json:"ticket,omitempty"`

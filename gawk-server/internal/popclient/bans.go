@@ -58,9 +58,6 @@ func (c *Client) ScreeningNotice() bool {
 	return st.Header == HeaderLinked && st.Config != nil && st.Config.ScreeningNotice
 }
 
-// Moderation is the PoP's moderation reach, nil without Options.Bans.
-func (c *Client) Moderation() *Moderation { return c.mod }
-
 // apply enforces one forwarded ban: into the set first, so a reclaim racing
 // the kill is refused, then the kill itself (4006 to the publisher and the
 // viewers), off the link's reader goroutine.
@@ -113,20 +110,6 @@ func (m *Moderation) lift(t moderation.Target) {
 		}
 	}
 	m.c.log.Info("home lifted a ban on a party broadcast")
-}
-
-// Active lists the forwarded bans still in force (the console and tests).
-func (m *Moderation) Active() []moderation.Record {
-	now := m.now()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []moderation.Record
-	for _, r := range m.forwarded {
-		if r.Active(now) {
-			out = append(out, r)
-		}
-	}
-	return out
 }
 
 func (m *Moderation) reassertLoop(ctx context.Context) {

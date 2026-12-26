@@ -112,12 +112,11 @@ type uplink struct {
 	started   time.Time
 	heldTimer *time.Timer
 
-	mu       sync.Mutex
-	ctx      context.Context
-	bcasts   map[string]*upBroadcast
-	waiters  map[string][]chan string
-	linked   bool
-	stopSubs func()
+	mu      sync.Mutex
+	ctx     context.Context
+	bcasts  map[string]*upBroadcast
+	waiters map[string][]chan string
+	linked  bool
 }
 
 type upBroadcast struct {
@@ -141,7 +140,7 @@ func newUplink(c *Client) *uplink {
 	u := &uplink{c: c, bcasts: map[string]*upBroadcast{}, waiters: map[string][]chan string{}, started: time.Now()}
 	c.OnRecord(poplink.TReserved, u.onReserved)
 	c.OnRecord(poplink.TWant, u.onWant)
-	u.stopSubs = c.Subscribe(u.onState)
+	c.Subscribe(u.onState)
 	return u
 }
 

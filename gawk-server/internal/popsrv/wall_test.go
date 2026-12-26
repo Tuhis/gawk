@@ -56,7 +56,7 @@ func startWallFleet(t *testing.T) *wallFleet {
 		c := pop.Client.State().Config
 		return c != nil && c.WallCode == wallCode
 	})
-	popsrvtest.WaitFor(t, "the PoP's local wall", func() bool { _, ok := pop.Rooms.WallPop(wallCode); return ok })
+	popsrvtest.WaitFor(t, "the PoP's local wall", func() bool { return pop.Rooms.Has(wallCode) })
 	return &wallFleet{f: f, pop: pop, home: home, reg: reg, res: home.Reservations}
 }
 

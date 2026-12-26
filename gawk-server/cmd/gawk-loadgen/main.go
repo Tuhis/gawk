@@ -57,7 +57,6 @@ type totals struct {
 	sessionsUp   atomic.Int64
 	dialErrors   atomic.Uint64
 	sessionDrops atomic.Uint64
-	datagrams    atomic.Uint64
 	frames       atomic.Uint64 // delta frames (chunk 0 seen)
 	keyframes    atomic.Uint64 // keyframe streams fully read
 	// frameGaps counts datagram frameID jumps > 1. NOTE: keyframes travel on
@@ -401,7 +400,6 @@ func runViewer(ctx context.Context, subscribeURL string, insecure, observe bool,
 			}
 			return
 		}
-		t.datagrams.Add(1)
 		t.bytesDatagrams.Add(uint64(len(dgram)))
 		own.Add(uint64(len(dgram)))
 		hdr, _, err := wire.ParseVideoChunk(dgram)
