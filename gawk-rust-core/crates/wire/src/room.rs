@@ -1869,67 +1869,6 @@ pub fn parse_room_command(msg: &[u8]) -> Result<RoomCommand<'_>, WireError> {
     Ok(c)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn broadcast_id_normalizes_case_and_rejects_the_excluded_symbols() {
-        assert_eq!(normalize_broadcast_id(b"abcdef").as_deref(), Some("ABCDEF"));
-        assert_eq!(normalize_broadcast_id(b"K7XQ2M").as_deref(), Some("K7XQ2M"));
-        assert!(normalize_broadcast_id(b"0OIL11").is_none());
-        assert!(normalize_broadcast_id(b"ABCDE").is_none());
-        assert!(normalize_broadcast_id(b"ABCDEFG").is_none());
-    }
-
-    #[test]
-    fn failed_append_leaves_dst_untouched() {
-        let mut dst = vec![0xaa];
-        assert_eq!(
-            append_room_event(
-                &mut dst,
-                &RoomEvent {
-                    kind: 0x4f,
-                    ..RoomEvent::default()
-                }
-            ),
-            Err(WireError::UnknownRoomKind { seq: 0, kind: 0x4f })
-        );
-        assert_eq!(dst, vec![0xaa]);
-        assert_eq!(
-            append_room_command(
-                &mut dst,
-                &RoomCommand {
-                    kind: 0x5f,
-                    ..RoomCommand::default()
-                }
-            ),
-            Err(WireError::UnknownRoomKind { seq: 0, kind: 0x5f })
-        );
-        assert_eq!(dst, vec![0xaa]);
-    }
-
-    #[test]
-    fn room_state_rejects_more_attachments_than_a_byte_counts() {
-        let attachments = vec![
-            RoomAttachment {
-                broadcast_id: "ABCDEF".into(),
-                ..RoomAttachment::default()
-            };
-            256
-        ];
-        let s = RoomState {
-            code: "x",
-            attachments,
-            ..RoomState::default()
-        };
-        assert_eq!(
-            append_room_state(&mut Vec::new(), &s),
-            Err(WireError::BadRoomState)
-        );
-    }
-}
-
 // --- RoomPeek (0x20) ---------------------------------------------------------
 //
 // Mirrors gawk-server/wire/roompeek.go byte for byte (R91 CL9, docs/95 §5.9).
@@ -2148,4 +2087,65 @@ pub fn parse_room_knock(msg: &[u8]) -> Result<RoomKnock<'_>, WireError> {
     }
     r.done()?;
     Ok(k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broadcast_id_normalizes_case_and_rejects_the_excluded_symbols() {
+        assert_eq!(normalize_broadcast_id(b"abcdef").as_deref(), Some("ABCDEF"));
+        assert_eq!(normalize_broadcast_id(b"K7XQ2M").as_deref(), Some("K7XQ2M"));
+        assert!(normalize_broadcast_id(b"0OIL11").is_none());
+        assert!(normalize_broadcast_id(b"ABCDE").is_none());
+        assert!(normalize_broadcast_id(b"ABCDEFG").is_none());
+    }
+
+    #[test]
+    fn failed_append_leaves_dst_untouched() {
+        let mut dst = vec![0xaa];
+        assert_eq!(
+            append_room_event(
+                &mut dst,
+                &RoomEvent {
+                    kind: 0x4f,
+                    ..RoomEvent::default()
+                }
+            ),
+            Err(WireError::UnknownRoomKind { seq: 0, kind: 0x4f })
+        );
+        assert_eq!(dst, vec![0xaa]);
+        assert_eq!(
+            append_room_command(
+                &mut dst,
+                &RoomCommand {
+                    kind: 0x5f,
+                    ..RoomCommand::default()
+                }
+            ),
+            Err(WireError::UnknownRoomKind { seq: 0, kind: 0x5f })
+        );
+        assert_eq!(dst, vec![0xaa]);
+    }
+
+    #[test]
+    fn room_state_rejects_more_attachments_than_a_byte_counts() {
+        let attachments = vec![
+            RoomAttachment {
+                broadcast_id: "ABCDEF".into(),
+                ..RoomAttachment::default()
+            };
+            256
+        ];
+        let s = RoomState {
+            code: "x",
+            attachments,
+            ..RoomState::default()
+        };
+        assert_eq!(
+            append_room_state(&mut Vec::new(), &s),
+            Err(WireError::BadRoomState)
+        );
+    }
 }
