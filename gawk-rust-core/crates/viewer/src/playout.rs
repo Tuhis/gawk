@@ -17,8 +17,8 @@
 //! milliseconds. The caller's loop is the SPA's (`viewer.ts`
 //! `publishStats`): record every frame's arrival, and every
 //! [`PLAYOUT_UPDATE_INTERVAL_MS`] feed `jitter_ms(now)` to
-//! [`PlayoutController::update`]. A frame then plays at
-//! [`display_target_ms`].
+//! [`PlayoutController::update`]. A frame then plays at its timestamp plus
+//! the arrival baseline plus the offset (`present_at` in [`crate::pipeline`]).
 
 /// Seed offset until the controller has [`OFFSET_WARMUP_MS`] of jitter to go
 /// on: ~9 frames at 60 fps. `PLAYOUT_OFFSET_MS` in `playout.ts`.
@@ -26,8 +26,7 @@ pub const PLAYOUT_OFFSET_MS: f64 = 150.0;
 
 /// How long before its display target a frame is released to the decoder,
 /// so the decoded frame reaches the renderer just in time: ~1 frame interval
-/// at 30 fps. `DECODE_LEAD_MS` in `playout.ts`; used by
-/// [`release_at_ms`].
+/// at 30 fps. `DECODE_LEAD_MS` in `playout.ts`.
 pub const DECODE_LEAD_MS: f64 = 35.0;
 
 /// Added over the jitter: one 30 fps interval over the p95. `HEADROOM_MS`
@@ -209,19 +208,6 @@ impl PlayoutController {
     }
 }
 
-/// When a frame should display, on the caller's clock: its capture timestamp
-/// plus the arrival baseline ([`crate::jitter::ArrivalJitter::baseline_ms`])
-/// plus the offset. `displayTargetMs` in `viewer.ts`.
-pub fn display_target_ms(timestamp_us: u64, baseline_ms: f64, offset_ms: f64) -> f64 {
-    timestamp_us as f64 / 1000.0 + baseline_ms + offset_ms
-}
-
-/// When a frame should be released to the decoder: [`DECODE_LEAD_MS`] before
-/// its display target. `releasableAt` in `reorder-buffer.ts`.
-pub fn release_at_ms(timestamp_us: u64, baseline_ms: f64, offset_ms: f64) -> f64 {
-    display_target_ms(timestamp_us, baseline_ms, offset_ms) - DECODE_LEAD_MS
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,19 +366,6 @@ mod tests {
         assert_eq!(
             PlayoutPreset::LowestLatency.offset_ms(&c),
             MIN_PLAYOUT_OFFSET_MS
-        );
-    }
-
-    // `reorder-buffer.ts` `releasableAt` and `viewer.ts` `displayTargetMs`.
-
-    #[test]
-    fn schedules_display_at_timestamp_plus_baseline_plus_offset() {
-        // Captured at 9 800 ms, best-observed arrival delta 200 ms, offset
-        // 84 ms: displays at 10 084 ms, released to decode 35 ms earlier.
-        assert_eq!(display_target_ms(9_800_000, 200.0, 84.0), 10_084.0);
-        assert_eq!(
-            release_at_ms(9_800_000, 200.0, 84.0),
-            10_084.0 - DECODE_LEAD_MS
         );
     }
 

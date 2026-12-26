@@ -590,7 +590,7 @@ async fn wait_leave(rx: &mut mpsc::UnboundedReceiver<Cmd>) -> Next {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gawk_engine::relay::{BoxFuture, ServerStream, SessionClose, StartError, StartPhase};
+    use gawk_engine::relay::{BoxFuture, ServerStream, SessionClose, StartError};
     use std::collections::VecDeque;
     use tokio::sync::{mpsc::UnboundedReceiver, mpsc::UnboundedSender, watch};
 
@@ -761,7 +761,6 @@ mod tests {
             let next = self.conns.lock().unwrap().pop_front();
             Box::pin(async move {
                 next.ok_or(StartError {
-                    phase: StartPhase::Connect,
                     status: 0,
                     message: "no bridge".into(),
                 })

@@ -15,7 +15,6 @@ pub const ABRUPT_DROP_RETRY_DELAY_MS: u64 = 250;
 /// and never gives up on it (each refused session connected, so the ladder
 /// restarts, and on the ladder that would be a redial every second).
 pub const FULL_RETRY_MS: u64 = 20_000;
-pub const POP_UPLINK_FULL_RETRY_MS: u64 = FULL_RETRY_MS;
 
 /// R78 (docs/79 D7): the broadcaster stopped (4014). Not terminal: the
 /// viewer waits, dialling the same code every 5 s plus up to 1 s of jitter,
@@ -128,7 +127,6 @@ mod tests {
             assert_eq!(reconnect_delay_ms(1, Some(code)), FULL_RETRY_MS);
             assert_eq!(reconnect_delay_ms(3, Some(code)), FULL_RETRY_MS);
         }
-        assert_eq!(FULL_RETRY_MS, POP_UPLINK_FULL_RETRY_MS);
     }
 
     // R78 (docs/79 D7): 4014 waits 5 s plus up to 1 s, and is not terminal.

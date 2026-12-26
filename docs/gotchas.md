@@ -1493,9 +1493,6 @@ entries still describe code `gawk-pubsim` runs (now
   per-app audio: it returns an item with no HWND and no PID, and process-
   loopback capture needs the PID — hence the in-app picker.
   ([docs/38](38-windows-native-broadcaster.md) D6)
-- **Vendored libopus needs `CMAKE_POLICY_VERSION_MINIMUM=3.5`** under
-  CMake 4, or the build script dies before compiling a line.
-  ([docs/38](38-windows-native-broadcaster.md) F-7)
 - **`lld-link` and `link.exe` take a compiled `.res` as a plain input** —
   no `rc.exe`, `llvm-rc` or resource crate is needed to give the EXE an
   icon once the `.res` exists, which is why the icon's `.res` is a
@@ -1578,11 +1575,10 @@ entries still describe code `gawk-pubsim` runs (now
 
 **iOS app (R65)**
 
-- **`gawk-ios/rust` needs `nasm` or `yasm` on `PATH` and
-  `CMAKE_POLICY_VERSION_MINIMUM=3.5` to build on a Linux host**
-  (shiguredo_libvpx's source build). And `gawk-core`'s `broadcast` module is
-  `cfg(macos|ios)`, so a Linux `cargo test` there does not compile it:
-  only `ios.yml` checks those edits. ([docs/76](76-pop-relays.md) §11.1)
+- **`gawk-ios/rust` needs `nasm` or `yasm` on `PATH` to build on a Linux
+  host** (shiguredo_libvpx's source build). And `gawk-core`'s `broadcast`
+  module is `cfg(macos|ios)`, so a Linux `cargo test` there does not compile
+  it: only `ios.yml` checks those edits. ([docs/76](76-pop-relays.md) §11.1)
 - **The iOS 27 SDK deprecates the ReplayKit broadcast extension.**
   `RPBroadcastSampleHandler` is "No longer supported" and `RPSampleBufferType`
   points at `SCStreamOutputType`: iOS 27 brings `SCStream` and

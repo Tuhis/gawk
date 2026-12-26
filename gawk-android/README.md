@@ -25,8 +25,7 @@ installed by sideloading. There is no Play Store build yet.
 
 You need a JDK 21, the SDK pieces `scripts/install-sdk.sh` installs (point
 `ANDROID_HOME` at them), the Rust toolchain `rust/rust-toolchain.toml` pins
-with its two Android targets, `cargo-ndk`, CMake (for libopus) and
-`CMAKE_POLICY_VERSION_MINIMUM=3.5` in the environment.
+with its two Android targets, `cargo-ndk` and CMake (for libopus).
 
 ```sh
 ./gradlew assembleDebug                      # both ABIs: arm64-v8a, x86_64

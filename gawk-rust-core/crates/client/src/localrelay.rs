@@ -42,7 +42,6 @@ pub struct LocalRelayInfo {
     /// On a publish session: this broadcast is on the party wall.
     pub on_wall: bool,
     pub name: Option<String>,
-    pub home_origin: String,
     /// The party wall's room code; empty without one.
     pub wall_code: String,
 }
@@ -112,7 +111,6 @@ impl From<&lr::LocalRelay> for LocalRelayInfo {
             linked: l.linked,
             on_wall: l.on_wall,
             name: l.name.clone(),
-            home_origin: l.home_origin.clone(),
             wall_code: l.wall_code.clone(),
         }
     }
@@ -216,13 +214,6 @@ pub fn local_relay_wall(
 #[uniffi::export]
 pub fn pop_uplink_full_message() -> String {
     gawk_engine::resume::POP_UPLINK_FULL_MESSAGE.to_owned()
-}
-
-/// A URL with `wall=hidden` added: the next publish of a broadcaster who
-/// hid from this PoP's wall (item 34), so it never flashes onto it.
-#[uniffi::export]
-pub fn with_wall_hidden(url: String) -> String {
-    lr::with_wall_hidden(&url)
 }
 
 /// The next step of a switch dial under Apple's local-network privacy.

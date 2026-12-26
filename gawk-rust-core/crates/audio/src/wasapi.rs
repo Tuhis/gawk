@@ -28,7 +28,6 @@ use crate::registration::Registration;
 use crate::streamflags;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use windows::Win32::Foundation::WAIT_OBJECT_0;
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED,
     AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -552,7 +551,3 @@ pub fn browser_exclusion() -> Option<crate::browsers::Exclusion> {
     crate::browsers::choose_exclusion(&playing, &procs)
         .or_else(|| crate::browsers::any_running_browser(&procs))
 }
-
-// Silence "unused" for the wait constant pulled in for future event-driven
-// capture; polling is the shipped model.
-const _: u32 = WAIT_OBJECT_0.0;

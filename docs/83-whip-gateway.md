@@ -100,9 +100,9 @@ resume on another pod while OBS keeps sending; OBS never sees it.
 ### 3.2 The GOP: what a 1–2 s keyframe interval costs
 
 gawk publishers use a **500 ms GOP** (`gawk-app/src/media/types.ts`
-`keyframeIntervalMs`, the desktop engine's `GOP_MS`, `docs/08`). Nothing in
-the relay or viewer *checks* the interval, but several behaviours scale with
-it:
+`keyframeIntervalMs`, the native encoders' own GOP constants, `docs/08`).
+Nothing in the relay or viewer *checks* the interval, but several behaviours
+scale with it:
 
 | Behaviour | 500 ms (today) | 1 s | 2 s | Where |
 |---|---|---|---|---|

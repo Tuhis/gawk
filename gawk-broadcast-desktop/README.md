@@ -379,9 +379,6 @@ cargo build --release                     # target/release/gawk-broadcast(.exe)
 
 Quirks that will bite you:
 
-- **libopus needs `CMAKE_POLICY_VERSION_MINIMUM=3.5`** in the environment:
-  the bundled source's CMakeLists predates CMake 4's floor. CI sets it;
-  set it locally or `cargo test` dies in `audiopus_sys`'s build script.
 - Cross-type-checking from a non-Windows host works two ways. The quick
   local one is the `x86_64-pc-windows-gnu` target + mingw-w64. The one CI
   uses is **`cargo xwin` against `x86_64-pc-windows-msvc`**, which links

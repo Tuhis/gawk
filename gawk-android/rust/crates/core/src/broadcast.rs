@@ -318,7 +318,6 @@ struct Audio {
 pub struct AndroidPipeline {
     sender: Arc<Sender>,
     rt: tokio::runtime::Handle,
-    clock: Arc<dyn Clock>,
     mapper: QpcMapper,
     quality: RungQuality,
     settings: Arc<Settings>,
@@ -372,7 +371,6 @@ impl AndroidPipeline {
         let p = Arc::new(Self {
             sender,
             rt,
-            clock,
             mapper,
             quality,
             settings,
@@ -540,7 +538,7 @@ impl AndroidPipeline {
             self.trial_verdict.lock().unwrap().take();
             return Ok(false);
         }
-        let trial = Arc::new(Mutex::new(Some(Trial::new(self.clock.now_us()))));
+        let trial = Arc::new(Mutex::new(Some(Trial::new())));
         let on_au = {
             let (video, retired) = (self.video.clone(), self.retired.clone());
             let (gate, notify, sender) =

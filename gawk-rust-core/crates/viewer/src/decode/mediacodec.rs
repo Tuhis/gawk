@@ -153,10 +153,6 @@ impl MediaCodecDecoder {
         self.shared.error.lock().unwrap().take()
     }
 
-    pub fn has_surface(&self) -> bool {
-        self.window.is_some()
-    }
-
     /// The player's surface arrived (`Some`) or went away (`None`). Returns
     /// whether a new codec started, which waits for the next keyframe.
     pub fn set_window(&mut self, window: Option<Window>) -> bool {
