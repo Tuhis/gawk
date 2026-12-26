@@ -23,8 +23,6 @@ type AudioPacket struct {
 type Output struct {
 	// AUs are ready for the engine, in order.
 	AUs []publisher.AccessUnit
-	// Audio packets are ready for the engine.
-	Audio []publisher.AudioPacket
 	// NACK lists video sequence numbers to NACK now.
 	NACK []uint16
 	// WindowDrops counts frames D6's window gave up on; IDRWaitDrops whole

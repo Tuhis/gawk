@@ -342,9 +342,6 @@ func (s *Server) listenMedia() error {
 // MediaPort is the bound media port (UDP and TCP).
 func (s *Server) MediaPort() int { return s.udp.LocalAddr().(*net.UDPAddr).Port }
 
-// Metrics exposes the server's metrics.
-func (s *Server) Metrics() *Metrics { return s.m }
-
 // Close ends every session (code 0: the broadcasts wait in grace and OBS
 // reconnects, D10's restart) and releases the media ports.
 func (s *Server) Close() {
