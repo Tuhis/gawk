@@ -81,18 +81,6 @@ func (wallClock) Timer(d time.Duration) (<-chan time.Time, func()) {
 
 func newIceMirror(s *Server) *iceMirror {
 	o := s.opts.Mumble.Ice
-	if o.Timeout <= 0 {
-		o.Timeout = 2 * time.Second
-	}
-	if o.CallbackTimeout <= 0 {
-		o.CallbackTimeout = 100 * time.Millisecond
-	}
-	if o.Reconcile <= 0 {
-		o.Reconcile = 30 * time.Second
-	}
-	if o.CallbackProbe <= 0 {
-		o.CallbackProbe = 10 * time.Minute
-	}
 	return &iceMirror{
 		s:       s,
 		o:       o,
