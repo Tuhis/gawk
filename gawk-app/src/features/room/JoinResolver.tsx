@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import styles from './room.module.css';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { RoomSession } from '../../transport/room-session';
@@ -21,7 +21,6 @@ import { enterStream, roomStreamKey, willFollowOffers } from '../pop/switch';
 export function JoinResolver({ code }: { code: string }) {
   const serverUrl = useTransportStore((s) => s.serverUrl);
   const certHashHex = useTransportStore(selectCertHashList);
-  const [note, setNote] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -64,7 +63,6 @@ export function JoinResolver({ code }: { code: string }) {
     // rather than spinning forever.
     const guard = setTimeout(() => {
       if (!active) return;
-      setNote('Taking longer than usual…');
       session.stop();
       go(`#/view/${code}`);
     }, 8000);
@@ -81,7 +79,6 @@ export function JoinResolver({ code }: { code: string }) {
         <GlassPanel className={styles.card}>
           <div className={styles.spinner} aria-hidden="true" />
           <p className={styles.cardText}>Looking up {code}…</p>
-          {note && <p className={styles.cardText}>{note}</p>}
         </GlassPanel>
       </div>
     </div>

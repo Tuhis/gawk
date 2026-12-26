@@ -27,7 +27,6 @@
 //      room exists the switch moves only its join.
 
 import { log } from '../../lib/logger';
-import { writeStored } from '../../lib/storage';
 import { bytesToHex } from '../../transport/connection';
 import type { LocalRelayEvent } from '../../transport/local-relay';
 import type { RoomTarget } from '../../transport/room-session';
@@ -38,10 +37,6 @@ import { queryLocalNetworkPermission, type LocalNetworkPermission } from './perm
 import { INITIAL_POP_STATE, usePopStore } from './popStore';
 
 export type SessionRole = 'viewer' | 'room' | 'broadcaster';
-
-// Where builds before the per-stream opt-out stored it. Cleared at startup
-// and never read.
-export const LEGACY_OPT_OUT_KEY = 'gawk.popOptOut';
 
 // A candidate probe in a browser that will prompt waits for the person to
 // answer Chrome's prompt, far past the picker's 4 s handshake budget.
@@ -199,7 +194,6 @@ export function willFollowOffers(): boolean {
 
 // Asks once at startup so the first CONNECT's lr=1 already knows a denial.
 export async function primeLocalNetworkPermission(): Promise<void> {
-  writeStored(LEGACY_OPT_OUT_KEY, null);
   try {
     const permission = await deps.queryPermission();
     usePopStore.setState({ permission });

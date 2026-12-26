@@ -206,36 +206,6 @@
   color: var(--muted);
 }
 
-/* Stacked field: label above a full-width input. min-width:0 on the input is
-   what keeps a wide field from forcing the side panel to scroll sideways. */
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-}
-
-.field > span {
-  font-size: var(--fs-xs);
-  color: var(--muted);
-}
-
-.field input {
-  width: 100%;
-  min-width: 0;
-  font: inherit;
-  font-family: ui-monospace, monospace;
-  font-size: var(--fs-sm);
-  color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  padding: 0.5rem 0.6rem;
-}
-
-.field input:disabled {
-  opacity: 0.5;
-}
-
 @keyframes slideIn {
   from {
     transform: translateX(100%);

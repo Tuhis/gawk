@@ -268,16 +268,6 @@ export function OpenIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-// A pin — keep the people-and-chat panel open while the chrome fades.
-export function PinIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M9 4h6l-1 6 3 3v1.5H7V13l3-3-1-6Z" />
-      <path d="M12 14.5V21" />
-    </svg>
-  );
-}
-
 // A monitor — the broadcaster's "change source" on their own tile.
 export function ScreenIcon(props: SVGProps<SVGSVGElement>) {
   return (

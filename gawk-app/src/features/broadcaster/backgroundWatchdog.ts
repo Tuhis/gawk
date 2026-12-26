@@ -27,11 +27,6 @@ export class BackgroundWatchdog {
   private hiddenSince: number | null = null;
   private framesAtHidden = 0;
   private fired = false;
-  private readonly thresholdMs: number;
-
-  constructor(thresholdMs: number = BACKGROUND_STOP_MS) {
-    this.thresholdMs = thresholdMs;
-  }
 
   sample(hidden: boolean, encodedFrames: number, now: number): boolean {
     if (!hidden) {
@@ -46,7 +41,7 @@ export class BackgroundWatchdog {
       this.framesAtHidden = encodedFrames;
       return false;
     }
-    if (this.fired || now - this.hiddenSince < this.thresholdMs) return false;
+    if (this.fired || now - this.hiddenSince < BACKGROUND_STOP_MS) return false;
     this.fired = true;
     return true;
   }

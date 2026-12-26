@@ -1166,8 +1166,8 @@
   font-size: 1rem;
 }
 
-/* The reserved speaking indicator: a fixed-width slot so the
-   roster does not reflow when voice arrives. */
+/* The circle before a name in a room without voice: always empty, since
+   nobody speaks there (docs/80 D16). */
 .speaking {
   width: 8px;
   height: 8px;
@@ -1175,12 +1175,6 @@
   flex: none;
   background: transparent;
   border: 1px solid var(--faint);
-}
-
-.speaking[data-on='true'] {
-  background: var(--ok);
-  border-color: var(--ok);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent);
 }
 
 .kind {
