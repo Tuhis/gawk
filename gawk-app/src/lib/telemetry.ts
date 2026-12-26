@@ -201,10 +201,8 @@ export class TelemetryCollector<T> {
   private roomKey: string | null = null;
   // Minted per screen AND broadcast: a reconnect is a new session of the
   // SAME chain, so begin() keeps it — unless the broadcast changed, which
-  // starts a new one (docs/33 D8: no correlation across broadcasts). Null only
-  // where no CSPRNG exists, and then batches simply carry none (the dashboard
-  // falls back to inferring the chain).
-  private chainId: string | null = mintChainId();
+  // starts a new one (docs/33 D8: no correlation across broadcasts).
+  private chainId: string = mintChainId();
   // Set by setChainId(): the chain is the page's in this room (docs/97 D12),
   // shared by its call session, camera and faces, and begin() keeps it.
   private chainPinned = false;
@@ -282,7 +280,7 @@ export class TelemetryCollector<T> {
     // reflector rate a hostile relay can extract. Pinned by its own test.
     this.reportIntervalMs = Math.max(hello.reportIntervalMs, 250);
     this.startedAtMs = this.opts.now();
-    this.startedAtPerf = perfNow();
+    this.startedAtPerf = performance.now();
     this.samples = [];
     this.events = [];
     this.seq = 0;
@@ -311,7 +309,7 @@ export class TelemetryCollector<T> {
   // moves its baseline only then, so a decimated tick loses nothing.
   sample(stats: T): boolean {
     if (!this.active || this.truncated) return false;
-    const t = perfNow();
+    const t = performance.now();
     this.trackMinima(stats);
     if (t - this.lastSampleAt < this.reportIntervalMs) return false;
     this.lastSampleAt = t;
@@ -367,7 +365,7 @@ export class TelemetryCollector<T> {
   event(kind: string, detail?: string): void {
     if (!this.active) return;
     this.events.push({
-      tMs: Math.round(perfNow() - this.startedAtPerf),
+      tMs: Math.round(performance.now() - this.startedAtPerf),
       kind: truncateUtf16Safe(kind, 64),
       ...(detail === undefined ? {} : { detail: truncateUtf16Safe(String(detail), 256) }),
     });
@@ -402,7 +400,7 @@ export class TelemetryCollector<T> {
       events: this.events,
       ...(this.truncated ? { truncated: true as const } : {}),
       ...(this.roomKey === null ? {} : { roomKey: this.roomKey }),
-      ...(this.chainId === null ? {} : { chainId: this.chainId }),
+      chainId: this.chainId,
       ...(this.media === null ? {} : { media: this.media }),
     };
     this.samples = [];
@@ -559,10 +557,6 @@ export class TelemetryCollector<T> {
   }
 }
 
-function perfNow(): number {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now();
-}
-
 // Bound a string to n UTF-16 code units without splitting a surrogate pair.
 // A plain `.slice(0, n)` cuts at a code-unit boundary, which can land inside
 // a pair (an emoji or other astral character) and leave a lone high
@@ -620,10 +614,8 @@ const defaultTransport: TelemetryTransport = async (url, body, beacon) => {
 // shape as the broadcast and room keys.
 const CHAIN_ID_BYTES = 6;
 
-export function mintChainId(): string | null {
-  const c = globalThis.crypto;
-  if (!c?.getRandomValues) return null;
-  const b = c.getRandomValues(new Uint8Array(CHAIN_ID_BYTES));
+export function mintChainId(): string {
+  const b = crypto.getRandomValues(new Uint8Array(CHAIN_ID_BYTES));
   return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 }
 

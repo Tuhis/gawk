@@ -174,15 +174,7 @@ export type ViewerTransportFactory = (url: string, opts: ConnectOptions) => View
 // fresh set must not share the dead set's identity. Not a credential — the
 // worst a forged token achieves is getting the forger's own sessions reaped.
 export function mintStripeOwnerToken(): string {
-  const bytes = new Uint8Array(8);
-  const c = (globalThis as { crypto?: Crypto }).crypto;
-  if (c?.getRandomValues) {
-    c.getRandomValues(bytes);
-  } else {
-    // Non-secure-context fallback: the token only needs to be unique among
-    // concurrent viewers of one broadcast, not unguessable.
-    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
-  }
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
