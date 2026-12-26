@@ -122,13 +122,6 @@ impl LossMonitor {
         (self.window.iter().map(|s| s.lost).sum(), self.window.len())
     }
 
-    /// What the policy counts as harm over the current window — packets
-    /// lost in *Lowest latency*, carriers expired plus records shed in
-    /// *Reliable* — and the window's length in seconds.
-    pub fn window_harm(&self) -> (u64, usize) {
-        (self.window.iter().map(|s| s.harm).sum(), self.window.len())
-    }
-
     /// One 1 Hz sample; returns the notice to show.
     ///
     /// The harm input follows the uplink mode in use (R73 RU5, docs/75 D6):
@@ -461,8 +454,7 @@ mod tests {
         let mut t = ticks(false, 3, 5, 0, 0); // lossy datagram seconds
         t.extend(ticks(true, 20, 5, 0, 0)); // carrier repairs the same loss
         run_mode(&mut m, &t);
-        assert_eq!(m.window_harm().0, 0, "repaired loss is not harm");
-        assert!(!m.raised());
+        assert!(!m.raised(), "repaired loss is not harm");
     }
 
     // docs/66 D4: the strip's line is the full text's first sentence, so

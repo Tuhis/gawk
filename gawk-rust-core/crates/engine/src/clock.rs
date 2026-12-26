@@ -88,9 +88,6 @@ pub mod testing {
     pub struct FakeClock(AtomicU64);
 
     impl FakeClock {
-        pub fn set_us(&self, us: u64) {
-            self.0.store(us, Ordering::SeqCst);
-        }
         pub fn advance_ms(&self, ms: u64) {
             self.0.fetch_add(ms * 1000, Ordering::SeqCst);
         }

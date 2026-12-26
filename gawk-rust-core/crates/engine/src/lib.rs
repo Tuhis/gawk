@@ -155,7 +155,6 @@ pub mod defaults {
     pub const HEIGHT: u32 = 1080;
     pub const FPS: u32 = 60;
     pub const BITRATE_BPS: u32 = 12_000_000;
-    pub const GOP_MS: u32 = 500;
 }
 
 /// Builds the join link for a broadcast code: `<app-url>/#/view/<ID>`
