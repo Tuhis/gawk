@@ -23,7 +23,6 @@ license = "Apache-2.0"
 # D15, OD14) must never reach the Android graph. Features unify across the
 # graph, so a single dependency line taking the default turns them back on;
 # android.yml asserts the resolved tree.
-gawk-wire = { path = "../../gawk-rust-core/crates/wire" }
 gawk-engine = { path = "../../gawk-rust-core/crates/engine", default-features = false }
 gawk-encode = { path = "../../gawk-rust-core/crates/encode" }
 gawk-audio = { path = "../../gawk-rust-core/crates/audio" }

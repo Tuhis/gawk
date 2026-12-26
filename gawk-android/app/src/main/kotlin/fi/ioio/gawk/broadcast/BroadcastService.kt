@@ -101,7 +101,7 @@ class BroadcastService : Service() {
         quality = if (metered()) Quality.CELLULAR else prefs.quality
         val (width, height) = displaySize()
         val identity = settings.secrets.identity(relay)
-        val roomCode = intent.getStringExtra(EXTRA_ROOM) ?: prefs.roomCode
+        val roomCode = prefs.roomCode
         val options = BroadcastOptions(
             relayUrl = relay,
             publishSecret = settings.secrets.publishSecret(relay),
@@ -389,7 +389,6 @@ class BroadcastService : Service() {
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"
         const val EXTRA_TEST_SOURCE = "testSource"
-        const val EXTRA_ROOM = "room"
         const val EXTRA_ROOM_KEY = "roomKey"
         const val EXTRA_ROOM_NEW = "roomNew"
 

@@ -243,14 +243,6 @@ impl Broadcaster {
             .unwrap_or_default()
     }
 
-    pub fn local_relay(&self) -> Option<gawk_client::localrelay::LocalRelayInfo> {
-        self.core.local_relay()
-    }
-
-    pub fn take_local_relay_offer(&self) -> Option<gawk_client::localrelay::LocalRelayOffer> {
-        self.core.take_local_relay_offer()
-    }
-
     /// "active", "unavailable", "error" or "off".
     pub fn audio_state(&self) -> String {
         self.core.audio_state()
@@ -265,38 +257,10 @@ impl Broadcaster {
         self.core.path_changed();
     }
 
-    pub fn force_idr(&self) {
-        self.core.force_idr();
-    }
-
     /// A quality change while live (docs/70 D12); Kotlin then resizes the
     /// VirtualDisplay to [`Broadcaster::capture_size`].
     pub fn set_quality(&self, quality: Quality) {
         self.core.set_quality(quality);
-    }
-
-    pub fn room_join(&self, code: String, attach_secret: String, creator_token_hex: String) {
-        self.core.room_join(code, attach_secret, creator_token_hex);
-    }
-
-    pub fn room_create(&self) {
-        self.core.room_create(false, false);
-    }
-
-    pub fn room_leave(&self) {
-        self.core.room_leave();
-    }
-
-    pub fn room_remove(&self, broadcast_id: String) {
-        self.core.room_remove(broadcast_id);
-    }
-
-    pub fn room_end(&self) {
-        self.core.room_end();
-    }
-
-    pub fn room_set_nickname(&self, nickname: String) {
-        self.core.room_set_nickname(nickname);
     }
 
     /// Ends the broadcast cleanly; the relay keeps the code for its grace
@@ -838,10 +802,6 @@ impl MediaPipeline for AndroidPipeline {
 
     fn encoder_name(&self) -> String {
         self.encoder_name.lock().unwrap().clone()
-    }
-
-    fn capture_path(&self) -> Option<String> {
-        None
     }
 }
 

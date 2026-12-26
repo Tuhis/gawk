@@ -1,6 +1,5 @@
 package fi.ioio.gawk.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -77,7 +76,6 @@ fun css(value: String): Color {
 
 @Composable
 fun GawkTheme(content: @Composable () -> Unit) {
-    @Suppress("UNUSED_VARIABLE") val dark = isSystemInDarkTheme()
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Tokens.text,

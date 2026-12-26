@@ -82,8 +82,6 @@ class ViewerSession(
     /** The surface went (background without PiP): decoding stops, audio carries on (D16). */
     fun detach() = NativeBridge.detachSurface(id)
 
-    fun setPreset(preset: Preset) = viewer.setPreset(preset)
-
     private var closed = false
 
     @Synchronized
