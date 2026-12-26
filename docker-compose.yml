@@ -470,7 +470,7 @@ services:
     build:
       context: ./gawk-server
       dockerfile: ../dev/Dockerfile.pubsim
-    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-label", "POV A", "-nick", "alice"]
+    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-nick", "alice"]
     depends_on:
       relay:
         condition: service_healthy
@@ -481,7 +481,7 @@ services:
     build:
       context: ./gawk-server
       dockerfile: ../dev/Dockerfile.pubsim
-    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-label", "POV B", "-nick", "bob"]
+    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-nick", "bob"]
     depends_on:
       relay:
         condition: service_healthy

@@ -152,8 +152,8 @@ cd e2e && node run.mjs --rooms
 
 Its own mode, like `--telemetry`: the relay starts with `-rooms`, and two
 `gawk-pubsim` publishers stand in for two broadcasters — the first with
-`-room-new -label alpha` (it prints `ROOM <CODE> <creatorTokenHex>` on stdout,
-which the harness scrapes), the second with `-room <CODE> -label bravo
+`-room-new -nick alpha` (it prints `ROOM <CODE> <creatorTokenHex>` on stdout,
+which the harness scrapes), the second with `-room <CODE> -nick bravo
 -fixture large` (16:9 beside A's 4:3, for Fit). A headless viewer then opens
 `#/room/<CODE>` with a seeded nickname and walks the modes:
 
