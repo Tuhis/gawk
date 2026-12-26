@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.81.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.81.0...gawk-app/v0.81.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **gawk-app:** fit the call lobby to a phone screen ([#1078](https://github.com/Tuhis/gawk/issues/1078)) ([516e10c](https://github.com/Tuhis/gawk/commit/516e10c19b7fdbb787651b14c5571ea95341c69e))
+* **gawk-app:** keep the room's centre card out from under a phone sheet ([#1093](https://github.com/Tuhis/gawk/issues/1093)) ([a5db612](https://github.com/Tuhis/gawk/commit/a5db612cffd3fbdd456b7dc8ecaee4ae278461ed))
+* start rooms and calls on home before following a local relay ([#1123](https://github.com/Tuhis/gawk/issues/1123)) ([da711f0](https://github.com/Tuhis/gawk/commit/da711f03af475fc0eb7b226343e879aaaf4d5a7a))
+
 ## [0.81.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.80.0...gawk-app/v0.81.0) (2026-12-17)
 
 
