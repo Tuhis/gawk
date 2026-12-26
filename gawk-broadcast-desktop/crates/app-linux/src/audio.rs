@@ -40,8 +40,6 @@ const SILENCE_HINT_AFTER: Duration = Duration::from_secs(10);
 /// What the pre-flight chose.
 pub struct Chosen {
     source: Option<Source>,
-    /// The control plane, when app audio is live.
-    ctl: Option<PwCtl>,
     app: Option<String>,
     /// The sink follows every app but the browsers (R97 D25): the control
     /// plane stays with the broadcast to keep re-linking.
@@ -75,7 +73,6 @@ pub fn select(plan: &AudioPlan) -> Chosen {
                         );
                         Chosen {
                             source: Some(src),
-                            ctl: None,
                             app: Some(binary.clone()),
                             all_but_browsers: false,
                             state: "active",
@@ -104,7 +101,6 @@ pub fn select(plan: &AudioPlan) -> Chosen {
                         );
                         Chosen {
                             source: Some(src),
-                            ctl: None,
                             app: None,
                             all_but_browsers: true,
                             state: "active",
@@ -139,7 +135,6 @@ fn system(device: &str, last_good: &str) -> Chosen {
             log::info!("capturing system audio: {}", src.name());
             Chosen {
                 source: Some(src),
-                ctl: None,
                 app: None,
                 all_but_browsers: false,
                 state: "active",
@@ -159,7 +154,6 @@ impl Chosen {
     fn off(state: &'static str) -> Self {
         Self {
             source: None,
-            ctl: None,
             app: None,
             all_but_browsers: false,
             state,
@@ -212,7 +206,7 @@ impl AudioPart {
                 state: Mutex::new(chosen.state.into()),
             }),
             capture: Mutex::new(None),
-            ctl: Mutex::new(ctl.or(chosen.ctl)),
+            ctl: Mutex::new(ctl),
             app: Mutex::new(chosen.app),
             source: Mutex::new(None),
             zero_links_since: Mutex::new(None),

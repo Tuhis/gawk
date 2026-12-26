@@ -81,7 +81,6 @@ unsafe impl Send for Pipeline {}
 
 pub struct Pipeline {
     info: MediaInfo,
-    gpu: GpuDevice,
     capture: Option<wgc::Capture>,
     audio: Mutex<Option<LoopbackCapture>>,
     audio_shared: Arc<AudioShared>,
@@ -397,7 +396,6 @@ impl Pipeline {
                 // The 1 Hz confidence thumbnail, in both modes (docs/65 D1).
                 show_thumbnail: true,
             },
-            gpu,
             capture: Some(capture),
             audio: Mutex::new(audio),
             audio_shared,
@@ -510,7 +508,6 @@ impl Media for Pipeline {
             a.stop();
         }
         self.send_task.abort();
-        let _ = &self.gpu;
         memory::set(memory::Component::Capture, 0);
         // EncoderSession's Drop closes input and joins the pump.
     }
