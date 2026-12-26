@@ -81,7 +81,7 @@ struct ViewerCountChip: View {
 /// The copied state every copy shares (docs/70 §3.4, OD4): a check in place
 /// of the copy icon and the accent tint, for 1.5 s, with the copied text
 /// never replacing the code.
-struct CopyFeedback: Equatable {
+enum CopyFeedback {
     /// 1.5 s; a debug build's UI tests may stretch it (`-gawkCopiedFor
     /// <seconds>`) so a slow simulator can still see the check.
     static let duration: Duration = {
@@ -93,17 +93,6 @@ struct CopyFeedback: Equatable {
         #endif
         return .milliseconds(1500)
     }()
-
-    private(set) var copiedAt: ContinuousClock.Instant?
-
-    mutating func note(at now: ContinuousClock.Instant) {
-        copiedAt = now
-    }
-
-    func isCopied(at now: ContinuousClock.Instant) -> Bool {
-        guard let copiedAt else { return false }
-        return now - copiedAt < Self.duration
-    }
 
     /// The copy icon, or the check while copied.
     static func symbol(copied: Bool) -> String {
@@ -118,14 +107,12 @@ final class Copier {
     private(set) var isCopied = false
     /// Bumped on every copy, for `.sensoryFeedback`.
     private(set) var count = 0
-    @ObservationIgnored private var feedback = CopyFeedback()
     @ObservationIgnored private var reset: Task<Void, Never>?
 
     /// Puts `text` on the pasteboard and posts `announcement` ("Link
     /// copied") for VoiceOver.
     func copy(_ text: String, announcement: String) {
         UIPasteboard.general.string = text
-        feedback.note(at: .now)
         isCopied = true
         count += 1
         AccessibilityNotification.Announcement(announcement).post()
@@ -133,7 +120,7 @@ final class Copier {
         reset = Task { [weak self] in
             try? await Task.sleep(for: CopyFeedback.duration)
             guard let self, !Task.isCancelled else { return }
-            self.isCopied = self.feedback.isCopied(at: .now)
+            self.isCopied = false
         }
     }
 }

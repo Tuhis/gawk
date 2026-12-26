@@ -250,10 +250,6 @@ impl VoiceCall {
         VoiceCall { inner, cmds }
     }
 
-    pub fn status(&self) -> CallStatus {
-        self.inner.status.lock().unwrap().clone()
-    }
-
     /// Join voice (or listen only). Also Try again after a failure.
     pub fn join(&self, listen_only: bool) {
         let _ = self.cmds.send(Cmd::Join { listen_only });
@@ -510,12 +506,8 @@ async fn session_once(
     };
     let conn = match conn {
         Ok(c) => c,
-        Err(e) if e.status != 0 => {
-            // The bridge answered and refused (an expired ticket, a full
-            // bridge): try again with a fresh ticket, on the ladder.
-            let _ = e;
-            return Next::Rejoin(ladder(*attempts));
-        }
+        // Also when the bridge answered and refused (an expired ticket, a full
+        // bridge): try again with a fresh ticket, on the ladder.
         Err(_) => return Next::Rejoin(ladder(*attempts)),
     };
     let status = inner.status.lock().unwrap().clone();

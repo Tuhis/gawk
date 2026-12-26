@@ -36,7 +36,6 @@ enum Theme {
     static let dangerText = Color(css: "#f0686c") // main.slint danger-text
 
     static let ok = Color(css: "#30a46c") // global.css --ok
-    static let okText = Color(css: "#8fdcb2") // main.slint ok-text
 
     static let warn = Color(css: "#d0a215") // global.css --warning
     static let warnSoft = Color(css: "#d0a21517") // main.slint warn-soft
