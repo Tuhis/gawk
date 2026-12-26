@@ -54,6 +54,15 @@
   // dependencies, so a security fix that lands in a transitive one (undici
   // under jsdom, 2026-09) never gets a PR even when the existing ranges
   // already allow it, and the Dependabot alerts just accumulate.
+  //
+  // Lock maintenance deletes each package-lock.json and runs `npm install`, so
+  // only the package.json ranges bound it: allowedVersions and every other
+  // packageRule are never consulted. That is why the three SPAs hold oxlint at
+  // `~1.94.0` rather than `^`: under `^1.71.0` the refresh pulled the 1.98.0
+  // that the oxlint rule below skips, and its BMI2 binding killed every lint
+  // job with SIGILL (PR #1070). Per-package PRs still propose newer oxlint
+  // releases, as a range replacement that rule filters. Go back to `^` when
+  // that rule is dropped.
   lockFileMaintenance: {
     enabled: true,
     schedule: ["before 6am on monday"],

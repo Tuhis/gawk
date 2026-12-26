@@ -2344,6 +2344,12 @@ entries still describe code `gawk-pubsim` runs (now
   pwd)` in the lint script). And `go run ./tools/<x>` does not work from the
   repo root, which has no `go.mod`: each tool is its own module, run as
   `go -C tools/<x> run . …`.
+- **Renovate's `allowedVersions` does not reach lock file maintenance.**
+  For npm it deletes `package-lock.json` and reruns `npm install`, so the
+  refresh resolves the newest version each package.json range allows and
+  never reads a packageRule. A version a rule skips must also be kept out of
+  the range itself (oxlint 1.95–1.98's SIGILL on the self-hosted runners came
+  back through PR #1070 that way). (`renovate.json5`)
 - **client-go's `LeaderElector.Run` returns for good on leadership loss** — it
   never re-campaigns: its godoc does note the stopped-holding-the-lease
   return, but nothing warns that campaigning again is the caller's job. A
