@@ -38,7 +38,7 @@ script for what counts as a dependency here and why.
 | `github.com/munnerz/goautoneg` | v0.0.0-20191010083416-a7dc8b61c822 | `BSD-3-Clause` | Copyright (c) 2011, Open Knowledge Foundation Ltd |
 | `github.com/pion/datachannel` | v1.6.4 | `MIT` | Copyright (c) 2026 The Pion community <https://pion.ly> |
 | `github.com/pion/dtls/v3` | v3.1.16 | `MIT OR UNKNOWN` | Copyright (c) 2026 The Pion community <https://pion.ly> |
-| `github.com/pion/ice/v4` | v4.4.10 | `MIT` | Copyright (c) 2026 The Pion community <https://pion.ly> |
+| `github.com/pion/ice/v4` | v4.4.11 | `MIT` | Copyright (c) 2026 The Pion community <https://pion.ly> |
 | `github.com/pion/interceptor` | v0.1.53 | `MIT` | Copyright (c) 2026 The Pion community <https://pion.ly> |
 | `github.com/pion/logging` | v0.2.4 | `MIT` | Copyright (c) 2023 The Pion community <https://pion.ly> |
 | `github.com/pion/mdns/v2` | v2.2.2 | `MIT` | Copyright (c) 2018 |
@@ -50,8 +50,8 @@ script for what counts as a dependency here and why.
 | `github.com/pion/srtp/v3` | v3.1.3 | `MIT` | Copyright (c) 2026 The Pion community <https://pion.ly> |
 | `github.com/pion/stun/v4` | v4.0.1 | `MIT OR BSD-3-Clause OR UNKNOWN` | Copyright (c) 2026 The Pion community <https://pion.ly> |
 | `github.com/pion/transport/v5` | v5.1.7 | `MIT OR BSD-3-Clause` | Copyright (c) 2026 The Pion community <https://pion.ly> |
-| `github.com/pion/turn/v5` | v5.1.4 | `MIT OR UNKNOWN` | Copyright (c) 2026 The Pion community <https://pion.ly> |
-| `github.com/pion/webrtc/v4` | v4.2.30 | `MIT` | Copyright (c) 2026 The Pion community <https://pion.ly> |
+| `github.com/pion/turn/v5` | v5.1.5 | `MIT OR UNKNOWN` | Copyright (c) 2026 The Pion community <https://pion.ly> |
+| `github.com/pion/webrtc/v4` | v4.2.31 | `MIT` | Copyright (c) 2026 The Pion community <https://pion.ly> |
 | `github.com/prometheus/client_golang` | v1.25.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2012-2015 The Prometheus Authors<br>Copyright 2013-2015 Blake Mizerany, Björn Rabenstein<br>Copyright 2010 The Go Authors |
 | `github.com/prometheus/client_model` | v0.6.3 | `Apache-2.0 OR UNKNOWN` | Copyright 2012-2015 The Prometheus Authors |
 | `github.com/prometheus/common` | v0.72.0 | `Apache-2.0 OR UNKNOWN` | Copyright 2015 The Prometheus Authors |
