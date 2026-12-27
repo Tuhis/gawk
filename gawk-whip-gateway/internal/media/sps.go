@@ -10,9 +10,8 @@ var errBadSPS = errors.New("media: unparseable SPS")
 
 // SPS is the part of a sequence parameter set the gateway reports or checks.
 type SPS struct {
-	ProfileIDC  uint8
-	Constraints uint8
-	LevelIDC    uint8
+	ProfileIDC uint8
+	LevelIDC   uint8
 	// Width and Height are the cropped picture size (D9's resolution).
 	Width, Height int
 }
@@ -38,5 +37,5 @@ func ParseSPS(nal []byte) (SPS, error) {
 	if !ok {
 		return SPS{}, errBadSPS
 	}
-	return SPS{ProfileIDC: p.ProfileIDC, Constraints: p.Constraints, LevelIDC: p.LevelIDC, Width: p.Width, Height: p.Height}, nil
+	return SPS{ProfileIDC: p.ProfileIDC, LevelIDC: p.LevelIDC, Width: p.Width, Height: p.Height}, nil
 }

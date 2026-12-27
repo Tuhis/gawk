@@ -81,7 +81,7 @@ impl FpsMeter {
     }
 
     pub fn fps(&self) -> Option<f64> {
-        self.available.then(|| 1_000_000.0 / self.ema_interval_us)
+        self.available.then_some(1_000_000.0 / self.ema_interval_us)
     }
 }
 

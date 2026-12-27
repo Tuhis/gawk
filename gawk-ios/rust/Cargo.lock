@@ -789,7 +789,6 @@ dependencies = [
  "gawk-voice",
  "gawk-wire",
  "objc2-core-video",
- "thiserror",
  "tokio",
  "uniffi",
 ]

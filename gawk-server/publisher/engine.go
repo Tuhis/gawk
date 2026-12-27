@@ -126,9 +126,6 @@ type Callbacks struct {
 	OnResuming func(attempt int, lastErr error)
 	// OnResumed fires when a reclaim succeeds and frames are flowing again.
 	OnResumed func()
-	// OnEncoderChosen fires once the cascade settles on a candidate
-	// (Decision 4: the chosen encoder is reported at startup and in stats).
-	OnEncoderChosen func(encoder string)
 	// OnTelemetryHello fires once per relay session with this session's
 	// telemetry identity (R28, wire 0x0D): the ingest token, the obfuscated
 	// broadcast key, and whether the fleet collects at all. Absent on a relay
@@ -256,12 +253,6 @@ func (c Callbacks) resuming(attempt int, lastErr error) {
 func (c Callbacks) resumed() {
 	if c.OnResumed != nil {
 		c.OnResumed()
-	}
-}
-
-func (c Callbacks) encoderChosen(name string) {
-	if c.OnEncoderChosen != nil {
-		c.OnEncoderChosen(name)
 	}
 }
 
@@ -491,9 +482,6 @@ func (s *Session) startLive(ctx context.Context, relay RelaySession) error {
 	frames, err := media.Start(ctx)
 	if err != nil {
 		return &StartError{Phase: PhaseCapture, Err: err}
-	}
-	if name := media.Encoder(); name != "" {
-		s.cb.encoderChosen(name)
 	}
 
 	s.wg.Add(1)
@@ -863,26 +851,6 @@ func (s *Session) Stats() Stats {
 	if m := s.mediaSource(); m != nil {
 		st.Encoder = m.Encoder()
 		st.CapturePath = m.CapturePath()
-		// R35 D2: the configured resolution is a bounding box, and what the
-		// encoder was actually asked for is the box fitted to the source's
-		// aspect. Reporting the box would misstate the stream for every
-		// non-16:9 window and every ultrawide desktop — and these are the
-		// fields R28's D17 target rules read, so the honest number has to be
-		// the one that ships. Sources that do not know keep the box.
-		if g, ok := m.(GeometrySource); ok {
-			if w, h, known := g.EncodeSize(); known {
-				st.Width, st.Height = w, h
-			}
-		}
-		if sm, ok := m.(ShareModeSource); ok {
-			st.ShareMode = sm.ShareMode()
-		}
-		if as, ok := m.(AppAudioSource); ok {
-			st.AudioApp = as.AudioApp()
-		}
-		if rs, ok := m.(RestartingSource); ok {
-			st.CaptureRestarts = rs.CaptureRestarts()
-		}
 	}
 	st.AudioState = s.audioState()
 	s.mu.Lock()

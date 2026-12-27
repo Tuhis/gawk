@@ -23,7 +23,6 @@ import {
   ROOM_CAP_CHAT,
   ROOM_CLIENT_NATIVE,
   ROOM_CLIENT_WEB_BROADCASTER,
-  ROOM_PARTICIPANT_FLAG_SPEAKING,
   ROOM_PARTICIPANT_FLAG_STREAMING,
   type RoomParticipant,
   type RoomState,
@@ -235,17 +234,13 @@ export function RoomPanel({
     <li key={p.id} className={styles.row} data-testid="person-row" data-voice={voice ? 'off' : undefined}>
       {/* In a room with voice, someone not in voice gets a colourless
           avatar (a person in voice gets the voice row, VoicePeople), so the
-          one list lines up; elsewhere the reserved speaking slot. */}
+          one list lines up; elsewhere an empty circle holds the slot. */}
       {voice ? (
         <span className={voiceStyles.quietAvatar} aria-hidden="true">
           {Array.from(p.nickname.trim())[0]?.toUpperCase() ?? '?'}
         </span>
       ) : (
-        <span
-          className={styles.speaking}
-          data-on={(p.flags & ROOM_PARTICIPANT_FLAG_SPEAKING) !== 0 ? 'true' : 'false'}
-          aria-hidden="true"
-        />
+        <span className={styles.speaking} aria-hidden="true" />
       )}
       <span className={styles.rowMain}>
         <span className={styles.rowLabel}>

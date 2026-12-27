@@ -19,7 +19,7 @@ use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -402,7 +402,6 @@ pub struct Live {
     stop: Arc<AtomicBool>,
     first_error: Arc<Mutex<Option<String>>>,
     bus_thread: Option<std::thread::JoinHandle<()>>,
-    inputs: Arc<AtomicU64>,
 }
 
 impl Live {
@@ -426,7 +425,6 @@ impl Live {
         let pipeline = build(plan)?;
         let hooks = Arc::new(hooks);
         let force = Arc::new(AtomicBool::new(false));
-        let inputs = Arc::new(AtomicU64::new(0));
 
         let encoder = pipeline
             .by_name(gst_policy::ENCODER)
@@ -437,7 +435,6 @@ impl Live {
         {
             let force = force.clone();
             let hooks = hooks.clone();
-            let inputs = inputs.clone();
             let rule = Mutex::new(KeyRule::new(c, fps));
             let enc = encoder.clone();
             sink_pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
@@ -445,7 +442,6 @@ impl Live {
                 if rule.lock().unwrap().next(forced) {
                     pad.send_event(force_key_unit());
                 }
-                inputs.fetch_add(1, Ordering::Relaxed);
                 if let (Some(rt), Some(base)) = (
                     info.buffer()
                         .and_then(|b| b.pts())
@@ -551,7 +547,6 @@ impl Live {
             stop,
             first_error,
             bus_thread: Some(bus_thread),
-            inputs,
         };
         if live.pipeline.set_state(gst::State::Playing).is_err() {
             // The bus carries the element's own reason; give it a moment.
@@ -586,11 +581,6 @@ impl Live {
     /// docs/38 D5 — new on Linux, G10).
     pub fn force_idr(&self) {
         self.force.store(true, Ordering::Release);
-    }
-
-    /// Frames admitted to the encoder so far.
-    pub fn inputs(&self) -> u64 {
-        self.inputs.load(Ordering::Relaxed)
     }
 
     /// Stops synchronously: NULL before returning, so no capture outlives

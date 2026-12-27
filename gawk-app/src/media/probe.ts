@@ -63,12 +63,7 @@ export function probeSupported(): boolean {
   return typeof VideoEncoder !== 'undefined' && typeof VideoEncoder.isConfigSupported === 'function';
 }
 
-const defaultIsConfigSupported: IsConfigSupportedFn = (config) => {
-  if (typeof VideoEncoder === 'undefined' || typeof VideoEncoder.isConfigSupported !== 'function') {
-    return Promise.resolve({ supported: false });
-  }
-  return VideoEncoder.isConfigSupported(config);
-};
+const defaultIsConfigSupported: IsConfigSupportedFn = (config) => VideoEncoder.isConfigSupported(config);
 
 // Upper bound on simultaneous isConfigSupported calls per prober. On Chrome
 // every pending call holds a real encoder instance (software probes at 4K

@@ -29,9 +29,6 @@ type ReorderResult struct {
 	// Dropped counts frames given up on: incomplete when their window
 	// closed, or missing their first packet.
 	Dropped int
-	// Gap reports that packets were given up on during this call (the frame
-	// after it carries AfterGap, in this call or a later one).
-	Gap bool
 	// NACK lists sequence numbers to NACK now (newly detected holes).
 	NACK []uint16
 }
@@ -55,9 +52,6 @@ type ReorderConfig struct {
 	// NACK → retransmit). It must stay below the window floor. Provisional
 	// until WG0.
 	NACKDelay time.Duration
-	// FrameStart reports whether a payload can open a frame; nil uses
-	// PacketStartsFrame.
-	FrameStart func([]byte) bool
 }
 
 // DefaultReorderConfig is the gateway's default.
@@ -141,18 +135,6 @@ type Reorder struct {
 
 // NewReorder builds a reorder window.
 func NewReorder(cfg ReorderConfig) *Reorder {
-	if cfg.FrameStart == nil {
-		cfg.FrameStart = PacketStartsFrame
-	}
-	if cfg.MaxPackets <= 0 {
-		cfg.MaxPackets = 4096
-	}
-	if cfg.MaxJump <= 0 {
-		cfg.MaxJump = 3000
-	}
-	if cfg.MaxNACK <= 0 {
-		cfg.MaxNACK = 512
-	}
 	return &Reorder{
 		cfg:   cfg,
 		rtt:   NewRTTEstimator(cfg.Window),
@@ -217,7 +199,6 @@ func (r *Reorder) Push(p Packet, now time.Time) ReorderResult {
 	case ext-r.highest > int64(r.cfg.MaxJump):
 		// A sender restart (or a burst no window could recover): start over.
 		res.Dropped += r.reset(ext)
-		res.Gap = true
 		r.gapPending = true
 	case ext < r.next:
 		// Late: its frame was emitted or given up on. Still an RTT sample if
@@ -239,7 +220,6 @@ func (r *Reorder) Push(p Packet, now time.Time) ReorderResult {
 		// MaxJump, packet after packet) can cause.
 		r.lost += uint64(ext - r.highest - 1)
 		res.Dropped += r.reset(ext)
-		res.Gap = true
 		r.gapPending = true
 	}
 	if h, ok := r.holes[ext]; ok {
@@ -372,7 +352,7 @@ func (r *Reorder) expired(s int64, now time.Time) bool {
 }
 
 // giveUpHole skips the hole at next.
-func (r *Reorder) giveUpHole(res *ReorderResult) {
+func (r *Reorder) giveUpHole() {
 	if h := r.holes[r.next]; h != nil {
 		if h.nacks == 1 {
 			r.late[r.next] = h.nackedAt
@@ -383,7 +363,6 @@ func (r *Reorder) giveUpHole(res *ReorderResult) {
 	r.next++
 	r.boundary = false
 	r.lost++
-	res.Gap = true
 	r.gapPending = true
 }
 
@@ -424,7 +403,6 @@ func (r *Reorder) consume() *bufPkt {
 func (r *Reorder) startSkip(ts uint32, res *ReorderResult) {
 	r.skipping, r.skipTS = true, ts
 	res.Dropped++
-	res.Gap = true
 	r.gapPending = true
 }
 
@@ -441,7 +419,7 @@ func (r *Reorder) drain(now time.Time, res *ReorderResult) {
 				if !r.expired(r.next, now) {
 					return
 				}
-				r.giveUpHole(res)
+				r.giveUpHole()
 				continue
 			case p.ts == r.skipTS:
 				if r.consume().marker {
@@ -456,10 +434,10 @@ func (r *Reorder) drain(now time.Time, res *ReorderResult) {
 			if !r.expired(r.next, now) {
 				return
 			}
-			r.giveUpHole(res)
+			r.giveUpHole()
 			continue
 		}
-		if !r.boundary && !r.cfg.FrameStart(p.payload) {
+		if !r.boundary && !PacketStartsFrame(p.payload) {
 			// The frame lost its head (or this is the tail of one already
 			// dropped): it can't be decoded.
 			r.startSkip(p.ts, res)

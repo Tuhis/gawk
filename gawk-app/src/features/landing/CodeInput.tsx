@@ -7,9 +7,7 @@ interface Props {
   onChange: (value: string) => void;
   onComplete?: (value: string) => void;
   onEnter?: () => void;
-  length?: number;
   autoFocus?: boolean;
-  ariaLabel?: string;
 }
 
 // Segmented code entry. One real, visually-hidden <input> captures
@@ -22,17 +20,15 @@ export function CodeInput({
   onChange,
   onComplete,
   onEnter,
-  length = BROADCAST_ID_LENGTH,
   autoFocus,
-  ariaLabel = 'Join code',
 }: Props) {
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const activeIndex = Math.min(value.length, length - 1);
+  const activeIndex = Math.min(value.length, BROADCAST_ID_LENGTH - 1);
 
   return (
     <div className={styles.wrap} onClick={() => inputRef.current?.focus()}>
       <div className={styles.boxes} aria-hidden="true">
-        {Array.from({ length }, (_, i) => (
+        {Array.from({ length: BROADCAST_ID_LENGTH }, (_, i) => (
           <div
             key={i}
             className={[
@@ -56,7 +52,7 @@ export function CodeInput({
           const clean = sanitizeBroadcastId(e.target.value);
           if (clean === value) return;
           onChange(clean);
-          if (clean.length === length) onComplete?.(clean);
+          if (clean.length === BROADCAST_ID_LENGTH) onComplete?.(clean);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') onEnter?.();
@@ -66,8 +62,8 @@ export function CodeInput({
         enterKeyHint="go"
         autoCapitalize="characters"
         spellCheck={false}
-        maxLength={length}
-        aria-label={ariaLabel}
+        maxLength={BROADCAST_ID_LENGTH}
+        aria-label="Join code"
         // eslint-disable-next-line jsx-a11y/no-autofocus -- the code field is
         // the sole purpose of the landing page; focusing it is expected.
         autoFocus={autoFocus}

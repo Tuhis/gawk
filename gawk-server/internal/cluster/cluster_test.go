@@ -194,7 +194,7 @@ func TestClaimCreatesLease(t *testing.T) {
 	if origin.Holder != "pod-a" || origin.Addr != "pod-a:4433" || origin.Generation != 1 {
 		t.Errorf("Resolve = %+v, want holder pod-a addr pod-a:4433 gen 1", origin)
 	}
-	if !a.Held("K7XQ2M", 1) {
+	if gen, held := a.OriginGeneration("K7XQ2M"); !held || gen != 1 {
 		t.Error("coordinator does not believe it holds the lease it claimed")
 	}
 }
@@ -246,10 +246,10 @@ func TestForceTakeBeatsLiveHolderAndLoserNotices(t *testing.T) {
 	if got := lostID.Load().(string); got != "K7XQ2M→pod-b" {
 		t.Errorf("OnLeaseLost = %q, want K7XQ2M→pod-b", got)
 	}
-	if a.Held("K7XQ2M", 1) {
+	if gen, held := a.OriginGeneration("K7XQ2M"); held && gen == 1 {
 		t.Error("loser still believes it holds the lease")
 	}
-	if !b.Held("K7XQ2M", 2) {
+	if gen, held := b.OriginGeneration("K7XQ2M"); !held || gen != 2 {
 		t.Error("winner does not believe it holds the lease")
 	}
 }
@@ -293,7 +293,7 @@ func TestSupersededRenewLoopDoesNotReportLeaseLost(t *testing.T) {
 	if n := lost.Load(); n != 0 {
 		t.Errorf("OnLeaseLost fired %d time(s) from a superseded renew loop; want 0", n)
 	}
-	if !a.Held("K7XQ2M", 2) {
+	if gen, held := a.OriginGeneration("K7XQ2M"); !held || gen != 2 {
 		t.Error("superseded renew loop dropped the current held lease")
 	}
 }

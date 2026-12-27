@@ -1,7 +1,4 @@
 import type { ComponentProps, ReactNode } from 'react';
-import styles from './room.module.css';
-import { IconButton } from '../../ui/IconButton';
-import { CloseIcon } from '../../ui/Icons';
 import type { RoomAttachment } from '../../transport/wire';
 import type { PlaybackConfig } from '../viewer/playbackPresets';
 import type { FitResult } from './fitLayout';
@@ -27,7 +24,6 @@ interface Props {
   fitEdges: (i: number) => TileEdges | undefined;
   own: OwnBroadcast | null;
   ownLabel: string;
-  detachOwn: () => void;
   showChrome: boolean;
   capable: boolean;
   call: CallStage;
@@ -61,7 +57,6 @@ export function StageTiles({
   fitEdges,
   own,
   ownLabel,
-  detachOwn,
   showChrome,
   capable,
   call,
@@ -78,17 +73,6 @@ export function StageTiles({
   onTileMenu,
   onCloseStats,
 }: Props) {
-  const ownControls =
-    own && own.controls ? (
-      <>
-        <span className={styles.ownBarLabel}>You</span>
-        {own.controls}
-        <IconButton label="Detach from room" onClick={detachOwn}>
-          <CloseIcon />
-        </IconButton>
-      </>
-    ) : null;
-
   let strip = 0;
   const tiles =
     !tilesShown
@@ -101,7 +85,7 @@ export function StageTiles({
           const variant = effectiveMode === 'grid' || effectiveMode === 'fit' ? 'grid' : isFocused ? 'focus' : 'small';
           const stripIndex = variant === 'small' ? strip++ : undefined;
           // Which stage edges this grid tile touches: its label (top) and
-          // controls (bottom) step inside the header / footer bands there,
+          // the streamer's face (bottom) step inside the header / footer bands there,
           // so the video stays edge to edge and nothing sits under the
           // room's own chrome.
           const edges =
@@ -122,7 +106,6 @@ export function StageTiles({
                 edges={edges}
                 box={box}
                 preview={own.preview}
-                ownControls={ownControls}
                 showChrome={showChrome}
                 onFocus={focus}
                 onAspect={onAspect}
@@ -144,7 +127,6 @@ export function StageTiles({
               audioOutput={audioOutput}
               suppressed={effectiveMode === 'focus' && !isFocused}
               own={own?.broadcastId === a.broadcastId}
-              ownControls={ownControls}
               showChrome={showChrome}
               roomKey={roomKey}
               telemetryAllowed={telemetryAllowed}
@@ -175,7 +157,6 @@ export function StageTiles({
         index={Math.max(1, attachments.findIndex((a) => a.broadcastId === own.broadcastId) + 1)}
         variant="focus"
         preview={own.preview}
-        ownControls={ownControls}
         showChrome={showChrome}
         onFocus={focus}
       />

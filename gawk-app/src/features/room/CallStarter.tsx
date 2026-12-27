@@ -23,6 +23,7 @@ import { RoomScreen, RoomView } from './RoomScreen';
 import { CallEnded } from './lobby/CallEnded';
 import { CallStart } from './lobby/CallStart';
 import { saveNickname } from './roomPrefs';
+import { useRoomStartHold } from './useRoomStartHold';
 import { stashGrant } from './grantHandoff';
 import { CALL_SECRET_NOTE, START_CALL_LABEL } from './roomCopy';
 import { needsSecret } from './screen/useRoomScreenShare';
@@ -50,6 +51,8 @@ export function CallStarter() {
   // object would be a second mint.
   const [target, setTarget] = useState<RoomTarget | null>(null);
   const [secretDraft, setSecretDraft] = useState(() => useTransportStore.getState().publishSecret);
+
+  useRoomStartHold();
 
   // The call's first room state: the one event that names the room. Read
   // from the store's own change, never from a render.

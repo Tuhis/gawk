@@ -31,19 +31,15 @@ let started = false;
 let hiddenTotalMs = 0;
 let hiddenSince: number | null = null;
 
-function nowMs(): number {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now();
-}
-
 function onVisibilityChange(): void {
   if (document.visibilityState === 'hidden') {
     // Guard against a duplicate 'hidden' (some browsers fire around bfcache):
     // starting a second interval would double-count the first.
-    if (hiddenSince === null) hiddenSince = nowMs();
+    if (hiddenSince === null) hiddenSince = performance.now();
     return;
   }
   if (hiddenSince !== null) {
-    hiddenTotalMs += nowMs() - hiddenSince;
+    hiddenTotalMs += performance.now() - hiddenSince;
     hiddenSince = null;
   }
 }
@@ -54,7 +50,7 @@ function ensureStarted(): void {
   // If the page was ALREADY hidden when collection began — a stream started in
   // a background tab, or restored from bfcache — the interval starts now rather
   // than being missed entirely.
-  if (document.visibilityState === 'hidden') hiddenSince = nowMs();
+  if (document.visibilityState === 'hidden') hiddenSince = performance.now();
   document.addEventListener('visibilitychange', onVisibilityChange);
 }
 
@@ -71,7 +67,7 @@ export function readVisibility(): VisibilitySample {
   if (typeof document === 'undefined') {
     return { documentHidden: false, documentHiddenMs: 0 };
   }
-  const open = hiddenSince === null ? 0 : nowMs() - hiddenSince;
+  const open = hiddenSince === null ? 0 : performance.now() - hiddenSince;
   return {
     documentHidden: document.visibilityState === 'hidden',
     documentHiddenMs: Math.round(hiddenTotalMs + open),

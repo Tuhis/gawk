@@ -226,20 +226,8 @@ func New(o Options) (*Server, error) {
 	if o.NewEngine == nil {
 		o.NewEngine = DefaultEngineFactory
 	}
-	if o.Relay.DialTimeout <= 0 {
-		o.Relay.DialTimeout = 10 * time.Second
-	}
-	if o.PeerTimeout <= 0 {
-		o.PeerTimeout = 200 * time.Millisecond
-	}
 	if o.MaxSessions <= 0 {
 		return nil, errors.New("gateway: MaxSessions must be positive")
-	}
-	if o.MaxSessionsHard < o.MaxSessions {
-		o.MaxSessionsHard = o.MaxSessions
-	}
-	if o.RecordTTL <= 0 {
-		o.RecordTTL = 10 * time.Minute
 	}
 	if o.Backoff.Initial <= 0 || o.Backoff.Max < o.Backoff.Initial {
 		return nil, errors.New("gateway: invalid backoff policy")
@@ -341,9 +329,6 @@ func (s *Server) listenMedia() error {
 
 // MediaPort is the bound media port (UDP and TCP).
 func (s *Server) MediaPort() int { return s.udp.LocalAddr().(*net.UDPAddr).Port }
-
-// Metrics exposes the server's metrics.
-func (s *Server) Metrics() *Metrics { return s.m }
 
 // Close ends every session (code 0: the broadcasts wait in grace and OBS
 // reconnects, D10's restart) and releases the media ports.

@@ -384,26 +384,10 @@ func TestWallRecordsParseAsProtocol1(t *testing.T) {
 func TestReplaceStaticKeepsAWall(t *testing.T) {
 	f := newWallFixture(t, 40)
 	f.reg.ReplaceStatic([]rooms.FileRoom{{Code: "lan-team"}})
-	if _, ok := f.reg.WallPop("assembly-2026"); !ok {
+	f.reg.mu.Lock()
+	defer f.reg.mu.Unlock()
+	if rm := f.reg.rooms["assembly-2026"]; rm == nil || rm.ended || rm.pop != wallPop {
 		t.Fatal("a -rooms-file re-read ended the party wall")
-	}
-}
-
-// IsWall names the PoP a wall belongs to (the PoP side's local wall and the
-// home's vouch router both ask).
-func TestIsWall(t *testing.T) {
-	f := newWallFixture(t, 40)
-	if pop, ok := f.reg.WallPop("Assembly-2026"); !ok || pop != wallPop {
-		t.Errorf("WallPop = %q, %v", pop, ok)
-	}
-	if err := f.reg.UpsertStatic(StaticRoom{Code: "plain-room"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := f.reg.WallPop("plain-room"); ok {
-		t.Error("a plain room reads as a wall")
-	}
-	if _, ok := f.reg.WallPop("missing"); ok {
-		t.Error("a missing room reads as a wall")
 	}
 }
 

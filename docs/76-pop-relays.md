@@ -1279,10 +1279,10 @@ well as or better than datagrams on the downlink in every cell.
     session screen calls `enterStream`: `viewer:<id>`, `room:<code>`, or
     `broadcast`, which ends when the broadcast does), and it stops `lr=1`
     for that PoP on that stream only. Builds before OD18 stored opt-outs
-    under `gawk.popOptOut`; the app clears that key at startup and never
-    reads it. Notices on the `/echo` probe each ride their own uni stream, and
-    home's `0x19` can arrive after the `0x10` identity, so the probe keeps
-    reading after the identity.
+    under `gawk.popOptOut`, which the app never reads. Notices on the
+    `/echo` probe each ride their own uni stream, and home's `0x19` can
+    arrive after the `0x10` identity, so the probe keeps reading after the
+    identity.
 
     *Built, native (2026-11-25):* the desktop Ready page and the iOS start
     screen, player and room probe home with `lr=1`, switch to a fresh
@@ -1530,6 +1530,13 @@ sign-off):
   `-telemetry-key`; home mints a PoP's telemetry tokens, docs/78 D1). A PoP holds its own keys
   and one credential that is scoped to its reservations and its legs. A
   party machine is not part of the fleet.
+- **No client credential of home's reaches a PoP either**, room grants aside
+  (a join is forwarded home, item 36). The publish secret is read for the
+  server being dialed; a resume token goes only to the server that minted
+  it. A room or call is therefore started on home and only its join moves:
+  the web client holds an offer until the room exists (`holdLocalRelay`),
+  and iOS starts a call without following offers and keeps a room with a
+  shared screen on home.
 - **`/pop/*` routes** require the credential, and are exempt from the per-IP
   limiter and IP bans (item 30). An unauthenticated or wrong-credential
   `/pop/*` request is refused before upgrade and logged at debug level.

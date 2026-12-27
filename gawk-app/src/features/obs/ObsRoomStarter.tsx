@@ -28,6 +28,7 @@ import { GlassPanel } from '../../ui/GlassPanel';
 import { RoomView } from '../room/RoomScreen';
 import { OBS_ATTACH_RETRIES, OBS_ATTACH_RETRY_MS } from '../room/screen/useObsShare';
 import { stashGrant } from '../room/grantHandoff';
+import { useRoomStartHold } from '../room/useRoomStartHold';
 import { loadNickname } from '../room/roomPrefs';
 import { relayQuerySuffix } from '../../lib/shareLink';
 import { useRoomStore } from '../../state/roomStore';
@@ -49,6 +50,8 @@ export function ObsRoomStarter() {
     if (key === null) return null;
     return { kind: 'mint', broadcastId: key.broadcastId, resumeTokenHex: key.tokenHex, label: loadNickname() ?? '' };
   });
+
+  useRoomStartHold();
 
   // Each try is a fresh mount of the room view, which is what dials again:
   // useRoomSession keys its dial on the target's content, which is the same.

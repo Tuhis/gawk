@@ -244,12 +244,7 @@ pub(super) fn start_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, resum
         let (session, mut events) = match started {
             Ok(x) => x,
             Err(e) => {
-                log::error!(
-                    "relay connect failed: {} (phase {:?}, status {})",
-                    e.message,
-                    e.phase,
-                    e.status
-                );
+                log::error!("relay connect failed: {} (status {})", e.message, e.status);
                 let _ = msg_tx.send(ShellMsg::StartFailed(StartFailure::Relay(e)));
                 return;
             }

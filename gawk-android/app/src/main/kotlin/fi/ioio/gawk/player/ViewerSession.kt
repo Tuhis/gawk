@@ -90,8 +90,6 @@ class ViewerSession(
     /** The surface went (background without PiP): decoding stops, audio carries on (D16). */
     fun detach() = NativeBridge.detachSurface(id)
 
-    fun setPreset(preset: Preset) = viewer.setPreset(preset)
-
     /**
      * R100 (docs/103 D4): reports this stream on its session and waits for
      * the relay's ack, at most ten seconds. Blocking: off the main thread.

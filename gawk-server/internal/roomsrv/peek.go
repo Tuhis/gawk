@@ -32,10 +32,6 @@ import (
 const (
 	// DefaultMaxPeeksPerRoom is -room-max-peeks' default.
 	DefaultMaxPeeksPerRoom = 50
-	// DefaultMaxPeeksPerIP is -room-max-peeks-per-ip's default. It lives
-	// with the flag, as DefaultMaxCallsPerIP does: Options.Peeks.MaxPerIP is
-	// taken as given, and 0 there is unlimited.
-	DefaultMaxPeeksPerIP = 8
 	// DefaultPeekCoalesce is how long a change waits for more before one
 	// RoomPeek goes out: a burst of joins is one record.
 	DefaultPeekCoalesce = 250 * time.Millisecond

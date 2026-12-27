@@ -98,34 +98,6 @@ impl Default for FrameGate {
     }
 }
 
-/// The audio queue policy is the OPPOSITE of video's on overflow: bounded at
-/// ~32 packets (≈640 ms) and evicting the OLDEST (docs/28 Decision 9 /
-/// docs/24 finding 14) — for audio, the freshest packets are the ones worth
-/// having.
-pub const AUDIO_QUEUE_DEPTH: usize = 32;
-
-#[derive(Debug, Default)]
-pub struct AudioGate {
-    queue: VecDeque<crate::media::AudioPacket>,
-}
-
-impl AudioGate {
-    /// Offers one packet; returns how many stale packets were evicted (0/1).
-    pub fn offer(&mut self, p: crate::media::AudioPacket) -> usize {
-        let mut evicted = 0;
-        while self.queue.len() >= AUDIO_QUEUE_DEPTH {
-            self.queue.pop_front();
-            evicted += 1;
-        }
-        self.queue.push_back(p);
-        evicted
-    }
-
-    pub fn pop(&mut self) -> Option<crate::media::AudioPacket> {
-        self.queue.pop_front()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,28 +140,5 @@ mod tests {
         let head = g.pop().unwrap();
         assert!(head.keyframe);
         assert_eq!(head.timestamp_us, 3);
-    }
-
-    #[test]
-    fn audio_evicts_oldest_never_newest() {
-        let mut g = AudioGate::default();
-        for i in 0..AUDIO_QUEUE_DEPTH {
-            assert_eq!(
-                g.offer(crate::media::AudioPacket {
-                    data: vec![],
-                    timestamp_us: i as u64
-                }),
-                0
-            );
-        }
-        assert_eq!(
-            g.offer(crate::media::AudioPacket {
-                data: vec![],
-                timestamp_us: 999
-            }),
-            1
-        );
-        // The oldest (ts 0) is gone; the head is now ts 1.
-        assert_eq!(g.pop().unwrap().timestamp_us, 1);
     }
 }

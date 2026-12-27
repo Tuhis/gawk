@@ -64,9 +64,10 @@ review-visible:
   517 bytes) — the old cap, sized for BroadcastAnnounce, would have
   truncated a full-length TelemetryEndpoint into a parse failure. Found
   test-first on both sides; now in docs/gotchas.md.
-- **Ingest's pre-R37 `-cors-origins` allowlist is deprecated and inert**
-  (D17 wildcard superseded it); the flag still parses so existing deploys
-  upgrade without an argument change, and a warning names the change.
+- **Ingest's pre-R37 `-cors-origin` allowlist is gone** (D17 wildcard
+  superseded it). It parsed as an inert flag with a deprecation warning until
+  2026-12-26, when the flag was removed: a command line that still passes it
+  exits on an unknown flag, and `GAWK_TELEMETRY_CORS_ORIGIN` is ignored.
 
 ---
 

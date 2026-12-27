@@ -24,7 +24,7 @@ func (fakeVoiceRooms) TotalStats() roomsrv.Totals {
 }
 
 func TestVoiceCollector(t *testing.T) {
-	c := NewVoiceCollector(fakeVoiceRooms{})
+	c := NewRoomsCollector(fakeVoiceRooms{}, RoomSeries{Voice: true})
 	if _, err := testutil.CollectAndLint(c); err != nil {
 		t.Fatal(err)
 	}
@@ -36,10 +36,7 @@ gawk_room_voice_sessions{room="aaaaaaaaaaaa"} 3
 # TYPE gawk_rooms_voice_live gauge
 gawk_rooms_voice_live 1
 `
-	if err := testutil.CollectAndCompare(c, strings.NewReader(want)); err != nil {
+	if err := testutil.CollectAndCompare(c, strings.NewReader(want), "gawk_room_voice_sessions", "gawk_rooms_voice_live"); err != nil {
 		t.Fatal(err)
-	}
-	if n := testutil.CollectAndCount(NewVoiceCollector(nil)); n != 1 {
-		t.Fatalf("a nil source yields %d series", n)
 	}
 }

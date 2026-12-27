@@ -131,7 +131,7 @@ impl Pipeline {
         let item = wgc::create_item(params.target).map_err(|e| {
             StartFailure::Capture(format!("could not open the capture target: {e}"))
         })?;
-        let (enc_width, enc_height) = match wgc::item_size(&item) {
+        let (enc_width, enc_height) = match item.Size() {
             Ok(size) => gawk_capture::fit::encode_size(
                 size.Width.max(0) as u32,
                 size.Height.max(0) as u32,

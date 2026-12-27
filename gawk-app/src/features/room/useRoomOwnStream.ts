@@ -56,7 +56,6 @@ export function useRoomOwnStream({
       (sharedScreen
         ? {
             ...sharedScreen,
-            controls: null,
             // The panel's Detach: the command is sent (detachOwn); the share
             // has no reason to go on outside the room.
             onDetach: () => {
@@ -68,7 +67,6 @@ export function useRoomOwnStream({
           ? {
               ...obsLive,
               preview: null,
-              controls: null,
               // The panel's Detach: out of the room, and not back on the
               // next go-live. OBS keeps streaming (D6).
               onDetach: () => {

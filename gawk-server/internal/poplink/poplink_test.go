@@ -21,8 +21,7 @@ func TestEveryRecordRoundTrips(t *testing.T) {
 	until := time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)
 	recs := []Record{
 		&Hello{Version: "0.44.0", Proto: ProtoMajor, LanAddr: "192.168.1.20", LanCandidates: []string{"192.168.1.20", "10.0.0.5"},
-			PinnedHashes: []string{"aa", "bb"}, NamedHost: "p-7k2m9x.pop.gawk.ioio.fi",
-			Health: []adminapi.HealthLine{{Key: "firewall", OK: true}}},
+			PinnedHashes: []string{"aa", "bb"}, NamedHost: "p-7k2m9x.pop.gawk.ioio.fi"},
 		&Reserve{IDs: []string{"ABCDEF", "GHJKMN"}},
 		&Release{IDs: []string{"ABCDEF"}},
 		&State{ID: "ABCDEF", Live: true, Label: "Tuhis", PublisherLanAddr: "192.168.1.30"},

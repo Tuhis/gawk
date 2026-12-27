@@ -101,8 +101,9 @@ type Kicker interface {
 }
 
 // BusHealth reports the R50 event bus's health for the relays view.
-// Implemented by *eventbus.Consumer; nil when no bus is configured, which is
-// how /relays says "not configured" rather than "quiet".
+// Implemented by *eventbus.Consumer, whose Health is nil when no bus is
+// configured (a nil *Consumer included). A nil Health means off, which is how
+// /relays says "not configured" rather than "quiet".
 type BusHealth interface {
 	Health(ctx context.Context) *eventbus.Health
 }
@@ -711,10 +712,6 @@ func (a *API) noteReadiness(ready bool, err error) {
 	}
 }
 
-// StoreReady exposes the Postgres half of readiness on its own, for a caller
-// that composes the whole answer itself.
-func (a *API) StoreReady(ctx context.Context) error { return a.opts.Store.Ready(ctx) }
-
 func (a *API) now() time.Time { return a.opts.Clock() }
 
 // caller returns the authenticated identity. Its absence on a protected route
@@ -749,9 +746,6 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	// list is a stale kill button.
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if body == nil {
-		return
-	}
 	_ = json.NewEncoder(w).Encode(body)
 }
 

@@ -488,12 +488,6 @@ func dialFailed(rsp *http.Response, err error, url string, errw io.Writer) int {
 	return 1
 }
 
-// pump decodes records until the stream ends, printing each as JSON on enc;
-// records of a type the sim does not print are noted on errw and skipped.
-func pump(stream io.Reader, enc *json.Encoder, errw io.Writer) error {
-	return pumpWith(stream, enc, errw, nil)
-}
-
 // sendCommand frames and writes one RoomCommand.
 func sendCommand(w io.Writer, cmd wire.RoomCommand) error {
 	msg, err := wire.AppendRoomCommand(nil, cmd)
@@ -508,7 +502,9 @@ func sendCommand(w io.Writer, cmd wire.RoomCommand) error {
 	return err
 }
 
-// pumpWith is pump with onFirstState run once, right after the first
+// pumpWith decodes records until the stream ends, printing each as JSON on
+// enc; records of a type the sim does not print are noted on errw and
+// skipped. onFirstState, when set, runs once, right after the first
 // RoomState is printed (-voice-join, -report).
 func pumpWith(stream io.Reader, enc *json.Encoder, errw io.Writer, onFirstState func(wire.RoomState) error) error {
 	var hdr [wire.RoomRecordHeaderSize]byte

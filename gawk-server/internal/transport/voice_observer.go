@@ -240,17 +240,6 @@ func (m *voiceManager) stopAll() {
 	}
 }
 
-// running reports the observed rooms (tests).
-func (m *voiceManager) running() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]string, 0, len(m.runs))
-	for code := range m.runs {
-		out = append(out, code)
-	}
-	return out
-}
-
 // observe holds one room's observer link until ctx ends, redialling with
 // the backoff after every failure or drop and marking the roster
 // unavailable in between.

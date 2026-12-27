@@ -59,10 +59,7 @@ func (r *Registry) StartPublish(id string) (string, *Publisher, error) {
 // live room, an R74 PoP reservation). Caller holds r.mu.
 func (r *Registry) drawIDLocked() (string, error) {
 	for range 10 {
-		id, err := broadcastid.Mint()
-		if err != nil {
-			return "", err
-		}
+		id := broadcastid.Mint()
 		if _, exists := r.hubs[id]; !exists && !r.idReserved(id) {
 			return id, nil
 		}

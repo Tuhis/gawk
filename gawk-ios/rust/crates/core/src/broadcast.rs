@@ -151,7 +151,7 @@ impl Broadcaster {
         // keeps alive for the duration of this call; it is only borrowed
         // here, and VideoToolbox takes its own retain for the encode.
         let pixels = unsafe { &*(pixel_buffer as *const objc2_core_video::CVPixelBuffer) };
-        pipeline.push_video(pixels, Some(pts_100ns), status);
+        pipeline.push_video(pixels, pts_100ns, status);
     }
 
     /// One audio buffer: its ASBD, its buffers (one per channel when
@@ -174,7 +174,7 @@ impl Broadcaster {
             bits_per_channel: format.bits_per_channel,
         };
         let refs: Vec<&[u8]> = buffers.iter().map(Vec::as_slice).collect();
-        pipeline.push_audio(&asbd, &refs, frames as usize, Some(pts_100ns));
+        pipeline.push_audio(&asbd, &refs, frames as usize, pts_100ns);
     }
 
     /// "active", "unavailable", "error" or "off" (D11: audio never fails a

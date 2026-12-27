@@ -240,7 +240,7 @@ func run(args []string, getenv func(string) string) error {
 		Fleet:       scanner,
 		Relay:       scanner,
 		OnReport:    om.Report,
-		Bus:         busHealth(bus),
+		Bus:         bus,
 		Config:      cfg,
 		Version:     version,
 		Authn:       authn.Middleware,
@@ -478,14 +478,4 @@ func pruneActivity(ctx context.Context, st *store.Store, retention time.Duration
 		case <-t.C:
 		}
 	}
-}
-
-// busHealth avoids handing the API a typed nil: a nil *eventbus.Consumer in an
-// interface field is a non-nil interface, and /relays would then render an
-// empty bus section on a deployment that has no bus.
-func busHealth(bus *eventbus.Consumer) api.BusHealth {
-	if bus == nil {
-		return nil
-	}
-	return bus
 }

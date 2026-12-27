@@ -1056,9 +1056,9 @@ the manual pass outcome.
   editable while live — the engine sends `SetNickname` and, when the
   broadcast is attached, an idempotent re-`Attach` carrying the new label
   (the relay refreshes a label on re-attach, §4.8). `-room-label` /
-  `GAWK_ROOM_LABEL` and pubsim's `-label` are parsed as deprecated no-ops
-  with a warning; a profile still holding `roomLabel` loads and drops the
-  key on save.
+  `GAWK_ROOM_LABEL` are parsed as deprecated no-ops with a warning; a
+  profile still holding `roomLabel` loads and drops the key on save.
+  gawk-pubsim's `-label` is gone; its `-nick` names both.
 - **The telemetry room key is shape-validated, not authenticated.** The
   R28 session token binds broadcast key and role only, and a session can
   enter a room after its token was minted, so `roomKey` on a batch is a

@@ -511,7 +511,8 @@ func TestIceEventsDuringAReadAreBuffered(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
-	s := &Server{opts: Options{Mumble: MumbleOptions{Ice: IceOptions{Addr: srv.Addr()}}}, metrics: newMetrics("t"), log: testLogger(t), now: time.Now}
+	s := &Server{opts: Options{Mumble: MumbleOptions{Ice: IceOptions{Addr: srv.Addr(), Timeout: 2 * time.Second,
+		CallbackTimeout: 100 * time.Millisecond, Reconcile: 30 * time.Second, CallbackProbe: 10 * time.Minute}}}, metrics: newMetrics("t"), log: testLogger(t), now: time.Now}
 	s.timings = s.opts.Timings.withDefaults()
 	m := newIceMirror(s)
 	m.sid = 0

@@ -121,9 +121,8 @@ export interface ViewerConnectionState {
   status: ViewerStatus;
   stats: ViewerStats | null;
   codec: string | null;
-  error: string | null;
   // What the failure means to the user; drives the error-card copy. The raw
-  // `error` message is console-only detail ("handshake failed" means nothing
+  // message is console-only detail ("handshake failed" means nothing
   // to a viewer). 'broadcast-full' / 'relay-full' are set while status is
   // 'reconnecting': the relay refused this viewer for capacity (4018 / 4019)
   // and the session retries every 20 s. They hold across those retries
@@ -226,7 +225,6 @@ export function useViewerConnection(
   const [status, setStatus] = useState<ViewerStatus>('connecting');
   const [stats, setStats] = useState<ViewerStats | null>(null);
   const [codec, setCodec] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [errorKind, setErrorKind] = useState<ViewerErrorKind | null>(null);
   const [errorFatal, setErrorFatal] = useState(false);
   // Why the session ended, so the end card can say
@@ -442,7 +440,6 @@ export function useViewerConnection(
     setStatus('connecting');
     setStats(null);
     setCodec(null);
-    setError(null);
     setErrorKind(null);
     setErrorFatal(false);
     setRetryNote(null);
@@ -637,7 +634,6 @@ export function useViewerConnection(
         // the card renders friendly copy keyed on `kind`.
         log.error(`viewer error (${ev.kind}):`, ev.message);
         telemetry.event(ev.fatal ? 'error-fatal' : 'error', `${ev.kind}: ${ev.message}`);
-        setError(ev.message);
         setErrorKind(ev.kind);
         setErrorFatal(ev.fatal);
         setStatus('error');
@@ -980,7 +976,6 @@ export function useViewerConnection(
     status,
     stats,
     codec,
-    error,
     errorKind,
     errorFatal,
     endReason,

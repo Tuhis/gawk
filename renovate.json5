@@ -145,5 +145,12 @@
       matchPackageNames: ["oxlint"],
       allowedVersions: "!/^1\\.95\\.0$/",
     },
+    {
+      description: "Follow claude-code-action's releases. The Claude workflows pin a commit newer than v1.0.298 but carry that version in the comment, because Renovate skips a bare SHA. Without this rule it would open a digest PR moving the pin back to v1.0.298's own commit, and to the 32,000-token output cap. New releases still get PRs. Drop this rule once the pin is a release's own commit.",
+      matchManagers: ["github-actions"],
+      matchPackageNames: ["anthropics/claude-code-action"],
+      matchUpdateTypes: ["digest"],
+      enabled: false,
+    },
   ],
 }

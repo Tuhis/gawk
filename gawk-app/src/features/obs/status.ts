@@ -161,7 +161,7 @@ export type ObsView =
   // S2 step 3: no session yet.
   | { kind: 'waiting'; title: string; body: string }
   // S3, with the amber banner when the gateway warns about the GOP.
-  | { kind: 'live'; title: string; warning: (Cause & { cell: 'keyframes' }) | null }
+  | { kind: 'live'; title: string; warning: Cause | null }
   // S5: the stream ended (OBS's Stop Streaming, Retry now after S4, or
   // OBS vanishing). Not red: an end the user chose isn't an error.
   | { kind: 'ended'; title: string; body: string }
@@ -260,7 +260,6 @@ export function describeObsStatus(status: WhipStatus, code: string): ObsView {
         ? {
             cause: `OBS sends a keyframe every ${fmtSeconds(gop.gopMs ?? status.gopMs)} s. At 1 s, viewers who join or hit a glitch see a moving picture again sooner.`,
             fix: KEYFRAME_FIX_LIVE,
-            cell: 'keyframes',
           }
         : null,
     };

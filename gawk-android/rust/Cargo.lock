@@ -742,7 +742,6 @@ dependencies = [
  "gawk-encode",
  "gawk-engine",
  "gawk-viewer",
- "gawk-wire",
  "jni",
  "log",
  "ndk-sys",

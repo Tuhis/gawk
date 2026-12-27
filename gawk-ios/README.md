@@ -37,9 +37,7 @@ The core's dependencies are held to the repository's licence allowlist by
 - rustup. `rust/rust-toolchain.toml` pins the compiler and both iOS targets,
   and rustup installs them on first use. With Homebrew's keg-only rustup, put
   `$(brew --prefix rustup)/bin` on `PATH`.
-- CMake, for the vendored libopus (`brew install cmake`). Builds set
-  `CMAKE_POLICY_VERSION_MINIMUM=3.5` for its old CMakeLists;
-  `build-core.sh` does that for you.
+- CMake, for the vendored libopus (`brew install cmake`).
 - git and network access to github.com on the first build: the viewer's
   libvpx is cloned from upstream and compiled from source (docs/67 OD12),
   using rustup's `llvm-tools`, which `rust-toolchain.toml` installs. Don't

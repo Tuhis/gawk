@@ -1,5 +1,5 @@
-// Inline UI icons for the production surfaces (public/icons.svg holds only
-// social marks). All draw with currentColor so they inherit button color;
+// Inline UI icons for the production surfaces.
+// All draw with currentColor so they inherit button color;
 // sized 1em so they scale with font-size. Kept minimal and consistent
 // (1.6px stroke, round caps/joins) to match the restrained design language.
 import type { SVGProps } from 'react';
@@ -264,16 +264,6 @@ export function OpenIcon(props: SVGProps<SVGSVGElement>) {
     <svg {...base} {...props}>
       <path d="M14 4h6v6M20 4l-8 8" />
       <path d="M19 14v4.5A1.5 1.5 0 0 1 17.5 20h-12A1.5 1.5 0 0 1 4 18.5v-12A1.5 1.5 0 0 1 5.5 5H10" />
-    </svg>
-  );
-}
-
-// A pin — keep the people-and-chat panel open while the chrome fades.
-export function PinIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M9 4h6l-1 6 3 3v1.5H7V13l3-3-1-6Z" />
-      <path d="M12 14.5V21" />
     </svg>
   );
 }

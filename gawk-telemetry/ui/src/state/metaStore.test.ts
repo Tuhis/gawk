@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FieldDoc, Meta } from '../api/types.ts';
-import { fieldDoc, fieldsForRole, useMetaStore } from './metaStore.ts';
+import { fieldDoc, useMetaStore } from './metaStore.ts';
 
 // What the deployment can do, asked once at boot: capabilities, the field
 // catalogue, and the browser's clock skew against the service.
@@ -75,10 +75,5 @@ describe('field catalogue', () => {
   it('finds a field’s entry, or nothing for a field this build has no type for', () => {
     expect(fieldDoc(fields, 'bitrate')?.roles).toEqual(['broadcaster', 'viewer']);
     expect(fieldDoc(fields, 'mystery')).toBeUndefined();
-  });
-
-  it('lists a role’s fields, current spellings first then legacy ones', () => {
-    expect(fieldsForRole(fields, 'broadcaster').map((f) => f.name)).toEqual(['bitrate', 'sentFps', 'SentFps']);
-    expect(fieldsForRole(fields, 'viewer').map((f) => f.name)).toEqual(['bitrate', 'decodedFps']);
   });
 });

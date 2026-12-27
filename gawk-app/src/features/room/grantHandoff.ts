@@ -49,11 +49,6 @@ export function parseGrant(raw: string): RoomGrant | null {
   return HEX32.test(hex) ? { kind: 'creator', tokenHex: hex.toLowerCase() } : null;
 }
 
-export function formatGrant(grant: RoomGrant): string {
-  if (grant.kind === 'pass') return `p:${grant.passHex}`;
-  return grant.kind === 'creator' ? `c:${grant.tokenHex}` : `a:${grant.secret}`;
-}
-
 export function stashGrant(code: string, grant: RoomGrant): void {
   try {
     sessionStorage.setItem(storageKey(code), JSON.stringify(grant));

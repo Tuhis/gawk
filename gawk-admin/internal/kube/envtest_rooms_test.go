@@ -145,7 +145,7 @@ func TestEnvtestRoomCRDAcceptsTheRoomClientsPayload(t *testing.T) {
 		t.Fatalf("the creator stamp did not round-trip: %+v, %v", stamped, err)
 	}
 	_, err = rc.DeleteExisting(ctx, "botroom", func(kube.RoomObject) error {
-		if err := rc.Delete(ctx, "botroom"); err != nil {
+		if _, err := rc.DeleteExisting(ctx, "botroom", nil); err != nil {
 			return err
 		}
 		_, err := rc.CreateStatic(ctx, kube.StaticRoom{Code: "botroom", CreatedBy: "someone-else"})

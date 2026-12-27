@@ -8,7 +8,6 @@ import (
 
 	"github.com/quic-go/webtransport-go"
 
-	"github.com/Tuhis/gawk/gawk-server/internal/broadcastid"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -38,7 +37,7 @@ func (k sessionKind) String() string {
 }
 
 // sendSessionNotices sends the per-session R74 notices (docs/76) at the tail
-// of every client-facing session setup: /echo, /publish, a viewer's
+// of every client-facing session setup but /publish's: /echo, a viewer's
 // /subscribe (never a stripe leg) and room sessions. It must not block the
 // caller: each send runs on its own goroutine.
 //
@@ -47,17 +46,9 @@ func (k sessionKind) String() string {
 // path guard keeps a future caller honest. The offer also never goes to a
 // session announcing popOrigin — a PoP's own dial to home is not a guest.
 //
-// On a publish session the broadcast ID comes from the {id} path value;
-// a minted session has none there, so the publish route calls
-// sendPublishSessionNotices with the minted ID instead.
+// A publish session has a broadcast ID: sendPublishSessionNotices.
 func (s *Server) sendSessionNotices(sess *webtransport.Session, r *http.Request, k sessionKind) {
-	var publishID string
-	if k == kindPublish {
-		if id, err := broadcastid.Normalize(r.PathValue("id")); err == nil {
-			publishID = id
-		}
-	}
-	s.sendNotices(sess, r, peerSource(r), k, publishID)
+	s.sendNotices(sess, r, peerSource(r), k, "")
 }
 
 // sendPublishSessionNotices is sendSessionNotices for a publish session
@@ -89,9 +80,6 @@ func (s *Server) sendNotices(sess *webtransport.Session, r *http.Request, src re
 	home := s.popHomeOrNil()
 	if link == nil && home == nil {
 		return
-	}
-	if k != kindPublish {
-		publishID = ""
 	}
 	log := s.log.With("remote", src.remote, "route", k.String())
 	if link != nil {

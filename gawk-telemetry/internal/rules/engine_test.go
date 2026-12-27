@@ -13,12 +13,12 @@ func syntheticRules() []Rule {
 	return []Rule{
 		{
 			ID: "z-fires-relay", Scope: "viewer",
-			Requires: []string{"relay.drops", "fleet.drops", "text.mode"},
+			Requires: []string{"relay.drops", "client.budget", "text.mode"},
 			Verdict:  "default verdict", Action: "default action",
 			Eval: func(f *Facts) *Finding {
 				d, _ := f.Relay("drops")
-				fl, _ := f.Fleet("drops")
-				if d <= fl {
+				budget, _ := f.Client("budget")
+				if d <= budget {
 					return nil
 				}
 				return &Finding{Severity: SeverityWarn, Confidence: 0.9,
@@ -52,7 +52,7 @@ func syntheticFacts() *Facts {
 	f := NewFacts("sess", "session", "viewer")
 	f.SetClient("fps", 12)
 	f.SetRelay("drops", 40)
-	f.SetFleet("drops", 3)
+	f.SetClient("budget", 3)
 	f.SetText("mode", "datagram")
 	f.Caveats = []string{"partial relay coverage"}
 	return f
@@ -88,7 +88,7 @@ func TestEvaluateTraceAccountsForEveryRuleAndAgreesWithEvaluate(t *testing.T) {
 		switch tr.ID {
 		case "z-fires-relay":
 			// The trace reads every required signal, numbers and words apart.
-			if !reflect.DeepEqual(tr.Read, map[string]float64{"relay.drops": 40, "fleet.drops": 3}) ||
+			if !reflect.DeepEqual(tr.Read, map[string]float64{"relay.drops": 40, "client.budget": 3}) ||
 				!reflect.DeepEqual(tr.ReadText, map[string]string{"text.mode": "datagram"}) || tr.Severity != SeverityWarn {
 				t.Errorf("fired trace = %+v", tr)
 			}
@@ -133,30 +133,30 @@ func TestEvaluateTraceAccountsForEveryRuleAndAgreesWithEvaluate(t *testing.T) {
 	}
 }
 
-// A fleet comparison is an input like any other: without it the rule cannot
+// A comparison value is an input like any other: without it the rule cannot
 // run, and says so rather than comparing against zero.
-func TestAFleetSignalIsRequiredNotAssumed(t *testing.T) {
+func TestAComparedSignalIsRequiredNotAssumed(t *testing.T) {
 	f := NewFacts("sess", "session", "viewer")
 	f.SetRelay("drops", 40)
 	f.SetText("mode", "datagram")
 	rep := Evaluate(f, syntheticRules()[:1])
-	if len(rep.Findings) != 0 || len(rep.Unavailable) != 1 || !reflect.DeepEqual(rep.Unavailable[0].Signals, []string{"fleet.drops"}) {
-		t.Fatalf("without a fleet median: %+v", rep)
+	if len(rep.Findings) != 0 || len(rep.Unavailable) != 1 || !reflect.DeepEqual(rep.Unavailable[0].Signals, []string{"client.budget"}) {
+		t.Fatalf("without the compared signal: %+v", rep)
 	}
 	// Nothing fired, but nothing was evaluated either: unknown, never ok.
 	if rep.Severity() != SeverityUnknown {
 		t.Errorf("nothing evaluated: severity %s, want unknown", rep.Severity())
 	}
-	f.SetFleet("drops", 50)
-	if v, ok := f.Fleet("drops"); !ok || v != 50 {
-		t.Errorf("Fleet = %v, %v", v, ok)
+	f.SetClient("budget", 50)
+	if v, ok := f.Client("budget"); !ok || v != 50 {
+		t.Errorf("Client = %v, %v", v, ok)
 	}
-	if _, ok := f.Fleet("other"); ok {
-		t.Error("an unset fleet median reads as present")
+	if _, ok := f.Client("other"); ok {
+		t.Error("an unset signal reads as present")
 	}
 	rep = Evaluate(f, syntheticRules()[:1])
 	if len(rep.Findings) != 0 || !reflect.DeepEqual(rep.Passed, []string{"z-fires-relay"}) {
-		t.Errorf("drops under the fleet median fired: %+v", rep)
+		t.Errorf("drops under the budget fired: %+v", rep)
 	}
 	if rep.Severity() != SeverityOK || !strings.HasPrefix(rep.Summary(), "no issues found (1 checks passed, 0 unavailable)") {
 		t.Errorf("severity %s summary %q", rep.Severity(), rep.Summary())
@@ -165,7 +165,7 @@ func TestAFleetSignalIsRequiredNotAssumed(t *testing.T) {
 
 func TestFactNamesAreQualifiedAndSorted(t *testing.T) {
 	got := syntheticFacts().Names()
-	want := []string{"client.fps", "fleet.drops", "relay.drops", "text.mode"}
+	want := []string{"client.budget", "client.fps", "relay.drops", "text.mode"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Names = %v, want %v", got, want)
 	}

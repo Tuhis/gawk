@@ -24,12 +24,12 @@ export type TileVariant = 'grid' | 'focus' | 'small';
 
 // Grid only: which stage edges the tile touches (RoomScreen computes it from
 // the tile's row). The label steps below the header band on a top-row tile
-// and the controls above the footer band on a bottom-row tile; the video
+// and the streamer's face above the footer band on a bottom-row tile; the video
 // itself stays edge to edge.
 export interface TileEdges {
   top: boolean;
   bottom: boolean;
-  // Fit only (docs/87 D10): how far, in px, the label and the controls step
+  // Fit only (docs/87 D10): how far, in px, the label and the face step
   // in from the tile's own top and bottom to clear the room's chrome bands.
   topOffset?: number;
   bottomOffset?: number;
@@ -51,7 +51,6 @@ interface FrameProps {
   // The decoded frame size, for the e2e (data-frame-w/h).
   frameSize?: { width: number; height: number } | null;
   own: boolean;
-  ownControls?: ReactNode;
   showChrome: boolean;
   status: string;
   frames: number;
@@ -71,18 +70,18 @@ interface FrameProps {
 }
 
 // A click on one of these inside a tile is theirs, not the tile's: its
-// tools, its own bar, the streamer's face.
+// tools, the streamer's face.
 function ownsTileClick(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   return (
-    target.closest('button, a, input, label, [role="slider"], [data-testid="tile-face"], [data-testid="own-bar"]') !== null ||
+    target.closest('button, a, input, label, [role="slider"], [data-testid="tile-face"]') !== null ||
     (styles.tileTools !== undefined && target.closest(`.${styles.tileTools}`) !== null)
   );
 }
 
 // The tile shell shared by a remote POV and the broadcaster's own preview:
-// the number badge + label with the tile's controls, the state overlay,
-// the "open full-screen" #/view/ link, and the own glass bar.
+// the number badge + label with the tile's controls, the state overlay and
+// the "open full-screen" #/view/ link.
 function TileFrame({
   attachment,
   index,
@@ -92,7 +91,6 @@ function TileFrame({
   box,
   frameSize,
   own,
-  ownControls,
   showChrome,
   status,
   frames,
@@ -210,12 +208,6 @@ function TileFrame({
           {face}
         </div>
       )}
-
-      {own && ownControls && !small && (
-        <div className={`${styles.ownBar} ${chromeCls}`} data-testid="own-bar">
-          {ownControls}
-        </div>
-      )}
     </div>
   );
 }
@@ -232,7 +224,6 @@ interface Props {
   // torn down.
   suppressed: boolean;
   own: boolean;
-  ownControls?: ReactNode;
   showChrome: boolean;
   roomKey: string | null;
   // R93 (docs/97 D4): the room view's telemetry gate.
@@ -317,10 +308,9 @@ interface SessionProps extends Props {
 
 // One attempt's /subscribe session (useViewerConnection; the parent keys
 // the tile on the broadcast ID so a mode switch never remounts it), its own
-// volume pill in grid mode, the number-key badge, and the broadcaster's own
-// glass bar when it is theirs. presentationMux stays off — the room offers
-// no native (iPhone) fullscreen per tile; the "open full-screen" link is a
-// plain #/view/ link for that.
+// volume pill in grid mode and the number-key badge. presentationMux stays
+// off — the room offers no native (iPhone) fullscreen per tile; the "open
+// full-screen" link is a plain #/view/ link for that.
 function RoomTileSession({
   attachment,
   index,
@@ -331,7 +321,6 @@ function RoomTileSession({
   audioOutput,
   suppressed,
   own,
-  ownControls,
   showChrome,
   roomKey,
   telemetryAllowed = true,
@@ -507,7 +496,6 @@ function RoomTileSession({
         box={box}
         frameSize={frameW > 0 && frameH > 0 ? { width: frameW, height: frameH } : null}
         own={own}
-        ownControls={ownControls}
         showChrome={showChrome}
         status={status}
         frames={stats?.framesCompleted ?? 0}
@@ -551,7 +539,6 @@ interface OwnProps {
   edges?: TileEdges;
   box?: Rect;
   preview: MediaStream;
-  ownControls?: ReactNode;
   showChrome: boolean;
   onFocus: (broadcastId: string) => void;
   onAspect?: AspectReport;
@@ -572,7 +559,6 @@ export function OwnPreviewTile({
   edges,
   box,
   preview,
-  ownControls,
   showChrome,
   onFocus,
   onAspect,
@@ -623,7 +609,6 @@ export function OwnPreviewTile({
       box={box}
       frameSize={frameSize}
       own
-      ownControls={ownControls}
       showChrome={showChrome}
       status="preview"
       frames={0}

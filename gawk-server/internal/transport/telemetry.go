@@ -38,11 +38,11 @@ func (s *Server) telemetryReportIntervalMs() uint16 {
 	if ms <= 0 {
 		ms = config.MinTelemetryReportInterval.Milliseconds()
 	}
-	if ms > 0xFFFF {
-		return 0xFFFF
-	}
 	return uint16(ms)
 }
+
+// The largest interval config accepts fits that uint16, or this won't compile.
+const _ = uint16(config.MaxTelemetryReportInterval / time.Millisecond)
 
 // sendTelemetryHello mints this session's telemetry token and sends it on a
 // fresh uni stream. record receives the sessionId the relay keeps so the two

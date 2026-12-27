@@ -89,25 +89,16 @@ func (p popConsoleLink) HomeOrigin() string {
 // says the venue resolves it (docs/76 item 40); otherwise the console's QR
 // falls back to the home link (or the pinned link).
 func (p popConsoleLink) NamedHost() string {
-	if p.n == nil {
-		return ""
-	}
 	return p.n.GuestHost()
 }
 
 func (p popConsoleLink) Notice() string {
-	if p.n == nil {
-		return ""
-	}
 	return p.n.Notice()
 }
 
 // Health is the named tier's certificate and DNS self-check lines for the
 // console's Health section (docs/76 §7.1).
 func (p popConsoleLink) Health() []adminapi.HealthLine {
-	if p.n == nil {
-		return nil
-	}
 	return p.n.Health()
 }
 

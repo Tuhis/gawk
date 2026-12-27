@@ -17,7 +17,6 @@ const (
 	NALNonIDR = 1
 	NALIDR    = 5
 	NALSPS    = 7
-	NALPPS    = 8
 )
 
 // maxDimension bounds a parsed picture size. Level 6.2 tops out at 8192

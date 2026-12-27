@@ -148,8 +148,10 @@ func TestAKillAtHomeEndsThePartyBroadcastWith4006(t *testing.T) {
 	if s := dialStatus(t, h, "https://"+h.pop.Addr()+"/publish/"+id); s != http.StatusUnavailableForLegalReasons {
 		t.Fatalf("reclaim of the killed ID at the PoP = %d, want 451", s)
 	}
-	if got := h.pop.Client.Moderation().Active(); len(got) != 1 || got[0].Target.Value != id || got[0].ExpiresAt == nil {
-		t.Fatalf("PoP's forwarded bans = %+v, want the kill's cooldown", got)
+	now := time.Now()
+	got, banned := h.pop.Bans.BannedID(id, now)
+	if n := h.pop.Bans.ActiveCounts(now)[string(moderation.TargetBroadcastID)]; !banned || n != 1 || got.ExpiresAt == nil {
+		t.Fatalf("PoP's bans: %d, on the killed ID %+v (%v); want only the kill's cooldown", n, got, banned)
 	}
 }
 
@@ -239,7 +241,7 @@ func TestLiftingAForwardedBanAtHomeLiftsItAtThePoP(t *testing.T) {
 	if err := h.pop.Bans.Upsert(moderation.Record{Target: target(own), CreatedBy: "host"}); err != nil {
 		t.Fatal(err)
 	}
-	popsrvtest.WaitFor(t, "the bans reach the PoP", func() bool { return len(h.pop.Client.Moderation().Active()) == 2 })
+	popsrvtest.WaitFor(t, "the bans reach the PoP", func() bool { return h.bans.Load() == 2 })
 
 	for _, x := range []string{id, own} {
 		if err := h.f.Pods[0].Bans.Remove(target(x)); err != nil {
@@ -248,7 +250,7 @@ func TestLiftingAForwardedBanAtHomeLiftsItAtThePoP(t *testing.T) {
 	}
 	popsrvtest.WaitFor(t, "the PoP lifts the forwarded ban", func() bool {
 		_, banned := h.pop.Bans.BannedID(id, time.Now())
-		return !banned && len(h.pop.Client.Moderation().Active()) == 0
+		return !banned && h.bans.Load() == 4 // one lift each
 	})
 	time.Sleep(3 * time.Second) // past a reassert
 	if _, banned := h.pop.Bans.BannedID(id, time.Now()); banned {

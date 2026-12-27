@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { effectiveSeverity, freshnessTone, GLYPH, isSeverity, rank } from './severity.ts';
+import { effectiveSeverity, freshnessTone, GLYPH, rank } from './severity.ts';
 
 // Severity is the page's whole vocabulary: these pin the ordering a broadcast
 // row is judged by, and the rule that absence of evidence is never `ok`.
@@ -19,12 +19,6 @@ describe('severity', () => {
     expect(effectiveSeverity('ok', 'unknown')).toBe('unknown');
     expect(effectiveSeverity('bad', 'warn')).toBe('bad');
     expect(effectiveSeverity('warn', undefined)).toBe('warn');
-  });
-
-  it('recognises only the four severity words', () => {
-    expect(['ok', 'warn', 'bad', 'unknown'].every(isSeverity)).toBe(true);
-    expect(isSeverity('critical')).toBe(false);
-    expect(isSeverity('')).toBe(false);
   });
 
   it('tones a side that never reported as unknown, never ok', () => {

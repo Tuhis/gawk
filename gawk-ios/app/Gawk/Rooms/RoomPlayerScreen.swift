@@ -480,7 +480,7 @@ struct RoomPlayerScreen: View {
                     }
                 } else if model.phoneTabs && model.tiles.count >= 2 {
                     PhoneScreensPage(
-                        model: model, controls: controls, others: others, you: you, barClearance: clearance,
+                        model: model, controls: controls, others: others, barClearance: clearance,
                         topInset: topInset
                     ) { showPeople = true }
                 } else {

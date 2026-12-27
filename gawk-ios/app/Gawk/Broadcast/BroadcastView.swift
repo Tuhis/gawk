@@ -9,7 +9,6 @@ struct BroadcastView: View {
     @Environment(AppRouter.self) private var router
     @Environment(LocalRelaySwitcher.self) private var switcher
     @Environment(Safety.self) private var safety
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showRoomPicker = false
     @State private var showRoomManager = false
     @State private var roomKey = ""

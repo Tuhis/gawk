@@ -2,7 +2,7 @@
 //! paused clock: what reconnects, how fast, and what ends a viewer.
 
 use super::*;
-use gawk_engine::relay::{KeyframeWriter, SendDatagramError, ServerStream, StartPhase};
+use gawk_engine::relay::{KeyframeWriter, SendDatagramError, ServerStream};
 use std::sync::Mutex;
 
 /// A session that closes with `close` once `live_for` has passed, and
@@ -96,7 +96,6 @@ impl SubscribeDialer for FakeDialer {
             match next {
                 Ok(s) => Ok(Arc::new(s) as Arc<dyn RelaySession>),
                 Err(status) => Err(StartError {
-                    phase: StartPhase::Connect,
                     status,
                     message: format!("refused {status}"),
                 }),

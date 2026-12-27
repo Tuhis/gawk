@@ -1,8 +1,10 @@
 package metrics
 
 import (
+	"maps"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
@@ -26,27 +28,58 @@ func (c countingRooms) TotalStats() roomsrv.Totals {
 }
 
 // One scrape reads the registry once, whatever is switched on, and exports
-// exactly what the four separate collectors exported between them.
+// exactly the series of the families that are.
 func TestRoomsCollectorTakesOneSnapshotPerScrape(t *testing.T) {
 	var stats, totals int
 	src := countingRooms{&stats, &totals}
 	all := NewRoomsCollector(src, RoomSeries{Voice: true, Cameras: true})
-	got := testutil.CollectAndCount(all)
+	got := seriesByName(t, all)
 	if stats != 1 || totals != 1 {
 		t.Errorf("one scrape took %d Stats and %d TotalStats snapshots, want 1 and 1", stats, totals)
 	}
-	want := testutil.CollectAndCount(NewRoomCollector(src)) + testutil.CollectAndCount(NewVoiceCollector(src)) +
-		testutil.CollectAndCount(NewCameraCollector(src)) + testutil.CollectAndCount(NewAskCollector(src))
-	if got != want {
-		t.Errorf("the combined collector exports %d series, the four separate ones %d", got, want)
+	base := map[string]int{
+		"gawk_rooms_live":            2,
+		"gawk_room_participants":     1,
+		"gawk_room_attachments":      1,
+		"gawk_room_proxied_sessions": 1,
+	}
+	want := map[string]int{
+		"gawk_rooms_voice_live":    1,
+		"gawk_room_voice_sessions": 1,
+		"gawk_rooms_with_cameras":  1,
+		"gawk_room_cameras":        2,
+		"gawk_rooms_asking":        1,
+		"gawk_room_knocks_waiting": 1,
+		"gawk_room_companions":     1,
+		"gawk_room_knocks_total":   6,
+		"gawk_room_removals_total": 1,
+	}
+	maps.Copy(want, base)
+	if !maps.Equal(got, want) {
+		t.Errorf("everything switched on exports %v, want %v", got, want)
 	}
 	if _, err := testutil.CollectAndLint(all); err != nil {
 		t.Errorf("lint: %v", err)
 	}
 
 	// A relay without voice and cameras exports the room families only.
-	plain := testutil.CollectAndCount(NewRoomsCollector(src, RoomSeries{}))
-	if base := testutil.CollectAndCount(NewRoomCollector(src)); plain != base {
-		t.Errorf("with nothing switched on: %d series, want the room collector's %d", plain, base)
+	if plain := seriesByName(t, NewRoomsCollector(src, RoomSeries{})); !maps.Equal(plain, base) {
+		t.Errorf("with nothing switched on: %v, want %v", plain, base)
 	}
+}
+
+// seriesByName scrapes c once and counts its series per metric name.
+func seriesByName(t *testing.T, c prometheus.Collector) map[string]int {
+	t.Helper()
+	reg := prometheus.NewPedanticRegistry()
+	reg.MustRegister(c)
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("Gather: %v", err)
+	}
+	out := map[string]int{}
+	for _, mf := range mfs {
+		out[mf.GetName()] = len(mf.GetMetric())
+	}
+	return out
 }

@@ -446,7 +446,8 @@ func TestStaticRoomCRCamerasOffAcrossPods(t *testing.T) {
 	// the others from the CR.
 	for _, p := range []*roomPod{a, b, c} {
 		waitFor(t, 15*time.Second, func() bool {
-			return !p.srv.cameraViewerAllowed(&cameraViewer{code: "faces", epoch: 1, pid: 2})
+			ok, _ := p.srv.cameraViewerCheck(&cameraViewer{code: "faces", epoch: 1, pid: 2})
+			return !ok
 		}, p.name+" to refuse view tickets while cameras are off")
 	}
 

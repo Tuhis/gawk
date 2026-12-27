@@ -64,16 +64,3 @@ export const useMetaStore = create<MetaState>((set) => ({
 export function fieldDoc(fields: FieldDoc[], name: string): FieldDoc | undefined {
   return fields.find((f) => f.name === name);
 }
-
-/**
- * Fields this role reports, current spellings first.
- *
- * Legacy capitalized spellings are kept — sessions on disk use them for the
- * whole raw window — but grouped after the current ones so a picker does not
- * offer `SentFps` beside `sentFps` as though they were different measurements.
- */
-export function fieldsForRole(fields: FieldDoc[], role: string): FieldDoc[] {
-  return fields
-    .filter((f) => f.roles.includes(role))
-    .sort((a, b) => Number(a.legacy ?? false) - Number(b.legacy ?? false) || a.name.localeCompare(b.name));
-}

@@ -810,7 +810,7 @@ fn call_caps(call: bool) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gawk_engine::relay::{BoxFuture, SessionClose, StartError, StartPhase};
+    use gawk_engine::relay::{BoxFuture, SessionClose, StartError};
     use gawk_engine::room::KnockAnswer;
     use gawk_wire as wire;
     use std::time::Duration;
@@ -1199,7 +1199,6 @@ mod tests {
             let conn = self.0.lock().unwrap().take();
             Box::pin(async move {
                 conn.ok_or(StartError {
-                    phase: StartPhase::Connect,
                     status: 0,
                     message: "no scripted room".into(),
                 })
@@ -1588,7 +1587,6 @@ mod tests {
                 let conn = self.0.lock().unwrap().take();
                 Box::pin(async move {
                     conn.ok_or(StartError {
-                        phase: StartPhase::Connect,
                         status: 0,
                         message: "no scripted room".into(),
                     })

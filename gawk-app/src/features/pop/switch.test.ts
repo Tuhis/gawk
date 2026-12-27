@@ -11,8 +11,8 @@ import type { LocalRelayOfferMessage } from '../../transport/wire';
 import { useTransportStore } from '../../state/transportStore';
 import { usePopStore } from './popStore';
 import {
-  LEGACY_OPT_OUT_KEY,
   enterStream,
+  holdLocalRelay,
   POP_PROMPT_PROBE_TIMEOUT_MS,
   considerOffer,
   noteLocalRelay,
@@ -200,7 +200,7 @@ describe('opt-out for the current stream only', () => {
     await switchedViewer(h);
     optOut();
     expect(useTransportStore.getState().resolvedSource).toBe('default');
-    expect(localStorage.getItem(LEGACY_OPT_OUT_KEY)).toBe(null);
+    expect(localStorage.length).toBe(0);
     // The redial onto home for the same stream gets the offer again.
     enterStream('viewer:ABC123');
     await considerOffer(offer(), 'viewer');
@@ -232,11 +232,10 @@ describe('opt-out for the current stream only', () => {
     expect(useTransportStore.getState().resolvedSource).toBe('pop');
   });
 
-  it('a reload remembers nothing, and an opt-out stored by an older build is ignored and cleared', async () => {
+  it('a reload remembers nothing, and an opt-out stored by an older build is ignored', async () => {
     const h = harness('granted');
-    localStorage.setItem(LEGACY_OPT_OUT_KEY, JSON.stringify(['pop-uid-1']));
+    localStorage.setItem('gawk.popOptOut', JSON.stringify(['pop-uid-1']));
     await primeLocalNetworkPermission();
-    expect(localStorage.getItem(LEGACY_OPT_OUT_KEY)).toBe(null);
     enterStream('viewer:ABC123');
     const done = considerOffer(offer(), 'viewer');
     await flush();
@@ -316,6 +315,27 @@ describe('the broadcaster', () => {
     expect(useTransportStore.getState().resolvedSource).not.toBe('pop');
     expect(usePopStore.getState().phase).toBe('deferred');
     expect(usePopStore.getState().note).toBe('Assembly 2026 has a local relay. Your next broadcast will use it.');
+  });
+
+  it('a room beginning to start while the probe runs holds the switch until every hold is released', async () => {
+    const h = harness('granted');
+    noteLocalRelay({ kind: 'offer', offer: offer() }, 'viewer');
+    await flush();
+    const first = holdLocalRelay();
+    const second = holdLocalRelay();
+    h.probes[0].settle(OK);
+    await flush();
+    expect(useTransportStore.getState().resolvedSource).not.toBe('pop');
+    first();
+    first(); // releasing twice counts once
+    await flush();
+    expect(h.probes).toHaveLength(2);
+    second();
+    await flush();
+    expect(h.probes).toHaveLength(4);
+    h.probes[2].settle(OK);
+    await flush();
+    expect(useTransportStore.getState().resolvedSource).toBe('pop');
   });
 
   it('a viewer offer is followed even while this tab is not broadcasting', async () => {
