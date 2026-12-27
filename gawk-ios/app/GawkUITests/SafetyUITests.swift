@@ -18,10 +18,19 @@ final class SafetyUITests: XCTestCase {
         app.buttons["watch.join"].tap()
     }
 
-    private func audit(_ app: XCUIApplication, _ screen: String) {
+    /// Contrast is not judged on text running past `clippedAt`, the foot of
+    /// a scroll view with a pinned panel under it: the auditor reads the
+    /// part it can't see off the panel (CI, 2026-12-25: the rules' last
+    /// line, "Contact:", above Agree). `AccessibilityUITests` exempts rows
+    /// under a pinned button the same way.
+    private func audit(_ app: XCUIApplication, _ screen: String, clippedAt: CGFloat? = nil) {
         do {
             try app.performAccessibilityAudit(for: .all.subtracting([.dynamicType, .textClipped])) { issue in
-                print("AUDIT \(screen) [\(issue.auditType.rawValue)]: \(issue.compactDescription)")
+                if issue.auditType == .contrast, let clippedAt, let element = issue.element,
+                    element.frame.maxY > clippedAt {
+                    return true
+                }
+                print("AUDIT \(screen) [\(issue.auditType.rawValue)]: \(issue.compactDescription) | \(issue.detailedDescription) | \(issue.element?.label ?? "-") \(issue.element?.frame ?? .zero)")
                 return false
             }
         } catch {
@@ -42,7 +51,7 @@ final class SafetyUITests: XCTestCase {
             "There is no tolerance for objectionable content or abusive users.")
         XCTAssertTrue(app.buttons["rules.agree"].exists)
         shot("rules-agreement", app)
-        audit(app, "Community rules")
+        audit(app, "Community rules", clippedAt: app.descendants(matching: .any)["rules.text"].frame.maxY)
 
         app.buttons["rules.notNow"].tap()
         XCTAssertTrue(wait(for: sheet, hittable: false), "Not now closes the rules")
@@ -85,7 +94,8 @@ final class SafetyUITests: XCTestCase {
     func testSettingsHasBlockedContactAndTheRules() {
         let app = launchApp(relay: false)
         app.tabBars.buttons["Settings"].tap()
-        let contact = app.buttons["settings.contact"]
+        // A Link, which XCUITest doesn't list as a button.
+        let contact = app.descendants(matching: .any).matching(identifier: "settings.contact").firstMatch
         bringIntoView(contact, in: app)
         XCTAssertTrue(contact.label.contains("info@tuhismedia.fi"), contact.label)
         XCTAssertFalse(app.staticTexts["Terms of use"].exists, "the old row is gone")
@@ -113,10 +123,11 @@ final class SafetyUITests: XCTestCase {
         openLink(UIEnv.link("gawk://watch/\(code)"), in: app)
         XCTAssertTrue(app.descendants(matching: .any)["player.live"].waitForExistence(timeout: UIWait.media))
         revealControls(app)
-        let menu = app.buttons["player.settings"]
-        openMenu(menu, showing: app.buttons["player.block"])
-        XCTAssertFalse(app.buttons["player.report"].exists, "no Report without the bit")
-        app.buttons["player.block"].tap()
+        // A menu's items keep their labels but not their identifiers, so
+        // they're found by label, like the player's Stats.
+        openMenu(app.buttons["player.settings"], showing: app.buttons["Block stream"])
+        XCTAssertFalse(app.buttons["Report stream"].exists, "no Report without the bit")
+        app.buttons["Block stream"].tap()
         let confirm = app.buttons["block.confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: UIWait.step))
         XCTAssertTrue(app.staticTexts["Block this stream"].exists)
@@ -136,8 +147,8 @@ final class SafetyUITests: XCTestCase {
         openLink(UIEnv.link("gawk://watch/\(code)"), in: app)
         XCTAssertTrue(app.descendants(matching: .any)["player.live"].waitForExistence(timeout: UIWait.media))
         revealControls(app)
-        openMenu(app.buttons["player.settings"], showing: app.buttons["player.report"])
-        app.buttons["player.report"].tap()
+        openMenu(app.buttons["player.settings"], showing: app.buttons["Report stream"])
+        app.buttons["Report stream"].tap()
         let send = app.buttons["report.send"]
         XCTAssertTrue(send.waitForExistence(timeout: UIWait.step))
         XCTAssertFalse(send.isEnabled, "a category first")
