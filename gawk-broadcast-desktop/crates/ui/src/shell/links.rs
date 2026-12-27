@@ -330,7 +330,7 @@ pub(super) fn apply_link_idle(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, link:
         filled.push(format!("room {code}"));
     }
     if let Some(nick) = &link.nick {
-        set_link_nickname(ui, &mut shell.borrow_mut(), nick);
+        set_nickname(ui, &mut shell.borrow_mut(), nick);
         filled.push(format!("nickname {nick}"));
     }
     ui.set_link_notice(link_notice(&filled, &link.dropped).into());
@@ -455,7 +455,7 @@ pub(super) fn link_card_accepted(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
         Some(LinkCard::JoinLive { room, nick }) => {
             if let Some(n) = &nick {
                 let mut sh = shell.borrow_mut();
-                set_link_nickname(ui, &mut sh, n);
+                set_nickname(ui, &mut sh, n);
                 flush_nickname(&mut sh);
             }
             if let Some(code) = room {
@@ -512,12 +512,6 @@ pub(super) fn select_server(ui: &MainWindow, sh: &mut Shell, name: &str) {
     refresh_captions(ui, &sh.cfg);
     refresh_ready(ui, &sh.cfg, sh.pending_create);
     restart_probe(ui, sh);
-}
-
-/// D4, §8: the nickname goes into the field as well as the config —
-/// `read_settings` reads the field back at Start.
-pub(super) fn set_link_nickname(ui: &MainWindow, sh: &mut Shell, nick: &str) {
-    set_nickname(ui, sh, nick);
 }
 
 /// The quiet line after a link (D4): what it filled in, then what it left

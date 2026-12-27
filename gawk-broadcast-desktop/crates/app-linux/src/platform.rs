@@ -491,9 +491,6 @@ impl Platform for Linux {
         } else if let Some(a) = apps {
             self.apply_apps(ui, a);
         }
-        // docs/64 D12 (revising docs/58 §6): Change works while live too —
-        // the pick restarts the broadcast on the same code.
-        ui.set_share_picker_available(true);
     }
 
     fn preview(&mut self, _ui: &MainWindow, wanted: bool) -> PreviewFrame {
@@ -744,7 +741,6 @@ mod tests {
             ui.get_share_mode_label(),
             "Everything you hear on this computer"
         );
-        assert!(ui.get_share_picker_available());
 
         let prepared = p.prepare_start(&ui, &cfg()).ok().unwrap();
         assert_eq!(prepared.capture_mode, "screen");
@@ -926,7 +922,6 @@ mod tests {
             )))
             .unwrap();
         p.tick(&ui, Some(&Live));
-        assert!(ui.get_share_picker_available(), "Change works while live");
         assert_eq!(p.picked.as_ref().map(|g| g.node_id), Some(42));
         assert!(p.take_restart_request(), "the shell is asked to switch");
         assert!(!p.take_restart_request(), "once");

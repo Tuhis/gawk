@@ -1698,17 +1698,13 @@ dependencies = [
 name = "gawk-broadcast-app-windows"
 version = "2.25.0"
 dependencies = [
- "arboard",
  "gawk-audio",
  "gawk-capture",
  "gawk-encode",
  "gawk-engine",
  "gawk-ui",
- "gawk-wire",
  "log",
  "raw-window-handle",
- "serde",
- "serde_json",
  "slint",
  "tokio",
  "windows 0.101.0",
