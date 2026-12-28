@@ -224,15 +224,17 @@ impl AudioPart {
     /// a capture that will not start, leaves the broadcast video-only.
     fn run(&self, src: Source) {
         let mut lane_slot = self.shared.lane.lock().unwrap();
-        if lane_slot.is_none() {
-            match Lane::new(src.name()) {
+        match lane_slot.as_mut() {
+            // A new capture into the same Opus stream.
+            Some(lane) => lane.reset(),
+            None => match Lane::new(src.name()) {
                 Ok(l) => *lane_slot = Some(l),
                 Err(e) => {
                     log::warn!("opus encoder: {e}; broadcasting without audio");
                     *self.shared.state.lock().unwrap() = "unavailable".into();
                     return;
                 }
-            }
+            },
         }
         drop(lane_slot);
         let on_pcm = {

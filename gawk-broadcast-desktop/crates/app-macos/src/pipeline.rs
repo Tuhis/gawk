@@ -446,6 +446,10 @@ fn audio_lane(
     let mut announced = false;
     let feed = move |block: Result<&AudioBlock<'_>, String>| {
         if shared.muted.load(Ordering::Acquire) {
+            // What waits from before the mute must not lead what follows it.
+            if let Some(lane) = shared.lane.lock().unwrap().as_mut() {
+                lane.reset();
+            }
             return;
         }
         let block = block.map(|b| {

@@ -561,6 +561,9 @@ fn start_audio(
             if errored {
                 return;
             }
+            if pkt.reopened {
+                framer.reset();
+            }
             let ts = packet_timestamp_us(
                 pkt.qpc_100ns.map(|q| mapper.to_session_us(q)),
                 clock.now_us(),

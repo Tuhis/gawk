@@ -63,6 +63,9 @@ pub struct CapturePacket {
     /// Device-buffered frames ahead of (and including) this packet at read
     /// time — the arrival-stamping fallback's subtraction term.
     pub buffered_ahead_samples: usize,
+    /// The first packet of a newly opened client: it does not follow the
+    /// packet before it (mode 2's device switch).
+    pub reopened: bool,
 }
 
 /// The requested capture format: 48 kHz stereo f32, R25's contract.
@@ -371,6 +374,7 @@ fn pump(
         unsafe {
             client.Start().map_err(|e| format!("capture start: {e}"))?;
         }
+        let mut reopened = true;
 
         loop {
             if stop.load(Ordering::SeqCst) {
@@ -415,6 +419,7 @@ fn pump(
                     interleaved,
                     qpc_100ns: qpc_ok.then_some(qpc as i64),
                     buffered_ahead_samples: buffered,
+                    reopened: std::mem::take(&mut reopened),
                 });
                 unsafe {
                     capture
