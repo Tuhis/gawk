@@ -83,6 +83,50 @@ describe('block list', () => {
   });
 });
 
+// Review of #1114, round 3: while storage refuses writes, this page's
+// blocks are the in-memory list, so a later write never starts from an
+// empty or stale stored one.
+describe('storage that refuses writes', () => {
+  const refuseWrites = () =>
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+  const ids = () => useBlockStore.getState().entries.map((e) => e.broadcastIds[0] ?? e.nickname).sort();
+  // Storage takes writes again: the page's list goes in, then is cleared,
+  // so the next test starts from nothing.
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useBlockStore.getState().reload();
+    localStorage.clear();
+  });
+
+  it('keeps every block, and a rename or an Unblock touches only its own', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('denied');
+    });
+    refuseWrites();
+    const s = useBlockStore.getState();
+    s.block({ server: SERVER, kind: 'stream', broadcastIds: ['AAAAAA'], nickname: '' });
+    const b = s.block({ server: SERVER, kind: 'stream', broadcastIds: ['BBBBBB'], nickname: '' });
+    const p = s.block({ server: SERVER, kind: 'person', broadcastIds: [], room: 'r', participantId: 2, nickname: 'Otso' });
+    expect(ids()).toEqual(['AAAAAA', 'BBBBBB', 'Otso']);
+    useBlockStore.getState().rename(p.id, 'Otto');
+    expect(ids()).toEqual(['AAAAAA', 'BBBBBB', 'Otto']);
+    useBlockStore.getState().unblock(b.id);
+    expect(ids()).toEqual(['AAAAAA', 'Otto']);
+    useBlockStore.getState().reload();
+    expect(ids()).toEqual(['AAAAAA', 'Otto']);
+  });
+
+  it('when only writing fails, the list does not fall back to what was last stored', () => {
+    useBlockStore.getState().block({ server: SERVER, kind: 'stream', broadcastIds: ['AAAAAA'], nickname: '' });
+    refuseWrites();
+    useBlockStore.getState().block({ server: SERVER, kind: 'stream', broadcastIds: ['BBBBBB'], nickname: '' });
+    useBlockStore.getState().block({ server: SERVER, kind: 'stream', broadcastIds: ['CCCCCC'], nickname: '' });
+    expect(ids()).toEqual(['AAAAAA', 'BBBBBB', 'CCCCCC']);
+  });
+});
+
 // Review of #1114, round 2: another tab's change (a block, an Unblock)
 // survives this tab's next write, and shows here without a reload.
 describe('more than one tab', () => {

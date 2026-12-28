@@ -93,8 +93,13 @@ export function loadBlocks(): BlockEntry[] {
   }
 }
 
+// Set while the stored list is behind this page's (a write was refused:
+// storage blocked or full). Then the page's list is the only whole copy, so
+// writes start from it and a reload keeps it, until a write goes through.
+let unsaved = false;
+
 function saveBlocks(entries: BlockEntry[]): void {
-  writeStored(BLOCKED_KEY, entries.length === 0 ? null : JSON.stringify(entries));
+  unsaved = !writeStored(BLOCKED_KEY, entries.length === 0 ? null : JSON.stringify(entries));
 }
 
 function newId(): string {
@@ -224,8 +229,13 @@ interface BlockStore {
 }
 
 // Every write starts from what is stored, not this tab's copy: another tab
-// may have blocked or unblocked since (review of #1114).
-export const useBlockStore = create<BlockStore>((set) => ({
+// may have blocked or unblocked since (review of #1114). Unless storage
+// refused this page's last write: then from this page's copy.
+function current(get: () => BlockStore): BlockEntry[] {
+  return unsaved ? get().entries : loadBlocks();
+}
+
+export const useBlockStore = create<BlockStore>((set, get) => ({
   entries: loadBlocks(),
   block: (input) => {
     const entry: BlockEntry = {
@@ -236,27 +246,31 @@ export const useBlockStore = create<BlockStore>((set) => ({
       at: Date.now(),
     };
     if (entry.room === undefined) delete entry.room;
-    const entries = [...loadBlocks(), entry];
+    const entries = [...current(get), entry];
     saveBlocks(entries);
     set({ entries });
     return entry;
   },
   unblock: (id) => {
-    const entries = loadBlocks().filter((e) => e.id !== id);
+    const entries = current(get).filter((e) => e.id !== id);
     saveBlocks(entries);
     set({ entries });
   },
   rename: (id, nickname) => {
-    const entries = loadBlocks().map((e) => (e.id === id ? { ...e, nickname } : e));
+    const entries = current(get).map((e) => (e.id === id ? { ...e, nickname } : e));
     saveBlocks(entries);
     set({ entries });
   },
   unblockStream: (server, broadcastId) => {
-    const entries = loadBlocks().filter((e) => !(e.server === server && e.broadcastIds.includes(broadcastId)));
+    const entries = current(get).filter((e) => !(e.server === server && e.broadcastIds.includes(broadcastId)));
     saveBlocks(entries);
     set({ entries });
   },
-  reload: () => set({ entries: loadBlocks() }),
+  reload: () => {
+    // A list only this page holds is written first, if storage now takes it.
+    if (unsaved) saveBlocks(get().entries);
+    if (!unsaved) set({ entries: loadBlocks() });
+  },
 }));
 
 // Another tab's change shows here at once (storage events fire only in the
