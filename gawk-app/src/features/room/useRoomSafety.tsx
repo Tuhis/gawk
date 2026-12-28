@@ -2,12 +2,12 @@
 // streams and people are blocked here, what each menu offers, the one sheet
 // open at a time, and the room report sent on the control session.
 
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { relayTakesReports, REPORT_TARGET_PERSON, REPORT_TARGET_STREAM, REPORT_TARGET_VOICE_USER } from '../../transport/wire';
 import type { RoomAttachment, RoomParticipant, RoomState, ReportTarget } from '../../transport/wire';
 import { cameraOf, useRoomStore } from '../../state/roomStore';
 import { SafetySheet, type SafetySheetMode, type SafetyTarget } from '../report/SafetySheet';
-import { seenNickname } from '../report/blockStore';
+import { renamedBlocks, seenNickname, useBlockStore } from '../report/blockStore';
 import { useBlockMatcher, type BlockMatcher } from '../report/useBlockMatcher';
 import { streamName } from '../report/reportCopy';
 import type { RoomCommands } from './useRoomSession';
@@ -52,6 +52,23 @@ export function useRoomSafety({
   const voiceRoster = useRoomStore((s) => s.voiceRoster);
   const reports = relayTakesReports(identity);
   const blocks = useBlockMatcher(code === '' ? null : code);
+  // A blocked person who renames in this snapshot stays blocked: the block
+  // takes the new name. `states` counts RoomStates, so a rename across one
+  // (where the ID may now be someone else's) is not followed.
+  const server = blocks.server;
+  useEffect(() => {
+    if (code === '') return;
+    const room = code.toLowerCase();
+    return useRoomStore.subscribe((st, prev) => {
+      const next = st.snapshot;
+      const was = prev.snapshot;
+      if (!next || !was || next === was || st.states !== prev.states || next.code.toLowerCase() !== room) return;
+      const store = useBlockStore.getState();
+      for (const [id, nickname] of renamedBlocks(store.entries, server, room, was.participants, next.participants)) {
+        store.rename(id, nickname);
+      }
+    });
+  }, [code, server]);
   const [open, setOpen] = useState<{ mode: SafetySheetMode; target: SafetyTarget } | null>(null);
 
   const attachments = snapshot?.attachments;

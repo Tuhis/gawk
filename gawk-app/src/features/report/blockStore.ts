@@ -186,12 +186,36 @@ export function personEntry(
   );
 }
 
+// The person blocks a rename moves, as [id, new nickname]: a participant in
+// room `room` whose nickname changed from prev to next. Only within one
+// snapshot (the caller's to check): a new RoomState may give the ID to
+// someone else, so a rename across one is not followed.
+export function renamedBlocks(
+  entries: readonly BlockEntry[],
+  server: string,
+  room: string,
+  prev: readonly { id: number; nickname: string }[],
+  next: readonly { id: number; nickname: string }[],
+): [string, string][] {
+  const out: [string, string][] = [];
+  for (const p of next) {
+    const was = prev.find((q) => q.id === p.id);
+    if (!was || was.nickname === p.nickname) continue;
+    const e = personEntry(entries, server, room, { participantId: p.id, name: seenNickname(was.nickname) });
+    if (e) out.push([e.id, seenNickname(p.nickname)]);
+  }
+  return out;
+}
+
 // ---- The store --------------------------------------------------------------
 
 interface BlockStore {
   entries: BlockEntry[];
   block: (input: BlockInput) => BlockEntry;
   unblock: (id: string) => void;
+  // A blocked person renamed within the same room snapshot: the block
+  // follows them (review of #1114).
+  rename: (id: string, nickname: string) => void;
   // Unblocks every entry naming this broadcast ID on this server (the
   // standalone player's card).
   unblockStream: (server: string, broadcastId: string) => void;
@@ -217,6 +241,11 @@ export const useBlockStore = create<BlockStore>((set, get) => ({
   },
   unblock: (id) => {
     const entries = get().entries.filter((e) => e.id !== id);
+    saveBlocks(entries);
+    set({ entries });
+  },
+  rename: (id, nickname) => {
+    const entries = get().entries.map((e) => (e.id === id ? { ...e, nickname } : e));
     saveBlocks(entries);
     set({ entries });
   },

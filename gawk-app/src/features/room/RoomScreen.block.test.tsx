@@ -575,6 +575,35 @@ describe('Block hides everything of theirs (D18)', () => {
     expect(liveStreams()).toContain('BBBBBB');
   });
 
+  // Review of #1114, round 1: a rename within the same snapshot is the same
+  // person, so the block follows it; a new RoomState may reuse the ID for
+  // someone else, so a rename across one is not followed. Otso owns no
+  // stream or camera, so only the name matches him.
+  it('a blocked person who renames stays blocked under the new name', async () => {
+    const room = await join({ mode: 'grid' });
+    openPeople();
+    blockFromPeople('Otso');
+    act(() =>
+      room.cbs.onEvent({ seq: 4, kind: ROOM_EVENT_PARTICIPANT_UPDATED, participant: { ...PEOPLE[5], nickname: 'Otto' } }),
+    );
+    await flush();
+    expect(useBlockStore.getState().entries.map((e) => e.nickname)).toEqual(['Otto']);
+    expect(screen.getAllByTestId('blocked-person-row')).toHaveLength(1);
+    expect(panel().queryByText('Otto')).toBeNull();
+  });
+
+  it('a rename across a new RoomState is not followed', async () => {
+    const room = await join({ mode: 'grid' });
+    openPeople();
+    blockFromPeople('Otso');
+    const people = PEOPLE.map((p) => (p.id === 6 ? { ...p, nickname: 'Otto' } : p));
+    act(() => room.cbs.onState(callState({ seq: 9, participants: people })));
+    await flush();
+    expect(useBlockStore.getState().entries.map((e) => e.nickname)).toEqual(['Otso']);
+    expect(screen.queryAllByTestId('blocked-person-row')).toHaveLength(0);
+    expect(panel().getAllByText('Otto').length).toBeGreaterThan(0);
+  });
+
   it('a block survives a reload of the store', async () => {
     await join({ mode: 'grid', cameras: [[1, 2, 5]] });
     openPeople();
