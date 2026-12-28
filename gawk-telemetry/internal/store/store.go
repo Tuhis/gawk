@@ -124,7 +124,6 @@ var testHookSweepBeforeGzip func(path string)
 
 type openFile struct {
 	f        *os.File
-	w        *bufio.Writer
 	lastUsed time.Time
 }
 
@@ -260,22 +259,45 @@ func (s *Store) append(path string, lines [][]byte) error {
 		if err != nil {
 			return err
 		}
-		of = &openFile{f: f, w: bufio.NewWriterSize(f, 64<<10)}
+		of = &openFile{f: f}
 		s.open[path] = of
 	}
 	of.lastUsed = s.nowFn()
+	size := len(lines)
 	for _, ln := range lines {
-		if _, err := of.w.Write(ln); err != nil {
-			return err
-		}
-		if err := of.w.WriteByte('\n'); err != nil {
-			return err
-		}
+		size += len(ln)
 	}
-	// Flush every append. A buffered line lost to a crash is a line that never
-	// existed as far as any reader is concerned, and the whole point of the
-	// store is being able to look at a session that ended badly.
-	return of.w.Flush()
+	buf := make([]byte, 0, size)
+	for _, ln := range lines {
+		buf = append(append(buf, ln...), '\n')
+	}
+	// One write per append, with nothing held back. A buffered line lost to a
+	// crash is a line that never existed as far as any reader is concerned,
+	// and the whole point of the store is being able to look at a session that
+	// ended badly.
+	n, err := of.f.Write(buf)
+	if err != nil {
+		// Leave nothing of the failed batch behind: the next append starts
+		// from a new handle and a file that ends on a whole line. A volume
+		// that was full for a moment costs this batch, not the rest of the
+		// session.
+		delete(s.open, path)
+		return errors.Join(err, dropTail(of.f, n), of.f.Close())
+	}
+	return nil
+}
+
+// dropTail removes the last n bytes of f: what a write that failed part way
+// managed to store. The store is the file's only writer, so they are its own.
+func dropTail(f *os.File, n int) error {
+	if n == 0 {
+		return nil
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	return f.Truncate(fi.Size() - int64(n))
 }
 
 // CloseIdle closes handles untouched for longer than d, bounding the open-file
@@ -289,7 +311,6 @@ func (s *Store) CloseIdle(d time.Duration) int {
 		if of.lastUsed.After(cutoff) {
 			continue
 		}
-		_ = of.w.Flush()
 		_ = of.f.Close()
 		delete(s.open, path)
 		n++
@@ -297,16 +318,13 @@ func (s *Store) CloseIdle(d time.Duration) int {
 	return n
 }
 
-// Close flushes and closes every open handle.
+// Close closes every open handle.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
 	var firstErr error
 	for path, of := range s.open {
-		if err := of.w.Flush(); err != nil && firstErr == nil {
-			firstErr = err
-		}
 		if err := of.f.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -327,7 +345,6 @@ func (s *Store) FinalizeSession(r SessionRef) error {
 
 	s.mu.Lock()
 	if of, ok := s.open[plain]; ok {
-		_ = of.w.Flush()
 		_ = of.f.Close()
 		delete(s.open, plain)
 	}
