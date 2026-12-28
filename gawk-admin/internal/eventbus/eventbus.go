@@ -177,7 +177,9 @@ type Consumer struct {
 
 	mu   sync.Mutex
 	live map[string]LiveEntry
-	pods map[string]PodState
+	// liveSwept is when remember last dropped entries by age.
+	liveSwept time.Time
+	pods      map[string]PodState
 }
 
 // conn is the current connection, or nil if there has never been one.
@@ -566,6 +568,7 @@ func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) {
 		ack(c.log, msg)
 		return
 	}
+	c.forgetEnded(ev)
 	if c.opts.Ingest == nil {
 		ack(c.log, msg)
 		return
@@ -622,8 +625,48 @@ func (c *Consumer) note(ev Event) {
 func (c *Consumer) remember(ev Event) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.live[ev.Type+"|"+ev.Subject] = LiveEntry{Type: ev.Type, Data: ev.Data, At: ev.Time}
+	c.live[liveKey(ev.Type, ev.Subject)] = LiveEntry{Type: ev.Type, Data: ev.Data, At: ev.Time}
+
+	// forgetEnded cannot catch everything: an end can be dropped by the relay
+	// or expire unread, and a viewer count the relay held back, or an edge
+	// pod's, can arrive after it. So age bounds the rest, by the stream's own
+	// catch-up window; a scan once an hour is enough for that.
+	now := c.opts.Now()
+	if now.Sub(c.liveSwept) < time.Hour {
+		return
+	}
+	c.liveSwept = now
+	for k, e := range c.live {
+		if now.Sub(e.At) > MaxAge {
+			delete(c.live, k)
+		}
+	}
 }
+
+// forgetEnded drops the entries of a broadcast or room this event ends, so
+// the live view holds what is live rather than everything ever heard of.
+func (c *Consumer) forgetEnded(ev Event) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch ev.Type {
+	case events.TypeBroadcastEnded:
+		// "replaced" is a publisher takeover: the broadcast lives on, and the
+		// relay does not soon repeat a viewer count that did not change.
+		if ev.Data["reason"] != events.BroadcastEndedReplaced {
+			delete(c.live, liveKey(events.TypeBroadcastViewers, ev.Subject))
+		}
+	case events.TypeRoomClosed:
+		delete(c.live, liveKey(events.TypeRoomAttachmentUpdated, ev.Subject))
+	case events.TypeRoomDetached:
+		// A room's entry describes one of its streams; it goes with that one.
+		k := liveKey(events.TypeRoomAttachmentUpdated, ev.Subject)
+		if e, ok := c.live[k]; ok && e.Data["broadcastId"] == ev.Data["broadcastId"] {
+			delete(c.live, k)
+		}
+	}
+}
+
+func liveKey(typ, subject string) string { return typ + "|" + subject }
 
 // Live returns a copy of the live view: the last delta per key.
 func (c *Consumer) Live() map[string]LiveEntry {
