@@ -250,7 +250,6 @@ pub(super) fn choose_room(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, input: Ro
     log::info!("room join requested");
     session.room_join(&input.code, &attach, &creator);
     ui.set_room_active(true);
-    ui.set_room_attached(false);
     ui.set_room_code(input.code.into());
     ui.set_room_link("".into());
     ui.set_room_status("Joining the room…".into());
@@ -332,7 +331,6 @@ pub(super) fn attach_grant(key: &str) -> Option<RoomGrant> {
 /// picture goes.
 pub(super) fn reset_room_ui(ui: &MainWindow) {
     ui.set_room_active(false);
-    ui.set_room_attached(false);
     ui.set_room_code("".into());
     ui.set_room_link("".into());
     ui.set_room_status("".into());
