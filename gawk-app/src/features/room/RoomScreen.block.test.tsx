@@ -254,7 +254,7 @@ import { useCameraStore } from './camera/cameraStore';
 import { acceptCurrentTerms } from '../terms/acceptance';
 import { useVoiceStore } from './voice/voiceStore';
 import { type RoomState } from '../../transport/wire';
-import { VOICE_ROSTER, callState, cameraRoster, faceOf } from './stage/callTestKit';
+import { PEOPLE, VOICE_ROSTER, callState, cameraRoster, faceOf } from './stage/callTestKit';
 
 const { roomSessions, viewerSessions, faceSessions, voiceSessions, cams, broadcasts, pickers } = h;
 
@@ -334,7 +334,7 @@ afterEach(() => {
 import { serverKey, useBlockStore } from '../report/blockStore';
 import { useTransportStore } from '../../state/transportStore';
 import { VoiceController } from './voice/voiceController';
-import { ROOM_EVENT_STREAM_OWNERS, RELAY_NOTICE_REPORTS, RELAY_NOTICE_SCREENING, REPORT_CATEGORY_HARASSMENT, REPORT_TARGET_PERSON, REPORT_TARGET_VOICE_USER } from '../../transport/wire';
+import { ROOM_EVENT_PARTICIPANT_UPDATED, ROOM_EVENT_STREAM_OWNERS, RELAY_NOTICE_REPORTS, RELAY_NOTICE_SCREENING, REPORT_CATEGORY_HARASSMENT, REPORT_TARGET_PERSON, REPORT_TARGET_VOICE_USER } from '../../transport/wire';
 
 const openPeople = () => fireEvent.click(screen.getByRole('button', { name: /^People and chat/ }));
 const panel = () => within(screen.getByTestId('room-panel'));
@@ -534,6 +534,20 @@ describe('Block hides everything of theirs (D18)', () => {
     expect(screen.queryAllByTestId('blocked-person-row')).toHaveLength(0);
     expect(panel().getAllByText('Mika').length).toBeGreaterThan(0);
     expect(panel().getAllByText('Vera').length).toBeGreaterThan(0);
+  });
+
+  // Review of #1114, round 1: matching reads the nickname from the snapshot,
+  // so a rename with no voice roster change re-applies the playout gain.
+  it('a speaker who renames to a blocked nickname is muted at once', async () => {
+    const server = serverKey(useTransportStore.getState().serverUrl);
+    useBlockStore.getState().block({ server, kind: 'person', broadcastIds: [], room: 'ab2cd3', participantId: 1, nickname: 'Ainikki' });
+    const gain = vi.spyOn(VoiceController.prototype, 'setSpeakerVolume');
+    const room = await join({ mode: 'grid' });
+    expect(gain).not.toHaveBeenCalledWith(11, 0);
+    act(() =>
+      room.cbs.onEvent({ seq: 4, kind: ROOM_EVENT_PARTICIPANT_UPDATED, participant: { ...PEOPLE[0], nickname: 'Ainikki' } }),
+    );
+    expect(gain).toHaveBeenCalledWith(11, 0);
   });
 
   it('a block survives a reload of the store', async () => {

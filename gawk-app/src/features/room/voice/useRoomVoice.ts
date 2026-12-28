@@ -177,8 +177,9 @@ export function useRoomVoice({
       blockedNow = next;
     };
     const offBlocks = useBlockStore.subscribe(applyBlocks);
+    // The snapshot too: a person matches by the nickname they show now.
     const offRoster = useRoomStore.subscribe((st, prev) => {
-      if (st.voiceRoster !== prev.voiceRoster) applyBlocks();
+      if (st.voiceRoster !== prev.voiceRoster || st.snapshot !== prev.snapshot) applyBlocks();
     });
     return () => {
       offBlocks();
