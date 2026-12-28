@@ -19,11 +19,11 @@ script for what counts as a dependency here and why.
 
 **Scope:** `cargo tree -e normal --target x86_64-pc-windows-msvc` — build- and dev-dependencies (proc macros, test harnesses) are excluded because they are not part of the shipped executable.
 
-## Summary — 272 packages
+## Summary — 273 packages
 
 | License (as declared) | Packages |
 |---|---:|
-| `MIT OR Apache-2.0` | 134 |
+| `MIT OR Apache-2.0` | 135 |
 | `MIT` | 33 |
 | `Apache-2.0 OR MIT` | 26 |
 | `Unicode-3.0` | 22 |
@@ -262,7 +262,7 @@ script for what counts as a dependency here and why.
 | `tiny-skia-path` | 0.12.0 | `BSD-3-Clause` | Copyright (c) 2011 Google Inc. All rights reserved<br>Copyright (c) 2020 Yevhenii Reizner All rights reserved |
 | `tinystr` | 0.8.5 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
 | `tinyvec` | 1.13.3 | `Zlib OR Apache-2.0 OR MIT` | Copyright (c) 2019 Daniel "Lokathor" Gee |
-| `tokio` | 1.55.0 | `MIT` | Copyright (c) Tokio Contributors |
+| `tokio` | 1.55.1 | `MIT` | Copyright (c) Tokio Contributors |
 | `tracing` | 0.1.45 | `MIT` | Copyright (c) 2019 Tokio Contributors |
 | `tracing-core` | 0.1.37 | `MIT` | Copyright (c) 2019 Tokio Contributors |
 | `typenum` | 1.20.1 | `MIT OR Apache-2.0` | Copyright 2014 Paho Lurie-Gregg<br>Copyright (c) 2014 Paho Lurie-Gregg |
@@ -303,6 +303,7 @@ script for what counts as a dependency here and why.
 | `windows-strings` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-strings` | 0.5.1 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-sys` | 0.61.2 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
+| `windows-sys` | 0.59.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-sys` | 0.52.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-targets` | 0.52.6 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
 | `windows-threading` | 0.101.0 | `MIT OR Apache-2.0` | Copyright (c) Microsoft Corporation |
