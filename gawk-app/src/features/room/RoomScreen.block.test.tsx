@@ -550,6 +550,31 @@ describe('Block hides everything of theirs (D18)', () => {
     expect(gain).toHaveBeenCalledWith(11, 0);
   });
 
+  // OD15, as on iOS and Android (review of #1114, round 1): a broadcaster
+  // who comes back under a new participant ID still owns the stream the
+  // block saw, so the whole person stays blocked: name, voice and Unblock.
+  it('a person who owns a blocked broadcast stays blocked under a new ID', async () => {
+    const server = serverKey(useTransportStore.getState().serverUrl);
+    useBlockStore.getState().block({ server, kind: 'person', broadcastIds: ['BBBBBB'], room: 'ab2cd3', participantId: 9, nickname: 'Joonas' });
+    const gain = vi.spyOn(VoiceController.prototype, 'setSpeakerVolume');
+    const room = await join({ mode: 'grid' });
+    act(() =>
+      room.cbs.onEvent({ seq: 4, kind: ROOM_EVENT_STREAM_OWNERS, streamOwners: [{ broadcastId: 'BBBBBB', participantId: 3 }] }),
+    );
+    await flush();
+    expect(liveStreams()).toEqual(['AAAAAA', 'CCCCCC']);
+    expect(gain).toHaveBeenCalledWith(13, 0);
+    openPeople();
+    expect(screen.getAllByTestId('blocked-person-row')).toHaveLength(1);
+    expect(panel().queryByText('Joonas')).toBeNull();
+    gain.mockClear();
+    fireEvent.click(within(screen.getByTestId('blocked-person-row')).getByRole('button', { name: 'Unblock' }));
+    await flush();
+    expect(useBlockStore.getState().entries).toHaveLength(0);
+    expect(gain).toHaveBeenCalledWith(13, 1);
+    expect(liveStreams()).toContain('BBBBBB');
+  });
+
   it('a block survives a reload of the store', async () => {
     await join({ mode: 'grid', cameras: [[1, 2, 5]] });
     openPeople();

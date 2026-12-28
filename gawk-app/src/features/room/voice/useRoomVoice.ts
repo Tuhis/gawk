@@ -177,9 +177,15 @@ export function useRoomVoice({
       blockedNow = next;
     };
     const offBlocks = useBlockStore.subscribe(applyBlocks);
-    // The snapshot too: a person matches by the nickname they show now.
+    // The snapshot and the owners too: a person matches by the nickname they
+    // show now, or by a stream or camera they own.
     const offRoster = useRoomStore.subscribe((st, prev) => {
-      if (st.voiceRoster !== prev.voiceRoster || st.snapshot !== prev.snapshot) applyBlocks();
+      const changed =
+        st.voiceRoster !== prev.voiceRoster ||
+        st.snapshot !== prev.snapshot ||
+        st.streamOwners !== prev.streamOwners ||
+        st.cameraRoster !== prev.cameraRoster;
+      if (changed) applyBlocks();
     });
     return () => {
       offBlocks();

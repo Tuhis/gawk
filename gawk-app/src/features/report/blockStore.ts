@@ -159,6 +159,14 @@ export function isVoiceBlocked(
   return entries.some((e) => personMatch(e, server, r) && mumbleMatch(e, v.session, v.name));
 }
 
+// A person block that saw one of these broadcast IDs: whoever owns one now
+// is that person (OD15: a broadcaster who resumes keeps their ID), in any
+// room on this server, as on iOS and Android.
+export function ownedBlock(entries: readonly BlockEntry[], server: string, ownedIds: readonly string[]): BlockEntry | null {
+  if (ownedIds.length === 0) return null;
+  return entries.find((e) => e.server === server && e.kind === 'person' && e.broadcastIds.some((id) => ownedIds.includes(id))) ?? null;
+}
+
 // The entry an Unblock in a room acts on: the person's, by participant ID or
 // voice session, with the name they show (as the match goes).
 export function personEntry(
