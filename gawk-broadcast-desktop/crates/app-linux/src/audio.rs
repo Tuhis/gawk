@@ -510,6 +510,28 @@ mod tests {
         q.stop();
     }
 
+    /// A new capture mid-broadcast feeds the lane the last one left. The
+    /// device here doesn't exist, so the only sound is what the test feeds.
+    #[test]
+    fn a_new_capture_starts_its_own_frame() {
+        let (p, _) = part(AudioPlan::Off);
+        let pcm = vec![0u8; 1024 * 8];
+        let mut lane = Lane::new("test").unwrap();
+        // One packet, and 64 frames left waiting.
+        let out = lane.feed(Ok(Block::f32_stereo(&[&pcm], 1024, 0)));
+        assert_eq!(out.packets.len(), 1);
+        *p.shared.lane.lock().unwrap() = Some(lane);
+
+        p.run(Source::PulseDevice("gawk-test-no-such-device".into()));
+        p.stop();
+        let mut slot = p.shared.lane.lock().unwrap();
+        let out =
+            slot.as_mut()
+                .unwrap()
+                .feed(Ok(Block::f32_stereo(&[&pcm[..960 * 8]], 960, 10_000_000)));
+        assert_eq!(out.packets[0].timestamp_us, 10_000_000);
+    }
+
     /// Whole-system audio through the cascade into the shared lane: Opus
     /// packets reach the sender, and the winner is the one to cache.
     #[test]

@@ -59,6 +59,21 @@ impl Framer {
         out
     }
 
+    /// [`Framer::push`] for a capture that can re-open under the caller:
+    /// `reopened` marks the first packet of a new one, which does not follow
+    /// the samples still waiting here.
+    pub fn push_captured(
+        &mut self,
+        interleaved: &[f32],
+        packet_us: u64,
+        reopened: bool,
+    ) -> Vec<Frame> {
+        if reopened {
+            self.reset();
+        }
+        self.push(interleaved, packet_us)
+    }
+
     /// Drops buffered samples (capture re-open: mode 2's device switch) —
     /// a gap on the wire is truth, a spliced frame is not.
     pub fn reset(&mut self) {
@@ -90,6 +105,22 @@ pub fn packet_timestamp_us(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reopened_capture_starts_its_own_frame() {
+        let mut f = Framer::new();
+        let half = vec![0.5f32; FRAME_INTERLEAVED_LEN / 2];
+        let whole = vec![0.25f32; FRAME_INTERLEAVED_LEN];
+        assert!(f.push_captured(&half, 0, true).is_empty());
+        // The default device changed; five seconds later the new one speaks.
+        let out = f.push_captured(&whole, 5_000_000, true);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].timestamp_us, 5_000_000);
+        assert!(out[0].interleaved.iter().all(|&s| s == 0.25));
+        // Packets that do follow on still join up.
+        assert!(f.push_captured(&half, 5_020_000, false).is_empty());
+        assert_eq!(f.push_captured(&half, 5_030_000, false).len(), 1);
+    }
 
     #[test]
     fn packets_reassemble_into_exact_frames_with_derived_stamps() {
