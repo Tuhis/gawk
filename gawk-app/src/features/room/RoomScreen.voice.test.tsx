@@ -314,10 +314,13 @@ describe('room voice UI', () => {
     const textBefore = summary().textContent;
     const orderBefore = avatars();
     act(() => vs.cb.onFrame({ end: false, target: 0, speaker: 3, seq: 1 }, new Uint8Array([1])));
-    await waitFor(() => expect(summary().querySelector('[data-on="true"]')).toBeTruthy());
-    expect(summary().getAttribute('data-speaking')).toBe('true');
-    expect(summary().textContent).toBe(textBefore);
-    expect(avatars()).toEqual(orderBefore);
+    // Read in one go: speaking holds for 250 ms of real time (see above).
+    await waitFor(() => {
+      expect(summary().querySelector('[data-on="true"]')).toBeTruthy();
+      expect(summary().getAttribute('data-speaking')).toBe('true');
+      expect(summary().textContent).toBe(textBefore);
+      expect(avatars()).toEqual(orderBefore);
+    });
   });
 
   it('per-person volume persists by Mumble name', async () => {
