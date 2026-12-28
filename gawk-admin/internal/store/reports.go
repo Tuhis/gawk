@@ -213,19 +213,19 @@ func isBroadcastID(s string) bool {
 	return true
 }
 
-// clip cuts s to at most n runes, on a rune boundary.
-// text is a relay's text field as stored: without NUL, which is valid UTF-8
-// but which Postgres refuses in text (a refused record would stall its
-// pod's pull until the relay dropped it), trimmed and cut to n runes.
 // ReportedNickname is a nickname as a report stores it: without NULs or
 // edge whitespace, clipped. A nickname read back from the relay goes through
 // it before it's compared with a stored one, since the relay keeps both.
 func ReportedNickname(s string) string { return text(s, maxReportNickname) }
 
+// text is a relay's text field as stored: without NUL, which is valid UTF-8
+// but which Postgres refuses in text (a refused record would stall its
+// pod's pull until the relay dropped it), trimmed and cut to n runes.
 func text(s string, n int) string {
 	return clip(strings.TrimSpace(strings.ReplaceAll(s, "\x00", "")), n)
 }
 
+// clip cuts s to at most n runes, on a rune boundary.
 func clip(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {
 		return s
