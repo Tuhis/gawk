@@ -61,7 +61,11 @@ final class SafetyTests: XCTestCase {
     /// view it opened with, not whoever has their ID now; in the same
     /// snapshot it takes the current view, so a rename is followed.
     func testBlockConfirmedAfterANewSnapshotBlocksWhoTheSheetNamed() {
-        for (now, want) in [(renamed(6), "Mika"), (renamed(5), "Mikko")] {
+        // Left meanwhile, in the same snapshot: the opening view's Mika.
+        var left = room(snapshotId: 5)
+        left.people.removeAll { $0.id == 7 }
+        left.voice.removeAll { $0.participantId == 7 }
+        for (now, want) in [(renamed(6), "Mika"), (renamed(5), "Mikko"), (left, "Mika")] {
             let safety = Safety(store: SafetyStore.inMemory())
             let model = RoomPlayerModel(code: "QX7P2K", relayUrl: relay, insecure: true, nickname: "Sam")
             defer { model.stop() }
@@ -69,7 +73,8 @@ final class SafetyTests: XCTestCase {
             let request = model.blockRequest(participant: 7, name: "Mika", safety: safety)
             model.apply(now)
             request.confirm()
-            XCTAssertEqual(safety.blocks.map(\.nickname), [want], "\(now.snapshotId)")
+            XCTAssertEqual(safety.blocks.map(\.nickname), [want], "\(now.snapshotId), \(now.people.map(\.nickname))")
+            XCTAssertEqual(safety.blocks.first?.broadcastIds.contains("CAM777"), true, "the streams the sheet saw")
         }
     }
 

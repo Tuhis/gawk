@@ -57,9 +57,13 @@ extension RoomPlayerModel {
             // still them), else the one the sheet opened with. After a new
             // snapshot (a reconnect, the room on another pod) the ID may be
             // someone else's (review of #1114).
+            // Someone who left meanwhile is gone from the current roster
+            // (leaving starts no new snapshot), so then it's the opening one
+            // too, or the block would save no nickname and no streams.
             let now = self?.rawRoom
             let same = now != nil && opened != nil && now?.snapshotId == opened?.snapshotId && opened?.snapshotId != 0
-            guard let raw = same ? now : (opened ?? now) else { return }
+            let present = now?.people.contains { $0.id == id } ?? false
+            guard let raw = same && present ? now : (opened ?? now) else { return }
             safety.blockPerson(relay: server, room: raw, participantId: id)
         }
     }
