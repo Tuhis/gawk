@@ -6238,9 +6238,11 @@ picker and opt-in telemetry. Sideloaded APKs, release-signed from AN1.
 **Acceptance**: docs/99 §1 (G1–G13), §9.1, and AN0's pre-registered
 verdict (§9.2).
 
-**Status**: 🔧 designed 2026-12-07, not started; after R95. Emulator
-first (phase E). Phase D waits for the owner to name an acceptance
-device. Not in this pass: Play Store distribution, microphone, camera
+**Status**: 🔧 phase E implemented 2026-12-12 (AN1–AN7), checked on an
+API 34 emulator. Open: AN1's release key (OD16), AN7's `gawk://android`
+origin on the reference deployment, and phase D (AN0, the device
+criteria, AN8), which waits for the owner to name an acceptance device.
+Not in this pass: Play Store distribution, microphone, camera
 (docs/99 §6).
 
 ---
