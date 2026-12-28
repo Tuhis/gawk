@@ -2,7 +2,7 @@
 // streams and people are blocked here, what each menu offers, the one sheet
 // open at a time, and the room report sent on the control session.
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { relayTakesReports, REPORT_TARGET_PERSON, REPORT_TARGET_STREAM, REPORT_TARGET_VOICE_USER } from '../../transport/wire';
 import type { RoomAttachment, RoomParticipant, RoomState, ReportTarget } from '../../transport/wire';
 import { cameraOf, useRoomStore } from '../../state/roomStore';
@@ -52,6 +52,10 @@ export function useRoomSafety({
   const voiceRoster = useRoomStore((s) => s.voiceRoster);
   const reports = relayTakesReports(identity);
   const blocks = useBlockMatcher(code === '' ? null : code);
+  // The open sheet. `n` tells one opening from the next, so a rename that
+  // changes the target's name keeps the sheet (and its form) mounted.
+  const [open, setOpen] = useState<{ mode: SafetySheetMode; target: SafetyTarget; n: number } | null>(null);
+  const opened = useRef(0);
   // A blocked person who renames in this snapshot stays blocked: the block
   // takes the new name. `states` counts RoomStates, so a rename across one
   // (where the ID may now be someone else's) is not followed.
@@ -67,9 +71,17 @@ export function useRoomSafety({
       for (const [id, nickname] of renamedBlocks(store.entries, server, room, was.participants, next.participants)) {
         store.rename(id, nickname);
       }
+      // The open sheet's person too, or its Block saves the old name.
+      setOpen((o) => {
+        const pid = o?.target.kind === 'person' ? o.target.participantId : undefined;
+        if (!o || pid === undefined) return o;
+        const before = was.participants.find((p) => p.id === pid);
+        const now = next.participants.find((p) => p.id === pid);
+        if (!before || !now || before.nickname === now.nickname || o.target.name !== seenNickname(before.nickname)) return o;
+        return { ...o, target: { ...o.target, name: seenNickname(now.nickname) } };
+      });
     });
   }, [code, server]);
-  const [open, setOpen] = useState<{ mode: SafetySheetMode; target: SafetyTarget } | null>(null);
 
   const attachments = snapshot?.attachments;
   const blockedStreams = useMemo(() => {
@@ -124,7 +136,7 @@ export function useRoomSafety({
 
   const sheet = open ? (
     <SafetySheet
-      key={`${open.mode}:${open.target.kind}:${open.target.name}`}
+      key={open.n}
       mode={open.mode}
       target={open.target}
       server={blocks.server}
@@ -134,16 +146,18 @@ export function useRoomSafety({
     />
   ) : null;
 
+  const show = (mode: SafetySheetMode, target: SafetyTarget) => setOpen({ mode, target, n: ++opened.current });
+
   return {
     reports,
     blocks,
     blockedStreams,
-    reportStream: (a) => setOpen({ mode: 'report', target: streamTarget(a) }),
-    blockStream: (a) => setOpen({ mode: 'block', target: streamTarget(a) }),
-    reportPerson: (p) => setOpen({ mode: 'report', target: personTarget(p) }),
-    blockPerson: (p) => setOpen({ mode: 'block', target: personTarget(p) }),
-    reportVoiceUser: (u) => setOpen({ mode: 'report', target: voiceTarget(u) }),
-    blockVoiceUser: (u) => setOpen({ mode: 'block', target: voiceTarget(u) }),
+    reportStream: (a) => show('report', streamTarget(a)),
+    blockStream: (a) => show('block', streamTarget(a)),
+    reportPerson: (p) => show('report', personTarget(p)),
+    blockPerson: (p) => show('block', personTarget(p)),
+    reportVoiceUser: (u) => show('report', voiceTarget(u)),
+    blockVoiceUser: (u) => show('block', voiceTarget(u)),
     sheet,
   };
 }

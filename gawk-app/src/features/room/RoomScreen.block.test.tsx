@@ -592,6 +592,25 @@ describe('Block hides everything of theirs (D18)', () => {
     expect(panel().queryByText('Otto')).toBeNull();
   });
 
+  // Review of #1114, round 2: a rename while the sheet is open is followed
+  // there too, or the block saves the old name and misses them.
+  it('a rename while the Block sheet is open blocks the person by the new name', async () => {
+    const room = await join({ mode: 'grid' });
+    openPeople();
+    fireEvent.click(panel().getByRole('button', { name: 'More for Otso' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Block…' }));
+    const sheet = screen.getByTestId('block-sheet');
+    act(() =>
+      room.cbs.onEvent({ seq: 4, kind: ROOM_EVENT_PARTICIPANT_UPDATED, participant: { ...PEOPLE[5], nickname: 'Otto' } }),
+    );
+    await flush();
+    expect(screen.getByTestId('block-sheet')).toBe(sheet);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Block' }));
+    await flush();
+    expect(useBlockStore.getState().entries.map((e) => e.nickname)).toEqual(['Otto']);
+    expect(screen.getAllByTestId('blocked-person-row')).toHaveLength(1);
+  });
+
   it('a rename across a new RoomState is not followed', async () => {
     const room = await join({ mode: 'grid' });
     openPeople();
