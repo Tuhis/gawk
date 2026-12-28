@@ -304,8 +304,11 @@ describe('the states (§5.4, §5.6)', () => {
     });
     render(<ObsPage />);
     await screen.findByRole('heading', { name: 'You’re live from OBS' });
-    expect(screen.getByText('LIVE')).toBeTruthy();
-    expect(screen.getByText('3 watching')).toBeTruthy();
+    // The shared chips, not hand-drawn copies: #905 moved their styles to
+    // ui/Chips, and this page kept class names that no longer existed.
+    expect(screen.getByTestId('live-badge').textContent).toBe('LIVE');
+    expect(screen.getByTestId('audience').textContent).toContain('3 watching');
+    expect(screen.getByTestId('stream-code').textContent).toContain('K7Q2XM');
     expect(screen.getByText('1920×1080 · 60 fps')).toBeTruthy();
     expect(screen.getByText('every 1.0 s')).toBeTruthy();
     expect(screen.getByText('6.0 Mb/s · 0.1 % lost')).toBeTruthy();
