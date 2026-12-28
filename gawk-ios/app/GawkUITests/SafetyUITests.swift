@@ -124,12 +124,14 @@ final class SafetyUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["player.live"].waitForExistence(timeout: UIWait.media))
         revealControls(app)
         // A menu's items keep their labels but not their identifiers, so
-        // they're found by label, like the player's Stats.
-        openMenu(app.buttons["player.settings"], showing: app.buttons["Block stream"])
+        // they're found by label and chosen through `choose`, like the
+        // player's Stats: on a slow runner a tap on an item can be dropped
+        // (CI, 2026-12-28: the sheet never came).
+        let settings = app.buttons["player.settings"]
+        openMenu(settings, showing: app.buttons["Block stream"])
         XCTAssertFalse(app.buttons["Report stream"].exists, "no Report without the bit")
-        app.buttons["Block stream"].tap()
         let confirm = app.buttons["block.confirm"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: UIWait.step))
+        choose("Block stream", from: settings, in: app) { confirm.exists }
         XCTAssertTrue(app.staticTexts["Block this stream"].exists)
         shot("block-sheet", app)
         audit(app, "Block")
@@ -147,10 +149,8 @@ final class SafetyUITests: XCTestCase {
         openLink(UIEnv.link("gawk://watch/\(code)"), in: app)
         XCTAssertTrue(app.descendants(matching: .any)["player.live"].waitForExistence(timeout: UIWait.media))
         revealControls(app)
-        openMenu(app.buttons["player.settings"], showing: app.buttons["Report stream"])
-        app.buttons["Report stream"].tap()
         let send = app.buttons["report.send"]
-        XCTAssertTrue(send.waitForExistence(timeout: UIWait.step))
+        choose("Report stream", from: app.buttons["player.settings"], in: app) { send.exists }
         XCTAssertFalse(send.isEnabled, "a category first")
         XCTAssertTrue(app.staticTexts["report.where"].label.hasPrefix("The operator of "))
         app.buttons["report.category.Spam or scam"].tap()
