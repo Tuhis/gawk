@@ -64,16 +64,42 @@ load() {
   kind load docker-image --name "$cluster" "$1" >/dev/null 2>&1 && return 0
   local node
   for node in $(kind get nodes --name "$cluster"); do
-    docker save --platform "linux/$(go env GOARCH)" "$1" | docker exec -i "$node" ctr --namespace=k8s.io images import - >/dev/null
+    docker save --platform "linux/$(go env GOARCH)" "$1" | docker exec -i "$node" ctr --namespace=k8s.io images import - >/dev/null || return 1
   done
 }
-# murmur is pulled by the node itself, from Docker Hub.
+retry() { # what... : five tries, backing off, each failure's output shown
+  local n out
+  for n in 1 2 3 4 5; do
+    out=$("$@" 2>&1) && return 0
+    echo "kind-test: try $n of 5 failed: $*: $out" >&2
+    [[ $n == 5 ]] || sleep $((n * 10))
+  done
+  return 1
+}
+# murmur, the one image the test doesn't build, is pulled by the runner's
+# Docker and loaded, never by the kind node: the node has no registry
+# mirror and no Docker Hub credentials, and its pulls failed in CI as
+# ImagePullBackOff with no cause logged (docs/92 F21). The rendered murmur
+# gets imagePullPolicy: Never, so a missing image fails the rollout instead
+# of starting a pull. Only if the runner's copy can't be exported (a store
+# missing the image's layers, F21) does the node pull it, with retries.
+murmur_image=$(sed -n 's#^ *image: \(mumblevoip/mumble-server:[^ ]*\)$#\1#p' "$here/example/murmur.yaml")
+[[ -n "$murmur_image" ]] || { echo "::error::kind-test: no murmur image in example/murmur.yaml" >&2; exit 1; }
+retry docker pull --platform "linux/$(go env GOARCH)" "$murmur_image" || { echo "::error::kind-test: pulling $murmur_image" >&2; exit 1; }
+if ! load "$murmur_image"; then
+  echo "kind-test: $murmur_image didn't export from Docker (F21); the node pulls it" >&2
+  for node in $(kind get nodes --name "$cluster"); do
+    retry docker exec "$node" crictl pull "$murmur_image" || { echo "::error::kind-test: $node pulling $murmur_image" >&2; exit 1; }
+  done
+fi
 for i in "$image" gawk-mmproxy-probe:kind; do load "$i"; done
 kubectl --context "$ctx" create namespace "$ns" --dry-run=client -o yaml | kubectl --context "$ctx" apply -f - >/dev/null
 
-render() { # the shipped files, with the image under test and the policy's
-  # bridge namespace (CHANGEME: gawk) pointed at this test's namespace
+render() { # the shipped files, with the image under test, murmur's loaded
+  # image never pulled, and the policy's bridge namespace (CHANGEME: gawk)
+  # pointed at this test's namespace
   kubectl kustomize "$here" | sed -e "s#ghcr.io/tuhis/gawk-mmproxy:[0-9][^ ]*#$image#" \
+    -e "s#^\( *\)image: $murmur_image\$#&\n\1imagePullPolicy: Never#" \
     -e "s#kubernetes.io/metadata.name: gawk\$#kubernetes.io/metadata.name: $ns#"
 }
 
