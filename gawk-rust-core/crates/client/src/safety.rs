@@ -15,6 +15,7 @@
 
 use crate::rooms::RoomView;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -239,6 +240,18 @@ struct Saved {
 pub struct SafetyStore {
     path: Option<PathBuf>,
     saved: Mutex<Saved>,
+    /// The nicknames each room showed in the last view [`room_blocks`] saw,
+    /// by (server, room code), with that view's snapshot: what a rename is
+    /// told from. Lock order: `saved`, then this.
+    ///
+    /// [`room_blocks`]: SafetyStore::room_blocks
+    seen: Mutex<HashMap<(String, String), Seen>>,
+}
+
+/// One room's last view, for [`SafetyStore::follow_renames`].
+struct Seen {
+    snapshot_id: u64,
+    nicknames: Vec<(u16, String)>,
 }
 
 fn now_ms() -> u64 {
@@ -260,6 +273,60 @@ impl SafetyStore {
         if std::fs::write(&tmp, json).is_ok() {
             let _ = std::fs::rename(&tmp, path);
         }
+    }
+
+    /// A blocked person who renamed since the last view of the same
+    /// snapshot is the same person, so their block takes the new name. A new
+    /// snapshot may give the ID to someone else, so a rename across one (or
+    /// in a view with no snapshot ID) is not followed. Whether a block moved.
+    fn follow_renames(&self, s: &mut Saved, server: &str, room: &RoomView) -> bool {
+        let code = room.code.to_ascii_lowercase();
+        let mut pids: Vec<u16> = room
+            .people
+            .iter()
+            .map(|p| p.id)
+            .chain(room.voice.iter().map(|v| v.participant_id))
+            .filter(|&p| p != 0)
+            .collect();
+        pids.sort_unstable();
+        pids.dedup();
+        let nicknames: Vec<(u16, String)> = pids
+            .into_iter()
+            .filter_map(|p| nickname_in(room, p).map(|n| (p, n.to_owned())))
+            .collect();
+        let now = Seen {
+            snapshot_id: room.snapshot_id,
+            nicknames,
+        };
+        let prev = self
+            .seen
+            .lock()
+            .unwrap()
+            .insert((server.to_owned(), code.clone()), now);
+        let Some(prev) = prev else { return false };
+        if room.snapshot_id == 0 || prev.snapshot_id != room.snapshot_id {
+            return false;
+        }
+        let mut moved = false;
+        for (pid, was) in &prev.nicknames {
+            let Some(name) = nickname_in(room, *pid) else {
+                continue;
+            };
+            if name == was {
+                continue;
+            }
+            for b in s.blocks.iter_mut().filter(|b| {
+                b.server == server
+                    && b.kind == BlockKind::Person
+                    && b.room_code == code
+                    && b.participant_id == *pid
+                    && b.nickname == *was
+            }) {
+                b.nickname = name.to_owned();
+                moved = true;
+            }
+        }
+        moved
     }
 
     fn add(&self, mut e: BlockEntry) -> BlockEntry {
@@ -286,6 +353,7 @@ impl SafetyStore {
         Arc::new(SafetyStore {
             path: Some(path),
             saved: Mutex::new(saved),
+            seen: Mutex::default(),
         })
     }
 
@@ -295,6 +363,7 @@ impl SafetyStore {
         Arc::new(SafetyStore {
             path: None,
             saved: Mutex::default(),
+            seen: Mutex::default(),
         })
     }
 
@@ -470,10 +539,15 @@ impl SafetyStore {
             .cloned()
     }
 
-    /// D18 for one room, from its roster.
+    /// D18 for one room, from its roster. The apps ask on every view, so
+    /// this is also where a blocked person's rename is followed
+    /// ([`follow_renames`](Self::follow_renames)).
     pub fn room_blocks(&self, relay_url: String, room: RoomView) -> RoomBlocks {
-        let s = self.saved.lock().unwrap();
+        let mut s = self.saved.lock().unwrap();
         let server = server_key(relay_url);
+        if self.follow_renames(&mut s, &server, &room) {
+            self.save(&s);
+        }
         room_blocks(&s.blocks, &server, &room)
     }
 }
@@ -704,6 +778,7 @@ mod tests {
             knocks: vec![],
             takes_reports: false,
             terms_url: None,
+            snapshot_id: 0,
         }
     }
 
@@ -806,6 +881,48 @@ mod tests {
             RoomBlocks::default()
         );
         assert!(store.block_for_person(RELAY.into(), later, 7).is_none());
+    }
+
+    /// `room(7, …)` in snapshot `id`, with Mika renamed Mikko and nothing
+    /// of the broadcasts the block saw: only the name can match.
+    fn renamed(id: u64) -> RoomView {
+        let mut r = room(7, "NEW111");
+        r.snapshot_id = id;
+        r.people[0].nickname = "Mikko".into();
+        r.voice[0] = voice(41, 7, "Mikko");
+        r.cameras[0].broadcast_id = "CAM999".into();
+        r
+    }
+
+    // Review of #1114, round 1: a blocked person who renames in the same
+    // snapshot is the same person, so the block takes the new name.
+    #[test]
+    fn a_rename_in_the_same_snapshot_keeps_the_block() {
+        let store = SafetyStore::in_memory();
+        let mut before = room(7, "K7XQ2M");
+        before.snapshot_id = 5;
+        store.block_person(RELAY.into(), before.clone(), 7);
+        let _ = store.room_blocks(RELAY.into(), before);
+        let blocks = store.room_blocks(RELAY.into(), renamed(5));
+        assert_eq!(blocks.people, vec![7]);
+        assert_eq!(blocks.voice_sessions, vec![41]);
+        assert_eq!(store.blocks()[0].nickname, "Mikko");
+    }
+
+    // A new snapshot may give the ID to someone else, and a view with no
+    // snapshot ID says nothing: neither is followed.
+    #[test]
+    fn a_rename_across_snapshots_is_not_followed() {
+        for (first, then) in [(5, 6), (0, 0)] {
+            let store = SafetyStore::in_memory();
+            let mut before = room(7, "K7XQ2M");
+            before.snapshot_id = first;
+            store.block_person(RELAY.into(), before.clone(), 7);
+            let _ = store.room_blocks(RELAY.into(), before);
+            let blocks = store.room_blocks(RELAY.into(), renamed(then));
+            assert!(blocks.people.is_empty(), "{first} → {then}: {blocks:?}");
+            assert_eq!(store.blocks()[0].nickname, "Mika");
+        }
     }
 
     // D17, OD24: blocks and the rules' acceptance survive a restart, and

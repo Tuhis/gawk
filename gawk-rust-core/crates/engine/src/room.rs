@@ -260,6 +260,18 @@ pub struct RoomSummary {
     /// oldest first. Cleared by every snapshot: the relay sends a non-empty
     /// queue again right after each RoomState.
     pub knocks: Vec<RoomKnocker>,
+    /// R100: which RoomState this summary came from, unique in the process
+    /// (never 0 for one that did). Events patch a summary and keep it; a new
+    /// RoomState, even a resync, gets a new one. What tells a rename in the
+    /// same snapshot (the same person) from a new snapshot, where a
+    /// participant ID may now be someone else's (docs/103 D17).
+    pub snapshot_id: u64,
+}
+
+/// The next [`RoomSummary::snapshot_id`].
+fn next_snapshot_id() -> u64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
 
 /// One person waiting to be let in (R97 KnockQueue entry, docs/100 §5.4).
@@ -288,6 +300,7 @@ impl RoomSummary {
             participants: s.participants.len() as u32,
             people: s.participants.iter().map(person).collect(),
             caps: s.caps,
+            snapshot_id: next_snapshot_id(),
             ..RoomSummary::default()
         }
     }
@@ -4811,6 +4824,29 @@ mod tests {
         );
         relay.send_state(&snapshot(6, vec![]));
         assert!(next_summary(&mut h).await.stream_owners.is_empty());
+        h.stop.send(true).unwrap();
+        let _ = h.task.await;
+    }
+
+    /// R100 (docs/103 D17): events keep a summary's snapshot ID, and every
+    /// RoomState, a resync included, gets a new one, never 0.
+    #[tokio::test]
+    async fn every_room_state_gets_a_new_snapshot_id() {
+        let (conn, mut relay) = scripted();
+        let mut h = Harness::start(watch_cfg(false), vec![Ok(conn)]);
+        relay.next().await;
+        relay.send_state(&snapshot(4, vec![]));
+        let first = next_summary(&mut h).await.snapshot_id;
+        assert_ne!(first, 0);
+        relay.send_event(&wire::RoomEvent {
+            seq: 4,
+            kind: wire::ROOM_EVENT_STREAM_OWNERS,
+            ..wire::RoomEvent::default()
+        });
+        assert_eq!(next_summary(&mut h).await.snapshot_id, first);
+        relay.send_state(&snapshot(6, vec![]));
+        let second = next_summary(&mut h).await.snapshot_id;
+        assert!(second != 0 && second != first);
         h.stop.send(true).unwrap();
         let _ = h.task.await;
     }

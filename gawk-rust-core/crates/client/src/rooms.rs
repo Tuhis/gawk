@@ -302,6 +302,11 @@ pub struct RoomView {
     /// The operator's terms from the same identity (D21), https only.
     #[uniffi(default)]
     pub terms_url: Option<String>,
+    /// Which RoomState this view came from (the engine's
+    /// `RoomSummary::snapshot_id`; 0 when unknown). A person block follows a
+    /// rename only between two views of the same snapshot (docs/103 D17).
+    #[uniffi(default)]
+    pub snapshot_id: u64,
 }
 
 impl RoomView {
@@ -328,6 +333,7 @@ pub fn room_view(s: RoomSummary) -> RoomView {
         ask_capable: s.caps & wire::ROOM_CAP_ASK != 0,
         ask_to_join: s.ask_to_join,
         keeper: s.keeper,
+        snapshot_id: s.snapshot_id,
         knocks: s
             .knocks
             .iter()
