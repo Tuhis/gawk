@@ -213,6 +213,8 @@ describe('U6 and U7: a returning OBS user', () => {
       });
       const line = wayIn()!;
       expect(line.textContent).toBe('LIVEOBS is streaming on K7Q2XM · Open');
+      // The shared badge, which has a look; the old markup's classes were gone.
+      expect(within(line).getByTestId('live-badge').textContent).toBe('LIVE');
       expect(card().contains(line)).toBe(false);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(30_000);

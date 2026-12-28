@@ -27,8 +27,11 @@ Add to it when a new gotcha lands in `docs/`.
 
 - **`kind load docker-image` fails for a pulled multi-platform image** under
   Docker's containerd image store ("ctr: content digest … not found"), and
-  `docker save --platform` can refuse the same image. Let the kind node pull
-  it from its registry instead, and load only images you built. ([docs/92](92-mumble-real-client-addresses.md)
+  `docker save --platform` refuses an image whose local copy has lost its
+  layers (a long-lived store; a fresh pull exports fine). Import with
+  `docker save --platform … | ctr images import`. Don't make the kind node
+  pull from Docker Hub instead: it has no mirror or credentials, and the
+  pull failed intermittently in CI. ([docs/92](92-mumble-real-client-addresses.md)
   §3.1 F21)
 - **Two `vite preview` servers cannot run from one `gawk-app` checkout.**
   The second fails in `vite:command-lock` and never listens, whatever port
