@@ -463,6 +463,25 @@ describe('Block hides everything of theirs (D18)', () => {
     expect(liveStreams()).toEqual(['AAAAAA', 'CCCCCC']);
   });
 
+  // Review of #1114, round 1: the row's buttons are named from what it
+  // shows, so a screen reader doesn't read the blocked label out either.
+  it('a blocked stream’s label is in no name in the Streaming list', async () => {
+    await join({ mode: 'grid' });
+    fireEvent.contextMenu(tiles()[1]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Block stream…' }));
+    fireEvent.click(within(screen.getByTestId('block-sheet')).getByRole('button', { name: 'Block' }));
+    await flush();
+    openPeople();
+    const rows = panel().getAllByTestId('stream-row');
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row.textContent).not.toContain('Joonas');
+      for (const el of row.querySelectorAll('[aria-label], [title]')) {
+        expect(`${el.getAttribute('aria-label') ?? ''} ${el.getAttribute('title') ?? ''}`).not.toContain('Joonas');
+      }
+    }
+  });
+
   it('a face’s menu offers Report (with the bit) and Block; yours offers neither', async () => {
     const room = await join({ cameras: [[1, 2, 5]] });
     identity(room, RELAY_NOTICE_REPORTS);

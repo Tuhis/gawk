@@ -343,49 +343,54 @@ export function RoomPanel({
           <p className={styles.note}>Nobody is streaming yet.</p>
         ) : (
           <ul className={styles.list}>
-            {snapshot.attachments.map((a, i) => (
-              <li key={a.broadcastId} className={styles.row} data-testid="stream-row">
-                <span className={a.live ? styles.liveDot : styles.awayDot} aria-hidden="true" />
-                <span className={styles.rowMain}>
-                  <span className={styles.rowLabel}>
-                    {i + 1}. {safety?.streamBlocked(a.broadcastId) ? streamName(a.broadcastId) : a.label || a.broadcastId}
-                    {a.broadcastId === ownBroadcastId && <> <YouChip /></>}
+            {snapshot.attachments.map((a, i) => {
+              // What the row shows, and so what its buttons are named: a
+              // blocked stream's label is read out nowhere (R100 D18).
+              const name = safety?.streamBlocked(a.broadcastId) ? streamName(a.broadcastId) : a.label || a.broadcastId;
+              return (
+                <li key={a.broadcastId} className={styles.row} data-testid="stream-row">
+                  <span className={a.live ? styles.liveDot : styles.awayDot} aria-hidden="true" />
+                  <span className={styles.rowMain}>
+                    <span className={styles.rowLabel}>
+                      {i + 1}. {name}
+                      {a.broadcastId === ownBroadcastId && <> <YouChip /></>}
+                    </span>
+                    <span className={styles.rowSub}>
+                      {a.live ? 'live' : 'away'} · <EyeIcon /> {fmtWatching(a.viewerCount)}
+                    </span>
                   </span>
-                  <span className={styles.rowSub}>
-                    {a.live ? 'live' : 'away'} · <EyeIcon /> {fmtWatching(a.viewerCount)}
-                  </span>
-                </span>
-                <span className={styles.rowActions}>
-                  <a
-                    className={styles.openLink}
-                    href={buildViewLink(a.broadcastId)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`Open ${a.label || a.broadcastId} full-screen`}
-                    title="Open full-screen"
-                  >
-                    <OpenIcon />
-                  </a>
-                  {(creator || a.broadcastId === ownBroadcastId) && (
-                    <IconButton label={`Detach ${a.label || a.broadcastId}`} onClick={() => onDetach(a.broadcastId)}>
-                      <CloseIcon />
-                    </IconButton>
-                  )}
-                  {safety && a.broadcastId !== ownBroadcastId && (
-                    <IconButton
-                      label={`More for stream ${a.label || a.broadcastId}`}
-                      aria-haspopup="menu"
-                      onClick={(e) => {
-                        const r = e.currentTarget.getBoundingClientRect();
-                        setStreamMenu({ id: a.broadcastId, x: r.right, y: r.bottom + 4 });
-                      }}
+                  <span className={styles.rowActions}>
+                    <a
+                      className={styles.openLink}
+                      href={buildViewLink(a.broadcastId)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Open ${name} full-screen`}
+                      title="Open full-screen"
                     >
-                      <MoreIcon />
-                    </IconButton>
-                  )}
-                </span>
-              </li>
-            ))}
+                      <OpenIcon />
+                    </a>
+                    {(creator || a.broadcastId === ownBroadcastId) && (
+                      <IconButton label={`Detach ${name}`} onClick={() => onDetach(a.broadcastId)}>
+                        <CloseIcon />
+                      </IconButton>
+                    )}
+                    {safety && a.broadcastId !== ownBroadcastId && (
+                      <IconButton
+                        label={`More for stream ${name}`}
+                        aria-haspopup="menu"
+                        onClick={(e) => {
+                          const r = e.currentTarget.getBoundingClientRect();
+                          setStreamMenu({ id: a.broadcastId, x: r.right, y: r.bottom + 4 });
+                        }}
+                      >
+                        <MoreIcon />
+                      </IconButton>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
