@@ -121,19 +121,20 @@ func (s *Session) Submit(addr netip.Addr, targetKey string, rec adminapi.ReportR
 	q := s.q
 	now := q.opts.Now()
 
+	// s.mu is held to the end, so reports sent at once on one session can't
+	// all pass the checks before any is recorded. Lock order: s.mu, then
+	// q.mu; the queue never takes a session's.
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.targets[targetKey] {
-		s.mu.Unlock()
 		q.drop(DropDuplicate)
 		return false
 	}
 	s.recent = keepSince(s.recent, now.Add(-time.Minute))
 	if len(s.recent) >= q.opts.PerSessionPerMinute {
-		s.mu.Unlock()
 		q.drop(DropSessionRate)
 		return false
 	}
-	s.mu.Unlock()
 
 	q.mu.Lock()
 	if addr.IsValid() {
@@ -163,10 +164,8 @@ func (s *Session) Submit(addr netip.Addr, targetKey string, rec adminapi.ReportR
 	q.pruneIPsLocked(now)
 	q.mu.Unlock()
 
-	s.mu.Lock()
 	s.recent = append(s.recent, now)
 	s.targets[targetKey] = true
-	s.mu.Unlock()
 
 	for range expired {
 		q.drop(DropExpired)

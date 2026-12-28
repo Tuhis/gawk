@@ -99,6 +99,31 @@ func TestOnePerTargetPerSession(t *testing.T) {
 	}
 }
 
+// Reports sent at once on one session (each standalone report stream runs
+// in its own goroutine) are still one per target: the check and the
+// record are one step (review of #1114, round 1).
+func TestOnePerTargetHoldsUnderConcurrentSubmits(t *testing.T) {
+	for range 50 {
+		q, _, _ := newQueue(t, Options{PerSessionPerMinute: 100})
+		s := q.NewSession()
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				s.Submit(netip.Addr{}, "person:3", rec(""))
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if got, _ := q.After("", 0, 100); len(got) != 1 {
+			t.Fatalf("one target queued %d times", len(got))
+		}
+	}
+}
+
 func TestSessionRateLimit(t *testing.T) {
 	q, c, m := newQueue(t, Options{PerSessionPerMinute: 2, PerIPPerHour: 100})
 	s := q.NewSession()
