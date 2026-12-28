@@ -288,7 +288,14 @@ func TestLiveViewForgetsWhatEnded(t *testing.T) {
 		t.Fatalf("a broadcaster who is only away changed the live view: %d entries, want 4", n)
 	}
 
-	c.forgetEnded(liveEvent(events.TypeBroadcastEnded, "k7m2q9", now, nil))
+	// A reconnecting broadcaster replaces its own session: the relay says the
+	// old one ended, and the broadcast and its viewers carry on.
+	c.forgetEnded(liveEvent(events.TypeBroadcastEnded, "k7m2q9", now, map[string]any{"reason": events.BroadcastEndedReplaced}))
+	if n := len(c.Live()); n != 4 {
+		t.Fatalf("a publisher takeover changed the live view: %d entries, want 4", n)
+	}
+
+	c.forgetEnded(liveEvent(events.TypeBroadcastEnded, "k7m2q9", now, map[string]any{"reason": events.BroadcastEndedGC}))
 	c.forgetEnded(liveEvent(events.TypeRoomClosed, "pf4tzn", now, nil))
 	live := c.Live()
 	if len(live) != 2 {

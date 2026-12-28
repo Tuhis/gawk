@@ -650,7 +650,11 @@ func (c *Consumer) forgetEnded(ev Event) {
 	defer c.mu.Unlock()
 	switch ev.Type {
 	case events.TypeBroadcastEnded:
-		delete(c.live, liveKey(events.TypeBroadcastViewers, ev.Subject))
+		// "replaced" is a publisher takeover: the broadcast lives on, and the
+		// relay does not soon repeat a viewer count that did not change.
+		if ev.Data["reason"] != events.BroadcastEndedReplaced {
+			delete(c.live, liveKey(events.TypeBroadcastViewers, ev.Subject))
+		}
 	case events.TypeRoomClosed:
 		delete(c.live, liveKey(events.TypeRoomAttachmentUpdated, ev.Subject))
 	case events.TypeRoomDetached:
