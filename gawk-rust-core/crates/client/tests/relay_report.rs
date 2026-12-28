@@ -171,11 +171,14 @@ async fn room_and_standalone_reports_are_acked_by_the_real_relay() {
     .await;
     assert!(identity.takes_reports);
     assert_eq!(identity.terms_url.as_deref(), Some(TERMS));
+    // From a plain thread, as the apps call it (Task.detached,
+    // Dispatchers.IO): no tokio runtime there, unlike spawn_blocking's.
     let v = viewer.clone();
-    let standalone =
-        tokio::task::spawn_blocking(move || v.report(ReportCategory::Spam, "a scam link".into()))
-            .await
-            .unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(v.report(ReportCategory::Spam, "a scam link".into()));
+    });
+    let standalone = rx.await.expect("report panicked");
     assert_eq!(standalone, Ok(()), "TypeReportAck");
 
     viewer.stop();

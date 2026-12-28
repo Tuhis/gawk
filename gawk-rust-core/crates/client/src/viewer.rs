@@ -654,11 +654,12 @@ impl Viewer {
             return Err(ReportError::NoAnswer);
         };
         // The session bounds the exchange itself; this bounds a report that
-        // waits in the queue while the viewer redials.
-        match rt.block_on(tokio::time::timeout(
-            crate::reports::REPORT_ACK_TIMEOUT,
-            answer,
-        )) {
+        // waits in the queue while the viewer redials. The timeout is built
+        // inside `block_on`: it needs a current runtime, and the app's
+        // calling thread has none.
+        match rt.block_on(async {
+            tokio::time::timeout(crate::reports::REPORT_ACK_TIMEOUT, answer).await
+        }) {
             Ok(Ok(Ok(()))) => Ok(()),
             _ => Err(ReportError::NoAnswer),
         }
