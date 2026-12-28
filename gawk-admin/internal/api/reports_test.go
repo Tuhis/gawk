@@ -564,6 +564,30 @@ func TestRemoveRefusesWhenSomeoneElseHoldsTheID(t *testing.T) {
 	}
 }
 
+// The store keeps a reported nickname without NULs or edge whitespace, and
+// the relay keeps it as given: a nickname with either is still the same
+// person, so Remove goes ahead (review of #1114, round 1).
+func TestRemoveMatchesANicknameTheStoreCleaned(t *testing.T) {
+	for _, nick := range []string{"Mal\x00ory", "Mallory "} {
+		t.Run(fmt.Sprintf("%q", nick), func(t *testing.T) {
+			clock := &testClock{t: time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)}
+			relay := &fakeRelay{boot: "boot-a", epoch: 3, present: true, addr: participantIP, nickname: nick}
+			h := newReportHarness(t, relay, reportHashKey, clock)
+			rec := personReport(1, clock.Now(), reporterAddr, reporterNick)
+			rec.TargetNickname = nick
+			relay.push(rec)
+			h.api.ReportsTick(t.Context())
+			var page wireReportsPage
+			h.decode("GET", "/api/v1/reports", nil, 200, &page)
+			var got wireReport
+			h.decode("POST", fmt.Sprintf("/api/v1/reports/%d/remove", page.Reports[0].ID), map[string]any{}, 200, &got)
+			if !slices.ContainsFunc(relay.log(), func(c string) bool { return strings.HasPrefix(c, "remove ") }) {
+				t.Fatalf("not removed: %v", relay.log())
+			}
+		})
+	}
+}
+
 // §5.5: dismiss takes a closed reason; acknowledge only an open incident.
 func TestReportDismissAndAcknowledge(t *testing.T) {
 	clock := &testClock{t: time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)}

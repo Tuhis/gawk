@@ -534,7 +534,7 @@ func (a *API) confirmPerson(w http.ResponseWriter, r *http.Request, inc store.Re
 		a.relayActionError(w, r, "read the person's address", err)
 		return relayscan.RoomParticipantAddress{}, false
 	}
-	if inc.TargetNickname != "" && participant.Nickname != inc.TargetNickname {
+	if inc.TargetNickname != "" && store.ReportedNickname(participant.Nickname) != inc.TargetNickname {
 		writeError(w, http.StatusConflict, CodeReportTargetGone,
 			"someone else now has this person's place in the room, or they changed their nickname; act from the room's current roster instead")
 		return relayscan.RoomParticipantAddress{}, false
