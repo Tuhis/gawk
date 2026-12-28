@@ -223,7 +223,9 @@ interface BlockStore {
   reload: () => void;
 }
 
-export const useBlockStore = create<BlockStore>((set, get) => ({
+// Every write starts from what is stored, not this tab's copy: another tab
+// may have blocked or unblocked since (review of #1114).
+export const useBlockStore = create<BlockStore>((set) => ({
   entries: loadBlocks(),
   block: (input) => {
     const entry: BlockEntry = {
@@ -234,25 +236,33 @@ export const useBlockStore = create<BlockStore>((set, get) => ({
       at: Date.now(),
     };
     if (entry.room === undefined) delete entry.room;
-    const entries = [...get().entries, entry];
+    const entries = [...loadBlocks(), entry];
     saveBlocks(entries);
     set({ entries });
     return entry;
   },
   unblock: (id) => {
-    const entries = get().entries.filter((e) => e.id !== id);
+    const entries = loadBlocks().filter((e) => e.id !== id);
     saveBlocks(entries);
     set({ entries });
   },
   rename: (id, nickname) => {
-    const entries = get().entries.map((e) => (e.id === id ? { ...e, nickname } : e));
+    const entries = loadBlocks().map((e) => (e.id === id ? { ...e, nickname } : e));
     saveBlocks(entries);
     set({ entries });
   },
   unblockStream: (server, broadcastId) => {
-    const entries = get().entries.filter((e) => !(e.server === server && e.broadcastIds.includes(broadcastId)));
+    const entries = loadBlocks().filter((e) => !(e.server === server && e.broadcastIds.includes(broadcastId)));
     saveBlocks(entries);
     set({ entries });
   },
   reload: () => set({ entries: loadBlocks() }),
 }));
+
+// Another tab's change shows here at once (storage events fire only in the
+// other tabs; null is a clear()).
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === BLOCKED_KEY || e.key === null) useBlockStore.getState().reload();
+  });
+}

@@ -83,6 +83,35 @@ describe('block list', () => {
   });
 });
 
+// Review of #1114, round 2: another tab's change (a block, an Unblock)
+// survives this tab's next write, and shows here without a reload.
+describe('more than one tab', () => {
+  const other = (entries: unknown[]) => localStorage.setItem(BLOCKED_KEY, JSON.stringify(entries));
+
+  it('a write here keeps a block another tab made meanwhile', () => {
+    const mine = useBlockStore.getState().block({ server: SERVER, kind: 'person', broadcastIds: [], room: 'r', participantId: 2, nickname: 'Otso' });
+    const theirs = { server: SERVER, kind: 'stream', broadcastIds: ['ZZZ999'], nickname: '', id: 'other-tab', at: 1 };
+    other([...loadBlocks(), theirs]);
+    useBlockStore.getState().rename(mine.id, 'Otto');
+    expect(loadBlocks().map((e) => e.id).sort()).toEqual([mine.id, 'other-tab'].sort());
+    expect(loadBlocks().find((e) => e.id === mine.id)?.nickname).toBe('Otto');
+  });
+
+  it('an Unblock in another tab does not come back with a write here', () => {
+    const a = useBlockStore.getState().block({ server: SERVER, kind: 'stream', broadcastIds: ['AAAAAA'], nickname: '' });
+    const b = useBlockStore.getState().block({ server: SERVER, kind: 'stream', broadcastIds: ['BBBBBB'], nickname: '' });
+    other(loadBlocks().filter((e) => e.id !== a.id));
+    useBlockStore.getState().rename(b.id, 'x');
+    expect(loadBlocks().map((e) => e.id)).toEqual([b.id]);
+  });
+
+  it('another tab’s change shows here on its storage event', () => {
+    other([{ server: SERVER, kind: 'stream', broadcastIds: ['ZZZ999'], nickname: '', id: 'other-tab', at: 1 }]);
+    window.dispatchEvent(new StorageEvent('storage', { key: BLOCKED_KEY }));
+    expect(useBlockStore.getState().entries.map((e) => e.id)).toEqual(['other-tab']);
+  });
+});
+
 describe('matching (D18)', () => {
   it('matches only the server, room and IDs that were seen (OD15)', () => {
     const s = useBlockStore.getState();
