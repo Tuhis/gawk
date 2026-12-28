@@ -17,7 +17,7 @@ final class SafetyTests: XCTestCase {
 
     /// Mika (7) streams K7XQ2M with camera CAM777 and is in voice; Sam (8)
     /// is you.
-    private func room(takesReports: Bool = false) -> RoomView {
+    private func room(takesReports: Bool = false, snapshotId: UInt64 = 0) -> RoomView {
         RoomView(
             code: "QX7P2K", displayName: "", participants: 2,
             tiles: [
@@ -35,7 +35,42 @@ final class SafetyTests: XCTestCase {
                 StreamOwner(broadcastId: "K7XQ2M", participantId: 7),
                 StreamOwner(broadcastId: "S8S8S8", participantId: 8),
             ],
-            takesReports: takesReports)
+            takesReports: takesReports, snapshotId: snapshotId)
+    }
+
+    /// `room()` in snapshot `id` with Mika renamed Mikko.
+    private func renamed(_ id: UInt64) -> RoomView {
+        var r = room(snapshotId: id)
+        r.people[0].nickname = "Mikko"
+        r.voice[0] = voice(41, 7, "Mikko")
+        return r
+    }
+
+    /// Review of #1114, round 2: the core follows a blocked person's rename
+    /// while the room is shown, and Settings › Blocked shows the new name.
+    func testBlockedListShowsAFollowedRename() {
+        let safety = Safety(store: SafetyStore.inMemory())
+        safety.blockPerson(relay: relay, room: room(snapshotId: 5), participantId: 7)
+        _ = safety.roomBlocks(relay: relay, room: room(snapshotId: 5))
+        _ = safety.roomBlocks(relay: relay, room: renamed(5))
+        XCTAssertEqual(safety.blocks.map(\.nickname), ["Mikko"])
+    }
+
+    /// Review of #1114, round 2: Block confirmed after the room started
+    /// again (a new snapshot) blocks the person the sheet named, from the
+    /// view it opened with, not whoever has their ID now; in the same
+    /// snapshot it takes the current view, so a rename is followed.
+    func testBlockConfirmedAfterANewSnapshotBlocksWhoTheSheetNamed() {
+        for (now, want) in [(renamed(6), "Mika"), (renamed(5), "Mikko")] {
+            let safety = Safety(store: SafetyStore.inMemory())
+            let model = RoomPlayerModel(code: "QX7P2K", relayUrl: relay, insecure: true, nickname: "Sam")
+            defer { model.stop() }
+            model.apply(room(snapshotId: 5))
+            let request = model.blockRequest(participant: 7, name: "Mika", safety: safety)
+            model.apply(now)
+            request.confirm()
+            XCTAssertEqual(safety.blocks.map(\.nickname), [want], "\(now.snapshotId)")
+        }
     }
 
     /// D20: the gate runs the action at once once agreed; before that it

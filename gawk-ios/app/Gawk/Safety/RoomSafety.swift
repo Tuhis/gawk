@@ -49,10 +49,17 @@ extension RoomPlayerModel {
 
     func blockRequest(participant id: UInt16, name: String, safety: Safety) -> BlockRequest {
         let server = server
+        let opened = rawRoom
         return BlockRequest(relay: server, nickname: name) { [weak self] in
             // The roster as the relay sent it, so the block takes their
-            // stream and camera IDs too.
-            guard let raw = self?.rawRoom else { return }
+            // stream and camera IDs too: the current one while it is the
+            // same snapshot as when the sheet opened (a rename since is
+            // still them), else the one the sheet opened with. After a new
+            // snapshot (a reconnect, the room on another pod) the ID may be
+            // someone else's (review of #1114).
+            let now = self?.rawRoom
+            let same = now != nil && opened != nil && now?.snapshotId == opened?.snapshotId && opened?.snapshotId != 0
+            guard let raw = same ? now : (opened ?? now) else { return }
             safety.blockPerson(relay: server, room: raw, participantId: id)
         }
     }

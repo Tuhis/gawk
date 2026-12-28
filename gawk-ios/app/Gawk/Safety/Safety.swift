@@ -84,7 +84,12 @@ final class Safety {
     /// redrawn when a block changes.
     func roomBlocks(relay: String, room: RoomView) -> RoomBlocks {
         _ = blocks
-        return store.roomBlocks(relayUrl: relay, room: room)
+        let out = store.roomBlocks(relayUrl: relay, room: room)
+        // The core may have moved a block to a renamed person's new name
+        // (docs/103 D17): Settings › Blocked shows it.
+        let now = store.blocks()
+        if now != blocks { blocks = now }
+        return out
     }
 
     func isStreamBlocked(relay: String, broadcastId: String) -> Bool {
