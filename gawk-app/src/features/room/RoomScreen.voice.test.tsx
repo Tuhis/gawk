@@ -290,7 +290,10 @@ describe('room voice UI', () => {
     const bobRow = () => within(panel).getAllByTestId('voice-row').find((r) => r.textContent?.includes('bob'))!;
     const textBefore = bobRow().textContent;
     act(() => vs.cb.onFrame({ end: false, target: 0, speaker: 3, seq: 1 }, new Uint8Array([1])));
-    await waitFor(() => expect(bobRow().querySelector('[data-on="true"]')).toBeTruthy());
+    // Read at once, with no await: a frame marks its speaker synchronously and
+    // holds them for SPEAKING_HOLD_MS of real time, which a busy machine can
+    // spend between two awaited checks.
+    expect(bobRow().querySelector('[data-on="true"]')).toBeTruthy();
     // Speaking colours the row; it never adds a word that shifts the row's
     // icons about.
     const row = bobRow();
@@ -310,7 +313,8 @@ describe('room voice UI', () => {
     const textBefore = summary().textContent;
     const orderBefore = avatars();
     act(() => vs.cb.onFrame({ end: false, target: 0, speaker: 3, seq: 1 }, new Uint8Array([1])));
-    await waitFor(() => expect(summary().querySelector('[data-on="true"]')).toBeTruthy());
+    // At once, inside SPEAKING_HOLD_MS (see the listen-only test).
+    expect(summary().querySelector('[data-on="true"]')).toBeTruthy();
     expect(summary().getAttribute('data-speaking')).toBe('true');
     expect(summary().textContent).toBe(textBefore);
     expect(avatars()).toEqual(orderBefore);
