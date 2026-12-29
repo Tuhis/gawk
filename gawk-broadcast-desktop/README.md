@@ -291,7 +291,7 @@ Blank settings mean "the default", resolved at use, never at save
 | Update check | On: one GET of the release manifest from GitHub at launch, at most every 15 minutes, or on **Check now** (launch check off in Settings → App, or `GAWK_NO_UPDATE_CHECK=1`) |
 | Update download | Windows and the Linux tarball: once a check finds a newer release and you are not live, its asset, `SHA256SUMS` and `SHA256SUMS.minisig` from GitHub, verified against the compiled-in release key before **Install and relaunch** appears (docs/48) |
 | Origin | `gawk-broadcast://windows` — the relay's `-allowed-origins` must include it |
-| Rung | 1080p60, 500 ms GOP, 12 Mbps peak VBR — the resolution is a bounding box: the stream keeps the source's aspect ratio inside it |
+| Rung | 1080p60, 500 ms GOP (counted in frames, so longer on a screen that hardly changes, up to 2 s), 12 Mbps peak VBR — the resolution is a bounding box: the stream keeps the source's aspect ratio inside it |
 
 ## Rooms
 

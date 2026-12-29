@@ -733,6 +733,18 @@ Add to it when a new gotcha lands in `docs/`.
   `0x1E` VideoUndeliverable datagram and the viewer reconnects. Don't build a
   client heuristic for the no-audio case.
   ([docs/24](24-viewer-network-resilience.md#undeliverable-video-notice-finding-19-2026-11-06))
+- **An old keyframe is not a wedged stream path.** The native encoders count
+  their GOP in frames and capture is damage-driven, so after a static spell
+  the first frames were deltas, with the last keyframe as old as the spell.
+  The viewers' keyframe watchdog read "frames arriving, no keyframe for 8 s"
+  and reconnected a healthy session each time a still desktop moved, and
+  again and again on one that changed less than four times a second (over
+  400 recorded reconnects, 2026-12). The watchdog now times only an unbroken
+  run of frames and needs 120 deltas since the last keyframe
+  (`KEYFRAME_STALL_MIN_DELTAS`, two of the longest GOPs), and the encoders
+  allow at most 2 s of capture time between keyframes
+  (`gawk-rust-core/crates/encode/src/idr_deadline.rs`). Judge starvation by
+  what arrived, never by a timestamp's age alone.
 - **A frameID comparison means nothing across a broadcaster restart, and a
   wedged viewer can't see the restart.** A new publisher session renumbers
   from 0 while the relay keeps its subscribers, so a viewer wedged across it

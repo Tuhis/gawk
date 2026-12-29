@@ -14,6 +14,7 @@
 pub mod cascade;
 pub mod gst_policy;
 pub mod h264;
+pub mod idr_deadline;
 pub mod mediacodec_policy;
 pub mod vt_policy;
 

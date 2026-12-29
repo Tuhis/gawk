@@ -387,7 +387,7 @@ re-derived for MF):
 | Invariant | Mechanism | Verified in trial by |
 |---|---|---|
 | No B-frames (decode order == presentation order) | `CODECAPI_AVEncMPVDefaultBPictureCount = 0` | output sample times strictly monotonic |
-| Closed 500 ms GOP | `CODECAPI_AVEncMPVGOPSize = fps/2` (frames — wall-clock GOP stretches under damage-driven capture; **measured and displayed** like Linux, EMA α = 0.3, never assumed) | IDR spacing in trial bitstream |
+| Closed 500 ms GOP | `CODECAPI_AVEncMPVGOPSize = fps/2` (frames — wall-clock GOP stretches under damage-driven capture; **measured and displayed** like Linux, EMA α = 0.3, never assumed; amended 2026-12-30: at most 2 s of capture time, then an IDR is forced, `idr_deadline.rs`) | IDR spacing in trial bitstream |
 | SPS/PPS in-band before **every** IDR | vendor MFTs differ (V-6); if absent, prepend the cached headers from `MF_MT_MPEG_SEQUENCE_HEADER` — load-bearing because extradata is empty (D10) | NAL scan of trial bitstream |
 | ≤ 1 frame encoder-internal latency | `CODECAPI_AVLowLatencyMode = TRUE` + `MF_LOW_LATENCY` | input-count minus output-count at drain |
 | Rate control: peak-constrained VBR, peak = user-facing bitrate, mean = 75 % | `eAVEncCommonRateControlMode_PeakConstrainedVBR`, `CommonMaxBitRate` = peak, `CommonMeanBitRate` = 75 % (Linux deviation 9 semantics, exactly) | properties accepted; bitrate sanity over trial |

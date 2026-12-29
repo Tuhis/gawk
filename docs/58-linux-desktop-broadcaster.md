@@ -335,7 +335,8 @@ ever drops frames:
   (docs/38 D5) and the capture-rebuild restart.
 - **Keyframe cadence.** GOP = `fps/2` frames at the encoder input.
   Wall-clock GOP is measured and displayed (EMA α = 0.3), like the other
-  two apps.
+  two apps. Amended 2026-12-30: at most 2 s of capture time pass between
+  IDRs, on every candidate (`idr_deadline.rs`).
 - **Rung**: the shared defaults, **1920×1080, 60 fps, 12 Mbps peak,
   500 ms GOP**, with the shared advanced overrides.
   - Linux's old unset default of 16 Mbps drops to 12 (the docs/38 F-12
