@@ -38,6 +38,7 @@ import { DiagnosticsBuffer } from '../../lib/diagnostics';
 import type { FeatureGate, PresentationSurfaceStats } from '../../lib/featureGates';
 import { MsePresenter } from './msePresentation';
 import { useAutoHide } from '../../lib/useAutoHide';
+import { useSlowConnectHint } from '../../lib/slowConnectHint';
 import { useFlash } from '../../lib/useFlash';
 import { useCompact } from '../../lib/useMediaMatch';
 import { useTouch } from '../../lib/touch';
@@ -727,6 +728,7 @@ function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
   const full = status === 'reconnecting' && isFullErrorKind(errorKind);
   const errorCopy =
     status === 'error' || full ? errorCardCopy(errorKind ?? 'unreachable', broadcastId, codec) : null;
+  const slowHint = useSlowConnectHint(status === 'connecting', status === 'error');
   const endCopy = status === 'ended' ? endCardCopy(endReason) : null;
 
   // Keep the display awake while a stream is on screen. The viewer paints a
@@ -916,6 +918,11 @@ function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
               <>
                 <div className={styles.spinner} aria-hidden="true" />
                 <p className={styles.cardText}>Connecting to {broadcastId}…</p>
+                {slowHint && (
+                  <p className={styles.cardText} role="status">
+                    {slowHint}
+                  </p>
+                )}
               </>
             )}
             {status === 'ended' && endCopy && (
@@ -929,6 +936,7 @@ function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
               <>
                 <h2 className={styles.cardTitle}>{errorCopy.title}</h2>
                 <p className={styles.cardText}>{errorCopy.body}</p>
+                {slowHint && <p className={styles.cardText}>{slowHint}</p>}
                 <div className={styles.cardActions}>
                   {/* Retry is pointless for an unplayable codec — reloading in
                       the same browser fails identically — and for a full

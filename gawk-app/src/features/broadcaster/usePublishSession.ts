@@ -17,6 +17,7 @@ import type { TelemetryHelloMessage } from '../../transport/wire';
 import type { LocalRelayEvent } from '../../transport/local-relay';
 import { useWakeLock } from '../../lib/useWakeLock';
 import { useFlash } from '../../lib/useFlash';
+import { useSlowConnectHint } from '../../lib/slowConnectHint';
 import { log } from '../../lib/logger';
 import { BACKGROUND_STOP_NOTE, BackgroundWatchdog } from './backgroundWatchdog';
 import { leaveUnreachableLocalRelay, noteLocalRelay, willFollowOffers } from '../pop/switch';
@@ -78,6 +79,10 @@ export function usePublishSession({
   // that never got going. Changes the card's title; see onError.
   const [errorWhileLive, setErrorWhileLive] = useState(false);
   const liveRef = useRef(false);
+  // The relay has answered this start. 'connecting' outlasts the connect: it
+  // also covers the time spent in the screen picker.
+  const [relayAnswered, setRelayAnswered] = useState(false);
+  const slowHint = useSlowConnectHint(status === 'connecting' && !relayAnswered, status === 'error');
   const [broadcastId, setBroadcastId] = useState<string | null>(null);
   const [reclaimFailedNote, setReclaimFailedNote] = useState<string | null>(null);
   // The hidden-tab watchdog (backgroundWatchdog.ts): the page ends its own
@@ -140,6 +145,7 @@ export function usePublishSession({
     };
     setError(null);
     setErrorWhileLive(false);
+    setRelayAnswered(false);
     liveRef.current = false;
     setStats(null);
     setEncoderInfo(null);
@@ -178,6 +184,7 @@ export function usePublishSession({
       },
       onBroadcastId: (id: string) => {
         broadcastServerRef.current = serverUrl;
+        setRelayAnswered(true);
         setBroadcastId(id);
         setReclaimFailedNote(
           afterFailedReclaim ? 'Reclaim failed (expired/taken); started a new stream.' : null,
@@ -416,6 +423,7 @@ export function usePublishSession({
     encoderInfo,
     error,
     errorWhileLive,
+    slowHint,
     broadcastId,
     reclaimFailedNote,
     backgroundStopNote,

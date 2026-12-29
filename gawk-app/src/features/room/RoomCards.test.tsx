@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { RoomCards, type RoomCardsProps } from './RoomCards';
+import { SLOW_CONNECT_MS } from '../../lib/slowConnectHint';
 import { REMOVED_TITLE } from './lobby/lobbyCopy';
 import {
   ATTACH_GATED_CARD,
@@ -105,5 +106,28 @@ describe('centre cards under a phone sheet', () => {
     expect(centres).toHaveLength(1);
     expect(centres[0]).toBe(centreOf(title));
     expect(centres[0].getAttribute('data-idle')).toBeNull();
+  });
+});
+
+const IPHONE_SAFARI =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3.1 Mobile/15E148 Safari/604.1';
+
+describe('a room nobody answers', () => {
+  it('points Safari at iCloud Private Relay while joining and on the error after it', () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_SAFARI);
+    vi.useFakeTimers();
+    try {
+      const { rerender } = render(<RoomCards {...base({ status: 'connecting', joined: false, everJoined: false })} />);
+      expect(screen.queryByText(/Private Relay/)).toBeNull();
+      act(() => vi.advanceTimersByTime(SLOW_CONNECT_MS));
+      expect(screen.getByText(/Private Relay/)).toBeTruthy();
+      rerender(<RoomCards {...base({ status: 'error', joined: false, everJoined: false, errorKind: 'lost' })} />);
+      expect(screen.getByText(/Private Relay/)).toBeTruthy();
+      rerender(<RoomCards {...base({})} />);
+      expect(screen.queryByText(/Private Relay/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
   });
 });
