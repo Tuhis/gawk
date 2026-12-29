@@ -1850,6 +1850,11 @@ entries still describe code `gawk-pubsim` runs (now
   buffer. To stop a source after N frames, make the probe blocking
   (`BLOCK | BUFFER`) and return `Ok` to hold it and `Pass` to let a buffer
   through. ([docs/58](58-linux-desktop-broadcaster.md) §11 F-4)
+- **`pipewiresrc` blocks its state change for up to 30 s, uninterruptibly,
+  when the session manager never links the stream.** A deadline checked
+  after `set_state` returns can't bound it; run it on a thread you can leave
+  behind, as the audio trial does. `Capture::start` still makes the call
+  directly. ([docs/58](58-linux-desktop-broadcaster.md) D7)
 - **Pin the pipeline's clock.** `pipewiresrc` provides a clock of its own,
   and a pipeline picks the most upstream provider. `use_clock` with the
   system clock in its monotonic mode is what makes GStreamer's time the
