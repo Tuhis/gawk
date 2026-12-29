@@ -123,7 +123,7 @@ func run() error {
 			"or magenta (R40 screening: 45 s solid magenta then 45 s solid grey at 30 fps, looped; 1350 frames per phase at other rates)")
 	file := flag.String("file", "",
 		"publish this H.264 MPEG-TS clip instead of a committed one, looped at its own frame rate; "+
-			"video only (README.md has the ffmpeg recipe)")
+			"its Opus audio is published too (README.md has the ffmpeg recipe)")
 	// R42 rooms.
 	roomNew := flag.Bool("room-new", false, "mint a room from this broadcast and print `ROOM <CODE> <creatorTokenHex>` on stdout")
 	room := flag.String("room", "", "attach this broadcast to an existing room (code or slug)")
@@ -141,8 +141,7 @@ func run() error {
 	set := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if *file != "" {
-		// The clip decides the rate, and the audio fixture has nothing to do
-		// with its picture: refuse what would otherwise be ignored.
+		// The clip brings its own picture, rate and sound: refuse what would otherwise be ignored.
 		for _, name := range []string{"fixture", "fps", "audio"} {
 			if set[name] {
 				return fmt.Errorf("-file cannot be combined with -%s", name)
@@ -160,22 +159,32 @@ func run() error {
 		*secret = os.Getenv("GAWK_SECRET")
 	}
 
-	var aus []publisher.AccessUnit
-	var err error
+	var (
+		aus     []publisher.AccessUnit
+		packets [][]byte
+		clip    *pubsim.Clip
+		err     error
+	)
 	if *file != "" {
-		aus, *fps, err = clipAUs(*file)
+		if clip, err = loadClip(*file); err != nil {
+			return err
+		}
+		clip.AUs = padAUs(clip.AUs, *padKeyframe, *padDelta)
+		aus, *fps = clip.AUs, clip.Fps
 	} else {
-		aus, err = fixtureAUs(*fixtureName)
+		if aus, err = fixtureAUs(*fixtureName); err != nil {
+			return err
+		}
+		aus = padAUs(aus, *padKeyframe, *padDelta)
 	}
-	if err != nil {
-		return err
-	}
-	aus = padAUs(aus, *padKeyframe, *padDelta)
-	var packets [][]byte
 	if *audio {
 		if packets, err = fixture.SplitAudio(fixture.Audio); err != nil {
 			return err
 		}
+	}
+	factory := pubsim.Factory(aus, *fps, packets)
+	if clip != nil {
+		factory = pubsim.ClipFactory(clip)
 	}
 
 	level := slog.LevelWarn
@@ -256,7 +265,7 @@ func run() error {
 		},
 		publisher.Options{
 			Log:          log,
-			MediaFactory: pubsim.Factory(aus, *fps, packets),
+			MediaFactory: factory,
 		},
 	)
 
@@ -265,6 +274,9 @@ func run() error {
 	}
 	defer sess.Stop()
 	fmt.Fprintf(os.Stderr, "publishing the %d-frame clip at %d fps to %s\n", len(aus), *fps, *url)
+	if clip != nil {
+		fmt.Fprintf(os.Stderr, "…with %d Opus packets of the clip's own audio\n", len(clip.Packets))
+	}
 	if *audio {
 		fmt.Fprintf(os.Stderr, "…with %d Opus packets on the audio lane (%d ms, looping)\n",
 			len(packets), len(packets)*publisher.AudioFrameMs)
@@ -285,17 +297,17 @@ func run() error {
 	}
 }
 
-// clipAUs reads and checks a -file clip, returning its access units and rate.
-func clipAUs(path string) ([]publisher.AccessUnit, int, error) {
+// loadClip reads and checks a -file clip.
+func loadClip(path string) (*pubsim.Clip, error) {
 	ts, err := os.ReadFile(path)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	aus, fps, err := pubsim.LoadClip(ts)
+	clip, err := pubsim.LoadClip(ts)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return aus, fps, nil
+	return clip, nil
 }
 
 // fixtureAUs demuxes the named committed clip into the access units the
