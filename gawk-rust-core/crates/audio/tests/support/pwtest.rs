@@ -384,6 +384,10 @@ impl Daemon {
                     &format!("audio/x-raw,channels={channels}"),
                     "!",
                     "pipewiresink",
+                    // On PipeWire 1.6 (Ubuntu 26.04) a live source into a
+                    // synced pipewiresink never plays: the stream stays
+                    // suspended and every monitor reads silence.
+                    "sync=false",
                 ],
             )
             .stdout(Stdio::null())

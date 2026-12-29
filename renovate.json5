@@ -61,6 +61,12 @@
 
   packageRules: [
     {
+      description: "Keep the Linux desktop build on Ubuntu 24.04: its glibc is the released app's floor (docs/58 OD14), and a 26.04 build would leave Ubuntu 24.04 and Debian 13 behind. PR #683 moved the image to 26.04 and nothing failed, because our own runners use the Dockerfile's other stage. The tests cover 26.04 in broadcast-desktop.yml's `test-ubuntu-26`. Drop this rule when the floor moves.",
+      matchFileNames: [".github/actions/linux-container-setup/Dockerfile"],
+      matchPackageNames: ["ubuntu"],
+      allowedVersions: "/^24\\.04$/",
+    },
+    {
       description: "Bump the Kubernetes libraries together — api/apimachinery/client-go must move in lockstep, and splitting them (as PRs #62/#63/#65 were) invites incompatible partial upgrades.",
       matchManagers: ["gomod"],
       matchPackageNames: ["k8s.io/**", "sigs.k8s.io/**"],
