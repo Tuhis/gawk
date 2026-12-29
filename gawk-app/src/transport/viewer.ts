@@ -107,6 +107,14 @@ const KEYFRAME_STALL_MS = 8000;
 // The same guard blinds it to total silence — see SESSION_STALL_MS.
 const FRAMES_FLOWING_WINDOW_MS = 1000;
 
+// ...and only once this many deltas arrived since the last keyframe. Capture
+// is damage-driven and the native broadcasters count their GOP in frames, so a
+// keyframe's age alone proves nothing: after a static spell the first frames
+// are deltas and the last keyframe is as old as the spell, and a screen that
+// changes twice a second takes 15 s over a 30-frame GOP. Twice the longest GOP
+// a gawk broadcaster sends (60 frames, at 120 fps).
+const KEYFRAME_STALL_MIN_DELTAS = 120;
+
 // Dead-session watchdog. The keyframe watchdog above cannot fire when
 // *nothing* is arriving, which is the worst failure: WebKit can leave a
 // session the relay already dropped without any signal at all — `wt.closed`
@@ -617,6 +625,11 @@ export class ViewerPipeline {
   private lastRenderedTotal = 0;
   private lastFrameReceivedAt: number | null = null;
   private lastKeyframeReceivedAt: number | null = null;
+  // Keyframe watchdog state: the deltas since the last keyframe, and when the
+  // current unbroken run of them began (a pause longer than
+  // FRAMES_FLOWING_WINDOW_MS starts a new run).
+  private deltasSinceKeyframe = 0;
+  private deltasFlowingSince = 0;
   // Last inbound byte of ANY kind from the relay — media, audio, decoder
   // config, the count keepalive, a carrier record. Null until the first
   // one arrives, so a viewer that joins an away broadcast and waits for its
@@ -813,13 +826,16 @@ export class ViewerPipeline {
       // datagram here too keeps the viewer robust to any keyframe source.
       onFrame: (frame) => {
         if (!this.reorder) return;
-        this.lastFrameReceivedAt = performance.now();
+        const now = performance.now();
+        if (!frame.keyframe) this.noteDelta(now);
+        this.lastFrameReceivedAt = now;
         this.noteMediaArrived();
         if (this.deep) {
           this.dvrMeter.observeFrame(frame.frameId, frame.timestampUs, frame.data.byteLength, frame.keyframe);
         }
         if (frame.keyframe) {
-          this.lastKeyframeReceivedAt = this.lastFrameReceivedAt;
+          this.lastKeyframeReceivedAt = now;
+          this.deltasSinceKeyframe = 0;
           this.noteKeyframeId(frame.frameId);
           this.reorder.pushKeyframe({
             frameId: frame.frameId,
@@ -1067,6 +1083,7 @@ export class ViewerPipeline {
     if (this.deep) this.dvrMeter.observeFrame(kf.frameId, kf.timestampUs, kf.data.byteLength, true);
     this.lastFrameReceivedAt = performance.now();
     this.lastKeyframeReceivedAt = this.lastFrameReceivedAt;
+    this.deltasSinceKeyframe = 0;
     this.lastInboundAt = this.lastFrameReceivedAt;
     this.noteMediaArrived();
     // The undeliverable notice is the primary's own (docs/91 D5): a leg's
@@ -1081,6 +1098,15 @@ export class ViewerPipeline {
     });
   }
 
+  // Called before lastFrameReceivedAt moves to this delta.
+  private noteDelta(now: number): void {
+    const last = this.lastFrameReceivedAt;
+    if (this.deltasSinceKeyframe === 0 || last === null || now - last > FRAMES_FLOWING_WINDOW_MS) {
+      this.deltasFlowingSince = now;
+    }
+    this.deltasSinceKeyframe++;
+  }
+
   // Fails the pipeline when keyframes have stopped but frames keep coming, so
   // ViewerSession reconnects into a fresh session (and, against a relay that
   // already evicted us, this simply never fires). Plain Error, no close code:
@@ -1091,7 +1117,8 @@ export class ViewerPipeline {
     if (lastKeyframe === null || lastFrame === null) return;
     const now = performance.now();
     if (now - lastFrame > FRAMES_FLOWING_WINDOW_MS) return; // idle, not starved
-    if (now - lastKeyframe < KEYFRAME_STALL_MS) return;
+    if (this.deltasSinceKeyframe < KEYFRAME_STALL_MIN_DELTAS) return; // may be one GOP
+    if (now - this.deltasFlowingSince < KEYFRAME_STALL_MS) return;
     this.fail(
       new Error(
         `no keyframe for ${Math.round(now - lastKeyframe)}ms while frames are still arriving ` +

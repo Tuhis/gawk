@@ -21,6 +21,13 @@ installed by sideloading. There is no Play Store build yet.
 | `scripts/decode-fixtures.sh` | The viewer's recorded H.264, VP8 and VP9 through MediaCodec on a device or emulator |
 | `scripts/emulator-e2e.sh` | A broadcast to a local relay, a relay restart, the native player, End broadcast |
 
+## Still screens
+
+A screen that doesn't change sends no frames. The player reconnects for
+missing keyframes only while frames keep coming (`KEYFRAME_STALL_MIN_DELTAS`
+in `gawk-rust-core`'s `viewer/src/pipeline.rs`), so a still stream stays
+connected.
+
 ## Building
 
 You need a JDK 21, the SDK pieces `scripts/install-sdk.sh` installs (point
