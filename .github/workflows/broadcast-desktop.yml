@@ -486,8 +486,25 @@ jobs:
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
+      # The logs are for one intermittent failure: on 2026-12-29 PipeWire never
+      # connected a capture stream here, and nothing recorded why.
       - name: Test the shared audio and encode crates
-        run: cargo test --locked --manifest-path ../gawk-rust-core/Cargo.toml -p gawk-audio -p gawk-encode
+        run: |
+          mkdir -p "$GAWK_PWTEST_LOG_DIR"
+          cargo test --locked --manifest-path ../gawk-rust-core/Cargo.toml -p gawk-audio -p gawk-encode
+        env:
+          GAWK_PWTEST_LOG_DIR: /tmp/pwtest-logs
+          GST_DEBUG: "pipewire*:6"
+          GST_DEBUG_NO_COLOR: "1"
+          GST_DEBUG_FILE: /tmp/pwtest-logs/gstreamer-%p.log
+      - name: Keep the PipeWire logs of a failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pipewire-logs-ubuntu-26-${{ github.run_attempt }}
+          path: /tmp/pwtest-logs
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Test the Linux shell
         run: cargo test --locked -p gawk-broadcast-app-linux
       - name: sccache stats

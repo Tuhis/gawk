@@ -267,10 +267,22 @@ impl Daemon {
     }
 
     fn spawn(&self, name: &str, args: &[&str]) -> u32 {
-        let child = self
-            .cmd(name, args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+        let mut cmd = self.cmd(name, args);
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        // CI keeps the daemons' logs: a stream that never links is only
+        // explained by WirePlumber's side of it.
+        if let Some(dir) = std::env::var_os("GAWK_PWTEST_LOG_DIR") {
+            let path = Path::new(&dir).join(format!("{name}-{}.log", std::process::id()));
+            let log = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            cmd.stderr(log)
+                .env("PIPEWIRE_DEBUG", "3")
+                .env("WIREPLUMBER_DEBUG", "4");
+        }
+        let child = cmd
             .spawn()
             .unwrap_or_else(|e| panic!("starting {name}: {e}"));
         let pid = child.id();
