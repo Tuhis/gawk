@@ -4992,7 +4992,7 @@ jobs:
         run: |
           set -euo pipefail
           # /healthz answers before the read listener exists: gawk-telemetry
-          # serves it from a start gate while its startup history repair runs
+          # serves it from a start gate while the rest of startup runs
           # (docs/33 §4.17), so wait for this port rather than assume it.
           meta=$(curl -fsS --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors \
             "http://127.0.0.1:${{ matrix.read_port }}/v1/meta")

@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// The ingest listener is bound before the history repair runs, so the
+// The ingest listener is bound before the rest of startup, so the
 // liveness probe (httpGet /healthz on the ingest port, no startupProbe) sees
-// a live process for however long the repair takes. Until the real handler
+// a live process for however long that takes. Until the real handler
 // is installed, everything except /healthz answers 503 with Retry-After: no
 // batch can reach a store that is not open yet.
 func TestStartGateServesHealthzUntilOpened(t *testing.T) {
@@ -20,12 +20,12 @@ func TestStartGateServesHealthzUntilOpened(t *testing.T) {
 	}
 
 	if rec := get(http.MethodGet, "/healthz"); rec.Code != http.StatusOK {
-		t.Errorf("/healthz during the repair = %d, want 200 (or liveness kills the pod)", rec.Code)
+		t.Errorf("/healthz during startup = %d, want 200 (or liveness kills the pod)", rec.Code)
 	}
 	for _, p := range []string{"/api/telemetry/v1/ingest", "/v1/ingest", "/anything"} {
 		rec := get(http.MethodPost, p)
 		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
-			t.Errorf("POST %s during the repair = %d (Retry-After %q), want 503 with Retry-After",
+			t.Errorf("POST %s during startup = %d (Retry-After %q), want 503 with Retry-After",
 				p, rec.Code, rec.Header().Get("Retry-After"))
 		}
 	}
