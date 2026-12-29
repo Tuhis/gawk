@@ -331,6 +331,7 @@ export function BroadcasterScreen({
           status={status}
           errorWhileLive={session.errorWhileLive}
           error={session.error}
+          slowHint={session.slowHint}
           beginStart={beginStart}
           capture={capture}
           touch={touch}

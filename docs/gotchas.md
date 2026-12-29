@@ -752,6 +752,14 @@ Add to it when a new gotcha lands in `docs/`.
   write never feeds the slow-keyframe eviction streak.
   ([docs/24](24-viewer-network-resilience.md#undeliverable-video-notice-finding-19-2026-11-06))
 
+- **iCloud Private Relay stops Safari's WebTransport on any port.** Measured
+  2026-12-29 on an iPhone (Safari 27.3.1): with Private Relay on, no session
+  reached the relay on :4433, on Wi-Fi or on mobile data, and a third party's
+  echo server on UDP :443 did not connect either; off, gawk connected at once.
+  So moving the relay to 443 does not help. The dial isn't refused, it goes
+  unanswered, and a page can't detect Private Relay, so a Safari connect
+  unanswered for 5 s says where to turn it off (`lib/slowConnectHint.ts`).
+  Only a transport that isn't WebTransport would work with it on.
 - **Safari on iOS 27 shares the screen; Android browsers still don't.**
   iOS/iPadOS 27 brought `getDisplayMedia` to Safari (so to every iOS
   browser), and the web broadcaster streams from it. Chrome, Firefox and

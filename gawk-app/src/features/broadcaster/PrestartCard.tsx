@@ -44,6 +44,7 @@ export function PrestartCard({
   status,
   errorWhileLive,
   error,
+  slowHint,
   beginStart,
   capture,
   touch,
@@ -59,6 +60,8 @@ export function PrestartCard({
   status: Status;
   errorWhileLive: boolean;
   error: string | null;
+  // Nobody has answered the connect for a while (useSlowConnectHint).
+  slowHint: string | null;
   beginStart: () => void;
   capture: CaptureGuidance;
   touch: boolean;
@@ -81,6 +84,7 @@ export function PrestartCard({
         <>
           <h1 className={styles.title}>{errorWhileLive ? 'Your broadcast stopped' : 'Couldn’t start'}</h1>
           <p className={styles.errorText}>{error}</p>
+          {slowHint && <p className={styles.cardText}>{slowHint}</p>}
           <Button onClick={beginStart}>Try again</Button>
         </>
       ) : status === 'connecting' || status === 'stopping' ? (
@@ -89,6 +93,11 @@ export function PrestartCard({
           <p className={styles.cardText}>
             {status === 'connecting' ? 'Starting…' : 'Stopping…'}
           </p>
+          {slowHint && (
+            <p className={styles.cardText} role="status">
+              {slowHint}
+            </p>
+          )}
         </>
       ) : shareSupport === 'none' ? (
         <>

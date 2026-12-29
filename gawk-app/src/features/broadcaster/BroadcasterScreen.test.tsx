@@ -76,6 +76,7 @@ vi.mock('./workerBroadcastSession', () => ({
 
 import { BroadcasterScreen } from './BroadcasterScreen';
 import { TOUCH_QUERY } from '../../lib/touch';
+import { SLOW_CONNECT_MS } from '../../lib/slowConnectHint';
 import { BroadcastStartError, type BroadcastStats } from '../../transport/broadcaster';
 import { acceptCurrentTerms } from '../terms/acceptance';
 import { useTransportStore } from '../../state/transportStore';
@@ -159,6 +160,50 @@ afterEach(() => {
 function startBroadcast() {
   fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
 }
+
+const IPHONE_SAFARI =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3.1 Mobile/15E148 Safari/604.1';
+
+describe('BroadcasterScreen start nobody answers (iCloud Private Relay)', () => {
+  beforeEach(() => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE_SAFARI);
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const pass = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
+
+  it('says so while it waits, and on the error card after it', async () => {
+    let fail: (e: Error) => void = () => {};
+    scripts.push(() => new Promise((_, reject) => (fail = reject)));
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    await pass(0);
+    expect(screen.getByText('Starting…')).toBeTruthy();
+    expect(screen.queryByText(/Private Relay/)).toBeNull();
+    await pass(SLOW_CONNECT_MS);
+    expect(screen.getByText(/Private Relay/)).toBeTruthy();
+    await act(async () => fail(new BroadcastStartError('connect', new Error('no answer'))));
+    expect(screen.getByText('Couldn’t start')).toBeTruthy();
+    expect(screen.getByText(/Private Relay/)).toBeTruthy();
+  });
+
+  // "Starting…" also covers the time spent in the screen picker.
+  it('says nothing once the relay has answered, however long the picker is open', async () => {
+    scripts.push((cbs) => {
+      cbs.onBroadcastId?.('AB2CD3');
+      return new Promise(() => {});
+    });
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    await pass(0);
+    await pass(SLOW_CONNECT_MS * 3);
+    expect(screen.getByText('Starting…')).toBeTruthy();
+    expect(screen.queryByText(/Private Relay/)).toBeNull();
+  });
+});
 
 describe('BroadcasterScreen start failure after capture', () => {
   // The dark-screen-claiming-LIVE bug: onSourceStream flips the stage to
