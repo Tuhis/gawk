@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.24.1](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.24.0...gawk-telemetry/v1.24.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **telemetry:** keep storing a session after a failed write ([#1150](https://github.com/Tuhis/gawk/issues/1150)) ([e0ca7d4](https://github.com/Tuhis/gawk/commit/e0ca7d469f83405acfcad32d79a1f1c9bf278e17))
+
 ## [1.24.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.23.1...gawk-telemetry/v1.24.0) (2026-12-17)
 
 
