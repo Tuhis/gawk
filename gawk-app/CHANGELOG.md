@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.82.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.81.1...gawk-app/v0.82.0) (2026-12-29)
+
+
+### Features
+
+* **r100:** report, block and contact in the apps ([#1114](https://github.com/Tuhis/gawk/issues/1114)) ([001d462](https://github.com/Tuhis/gawk/commit/001d462371e698a67bf139471cab96c45949e4ef))
+
+
+### Bug Fixes
+
+* **app:** say when iCloud Private Relay may be blocking Safari ([#1171](https://github.com/Tuhis/gawk/issues/1171)) ([6188d33](https://github.com/Tuhis/gawk/commit/6188d33bb19516c1797f90b09bfbc4150bbdb013))
+
 ## [0.81.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.81.0...gawk-app/v0.81.1) (2026-12-29)
 
 

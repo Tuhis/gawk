@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.24.2](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.24.1...gawk-telemetry/v1.24.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **telemetry:** keep the SQL console up when a query returns no rows ([#1174](https://github.com/Tuhis/gawk/issues/1174)) ([7ad996e](https://github.com/Tuhis/gawk/commit/7ad996eb7a522ffadb619e5310bfc781021c411f))
+
 ## [1.24.1](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.24.0...gawk-telemetry/v1.24.1) (2026-12-29)
 
 
