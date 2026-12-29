@@ -396,6 +396,39 @@ describe('Report is offered only where the relay takes reports (D19)', () => {
     expect(screen.getByRole('button', { name: 'Block Otso' })).toBeTruthy();
   });
 
+  // #1158: a person report carries only the participant ID, which a new
+  // RoomState (the room on another pod) may have given to someone else.
+  it('a person report opened before a new RoomState is not sent after it', async () => {
+    const room = await join({ mode: 'grid' });
+    identity(room, RELAY_NOTICE_REPORTS);
+    openPeople();
+    fireEvent.click(panel().getByRole('button', { name: 'More for Otso' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Report…' }));
+    fireEvent.click(screen.getByLabelText('Harassment or hate'));
+    act(() => room.cbs.onState(callState({ seq: 9, participants: PEOPLE })));
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await flush();
+    expect(room.reports).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toMatch(/^This report couldn't be sent\./);
+  });
+
+  it('a rename while the Report sheet is open still sends', async () => {
+    const room = await join({ mode: 'grid' });
+    identity(room, RELAY_NOTICE_REPORTS);
+    openPeople();
+    fireEvent.click(panel().getByRole('button', { name: 'More for Otso' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Report…' }));
+    fireEvent.click(screen.getByLabelText('Harassment or hate'));
+    act(() =>
+      room.cbs.onEvent({ seq: 4, kind: ROOM_EVENT_PARTICIPANT_UPDATED, participant: { ...PEOPLE[5], nickname: 'Otto' } }),
+    );
+    await flush();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(room.reports).toHaveLength(1);
+    expect(room.reports[0].target).toMatchObject({ kind: REPORT_TARGET_PERSON, participantId: 6 });
+  });
+
   it('a native Mumble user is reported by name, and never yourself', async () => {
     const room = await join({ mode: 'grid' });
     identity(room, RELAY_NOTICE_REPORTS);

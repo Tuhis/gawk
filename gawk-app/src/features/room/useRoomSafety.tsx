@@ -54,7 +54,10 @@ export function useRoomSafety({
   const blocks = useBlockMatcher(code === '' ? null : code);
   // The open sheet. `n` tells one opening from the next, so a rename that
   // changes the target's name keeps the sheet (and its form) mounted.
-  const [open, setOpen] = useState<{ mode: SafetySheetMode; target: SafetyTarget; n: number } | null>(null);
+  // `states` is the RoomState count it opened under (see send).
+  const [open, setOpen] = useState<{ mode: SafetySheetMode; target: SafetyTarget; n: number; states: number } | null>(
+    null,
+  );
   const opened = useRef(0);
   // A blocked person who renames in this snapshot stays blocked: the block
   // takes the new name. `states` counts RoomStates, so a rename across one
@@ -123,11 +126,19 @@ export function useRoomSafety({
 
   const report = commands.report;
   const send = useCallback(
-    (target: SafetyTarget) =>
+    (target: SafetyTarget, states: number) =>
       (category: number, note: string): Promise<boolean> => {
         let wire: ReportTarget;
         if (target.kind === 'stream') wire = { kind: REPORT_TARGET_STREAM, broadcastId: target.broadcastIds[0] };
-        else if (target.kind === 'person') wire = { kind: REPORT_TARGET_PERSON, participantId: target.participantId ?? 0 };
+        else if (target.kind === 'person') {
+          // The relay names whoever has the ID when the report lands, and
+          // after a new RoomState (the room on another pod) that may be
+          // someone else: send nothing, and the sheet shows it couldn't be
+          // sent (#1158). A rename is an event, not a RoomState, so it
+          // still sends.
+          if (useRoomStore.getState().states !== states) return Promise.resolve(false);
+          wire = { kind: REPORT_TARGET_PERSON, participantId: target.participantId ?? 0 };
+        }
         else wire = { kind: REPORT_TARGET_VOICE_USER, session: target.voiceSession ?? 0, name: target.name };
         return report(category, wire, note);
       },
@@ -141,12 +152,13 @@ export function useRoomSafety({
       target={open.target}
       server={blocks.server}
       host={blocks.host}
-      {...(reports ? { send: send(open.target) } : {})}
+      {...(reports ? { send: send(open.target, open.states) } : {})}
       onClose={() => setOpen(null)}
     />
   ) : null;
 
-  const show = (mode: SafetySheetMode, target: SafetyTarget) => setOpen({ mode, target, n: ++opened.current });
+  const show = (mode: SafetySheetMode, target: SafetyTarget) =>
+    setOpen({ mode, target, n: ++opened.current, states: useRoomStore.getState().states });
 
   return {
     reports,
