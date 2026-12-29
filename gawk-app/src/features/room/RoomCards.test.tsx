@@ -6,6 +6,7 @@ import { SLOW_CONNECT_MS } from '../../lib/slowConnectHint';
 import { REMOVED_TITLE } from './lobby/lobbyCopy';
 import {
   ATTACH_GATED_CARD,
+  EMPTY_CALL_CARD,
   EMPTY_ROOM_CARD,
   HIDDEN_CARD,
   INVITE_CARD,
@@ -70,8 +71,17 @@ afterEach(cleanup);
 
 describe('centre cards under a phone sheet', () => {
   it('marks the empty stage’s card as one that may step aside', () => {
-    render(<RoomCards {...base({})} />);
+    render(<RoomCards {...base({ capable: false })} />);
     expect(centreOf(EMPTY_ROOM_CARD.title).dataset.idle).toBe('true');
+  });
+
+  // UX review 2026-12-29: a call said "Nobody is streaming yet". Its bar has
+  // the camera and the screen, so the card points there and offers no stream.
+  it('a quiet call speaks of the call, with no streaming actions', () => {
+    render(<RoomCards {...base({ capable: true, canStartStreaming: true })} />);
+    expect(centreOf(EMPTY_CALL_CARD.title).dataset.idle).toBe('true');
+    expect(screen.queryByText(EMPTY_ROOM_CARD.title)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start streaming here' })).toBeNull();
   });
 
   it('marks the invite card as one that may step aside', () => {

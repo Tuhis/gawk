@@ -24,6 +24,8 @@ export interface RoomHeaderContext {
   code: string;
   streaming: number;
   watching: number;
+  // How many are in the call, or null in a room that isn't one.
+  inCall: number | null;
   panelOpen: boolean;
   togglePanel: () => void;
   // Whether a panel holds the right-hand column (the people panel, or the

@@ -103,6 +103,31 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+// Whether the relay answers at all: one /echo handshake, closed as soon as it
+// is up. The viewer asks it after a failed connect, whose cause the browser
+// hides, to tell "no such stream" from "no such server".
+export async function relayReachable(
+  url: string,
+  certHashHex: string,
+  factory: ProbeTransportFactory = defaultTransportFactory,
+): Promise<boolean> {
+  let wt: ProbeTransport | null = null;
+  try {
+    wt = factory(`${url}/echo`, certHashHex);
+    wt.closed.catch(() => {});
+    await withTimeout(wt.ready, PROBE_CONNECT_TIMEOUT_MS);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try {
+      wt?.close();
+    } catch {
+      // A transport that failed to open has nothing to close.
+    }
+  }
+}
+
 // One echo session: connect, round-trip PROBE_SAMPLES datagrams, read the
 // identity stream if one arrives inside the deadline, close, report.
 export async function probeRelay(

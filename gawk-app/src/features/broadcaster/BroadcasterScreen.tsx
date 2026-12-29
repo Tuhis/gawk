@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { PortalHost, usePortalHost } from '../../ui/portalHost';
 import styles from './broadcaster.module.css';
 import { useCodecMatrices, useSupportMatrix } from '../stream/useSupportMatrix';
@@ -21,15 +21,18 @@ import { ContextMenu, type MenuItem } from '../../ui/ContextMenu';
 import { useEscape } from '../../lib/useEscape';
 import { RoomView, type RoomHeaderContext } from '../room/RoomScreen';
 import { useTouch } from '../../lib/touch';
-import { useBroadcastRoomActions, useBroadcastRoomState } from './useBroadcastRoom';
+import { useRoomStore } from '../../state/roomStore';
+import { ROOM_NOT_OPENED, useBroadcastRoomActions, useBroadcastRoomState } from './useBroadcastRoom';
 import { useDesktopHandoff } from './useDesktopHandoff';
 import { useCaptureGuidance } from './useCaptureGuidance';
 import { usePublishPrompts, useStartFlow } from './useStartGates';
 import { usePublishSession } from './usePublishSession';
 import { useBroadcastPop, useLiveStageChrome, useStreamLink } from './useLiveStage';
-import { BroadcasterTopbar, PendingRoomChip } from './BroadcasterTopbar';
-import { RoomSheet, SettingsSheet } from './BroadcasterSheets';
+import { BroadcasterTopbar, RoomChip } from './BroadcasterTopbar';
+import { SettingsSheet } from './BroadcasterSheets';
+import { RoomSettings } from './RoomSettings';
 import { LiveHints, PrestartCard } from './PrestartCard';
+import { LiveInvite, RoomLiveInvite, useLiveInvite } from './LiveInvite';
 
 // The production broadcaster: the preview is the hero, controls float over it
 // and encoder feedback shows as quiet badges. A restart reclaims the previous
@@ -51,7 +54,11 @@ export function BroadcasterScreen({
   const [showStats, setShowStats] = useState(false);
 
   const room = useBroadcastRoomState(linkNickname);
-  const { roomReturn, pendingRoom, setPendingRoom, roomPanelOpen, setRoomPanelOpen, roomTarget, roomLabel } = room;
+  const { roomReturn, pendingRoom, roomTarget, roomLabel } = room;
+
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const openSettings = () => setSettingsOpen(true);
+  const toggleSettings = settingsOpen ? closeSettings : openSettings;
 
   const handoff = useDesktopHandoff({ roomReturn, linkDesktop, pendingRoom, roomLabel });
 
@@ -93,24 +100,32 @@ export function BroadcasterScreen({
   // or create one.
   const live = status === 'broadcasting' || status === 'reconnecting';
   const canMint = live && broadcastId !== null && resumeReady;
-  const roomActions = useBroadcastRoomActions({ room, canMint, broadcastId, resumeTokenRef });
-  const { toggleRoomPanel } = roomActions;
-  const pendingRoomChip = pendingRoom && (
-    <PendingRoomChip pendingRoom={pendingRoom} onCancel={() => setPendingRoom(null)} />
-  );
+  const roomActions = useBroadcastRoomActions({ room, live, canMint, broadcastId, resumeTokenRef, closeSheet: closeSettings });
+  const roomChip =
+    pendingRoom || status === 'idle' || status === 'error' ? (
+      <RoomChip choice={room.roomChoice} pendingRoom={pendingRoom} onChoose={room.setRoomChoice} onOpen={openSettings} />
+    ) : null;
+  const start = () => (roomActions.roomReady() ? beginStart() : openSettings());
   const running =
     status === 'connecting' ||
     status === 'broadcasting' ||
     status === 'reconnecting' ||
     status === 'stopping';
   const onStage = sourceStream != null;
+  // In a room: its code once joined, and who else is there.
+  const joinedCode = useRoomStore((s) => (roomTarget !== null && s.status === 'joined' ? (s.snapshot?.code ?? null) : null));
+  const others = useRoomStore((s) => (roomTarget !== null ? (s.snapshot?.participants.length ?? 1) - 1 : 0));
+  // A room that wants a secret has not taken the stream yet: it asks for the
+  // secret where the invite would be.
+  const inRoomNow = useRoomStore((s) => s.snapshot?.attachments.some((at) => at.broadcastId === broadcastId) ?? false);
+  const { inviteOpen, closeInvite } = useLiveInvite(onStage, Math.max(stats?.viewerCount ?? 0, others));
 
   const liveWarning =
     status === 'reconnecting' || !!stats?.encoderPressure || !!stats?.uplinkWarning;
   const { stageRef, menuButtonRef, menu, setMenu, isFullscreen, toggleFullscreen, liveBarsVisible } = useLiveStageChrome({
     onStage,
     inRoom: !!roomTarget,
-    panelsOpen: settingsOpen || roomPanelOpen || showServerPicker,
+    panelsOpen: settingsOpen || showServerPicker,
     liveWarning,
     touch,
   });
@@ -118,13 +133,16 @@ export function BroadcasterScreen({
   const [stageEl, attachStage] = usePortalHost(stageRef);
 
   // Esc closes the panel opened last, as on every screen (F9).
-  useEscape(settingsOpen, () => setSettingsOpen(false));
-  useEscape(roomPanelOpen, () => setRoomPanelOpen(false));
+  useEscape(settingsOpen, closeSettings);
   useEscape(showStats, () => setShowStats(false));
 
   const settingsPanel = settingsOpen && (
     <SettingsSheet
-      onClose={() => setSettingsOpen(false)}
+      onClose={closeSettings}
+      // In a room, the room's own panel has what there is to do about it.
+      room={
+        roomTarget ? null : <RoomSettings room={room} actions={roomActions} live={live} />
+      }
       supportMatrix={supportMatrix}
       codecMatrices={codecMatrices}
       pipelineRef={pipelineRef}
@@ -133,17 +151,6 @@ export function BroadcasterScreen({
       resolvedServerUrl={resolvedServerUrl}
       running={running}
       onChangeServer={() => setShowServerPicker(true)}
-    />
-  );
-  const roomPanel = roomPanelOpen && (
-    <RoomSheet
-      room={room}
-      canMint={canMint}
-      roomDraftParsed={roomActions.roomDraftParsed}
-      roomDraftIsLink={roomActions.roomDraftIsLink}
-      roomDraftGrant={roomActions.roomDraftGrant}
-      joinRoomFromDraft={roomActions.joinRoomFromDraft}
-      newRoom={roomActions.newRoom}
     />
   );
   const statsOverlay = showStats && (
@@ -175,10 +182,8 @@ export function BroadcasterScreen({
       label={roomLabel.trim()}
       resolutionSelection={resolutionSelection}
       uplinkNoteId={uplinkNoteId}
-      pendingRoom={pendingRoom}
-      onCancelPendingRoom={() => setPendingRoom(null)}
+      roomChip={roomChip}
       encoderInfo={encoderInfo}
-      toggleRoomPanel={toggleRoomPanel}
     />
   );
 
@@ -187,7 +192,7 @@ export function BroadcasterScreen({
       <IconButton label={showStats ? 'Hide stats' : 'Show stats'} onClick={() => setShowStats((s) => !s)}>
         <StatsIcon />
       </IconButton>
-      <IconButton label="Settings" onClick={() => setSettingsOpen((o) => !o)}>
+      <IconButton label="Settings" onClick={toggleSettings}>
         <GearIcon />
       </IconButton>
     </>
@@ -230,7 +235,8 @@ export function BroadcasterScreen({
               ? room.roomNickname
               : room.linkNick !== null && roomLabel.trim() === room.linkNick
                 ? undefined
-                : roomLabel.trim() || undefined
+                : // The stream's own room asks for no name over a live stream.
+                  roomLabel.trim() || (room.inOwnRoom ? null : undefined)
           }
           linkNickname={room.linkNick}
           header={topbar}
@@ -238,6 +244,8 @@ export function BroadcasterScreen({
           footerExit={stopButton}
           onLeave={() => room.setRoomTarget(null)}
         />
+        {inviteOpen && live && joinedCode !== null && inRoomNow && <RoomLiveInvite code={joinedCode} onClose={closeInvite} />}
+        <LiveHints sourceStream={sourceStream} stats={stats} capture={capture} />
         {statsOverlay}
         {settingsPanel}
         {showServerPicker && <ServerPickerPanel onClose={() => setShowServerPicker(false)} />}
@@ -253,7 +261,7 @@ export function BroadcasterScreen({
     const allMenuItems: (MenuItem & { inBar?: boolean })[] = [
       { label: showStats ? 'Hide stats' : 'Stats', inBar: true, onSelect: () => setShowStats((v) => !v) },
       { label: isFullscreen ? 'Exit fullscreen' : 'Fullscreen', inBar: true, onSelect: () => toggleFullscreen() },
-      { label: 'Settings…', inBar: true, onSelect: () => setSettingsOpen(true) },
+      { label: 'Settings…', inBar: true, onSelect: openSettings },
       ...(broadcastId ? [{ label: 'Copy link', onSelect: handleCopy }] : []),
       {
         label: 'Terms of use',
@@ -308,13 +316,23 @@ export function BroadcasterScreen({
           />
         )}
 
+        {/* Not while a room waits: its own link is the one to share. */}
+        {inviteOpen && live && broadcastId && !pendingRoom && (
+          <LiveInvite
+            broadcastId={broadcastId}
+            onCopy={handleCopy}
+            onShare={shareable ? shareStream : null}
+            onClose={closeInvite}
+          />
+        )}
+
         <LiveHints sourceStream={sourceStream} stats={stats} capture={capture} />
 
         {statsOverlay}
 
         {copied && <Toast>Join link copied</Toast>}
+        {roomActions.roomNotOpened && !copied && <Toast>{ROOM_NOT_OPENED}</Toast>}
         {settingsPanel}
-        {roomPanel}
         {showServerPicker && <ServerPickerPanel onClose={() => setShowServerPicker(false)} />}
         <ServerIndicator />
       </div>
@@ -332,7 +350,7 @@ export function BroadcasterScreen({
           errorWhileLive={session.errorWhileLive}
           error={session.error}
           slowHint={session.slowHint}
-          beginStart={beginStart}
+          beginStart={start}
           capture={capture}
           touch={touch}
           handoffOffered={handoff.handoffOffered}
@@ -340,16 +358,16 @@ export function BroadcasterScreen({
           onHandoff={() => handoff.setHandoffModal('opening')}
           reclaimFailedNote={session.reclaimFailedNote}
           backgroundStopNote={session.backgroundStopNote}
-          pendingRoomChip={pendingRoomChip}
-          toggleSettings={() => setSettingsOpen((o) => !o)}
-          toggleRoomPanel={toggleRoomPanel}
+          pickerOpen={session.pickerOpen}
+          pickerCancelled={session.pickerCancelled}
+          roomChip={roomChip}
+          toggleSettings={toggleSettings}
         />
         {/* R33 (docs/83 §5.3 D): the way in to the OBS page, under the card
             and outside its glass, so the card stays as it is (U1). */}
         {obsWayIn && !running && <ObsWayIn serverUrl={resolvedServerUrl} />}
       </div>
       {settingsPanel}
-      {roomPanel}
 
       {handoff.handoffModal && (
         <DesktopHandoffModal

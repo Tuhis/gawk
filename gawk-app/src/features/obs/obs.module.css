@@ -517,7 +517,7 @@
   align-items: center;
   justify-content: center;
   gap: 0.35rem 0.5rem;
-  max-width: min(92vw, 420px);
+  max-width: 92vw;
   font-size: var(--fs-sm);
   color: var(--muted);
   text-align: center;

@@ -13,7 +13,7 @@ import {
   StatsIcon,
 } from '../../ui/Icons';
 import { presetLabel, type PresetId } from '../viewer/playbackPresets';
-import { ALL_SCREENS_LABEL, LEAVE_LABEL, ONE_BIG_LABEL, SCREENS_LABEL } from './roomCopy';
+import { ALL_SCREENS_LABEL, LEAVE_HOSTED_TITLE, LEAVE_LABEL, ONE_BIG_LABEL, SCREENS_LABEL } from './roomCopy';
 import type { CallScreens, RoomMode, RoomVisibility } from './roomPrefs';
 import type { NumberedStream } from './roomVisibility';
 import { VisibilityControl } from './VisibilityControl';
@@ -124,6 +124,7 @@ export function RoomFooter({
       // Voice in the row with room to spare: the footer centres it
       // (room.module.css); otherwise it sits evenly between the groups.
       data-voice={voiceSlot && voiceCentred ? 'centre' : undefined}
+      data-hosted={footerExit ? 'true' : undefined}
       data-testid="room-footer"
       ref={footerRef}
     >
@@ -285,7 +286,14 @@ export function RoomFooter({
         {footerExit}
         {/* A room with cameras leaves from its call bar (docs/95 OD11). */}
         {!capable && (
-          <IconButton label={LEAVE_LABEL} tone="danger" onClick={leaveRoom}>
+          // Beside a host's Stop, Leave only takes the stream out of the
+          // room: two red exits side by side read as one.
+          <IconButton
+            label={LEAVE_LABEL}
+            title={footerExit ? LEAVE_HOSTED_TITLE : LEAVE_LABEL}
+            tone={footerExit ? undefined : 'danger'}
+            onClick={leaveRoom}
+          >
             <LeaveIcon />
           </IconButton>
         )}

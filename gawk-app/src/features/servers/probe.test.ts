@@ -4,7 +4,7 @@
 // identity-late, degraded identity) need deterministic control anyway.
 import { describe, expect, it } from 'vitest';
 
-import { probeRelay, sanitizeIdentityName, type ProbeTransport } from './probe';
+import { probeRelay, relayReachable, sanitizeIdentityName, type ProbeTransport } from './probe';
 import { encodeLocalRelayInfo, encodeLocalRelayOffer, encodeRelayIdentity } from '../../transport/wire';
 
 // A scripted echo peer: echoes a configurable subset of datagrams after a
@@ -302,5 +302,29 @@ describe('probeRelay local relay messages (R74)', () => {
       { followOffers: true },
     );
     expect(seen).toEqual(['https://relay.example:4433/echo?lr=1']);
+  });
+});
+
+describe('relayReachable', () => {
+  it('is true once /echo answers, and closes the session', async () => {
+    let asked = '';
+    let closed = 0;
+    const wt = fakeTransport({});
+    const up = await relayReachable('https://relay.example:4433', '', (url) => {
+      asked = url;
+      return { ...wt, close: () => void closed++ };
+    });
+    expect(up).toBe(true);
+    expect(asked).toBe('https://relay.example:4433/echo');
+    expect(closed).toBe(1);
+  });
+
+  it('is false when the handshake fails, or can’t begin', async () => {
+    expect(await relayReachable('https://relay.example:4433', '', () => fakeTransport({ failReady: true }))).toBe(false);
+    expect(
+      await relayReachable('https://relay.example:4433', '', () => {
+        throw new Error('no WebTransport');
+      }),
+    ).toBe(false);
   });
 });

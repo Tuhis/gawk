@@ -63,6 +63,8 @@ async function goLive() {
     cbs.onStats(stats(100));
   });
   render(<BroadcasterScreen />);
+  // On its own: no room.
+  fireEvent.click(screen.getByRole('button', { name: 'Don’t create the room' }));
   fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
   await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
   return created[0];

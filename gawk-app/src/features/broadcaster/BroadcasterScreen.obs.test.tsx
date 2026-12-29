@@ -113,13 +113,15 @@ describe('U1: new users aren’t drawn in', () => {
     expect(cardControls()).toEqual(before);
     expect(before).toEqual([
       'button:Start a stream',
+      'button:Creates a new room',
+      // The chip's X, which has a label and no text.
+      'button:',
       'a:Open in the desktop app',
       'button:Sharing tips',
       // The collapsed tips' download links.
       'a:native broadcaster',
       'a:native broadcaster',
       'button:Settings',
-      'button:Room',
       'button:Home',
     ]);
     const line = wayIn()!;
@@ -237,6 +239,7 @@ describe('U5: the key never reaches the diagnostics copy', () => {
       cbs.onStats({ audioState: 'off' } as BroadcastStats);
     });
     render(<BroadcasterScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Don’t create the room' }));
     fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
     await screen.findByText('LIVE');
     fireEvent.click(screen.getByRole('button', { name: 'Show stats' }));

@@ -17,7 +17,7 @@ describe('Chips', () => {
   });
 
   it('CodeChip marks a room code as one', () => {
-    render(<CodeChip room code="RM2CD3" copyLabel="Copy link" copied={false} onCopy={() => {}} />);
+    render(<CodeChip kind="Room" code="RM2CD3" copyLabel="Copy link" copied={false} onCopy={() => {}} />);
     const chip = screen.getByTitle('Room code');
     expect(chip.textContent).toBe('RoomRM2CD3');
   });
@@ -30,7 +30,7 @@ describe('Chips', () => {
     render(
       <>
         <CodeChip code="AB2CD3" copyLabel="Copy link" copied={false} onCopy={() => {}} />
-        <CodeChip room code="RM2CD3" copyLabel="Copy link" copied={false} onCopy={() => {}} />
+        <CodeChip kind="Room" code="RM2CD3" copyLabel="Copy link" copied={false} onCopy={() => {}} />
       </>,
     );
     expect(screen.getByRole('button', { name: 'Copy link: AB2CD3' })).toBeTruthy();
@@ -58,5 +58,11 @@ describe('Chips', () => {
     expect(room.textContent).toContain('0 watching');
     expect(room.dataset.live).toBe('true');
     expect(screen.getByText('You')).toBeTruthy();
+  });
+
+  // UX review 2026-12-29: two people in a call read "0 streaming · 2 watching".
+  it('RoomCountChip counts people in a call, not streams and viewers', () => {
+    render(<RoomCountChip streaming={0} watching={2} inCall={2} />);
+    expect(screen.getByTestId('room-count').textContent).toBe('2 in the call');
   });
 });

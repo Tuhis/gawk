@@ -330,12 +330,16 @@
   font-family: inherit;
 }
 
+/* The deployment's own relay: a word at the footer's weight. Almost no one
+   needs it, and as a pill it was one of the start page's loudest controls. */
 .chipQuiet {
-  opacity: 0.55;
+  border-color: transparent;
+  background: none;
+  color: var(--faint);
 }
 
 .chipQuiet:hover {
-  opacity: 1;
+  color: var(--text);
 }
 
 .chipProminent {

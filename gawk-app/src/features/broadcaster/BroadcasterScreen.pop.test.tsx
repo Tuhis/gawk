@@ -98,7 +98,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
+// On its own: the room a stream opens by default has its tests in
+// BroadcasterScreen.room.test.tsx.
 function startBroadcast() {
+  const noRoom = screen.queryByRole('button', { name: 'Don’t create the room' });
+  if (noRoom) fireEvent.click(noRoom);
   fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
 }
 

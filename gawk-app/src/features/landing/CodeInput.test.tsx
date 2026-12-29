@@ -74,5 +74,54 @@ describe('CodeInput', () => {
     expect(input.getAttribute('autocomplete')).toBe('off');
     expect(input.getAttribute('enterkeyhint')).toBe('go');
   });
-});
 
+  // UX review 2026-12-29: people paste what they were sent, not six bare
+  // characters. A maxLength cut the paste first, so " K7QMXR" lost its last
+  // character and a join link filled the boxes with "HTTPS".
+  it.each([
+    [' K7QMXR'],
+    ['k7qmxr\n'],
+    ['K7Q-MXR'],
+    ['code: K7QMXR'],
+    ['Watch K7QMXR on gawk'],
+    ['stream K7QMXR'],
+  ])('reads the code out of a pasted %j', (text) => {
+    const onChange = vi.fn();
+    const onComplete = vi.fn();
+    render(<CodeInput value="" onChange={onChange} onComplete={onComplete} />);
+    const input = screen.getByLabelText('Join code') as HTMLInputElement;
+    // A browser applies maxLength to a paste before the input event.
+    expect(input.maxLength).toBe(-1);
+    fireEvent.change(input, { target: { value: text } });
+    expect(onChange).toHaveBeenCalledWith('K7QMXR');
+    expect(onComplete).toHaveBeenCalledWith('K7QMXR');
+  });
+
+  it('a code pasted over a half-typed one replaces it', () => {
+    const onChange = vi.fn();
+    render(<CodeInput value="AB" onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText('Join code'), { target: { value: 'ABK7QMXR' } });
+    expect(onChange).toHaveBeenCalledWith('K7QMXR');
+  });
+
+  it('hands a pasted link over whole and fills no box', () => {
+    const onChange = vi.fn();
+    const onLink = vi.fn();
+    render(<CodeInput value="" onChange={onChange} onLink={onLink} />);
+    fireEvent.change(screen.getByLabelText('Join code'), {
+      target: { value: 'https://gawk.ioio.fi/#/view/K7QMXR' },
+    });
+    expect(onLink).toHaveBeenCalledWith('https://gawk.ioio.fi/#/view/K7QMXR');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('says when a typed character is never in a code', () => {
+    const onUnusable = vi.fn();
+    render(<CodeInput value="AB" onChange={() => {}} onUnusable={onUnusable} />);
+    const input = screen.getByLabelText('Join code');
+    fireEvent.change(input, { target: { value: 'ABO' } });
+    expect(onUnusable).toHaveBeenCalledTimes(1);
+    fireEvent.change(input, { target: { value: 'ABC' } });
+    expect(onUnusable).toHaveBeenCalledTimes(1);
+  });
+});

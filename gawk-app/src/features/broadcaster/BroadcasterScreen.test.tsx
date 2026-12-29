@@ -92,6 +92,12 @@ import {
   tipText,
   WHOLE_SCREEN_TIP,
   PHONE_TIPS,
+  NOTHING_SHARED_BLOCKED,
+  NOTHING_SHARED_TEXT,
+  NOTHING_SHARED_TITLE,
+  PICKER_WAIT_TITLE,
+  START_CONNECT_ERROR,
+  SYSTEM_BLOCKED_ERROR,
   WINDOW_NOTE,
 } from './captureGuidance';
 
@@ -157,7 +163,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
+// On its own: the room a stream opens by default has its tests in
+// BroadcasterScreen.room.test.tsx.
 function startBroadcast() {
+  const noRoom = screen.queryByRole('button', { name: 'Don’t create the room' });
+  if (noRoom) fireEvent.click(noRoom);
   fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
 }
 
@@ -318,7 +328,8 @@ describe('BroadcasterScreen Stop ends the broadcast (R78)', () => {
     const top = within(screen.getByTestId('broadcaster-topbar'));
     expect(top.getByTitle('Stream code').textContent).toBe('AB2CD3');
     expect(top.getByTestId('live-badge')).toBeTruthy();
-    expect(top.getByRole('button', { name: 'Room' })).toBeTruthy();
+    // The room is in Settings, not a button of its own.
+    expect(screen.queryByRole('button', { name: 'Room' })).toBeNull();
     const bar = within(screen.getByTestId('broadcaster-actions'));
     const labels = bar.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
     // F3/F5: the shared order — stats · settings · ⋮ · fullscreen · exit.
@@ -565,20 +576,44 @@ describe('BroadcasterScreen capture & audio guidance (R24)', () => {
       (a) => a.getAttribute('href') === SITE_DOWNLOAD_URL,
     );
 
-  // P3 (F9): one panel shell. Settings and Room close with an X in the
+  // P3 (F9): one panel shell. Settings closes with an X in the
   // head or with Esc, like every other panel; no "Done".
-  it('Settings and the Room sheet close with an X or Esc, never a Done button', () => {
+  it('folds the encoder controls away, and opens them when one is changed', () => {
+    const advanced = () => screen.getByRole('dialog', { name: 'Settings' }).querySelector('details')!;
+    render(<BroadcasterScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(advanced().open).toBe(false);
+    expect(advanced().contains(screen.getByLabelText('Codec'))).toBe(true);
+    cleanup();
+    useBroadcastSettingsStore.getState().setHwPreference('software');
+    try {
+      render(<BroadcasterScreen />);
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      expect(advanced().open).toBe(true);
+    } finally {
+      useBroadcastSettingsStore.getState().setHwPreference('auto');
+    }
+  });
+
+  it('Settings starts with what going live does about a room, in words', () => {
+    render(<BroadcasterScreen />);
+    expect(screen.queryByRole('button', { name: 'Room' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(screen.getByText('One link for everyone: friends watch and can add their own streams.')).toBeTruthy();
+    const titles = within(screen.getByRole('dialog', { name: 'Settings' })).getAllByRole('heading').map((h) => h.textContent);
+    expect(titles.slice(0, 2)).toEqual(['When you go live', 'Stream quality']);
+  });
+
+  it('Settings closes with an X or Esc, never a Done button', () => {
     render(<BroadcasterScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByText('Stream quality')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByText('Stream quality')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    const room = screen.getByRole('dialog', { name: 'Room' });
-    expect(within(room).queryByRole('button', { name: 'Done' })).toBeNull();
-    fireEvent.click(within(room).getByRole('button', { name: 'Close' }));
-    expect(screen.queryByRole('dialog', { name: 'Room' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Settings' })).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
   });
 
   // P2: the power glyph means "leave"; Home gets a house.
@@ -982,6 +1017,88 @@ describe('BroadcasterScreen screen-share prompt (user gesture)', () => {
     expect(created[0]!.grant).toBeInstanceOf(Promise);
   });
 
+  // UX review 2026-12-29: a closed picker showed "Couldn't start" and the
+  // browser's "Permission denied". It says what happened and what to do.
+  // The worker path loses the error's name on the way back, so the script
+  // rejects with the message only, as it does.
+  const denied = (message = 'Permission denied') => {
+    stubDisplayMedia(() => Promise.reject(new DOMException(message, 'NotAllowedError')));
+    scripts.push(async () => {
+      throw new BroadcastStartError('capture', new Error(message));
+    });
+  };
+
+  it('a cancelled picker says nothing was shared, why, and how to go on', async () => {
+    denied();
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(NOTHING_SHARED_TITLE));
+    expect(screen.getByRole('alert').textContent).toContain(NOTHING_SHARED_TEXT);
+    expect(screen.getByText(NOTHING_SHARED_BLOCKED)).toBeTruthy();
+    expect(screen.queryByText('Couldn’t start')).toBeNull();
+    expect(screen.queryByText('Permission denied')).toBeNull();
+    // Trying again clears it.
+    stubDisplayMedia(() => new Promise(() => {}));
+    scripts.push(() => new Promise(() => {}));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(NOTHING_SHARED_TITLE)).toBeNull());
+  });
+
+  it('while the browser asks, the card says to choose there; once chosen, it is starting', async () => {
+    let choose!: (s: MediaStream) => void;
+    stubDisplayMedia(() => new Promise<MediaStream>((r) => (choose = r)));
+    scripts.push(() => new Promise(() => {}));
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    expect(await screen.findByText(PICKER_WAIT_TITLE)).toBeTruthy();
+    expect(screen.queryByText('Starting…')).toBeNull();
+    await act(async () => choose(fakeStream));
+    expect(await screen.findByText('Starting…')).toBeTruthy();
+    expect(screen.queryByText(PICKER_WAIT_TITLE)).toBeNull();
+  });
+
+  it('a cancelled picker on a second start says the same, and keeps the code', async () => {
+    stubDisplayMedia(() => new Promise(() => {}));
+    scripts.push(async (cbs) => {
+      cbs.onBroadcastId?.('AB2CD3');
+      cbs.onSourceStream(fakeStream);
+    });
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy());
+    denied();
+    startBroadcast();
+    await waitFor(() => expect(screen.getByText(NOTHING_SHARED_TITLE)).toBeTruthy());
+    scripts.push(() => new Promise(() => {}));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(created).toHaveLength(3));
+    expect(created[2]!.broadcastId).toBe('AB2CD3');
+  });
+
+  // macOS without Screen Recording permission: the same error name, but the
+  // person did choose, and only the system settings fix it.
+  it('a system block is an error that says where to allow it', async () => {
+    denied('Permission denied by system');
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    await waitFor(() => expect(screen.getByText('Couldn’t start')).toBeTruthy());
+    expect(screen.getByText(SYSTEM_BLOCKED_ERROR)).toBeTruthy();
+  });
+
+  it('a start that never reached the server says so, not the transport’s words', async () => {
+    stubDisplayMedia(() => new Promise(() => {}));
+    scripts.push(async () => {
+      throw new BroadcastStartError('connect', new Error('Opening handshake failed.'));
+    });
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    await waitFor(() => expect(screen.getByText('Couldn’t start')).toBeTruthy());
+    expect(screen.getByText(START_CONNECT_ERROR)).toBeTruthy();
+    expect(screen.queryByText(/handshake/)).toBeNull();
+  });
+
   it('prompts once for a reclaim that falls back to a mint, both sessions sharing the grant', async () => {
     const getDisplayMedia = stubDisplayMedia(() => new Promise(() => {}));
     scripts.push(async (cbs) => {
@@ -1113,5 +1230,66 @@ describe('BroadcasterScreen Delivery setting (R84)', () => {
     startBroadcast();
     await waitFor(() => expect(created.length).toBe(1));
     expect(created[0].deliveries).toEqual(['reliable']);
+  });
+});
+
+// UX review 2026-12-29: going live promised "a code to hand out" and then
+// showed it as a corner chip that faded with the bars. The card says it once,
+// in the middle, until someone watches or it is closed.
+describe('the invite card on a live stream nobody watches yet', () => {
+  const live = async (viewerCount: number | null = 0) => {
+    scripts.push(async (cbs) => {
+      cbs.onBroadcastId?.('AB2CD3');
+      cbs.onSourceStream(fakeStream);
+      cbs.onStats({ audioState: 'active', viewerCount } as BroadcastStats);
+    });
+    render(<BroadcasterScreen />);
+    startBroadcast();
+    await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
+  };
+  const stats = (viewerCount: number) =>
+    act(() => created.at(-1)!.callbacks.onStats({ audioState: 'active', viewerCount } as BroadcastStats));
+  const card = () => screen.queryByTestId('invite-card');
+
+  it('shows the code, the link and a QR code, and Copy link copies the link', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    await live();
+    const c = within(card()!);
+    expect(c.getByTestId('invite-code').textContent).toBe('AB2CD3');
+    const link = c.getByTestId('invite-link').textContent!;
+    expect(link).toContain('#/view/AB2CD3');
+    expect(c.getByRole('img', { name: /QR code/ })).toBeTruthy();
+    fireEvent.click(c.getByRole('button', { name: 'Copy link' }));
+    expect(writeText).toHaveBeenCalledWith(link);
+  });
+
+  it('goes when someone watches, and stays gone when they leave', async () => {
+    await live();
+    stats(1);
+    expect(card()).toBeNull();
+    stats(0);
+    expect(card()).toBeNull();
+  });
+
+  it('closes with its X and stays closed', async () => {
+    await live();
+    fireEvent.click(within(card()!).getByRole('button', { name: 'Close' }));
+    expect(card()).toBeNull();
+    stats(0);
+    expect(card()).toBeNull();
+  });
+
+  it('is back for the next broadcast', async () => {
+    await live();
+    fireEvent.click(within(card()!).getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy());
+    scripts.push(async (cbs) => {
+      cbs.onSourceStream(fakeStream);
+    });
+    startBroadcast();
+    await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
+    expect(card()).toBeTruthy();
   });
 });

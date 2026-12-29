@@ -1,8 +1,9 @@
+import { PickerWait } from './PickerWait';
 import styles from './broadcaster.module.css';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { IconButton } from '../../ui/IconButton';
-import { CloseIcon, GearIcon, HomeIcon, PeopleIcon, PlayIcon, ScreenIcon } from '../../ui/Icons';
+import { CloseIcon, GearIcon, HomeIcon, PlayIcon, ScreenIcon } from '../../ui/Icons';
 import { SITE_DOWNLOAD_URL } from '../../config';
 import { HOME } from '../../routing';
 import type { ReactNode } from 'react';
@@ -11,6 +12,10 @@ import {
   DESKTOP_CARD_TEXT,
   NATIVE_TIP,
   PHONE_AUDIO_TIP,
+  NOTHING_SHARED_BLOCKED,
+  NOTHING_SHARED_TEXT,
+  NOTHING_SHARED_TITLE,
+  ROOM_TIP,
   PHONE_CARD_TEXT,
   PHONE_TIPS,
   audioReactiveNote,
@@ -54,9 +59,10 @@ export function PrestartCard({
   onHandoff,
   reclaimFailedNote,
   backgroundStopNote,
-  pendingRoomChip,
+  pickerOpen,
+  pickerCancelled,
+  roomChip,
   toggleSettings,
-  toggleRoomPanel,
 }: {
   status: Status;
   errorWhileLive: boolean;
@@ -71,9 +77,10 @@ export function PrestartCard({
   onHandoff: () => void;
   reclaimFailedNote: string | null;
   backgroundStopNote: string | null;
-  pendingRoomChip: ReactNode;
+  pickerOpen: boolean;
+  pickerCancelled: boolean;
+  roomChip: ReactNode;
   toggleSettings: () => void;
-  toggleRoomPanel: () => void;
 }) {
   const { guidance, shareSupport, pageLinkCopied, sendPageToComputer, tipsOpen, toggleTips } = capture;
   return (
@@ -87,7 +94,22 @@ export function PrestartCard({
           <p className={styles.errorText}>{error}</p>
           {slowHint && <p className={styles.cardText}>{slowHint}</p>}
           <Button onClick={beginStart}>Try again</Button>
+          {roomChip}
         </>
+      ) : status === 'idle' && pickerCancelled ? (
+        <>
+          <div className={styles.pickerWait} role="alert">
+            <h1 className={styles.title}>{NOTHING_SHARED_TITLE}</h1>
+            <p className={styles.pickerWaitText}>{NOTHING_SHARED_TEXT}</p>
+          </div>
+          <Button className={styles.startBtn} onClick={beginStart}>
+            Try again
+          </Button>
+          {roomChip}
+          <p className={styles.cardText}>{NOTHING_SHARED_BLOCKED}</p>
+        </>
+      ) : status === 'connecting' && pickerOpen ? (
+        <PickerWait />
       ) : status === 'connecting' || status === 'stopping' ? (
         <>
           <div className={styles.spinner} aria-hidden="true" />
@@ -120,6 +142,7 @@ export function PrestartCard({
           <Button className={styles.startBtn} onClick={beginStart}>
             <PlayIcon /> Start a stream
           </Button>
+          {roomChip}
           {/* The anchor's own navigation is the launch: it carries the
               click's activation (docs/69 D4). */}
           {handoffOffered && (
@@ -157,6 +180,7 @@ export function PrestartCard({
                     <p className={styles.tipText}>{WHOLE_SCREEN_TIP}</p>
                     <TipLine copy={AUDIO_TIP[guidance]} />
                     <TipLine copy={NATIVE_TIP} />
+                    <p className={styles.tipText}>{ROOM_TIP}</p>
                   </>
                 )}
               </div>
@@ -171,14 +195,11 @@ export function PrestartCard({
           {backgroundStopNote}
         </p>
       )}
-      {pendingRoomChip}
+      {(status === 'connecting' || status === 'stopping') && roomChip}
 
       <div className={styles.cardFoot}>
         <Button variant="ghost" onClick={toggleSettings}>
           <GearIcon /> Settings
-        </Button>
-        <Button variant="ghost" onClick={toggleRoomPanel}>
-          <PeopleIcon /> Room
         </Button>
         <Button variant="ghost" onClick={() => (window.location.hash = HOME)}>
           <HomeIcon /> Home

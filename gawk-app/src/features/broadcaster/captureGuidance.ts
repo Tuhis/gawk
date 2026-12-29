@@ -171,3 +171,50 @@ export function isHintDismissed(key: string): boolean {
 export function dismissHint(key: string): void {
   writeStored(key, '1');
 }
+
+// UX review 2026-12-29. While the browser's own prompt waits for an answer.
+// The page cannot see or raise that prompt, so it says where to look.
+export const PICKER_WAIT_TITLE = 'Choose what to share';
+export function pickerWaitText(guidance: AudioGuidance, touch: boolean): string {
+  if (touch) return 'Your phone is asking what to share. Choose and confirm there.';
+  const pick = 'Your browser is asking. Pick a screen, window or tab in its prompt, then confirm there.';
+  return guidance === 'chromium' ? `${pick} For sound, tick “Share audio” too.` : pick;
+}
+// Firefox folds a prompt that loses focus into an icon and goes on waiting.
+export const PICKER_WAIT_LOST = 'Can’t see it? Look for an icon in the address bar.';
+
+// No answer came, or it was no. A closed picker and a site that may not share
+// look the same to the page, so the words cover both.
+export const NOTHING_SHARED_TITLE = 'Nothing was shared';
+export const NOTHING_SHARED_TEXT =
+  'The stream didn’t start because no screen was chosen. Try again and pick one when your browser asks.';
+export const NOTHING_SHARED_BLOCKED =
+  'If your browser never asked, allow screen sharing for this site in its settings.';
+
+// Why the display grant was refused: 'cancelled' (closed, or not allowed for
+// the site), 'blocked' (the system said no), or null (not refused, or for
+// another reason). Ask it only of a grant that has settled or will. The
+// grant is asked rather than the start's error, because the worker hands
+// errors back as text, without the name.
+export async function pickerRefusal(grant: Promise<unknown>): Promise<'cancelled' | 'blocked' | null> {
+  const refusal: unknown = await grant.then(
+    () => null,
+    (r: unknown) => r,
+  );
+  const { name, message } = (refusal ?? {}) as { name?: unknown; message?: unknown };
+  if (name === 'AbortError') return 'cancelled';
+  if (name !== 'NotAllowedError') return null;
+  // Chrome's words when macOS withholds Screen Recording.
+  return /by system/i.test(String(message)) ? 'blocked' : 'cancelled';
+}
+
+// The system refused after they chose (macOS without the permission).
+export const SYSTEM_BLOCKED_ERROR =
+  'Your system blocked screen sharing. Allow it for this browser in your system’s privacy settings (on a Mac: ' +
+  'Privacy & Security, Screen Recording), then restart the browser.';
+export const START_SECRET_HINT = 'The publish secret may also be wrong.';
+export const START_CONNECT_ERROR =
+  'The server didn’t answer or turned the stream down. Check your connection and try again in a moment.';
+
+export const ROOM_TIP =
+  'A room puts everyone’s streams side by side, under one link. Yours opens when you go live; to join a friend’s instead, press “Creates a new room”.';

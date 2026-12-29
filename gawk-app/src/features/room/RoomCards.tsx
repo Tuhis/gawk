@@ -2,7 +2,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import styles from './room.module.css';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
-import { QrCode } from '../../ui/QrCode';
+import { InviteCard } from '../../ui/InviteCard';
 import { ObsIcon, ScreenIcon } from '../../ui/Icons';
 import { buildRoomLink } from '../../lib/shareLink';
 import { useSlowConnectHint } from '../../lib/slowConnectHint';
@@ -15,6 +15,7 @@ import {
   ATTACH_REFUSED_CARD,
   CALL_STARTING,
   COPY_LINK_LABEL,
+  EMPTY_CALL_CARD,
   EMPTY_ROOM_CARD,
   HIDDEN_CARD,
   INVITE_CARD,
@@ -65,7 +66,7 @@ function RoomCard({
 
 // R91 (docs/95 §5.4): alone in a call, the card is the way to get someone
 // else in. It goes when a second person is in the room.
-function InviteCard({
+function CallInviteCard({
   sideOpen,
   code,
   copyLink,
@@ -84,30 +85,16 @@ function InviteCard({
 }) {
   return (
     <div className={styles.center} data-panel={sideOpen ? 'true' : 'false'} data-idle="true">
-      <GlassPanel className={styles.card} data-testid="invite-card">
-        <h2 className={styles.cardTitle}>{INVITE_CARD.title}</h2>
-        <p className={styles.inviteLink} data-testid="invite-link">
-          {buildRoomLink(code)}
-        </p>
-        <div className={styles.cardActions}>
-          <Button onClick={copyLink}>{COPY_LINK_LABEL}</Button>
-          {canShare && (
-            <Button variant="secondary" onClick={shareLink}>
-              {SHARE_LINK_LABEL}
-            </Button>
-          )}
-        </div>
-        {/* CL12: the same link as a QR code, for a phone pointed at this
-            screen. Not on a phone, which already holds the link. */}
-        {!narrow && (
-          <div className={styles.inviteScan} data-testid="invite-scan">
-            <QrCode text={buildRoomLink(code)} label={INVITE_SCAN.label} />
-            <div>
-              <strong className={styles.inviteScanTitle}>{INVITE_SCAN.title}</strong>
-              <p className={styles.inviteScanText}>{INVITE_SCAN.body}</p>
-            </div>
-          </div>
-        )}
+      {/* CL12: the QR code is not for a phone, which already holds the link. */}
+      <InviteCard
+        title={INVITE_CARD.title}
+        link={buildRoomLink(code)}
+        copyLabel={COPY_LINK_LABEL}
+        onCopy={copyLink}
+        shareLabel={SHARE_LINK_LABEL}
+        onShare={canShare ? shareLink : null}
+        scan={narrow ? null : INVITE_SCAN}
+      >
         {inviteAskLine !== null ? (
           <p className={styles.cardText} data-testid="invite-ask">
             {inviteAskLine}
@@ -115,7 +102,7 @@ function InviteCard({
         ) : (
           <p className={styles.cardText}>{INVITE_CARD.body}</p>
         )}
-      </GlassPanel>
+      </InviteCard>
     </div>
   );
 }
@@ -309,7 +296,7 @@ export function RoomCards({
         // is in the call bar.
         !(capable && othersOnStage) &&
         !aloneInCall &&
-        card(
+        (capable ? card(EMPTY_CALL_CARD.title, EMPTY_CALL_CARD.body, undefined, true) : card(
           EMPTY_ROOM_CARD.title,
           EMPTY_ROOM_CARD.body,
           canStartStreaming && !obsArmedNow ? (
@@ -336,9 +323,9 @@ export function RoomCards({
             </>
           ) : undefined,
           true,
-        )}
+        ))}
       {aloneInCall && !ownRemoved && visibility !== 'none' && attachmentCount === 0 && !gatedOut && (
-        <InviteCard
+        <CallInviteCard
           sideOpen={sideOpen}
           code={code}
           copyLink={copyLink}

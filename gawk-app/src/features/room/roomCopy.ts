@@ -4,6 +4,7 @@
 // joinable secret and these lines end up
 // in logs and pasted diagnostics; only the on-screen chrome shows it.
 
+import { NOTHING_SHARED_BLOCKED, NOTHING_SHARED_TITLE, SYSTEM_BLOCKED_ERROR } from '../broadcaster/captureGuidance';
 import type { RoomFailureKind } from '../../transport/room-session';
 import {
   ROOM_COMMAND_ADMIT,
@@ -212,7 +213,14 @@ export const NONE_CHOSEN_CARD: Card = {
 
 export const EMPTY_ROOM_CARD: Card = {
   title: 'Nobody is streaming yet',
-  body: 'You’re in the room. Streams appear here the moment someone attaches one.',
+  body: 'You’re in the room. Streams appear here the moment someone starts one.',
+};
+
+// The same quiet stage in a call, whose bar below has the camera and the
+// screen.
+export const EMPTY_CALL_CARD: Card = {
+  title: 'Nobody is sharing yet',
+  body: 'You’re in the call. Turn on your camera or share your screen with the buttons below.',
 };
 
 // A gated static room admitted us as a watcher but withheld the attach grant,
@@ -269,6 +277,13 @@ export const STOP_SHARING_LABEL = 'Stop sharing';
 export const SHARING_STARTING_LABEL = 'Starting…';
 // The publish-secret prompt's button when it stands before a share.
 export const SHARE_SECRET_SUBMIT_LABEL = 'Share screen';
+
+// The toasts when the browser's share prompt ended without a screen.
+export const SHARE_NOTHING_NOTE = {
+  text: NOTHING_SHARED_TITLE,
+  note: `No screen was chosen. ${NOTHING_SHARED_BLOCKED}`,
+};
+export const SHARE_BLOCKED_NOTE = { text: 'Couldn’t share your screen', note: SYSTEM_BLOCKED_ERROR };
 
 // The toast when a share does not start or ends on a failure. The cause is
 // the pipeline's message, as the broadcaster page's error card shows it.
@@ -403,6 +418,7 @@ export function obsLeftToast(call: boolean, code: string): { text: string; note:
 // The call bar's exit (OD11). The footer's own, in every other room, says
 // the same.
 export const LEAVE_LABEL = 'Leave';
+export const LEAVE_HOSTED_TITLE = 'Leave the room (your stream keeps going)';
 
 // A phone's ⋮ in a call: its bar has no room for the microphone's caret.
 export const MIC_SETTINGS_MENU_LABEL = 'Microphone settings…';
