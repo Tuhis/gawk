@@ -217,6 +217,12 @@ Any other value is a parse error. A new category is a wire change.
 - **After Send**: "Thanks. The operator of *host* will review this.", then
   **Block *nickname*** and Done. If the ack doesn't arrive in 10 s: "This
   report couldn't be sent. Try again, or write to *contact*."
+- **A person report spans one room snapshot.** It carries only the
+  participant ID, and the relay names whoever has that ID when it lands.
+  If a new snapshot arrived after the sheet opened (the room started again
+  on another pod, so IDs restarted), the app sends nothing and shows the
+  same "couldn't be sent" step; a rename within the snapshot still sends.
+  The same snapshot rule as Block (§5.6, D17). *(Added 2026-12-29, #1158.)*
 - **Contact** at the foot of the sheet (D22).
 
 ### 5.5 `gawk-admin`
