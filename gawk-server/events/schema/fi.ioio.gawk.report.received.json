@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gawk.ioio.fi/schemas/events/fi.ioio.gawk.report.received.json",
+  "title": "Report received",
+  "description": "Viewers' reports about one target opened an incident (R100, docs/103 D13): page the operator. A further report on the open incident updates it in the portal and pages nothing. It names the target and never the reporter: no address, no reporter nickname, no reporter hash. The `data` of a `fi.ioio.gawk.report.received` CloudEvent.",
+  "type": "object",
+  "properties": {
+    "actor": {
+      "$ref": "common.json#/$defs/actor"
+    },
+    "incidentId": {
+      "$ref": "common.json#/$defs/reportIncidentId"
+    },
+    "categories": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "common.json#/$defs/reportCategory"
+      },
+      "description": "Every category reported on the incident so far, in the order of §5.3."
+    },
+    "count": {
+      "$ref": "common.json#/$defs/count",
+      "description": "How many reports the incident holds."
+    },
+    "reporters": {
+      "$ref": "common.json#/$defs/count",
+      "description": "How many distinct reporters made them. Who they are is in the portal only, never in an event."
+    },
+    "targetKind": {
+      "$ref": "common.json#/$defs/reportTargetKind"
+    },
+    "broadcastIds": {
+      "type": "array",
+      "items": {
+        "$ref": "common.json#/$defs/broadcastId"
+      },
+      "description": "The raw IDs of the target's stream and camera, when it had any. Joinable.",
+      "x-gawk-sensitive": true
+    },
+    "roomCode": {
+      "$ref": "common.json#/$defs/roomCode",
+      "description": "The raw code of the room the target was in; absent for a standalone stream.",
+      "x-gawk-sensitive": true
+    },
+    "targetNickname": {
+      "$ref": "common.json#/$defs/nickname",
+      "description": "The target's nickname as the room showed it, or a native Mumble user's name."
+    },
+    "note": {
+      "$ref": "common.json#/$defs/reportNote",
+      "description": "The newest non-empty note on the incident: a reporter's own words about the target."
+    },
+    "summary": {
+      "$ref": "common.json#/$defs/summary"
+    },
+    "portalUrl": {
+      "$ref": "common.json#/$defs/portalUrl"
+    }
+  },
+  "required": [
+    "actor",
+    "incidentId",
+    "categories",
+    "count",
+    "reporters",
+    "targetKind"
+  ]
+}

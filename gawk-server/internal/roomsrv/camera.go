@@ -341,12 +341,7 @@ func (r *Registry) cameraRosterEventLocked(rm *room, seq uint32) wire.RoomEvent 
 		e := rm.cam.entries[uint16(pid)]
 		ev.Cameras = append(ev.Cameras, wire.RoomCamera{ParticipantID: e.pid, BroadcastID: e.id, Live: e.live})
 	}
-	for _, a := range rm.attachments {
-		if a.ownerPID == 0 || rm.participants[a.ownerPID] == nil || len(ev.StreamOwners) == wire.MaxRoomStreamOwners {
-			continue
-		}
-		ev.StreamOwners = append(ev.StreamOwners, wire.RoomStreamOwner{BroadcastID: a.id, ParticipantID: a.ownerPID})
-	}
+	ev.StreamOwners = streamOwnersLocked(rm)
 	return ev
 }
 

@@ -13,6 +13,7 @@ import { CalibrationView } from './views/CalibrationView.tsx';
 import { EventsView } from './views/EventsView.tsx';
 import { RelaysView } from './views/RelaysView.tsx';
 import { PopsView } from './views/PopsView.tsx';
+import { ReportsView } from './views/ReportsView.tsx';
 import { RoomsView } from './views/RoomsView.tsx';
 import { WebhooksView } from './views/WebhooksView.tsx';
 import styles from './App.module.css';
@@ -23,8 +24,12 @@ import styles from './App.module.css';
 // to #/api and never before.
 const ApiView = lazy(() => import('./views/ApiView.tsx'));
 
+// Reports (R100, docs/103 §5.5) sits beside Broadcasts and is unconditional:
+// a deployment whose relays take no reports simply lists none, and a page's
+// portalUrl must always land.
 const NAV: readonly { view: ViewName; label: string }[] = [
   { view: 'broadcasts', label: 'Broadcasts' },
+  { view: 'reports', label: 'Reports' },
   { view: 'bans', label: 'Bans' },
   { view: 'events', label: 'Events' },
   { view: 'relays', label: 'Relays' },
@@ -187,6 +192,9 @@ function Routed({
           screening={screening}
         />
       );
+    case 'reports':
+      // `#/reports/<id>`: one incident, where a report page's portalUrl lands.
+      return <ReportsView detail={detail} killCooldownSeconds={cooldownSeconds} />;
     case 'bans':
       return <BansView />;
     case 'events':

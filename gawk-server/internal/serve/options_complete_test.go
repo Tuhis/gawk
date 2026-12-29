@@ -144,6 +144,7 @@ func TestRoomOptionsMapEveryField(t *testing.T) {
 		"OnCameraEnd":     run,
 		"OnCameraRevoked": run,
 		"CallTelemetry":   run,
+		"Reports":         run,
 		// Ticket lifetimes and coalescing intervals are protocol constants
 		// (docs/93 §5.2, docs/95 §5.9, docs/100 §5.8), not operator knobs.
 		"Cameras.PublishTicketTTL": fixed,
@@ -156,6 +157,16 @@ func TestRoomOptionsMapEveryField(t *testing.T) {
 		// The room lease's duration, which the store owns; the registry's
 		// default restates it.
 		"Ask.LeaseDuration": fixed,
+	})
+}
+
+// R100 (docs/103 D7): the report limits reach the queue (the R2 rule).
+func TestReportsOptionsMapEveryField(t *testing.T) {
+	checkMapped(t, "reports.Options", reportsOptions(filledConfig(t)), map[string]string{
+		"MaxRecords": "no knob by design: docs/103 D8's bound",
+		"MaxAge":     "no knob by design: docs/103 D8's bound",
+		"Now":        "test seam",
+		"Metrics":    "wiring: Run installs it, not the config",
 	})
 }
 
@@ -172,14 +183,14 @@ func TestLimitsCoverEveryFeatureSwitch(t *testing.T) {
 		"max_rooms", "max_room_broadcasts", "max_room_participants", "conn_rate_limit", "conn_burst_limit",
 		"voice_max_rooms", "voice_max_users_per_room", "max_room_cameras", "camera_max_bandwidth_bytes",
 		"max_calls_per_ip", "room_max_peeks", "room_max_peeks_per_ip", "room_max_knocks", "room_max_knocks_per_ip",
-		"room_knock_timeout_seconds",
+		"room_knock_timeout_seconds", "report_rate_session", "report_rate_ip",
 	} {
 		v, ok := l[name]
 		if !ok || v == 0 {
 			t.Errorf("limits()[%q] = %v, %v with every knob set", name, v, ok)
 		}
 	}
-	if len(l) != 20 {
-		t.Errorf("limits() has %d series; this test names 20. A new one needs a line here: %s", len(l), fmt.Sprint(l))
+	if len(l) != 22 {
+		t.Errorf("limits() has %d series; this test names 22. A new one needs a line here: %s", len(l), fmt.Sprint(l))
 	}
 }

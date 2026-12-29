@@ -50,11 +50,15 @@ const (
 	// pop.* event is about, so it belongs only in subject, `pop` and the
 	// summary.
 	poisonPopName = "assembly-2026"
+	// The reporter's keyed hash and nickname (R100): portal-only, never in
+	// any delivery (docs/103 OD16).
+	poisonReporterHash = "c0ffee00deadbeef"
+	poisonReporterNick = "ReporterNickname"
 )
 
 // neverPoisons may appear nowhere in a delivery.
 var neverPoisons = []string{poisonRawIPv4, poisonCIDR, poisonRawIPv6, poisonIPv6CIDR, poisonOperatorNote,
-	poisonAttachSecret}
+	poisonAttachSecret, poisonReporterHash, poisonReporterNick}
 
 // identityPoisons are the joinable identifiers D9 delivers: allowed in
 // `subject` and in their own `data` property, nowhere else.
@@ -75,6 +79,12 @@ func poisonedEvent(eventType string) store.Event {
 	}
 	if strings.HasPrefix(eventType, "pop.") {
 		summary = store.SummarizePop(eventType, poisonPopName, "juho@example.com")
+	}
+	if strings.HasPrefix(eventType, "report.") {
+		// R100: the target's nickname, room and broadcast, as the producers
+		// name them (docs/103 D13).
+		summary = store.SummarizeReportReceived(store.ReportIncident{TargetKind: "person", TargetNickname: "Alice",
+			RoomCode: poisonRoomCode, BroadcastIDs: []string{poisonRawID}, Categories: []string{"harassment"}, Count: 1, Reporters: 1})
 	}
 	payload := map[string]any{
 		store.PayloadReason:  "terms violation", // operator text: deliberately NOT poisoned
@@ -116,6 +126,22 @@ func poisonedEvent(eventType string) store.Event {
 		// publisherIp and peer above stand for them.
 		store.PayloadPop:            poisonPopName,
 		store.PayloadPopDisplayName: "Assembly 2026",
+		// R100's report keys (docs/103 D13), well-formed so every report
+		// type renders — and, planted beside them, the reporter's address,
+		// hash and nickname a producer must never write and a delivery must
+		// never carry (OD16).
+		store.PayloadIncidentID:     17,
+		store.PayloadCategories:     []string{"harassment"},
+		store.PayloadCount:          1,
+		store.PayloadReporters:      1,
+		store.PayloadTargetKind:     "person",
+		store.PayloadBroadcastIDs:   []string{poisonRawID},
+		store.PayloadTargetNickname: "Alice",
+		store.PayloadNote:           "a note about Alice",
+		store.PayloadFirstReportAt:  "2026-08-20T15:00:00Z",
+		"reporterAddr":              poisonRawIPv4,
+		"reporterHash":              poisonReporterHash,
+		"reporterNickname":          poisonReporterNick,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -160,8 +186,12 @@ func withoutIdentity(t *testing.T, body []byte) string {
 	}
 	delete(m, "subject")
 	if data, _ := m["data"].(map[string]any); data != nil {
-		for _, k := range []string{"broadcastId", "roomCode", "displayCode", "pop", "summary"} {
+		for _, k := range []string{"broadcastId", "broadcastIds", "roomCode", "displayCode", "pop", "summary"} {
 			delete(data, k)
+		}
+		// A report's page is keyed by its incident number, not an identity.
+		if typ, _ := m["type"].(string); events.Scope(typ) == "report" {
+			delete(data, "portalUrl")
 		}
 		// A PoP's page is keyed by its name, so a pop.* deep link names it;
 		// the caller checks that link exactly.
@@ -185,6 +215,12 @@ func summaryNamesOnlyItsOwnEvent(t *testing.T, envelope, data map[string]any) {
 	summary, _ := data["summary"].(string)
 	own := map[string]bool{}
 	for _, v := range []any{envelope["subject"], data["broadcastId"], data["roomCode"], data["displayCode"], data["pop"]} {
+		if s, _ := v.(string); s != "" {
+			own[s] = true
+		}
+	}
+	ids, _ := data["broadcastIds"].([]any)
+	for _, v := range ids {
 		if s, _ := v.(string); s != "" {
 			own[s] = true
 		}
@@ -272,6 +308,15 @@ func TestNoIPOrStraySecretInAnyDelivery(t *testing.T) {
 				if data["pop"] != poisonPopName || data["displayName"] != "Assembly 2026" {
 					t.Errorf("pop = %v, displayName = %v, want the PoP's name and display name", data["pop"], data["displayName"])
 				}
+			} else if strings.HasPrefix(eventType, "report.") {
+				// A report (R100) is about its room when it has one, and
+				// links to its incident; the target's broadcasts ride in
+				// broadcastIds.
+				wantURL = "https://admin.example.com/#/reports/17"
+				wantSubject = poisonRoomCode
+				if ids, _ := data["broadcastIds"].([]any); len(ids) != 1 || ids[0] != poisonRawID {
+					t.Errorf("broadcastIds = %v, want [%q] (D9)", data["broadcastIds"], poisonRawID)
+				}
 			} else if data["broadcastId"] != poisonRawID {
 				t.Errorf("broadcastId = %v, want the raw ID %q (D9)", data["broadcastId"], poisonRawID)
 			}
@@ -337,6 +382,12 @@ func TestSummaryPresentWithoutOneInThePayload(t *testing.T) {
 		if eventType == store.EventContentFlagResolved {
 			// Refused outright without its resolution, which has no safe
 			// default: TestAResolvedFlagWithoutAResolutionIsRefused.
+			continue
+		}
+		if strings.HasPrefix(eventType, "report.") {
+			// Refused outright without its incident:
+			// TestAReportEventWithoutItsIncidentIsRefused. The fallback is
+			// TestAReportRowWithoutASummaryGetsOne's.
 			continue
 		}
 		t.Run(eventType, func(t *testing.T) {

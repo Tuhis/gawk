@@ -85,6 +85,10 @@ pub enum WireError {
     BadRoomEvent,
     /// A RoomCommand of a KNOWN kind that fails validation.
     BadRoomCommand,
+    /// A Report, ReportAck or room report (R100) that fails validation: a
+    /// category outside 1–6, a note over its bounds or not UTF-8, a target
+    /// kind it does not know, reserved bits, or an inexact length.
+    BadReport,
     /// A RoomPeek (0x20, R91) that fails validation (reserved bits, more
     /// names than participants or than the cap, nickname bound/UTF-8, an
     /// ended record that says anything else, or inexact length).
@@ -179,6 +183,7 @@ impl fmt::Display for WireError {
             Self::BadRoomState => write!(f, "wire: invalid room state"),
             Self::BadRoomEvent => write!(f, "wire: invalid room event"),
             Self::BadRoomCommand => write!(f, "wire: invalid room command"),
+            Self::BadReport => write!(f, "wire: invalid report"),
             Self::BadRoomPeek => write!(f, "wire: invalid room peek"),
             Self::BadRoomKnock => write!(f, "wire: invalid room knock"),
             Self::UnknownRoomKind { seq, kind } => write!(

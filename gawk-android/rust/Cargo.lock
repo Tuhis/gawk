@@ -796,9 +796,12 @@ dependencies = [
  "gawk-viewer",
  "gawk-wire",
  "log",
+ "serde",
+ "serde_json",
  "thiserror",
  "tokio",
  "uniffi",
+ "url",
 ]
 
 [[package]]

@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { cameraOf, useRoomStore } from '../../../state/roomStore';
+import { useBlockMatcher } from '../../report/useBlockMatcher';
 import { SELF_VIEW_LABEL, faceLabel } from './cameraCopy';
 import { useCameraStore } from './cameraStore';
 import { FacePlayer, type FaceState } from './facePlayer';
@@ -72,7 +73,16 @@ function RemoteFace({ participantId, broadcastId, paused = false, name = '', onS
   const rosterId = useRoomStore((s) =>
     participantId === undefined ? null : (cameraOf(s.cameraRoster, participantId)?.broadcastId ?? null),
   );
-  const id = participantId === undefined ? (broadcastId ?? null) : rosterId;
+  // R100 (docs/103 D18): a camera whose roster entry names a blocked
+  // participant or broadcast is never dialled.
+  const roomCode = useRoomStore((s) => s.snapshot?.code ?? null);
+  const blocks = useBlockMatcher(roomCode);
+  const isBlocked = (pid: number | undefined, bid: string | null) =>
+    (pid !== undefined && blocks.person(pid)) || (bid !== null && blocks.stream(bid));
+  const blockedRef = useRef(isBlocked);
+  blockedRef.current = isBlocked;
+  const rawId = participantId === undefined ? (broadcastId ?? null) : rosterId;
+  const id = isBlocked(participantId, rawId) ? null : rawId;
   const hidden = useDocumentHidden();
   const target = host !== null && !paused && !hidden && !ctx?.facesOff ? id : null;
 
@@ -100,8 +110,8 @@ function RemoteFace({ participantId, broadcastId, paused = false, name = '', onS
       createPipeline: host.createFacePipeline,
       currentId: () => {
         const pid = participantRef.current;
-        if (pid === undefined) return explicitRef.current;
-        return cameraOf(useRoomStore.getState().cameraRoster, pid)?.broadcastId ?? null;
+        const bid = pid === undefined ? explicitRef.current : (cameraOf(useRoomStore.getState().cameraRoster, pid)?.broadcastId ?? null);
+        return blockedRef.current(pid, bid) ? null : bid;
       },
       onFrame: (frame) => {
         try {

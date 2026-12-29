@@ -55,7 +55,8 @@ adb shell pm grant fi.ioio.gawk android.permission.POST_NOTIFICATIONS
 adb shell am force-stop fi.ioio.gawk
 adb logcat -c
 adb shell am start -n fi.ioio.gawk/.MainActivity \
-  --es devRelay "https://10.0.2.2:$port" --ez devTestSource true --ez devGoLive true >/dev/null
+  --es devRelay "https://10.0.2.2:$port" --ez devTestSource true --ez devGoLive true \
+  --ez devAgreed true >/dev/null
 
 echo "== the synthetic broadcast reaches the relay"
 until_ok 60 live || { echo "no live broadcast" >&2; adb logcat -d | grep -E ' gawk ' | tail -40 >&2; exit 1; }

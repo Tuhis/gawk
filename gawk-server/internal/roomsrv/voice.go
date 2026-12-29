@@ -299,6 +299,7 @@ func (r *Registry) resendStatesLocked(rm *room) {
 		p.enqueueLocked(r.stateRecordLocked(rm, p))
 		r.sendVoiceRosterToLocked(rm, p)
 		r.sendCameraRosterToLocked(rm, p)
+		r.sendStreamOwnersToLocked(rm, p)
 		r.sendAskStateToLocked(rm, p)
 	}
 	for _, b := range rm.shares {

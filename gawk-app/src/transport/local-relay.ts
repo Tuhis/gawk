@@ -11,12 +11,15 @@ import { log } from '../lib/logger';
 import {
   TYPE_LOCAL_RELAY_INFO,
   TYPE_LOCAL_RELAY_OFFER,
+  TYPE_RELAY_IDENTITY,
   WIRE_VERSION,
   WireError,
   parseLocalRelayInfo,
   parseLocalRelayOffer,
+  parseRelayIdentity,
   type LocalRelayInfoMessage,
   type LocalRelayOfferMessage,
+  type RelayIdentityMessage,
 } from './wire';
 
 // Plain data on purpose: the event crosses from the viewer workers to the
@@ -77,13 +80,15 @@ export async function readWholeStream(
 }
 
 // For a session that reads no media (the room control session): every
-// server uni stream is read, bounded, and only 0x18/0x19 are dispatched. The
-// rest are dropped, as a room session always ignored them. Returns when the
-// session ends or `signal` aborts.
+// server uni stream is read, bounded, and only 0x18/0x19 and, R100 (docs/103
+// D3), the relay's RelayIdentity (0x11) are dispatched. The rest are
+// dropped, as a room session always ignored them. Returns when the session
+// ends or `signal` aborts.
 export async function readLocalRelayStreams(
   wt: WebTransport,
-  onEvent: (ev: LocalRelayEvent) => void,
+  onEvent: ((ev: LocalRelayEvent) => void) | null,
   signal?: AbortSignal,
+  onIdentity?: (identity: RelayIdentityMessage) => void,
 ): Promise<void> {
   let reader: ReadableStreamDefaultReader<ReadableStream<Uint8Array>>;
   try {
@@ -101,7 +106,17 @@ export async function readLocalRelayStreams(
       tasks.push(
         readWholeStream(value, LOCAL_RELAY_STREAM_MAX_BYTES).then(
           (buf) => {
-            if (buf === null || buf.length < 2 || !isLocalRelayType(buf[1])) return;
+            if (buf === null || buf.length < 2 || buf[0] !== WIRE_VERSION) return;
+            if (buf[1] === TYPE_RELAY_IDENTITY) {
+              if (!onIdentity) return;
+              try {
+                onIdentity(parseRelayIdentity(buf));
+              } catch (e) {
+                log.warn('relay identity unreadable:', e);
+              }
+              return;
+            }
+            if (!onEvent || !isLocalRelayType(buf[1])) return;
             try {
               onEvent(parseLocalRelayEvent(buf));
             } catch (e) {

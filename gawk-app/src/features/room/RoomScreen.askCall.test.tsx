@@ -604,7 +604,10 @@ describe('the keepers’ switch and Remove (AJ7, D26)', () => {
     await askingCall(ROOM_ASK_FLAG_ON);
     openPeople();
     expect(switchOf()).toBeNull();
-    expect(screen.queryByRole('button', { name: /^More for / })).toBeNull();
+    // R100: a person's row menu exists for everyone (Block), but holds no
+    // Remove for a non-keeper.
+    fireEvent.click(within(rowOf('Otso')).getByRole('button', { name: 'More for Otso' }));
+    expect(screen.queryByRole('menuitem', { name: /Remove from call/ })).toBeNull();
   });
 
   it('a static room’s secret holder gets the switch with the secret’s line; without the keeper bit nobody does', async () => {
@@ -670,7 +673,8 @@ describe('the keepers’ switch and Remove (AJ7, D26)', () => {
     await askingCall(ROOM_ASK_FLAG_KEEPER);
     openPeople();
     expect(switchOf()).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /^More for / })).toBeNull();
+    fireEvent.click(within(rowOf('Otso')).getByRole('button', { name: 'More for Otso' }));
+    expect(screen.queryByRole('menuitem', { name: /Remove from call/ })).toBeNull();
   });
 
   it('the removed person sees their card', async () => {

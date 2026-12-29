@@ -21,6 +21,7 @@ import type { ReleasedFrame } from './reorder-buffer';
 import {
   CLOSE_CODE_TERMINATED_BY_OPERATOR,
   type DecoderConfigMessage,
+  type RelayIdentityMessage,
   type TelemetryHelloMessage,
 } from './wire';
 import type { DecodedFrame } from '../media/decoder';
@@ -114,12 +115,16 @@ export interface ViewerSessionCallbacks {
   onTelemetryEndpoint?: (url: string) => void;
   // R74: 0x18 / 0x19 from every pipeline attempt.
   onLocalRelay?: (ev: LocalRelayEvent) => void;
+  // R100 (docs/103 D3): the relay's identity, from every pipeline attempt.
+  onRelayIdentity?: (identity: RelayIdentityMessage) => void;
 }
 
 // The subset of ViewerPipeline the session drives; injectable for tests.
 export interface PipelineHandle {
   start(): Promise<void>;
   stop(): Promise<void>;
+  // R100 (docs/103 D4); optional so test pipelines compile.
+  sendReport?(report: Uint8Array): Promise<Uint8Array | null>;
 }
 
 export type PipelineFactory = (
@@ -224,6 +229,13 @@ export class ViewerSession {
     }
   }
 
+  // R100 (docs/103 D4): one encoded Report on the connected attempt's
+  // session; null while none is connected.
+  sendReport(report: Uint8Array): Promise<Uint8Array | null> {
+    if (this.stopped || this.starting !== null) return Promise.resolve(null);
+    return this.pipeline?.sendReport?.(report) ?? Promise.resolve(null);
+  }
+
   // The end reason for whatever close code ended the last attempt. Only 4006
   // is distinguishable to a viewer; every other terminal ending reads the same
   // ("the stream is over") whether the broadcaster stopped or the relay did.
@@ -257,6 +269,9 @@ export class ViewerSession {
       ...(this.cb.onTelemetryHello ? { onTelemetryHello: (h) => this.cb.onTelemetryHello?.(h) } : {}),
       ...(this.cb.onTelemetryEndpoint ? { onTelemetryEndpoint: (u: string) => this.cb.onTelemetryEndpoint?.(u) } : {}),
       ...(this.cb.onLocalRelay ? { onLocalRelay: (ev: LocalRelayEvent) => this.cb.onLocalRelay?.(ev) } : {}),
+      ...(this.cb.onRelayIdentity
+        ? { onRelayIdentity: (id: RelayIdentityMessage) => this.cb.onRelayIdentity?.(id) }
+        : {}),
     };
     // A reconnect means a fresh pipeline on a possibly-restarted timeline —
     // reset the sink before its first packets land.

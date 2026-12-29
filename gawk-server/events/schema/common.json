@@ -190,6 +190,48 @@
       ],
       "description": "Whether a room's broadcasts are exempt from content screening or screened like every other broadcast."
     },
+    "reportIncidentId": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The portal's identifier of one report incident (R100, docs/103 D11). The received, reminded and resolved events of one incident carry the same number."
+    },
+    "reportCategory": {
+      "type": "string",
+      "enum": [
+        "sexual",
+        "violence",
+        "harassment",
+        "spam",
+        "illegal",
+        "other"
+      ],
+      "description": "What a viewer reported (docs/103 §5.3): sexual content, violence or gore, harassment or hate, spam or scam, illegal content or child safety, or something else."
+    },
+    "reportTargetKind": {
+      "type": "string",
+      "enum": [
+        "stream",
+        "person",
+        "voiceUser"
+      ],
+      "description": "What a report is about: a stream, a person in a room (their stream, camera, voice and nickname together), or a native Mumble user in a room's voice, whom the operator handles in murmur."
+    },
+    "reportResolution": {
+      "type": "string",
+      "enum": [
+        "dismissed",
+        "killed",
+        "banned",
+        "removed",
+        "removed_banned"
+      ],
+      "description": "How a report incident ended: an operator dismissed it, killed or banned one of the target's broadcasts, removed the person from the room, or removed and IP-banned them."
+    },
+    "reportNote": {
+      "type": "string",
+      "maxLength": 280,
+      "description": "A reporter's own words about the target: free user text, at most 280 characters."
+    },
     "timestamp": {
       "type": "string",
       "format": "date-time",

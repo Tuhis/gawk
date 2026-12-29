@@ -96,7 +96,11 @@ type Room struct {
 	// Key is the HMAC'd handle /statusz and the metrics use.
 	Key string `json:"key"`
 	// Kind is "static" or "dynamic" (rooms.KindStatic / KindDynamic).
-	Kind        string    `json:"kind"`
+	Kind string `json:"kind"`
+	// Epoch is the room's home epoch (the home lease's generation): R100's
+	// participant routes refuse a stale one, because a new home re-issues
+	// participant IDs (docs/103 D15).
+	Epoch       uint64    `json:"epoch,omitempty"`
 	DisplayCode string    `json:"displayCode"`
 	DisplayName string    `json:"displayName,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`

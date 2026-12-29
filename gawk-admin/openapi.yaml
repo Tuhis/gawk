@@ -171,6 +171,8 @@ tags:
     description: Room custom resources. Only served when the deployment enables rooms.
   - name: screening
     description: Automatic content flagging (R40). Only served when the deployment enables screening.
+  - name: reports
+    description: Viewers' reports about a stream or a person (R100), folded into incidents.
   - name: pops
     description: PoP relays (R74) and their pairing. Only served when the deployment enables PoPs.
 
@@ -1815,6 +1817,418 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
 
+  /api/v1/reports:
+    get:
+      operationId: listReports
+      tags: [reports]
+      summary: List report incidents
+      description: |
+        Viewers' reports (R100), folded into incidents: every report about
+        the same target — sharing one of its broadcast IDs, its participant
+        ID in its room's home epoch, or a native Mumble user's name in a
+        room — joins one incident. Open incidents come first, then the
+        newest. An incident is unresolved while `open` or `acknowledged`.
+
+        `live` is the portal's last verdict on whether the target is still
+        there; an open incident re-pages (`report.reminded`) every repage
+        interval only while it is. `status.route` is `false` when no enabled
+        webhook would deliver `report.received`; `status.hashKey` is `false`
+        when the deployment has no `-report-hash-key`, and then reports are
+        refused and counted in `status.refused`.
+
+        The list carries no reporter: open one incident for its reports.
+      x-gawk-roles: [operator]
+      parameters:
+        - name: state
+          in: query
+          description: '`unresolved` (the default), `open`, `acknowledged`, `resolved` or `all`.'
+          schema: { type: string, enum: [unresolved, open, acknowledged, resolved, all] }
+        - name: limit
+          in: query
+          description: Page size, at most 500. Defaults to 100.
+          schema: { type: integer, format: int32, minimum: 1 }
+      responses:
+        '200':
+          description: The incidents and the reports plane's health.
+          x-gawk-sensitive: true
+          x-gawk-sensitive-reason: Contains raw broadcast IDs, room codes and watch links.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportsPage' }
+              example:
+                reports:
+                  - id: 17
+                    state: open
+                    targetKind: person
+                    broadcastIds: [ABC234]
+                    roomCode: r7k3mx
+                    roomEpoch: 3
+                    participantId: 4
+                    targetNickname: Alice
+                    categories: [harassment]
+                    note: keeps shouting slurs in voice
+                    count: 2
+                    reporters: 2
+                    firstReportAt: '2026-12-24T10:00:00Z'
+                    lastReportAt: '2026-12-24T10:02:00Z'
+                    reminders: 0
+                    live: true
+                    removable: true
+                    broadcasts:
+                      - { id: ABC234, key: 9f2c41ab77de, live: true, watch: 'https://gawk.example/#/view/ABC234' }
+                    links: { watch: 'https://gawk.example/#/view/ABC234', room: 'https://gawk.example/#/room/R7K3MX' }
+                    room: { live: true, displayCode: R7K3MX, present: true }
+                status: { route: true, incidents: 1, hashKey: true, refused: 0 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /api/v1/reports/{id}:
+    get:
+      operationId: getReport
+      tags: [reports]
+      summary: Get a report incident with its reports
+      description: |
+        One incident and every report it holds, oldest first: the category,
+        the note, and who made it — the reporter's room nickname and the
+        keyed hash of their address. This is the only place either is shown;
+        no event or webhook ever carries them, and the address itself is
+        never stored.
+      x-gawk-roles: [operator]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The incident's `id`.
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: The incident.
+          x-gawk-sensitive: true
+          x-gawk-sensitive-reason: Contains raw broadcast IDs, the room code, and reporters' nicknames and hashes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportIncident' }
+              example:
+                id: 17
+                state: open
+                targetKind: person
+                broadcastIds: [ABC234]
+                roomCode: r7k3mx
+                roomEpoch: 3
+                participantId: 4
+                targetNickname: Alice
+                categories: [harassment]
+                note: keeps shouting slurs in voice
+                count: 2
+                reporters: 2
+                firstReportAt: '2026-12-24T10:00:00Z'
+                lastReportAt: '2026-12-24T10:02:00Z'
+                reminders: 0
+                live: true
+                removable: true
+                broadcasts:
+                  - { id: ABC234, key: 9f2c41ab77de, live: true, watch: 'https://gawk.example/#/view/ABC234' }
+                room: { live: true, displayCode: R7K3MX, present: true }
+                reports:
+                  - id: 41
+                    category: harassment
+                    note: keeps shouting slurs in voice
+                    targetKind: person
+                    targetNickname: Alice
+                    broadcastIds: [ABC234]
+                    voiceLive: true
+                    reporterNickname: Bob
+                    reporterHash: 3a7f09c2d41e88b0
+                    pod: gawk-server-0
+                    receivedAt: '2026-12-24T10:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+
+  /api/v1/reports/{id}/acknowledge:
+    post:
+      operationId: acknowledgeReport
+      tags: [reports]
+      summary: Acknowledge a report incident
+      description: |
+        Says "I'm looking": the incident stops re-paging. It stays unresolved
+        until an operator dismisses it, kills or bans one of the target's
+        broadcasts, or removes the person. Only an open incident can be
+        acknowledged; anything else returns `409` with code `report_state`.
+      x-gawk-roles: [operator]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The incident's `id`.
+          schema: { type: integer, format: int64 }
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmptyRequest' }
+            example: {}
+      responses:
+        '200':
+          description: The acknowledged incident.
+          x-gawk-sensitive: true
+          x-gawk-sensitive-reason: Contains raw broadcast IDs, the room code, and reporters' nicknames and hashes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportIncident' }
+              example:
+                id: 17
+                state: acknowledged
+                targetKind: stream
+                broadcastIds: [ABC234]
+                categories: [spam]
+                count: 1
+                reporters: 1
+                firstReportAt: '2026-12-24T10:00:00Z'
+                lastReportAt: '2026-12-24T10:00:00Z'
+                acknowledgedAt: '2026-12-24T10:05:00Z'
+                acknowledgedBy: operator@example.org
+                reminders: 0
+                live: true
+                removable: false
+                broadcasts: [{ id: ABC234, live: true }]
+                reports: []
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+
+  /api/v1/reports/{id}/dismiss:
+    post:
+      operationId: dismissReport
+      tags: [reports]
+      summary: Dismiss a report incident
+      description: |
+        Resolves the incident as `dismissed` with the operator's `reason` —
+        `not_a_violation`, `duplicate` or `other` — and records
+        `report.resolved`. A later report about the same target opens a new
+        incident and pages again. An already resolved incident returns `409`
+        with code `report_state`; an unknown reason is `400`.
+      x-gawk-roles: [operator]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The incident's `id`.
+          schema: { type: integer, format: int64 }
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DismissReportRequest' }
+            example: { reason: not_a_violation }
+      responses:
+        '200':
+          description: The dismissed incident.
+          x-gawk-sensitive: true
+          x-gawk-sensitive-reason: Contains raw broadcast IDs, the room code, and reporters' nicknames and hashes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportIncident' }
+              example:
+                id: 17
+                state: resolved
+                resolution: dismissed
+                resolutionReason: not_a_violation
+                targetKind: stream
+                broadcastIds: [ABC234]
+                categories: [spam]
+                count: 1
+                reporters: 1
+                firstReportAt: '2026-12-24T10:00:00Z'
+                lastReportAt: '2026-12-24T10:00:00Z'
+                resolvedAt: '2026-12-24T10:06:00Z'
+                resolvedBy: operator@example.org
+                reminders: 0
+                live: true
+                removable: false
+                broadcasts: [{ id: ABC234, live: true }]
+                reports: []
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+
+  /api/v1/reports/{id}/remove:
+    post:
+      operationId: removeReported
+      tags: [reports]
+      summary: Remove the reported person from their room
+      description: |
+        Ends the reported person's room session as a room keeper's Remove
+        does — their control session, camera and voice — on the room's home
+        relay pod, and resolves the incident `removed`. They may join again;
+        use remove-and-ban to stop that.
+
+        Only an incident about a person in a room can be removed (`409`
+        `report_not_removable`). When the person has left, or the room has
+        ended or moved to another relay pod since the report so their
+        participant ID names nobody, the answer is `409` `report_target_gone`.
+      x-gawk-roles: [operator]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The incident's `id`.
+          schema: { type: integer, format: int64 }
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmptyRequest' }
+            example: {}
+      responses:
+        '200':
+          description: The person was removed; the resolved incident.
+          x-gawk-sensitive: true
+          x-gawk-sensitive-reason: Contains raw broadcast IDs, the room code, and reporters' nicknames and hashes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoveReportResult' }
+              example:
+                report:
+                  id: 17
+                  state: resolved
+                  resolution: removed
+                  targetKind: person
+                  broadcastIds: []
+                  roomCode: r7k3mx
+                  roomEpoch: 3
+                  participantId: 4
+                  targetNickname: Alice
+                  categories: [harassment]
+                  count: 2
+                  reporters: 2
+                  firstReportAt: '2026-12-24T10:00:00Z'
+                  lastReportAt: '2026-12-24T10:02:00Z'
+                  resolvedAt: '2026-12-24T10:06:00Z'
+                  resolvedBy: operator@example.org
+                  reminders: 0
+                  live: true
+                  removable: true
+                  broadcasts: []
+                  room: { live: true, displayCode: R7K3MX, present: false }
+                  reports: []
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '502':
+          description: The room's relay pod did not answer.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error:
+                  code: unavailable
+                  message: "the room's relay pod did not answer: remove the person"
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /api/v1/reports/{id}/remove-and-ban:
+    post:
+      operationId: removeAndBanReported
+      tags: [reports]
+      summary: Ban the reported person's address, then remove them
+      description: |
+        Reads the reported person's address from the room's home relay pod,
+        writes an IP ban on it (widened to `prefixLength`, by default /32 for
+        IPv4 and /64 for IPv6, for `expiresAt` or for good) and only then
+        removes them, so a rejoin in between is refused. An active ban that
+        already covers the address stands and is returned. The incident
+        resolves `removed_banned`.
+
+        The address goes into the ban and nowhere else: the `ban.created`
+        event names the target's type, not its value. A person whose address
+        the relay could not tell (a PoP guest) has nothing to ban: `409`
+        `report_no_address`. The other refusals are remove's.
+      x-gawk-roles: [operator]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The incident's `id`.
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RemoveAndBanReportRequest' }
+            example: { reason: 'harassment in room r7k3mx', expiresAt: '2026-12-25T10:00:00Z' }
+      responses:
+        '200':
+          description: The person was banned and removed; the resolved incident and the ban.
+          x-gawk-sensitive: true
+          x-gawk-sensitive-reason: Contains the banned address, raw broadcast IDs, the room code, and reporters' nicknames and hashes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoveReportResult' }
+              example:
+                report:
+                  id: 17
+                  state: resolved
+                  resolution: removed_banned
+                  targetKind: person
+                  broadcastIds: []
+                  roomCode: r7k3mx
+                  roomEpoch: 3
+                  participantId: 4
+                  targetNickname: Alice
+                  categories: [harassment]
+                  count: 2
+                  reporters: 2
+                  firstReportAt: '2026-12-24T10:00:00Z'
+                  lastReportAt: '2026-12-24T10:02:00Z'
+                  resolvedAt: '2026-12-24T10:06:00Z'
+                  resolvedBy: operator@example.org
+                  reminders: 0
+                  live: true
+                  removable: true
+                  broadcasts: []
+                  reports: []
+                ban:
+                  id: 7a1d2c3b-4e5f-4061-8a9b-0c1d2e3f4a5b
+                  target: { type: ip, value: 198.51.100.23/32 }
+                  state: active
+                  reason: harassment in room r7k3mx
+                  createdAt: '2026-12-24T10:06:00Z'
+                  createdBy: operator@example.org
+                  expiresAt: '2026-12-25T10:00:00Z'
+                  crName: ban-ip-c63364171700
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '502':
+          description: The room's relay pod did not answer.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error:
+                  code: unavailable
+                  message: "the room's relay pod did not answer: read the person's address"
+        '503': { $ref: '#/components/responses/Unavailable' }
+
   /api/v1/content-flags:
     post:
       operationId: postContentFlag
@@ -2507,6 +2921,10 @@ components:
         - no_flag_route
         - screening_not_allowed
         - content_flag_state
+        - report_state
+        - report_not_removable
+        - report_target_gone
+        - report_no_address
         - pop_exists
         - pop_revoked
         - wall_code_taken
@@ -2533,8 +2951,9 @@ components:
         The type of a recorded event. The enum only grows; treat unknown
         values as unknown.
 
-        The first sixteen are moderation events — what an operator, or the
-        content-flag lifecycle (R40), did; the `pop.*` five (R74) audit an
+        The first nineteen are moderation events — what an operator, the
+        content-flag lifecycle (R40) or a viewer's report (R100) did; the
+        `pop.*` five (R74) audit an
         operator's changes to a PoP relay. `content_flag.observed` is a
         screening row: what a sampler in observe mode would have flagged. The
         rest are activity events ingested from the relay event bus (R50),
@@ -2548,6 +2967,9 @@ components:
         - content_flag.raised
         - content_flag.reminded
         - content_flag.resolved
+        - report.received
+        - report.reminded
+        - report.resolved
         - room.created
         - room.ended
         - room.secret_rotated
@@ -3094,6 +3516,9 @@ components:
         - content_flag.reminded
         - content_flag.resolved
         - content_flag.observed
+        - report.received
+        - report.reminded
+        - report.resolved
         - room.created
         - room.ended
         - room.secret_rotated
@@ -4050,6 +4475,227 @@ components:
           type: array
           items: { type: integer, format: int32 }
         lastPollAt: { type: string, format: date-time }
+
+    ReportCategory:
+      type: string
+      description: What a viewer reported (R100). The enum only grows.
+      enum: [sexual, violence, harassment, spam, illegal, other]
+
+    ReportIncident:
+      type: object
+      description: |
+        One report incident (R100): every report about one target. It is
+        unresolved while `open` or `acknowledged` and ends in exactly one
+        `resolution`. `reports` is present on the single-incident routes and
+        absent from the list.
+      required: [id, state, targetKind, broadcastIds, categories, count, reporters, firstReportAt, lastReportAt,
+        reminders, live, removable, broadcasts]
+      properties:
+        id: { type: integer, format: int64 }
+        state:
+          type: string
+          enum: [open, acknowledged, resolved]
+        resolution:
+          type: string
+          enum: [dismissed, killed, banned, removed, removed_banned]
+          description: How the incident ended. Absent while it is unresolved.
+        resolutionReason:
+          type: string
+          enum: [not_a_violation, duplicate, other]
+          description: A dismissal's reason. Absent otherwise.
+        targetKind:
+          type: string
+          enum: [stream, person, voiceUser]
+          description: |
+            A stream; a person in a room (their stream, camera, voice and
+            nickname together); or a native Mumble user, whom the operator
+            handles in murmur.
+        broadcastIds:
+          type: array
+          description: Every broadcast ID the target had when reported (their stream and camera).
+          items: { $ref: '#/components/schemas/BroadcastId' }
+        roomCode:
+          type: string
+          description: The raw room code, absent for a standalone stream. Joinable.
+        roomEpoch:
+          type: integer
+          format: int64
+          description: The room's home epoch when reported; a participant ID means someone only within it.
+        participantId:
+          type: integer
+          description: The person's participant ID in that epoch.
+        voiceName:
+          type: string
+          description: A native Mumble user's name.
+        targetNickname:
+          type: string
+          description: The target's nickname as the room showed it.
+        categories:
+          type: array
+          items: { $ref: '#/components/schemas/ReportCategory' }
+        note:
+          type: string
+          description: The newest non-empty note, in a reporter's own words.
+        count:
+          type: integer
+          description: How many reports the incident holds.
+        reporters:
+          type: integer
+          description: How many distinct reporters (by keyed hash) made them.
+        firstReportAt: { type: string, format: date-time }
+        lastReportAt: { type: string, format: date-time }
+        acknowledgedAt: { type: string, format: date-time }
+        acknowledgedBy: { type: string }
+        resolvedAt: { type: string, format: date-time }
+        resolvedBy: { type: string }
+        reminders:
+          type: integer
+          description: How many times the incident has re-paged.
+        live:
+          type: boolean
+          description: |
+            Whether the target was still there at the last check. `false` is
+            "no longer live": re-paging stops, and the incident stays until an
+            operator resolves it.
+        removable:
+          type: boolean
+          description: Whether remove and remove-and-ban apply (a person in a room).
+        broadcasts:
+          type: array
+          items: { $ref: '#/components/schemas/ReportBroadcast' }
+        links: { $ref: '#/components/schemas/ReportLinks' }
+        room: { $ref: '#/components/schemas/ReportRoomPresence' }
+        reports:
+          type: array
+          items: { $ref: '#/components/schemas/ReportEntry' }
+
+    ReportBroadcast:
+      type: object
+      description: One of the target's broadcasts as the fleet sees it now — what Kill and Kill and ban act on.
+      required: [id, live]
+      properties:
+        id: { $ref: '#/components/schemas/BroadcastId' }
+        key: { $ref: '#/components/schemas/BroadcastKey' }
+        live: { type: boolean }
+        kind:
+          type: string
+          enum: [camera]
+          description: '`camera` for a room camera; absent for a stream.'
+        watch:
+          type: string
+          format: uri
+          description: Watch link; absent for a camera, which plays only inside its room.
+
+    ReportLinks:
+      type: object
+      description: Where Watch goes.
+      properties:
+        watch: { type: string, format: uri }
+        room:
+          type: string
+          format: uri
+          description: Joins the target's room.
+
+    ReportRoomPresence:
+      type: object
+      description: Whether the incident's room is live, and whether the person is in it in the incident's epoch.
+      required: [live, present]
+      properties:
+        live: { type: boolean }
+        displayCode: { type: string }
+        present: { type: boolean }
+
+    ReportEntry:
+      type: object
+      description: |
+        One report. `reporterNickname` and `reporterHash` are shown here and
+        nowhere else: no event carries them. The hash is HMAC-SHA256 of the
+        reporter's address under the deployment's key, 16 hex characters;
+        the address itself is never stored.
+      required: [id, category, targetKind, broadcastIds, voiceLive, pod, receivedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        category: { $ref: '#/components/schemas/ReportCategory' }
+        note: { type: string }
+        targetKind:
+          type: string
+          enum: [stream, person, voiceUser]
+        targetNickname: { type: string }
+        broadcastIds:
+          type: array
+          items: { $ref: '#/components/schemas/BroadcastId' }
+        voiceLive:
+          type: boolean
+          description: Whether the target was in the room's voice.
+        reporterNickname:
+          type: string
+          description: The reporter's room nickname; absent for a standalone stream's report.
+        reporterHash:
+          type: string
+          pattern: '^[0-9a-f]{16}$'
+          description: The reporter's keyed hash; absent when the relay could not tell their address.
+        pod:
+          type: string
+          description: The relay pod that took the report.
+        receivedAt: { type: string, format: date-time }
+
+    ReportsStatus:
+      type: object
+      description: The reports plane's health, for the portal's banners.
+      required: [route, incidents, hashKey, refused]
+      properties:
+        route:
+          type: boolean
+          description: Whether any enabled webhook would deliver `report.received`.
+        incidents:
+          type: integer
+          description: Incidents ever opened.
+        hashKey:
+          type: boolean
+          description: Whether the deployment has a `-report-hash-key`. Without one reports are refused.
+        refused:
+          type: integer
+          format: int64
+          description: Reports this replica's leader refused for want of a hash key since it started.
+
+    ReportsPage:
+      type: object
+      required: [reports, status]
+      properties:
+        reports:
+          type: array
+          items: { $ref: '#/components/schemas/ReportIncident' }
+        status: { $ref: '#/components/schemas/ReportsStatus' }
+
+    DismissReportRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          enum: [not_a_violation, duplicate, other]
+
+    RemoveAndBanReportRequest:
+      type: object
+      description: The IP ban's terms, as the ban form sends them.
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          description: Required, non-blank. Operator-private.
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: RFC 3339; `null` or absent for a permanent ban.
+        prefixLength:
+          type: integer
+          description: Widens the address; /32 (IPv4) and /64 (IPv6) by default.
+
+    RemoveReportResult:
+      type: object
+      required: [report]
+      properties:
+        report: { $ref: '#/components/schemas/ReportIncident' }
+        ban: { $ref: '#/components/schemas/Ban' }
 
     ContentFlagsPage:
       type: object

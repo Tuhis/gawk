@@ -78,6 +78,10 @@ final class AppRouter {
 
     /// Whether a broadcast is up; set by the root view from the session.
     var isBroadcasting = false
+    /// R100 (docs/103 D20): runs what was asked for once the community
+    /// rules are agreed to (`Safety.gate`); the app root sets it. Unset,
+    /// as in the unit tests, it runs at once.
+    @ObservationIgnored var gate: ((@escaping () -> Void) -> Void)?
     /// A server's Edit page to open in Settings (D25's Edit secret).
     var settingsRoute: ServerRoute?
 
@@ -88,23 +92,33 @@ final class AppRouter {
     }
 
 
-    /// Opens `screen`, asking first while live (D21).
+    /// Opens `screen`, asking first while live (D21), after the community
+    /// rules (R100 D20).
     func open(_ screen: Screen) {
-        if isBroadcasting {
-            confirmWhileLive = .screen(screen)
-        } else {
-            self.screen = screen
+        agreed { [self] in
+            if isBroadcasting {
+                confirmWhileLive = .screen(screen)
+            } else {
+                self.screen = screen
+            }
         }
+    }
+
+    /// `action` once the community rules are agreed to; Not now drops it.
+    private func agreed(_ action: @escaping () -> Void) {
+        if let gate { gate(action) } else { action() }
     }
 
     /// The Watch box's Join: a typed code is a room or a broadcast (D4).
     /// While live, D21 asks before anything is dialed.
     func join(code: String, relay: String, insecure: Bool, certHashes: [String] = []) {
         guard BroadcastCode.isValid(code), resolving == nil else { return }
-        if isBroadcasting {
-            confirmWhileLive = .join(code: code, relay: relay, insecure: insecure, certHashes: certHashes)
-        } else {
-            resolve(code: code, relay: relay, insecure: insecure, certHashes: certHashes)
+        agreed { [self] in
+            if isBroadcasting {
+                confirmWhileLive = .join(code: code, relay: relay, insecure: insecure, certHashes: certHashes)
+            } else {
+                resolve(code: code, relay: relay, insecure: insecure, certHashes: certHashes)
+            }
         }
     }
 

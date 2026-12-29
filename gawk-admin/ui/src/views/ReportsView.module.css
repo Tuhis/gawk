@@ -1,0 +1,115 @@
+/* The Reports view (R100, docs/103 §5.5). The decision panel and its phone
+   bottom bar are the R70 timeline's (BroadcastTimelineView.module.css); this
+   file lays out the list and the incident page around it. */
+
+.view {
+  max-width: 72rem;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.row,
+.rowOpen {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+
+/* Open incidents are the ones that need a person: pinned first by the API,
+   and marked the way the flag strip marks a flagged broadcast. */
+.rowOpen {
+  border-left: 3px solid var(--danger);
+}
+
+.rowLink {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-3);
+  color: inherit;
+  text-decoration: none;
+}
+
+.rowLink:hover {
+  background: var(--surface-2);
+}
+
+.rowHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.target {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rowFacts {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 22rem);
+  gap: var(--sp-4);
+  align-items: start;
+}
+
+.main {
+  min-width: 0;
+}
+
+.subhead {
+  font-size: var(--fs-md);
+  margin: var(--sp-4) 0 var(--sp-2);
+}
+
+.reports {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.report {
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.reporter {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.broadcast {
+  display: inline-flex;
+  gap: var(--sp-1);
+  align-items: center;
+  margin-right: var(--sp-3);
+}
+
+/* Under 720 px the panel is the R70 bottom bar (its own stylesheet); the
+   page stacks and leaves room under its end. */
+@media (max-width: 720px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

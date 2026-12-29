@@ -8,6 +8,7 @@ struct SettingsScreen: View {
     @Environment(ServerProbes.self) private var probes
     @Environment(AppRouter.self) private var router
     @Environment(BroadcastSession.self) private var broadcast
+    @Environment(Safety.self) private var safety
     let identity: IdentityStore
     @State private var path: [ServerRoute] = []
 
@@ -47,6 +48,18 @@ struct SettingsScreen: View {
                     }
                     .frame(minHeight: 38)
                     .gawkRow()
+                    // R100 (docs/103 §5.6): the blocks on this device.
+                    NavigationLink {
+                        BlockedScreen()
+                    } label: {
+                        ListRow(systemImage: "hand.raised", title: "Blocked") {
+                            if !safety.blocks.isEmpty {
+                                Text("\(safety.blocks.count)").monospacedDigit()
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("settings.blocked")
+                    .gawkRow()
                 } header: {
                     SectionHeader("You")
                 } footer: {
@@ -79,14 +92,36 @@ struct SettingsScreen: View {
                     }
                     .accessibilityElement(children: .combine)
                     .gawkRow()
-                    Link(destination: URL(string: "https://gawk.ioio.fi/#/terms")!) {
-                        ListRow(systemImage: "doc.text", title: "Terms of use") {
-                            Image(systemName: "arrow.up.forward")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(Theme.faint)
-                        }
+                    // R100 (docs/103 D21, §5.8): the app's own rules in
+                    // the app, the selected server's terms when it has
+                    // some, and the app's contact.
+                    NavigationLink {
+                        CommunityRulesView()
+                    } label: {
+                        ListRow(systemImage: "doc.text", title: "Community rules")
                     }
+                    .accessibilityIdentifier("settings.rules")
                     .gawkRow()
+                    if let terms = probes.termsURL(settings.relayURL) {
+                        Link(destination: terms) {
+                            ListRow(systemImage: "doc.plaintext", title: "Terms", subtitle: hostOf(settings.relayURL)) {
+                                Image(systemName: "arrow.up.forward")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Theme.faint)
+                            }
+                        }
+                        .accessibilityIdentifier("settings.serverTerms")
+                        .gawkRow()
+                    }
+                    if let mail = URL(string: appContactMailto()) {
+                        Link(destination: mail) {
+                            ListRow(systemImage: "envelope", title: "Contact") {
+                                Text(appContact())
+                            }
+                        }
+                        .accessibilityIdentifier("settings.contact")
+                        .gawkRow()
+                    }
                     // R72 (docs/74 D3): the third-party notices, which the
                     // licences require to travel with the app.
                     NavigationLink {
@@ -268,6 +303,19 @@ struct EditServerScreen: View {
                         }
                     }
                     .listRowBackground(Color.clear)
+                    // R100 (docs/103 D21): the operator's terms, beside the
+                    // host and never in its place.
+                    if let terms = probes.termsURL(key) {
+                        Link(destination: terms) {
+                            ListRow(systemImage: "doc.plaintext", title: "Terms", subtitle: hostOf(key)) {
+                                Image(systemName: "arrow.up.forward")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Theme.faint)
+                            }
+                        }
+                        .accessibilityIdentifier("server.terms")
+                        .gawkRow()
+                    }
                 }
             }
             Section {

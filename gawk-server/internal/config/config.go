@@ -379,6 +379,19 @@ type Config struct {
 	// docs pair the two. A notice, never a gate.
 	ScreeningNotice bool
 
+	// Reports turns on R100's reports (docs/103 D1): the RelayIdentity
+	// notice bit, the report messages on room and /subscribe sessions, the
+	// queue and GET /internal/admin/reports. The relay cannot see whether a
+	// gawk-admin pulls the queue; the chart docs pair the two (docs/103 §6).
+	Reports bool
+	// TermsURL is the operator's terms page, advertised in RelayIdentity
+	// (docs/103 D1, D22): https only, at most wire.MaxTermsURLLen bytes.
+	TermsURL string
+	// ReportRateSession and ReportRateIP are D7's limits: reports a minute
+	// per reporter session, and an hour per reporter address.
+	ReportRateSession int
+	ReportRateIP      int
+
 	// MaxIdleTimeout: the effective QUIC idle timeout is the minimum of both
 	// endpoints' advertised values (browsers advertise ~30s), so raising this
 	// alone does not keep idle viewers alive — KeepAlivePeriod is the
@@ -696,6 +709,14 @@ func (c *Config) register(k *knobs, p Profile) {
 		"static bearer token for the R40 keyframe route on the ops listener (/internal/screening/*), held by gawk-sampler; must differ from -admin-api-token; empty leaves the route unregistered (404)")
 	k.boolean(&c.ScreeningNotice, "screening-notice", false,
 		"tell every broadcaster this server automatically screens streams for explicit content (R40 RelayIdentity notice on /echo and publish sessions)")
+	k.boolean(&c.Reports, "reports", false,
+		"take viewers' reports (R100): advertise them in RelayIdentity and queue them for gawk-admin on GET /internal/admin/reports")
+	k.trimmed(&c.TermsURL, "terms-url", "",
+		"https URL of this server's terms, advertised to every app in RelayIdentity (R100); empty advertises none")
+	k.integer(&c.ReportRateSession, "report-rate-session", "5", atLeast(1),
+		"reports a minute one reporter session may make; the rest are dropped and counted (R100)")
+	k.integer(&c.ReportRateIP, "report-rate-ip", "20", atLeast(1),
+		"reports an hour one reporter address may make; the rest are dropped and counted (R100)")
 }
 
 // validate checks the rules that relate several knobs.
@@ -730,6 +751,9 @@ func (c *Config) validate() error {
 		if _, err := wire.AppendTelemetryEndpoint(nil, c.TelemetryAdvertiseURL); err != nil {
 			return fmt.Errorf("invalid telemetry-advertise-url %q: %w", c.TelemetryAdvertiseURL, err)
 		}
+	}
+	if c.TermsURL != "" && !wire.ValidTermsURL(c.TermsURL) {
+		return fmt.Errorf("invalid terms-url %q: want an https URL of printable ASCII, at most %d bytes", c.TermsURL, wire.MaxTermsURLLen)
 	}
 	if c.ServerName != "" {
 		// The same source of truth for the name limits ("x" stands in for the

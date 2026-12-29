@@ -20,6 +20,7 @@ struct RoomPlayerScreen: View {
     @Environment(LocalRelaySwitcher.self) private var switcher
     @Environment(BroadcastSession.self) private var broadcast
     @Environment(Capture.self) private var capture
+    @Environment(Safety.self) private var safety
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model: RoomPlayerModel?
     @State private var controls = ControlsVisibility()
@@ -137,6 +138,10 @@ struct RoomPlayerScreen: View {
         )) { person in
             if let model { FaceVolumeSheet(person: person, call: model.call) }
         }
+        // R100 (docs/103 §5.4, §5.6): a tile's or a face's Report and Block.
+        .sheet(item: Binding(get: { model?.reporting }, set: { model?.reporting = $0 })) { ReportSheet(request: $0) }
+        .sheet(item: Binding(get: { model?.blocking }, set: { model?.blocking = $0 })) { BlockSheet(request: $0) }
+        .onChange(of: safety.blocks) { _, _ in model?.blocksChanged() }
     }
 
     /// The controls stay while there is nothing to fade them over: no room
@@ -418,6 +423,10 @@ struct RoomPlayerScreen: View {
     /// name the relay gives it.
     private func wire(_ m: RoomPlayerModel, relay: String) {
         m.phoneTabs = portraitPhone
+        // R100 (docs/103 D18): the core decides what a block hides.
+        m.blocker = { [safety] room in safety.roomBlocks(relay: relay, room: room) }
+        m.call.reportPerson = { [weak m, safety] p in m?.reporting = m?.reportRequest(person: p, safety: safety) }
+        m.call.blockPerson = { [weak m, safety] p in m?.blocking = m?.blockRequest(person: p, safety: safety) }
         // R97 (§5.5): the pass is the room grant a later join presents,
         // kept for this relay and room only (docs/68 D5a).
         m.onPass = { [identity, weak m] pass in
@@ -811,6 +820,7 @@ struct RoomTileView: View {
     let tile: RoomTile
     let model: RoomPlayerModel
     let controls: ControlsVisibility
+    @Environment(Safety.self) private var safety
     var large = false
     /// A thumbnail in One big's strip: its sharer's face is small.
     var thumb = false
@@ -870,6 +880,21 @@ struct RoomTileView: View {
         }
         .clipped()
         .contentShape(.rect)
+        // R100 (docs/103 §5.4, §5.6): the tile's menu, never on your own.
+        .contextMenu {
+            if model.sharedId != tile.broadcastId {
+                if model.reportOffered {
+                    Button("Report stream", systemImage: "flag") {
+                        model.reporting = model.reportRequest(stream: tile, safety: safety)
+                    }
+                    .accessibilityIdentifier("room.tile.report")
+                }
+                Button("Block stream", systemImage: "hand.raised", role: .destructive) {
+                    model.blocking = model.blockRequest(stream: tile, safety: safety)
+                }
+                .accessibilityIdentifier("room.tile.block")
+            }
+        }
         // A tap that swaps or focuses a stream shows the controls with it;
         // one on a stream already playing or in focus is a tap on the
         // video, and shows or hides them as on a single stream.

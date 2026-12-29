@@ -2,16 +2,19 @@ package serve
 
 import (
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 
+	"github.com/Tuhis/gawk/gawk-server/adminapi"
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/ops"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/internal/reports"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 )
@@ -190,5 +193,48 @@ func limits(cfg config.Config) metrics.Limits {
 		l["room_max_knocks_per_ip"] = float64(cfg.RoomMaxKnocksPerIP)
 		l["room_knock_timeout_seconds"] = cfg.RoomKnockTimeout.Seconds()
 	}
+	if cfg.Reports {
+		// R100 (docs/103 D7).
+		l["report_rate_session"] = float64(cfg.ReportRateSession)
+		l["report_rate_ip"] = float64(cfg.ReportRateIP)
+	}
 	return l
+}
+
+// reportsOptions maps the R100 knobs onto reports.Options (docs/103 D7) —
+// the R2 rule for the report limits (TestReportsOptionsCarryEveryKnob).
+// -reports itself is the queue's switch in Run, and -terms-url a transport
+// read.
+func reportsOptions(cfg config.Config) reports.Options {
+	return reports.Options{
+		PerSessionPerMinute: cfg.ReportRateSession,
+		PerIPPerHour:        cfg.ReportRateIP,
+	}
+}
+
+// adminRoomParticipant and adminRoomRemove adapt the registry's R100
+// participant calls to the ops routes' error vocabulary (docs/103 D15).
+func adminRoomParticipant(reg *roomsrv.Registry) func(string, uint64, uint16) (adminapi.RoomParticipantAddress, error) {
+	return func(code string, epoch uint64, pid uint16) (adminapi.RoomParticipantAddress, error) {
+		out, err := reg.AdminParticipant(code, epoch, pid)
+		return out, opsParticipantErr(err)
+	}
+}
+
+func adminRoomRemove(reg *roomsrv.Registry) func(string, uint64, uint16) error {
+	return func(code string, epoch uint64, pid uint16) error {
+		return opsParticipantErr(reg.AdminRemove(code, epoch, pid))
+	}
+}
+
+func opsParticipantErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, roomsrv.ErrNotFound):
+		return ops.ErrParticipantNotFound
+	case errors.Is(err, roomsrv.ErrStaleEpoch):
+		return ops.ErrParticipantStaleEpoch
+	}
+	return err
 }

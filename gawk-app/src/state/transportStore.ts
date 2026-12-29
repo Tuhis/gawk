@@ -485,6 +485,13 @@ function loadInitialState(): ResolutionInputs {
   };
 }
 
+// The relay this tab calls home: the resolution with a followed offer (R74)
+// set aside. What outlives a party's local relay keys by it (R100's blocks,
+// docs/103 D17), since the room codes and broadcast IDs there are home's.
+export function homeServerUrl(s: ResolutionInputs): string {
+  return resolve({ ...s, offerOverride: null, offerCertHashes: [] }).serverUrl;
+}
+
 // True when the RESOLVED server names the deployment's own relay — by
 // normalized-URL equality, not entry id: a user who manually
 // saved the deployment's relay as a custom entry is id-non-default but
