@@ -288,9 +288,12 @@ func TestWG6GOPEndsWith4014AndBackoffLadder(t *testing.T) {
 		c := connect(t, g.public.URL, key)
 		c.sendGOP(2)
 		c.sendAU(testmedia.B(500))
+		// The record still says "ended, bframes" from the repeat before until
+		// this session goes live; only a running backoff is this one's end.
 		eventually(t, "bframes end", 5*time.Second, func() bool {
 			st := g.status(key)
-			return st.State == status.StateEnded && st.LastError != nil && st.LastError.Reason == status.ReasonBFrames
+			return st.State == status.StateEnded && st.LastError != nil && st.LastError.Reason == status.ReasonBFrames &&
+				st.RetryAfterMs > 0
 		})
 	}
 }
