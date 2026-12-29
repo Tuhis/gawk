@@ -87,4 +87,12 @@ RUN bash /tmp/install-toolchain.sh /tmp/toolchain \
     && rm -rf /tmp/toolchain /tmp/install-toolchain.sh \
     && chown -R runner:runner /opt/rustup /opt/cargo
 
+# Go: rust-core.yml's `test` builds the real relay with it. setup-go
+# downloaded it into the pod's RAM on every run; the job skips that step when
+# this copy is on PATH. A newer patch than go.mod names is fine, and for a
+# newer minor GOTOOLCHAIN=auto downloads what go.mod asks for.
+COPY --from=golang:1.27-trixie /usr/local/go /usr/local/go
+RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/ \
+    && go version
+
 USER runner
