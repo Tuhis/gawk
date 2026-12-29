@@ -64,6 +64,11 @@ import (
 // flag.Parse already owns 2 for a bad flag.
 const exitDialRejected = 3
 
+// stopLinger is how long a stopped demo stream's process stays up so its stop
+// reaches the relay: as long as the publisher engine keeps the closed
+// session's connection open.
+const stopLinger = 2 * time.Second
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "gawk-pubsim:", err)
@@ -272,7 +277,15 @@ func run() error {
 	if err := sess.Start(ctx); err != nil {
 		return err
 	}
-	defer sess.Stop()
+	stopSession := sess.Stop
+	if clip != nil {
+		// A stopped demo is over: it comes back as a new broadcast. Plain Stop
+		// leaves this one in the relay's grace, and its tile keeps the name,
+		// so the restarted stream would show up as "Demo 1 (2)". The fixtures
+		// keep Stop: the harnesses use them as a broadcaster who went away.
+		stopSession = sess.StopBroadcast
+	}
+	defer stopSession()
 	fmt.Fprintf(os.Stderr, "publishing the %d-frame clip at %d fps to %s\n", len(aus), *fps, *url)
 	if clip != nil {
 		fmt.Fprintf(os.Stderr, "…with %d Opus packets of the clip's own audio\n", len(clip.Packets))
@@ -289,7 +302,14 @@ func run() error {
 	select {
 	case <-ctx.Done():
 		// Signal or -duration elapsed: both are a clean end.
-		return sess.Stop()
+		err := stopSession()
+		if clip != nil {
+			// The engine only queues the stop. Exiting now could take it
+			// along, unsent or lost with nobody left to resend it, and
+			// nothing reports its arrival.
+			time.Sleep(stopLinger)
+		}
+		return err
 	case <-ended:
 		// The relay closed us or the loop broke — either way this synthetic
 		// publisher should have run until told to stop.
