@@ -66,10 +66,10 @@
     },
     "gawk-telemetry": {
       "component": "gawk-telemetry",
-      "covered": 7880,
+      "covered": 7883,
       "label": "telemetry",
       "pct": 89.5,
-      "total": 8807,
+      "total": 8810,
       "unit": "statements"
     },
     "gawk-telemetry-ui": {
