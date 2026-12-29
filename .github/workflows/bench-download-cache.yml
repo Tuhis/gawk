@@ -1,0 +1,59 @@
+# TEMPORARY: measurements for this branch, removed before review.
+name: bench-download-cache
+on:
+  push:
+    branches: [ci/shared-download-cache]
+permissions: {contents: read}
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix: {n: [1, 2, 3]}
+    runs-on: ${{ vars.RUNNER_LABEL }}
+    timeout-minutes: 10
+    env:
+      N: ${{ matrix.n }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: bench
+        run: |
+          set -uo pipefail
+          B=/mnt/ci-cache/bench-dl-$GITHUB_RUN_ID-$N; mkdir -p $B
+          trap 'rm -rf "$B"' EXIT
+          rx() { awk '/eth0:/{print $2}' /proc/net/dev; }
+          m() { local l=$1; shift; local a=$(rx) s=$(date +%s%N); "$@" >/tmp/out 2>&1; local rc=$?; echo "RES $CI_CACHE_NODE | $l | $(( ($(date +%s%N)-s)/1000000 )) ms | $(( ($(rx)-a)/1000000 )) MB rx | rc=$rc"; [ $rc = 0 ] || tail -5 /tmp/out; }
+          python3 --version; node --version; rustup toolchain list
+          m "rustup toolchain install (desktop)" bash -c 'cd gawk-broadcast-desktop && rustup toolchain install'
+          m "rustup toolchain install (ios)" bash -c 'cd gawk-ios/rust && rustup toolchain install'
+          m "rustup toolchain install (android)" bash -c 'cd gawk-android/rust && rustup toolchain install'
+          L="gawk-broadcast-desktop/Cargo.lock gawk-ios/rust/Cargo.lock gawk-android/rust/Cargo.lock"
+          A=.github/actions/download-cache/crates.py
+          f() { (cd gawk-broadcast-desktop && CARGO_HOME=$1 cargo fetch --locked); }
+          export -f f
+          m "cargo fetch, network, RAM" bash -c "f /tmp/c0"
+          grep -c Downloaded /tmp/out; du -sm /tmp/c0/registry/*
+          rm -rf /tmp/c0/registry/src /tmp/c0/registry/cache
+          m "cargo fetch, crates network, index present" bash -c "f /tmp/c0"
+          rm -rf /tmp/c0
+          m "crates.py cold store" env CARGO_HOME=/tmp/c1 python3 $A $B/crates $L; cat /tmp/out
+          m "crates.py warm store" env CARGO_HOME=/tmp/c2 python3 $A $B/crates $L; cat /tmp/out
+          m "cargo fetch after crates.py" bash -c "f /tmp/c2"
+          grep -c Downloaded /tmp/out
+          rm -rf /tmp/c1 /tmp/c2
+          m "whole CARGO_HOME registry on CephFS, cold" bash -c "f $B/reg"
+          m "whole CARGO_HOME registry on CephFS, warm" bash -c "f $B/reg"
+          for d in gawk-app gawk-admin/ui; do
+            n() { rm -rf $1/node_modules; (cd $1 && npm_config_cache=$2 npm ci --no-audit --no-fund); }
+            export -f n
+            m "$d npm ci, network, RAM cache" bash -c "n $d /tmp/n-$N"
+            m "$d npm ci, warm RAM cache" bash -c "n $d /tmp/n-$N"
+            rm -rf /tmp/n-$N
+            m "$d npm ci, CephFS cold" bash -c "n $d $B/npm"
+            m "$d npm ci, CephFS warm" bash -c "n $d $B/npm"
+          done
+          du -sm $B/npm; find $B/npm -type f | wc -l
+          # A corrupt or missing entry must be a miss, not a failure.
+          find $B/npm/_cacache/content-v2 -type f | head -40 | while read x; do echo evil > $x; done
+          find $B/npm/_cacache/content-v2 -type f | tail -40 | xargs rm -f
+          m "admin npm ci, 40 corrupt + 40 missing entries" bash -c "n gawk-admin/ui $B/npm"
+          df -h /mnt/ci-cache /usr/local/cargo/registry

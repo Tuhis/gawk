@@ -1,0 +1,53 @@
+name: Shared download cache
+description: Reuse npm packages and crates from the runners' CephFS cache when mounted; a no-op elsewhere.
+
+inputs:
+  npm:
+    description: "`true` points npm's cache at the shared one."
+    required: false
+    default: "false"
+  cargo-locks:
+    description: Cargo.lock files, space separated, whose crates to put in Cargo's download cache.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        NPM: ${{ inputs.npm }}
+        CARGO_LOCKS: ${{ inputs.cargo-locks }}
+      run: |
+        set -euo pipefail
+        root=/mnt/ci-cache
+        if ! mountpoint -q "$root"; then
+          echo "No shared cache mounted at $root: this job downloads its own packages."
+          exit 0
+        fi
+        # As in go-shared-cache: a new subvolume belongs to root.
+        if [ ! -w "$root" ]; then
+          sudo chown "$(id -u):$(id -g)" "$root"
+        fi
+        dir="$root/downloads"
+        mkdir -p "$dir/npm" "$dir/crates"
+        if [ "$NPM" = true ]; then
+          echo "npm_config_cache=$dir/npm" >> "$GITHUB_ENV"
+          echo "Shared npm cache: $dir/npm"
+        fi
+        if [ -n "$CARGO_LOCKS" ]; then
+          # Word splitting is the list's separator.
+          # shellcheck disable=SC2086
+          python3 "$GITHUB_ACTION_PATH/crates.py" "$dir/crates" $CARGO_LOCKS
+        fi
+        if [ -f "$dir/trim.log" ]; then
+          echo "  last trim: $(tail -n 1 "$dir/trim.log")"
+        fi
+
+        TRIM_DAYS=14
+        if [ -n "$(find "$dir/trim.stamp" -mmin -1440 2>/dev/null)" ] || ! command -v flock >/dev/null; then
+          exit 0
+        fi
+        setsid nohup flock -n "$dir/trim.lock" \
+          "$GITHUB_ACTION_PATH/trim.sh" "$dir" "$TRIM_DAYS" >/dev/null 2>&1 </dev/null &
+        echo "  trim due: files older than ${TRIM_DAYS} days go in the background (downloads/trim.log)"
