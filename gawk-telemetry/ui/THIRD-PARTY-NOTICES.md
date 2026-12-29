@@ -274,7 +274,19 @@ The following files embed [d3.js](https://github.com/d3/d3) BSD 3-Clause:
 See `/licenses/LICENSE-d3` for details of the license.
 ```
 
-### 2. BSD-3-Clause — 1 package
+### 2. Apache-2.0 — 1 package
+
+Applies to: `echarts`
+
+```
+Apache ECharts
+Copyright 2017-2026 The Apache Software Foundation
+
+This product includes software developed at
+The Apache Software Foundation (https://www.apache.org/).
+```
+
+### 3. BSD-3-Clause — 1 package
 
 Applies to: `zrender`
 
@@ -310,7 +322,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 3. ISC — 1 package
+### 4. ISC — 1 package
 
 Applies to: `tslib`
 
@@ -329,7 +341,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 4. MIT — 6 packages
+### 5. MIT — 6 packages
 
 Applies to: `@tanstack/react-virtual`, `@tanstack/virtual-core`, `react`, `react-dom`, `scheduler`, `zustand`
 
@@ -357,7 +369,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 5. MIT — 2 packages
+### 6. MIT — 2 packages
 
 Applies to: `IBM Plex Mono (latin subset: Regular, Medium)`, `IBM Plex Sans (latin subset: Regular, Medium, SemiBold)`
 
@@ -457,7 +469,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-### 6. MIT — 1 package
+### 7. MIT — 1 package
 
 Applies to: `@types/react`
 
@@ -485,7 +497,7 @@ MIT License
     SOFTWARE
 ```
 
-### 7. MIT — 1 package
+### 8. MIT — 1 package
 
 Applies to: `csstype`
 
@@ -509,17 +521,5 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
-
-### 8. UNKNOWN — 1 package
-
-Applies to: `echarts`
-
-```
-Apache ECharts
-Copyright 2017-2026 The Apache Software Foundation
-
-This product includes software developed at
-The Apache Software Foundation (https://www.apache.org/).
 ```
 
