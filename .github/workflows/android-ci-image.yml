@@ -1,0 +1,81 @@
+# Publishes ghcr.io/tuhis/gawk-android-ci, the prebuilt toolchain android.yml's
+# container jobs run in. What is in it:
+# .github/actions/android-container-setup/Dockerfile. Why a stale or missing
+# copy cannot break a build: that directory's action.yml. How a job comes to
+# use it: android.yml's header.
+#
+# Like desktop-ci-image.yml, not part of the release train: tagged by commit
+# and `latest`, never shipped, and unknown to release-please.
+#
+# THE PACKAGE MUST BE PUBLIC: the in-cluster registry cache pulls it without
+# credentials. GHCR creates a package private on its first push and has no API
+# to change that, so flip it once in the package settings BEFORE setting the
+# ANDROID_CI_IMAGE variable.
+name: android-ci-image
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - ".github/actions/android-container-setup/**"
+      - "gawk-android/scripts/install-sdk.sh"
+      - "gawk-android/rust/rust-toolchain.toml"
+      - ".github/workflows/android-ci-image.yml"
+  # Build without pushing, so a broken Dockerfile is a red PR rather than a
+  # red main.
+  pull_request:
+    paths: *paths
+  # Weekly, for the Ubuntu point updates.
+  schedule:
+    - cron: "47 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUSH: ${{ github.event_name != 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-buildx
+      - uses: docker/login-action@v4
+        if: env.PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: .github/actions/android-container-setup/Dockerfile
+          # zstd and `push=` in here for the reasons desktop-ci-image.yml
+          # gives: every job unpacks the whole image into a fresh dind.
+          outputs: type=image,push=${{ env.PUSH }},oci-mediatypes=true,compression=zstd,compression-level=6,force-compression=true
+          tags: |
+            ghcr.io/tuhis/gawk-android-ci:latest
+            ghcr.io/tuhis/gawk-android-ci:${{ github.sha }}
+      # zot re-syncs a moved tag on the first request for it, which waits for
+      # the whole image: make this job that request, instead of the next
+      # android job. Advisory, as in desktop-ci-image.yml.
+      - name: Warm the in-cluster registry cache
+        if: env.PUSH == 'true'
+        run: |
+          mirror=registry-cache.actions-runners.svc.cluster.local
+          if ! getent hosts "$mirror" >/dev/null; then
+            echo "No in-cluster registry cache here; nothing to warm."
+            exit 0
+          fi
+          out=$(curl -s -o /dev/null -I --max-time 600 -w '%{http_code} %{time_total}s' \
+            -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json' \
+            "http://$mirror:5000/v2/tuhis/gawk-android-ci/manifests/latest" || true)
+          echo "registry cache: $out"
