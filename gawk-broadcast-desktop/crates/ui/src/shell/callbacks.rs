@@ -100,7 +100,7 @@ pub(super) fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
         ui.on_settings_edited(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut sh = shell.borrow_mut();
-                let rung_before = sh.cfg.resolve_rung();
+                let rung_before = (sh.cfg.resolve_rung(), sh.cfg.encoder_cpb_ms);
                 let delivery_before = sh.cfg.resolve_uplink_delivery();
                 let relay_before = sh.cfg.resolve_relay_url();
                 let edit = sh.edit_server.clone();
@@ -138,7 +138,9 @@ pub(super) fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
                 }
                 // docs/64 D13: a quality change while live applies itself,
                 // once typing and dragging settle.
-                if sh.state == UiState::Live && sh.cfg.resolve_rung() != rung_before {
+                if sh.state == UiState::Live
+                    && (sh.cfg.resolve_rung(), sh.cfg.encoder_cpb_ms) != rung_before
+                {
                     let restart_shell = shell.clone();
                     let restart_ui = ui.as_weak();
                     sh.quality_timer.start(

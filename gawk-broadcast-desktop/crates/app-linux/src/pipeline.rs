@@ -38,6 +38,8 @@ pub struct Params {
     pub peak_bps: u32,
     /// The `encoder` pin (OD12): the cascade reduced to it, still trialled.
     pub encoder_pin: String,
+    /// The "Bitrate smoothing" setting in ms, 0 for the encoder's default.
+    pub encoder_cpb_ms: u32,
     pub last_good_encoder: String,
     pub audio: AudioPlan,
 }
@@ -237,7 +239,7 @@ impl Pipeline {
         let pinned = order.len() == 1 && !params.encoder_pin.trim().is_empty();
         let last_good = gst_policy::find(params.last_good_encoder.trim());
         log::info!(
-            "pipeline build: {:?} node {} → {}x{}@{} {} bps, encoder pin {:?}, last-good {:?}",
+            "pipeline build: {:?} node {} → {}x{}@{} {} bps, encoder pin {:?}, bitrate smoothing (cpb) {:?} ms, last-good {:?}",
             params.grant.kind,
             params.grant.node_id,
             params.width,
@@ -245,6 +247,7 @@ impl Pipeline {
             params.fps,
             params.peak_bps,
             params.encoder_pin,
+            gst_policy::effective_cpb_ms(params.encoder_cpb_ms),
             last_good.map(Candidate::element)
         );
         let live = LiveParams {
@@ -254,10 +257,12 @@ impl Pipeline {
             height: params.height,
             fps: params.fps,
             peak_bps: params.peak_bps,
+            cpb_ms: params.encoder_cpb_ms,
         };
         let runner = GstTrialRunner {
             fps: params.fps,
             peak_bps: params.peak_bps,
+            cpb_ms: params.encoder_cpb_ms,
         };
         let share_mode = match params.grant.kind {
             gawk_capture::portal::SourceKind::Window => "window",

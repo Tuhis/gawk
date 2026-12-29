@@ -144,7 +144,32 @@ pub(super) fn seed_settings(ui: &MainWindow, cfg: &Config) {
         _ => 1,
     });
     seed_delivery(ui, cfg);
+    ui.set_bitrate_smoothing_labels(ModelRc::new(VecModel::from(
+        BITRATE_SMOOTHING
+            .iter()
+            .map(|(_, label)| SharedString::from(*label))
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_set_bitrate_smoothing(bitrate_smoothing_index(cfg.encoder_cpb_ms));
     refresh_ready(ui, cfg, false);
+}
+
+/// The Quality page's Bitrate smoothing choices (Linux): `encoderCpbMs` and its
+/// label. A shorter buffer smooths more; the last is the shortest
+/// `vah264enc` takes.
+const BITRATE_SMOOTHING: [(u32, &str); 4] = [
+    (0, "Default"),
+    (1000, "Light"),
+    (750, "Medium"),
+    (500, "Strong"),
+];
+
+/// -1 for a hand-edited length: the control then selects nothing.
+fn bitrate_smoothing_index(ms: u32) -> i32 {
+    BITRATE_SMOOTHING
+        .iter()
+        .position(|(v, _)| *v == ms)
+        .map_or(-1, |i| i as i32)
 }
 
 /// The Quality page's Delivery control (R73, docs/75 §6): the engine's copy
@@ -255,6 +280,13 @@ pub(super) fn read_settings(ui: &MainWindow, cfg: &mut Config, edit: &str) -> St
         _ => 0,
     };
     store_delivery(cfg, delivery_at(ui.get_set_delivery()));
+    // Nothing selected keeps a hand-edited length.
+    if let Some((ms, _)) = usize::try_from(ui.get_set_bitrate_smoothing())
+        .ok()
+        .and_then(|i| BITRATE_SMOOTHING.get(i))
+    {
+        cfg.encoder_cpb_ms = *ms;
+    }
     edited
 }
 
@@ -600,5 +632,30 @@ mod tests {
             next.get_set_delivery(),
             delivery_index(Delivery::LowestLatency)
         );
+    }
+
+    #[test]
+    fn the_bitrate_smoothing_persists_a_choice_and_keeps_a_hand_edited_length() {
+        let ui = window();
+        let mut cfg = Config::default();
+        seed_settings(&ui, &cfg);
+        assert!(!ui.get_bitrate_smoothing_shown(), "only Linux turns it on");
+        assert_eq!(ui.get_set_bitrate_smoothing(), 0);
+        read_settings(&ui, &mut cfg, DEFAULT_SERVER_NAME);
+        assert_eq!(cfg.encoder_cpb_ms, 0, "untouched stays the default");
+
+        for (i, (ms, _)) in BITRATE_SMOOTHING.iter().enumerate() {
+            ui.set_set_bitrate_smoothing(i as i32);
+            read_settings(&ui, &mut cfg, DEFAULT_SERVER_NAME);
+            assert_eq!(cfg.encoder_cpb_ms, *ms);
+            seed_settings(&ui, &cfg);
+            assert_eq!(ui.get_set_bitrate_smoothing(), i as i32);
+        }
+
+        cfg.encoder_cpb_ms = 600;
+        seed_settings(&ui, &cfg);
+        assert_eq!(ui.get_set_bitrate_smoothing(), -1);
+        read_settings(&ui, &mut cfg, DEFAULT_SERVER_NAME);
+        assert_eq!(cfg.encoder_cpb_ms, 600);
     }
 }

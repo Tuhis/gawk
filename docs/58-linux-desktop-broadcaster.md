@@ -330,6 +330,27 @@ ever drops frames:
   so a user's cached winner carries over (D10).
 - **The encoder pin** (`encoder`, OD12) skips the cascade and still trials
   the pinned candidate.
+- **The Bitrate smoothing setting** (`encoderCpbMs`, 2026-12-29) sets
+  `vah264enc`'s `cpb-size`, to try evening out keyframe size on real
+  broadcasts: one 1440p30 broadcast at an 8 Mbps cap had 460 KB keyframes,
+  81 % of its bytes, and viewers saw them as a hitch every GOP.
+  - It is a rate-control window, not a queue: it holds no frame back and
+    adds no delay.
+  - It is a length in ms of the element's maximum bitrate, so it follows the
+    upload cap. 0 (the default) leaves the element's own two seconds.
+  - It is clamped to 500–2000 ms, because the element ignores anything
+    shorter ([gotchas](gotchas.md)). At an 8 Mbps cap the shortest is still
+    667 KB, more than those keyframes, so it may not be enough by itself.
+  - The control is on the Quality page, on Linux only, and restarts the
+    media while live like the rest of the page. The other two encoders
+    ignore it.
+
+  | Criterion | Verified by |
+  |---|---|
+  | A chosen length reaches `cpb-size` in the live and the trial pipeline, never below the floor; unset sets no property | unit (`gst_policy`) |
+  | A choice persists, a hand-edited length survives, a change while live restarts the media once | unit (`ui`) |
+  | The length in use is in telemetry (`bitrate-smoothing` event) and the log | code; seen on a real broadcast |
+  | On AMD or Intel hardware, average keyframe size (`keyframeBytesSent / keyframes`) at 0.5 s against the default, same content | owner, by hand |
 - **Forced IDR, new on Linux.** An upstream `GstForceKeyUnit` event on the
   encoder's sink pad serves the trial's forced-IDR check, the resume IDR
   (docs/38 D5) and the capture-rebuild restart.

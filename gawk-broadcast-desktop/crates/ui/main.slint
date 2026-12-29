@@ -2399,6 +2399,12 @@ export component MainWindow inherits Window {
     // (`gawk_engine::carrier`), set by the shell, so its string test covers
     // what this page shows; the index is into those labels.
     in-out property <int> set-delivery: 1;
+    // Linux only: vah264enc's coded picture buffer, a rate-control window
+    // that holds no frames back. -1 is a hand-edited length that is none of
+    // the labels.
+    in property <bool> bitrate-smoothing-shown: false;
+    in-out property <int> set-bitrate-smoothing: 0;
+    in property <[string]> bitrate-smoothing-labels: [];
     in property <string> delivery-title: "";
     in property <[string]> delivery-labels: [];
     in property <[string]> delivery-hints: [];
@@ -4510,6 +4516,28 @@ export component MainWindow inherits Window {
                 }
                 Text {
                     text: root.delivery-hints[root.set-delivery];
+                    color: T.muted;
+                    font-size: 12.5px;
+                    wrap: word-wrap;
+                }
+                if root.bitrate-smoothing-shown: Rectangle {
+                    height: 6px;
+                }
+                if root.bitrate-smoothing-shown: Text {
+                    text: "Bitrate smoothing (advanced)";
+                    color: T.muted;
+                    font-size: 12.5px;
+                }
+                if root.bitrate-smoothing-shown: Seg {
+                    options: root.bitrate-smoothing-labels;
+                    current: root.set-bitrate-smoothing;
+                    changed(i) => {
+                        root.set-bitrate-smoothing = i;
+                        root.settings-edited();
+                    }
+                }
+                if root.bitrate-smoothing-shown: Text {
+                    text: "Evens out frame sizes, which can reduce stutter but may soften the picture. Adds no delay. Only affects the vah264enc encoder (AMD and Intel).";
                     color: T.muted;
                     font-size: 12.5px;
                     wrap: word-wrap;

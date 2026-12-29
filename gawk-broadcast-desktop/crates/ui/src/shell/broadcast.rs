@@ -523,6 +523,24 @@ pub(super) fn adopt_media(ui: &MainWindow, sh: &mut Shell, media: Box<dyn Media>
     sh.last_sent = Some((info.width, info.height, fps));
     sh.media_info = Some(info);
     sh.media = Some(media);
+    note_bitrate_smoothing(sh);
+}
+
+/// Puts the Bitrate smoothing in use on the telemetry timeline, so broadcasts
+/// with different settings can be compared. Only `vah264enc` has one. Called
+/// for new media and for a new telemetry session, whichever comes last.
+pub(super) fn note_bitrate_smoothing(sh: &Shell) {
+    if sh
+        .media_info
+        .as_ref()
+        .is_some_and(|i| i.encoder == "vah264enc")
+    {
+        let detail = match gawk_encode::gst_policy::effective_cpb_ms(sh.cfg.encoder_cpb_ms) {
+            Some(ms) => format!("{ms} ms"),
+            None => "default".into(),
+        };
+        sh.reporter.event("bitrate-smoothing", &detail);
+    }
 }
 
 /// Pause (docs/64 D9): the media goes (keeping the platform's source), the
@@ -886,5 +904,22 @@ mod tests {
             "Delivery is not a quality change: no restart"
         );
         shell.borrow_mut().session = None;
+    }
+
+    #[test]
+    fn a_bitrate_smoothing_change_while_live_restarts_the_media() {
+        let ui = window();
+        let (shell, _) = test_shell();
+        wire_callbacks(&ui, &shell);
+        seed_settings(&ui, &shell.borrow().cfg);
+        shell.borrow_mut().state = UiState::Live;
+        ui.invoke_settings_edited();
+        assert!(!shell.borrow().quality_timer.running(), "nothing changed");
+
+        ui.set_set_bitrate_smoothing(3);
+        ui.invoke_settings_edited();
+        assert_eq!(shell.borrow().cfg.encoder_cpb_ms, 500);
+        assert!(shell.borrow().quality_timer.running());
+        shell.borrow().quality_timer.stop();
     }
 }
