@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.0](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.4...gawk-admin/v1.16.0) (2026-12-29)
+
+
+### Features
+
+* **r100:** report, block and contact in the apps ([#1114](https://github.com/Tuhis/gawk/issues/1114)) ([001d462](https://github.com/Tuhis/gawk/commit/001d462371e698a67bf139471cab96c45949e4ef))
+
 ## [1.15.4](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.3...gawk-admin/v1.15.4) (2026-12-29)
 
 
