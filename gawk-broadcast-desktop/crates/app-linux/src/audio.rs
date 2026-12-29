@@ -48,7 +48,9 @@ pub struct Chosen {
 }
 
 /// The pre-flight: trials within one budget, the app sink when an app was
-/// chosen. Never fails.
+/// chosen. Never fails. The broadcast start waits for it, so each budget is
+/// kept even when PipeWire never connects the stream (`gstsrc::trial`); an
+/// app's failed trial gives the system cascade a budget of its own.
 pub fn select(plan: &AudioPlan) -> Chosen {
     // `plan` is consumed by `AudioPart::start`; the control plane moves
     // there. Selection only reads it.
