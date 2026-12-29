@@ -121,9 +121,10 @@ Module roles and the facts `ls` can't tell you. Layout itself: read the tree.
   `engine::defaults::this()`, which the **shell injects** (`set_this`); the
   target OS never picks it, because the Windows shell is built and tested on
   Linux hosts (`docs/58` D2). The Linux shell runs GStreamer and a PipeWire
-  control connection **in-process** (`docs/58` OD3/OD4), and everything
-  that compiles Linux code in CI runs in an `ubuntu:24.04` container
-  (`docs/58` D12); its zbus must never get the `tokio` feature
+  control connection **in-process** (`docs/58` OD3/OD4). Everything
+  that builds the shipped Linux app in CI runs on Ubuntu 24.04 (`docs/58`
+  D12); `test-ubuntu-26` also runs the tests on 26.04, and nothing it
+  compiles ships. The shell's zbus must never get the `tokio` feature
   (`docs/gotchas.md`). Its crates are the window and the three shells;
   everything under them is `gawk-rust-core`'s (below). Its Windows CI jobs **run
   on the self-hosted Linux runners, cross-compiled to msvc with cargo-xwin** —

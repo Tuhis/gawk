@@ -564,7 +564,10 @@ and icon match the window. This is verified in V-11. The desktop entry's
   as the Go job did for the helper, so a new runtime dependency is a
   reviewed change.
 
-### D12 — Build and CI: an `ubuntu:24.04` container for everything that compiles Linux code
+### D12 — Build and CI: an `ubuntu:24.04` container for everything that builds the shipped Linux app
+
+*Since 2026-12-29* `test-ubuntu-26` also runs the Linux tests on
+`ubuntu:26.04`; nothing it compiles ships (OD14).
 
 - **In the container.** The Linux product build, plus the host clippy,
   tests and coverage for `cfg(target_os = "linux")` modules, run in an
