@@ -126,3 +126,44 @@ func TestK8sSourceFollowsTheCRs(t *testing.T) {
 		t.Errorf("List = %+v", l)
 	}
 }
+
+// Synced is the store's promise, not the informer cache's: the handler that
+// fills the store runs on its own goroutine, so the cache can hold the first
+// list while Get still answers "unknown" (#1159, seen in CI as
+// TestK8sSourceFollowsTheCRs's `Get = <nil>, false`).
+func TestK8sSourceSyncedWaitsForTheHandler(t *testing.T) {
+	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.WatchListClient, false)
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{pops.GroupVersionResource: pops.ListKind},
+		popObject(t, newPop("assembly-2026", uidA, "Assembly 2026")))
+
+	held, released := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(released) })
+	defer release() // a failure below must not leave the handler parked
+	var once sync.Once
+	src, err := startK8s(t.Context(), client, testNamespace, discard, func() {
+		once.Do(func() { close(held); <-released })
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-held:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler never saw the first list")
+	}
+	// The informer's cache has the list; give a wrongly wired Synced its
+	// chance (WaitForCacheSync polls every 100ms) while the handler is held.
+	waitUntil(t, "the informer's cache sync", src.(*k8sSource).informer.HasSynced)
+	time.Sleep(300 * time.Millisecond)
+	if src.Synced() {
+		_, ok := src.Get("assembly-2026")
+		t.Fatalf("Synced() while the handler had not stored the first list (Get ok = %v)", ok)
+	}
+
+	release()
+	waitUntil(t, "sync", src.Synced)
+	if _, ok := src.Get("assembly-2026"); !ok {
+		t.Fatal("Synced() but Get does not see the first list's Pop")
+	}
+}

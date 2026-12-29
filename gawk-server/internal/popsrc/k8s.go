@@ -38,11 +38,17 @@ type k8sSource struct {
 }
 
 // StartK8s starts an informer over the namespace's Pop CRs and returns at
-// once; Synced turns true when the first list has landed. The informer runs
-// until ctx ends. A CR that does not convert, or whose name is not a
-// DNS-1123 label (it must be a gawk/pop label value), is skipped with a
-// warning, never served.
+// once; Synced turns true when the first list is in the store Get reads.
+// The informer runs until ctx ends. A CR that does not convert, or whose
+// name is not a DNS-1123 label (it must be a gawk/pop label value), is
+// skipped with a warning, never served.
 func StartK8s(ctx context.Context, dc dynamic.Interface, ns string, log *slog.Logger) (Source, error) {
+	return startK8s(ctx, dc, ns, log, nil)
+}
+
+// startK8s is StartK8s with a hook the handler calls before it stores an
+// added CR: nil in production, a gate in the test that holds the handler.
+func startK8s(ctx context.Context, dc dynamic.Interface, ns string, log *slog.Logger, beforeAdd func()) (Source, error) {
 	if dc == nil {
 		return nil, errors.New("popsrc: a dynamic client is required")
 	}
@@ -51,16 +57,26 @@ func StartK8s(ctx context.Context, dc dynamic.Interface, ns string, log *slog.Lo
 	}
 	s := &k8sSource{store: newStore(), log: log}
 	s.informer = cache.NewSharedIndexInformer(PopListerWatcher(dc, ns), &unstructured.Unstructured{}, 0, cache.Indexers{})
-	if _, err := s.informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    s.observe,
+	reg, err := s.informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc: func(obj any) {
+			if beforeAdd != nil {
+				beforeAdd()
+			}
+			s.observe(obj)
+		},
 		UpdateFunc: func(_, obj any) { s.observe(obj) },
 		DeleteFunc: s.observeDelete,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("popsrc: informer handler: %w", err)
 	}
 	go s.informer.RunWithContext(ctx)
 	go func() {
-		if cache.WaitForCacheSync(ctx.Done(), s.informer.HasSynced) {
+		// The registration's HasSynced, not the informer's: Get reads the
+		// store this handler fills on its own goroutine, and the informer's
+		// cache holds the first list before the handler has stored it
+		// (#1159).
+		if cache.WaitForCacheSync(ctx.Done(), reg.HasSynced) {
 			s.synced.Store(true)
 			log.Info("pop informer synced", "pops", len(s.informer.GetStore().List()))
 		}
