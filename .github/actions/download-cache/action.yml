@@ -1,8 +1,8 @@
 # Reuses npm packages and crates that an earlier job on the same node already
 # downloaded, from the CephFS volume the self-hosted runners mount at
 # /mnt/ci-cache (go-shared-cache has the volume's story, and why each node has
-# its own subdirectory). On a runner without the mount it does nothing, and
-# neither it nor the volume is visible inside a `container:` job.
+# its own subdirectory). Where that is not mounted, which includes a
+# `container:` job that does not mount it itself, this does nothing.
 #
 # npm: npm_config_cache points at the shared cache. npm checks every package
 # it reads there against the lockfile's integrity hash, fetches what is missing
