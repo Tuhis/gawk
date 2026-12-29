@@ -393,7 +393,9 @@ pipeline, on the same `GstSystemClock`:
 | `app-sink-monitor` | `pipewiresrc target-object=<sink serial> stream-properties=props,stream.capture.sink=true` | window mode + an app chosen (D8) |
 
 - **Trials** take 25 buffers (~500 ms) within one 8 s budget. The winner is
-  cached in `lastGoodAudioSource`.
+  cached in `lastGoodAudioSource`. Each runs on its own thread: when nothing
+  links the stream, `pipewiresrc` blocks its state change for 30 s, so the
+  budget is kept by leaving that thread behind (2026-12-29).
 - **Encoding moves out of gst.** The appsink feeds
   `gawk_audio::lane::Lane`: the shared `Framer` → libopus → first-packet
   TOC gate. The R25 contract (48 kHz, stereo, 128 kbps CBR, 20 ms,

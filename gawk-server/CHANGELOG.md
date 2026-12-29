@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.50.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.49.1...gawk-server/v0.50.0) (2026-12-29)
+
+
+### Features
+
+* **r100:** report, block and contact in the apps ([#1114](https://github.com/Tuhis/gawk/issues/1114)) ([001d462](https://github.com/Tuhis/gawk/commit/001d462371e698a67bf139471cab96c45949e4ef))
+* **server:** loop your own clip with gawk-pubsim for demo streams ([#1172](https://github.com/Tuhis/gawk/issues/1172)) ([69c5a70](https://github.com/Tuhis/gawk/commit/69c5a7021ea9e4d4d9929ee914e72134c1e31d09))
+
+
+### Bug Fixes
+
+* **relay:** popsrc reports Synced only once the first list is in its store ([#1166](https://github.com/Tuhis/gawk/issues/1166)) ([1a74f19](https://github.com/Tuhis/gawk/commit/1a74f19f08796c394dd3f9a2b08b9383166e2bfd)), refs [#1159](https://github.com/Tuhis/gawk/issues/1159)
+
 ## [0.49.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.49.0...gawk-server/v0.49.1) (2026-12-29)
 
 

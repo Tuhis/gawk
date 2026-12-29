@@ -22,7 +22,58 @@ import (
 // relay integration test's fixtureSource does: bytes cloned per AU, keyframes
 // flagged by the IDR sniff.
 func Demux(ts []byte) ([]publisher.AccessUnit, error) {
+	aus, _, err := demux(ts)
+	return aus, err
+}
+
+// LoadClip demuxes a clip somebody else encoded (gawk-pubsim -file) and
+// returns its access units and frame rate. Unlike the committed fixtures its
+// encoder settings are unknown, so what would play wrong is refused here
+// instead of showing up as a broken picture in every viewer.
+func LoadClip(ts []byte) ([]publisher.AccessUnit, int, error) {
+	aus, pts, err := demux(ts)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(pts) != len(aus) {
+		return nil, 0, fmt.Errorf("clip: %d of %d frames carry no timestamp", len(aus)-len(pts), len(aus))
+	}
+	fps, err := clipFps(pts)
+	if err != nil {
+		return nil, 0, err
+	}
+	return aus, fps, nil
+}
+
+// clipFps derives the frame rate from the frames' timestamps (90 kHz, 33 bits,
+// in decode order). Timestamps that do not rise mean B-frames: the protocol
+// assumes decode order is presentation order.
+func clipFps(pts []uint64) (int, error) {
+	const ptsMask = 1<<33 - 1
+	if len(pts) < 2 {
+		return 0, errors.New("clip: needs at least two frames")
+	}
+	var total uint64
+	for i := 1; i < len(pts); i++ {
+		// A step back is a huge forward step in 33-bit arithmetic.
+		step := (pts[i] - pts[i-1]) & ptsMask
+		if step == 0 || step > ptsMask/2 {
+			return 0, fmt.Errorf("clip: frame %d is not shown after the one before it; encode without B-frames (ffmpeg -bf 0)", i)
+		}
+		total += step
+	}
+	frames := uint64(len(pts) - 1)
+	fps := int((frames*90_000 + total/2) / total)
+	if fps < 1 {
+		return 0, errors.New("clip: slower than one frame a second")
+	}
+	return fps, nil
+}
+
+// demux returns the access units and the timestamps of those that carry one.
+func demux(ts []byte) ([]publisher.AccessUnit, []uint64, error) {
 	var aus []publisher.AccessUnit
+	var pts []uint64
 	d := mpegts.NewDemuxer(wire.MaxKeyframeBytes, func(au mpegts.AU) error {
 		data := make([]byte, len(au.Data))
 		copy(data, au.Data)
@@ -30,23 +81,26 @@ func Demux(ts []byte) ([]publisher.AccessUnit, error) {
 			Data:     data,
 			Keyframe: publisher.HasIDR(data),
 		})
+		if au.HasPTS {
+			pts = append(pts, au.PTS)
+		}
 		return nil
 	})
 	if _, err := d.Write(ts); err != nil {
-		return nil, fmt.Errorf("demux: %w", err)
+		return nil, nil, fmt.Errorf("demux: %w", err)
 	}
 	if err := d.Close(); err != nil {
-		return nil, fmt.Errorf("demux: %w", err)
+		return nil, nil, fmt.Errorf("demux: %w", err)
 	}
 	if len(aus) == 0 {
-		return nil, errors.New("demux: no access units in stream")
+		return nil, nil, errors.New("demux: no access units in stream")
 	}
 	if !aus[0].Keyframe {
 		// The loop restarts decoding from AU 0 on every wrap; a non-IDR head
 		// would make every wrap a decode gap for late joiners.
-		return nil, errors.New("demux: stream does not start with a keyframe")
+		return nil, nil, errors.New("demux: stream does not start with a keyframe")
 	}
-	return aus, nil
+	return aus, pts, nil
 }
 
 // Factory adapts a demuxed AU list into the engine's media-source seam. The

@@ -25,6 +25,7 @@ pub struct Daemon {
     pub env: Vec<(String, String)>,
     procs: Mutex<Vec<Child>>,
     dbus_pid: String,
+    wireplumber_pid: u32,
 }
 
 impl Drop for Daemon {
@@ -124,6 +125,7 @@ fn start(speakers: &str) -> Option<Daemon> {
         dir,
         procs: Mutex::new(Vec::new()),
         dbus_pid: pid.into(),
+        wireplumber_pid: 0,
     };
     // The in-process control plane under test reads these too.
     for (k, v) in &d.env {
@@ -151,7 +153,7 @@ fn start(speakers: &str) -> Option<Daemon> {
     }
     let mut d = d;
     d.env.extend(env_extra);
-    d.spawn("wireplumber", &[]);
+    d.wireplumber_pid = d.spawn("wireplumber", &[]);
     d.null_sink("speakers", "Audio/Sink", speakers);
     if !wait_until(Duration::from_secs(10), || {
         d.find_node(|n| n.name == "speakers").is_some()
@@ -275,6 +277,17 @@ impl Daemon {
         PIDS.lock().unwrap().push(pid.to_string());
         self.procs.lock().unwrap().push(child);
         pid
+    }
+
+    /// Stops the session manager until the guard drops: PipeWire still
+    /// answers, but nothing links a new stream, so it never gets a format.
+    pub fn freeze_linking(&self) -> Frozen {
+        // SAFETY: signals a child this harness spawned and has not reaped.
+        assert_eq!(
+            unsafe { libc::kill(self.wireplumber_pid as i32, libc::SIGSTOP) },
+            0
+        );
+        Frozen(self.wireplumber_pid)
     }
 
     pub fn null_sink(&self, name: &str, class: &str, positions: &str) {
@@ -474,6 +487,15 @@ fn wav_samples(b: &[u8]) -> &[u8] {
         off = body + size + (size & 1);
     }
     &[]
+}
+
+pub struct Frozen(u32);
+
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        // SAFETY: as in `freeze_linking`.
+        unsafe { libc::kill(self.0 as i32, libc::SIGCONT) };
+    }
 }
 
 pub struct Emitter {
