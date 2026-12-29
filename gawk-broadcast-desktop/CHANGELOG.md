@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.25.1](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.25.0...gawk-broadcast-desktop/v2.25.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **desktop:** don't join old sound to new when audio capture restarts ([#1154](https://github.com/Tuhis/gawk/issues/1154)) ([aa5bab8](https://github.com/Tuhis/gawk/commit/aa5bab8c1297932c5df3b0ea65a6e109f528308d))
+
 ## [2.25.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.24.1...gawk-broadcast-desktop/v2.25.0) (2026-12-17)
 
 
