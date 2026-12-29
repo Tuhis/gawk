@@ -16,6 +16,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -396,28 +397,16 @@ impl Daemon {
         e
     }
 
-    /// Whether `serial`'s monitor carries signal (peak > 0.05): short
-    /// captures, retried until one hears it or [`SETTLE`] runs out. One
-    /// fixed window was a race on a starved node: `pw-record` must start,
-    /// connect and be linked inside it, and a window that closes first
-    /// reads as silence.
+    /// Whether `serial`'s monitor carries signal (peak > 0.05) within
+    /// [`SETTLE`]. ONE recording, read while it grows: a starved node can
+    /// need longer than any short window to start `pw-record`, connect it and
+    /// link it, so retried short captures were each killed before the first
+    /// sample and read as 30 s of silence (CI, 2026-12-28).
     pub fn hears(&self, serial: u32) -> bool {
-        let t = Instant::now();
-        loop {
-            if self.capture_peak(serial, Duration::from_millis(700)) > 0.05 {
-                return true;
-            }
-            if t.elapsed() >= SETTLE {
-                return false;
-            }
-        }
-    }
-
-    /// Peak |sample| of a capture of `serial`'s monitor over `dur`, 0..1.
-    pub fn capture_peak(&self, serial: u32, dur: Duration) -> f64 {
+        static CAPTURES: AtomicU32 = AtomicU32::new(0);
         let path = self.dir.join(format!(
             "cap-{serial}-{}.wav",
-            Instant::now().elapsed().as_nanos()
+            CAPTURES.fetch_add(1, Ordering::Relaxed)
         ));
         let mut child = self
             .cmd(
@@ -440,21 +429,26 @@ impl Daemon {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        std::thread::sleep(dur);
+        let heard = wait_until(SETTLE, || {
+            peak(wav_samples(&std::fs::read(&path).unwrap_or_default())) > 0.05
+        });
         let _ = child.kill();
         let _ = child.wait();
-        let data = std::fs::read(&path).unwrap_or_default();
         let _ = std::fs::remove_file(&path);
-        let body = wav_samples(&data);
-        let peak = body
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&b| i16::from_le_bytes(b).unsigned_abs())
-            .max()
-            .unwrap_or(0);
-        f64::from(peak) / 32768.0
+        heard
     }
+}
+
+/// Peak |sample| of s16le `body`, 0..1.
+fn peak(body: &[u8]) -> f64 {
+    let max = body
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| i16::from_le_bytes(b).unsigned_abs())
+        .max()
+        .unwrap_or(0);
+    f64::from(max) / 32768.0
 }
 
 fn wav_samples(b: &[u8]) -> &[u8] {
