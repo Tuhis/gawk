@@ -64,6 +64,11 @@ import (
 // flag.Parse already owns 2 for a bad flag.
 const exitDialRejected = 3
 
+// stopLinger is how long a stopped demo stream's process stays up so its stop
+// reaches the relay: as long as the publisher engine keeps the closed
+// session's connection open.
+const stopLinger = 2 * time.Second
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "gawk-pubsim:", err)
@@ -297,7 +302,14 @@ func run() error {
 	select {
 	case <-ctx.Done():
 		// Signal or -duration elapsed: both are a clean end.
-		return stopSession()
+		err := stopSession()
+		if clip != nil {
+			// The engine only queues the stop. Exiting now could take it
+			// along, unsent or lost with nobody left to resend it, and
+			// nothing reports its arrival.
+			time.Sleep(stopLinger)
+		}
+		return err
 	case <-ended:
 		// The relay closed us or the loop broke — either way this synthetic
 		// publisher should have run until told to stop.
