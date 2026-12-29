@@ -71,9 +71,6 @@ final class LocalRelaySwitcher {
     @ObservationIgnored private var currentStream: String?
     @ObservationIgnored private var optedOut: (handle: String, stream: String)?
 
-    /// Where builds before OD18 stored the opt-outs per PoP handle.
-    /// Cleared at launch and never read.
-    static let legacyOptOutKey = "localRelayOptOuts"
     private static let wallHiddenKey = "localRelayWallHidden"
 
     /// The streams `enterStream` names: a broadcast, a player's code, a
@@ -84,7 +81,6 @@ final class LocalRelaySwitcher {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        defaults.removeObject(forKey: Self.legacyOptOutKey)
     }
 
     var wallHidden: Set<String> { Set(defaults.stringArray(forKey: Self.wallHiddenKey) ?? []) }

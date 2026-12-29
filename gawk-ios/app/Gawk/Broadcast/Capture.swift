@@ -75,9 +75,6 @@ final class Capture {
         // A source left from an earlier broadcast must not feed this one, or
         // end it from its own stop callback.
         stopSources()
-        #if DEBUG
-        CaptureDiagnostics.shared.reset()
-        #endif
         let test = usesTestSource
         // R74 (docs/76 item 43.3): a party's local relay that answered a
         // fresh offer takes the broadcast, decided now, before going live,

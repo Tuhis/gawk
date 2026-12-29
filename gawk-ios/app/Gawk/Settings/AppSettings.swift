@@ -71,7 +71,7 @@ final class AppSettings {
     /// The room nickname, and the name a broadcast's tile shows.
     var nickname: String { didSet { save() } }
     /// "Your rooms", most recently joined first (K12). Stored under the
-    /// `recentRooms` key, which held bare codes before R68.
+    /// `recentRooms` key.
     private(set) var rooms: [RoomRecord] { didSet { save() } }
     /// The first-run notice was dismissed or a broadcast started (docs/70
     /// D10): shown before the first broadcast only.
@@ -85,7 +85,7 @@ final class AppSettings {
     /// web's `gawk:call-ask`).
     var callAsk: Bool { didSet { save() } }
 
-    init(defaults: UserDefaults = .standard, now: Date = .now) {
+    init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         servers = (defaults.data(forKey: "servers"))
             .flatMap { try? JSONDecoder().decode([Server].self, from: $0) } ?? []
@@ -93,30 +93,12 @@ final class AppSettings {
         self.selectedURL = selectedURL
         telemetry = defaults.bool(forKey: "telemetry")
         nickname = defaults.string(forKey: "nickname") ?? ""
-        rooms = Self.loadRooms(defaults, server: selectedURL, now: now)
+        rooms = defaults.data(forKey: "recentRooms")
+            .flatMap { try? JSONDecoder().decode([RoomRecord].self, from: $0) } ?? []
         sawCaptureNote = defaults.bool(forKey: "sawCaptureNote")
         insecure = defaults.bool(forKey: "insecure")
         quality = defaults.string(forKey: "quality").flatMap(QualityChoice.init(rawValue:)) ?? .auto
         callAsk = defaults.bool(forKey: "callAsk")
-        // A pre-R68 list is rewritten as records at once (K12).
-        if defaults.data(forKey: "recentRooms") == nil, defaults.object(forKey: "recentRooms") != nil {
-            save()
-        }
-    }
-
-    /// Records, or a pre-R68 list of codes rewritten as unsaved recent rooms
-    /// on the server selected at the time, in their order (K12).
-    private static func loadRooms(_ defaults: UserDefaults, server: String, now: Date) -> [RoomRecord] {
-        if let data = defaults.data(forKey: "recentRooms") {
-            return (try? JSONDecoder().decode([RoomRecord].self, from: data)) ?? []
-        }
-        let codes = defaults.stringArray(forKey: "recentRooms") ?? []
-        let relay = server.isEmpty ? coreInfo().defaultRelayUrl : server
-        return codes.enumerated().map { i, code in
-            RoomRecord(
-                code: code, name: "", saved: false,
-                lastJoined: now.addingTimeInterval(-Double(i)), server: relay)
-        }
     }
 
     /// The relay to dial: the selection, or the default fleet.
