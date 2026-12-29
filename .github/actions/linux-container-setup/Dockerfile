@@ -18,7 +18,12 @@
 # it into each pod's fresh, RAM-backed dind store — 29-62 s of "Initialize
 # containers" per job. Still the path for forks and hosted runners, and the
 # rollback.
-FROM ubuntu:26.04 AS ci
+#
+# 24.04 on purpose, and held there in renovate.json5: a base bump raises the
+# shipped binary's glibc floor (OD14). It sat on 26.04 from 2026-11-06 to
+# 2026-12-29 unnoticed, because our own runners use the other stage. The
+# tests run on 26.04 too, in broadcast-desktop.yml's `test-ubuntu-26`.
+FROM ubuntu:24.04 AS ci
 
 LABEL org.opencontainers.image.source="https://github.com/Tuhis/gawk"
 LABEL org.opencontainers.image.description="gawk-broadcast-desktop Linux CI: ubuntu:24.04 + GStreamer/PipeWire build and test deps + the pinned Rust toolchain"
