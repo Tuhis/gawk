@@ -138,6 +138,9 @@ jobs:
       - uses: ./.github/actions/linux-container-setup
         with:
           working-directory: gawk-rust-core
+      - uses: ./.github/actions/download-cache
+        with:
+          cargo-locks: gawk-rust-core/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -179,6 +182,9 @@ jobs:
       - uses: ./.github/actions/linux-container-setup
         with:
           working-directory: gawk-rust-core
+      - uses: ./.github/actions/download-cache
+        with:
+          cargo-locks: gawk-rust-core/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}

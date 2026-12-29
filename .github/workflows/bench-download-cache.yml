@@ -1,46 +1,25 @@
-# TEMPORARY: measurements for this branch, removed before review.
+# TEMPORARY: removes this branch's own benchmark directories from the runners'
+# volume. Goes with the next commit.
 name: bench-download-cache
 on:
   push:
     branches: [ci/shared-download-cache]
 permissions: {contents: read}
 jobs:
-  bench:
+  clean:
     strategy:
       fail-fast: false
-      matrix: {n: [1, 2, 3]}
+      matrix: {n: [1, 2, 3, 4, 5, 6]}
     runs-on: ${{ vars.RUNNER_LABEL }}
-    timeout-minutes: 10
-    env:
-      N: ${{ matrix.n }}
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - name: bench
-        run: |
-          set +e -uo pipefail
-          B=/mnt/ci-cache/bench-dl-$GITHUB_RUN_ID-$N; mkdir -p $B
-          trap 'rm -rf "$B"' EXIT
-          rx() { awk '/eth0:/{print $2}' /proc/net/dev; }
-          m() { local l=$1; shift; local a=$(rx) s=$(date +%s%N); "$@" >/tmp/out 2>&1; local rc=$?; echo "RES $CI_CACHE_NODE | $l | $(( ($(date +%s%N)-s)/1000000 )) ms | $(( ($(rx)-a)/1000000 )) MB rx | rc=$rc"; [ $rc = 0 ] || tail -5 /tmp/out; }
-          python3 --version; node --version; rustup toolchain list
-          L="gawk-broadcast-desktop/Cargo.lock gawk-ios/rust/Cargo.lock gawk-android/rust/Cargo.lock"
-          A=.github/actions/download-cache/crates.py
-          f() { (cd gawk-broadcast-desktop && CARGO_HOME=$1 cargo fetch --locked); }
-          export -f f
-          m "whole CARGO_HOME registry on CephFS, cold" bash -c "f $B/reg"
-          m "whole CARGO_HOME registry on CephFS, warm" bash -c "f $B/reg"
-          for d in gawk-app gawk-admin/ui; do
-            n() { rm -rf $1/node_modules; (cd $1 && npm_config_cache=$2 npm ci --no-audit --no-fund); }
-            export -f n
-            m "$d npm ci, network, RAM cache" bash -c "n $d /tmp/n-$N"
-            m "$d npm ci, warm RAM cache" bash -c "n $d /tmp/n-$N"
-            rm -rf /tmp/n-$N
-            m "$d npm ci, CephFS cold" bash -c "n $d $B/npm"
-            m "$d npm ci, CephFS warm" bash -c "n $d $B/npm"
-          done
-          du -sm $B/npm; find $B/npm -type f | wc -l
-          # A corrupt or missing entry must be a miss, not a failure.
-          find $B/npm/_cacache/content-v2 -type f | head -40 | while read x; do echo evil > $x; done
-          find $B/npm/_cacache/content-v2 -type f | tail -40 | xargs rm -f
-          m "admin npm ci, 40 corrupt + 40 missing entries" bash -c "n gawk-admin/ui $B/npm"
-          df -h /mnt/ci-cache /usr/local/cargo/registry
+      - run: |
+          cd /mnt/ci-cache
+          for run in 52613535915 52614202926; do for n in 1 2 3; do
+            d=bench-dl-$run-$n
+            [ -d "$d" ] || continue
+            echo "$CI_CACHE_NODE: removing $d"
+            find "$d" -mindepth 5 -maxdepth 5 -print0 2>/dev/null | xargs -0 -r -P 16 -n 8 rm -rf
+            rm -rf "$d"
+          done; done
+          echo "LEFT $CI_CACHE_NODE: $(ls -d bench-dl-* 2>/dev/null | xargs)"
