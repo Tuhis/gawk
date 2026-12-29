@@ -59,6 +59,14 @@ pub(super) fn handle_message(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, msg: S
             sh.cfg.was_live = true;
             save_config(&mut sh);
             log::info!("live (broadcast id {:?})", sh.broadcast_id);
+            // A quality change made while starting came after this media
+            // took its settings (review of #1177).
+            if sh
+                .prepared_settings
+                .is_some_and(|p| p != MediaSettings::of(&sh.cfg))
+            {
+                restart_when_settled(ui, &sh, shell);
+            }
             let body = live_body(&sh.broadcast_id, ui.get_join_link().as_str());
             drop(sh);
             ui.set_live(true);
