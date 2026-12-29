@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -612,6 +613,66 @@ func murmurLogTimeOf(t *testing.T, log, needle string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// murmurLogTimes is when murmur logged each line containing needle.
+func murmurLogTimes(log, needle string) []time.Time {
+	var out []time.Time
+	for _, line := range strings.Split(log, "\n") {
+		if !strings.Contains(line, needle) {
+			continue
+		}
+		if m := murmurLogLine.FindStringSubmatch(line); m != nil {
+			if at, err := time.ParseInLocation("2006-01-02 15:04:05.000", m[1], time.UTC); err == nil {
+				out = append(out, at)
+			}
+		}
+	}
+	return out
+}
+
+// timedMove is one channel move of the freeze test and how long the watcher
+// took to see it.
+type timedMove struct {
+	at time.Time
+	d  time.Duration
+}
+
+// freeze is the shortest move counted as one: a callback that cannot connect
+// holds murmur for about twice its 100 ms timeout (F15: 0.22 s).
+const freeze = 150 * time.Millisecond
+
+// callbackFreeze says whether m is slow because murmur was waiting for a
+// callback: murmur logs the failed callback as the wait ends. A slow move
+// without one is a starved runner (247 ms seen in CI, 2026-12-28).
+func callbackFreeze(m timedMove, failed []time.Time) bool {
+	const slack = 50 * time.Millisecond
+	return m.d >= freeze && slices.ContainsFunc(failed, func(f time.Time) bool {
+		return !f.Before(m.at.Add(-slack)) && !f.After(m.at.Add(m.d+slack))
+	})
+}
+
+func TestCallbackFreezeNeedsAFailedCallback(t *testing.T) {
+	at := time.Date(2026, 12, 28, 15, 53, 15, 0, time.UTC)
+	log := "<W>2026-12-28 15:53:15.210 1 => Ice ServerCallback pod -t 100 failed\n" +
+		"<W>2026-12-28 15:53:15.300 1 => Ice ServerCallback other -t 100 failed\n"
+	failed := murmurLogTimes(log, "Ice ServerCallback pod ")
+	if len(failed) != 1 {
+		t.Fatalf("failures %v, want the one of \"pod\"", failed)
+	}
+	for _, c := range []struct {
+		name string
+		m    timedMove
+		want bool
+	}{
+		{"waited for the callback", timedMove{at, 220 * time.Millisecond}, true},
+		{"slow, but nothing failed", timedMove{at.Add(10 * time.Second), 247 * time.Millisecond}, false},
+		{"fast while one failed", timedMove{at.Add(200 * time.Millisecond), 20 * time.Millisecond}, false},
+	} {
+		if got := callbackFreeze(c.m, failed); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // Criterion 9: an unreachable pod stops costing murmur. A native client
 // moves around a ring of 10 channels every 700 ms; a second client times
 // each move.
@@ -648,12 +709,8 @@ func TestMurmurIceUnreachablePodStopsCostingMurmur(t *testing.T) {
 	})
 	id := tb.ice.proxy.Object.Name
 
-	type move struct {
-		at time.Time
-		d  time.Duration
-	}
 	var mu sync.Mutex
-	var moves []move
+	var moves []timedMove
 	var gauge []string
 	var unreachableAt time.Time
 	stop := make(chan struct{})
@@ -708,7 +765,7 @@ func TestMurmurIceUnreachablePodStopsCostingMurmur(t *testing.T) {
 			}
 			cancel()
 			mu.Lock()
-			moves = append(moves, move{at: start, d: time.Since(start)})
+			moves = append(moves, timedMove{at: start, d: time.Since(start)})
 			mu.Unlock()
 		}
 	}()
@@ -754,36 +811,35 @@ func TestMurmurIceUnreachablePodStopsCostingMurmur(t *testing.T) {
 	if gap := probeAt.Sub(unreachableAt); gap < 29*time.Second || gap > 37*time.Second {
 		t.Fatalf("the probe came %s after unreachable, want 30–37 s", gap)
 	}
-	// A freeze is about twice the 100 ms callback timeout (F15: 0.22 s).
-	// Moves are counted as freezes from 150 ms: the race detector and
-	// murmur 1.6 put up to ~125 ms of noise on a move without any
-	// registration (measured 2026-11-15), and 50 ms would count it.
-	const freeze = 150 * time.Millisecond
+	log := e.log(t)
+	failed := murmurLogTimes(log, "=> Ice ServerCallback "+id+" ")
 	slowBefore, slowBetween, slowProbe, slowest := 0, 0, 0, time.Duration(0)
 	for _, m := range moves {
+		frozen := callbackFreeze(m, failed)
+		if m.d > 50*time.Millisecond {
+			t.Logf("slow move at %s (unreachable %s, probe %s): %s, waiting for a callback: %v", m.at.UTC().Format("15:04:05.000"), unreachableAt.UTC().Format("15:04:05.000"), probeAt.UTC().Format("15:04:05.000"), m.d, frozen)
+		}
+		if !frozen {
+			continue
+		}
 		switch {
 		case m.at.Before(unreachableAt):
-			if m.d >= freeze {
-				slowBefore++
-			}
+			slowBefore++
 			slowest = max(slowest, m.d)
 		case m.at.Before(probeAt.Add(-time.Second)):
-			if m.d >= freeze {
-				slowBetween++
-			}
+			slowBetween++
 		default:
-			if m.d >= freeze {
-				slowProbe++
-			}
+			slowProbe++
 		}
 	}
-	for _, m := range moves {
-		if m.d > 50*time.Millisecond {
-			t.Logf("slow move at %s (unreachable %s, probe %s): %s", m.at.UTC().Format("15:04:05.000"), unreachableAt.UTC().Format("15:04:05.000"), probeAt.UTC().Format("15:04:05.000"), m.d)
+	// No registration, no freeze: this holds however slow the runner is.
+	for _, at := range murmurLogTimes(log, "Added Ice ServerCallback "+id) {
+		if at.After(unreachableAt) && at.Before(probeAt) {
+			t.Errorf("registered again at %s, between unreachable and the probe", at.Format("15:04:05.000"))
 		}
 	}
 	if slowest < freeze {
-		t.Fatalf("no move before unreachable took %s or more (slowest %s): 192.0.2.1 does not blackhole on this runner, so the test cannot measure F15 here", freeze, slowest)
+		t.Fatalf("no move before unreachable waited %s or more for a callback: 192.0.2.1 does not blackhole on this runner, so the test cannot measure F15 here", freeze)
 	}
 	if slowBefore > 2 || slowBetween > 0 || slowProbe > 1 {
 		t.Fatalf("freezes: %d before unreachable (max 2), %d between it and the probe (max 0), %d in the probe's interval (max 1)", slowBefore, slowBetween, slowProbe)
