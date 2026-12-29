@@ -3,8 +3,11 @@
 // React surfaces stay dumb renderers and the branch logic is unit-tested
 // without a DOM.
 //
-// The cross-browser fact behind it: audio is Chromium-only in practice (Firefox has neither AudioEncoder nor MediaStreamTrackProcessor and
-// no system-audio source). We decide that by feature detection — never UA
+// The cross-browser fact behind it: audio is Chromium-only in practice.
+// Firefox has neither AudioEncoder nor MediaStreamTrackProcessor and no
+// system-audio source; Safari's getDisplayMedia ignores the audio request and
+// returns video only, and its MediaStreamTrackProcessor is worker-only, so the
+// predicate answers false on the page there too. We decide that by feature detection — never UA
 // sniffing — reusing the pipeline's own predicate, and we gate on the
 // *capability*, never on the `audioState` string (which cannot tell "Firefox,
 // can't do audio" from "Chromium, box unticked" — both are 'no-track').
@@ -34,7 +37,10 @@ export const WHOLE_SCREEN_TIP =
 
 // Mobile review F1: the card's line and the tips on a touch screen that can
 // share (Safari on iOS 27). No alt-tab, no desktop operating systems.
-export const PHONE_CARD_TEXT = 'Share your screen; you’ll get a code to hand out.';
+export const PHONE_CARD_TEXT: Record<AudioGuidance, string> = {
+  chromium: 'Share your screen; you’ll get a code to hand out.',
+  unsupported: 'Share your screen, without sound; you’ll get a code to hand out.',
+};
 export const DESKTOP_CARD_TEXT = 'Share a screen or window; you’ll get a code to hand out.';
 
 export const PHONE_TIPS: readonly string[] = [
@@ -42,9 +48,14 @@ export const PHONE_TIPS: readonly string[] = [
   'Keep this page open while you stream. If it stops while the page is away, start again within a few minutes to keep the same code.',
 ];
 
-// The settings panel's audio line on a touch screen: the phone's own sheet
-// decides whether sound comes along.
-export const AUDIO_SETTINGS_TOUCH = 'Included when your phone’s sharing sheet shares sound.';
+// The audio tip and the settings panel's audio line on a touch screen. Never
+// "use a Chromium browser" here: Chrome on iOS is WebKit and just as silent.
+export const PHONE_AUDIO_TIP =
+  'This browser can share the picture but not the sound. To include sound, start the stream on a computer.';
+export const AUDIO_SETTINGS_TOUCH: Record<AudioGuidance, string> = {
+  chromium: 'Included when your device’s sharing sheet shares sound.',
+  unsupported: 'Not supported in this browser — video only. Start the stream on a computer for sound.',
+};
 
 // A tip line that may name the native apps. Whenever it does, the name is a
 // link to the download page, so the copy carries the split rather than

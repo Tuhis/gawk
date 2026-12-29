@@ -776,6 +776,11 @@ Add to it when a new gotcha lands in `docs/`.
   insecure page, jsdom) is not a verdict. iOS Safari also has no Screen
   Orientation `lock()`, and on iPhone the Fullscreen API works on video
   elements only. ([reviews/mobile-touch-review.md](reviews/mobile-touch-review.md) F1, F2)
+- **Safari shares the screen without sound, on iOS and macOS.** WebKit's
+  `getDisplayMedia` drops the `audio` request without an error, so the grant
+  just has no audio track (read in `MediaDevices.cpp` on WebKit's main branch,
+  2026-12-29; not measured on a device). Nothing in the page can add it, so
+  the copy says so. The iOS app captures sound.
 
 **Frontend UI**
 
