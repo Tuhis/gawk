@@ -523,23 +523,26 @@ pub(super) fn adopt_media(ui: &MainWindow, sh: &mut Shell, media: Box<dyn Media>
     sh.last_sent = Some((info.width, info.height, fps));
     sh.media_info = Some(info);
     sh.media = Some(media);
-    note_bitrate_smoothing(sh);
+    note_encoder_tuning(sh);
 }
 
-/// Puts the Bitrate smoothing in use on the telemetry timeline, so broadcasts
-/// with different settings can be compared. Only `vah264enc` has one. Called
+/// Puts the Bitrate smoothing and Quality limit in use on the telemetry
+/// timeline, so broadcasts with different settings can be compared. Only
+/// `vah264enc` has them. Called
 /// for new media and for a new telemetry session, whichever comes last.
-pub(super) fn note_bitrate_smoothing(sh: &Shell) {
+pub(super) fn note_encoder_tuning(sh: &Shell) {
     if sh
         .media_info
         .as_ref()
         .is_some_and(|i| i.encoder == "vah264enc")
     {
-        let detail = match gawk_encode::gst_policy::effective_cpb_ms(sh.cfg.encoder_cpb_ms) {
-            Some(ms) => format!("{ms} ms"),
-            None => "default".into(),
-        };
-        sh.reporter.event("bitrate-smoothing", &detail);
+        use gawk_encode::gst_policy::{effective_cpb_ms, effective_min_qp};
+        let smoothing = effective_cpb_ms(sh.cfg.encoder_cpb_ms)
+            .map_or_else(|| "default".into(), |ms| format!("{ms} ms"));
+        let limit = effective_min_qp(sh.cfg.encoder_min_qp)
+            .map_or_else(|| "default".into(), |qp| format!("min-qp {qp}"));
+        sh.reporter.event("bitrate-smoothing", &smoothing);
+        sh.reporter.event("quality-limit", &limit);
     }
 }
 
@@ -907,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bitrate_smoothing_change_while_live_restarts_the_media() {
+    fn an_encoder_tuning_change_while_live_restarts_the_media() {
         let ui = window();
         let (shell, _) = test_shell();
         wire_callbacks(&ui, &shell);
@@ -919,6 +922,12 @@ mod tests {
         ui.set_set_bitrate_smoothing(3);
         ui.invoke_settings_edited();
         assert_eq!(shell.borrow().cfg.encoder_cpb_ms, 500);
+        assert!(shell.borrow().quality_timer.running());
+        shell.borrow().quality_timer.stop();
+
+        ui.set_set_quality_limit(2);
+        ui.invoke_settings_edited();
+        assert_eq!(shell.borrow().cfg.encoder_min_qp, 24);
         assert!(shell.borrow().quality_timer.running());
         shell.borrow().quality_timer.stop();
     }

@@ -211,6 +211,7 @@ secrets, rooms and the encoder cache carry over. These keys are Linux-only:
 |---|---|
 | `encoder` | Pin one cascade element (`vulkanh264enc`, `nvh264enc`, `vah264enc`); it is still trialled |
 | `encoderCpbMs` | **Quality → Bitrate smoothing (advanced)**: `vah264enc`'s coded picture buffer, 500–2000 ms; 0 is the encoder's default. Shorter evens out frame sizes, at some cost in picture quality; it adds no delay |
+| `encoderMinQp` | **Quality → Quality limit (advanced)**: `vah264enc`'s lowest quantiser, up to 40; 0 is the encoder's default. Higher makes frames smaller and the picture softer; it adds no delay |
 | `audioDevice` | Pin a PulseAudio device name; skips the audio cascade and the whose-audio step |
 | `audioApp` | The last app chosen (written by the app) |
 | `lastGoodAudioSource` | The audio cascade's cached winner (written by the app) |

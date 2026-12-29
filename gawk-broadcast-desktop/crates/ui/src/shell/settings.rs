@@ -144,13 +144,10 @@ pub(super) fn seed_settings(ui: &MainWindow, cfg: &Config) {
         _ => 1,
     });
     seed_delivery(ui, cfg);
-    ui.set_bitrate_smoothing_labels(ModelRc::new(VecModel::from(
-        BITRATE_SMOOTHING
-            .iter()
-            .map(|(_, label)| SharedString::from(*label))
-            .collect::<Vec<_>>(),
-    )));
-    ui.set_set_bitrate_smoothing(bitrate_smoothing_index(cfg.encoder_cpb_ms));
+    ui.set_bitrate_smoothing_labels(choice_labels(&BITRATE_SMOOTHING));
+    ui.set_set_bitrate_smoothing(choice_index(&BITRATE_SMOOTHING, cfg.encoder_cpb_ms));
+    ui.set_quality_limit_labels(choice_labels(&QUALITY_LIMIT));
+    ui.set_set_quality_limit(choice_index(&QUALITY_LIMIT, cfg.encoder_min_qp));
     refresh_ready(ui, cfg, false);
 }
 
@@ -164,12 +161,36 @@ const BITRATE_SMOOTHING: [(u32, &str); 4] = [
     (500, "Strong"),
 ];
 
-/// -1 for a hand-edited length: the control then selects nothing.
-fn bitrate_smoothing_index(ms: u32) -> i32 {
-    BITRATE_SMOOTHING
+/// The Quality page's Quality limit choices (Linux): `encoderMinQp` and its
+/// label. Starting points for testing on real broadcasts, not measured.
+const QUALITY_LIMIT: [(u32, &str); 4] = [
+    (0, "Default"),
+    (20, "Light"),
+    (24, "Medium"),
+    (28, "Strong"),
+];
+
+fn choice_labels(choices: &[(u32, &str)]) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(
+        choices
+            .iter()
+            .map(|(_, label)| SharedString::from(*label))
+            .collect::<Vec<_>>(),
+    ))
+}
+
+/// -1 for a hand-edited value: the control then selects nothing.
+fn choice_index(choices: &[(u32, &str)], value: u32) -> i32 {
+    choices
         .iter()
-        .position(|(v, _)| *v == ms)
+        .position(|(v, _)| *v == value)
         .map_or(-1, |i| i as i32)
+}
+
+/// `None` when nothing is selected, which keeps a hand-edited value.
+fn choice_at(choices: &[(u32, &str)], index: i32) -> Option<u32> {
+    let i = usize::try_from(index).ok()?;
+    choices.get(i).map(|(v, _)| *v)
 }
 
 /// The Quality page's Delivery control (R73, docs/75 §6): the engine's copy
@@ -280,12 +301,11 @@ pub(super) fn read_settings(ui: &MainWindow, cfg: &mut Config, edit: &str) -> St
         _ => 0,
     };
     store_delivery(cfg, delivery_at(ui.get_set_delivery()));
-    // Nothing selected keeps a hand-edited length.
-    if let Some((ms, _)) = usize::try_from(ui.get_set_bitrate_smoothing())
-        .ok()
-        .and_then(|i| BITRATE_SMOOTHING.get(i))
-    {
-        cfg.encoder_cpb_ms = *ms;
+    if let Some(ms) = choice_at(&BITRATE_SMOOTHING, ui.get_set_bitrate_smoothing()) {
+        cfg.encoder_cpb_ms = ms;
+    }
+    if let Some(qp) = choice_at(&QUALITY_LIMIT, ui.get_set_quality_limit()) {
+        cfg.encoder_min_qp = qp;
     }
     edited
 }
@@ -639,7 +659,7 @@ mod tests {
         let ui = window();
         let mut cfg = Config::default();
         seed_settings(&ui, &cfg);
-        assert!(!ui.get_bitrate_smoothing_shown(), "only Linux turns it on");
+        assert!(!ui.get_encoder_tuning_shown(), "only Linux turns it on");
         assert_eq!(ui.get_set_bitrate_smoothing(), 0);
         read_settings(&ui, &mut cfg, DEFAULT_SERVER_NAME);
         assert_eq!(cfg.encoder_cpb_ms, 0, "untouched stays the default");
@@ -657,5 +677,29 @@ mod tests {
         assert_eq!(ui.get_set_bitrate_smoothing(), -1);
         read_settings(&ui, &mut cfg, DEFAULT_SERVER_NAME);
         assert_eq!(cfg.encoder_cpb_ms, 600);
+    }
+
+    #[test]
+    fn the_quality_limit_persists_a_choice_and_keeps_a_hand_edited_value() {
+        let ui = window();
+        let mut cfg = Config::default();
+        seed_settings(&ui, &cfg);
+        read_settings(&ui, &mut cfg, DEFAULT_SERVER_NAME);
+        assert_eq!(cfg.encoder_min_qp, 0, "untouched stays the default");
+
+        for (i, (qp, _)) in QUALITY_LIMIT.iter().enumerate() {
+            ui.set_set_quality_limit(i as i32);
+            read_settings(&ui, &mut cfg, DEFAULT_SERVER_NAME);
+            assert_eq!(cfg.encoder_min_qp, *qp);
+            seed_settings(&ui, &cfg);
+            assert_eq!(ui.get_set_quality_limit(), i as i32);
+        }
+
+        cfg.encoder_min_qp = 22;
+        seed_settings(&ui, &cfg);
+        assert_eq!(ui.get_set_quality_limit(), -1);
+        read_settings(&ui, &mut cfg, DEFAULT_SERVER_NAME);
+        assert_eq!(cfg.encoder_min_qp, 22);
+        assert_eq!(cfg.encoder_cpb_ms, 0, "the two are independent");
     }
 }

@@ -313,7 +313,7 @@ pub(super) fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, e
                 token,
                 broadcast_key_hex,
             });
-            note_bitrate_smoothing(&sh);
+            note_encoder_tuning(&sh);
         }
         EngineEvent::TelemetryEndpoint { url } => {
             // R37 §4.10: the fleet that gates collection and mints the token

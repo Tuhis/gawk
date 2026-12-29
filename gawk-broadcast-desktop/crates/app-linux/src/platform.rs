@@ -300,7 +300,7 @@ impl Platform for Linux {
         }
         ui.set_system_picker(true);
         ui.set_native_menu(false);
-        ui.set_bitrate_smoothing_shown(true);
+        ui.set_encoder_tuning_shown(true);
         ui.set_share_empty_hint(
             "Your desktop shows its own picker. Choose one window or a whole screen.".into(),
         );
@@ -371,7 +371,10 @@ impl Platform for Linux {
             fps,
             peak_bps: bps,
             encoder_pin: cfg.encoder.clone(),
-            encoder_cpb_ms: cfg.encoder_cpb_ms,
+            tuning: gawk_encode::gst_policy::VaTuning {
+                cpb_ms: cfg.encoder_cpb_ms,
+                min_qp: cfg.encoder_min_qp,
+            },
             last_good_encoder: cfg.last_good_encoder.clone(),
             audio,
         };

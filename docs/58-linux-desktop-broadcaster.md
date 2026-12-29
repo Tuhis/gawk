@@ -344,13 +344,23 @@ ever drops frames:
   - The control is on the Quality page, on Linux only, and restarts the
     media while live like the rest of the page. The other two encoders
     ignore it.
+- **The Quality limit setting** (`encoderMinQp`, 2026-12-29) sets
+  `vah264enc`'s `min-qp`, beside Bitrate smoothing and under the same rules
+  (Linux only, `vah264enc` only, 0 is the default, adds no delay).
+  - It is the lowest quantiser any frame may use, so keyframes that would
+    have been encoded finer come out smaller. It is not a size cap: a
+    keyframe already above the limit doesn't change.
+  - The choices are 20, 24 and 28; a hand-edited value is capped at 40. They
+    are starting points, not measurements, because the QP of our keyframes
+    isn't recorded. Whether a driver honours it is its own business.
 
   | Criterion | Verified by |
   |---|---|
+  | A chosen limit reaches `min-qp` in the live and the trial pipeline, capped; unset sets no property | unit (`gst_policy`) |
   | A chosen length reaches `cpb-size` in the live and the trial pipeline, never below the floor; unset sets no property | unit (`gst_policy`) |
-  | A choice persists, a hand-edited length survives, a change while live restarts the media once | unit (`ui`) |
-  | The length in use is in telemetry (`bitrate-smoothing` event) and the log | code; seen on a real broadcast |
-  | On AMD or Intel hardware, average keyframe size (`keyframeBytesSent / keyframes`) at 0.5 s against the default, same content | owner, by hand |
+  | A choice of either persists, a hand-edited value survives, a change while live restarts the media once | unit (`ui`) |
+  | The values in use are in telemetry (`bitrate-smoothing` and `quality-limit` events) and the log | code; seen on a real broadcast |
+  | On AMD or Intel hardware, average keyframe size (`keyframeBytesSent / keyframes`) at each setting's strongest against the default, same content, and whether text stays readable | owner, by hand |
 - **Forced IDR, new on Linux.** An upstream `GstForceKeyUnit` event on the
   encoder's sink pad serves the trial's forced-IDR check, the resume IDR
   (docs/38 D5) and the capture-rebuild restart.

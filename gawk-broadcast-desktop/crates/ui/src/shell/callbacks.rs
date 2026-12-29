@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The settings whose change while live restarts the media.
+fn media_settings(cfg: &Config) -> impl PartialEq + use<> {
+    (cfg.resolve_rung(), cfg.encoder_cpb_ms, cfg.encoder_min_qp)
+}
+
 pub(super) fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
     let ui_weak = ui.as_weak();
 
@@ -100,7 +105,7 @@ pub(super) fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
         ui.on_settings_edited(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 let mut sh = shell.borrow_mut();
-                let rung_before = (sh.cfg.resolve_rung(), sh.cfg.encoder_cpb_ms);
+                let media_before = media_settings(&sh.cfg);
                 let delivery_before = sh.cfg.resolve_uplink_delivery();
                 let relay_before = sh.cfg.resolve_relay_url();
                 let edit = sh.edit_server.clone();
@@ -138,9 +143,7 @@ pub(super) fn wire_callbacks(ui: &MainWindow, shell: &Rc<RefCell<Shell>>) {
                 }
                 // docs/64 D13: a quality change while live applies itself,
                 // once typing and dragging settle.
-                if sh.state == UiState::Live
-                    && (sh.cfg.resolve_rung(), sh.cfg.encoder_cpb_ms) != rung_before
-                {
+                if sh.state == UiState::Live && media_settings(&sh.cfg) != media_before {
                     let restart_shell = shell.clone();
                     let restart_ui = ui.as_weak();
                     sh.quality_timer.start(
