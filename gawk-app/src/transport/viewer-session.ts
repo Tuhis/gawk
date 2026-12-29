@@ -12,6 +12,7 @@
 // BroadcastFull, 4019 RelayFull) connects, closes, and retries every 20 s
 // outside the budget (isCapacityRefusal).
 
+import type { AudioTapEvent } from './fmp4-muxer';
 import { log } from '../lib/logger';
 import type { ConnectOptions } from './connection';
 import type { LocalRelayEvent } from './local-relay';
@@ -107,6 +108,8 @@ export interface ViewerSessionCallbacks {
   // attempt so the mux stream continues across reconnects. Absent = no fork is
   // ever installed (non-gated devices).
   onReleasedFrame?: (frame: ReleasedFrame) => void;
+  // The same muxer's encoded audio, likewise from every attempt.
+  onAudioMux?: (ev: AudioTapEvent) => void;
   // The telemetry identity, forwarded from every pipeline attempt. A reconnect
   // is a NEW relay session and gets a NEW token, so this fires again — the
   // collector must treat each as a fresh session rather than as a repeat of the
@@ -266,6 +269,7 @@ export class ViewerSession {
       ...(this.cb.onAudioChunk ? { onAudioChunk: (c) => this.cb.onAudioChunk?.(c) } : {}),
       ...(this.cb.onAudioReset ? { onAudioReset: () => this.cb.onAudioReset?.() } : {}),
       ...(this.cb.onReleasedFrame ? { onReleasedFrame: (f) => this.cb.onReleasedFrame?.(f) } : {}),
+      ...(this.cb.onAudioMux ? { onAudioMux: (ev) => this.cb.onAudioMux?.(ev) } : {}),
       ...(this.cb.onTelemetryHello ? { onTelemetryHello: (h) => this.cb.onTelemetryHello?.(h) } : {}),
       ...(this.cb.onTelemetryEndpoint ? { onTelemetryEndpoint: (u: string) => this.cb.onTelemetryEndpoint?.(u) } : {}),
       ...(this.cb.onLocalRelay ? { onLocalRelay: (ev: LocalRelayEvent) => this.cb.onLocalRelay?.(ev) } : {}),

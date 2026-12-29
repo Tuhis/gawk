@@ -20,7 +20,6 @@ import {
   removeConfirmTitle,
 } from './roomCopy';
 import {
-  ROOM_CAP_CHAT,
   ROOM_CLIENT_NATIVE,
   ROOM_CLIENT_WEB_BROADCASTER,
   ROOM_PARTICIPANT_FLAG_STREAMING,
@@ -147,8 +146,7 @@ function kindLabel(kind: number, flags: number): string {
 
 // The people-and-chat panel. Streams (label,
 // live/away, viewer count, open full-screen, the creator's detach), the
-// roster with its reserved speaking slot and the nickname edit, the reserved
-// chat area (rendered only when the room advertises the capability), and the
+// roster with its reserved speaking slot and the nickname edit, and the
 // share actions. Stays open until closed — it does not fade with the
 // overlays; a bottom sheet on narrow screens (CSS).
 export function RoomPanel({
@@ -173,7 +171,6 @@ export function RoomPanel({
   const sheetDrag = useSheetDrag(onClose);
   const creator = isRoomCreator(snapshot);
   const dynamic = isDynamicRoom(snapshot);
-  const chat = (snapshot.caps & ROOM_CAP_CHAT) !== 0;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(nickname);
   // How many are in voice, for the People heading; null until known.
@@ -505,16 +502,6 @@ export function RoomPanel({
           </form>
         )}
       </section>
-
-      {/* Reserved: the chat slot renders only when the room
-          advertises the capability — a v1 relay never does. */}
-      {chat && (
-        <section className={styles.section}>
-          <h3 className={styles.sectionTitle}>Chat</h3>
-          <div className={styles.chatArea}>Chat is coming to this room.</div>
-          <input className={styles.nickInput} disabled placeholder="Message" aria-label="Chat message" />
-        </section>
-      )}
 
       {/* The foot: only what acts on the room (sharing lives on the header's
           code chip and the More menu). End room is a quiet destructive line

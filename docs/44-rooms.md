@@ -584,8 +584,7 @@ viewer uses today. Concretely:
   and (revision 2026-09-05) it stays until closed rather than fading with
   the overlays — the pin it first shipped with is gone. It holds the
   streaming list (per-POV viewer count, creator's detach), the roster
-  with the reserved speaking slot per person, the reserved chat area and
-  message input, nickname and the copy actions. On a phone it is a
+  with the reserved speaking slot per person, nickname and the copy actions. On a phone it is a
   bottom sheet.
 - **Own tile**: an accent ring and a glass bar inside the tile with
   Stop, Source, Quality, Stats and Detach; it fades with the chrome.
