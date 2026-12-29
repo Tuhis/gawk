@@ -46,19 +46,19 @@ func TestRoomLineFormat(t *testing.T) {
 
 // -file reads a clip from disk with its own rate, and names the file when it
 // is not usable: a demo pod's log is the only place that shows.
-func TestClipAUs(t *testing.T) {
+func TestLoadClip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "clip.ts")
 	if err := os.WriteFile(path, fixture.TSLarge, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	aus, fps, err := clipAUs(path)
-	if err != nil || fps != 30 || len(aus) == 0 {
-		t.Fatalf("clipAUs = %d AUs, %d fps, %v", len(aus), fps, err)
+	clip, err := loadClip(path)
+	if err != nil || clip.Fps != 30 || len(clip.AUs) == 0 {
+		t.Fatalf("loadClip = %+v, %v", clip, err)
 	}
 	if err := os.WriteFile(path, []byte("not a clip"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := clipAUs(path); err == nil || !strings.Contains(err.Error(), path) {
+	if _, err := loadClip(path); err == nil || !strings.Contains(err.Error(), path) {
 		t.Fatalf("error %v does not name the file", err)
 	}
 }

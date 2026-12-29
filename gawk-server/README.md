@@ -153,15 +153,17 @@ publisher-to-relay traffic stays on the local network; the uplink carries only
 what viewers watch.
 
 The clip is H.264 in MPEG-TS, without B-frames, starting on a keyframe. Its
-own frame rate is used, and its audio, if any, is ignored. The whole clip is
-held in memory. A keyframe every half second matches the real broadcasters:
+own frame rate is used. Sound is optional: 20 ms packets of stereo Opus,
+looped in step with the picture. The whole clip is held in memory. A keyframe
+every half second matches the real broadcasters:
 
 ```sh
-ffmpeg -i recording.mp4 -t 60 -an -vf "scale=-2:720,fps=30" \
+ffmpeg -i recording.mp4 -t 60 -vf "scale=-2:720,fps=30" \
   -c:v libx264 -preset slow -profile:v high -pix_fmt yuv420p \
   -b:v 2500k -maxrate 3000k -bufsize 1500k \
   -bf 0 -g 15 -keyint_min 15 -sc_threshold 0 \
-  -x264-params repeat-headers=1 -f mpegts clip.ts
+  -x264-params repeat-headers=1 \
+  -c:a libopus -b:a 128k -ar 48000 -ac 2 -frame_duration 20 -f mpegts clip.ts
 
 docker run --rm -v "$PWD/clip.ts:/clip.ts:ro" ghcr.io/tuhis/gawk-pubsim \
   -url https://api.gawk.example:4433 -file /clip.ts -room demo -nick "Demo 1"
