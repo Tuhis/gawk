@@ -815,11 +815,12 @@ func TestSubjectIsTheCleartextIdentity(t *testing.T) {
 			var ev struct {
 				Subject string `json:"subject"`
 				Data    struct {
-					BroadcastID  string `json:"broadcastId"`
-					BroadcastKey string `json:"broadcastKey"`
-					RoomCode     string `json:"roomCode"`
-					RoomKey      string `json:"roomKey"`
-					Pop          string `json:"pop"`
+					BroadcastID  string   `json:"broadcastId"`
+					BroadcastIDs []string `json:"broadcastIds"`
+					BroadcastKey string   `json:"broadcastKey"`
+					RoomCode     string   `json:"roomCode"`
+					RoomKey      string   `json:"roomKey"`
+					Pop          string   `json:"pop"`
 				} `json:"data"`
 			}
 			if err := json.Unmarshal(raw, &ev); err != nil {
@@ -832,6 +833,11 @@ func TestSubjectIsTheCleartextIdentity(t *testing.T) {
 			want := ev.Data.RoomCode
 			if want == "" {
 				want = ev.Data.BroadcastID
+			}
+			// A report (R100) names every broadcast of its target; outside a
+			// room it is about the first of them.
+			if want == "" && len(ev.Data.BroadcastIDs) > 0 {
+				want = ev.Data.BroadcastIDs[0]
 			}
 			if Scope(typ) == "pop" {
 				want = ev.Data.Pop

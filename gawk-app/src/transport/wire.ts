@@ -1172,6 +1172,29 @@ export const RELAY_IDENTITY_MAX_NAME_LEN = 64;
 // notices is an appended field, so an unknown bit from a newer relay must
 // still parse.
 export const RELAY_NOTICE_SCREENING = 0x01;
+// Notices bit 1: this relay takes reports (R100, docs/103 D2, -reports).
+// Report is offered only where it is set (D19).
+export const RELAY_NOTICE_REPORTS = 0x02;
+// The appended terms URL's bound (docs/103 D1).
+export const MAX_TERMS_URL_LEN = 200;
+
+/**
+ * Whether u is a terms URL the wire carries (docs/103 D21): "https://", then
+ * a host that does not start with '/', '?' or '#', all printable ASCII
+ * without spaces, at most MAX_TERMS_URL_LEN bytes. Byte-wise, as in Go and
+ * Rust, so the three copies agree.
+ */
+export function validTermsUrl(u: string): boolean {
+  const scheme = 'https://';
+  if (u.length <= scheme.length || u.length > MAX_TERMS_URL_LEN || !u.startsWith(scheme)) return false;
+  const first = u[scheme.length];
+  if (first === '/' || first === '?' || first === '#') return false;
+  for (let i = 0; i < u.length; i++) {
+    const c = u.charCodeAt(i);
+    if (c < 0x21 || c > 0x7e) return false;
+  }
+  return true;
+}
 
 export interface RelayIdentityMessage {
   serverVersion: string;
@@ -1179,9 +1202,13 @@ export interface RelayIdentityMessage {
   // host.
   name: string;
   // The appended notices byte; 0 when the relay sent none. The encoder
-  // writes it only when non-zero, so a notice-less identity stays
-  // byte-identical to the pre-R40 vectors.
+  // writes it when non-zero or when termsUrl follows it, so an identity
+  // with neither stays byte-identical to the pre-R40 vectors.
   notices?: number;
+  // The operator's terms (R100, docs/103 D2), "" or absent for none. A
+  // malformed one is dropped by the parser, keeping the rest (D21).
+  // Attacker-influenced like name.
+  termsUrl?: string;
 }
 
 export function encodeRelayIdentity(msg: RelayIdentityMessage): Uint8Array<ArrayBuffer> {
@@ -1197,7 +1224,13 @@ export function encodeRelayIdentity(msg: RelayIdentityMessage): Uint8Array<Array
   if (!Number.isInteger(notices) || notices < 0 || notices > 0xff) {
     throw new WireError(`relay identity notices ${notices} is not a byte`);
   }
-  const out = new Uint8Array(4 + version.length + 1 + name.length + (notices !== 0 ? 1 : 0));
+  const terms = msg.termsUrl ?? '';
+  if (terms !== '' && !validTermsUrl(terms)) {
+    throw new WireError('relay identity terms URL is not a valid https URL');
+  }
+  const withNotices = notices !== 0 || terms !== '';
+  const tail = (withNotices ? 1 : 0) + (terms !== '' ? 1 + terms.length : 0);
+  const out = new Uint8Array(4 + version.length + 1 + name.length + tail);
   out[0] = WIRE_VERSION;
   out[1] = TYPE_RELAY_IDENTITY;
   out[2] = 0;
@@ -1205,8 +1238,18 @@ export function encodeRelayIdentity(msg: RelayIdentityMessage): Uint8Array<Array
   out.set(version, 4);
   out[4 + version.length] = name.length;
   out.set(name, 4 + version.length + 1);
-  if (notices !== 0) out[4 + version.length + 1 + name.length] = notices;
+  let off = 4 + version.length + 1 + name.length;
+  if (withNotices) out[off++] = notices;
+  if (terms !== '') {
+    out[off++] = terms.length;
+    for (let i = 0; i < terms.length; i++) out[off++] = terms.charCodeAt(i);
+  }
   return out;
+}
+
+/** Whether a parsed identity says the relay takes reports (docs/103 D19). */
+export function relayTakesReports(identity: RelayIdentityMessage | null | undefined): boolean {
+  return ((identity?.notices ?? 0) & RELAY_NOTICE_REPORTS) !== 0;
 }
 
 /** Whether a parsed identity carries the screening notice (docs/71 D13). */
@@ -1253,10 +1296,22 @@ export function parseRelayIdentity(msg: Uint8Array): RelayIdentityMessage {
     throw new WireError('relay identity name is not valid UTF-8');
   }
   // The first byte past the name is the notices byte (docs/71 §9.3), absent
-  // = 0; every byte after it is the reserved extension space — ignored.
-  const nameEnd = nameStart + nameLen;
-  const notices = nameEnd < msg.length ? msg[nameEnd] : 0;
-  return { serverVersion: new TextDecoder().decode(versionBytes), name, notices };
+  // = 0; then R100's terms URL (docs/103 D2), dropped when malformed; every
+  // byte after that is the reserved extension space — ignored.
+  let off = nameStart + nameLen;
+  const notices = off < msg.length ? msg[off++] : 0;
+  let termsUrl = '';
+  if (off < msg.length) {
+    const n = msg[off];
+    if (off + 1 + n <= msg.length) {
+      let u = '';
+      for (const b of msg.subarray(off + 1, off + 1 + n)) u += String.fromCharCode(b);
+      if (validTermsUrl(u)) termsUrl = u;
+    }
+  }
+  const id: RelayIdentityMessage = { serverVersion: new TextDecoder().decode(versionBytes), name, notices };
+  if (termsUrl !== '') id.termsUrl = termsUrl;
+  return id;
 }
 
 // TelemetryEndpoint: version, type 0x12, strict-zero flags, uint16 urlLen
@@ -1672,6 +1727,14 @@ export const ROOM_EVENT_COMPANION_KEY = 0x91;
 // R97 (docs/100 D21): tells a companion, or the owner whose browser share
 // moved to the desktop app, why the share ended. Out of sequence.
 export const ROOM_EVENT_SHARE_ENDED = 0x92;
+// 0xA0–0xAF is moderation (R100, docs/103 D4). ReportAck answers a Report,
+// out of sequence, to the reporter only.
+export const ROOM_EVENT_REPORT_ACK = 0xa0;
+// StreamOwners (R100, docs/103 D18): who attached each of the room's
+// streams, to every participant of every room, after a RoomState (when not
+// empty) and on every change. A snapshot, replace never merge; out of
+// sequence. The camera roster carries the same list in rooms with cameras.
+export const ROOM_EVENT_STREAM_OWNERS = 0xa1;
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
 export const ROOM_COMMAND_ATTACH = 0x01;
@@ -1715,6 +1778,33 @@ export const ROOM_COMMAND_SHARE_HANDOFF = 0x90;
 // R97 (docs/100 D23): rebinds a companion to the caller after a reload, with
 // the claim key its ShareHandoff carried.
 export const ROOM_COMMAND_CLAIM_SHARE = 0x91;
+// A participant's report about a stream, a person or a native Mumble user
+// (R100, docs/103 D4). Answered by ROOM_EVENT_REPORT_ACK, or by a
+// CommandRejected Unsupported on a relay without -reports.
+export const ROOM_COMMAND_REPORT = 0xa0;
+
+// Report categories (docs/103 §5.3). Any other value is malformed.
+export const REPORT_CATEGORY_SEXUAL = 1;
+export const REPORT_CATEGORY_VIOLENCE = 2;
+export const REPORT_CATEGORY_HARASSMENT = 3;
+export const REPORT_CATEGORY_SPAM = 4;
+export const REPORT_CATEGORY_ILLEGAL = 5;
+export const REPORT_CATEGORY_OTHER = 6;
+const REPORT_CATEGORY_MAX = REPORT_CATEGORY_OTHER;
+
+// Room report target kinds.
+export const REPORT_TARGET_STREAM = 1;
+export const REPORT_TARGET_PERSON = 2;
+export const REPORT_TARGET_VOICE_USER = 3;
+
+// A note's bounds: 280 characters (code points), 1 120 bytes of UTF-8.
+export const MAX_REPORT_NOTE_CHARS = 280;
+export const MAX_REPORT_NOTE_BYTES = 4 * MAX_REPORT_NOTE_CHARS;
+
+export type ReportTarget =
+  | { kind: typeof REPORT_TARGET_STREAM; broadcastId: string }
+  | { kind: typeof REPORT_TARGET_PERSON; participantId: number } // non-zero
+  | { kind: typeof REPORT_TARGET_VOICE_USER; session: number; name: string }; // name non-empty
 
 // AskToJoin flags (ROOM_EVENT_ASK_TO_JOIN; SetAskToJoin carries the first
 // only).
@@ -1981,7 +2071,9 @@ export type RoomEvent =
       kind: typeof ROOM_EVENT_COMPANION_KEY;
       companionKey: Uint8Array; // exactly COMPANION_KEY_SIZE bytes; a view on parse
     }
-  | { seq: number; kind: typeof ROOM_EVENT_SHARE_ENDED; reason: number }; // ROOM_SHARE_ENDED_*
+  | { seq: number; kind: typeof ROOM_EVENT_SHARE_ENDED; reason: number } // ROOM_SHARE_ENDED_*
+  | { seq: number; kind: typeof ROOM_EVENT_REPORT_ACK; reportId: number }
+  | { seq: number; kind: typeof ROOM_EVENT_STREAM_OWNERS; streamOwners: RoomStreamOwner[] };
 
 // One person waiting to be let in (KnockQueue, docs/100 §5.4).
 export interface RoomKnockEntry {
@@ -2043,6 +2135,13 @@ export type RoomCommand =
   | {
       kind: typeof ROOM_COMMAND_CLAIM_SHARE;
       claimKey: Uint8Array; // exactly SHARE_CLAIM_KEY_SIZE bytes; a view on parse
+    }
+  | {
+      kind: typeof ROOM_COMMAND_REPORT;
+      reportId: number; // the client's own number, echoed in the ack
+      category: number; // REPORT_CATEGORY_*
+      target: ReportTarget;
+      note: string;
     };
 
 // --- record framing ---------------------------------------------------------
@@ -2665,6 +2764,19 @@ export function encodeRoomEvent(e: RoomEvent): Uint8Array<ArrayBuffer> {
       if (e.reason === 0 || e.reason > ROOM_SHARE_ENDED_MAX) w.fail(`share ended reason ${e.reason}`);
       w.u8(e.reason);
       break;
+    case ROOM_EVENT_REPORT_ACK:
+      w.u16(e.reportId);
+      break;
+    case ROOM_EVENT_STREAM_OWNERS:
+      if (e.streamOwners.length > MAX_ROOM_STREAM_OWNERS) {
+        w.fail(`${e.streamOwners.length} stream owners, max ${MAX_ROOM_STREAM_OWNERS}`);
+      }
+      w.u8(e.streamOwners.length);
+      for (const o of e.streamOwners) {
+        w.broadcastId(o.broadcastId);
+        w.u16(o.participantId);
+      }
+      break;
     default:
       throw new RoomUnknownKindError('event', kind, seq);
   }
@@ -2895,6 +3007,19 @@ export function parseRoomEvent(msg: Uint8Array): RoomEvent {
       e = { seq, kind, reason };
       break;
     }
+    case ROOM_EVENT_REPORT_ACK:
+      e = { seq, kind, reportId: r.u16() };
+      break;
+    case ROOM_EVENT_STREAM_OWNERS: {
+      const streamOwners: RoomStreamOwner[] = [];
+      const m = r.u8();
+      for (let i = 0; i < m; i++) {
+        const broadcastId = r.broadcastId();
+        streamOwners.push({ broadcastId, participantId: r.u16() });
+      }
+      e = { seq, kind, streamOwners };
+      break;
+    }
     default:
       throw new RoomUnknownKindError('event', kind, seq);
   }
@@ -2958,6 +3083,30 @@ export function encodeRoomCommand(c: RoomCommand): Uint8Array<ArrayBuffer> {
       }
       w.raw(c.claimKey);
       break;
+    case ROOM_COMMAND_REPORT: {
+      const note = reportNoteBytes(c.category, c.note);
+      w.u16(c.reportId);
+      w.u8(c.category, c.target.kind);
+      switch (c.target.kind) {
+        case REPORT_TARGET_STREAM:
+          w.broadcastId(c.target.broadcastId);
+          break;
+        case REPORT_TARGET_PERSON:
+          if (c.target.participantId === 0) w.fail('report participant 0');
+          w.u16(c.target.participantId);
+          break;
+        case REPORT_TARGET_VOICE_USER:
+          if (c.target.name === '') w.fail('report voice user without a name');
+          w.u32(c.target.session);
+          w.str8(c.target.name, MAX_VOICE_NAME_LEN, 'voice name');
+          break;
+        default:
+          w.fail(`report target kind ${(c.target as { kind: number }).kind}`);
+      }
+      w.u16(note.length);
+      w.raw(note);
+      break;
+    }
     case ROOM_COMMAND_END_ROOM:
     case ROOM_COMMAND_RESYNC:
     case ROOM_COMMAND_VOICE_JOIN:
@@ -3035,6 +3184,37 @@ export function parseRoomCommand(msg: Uint8Array): RoomCommand {
     case ROOM_COMMAND_CLAIM_SHARE:
       c = { kind, claimKey: r.raw(SHARE_CLAIM_KEY_SIZE, 'claim key') };
       break;
+    case ROOM_COMMAND_REPORT: {
+      const reportId = r.u16();
+      const category = r.u8();
+      if (category === 0 || category > REPORT_CATEGORY_MAX) {
+        throw new WireError(`invalid room command: report category ${category}`);
+      }
+      const targetKind = r.u8();
+      let target: ReportTarget;
+      switch (targetKind) {
+        case REPORT_TARGET_STREAM:
+          target = { kind: targetKind, broadcastId: r.broadcastId() };
+          break;
+        case REPORT_TARGET_PERSON: {
+          const participantId = r.u16();
+          if (participantId === 0) throw new WireError('invalid room command: report participant 0');
+          target = { kind: targetKind, participantId };
+          break;
+        }
+        case REPORT_TARGET_VOICE_USER: {
+          const session = r.u32();
+          const name = r.str8('voice name', MAX_VOICE_NAME_LEN);
+          if (name === '') throw new WireError('invalid room command: report voice user without a name');
+          target = { kind: targetKind, session, name };
+          break;
+        }
+        default:
+          throw new WireError(`invalid room command: report target kind ${targetKind}`);
+      }
+      c = { kind, reportId, category, target, note: decodeReportNote(r.bytes16('report note', MAX_REPORT_NOTE_BYTES)) };
+      break;
+    }
     case ROOM_COMMAND_END_ROOM:
     case ROOM_COMMAND_RESYNC:
     case ROOM_COMMAND_VOICE_JOIN:
@@ -3732,4 +3912,94 @@ export function truncateVoiceName(s: string): string {
   const chars = Array.from(clean);
   while (chars.length > 0 && enc.encode(chars.join('')).length > MAX_VOICE_NAME_LEN) chars.pop();
   return chars.join('');
+}
+
+// --- Report (0x22) and ReportAck (0x23) -------------------------------------
+// Mirrors gawk-server/wire/report.go byte for byte (R100 RB1, docs/103 D4).
+//
+// A standalone viewer's report about the stream it watches, on a bidirectional
+// stream it opens on its /subscribe session: it writes one Report and closes
+// its side; the relay answers one ReportAck and closes. No length prefix —
+// the stream's end is the message's end. Layouts after Version ‖ Type:
+//
+//   0x22 Report:    uint8 flags (0), uint8 category, uint16 noteLen + note
+//   0x23 ReportAck: uint8 flags (0)
+//
+// The ack says only "received" (D5). Strict: exact length, flags zero.
+
+export const TYPE_REPORT = 0x22;
+export const TYPE_REPORT_ACK = 0x23;
+export const REPORT_ACK_SIZE = 3;
+export const MAX_REPORT_SIZE = 6 + MAX_REPORT_NOTE_BYTES;
+
+export interface ReportMessage {
+  category: number; // REPORT_CATEGORY_*
+  note: string;
+}
+
+/** Validates a category and note, and returns the note's UTF-8. */
+function reportNoteBytes(category: number, note: string): Uint8Array {
+  if (!Number.isInteger(category) || category < 1 || category > REPORT_CATEGORY_MAX) {
+    throw new WireError(`invalid report: category ${category}`);
+  }
+  if (/\p{Surrogate}/u.test(note)) throw new WireError('invalid report: note is not valid UTF-8');
+  const b = new TextEncoder().encode(note);
+  if (b.length > MAX_REPORT_NOTE_BYTES) throw new WireError(`invalid report: note ${b.length} bytes`);
+  if ([...note].length > MAX_REPORT_NOTE_CHARS) {
+    throw new WireError(`invalid report: note over ${MAX_REPORT_NOTE_CHARS} characters`);
+  }
+  return b;
+}
+
+function decodeReportNote(b: Uint8Array): string {
+  let note: string;
+  try {
+    note = utf8Strict.decode(b);
+  } catch {
+    throw new WireError('invalid report: note is not valid UTF-8');
+  }
+  if ([...note].length > MAX_REPORT_NOTE_CHARS) {
+    throw new WireError(`invalid report: note over ${MAX_REPORT_NOTE_CHARS} characters`);
+  }
+  return note;
+}
+
+/** The number of characters a note counts against MAX_REPORT_NOTE_CHARS. */
+export function reportNoteLength(note: string): number {
+  return [...note].length;
+}
+
+export function encodeReport(m: ReportMessage): Uint8Array<ArrayBuffer> {
+  const note = reportNoteBytes(m.category, m.note);
+  const out = new Uint8Array(6 + note.length);
+  out[0] = WIRE_VERSION;
+  out[1] = TYPE_REPORT;
+  out[2] = 0;
+  out[3] = m.category;
+  out[4] = note.length >>> 8;
+  out[5] = note.length & 0xff;
+  out.set(note, 6);
+  return out;
+}
+
+export function parseReport(msg: Uint8Array): ReportMessage {
+  checkRoomPrefix(msg, TYPE_REPORT, 6, 'report');
+  if (msg[2] !== 0) throw new WireError(`invalid report: reserved flag bits set (0x${msg[2].toString(16)})`);
+  const r = new RoomReader(msg, 'report');
+  r.u8(); // flags, checked above
+  const category = r.u8();
+  if (category === 0 || category > REPORT_CATEGORY_MAX) throw new WireError(`invalid report: category ${category}`);
+  const note = decodeReportNote(r.bytes16('report note', MAX_REPORT_NOTE_BYTES));
+  r.done();
+  return { category, note };
+}
+
+export function encodeReportAck(): Uint8Array<ArrayBuffer> {
+  return new Uint8Array([WIRE_VERSION, TYPE_REPORT_ACK, 0]);
+}
+
+export function parseReportAck(msg: Uint8Array): void {
+  checkRoomPrefix(msg, TYPE_REPORT_ACK, REPORT_ACK_SIZE, 'report ack');
+  if (msg[2] !== 0) throw new WireError(`invalid report ack: reserved flag bits set (0x${msg[2].toString(16)})`);
+  if (msg.length !== REPORT_ACK_SIZE) throw new WireError(`invalid report ack: ${msg.length - REPORT_ACK_SIZE} trailing bytes`);
 }

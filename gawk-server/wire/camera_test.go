@@ -454,6 +454,7 @@ func TestCameraRangeUnknownKindsStaySkippable(t *testing.T) {
 // roomGoldenSeeds is every room control vector: the R42 set, R79's voice
 // kinds, R89's camera kinds and R91's voice privacy and voice listening.
 var roomGoldenSeeds = []string{
+	goldenRoomReportPersonHex, goldenRoomReportVoiceHex, goldenRoomReportAckHex, goldenRoomStreamOwnersHex,
 	goldenRoomHelloHex, goldenRoomHelloCameraHex,
 	goldenRoomStateDynamicHex, goldenRoomStateStaticHex,
 	goldenRoomEventJoinedHex, goldenRoomEventLeftHex, goldenRoomEventAttachmentUpdatedHex,

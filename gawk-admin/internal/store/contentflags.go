@@ -1007,7 +1007,13 @@ func (s *Store) resolveHeldClear(ctx context.Context, id int64, rejoin time.Dura
 // UI-created, through its R49 filter — would deliver content_flag.raised
 // (D12). False means a flag would reach nobody, and flag mode pauses.
 func (s *Store) FlagRoute(ctx context.Context, config []ConfigWebhook) (bool, error) {
-	raised := Event{Type: EventContentFlag}
+	return s.wouldDeliver(ctx, config, Event{Type: EventContentFlag})
+}
+
+// wouldDeliver reports whether any enabled webhook — chart-defined, or
+// UI-created and not shadowed by a chart name — would receive ev through its
+// filter. FlagRoute (docs/71 D12) and ReportRoute (docs/103 §6) ask it.
+func (s *Store) wouldDeliver(ctx context.Context, config []ConfigWebhook, raised Event) (bool, error) {
 	seen := map[string]bool{}
 	for _, h := range config {
 		seen[h.Name] = true
@@ -1017,7 +1023,7 @@ func (s *Store) FlagRoute(ctx context.Context, config []ConfigWebhook) (bool, er
 	}
 	rows, err := s.pool.Query(ctx, `SELECT name, events FROM webhooks WHERE enabled = true`)
 	if err != nil {
-		return false, fmt.Errorf("store: flag route: %w", err)
+		return false, fmt.Errorf("store: webhook route: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -1026,7 +1032,7 @@ func (s *Store) FlagRoute(ctx context.Context, config []ConfigWebhook) (bool, er
 			filter []string
 		)
 		if err := rows.Scan(&name, &filter); err != nil {
-			return false, fmt.Errorf("store: flag route: %w", err)
+			return false, fmt.Errorf("store: webhook route: %w", err)
 		}
 		// A UI row shadowed by a chart-defined name never receives anything
 		// of its own (the config-wins rule, docs/42 D9).

@@ -145,6 +145,12 @@ type SanitizedConfig struct {
 	// setness below answers "can a sampler read keyframes here?".
 	ScreeningNotice bool `json:"screeningNotice"`
 
+	// Reports (R100).
+	Reports           bool   `json:"reports"`
+	TermsURL          string `json:"termsUrl"`
+	ReportRateSession int    `json:"reportRateSession"`
+	ReportRateIP      int    `json:"reportRateIp"`
+
 	// Secret-bearing fields. Every one of these renders as a placeholder and
 	// NEVER as its value; a sentinel test proves it. EventBusCredsFile is a
 	// path, but shown only as set/unset.
@@ -261,6 +267,11 @@ func (c Config) Sanitized() SanitizedConfig {
 		AdminOIDCRole:       c.AdminOIDCRole,
 
 		ScreeningNotice: c.ScreeningNotice,
+
+		Reports:           c.Reports,
+		TermsURL:          c.TermsURL,
+		ReportRateSession: c.ReportRateSession,
+		ReportRateIP:      c.ReportRateIP,
 
 		PublishSecret:     setness(c.PublishSecret != ""),
 		InternalPSK:       setness(c.InternalPSK != ""),

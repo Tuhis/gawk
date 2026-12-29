@@ -1287,6 +1287,62 @@ short-lived, so fetch a new one on `401` rather than caching one for a day; and
 revoking the bot means removing its service-account role or the client itself,
 which takes effect at its next token, not instantly.
 
+### 9.9 Reports from the apps (R100)
+
+The iOS, Android and web apps offer **Report** on a stream or a person only on
+a server that says it takes reports ([docs/103](103-report-and-block.md) D19).
+That is one relay switch, and **the relay cannot see whether anyone reads what
+it collects**, so turn it on only together with the rest:
+
+1. `gawk-admin` installed and scanning this fleet (§9.2), with a reporter
+   hash key. Its leader pulls every pod's report queue from
+   `GET /internal/admin/reports` on the ops listener every 15 s. Without the
+   key it refuses reports (they stay on the relay for 24 h) and the portal
+   says so in a banner:
+
+   ```sh
+   kubectl -n gawk create secret generic gawk-admin-report-hash \
+     --from-literal=key=$(openssl rand -hex 32)
+   ```
+
+   ```yaml
+   # gawk-admin values
+   reports:
+     hashKeyRef: {name: gawk-admin-report-hash, key: key}
+     repage: 1h            # how often an unacknowledged, live incident re-pages
+   ```
+2. A webhook that delivers `report.received` (§9.5) to someone who will
+   look. Unacknowledged incidents re-page every hour (`report.reminded`)
+   while their target is live.
+3. Then the relay:
+
+   ```yaml
+   reports:
+     enabled: true        # GAWK_REPORTS; needs metrics.enabled (the ops listener)
+     ratePerSession: 5    # reports a minute per session (default)
+     ratePerIP: 20        # reports an hour per address (default)
+   config:
+     termsUrl: "https://gawk.example.com/#/terms"   # optional; GAWK_TERMS_URL
+   ```
+
+With `reports.enabled` and no `gawk-admin`, reports are acknowledged to the
+reporter and dropped from the relay's memory after 24 hours, unread. Each pod
+keeps at most 1 000. `gawk_reports_queued_total` and
+`gawk_reports_dropped_total{reason}` say what the queue did.
+
+`config.termsUrl` is independent: it advertises your terms to the native
+apps, which link them from your server's page. Either knob makes the relay
+send its identity on every viewer and room session; with both off those
+sessions are unchanged.
+
+**What a report holds.** The reporter's room nickname and address reach
+`gawk-admin` over the ops listener. `gawk-admin` keeps a keyed hash of the
+address, never the address, and keeps the nickname, the category and the note
+with the incident. No event or webhook carries an address, the reporter's
+nickname or the hash. A report never carries frames or audio, and never the
+reported person's address: **Remove and ban** reads that from the relay at the
+moment you act and writes it into the ban alone (docs/103 D15).
+
 ## 10. Rooms (R42)
 
 Optional, **off by default**, and off is byte-identical to a relay without

@@ -741,12 +741,22 @@ pub struct RelayIdentity<'a> {
     /// pre-R40 shape. Bit [`crate::RELAY_NOTICE_SCREENING`] is the screening
     /// notice; unknown bits are ignored.
     pub notices: u8,
+    /// The operator's terms (R100, docs/103 D2), empty for none: an
+    /// appended uint8 termsUrlLen + URL after the notices byte. A parser
+    /// DROPS one that fails [`crate::valid_terms_url`] or overruns the
+    /// message, keeping the rest (D21). Attacker-influenced like `name`.
+    pub terms_url: &'a str,
 }
 
 impl RelayIdentity<'_> {
     /// Whether the relay says it screens streams (docs/71 D13).
     pub fn screens(&self) -> bool {
         self.notices & crate::RELAY_NOTICE_SCREENING != 0
+    }
+
+    /// Whether the relay takes reports (docs/103 D19).
+    pub fn takes_reports(&self) -> bool {
+        self.notices & crate::RELAY_NOTICE_REPORTS != 0
     }
 }
 
@@ -768,6 +778,9 @@ pub fn append_relay_identity(dst: &mut Vec<u8>, id: &RelayIdentity<'_>) -> Resul
     if id.name.len() > MAX_RELAY_IDENTITY_NAME_LEN {
         return Err(WireError::BadRelayIdentity);
     }
+    if !id.terms_url.is_empty() && !crate::valid_terms_url(id.terms_url) {
+        return Err(WireError::BadRelayIdentity);
+    }
     dst.extend_from_slice(&[
         VERSION,
         TYPE_RELAY_IDENTITY,
@@ -777,8 +790,14 @@ pub fn append_relay_identity(dst: &mut Vec<u8>, id: &RelayIdentity<'_>) -> Resul
     dst.extend_from_slice(id.server_version.as_bytes());
     dst.push(id.name.len() as u8);
     dst.extend_from_slice(id.name.as_bytes());
-    if id.notices != 0 {
+    // The notices byte goes out when non-zero or when a terms URL follows
+    // it, so an identity with neither stays byte-identical to R37's.
+    if id.notices != 0 || !id.terms_url.is_empty() {
         dst.push(id.notices);
+    }
+    if !id.terms_url.is_empty() {
+        dst.push(id.terms_url.len() as u8);
+        dst.extend_from_slice(id.terms_url.as_bytes());
     }
     Ok(())
 }
@@ -826,13 +845,22 @@ pub fn parse_relay_identity(msg: &[u8]) -> Result<RelayIdentity<'_>, WireError> 
     }
     let name = std::str::from_utf8(&msg[name_start..name_start + name_len])
         .map_err(|_| WireError::BadRelayIdentity)?;
-    // The first byte past the name is the notices byte (absent = 0); every
-    // byte after it is the reserved extension space — ignored.
-    let notices = msg.get(name_start + name_len).copied().unwrap_or(0);
+    // The first byte past the name is the notices byte (absent = 0), then
+    // R100's terms URL, dropped when malformed (docs/103 D21); every byte
+    // after that is the reserved extension space — ignored.
+    let off = name_start + name_len;
+    let notices = msg.get(off).copied().unwrap_or(0);
+    let terms_url = msg
+        .get(off + 1)
+        .and_then(|&n| msg.get(off + 2..off + 2 + n as usize))
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .filter(|u| crate::valid_terms_url(u))
+        .unwrap_or("");
     Ok(RelayIdentity {
         server_version,
         name,
         notices,
+        terms_url,
     })
 }
 
@@ -1280,6 +1308,7 @@ mod tests {
                 server_version: version,
                 name,
                 notices: 0,
+                terms_url: "",
             },
         )
         .unwrap();
@@ -1371,6 +1400,7 @@ mod tests {
                         server_version: bad,
                         name: "",
                         notices: 0,
+                        terms_url: "",
                     }
                 ),
                 Err(WireError::BadRelayIdentity),
@@ -1384,6 +1414,7 @@ mod tests {
                     server_version: "1",
                     name: &"n".repeat(MAX_RELAY_IDENTITY_NAME_LEN + 1),
                     notices: 0,
+                    terms_url: "",
                 }
             ),
             Err(WireError::BadRelayIdentity)

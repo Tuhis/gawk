@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-admin/internal/store"
+	"github.com/Tuhis/gawk/gawk-server/events"
 	"github.com/Tuhis/gawk/gawk-server/moderation"
 )
 
@@ -160,6 +161,8 @@ func (a *API) handleKill(w http.ResponseWriter, r *http.Request) {
 	// The operator's kill resolves the broadcast's open content flag as
 	// killed (docs/71 D9): the page has been answered.
 	a.resolveFlagsForKill(r.Context(), normID, id.Actor())
+	// And every report incident naming it (docs/103 D12).
+	a.resolveReportsForBroadcast(r.Context(), normID, events.ReportResolutionKilled, id.Actor())
 	a.afterMutation()
 
 	// 202, not an error: the row is committed and durable, and the reconciler

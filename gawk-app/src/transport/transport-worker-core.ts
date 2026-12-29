@@ -12,7 +12,7 @@ import type { TransportConnectionStats } from './net-stats';
 import type { RelayCapabilities } from './parity';
 import type { LocalRelayEvent } from './local-relay';
 import type { TimeSyncStats } from './time-sync';
-import type { DecoderConfigMessage, TelemetryHelloMessage } from './wire';
+import type { DecoderConfigMessage, RelayIdentityMessage, TelemetryHelloMessage } from './wire';
 import {
   LocalViewerTransport,
   type ConnectionIndex,
@@ -29,6 +29,9 @@ export type TransportWorkerCommand =
   // the primary's session so their datagrams ride the same posting path with no
   // extra hop.
   | { type: 'stripe'; n: number; layout?: StripeLayout }
+  // R100 (docs/103 D4): one encoded Report on this session; answered by
+  // 'reportResult' with the same id.
+  | { type: 'report'; id: number; report: Uint8Array }
   | { type: 'close' };
 
 // Transport worker → decode worker. datagram/keyframe buffers are transferred
@@ -59,6 +62,10 @@ export type TransportWorkerEvent =
   | { type: 'relayCapabilities'; caps: RelayCapabilities }
   // R74: 0x18 / 0x19 (plain data; structured clone).
   | { type: 'localRelay'; ev: LocalRelayEvent }
+  // R100: the relay's identity (plain data; structured clone).
+  | { type: 'relayIdentity'; identity: RelayIdentityMessage }
+  // R100: the relay's answer to a 'report' (null: no answer).
+  | { type: 'reportResult'; id: number; reply: Uint8Array | null }
   // The stripe width actually engaged (0 = unstriped).
   | { type: 'stripeChange'; active: number }
   // Pushed at the stats cadence: connection health + the relay clock-sync
@@ -122,6 +129,7 @@ export class TransportWorkerCore {
         onTelemetryEndpoint: (url) => this.host.post({ type: 'telemetryEndpoint', url }),
         onRelayCapabilities: (caps) => this.host.post({ type: 'relayCapabilities', caps }),
         onLocalRelay: (ev) => this.host.post({ type: 'localRelay', ev }),
+        onRelayIdentity: (identity) => this.host.post({ type: 'relayIdentity', identity }),
         onStripeChange: (active) => this.host.post({ type: 'stripeChange', active }),
         onClosed: (info: TransportClosedInfo) => {
           this.stopStats();
@@ -151,6 +159,14 @@ export class TransportWorkerCore {
 
   setStripe(n: number, layout?: StripeLayout): void {
     this.transport?.setStripe?.(n, layout);
+  }
+
+  report(id: number, report: Uint8Array): void {
+    const sent = this.transport?.sendReport?.(report) ?? Promise.resolve(null);
+    void sent.then(
+      (reply) => this.host.post({ type: 'reportResult', id, reply }),
+      () => this.host.post({ type: 'reportResult', id, reply: null }),
+    );
   }
 
   close(): void {

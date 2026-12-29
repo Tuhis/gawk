@@ -699,6 +699,30 @@ func wirings() map[string]opWiring {
 		"GET /api/v1/screening/timeline": {success: map[string]func() any{
 			"200": func() any { return &timelineJSON{} },
 		}},
+
+		// R100 report incidents (docs/103 §5.5).
+		"GET /api/v1/reports": {success: map[string]func() any{
+			"200": func() any { return &reportsPageJSON{} },
+		}},
+		"GET /api/v1/reports/{id}": {success: map[string]func() any{
+			"200": func() any { return &reportIncidentJSON{} },
+		}},
+		"POST /api/v1/reports/{id}/acknowledge": {
+			request: func() any { return &emptyRequest{} },
+			success: map[string]func() any{"200": func() any { return &reportIncidentJSON{} }},
+		},
+		"POST /api/v1/reports/{id}/dismiss": {
+			request: func() any { return &reportDismissRequest{} },
+			success: map[string]func() any{"200": func() any { return &reportIncidentJSON{} }},
+		},
+		"POST /api/v1/reports/{id}/remove": {
+			request: func() any { return &emptyRequest{} },
+			success: map[string]func() any{"200": func() any { return &reportRemoveResultJSON{} }},
+		},
+		"POST /api/v1/reports/{id}/remove-and-ban": {
+			request: func() any { return &reportRemoveBanRequest{} },
+			success: map[string]func() any{"200": func() any { return &reportRemoveResultJSON{} }},
+		},
 	}
 }
 
@@ -992,6 +1016,9 @@ func schemaFixtures() map[string]any {
 		"ReplayKindShare":           cameraShare,
 	}
 	for k, v := range popFixtures() {
+		out[k] = v
+	}
+	for k, v := range reportFixtures(ban) {
 		out[k] = v
 	}
 	return out

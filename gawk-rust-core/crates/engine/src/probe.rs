@@ -110,8 +110,33 @@ pub async fn probe_home(
     pins: &[crate::transport::CertHash],
     follow_offers: bool,
 ) -> ProbeResult {
+    probe_home_terms(relay_url, origin, insecure, pins, follow_offers)
+        .await
+        .0
+}
+
+/// [`probe_pinned`], and the operator's terms URL from the relay's
+/// identity (R100, docs/103 D21): a server's page links it beside the host.
+/// `None` when the identity had none, was absent or came late.
+pub async fn probe_pinned_terms(
+    relay_url: &str,
+    origin: &str,
+    insecure: bool,
+    pins: &[crate::transport::CertHash],
+) -> (ProbeResult, Option<String>) {
+    probe_home_terms(relay_url, origin, insecure, pins, false).await
+}
+
+/// [`probe_home`], and the identity's terms URL (R100, docs/103 D21).
+pub async fn probe_home_terms(
+    relay_url: &str,
+    origin: &str,
+    insecure: bool,
+    pins: &[crate::transport::CertHash],
+    follow_offers: bool,
+) -> (ProbeResult, Option<String>) {
     let Ok(url) = echo_url(relay_url) else {
-        return ProbeResult::Failed;
+        return (ProbeResult::Failed, None);
     };
     let url = if follow_offers {
         crate::localrelay::with_follow_offers(&url)
@@ -124,16 +149,21 @@ pub async fn probe_home(
     )
     .await;
     match dialed {
-        Ok(Ok(session)) => probe_session(Arc::new(session)).await,
+        Ok(Ok(session)) => probe_session_terms(Arc::new(session)).await,
         // A refused session and no answer at all read the same to the
         // broadcaster (the module doc); the shell logs the outcome.
-        Ok(Err(_)) | Err(_) => ProbeResult::Failed,
+        Ok(Err(_)) | Err(_) => (ProbeResult::Failed, None),
     }
 }
 
 /// Measures an already-dialed `/echo` session, then closes it. The seam the
 /// tests script.
 pub async fn probe_session(relay: Arc<dyn RelaySession>) -> ProbeResult {
+    probe_session_terms(relay).await.0
+}
+
+/// [`probe_session`], and the identity's terms URL (R100, docs/103 D21).
+pub async fn probe_session_terms(relay: Arc<dyn RelaySession>) -> (ProbeResult, Option<String>) {
     let ready = Instant::now();
     let deadline = ready + PROBE_IDENTITY_DEADLINE;
     let found = std::sync::Mutex::new(Found::default());
@@ -172,14 +202,17 @@ pub async fn probe_session(relay: Arc<dyn RelaySession>) -> ProbeResult {
     let found = found.into_inner().unwrap_or_else(|e| e.into_inner());
     let (name, screens) = found.identity.unwrap_or_default();
     match median(rtts) {
-        Some(rtt) => ProbeResult::Ok {
-            rtt_ms: u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX),
-            name,
-            screens,
-            local: found.local,
-            offer: found.offer,
-        },
-        None => ProbeResult::Failed,
+        Some(rtt) => (
+            ProbeResult::Ok {
+                rtt_ms: u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX),
+                name,
+                screens,
+                local: found.local,
+                offer: found.offer,
+            },
+            found.terms_url,
+        ),
+        None => (ProbeResult::Failed, None),
     }
 }
 
@@ -187,6 +220,8 @@ pub async fn probe_session(relay: Arc<dyn RelaySession>) -> ProbeResult {
 #[derive(Default)]
 struct Found {
     identity: Option<(Option<String>, bool)>,
+    /// R100: the identity's terms URL, when it had one.
+    terms_url: Option<String>,
     local: Option<crate::localrelay::LocalRelay>,
     offer: Option<crate::localrelay::Offer>,
     /// When the last stream was read.
@@ -214,6 +249,7 @@ async fn read_streams(
                 Some(wire::TYPE_RELAY_IDENTITY) if f.identity.is_none() => {
                     if let Ok(id) = wire::parse_relay_identity(&msg) {
                         f.identity = Some((sanitize_name(id.name), id.screens()));
+                        f.terms_url = Some(id.terms_url.to_owned()).filter(|u| !u.is_empty());
                     }
                 }
                 Some(wire::TYPE_LOCAL_RELAY_INFO) if f.local.is_none() => {

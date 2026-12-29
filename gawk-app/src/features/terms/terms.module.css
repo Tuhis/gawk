@@ -105,3 +105,18 @@
 .doc :global(a) {
   color: var(--accent);
 }
+
+/* R100 (docs/103 OD25): the deployment's contact under the document. */
+.contact {
+  position: relative;
+  z-index: 1;
+  margin: 1.5rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-soft);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.contact a {
+  color: var(--accent);
+}

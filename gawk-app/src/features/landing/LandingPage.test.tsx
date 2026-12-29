@@ -5,6 +5,7 @@ import { LandingPage } from './LandingPage';
 import { noteLeft } from '../../lib/leftNote';
 import { SITE_DOWNLOAD_URL, SITE_URL, SOURCE_URL } from '../../config';
 import { DEFAULT_SERVER_ID, useTransportStore } from '../../state/transportStore';
+import { useBlockStore } from '../report/blockStore';
 
 afterEach(cleanup);
 
@@ -196,6 +197,37 @@ describe('LandingPage after a Leave', () => {
     sessionStorage.setItem('gawk:left', JSON.stringify({ kind: 'room', code: 'X', href: 'https://evil.example/' }));
     render(<LandingPage />);
     expect(screen.queryByRole('link', { name: 'Rejoin' })).toBeNull();
+  });
+});
+
+// R100 (docs/103 OD25, D22, §5.6): the deployment's contact in the footer,
+// nowhere when unset, and the Blocked page once something is blocked.
+describe('LandingPage footer (R100)', () => {
+  afterEach(() => {
+    delete window.__GAWK_CONFIG__;
+    localStorage.clear();
+    useBlockStore.getState().reload();
+  });
+
+  it('shows no contact when operatorContact is unset', () => {
+    render(<LandingPage />);
+    expect(screen.queryByTestId('landing-contact')).toBeNull();
+  });
+
+  it('shows the operator contact as a mailto link', () => {
+    window.__GAWK_CONFIG__ = { operatorContact: 'info@tuhismedia.fi' };
+    render(<LandingPage />);
+    expect(screen.getByTestId('landing-contact').textContent).toBe('Contact: info@tuhismedia.fi');
+    expect(screen.getByRole('link', { name: 'info@tuhismedia.fi' }).getAttribute('href')).toBe('mailto:info@tuhismedia.fi');
+  });
+
+  it('links #/blocked only once something is blocked', () => {
+    render(<LandingPage />);
+    expect(screen.queryByRole('link', { name: 'Blocked' })).toBeNull();
+    cleanup();
+    useBlockStore.getState().block({ server: 'https://a.test', kind: 'stream', broadcastIds: ['AB2CD3'], nickname: '' });
+    render(<LandingPage />);
+    expect(screen.getByRole('link', { name: 'Blocked' }).getAttribute('href')).toBe('#/blocked');
   });
 });
 

@@ -247,6 +247,37 @@ CI runs it in `e2e`'s `rooms-pop` group, with the relay of the
 | An older relay | only with `GAWK_E2E_OLD_SERVER_BIN`: the box ticked, the invite card says "This server doesn't support Ask to join. Anyone with the link can join." |
 | A static room | a rooms-file room with cameras, an attach secret and `askToJoin`: the secret (`?rt=a:…`) walks in without the lobby; a code-only browser knocks and is let in and holds a `p:` grant; both leave; after grace + the 15 s lease the relay advances the pass epoch and refuses the stored pass, the reload is the lobby, and the knock is `knocks: 1` again |
 
+## Report and Block (R100, docs/103 RB9)
+
+```sh
+(cd gawk-server && go build -o ../e2e/bin/ ./cmd/gawk-server)
+(cd gawk-server && CGO_ENABLED=0 go build -o ../e2e/bin/gawk-pubsim ./cmd/gawk-pubsim)
+node e2e/reports.mjs
+```
+
+Its own script and stack: a relay with `-rooms -reports -admin-api-token`
+on its own ports (4845, ops 2824, preview 4204), a second relay without
+`-reports` (4846 / 2825), and a `gawk-pubsim -room-new` streamer on each.
+Every word clicked is the app's own (`reportCopy.ts`). The witnesses are
+the relay's: its report queue, read on `/internal/admin/reports` exactly as
+`gawk-admin` pulls it, and the broadcast's primary subscriber sessions on
+`/statusz` (stripe legs come and go on their own schedule, so the count is
+of primaries; the pass also requires the whole `subscribers` figure to
+fall). About 15 seconds. CI runs it in `e2e`'s `viewer` group.
+
+| Pass | Assertion |
+|---|---|
+| Report a stream | alice, in the room with bob, right-clicks the streamer's tile, Report stream…, a category and a note, Send: "Thanks. The operator of … will review this.", with Block streamer and Done |
+| Report a person | People, More for bob, Report…, Send: the thank-you, with Block bob |
+| The queue | two records: the stream (its broadcast, owned by the streamer) and bob, each with alice's nickname and address, the room's code, and the epoch `/internal/admin/rooms` gives the room; categories and notes as chosen |
+| Block a stream | bob's tile menu, Block stream…, Block: his tile goes, `/statusz` drops from two viewers to one, alice keeps hers, and bob stays in the room |
+| The player | carol reports the broadcast from `#/view/<id>`'s More options: a third record, a stream with no room, participant or nickname (the standalone `Report` on the `/subscribe` session) |
+| Reports off | on the relay without `-reports`, the tile, People and player menus offer Block and no Report |
+
+The operator side (`gawk-admin`'s incidents, the webhook, Remove and ban)
+is the compose lane's, `e2e/reports-assert.sh`, and the person on a
+non-home pod is `e2e-cluster`'s, `e2e/reports-cluster-assert.sh`.
+
 ## Gated static room (R42 D8)
 
 ```sh
@@ -376,6 +407,16 @@ exits 3 when a dial is refused with an HTTP status, which is what makes
 docs/42 D15's "451 so a native broadcaster can say *banned*" testable rather
 than merely intended. Both are diagnostics: without the flag loadgen behaves
 exactly as before, and pubsim's extra line only appears on a refused dial.
+
+`./reports-cluster-assert.sh gawk-e2e <admin-token>` (R100, the chart's
+`reports.enabled=true`) puts a static room's home on one pod and joins the
+reported person and the reporter through the other, retrying a join until
+the proxy's `/statusz` row counts it. It asserts that the report is in the
+home pod's queue only, at the epoch the home's `/internal/admin/rooms`
+gives the room, and that the relay's Remove route answers 404 on the proxy,
+409 to a stale epoch and 204 to the room's, closing the proxied session
+with 4021. It never bans: through the kind port mapping every client shares
+one address.
 
 ## Env knobs
 

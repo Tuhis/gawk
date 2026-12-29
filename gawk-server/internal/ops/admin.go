@@ -4,7 +4,8 @@ package ops
 // listener, live only when a credential is configured — broadcasts and
 // config since R39, rooms since R49 (docs/50 D2), pops since R74 (docs/76 §9).
 //
-// KILL AND BAN VERBS ARE DELIBERATELY ABSENT, and must stay absent. The Ban
+// KILL AND BAN VERBS ARE DELIBERATELY ABSENT, and must stay absent. (R100's
+// participant Remove is no enforcement and says why in reports.go.) The Ban
 // CR is the single write path into enforcement (docs/42 D2): relays act on
 // what the CRD says, `kubectl apply` is the auth-free break-glass, and
 // gawk-admin's Postgres is the system of record behind both. A second write
@@ -62,6 +63,14 @@ type AdminOptions struct {
 	// with their public and LAN addresses. Nil — -pops off — serves an
 	// empty list.
 	Pops func() []adminapi.PopState
+	// Reports is R100's queue (docs/103 D8); nil (-reports off) leaves
+	// GET /internal/admin/reports unregistered.
+	Reports ReportSource
+	// RoomParticipant and RoomRemove are R100's participant routes
+	// (docs/103 D15); nil (-rooms off) leaves them unregistered. They
+	// return ErrParticipantNotFound or ErrParticipantStaleEpoch.
+	RoomParticipant func(code string, epoch uint64, pid uint16) (adminapi.RoomParticipantAddress, error)
+	RoomRemove      func(code string, epoch uint64, pid uint16) error
 	// Auth gates every route.
 	Auth *AdminAuth
 	Log  *slog.Logger
@@ -123,6 +132,7 @@ func registerAdmin(mux *http.ServeMux, opts *AdminOptions) bool {
 				Schema: SchemaAdminPops, Pod: opts.Pod, Pops: rows,
 			})
 		})))
+	registerReportRoutes(mux, opts, log)
 	mux.Handle("GET /internal/admin/config",
 		opts.guard(log, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			writeAdminJSON(w, log, adminConfigResponse{

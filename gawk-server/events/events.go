@@ -85,8 +85,16 @@ const (
 	// R40 (docs/71 D16): a flag nobody has acknowledged is re-paged, and
 	// every flag ends in exactly one resolution. Both are moderation rows,
 	// so a webhook with no filter receives them as it receives `raised`.
-	TypeContentFlagReminded  = TypePrefix + "content_flag.reminded"
-	TypeContentFlagResolved  = TypePrefix + "content_flag.resolved"
+	TypeContentFlagReminded = TypePrefix + "content_flag.reminded"
+	TypeContentFlagResolved = TypePrefix + "content_flag.resolved"
+	// R100 (docs/103 D13): a viewer's report opened an incident, the
+	// incident is still unacknowledged and its target live, and the
+	// incident ended. Moderation rows, so every unfiltered webhook receives
+	// them as it receives content_flag.raised. They name the target and
+	// never the reporter: no address, no reporter nickname, no hash.
+	TypeReportReceived       = TypePrefix + "report.received"
+	TypeReportReminded       = TypePrefix + "report.reminded"
+	TypeReportResolved       = TypePrefix + "report.resolved"
 	TypeRoomCreated          = TypePrefix + "room.created"
 	TypeRoomEnded            = TypePrefix + "room.ended"
 	TypeRoomSecretRotated    = TypePrefix + "room.secret_rotated"
@@ -152,6 +160,9 @@ func Types() []string {
 		TypeContentFlagReminded,
 		TypeContentFlagResolved,
 		TypeContentFlagObserved,
+		TypeReportReceived,
+		TypeReportReminded,
+		TypeReportResolved,
 		TypeRoomCreated,
 		TypeRoomEnded,
 		TypeRoomSecretRotated,
@@ -205,6 +216,9 @@ var moderationTypes = map[string]string{
 	"content_flag.raised":    TypeContentFlagRaised,
 	"content_flag.reminded":  TypeContentFlagReminded,
 	"content_flag.resolved":  TypeContentFlagResolved,
+	"report.received":        TypeReportReceived,
+	"report.reminded":        TypeReportReminded,
+	"report.resolved":        TypeReportResolved,
 	"room.created":           TypeRoomCreated,
 	"room.ended":             TypeRoomEnded,
 	"room.secret_rotated":    TypeRoomSecretRotated,

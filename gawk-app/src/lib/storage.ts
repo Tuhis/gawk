@@ -10,12 +10,15 @@ export function readStored(key: string): string | null {
   }
 }
 
-// null removes the key.
-export function writeStored(key: string, value: string | null): void {
+// null removes the key. Whether it was written: a caller keeping a value
+// in memory may need to know it is the only copy.
+export function writeStored(key: string, value: string | null): boolean {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
+    return true;
   } catch {
     // The value still holds for this session.
+    return false;
   }
 }

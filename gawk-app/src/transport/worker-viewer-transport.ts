@@ -41,6 +41,9 @@ export class WorkerViewerTransport implements ViewerTransport {
   private latestDatagramBuffer: DatagramBufferStats | null = null;
   private latestStripe: StripeTransportStats | null = null;
   private closing = false;
+  // R100: reports in flight on the transport worker, by request id.
+  private reports = new Map<number, (reply: Uint8Array | null) => void>();
+  private nextReport = 1;
 
   constructor(createWorker: () => TransportWorkerLike, url: string, opts: ConnectOptions) {
     this.createWorker = createWorker;
@@ -113,6 +116,15 @@ export class WorkerViewerTransport implements ViewerTransport {
           case 'localRelay':
             if (!this.closing) cb.onLocalRelay?.(ev.ev);
             break;
+          case 'relayIdentity':
+            if (!this.closing) cb.onRelayIdentity?.(ev.identity);
+            break;
+          case 'reportResult': {
+            const done = this.reports.get(ev.id);
+            this.reports.delete(ev.id);
+            done?.(ev.reply);
+            break;
+          }
           case 'stripeChange':
             if (!this.closing) cb.onStripeChange?.(ev.active);
             break;
@@ -163,6 +175,16 @@ export class WorkerViewerTransport implements ViewerTransport {
     return this.latestStripe;
   }
 
+  sendReport(report: Uint8Array): Promise<Uint8Array | null> {
+    const worker = this.worker;
+    if (worker === null || this.closing) return Promise.resolve(null);
+    const id = this.nextReport++;
+    return new Promise((resolve) => {
+      this.reports.set(id, resolve);
+      worker.postMessage({ type: 'report', id, report });
+    });
+  }
+
   close(): void {
     this.closing = true;
     const worker = this.worker;
@@ -172,6 +194,7 @@ export class WorkerViewerTransport implements ViewerTransport {
     // too, so the timer is only the backstop for a wedged worker.
     worker.postMessage({ type: 'close' });
     setTimeout(() => worker.terminate(), CLOSE_REAP_DELAY_MS);
+    this.dropReports();
   }
 
   // Terminal event or failure: the worker has nothing more to say.
@@ -179,5 +202,12 @@ export class WorkerViewerTransport implements ViewerTransport {
     const worker = this.worker;
     this.worker = null;
     worker?.terminate();
+    this.dropReports();
+  }
+
+  // Reports still waiting will get no answer from this worker.
+  private dropReports(): void {
+    for (const done of this.reports.values()) done(null);
+    this.reports.clear();
   }
 }

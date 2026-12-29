@@ -226,6 +226,10 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext)
     androidTestImplementation(libs.uiautomator)
+    // R100 RB7: the Compose UI tests of Report, Block and the rules.
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 }
 
 // --- Licences (docs/99 D22, D23) ------------------------------------------

@@ -16,7 +16,7 @@ import type { DecodedAudioChunk } from './audio-decode';
 import type { AudioMuxCodec, AudioTapEvent, Fmp4Track } from './fmp4-muxer';
 import type { PlayoutMode } from './playout';
 import type { RenderSink } from './render-sink';
-import type { TelemetryHelloMessage } from './wire';
+import type { RelayIdentityMessage, TelemetryHelloMessage } from './wire';
 import type { LocalRelayEvent } from './local-relay';
 import type { ReleasedFrame } from './reorder-buffer';
 import { ViewerPipeline } from './viewer';
@@ -41,6 +41,9 @@ export type ViewerWorkerCommand =
   | { type: 'init'; canvas: OffscreenCanvas; presentationMux?: boolean; config?: GawkRuntimeConfig }
   | { type: 'start'; serverUrl: string; broadcastId: string; connectOpts: ConnectOptions }
   | { type: 'stop' }
+  // R100 (docs/103 D4): one encoded Report on the live session; answered by
+  // 'reportResult' with the same id.
+  | { type: 'report'; id: number; report: Uint8Array }
   // Set the playout mode in the worker's context (the reorder buffer and
   // pipeline read it live, so this works mid-session and across reconnects).
   | { type: 'playout'; mode: PlayoutMode }
@@ -112,7 +115,11 @@ export type ViewerWorkerEvent =
   | { type: 'telemetryHello'; hello: TelemetryHelloMessage }
   | { type: 'telemetryEndpoint'; url: string }
   // R74: 0x18 / 0x19 for features/pop on the main thread.
-  | { type: 'localRelay'; ev: LocalRelayEvent };
+  | { type: 'localRelay'; ev: LocalRelayEvent }
+  // R100 (docs/103 D3): the relay's identity, for whether Report is offered.
+  | { type: 'relayIdentity'; identity: RelayIdentityMessage }
+  // R100: the relay's answer to a 'report' (null: none).
+  | { type: 'reportResult'; id: number; reply: Uint8Array | null };
 
 // The muxer's output events (see ViewerWorkerEvent above). `track` routes the
 // segment to its own SourceBuffer on the main thread — video and audio are
@@ -165,7 +172,11 @@ export interface WorkerHost {
 
 // Injectable for tests; the default wires a real ViewerSession whose pipeline
 // draws to the host's render sink instead of forwarding frames.
-export type ViewerSessionLike = { start(): Promise<void>; stop(): Promise<void> };
+export type ViewerSessionLike = {
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  sendReport?(report: Uint8Array): Promise<Uint8Array | null>;
+};
 export type ViewerSessionFactory = (
   serverUrl: string,
   broadcastId: string,
@@ -276,6 +287,9 @@ export class ViewerWorkerCore {
       onLocalRelay: (ev) => {
         if (current()) this.host.post({ type: 'localRelay', ev });
       },
+      onRelayIdentity: (identity) => {
+        if (current()) this.host.post({ type: 'relayIdentity', identity });
+      },
       // The encoded-frame fork for the shell's muxer. Generation-guarded
       // so a superseded session's late releases can't interleave a stale
       // timeline into the (session-long) mux stream.
@@ -319,6 +333,15 @@ export class ViewerWorkerCore {
         kind: 'unreachable',
       });
     });
+  }
+
+  // R100: forwards one report to the live session and posts its answer.
+  report(id: number, report: Uint8Array): void {
+    const sent = this.session?.sendReport?.(report) ?? Promise.resolve(null);
+    void sent.then(
+      (reply) => this.host.post({ type: 'reportResult', id, reply }),
+      () => this.host.post({ type: 'reportResult', id, reply: null }),
+    );
   }
 
   async stop(): Promise<void> {
