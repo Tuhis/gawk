@@ -50,7 +50,17 @@ func TestARecreatedRoomCRStartsAtANewEpoch(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			a := newTestStore(t, client, "pod-a", clock, nil)
-			b := newTestStore(t, client, "pod-b", clock, nil)
+			// pod-b takes the recreated CR only once its own handler has
+			// seen the first one deleted: a delete handled after the take
+			// would end the new room (observeDelete goes by name).
+			deleted := make(chan string, 4)
+			b := newTestStore(t, client, "pod-b", clock, func(o *Options) {
+				o.OnRoomObserved = func(r *rooms.Room, gone bool) {
+					if gone {
+						deleted <- r.Name
+					}
+				}
+			})
 			runSynced(t, ctx, client, a.Store)
 			runSynced(t, ctx, client, b.Store)
 
@@ -64,7 +74,14 @@ func TestARecreatedRoomCRStartsAtANewEpoch(t *testing.T) {
 			if err := a.rooms().Delete(ctx, cr.Name, metav1.DeleteOptions{}); err != nil {
 				t.Fatalf("delete: %v", err)
 			}
-			waitFor(t, 15*time.Second, func() bool { _, ok := b.cached(cr.Name); return !ok }, "the delete to reach pod-b")
+			select {
+			case name := <-deleted:
+				if name != cr.Name {
+					t.Fatalf("pod-b saw %q deleted", name)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("pod-b never handled the delete")
+			}
 			clock.Advance(time.Second)
 
 			tc.take(t, ctx, b, cr.DeepCopy())
