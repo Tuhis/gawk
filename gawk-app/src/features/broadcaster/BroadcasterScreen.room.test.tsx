@@ -866,6 +866,26 @@ describe('Start a stream opens a room by default', () => {
     expect(roomSessions).toHaveLength(1);
   });
 
+  // The hop back to the plain stage mounts a new preview <video>.
+  it('a server that opens no room leaves the preview showing the capture', async () => {
+    const shown = new WeakMap<HTMLMediaElement, unknown>();
+    Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
+      configurable: true,
+      get(this: HTMLMediaElement) {
+        return shown.get(this) ?? null;
+      },
+      set(this: HTMLMediaElement, v: unknown) {
+        shown.set(this, v);
+      },
+    });
+    const { container } = render(<BroadcasterScreen />);
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onError(new RoomConnectError('refused', 'no')));
+    expect(await screen.findByText(ROOM_NOT_OPENED)).toBeTruthy();
+    expect(container.querySelector('video')?.srcObject).toBe(fakeStream);
+  });
+
   it('leaving the room does not open another', async () => {
     render(<BroadcasterScreen />);
     start();

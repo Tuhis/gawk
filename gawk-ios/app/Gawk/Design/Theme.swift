@@ -22,7 +22,7 @@ enum Theme {
     static let text = Color(css: "#e8eaed") // global.css --text
     static let muted = Color(css: "#9aa1ad") // global.css --muted
     /// Chevrons and placeholders only: it fails 4.5:1 for body text.
-    static let faint = Color(css: "#626873") // global.css --faint
+    static let faint = Color(css: "#868d99") // global.css --faint
 
     static let accent = Color(css: "#6b8afe") // global.css --accent
     static let accentText = Color(css: "#aebeff") // main.slint accent-text

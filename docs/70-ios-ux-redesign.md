@@ -135,7 +135,7 @@ additions (`s3`, the `-text` colours, `glass`) come from `main.slint`'s
 | `borderSoft` | `#1c2028` | List hairlines and row separators |
 | `text` | `#e8eaed` | Text; the primary button's fill |
 | `muted` | `#9aa1ad` | Secondary text, row values, section headers |
-| `faint` | `#626873` | Chevrons and placeholders only (fails 4.5:1 for body text) |
+| `faint` | `#868d99` | Chevrons and placeholders (`#626873` until 2026-12-30, when the web raised it to 4.5:1 on every surface) |
 | `accent` | `#6b8afe` | The app's tint: the selected tab, switches, checkmarks, focus, the active code box |
 | `accentText` | `#aebeff` | Accent-coloured text; the copied code pill's icon |
 | `accentSoft` / `accentLine` | `rgba(107, 138, 254, 0.14)` / `#6b8afe59` | Info banners, the summary card, tinted buttons, the copied pill |

@@ -28,7 +28,7 @@ object Tokens {
     val text = css("#e8eaed") // global.css --text
     val muted = css("#9aa1ad") // global.css --muted
     /** Chevrons and placeholders only: it fails 4.5:1 for body text. */
-    val faint = css("#626873") // global.css --faint
+    val faint = css("#868d99") // global.css --faint
 
     val accent = css("#6b8afe") // global.css --accent
     val accentText = css("#aebeff") // main.slint accent-text

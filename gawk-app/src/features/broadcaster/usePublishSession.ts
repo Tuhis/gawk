@@ -85,7 +85,6 @@ export function usePublishSession({
   // mid-connect stops a session that never consumed it and whose start()
   // never settles, and the share indicator would otherwise stay on.
   const grantRef = useRef<Promise<DisplayStreamGrant> | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const [status, setStatus] = useState<Status>('idle');
   const [sourceStream, setSourceStream] = useState<MediaStream | null>(null);
@@ -134,12 +133,16 @@ export function usePublishSession({
   // renders and the diagnostics buffer holds — a pipe, not a measurement.
   const telemetry = useTelemetryCollector<BroadcastStats>('broadcaster');
 
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    el.srcObject = sourceStream;
-    if (sourceStream) void el.play().catch(() => { /* autoplay races on mount */ });
-  }, [sourceStream]);
+  // A callback ref: the plain stage and the room's stage each mount their own
+  // preview <video>, and every one of them needs the capture.
+  const videoRef = useCallback(
+    (el: HTMLVideoElement | null) => {
+      if (!el) return;
+      el.srcObject = sourceStream;
+      if (sourceStream) void el.play().catch(() => { /* autoplay races on mount */ });
+    },
+    [sourceStream],
+  );
 
   const showStartFailure = useCallback(
     async (e: unknown, grant: Promise<DisplayStreamGrant>, secretSent: boolean) => {

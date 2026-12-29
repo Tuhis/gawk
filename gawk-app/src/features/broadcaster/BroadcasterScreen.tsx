@@ -204,8 +204,8 @@ export function BroadcasterScreen({
   );
 
   // The room's stage under the broadcaster's topbar.
-  // The preview <video> stays mounted (hidden) so its srcObject survives the
-  // hop back; the own tile paints the same stream. No own-tile glass bar —
+  // The preview <video> is hidden here: the own tile paints the same stream,
+  // and the hop back mounts another (usePublishSession's videoRef). No own-tile glass bar —
   // Stop / Settings / Stats are in the room's footer, Detach is in the
   // panel — and the footer also carries the layout modes (grid, fit, focus)
   // and What to show, whose None reads Preview only (R86).
