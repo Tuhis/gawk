@@ -1,10 +1,13 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/pubsim"
+	"github.com/Tuhis/gawk/gawk-server/internal/pubsim/fixture"
 )
 
 // Every -fixture name resolves to a loop that starts on a keyframe, and the
@@ -38,5 +41,24 @@ func TestRoomLineFormat(t *testing.T) {
 	fields := strings.Fields(got)
 	if len(fields) != 3 || fields[0] != "ROOM" || len(fields[2]) != 32 {
 		t.Errorf("roomLine fields = %q, want ROOM <CODE> <32 hex>", fields)
+	}
+}
+
+// -file reads a clip from disk with its own rate, and names the file when it
+// is not usable: a demo pod's log is the only place that shows.
+func TestClipAUs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "clip.ts")
+	if err := os.WriteFile(path, fixture.TSLarge, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aus, fps, err := clipAUs(path)
+	if err != nil || fps != 30 || len(aus) == 0 {
+		t.Fatalf("clipAUs = %d AUs, %d fps, %v", len(aus), fps, err)
+	}
+	if err := os.WriteFile(path, []byte("not a clip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := clipAUs(path); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("error %v does not name the file", err)
 	}
 }
