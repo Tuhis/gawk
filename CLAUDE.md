@@ -24,7 +24,7 @@ authoritative home. Read it there.
 
 | You want | Read | Never |
 |---|---|---|
-| Status of every milestone (R1–R32+) | `ROADMAP.md` status table | copy status here |
+| Status of every milestone | `ROADMAP.md` status table | copy status here |
 | Design + decisions for a milestone | its `docs/NN-*.md` | summarise it here |
 | Consolidated gotchas | `docs/gotchas.md` | duplicate them here |
 | How to self-host a deployment | `docs/self-hosting.md` | re-explain it here |
@@ -33,16 +33,13 @@ authoritative home. Read it there.
 | Open confirmed bugs | `BUGS.md` | enumerate them here |
 | Coding + review rules | `CODE-REVIEW.md` | restate them here |
 | Commit type/scope table, PR etiquette | `CONTRIBUTING.md` | restate them here |
-| Wire types, close codes | `gawk-server/wire/wire.go` | maintain a second list |
+| Wire types, close codes | `gawk-server/wire/` (`wire.go`, `room.go`, `voice.go`) | maintain a second list |
 | v0.x server chunk breakdown (A1–D3) | `docs/implementation-tasks.md` | — |
 | Build/run per module | that module's `README.md` | — |
 
-**This table is a rule, not a courtesy.** CLAUDE.md previously carried ~1,800
-lines mirroring `ROADMAP.md`, `README.md` and the design docs. Every copy
-drifted: it silently missed two shipped milestones (R29 forward parity, R30
-connection interleaving) and three wire types, and contradicted itself on a
-finding count. If you find yourself writing milestone narrative here, put it in
-the doc and link it instead.
+**This table is a rule, not a courtesy**, because copies drift. If you find
+yourself writing milestone narrative here, put it in the doc and link it
+instead.
 
 ## Architecture (locked in)
 - **Frontend**: React SPA (Vite + TypeScript + Zustand + CSS Modules)
@@ -71,9 +68,8 @@ and, for the multi-pod cascade, `docs/22`.
   broadcaster is merely away (GC grace period defaults to 5 minutes).
 - **Drops chunks for slow subscribers rather than blocking others**
   (per-subscriber bounded queue, non-blocking enqueue).
-- Routes: `CONNECT /publish` (mint ID), `CONNECT /publish/{id}` (reclaim),
-  `CONNECT /subscribe/{id}`, `/internal/subscribe/{id}` (edge pull, cluster
-  mode), `/echo`, `GET /healthz`, `GET /statusz`.
+- Routes are registered in `gawk-server/internal/transport/server.go` and
+  `pop_routes.go`; read them there.
 
 ### Relay invariants (rules, not narrative)
 - **Every new knob must be plumbed through `registryOptions` in
@@ -92,10 +88,10 @@ and, for the multi-pod cascade, `docs/22`.
   own reclaim fall back to minting a new ID, orphaning every viewer. The R17
   resume-token gate must pass first, so tokenless requests can't kill a healthy
   broadcast.
-- **Close codes 4000 and 4004 are terminal** — no client reconnect (4004 is a
-  publisher's own zombie session losing a resume-token race, "terminal for
-  resume" per its `wire.go` doc comment). 4001/4002/4003 are not; see the doc
-  comments in `wire.go` before adding a code.
+- **Each close code's doc comment in `gawk-server/wire/` says whether it is terminal** (no
+  client reconnect) and for which role; read it before handling or adding a
+  code. 4004 is a publisher's own zombie session losing a resume-token race,
+  so it is terminal for resume.
 - Session-end reasons are cause-recovered via `http3.Server.ConnContext`
   (`internal/transport/endreason.go`). Without it every abrupt death logged an
   identical, useless `reason: "context canceled"`. Don't "simplify" it back.
@@ -130,8 +126,8 @@ Module roles and the facts `ls` can't tell you. Layout itself: read the tree.
   everything under them is `gawk-rust-core`'s (below). Its Windows CI jobs **run
   on the self-hosted Linux runners, cross-compiled to msvc with cargo-xwin** —
   see `docs/38` D18 before touching it, especially the clang-cl/libopus
-  wrapper — while its `macos` job is the one deliberate exception, on
-  GitHub-hosted `macos-latest` (`docs/54` D15). The window is one shared
+  wrapper — while its macOS jobs (`macos-check`, `macos`) are the one
+  deliberate exception, on GitHub-hosted `macos-latest` (`docs/54` D15). The window is one shared
   `crates/ui/main.slint`; platforms differ in properties and one card, never
   in a forked `.slint` (`docs/54` D11).
 - `gawk-rust-core` — every Rust crate more than one app uses (R95,
@@ -156,7 +152,7 @@ Module roles and the facts `ls` can't tell you. Layout itself: read the tree.
   until then).
 - `gawk-ios` — the iOS app (R65, `docs/67`): SwiftUI over a Rust core
   (UniFFI), broadcaster and native viewer in one app. Its `rust/` workspace
-  uses `gawk-rust-core`'s crates **by path** — no fifth wire mirror — and
+  uses `gawk-rust-core`'s crates **by path** — no wire mirror of its own — and
   its `gawk-core` library links `gawk-client`, so the Swift bindings are two
   generated files (`gawk_core.swift`, `gawk_client.swift`) in one Swift
   module. A releasing change to a core crate it ships needs a commit
@@ -193,13 +189,12 @@ Module roles and the facts `ls` can't tell you. Layout itself: read the tree.
   backup, never in the repo). The `applicationId` `fi.ioio.gawk` is as
   permanent. Its notices need Gradle (`./gradlew :app:runtimeLicenses`,
   then `gen-notices.py android`).
-- `gawk-telemetry` — optional per-session diagnostics service; the **third**
-  top-level Go module, **default off everywhere**. Two listeners, and the split
+- `gawk-telemetry` — optional per-session diagnostics service, **default off
+  everywhere**. Two listeners, and the split
   **is** the security posture: ingest is public (same-origin path on the
   frontend Ingress), while the dashboard/read API/MCP sit on a listener that is
   never routed publicly. Keep it that way.
-- `gawk-admin` — optional moderation portal (R39); the **fourth** top-level Go
-  module and fourth deployable, **default off everywhere**. It `replace`s
+- `gawk-admin` — optional moderation portal (R39), **default off everywhere**. It `replace`s
   `gawk-server` for its public packages — `moderation` (D13), `oidcroles`,
   `adminapi` (the `/internal/admin/*` response types), since R42 `rooms`
   (the `Room` CR types and code rules) and, since R51, `events` (the
@@ -218,8 +213,7 @@ Module roles and the facts `ls` can't tell you. Layout itself: read the tree.
   D8; don't "restore" the webhook projection that stripped them.
   Its migrations are forward-only and **a merged migration file is
   immutable**; CI enforces both (`docs/42` §4.15).
-- `gawk-sampler` — automatic content screening (R40, `docs/71`); the
-  **fifth** top-level Go module and fifth deployable, **default off
+- `gawk-sampler` — automatic content screening (R40, `docs/71`), **default off
   everywhere**, and when installed it starts in `observe` mode, which pages
   no one. It reads each live broadcast's cached keyframe from the relay's
   `/internal/screening/…` route (its own `-screening-token`, never the admin
@@ -236,9 +230,8 @@ Module roles and the facts `ls` can't tell you. Layout itself: read the tree.
   repository or an image** — both are AGPL-3.0, so pre/post-processing is
   reimplemented and the weights are fetched at deploy time (`docs/71` §8.1).
   CI and the dev stack run a generated test model instead.
-- `gawk-mumble-bridge` — room voice through Mumble (R79, `docs/80`); the
-  **sixth** top-level Go module and sixth deployable, **default off
-  everywhere**: a relay without `-voice-*` never dials one. Each gawk voice
+- `gawk-mumble-bridge` — room voice through Mumble (R79, `docs/80`), **default
+  off everywhere**: a relay without `-voice-*` never dials one. Each gawk voice
   participant is their own Mumble user (`Alice [web]`) and Opus passes
   through untouched (no codec is linked, `CGO_ENABLED=0`). Its Mumble side is
   a **first-party client**, not gumble: gumble is MPL-2.0, outside the Go
@@ -254,8 +247,7 @@ Module roles and the facts `ls` can't tell you. Layout itself: read the tree.
   `/statusz`) is **never routed publicly**. Its murmur integration tests run
   against real murmur (`testdata/murmur.sh`); the in-process fake missed
   every surprise MV5 found (`docs/gotchas.md`).
-- `gawk-whip-gateway` — WHIP ingest for OBS (R33, `docs/83`); the
-  **seventh** top-level Go module and seventh deployable, **default off
+- `gawk-whip-gateway` — WHIP ingest for OBS (R33, `docs/83`), **default off
   everywhere**. It terminates OBS's WebRTC with pion and republishes into the
   relay through the public `gawk-server/publisher` engine as an ordinary
   publisher: the relay, wire and viewers don't change. A semantic change to
@@ -270,9 +262,8 @@ Module roles and the facts `ls` can't tell you. Layout itself: read the tree.
   is **never routed publicly**. OBS ignores PLI, so the GOP is set in OBS and
   bounded by the gateway; the gateway sends PLI on session start and resume
   only, never on loss or periodically (`docs/15` D6).
-- `gawk-mmproxy` — real web-user addresses for murmur (R88, `docs/92`); the
-  **eighth** top-level Go module and deployable, **default off
-  everywhere**, standard library and `golang.org/x/sys` only. It runs only
+- `gawk-mmproxy` — real web-user addresses for murmur (R88, `docs/92`),
+  **default off everywhere**, standard library and `golang.org/x/sys` only. It runs only
   inside the operator's murmur pod (an init container, `routes`, and a
   sidecar, `serve`), so it ships an **image and tested deploy snippets but
   no Helm chart**, a deliberate exception to "one chart per component"
@@ -376,27 +367,24 @@ Re-deriving them costs a cycle and has happened before.
 - **Every design doc must define explicit acceptance criteria** for its
   milestones and chunks (a per-chunk criteria table à la
   `docs/implementation-tasks.md`, or a goal → verified-by table à la `docs/07`).
-  The R2 review traced its critical finding partly to a doc that listed proposed
-  changes without acceptance criteria, so nothing forced the "does the flag
-  actually reach production?" question.
+  Without them nothing forces the "does the flag actually reach production?"
+  question.
 - **Chunk prefixes: every single letter A–Z is claimed.** New milestones use
   two-letter prefixes (e.g. `DV1`, `MF1`, `TM1`, `CG1`, `UX1`).
-- New wire types and close codes are allocated in `gawk-server/wire/wire.go`
+- New wire types and close codes are allocated in `gawk-server/wire/`
   and must be mirrored in the TS (`wire.ts`) and `gawk-rust-core`
   (`crates/wire`) checks, with golden vectors kept byte-identical across all
-  three copies (the Go `wirecheck` mirror went with the Go broadcaster in R56
-  LX9). `rust-core.yml` triggers on `gawk-server/wire/**`, so the Rust
+  three copies. `rust-core.yml` triggers on `gawk-server/wire/**`, so the Rust
   mirror's gates run in the same PR as the wire change.
 - **Commit messages *and* PR titles must be Conventional Commits.** PRs land by
   squash merge, so the PR title becomes the commit subject on `main` — it is the
   string release-please parses. A non-conforming title releases nothing and
-  leaves the change out of the changelog; commit 74c3107 ("R37: streamlined
-  relay server picker") is exactly that failure. This applies to the title of
+  leaves the change out of the changelog. This applies to the title of
   every PR, including docs- and chore-only ones. Type/scope table and the
   bump rules: `CONTRIBUTING.md`.
 - **The app icon has one source, `assets/icon/gawk.svg`.** The PNG set, the
-  `.ico` and the `.res` beside it are generated by `go run ./tools/icon
-  generate` and pixel-drift-checked in CI; never hand-edit them, and never
+  `.ico` and the `.res` beside it are generated by `go run . generate` in
+  `tools/icon` and pixel-drift-checked in CI; never hand-edit them, and never
   add a second copy of the mark for a platform to consume (`docs/53`).
 - Keep `docs/gotchas.md` in sync when a new gotcha lands in `docs/`,
   and remove `BUGS.md` entries when they are fixed.
