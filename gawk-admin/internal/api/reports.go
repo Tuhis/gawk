@@ -523,11 +523,13 @@ func (a *API) removalTarget(w http.ResponseWriter, r *http.Request) (store.Repor
 
 // confirmPerson reads the incident's participant from the room's home and
 // refuses (409 report_target_gone) unless they still carry the nickname the
-// incident recorded. A static room deleted and created again restarts at
-// home epoch 1 with participant IDs from 1, so (code, epoch, ID) alone can
-// name someone else (BUGS.md); nicknames are unique within a room, so a
-// match is the same person. A reported person who renamed is refused too:
-// the safe side, and the message says what to do.
+// incident recorded. On a relay from before 2026-12-30, a static room
+// deleted and created again restarted at home epoch 1 with participant IDs
+// from 1, so (code, epoch, ID) alone could name someone else (docs/103
+// §10); newer relays give every room start a new epoch, and this stays as
+// the second check. Nicknames are unique within a room, so a match is the
+// same person. A reported person who renamed is refused too: the safe side,
+// and the message says what to do.
 func (a *API) confirmPerson(w http.ResponseWriter, r *http.Request, inc store.ReportIncident, podAddr string) (relayscan.RoomParticipantAddress, bool) {
 	participant, err := a.opts.Relay.ParticipantAddress(r.Context(), podAddr, inc.RoomCode, inc.ParticipantID, inc.RoomEpoch)
 	if err != nil {
