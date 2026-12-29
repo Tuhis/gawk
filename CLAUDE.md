@@ -88,10 +88,12 @@ and, for the multi-pod cascade, `docs/22`.
   own reclaim fall back to minting a new ID, orphaning every viewer. The R17
   resume-token gate must pass first, so tokenless requests can't kill a healthy
   broadcast.
-- **Each close code's doc comment in `gawk-server/wire/` says whether it is terminal** (no
-  client reconnect) and for which role; read it before handling or adding a
-  code. 4004 is a publisher's own zombie session losing a resume-token race,
-  so it is terminal for resume.
+- **Close code 4000 is terminal for viewers** (no client reconnect), and 4004
+  is terminal for resume: it is a publisher's own zombie session losing a
+  resume-token race. 4003 is internal to edge sessions and never reaches a
+  browser. For every other code, its doc comment in `gawk-server/wire/` says
+  whether it is terminal and for which role; read it before handling or
+  adding a code.
 - Session-end reasons are cause-recovered via `http3.Server.ConnContext`
   (`internal/transport/endreason.go`). Without it every abrupt death logged an
   identical, useless `reason: "context canceled"`. Don't "simplify" it back.
