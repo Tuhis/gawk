@@ -8,6 +8,9 @@
 // It imports the engine and wire only — no Gio, no cgo, no GStreamer — so it
 // builds anywhere the relay does.
 //
+// With -file it loops a clip of your own instead, which is how a public demo
+// stream runs without a capturing machine (README.md, "Demo streams").
+//
 // The minted broadcast code is printed to stdout as a single machine-readable
 // line for harnesses:
 //
@@ -118,10 +121,13 @@ func run() error {
 	fixtureName := flag.String("fixture", "default",
 		"committed clip to publish: default (320x240), large (720p noise, >8-chunk deltas — the R30 striping fixture) "+
 			"or magenta (R40 screening: 45 s solid magenta then 45 s solid grey at 30 fps, looped; 1350 frames per phase at other rates)")
+	file := flag.String("file", "",
+		"publish this H.264 MPEG-TS clip instead of a committed one, looped at its own frame rate; "+
+			"video only (README.md has the ffmpeg recipe)")
 	// R42 rooms.
 	roomNew := flag.Bool("room-new", false, "mint a room from this broadcast and print `ROOM <CODE> <creatorTokenHex>` on stdout")
 	room := flag.String("room", "", "attach this broadcast to an existing room (code or slug)")
-	roomAttach := flag.String("room-attach-secret", "", "a static room's attach secret, for -room")
+	roomAttach := flag.String("room-attach-secret", "", "a static room's attach secret, for -room (env GAWK_ROOM_ATTACH_SECRET)")
 	roomVoice := flag.Bool("room-voice", false, "with -room-new: mint a voice room (R79, ?voice=1)")
 	roomCreate := flag.String("room-create-secret", "", "the relay's room-create secret, for -room-new (env GAWK_ROOM_CREATE_SECRET)")
 	nick := flag.String("nick", "pubsim", "the simulated broadcaster's name in the room: roster entry and tile label")
@@ -132,6 +138,20 @@ func run() error {
 	padKeyframe := flag.Int("pad-keyframe-bytes", 0, "pad every keyframe AU to at least this many bytes with an H.264 filler NAL (0 = as committed)")
 	padDelta := flag.Int("pad-delta-bytes", 0, "pad every delta AU to at least this many bytes with an H.264 filler NAL (0 = as committed)")
 	flag.Parse()
+	set := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if *file != "" {
+		// The clip decides the rate, and the audio fixture has nothing to do
+		// with its picture: refuse what would otherwise be ignored.
+		for _, name := range []string{"fixture", "fps", "audio"} {
+			if set[name] {
+				return fmt.Errorf("-file cannot be combined with -%s", name)
+			}
+		}
+	}
+	if *roomAttach == "" {
+		*roomAttach = os.Getenv("GAWK_ROOM_ATTACH_SECRET")
+	}
 	if *roomCreate == "" {
 		*roomCreate = os.Getenv("GAWK_ROOM_CREATE_SECRET")
 	}
@@ -140,7 +160,13 @@ func run() error {
 		*secret = os.Getenv("GAWK_SECRET")
 	}
 
-	aus, err := fixtureAUs(*fixtureName)
+	var aus []publisher.AccessUnit
+	var err error
+	if *file != "" {
+		aus, *fps, err = clipAUs(*file)
+	} else {
+		aus, err = fixtureAUs(*fixtureName)
+	}
 	if err != nil {
 		return err
 	}
@@ -238,7 +264,7 @@ func run() error {
 		return err
 	}
 	defer sess.Stop()
-	fmt.Fprintf(os.Stderr, "publishing the %d-frame fixture at %d fps to %s\n", len(aus), *fps, *url)
+	fmt.Fprintf(os.Stderr, "publishing the %d-frame clip at %d fps to %s\n", len(aus), *fps, *url)
 	if *audio {
 		fmt.Fprintf(os.Stderr, "…with %d Opus packets on the audio lane (%d ms, looping)\n",
 			len(packets), len(packets)*publisher.AudioFrameMs)
@@ -259,9 +285,19 @@ func run() error {
 	}
 }
 
-// roomLine is the -room-new stdout contract: `ROOM <CODE> <creatorTokenHex>`
-// followed by a newline, the code upper-cased so a harness can compare it
-// without normalizing (dynamic codes are case-insensitive, docs/44 §4.2).
+// clipAUs reads and checks a -file clip, returning its access units and rate.
+func clipAUs(path string) ([]publisher.AccessUnit, int, error) {
+	ts, err := os.ReadFile(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	aus, fps, err := pubsim.LoadClip(ts)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%s: %w", path, err)
+	}
+	return aus, fps, nil
+}
+
 // fixtureAUs demuxes the named committed clip into the access units the
 // source loops.
 func fixtureAUs(name string) ([]publisher.AccessUnit, error) {
@@ -308,6 +344,9 @@ func padAUs(aus []publisher.AccessUnit, kfBytes, deltaBytes int) []publisher.Acc
 	return out
 }
 
+// roomLine is the -room-new stdout contract: `ROOM <CODE> <creatorTokenHex>`
+// followed by a newline, the code upper-cased so a harness can compare it
+// without normalizing (dynamic codes are case-insensitive, docs/44 §4.2).
 func roomLine(code, creatorTokenHex string) string {
 	return fmt.Sprintf("ROOM %s %s\n", strings.ToUpper(code), creatorTokenHex)
 }

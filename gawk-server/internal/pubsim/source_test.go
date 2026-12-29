@@ -260,3 +260,53 @@ func TestAudioPacketsAreStampedFromTheEngineClock(t *testing.T) {
 		t.Fatal("no audio packet")
 	}
 }
+
+// A clip file carries its own frame rate, so -file needs no matching -fps.
+func TestLoadClipReadsFramesAndRate(t *testing.T) {
+	aus, fps, err := LoadClip(fixture.TS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(aus) != 60 || !aus[0].Keyframe {
+		t.Errorf("got %d AUs, first keyframe %v; want 60 starting on a keyframe", len(aus), aus[0].Keyframe)
+	}
+	if fps != 30 {
+		t.Errorf("fps = %d, want 30", fps)
+	}
+}
+
+// B-frames make the decode order differ from the presentation order, which the
+// protocol does not carry: such a clip would play its frames shuffled.
+func TestCheckClipTimingRejectsWhatWouldPlayWrong(t *testing.T) {
+	const f = 3000 // one frame at 30 fps, 90 kHz
+	for name, pts := range map[string][]uint64{
+		"b-frames":              {0, 3 * f, f, 2 * f},
+		"repeated pts":          {0, f, f},
+		"one frame":             {0},
+		"no frames":             nil,
+		"over a second a frame": {0, 200_000, 400_000},
+	} {
+		if fps, err := clipFps(pts); err == nil {
+			t.Errorf("%s: accepted at %d fps", name, fps)
+		}
+	}
+	// 59.94 fps: real recordings are rarely an exact integer rate.
+	pts := make([]uint64, 600)
+	for i := range pts {
+		pts[i] = uint64(i) * 90_000 * 1001 / 60_000
+	}
+	if fps, err := clipFps(pts); err != nil || fps != 60 {
+		t.Errorf("59.94 fps clip = %d, %v; want 60", fps, err)
+	}
+	// The 33-bit PTS clock may wrap inside a clip.
+	const wrap = uint64(1) << 33
+	if fps, err := clipFps([]uint64{wrap - 2*f, wrap - f, 0, f}); err != nil || fps != 30 {
+		t.Errorf("wrapping clip = %d, %v; want 30", fps, err)
+	}
+}
+
+func TestLoadClipRejectsNonTransportStream(t *testing.T) {
+	if _, _, err := LoadClip([]byte("this is an mp4, honest")); err == nil {
+		t.Fatal("accepted bytes that are not MPEG-TS")
+	}
+}
