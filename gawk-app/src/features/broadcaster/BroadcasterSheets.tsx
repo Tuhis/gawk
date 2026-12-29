@@ -72,7 +72,7 @@ export function SettingsSheet({
             always captured, so there is no setting to offer here. */}
         <section className={styles.group}>
           <h3 className={styles.groupTitle}>Audio</h3>
-          <p className={styles.settingsAudioNote}>{touch ? AUDIO_SETTINGS_TOUCH : AUDIO_SETTINGS[guidance]}</p>
+          <p className={styles.settingsAudioNote}>{(touch ? AUDIO_SETTINGS_TOUCH : AUDIO_SETTINGS)[guidance]}</p>
         </section>
 
         {allowCustomRelays() && (

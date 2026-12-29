@@ -615,11 +615,38 @@ describe('BroadcasterScreen capture & audio guidance (R24)', () => {
       removeEventListener: () => {},
     }));
     try {
+      enableChromiumAudio();
       render(<BroadcasterScreen />);
       expect(screen.getByText('Share your screen; you’ll get a code to hand out.')).toBeTruthy();
       expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy();
       expect(screen.queryByText(WHOLE_SCREEN_TIP)).toBeNull();
       expect(screen.getByText(PHONE_TIPS[0])).toBeTruthy();
+    } finally {
+      delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Safari's getDisplayMedia never returns an audio track, so a phone that
+  // can't run the audio lane is told before the tap, not promised sound.
+  it('a touch screen that can share but not capture sound says so up front', () => {
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia: () => {} } });
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === TOUCH_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      render(<BroadcasterScreen />);
+      expect(screen.getByText('Share your screen, without sound; you’ll get a code to hand out.')).toBeTruthy();
+      expect(tipLines()).toContain(
+        'This browser can share the picture but not the sound. To include sound, start the stream on a computer.',
+      );
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      expect(
+        screen.getByText('Not supported in this browser — video only. Start the stream on a computer for sound.'),
+      ).toBeTruthy();
+      expect(screen.queryByText(/sharing sheet shares sound/)).toBeNull();
     } finally {
       delete (navigator as { mediaDevices?: unknown }).mediaDevices;
       vi.unstubAllGlobals();
