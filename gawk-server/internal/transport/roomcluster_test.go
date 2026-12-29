@@ -518,16 +518,19 @@ func TestInternalRoomRouteVocabulary(t *testing.T) {
 	creator := openControl(t, ctx, a.url("/room/new?broadcast="+id+"&resume="+tokenHex+"&label=pc"), f.clientTLS, "tuhis")
 	st := creator.nextState(t)
 	code := strings.ToLower(st.Code)
-	if gen, held := a.store.Holding(code); !held || gen != 1 {
-		t.Fatalf("mint did not make pod-a the home: gen=%d held=%v", gen, held)
+	// The CR's first lease: its generation is the time of the mint.
+	first, held := a.store.Holding(code)
+	if !held || first == 0 {
+		t.Fatalf("mint did not make pod-a the home: gen=%d held=%v", first, held)
 	}
+	gens, next := strconv.FormatInt(first, 10), strconv.FormatInt(first+1, 10)
 
-	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=wrong&gen=1"), f.clientTLS, http.StatusUnauthorized)
-	expectStatus(t, ctx, a.url("/internal/room/zzzzzz?psk=fleet-psk&gen=1"), f.clientTLS, http.StatusNotFound)
-	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen=2"), f.clientTLS, http.StatusConflict)
-	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen=1&creator=00000000000000000000000000000000"), f.clientTLS, http.StatusForbidden)
+	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=wrong&gen="+gens), f.clientTLS, http.StatusUnauthorized)
+	expectStatus(t, ctx, a.url("/internal/room/zzzzzz?psk=fleet-psk&gen="+gens), f.clientTLS, http.StatusNotFound)
+	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen="+next), f.clientTLS, http.StatusConflict)
+	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen="+gens+"&creator=00000000000000000000000000000000"), f.clientTLS, http.StatusForbidden)
 	// The right fence joins like any local participant.
-	viewer := openControl(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen=1"), f.clientTLS, "viewer")
+	viewer := openControl(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen="+gens), f.clientTLS, "viewer")
 	if vst := viewer.nextState(t); len(vst.Participants) != 2 || vst.Code != st.Code {
 		t.Fatalf("internal join state = %+v", vst)
 	}
@@ -556,6 +559,7 @@ func TestRoomProxyPipesAndAdoptsAfterTheHomeDrains(t *testing.T) {
 		home, ok := b.store.Resolve(code)
 		return ok && home.Live && home.Holder == "pod-a"
 	}, "pod-b to resolve the home")
+	first, _ := a.store.Holding(code) // the CR's first lease
 
 	// Wrong attach/creator params are judged by the home and propagated.
 	expectStatus(t, ctx, b.url("/room/"+code+"?creator=00000000000000000000000000000000"), f.clientTLS, http.StatusForbidden)
@@ -611,8 +615,8 @@ func TestRoomProxyPipesAndAdoptsAfterTheHomeDrains(t *testing.T) {
 		t.Fatalf("proxied session close = %d, want a non-terminal application close", c)
 	}
 	cr = f.roomCR(t, code)
-	if cr.Status.Lease == nil || cr.Status.Lease.Holder != "" || cr.Status.Lease.Generation != 1 {
-		t.Fatalf("lease after drain = %+v, want released at gen 1", cr.Status.Lease)
+	if cr.Status.Lease == nil || cr.Status.Lease.Holder != "" || cr.Status.Lease.Generation != first {
+		t.Fatalf("lease after drain = %+v, want released at the first generation %d", cr.Status.Lease, first)
 	}
 	// The re-dial lands on B, which adopts without any staleness wait and
 	// rebuilds the attachment from the CR.
@@ -621,8 +625,8 @@ func TestRoomProxyPipesAndAdoptsAfterTheHomeDrains(t *testing.T) {
 	if rst.Code != st.Code || len(rst.Attachments) != 1 || rst.Attachments[0].BroadcastID != id || rst.Attachments[0].Label != "pc" {
 		t.Fatalf("adopted state = %+v, want the attachment list whole", rst)
 	}
-	if gen, held := b.store.Holding(code); !held || gen != 2 {
-		t.Fatalf("pod-b after adoption: gen=%d held=%v, want 2/true", gen, held)
+	if gen, held := b.store.Holding(code); !held || gen != first+1 {
+		t.Fatalf("pod-b after adoption: gen=%d held=%v, want %d/true", gen, held, first+1)
 	}
 	if row := roomStatszRows(t, ctx, b, f.clientTLS)[key]; row.Role != "home" || row.Participants != 1 {
 		t.Fatalf("pod-b statusz row after adoption = %+v", row)

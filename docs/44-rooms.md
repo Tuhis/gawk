@@ -239,6 +239,13 @@ tile.
 - **Drain**: on pod drain the holder releases the lease (holder cleared,
   generation kept) after closing sessions with 4002, so the next join
   claims without waiting for staleness.
+- **Where generations start**: a CR's first lease (a mint, or the first
+  take of a CR with no lease) takes the time of that take in milliseconds,
+  and every later take adds one. *(Changed 2026-12-30: it was 1.)* The
+  generation is the room's home epoch (docs/80 D7), and participant IDs
+  start at 1 with every home, so a CR deleted and created again under the
+  same code must not repeat its predecessor's generations, or a report
+  from the first room names a person in the second (docs/103 D15).
 - **Janitor**: deletes dynamic `Room` CRs whose lease is stale past a
   long window *and* whose `emptySince` is older than the empty grace, and
   nothing else. Static CRs are never janitored.

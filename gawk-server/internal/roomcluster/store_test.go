@@ -200,6 +200,19 @@ func staticCR(name string, secret *rooms.SecretKeyRef) *rooms.Room {
 	return r
 }
 
+// heldBefore gives cr a released lease at gen, as a CR that has had homes
+// has: its next take is gen+1, where a CR's first take is
+// firstGeneration. For tests about what a generation fences, not what it
+// starts at.
+// firstGen is the generation of a CR's first lease taken at a fresh
+// fakeClock's time, before it advances.
+var firstGen = firstGeneration(newFakeClock().Now())
+
+func heldBefore(cr *rooms.Room, gen int64) *rooms.Room {
+	cr.Status.Lease = &rooms.Lease{Generation: gen}
+	return cr
+}
+
 func dynamicCR(name string, lease *rooms.Lease, emptySince *time.Time, attachments ...rooms.Attachment) *rooms.Room {
 	r := &rooms.Room{Spec: rooms.RoomSpec{Kind: rooms.KindDynamic}}
 	r.Name = name
@@ -331,14 +344,14 @@ func TestReserveCreatesTheCRAndMapsAlreadyExistsToTaken(t *testing.T) {
 	if got.Status.Key != "key-k7xq2m" {
 		t.Errorf("status.key = %q, want the obfuscated code", got.Status.Key)
 	}
-	if l := got.Status.Lease; l == nil || l.Holder != "pod-a" || l.Addr != "pod-a:4433" || l.Generation != 1 || l.RenewedAt == nil {
-		t.Errorf("lease = %+v, want pod-a gen 1", got.Status.Lease)
+	if l := got.Status.Lease; l == nil || l.Holder != "pod-a" || l.Addr != "pod-a:4433" || l.Generation != firstGen || l.RenewedAt == nil {
+		t.Errorf("lease = %+v, want pod-a at the first generation", got.Status.Lease)
 	}
 	if got.Status.EmptySince == nil || got.Status.CreatorTokenFingerprint != "fp" || got.Status.CreatedAt == nil {
 		t.Errorf("status = %+v", got.Status)
 	}
-	if gen, held := a.Holding("K7XQ2M"); !held || gen != 1 {
-		t.Errorf("Holding = %d,%v; want 1,true", gen, held)
+	if gen, held := a.Holding("K7XQ2M"); !held || gen != firstGen {
+		t.Errorf("Holding = %d,%v; want %d,true", gen, held, firstGen)
 	}
 
 	err := a.Reserve(ctx, cr.DeepCopy())
@@ -427,8 +440,8 @@ func TestTwoClaimantsOneHolder(t *testing.T) {
 	if heldB {
 		winner, winReg = "pod-b", b.reg
 	}
-	if got.Status.Lease.Holder != winner || got.Status.Lease.Generation != 1 || got.Status.Key != "key-tuhisroom" {
-		t.Errorf("lease after the race = %+v key=%q, want holder %s gen 1", got.Status.Lease, got.Status.Key, winner)
+	if got.Status.Lease.Holder != winner || got.Status.Lease.Generation != firstGen || got.Status.Key != "key-tuhisroom" {
+		t.Errorf("lease after the race = %+v key=%q, want holder %s at the first generation", got.Status.Lease, got.Status.Key, winner)
 	}
 	// The winner populated its registry with the static definition; the
 	// loser did not.
@@ -474,7 +487,7 @@ func TestStaleGenerationLosesOnRenewAndWritesNothing(t *testing.T) {
 		t.Fatalf("b.Adopt after staleness: %v", err)
 	}
 	got := getRoom(t, client, "k7xq2m")
-	if got.Status.Lease.Holder != "pod-b" || got.Status.Lease.Generation != 2 {
+	if got.Status.Lease.Holder != "pod-b" || got.Status.Lease.Generation != firstGen+1 {
 		t.Fatalf("lease after force-take = %+v", got.Status.Lease)
 	}
 
@@ -528,8 +541,8 @@ func TestReleaseAllClearsHolderKeepsGeneration(t *testing.T) {
 	}
 	a.ReleaseAll(ctx)
 	got := getRoom(t, client, "tuhisroom")
-	if got.Status.Lease.Holder != "" || got.Status.Lease.Addr != "" || got.Status.Lease.Generation != 1 {
-		t.Fatalf("lease after release = %+v, want empty holder at gen 1", got.Status.Lease)
+	if got.Status.Lease.Holder != "" || got.Status.Lease.Addr != "" || got.Status.Lease.Generation != firstGen {
+		t.Fatalf("lease after release = %+v, want empty holder at the first generation", got.Status.Lease)
 	}
 	if _, held := a.Holding("tuhisroom"); held {
 		t.Error("released lease still held")
@@ -537,11 +550,11 @@ func TestReleaseAllClearsHolderKeepsGeneration(t *testing.T) {
 	if home, ok := a.Resolve("tuhisroom"); ok && home.Live {
 		t.Errorf("Resolve after release reports live: %+v", home)
 	}
-	// No staleness wait: b claims immediately, at generation 2.
+	// No staleness wait: b claims immediately, at the next generation.
 	if err := b.Adopt(ctx, "tuhisroom"); err != nil {
 		t.Fatalf("b.Adopt after release: %v", err)
 	}
-	if got := getRoom(t, client, "tuhisroom"); got.Status.Lease.Holder != "pod-b" || got.Status.Lease.Generation != 2 {
+	if got := getRoom(t, client, "tuhisroom"); got.Status.Lease.Holder != "pod-b" || got.Status.Lease.Generation != firstGen+1 {
 		t.Errorf("lease after re-claim = %+v", got.Status.Lease)
 	}
 }
@@ -590,8 +603,8 @@ func TestReleaseRetriesThroughAConflict(t *testing.T) {
 	if err := a.Release(ctx, "tuhisroom"); err != nil {
 		t.Fatalf("Release through one conflict: %v", err)
 	}
-	if got := getRoom(t, client, "tuhisroom"); got.Status.Lease.Holder != "" || got.Status.Lease.Generation != 1 {
-		t.Fatalf("lease after a conflicted release = %+v, want empty holder at gen 1", got.Status.Lease)
+	if got := getRoom(t, client, "tuhisroom"); got.Status.Lease.Holder != "" || got.Status.Lease.Generation != firstGen {
+		t.Fatalf("lease after a conflicted release = %+v, want empty holder at the first generation", got.Status.Lease)
 	}
 	if n := releases.Load(); n != 2 {
 		t.Fatalf("release writes = %d, want the conflicted one and its retry", n)

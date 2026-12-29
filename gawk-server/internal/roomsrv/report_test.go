@@ -7,6 +7,7 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-server/adminapi"
 	"github.com/Tuhis/gawk/gawk-server/internal/reports"
+	"github.com/Tuhis/gawk/gawk-server/rooms"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -172,4 +173,35 @@ func TestAdminParticipantAndRemove(t *testing.T) {
 		_, err := f.reg.AdminParticipant(res.Code, epoch, target.ID())
 		return errors.Is(err, ErrNotFound)
 	}, "the removed participant is gone")
+}
+
+// A static room that ends and is created again on a single pod (the rooms
+// file loses it for a poll, an operator removes and restores it, a party
+// wall is switched off and on) starts its participant IDs at 1 again, so it
+// must have a new home epoch: the participant routes then refuse the first
+// room's (code, epoch, ID) instead of acting on whoever holds that ID now.
+func TestARecreatedStaticRoomHasANewEpoch(t *testing.T) {
+	f, _ := reportFixture(t)
+	f.reg.ReplaceStatic([]rooms.FileRoom{{Code: "lan-team"}})
+	reported, rc := f.join(t, "lan-team", "troll", Grants{RemoteAddr: reporterAddr}, nil)
+	rc.nextState(t)
+	epoch, ok := f.reg.Epoch("lan-team")
+	if !ok {
+		t.Fatal("no epoch for the first room")
+	}
+
+	f.reg.ReplaceStatic(nil)
+	f.reg.ReplaceStatic([]rooms.FileRoom{{Code: "lan-team"}})
+	other, oc := f.join(t, "lan-team", "bystander", Grants{RemoteAddr: netip.MustParseAddr("203.0.113.9")}, nil)
+	oc.nextState(t)
+	if other.ID() != reported.ID() {
+		t.Fatalf("the new room gave participant ID %d, want the first room's %d again", other.ID(), reported.ID())
+	}
+
+	if _, err := f.reg.AdminParticipant("lan-team", epoch, other.ID()); !errors.Is(err, ErrStaleEpoch) {
+		t.Errorf("the first room's (epoch, ID) read in the new room = %v, want ErrStaleEpoch", err)
+	}
+	if err := f.reg.AdminRemove("lan-team", epoch, other.ID()); !errors.Is(err, ErrStaleEpoch) {
+		t.Errorf("the first room's (epoch, ID) removed in the new room = %v, want ErrStaleEpoch", err)
+	}
 }

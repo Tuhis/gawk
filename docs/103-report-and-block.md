@@ -471,17 +471,20 @@ Found:
   wrote it into a `bigint` bit for bit but read it back only when
   positive, and Remove and Remove and ban would then have named epoch 0
   and been refused as stale. The browser lane's runs hit such epochs.
-- **Open, for the owner: a static room deleted and recreated under the
-  same code starts again at epoch 1**, with participant IDs from 1 again.
+- **Fixed 2026-12-30: a static room deleted and recreated under the
+  same code started again at epoch 1**, with participant IDs from 1 again.
   The home epoch is the Room CR's lease generation, and the lease lives in
   the CR's status, so it goes with the CR. An incident from the first
   room's life then names (code, 1, participant N), which in the new room
   can be someone else, and Remove would remove them. The kind lane shows
   it: three runs, each a new `rb9room`, each at epoch 1. Dynamic codes are
   random, so this needs an operator to delete and recreate a static room
-  and then act on an incident from before. Not changed here: the fix is a
-  choice (an epoch that survives the CR, or the CR's UID in the incident
-  key) for the owner.
+  and then act on an incident from before. The owner chose an epoch that
+  survives the CR: a CR's first lease generation is now the time of its
+  first take in milliseconds (docs/44 §4.5). A single pod had the same
+  hole with no operator involved, since its epoch was one per process: a
+  static room the rooms file lost for one poll came back with IDs from 1
+  at the same epoch. Its epoch is now random per room start.
 - Docker details the compose lane works around, noted so nobody "fixes"
   them back: a reporter that is a YAML merge of mallory keeps mallory's
   `network_mode` (so it would report from mallory's address), and a

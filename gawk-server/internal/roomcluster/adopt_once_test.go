@@ -153,8 +153,8 @@ func TestARoomIsNotHeldUntilTheRegistryHasIt(t *testing.T) {
 		t.Error("held before the registry has the room")
 	}
 	// The registry itself needs the generation while it inserts the room.
-	if epoch, ok := a.Epoch("K7XQ2M"); !ok || epoch != 1 {
-		t.Errorf("Epoch during the insert = %d,%v, want 1,true", epoch, ok)
+	if epoch, ok := a.Epoch("K7XQ2M"); !ok || epoch != uint64(firstGen) {
+		t.Errorf("Epoch during the insert = %d,%v, want %d,true", epoch, ok, firstGen)
 	}
 	second := make(chan error, 1)
 	go func() { second <- a.Adopt(context.Background(), "k7xq2m") }()
@@ -235,8 +235,8 @@ func TestAJoinAndTheVoiceKeeperShareOneAdoption(t *testing.T) {
 	if ups, _, _ := a.reg.snapshot(); len(ups) != 1 {
 		t.Errorf("%d upserts, want one", len(ups))
 	}
-	if gen, _ := a.Holding("tuhisroom"); gen != 1 {
-		t.Errorf("generation = %d, want 1", gen)
+	if gen, _ := a.Holding("tuhisroom"); gen != firstGen {
+		t.Errorf("generation = %d, want one claim (%d)", gen, firstGen)
 	}
 }
 
@@ -281,8 +281,8 @@ func TestAnAdoptionWaitsForTheLossBeforeIt(t *testing.T) {
 	if err := adoptErr(t, again, "Adopt"); err != nil {
 		t.Fatal(err)
 	}
-	if gen, held := a.Holding("k7xq2m"); !held || gen != 3 {
-		t.Errorf("Holding = %d,%v, want 3,true", gen, held)
+	if gen, held := a.Holding("k7xq2m"); !held || gen != firstGen+2 {
+		t.Errorf("Holding = %d,%v, want %d,true", gen, held, firstGen+2)
 	}
 }
 

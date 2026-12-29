@@ -24,7 +24,7 @@ type hookStore struct {
 func storeHooks(o *Options) *hookStore {
 	h, ok := o.Store.(*hookStore)
 	if !ok {
-		h = &hookStore{LocalStore: NewLocalStore()}
+		h = &hookStore{}
 		o.Store = h
 	}
 	return h

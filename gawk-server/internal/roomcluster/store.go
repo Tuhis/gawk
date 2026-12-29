@@ -471,7 +471,9 @@ func (s *Store) Holding(code string) (int64, bool) {
 
 // Epoch is roomsrv.Store: the generation of the lease this pod
 // holds, known from the claim on, since the registry reads it while it
-// inserts an adopted room.
+// inserts an adopted room. Every take advances it, and a CR's first lease
+// starts at firstGeneration, so a CR deleted and created again under the
+// same code does not repeat the epochs of the one before (docs/103 D15).
 func (s *Store) Epoch(code string) (uint64, bool) {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
@@ -483,6 +485,20 @@ func (s *Store) Epoch(code string) (uint64, bool) {
 	}
 	return uint64(h.generation), true
 }
+
+// Homed and Unhomed are roomsrv.Store: the epoch is the lease's, which the
+// claim already set.
+func (*Store) Homed(string)   {}
+func (*Store) Unhomed(string) {}
+
+// firstGeneration is the generation of a CR's first lease: the time of the
+// first take in milliseconds, where it was once 1. Participant IDs start at
+// 1 with every home, so a generation the code's earlier CR had would let a
+// report from that room name a person in this one (docs/103 D15). A later
+// CR starts above every generation an earlier one reached, unless it took
+// one lease per millisecond of its life. Below 2^53 until the year 287396,
+// so it survives a JavaScript number.
+func firstGeneration(now time.Time) int64 { return now.UnixMilli() }
 
 // voiceMapped reports whether a CR carries a valid Mumble mapping.
 func voiceMapped(r *rooms.Room) bool {
@@ -560,7 +576,7 @@ func (s *Store) Reserve(ctx context.Context, room *rooms.Room) error {
 	// Mint starts the empty grace (docs/44 §4.4 step 1), so the janitor's
 	// clock starts here too.
 	cr.Status.EmptySince = &now
-	cr.Status.Lease = &rooms.Lease{Holder: s.opts.PodName, Addr: s.opts.AdvertiseAddr, Generation: 1, RenewedAt: &now}
+	cr.Status.Lease = &rooms.Lease{Holder: s.opts.PodName, Addr: s.opts.AdvertiseAddr, Generation: firstGeneration(now.Time), RenewedAt: &now}
 	u, err := toUnstructured(cr)
 	if err != nil {
 		return err
@@ -579,7 +595,7 @@ func (s *Store) Reserve(ctx context.Context, room *rooms.Room) error {
 		_ = s.rooms().Delete(ctx, cr.Name, metav1.DeleteOptions{})
 		return unavailable(err)
 	}
-	s.startRenew(cr.Name, 1)
+	s.startRenew(cr.Name, cr.Status.Lease.Generation)
 	s.opts.Log.Info("room reserved", "room_key", cr.Status.Key)
 	return nil
 }
@@ -714,8 +730,9 @@ func (s *Store) DenyCameraViewer(code string, generation int64, participant uint
 		// wipe the list of the generation that is live now; the newer
 		// generation already refuses every ticket of this one. The
 		// lease record is compared, not only its number: a CR deleted
-		// and created again starts at generation 1 again, with
-		// participant IDs from 1 again.
+		// and created again starts at a generation of its own
+		// (firstGeneration), but one written before that started at 1,
+		// as its predecessor had.
 		if s.heldLease(norm) != lease {
 			return errLost
 		}
@@ -825,8 +842,11 @@ func (s *Store) Claim(ctx context.Context, code string, force bool) (int64, erro
 		if home.Live && home.Holder != s.opts.PodName && !force {
 			return fmt.Errorf("%w: %s", ErrHeldElsewhere, home.Holder)
 		}
-		gen = home.Generation + 1
 		now := metav1.NewTime(s.now())
+		gen = home.Generation + 1
+		if r.Status.Lease == nil {
+			gen = firstGeneration(now.Time) // the CR's first lease
+		}
 		// A static room's open period ends in this same write when it is
 		// due (docs/100 D26): read against the lease as it was before this
 		// claim, since the adopting pod starts with nobody in the room.
@@ -1369,11 +1389,13 @@ func (s *Store) ReleaseAll(ctx context.Context) {
 // ours, held by someone else, is a take: a lease that names this pod is one
 // it wrote, whatever its generation.
 //
-// What this gives up, deliberately: a CR deleted and recreated under the same
-// name comes back at generation 1, which is BELOW ours, so a take of the new
-// CR by another pod is ignored here and caught by renewOnce instead — within
-// one RenewInterval (5s by default) rather than on the event. Bounded, and
-// the right trade against abandoning live rooms on every stale replay.
+// A CR deleted and recreated under the same name comes back at a generation
+// above ours (firstGeneration), so a take of the new CR by another pod counts
+// as one here. If it did not (a CR whose life took a lease per millisecond,
+// or one written before firstGeneration with a generation counted from 1),
+// renewOnce still catches it, within one RenewInterval (5s by default)
+// rather than on the event: the right trade against abandoning live rooms on
+// every stale replay.
 func leaseTakenFromUs(l *rooms.Lease, pod string, generation int64) bool {
 	return l != nil && l.Generation >= generation && l.Holder != pod
 }
