@@ -73,8 +73,8 @@ export function usePublishSession({
   askForSecret,
 }: {
   // Any end of the broadcast takes the page out of its room
-  // (useBroadcastRoomState); `keepPending` keeps the room to rejoin.
-  leaveRoomWithBroadcast: (keepPending: boolean) => void;
+  // (useBroadcastRoomState), which keeps the room to rejoin.
+  leaveRoomWithBroadcast: () => void;
   // A secret-less connect to a non-default relay failed: ask for one.
   askForSecret: (draft: string, note: string | null) => void;
 }) {
@@ -255,7 +255,7 @@ export function usePublishSession({
         // The page's room exists only for a live broadcast: a failure takes
         // the page out of it, so the card saying what happened is what the
         // broadcaster sees — not a room view still reading LIVE.
-        leaveRoomWithBroadcast(false);
+        leaveRoomWithBroadcast();
       },
       onEnded: () => {
         liveRef.current = false;
@@ -268,7 +268,7 @@ export function usePublishSession({
         setStatus((prev) => (prev === 'error' ? prev : 'idle'));
         // Stop, the browser's "Stop sharing", the hidden-tab watchdog: back
         // to the card (its Start, its note), with the room pending.
-        leaveRoomWithBroadcast(true);
+        leaveRoomWithBroadcast();
       },
       // This session's telemetry identity. A transport auto-resume delivers a
       // new one, which begins a new telemetry session — the relay session it

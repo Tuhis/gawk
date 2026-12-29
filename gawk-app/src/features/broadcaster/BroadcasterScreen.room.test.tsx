@@ -902,6 +902,23 @@ describe('Start a stream opens a room by default', () => {
     expect(roomSessions[2].opts.target).toMatchObject({ kind: 'mint', voice: true });
   });
 
+  // The relay keeps a failed broadcast in its room for the grace period, and
+  // refuses a room minted for a broadcast that is still in another one.
+  it('Try again after a failure in a friend’s room rejoins that room', async () => {
+    sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'ZZ2CD3', nickname: 'roomie' }));
+    render(<BroadcasterScreen />);
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => {
+      created[0].callbacks.onError(new Error('The encoder failed.'));
+      created[0].callbacks.onEnded();
+    });
+    script();
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(roomSessions).toHaveLength(2));
+    expect(roomSessions[1].opts.target).toEqual({ kind: 'join', code: 'ZZ2CD3' });
+  });
+
   it('a room chosen to join wins over the default', async () => {
     sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'ZZ2CD3', nickname: 'roomie' }));
     render(<BroadcasterScreen />);

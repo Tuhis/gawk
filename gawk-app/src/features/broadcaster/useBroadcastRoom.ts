@@ -94,16 +94,16 @@ export function useBroadcastRoomState(linkNickname: string | null) {
   }, [roomTarget, roomGrant, inOwnRoom]);
   // The page's room exists only for a live broadcast, so any end of the
   // broadcast takes the page out of the room view (the room session, and
-  // any voice call in it, close with the view). A normal end keeps the room
-  // as the pending room, so Start rejoins it — the desktop's stop-then-resume
-  // shape (docs/64 D9) — as its creator when the room handed us the token.
-  // A failure only leaves: its card says what happened.
-  const leaveRoomWithBroadcast = useCallback((keepPending: boolean) => {
+  // any voice call in it, close with the view). The room is kept as the
+  // pending room, so Start rejoins it — the desktop's stop-then-resume shape
+  // (docs/64 D9) — as its creator when the room handed us the token. A
+  // failure keeps it too: the relay still has the broadcast in that room, and
+  // refuses to mint another for it.
+  const leaveRoomWithBroadcast = useCallback(() => {
     const target = roomTargetRef.current;
     if (!target) return;
     roomTargetRef.current = null;
     setRoomTarget(null);
-    if (!keepPending) return;
     const snap = useRoomStore.getState().snapshot;
     const code = target.kind === 'join' ? target.code : (snap?.code ?? '');
     if (code === '') return; // a mint that never got its code: nothing to rejoin
