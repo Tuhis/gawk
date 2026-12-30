@@ -38,7 +38,22 @@ const (
 	fixturePop        = "assembly-2026"
 	fixturePopDisplay = "Assembly 2026"
 	fixturePortalP    = "https://admin.example.com/#/pops/" + fixturePop
+	// fixturePortalReport is a report incident's deep link (R100).
+	fixturePortalReport = "https://admin.example.com/#/reports/17"
+	// fixtureCameraID is the reported person's camera beside their stream.
+	fixtureCameraID = "CAM789"
 )
+
+// fixtureReportIncident is the incident every report vector is about: a
+// person in the room r7k3mx with a stream and a camera, reported twice.
+func fixtureReportIncident() ReportIncident {
+	return ReportIncident{
+		IncidentID: 17, Categories: []string{ReportCategoryHarassment, ReportCategorySpam},
+		Count: 2, Reporters: 2, TargetKind: ReportTargetPerson,
+		BroadcastIDs: []string{fixtureBroadcastID, fixtureCameraID}, RoomCode: fixtureRoomCode,
+		TargetNickname: "Alice", Note: "keeps spamming slurs & threats in voice",
+	}
+}
 
 var fixtureTime = time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
 
@@ -124,6 +139,29 @@ func fixtures() map[string]Event {
 			Delivery: Delivery{
 				Summary:   "content flag on broadcast ABC234 resolved: killed automatically (deadline)",
 				PortalURL: fixturePortalB,
+			},
+		}),
+		TypeReportReceived: admin(TypeReportReceived, fixtureRoomCode, ReportReceivedData{
+			Actor: "system", ReportIncident: fixtureReportIncident(),
+			Delivery: Delivery{
+				Summary:   "report about Alice in room R7K3MX (harassment): 2 reports from 2 reporters — \"keeps spamming slurs & threats in voice\"",
+				PortalURL: fixturePortalReport,
+			},
+		}),
+		TypeReportReminded: admin(TypeReportReminded, fixtureRoomCode, ReportRemindedData{
+			Actor: "system", ReportIncident: fixtureReportIncident(),
+			FirstReportAt: "2026-09-17T10:00:00Z", Reminder: 2,
+			Delivery: Delivery{
+				Summary:   "report about Alice in room R7K3MX is still unacknowledged after 2 hours (reminder 2; 2 reports)",
+				PortalURL: fixturePortalReport,
+			},
+		}),
+		TypeReportResolved: admin(TypeReportResolved, fixtureRoomCode, ReportResolvedData{
+			Actor: "juho@example.com", ReportIncident: fixtureReportIncident(),
+			Resolution: ReportResolutionDismissed, Reason: "not_a_violation",
+			Delivery: Delivery{
+				Summary:   "report about Alice in room R7K3MX resolved by juho@example.com: dismissed (not_a_violation)",
+				PortalURL: fixturePortalReport,
 			},
 		}),
 		TypeRoomCreated: admin(TypeRoomCreated, fixtureStaticCode, RoomCreatedData{

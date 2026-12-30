@@ -233,7 +233,15 @@ func TestWG5OptionsAndCORS(t *testing.T) {
 func freeUDPTCPPort(t *testing.T) int {
 	t.Helper()
 	for i := 0; i < 50; i++ {
-		srv, err := New(Options{MaxSessions: 1, Backoff: status.BackoffPolicy{Initial: time.Second, Max: time.Second}, MediaBind: "127.0.0.1"})
+		opts := Options{
+			Relay:       RelayOptions{DialTimeout: 10 * time.Second},
+			PeerTimeout: 200 * time.Millisecond,
+			MaxSessions: 1, MaxSessionsHard: 1,
+			RecordTTL: 10 * time.Minute,
+			Backoff:   status.BackoffPolicy{Initial: time.Second, Max: time.Second},
+			MediaBind: "127.0.0.1",
+		}
+		srv, err := New(opts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,7 +250,8 @@ func freeUDPTCPPort(t *testing.T) int {
 		if p+1 > 65535 {
 			continue
 		}
-		probe, err := New(Options{MaxSessions: 1, Backoff: status.BackoffPolicy{Initial: time.Second, Max: time.Second}, MediaBind: "127.0.0.1", MediaPort: p + 1})
+		opts.MediaPort = p + 1
+		probe, err := New(opts)
 		if err == nil {
 			probe.Close()
 			return p

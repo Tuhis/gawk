@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -121,6 +122,12 @@ func (s *Server) handleInternalRoomKnock(w http.ResponseWriter, r *http.Request)
 	s.serveKnockSession(sess, reg, norm, route, q.Get("name"), src)
 }
 
+// knockLog is the logger of one knock: it names the room, so no address may
+// reach it, in an error either (docs/100 §6).
+func (s *Server) knockLog(route, code string) *slog.Logger {
+	return withoutAddresses(s.log.With("route", route, "room_key", s.broadcastKey(code)))
+}
+
 // serveKnockSession runs one knock to completion on the room's home.
 func (s *Server) serveKnockSession(sess *webtransport.Session, reg *roomsrv.Registry, code, route, name string, src netip.Addr) {
 	defer s.trackSession(sess)()
@@ -128,8 +135,7 @@ func (s *Server) serveKnockSession(sess *webtransport.Session, reg *roomsrv.Regi
 	// Rehome, and ErrMoved below for a knock not registered yet); the app
 	// knocks again wherever the room lands (docs/100 §5.3).
 	s.metrics.Connection(route, metrics.OutcomeAccepted)
-	// No knocker address beside the room (docs/100 §6).
-	log := s.log.With("route", route, "room_key", s.broadcastKey(code))
+	log := s.knockLog(route, code)
 
 	ctx := sess.Context()
 	openCtx, cancel := context.WithTimeout(ctx, roomHelloTimeout)

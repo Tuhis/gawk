@@ -23,14 +23,6 @@ export function normalizeRelayOrigin(value: string): string | null {
   return url.origin;
 }
 
-// True when two relay URL strings name the same origin under the shared
-// normalization rule. Unparseable values are equal to nothing (not even
-// themselves) — they can never attach credentials.
-export function sameRelayOrigin(a: string, b: string): boolean {
-  const na = normalizeRelayOrigin(a);
-  return na !== null && na === normalizeRelayOrigin(b);
-}
-
 // The host[:port] a relay URL names, for display. An unparseable value is
 // shown as-is rather than hidden.
 export function relayHost(url: string): string {

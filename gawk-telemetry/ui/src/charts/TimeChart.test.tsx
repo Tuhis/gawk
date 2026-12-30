@@ -79,12 +79,12 @@ afterEach(() => {
 
 // Loose views of the option: the shapes ECharts accepts are wide unions.
 type Obj = Record<string, unknown>;
-type SeriesOpt = Obj & { name: string; data: unknown; markArea?: Obj & { data: Array<[Obj, Obj]> }; markLine?: Obj & { data: Obj[] } };
+type SeriesOpt = Obj & { name: string; data: unknown; markArea?: Obj & { data: Array<[Obj, Obj]> } };
 const lastOption = (i = 0) => fake.charts[i].options.at(-1)!.option as Obj;
 const seriesOf = (o: Obj) => o.series as SeriesOpt[];
 
-function Probe({ option, group, onInit, notMerge }: { option: EChartsOption | null; group?: string; onInit?: (c: EChartsType) => void; notMerge?: boolean }) {
-  const ref = useChart(option, { group, onInit, notMerge });
+function Probe({ option, group, onInit }: { option: EChartsOption | null; group?: string; onInit?: (c: EChartsType) => void }) {
+  const ref = useChart(option, { group, onInit });
   return <div ref={ref} data-testid="plot" />;
 }
 
@@ -101,10 +101,10 @@ describe('useChart', () => {
 
   it('re-sets a changed option on the same instance, never re-creating it', () => {
     const { rerender } = render(<Probe option={{ a: 1 }} onInit={() => {}} />);
-    rerender(<Probe option={{ a: 2 }} onInit={() => {}} notMerge={false} />);
+    rerender(<Probe option={{ a: 2 }} onInit={() => {}} />);
     expect(fake.charts).toHaveLength(1);
     expect(fake.charts[0].options.map((o) => o.option)).toEqual([{ a: 1 }, { a: 2 }]);
-    expect(fake.charts[0].options[1].opts).toEqual({ notMerge: false });
+    expect(fake.charts[0].options[1].opts).toEqual({ notMerge: true });
   });
 
   it('sets nothing while the option is null', () => {
@@ -141,7 +141,7 @@ describe('useChart', () => {
 
 const T0 = Date.UTC(2026, 10, 4, 20, 0, 0);
 const fps: Series = { key: 'fps', label: 'decode fps', unit: 'fps', data: [[T0, 60], [T0 + 1000, null], [T0 + 2000, 58]] };
-const rtt: Series = { key: 'rtt', label: 'rtt', data: [[T0, 40]], axis: 1, step: true, dashed: true, color: '#123456' };
+const rtt: Series = { key: 'rtt', label: 'rtt', data: [[T0, 40]], axis: 1, step: true };
 
 describe('TimeChart', () => {
   it('draws nothing and says so when there are no series, keeping its height', () => {
@@ -169,55 +169,41 @@ describe('TimeChart', () => {
     expect(screen.queryByText('decode fps', { selector: 'span' })).toBeNull();
   });
 
-  it('puts a series on the right axis when asked, with its own unit, and styles step and dashed lines', () => {
+  it('puts a series on the right axis when asked, with its own unit, and draws a step line', () => {
     render(<TimeChart series={[fps, rtt]} unitRight="ms" />);
     const o = lastOption();
     const y = o.yAxis as Obj[];
     expect(y).toHaveLength(2);
     expect(y[1]).toMatchObject({ name: 'ms' });
     const [, r] = seriesOf(o);
-    expect(r).toMatchObject({ yAxisIndex: 1, step: 'end', lineStyle: { type: 'dashed', color: '#123456' } });
+    expect(r).toMatchObject({ yAxisIndex: 1, step: 'end' });
     expect((o.grid as Obj).right).toBe(52);
   });
 
-  it('shows an HTML legend for two or more series, or when asked', () => {
+  it('shows an HTML legend for two or more series only', () => {
     const { rerender } = render(<TimeChart series={[fps, rtt]} />);
     expect(screen.getByText('decode fps')).toBeTruthy();
     expect(screen.getByText('rtt')).toBeTruthy();
-    rerender(<TimeChart series={[fps, rtt]} legend={false} />);
-    expect(screen.queryByText('rtt')).toBeNull();
-    rerender(<TimeChart series={[fps]} legend />);
-    expect(screen.getByText('decode fps')).toBeTruthy();
+    rerender(<TimeChart series={[fps]} />);
+    expect(screen.queryByText('decode fps')).toBeNull();
   });
 
-  it('hangs bands and markers on the first series only', () => {
+  it('hangs bands on the first series only', () => {
     render(
       <TimeChart
         series={[fps, rtt]}
         bands={[
-          { fromMs: T0, toMs: T0 + 1000, label: 'tab hidden', kind: 'veil' },
-          { fromMs: T0 + 2000, toMs: T0 + 3000, label: 'dip', kind: 'dip' },
-        ]}
-        markers={[
-          { atMs: T0 + 500, label: 're-home', kind: 'event' },
-          { atMs: T0 + 900, label: 'switched to WiFi', kind: 'note' },
+          { fromMs: T0, toMs: T0 + 1000, label: 'tab hidden' },
+          { fromMs: T0 + 2000, toMs: T0 + 3000, label: 'reconnecting' },
         ]}
       />,
     );
     const [first, second] = seriesOf(lastOption());
     expect(second.markArea).toBeUndefined();
-    expect(second.markLine).toBeUndefined();
     expect(first.markArea!.data.map(([a, b]) => [a.xAxis, a.name, b.xAxis])).toEqual([
       [T0, 'tab hidden', T0 + 1000],
-      [T0 + 2000, 'dip', T0 + 3000],
+      [T0 + 2000, 'reconnecting', T0 + 3000],
     ]);
-    expect(first.markLine!.data.map((m) => [m.xAxis, m.name])).toEqual([
-      [T0 + 500, 're-home'],
-      [T0 + 900, 'switched to WiFi'],
-    ]);
-    // A note is drawn in the accent, a stored event in the quiet text colour.
-    const colours = first.markLine!.data.map((m) => (m.lineStyle as Obj).color);
-    expect(colours[0]).not.toBe(colours[1]);
   });
 
   it('draws thin buckets as an extra hollow series, only when there is one to draw', () => {

@@ -21,12 +21,18 @@ installed by sideloading. There is no Play Store build yet.
 | `scripts/decode-fixtures.sh` | The viewer's recorded H.264, VP8 and VP9 through MediaCodec on a device or emulator |
 | `scripts/emulator-e2e.sh` | A broadcast to a local relay, a relay restart, the native player, End broadcast |
 
+## Still screens
+
+A screen that doesn't change sends no frames. The player reconnects for
+missing keyframes only while frames keep coming (`KEYFRAME_STALL_MIN_DELTAS`
+in `gawk-rust-core`'s `viewer/src/pipeline.rs`), so a still stream stays
+connected.
+
 ## Building
 
 You need a JDK 21, the SDK pieces `scripts/install-sdk.sh` installs (point
 `ANDROID_HOME` at them), the Rust toolchain `rust/rust-toolchain.toml` pins
-with its two Android targets, `cargo-ndk`, CMake (for libopus) and
-`CMAKE_POLICY_VERSION_MINIMUM=3.5` in the environment.
+with its two Android targets, `cargo-ndk` and CMake (for libopus).
 
 ```sh
 ./gradlew assembleDebug                      # both ABIs: arm64-v8a, x86_64
@@ -51,7 +57,9 @@ adb shell am start -n fi.ioio.gawk/.MainActivity \
   --es devRelay https://10.0.2.2:4933 --ez devTestSource true --ez devGoLive true
 ```
 
-`scripts/emulator-e2e.sh` does that and more, and is what CI runs.
+`scripts/emulator-e2e.sh` does that and more, and is what CI runs. Add
+`--ez devAgreed true` to skip the community rules' agreement, which comes
+up before the first watch or broadcast (R100, docs/103 D20).
 
 ## Things that will bite you
 

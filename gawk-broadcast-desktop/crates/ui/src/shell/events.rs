@@ -59,11 +59,18 @@ pub(super) fn handle_message(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, msg: S
             sh.cfg.was_live = true;
             save_config(&mut sh);
             log::info!("live (broadcast id {:?})", sh.broadcast_id);
+            // A quality change made while starting came after this media
+            // took its settings (review of #1177).
+            if sh
+                .prepared_settings
+                .is_some_and(|p| p != MediaSettings::of(&sh.cfg))
+            {
+                restart_when_settled(ui, &sh, shell);
+            }
             let body = live_body(&sh.broadcast_id, ui.get_join_link().as_str());
             drop(sh);
             ui.set_live(true);
             ui.set_busy(true);
-            ui.set_state_label("Live".into());
             notify("Broadcast started", &body, false);
         }
         ShellMsg::StartFailed(f) => {
@@ -93,7 +100,6 @@ pub(super) fn handle_message(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, msg: S
             drop(sh);
             ui.set_busy(false);
             ui.set_live(false);
-            ui.set_state_label("Not broadcasting".into());
             ui.set_error_text(card.into());
             ui.set_can_mint(can_mint(&f));
             notify("Broadcast failed to start", first_line(&text), true);
@@ -315,6 +321,7 @@ pub(super) fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, e
                 token,
                 broadcast_key_hex,
             });
+            note_encoder_tuning(&sh);
         }
         EngineEvent::TelemetryEndpoint { url } => {
             // R37 §4.10: the fleet that gates collection and mints the token
@@ -421,7 +428,6 @@ pub(super) fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, e
             let paused = sh.state == UiState::Paused;
             let roster = roster_view(&s, &sh.broadcast_id, &app_url, &relay, s.creator, paused);
             ui.set_room_active(true);
-            ui.set_room_attached(attached);
             ui.set_room_code(s.code.clone().into());
             ui.set_room_link(link.into());
             ui.set_room_status("".into());
@@ -458,7 +464,6 @@ pub(super) fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, e
         }
         EngineEvent::RoomAttached => {
             log::info!("attached to the room");
-            ui.set_room_attached(true);
             ui.set_room_needs_key(false);
         }
         EngineEvent::RoomDetached { reason, by_creator } => {
@@ -466,7 +471,6 @@ pub(super) fn handle_engine_event(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, e
             let left = sh.room_leaving;
             sh.room_leaving = false;
             log::info!("detached from the room: {reason}");
-            ui.set_room_attached(false);
             if left {
                 sh.room = None;
                 let code = sh.left_room.as_ref().map(|l| l.code.clone());

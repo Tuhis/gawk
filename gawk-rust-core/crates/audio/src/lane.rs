@@ -92,6 +92,14 @@ impl Lane {
         &self.level
     }
 
+    /// The next block does not follow the last one: the capture stopped and
+    /// started again, or its blocks were skipped. Drops the part of a frame
+    /// still waiting, so old sound is never joined to new, and the next
+    /// packet carries the next block's own time.
+    pub fn reset(&mut self) {
+        self.framer.reset();
+    }
+
     /// Feeds one block (or the reason the platform could not read one).
     pub fn feed(&mut self, block: Result<Block<'_>, String>) -> Output {
         let mut out = Output::default();
@@ -210,6 +218,25 @@ mod tests {
             Some("could not read the audio buffers (-12731)")
         );
         assert!(feed(&mut lane, 4096, 50_000, 48_000.0).packets.is_empty());
+    }
+
+    #[test]
+    fn a_reset_keeps_sound_from_before_a_gap_out_of_what_follows() {
+        let mut lane = Lane::new("system").unwrap();
+        // 1024 frames: one packet, and 64 frames left waiting.
+        assert_eq!(feed(&mut lane, 1024, 0, 48_000.0).packets.len(), 1);
+        // Ten seconds without sound, then a new capture. Without the reset
+        // the 64 old frames head the next packet, stamped ten seconds back.
+        lane.reset();
+        let out = feed(&mut lane, 960, 10_000_000, 48_000.0);
+        assert_eq!(out.packets.len(), 1);
+        assert_eq!(out.packets[0].timestamp_us, 10_000_000);
+        assert!(out.advertise.is_none(), "still the one audio stream");
+        assert!(
+            feed(&mut lane, 959, 10_020_000, 48_000.0)
+                .packets
+                .is_empty()
+        );
     }
 
     #[test]

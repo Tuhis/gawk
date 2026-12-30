@@ -18,13 +18,13 @@ func TestStripeMetricsExposeLegsAndSuppression(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	primary, err := r.SubscribeParity(id, fakeConn{}, 2, "aabbccdd00112233")
+	primary, err := r.Subscribe(id, fakeConn{}, hub.SubscribeSpec{ParityRequested: 2, ParityServed: 2, Owner: "aabbccdd00112233"})
 	if err != nil {
-		t.Fatalf("SubscribeParity: %v", err)
+		t.Fatalf("Subscribe: %v", err)
 	}
 	for j := 0; j < 2; j++ {
-		if _, err := r.SubscribeStripeLeg(id, fakeConn{}, hub.StripeLeg{N: 2, Member: j, Owner: "aabbccdd00112233"}, 2); err != nil {
-			t.Fatalf("SubscribeStripeLeg(%d): %v", j, err)
+		if _, err := r.Subscribe(id, fakeConn{}, hub.SubscribeSpec{Stripe: &hub.StripeLeg{N: 2, Member: j, Owner: "aabbccdd00112233"}, ParityRequested: 2, ParityServed: 2}); err != nil {
+			t.Fatalf("Subscribe leg(%d): %v", j, err)
 		}
 	}
 	primary.ApplyStripeState(wire.StripeState{Striped: true, StripeN: 2})
@@ -65,7 +65,7 @@ func TestStripeMetricsZeroWhenUnused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	if _, err := r.Subscribe(id, fakeConn{}); err != nil {
+	if _, err := r.Subscribe(id, fakeConn{}, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	pub.HandleDatagram(deltaDgram(t, 1))

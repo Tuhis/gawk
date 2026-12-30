@@ -47,10 +47,6 @@ impl RotationDebounce {
         }
     }
 
-    pub fn current(&self) -> Rotation {
-        self.current
-    }
-
     /// One frame's wish at `ts_us` (`None`: face up/down or unknown, which
     /// keep the last rotation). Returns the rotation to apply to it.
     pub fn observe(&mut self, wanted: Option<Rotation>, ts_us: u64) -> Rotation {

@@ -35,6 +35,10 @@ export default defineConfig({
     // workers so jsdom's implementation is the one in scope. Harmless on
     // older Node, which accepts the flag.
     execArgv: ['--no-experimental-webstorage'],
+    // The timeout is there to end a hung test, not to measure one. The
+    // heaviest room screen tests take 2.5 s on a busy developer machine, and
+    // passed the default 5 s on a CI runner (2026-12-29) with nothing wrong.
+    testTimeout: 20_000,
     coverage: {
       provider: 'v8',
       include: ['src/**/*.{ts,tsx}'],

@@ -15,7 +15,6 @@ mod relay;
 mod udp_gate;
 
 use gawk_engine::clock::MonotonicClock;
-use gawk_engine::relay::StartPhase;
 use gawk_engine::room::RoomConn as _;
 use gawk_engine::session::{EngineEvent, Session};
 use relay::*;
@@ -101,7 +100,7 @@ async fn rejection_statuses_surface_through_the_patched_transport() {
     let err = Session::start(cfg, Arc::new(MonotonicClock::new()))
         .await
         .unwrap_err();
-    assert_eq!((err.phase, err.status), (StartPhase::Connect, 401), "{err}");
+    assert_eq!(err.status, 401, "{err}");
 
     // A well-formed but unknown ID with a fabricated token → 403 (the token
     // cannot verify).
@@ -109,14 +108,14 @@ async fn rejection_statuses_surface_through_the_patched_transport() {
     let err = Session::start(cfg, Arc::new(MonotonicClock::new()))
         .await
         .unwrap_err();
-    assert_eq!((err.phase, err.status), (StartPhase::Connect, 403), "{err}");
+    assert_eq!(err.status, 403, "{err}");
 
     // An invalid ID → 404.
     let cfg = config(&relay, "IL0", &"00".repeat(16));
     let err = Session::start(cfg, Arc::new(MonotonicClock::new()))
         .await
         .unwrap_err();
-    assert_eq!((err.phase, err.status), (StartPhase::Connect, 404), "{err}");
+    assert_eq!(err.status, 404, "{err}");
 }
 
 // G9: a rolling relay restart. The drain's 4002 is read from the
@@ -693,7 +692,7 @@ async fn a_refused_connect_is_not_retried() {
         .await
         .err()
         .expect("a wrong secret is refused");
-    assert_eq!((err.phase, err.status), (StartPhase::Connect, 401), "{err}");
+    assert_eq!(err.status, 401, "{err}");
     assert_eq!(gate.clients(), 1, "one attempt, one endpoint");
 }
 
@@ -916,7 +915,6 @@ async fn a_session_pinned_to_the_real_relays_certificate_publishes() {
     let refused = Session::start(cfg, Arc::new(MonotonicClock::new()))
         .await
         .expect_err("a wrong pin is refused");
-    assert_eq!(refused.phase, StartPhase::Connect);
     assert_eq!(refused.status, 0);
 }
 

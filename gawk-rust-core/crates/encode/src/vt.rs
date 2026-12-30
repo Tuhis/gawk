@@ -177,7 +177,8 @@ impl Encoder {
         duration_100ns: i64,
     ) -> Result<(), String> {
         let forced = self.force.swap(false, Ordering::AcqRel);
-        let idr = self.cadence.lock().unwrap().next(forced);
+        let now_us = u64::try_from(time_100ns / 10).unwrap_or(0);
+        let idr = self.cadence.lock().unwrap().next(forced, now_us);
         let props = idr.then(force_keyframe_props);
         self.ctx().in_flight.fetch_add(1, Ordering::AcqRel);
         // SAFETY: a live session, a live pixel buffer, a properties

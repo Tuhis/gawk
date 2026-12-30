@@ -266,16 +266,10 @@ impl SwitchPolicy {
         self.unreachable.insert(handle.to_owned());
     }
 
-    /// The chip's "Use … instead": held against the handle until the user
-    /// picks the PoP again or the stream ends.
+    /// The chip's "Use … instead": held against the handle until the stream
+    /// ends.
     pub fn opt_out(&mut self, handle: &str) {
         self.opted_out.insert(handle.to_owned());
-    }
-
-    /// The user picked the PoP again.
-    pub fn opt_in(&mut self, handle: &str) {
-        self.opted_out.remove(handle);
-        self.unreachable.remove(handle);
     }
 }
 
@@ -351,11 +345,6 @@ impl PromptRetry {
             left_after_failure: false,
             done: false,
         }
-    }
-
-    /// Dials made so far.
-    pub fn attempts(&self) -> u8 {
-        self.attempts
     }
 
     /// A fresh offer to act on.
@@ -674,17 +663,11 @@ mod tests {
         let mut p = SwitchPolicy::default();
         assert_eq!(p.decide(&offer, false), Verdict::Probe);
         assert_eq!(p.decide(&offer, true), Verdict::NextBroadcast);
-        p.mark_unreachable(&offer.handle);
-        assert_eq!(p.decide(&offer, false), Verdict::Ignore);
-        p.opt_in(&offer.handle);
         p.opt_out(&offer.handle);
         assert_eq!(p.decide(&offer, false), Verdict::Ignore);
         assert_eq!(p.decide(&offer, true), Verdict::Ignore);
-        p.opt_in(&offer.handle);
-        assert_eq!(p.decide(&offer, false), Verdict::Probe);
         // OD18: the opt-out lasts its stream; unreachable lasts the app
         // session.
-        p.opt_out(&offer.handle);
         p.end_stream();
         assert_eq!(p.decide(&offer, false), Verdict::Probe);
         p.mark_unreachable(&offer.handle);
@@ -894,7 +877,6 @@ mod tests {
         assert_eq!(r.failed(), DialStep::Wait, "inactive: no dial");
         // The user answers: the app is active again, and it retries at once.
         assert_eq!(r.set_foreground(true), DialStep::Dial);
-        assert_eq!(r.attempts(), 2);
         assert_eq!(r.failed(), DialStep::GiveUp, "once, not a loop");
         assert_eq!(r.set_foreground(false), DialStep::Wait);
         assert_eq!(r.set_foreground(true), DialStep::Wait);
@@ -917,7 +899,6 @@ mod tests {
         let mut r = PromptRetry::new(false);
         assert_eq!(r.start(), DialStep::Wait);
         assert_eq!(r.retry_due(), DialStep::Wait);
-        assert_eq!(r.attempts(), 0);
         assert_eq!(r.set_foreground(true), DialStep::Dial, "owed on return");
         assert_eq!(r.failed(), DialStep::RetryAfter(PROMPT_RETRY_DELAY));
         assert_eq!(r.set_foreground(false), DialStep::Wait);
@@ -927,6 +908,5 @@ mod tests {
             "backgrounded: the timer is not a dial"
         );
         assert_eq!(r.set_foreground(true), DialStep::Dial);
-        assert_eq!(r.attempts(), 2);
     }
 }

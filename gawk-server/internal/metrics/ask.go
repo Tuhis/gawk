@@ -11,7 +11,6 @@ import (
 // with cameras can ask, so a relay without cameras exports exactly the
 // series it did before. Counts only: no name, address or pass.
 type AskCollector struct {
-	src        RoomStatsSource
 	rooms      *prometheus.Desc
 	waiting    *prometheus.Desc
 	companions *prometheus.Desc
@@ -19,10 +18,9 @@ type AskCollector struct {
 	removals   *prometheus.Desc
 }
 
-// NewAskCollector builds the collector over the rooms stats source.
-func NewAskCollector(src RoomStatsSource) *AskCollector {
+// NewAskCollector builds the collector.
+func NewAskCollector() *AskCollector {
 	return &AskCollector{
-		src: src,
 		rooms: prometheus.NewDesc("gawk_rooms_asking",
 			"Rooms this pod homes that ask before people join (R97).", nil, nil),
 		waiting: prometheus.NewDesc("gawk_room_knocks_waiting",
@@ -36,21 +34,13 @@ func NewAskCollector(src RoomStatsSource) *AskCollector {
 	}
 }
 
-// Describe implements prometheus.Collector.
+// Describe sends the family's descriptors.
 func (c *AskCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.rooms
 	ch <- c.waiting
 	ch <- c.companions
 	ch <- c.knocks
 	ch <- c.removals
-}
-
-// Collect implements prometheus.Collector.
-func (c *AskCollector) Collect(ch chan<- prometheus.Metric) {
-	if c.src == nil {
-		return
-	}
-	c.collect(ch, c.src.TotalStats())
 }
 
 func (c *AskCollector) collect(ch chan<- prometheus.Metric, t roomsrv.Totals) {

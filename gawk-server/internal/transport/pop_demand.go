@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"net/url"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
@@ -37,79 +36,14 @@ const (
 // popUplinkFullReason is the close reason that goes with 4012.
 const popUplinkFullReason = "outside viewing is full right now"
 
-// ErrPopNotHolder: a want for a PoP whose link this pod does not hold.
-var ErrPopNotHolder = errors.New("transport: this pod does not hold the PoP's link")
-
-// PopDemandHome is the home's PoP uplink subsystem as transport calls it
-// (popsrv's Uplink, installed by serve's wirePopUplink). An interface so
-// transport never imports popsrv.
-type PopDemandHome interface {
-	// LinkHolder is where pop's link is held: the pod address and the
-	// link's generation (status.lease), ok false when it is not linked.
-	LinkHolder(pop string) (addr string, gen int64, ok bool)
-	// HoldsLink reports this pod's own link for pop and its generation.
-	HoldsLink(pop string) (gen int64, ok bool)
-	// Want forwards want{id} on pop's link, which this pod holds (else
-	// ErrPopNotHolder), one want per broadcast however many pods ask, and
-	// waits for the PoP's answer up to the demand timeout or ctx: the
-	// refusal reason (poplink.Refuse*), or "" when the PoP admitted it or
-	// did not answer.
-	Want(ctx context.Context, pop, id string) (refusal string, err error)
-	// ReservedFor names the PoP id is reserved for: the single-pod
-	// /pop/publish ownership check (cluster mode reads the Lease).
-	ReservedFor(id string) (pop string, ok bool)
-}
-
-// demandDeferrer is the R74 lr=1 hold (docs/76 item 21, W3-offers): how
-// long to hold a demand from a session at remote that said it follows an
-// offer, so a guest who switches to the PoP costs the venue nothing.
-type demandDeferrer interface {
-	Defer(remote netip.Addr, lr bool) time.Duration
-}
-
-type popDemandBox struct{ h PopDemandHome }
-type demandDeferrerBox struct{ d demandDeferrer }
-
 // popUplinkState is the Server's uplink state (one field on Server).
 type popUplinkState struct {
-	demand   atomic.Pointer[popDemandBox]
-	deferrer atomic.Pointer[demandDeferrerBox]
-
 	mu sync.Mutex
 	// loops: one demand loop per broadcast on this pod.
 	loops map[string]*demandLoop
 	// legs: the live /pop/publish leg per broadcast on this pod (its
 	// linger watcher's token).
 	legs map[string]*popLegClaim
-}
-
-// SetPopDemand installs the home's uplink subsystem (nil removes it). In
-// cluster mode the edge manager's onReserved (onReservedMiss, wired by
-// SetCluster) asks it; a single-pod home waits its viewers in a
-// publisher-less hub instead (popWaitSinglePod). Safe while serving: it
-// only stores the pointer those read.
-func (s *Server) SetPopDemand(h PopDemandHome) {
-	if h == nil {
-		s.uplink.demand.Store(nil)
-	} else {
-		s.uplink.demand.Store(&popDemandBox{h: h})
-	}
-}
-
-// SetDemandDeferrer installs the lr=1 hold (W3-offers); nil removes it.
-func (s *Server) SetDemandDeferrer(d demandDeferrer) {
-	if d == nil {
-		s.uplink.deferrer.Store(nil)
-		return
-	}
-	s.uplink.deferrer.Store(&demandDeferrerBox{d: d})
-}
-
-func (s *Server) popDemand() PopDemandHome {
-	if b := s.uplink.demand.Load(); b != nil {
-		return b.h
-	}
-	return nil
 }
 
 func (s *Server) popUplinkLinger() time.Duration {
@@ -155,7 +89,7 @@ func demandRequestFrom(ctx context.Context) (demandRequest, bool) {
 // the hub (deferredDemand) — and returns at once: the viewer upgrades and
 // waits whatever the PoP answers.
 func (s *Server) onReservedMiss(ctx context.Context, id string, o cluster.Origin) error {
-	if s.popDemand() == nil {
+	if s.popHomeOrNil() == nil {
 		return nil
 	}
 	s.startDemand(ctx, id, o.Pop)
@@ -166,12 +100,12 @@ func (s *Server) onReservedMiss(ctx context.Context, id string, o cluster.Origin
 // edge pulls, no Lease): it makes the broadcast's hub in the state a
 // waiting edge hub is in — known, nothing primed, no publisher — so
 // the viewer upgrades and waits, and starts the demand. The PoP's leg then
-// claims that very hub (ResumePublish). False leaves the miss a 404.
+// claims that very hub (ResumePopLeg). False leaves the miss a 404.
 func (s *Server) popWaitSinglePod(ctx context.Context, id string) bool {
 	if s.clusterCoord() != nil {
 		return false
 	}
-	h := s.popDemand()
+	h := s.popHomeOrNil()
 	if h == nil {
 		return false
 	}
@@ -182,7 +116,7 @@ func (s *Server) popWaitSinglePod(ctx context.Context, id string) bool {
 	// Made as an edge hub, as cluster mode's waiting hub is: home never had
 	// this broadcast, so making and removing the hub must not look like one
 	// starting and ending (no broadcast.started/ended, no publisher-away
-	// hook, no usage sample). The leg's ResumePublish makes it an origin.
+	// hook, no usage sample). The leg's ResumePopLeg makes it an origin.
 	switch _, pub, err := s.registry.EdgePublish(id); {
 	case err == nil:
 		pub.Close()
@@ -199,7 +133,7 @@ func (s *Server) popWaitSinglePod(ctx context.Context, id string) bool {
 // on it too, so no subscribe miss will fire a want again: while anyone is
 // downstream, the demand loop asks the PoP again until a leg is back.
 func (s *Server) popLegEnded(id, pop string) {
-	if s.popDemand() == nil || s.registry.DownstreamSessions(id) == 0 {
+	if s.popHomeOrNil() == nil || s.registry.DownstreamSessions(id) == 0 {
 		return
 	}
 	s.startDemand(context.Background(), id, pop)
@@ -246,24 +180,22 @@ func (s *Server) startDemand(ctx context.Context, id, pop string) {
 
 func (s *Server) startDemandNow(ctx context.Context, id, pop string) {
 	req, hasReq := demandRequestFrom(ctx)
-	var hold time.Duration
-	if b := s.uplink.deferrer.Load(); b != nil && hasReq {
-		hold = b.d.Defer(req.remote, req.lr)
+	askAt := time.Now()
+	if h := s.popHomeOrNil(); h != nil && hasReq {
+		askAt = askAt.Add(h.Defer(req.remote, req.lr))
 	}
 	s.uplink.mu.Lock()
+	defer s.uplink.mu.Unlock()
 	if s.uplink.loops == nil {
 		s.uplink.loops = map[string]*demandLoop{}
 	}
-	l := s.uplink.loops[id]
-	if l == nil {
-		l = &demandLoop{s: s, id: id, pop: pop, nudge: make(chan struct{}, 1), hold: hold}
-		s.uplink.loops[id] = l
-		s.uplink.mu.Unlock()
-		go l.run()
+	if l := s.uplink.loops[id]; l != nil {
+		l.join(askAt)
 		return
 	}
-	s.uplink.mu.Unlock()
-	l.shorten(hold)
+	l := &demandLoop{s: s, id: id, pop: pop, nudge: make(chan struct{}, 1), askAt: askAt}
+	s.uplink.loops[id] = l
+	go l.run()
 }
 
 // demandLoop is one broadcast's want on this pod: it asks, then asks again
@@ -277,66 +209,109 @@ type demandLoop struct {
 	pop   string
 	nudge chan struct{}
 
-	mu   sync.Mutex
-	hold time.Duration
+	// Under s.uplink.mu, so that a demand joining the loop and the loop's
+	// decision to end see each other.
+
+	// askAt is when the first want may go (the lr=1 hold).
+	askAt time.Time
+	// joined is the earliest askAt of the demands that arrived since the
+	// loop last looked whether anyone waits; zero when none did.
+	joined time.Time
 }
 
-// shorten lowers the loop's initial hold: a later viewer without lr=1 (or
-// outside every PoP's address) must not wait on an earlier guest's hold.
-func (l *demandLoop) shorten(hold time.Duration) {
-	l.mu.Lock()
-	if hold < l.hold {
-		l.hold = hold
+// join adds a demand to a running loop, under s.uplink.mu. It can only
+// shorten the hold: a later viewer without lr=1 (or outside every PoP's
+// address) must not wait on an earlier guest's.
+func (l *demandLoop) join(askAt time.Time) {
+	if l.joined.IsZero() || askAt.Before(l.joined) {
+		l.joined = askAt
+	}
+	if askAt.Before(l.askAt) {
+		l.askAt = askAt
 		select {
 		case l.nudge <- struct{}{}:
 		default:
 		}
 	}
-	l.mu.Unlock()
+}
+
+// look forgets the demands that joined so far: whoever still waits is on the
+// hub, where the check that follows sees them.
+func (l *demandLoop) look() {
+	l.s.uplink.mu.Lock()
+	l.joined = time.Time{}
+	l.s.uplink.mu.Unlock()
+}
+
+// end takes the loop out of the map, unless a demand joined since the last
+// look: that one found a loop which was already leaving, so the loop goes
+// round again for it, under its own hold.
+func (l *demandLoop) end(force bool) bool {
+	mu := &l.s.uplink.mu
+	mu.Lock()
+	defer mu.Unlock()
+	if !force && !l.joined.IsZero() {
+		l.askAt, l.joined = l.joined, time.Time{}
+		return false
+	}
+	delete(l.s.uplink.loops, l.id)
+	return true
 }
 
 func (l *demandLoop) run() {
-	s := l.s
-	defer func() {
-		s.uplink.mu.Lock()
-		if s.uplink.loops[l.id] == l {
-			delete(s.uplink.loops, l.id)
-		}
-		s.uplink.mu.Unlock()
-	}()
 	// Cluster mode: the loop ends with the edge manager (server shutdown).
 	// Single-pod it ends when nobody waits.
 	ctx := context.Background()
-	if em := s.edgeManager(); em != nil {
+	if em := l.s.edgeManager(); em != nil {
 		ctx = em.baseCtx
 	}
-	start := time.Now()
+	for first := true; ; first = false {
+		if l.hold(ctx) {
+			l.ask(ctx, first)
+		}
+		if l.end(ctx.Err() != nil) {
+			return
+		}
+	}
+}
+
+// hold waits until the first want may go. False: ctx ended.
+func (l *demandLoop) hold(ctx context.Context) bool {
 	for {
-		l.mu.Lock()
-		wait := l.hold - time.Since(start)
-		l.mu.Unlock()
+		l.s.uplink.mu.Lock()
+		wait := time.Until(l.askAt)
+		l.s.uplink.mu.Unlock()
 		if wait <= 0 {
-			break
+			return true
 		}
 		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return
+			return false
 		case <-l.nudge:
 		case <-t.C:
 		}
 		t.Stop()
 	}
+}
 
+// ask sends wants until nobody waits on one, the PoP refuses for its budget,
+// or ctx ends.
+func (l *demandLoop) ask(ctx context.Context, first bool) {
+	s := l.s
 	timeout := s.popDemandTimeout()
-	for first := true; ; first = false {
+	for ; ; first = false {
+		l.look()
 		if ctx.Err() != nil || !l.stillWaiting(first) {
 			return
 		}
 		began := time.Now()
 		refusal := s.sendWant(ctx, l.pop, l.id, timeout)
 		if refusal == poplink.RefuseBudget {
+			// This ends everyone who waits now; a demand after it is on a
+			// new hub.
+			l.look()
 			s.popUplinkFull(l.id)
 			return
 		}
@@ -375,7 +350,7 @@ func (l *demandLoop) stillWaiting(first bool) bool {
 		}
 	} else {
 		// Single-pod: the waiting hub is there and no leg publishes yet.
-		h := l.s.popDemand()
+		h := l.s.popHomeOrNil()
 		if h == nil {
 			return false
 		}
@@ -407,7 +382,7 @@ func (s *Server) popUplinkFull(id string) {
 // sendWant sends one want for id to pop's link-home pod and returns the
 // PoP's refusal ("" for none). This pod's own link is asked directly.
 func (s *Server) sendWant(ctx context.Context, pop, id string, timeout time.Duration) string {
-	h := s.popDemand()
+	h := s.popHomeOrNil()
 	if h == nil {
 		return ""
 	}

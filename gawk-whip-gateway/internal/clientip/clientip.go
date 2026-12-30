@@ -69,9 +69,6 @@ func New(cidrs []string) (*Resolver, error) {
 	return r, nil
 }
 
-// Trusting reports whether any proxy is trusted.
-func (r *Resolver) Trusting() bool { return len(r.trusted) > 0 }
-
 func (r *Resolver) isTrusted(a netip.Addr) bool {
 	for _, p := range r.trusted {
 		if p.Contains(a) {

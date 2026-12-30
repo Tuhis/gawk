@@ -787,7 +787,8 @@ export type WebhookSource = 'config' | 'ui';
  * produces. R40 (docs/71 D16) adds three moderation types and the opt-in
  * `content_flag.observed`, which a webhook receives only when its filter
  * names it — calibration data must never page an existing pager. R74 adds the
- * five `pop.*` moderation types, an operator's changes to a PoP relay.
+ * five `pop.*` moderation types, an operator's changes to a PoP relay, and
+ * R100 the three `report.*` ones, viewers' reports (docs/103 D13).
  */
 export type WebhookEventName =
   | 'broadcast.killed'
@@ -798,6 +799,9 @@ export type WebhookEventName =
   | 'content_flag.reminded'
   | 'content_flag.resolved'
   | 'content_flag.observed'
+  | 'report.received'
+  | 'report.reminded'
+  | 'report.resolved'
   | 'room.created'
   | 'room.ended'
   | 'room.secret_rotated'
@@ -862,6 +866,10 @@ export type ApiErrorCode =
   | 'pop_exists'
   | 'pop_revoked'
   | 'wall_code_taken'
+  | 'report_state'
+  | 'report_not_removable'
+  | 'report_target_gone'
+  | 'report_no_address'
   | 'unavailable'
   | 'internal';
 
@@ -891,4 +899,107 @@ export interface CreateWebhookRequest {
   enabled: boolean;
   /** `null` keeps the default filter; an update replaces the filter. */
   events?: WebhookEventName[] | null;
+}
+
+// ---------------------------------------------------------------- R100 reports
+
+/** What a viewer reported (docs/103 §5.3). */
+export type ReportCategory = 'sexual' | 'violence' | 'harassment' | 'spam' | 'illegal' | 'other';
+
+export type ReportState = 'open' | 'acknowledged' | 'resolved';
+
+export type ReportResolution = 'dismissed' | 'killed' | 'banned' | 'removed' | 'removed_banned';
+
+export type ReportDismissReason = 'not_a_violation' | 'duplicate' | 'other';
+
+/** A stream; a person in a room; a native Mumble user in a room's voice. */
+export type ReportTargetKind = 'stream' | 'person' | 'voiceUser';
+
+/** One of the target's broadcasts as the fleet sees it now. */
+export interface ReportBroadcast {
+  id: string;
+  key?: string;
+  live: boolean;
+  kind?: 'camera';
+  watch?: string;
+}
+
+/**
+ * One report. The reporter's nickname and keyed hash are shown here and
+ * nowhere else: no event or webhook carries them (docs/103 OD16).
+ */
+export interface ReportEntry {
+  id: number;
+  category: ReportCategory;
+  note?: string;
+  targetKind: ReportTargetKind;
+  targetNickname?: string;
+  broadcastIds: string[];
+  voiceLive: boolean;
+  reporterNickname?: string;
+  reporterHash?: string;
+  pod: string;
+  receivedAt: string;
+}
+
+/** One report incident (docs/103 D11, D12). */
+export interface ReportIncident {
+  id: number;
+  state: ReportState;
+  resolution?: ReportResolution;
+  resolutionReason?: ReportDismissReason;
+  targetKind: ReportTargetKind;
+  broadcastIds: string[];
+  roomCode?: string;
+  roomEpoch?: number;
+  participantId?: number;
+  voiceName?: string;
+  targetNickname?: string;
+  categories: ReportCategory[];
+  note?: string;
+  count: number;
+  reporters: number;
+  firstReportAt: string;
+  lastReportAt: string;
+  acknowledgedAt?: string;
+  acknowledgedBy?: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  reminders: number;
+  /** False is "no longer live": re-paging has stopped. */
+  live: boolean;
+  /** Remove and Remove and ban apply: a person in a room. */
+  removable: boolean;
+  broadcasts: ReportBroadcast[];
+  links?: { watch?: string; room?: string };
+  room?: { live: boolean; displayCode?: string; present: boolean };
+  /** Present on the single-incident routes. */
+  reports?: ReportEntry[];
+}
+
+/** The reports plane's health, for the portal's banners. */
+export interface ReportsStatus {
+  /** False when no enabled webhook would deliver `report.received`. */
+  route: boolean;
+  incidents: number;
+  /** False when the deployment has no `-report-hash-key`: reports are refused. */
+  hashKey: boolean;
+  refused: number;
+}
+
+export interface ReportsPage {
+  reports: ReportIncident[];
+  status: ReportsStatus;
+}
+
+export interface RemoveAndBanRequest {
+  reason: string;
+  /** RFC3339, or null for a permanent ban. */
+  expiresAt: string | null;
+  prefixLength?: number;
+}
+
+export interface RemoveReportResult {
+  report: ReportIncident;
+  ban?: Ban;
 }

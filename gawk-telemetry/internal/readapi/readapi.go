@@ -1121,7 +1121,7 @@ func (o *relayObservation) subscriberPath() relayscrape.Subscriber {
 // carries no sessionId of its own (it is never sent the telemetry hello), and
 // the scraper writes no subscriber record for one since #657; the predicate
 // still judges every record by relayscrape.IsAudience, so a line stored before
-// #657, or one the startup repair (internal/repair) marked as a leg, can never
+// #657, or one the 2026-11 history repair marked as a leg, can never
 // put a leg's drops, pod and role on the permanent row or in a verdict.
 func (o *relayObservation) viewerOf(sessionID string) bool {
 	return o.SessionID == sessionID && o.Subscriber != nil &&

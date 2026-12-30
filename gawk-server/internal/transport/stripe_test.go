@@ -103,11 +103,14 @@ func TestStripeOwnerOnStatusz(t *testing.T) {
 		"?owner=" + ownerA, "?stripe=2&leg=0&owner=" + ownerA, "?stripe=2&leg=1&owner=" + ownerA,
 		"?owner=" + ownerB,
 		"", // unowned
+		// The web viewer sends its owner whatever the mode, and plain reliable
+		// delivery cannot stripe (docs/91 OD4): the relay takes none from it.
+		"?delivery=reliable&owner=" + ownerB,
 	} {
 		sess := dial(t, ctx, base+q, clientTLS)
 		defer sess.CloseWithError(0, "")
 	}
-	waitFor(t, 5*time.Second, func() bool { return r.Stats().Totals.Subscribers == 5 }, "all five sessions registered")
+	waitFor(t, 5*time.Second, func() bool { return r.Stats().Totals.Subscribers == 6 }, "all six sessions registered")
 
 	_, body := h3Get(t, ctx, clientTLS, fmt.Sprintf("https://127.0.0.1:%d/statusz", port))
 	for _, tok := range []string{ownerA, ownerB} {
@@ -136,8 +139,8 @@ func TestStripeOwnerOnStatusz(t *testing.T) {
 	for owner, g := range groups {
 		switch {
 		case owner == "":
-			if g != (group{primaries: 1}) {
-				t.Errorf("unowned rows = %+v, want one primary", g)
+			if g != (group{primaries: 2}) {
+				t.Errorf("unowned rows = %+v, want the unowned and the reliable primary", g)
 			}
 		case g == (group{primaries: 1, legs: 2}):
 			striped++

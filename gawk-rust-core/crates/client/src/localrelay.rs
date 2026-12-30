@@ -42,7 +42,6 @@ pub struct LocalRelayInfo {
     /// On a publish session: this broadcast is on the party wall.
     pub on_wall: bool,
     pub name: Option<String>,
-    pub home_origin: String,
     /// The party wall's room code; empty without one.
     pub wall_code: String,
 }
@@ -112,7 +111,6 @@ impl From<&lr::LocalRelay> for LocalRelayInfo {
             linked: l.linked,
             on_wall: l.on_wall,
             name: l.name.clone(),
-            home_origin: l.home_origin.clone(),
             wall_code: l.wall_code.clone(),
         }
     }
@@ -139,24 +137,28 @@ pub fn probe_home(relay_url: String, insecure: bool, cert_hashes: Vec<String>) -
         };
     };
     let origin = gawk_engine::defaults::origin().to_owned();
-    match rt.block_on(probe::probe_home(
+    match rt.block_on(probe::probe_home_terms(
         &relay_url, &origin, insecure, &pins, true,
     )) {
-        ProbeResult::Ok {
-            rtt_ms,
-            name,
-            screens,
-            offer,
-            ..
-        } => HomeProbe {
+        (
+            ProbeResult::Ok {
+                rtt_ms,
+                name,
+                screens,
+                offer,
+                ..
+            },
+            terms_url,
+        ) => HomeProbe {
             probe: ServerProbe::Reachable {
                 rtt_ms,
                 name,
                 screens,
+                terms_url,
             },
             offer: offer.as_ref().map(Into::into),
         },
-        ProbeResult::Failed => HomeProbe {
+        (ProbeResult::Failed, _) => HomeProbe {
             probe: ServerProbe::Unreachable,
             offer: None,
         },
@@ -216,13 +218,6 @@ pub fn local_relay_wall(
 #[uniffi::export]
 pub fn pop_uplink_full_message() -> String {
     gawk_engine::resume::POP_UPLINK_FULL_MESSAGE.to_owned()
-}
-
-/// A URL with `wall=hidden` added: the next publish of a broadcaster who
-/// hid from this PoP's wall (item 34), so it never flashes onto it.
-#[uniffi::export]
-pub fn with_wall_hidden(url: String) -> String {
-    lr::with_wall_hidden(&url)
 }
 
 /// The next step of a switch dial under Apple's local-network privacy.

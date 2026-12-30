@@ -73,7 +73,7 @@ Additive, in `internal/poplink` (not a wire type; no mirrors):
   telemetry; absent otherwise (the PoP then sends no hello, as today).
 - PoP → home `telemetryMint {id, role, n}`: up to `n` (≤ 8) tokens.
 - Home → PoP `telemetryTokens {id, role, broadcastKey, tokens[]}`, or
-  `telemetryRefused {id, role, reason}` (`scope`, `rate`, `off`, `error`).
+  `telemetryRefused {id, role, reason}` (`scope`, `rate`, `error`).
 
 ### D3 — The issuer key rides the nonce
 

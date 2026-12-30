@@ -75,11 +75,8 @@ func testCSR(t *testing.T, names ...string) string {
 func namedFleet(t *testing.T) (*popsrvtest.HomeFleet, *popsrvtest.PoP, chan poplink.Certificate) {
 	t.Helper()
 	f, pop := popsrvtest.StartHomeAndPop(t, 1)
-	for _, pod := range f.Pods {
-		t.Cleanup(pod.Manager.EnableNamed())
-	}
 	certs := make(chan poplink.Certificate, 8)
-	pop.Client.OnRecord(poplink.TCertificate, func(rec any) { certs <- *rec.(*poplink.Certificate) })
+	pop.Client.OnRecord(poplink.TCertificate, func(rec poplink.Record) { certs <- *rec.(*poplink.Certificate) })
 	pairLinked(t, f, pop)
 	enableNamed(t, f)
 	adminTLS(t, f, popName, map[string]any{"host": namedHost}, func(x *pops.TLS) bool { return x.Host == namedHost })

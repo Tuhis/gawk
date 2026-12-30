@@ -13,7 +13,6 @@ export interface StackSeries {
   data: Array<[number, number | null]>;
   color?: string;
   area?: boolean;
-  dashed?: boolean;
   step?: boolean;
 }
 
@@ -155,7 +154,7 @@ export function buildStackOption(
         // silently invent data.
         connectNulls: false,
         step: s.step ? 'end' : undefined,
-        lineStyle: { width: o.quiet ? 1 : 1.4, color, type: s.dashed ? 'dashed' : 'solid' },
+        lineStyle: { width: o.quiet ? 1 : 1.4, color, type: 'solid' },
         itemStyle: { color },
         areaStyle: s.area ? { color: p.accentBg, opacity: 1 } : undefined,
         data: s.data,

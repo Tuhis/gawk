@@ -229,14 +229,6 @@ func (s Subscriber) PathLossRatio(prev Subscriber) (float64, bool) {
 // broadcast so far: datagrams and keyframes.
 func (b Broadcast) IngressBytes() uint64 { return b.IngressDatagramBytes + b.KeyframeBytesIn }
 
-// StreamBitrateBps is the broadcast's ingested bitrate between two
-// observations of the SAME pod. ok is false across a counter that went
-// backwards (a re-created hub) or an empty interval.
-func StreamBitrateBps(prev, cur Broadcast, prevAtMs, curAtMs int64) (float64, bool) {
-	bps, _, ok := StreamRates(prev, cur, prevAtMs, curAtMs)
-	return bps, ok
-}
-
 // StreamRates is the ingested bitrate and the relayed frame rate over ONE
 // window, so a per-frame allowance taken off the bitrate is taken at the
 // rate those bytes came in (docs/91 SG3, review round 2).
@@ -275,10 +267,9 @@ type Observation struct {
 	SessionID string `json:"sessionId,omitempty"`
 	// PopName is the display name of the PoP an observation is from (docs/78
 	// D7); empty for the home fleet's own.
-	PopName    string          `json:"popName,omitempty"`
-	Broadcast  *Broadcast      `json:"broadcast,omitempty"`
-	Subscriber *Subscriber     `json:"subscriber,omitempty"`
-	Extra      json.RawMessage `json:"-"`
+	PopName    string      `json:"popName,omitempty"`
+	Broadcast  *Broadcast  `json:"broadcast,omitempty"`
+	Subscriber *Subscriber `json:"subscriber,omitempty"`
 }
 
 // PopPodPrefix marks an observation a PoP made, forwarded by the link-home
@@ -332,7 +323,6 @@ func IsEdgeRole(role string) bool { return role == "edge" || role == "pop-edge" 
 // came back short — must never end anything, or a five-second blip would sweep
 // the dashboard into the ended group and take every live problem with it.
 type Round struct {
-	AtMs         int64
 	Observations []Observation
 	// Complete is true only when PodsAnswered == Pods and Pods > 0.
 	Complete     bool
@@ -366,9 +356,6 @@ type Options struct {
 type Scraper struct {
 	opts Options
 	log  *slog.Logger
-
-	mu   sync.Mutex
-	last map[string]time.Time // sessionId → last time the relay saw it
 }
 
 // New builds a scraper.
@@ -394,7 +381,7 @@ func New(opts Options) (*Scraper, error) {
 		// never delay the next round.
 		opts.Client = &http.Client{Timeout: opts.Interval}
 	}
-	return &Scraper{opts: opts, log: opts.Log, last: map[string]time.Time{}}, nil
+	return &Scraper{opts: opts, log: opts.Log}, nil
 }
 
 // Run polls until the context ends.
@@ -469,9 +456,7 @@ func (s *Scraper) ScrapeOnce(ctx context.Context) {
 	}
 	wg.Wait()
 
-	s.noteSeen(all, now)
 	s.opts.Sink.ObserveRelay(Round{
-		AtMs:         now.UnixMilli(),
 		Observations: all,
 		Complete:     answered == len(addrs),
 		Pods:         len(addrs),
@@ -574,25 +559,7 @@ func (s *Scraper) scrapePops(ctx context.Context, addr string) map[string]popObs
 	return doc.Pops
 }
 
-func (s *Scraper) noteSeen(obs []Observation, now time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, o := range obs {
-		if o.SessionID != "" {
-			s.last[o.SessionID] = now
-		}
-	}
-	// Bound the map: a session unseen for an hour is one whose rollup was
-	// written long ago.
-	cutoff := now.Add(-time.Hour)
-	for id, t := range s.last {
-		if t.Before(cutoff) {
-			delete(s.last, id)
-		}
-	}
-}
-
-// Coverage classifies how much of a session the relay side actually saw
+// CoverageFor classifies how much of a session the relay side actually saw
 // (docs/33 D5). This is the field that stops a verdict silently resting on a
 // relay view that does not exist.
 //
@@ -600,18 +567,6 @@ func (s *Scraper) noteSeen(obs []Observation, now time.Time) {
 //     one scrape interval, or telemetry started mid-session.
 //   - "partial": observed, but for materially less than the session's duration.
 //   - "full": observed across essentially the whole session.
-func (s *Scraper) Coverage(sessionID string, sessionStart, sessionEnd time.Time) string {
-	s.mu.Lock()
-	_, seen := s.last[sessionID]
-	s.mu.Unlock()
-	if !seen {
-		return "none"
-	}
-	return CoverageFor(seen, sessionStart, sessionEnd, s.opts.Interval)
-}
-
-// CoverageFor is the pure classifier, so the rule is testable without a live
-// scraper and reusable by the join.
 func CoverageFor(seen bool, start, end time.Time, interval time.Duration) string {
 	if !seen {
 		return "none"

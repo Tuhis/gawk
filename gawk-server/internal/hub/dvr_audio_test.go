@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -20,19 +21,18 @@ func TestDVRAudioRingReplaysInOrder(t *testing.T) {
 	for i := range 5 {
 		r.Append([]byte(fmt.Sprintf("a%02d", i)), t0.Add(time.Duration(i)*20*time.Millisecond))
 	}
-	c := r.Oldest()
+	c := r.Read(DVRAudioCursor{}).oldest
 	for i := range 5 {
-		pkt, at, ok := r.At(c)
-		if !ok {
+		v := r.Read(c)
+		if v.state != dvrRecordReady {
 			t.Fatalf("packet %d missing", i)
 		}
-		if want := fmt.Sprintf("a%02d", i); !bytes.Equal(pkt, []byte(want)) {
-			t.Fatalf("packet %d = %q, want %q", i, pkt, want)
+		if want := fmt.Sprintf("a%02d", i); !bytes.Equal(v.data, []byte(want)) {
+			t.Fatalf("packet %d = %q, want %q", i, v.data, want)
 		}
-		_ = at
 		c = c.Next()
 	}
-	if _, _, ok := r.At(c); ok {
+	if v := r.Read(c); v.state != dvrPending {
 		t.Error("ring yielded a 6th packet")
 	}
 }
@@ -45,15 +45,15 @@ func TestDVRAudioRingOwnsItsBytesAndEvicts(t *testing.T) {
 	for i := range pkt {
 		pkt[i] = 'X'
 	}
-	got, _, ok := r.At(r.Oldest())
-	if !ok || !bytes.Equal(got, []byte("LIVE")) {
+	got := r.Read(r.Read(DVRAudioCursor{}).oldest).data
+	if !bytes.Equal(got, []byte("LIVE")) {
 		t.Errorf("packet = %q, want LIVE — the ring aliased the caller's buffer", got)
 	}
 	// Past the window the old packets go.
 	for i := range 20 {
 		r.Append([]byte("x"), t0.Add(time.Duration(i+1)*50*time.Millisecond))
 	}
-	if _, _, ok := r.At(DVRAudioCursor{}); ok {
+	if v := r.Read(DVRAudioCursor{}); v.state != dvrEvicted {
 		t.Error("a cursor into evicted audio still resolved")
 	}
 }
@@ -71,11 +71,11 @@ func TestDVRAudioCursorIsHeldToTheVideoCursor(t *testing.T) {
 	}
 	// The video cursor is a second behind the newest audio.
 	videoAt := t0
-	c := r.Oldest()
+	c := r.Read(DVRAudioCursor{}).oldest
 	sent := 0
 	for {
-		_, at, ok := r.At(c)
-		if !ok || !r.DueFor(at, videoAt, AudioSkewBudget) {
+		v := r.Read(c)
+		if v.state != dvrRecordReady || !r.DueFor(v.at, videoAt, AudioSkewBudget) {
 			break
 		}
 		sent++
@@ -105,8 +105,8 @@ func TestDVRAudioSurvivesAStall(t *testing.T) {
 	f := &fakeSender{}
 	block := make(chan struct{})
 	f.setCarBlock(block)
-	if _, err := r.SubscribeDVR(id, f, 3000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := r.subscribeDVR(id, f, 3000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 
 	const packets = 30
@@ -128,4 +128,95 @@ func TestDVRAudioSurvivesAStall(t *testing.T) {
 		}
 		return n == packets
 	}, "every audio packet to survive the stall")
+}
+
+func audioRecordCount(t *testing.T, f *fakeSender) int {
+	t.Helper()
+	n := 0
+	for _, rec := range f.carrierRecords(t) {
+		if len(rec) >= 2 && rec[1] == wire.TypeAudioFrame {
+			n++
+		}
+	}
+	return n
+}
+
+// The audio cursor is held to where the video cursor IS, not to the start of
+// the GOP it is in: measured from there, everything more than the skew budget
+// into a GOP waited for the next keyframe, so on a 2 s GOP (OBS through the
+// WHIP gateway) a healthy viewer's audio arrived in one burst per GOP. A video
+// lane with nothing left to send holds nothing back either: a static screen
+// sends no frames at all.
+func TestDVRAudioIsNotHeldBackAtTheLiveEdge(t *testing.T) {
+	for name, frames := range map[string]bool{"long GOP": true, "static screen": false} {
+		t.Run(name, inBubble(func(t *testing.T) {
+			r := NewRegistry(discardLog, Options{
+				DVR:      DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
+				DVRAudio: true,
+			})
+			endAllAtCleanup(t, r)
+			id, p, err := r.StartPublish("")
+			if err != nil {
+				t.Fatalf("StartPublish: %v", err)
+			}
+			f := &fakeSender{}
+			if _, err := r.subscribeDVR(id, f, 3000, 0, ""); err != nil {
+				t.Fatalf("subscribeDVR: %v", err)
+			}
+			ingestKeyframe(t, p, keyframeMsg(t, 0, "vp8", "KEY"))
+			for i := range 100 { // 2 s into the GOP
+				p.HandleDatagram(audioDgram(t, uint32(i), "opus"))
+				if frames {
+					p.HandleDatagram(chunkDgram(t, false, uint32(i+1), 0, 1, "d"))
+				}
+				time.Sleep(20 * time.Millisecond)
+				// The gate re-checks every dvrRetryFloor, so a packet may
+				// take one more round.
+				if got := audioRecordCount(t, f); got < i-2 {
+					t.Fatalf("%d of %d audio packets delivered %d ms into the GOP", got, i+1, (i+1)*20)
+				}
+			}
+		}))
+	}
+}
+
+// The hold itself: while a video write is stuck, audio runs at most the skew
+// budget past the record the cursor is stuck on (Decision 8b), then catches up.
+func TestDVRAudioWaitsForAStuckVideoCursor(t *testing.T) {
+	synctest.Test(t, testDVRAudioWaitsForAStuckVideoCursor)
+}
+
+func testDVRAudioWaitsForAStuckVideoCursor(t *testing.T) {
+	r := NewRegistry(discardLog, Options{
+		DVR:      DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
+		DVRAudio: true,
+	})
+	endAllAtCleanup(t, r)
+	id, p, err := r.StartPublish("")
+	if err != nil {
+		t.Fatalf("StartPublish: %v", err)
+	}
+	f := &fakeSender{carBlockVideoOnly: true}
+	if _, err := r.subscribeDVR(id, f, 3000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
+	}
+	ingestKeyframe(t, p, keyframeMsg(t, 0, "vp8", "KEY"))
+	time.Sleep(time.Second) // caught up, and well into the GOP
+	block := make(chan struct{})
+	f.setCarBlock(block)
+	const packets = 100
+	for i := range packets {
+		p.HandleDatagram(chunkDgram(t, false, uint32(i+1), 0, 1, "d"))
+		p.HandleDatagram(audioDgram(t, uint32(i), "opus"))
+		time.Sleep(20 * time.Millisecond)
+	}
+	budget := int(AudioSkewBudget / (20 * time.Millisecond))
+	if got := audioRecordCount(t, f); got < budget-1 || got > budget+2 {
+		t.Errorf("%d audio packets sent past a stuck video cursor, want about %d", got, budget)
+	}
+	close(block)
+	time.Sleep(time.Second)
+	if got := audioRecordCount(t, f); got != packets {
+		t.Errorf("%d of %d audio packets once the video caught up", got, packets)
+	}
 }

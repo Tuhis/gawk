@@ -18,7 +18,6 @@ pub const BITRATE_MODE_VBR: i32 = 1;
 pub const BITRATE_MODE_CBR: i32 = 2;
 /// `MediaCodecInfo.CodecProfileLevel.AVCProfile*`.
 pub const AVC_PROFILE_BASELINE: i32 = 0x01;
-pub const AVC_PROFILE_HIGH: i32 = 0x08;
 pub const AVC_PROFILE_CONSTRAINED_BASELINE: i32 = 0x1_0000;
 pub const AVC_PROFILE_CONSTRAINED_HIGH: i32 = 0x8_0000;
 
@@ -247,21 +246,18 @@ pub enum Verdict {
 }
 
 /// The trial gate (D10): a step is judged on what it outputs before the
-/// code is shown. It is refused if nothing comes out within a second, if
-/// its first output isn't an IDR with SPS/PPS (after the stored headers
-/// are prepended), or if any output carries a B slice.
-#[derive(Debug)]
+/// code is shown. It is refused if its first output isn't an IDR with
+/// SPS/PPS (after the stored headers are prepended), or if any output
+/// carries a B slice. The caller refuses a step that outputs nothing within
+/// [`TRIAL_TIMEOUT_US`].
+#[derive(Debug, Default)]
 pub struct Trial {
-    started_us: u64,
     outputs: usize,
 }
 
 impl Trial {
-    pub fn new(started_us: u64) -> Self {
-        Self {
-            started_us,
-            outputs: 0,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// One access unit, as it will be sent (headers prepended).
@@ -281,14 +277,6 @@ impl Trial {
                 Some(codec_string) => Verdict::Accept { codec_string },
                 None => Verdict::Reject("no SPS in the first IDR".into()),
             };
-        }
-        Verdict::Pending
-    }
-
-    /// Checked on a timer while nothing came out.
-    pub fn on_tick(&self, now_us: u64) -> Verdict {
-        if self.outputs == 0 && now_us.saturating_sub(self.started_us) >= TRIAL_TIMEOUT_US {
-            return Verdict::Reject("no output within 1 s".into());
         }
         Verdict::Pending
     }
@@ -346,7 +334,7 @@ mod tests {
             true,
             &[
                 AVC_PROFILE_BASELINE,
-                AVC_PROFILE_HIGH,
+                0x08, // AVCProfileHigh, which no step asks for
                 AVC_PROFILE_CONSTRAINED_BASELINE,
                 AVC_PROFILE_CONSTRAINED_HIGH,
             ],
@@ -487,34 +475,28 @@ mod tests {
 
     #[test]
     fn the_trial_accepts_an_idr_with_headers_and_reads_its_codec() {
-        let mut t = Trial::new(0);
-        assert_eq!(t.on_tick(999_999), Verdict::Pending);
+        let mut t = Trial::new();
         assert_eq!(
             t.on_output(&idr_with_headers()),
             Verdict::Accept {
                 codec_string: "avc1.42E02A".into()
             }
         );
-        assert_eq!(t.on_tick(5_000_000), Verdict::Pending, "it had output");
     }
 
     #[test]
-    fn the_trial_refuses_silence_a_delta_first_bare_idrs_and_b_slices() {
-        assert!(matches!(
-            Trial::new(0).on_tick(1_000_000),
-            Verdict::Reject(_)
-        ));
+    fn the_trial_refuses_a_delta_first_bare_idrs_and_b_slices() {
         let p_slice = nal(0x41, &[0xC0, 0x80]);
         assert!(matches!(
-            Trial::new(0).on_output(&p_slice),
+            Trial::new().on_output(&p_slice),
             Verdict::Reject(_)
         ));
         let bare_idr = nal(0x65, &[0x88, 0x80]);
         assert!(matches!(
-            Trial::new(0).on_output(&bare_idr),
+            Trial::new().on_output(&bare_idr),
             Verdict::Reject(_)
         ));
-        let mut t = Trial::new(0);
+        let mut t = Trial::new();
         t.on_output(&idr_with_headers());
         let b_slice = nal(0x41, &[0xA0, 0x80]);
         assert!(matches!(t.on_output(&b_slice), Verdict::Reject(_)));

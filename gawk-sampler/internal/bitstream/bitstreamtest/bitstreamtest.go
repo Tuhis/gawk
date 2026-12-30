@@ -6,9 +6,7 @@
 package bitstreamtest
 
 import (
-	"bytes"
 	"encoding/binary"
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -124,13 +122,4 @@ func Shapes(testdata string) []Shape {
 		{"VP8", "vp8", StreamFrame(4, "vp8", nil, Fixture(testdata, "quadrants.vp8"))},
 		{"VP9", "vp9", StreamFrame(5, "vp09.00.10.08", nil, Fixture(testdata, "quadrants.vp9"))},
 	}
-}
-
-// Equal reports whether two byte slices match, for messages that would
-// otherwise print frame bytes.
-func Equal(a, b []byte) error {
-	if !bytes.Equal(a, b) {
-		return fmt.Errorf("byte slices differ (%d vs %d bytes)", len(a), len(b))
-	}
-	return nil
 }

@@ -17,6 +17,7 @@ import type { TelemetryHelloMessage } from '../../transport/wire';
 import type { LocalRelayEvent } from '../../transport/local-relay';
 import { useWakeLock } from '../../lib/useWakeLock';
 import { useFlash } from '../../lib/useFlash';
+import { useSlowConnectHint } from '../../lib/slowConnectHint';
 import { log } from '../../lib/logger';
 import { BACKGROUND_STOP_NOTE, BackgroundWatchdog } from './backgroundWatchdog';
 import { leaveUnreachableLocalRelay, noteLocalRelay, willFollowOffers } from '../pop/switch';
@@ -78,6 +79,10 @@ export function usePublishSession({
   // that never got going. Changes the card's title; see onError.
   const [errorWhileLive, setErrorWhileLive] = useState(false);
   const liveRef = useRef(false);
+  // The relay has answered this start. 'connecting' outlasts the connect: it
+  // also covers the time spent in the screen picker.
+  const [relayAnswered, setRelayAnswered] = useState(false);
+  const slowHint = useSlowConnectHint(status === 'connecting' && !relayAnswered, status === 'error');
   const [broadcastId, setBroadcastId] = useState<string | null>(null);
   const [reclaimFailedNote, setReclaimFailedNote] = useState<string | null>(null);
   // The hidden-tab watchdog (backgroundWatchdog.ts): the page ends its own
@@ -89,6 +94,10 @@ export function usePublishSession({
   // The relay-minted resume token, kept next to the broadcast ID (a ref, not
   // state — nothing renders it) so a manual restart can reclaim.
   const resumeTokenRef = useRef<string | null>(null);
+  // The server that named the broadcast. Its ID and resume token mean nothing
+  // to another server, and a party's local relay must not see home's
+  // (docs/76 §8), so only a Start on this server reclaims.
+  const broadcastServerRef = useRef<string | null>(null);
   // The resume token is a ref (nothing renders it); this mirrors "the token
   // has arrived" for the pending-room effect (useBroadcastRoomActions).
   const [resumeReady, setResumeReady] = useState(false);
@@ -136,6 +145,7 @@ export function usePublishSession({
     };
     setError(null);
     setErrorWhileLive(false);
+    setRelayAnswered(false);
     liveRef.current = false;
     setStats(null);
     setEncoderInfo(null);
@@ -173,6 +183,8 @@ export function usePublishSession({
         }
       },
       onBroadcastId: (id: string) => {
+        broadcastServerRef.current = serverUrl;
+        setRelayAnswered(true);
         setBroadcastId(id);
         setReclaimFailedNote(
           afterFailedReclaim ? 'Reclaim failed (expired/taken); started a new stream.' : null,
@@ -245,6 +257,12 @@ export function usePublishSession({
       useBroadcastSettingsStore.getState();
     let activeId = broadcastId;
     let triedReclaim = false;
+    if (activeId && broadcastServerRef.current !== serverUrl) {
+      setBroadcastId(null);
+      resumeTokenRef.current = null;
+      setResumeReady(false);
+      activeId = null;
+    }
 
     if (activeId) {
       triedReclaim = true;
@@ -405,6 +423,7 @@ export function usePublishSession({
     encoderInfo,
     error,
     errorWhileLive,
+    slowHint,
     broadcastId,
     reclaimFailedNote,
     backgroundStopNote,

@@ -200,7 +200,7 @@ fn the_live_pipeline_stamps_on_the_monotonic_clock_and_forces_idrs() {
     wait_for(|| aus.lock().unwrap().len() >= n + 4);
     let idr_soon = aus.lock().unwrap()[n..n + 4].iter().any(|(idr, _)| *idr);
     assert!(idr_soon, "forced IDR not produced within 3 frames");
-    assert!(live.inputs() > 0 && *inputs.lock().unwrap() > 0);
+    assert!(*inputs.lock().unwrap() > 0);
     assert!(
         errors.lock().unwrap().is_empty(),
         "{:?}",
@@ -212,6 +212,38 @@ fn the_live_pipeline_stamps_on_the_monotonic_clock_and_forces_idrs() {
     let settled = aus.lock().unwrap().len();
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(aus.lock().unwrap().len(), settled);
+}
+
+#[test]
+fn a_source_that_hardly_changes_still_gets_a_keyframe_every_two_seconds() {
+    if !available() {
+        return;
+    }
+    // What damage-driven capture makes of a nearly still screen: two frames
+    // a second into an encoder whose GOP is 30 frames, 15 s of them.
+    let mut video = source(2, 320, 240);
+    video.push(x264(60));
+    video.extend(gst_policy::h264_tail());
+    let plan = LivePlan {
+        video,
+        thumb: Vec::new(),
+        tee: None,
+    };
+    let idrs: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let hooks = LiveHooks {
+        on_au: {
+            let idrs = idrs.clone();
+            Box::new(move |au| idrs.lock().unwrap().push(au.idr))
+        },
+        on_input: Box::new(|_| {}),
+        on_thumb: Box::new(|_, _, _| {}),
+        on_error: Box::new(|e| panic!("{}", e.text)),
+    };
+    let live = Live::start(&plan, Candidate::Nvenc, 60, hooks).expect("started");
+    wait_for(|| idrs.lock().unwrap().len() >= 9);
+    live.stop();
+    let at: Vec<usize> = (0..9).filter(|&i| idrs.lock().unwrap()[i]).collect();
+    assert_eq!(at, vec![0, 4, 8]);
 }
 
 #[test]

@@ -28,8 +28,7 @@ import view from './view.module.css';
 // backend.
 //
 // The key is the relay's HMAC of the room code, the same shape and posture as a
-// broadcast key: the page never sees a room CODE, and a Find box resolving one
-// goes through `resolveRoom` server-side.
+// broadcast key: the page never sees a room CODE.
 
 const RANGES = [
   { label: '24h', ms: 24 * 3600_000 },

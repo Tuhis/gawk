@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { PortalHost, usePortalHost } from '../../ui/portalHost';
 import styles from './broadcaster.module.css';
 import { useCodecMatrices, useSupportMatrix } from '../stream/useSupportMatrix';
 import { IconButton } from '../../ui/IconButton';
@@ -113,6 +114,8 @@ export function BroadcasterScreen({
     liveWarning,
     touch,
   });
+  // The live stage is the menu's portal host: it is what goes fullscreen.
+  const [stageEl, attachStage] = usePortalHost(stageRef);
 
   // Esc closes the panel opened last, as on every screen (F9).
   useEscape(settingsOpen, () => setSettingsOpen(false));
@@ -209,7 +212,6 @@ export function BroadcasterScreen({
             resumeTokenHex: resumeTokenRef.current,
             attachEpoch: session.attachEpoch,
             preview: sourceStream,
-            controls: null,
             onDetach: () => room.setOwnDetached(true),
           }
         : null;
@@ -261,7 +263,8 @@ export function BroadcasterScreen({
     ];
     const menuItems: MenuItem[] = menuSheet ? allMenuItems.filter((it) => !it.inBar) : allMenuItems;
     return (
-      <div className={styles.root} ref={stageRef}>
+      <PortalHost value={stageEl}>
+      <div className={styles.root} ref={attachStage}>
         <video ref={videoRef} className={styles.preview} muted playsInline />
 
         {topbar(null)}
@@ -315,6 +318,7 @@ export function BroadcasterScreen({
         {showServerPicker && <ServerPickerPanel onClose={() => setShowServerPicker(false)} />}
         <ServerIndicator />
       </div>
+      </PortalHost>
     );
   }
 
@@ -327,6 +331,7 @@ export function BroadcasterScreen({
           status={status}
           errorWhileLive={session.errorWhileLive}
           error={session.error}
+          slowHint={session.slowHint}
           beginStart={beginStart}
           capture={capture}
           touch={touch}

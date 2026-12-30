@@ -4,7 +4,10 @@ import { CodeInput } from './CodeInput';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { isValidBroadcastId } from '../../lib/broadcastId';
-import { SITE_DOWNLOAD_URL, SITE_URL, SOURCE_URL, startCallsEnabled } from '../../config';
+import { SITE_DOWNLOAD_URL, SITE_URL, SOURCE_URL, getOperatorContact, startCallsEnabled } from '../../config';
+import { ContactLink } from '../report/Contact';
+import { useBlockStore } from '../report/blockStore';
+import { BLOCKED_PAGE_TITLE, CONTACT_LABEL } from '../report/reportCopy';
 import { JOIN_WITH_CODE_HEADING, START_CALL_LABEL } from '../room/roomCopy';
 import { ServerChip } from '../servers/ServerChip';
 import { relayQuerySuffix } from '../../lib/shareLink';
@@ -36,6 +39,8 @@ function saveAndUseOverride(): void {
 // offers calls (R91, docs/95 OD1). A friend handed a #/view/<id> link never
 // sees this page.
 export function LandingPage() {
+  const contact = getOperatorContact();
+  const anyBlocked = useBlockStore((s) => s.entries.length > 0);
   const [code, setCode] = useState('');
   const valid = isValidBroadcastId(code);
   // An unsaved link override (`#/?relay=…`): offer to keep it. Saved or
@@ -147,6 +152,26 @@ export function LandingPage() {
         <a href={SOURCE_URL} target="_blank" rel="noopener noreferrer">
           GitHub
         </a>
+        {/* R100 (docs/103 OD25, D22): the deployment's own contact, and the
+            blocked list once there is one. Neither appears otherwise. */}
+        {contact !== null && (
+          <>
+            <span className={styles.footSep} aria-hidden="true">
+              ·
+            </span>
+            <span data-testid="landing-contact">
+              {CONTACT_LABEL}: <ContactLink contact={contact} />
+            </span>
+          </>
+        )}
+        {anyBlocked && (
+          <>
+            <span className={styles.footSep} aria-hidden="true">
+              ·
+            </span>
+            <a href="#/blocked">{BLOCKED_PAGE_TITLE}</a>
+          </>
+        )}
       </footer>
     </div>
   );

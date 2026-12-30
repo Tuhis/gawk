@@ -30,7 +30,19 @@ import {
 // What the stage shows and how: the streams shown (R86, docs/90), the
 // layout mode (grid, fit, focus) or a call's screens choice (docs/95 D8),
 // the focused stream, and the number keys over all three.
-export function useRoomLayout({ picksKey, attachments }: { picksKey: string; attachments: RoomAttachment[] }) {
+// R100 (docs/103 D18): `blocked` streams are never on the stage, so never
+// subscribed, whatever What to show says; they keep their room numbers.
+const NOTHING_BLOCKED: ReadonlySet<string> = new Set();
+
+export function useRoomLayout({
+  picksKey,
+  attachments,
+  blocked = NOTHING_BLOCKED,
+}: {
+  picksKey: string;
+  attachments: RoomAttachment[];
+  blocked?: ReadonlySet<string>;
+}) {
   // R86 (docs/90): what is shown — None (global, as Hide videos was) and
   // this room's picks, with the room they belong to (D5). One state, changed
   // only through roomVisibility's transitions, so two in one event (a layout
@@ -118,7 +130,10 @@ export function useRoomLayout({ picksKey, attachments }: { picksKey: string; att
   // Every stream with its room number, and the ones on the stage (D4, D7).
   const numbered = useMemo(() => numberStreams(attachments), [attachments]);
   const roomIds = useMemo(() => new Set(attachments.map((a) => a.broadcastId)), [attachments]);
-  const shown = useMemo(() => shownStreams(numbered, vis), [numbered, vis]);
+  const shown = useMemo(() => {
+    const all = shownStreams(numbered, vis);
+    return blocked.size === 0 ? all : all.filter((n) => !blocked.has(n.attachment.broadcastId));
+  }, [numbered, vis, blocked]);
   const shownIds = useMemo(() => new Set(shown.map((s) => s.attachment.broadcastId)), [shown]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   // D9: focus skips hidden streams.

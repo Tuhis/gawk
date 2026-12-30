@@ -149,7 +149,7 @@ type EdgeManager struct {
 	// R74 PoP relay but not yet held (docs/76 item 17), after EnsureEdge has
 	// made the waiting edge hub: it sends the PoP the want. An error is the
 	// viewer's answer, and a waiting hub made for this miss is removed.
-	// SetCluster sets it (Server.onReservedMiss, a no-op until SetPopDemand
+	// SetCluster sets it (Server.onReservedMiss, a no-op until SetPopHome
 	// installs the uplink); nil in the unit harness, where the wait runs
 	// without it.
 	onReserved func(ctx context.Context, id string, o cluster.Origin) error

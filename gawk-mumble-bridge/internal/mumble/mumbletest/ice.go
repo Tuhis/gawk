@@ -35,16 +35,14 @@ type Ice struct {
 	// murmur then drops the registration (F13).
 	Refuse atomic.Bool
 
-	mu        sync.Mutex
-	regs      map[icetest.Proxy]*icetest.Caller // nil until the first delivery
-	adds      int
-	removes   int
-	delivered int
-	failed    int
-	syncMu    sync.Mutex
-	lastU     map[uint32]icetest.User
-	lastC     map[uint32]icetest.Channel
-	paused    bool
+	mu      sync.Mutex
+	regs    map[icetest.Proxy]*icetest.Caller // nil until the first delivery
+	adds    int
+	removes int
+	failed  int
+	syncMu  sync.Mutex
+	lastU   map[uint32]icetest.User
+	lastC   map[uint32]icetest.Channel
 }
 
 // StartIce turns the fake's Ice on, with the write secret and murmur
@@ -120,28 +118,6 @@ func (ic *Ice) Calls() (adds, removes int) {
 	ic.mu.Lock()
 	defer ic.mu.Unlock()
 	return ic.adds, ic.removes
-}
-
-// Delivered is how many events reached an endpoint.
-func (ic *Ice) Delivered() int {
-	ic.mu.Lock()
-	defer ic.mu.Unlock()
-	return ic.delivered
-}
-
-// Pause holds deliveries back (state changes still happen); Resume sends
-// what changed meanwhile.
-func (ic *Ice) Pause() {
-	ic.syncMu.Lock()
-	ic.paused = true
-	ic.syncMu.Unlock()
-}
-
-func (ic *Ice) Resume() {
-	ic.syncMu.Lock()
-	ic.paused = false
-	ic.syncMu.Unlock()
-	ic.sync()
 }
 
 func (ic *Ice) handle(r icetest.Request) icetest.Reply {
@@ -257,9 +233,6 @@ func (s *Server) iceState() (map[uint32]icetest.User, map[uint32]icetest.Channel
 func (ic *Ice) sync() {
 	ic.syncMu.Lock()
 	defer ic.syncMu.Unlock()
-	if ic.paused {
-		return
-	}
 	users, chans := ic.s.iceState()
 	type ev struct {
 		op     string
@@ -349,7 +322,6 @@ func (ic *Ice) deliver(op string, params []byte) {
 				delete(ic.regs, p)
 			} else {
 				ic.regs[p] = c
-				ic.delivered++
 			}
 		} else if c != nil {
 			c.Close()

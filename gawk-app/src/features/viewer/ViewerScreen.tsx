@@ -1,4 +1,5 @@
 import type { ViewerDeliveryMode } from '../../transport/resilient';
+import { PortalHost, usePortalHost } from '../../ui/portalHost';
 import type { StripeMode } from '../../transport/stripe';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './viewer.module.css';
@@ -8,6 +9,7 @@ import { Button } from '../../ui/Button';
 import {
   FullscreenExitIcon,
   FullscreenIcon,
+  HomeIcon,
   LeaveIcon,
   MoreIcon,
   SpeakerIcon,
@@ -36,6 +38,8 @@ import { DiagnosticsBuffer } from '../../lib/diagnostics';
 import type { FeatureGate, PresentationSurfaceStats } from '../../lib/featureGates';
 import { MsePresenter } from './msePresentation';
 import { useAutoHide } from '../../lib/useAutoHide';
+import { useSlowConnectHint } from '../../lib/slowConnectHint';
+import { useFlash } from '../../lib/useFlash';
 import { useCompact } from '../../lib/useMediaMatch';
 import { useTouch } from '../../lib/touch';
 import { useStageGestures, zoomTransform } from '../../lib/stageGestures';
@@ -55,6 +59,19 @@ import { HOME } from '../../routing';
 import { ServerIndicator } from '../servers/ServerIndicator';
 import { ServerPickerPanel } from '../servers/ServerPickerPanel';
 import { enterStream } from '../pop/switch';
+import { encodeReport, parseReportAck, relayTakesReports } from '../../transport/wire';
+import { SafetySheet, type SafetySheetMode } from '../report/SafetySheet';
+import { useBlockMatcher } from '../report/useBlockMatcher';
+import { useBlockStore } from '../report/blockStore';
+import { ContactLine } from '../report/Contact';
+import {
+  BLOCKED_STREAM_TITLE,
+  BLOCK_STREAM_LABEL,
+  REPORT_STREAM_LABEL,
+  UNBLOCK_LABEL,
+  streamName,
+} from '../report/reportCopy';
+import reportStyles from '../report/report.module.css';
 
 const CONTROL_IDLE_MS = 3000;
 
@@ -183,11 +200,37 @@ const LIVE_STATE: Record<ViewerStatus, LiveState> = {
   error: 'error',
 };
 
+// R100 (docs/103 D18, OD14): a stream this browser blocked shows a card with
+// Unblock instead of playing; nothing is dialled until it is unblocked.
+export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
+  const blocks = useBlockMatcher(null);
+  const unblockStream = useBlockStore((s) => s.unblockStream);
+  if (blocks.stream(broadcastId)) {
+    return (
+      <div className={reportStyles.blockedScreen} data-testid="blocked-stream">
+        <GlassPanel className={reportStyles.blockedCard}>
+          <h1 className={reportStyles.title}>{BLOCKED_STREAM_TITLE}</h1>
+          <div className={reportStyles.actions}>
+            <Button variant="secondary" onClick={() => (window.location.hash = HOME)}>
+              <HomeIcon /> Home
+            </Button>
+            <Button onClick={() => unblockStream(blocks.server, broadcastId)}>{UNBLOCK_LABEL}</Button>
+          </div>
+          <ContactLine className={reportStyles.contact} />
+        </GlassPanel>
+      </div>
+    );
+  }
+  return <ViewerPlayer broadcastId={broadcastId} />;
+}
+
 // The cinematic viewer: the decoded stream fills the viewport (letterboxed,
 // never cropped); controls auto-hide; a stats overlay opens from a hotkey and
 // the right-click menu.
-export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
+function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  // The root is the menus' portal host: it is what goes fullscreen.
+  const [rootEl, attachRoot] = usePortalHost(rootRef);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Lowest latency runs playout 'off' (live edge); every other preset paces
@@ -295,6 +338,8 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
     telemetrySessionId,
     presentation,
     audio,
+    relayIdentity,
+    sendReport,
   } = useViewerConnection(
     broadcastId,
     canvasRef,
@@ -306,6 +351,23 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
     stripeMode,
   );
 
+  // R100: the Report or Block sheet, while open.
+  const [safetySheet, setSafetySheet] = useState<SafetySheetMode | null>(null);
+  const safetyBlocks = useBlockMatcher(null);
+  const sendStreamReport = useCallback(
+    async (category: number, note: string): Promise<boolean> => {
+      const reply = await sendReport(encodeReport({ category, note }));
+      if (reply === null) return false;
+      try {
+        parseReportAck(reply);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [sendReport],
+  );
+
   const [showStats, setShowStats] = useState(false);
   // Esc closes the stats card, as every panel (F9).
   useEscape(showStats, () => setShowStats(false));
@@ -314,8 +376,8 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
     y: number;
     anchor?: 'top-left' | 'bottom-right';
   } | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [statsCopied, setStatsCopied] = useState(false);
+  const [copied, flashCopied] = useFlash(1800);
+  const [statsCopied, flashStatsCopied] = useFlash(1800);
   // The preset popover, anchored to the control-bar pill. Its own
   // state (not the "⋮" menu's) so the two can never be open at once.
   const [presetMenu, setPresetMenu] = useState<{ x: number; y: number } | null>(null);
@@ -640,11 +702,8 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
 
   const copyLink = useCallback(() => {
     const link = buildViewLink(broadcastId);
-    void navigator.clipboard?.writeText(link).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    });
-  }, [broadcastId]);
+    void navigator.clipboard?.writeText(link).then(flashCopied);
+  }, [broadcastId, flashCopied]);
 
   const copyDiagnostics = useCallback(() => {
     // The full 24-hex id travels here, where the overlay row shows only
@@ -657,11 +716,8 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
       codec,
       telemetrySessionId,
     });
-    void navigator.clipboard?.writeText(json).then(() => {
-      setStatsCopied(true);
-      setTimeout(() => setStatsCopied(false), 1800);
-    });
-  }, [broadcastId, codec, telemetrySessionId]);
+    void navigator.clipboard?.writeText(json).then(flashStatsCopied);
+  }, [broadcastId, codec, telemetrySessionId, flashStatsCopied]);
 
   useHotkey(STATS_HOTKEY, () => setShowStats((s) => !s));
   useHotkey({ key: 'f' }, () => toggleFullscreen());
@@ -672,6 +728,7 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
   const full = status === 'reconnecting' && isFullErrorKind(errorKind);
   const errorCopy =
     status === 'error' || full ? errorCardCopy(errorKind ?? 'unreachable', broadcastId, codec) : null;
+  const slowHint = useSlowConnectHint(status === 'connecting', status === 'error');
   const endCopy = status === 'ended' ? endCardCopy(endReason) : null;
 
   // Keep the display awake while a stream is on screen. The viewer paints a
@@ -776,6 +833,10 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
       : []),
     { label: 'Settings…', onSelect: () => setShowSettings(true) },
     { label: 'Copy link', onSelect: copyLink },
+    // R100 (docs/103 §5.4, §5.6): Report only where this session's relay
+    // takes reports (D19); Block everywhere.
+    ...(relayTakesReports(relayIdentity) ? [{ label: REPORT_STREAM_LABEL, onSelect: () => setSafetySheet('report') }] : []),
+    { label: BLOCK_STREAM_LABEL, onSelect: () => setSafetySheet('block') },
     ...(allowCustomRelays()
       ? [{ label: 'Server…', onSelect: () => setShowServerPicker(true) }]
       : []),
@@ -795,8 +856,9 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
 
 
   return (
+    <PortalHost value={rootEl}>
     <div
-      ref={rootRef}
+      ref={attachRoot}
       className={[
         styles.root,
         isFullscreen && tier === 'pseudo' ? styles.pseudoFullscreen : '',
@@ -856,6 +918,11 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
               <>
                 <div className={styles.spinner} aria-hidden="true" />
                 <p className={styles.cardText}>Connecting to {broadcastId}…</p>
+                {slowHint && (
+                  <p className={styles.cardText} role="status">
+                    {slowHint}
+                  </p>
+                )}
               </>
             )}
             {status === 'ended' && endCopy && (
@@ -869,6 +936,7 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
               <>
                 <h2 className={styles.cardTitle}>{errorCopy.title}</h2>
                 <p className={styles.cardText}>{errorCopy.body}</p>
+                {slowHint && <p className={styles.cardText}>{slowHint}</p>}
                 <div className={styles.cardActions}>
                   {/* Retry is pointless for an unplayable codec — reloading in
                       the same browser fails identically — and for a full
@@ -1068,6 +1136,17 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
         />
       )}
 
+      {safetySheet && (
+        <SafetySheet
+          mode={safetySheet}
+          target={{ kind: 'stream', name: streamName(broadcastId), broadcastIds: [broadcastId] }}
+          server={safetyBlocks.server}
+          host={safetyBlocks.host}
+          {...(relayTakesReports(relayIdentity) ? { send: sendStreamReport } : {})}
+          onClose={() => setSafetySheet(null)}
+        />
+      )}
+
       {/* Rendered here, inside the viewer root — in CSS pseudo-fullscreen
           the root IS the fullscreen element, so a panel portalled to
           document.body would be invisible exactly on the iPhone that needs
@@ -1086,5 +1165,6 @@ export function ViewerScreen({ broadcastId }: { broadcastId: string }) {
         />
       )}
     </div>
+    </PortalHost>
   );
 }

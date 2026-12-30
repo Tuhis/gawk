@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"time"
 
@@ -17,23 +16,14 @@ import (
 
 const defaultPoll = time.Second
 
-// LoadFile reads a -pops-file: a YAML (or JSON) list of pops.FilePop. It is
-// all or nothing, because it is an authentication source: a name that is
-// not a DNS-1123 label, a missing or malformed UID (a UUID: it is the PoP's
-// offer handle), a duplicate name or UID, a credentialSHA256 that is not 64
-// hex characters, an invalid wall code or an unknown field (a typo'd key
-// would otherwise drop a setting silently) fails the whole file. Errors
-// name the entry by index and Pop name, never its credential hash.
-func LoadFile(path string) ([]pops.Pop, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return parseFile(path, data)
-}
-
-// parseFile is LoadFile over bytes already read; path only names the file
-// in errors.
+// parseFile reads a -pops-file's bytes: a YAML (or JSON) list of
+// pops.FilePop. It is all or nothing, because it is an authentication
+// source: a name that is not a DNS-1123 label, a missing or malformed UID (a
+// UUID: it is the PoP's offer handle), a duplicate name or UID, a
+// credentialSHA256 that is not 64 hex characters, an invalid wall code or an
+// unknown field (a typo'd key would otherwise drop a setting silently) fails
+// the whole file. Errors name the entry by index and Pop name, never its
+// credential hash; path only names the file in them.
 func parseFile(path string, data []byte) ([]pops.Pop, error) {
 	var defs []pops.FilePop
 	if err := yaml.UnmarshalStrict(data, &defs); err != nil {

@@ -2,16 +2,19 @@ package serve
 
 import (
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 
+	"github.com/Tuhis/gawk/gawk-server/adminapi"
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 	"github.com/Tuhis/gawk/gawk-server/internal/ops"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
+	"github.com/Tuhis/gawk/gawk-server/internal/reports"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
 )
@@ -53,37 +56,14 @@ func registryOptions(cfg config.Config) hub.Options {
 	}
 }
 
-// popIDReserved chains the R74 PoP reservation check onto the mint's
-// IDReserved (docs/76 item 14): prev(id) || a PoP owns id, so a home mint
-// never draws a reserved ID (the claim's ErrReserved redraw is the backstop
-// for a reservation the cache has not seen). res is late-bound — cluster
-// mode builds the set with the coordinator, after the hub — and nil answers
-// false. Owner is non-blocking, as IDReserved runs under the hub's lock.
-func popIDReserved(prev func(string) bool, res func() popsrv.Reservations) func(string) bool {
-	return func(id string) bool {
-		if prev != nil && prev(id) {
-			return true
-		}
-		r := res()
-		if r == nil {
-			return false
-		}
-		_, owned := r.Owner(id)
-		return owned
-	}
-}
-
 // popReservationsFor is the reservation set a -pops home runs: the gawk/pop
-// Leases in cluster mode (nil until coord exists), an in-memory set on a
-// single pod, and none with -pops off.
+// Leases in cluster mode, an in-memory set on a single pod, and none with
+// -pops off.
 func popReservationsFor(cfg config.Config, coord *cluster.Coordinator) popsrv.Reservations {
 	switch {
 	case !cfg.Pops:
 		return nil
 	case cfg.ClusterMode:
-		if coord == nil {
-			return nil
-		}
 		return popsrv.NewClusterReservations(coord)
 	default:
 		return popsrv.NewMemReservations()
@@ -124,8 +104,7 @@ func roomOptions(cfg config.Config) roomsrv.Options {
 			MaxPerRoom: cfg.RoomMaxPeeks,
 			MaxPerIP:   cfg.RoomMaxPeeksPerIP,
 		},
-		// R97 (docs/100 §5.8): the knock caps and timeout. The store seam is
-		// cluster mode's, installed by wireRoomClusterSeams.
+		// R97 (docs/100 §5.8): the knock caps and timeout.
 		Ask: roomsrv.AskOptions{
 			MaxPerRoom: cfg.RoomMaxKnocks,
 			MaxPerIP:   cfg.RoomMaxKnocksPerIP,
@@ -214,5 +193,48 @@ func limits(cfg config.Config) metrics.Limits {
 		l["room_max_knocks_per_ip"] = float64(cfg.RoomMaxKnocksPerIP)
 		l["room_knock_timeout_seconds"] = cfg.RoomKnockTimeout.Seconds()
 	}
+	if cfg.Reports {
+		// R100 (docs/103 D7).
+		l["report_rate_session"] = float64(cfg.ReportRateSession)
+		l["report_rate_ip"] = float64(cfg.ReportRateIP)
+	}
 	return l
+}
+
+// reportsOptions maps the R100 knobs onto reports.Options (docs/103 D7) —
+// the R2 rule for the report limits (TestReportsOptionsCarryEveryKnob).
+// -reports itself is the queue's switch in Run, and -terms-url a transport
+// read.
+func reportsOptions(cfg config.Config) reports.Options {
+	return reports.Options{
+		PerSessionPerMinute: cfg.ReportRateSession,
+		PerIPPerHour:        cfg.ReportRateIP,
+	}
+}
+
+// adminRoomParticipant and adminRoomRemove adapt the registry's R100
+// participant calls to the ops routes' error vocabulary (docs/103 D15).
+func adminRoomParticipant(reg *roomsrv.Registry) func(string, uint64, uint16) (adminapi.RoomParticipantAddress, error) {
+	return func(code string, epoch uint64, pid uint16) (adminapi.RoomParticipantAddress, error) {
+		out, err := reg.AdminParticipant(code, epoch, pid)
+		return out, opsParticipantErr(err)
+	}
+}
+
+func adminRoomRemove(reg *roomsrv.Registry) func(string, uint64, uint16) error {
+	return func(code string, epoch uint64, pid uint16) error {
+		return opsParticipantErr(reg.AdminRemove(code, epoch, pid))
+	}
+}
+
+func opsParticipantErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, roomsrv.ErrNotFound):
+		return ops.ErrParticipantNotFound
+	case errors.Is(err, roomsrv.ErrStaleEpoch):
+		return ops.ErrParticipantStaleEpoch
+	}
+	return err
 }

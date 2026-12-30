@@ -22,15 +22,16 @@ func (c *banClock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// moderated is a PoP with EnableModeration running on the wall clock.
+// moderated is a PoP with a ban set, its reassert loop on the wall clock.
 func moderated(t *testing.T) (*Client, *Moderation, *moderation.Set) {
 	t.Helper()
 	r, srv := relayParts(t)
-	c := New(Options{Log: discard(), Registry: r, Server: srv})
 	set := moderation.NewSet()
+	c := New(Options{Log: discard(), Registry: r, Server: srv, Bans: set})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	return c, c.EnableModeration(ctx, set), set
+	go c.mod.reassertLoop(ctx)
+	return c, c.mod, set
 }
 
 // clockedModeration is the moderation reach on a test clock, without its
@@ -41,6 +42,20 @@ func clockedModeration(t *testing.T) (*Moderation, *moderation.Set, *banClock) {
 	set := moderation.NewSet()
 	m := &Moderation{c: New(Options{Log: discard()}), bans: set, now: clk.now, forwarded: map[string]moderation.Record{}}
 	return m, set, clk
+}
+
+// activeBans lists the forwarded bans still in force.
+func activeBans(m *Moderation) []moderation.Record {
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []moderation.Record
+	for _, r := range m.forwarded {
+		if r.Active(now) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -59,8 +74,8 @@ func TestForwardedBanEndsTheBroadcast(t *testing.T) {
 	if !banned || rec.CreatedBy != forwardedBanCreator || rec.ExpiresAt == nil || !rec.ExpiresAt.Equal(until) {
 		t.Fatalf("set after a forwarded ban: %+v %v", rec, banned)
 	}
-	if a := m.Active(); len(a) != 1 || a[0].Target.Value != id {
-		t.Fatalf("Active = %+v", a)
+	if a := activeBans(m); len(a) != 1 || a[0].Target.Value != id {
+		t.Fatalf("active bans = %+v", a)
 	}
 	deadline := time.Now().Add(waitFor)
 	for {
@@ -79,8 +94,8 @@ func TestForwardedBanNotAnID(t *testing.T) {
 	c, m, _ := moderated(t)
 	c.dispatch(poplink.TBan, &poplink.Ban{ID: "not an id!"})
 	c.dispatch(poplink.TBan, poplink.Wall{}) // not a *Ban: ignored
-	if a := m.Active(); len(a) != 0 {
-		t.Fatalf("Active = %+v", a)
+	if a := activeBans(m); len(a) != 0 {
+		t.Fatalf("active bans = %+v", a)
 	}
 }
 
@@ -97,7 +112,7 @@ func TestForwardedBanLift(t *testing.T) {
 	if _, banned := set.BannedID("ABC234", clk.now()); banned {
 		t.Fatal("a lifted forwarded ban is still in the set")
 	}
-	if len(m.Active()) != 0 {
+	if len(activeBans(m)) != 0 {
 		t.Fatal("a lifted ban is still listed")
 	}
 
@@ -163,8 +178,8 @@ func TestForwardedBansReassertedAfterAReload(t *testing.T) {
 	if _, banned := set.BannedID("DEF567", clk.now()); banned {
 		t.Fatal("an ended forwarded ban came back")
 	}
-	if a := m.Active(); len(a) != 1 || a[0].Target.Value != "ABC234" {
-		t.Fatalf("Active = %+v", a)
+	if a := activeBans(m); len(a) != 1 || a[0].Target.Value != "ABC234" {
+		t.Fatalf("active bans = %+v", a)
 	}
 	m.mu.Lock()
 	n := len(m.forwarded)

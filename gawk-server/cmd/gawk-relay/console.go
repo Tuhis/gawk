@@ -17,17 +17,14 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/adminapi"
 	"github.com/Tuhis/gawk/gawk-server/cmd/gawk-relay/webapp"
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
+	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/relayconsole"
-	"github.com/Tuhis/gawk/gawk-server/internal/serve"
 )
-
-func init() { registerPart(consolePart) }
 
 const (
 	// standaloneMarker in the state directory records the host's Run
@@ -42,10 +39,7 @@ const (
 	firewallEvery    = time.Minute
 )
 
-// consoleLink is the PoP link's half of the console. Nil until a link part
-// sets linkForConsole from its Part, which runs before serve.Run: until
-// then the console shows an unpaired relay and Pair says pairing is not in
-// this build.
+// consoleLink is the PoP link's half of the console (popConsoleLink).
 type consoleLink interface {
 	// Header is a relayconsole.Header* value, or "" while never paired.
 	Header() string
@@ -62,6 +56,11 @@ type consoleLink interface {
 	DisplayName() string
 	// Usage is the legs' use now.
 	Usage() consoleUsage
+	// WallRow is a broadcast's wall state ("on", "hidden" or "") and tile
+	// label.
+	WallRow(id string) (wall, label string)
+	// Health is the named tier's Health lines.
+	Health() []adminapi.HealthLine
 }
 
 // consoleUsage is the console's "Party internet" and the Live rows'
@@ -82,13 +81,13 @@ type consoleOutside struct {
 	Mbps  float64
 }
 
-// linkForConsole is set by the PoP link's part (Wave 3 wiring).
-var linkForConsole atomic.Pointer[consoleLink]
-
 // console is the relayconsole.Provider for this binary.
 type console struct {
-	r     *Relay
-	wired atomic.Pointer[serve.Wired]
+	r *Relay
+	// registry and link are set by attach, before the console serves. A
+	// console without a link shows an unpaired relay and cannot pair.
+	registry *hub.Registry
+	link     consoleLink
 
 	mu         sync.Mutex
 	standalone bool
@@ -106,22 +105,11 @@ func newConsole(r *Relay) *console {
 	return c
 }
 
-// consolePart serves the console beside the relay.
-func consolePart(r *Relay) ([]func(ctx context.Context, w serve.Wired) error, []func(w serve.Wired) error, error) {
-	c := newConsole(r)
-	pre := func(w serve.Wired) error {
-		c.wired.Store(&w)
-		return nil
-	}
-	extra := []func(ctx context.Context, w serve.Wired) error{c.serve, c.watchUpdates}
-	if relayconsole.FirewallSupported {
-		extra = append(extra, c.watchFirewall)
-	}
-	return extra, []func(w serve.Wired) error{pre}, nil
-}
+// attach gives the console the relay it shows.
+func (c *console) attach(r *hub.Registry, link consoleLink) { c.registry, c.link = r, link }
 
 // serve runs the console's HTTP server until ctx ends.
-func (c *console) serve(ctx context.Context, _ serve.Wired) error {
+func (c *console) serve(ctx context.Context) error {
 	l, err := relayconsole.Listen(c.r.Relay.ConsoleAddr)
 	if err != nil {
 		return fmt.Errorf("console: %w (is another gawk-relay running? -console-addr picks another port)", err)
@@ -172,7 +160,7 @@ func interactive() bool {
 
 // watchUpdates keeps the "update available" line current. A dev build
 // never checks.
-func (c *console) watchUpdates(ctx context.Context, _ serve.Wired) error {
+func (c *console) watchUpdates(ctx context.Context) error {
 	if !releaseVersion(c.r.Cfg.ReleaseVersion) {
 		return nil
 	}
@@ -205,7 +193,7 @@ func releaseVersion(v string) bool {
 }
 
 // watchFirewall re-reads whether our rule exists (Windows only).
-func (c *console) watchFirewall(ctx context.Context, _ serve.Wired) error {
+func (c *console) watchFirewall(ctx context.Context) error {
 	t := time.NewTicker(firewallEvery)
 	defer t.Stop()
 	for {
@@ -223,13 +211,6 @@ func (c *console) watchFirewall(ctx context.Context, _ serve.Wired) error {
 	}
 }
 
-func (c *console) link() consoleLink {
-	if p := linkForConsole.Load(); p != nil {
-		return *p
-	}
-	return nil
-}
-
 // State is the console's snapshot.
 func (c *console) State() relayconsole.State {
 	s := relayconsole.State{
@@ -237,7 +218,7 @@ func (c *console) State() relayconsole.State {
 		RelayPort: addrPort(c.r.Cfg.Addr),
 		UIPort:    addrPort(c.r.Relay.UIAddr),
 	}
-	link := c.link()
+	link := c.link
 	c.mu.Lock()
 	standalone, update, fwOK := c.standalone, c.update, c.firewallOK
 	upLowered, downLowered := c.uplink, c.downlink
@@ -274,14 +255,14 @@ func (c *console) State() relayconsole.State {
 			s.CertRotatesIn = d
 		}
 	}
-	if w := c.wired.Load(); w != nil && w.Registry != nil {
-		for _, b := range w.Registry.AdminStats() {
+	if c.registry != nil {
+		for _, b := range c.registry.AdminStats() {
 			if b.Role != "origin" || !b.PublisherActive && b.GraceRemainingSeconds == 0 {
 				continue
 			}
 			row := relayconsole.LiveRow{Code: b.ID, LocalViewers: b.ViewersLocal}
-			if popLink != nil {
-				row.Wall, row.Label = popLink.WallRow(b.ID)
+			if link != nil {
+				row.Wall, row.Label = link.WallRow(b.ID)
 			}
 			if usage.Outside != nil {
 				o, ok := usage.Outside[b.ID]
@@ -294,8 +275,8 @@ func (c *console) State() relayconsole.State {
 		}
 	}
 	s.Health = c.health(s, fwOK)
-	if h, ok := link.(interface{ Health() []adminapi.HealthLine }); ok {
-		s.Health = append(s.Health, h.Health()...) // the named tier's lines (pop_named.go)
+	if link != nil {
+		s.Health = append(s.Health, link.Health()...)
 	}
 	return s
 }
@@ -347,7 +328,7 @@ func plural(n int, one, many string) string {
 
 // Pair redeems a pairing string through the PoP link.
 func (c *console) Pair(ctx context.Context, s string) error {
-	if l := c.link(); l != nil {
+	if l := c.link; l != nil {
 		return l.Pair(ctx, s)
 	}
 	return errors.New("this gawk-relay cannot pair with a home fleet yet; it runs standalone")
@@ -381,7 +362,7 @@ func (c *console) SetLANOverride(a netip.Addr) error {
 // -uplink-budget flag, then the home fleet's ceiling); zero goes back to it.
 func (c *console) LowerUplink(b config.Budget) error {
 	var ceiling config.Budget
-	if l := c.link(); l != nil {
+	if l := c.link; l != nil {
 		ceiling = l.UplinkCeiling()
 	}
 	return c.lower(&c.uplink, minBudget(c.r.Relay.UplinkBudget, ceiling), b, "uplink")
@@ -400,7 +381,7 @@ func (c *console) lower(dst *config.Budget, ceiling, b config.Budget, what strin
 	*dst = b
 	up, down := c.uplink, c.downlink
 	c.mu.Unlock()
-	if l := c.link(); l != nil {
+	if l := c.link; l != nil {
 		l.LowerBudgets(up, down)
 	}
 	return nil

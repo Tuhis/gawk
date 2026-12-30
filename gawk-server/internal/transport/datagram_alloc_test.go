@@ -96,7 +96,7 @@ func fanOutChunks(t *testing.T, n int, beforeSend func()) int64 {
 	}, discardLog)
 	pub, id := dialPublisherAndGetID(t, ctx, port, clientTLS)
 	sub := dialSubscriber(t, ctx, port, id, clientTLS)
-	waitFor(t, 5*time.Second, func() bool { return r.ViewerSubscribers(id) == 1 }, "the viewer's subscription")
+	waitFor(t, 5*time.Second, func() bool { return localViewers(r, id) == 1 }, "the viewer's subscription")
 
 	// Each chunk's payload is its frame ID's low byte less one, so a buffer
 	// reused before its datagram left shows up as a corrupt chunk.

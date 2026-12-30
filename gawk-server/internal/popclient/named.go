@@ -117,7 +117,7 @@ type NamedOptions struct {
 	Now                                 func() time.Time
 	Log                                 *slog.Logger
 	// Send replaces the client's Send (tests).
-	Send func(rec any) error
+	Send func(rec poplink.Record) error
 }
 
 // Named is the PoP's named tier.
@@ -187,12 +187,12 @@ func NewNamed(c *Client, o NamedOptions) *Named {
 	n.load()
 	if c != nil {
 		c.named.Store(n)
-		c.OnRecord(poplink.TConfig, func(rec any) {
+		c.OnRecord(poplink.TConfig, func(rec poplink.Record) {
 			if r, ok := rec.(*poplink.Config); ok {
 				go n.onConfig(r.NamedHost)
 			}
 		})
-		c.OnRecord(poplink.TCertificate, func(rec any) {
+		c.OnRecord(poplink.TCertificate, func(rec poplink.Record) {
 			if r, ok := rec.(*poplink.Certificate); ok {
 				go n.onCertificate(*r)
 			}

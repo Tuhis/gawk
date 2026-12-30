@@ -147,8 +147,8 @@ type Row struct {
 
 	// --- Provenance ---
 	// Repairs names each one-time history rewrite that changed this row after
-	// it was written (internal/repair, docs/33 §4.17), by a stable id. Absent
-	// on every row written whole, which is every row since the repair shipped:
+	// it was written (docs/33 §4.17), by a stable id. Absent
+	// on every row written whole, which is every row since v1.14.2:
 	// a reader that sees an id knows which fields were removed and why.
 	Repairs []string `json:"repairs,omitempty"`
 }

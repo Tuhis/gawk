@@ -36,6 +36,10 @@ pub const KEYFRAME_STALL_MS: f64 = 8000.0;
 /// The SPA's `FRAMES_FLOWING_WINDOW_MS`: what tells a wedged stream path
 /// from a broadcaster who stepped away.
 pub const FRAMES_FLOWING_WINDOW_MS: f64 = 1000.0;
+/// The SPA's `KEYFRAME_STALL_MIN_DELTAS`: twice the longest GOP a gawk
+/// broadcaster sends. The native ones count it in frames, so after a static
+/// spell, or on a screen that hardly changes, an old keyframe proves nothing.
+pub const KEYFRAME_STALL_MIN_DELTAS: u32 = 120;
 /// The SPA's `SESSION_STALL_MS`: three missed ViewerCount keepalives.
 pub const SESSION_STALL_MS: f64 = 15_000.0;
 /// The SPA's `MEDIA_STALL_MS`.
@@ -92,6 +96,14 @@ pub enum ViewerEvent {
     /// to this viewer (0x19). The app probes it and, when it answers,
     /// reconnects there with the same code (item 43.3).
     LocalRelayOffer(gawk_engine::localrelay::Offer),
+    /// R100 (docs/103 D3): the relay's RelayIdentity on this subscribe
+    /// session, sent once at its start when it takes reports or advertises
+    /// terms. `takes_reports` is D19's gate for Report; `terms_url` is empty
+    /// for none (the wire parser already dropped a non-https one).
+    RelayIdentity {
+        takes_reports: bool,
+        terms_url: String,
+    },
     /// The session's diagnostics, every 500 ms.
     Stats(PipelineStats),
 }
@@ -102,7 +114,8 @@ pub enum ViewerEvent {
 pub enum Stall {
     /// Nothing at all for [`SESSION_STALL_MS`].
     Session,
-    /// Deltas flowing, no keyframe for [`KEYFRAME_STALL_MS`].
+    /// Deltas flowing, no keyframe for [`KEYFRAME_STALL_MS`] and
+    /// [`KEYFRAME_STALL_MIN_DELTAS`].
     Keyframe,
     /// No video or audio for [`MEDIA_STALL_MS`] while ClockMappings prove
     /// the broadcaster is capturing (armed only once audio was seen).
@@ -159,7 +172,12 @@ pub struct Pipeline {
     renderer_hold_ms: f64,
     last_inbound_ms: Option<f64>,
     last_frame_ms: Option<f64>,
-    last_keyframe_ms: Option<f64>,
+    /// Whether a keyframe ever arrived: the keyframe watchdog's arming.
+    keyframe_seen: bool,
+    deltas_since_keyframe: u32,
+    /// When the current unbroken run of those deltas began; a pause longer
+    /// than [`FRAMES_FLOWING_WINDOW_MS`] starts a new one.
+    deltas_flowing_since_ms: f64,
     last_media_ms: Option<f64>,
     mappings_since_media: u32,
     audio_seen: bool,
@@ -195,7 +213,9 @@ impl Pipeline {
             renderer_hold_ms: 0.0,
             last_inbound_ms: None,
             last_frame_ms: None,
-            last_keyframe_ms: None,
+            keyframe_seen: false,
+            deltas_since_keyframe: 0,
+            deltas_flowing_since_ms: 0.0,
             last_media_ms: None,
             mappings_since_media: 0,
             audio_seen: false,
@@ -416,6 +436,14 @@ impl Pipeline {
                     out.push(ViewerEvent::LocalRelayOffer(offer));
                 }
             }
+            gawk_wire::TYPE_RELAY_IDENTITY => {
+                if let Ok(id) = gawk_wire::parse_relay_identity(msg) {
+                    out.push(ViewerEvent::RelayIdentity {
+                        takes_reports: id.takes_reports(),
+                        terms_url: id.terms_url.to_owned(),
+                    });
+                }
+            }
             // Parity needs no negotiation on the viewer (the fleet default
             // applies), and striping is not in v1 (D13).
             TYPE_RELAY_CAPABILITIES => {}
@@ -467,10 +495,19 @@ impl Pipeline {
 
     fn note_frame(&mut self, ts_us: u64, keyframe: bool, now_ms: f64) {
         self.jitter.record_arrival(ts_us, now_ms);
-        self.last_frame_ms = Some(now_ms);
         if keyframe {
-            self.last_keyframe_ms = Some(now_ms);
+            self.keyframe_seen = true;
+            self.deltas_since_keyframe = 0;
+        } else {
+            let paused = self
+                .last_frame_ms
+                .is_none_or(|t| now_ms - t > FRAMES_FLOWING_WINDOW_MS);
+            if self.deltas_since_keyframe == 0 || paused {
+                self.deltas_flowing_since_ms = now_ms;
+            }
+            self.deltas_since_keyframe = self.deltas_since_keyframe.saturating_add(1);
         }
+        self.last_frame_ms = Some(now_ms);
         if self.newest_frame_ts_us.is_none_or(|n| ts_us > n) {
             self.newest_frame_ts_us = Some(ts_us);
         }
@@ -620,9 +657,12 @@ impl Pipeline {
         {
             return Some(Stall::Session);
         }
-        if let (Some(kf), Some(frame)) = (self.last_keyframe_ms, self.last_frame_ms)
-            && now_ms - frame <= FRAMES_FLOWING_WINDOW_MS
-            && now_ms - kf >= KEYFRAME_STALL_MS
+        if self.keyframe_seen
+            && self.deltas_since_keyframe >= KEYFRAME_STALL_MIN_DELTAS
+            && self
+                .last_frame_ms
+                .is_some_and(|t| now_ms - t <= FRAMES_FLOWING_WINDOW_MS)
+            && now_ms - self.deltas_flowing_since_ms >= KEYFRAME_STALL_MS
         {
             return Some(Stall::Keyframe);
         }

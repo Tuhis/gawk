@@ -284,16 +284,51 @@ fn the_session_watchdog_fires_after_15s_of_silence_only() {
     assert_eq!(p.stall(1000.0 + SESSION_STALL_MS), Some(Stall::Session));
 }
 
+/// Deltas `ids`, one every `step_ms` from `from_ms`; returns the last one's
+/// arrival time.
+fn deltas(
+    p: &mut Pipeline,
+    out: &mut Vec<ViewerEvent>,
+    ids: std::ops::Range<u32>,
+    from_ms: f64,
+    step_ms: f64,
+) -> f64 {
+    let mut t = from_ms;
+    for id in ids {
+        t = from_ms + f64::from(id) * step_ms;
+        for d in delta_datagrams(id, u64::from(id) * 16_000, &[1; 10]) {
+            p.on_datagram(&d, t, out);
+        }
+    }
+    t
+}
+
 #[test]
 fn the_keyframe_watchdog_fires_only_while_deltas_still_flow() {
     let (mut p, mut out) = playing(); // keyframe at 1000
-    let t = 1000.0 + KEYFRAME_STALL_MS;
-    for d in delta_datagrams(1, 16_000, &[1; 10]) {
-        p.on_datagram(&d, t - 10.0, &mut out);
-    }
+    let t = deltas(&mut p, &mut out, 1..202, 1000.0, 50.0);
+    assert!(t - 1000.0 >= KEYFRAME_STALL_MS);
     assert_eq!(p.stall(t), Some(Stall::Keyframe));
     // A broadcaster who stepped away sends nothing: not a stall.
     assert_eq!(p.stall(t + FRAMES_FLOWING_WINDOW_MS + 1.0), None);
+}
+
+#[test]
+fn a_static_screen_that_moves_again_is_not_a_keyframe_stall() {
+    // Damage-driven capture and a GOP counted in frames: the first frames
+    // after a pause are deltas, with the last keyframe as old as the pause.
+    let (mut p, mut out) = playing(); // keyframe at 1000
+    let t = deltas(&mut p, &mut out, 1..26, 31_000.0, 16.0);
+    assert_eq!(p.stall(t), None);
+}
+
+#[test]
+fn a_slow_trickle_of_frames_is_not_a_keyframe_stall() {
+    // Two changes a second: a 30-frame GOP lasts 15 s.
+    let (mut p, mut out) = playing(); // keyframe at 1000
+    let t = deltas(&mut p, &mut out, 1..30, 1000.0, 500.0);
+    assert!(t - 1000.0 >= KEYFRAME_STALL_MS);
+    assert_eq!(p.stall(t), None);
 }
 
 #[test]

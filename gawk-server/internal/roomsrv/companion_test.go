@@ -345,7 +345,7 @@ func TestCompanionRemovedAndReplaced(t *testing.T) {
 	_ = context.Background
 }
 
-// attachmentWrites records what OnAttachmentsChanged was told, as the
+// attachmentWrites records what AttachmentsChanged was told, as the
 // cluster store writes it to the CR's status.attachments.
 type attachmentWrites struct {
 	mu   sync.Mutex
@@ -354,7 +354,7 @@ type attachmentWrites struct {
 }
 
 func (w *attachmentWrites) hook(o *Options) {
-	o.OnAttachmentsChanged = func(_ string, list []rooms.Attachment) {
+	storeHooks(o).attachments = func(_ string, list []rooms.Attachment) {
 		w.mu.Lock()
 		w.last, w.n = list, w.n+1
 		w.mu.Unlock()

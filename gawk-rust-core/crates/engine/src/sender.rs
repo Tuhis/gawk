@@ -92,10 +92,6 @@ struct State {
     next_audio_seq: u32,
     audio_config_sent_at_ms: u64,
     audio_config_sent: bool,
-    audio_checked: bool,
-    /// Latches the R25 Decision-10 refusal: a bitstream that disagrees with
-    /// the advertised config is not shipped.
-    audio_errored: bool,
 
     st: Stats,
     last_keyframe_us: u64,
@@ -136,11 +132,6 @@ fn datagrams_dropped(c: &PathCounters) -> u64 {
     c.datagrams_offered.saturating_sub(c.datagrams_sent)
 }
 
-/// Verifies the first audio packet's bitstream against the advertised config
-/// (R25 Decision 10). Pluggable: the real TOC parser lands with the audio
-/// crate (WB5); `None` skips the check.
-pub type AudioBitstreamCheck = Box<dyn Fn(&[u8], &AudioFormat) -> Result<(), String> + Send + Sync>;
-
 pub struct Sender {
     // Arc'd (like `state` and `kf`) so the spawned keyframe writer task can
     // reach the current session when it picks up a pending keyframe.
@@ -150,21 +141,12 @@ pub struct Sender {
     // caller has moved on.
     state: Arc<Mutex<State>>,
     kf: Arc<Mutex<KfSlot>>,
-    audio_check: Option<AudioBitstreamCheck>,
     /// R73's carrier lane (docs/75 D3): idle until a GOP engages it.
     lane: CarrierLane,
 }
 
 impl Sender {
     pub fn new(relay: Arc<dyn RelaySession>, clock: Arc<dyn Clock>) -> Self {
-        Self::with_audio_check(relay, clock, None)
-    }
-
-    pub fn with_audio_check(
-        relay: Arc<dyn RelaySession>,
-        clock: Arc<dyn Clock>,
-        audio_check: Option<AudioBitstreamCheck>,
-    ) -> Self {
         let relay = Arc::new(Mutex::new(relay));
         Self {
             lane: CarrierLane::new(relay.clone()),
@@ -180,8 +162,6 @@ impl Sender {
                 next_audio_seq: 0,
                 audio_config_sent_at_ms: 0,
                 audio_config_sent: false,
-                audio_checked: false,
-                audio_errored: false,
                 st: Stats::default(),
                 last_keyframe_us: 0,
                 kf_interval_ms: 0.0,
@@ -205,7 +185,6 @@ impl Sender {
                 closing: watch::Sender::new(false),
                 handles: Vec::new(),
             })),
-            audio_check,
         }
     }
 
@@ -301,9 +280,9 @@ impl Sender {
     /// whose encoder, codec string and audio format may all differ from the
     /// last one's. The cached DecoderConfig and audio config are dropped so
     /// the new pipeline's [`Sender::set_codec`] and
-    /// [`Sender::set_audio_format`] describe it, and the audio bitstream
-    /// check runs again on its first packet. The frameId space and the chunk
-    /// budget carry on, as across a resume: continuity is the resume signal.
+    /// [`Sender::set_audio_format`] describe it. The frameId space and the
+    /// chunk budget carry on, as across a resume: continuity is the resume
+    /// signal.
     pub fn new_lineage(&self) {
         let mut s = self.state.lock().unwrap();
         s.config_datagram = None;
@@ -311,11 +290,6 @@ impl Sender {
         s.audio_format = None;
         s.audio_config_datagram = None;
         s.audio_config_sent = false;
-        s.audio_checked = false;
-        if s.audio_errored {
-            s.audio_errored = false;
-            s.st.audio_state.clear();
-        }
         // The new encoder's GOP is its own; the cadence is measured afresh.
         s.last_keyframe_us = 0;
     }
@@ -736,24 +710,10 @@ impl Sender {
     /// config piggybacks at 1 Hz on the packet flow (50 packets/s is already
     /// a scheduler); a failure here touches NO video counter.
     pub fn send_audio(&self, p: AudioPacket) {
-        // First packet: verify the bitstream against the advertised config
-        // (R25 Decision 10) — never ship a config that lies about the stream.
         {
             let mut s = self.state.lock().unwrap();
             if s.audio_config_datagram.is_none() {
                 return; // no format: nothing on the wire could describe this
-            }
-            if !s.audio_checked {
-                s.audio_checked = true;
-                if let (Some(check), Some(format)) = (&self.audio_check, &s.audio_format)
-                    && check(&p.data, format).is_err()
-                {
-                    s.audio_errored = true;
-                    s.st.audio_state = "error".into();
-                }
-            }
-            if s.audio_errored {
-                return;
             }
             if p.data.is_empty() || p.data.len() > wire::MAX_AUDIO_PAYLOAD {
                 s.st.audio_packets_dropped += 1;

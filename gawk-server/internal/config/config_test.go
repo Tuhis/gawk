@@ -49,6 +49,7 @@ func TestDefaults(t *testing.T) {
 		// R91 CL9 (docs/95 §5.9): the peek caps, defaulted.
 		RoomMaxPeeks: 50, RoomMaxPeeksPerIP: 8,
 		RoomMaxKnocks: 10, RoomMaxKnocksPerIP: 4, RoomKnockTimeout: 10 * time.Minute,
+		ReportRateSession: 5, ReportRateIP: 20,
 		// R79 (docs/80 §11.4): voice is off (no bridge), its caps defaulted.
 		VoiceMaxRooms:        10,
 		VoiceMaxUsersPerRoom: 25,
@@ -1133,6 +1134,47 @@ func TestKnockKnobs(t *testing.T) {
 	} {
 		if _, err := ParseFlags(tc.args, noEnv); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want one naming %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// R100 (docs/103 D1, D7): the report knobs parse from flags and GAWK_*
+// envs, default off with D7's limits, and a terms URL that the wire would
+// not carry is refused at startup rather than silently dropped.
+func TestReportKnobs(t *testing.T) {
+	cfg, err := ParseFlags(nil, noEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Reports || cfg.TermsURL != "" || cfg.ReportRateSession != 5 || cfg.ReportRateIP != 20 {
+		t.Fatalf("defaults = %v %q %d %d", cfg.Reports, cfg.TermsURL, cfg.ReportRateSession, cfg.ReportRateIP)
+	}
+	cfg, err = ParseFlags([]string{"-reports", "-terms-url", " https://gawk.ioio.fi/#/terms ",
+		"-report-rate-session", "3", "-report-rate-ip", "7"}, noEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Reports || cfg.TermsURL != "https://gawk.ioio.fi/#/terms" || cfg.ReportRateSession != 3 || cfg.ReportRateIP != 7 {
+		t.Fatalf("flags = %+v", cfg)
+	}
+	cfg, err = ParseFlags(nil, envMap(map[string]string{
+		"GAWK_REPORTS": "true", "GAWK_TERMS_URL": "https://example.com/terms",
+		"GAWK_REPORT_RATE_SESSION": "4", "GAWK_REPORT_RATE_IP": "9",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Reports || cfg.TermsURL != "https://example.com/terms" || cfg.ReportRateSession != 4 || cfg.ReportRateIP != 9 {
+		t.Fatalf("env = %+v", cfg)
+	}
+	for _, u := range []string{"http://example.com", "https://", "https://a b", "https://" + strings.Repeat("a", 200)} {
+		if _, err := ParseFlags([]string{"-terms-url", u}, noEnv); err == nil {
+			t.Errorf("terms-url %q accepted", u)
+		}
+	}
+	for _, args := range [][]string{{"-report-rate-session", "0"}, {"-report-rate-ip", "0"}} {
+		if _, err := ParseFlags(args, noEnv); err == nil {
+			t.Errorf("%v accepted", args)
 		}
 	}
 }

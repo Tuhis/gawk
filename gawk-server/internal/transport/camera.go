@@ -290,13 +290,6 @@ func (s *Server) handleInternalRoomCamera(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// cameraClaimer is the coordinator's camera mint claim (cluster.Coordinator
-// implements it). A coordinator without it cannot mark the Lease, and an
-// unmarked camera would be a stream to every edge, so the publish fails.
-type cameraClaimer interface {
-	ClaimCamera(ctx context.Context, broadcastID, room string) (int64, error)
-}
-
 // isCameraBroadcast reports whether id is a camera, by this pod's hub or, in
 // cluster mode, by the origin Lease as the informer last saw it.
 func (s *Server) isCameraBroadcast(id string) bool {
@@ -378,10 +371,12 @@ func (s *Server) endCameraPublish(cp *cameraPublish) {
 	sess := cp.sess
 	cp.sess = nil
 	s.cams.mu.Unlock()
+	// Detach first, so the hub's removal finds no publisher to close: this
+	// is the one place that closes it, after the in-band notice. A second
+	// caller (the expiry and the home's end can come together) finds sess
+	// taken, and must not get to the removal before the first has detached.
+	cp.pub.Close()
 	if sess != nil {
-		// Detach first, so the hub's removal finds no publisher to close
-		// with its own code.
-		cp.pub.Close()
 		closeWithNoticeAsync(sess, cameraPublisherEndCode, cameraEndedReason)
 	}
 	s.registry.StopBroadcast(cp.id)
@@ -585,12 +580,6 @@ func (s *Server) cameraGoneForTicket(q url.Values) bool {
 	if err != nil {
 		return false
 	}
-	ok, _ := s.cameraViewerCheck(v)
-	return ok
-}
-
-// cameraViewerAllowed is cameraViewerCheck's verdict alone.
-func (s *Server) cameraViewerAllowed(v *cameraViewer) bool {
 	ok, _ := s.cameraViewerCheck(v)
 	return ok
 }

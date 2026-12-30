@@ -73,7 +73,6 @@ describe('RoomAudioMixer', () => {
     mixer.setMasterMuted(false);
     expect(contexts[0].gains[0].gain.value).toBe(0.4);
     mixer.setMasterVolume(2);
-    expect(mixer.masterVolume).toBe(1);
     expect(contexts[0].gains[0].gain.value).toBe(1);
   });
 

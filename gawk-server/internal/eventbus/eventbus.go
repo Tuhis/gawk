@@ -541,9 +541,7 @@ func (p *Publisher) warn(msg string, args ...any) {
 // (docs/51 D3).
 func randomSeqStart() uint64 {
 	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return uint64(time.Now().UnixNano())
-	}
+	rand.Read(b[:])
 	// Leave room to count without wrapping; the value only has to be unlikely
 	// to collide with the previous process's range.
 	return binary.BigEndian.Uint64(b[:]) >> 16

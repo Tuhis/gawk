@@ -27,8 +27,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import fi.ioio.gawk.broadcast.BroadcastController
 import fi.ioio.gawk.data.AppSettings
+import fi.ioio.gawk.data.Safety
 import fi.ioio.gawk.data.Server
 import fi.ioio.gawk.player.PlayerActivity
+import fi.ioio.gawk.ui.AgreementDialog
 import fi.ioio.gawk.ui.BroadcastScreen
 import fi.ioio.gawk.ui.GawkTheme
 import fi.ioio.gawk.ui.SettingsScreen
@@ -99,6 +101,8 @@ class MainActivity : ComponentActivity() {
                             Tab.Broadcast -> BroadcastScreen(settings)
                             Tab.Settings -> SettingsScreen(settings, server) { pendingServer.value = null }
                         }
+                        // R100 (docs/103 D20): the community rules first.
+                        AgreementDialog()
                     }
                 }
             }
@@ -119,6 +123,8 @@ class MainActivity : ComponentActivity() {
     private fun devConfig(intent: Intent?) {
         if (!BuildConfig.DEBUG || intent == null) return
         intent.getStringExtra("devTab")?.let { t -> Tab.entries.firstOrNull { it.name == t }?.let { tab.value = it } }
+        // R100: the emulator tests that test something else start agreed.
+        Safety.applyDevExtras(agreed = intent.getBooleanExtra("devAgreed", false))
         val relay = intent.getStringExtra("devRelay") ?: return
         val settings = AppSettings.get(this)
         settings.update { p ->
@@ -158,10 +164,11 @@ class MainActivity : ComponentActivity() {
         // whatever server is selected here.
         val defaultRelay = settings.allServers().first().url
         when (val link = parsed.link) {
-            is GawkLink.Watch -> PlayerActivity.watch(this, link.id, link.relay ?: defaultRelay)
+            // R100 (docs/103 D20): after the community rules.
+            is GawkLink.Watch -> Safety.gate { PlayerActivity.watch(this, link.id, link.relay ?: defaultRelay) }
             is GawkLink.Room -> {
                 link.nick?.let { n -> if (settings.prefs.value.nickname.isEmpty()) settings.update { it.copy(nickname = n) } }
-                PlayerActivity.room(this, link.code, link.relay ?: defaultRelay)
+                Safety.gate { PlayerActivity.room(this, link.code, link.relay ?: defaultRelay) }
             }
             is GawkLink.Broadcast -> {
                 // docs/68 D4: a link prefills and never starts; while live it

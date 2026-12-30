@@ -129,7 +129,7 @@ export function FleetView() {
   const trendBands = useMemo<Band[]>(
     () =>
       since && timeline && since > timeline.fromMs
-        ? [{ fromMs: timeline.fromMs, toMs: since, kind: 'veil', label: 'service not installed yet' }]
+        ? [{ fromMs: timeline.fromMs, toMs: since, label: 'service not installed yet' }]
         : [],
     [since, timeline],
   );

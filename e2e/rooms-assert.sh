@@ -338,7 +338,7 @@ kubectl delete --raw "$ROOMS_API/$WALL" >/dev/null
 echo "PASS: party wall $WALL (spec.pop) — no attach grant, an attach secret is 403, an outsider's ordinary attach left it empty"
 
 # -------------------------------------- 4. a dynamic room minted by pubsim
-"$PUBSIM" -url "$RELAY_URL" -insecure -duration "$((3 * DEADLINE + 120))s" -room-new -label pc -nick pubsim \
+"$PUBSIM" -url "$RELAY_URL" -insecure -duration "$((3 * DEADLINE + 120))s" -room-new -nick pubsim \
   > "$OUT/pubsim-room.out" 2> "$OUT/pubsim-room.err" &
 PUBSIM_PID=$!
 for _ in $(seq 150); do

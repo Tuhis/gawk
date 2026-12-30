@@ -238,8 +238,7 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     const ownTile = screen.getByTestId('room-tile');
     expect(ownTile.getAttribute('data-own')).toBe('true');
     expect(screen.getByTestId('own-preview')).toBeTruthy();
-    // No own-tile glass bar: nothing is duplicated. Detach lives in the panel.
-    expect(screen.queryByTestId('own-bar')).toBeNull();
+    // Nothing is duplicated on the own tile. Detach lives in the panel.
     expect(screen.queryByRole('button', { name: 'Detach from room' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
     expect(screen.getByRole('button', { name: 'Detach my desk' })).toBeTruthy();

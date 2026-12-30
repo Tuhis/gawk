@@ -10,8 +10,8 @@
 // registry unit-testable with fakes and keep the datagram path untouched
 // (docs/44 D1).
 //
-// Cluster mode (RM3) layers on top through Store / home-pod hooks; with
-// none installed the registry is the single-pod truth, which is exactly the
+// Cluster mode (RM3) layers on top through Store; with LocalStore, the
+// default, the registry is the single-pod truth, which is exactly the
 // -cluster-mode-off shape the hub has.
 package roomsrv
 
@@ -33,6 +33,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/events"
 	"github.com/Tuhis/gawk/gawk-server/internal/broadcastid"
 	"github.com/Tuhis/gawk/gawk-server/internal/eventbus"
+	"github.com/Tuhis/gawk/gawk-server/internal/reports"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 	"github.com/Tuhis/gawk/gawk-server/voice"
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -104,7 +105,7 @@ type BroadcastState struct {
 	// Live is true while the publisher session is up; false means "away"
 	// (within the broadcast grace).
 	Live bool
-	// Viewers is the human viewer count (R18 ViewerSubscribers).
+	// Viewers is the human viewer count (R18).
 	Viewers int
 }
 
@@ -155,71 +156,31 @@ type Options struct {
 	// Obfuscate keys rooms in /statusz and metrics (docs/44 D16). Nil means
 	// the raw code is used — tests only; main always passes the hub's HMAC.
 	Obfuscate func(string) string
-	// PodName names this pod. Nothing in the registry reads it; the cluster
-	// store has its own (roomcluster.Options.PodName).
-	PodName string
-	Log     *slog.Logger
+	Log       *slog.Logger
 	// Now and AfterFunc are test seams; zero values mean wall clock.
 	Now       func() time.Time
 	AfterFunc func(time.Duration, func()) *time.Timer
 	// RefreshInterval paces RunRefresh; zero means DefaultRefreshInterval.
 	RefreshInterval time.Duration
-	// UnknownIsExpired makes Refresh treat a broadcast its source no longer
-	// knows as gone: the attachment is removed with reason expired. Set
-	// only in cluster mode, where the source is fleet-wide (local hub, else
-	// the origin lease) and the hub's expiry hook fires on the ORIGIN pod,
-	// which need not be the room's home (docs/44 §4.5). In single-pod mode
-	// the hook is the whole lifecycle and the poll ignores unknowns.
-	UnknownIsExpired bool
-	// OnRoomEnded / OnRoomEmpty / OnAttachmentsChanged are the cluster
-	// seams (RM3): a store reacts to them to delete the CR, stamp
-	// emptySince, or rewrite status.attachments. All optional, all called
-	// OUTSIDE the registry lock.
+	// Store is where rooms outlive this pod's memory; nil means LocalStore.
+	// Cluster mode installs its own later with SetStore, since that store is
+	// built over the registry.
+	Store Store
 	// OnEvent, when set, receives one R50 bus event per transition this pod
 	// publishes (docs/51 D4). It MUST NOT block — it is called under the
 	// registry lock, and the publisher's contract is a non-blocking send.
 	// Only the HOME pod has the room, so each fact is published once.
-	OnEvent              func(eventbus.Event)
-	OnRoomEnded          func(code string, reason uint8)
-	OnRoomEmpty          func(code string, empty bool)
-	OnAttachmentsChanged func(code string, attachments []rooms.Attachment)
-	// Reserve is consulted at mint before a dynamic code is used, on top
-	// of the local hub/room checks: cluster mode reserves the code by
-	// creating the Room CR (docs/44 §4.2), single-pod mode leaves it nil.
-	// ErrUnavailable and ErrMaxRooms pass through; any other error means
-	// "taken", and minting retries with a fresh code.
-	Reserve func(ctx context.Context, room *rooms.Room) error
-	// Unreserve undoes a Reserve whose code turned out to be taken locally
-	// between the pre-check and the insert (an adoption racing the mint):
-	// the store deletes the CR and stops renewing its lease. Nil in
-	// single-pod mode.
-	Unreserve func(ctx context.Context, code string)
-	// AttachSecret resolves a static room's attach secret at join time
-	// (review finding 3: the portal rotates the Secret in place, so a
-	// cached copy on a homed room would keep admitting the old one).
-	// found=false means "this room has no Secret reference; use the
-	// definition's inline secret"; an error means the reference exists but
-	// could not be read — the join fails closed with ErrUnavailable. Nil
-	// means inline secrets only (file source, tests).
-	AttachSecret func(code string) (secret string, found bool, err error)
+	OnEvent func(eventbus.Event)
 
 	// Voice is R79's room voice (docs/80); the zero value is the off-path.
 	Voice VoiceOptions
-	// VoiceEpoch is the cluster seam for a room's epoch (D7): the room
-	// lease generation, ok false when this pod does not hold the lease. Nil
-	// means single-pod: one random epoch per process.
-	VoiceEpoch func(code string) (uint64, bool)
-	// VoiceRoomsInUse, when set, counts voice-live dynamic rooms fleet-wide
-	// (cluster mode, from the Room CRs) for -voice-max-rooms; nil counts
-	// this pod's.
-	VoiceRoomsInUse func() int
 	// OnVoiceChanged is told, outside the lock, whenever the set of
 	// voice-live rooms or a room's mapping changes: the observer links
 	// reconcile on it. Must not block.
 	OnVoiceChanged func()
 
 	// Cameras is R89's room cameras (docs/93); the zero value is the
-	// off-path. The home epoch of a camera ticket is VoiceEpoch's.
+	// off-path.
 	Cameras CameraOptions
 	// Calls is R91's calls (docs/95): rooms minted with no broadcast. The
 	// zero value is the off-path.
@@ -250,6 +211,11 @@ type Options struct {
 	// telemetry and no participant gets a RoomEventTelemetryHello. The
 	// transport installs it with SetCallTelemetry, since it owns the key.
 	CallTelemetry CallTelemetryFunc
+
+	// Reports is R100's report queue (docs/103 D6, D8); nil means this
+	// relay does not take reports and RoomCommandReport is refused
+	// Unsupported.
+	Reports *reports.Queue
 }
 
 // Registry is the single-pod room registry.
@@ -269,10 +235,10 @@ type Registry struct {
 	attached map[string]string
 	walls    map[string]string
 	tokens   Tokens
+	// store is Options.Store, or what SetStore replaced it with. Not under
+	// mu: it is set before the registry has a session.
+	store Store
 
-	// epoch is a single pod's voice epoch (D7), chosen at construction;
-	// unused when Options.VoiceEpoch is set.
-	epoch uint64
 	// voiceSeq numbers voice states (voiceRoom.id).
 	voiceSeq uint64
 	// voiceNonces are the accepted ticket nonces, until their expiry (D5).
@@ -288,9 +254,6 @@ type Registry struct {
 	// knockOutcomes and removals are R97's counters (the metrics' totals).
 	knockOutcomes KnockOutcomes
 	removals      uint64
-	// shareNonces are the share tickets consumed, until their expiry
-	// (companion.go, docs/100 D19).
-	shareNonces map[[wire.CameraNonceSize]byte]time.Time
 }
 
 // slotsLocked is the map rm's attachments are recorded in: walls for a
@@ -317,12 +280,18 @@ func (r *Registry) roomsOfLocked(id string) []*room {
 }
 
 type room struct {
-	// notifyMu orders this room's attachment-list writes to the cluster
-	// seam (notifyAttachments). Lock order: notifyMu, then Registry.mu.
-	notifyMu sync.Mutex
+	// statusMu orders this room's status writes to the store
+	// (notifyAttachments, notifyEmpty, and the keeper's override in ask.go).
+	// Each holds it across reading what to write and the write, which is
+	// I/O, so the last write is always the newest value. Lock order:
+	// statusMu, then Registry.mu; never the other way round.
+	statusMu sync.Mutex
 
-	code          string // normalized (CR name)
-	display       string // as shown
+	code    string // normalized (CR name)
+	display string // as shown
+	// lastOwners is the last pushed stream owner list (encoded at seq 0,
+	// owners.go). Nil until the first push: an empty room tells nobody.
+	lastOwners    []byte
 	name          string // display name
 	kind          string // rooms.KindStatic / KindDynamic
 	attachSecret  string
@@ -391,11 +360,9 @@ type room struct {
 	// since: voice-live is not live, so AdminRooms leaves it out.
 	voiceOnly bool
 
-	// cameras is the room's own setting (docs/93 D25); cam is non-nil
-	// exactly while the room has cameras, which also needs -room-cameras
-	// (camera.go).
-	cameras bool
-	cam     *cameraRoom
+	// cam is non-nil exactly while the room has cameras: its own setting
+	// (docs/93 D25) and -room-cameras both say so (camera.go).
+	cam *cameraRoom
 
 	// peekers are the sessions looking at the room without being in it
 	// (peek.go). Nothing that counts, lists or keeps a room alive reads it.
@@ -462,6 +429,9 @@ func NewRegistry(opts Options) *Registry {
 	if opts.Voice.MaxUsersPerRoom <= 0 {
 		opts.Voice.MaxUsersPerRoom = DefaultVoiceMaxUsersPerRoom
 	}
+	if opts.Store == nil {
+		opts.Store = NewLocalStore()
+	}
 	opts.Cameras = withCameraDefaults(opts.Cameras)
 	opts.Peeks = withPeekDefaults(opts.Peeks)
 	opts.Ask = withAskDefaults(opts.Ask)
@@ -472,12 +442,11 @@ func NewRegistry(opts Options) *Registry {
 		attached:    make(map[string]string),
 		walls:       make(map[string]string),
 		tokens:      opts.Tokens,
-		epoch:       randomEpoch(),
+		store:       opts.Store,
 		voiceNonces: make(map[[voice.NonceSize]byte]time.Time),
 		cameraByID:  make(map[string]cameraOwner),
 		peekAddrs:   make(map[netip.Addr]int),
 		knockAddrs:  make(map[netip.Addr]int),
-		shareNonces: make(map[[wire.CameraNonceSize]byte]time.Time),
 	}
 }
 
@@ -488,6 +457,10 @@ func (r *Registry) SetTokens(t Tokens) {
 	defer r.mu.Unlock()
 	r.tokens = t
 }
+
+// SetStore installs the cluster's store. Call it before the registry serves
+// anything: what a room is made of depends on it.
+func (r *Registry) SetStore(s Store) { r.store = s }
 
 // Has reports whether a normalized code names a live room. The hub calls it
 // before minting a broadcast ID so /publish never mints an ID that names a
@@ -620,7 +593,7 @@ func (r *Registry) UpsertStatic(def StaticRoom) error {
 		voiceChanged, voiceCloses = r.applyMumbleLocked(rm, mumble)
 		cameraFx = r.applyCamerasLocked(rm, def.Cameras)
 		if r.applyAskSpecLocked(rm, def.Ask.AskToJoin) {
-			go r.clearOverride(rm.code)
+			go r.clearOverride(rm)
 		}
 		return nil
 	}
@@ -631,21 +604,50 @@ func (r *Registry) UpsertStatic(def StaticRoom) error {
 		code: norm, display: display, name: def.DisplayName, kind: rooms.KindStatic,
 		attachSecret: def.AttachSecret, maxBroadcasts: def.MaxBroadcasts,
 		maxParticipants: def.MaxParticipants, pop: def.Pop,
-		createdAt: r.opts.Now(), nextPID: 1, participants: make(map[uint16]*Participant),
+		createdAt: r.opts.Now(),
 	}
-	r.seedAskLocked(rm, def.Ask)
-	voiceChanged, _ = r.applyMumbleLocked(rm, mumble)
-	r.applyCamerasLocked(rm, def.Cameras)
+	voiceChanged = r.homeLocked(rm, roomSeed{ask: def.Ask, mumble: mumble, cameras: def.Cameras, attachments: states})
 	rm.voiceOnly = def.VoiceOnly && rm.voice != nil
-	r.rooms[norm] = rm
-	delete(r.moved, norm) // here again: no longer "moved" (Rehome)
-	for i := range states {
-		if _, taken := r.slotsLocked(rm)[states[i].id]; taken {
-			continue
-		}
-		r.attachLocked(rm, states[i].id, states[i].label, states[i].state, 0)
-	}
 	return nil
+}
+
+// roomSeed is what a room this pod starts homing has from the start: from
+// its definition, from its mint or from the CR of its last home.
+type roomSeed struct {
+	ask     AskState
+	mumble  *rooms.MumbleIntegration // validated (validMumble)
+	cameras bool
+	// attachments are the broadcasts already in it, asked about before the
+	// lock was taken (prefetchStates). One that is in another room by now is
+	// left out.
+	attachments []prefetched
+	// announce publishes the room's own bus event ahead of its streams'.
+	announce func()
+}
+
+// homeLocked makes rm one of this pod's rooms: the one way in for a static
+// room, a minted one and an adopted one. Its identity and limits are set by
+// the caller. An empty dynamic room starts its grace, so a mint or an
+// adoption nobody follows up on still ends. It reports whether the room is
+// voice-live: the caller owes notifyVoiceChanged once the lock is free.
+func (r *Registry) homeLocked(rm *room, seed roomSeed) (voiceChanged bool) {
+	rm.nextPID, rm.participants = 1, make(map[uint16]*Participant)
+	r.rooms[rm.code] = rm
+	r.store.Homed(rm.code)   // a new epoch with the IDs from 1 (Store.Epoch)
+	delete(r.moved, rm.code) // here again: no longer "moved" (Rehome)
+	r.seedAskLocked(rm, seed.ask)
+	voiceChanged, _ = r.applyMumbleLocked(rm, seed.mumble)
+	r.applyCamerasLocked(rm, seed.cameras)
+	if seed.announce != nil {
+		seed.announce()
+	}
+	for _, a := range seed.attachments {
+		if _, taken := r.slotsLocked(rm)[a.id]; !taken {
+			r.attachLocked(rm, a.id, a.label, a.state, 0)
+		}
+	}
+	r.startEmptyGraceLocked(rm)
+	return voiceChanged
 }
 
 // prefetchStates asks the hub about each CR attachment BEFORE the registry
@@ -722,24 +724,26 @@ type Grants struct {
 	// 34). The PoP's own resume token never travels home, and home could
 	// not check it. Set by the transport only, never from a request.
 	VouchedBy func(broadcastID string) bool
+	// RemoteAddr is the participant's address, set by the transport from
+	// the session (or, behind a proxying pod, from the PSK-gated forward):
+	// a report's reporter address and D15's Remove and ban read it
+	// (docs/103 D6, D15). Never logged, never in an event; invalid when
+	// the pod cannot tell (a PoP guest).
+	RemoteAddr netip.Addr
 }
 
-// CheckJoin is the pre-upgrade gate for CONNECT /room/{code}: it resolves
-// the code, verifies the optional creator token and attach secret, and
-// checks the participant limit. It returns the grants the session will
-// carry. ErrNotFound → 404, ErrForbidden → 403, ErrFull → 429.
+// CheckJoinWith is the pre-upgrade gate for CONNECT /room/{code}: it
+// resolves the code, verifies what the join presents and checks the
+// participant limit. It returns the grants the session will carry.
+// ErrNotFound → 404, ErrForbidden → 403, ErrFull → 429.
 //
 // A wrong attach secret is refused even though a viewer needs none: a
 // broadcaster that typed the key wrong must learn it now, not after its
 // first attach command (docs/44 §4.2, §4.9 "wrong attach secret" state).
-func (r *Registry) CheckJoin(code, creatorToken string, attachSecret string, haveAttachSecret bool) (Grants, error) {
-	return r.CheckJoinWith(code, JoinCreds{CreatorToken: creatorToken, AttachSecret: attachSecret, HaveAttach: haveAttachSecret})
-}
-
-// CheckJoinWith is CheckJoin with every credential a join may present
-// (R97): in a room that asks, the Ask to join gate follows the creator
-// token and attach secret checks (docs/100 §5.5), and a desktop companion's
-// share ticket or key is checked in place of a participant's (D20).
+//
+// In a room that asks, the Ask to join gate follows the creator token and
+// attach secret checks (R97, docs/100 §5.5), and a desktop companion's share
+// ticket or key is checked in place of a participant's (D20).
 func (r *Registry) CheckJoinWith(code string, c JoinCreds) (Grants, error) {
 	creatorToken, attachSecret, haveAttachSecret := c.CreatorToken, c.AttachSecret, c.HaveAttach
 	norm, err := rooms.NormalizeCode(code)
@@ -758,9 +762,9 @@ func (r *Registry) CheckJoinWith(code string, c JoinCreds) (Grants, error) {
 		resolved string
 		found    bool
 	)
-	if haveAttachSecret && r.opts.AttachSecret != nil {
+	if haveAttachSecret {
 		var err error
-		resolved, found, err = r.opts.AttachSecret(norm)
+		resolved, found, err = r.store.AttachSecret(norm)
 		if err != nil {
 			return Grants{}, fmt.Errorf("%w: attach secret: %v", ErrUnavailable, err)
 		}
@@ -905,22 +909,20 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 		cameras: req.Cameras && r.opts.Cameras.Enabled,
 		ask:     req.Ask && req.Cameras && r.opts.Cameras.Enabled,
 		minter:  id,
-		admit: func(reserved bool) (*MintResult, error) {
+		admit: func() (*MintResult, error) {
 			// A party wall tile does not count (r.walls): the broadcast stays
 			// on its wall and is in the minted room too (docs/76 item 34).
 			other, taken := r.attached[id]
 			if !taken {
 				return nil, nil
 			}
-			// A repeat is answered only before a code is reserved: after it,
-			// the broadcast was attached elsewhere while the lock was free.
-			if own := r.rooms[other]; !reserved && own != nil && own.minter == id {
+			if own := r.rooms[other]; own != nil && own.minter == id {
 				return &MintResult{Code: own.code, Display: own.display, CreatorToken: tokens.MintCreator(own.code), Repeated: true, Voice: own.voice != nil, Cameras: own.cam != nil}, nil
 			}
 			// The other room's code stays out of the error text (D16).
 			return nil, fmt.Errorf("%w: broadcast is in another room", ErrAlreadyAttached)
 		},
-		populate: func(rm *room) { r.attachLocked(rm, id, req.Label, state, 0) },
+		attachments: []prefetched{{id: id, label: req.Label, state: state}},
 	})
 	if err != nil {
 		return MintResult{}, err
@@ -959,39 +961,40 @@ type mintPlan struct {
 	// -max-calls-per-ip. Invalid for every other room.
 	source netip.Addr
 	// admit runs under r.mu before a code is spent on the room, and again
-	// with reserved set once a cluster reservation returned (the lock was
-	// free across it). A result answers the mint with an existing room; an
-	// error refuses it. It runs before the -max-rooms check.
-	admit func(reserved bool) (*MintResult, error)
-	// populate runs under r.mu on the inserted room, after voice and
-	// cameras are applied and before the empty grace is armed. Optional.
-	populate func(rm *room)
+	// once the store has reserved it (the lock was free across that). A
+	// result answers the mint with an existing room; an error refuses it. It
+	// runs before the -max-rooms check.
+	admit func() (*MintResult, error)
+	// attachments are in the room from the start: the broadcast it is minted
+	// from.
+	attachments []prefetched
 }
 
 // mintDynamic is the part of minting every dynamic room shares: a free
-// code, the cluster reservation (Options.Reserve, undone with Unreserve
-// when the mint is lost after it), -max-rooms, voice under
-// -voice-max-rooms, cameras, the empty grace and the room-opened event.
-// The room is nil for a repeat.
+// code, the store's reservation (undone when the mint is lost after it),
+// -max-rooms, voice under -voice-max-rooms, cameras, the empty grace and the
+// room-opened event. The room is nil for a repeat.
 func (r *Registry) mintDynamic(ctx context.Context, plan mintPlan) (MintResult, *room, error) {
 	// The fleet count is read before any lock (it walks the CR cache).
-	fleetVoice := -1
-	if plan.voice && r.opts.VoiceRoomsInUse != nil {
-		fleetVoice = r.opts.VoiceRoomsInUse()
+	fleetVoice := 0
+	if plan.voice {
+		fleetVoice = r.store.VoiceRooms()
 	}
-	unreserve := func(code string) {
-		// The CR was created and its lease is being renewed; give both back
-		// or the slot counts against -max-rooms forever.
-		if r.opts.Unreserve != nil {
-			r.opts.Unreserve(ctx, code)
+	ask := plan.ask && plan.cameras
+	// check judges the mint and, when it may go ahead, returns whether the
+	// room gets voice. Under r.mu, before the reservation and again after it.
+	check := func() (repeat *MintResult, voice bool, err error) {
+		if repeat, err = plan.admit(); repeat != nil || err != nil {
+			return repeat, false, err
 		}
+		if r.dynamicCountLocked() >= r.opts.MaxRooms {
+			return nil, false, ErrMaxRooms
+		}
+		return nil, plan.voice && max(fleetVoice, r.voiceDynamicCountLocked()) < r.opts.Voice.MaxRooms, nil
 	}
 
 	for range 10 {
-		raw, err := broadcastid.Mint()
-		if err != nil {
-			return MintResult{}, nil, err
-		}
+		raw := broadcastid.Mint()
 		norm := strings.ToLower(raw)
 		// A dynamic code must not name a live broadcast either (docs/44
 		// §4.2): the join box would otherwise resolve it to the room and
@@ -1004,83 +1007,68 @@ func (r *Registry) mintDynamic(ctx context.Context, plan mintPlan) (MintResult, 
 			r.mu.Unlock()
 			continue
 		}
-		if repeat, err := plan.admit(false); repeat != nil || err != nil {
-			r.mu.Unlock()
-			if err != nil {
-				return MintResult{}, nil, err
-			}
+		repeat, voice, err := check()
+		r.mu.Unlock()
+		if err != nil {
+			return MintResult{}, nil, err
+		}
+		if repeat != nil {
 			return *repeat, nil, nil
 		}
-		if r.dynamicCountLocked() >= r.opts.MaxRooms {
-			r.mu.Unlock()
-			return MintResult{}, nil, ErrMaxRooms
+		if plan.voice && !voice {
+			r.log.Info("room minted without voice: voice room limit reached", "limit", r.opts.Voice.MaxRooms)
 		}
 		now := r.opts.Now()
 		token := plan.tokens.MintCreator(norm)
 		rm := &room{
 			code: norm, display: raw, kind: rooms.KindDynamic,
 			creatorFP: rooms.Fingerprint(token), createdAt: now, minter: plan.minter, source: plan.source,
-			nextPID: 1, participants: make(map[uint16]*Participant),
 		}
+		cr := &rooms.Room{Spec: rooms.RoomSpec{Kind: rooms.KindDynamic, Cameras: plan.cameras, AskToJoin: ask}}
 		var mumble *rooms.MumbleIntegration
-		if plan.voice {
-			inUse := fleetVoice
-			if inUse < 0 {
-				inUse = r.voiceDynamicCountLocked()
-			}
-			if inUse < r.opts.Voice.MaxRooms {
-				mumble = &rooms.MumbleIntegration{Temporary: true}
-			} else {
-				r.log.Info("room minted without voice: voice room limit reached", "limit", r.opts.Voice.MaxRooms)
-			}
+		if voice {
+			mumble = &rooms.MumbleIntegration{Temporary: true}
+			// The next home restores the voice from here (AdoptDynamic).
+			m := *mumble
+			cr.Spec.Integrations.Mumble = &m
 		}
-		if r.opts.Reserve != nil {
-			// Cluster mode: the CR create is the atomic reservation. Hold
-			// no lock across it; re-check for the local race afterwards.
-			r.mu.Unlock()
-			cr := &rooms.Room{Spec: rooms.RoomSpec{Kind: rooms.KindDynamic, Cameras: plan.cameras, AskToJoin: plan.ask && plan.cameras}}
-			if mumble != nil {
-				// The next home restores the voice from here (AdoptDynamic).
-				m := *mumble
-				cr.Spec.Integrations.Mumble = &m
-			}
-			cr.Name = norm
-			cr.Status = rooms.RoomStatus{CreatorTokenFingerprint: rm.creatorFP, CreatedAt: metaTime(now)}
-			if err := r.opts.Reserve(ctx, cr); err != nil {
-				if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrMaxRooms) {
-					return MintResult{}, nil, err
-				}
-				r.log.Debug("dynamic code reservation lost, re-minting", "err", err)
-				continue
-			}
-			r.mu.Lock()
-			if _, taken := r.rooms[norm]; taken {
-				r.mu.Unlock()
-				unreserve(norm)
-				continue
-			}
-			if _, err := plan.admit(true); err != nil {
-				r.mu.Unlock()
-				unreserve(norm)
+		cr.Name = norm
+		cr.Status = rooms.RoomStatus{CreatorTokenFingerprint: rm.creatorFP, CreatedAt: metaTime(now)}
+		if err := r.store.Reserve(ctx, cr); err != nil {
+			if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrMaxRooms) {
 				return MintResult{}, nil, err
 			}
+			r.log.Debug("dynamic code reservation lost, re-minting", "err", err)
+			continue
 		}
-		r.rooms[norm] = rm
-		delete(r.moved, norm) // here again: no longer "moved" (Rehome)
-		r.seedAskLocked(rm, AskState{AskToJoin: plan.ask && plan.cameras})
-		voiceChanged, _ := r.applyMumbleLocked(rm, mumble)
-		r.applyCamerasLocked(rm, plan.cameras)
-		if plan.populate != nil {
-			plan.populate(rm)
+		// Anything may have changed while the lock was free: the code taken by
+		// an adoption, or another mint through the same checks. The store has
+		// a reservation to give back then, or the slot counts against
+		// -max-rooms forever.
+		r.mu.Lock()
+		_, taken := r.rooms[norm]
+		repeat, still, err := check()
+		if taken || repeat != nil || err != nil || voice && !still {
+			r.mu.Unlock()
+			r.store.Unreserve(ctx, norm)
+			switch {
+			case err != nil:
+				return MintResult{}, nil, err
+			case repeat != nil:
+				return *repeat, nil, nil
+			}
+			continue
 		}
-		r.startEmptyGraceLocked(rm)
+		voiceChanged := r.homeLocked(rm, roomSeed{
+			ask: AskState{AskToJoin: ask}, mumble: mumble, cameras: plan.cameras, attachments: plan.attachments,
+		})
 		rm.openedPublished = true
 		r.busRoomOpenedLocked(rm)
 		r.mu.Unlock()
 		if voiceChanged {
 			r.notifyVoiceChanged()
 		}
-		return MintResult{Code: norm, Display: raw, CreatorToken: token, Voice: voiceChanged, Cameras: plan.cameras, Ask: plan.ask && plan.cameras}, rm, nil
+		return MintResult{Code: norm, Display: raw, CreatorToken: token, Voice: voiceChanged, Cameras: plan.cameras, Ask: ask}, rm, nil
 	}
 	return MintResult{}, nil, errCollision
 }
@@ -1129,6 +1117,9 @@ type Participant struct {
 	// firstState carries the creator token into the very first RoomState
 	// after a mint (docs/44 §4.4); nil otherwise.
 	firstState []byte
+	// reportSess is the participant's R100 report limiter (docs/103 D7),
+	// made on their first report.
+	reportSess *reports.Session
 
 	outbox    chan []byte
 	closed    chan struct{}
@@ -1155,7 +1146,7 @@ func (p *Participant) Nickname() string {
 }
 
 // Join adds a control session to a room after the transport has upgraded
-// it and read its RoomHello. grants come from CheckJoin (or from Mint for
+// it and read its RoomHello. grants come from CheckJoinWith (or from Mint for
 // the minting session, with creatorToken set so the first RoomState
 // carries it). It re-checks the participant limit under lock — the
 // pre-upgrade check and this one bracket a race window exactly as
@@ -1236,6 +1227,7 @@ func (r *Registry) Join(code string, hello wire.RoomHello, grants Grants, creato
 	p.enqueueLocked(r.stateRecordLocked(rm, p))
 	r.sendVoiceRosterToLocked(rm, p)
 	r.sendCameraRosterToLocked(rm, p)
+	r.sendStreamOwnersToLocked(rm, p)
 	r.sendTelemetryHelloToLocked(rm, p)
 	r.sendAskStateToLocked(rm, p)
 	if p.wantAsk {
@@ -1245,11 +1237,11 @@ func (r *Registry) Join(code string, hello wire.RoomHello, grants Grants, creato
 	p.firstState = nil
 	rm.voiceOnly = false
 	r.mu.Unlock()
-	if wasEmpty && r.opts.OnRoomEmpty != nil {
-		r.opts.OnRoomEmpty(norm, false)
+	if wasEmpty {
+		r.notifyEmpty(rm)
 	}
 	if stampOccupied {
-		go r.askOpts().Store.Occupied(norm)
+		go r.store.Occupied(norm)
 	}
 	return p, nil
 }
@@ -1310,8 +1302,8 @@ func (p *Participant) Leave() {
 		}
 		close(p.closed)
 		r.mu.Unlock()
-		if nowEmpty && rm.kind == rooms.KindDynamic && r.opts.OnRoomEmpty != nil {
-			r.opts.OnRoomEmpty(rm.code, true)
+		if nowEmpty && rm.kind == rooms.KindDynamic {
+			r.notifyEmpty(rm)
 		}
 	})
 }
@@ -1443,6 +1435,7 @@ func (p *Participant) HandleCommand(cmd wire.RoomCommand) {
 			p.enqueueLocked(r.stateRecordLocked(rm, p))
 			r.sendVoiceRosterToLocked(rm, p)
 			r.sendCameraRosterToLocked(rm, p)
+			r.sendStreamOwnersToLocked(rm, p)
 			r.sendAskStateToLocked(rm, p)
 		}
 		r.mu.Unlock()
@@ -1468,6 +1461,8 @@ func (p *Participant) HandleCommand(cmd wire.RoomCommand) {
 		p.shareHandoff()
 	case wire.RoomCommandClaimShare:
 		p.claimShare(cmd)
+	case wire.RoomCommandReport:
+		p.report(cmd)
 	default:
 		p.reject(cmd.Kind, wire.RoomRejectUnsupported, "unsupported command")
 	}
@@ -1554,7 +1549,9 @@ func (p *Participant) attach(cmd wire.RoomCommand) {
 	if limit <= 0 {
 		limit = r.opts.MaxBroadcasts
 	}
-	if len(rm.attachments) >= limit {
+	// The shares this attach ends free their slots, or a swap in a full room
+	// would be refused (docs/100 D21: the newest wins).
+	if len(rm.attachments)-r.supersededByLocked(rm, p, cmd.BroadcastID) >= limit {
 		r.mu.Unlock()
 		p.reject(cmd.Kind, wire.RoomRejectLimit, "room has no free broadcast slot")
 		return
@@ -1607,22 +1604,6 @@ func (p *Participant) detach(cmd wire.RoomCommand) {
 	}
 	r.mu.Unlock()
 	r.notifyAttachments(rm)
-}
-
-// WallPop names the PoP whose party wall code is (spec.pop), ok false for
-// any other room or none.
-func (r *Registry) WallPop(code string) (pop string, ok bool) {
-	norm, err := rooms.NormalizeCode(code)
-	if err != nil {
-		return "", false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	rm, found := r.rooms[norm]
-	if !found || rm.ended || rm.pop == "" {
-		return "", false
-	}
-	return rm.pop, true
 }
 
 // AttachVouched puts a party broadcast on its PoP's wall (docs/76 item 34).
@@ -1927,6 +1908,7 @@ func (r *Registry) broadcastLocked(rm *room, ev wire.RoomEvent, skip uint16) {
 	// The camera roster carries the stream owners (docs/93 D4), which any
 	// of these events may have changed; unchanged, nothing is sent.
 	r.pushCameraRosterLocked(rm)
+	r.pushStreamOwnersLocked(rm)
 	// Someone came, went or changed their name: what a peeker is shown may
 	// have changed too (peek.go). Unchanged, nothing is sent there either.
 	r.peekDirtyLocked(rm)
@@ -2057,14 +2039,16 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	}
 	r.clearEmptyGraceLocked(rm)
 	delete(r.rooms, norm)
+	r.store.Unhomed(norm)
 	for _, a := range rm.attachments {
 		delete(r.slotsLocked(rm), a.id)
 	}
+	releasing := rm.releasing
 	// A room that is only moving ends for nobody: RoomEnding is what a
 	// client shows as "the room ended" (and all Chrome acts on, since it
 	// never reads the close code), so a re-home sends none and its sessions
 	// just close, which every client answers by reconnecting.
-	if !rm.releasing {
+	if !releasing {
 		r.broadcastLocked(rm, wire.RoomEvent{Kind: wire.RoomEventRoomEnding, Reason: reason}, 0)
 	}
 	r.busRoomClosedLocked(rm, reason)
@@ -2076,7 +2060,7 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	// with the non-terminal 4002 when it is only moving to another home —
 	// the browser rejoins voice with a fresh ticket from the new one.
 	voiceCode, voiceReason := uint32(wire.CloseCodeVoiceRemoved), voiceReasonRoomEnded
-	if rm.releasing {
+	if releasing {
 		voiceCode, voiceReason = wire.CloseCodeServerDraining, voiceReasonRoomMoved
 	}
 	voiceCloses := r.closeVoiceSessionsLocked(rm, voiceCode, voiceReason)
@@ -2085,7 +2069,7 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	// neither the roster nor the nonces, so nothing carries over.
 	cameraFx := r.closeCamerasLocked(rm)
 	peekCloses := r.endPeeksLocked(rm)
-	peekCloses = append(peekCloses, r.endKnocksLocked(rm)...)
+	r.endKnocksLocked(rm)
 	peekCloses = append(peekCloses, r.endCompanionsLocked(rm)...)
 	r.mu.Unlock()
 	runVoiceCloses(voiceCloses)
@@ -2101,7 +2085,7 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	// moving, as its voice, peek and knock sessions above already get, so
 	// every session reconnects wherever the room now lives.
 	partCode, partReason := uint32(wire.CloseCodeRoomEnded), "room ended"
-	if rm.releasing {
+	if releasing {
 		partCode, partReason = wire.CloseCodeServerDraining, "room re-homed"
 	}
 	for _, p := range parts {
@@ -2109,8 +2093,10 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 		// close is what the client acts on, the event is what it shows.
 		p.closeAfterDrain(partCode, partReason)
 	}
-	if r.opts.OnRoomEnded != nil {
-		r.opts.OnRoomEnded(norm, reason)
+	// A room that only moved did not end: the store would delete the CR it
+	// lives on in at its next home.
+	if !releasing {
+		r.store.RoomEnded(norm)
 	}
 }
 
@@ -2191,8 +2177,8 @@ func (r *Registry) setLive(id string, live bool) {
 
 // Refresh re-reads every attachment's state from the hub and pushes an
 // AttachmentUpdated for each change (viewer counts, and the live flag in
-// case a hook was missed). RunRefresh calls it on a ticker. With
-// UnknownIsExpired (cluster mode) it is also the expiry path for an
+// case a hook was missed). RunRefresh calls it on a ticker. With a shared
+// store (cluster mode) it is also the expiry path for an
 // attachment homed away from its origin: no local hub and no lease means
 // the broadcast is gone fleet-wide, and the attachment goes the way
 // BroadcastExpired takes it.
@@ -2218,7 +2204,7 @@ func (r *Registry) Refresh() {
 	for _, p := range probes {
 		state, known := r.opts.Broadcasts.BroadcastState(p.id)
 		if !known {
-			if r.opts.UnknownIsExpired {
+			if r.store.Shared() {
 				// Cluster mode: the origin's expiry hook landed on the
 				// origin pod's registry, not here. The fleet-wide source
 				// saying "unknown" is the same fact, so take the same
@@ -2255,32 +2241,45 @@ func (r *Registry) RunRefresh(ctx context.Context) {
 	}
 }
 
-// notifyAttachments hands the cluster seam the current attachment list.
-func (r *Registry) notifyAttachments(rm *room) {
-	if r.opts.OnAttachmentsChanged == nil {
-		return
+// notifyEmpty tells the store whether the room is empty: as it is when
+// the write starts, not as it was when the caller changed it, so a last
+// departure and a first arrival cannot land the wrong way round.
+func (r *Registry) notifyEmpty(rm *room) {
+	rm.statusMu.Lock()
+	defer rm.statusMu.Unlock()
+	r.mu.Lock()
+	ended, empty := rm.ended, len(rm.participants) == 0
+	r.mu.Unlock()
+	if !ended {
+		r.store.RoomEmpty(rm.code, empty)
 	}
-	// Held across the snapshot AND the write: the write is I/O on the
-	// caller's goroutine, so two changes could otherwise land in the reverse
-	// of the order they were snapshotted in, and the older list would stay
-	// written. Taken before r.mu, never under it.
-	rm.notifyMu.Lock()
-	defer rm.notifyMu.Unlock()
+}
+
+// notifyAttachments hands the store the current attachment list.
+func (r *Registry) notifyAttachments(rm *room) {
+	rm.statusMu.Lock()
+	defer rm.statusMu.Unlock()
 	r.mu.Lock()
 	if rm.ended {
 		r.mu.Unlock()
 		return
 	}
+	list := rm.attachmentList()
+	r.mu.Unlock()
+	r.store.AttachmentsChanged(rm.code, list)
+}
+
+// attachmentList is the room's attachments as the store keeps them. Under
+// Registry.mu.
+func (rm *room) attachmentList() []rooms.Attachment {
 	list := make([]rooms.Attachment, 0, len(rm.attachments))
 	for _, a := range rm.attachments {
 		list = append(list, rooms.Attachment{BroadcastID: a.id, Label: a.label, AttachedAt: metaTime(a.attachedAt)})
 	}
-	r.mu.Unlock()
-	r.opts.OnAttachmentsChanged(rm.code, list)
+	return list
 }
 
-// Attachments returns the current attachments of a room (cluster adoption
-// and tests).
+// Attachments returns the current attachments of a room.
 func (r *Registry) Attachments(code string) []rooms.Attachment {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
@@ -2292,11 +2291,7 @@ func (r *Registry) Attachments(code string) []rooms.Attachment {
 	if !ok {
 		return nil
 	}
-	list := make([]rooms.Attachment, 0, len(rm.attachments))
-	for _, a := range rm.attachments {
-		list = append(list, rooms.Attachment{BroadcastID: a.id, Label: a.label, AttachedAt: metaTime(a.attachedAt)})
-	}
-	return list
+	return rm.attachmentList()
 }
 
 // AdoptDynamic recreates a dynamic room from its CR on this pod (cluster
@@ -2324,7 +2319,6 @@ func (r *Registry) AdoptDynamic(cr *rooms.Room) bool {
 	rm := &room{
 		code: norm, display: rooms.DisplayCode(cr), kind: rooms.KindDynamic,
 		creatorFP: cr.Status.CreatorTokenFingerprint, createdAt: r.opts.Now(),
-		nextPID: 1, participants: make(map[uint16]*Participant),
 	}
 	// This room is not being born here; the participants that dial this pod
 	// within the window are rejoining, and their bus events say so
@@ -2334,15 +2328,6 @@ func (r *Registry) AdoptDynamic(cr *rooms.Room) bool {
 	if cr.Status.CreatedAt != nil {
 		rm.createdAt = cr.Status.CreatedAt.Time
 	}
-	// A room minted with voice keeps it across a re-home: the CR carries
-	// the mapping and -voice-max-rooms was paid at mint.
-	voiceChanged, _ = r.applyMumbleLocked(rm, mumble)
-	// So does its camera setting (docs/93 D25). The cameras themselves do
-	// not: the roster and the nonces stayed with the old home.
-	r.seedAskLocked(rm, AskStateFromCR(cr))
-	r.applyCamerasLocked(rm, camerasWanted(cr))
-	r.rooms[norm] = rm
-	delete(r.moved, norm) // here again: no longer "moved" (Rehome)
 	// The room arrived here from somewhere else. Say so BEFORE the streams
 	// that came with it: room.home_changed, then a room.attached per stream,
 	// then the rejoining participants — the order is how a consumer tells a
@@ -2354,14 +2339,14 @@ func (r *Registry) AdoptDynamic(cr *rooms.Room) bool {
 	if cr.Status.Lease != nil {
 		previousPod = cr.Status.Lease.Holder
 	}
-	r.busHomeChangedLocked(rm, previousPod)
-	for i := range states {
-		if _, taken := r.slotsLocked(rm)[states[i].id]; taken {
-			continue
-		}
-		r.attachLocked(rm, states[i].id, states[i].label, states[i].state, 0)
-	}
-	r.startEmptyGraceLocked(rm)
+	// A room minted with voice keeps it across a re-home: the CR carries the
+	// mapping and -voice-max-rooms was paid at mint. So does its camera
+	// setting (docs/93 D25). The cameras themselves do not: the roster and
+	// the nonces stayed with the old home.
+	voiceChanged = r.homeLocked(rm, roomSeed{
+		ask: AskStateFromCR(cr), mumble: mumble, cameras: camerasWanted(cr), attachments: states,
+		announce: func() { r.busHomeChangedLocked(rm, previousPod) },
+	})
 	return true
 }
 
@@ -2489,6 +2474,15 @@ func (r *Registry) AdminRooms() []adminapi.Room {
 		sort.Slice(row.Participants, func(i, j int) bool { return row.Participants[i].ID < row.Participants[j].ID })
 		out = append(out, row)
 	}
+	r.mu.Unlock()
+	// The store is read outside r.mu, as everywhere else (docs/103 D15:
+	// the participant routes take the epoch this row shows).
+	for i := range out {
+		if e, ok := r.store.Epoch(out[i].Code); ok {
+			out[i].Epoch = e
+		}
+	}
+	r.mu.Lock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Code < out[j].Code })
 	return out
 }

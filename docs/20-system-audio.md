@@ -402,7 +402,7 @@ on both ends.
       conflict. Entering/leaving resilient mode is already a deliberate
       reconnect (docs/24 Decision 9), which is exactly a sink
       flush + re-seed boundary (Decision 8).
-    - Origin→edge stays datagrams (`SubscribeInternal` is never reliable —
+    - Origin→edge stays datagrams (`SubscribeSpec.Internal` is never reliable —
       docs/24 scale-out interop); nothing audio-specific there either.
 
 ## End-to-end path

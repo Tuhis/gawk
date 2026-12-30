@@ -1,10 +1,6 @@
 package murmurice
 
-import (
-	"fmt"
-	"strconv"
-	"strings"
-)
+import "fmt"
 
 // User is the part of murmur's MumbleServer::User a roster needs, and
 // nothing more (D10). The decoder reads the address, comment, identity,
@@ -36,34 +32,6 @@ type Version struct {
 }
 
 func (v Version) String() string { return fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch) }
-
-// Less orders versions.
-func (v Version) Less(o Version) bool {
-	if v.Major != o.Major {
-		return v.Major < o.Major
-	}
-	if v.Minor != o.Minor {
-		return v.Minor < o.Minor
-	}
-	return v.Patch < o.Patch
-}
-
-// ParseVersion reads "1.6.1001".
-func ParseVersion(s string) (Version, error) {
-	p := strings.Split(strings.TrimSpace(s), ".")
-	if len(p) != 3 {
-		return Version{}, fmt.Errorf("version %q", s)
-	}
-	var v [3]int
-	for i, x := range p {
-		n, err := strconv.Atoi(x)
-		if err != nil || n < 0 {
-			return Version{}, fmt.Errorf("version %q", s)
-		}
-		v[i] = n
-	}
-	return Version{v[0], v[1], v[2]}, nil
-}
 
 // CallbacksUnsafe is D16: murmur 1.6.0 up to and including 1.6.870 crashes
 // or drops the wrong callback when one is dead (F1–F3), so the bridge never
@@ -135,10 +103,6 @@ const (
 	OpChannelRemoved      = "channelRemoved"
 	OpChannelStateChanged = "channelStateChanged"
 )
-
-// EventOps is every ServerCallback operation, for metric labels.
-var EventOps = []string{OpUserConnected, OpUserDisconnected, OpUserStateChanged, OpUserTextMessage,
-	OpChannelCreated, OpChannelRemoved, OpChannelStateChanged}
 
 // Event is one ServerCallback call. User is set for the user* ops, Channel
 // for the channel* ops.

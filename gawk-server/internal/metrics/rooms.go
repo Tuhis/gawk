@@ -20,7 +20,6 @@ type RoomStatsSource interface {
 // /statusz uses (docs/44 D16). Registered only with -rooms on, so a relay
 // without rooms exposes no room series at all.
 type RoomCollector struct {
-	src          RoomStatsSource
 	live         *prometheus.Desc
 	participants *prometheus.Desc
 	attachments  *prometheus.Desc
@@ -28,9 +27,8 @@ type RoomCollector struct {
 }
 
 // NewRoomCollector builds the collector.
-func NewRoomCollector(src RoomStatsSource) *RoomCollector {
+func NewRoomCollector() *RoomCollector {
 	return &RoomCollector{
-		src: src,
 		live: prometheus.NewDesc("gawk_rooms_live",
 			"Rooms this pod holds, by kind (R42).", []string{"kind"}, nil),
 		participants: prometheus.NewDesc("gawk_room_participants",
@@ -42,17 +40,12 @@ func NewRoomCollector(src RoomStatsSource) *RoomCollector {
 	}
 }
 
-// Describe implements prometheus.Collector.
+// Describe sends the family's descriptors.
 func (c *RoomCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.live
 	ch <- c.participants
 	ch <- c.attachments
 	ch <- c.proxied
-}
-
-// Collect implements prometheus.Collector.
-func (c *RoomCollector) Collect(ch chan<- prometheus.Metric) {
-	c.collect(ch, c.src.Stats(), c.src.TotalStats())
 }
 
 func (c *RoomCollector) collect(ch chan<- prometheus.Metric, stats map[string]roomsrv.RoomStats, tot roomsrv.Totals) {
@@ -95,14 +88,14 @@ type RoomsCollector struct {
 
 // NewRoomsCollector builds the combined collector. src must not be nil.
 func NewRoomsCollector(src RoomStatsSource, series RoomSeries) *RoomsCollector {
-	c := &RoomsCollector{src: src, rooms: NewRoomCollector(src)}
+	c := &RoomsCollector{src: src, rooms: NewRoomCollector()}
 	if series.Voice {
-		c.voice = NewVoiceCollector(src)
+		c.voice = NewVoiceCollector()
 	}
 	if series.Cameras {
-		c.camera = NewCameraCollector(src)
+		c.camera = NewCameraCollector()
 		// Ask to join needs cameras, so it rides the same switch.
-		c.ask = NewAskCollector(src)
+		c.ask = NewAskCollector()
 	}
 	return c
 }

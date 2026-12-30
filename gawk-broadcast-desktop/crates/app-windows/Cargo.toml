@@ -16,16 +16,12 @@ gawk-capture = { path = "../../../gawk-rust-core/crates/capture" }
 gawk-encode = { path = "../../../gawk-rust-core/crates/encode" }
 gawk-engine = { path = "../../../gawk-rust-core/crates/engine" }
 gawk-ui = { path = "../ui" }
-gawk-wire = { path = "../../../gawk-rust-core/crates/wire" }
-arboard = "3"
 log = { version = "0.4", features = ["std"] }
-serde_json = "1"
 # Licence note: see ../ui/Cargo.toml. The shell uses slint's runtime API
 # (timers, models, the event loop); the window itself is gawk-ui's. The
 # window handle reaches Win32 for window fit (R64, docs/66 D15).
 slint = { version = "1", features = ["raw-window-handle-06"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
-serde = { version = "1.0.229", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

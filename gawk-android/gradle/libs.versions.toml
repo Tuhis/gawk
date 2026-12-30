@@ -2,10 +2,10 @@
 # bumps them. The licences are checked by tools/licenses/gen-notices.py.
 [versions]
 agp = "9.5.3"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 compose-bom = "2026.12.00"
-activity-compose = "1.13.0"
-core-ktx = "1.19.1"
+activity-compose = "1.13.1"
+core-ktx = "1.20.0"
 lifecycle = "2.11.1"
 navigation-compose = "2.10.2"
 datastore = "1.3.0"
@@ -22,6 +22,8 @@ compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 compose-material-icons = { module = "androidx.compose.material:material-icons-extended" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }

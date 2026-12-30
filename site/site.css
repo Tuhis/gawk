@@ -59,6 +59,10 @@ strong { color: var(--fg); font-weight: 500; }
 .glow > * { position: relative; z-index: 1; }
 
 /* Nav */
+/* The hidden attribute wins over any display a class sets: a download card's
+   checksum row stays out until site.js has a checksum to put in it. */
+[hidden] { display: none !important; }
+
 .nav { display: flex; align-items: center; justify-content: space-between; height: 76px; position: relative; z-index: 3; }
 .nav-brand { font-weight: 700; font-size: 19px; letter-spacing: 0.04em; color: var(--fg); }
 .nav-links { display: flex; align-items: center; gap: 28px; font-size: 14px; color: var(--fg-2); }
