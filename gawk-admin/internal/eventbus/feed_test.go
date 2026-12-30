@@ -3,6 +3,7 @@ package eventbus
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,8 +127,9 @@ func TestFeedIsBehindWhenOnlyStoringFails(t *testing.T) {
 	url := runNATS(t)
 	ing := &fakeIngest{err: errors.New("disk full")}
 	leader := leading(t, url, ing)
-	clock := time.Now()
-	leader.opts.Now = func() time.Time { return clock }
+	// Atomic: the consumer is still running, and reading it, when it moves.
+	var ahead atomic.Int64
+	leader.opts.Now = func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	// Redelivery comes after 30 s in production; a test cannot wait for it.
@@ -150,7 +152,7 @@ func TestFeedIsBehindWhenOnlyStoringFails(t *testing.T) {
 	if got := leader.Feed(ctx); got != FeedOK {
 		t.Errorf("first look = %q, want ok", got)
 	}
-	clock = clock.Add(2 * feedTTL)
+	ahead.Add(int64(2 * feedTTL))
 	if got := leader.Feed(ctx); got != FeedBehind {
 		t.Errorf("second look = %q, want behind", got)
 	}
@@ -163,7 +165,7 @@ func TestFeedIsBehindWhenOnlyStoringFails(t *testing.T) {
 		info, err := leader.consumerInfo(ctx)
 		return err == nil && info.AckFloor.Stream == 2
 	})
-	clock = clock.Add(2 * feedTTL)
+	ahead.Add(int64(2 * feedTTL))
 	if got := leader.Feed(ctx); got != FeedOK {
 		t.Errorf("after recovery = %q, want ok", got)
 	}
