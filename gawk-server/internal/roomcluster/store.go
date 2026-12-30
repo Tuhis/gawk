@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/cache"
@@ -161,8 +162,13 @@ type departure struct {
 
 type heldLease struct {
 	generation int64
-	cancel     context.CancelFunc
-	done       chan struct{}
+	// uid is the UID of the CR the lease is on: a CR deleted and created
+	// again under the same code is another object, and the first one's
+	// delete, which the informer may deliver after this pod took the new
+	// one, is not about this lease (observeDelete). Empty when unknown.
+	uid    types.UID
+	cancel context.CancelFunc
+	done   chan struct{}
 
 	// Spec refreshes of this holding (refreshStatic). observed counts the
 	// spec changes seen, under Store.mu; refreshMu makes "is this still the
@@ -595,7 +601,7 @@ func (s *Store) Reserve(ctx context.Context, room *rooms.Room) error {
 		_ = s.rooms().Delete(ctx, cr.Name, metav1.DeleteOptions{})
 		return unavailable(err)
 	}
-	s.startRenew(cr.Name, cr.Status.Lease.Generation)
+	s.startRenew(cr.Name, cr.Status.Lease.Generation, created.GetUID())
 	s.opts.Log.Info("room reserved", "room_key", cr.Status.Key)
 	return nil
 }
@@ -836,8 +842,12 @@ func (s *Store) Claim(ctx context.Context, code string, force bool) (int64, erro
 	if err != nil {
 		return 0, ErrNotFound
 	}
-	var gen int64
+	var (
+		gen int64
+		uid types.UID
+	)
 	err = s.casStatus(ctx, norm, "claim", func(r *rooms.Room) error {
+		uid = r.UID
 		home := s.homeOf(r)
 		if home.Live && home.Holder != s.opts.PodName && !force {
 			return fmt.Errorf("%w: %s", ErrHeldElsewhere, home.Holder)
@@ -866,7 +876,7 @@ func (s *Store) Claim(ctx context.Context, code string, force bool) (int64, erro
 	if err != nil {
 		return 0, err
 	}
-	s.startRenew(norm, gen)
+	s.startRenew(norm, gen, uid)
 	return gen, nil
 }
 
@@ -1177,13 +1187,13 @@ func (s *Store) AttachSecret(code string) (string, bool, error) {
 	return secret, true, nil
 }
 
-func (s *Store) startRenew(code string, generation int64) {
+func (s *Store) startRenew(code string, generation int64, uid types.UID) {
 	s.mu.Lock()
 	if prev, ok := s.held[code]; ok {
 		prev.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &heldLease{generation: generation, cancel: cancel, done: make(chan struct{})}
+	h := &heldLease{generation: generation, uid: uid, cancel: cancel, done: make(chan struct{})}
 	s.held[code] = h
 	s.mu.Unlock()
 	go s.renewLoop(ctx, code, h)
@@ -1493,6 +1503,11 @@ func (s *Store) observeDelete(obj any) {
 	}
 	s.mu.Lock()
 	h := s.held[r.Name]
+	if s.anotherIncarnationLocked(r, h) {
+		s.mu.Unlock()
+		s.opts.Log.Info("delete of an earlier room CR ignored: the code has a new one", "room_key", s.opts.Obfuscate(r.Name))
+		return
+	}
 	delete(s.held, r.Name)
 	departed := s.departLocked(r.Name)
 	s.mu.Unlock()
@@ -1504,6 +1519,25 @@ func (s *Store) observeDelete(obj any) {
 		s.opts.OnRoomObserved(r, true)
 	}
 	s.opts.Registry.EndRoom(r.Name, wire.RoomEndReasonOperator)
+}
+
+// anotherIncarnationLocked reports whether deleted, a CR the informer says
+// is gone, is an earlier object under a code that has a newer one: this
+// pod's lease is on another UID (taken from the API, perhaps before the
+// informer saw the new CR), or the informer's cache already holds another.
+// The informer updates its cache before the handlers run, so a delete can
+// reach observeDelete after the CR that replaced it was added and taken;
+// acting on it would end the new room by name. A UID that is not known
+// (empty) never counts as another. Called under s.mu.
+func (s *Store) anotherIncarnationLocked(deleted *rooms.Room, h *heldLease) bool {
+	if deleted.UID == "" {
+		return false
+	}
+	if h != nil && h.uid != "" {
+		return h.uid != deleted.UID
+	}
+	cur, ok := s.cached(deleted.Name)
+	return ok && cur.UID != "" && cur.UID != deleted.UID
 }
 
 // Run starts the informer and the janitor, blocking until ctx ends. Start

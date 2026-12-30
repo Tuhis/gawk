@@ -2688,6 +2688,18 @@ entries still describe code `gawk-pubsim` runs (now
   machine and 0/25 on another. The direct test
   (`TestAStaleInformerViewDoesNotDropAHeldLease`) needs no scheduling luck and
   is what pins it. ([docs/44](44-rooms.md) §4.5)
+- **An informer's delete handler can run after the object that replaced it
+  was added — and taken.** The informer updates its cache before it hands
+  events to the handlers, which run later on their own goroutine, and a pod
+  claims a room CR straight from the API, not from the cache. So when an
+  operator deletes and recreates a Room CR, the first one's delete can reach
+  `roomcluster.observeDelete` after this pod adopted the second, and
+  matching by name ended the new room ("room ended", lease dropped, camera
+  sessions closed). Tell incarnations apart by `metadata.uid`: the held
+  lease carries the UID it was claimed on, and a delete whose UID differs
+  from it, or from the cached CR when the pod holds nothing, is ignored.
+  The fake dynamic client assigns no UIDs, so tests that rely on this set
+  them. ([docs/44](44-rooms.md) §4.5)
 - **A bidirectional pipe must race both copies, not wait on one.** The room
   proxy waited on `io.Copy(participant, upstream)` and ran the other
   direction in a goroutine; a blocked read never notices that the *other*
