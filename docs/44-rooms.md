@@ -450,15 +450,19 @@ the owner:
   gets the grant too. A wrong one is `BadProof`, an unreadable one
   `Unavailable`, and the session goes on. After five wrong ones in a
   session the answer is `Limit`, right or wrong: the way in is then a
-  join, which the per-IP limiter rates, so the command is never the
-  cheaper way to guess. The secret is never logged. The page joins with it
-  on later reconnects, and keeps it for a reload of the tab.
+  join, which the per-IP limiter rates. A guesser so gets five tries per
+  rated join, where `?attach=` gives one: still bounded by the limiter.
+  Answers carry no ID and come in the order the tries were sent, so the
+  page matches them that way, and a yes after it stopped waiting is kept.
+  The secret is never logged. The page joins with it on later reconnects,
+  and keeps it for a reload of the tab.
 - **Then the picker opens.** Chromium and Firefox still count the click
   that sent the secret, so nothing more is asked. Safari opens the picker
   only in a click, so there the dialog has one more: **Choose what to
   share**.
   While the browser asks, the room says where to answer and offers Cancel
-  (the call's own dialog); then **Starting…** until the stream is live.
+  (the call's own dialog); then **Starting…**, with Cancel too, until the
+  stream is live.
 - **On `Unsupported` (an older relay) or `Limit`** the page dials
   `/room/{code}?attach=` beside its own session and closes it unjoined
   (`room-attach-check.ts`): the relay refuses a wrong secret before the

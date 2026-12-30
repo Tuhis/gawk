@@ -80,6 +80,8 @@ export interface RoomScreenShare {
   shared: SharedScreen | null;
   // Call inside the click: the picker must open in the user gesture.
   start: () => void;
+  // Give up on a start that is not live yet.
+  cancel: () => void;
   // Detach first (the caller's), then end the broadcast.
   stop: () => void;
   // The terms or secret prompt standing before the start, or the word that
@@ -356,9 +358,10 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
     void pipeline.stop({ end: true });
   }, []);
 
-  // Give up on the browser's prompt, which the page cannot close: whatever is
-  // still chosen there is released, and this run's callbacks are dead.
-  const cancelPicker = useCallback(() => {
+  // Give up on a start: the wait for the connection, or for the browser's
+  // prompt, which the page cannot close. Whatever is still chosen there is
+  // released, and this run's callbacks are dead.
+  const cancel = useCallback(() => {
     runRef.current++;
     void pipelineRef.current?.stop({ end: true });
     if (grantRef.current) releaseGrant(grantRef.current);
@@ -418,8 +421,8 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
             },
           })
         : pickerOpen && phase === 'starting'
-          ? createElement(PickerWaitModal, { onCancel: cancelPicker })
+          ? createElement(PickerWaitModal, { onCancel: cancel })
           : null;
 
-  return { phase, shared, start, stop, prompt, pipelineRef, stats, encoderInfo, bitrateBps, copyDiagnostics, statsCopied };
+  return { phase, shared, start, cancel, stop, prompt, pipelineRef, stats, encoderInfo, bitrateBps, copyDiagnostics, statsCopied };
 }

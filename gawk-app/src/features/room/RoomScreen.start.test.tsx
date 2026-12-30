@@ -16,6 +16,7 @@ const h = vi.hoisted(() => {
     onEvent: (e: unknown) => void;
     onEnded: (r: number | null) => void;
     onError: (e: unknown) => void;
+    onSecretAccepted: (secret: string) => void;
   }
   class FakeRoomSession {
     opts: { grant: unknown };
@@ -241,6 +242,20 @@ describe('Start streaming here opens over the room', () => {
     expect(room.stopped).toBe(false);
   });
 
+  it('Cancel while the stream connects gives the room back, with nothing running', async () => {
+    const room = await join();
+    clickStartHere();
+    await flush();
+    await act(async () => h.state.pick({ stream: SCREEN }));
+    const wait = within(screen.getByRole('dialog', { name: 'Starting…' }));
+    fireEvent.click(wait.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('Starting…')).toBeNull();
+    expect(broadcasts[0].stops).toEqual([{ end: true }]);
+    act(() => broadcasts[0].cbs.onBroadcastId('SCRN01'));
+    expect(room.attached).toEqual([]);
+    expect(room.stopped).toBe(false);
+  });
+
   it('a browser that can’t share a screen says so, before any secret, with a way on', async () => {
     h.state.support = 'none';
     await join(GATED);
@@ -307,7 +322,10 @@ describe('Start streaming here opens over the room', () => {
 describe('a room that needs a secret', () => {
   const judge = (a: 'ok' | 'wrong' | 'unavailable') =>
     act(async () => {
-      if (a === 'ok') rooms[0].cbs.onState(roomState());
+      if (a === 'ok') {
+        rooms[0].cbs.onState(roomState());
+        rooms[0].cbs.onSecretAccepted(presented[presented.length - 1].secret);
+      }
       presented[presented.length - 1].answer(a);
     });
   const expectSameSession = () => {

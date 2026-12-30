@@ -21,6 +21,7 @@ const { roomSessions, roomState, FakeRoomSession, viewerSessions, FakeViewerSess
     onReconnecting: (i: { attempt: number; delayMs: number; reason: string; closeCode: number | null }) => void;
     onEnded: (reason: number | null) => void;
     onError: (e: { kind: string; message: string }) => void;
+    onSecretAccepted: (secret: string) => void;
   }
   type SecretAnswer = 'ok' | 'wrong' | 'dial';
   const roomState = {
@@ -1762,6 +1763,7 @@ describe('a gated static room that refused the attach grant (D8)', () => {
     enterSecret('hunter2');
     await act(async () => {
       room.cbs.onState(state({ flags: ROOM_STATE_FLAG_ATTACH_OK, attachments: [] }));
+      room.cbs.onSecretAccepted('hunter2');
       answer('ok');
     });
     expect(screen.queryByLabelText('Attach secret')).toBeNull();

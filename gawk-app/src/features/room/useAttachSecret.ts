@@ -48,11 +48,8 @@ export function useAttachSecret({
   const forgetDialedSecret = useCallback(() => setDialedSecret(null), []);
 
   const presentSecret = useCallback(
-    async (secret: string): Promise<SecretAnswer> => {
-      const answer = (await commandsRef.current?.presentSecret(secret)) ?? 'unavailable';
-      if (answer === 'ok') setAcceptedSecret(secret);
-      return answer;
-    },
+    async (secret: string): Promise<SecretAnswer> =>
+      (await commandsRef.current?.presentSecret(secret)) ?? 'unavailable',
     [commandsRef],
   );
 
@@ -104,6 +101,8 @@ export function useAttachSecret({
     dialWithSecret,
     forgetDialedSecret,
     presentSecret,
+    // useRoomSession's word that the relay took one, however late.
+    onSecretAccepted: setAcceptedSecret,
     secretPromptOpen,
     secretChecking,
     secretError,

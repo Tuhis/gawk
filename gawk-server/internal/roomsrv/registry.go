@@ -1485,8 +1485,9 @@ func (r *Registry) resyncLocked(rm *room, p *Participant) {
 }
 
 // maxSecretTries is how many wrong secrets one session may present. After
-// them the way in is a new join, which the transport's per-IP limiter rates:
-// a command must not be the cheaper way to guess.
+// them the way in is a new join, which the transport's per-IP limiter rates.
+// So a guesser gets at most this many tries per rated join, where a join with
+// the secret gives one.
 const maxSecretTries = 5
 
 // presentSecret is a join's attach secret check (CheckJoinWith) from inside

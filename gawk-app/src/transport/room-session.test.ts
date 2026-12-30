@@ -243,6 +243,7 @@ function makeCallbacks() {
     onReconnecting: vi.fn(),
     onEnded: vi.fn(),
     onError: vi.fn(),
+    onSecretAccepted: vi.fn(),
   };
   return { cb, events, states };
 }
@@ -1398,6 +1399,52 @@ describe('presentSecret', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(await c).toBe('unavailable');
     silent.s.stop();
+  });
+
+  // Answers carry no ID: they come in the order the tries were sent.
+  const granted = () => encodeRoomState(baseState({ flags: ROOM_STATE_FLAG_ATTACH_OK }));
+  const reconnectUrl = async () => {
+    fakes[0].end(CLOSE_CODE_SERVER_DRAINING, 'draining');
+    await vi.advanceTimersByTimeAsync(1000);
+    return fakes[1].url;
+  };
+
+  it('a late no to an abandoned try is not the next one’s answer', async () => {
+    const { s, cb } = await inRoom();
+    void s.presentSecret('bad');
+    const right = s.presentSecret('good');
+    fakes[0].push(encodeRoomEvent(rejection(ROOM_REJECT_BAD_PROOF)));
+    fakes[0].push(granted());
+    await flush();
+    expect(await right).toBe('ok');
+    expect(cb.onSecretAccepted).toHaveBeenCalledExactlyOnceWith('good');
+    expect(await reconnectUrl()).toContain('attach=good');
+    s.stop();
+  });
+
+  it('a late yes to an abandoned try keeps that try’s secret, not the next one', async () => {
+    const { s, cb } = await inRoom();
+    void s.presentSecret('good');
+    const wrong = s.presentSecret('bad');
+    fakes[0].push(granted());
+    fakes[0].push(encodeRoomEvent(rejection(ROOM_REJECT_BAD_PROOF)));
+    await flush();
+    expect(await wrong).toBe('wrong');
+    expect(cb.onSecretAccepted).toHaveBeenCalledExactlyOnceWith('good');
+    expect(await reconnectUrl()).toContain('attach=good');
+    s.stop();
+  });
+
+  it('a yes after the wait was given up is still kept', async () => {
+    const { s, cb } = await inRoom();
+    const slow = s.presentSecret('good');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await slow).toBe('unavailable');
+    fakes[0].push(granted());
+    await flush();
+    expect(cb.onSecretAccepted).toHaveBeenCalledExactlyOnceWith('good');
+    expect(await reconnectUrl()).toContain('attach=good');
+    s.stop();
   });
 
   it('a secret too long for the command goes on a dial', async () => {

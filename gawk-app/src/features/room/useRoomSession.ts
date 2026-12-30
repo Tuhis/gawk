@@ -166,6 +166,8 @@ export interface UseRoomSessionArgs {
   cameraEvents?: RoomCameraEvents | null;
   telemetryEvents?: RoomTelemetryEvents | null;
   askEvents?: RoomAskEvents | null;
+  // The relay took a secret presented inside the room.
+  onSecretAccepted?: (secret: string) => void;
 }
 
 export function useRoomSession({
@@ -178,6 +180,7 @@ export function useRoomSession({
   cameraEvents = null,
   telemetryEvents = null,
   askEvents = null,
+  onSecretAccepted,
 }: UseRoomSessionArgs): RoomCommands {
   // Same subscription discipline as useViewerConnection: a server change is
   // a deliberate re-dial, and the room's tiles re-dial with it.
@@ -198,6 +201,8 @@ export function useRoomSession({
   telemetryEventsRef.current = telemetryEvents;
   const askEventsRef = useRef(askEvents);
   askEventsRef.current = askEvents;
+  const onSecretAcceptedRef = useRef(onSecretAccepted);
+  onSecretAcceptedRef.current = onSecretAccepted;
   // R100: reports waiting for their ack, by the report ID they were sent
   // with. A rejection carries no ID, so it answers every one waiting.
   const reportsRef = useRef(new Map<number, (acked: boolean) => void>());
@@ -280,6 +285,10 @@ export function useRoomSession({
             }
             useRoomStore.getState().replaceState(state);
           },
+          onSecretAccepted: (secret) => {
+            presentedRef.current = { key: dialKeyRef.current, grant: { kind: 'attach', secret } };
+            onSecretAcceptedRef.current?.(secret);
+          },
           onRelayIdentity: (identity) => useRoomStore.getState().setRelayIdentity(identity),
           onReportAck: (reportId) => {
             const done = reportsRef.current.get(reportId);
@@ -361,12 +370,11 @@ export function useRoomSession({
   const detach = useCallback((id: string) => sessionRef.current?.detach(id), []);
   const setNickname = useCallback((n: string) => sessionRef.current?.setNickname(n), []);
   const endRoom = useCallback(() => sessionRef.current?.endRoom(), []);
-  const presentSecret = useCallback(async (secret: string): Promise<SecretAnswer> => {
-    const key = dialKeyRef.current;
-    const answer = (await sessionRef.current?.presentSecret(secret)) ?? 'unavailable';
-    if (answer === 'ok') presentedRef.current = { key, grant: { kind: 'attach', secret } };
-    return answer;
-  }, []);
+  const presentSecret = useCallback(
+    async (secret: string): Promise<SecretAnswer> =>
+      (await sessionRef.current?.presentSecret(secret)) ?? 'unavailable',
+    [],
+  );
   const voiceJoin = useCallback(() => sessionRef.current?.sendVoiceJoin() ?? false, []);
 
   const cameraStart = useCallback(() => sessionRef.current?.sendCameraStart() ?? false, []);

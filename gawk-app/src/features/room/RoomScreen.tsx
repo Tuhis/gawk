@@ -209,6 +209,7 @@ export function RoomView({
     cameraEvents: camera.events,
     telemetryEvents: callTelemetry.events,
     askEvents,
+    onSecretAccepted: secret.onSecretAccepted,
   });
   commandsRef.current = commands;
   // R100 (docs/103): Report and Block, and what blocking hides here.

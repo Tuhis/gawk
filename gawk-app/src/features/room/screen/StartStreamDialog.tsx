@@ -47,7 +47,7 @@ export function StartStreamDialog({
   if (start.step === 'ready') return <ReadyCard start={start} />;
   if (start.step === 'unsupported') return <UnsupportedCard onCancel={start.cancel} />;
   // While the browser asks what to share, share.prompt says so.
-  if (!capable && share.phase === 'starting' && share.prompt === null) return <Starting />;
+  if (!capable && share.phase === 'starting' && share.prompt === null) return <Starting onCancel={share.cancel} />;
   return null;
 }
 
@@ -108,16 +108,23 @@ function UnsupportedCard({ onCancel }: { onCancel: () => void }) {
   );
 }
 
-function Starting() {
+// The relay may take long to answer, and this covers the room's own Leave.
+function Starting({ onCancel }: { onCancel: () => void }) {
+  useEscape(true, onCancel);
   const slowHint = useSlowConnectHint(true, false);
   return (
     <>
       <div className={styles.scrim} />
       <div className={styles.modalCenter}>
-        <GlassPanel className={`${styles.modal} ${styles.startModal}`} role="status">
+        <GlassPanel className={`${styles.modal} ${styles.startModal}`} role="dialog" aria-label={SHARING_STARTING_LABEL}>
           <div className={styles.spinner} aria-hidden="true" />
-          <p className={styles.cardText}>{SHARING_STARTING_LABEL}</p>
-          {slowHint && <p className={styles.cardText}>{slowHint}</p>}
+          <div role="status">
+            <p className={styles.cardText}>{SHARING_STARTING_LABEL}</p>
+            {slowHint && <p className={styles.cardText}>{slowHint}</p>}
+          </div>
+          <Button variant="ghost" onClick={onCancel}>
+            {CANCEL_LABEL}
+          </Button>
         </GlassPanel>
       </div>
     </>

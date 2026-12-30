@@ -18,8 +18,8 @@ interface Props {
 }
 
 // The secret a gated static room wants before it will carry
-// our stream. The grant rides RoomHello, not a command, so submitting this
-// re-dials the control session — see RoomView's attachSecret state.
+// our stream. It is presented in the session there is; only an older relay or
+// a refused join dials with it (useAttachSecret).
 export function AttachSecretPrompt({ onSubmit, onCancel, beforeStart = false, checking = false, error = null }: Props) {
   const [draft, setDraft] = useState('');
   const clean = draft.trim();

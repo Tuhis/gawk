@@ -291,6 +291,9 @@ export interface RoomSessionCallbacks {
   // R100 (docs/103 D4): the relay received the report sendReport() sent
   // with this ID. Out of sequence; never through onEvent.
   onReportAck?: (reportId: number) => void;
+  // The relay took a secret presentSecret() sent, perhaps after its caller
+  // stopped waiting: the grant of this session and its reconnects.
+  onSecretAccepted?: (secret: string) => void;
 }
 
 // Post-upgrade close codes the relay uses for join failures:
@@ -362,8 +365,12 @@ export class RoomSession {
   private endingReason: number | null = null;
   private lastReason = '';
   private writeChain: Promise<void> = Promise.resolve();
-  // The secret waiting for its answer (presentSecret).
-  private answerSecret: ((answer: SecretAnswer) => void) | null = null;
+  // The secrets the relay has yet to answer, oldest first (presentSecret).
+  // Answers carry no ID and come in order, so one whose caller gave up stays
+  // until its own arrives.
+  private secretTries: { secret: string; answer: (answer: SecretAnswer) => void }[] = [];
+  // The last snapshot had ATTACH_OK.
+  private attachGranted = false;
   // Re-sent on every (re)connect after the hello: the relay only lets the
   // session that attached (in THIS connection) detach again.
   private autoAttach: { broadcastId: string; resumeTokenHex: string; label: string } | null = null;
@@ -414,7 +421,7 @@ export class RoomSession {
       this.timer = null;
     }
     this.dialAbort?.abort();
-    this.answerSecret?.('unavailable');
+    this.dropSecretTries();
     this.closeAttempt();
   }
 
@@ -532,22 +539,28 @@ export class RoomSession {
   }
 
   // Presents a static room's attach secret without a rejoin (docs/44 §4.8).
-  // One at a time: a second ends the wait for the first.
+  // The wait ends after SECRET_ANSWER_TIMEOUT_MS, but a yes that comes later
+  // still counts (onSecretAccepted): the relay has given the grant.
   presentSecret(secret: string): Promise<SecretAnswer> {
-    this.answerSecret?.('unavailable');
     if (secret === '' || new TextEncoder().encode(secret).length > MAX_ROOM_SECRET_LEN) return Promise.resolve('dial');
     return new Promise((resolve) => {
-      const done = (answer: SecretAnswer) => {
-        clearTimeout(timer);
-        if (this.answerSecret === done) this.answerSecret = null;
-        // What a reconnect joins with from now on.
-        if (answer === 'ok' && this.grant?.kind !== 'creator') this.grant = { kind: 'attach', secret };
-        resolve(answer);
-      };
-      const timer = setTimeout(() => done('unavailable'), SECRET_ANSWER_TIMEOUT_MS);
-      this.answerSecret = done;
-      if (!this.sendJoined({ kind: ROOM_COMMAND_PRESENT_SECRET, secret })) done('unavailable');
+      if (!this.sendJoined({ kind: ROOM_COMMAND_PRESENT_SECRET, secret })) {
+        resolve('unavailable');
+        return;
+      }
+      const timer = setTimeout(() => resolve('unavailable'), SECRET_ANSWER_TIMEOUT_MS);
+      this.secretTries.push({
+        secret,
+        answer: (answer) => {
+          clearTimeout(timer);
+          resolve(answer);
+        },
+      });
     });
+  }
+
+  private dropSecretTries(): void {
+    for (const t of this.secretTries.splice(0)) t.answer('unavailable');
   }
 
   private sendJoined(cmd: RoomCommand): boolean {
@@ -776,7 +789,18 @@ export class RoomSession {
           this.grant = { kind: 'creator', tokenHex: bytesToHex(state.creatorToken) };
         }
         this.cb.onState(state);
-        if ((state.flags & ROOM_STATE_FLAG_ATTACH_OK) !== 0) this.answerSecret?.('ok');
+        const had = this.attachGranted;
+        this.attachGranted = (state.flags & ROOM_STATE_FLAG_ATTACH_OK) !== 0;
+        const accepted = this.attachGranted ? this.secretTries.shift() : undefined;
+        if (accepted) {
+          // What a reconnect joins with from now on. A session that had the
+          // grant keeps what gave it: this snapshot may be a resync's.
+          if (!had) {
+            if (this.grant?.kind !== 'creator') this.grant = { kind: 'attach', secret: accepted.secret };
+            this.cb.onSecretAccepted?.(accepted.secret);
+          }
+          accepted.answer('ok');
+        }
         return;
       }
       if (type !== TYPE_ROOM_EVENT) return; // unknown types are ignored, not fatal
@@ -796,7 +820,7 @@ export class RoomSession {
         // Carries the CURRENT seq without advancing it.
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
         if (ev.command === ROOM_COMMAND_PRESENT_SECRET) {
-          this.answerSecret?.(
+          this.secretTries.shift()?.answer(
             ev.reason === ROOM_REJECT_BAD_PROOF
               ? 'wrong'
               : ev.reason === ROOM_REJECT_UNAVAILABLE
@@ -939,7 +963,8 @@ export class RoomSession {
     if (attempt.settled) return;
     attempt.settled = true;
     if (this.attempt === attempt) this.attempt = null;
-    this.answerSecret?.('unavailable');
+    this.dropSecretTries();
+    this.attachGranted = false;
     try {
       attempt.writer.releaseLock();
     } catch {
