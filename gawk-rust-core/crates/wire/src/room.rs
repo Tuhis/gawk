@@ -156,6 +156,8 @@
 //!     Detach:      uint8 idLen + broadcast ID
 //!     SetNickname: uint8 nickLen + nickname
 //!     EndRoom, Resync: no payload
+//!     PresentSecret: uint8 secretLen (1..MAX_ROOM_SECRET_LEN) + the static
+//!                  room's attach secret, UTF-8
 //!     VoiceJoin (R79): no payload
 //!     CameraStart, CameraStop, CameraWatch (R89): no payload
 //!     CameraAttach (R89): uint8 idLen + broadcast ID, uint8 tokenLen
@@ -195,6 +197,9 @@ pub const ROOM_RECORD_HEADER_SIZE: usize = 2;
 /// length prefix counts): a reader must never allocate more than this from
 /// an untrusted length.
 pub const MAX_ROOM_RECORD_SIZE: usize = 16384;
+/// Bounds the attach secret in a PresentSecret command. A longer one still
+/// works on a join.
+pub const MAX_ROOM_SECRET_LEN: usize = 255;
 /// Bounds a participant nickname in bytes (UTF-8).
 pub const MAX_ROOM_NICKNAME_LEN: usize = 32;
 /// Bounds a room's display code: a static slug is 3–32 characters (docs/44
@@ -411,6 +416,12 @@ pub const ROOM_COMMAND_DETACH: u8 = 0x02;
 pub const ROOM_COMMAND_SET_NICKNAME: u8 = 0x03;
 pub const ROOM_COMMAND_END_ROOM: u8 = 0x04;
 pub const ROOM_COMMAND_RESYNC: u8 = 0x05;
+/// Presents a static room's attach secret from inside the room (docs/44
+/// §4.8). The right one is answered by a RoomState with
+/// ROOM_STATE_FLAG_ATTACH_OK; else a CommandRejected: BadProof for a wrong
+/// secret, Limit after too many in one session, Unavailable when it can't be
+/// read, Unsupported from an older relay.
+pub const ROOM_COMMAND_PRESENT_SECRET: u8 = 0x06;
 /// Asks for a voice ticket (R79, docs/80 D5). Answered by a VoiceTicket
 /// event, or a CommandRejected: Unsupported when the room has no voice,
 /// Limit at -voice-max-users-per-room, Unavailable while the room's Mumble
@@ -767,6 +778,8 @@ pub struct RoomCommand<'a> {
     pub label: &'a str,
     /// The new nickname (SetNickname only).
     pub nickname: &'a str,
+    /// The attach secret (PresentSecret only). A credential: never logged.
+    pub secret: &'a str,
     /// The knock answered (Admit, Decline; R97). 0 in Admit is everyone.
     pub knock_id: u16,
     /// SetAskToJoin's flags: [`ROOM_ASK_FLAG_ON`] only (R97).
@@ -1786,6 +1799,18 @@ pub fn append_room_command(dst: &mut Vec<u8>, c: &RoomCommand<'_>) -> Result<(),
             }
         }
         ROOM_COMMAND_DETACH => append_broadcast_id(dst, &c.broadcast_id, WireError::BadRoomCommand),
+        ROOM_COMMAND_PRESENT_SECRET => {
+            if c.secret.is_empty() {
+                Err(WireError::BadRoomCommand)
+            } else {
+                append_str8(
+                    dst,
+                    c.secret,
+                    MAX_ROOM_SECRET_LEN,
+                    WireError::BadRoomCommand,
+                )
+            }
+        }
         ROOM_COMMAND_SET_NICKNAME => append_str8(
             dst,
             c.nickname,
@@ -1920,6 +1945,12 @@ pub fn parse_room_command(msg: &[u8]) -> Result<RoomCommand<'_>, WireError> {
         }
         ROOM_COMMAND_DETACH => {
             c.broadcast_id = r.broadcast_id()?;
+        }
+        ROOM_COMMAND_PRESENT_SECRET => {
+            c.secret = r.str8(MAX_ROOM_SECRET_LEN)?;
+            if c.secret.is_empty() {
+                return Err(WireError::BadRoomCommand);
+            }
         }
         ROOM_COMMAND_SET_NICKNAME => {
             c.nickname = r.str8(MAX_ROOM_NICKNAME_LEN)?;

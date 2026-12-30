@@ -143,6 +143,8 @@ const GOLDEN_ROOM_COMMAND_NICK: &str = concat!("0116", "03", "057475686973");
 // RoomCommand EndRoom / Resync: no payload.
 const GOLDEN_ROOM_COMMAND_END: &str = "011604";
 const GOLDEN_ROOM_COMMAND_RESYNC: &str = "011605";
+// RoomCommand PresentSecret "s3cret".
+const GOLDEN_ROOM_COMMAND_SECRET: &str = concat!("0116", "06", "06733363726574");
 
 // Cross-implementation parity-symbol vectors, generated 2026-07-30 by running
 // gawk-server/wire's ComputeParity (Go) over the inputs below — pinning that
@@ -880,7 +882,7 @@ fn golden_room_events() {
 
 #[test]
 fn golden_room_commands() {
-    let cases: [(&str, RoomCommand<'_>); 5] = [
+    let cases: [(&str, RoomCommand<'_>); 6] = [
         (
             GOLDEN_ROOM_COMMAND_ATTACH,
             RoomCommand {
@@ -908,6 +910,14 @@ fn golden_room_commands() {
             },
         ),
         (
+            GOLDEN_ROOM_COMMAND_SECRET,
+            RoomCommand {
+                kind: ROOM_COMMAND_PRESENT_SECRET,
+                secret: "s3cret",
+                ..RoomCommand::default()
+            },
+        ),
+        (
             GOLDEN_ROOM_COMMAND_END,
             RoomCommand {
                 kind: ROOM_COMMAND_END_ROOM,
@@ -930,6 +940,26 @@ fn golden_room_commands() {
         let c = parse_room_command(&bytes).unwrap();
         assert_eq!(c, want);
     }
+}
+
+#[test]
+fn present_secret_encodes_1_to_255_bytes() {
+    let encode = |secret: &str| {
+        append_room_command(
+            &mut Vec::new(),
+            &RoomCommand {
+                kind: ROOM_COMMAND_PRESENT_SECRET,
+                secret,
+                ..RoomCommand::default()
+            },
+        )
+    };
+    assert_eq!(encode(""), Err(WireError::BadRoomCommand));
+    assert_eq!(
+        encode(&"a".repeat(MAX_ROOM_SECRET_LEN + 1)),
+        Err(WireError::BadRoomCommand)
+    );
+    assert_eq!(encode(&"a".repeat(MAX_ROOM_SECRET_LEN)), Ok(()));
 }
 
 // The docs/44 §4.11 reserved ranges: an unknown kind is reported as such
@@ -4239,6 +4269,10 @@ fn ask_records_reject_malformed() {
         );
     }
     let commands: Vec<(&str, String)> = vec![
+        ("secret empty", "01160600".into()),
+        ("secret short", "0116060261".into()),
+        ("secret trailing", "011606016162".into()),
+        ("secret not utf-8", "01160601ff".into()),
         ("admit short", "01168000".into()),
         ("decline zero", "0116810000".into()),
         ("set ask keeper bit", "01168202".into()),

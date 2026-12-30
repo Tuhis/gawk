@@ -16,6 +16,17 @@ export function screenShareSupport(): ScreenShareSupport {
   return typeof devices.getDisplayMedia === 'function' ? 'yes' : 'none';
 }
 
+// Whether the picker may still open now, a relay's answer after the click.
+// Chromium and Firefox count a click for some seconds (transient activation);
+// Safari wants the call in the click itself, so there it is always no. Every
+// browser on iOS is Safari's engine, and none there says "Chrome/" or
+// "Firefox/".
+export function pickerOpensAfterAnAnswer(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const activation = (navigator as { userActivation?: { isActive: boolean } }).userActivation;
+  return activation?.isActive === true && /(Chrome|Firefox)\//.test(navigator.userAgent);
+}
+
 export interface UnsupportedCopy {
   title: string;
   body: string;

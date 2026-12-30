@@ -4307,8 +4307,8 @@ jobs:
       # cannot be proven anywhere else — it exists BECAUSE no command is sent,
       # so there is nothing on the wire for a unit test to assert. Here a real
       # -rooms-file room withholds ATTACH_OK from a real browser broadcaster,
-      # which must say so, and the secret typed in the room must re-dial into
-      # a real attachment.
+      # which must say so, and the secret typed in the room must make
+      # a real attachment without joining again.
       - name: Run the gated-rooms E2E (R42 D8)
         if: matrix.group == 'rooms-pop'
         run: node run.mjs --rooms-gated

@@ -298,16 +298,19 @@ exists for a participant that brought a stream of its own.
 | Step | Assertion |
 |---|---|
 | Join by code, no secret | the `rooms` row on `/statusz` lists our participant with `attachments: 0` — admitted, not refused — and the page shows "Your stream isn't in this room" with no tile on the stage |
-| A wrong secret | the relay refuses the re-dial at join; the card names the secret ("That secret didn't work") and offers **no Retry** — Retry reloads the page, which would kill the live broadcast this participant brought |
-| The right secret | the re-dial carries the grant: `attachments: 1` on `/statusz`, the own tile appears, and the gated copy is gone |
+| A wrong secret | the relay refuses it in the session there is (`PresentSecret`); the prompt says "That secret didn't work" and stays, over a room and a live broadcast that go on |
+| The right secret | typed into the same prompt: `attachments: 1` on `/statusz`, the own tile appears, the gated copy is gone, and the page has dialed the room once in all |
+| **Start streaming here**, a wrong secret | the button says the room needs its secret; a guest presses it and types a wrong one: the dialog says so and stays for another try, over the room; `/statusz` has no active broadcast and exactly the one participant |
+| **Start streaming here**, the right secret | typed into the same dialog: Chromium's picker opens on that click; `attachments: 1` without leaving the room or dialing it again, and Stop streaming ends the broadcast with the participant still there |
 
-The wrong-secret step is why this lane exists in the first place: it
-corrected an assumption the unit tests had happily encoded. A refused secret
-reaches JS as `refused`, not `forbidden` — `WebTransportError` carries no
-HTTP status, so 403 and 404 are indistinguishable in the browser.
+The wrong-secret step once corrected an assumption the unit tests had happily
+encoded: a secret refused at join reaches JS as `refused`, not `forbidden`,
+because `WebTransportError` carries no HTTP status. That path is now only an
+older relay's (unit tests cover it); a current one answers in the session.
 
 Artifacts: `rooms-gated-card.png`, `rooms-gated-wrong-secret.png`,
-`rooms-gated-attached.png`, `console-broadcaster-gated.log`.
+`rooms-gated-attached.png`, `rooms-gated-start-*.png`,
+`console-broadcaster-gated.log`, `console-gated-start.log`.
 
 ## Screening notice (R40)
 

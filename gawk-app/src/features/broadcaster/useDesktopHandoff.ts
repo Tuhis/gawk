@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTransportStore } from '../../state/transportStore';
-import { nonDefaultRelayOrigin } from '../../lib/shareLink';
+import { nonDefaultRelayOrigin, relayQuerySuffix } from '../../lib/shareLink';
 import {
   buildDesktopBroadcastLink,
   claimAutomaticHandoff,
@@ -9,7 +9,7 @@ import {
   loadHandoffAuto,
   saveHandoffAuto,
 } from '../../lib/desktopLink';
-import type { RoomReturn } from '../room/roomReturn';
+import { stashRoomRejoin, type RoomReturn } from '../room/roomReturn';
 import { sanitizeNickname } from '../room/roomPrefs';
 import type { HandoffModalKind } from './DesktopHandoffModal';
 import type { PendingRoom } from './useBroadcastRoom';
@@ -77,5 +77,21 @@ export function useDesktopHandoff({
     setHandoffAuto(on);
   }, []);
 
-  return { handoffOffered, handoffAuto, setAutoHandoff, handoffModal, setHandoffModal, handoffHref };
+  // The browser instead of the app. A person who came from a room goes back
+  // to it: a stream for a room starts there, after the room's secret where it
+  // wants one (docs/44 §4.8), never from this card, which would go live
+  // first and learn of the secret after.
+  const closeHandoffModal = useCallback(() => {
+    if (roomReturn?.source === 'room' && roomReturn.handoff !== undefined) {
+      if (roomReturn.nickname !== undefined) stashRoomRejoin(roomReturn.code, roomReturn.nickname);
+      // They just chose the browser: "always" must not launch the app again
+      // from the room's own button.
+      claimAutomaticHandoff(roomReturn.code);
+      window.location.hash = `#/room/${roomReturn.code}${relayQuerySuffix()}`;
+      return;
+    }
+    setHandoffModal(null);
+  }, [roomReturn]);
+
+  return { closeHandoffModal, handoffOffered, handoffAuto, setAutoHandoff, handoffModal, setHandoffModal, handoffHref };
 }
