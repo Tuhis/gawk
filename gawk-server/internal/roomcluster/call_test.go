@@ -72,7 +72,7 @@ func TestCallIsReservedAsACRAndARehomedCallKeepsCamerasAndVoice(t *testing.T) {
 	if !res.Cameras || !res.Voice {
 		t.Fatalf("MintCall = %+v", res)
 	}
-	if gen, held := a.Holding(res.Code); !held || gen != 1 {
+	if gen, held := a.Holding(res.Code); !held || gen != firstGen {
 		t.Fatalf("the store does not hold the call's lease: %d, %v", gen, held)
 	}
 

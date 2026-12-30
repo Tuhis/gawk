@@ -240,6 +240,11 @@ pub fn wait_until(limit: Duration, mut pred: impl FnMut() -> bool) -> bool {
 /// nothing for the headroom.
 pub const SETTLE: Duration = Duration::from_secs(30);
 
+/// How long an emitter gets to start playing before it counts as stuck, and
+/// how many are tried.
+const EMITTER_PLAYS: Duration = Duration::from_secs(10);
+const EMITTER_TRIES: u32 = 5;
+
 #[track_caller]
 pub fn wait_for(what: &str, pred: impl FnMut() -> bool) {
     assert!(wait_until(SETTLE, pred), "timed out waiting for {what}");
@@ -251,6 +256,8 @@ pub struct Node {
     pub serial: u32,
     pub name: String,
     pub media_class: String,
+    /// `suspended`, `idle`, `running`, …
+    pub state: String,
 }
 
 #[derive(Debug, Clone)]
@@ -340,6 +347,7 @@ impl Daemon {
                         .unwrap_or(0) as u32,
                     name: p["node.name"].as_str().unwrap_or("").into(),
                     media_class: p["media.class"].as_str().unwrap_or("").into(),
+                    state: o["info"]["state"].as_str().unwrap_or("").into(),
                 }
             })
             .collect()
@@ -371,16 +379,23 @@ impl Daemon {
             .collect()
     }
 
-    fn streams_of(&self, binary: &str) -> usize {
+    /// The playing side of `binary`: its output streams, any state.
+    fn streams_of(&self, binary: &str) -> Vec<Node> {
         self.nodes()
-            .iter()
+            .into_iter()
             .filter(|n| n.media_class == "Stream/Output/Audio" && n.name == binary)
-            .count()
+            .collect()
     }
 
     /// A synthetic "game": gst-launch-1.0 copied to a file named `binary`, so
     /// `application.process.binary` is that name, playing a tone to the
-    /// default sink.
+    /// default sink. Returns once it plays.
+    ///
+    /// PipeWire 1.6's `pipewiresink` (Ubuntu 26.04) can deadlock while it
+    /// starts: its loop thread waits, holding the loop lock, for a buffer pool
+    /// that only a thread wanting that lock activates (docs/gotchas.md). The
+    /// stream then never runs, and starves every capture linked to it. It
+    /// never recovers, so such an emitter is replaced.
     pub fn emitter(&self, binary: &str, freq: u32, channels: u32) -> Emitter {
         let fake = self.dir.join(binary);
         if !fake.exists() {
@@ -394,7 +409,27 @@ impl Daemon {
             .unwrap();
             std::fs::copy(src.trim(), &fake).unwrap();
         }
-        let before = self.streams_of(binary);
+        for _ in 0..EMITTER_TRIES {
+            let before: Vec<u32> = self.streams_of(binary).iter().map(|n| n.serial).collect();
+            let e = self.start_emitter(&fake, freq, channels);
+            let ours = |n: &Node| !before.contains(&n.serial);
+            if wait_until(EMITTER_PLAYS, || {
+                self.streams_of(binary)
+                    .iter()
+                    .any(|n| ours(n) && n.state == "running")
+            }) {
+                return e;
+            }
+            eprintln!("emitter {binary} never played: replacing it");
+            e.kill();
+            wait_for(&format!("the stuck emitter {binary} to leave"), || {
+                !self.streams_of(binary).iter().any(ours)
+            });
+        }
+        panic!("emitter {binary} never played, {EMITTER_TRIES} times in a row");
+    }
+
+    fn start_emitter(&self, fake: &Path, freq: u32, channels: u32) -> Emitter {
         let child = self
             .cmd(
                 fake.to_str().unwrap(),
@@ -419,11 +454,7 @@ impl Daemon {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let e = Emitter { child };
-        wait_for(&format!("emitter {binary} in the graph"), || {
-            self.streams_of(binary) > before
-        });
-        e
+        Emitter { child }
     }
 
     /// Whether `serial`'s monitor carries signal (peak > 0.05) within

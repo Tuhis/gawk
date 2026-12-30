@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectOptions } from './connection';
+import type { AudioMuxInput, AudioTapEvent } from './fmp4-muxer';
 import type { ViewerCallbacks } from './viewer';
 import {
   ABRUPT_DROP_RETRY_DELAY_MS,
@@ -214,6 +215,18 @@ describe('reconnectDelayMs', () => {
   });
 });
 
+// The callbacks a session hands its pipeline.
+function pipelineCallbacks(extra: Partial<ViewerSessionCallbacks>): ViewerCallbacks {
+  const { cb } = makeHarness();
+  let handed: ViewerCallbacks | null = null;
+  const session = new ViewerSession('https://relay.test:4433', 'ABC123', {}, { ...cb, ...extra }, (_url, _id, _opts, cbs) => {
+    handed = cbs;
+    return new FakePipeline(cbs, 'ok');
+  });
+  void session.start();
+  return handed!;
+}
+
 describe('ViewerSession', () => {
   it('propagates an initial start failure without retrying', async () => {
     const { session, pipelines, events } = makeHarness(['fail']);
@@ -238,6 +251,16 @@ describe('ViewerSession', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(pipelines).toHaveLength(2);
     expect(events).toEqual(['connected', `reconnecting:1:${ABRUPT_DROP_RETRY_DELAY_MS}`, 'connected']);
+  });
+
+  // The iPhone fullscreen muxer's audio (docs/27 finding 4): dropped here, it
+  // left native fullscreen silent wherever Opus in MP4 plays.
+  it('forwards the encoded-audio tap, and only when there is one', () => {
+    const onAudioMux = vi.fn();
+    const ev: AudioTapEvent = { kind: 'packet', packet: {} as AudioMuxInput };
+    pipelineCallbacks({ onAudioMux }).onAudioMux?.(ev);
+    expect(onAudioMux).toHaveBeenCalledWith(ev);
+    expect(pipelineCallbacks({}).onAudioMux).toBeUndefined();
   });
 
   it('marks every pipeline after the first as a rejoin (R59)', async () => {

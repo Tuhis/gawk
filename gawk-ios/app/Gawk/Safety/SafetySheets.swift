@@ -29,6 +29,9 @@ struct ContactLine: View {
                 Text("Contact: \(appContact())")
                     .font(.footnote)
                     .foregroundStyle(Theme.accentText)
+                    // A footnote alone is 15 pt high, too small to tap.
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
             }
             .accessibilityIdentifier("safety.contact")
         }
@@ -211,6 +214,8 @@ struct BlockSheet: View {
         }
         .padding(22)
         .presentationDetents([.medium, .large])
+        // Solid: the system's glass lets a bright video show behind the text.
+        .presentationBackground(Theme.s1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("block.sheet")
     }

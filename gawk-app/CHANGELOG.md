@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.82.2](https://github.com/Tuhis/gawk/compare/gawk-app/v0.82.1...gawk-app/v0.82.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **app:** play streams on an iPhone in silent mode ([#1200](https://github.com/Tuhis/gawk/issues/1200)) ([82531be](https://github.com/Tuhis/gawk/commit/82531be89c170e5a20092ad6302ff21544f8bfbc))
+
+## [0.82.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.82.0...gawk-app/v0.82.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **app:** connect the encoded sound to iPhone fullscreen ([#1185](https://github.com/Tuhis/gawk/issues/1185)) ([7d7a362](https://github.com/Tuhis/gawk/commit/7d7a3627d5ae67173a3ef6dff0509017e57d5845))
+* **app:** say that phone browsers share the screen without sound ([#1178](https://github.com/Tuhis/gawk/issues/1178)) ([c71cdef](https://github.com/Tuhis/gawk/commit/c71cdeff1822f76ab8135a17dd285b06b4ad4aa2))
+* keep viewers connected when a still screen starts moving again ([#1187](https://github.com/Tuhis/gawk/issues/1187)) ([9e65e21](https://github.com/Tuhis/gawk/commit/9e65e214ced251bf32a67134ff36f25f28759a6a))
+* **report:** don't send a person report across a room restart ([#1169](https://github.com/Tuhis/gawk/issues/1169)) ([3af89fc](https://github.com/Tuhis/gawk/commit/3af89fcac1f970f35db12b6de6dd4c936afb700a)), refs [#1158](https://github.com/Tuhis/gawk/issues/1158)
+
 ## [0.82.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.81.1...gawk-app/v0.82.0) (2026-12-29)
 
 

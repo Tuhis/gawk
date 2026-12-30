@@ -92,10 +92,7 @@ type Live struct {
 	Role         string
 	App          ingest.AppInfo
 	StartedAtMs  int64
-	FirstSeen    time.Time
 	LastSeen     time.Time
-	Samples      int
-	Events       int
 	Anomalies    schema.Anomalies
 	Truncated    bool
 	SeqGaps      int
@@ -203,7 +200,6 @@ func (w *Writer) Accept(a ingest.Accepted) error {
 			Role:        a.Role,
 			App:         a.App,
 			StartedAtMs: a.StartedAtMs,
-			FirstSeen:   now,
 		}
 		w.live[a.SessionID] = s
 	}
@@ -245,8 +241,6 @@ func (w *Writer) Accept(a ingest.Accepted) error {
 	}
 	s.nextExpected = a.Seq + 1
 	s.LastSeen = now
-	s.Samples += len(a.Samples)
-	s.Events += len(a.Events)
 	s.Anomalies.Add(a.Anomalies)
 	if a.Truncated {
 		s.Truncated = true

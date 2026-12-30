@@ -304,10 +304,19 @@ func TestVoiceTicketFromAnotherEpochIsRefused(t *testing.T) {
 	if e := nextEv(t, c, wire.RoomEventCommandRejected); e.Reason != wire.RoomRejectUnavailable {
 		t.Fatalf("reject = %+v", e)
 	}
-	// A single pod's epoch is random per process.
+	// A single pod's epoch is random per room start, so per process too;
+	// a room it does not home has none.
 	a, b := newFixture(t, voiceOpts), newFixture(t, voiceOpts)
-	ea, _ := a.reg.Epoch("x")
-	eb, _ := b.reg.Epoch("x")
+	if _, ok := a.reg.Epoch("xroom"); ok {
+		t.Fatal("an epoch for a room nobody homes")
+	}
+	for _, f := range []*fixture{a, b} {
+		if err := f.reg.UpsertStatic(StaticRoom{Code: "xroom"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ea, _ := a.reg.Epoch("xroom")
+	eb, _ := b.reg.Epoch("xroom")
 	if ea == eb {
 		t.Fatal("two registries share an epoch")
 	}
@@ -373,8 +382,10 @@ func TestRegisterVoiceRefusals(t *testing.T) {
 	if _, _, err := f.reg.RegisterVoice("friends", qraw, netip.Addr{}, &fakeLink{}); err != ErrVoiceNotLive {
 		t.Errorf("voice off: %v", err)
 	}
+	// A room that ended has no epoch, as on a pod that lost its lease: the
+	// ticket is from a room that is no more.
 	f.reg.EndRoom("friends", wire.RoomEndReasonOperator)
-	if _, _, err := f.reg.RegisterVoice("friends", qraw, netip.Addr{}, &fakeLink{}); err != ErrVoiceNotLive {
+	if _, _, err := f.reg.RegisterVoice("friends", qraw, netip.Addr{}, &fakeLink{}); err != ErrVoiceEpoch {
 		t.Errorf("room gone: %v", err)
 	}
 }

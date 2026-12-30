@@ -159,6 +159,7 @@ gawk-mmproxy never logs a client address.
 
 ```sh
 cd gawk-mmproxy && go test -race ./...
+"$(go -C ../tools/staticcheck tool -n staticcheck)" ./... ./testdata/probe   # staticcheck, as CI runs it
 ```
 
 The routes and the transparent dial are tested against the real kernel, in

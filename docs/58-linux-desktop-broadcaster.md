@@ -330,12 +330,44 @@ ever drops frames:
   so a user's cached winner carries over (D10).
 - **The encoder pin** (`encoder`, OD12) skips the cascade and still trials
   the pinned candidate.
+- **The Bitrate smoothing setting** (`encoderCpbMs`, 2026-12-29) sets
+  `vah264enc`'s `cpb-size`, to try evening out keyframe size on real
+  broadcasts: one 1440p30 broadcast at an 8 Mbps cap had 460 KB keyframes,
+  81 % of its bytes, and viewers saw them as a hitch every GOP.
+  - It is a rate-control window, not a queue: it holds no frame back and
+    adds no delay.
+  - It is a length in ms of the element's maximum bitrate, so it follows the
+    upload cap. 0 (the default) leaves the element's own two seconds.
+  - It is clamped to 500–2000 ms, because the element ignores anything
+    shorter ([gotchas](gotchas.md)). At an 8 Mbps cap the shortest is still
+    667 KB, more than those keyframes, so it may not be enough by itself.
+  - The control is on the Quality page, on Linux only, and restarts the
+    media while live like the rest of the page. The other two encoders
+    ignore it.
+- **The Quality limit setting** (`encoderMinQp`, 2026-12-29) sets
+  `vah264enc`'s `min-qp`, beside Bitrate smoothing and under the same rules
+  (Linux only, `vah264enc` only, 0 is the default, adds no delay).
+  - It is the lowest quantiser any frame may use, so keyframes that would
+    have been encoded finer come out smaller. It is not a size cap: a
+    keyframe already above the limit doesn't change.
+  - The choices are 20, 24 and 28; a hand-edited value is capped at 40. They
+    are starting points, not measurements, because the QP of our keyframes
+    isn't recorded. Whether a driver honours it is its own business.
+
+  | Criterion | Verified by |
+  |---|---|
+  | A chosen limit reaches `min-qp` in the live and the trial pipeline, capped; unset sets no property | unit (`gst_policy`) |
+  | A chosen length reaches `cpb-size` in the live and the trial pipeline, never below the floor; unset sets no property | unit (`gst_policy`) |
+  | A choice of either persists, a hand-edited value survives, a change while live restarts the media once | unit (`ui`) |
+  | The values in use are in telemetry (`bitrate-smoothing` and `quality-limit` events) and the log | code; seen on a real broadcast |
+  | On AMD or Intel hardware, average keyframe size (`keyframeBytesSent / keyframes`) at each setting's strongest against the default, same content, and whether text stays readable | owner, by hand |
 - **Forced IDR, new on Linux.** An upstream `GstForceKeyUnit` event on the
   encoder's sink pad serves the trial's forced-IDR check, the resume IDR
   (docs/38 D5) and the capture-rebuild restart.
 - **Keyframe cadence.** GOP = `fps/2` frames at the encoder input.
   Wall-clock GOP is measured and displayed (EMA α = 0.3), like the other
-  two apps.
+  two apps. Amended 2026-12-30: at most 2 s of capture time pass between
+  IDRs, on every candidate (`idr_deadline.rs`).
 - **Rung**: the shared defaults, **1920×1080, 60 fps, 12 Mbps peak,
   500 ms GOP**, with the shared advanced overrides.
   - Linux's old unset default of 16 Mbps drops to 12 (the docs/38 F-12

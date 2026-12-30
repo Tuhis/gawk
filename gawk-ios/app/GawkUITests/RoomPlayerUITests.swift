@@ -139,16 +139,22 @@ final class RoomPlayerUITests: XCTestCase {
     }
 
     /// A tap on the video brings the controls back, as a tap on the black
-    /// around it does (the owner, review of #475).
+    /// around it does (the owner, review of #475). Proved by using one: a
+    /// touch where Close is leaves the room, and hidden controls let it
+    /// through to the grid. `isHittable` can't tell here: it reads the
+    /// accessibility tree, which can say "no" for seconds after the
+    /// controls are back on screen (CI, 2026-12-30).
     func testATapOnTheVideoShowsTheControls() throws {
         app.terminate()
-        app = launchApp(extra: ["-gawkControlIdle", "4", "-gawkNickname", "Tester"])
+        app = launchApp(extra: ["-gawkControlIdle", "8", "-gawkNickname", "Tester"])
         open(try UIEnv.require("GAWK_UI_ROOM_CODE")[0], streams: 5)
         let close = app.buttons["room.close"]
-        XCTAssertTrue(wait(for: close, hittable: false, timeout: UIWait.step), "hidden after the idle time")
+        let at = close.frame
         let playing = try XCTUnwrap(tiles.allElementsBoundByIndex.first { $0.label.hasSuffix(", playing") })
+        XCTAssertTrue(wait(for: close, hittable: false, timeout: UIWait.step), "hidden after the idle time")
         playing.tap()
-        XCTAssertTrue(wait(for: close, timeout: UIWait.step), "a tap on the video shows them")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: at.midX, dy: at.midY)).tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: UIWait.step), "a tap on the video shows them, and Close closes")
         shot("room-tap-video", app)
     }
 

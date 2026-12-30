@@ -78,6 +78,25 @@ final class SafetyTests: XCTestCase {
         }
     }
 
+    /// #1158: a person report carries only the participant ID, which a new
+    /// snapshot (the room on another pod) may have given to someone else.
+    /// Opened before one and sent after, it sends nothing (the sheet shows
+    /// it couldn't be sent); a rename in the same snapshot still sends.
+    /// The model has no session here, so "still sends" is the session's
+    /// own NoAnswer, not the stale-snapshot refusal.
+    func testAPersonReportIsNotSentAcrossANewSnapshot() {
+        for (now, refused) in [(renamed(6), true), (renamed(5), false)] {
+            let model = RoomPlayerModel(code: "QX7P2K", relayUrl: relay, insecure: true, nickname: "Sam")
+            defer { model.stop() }
+            model.apply(room(takesReports: true, snapshotId: 5))
+            let request = model.reportRequest(participant: 7, name: "Mika", safety: Safety(store: SafetyStore.inMemory()))
+            model.apply(now)
+            XCTAssertThrowsError(try request.send(.harassment, "")) { error in
+                XCTAssertEqual(error is RoomChangedSinceOpened, refused, "snapshot \(now.snapshotId): \(error)")
+            }
+        }
+    }
+
     /// D20: the gate runs the action at once once agreed; before that it
     /// shows the rules, Agree runs it and Not now drops it.
     func testTheGateAsksOnceAndNotNowDropsTheAction() {

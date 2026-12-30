@@ -152,6 +152,18 @@
       allowedVersions: "!/^1\\.95\\.0$/",
     },
     {
+      description: "The self-hosted runners' image bakes the Rust toolchain these files pin (ioio runner-image/Dockerfile). Until its copy matches, every Rust job downloads the new one onto a node's disk, as after PR #1118 (2026-12-26). ioio's Renovate opens the matching bump the same day; this note is what says to merge that one first.",
+      matchManagers: ["rust-toolchain"],
+      matchPackageNames: ["rust"],
+      prBodyNotes: ["**Merge ioio's `runner-image` Rust bump first**, and let the image roll out. Until then every Rust job on the self-hosted runners downloads this toolchain."],
+    },
+    {
+      description: "The same image serves setup-node and setup-python from a baked copy (ioio runner-image/seed-tool-cache.sh), but only for the major (Node) or minor (Python) it carries. ioio's Renovate holds it to those on purpose, so moving on takes a hand edit there.",
+      matchManagers: ["github-actions"],
+      matchDepNames: ["node", "python"],
+      prBodyNotes: ["The self-hosted runners' image bakes Node 26 and Python 3.15 (ioio `runner-image/Dockerfile`, with `allowedVersions` in its `renovate.json`). **Bump it there first**, or every job that sets this version up downloads it."],
+    },
+    {
       description: "Follow claude-code-action's releases. The Claude workflows pin a commit newer than v1.0.298 but carry that version in the comment, because Renovate skips a bare SHA. Without this rule it would open a digest PR moving the pin back to v1.0.298's own commit, and to the 32,000-token output cap. New releases still get PRs. Drop this rule once the pin is a release's own commit.",
       matchManagers: ["github-actions"],
       matchPackageNames: ["anthropics/claude-code-action"],

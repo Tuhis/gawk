@@ -2,6 +2,7 @@ package roomsrv
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/rooms"
@@ -54,7 +55,17 @@ type Store interface {
 	// tickets are bound to and its pass IDs are made from (docs/80 D7): the
 	// lease generation, ok false when this pod does not hold the lease. May
 	// be called under the registry's lock.
+	//
+	// A room's participant IDs start at 1 whenever it starts on a pod, so
+	// the epoch must change with every start too: (code, epoch, participant
+	// ID) is how a report incident names a person (docs/103 D15), and an
+	// epoch a room had before would let it name someone else.
 	Epoch(code string) (epoch uint64, ok bool)
+	// Homed and Unhomed bracket a room's life in this registry: called under
+	// the registry's lock as the room enters and leaves its rooms, so they
+	// must not call back into the registry.
+	Homed(code string)
+	Unhomed(code string)
 
 	// The admission state (docs/100 D13, D26), which only the room's home
 	// writes.
@@ -76,33 +87,62 @@ type Store interface {
 }
 
 // LocalStore is the Store of a relay whose rooms are all its own: nothing
-// is written anywhere, and every write succeeds. The epoch is one random
-// value per process, so a ticket from before a restart is not honoured
-// after it.
-type LocalStore struct{ epoch uint64 }
+// is written anywhere, and every write succeeds. Each room has its own
+// random epoch from the moment it is homed, so a ticket from before a
+// restart is not honoured after it, and a room that ends and starts again
+// (the rooms file loses it for a poll, a party wall is switched off and on)
+// is a new room to the participant routes.
+type LocalStore struct {
+	mu     sync.Mutex
+	epochs map[string]uint64
+}
 
-// NewLocalStore returns a LocalStore with a fresh epoch.
-func NewLocalStore() LocalStore { return LocalStore{epoch: randomEpoch()} }
+// NewLocalStore returns a LocalStore with no rooms. The zero value is one
+// too.
+func NewLocalStore() *LocalStore { return &LocalStore{} }
 
-func (LocalStore) Shared() bool { return false }
+// Homed gives the room a new epoch.
+func (s *LocalStore) Homed(code string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.epochs == nil {
+		s.epochs = make(map[string]uint64)
+	}
+	s.epochs[code] = randomEpoch()
+}
 
-func (LocalStore) Reserve(context.Context, *rooms.Room) error { return nil }
-func (LocalStore) Unreserve(context.Context, string)          {}
-func (LocalStore) VoiceRooms() int                            { return 0 }
+// Unhomed forgets the room's epoch.
+func (s *LocalStore) Unhomed(code string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.epochs, code)
+}
 
-func (LocalStore) RoomEnded(string)                              {}
-func (LocalStore) RoomEmpty(string, bool)                        {}
-func (LocalStore) AttachmentsChanged(string, []rooms.Attachment) {}
+func (s *LocalStore) Epoch(code string) (uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.epochs[code]
+	return e, ok
+}
 
-func (LocalStore) AttachSecret(string) (string, bool, error) { return "", false, nil }
-func (s LocalStore) Epoch(string) (uint64, bool)             { return s.epoch, true }
+func (*LocalStore) Shared() bool { return false }
 
-func (LocalStore) SetOverride(context.Context, string, *rooms.AskToJoinOverride) error { return nil }
-func (LocalStore) Revoke(context.Context, string, uint32, uint32) error                { return nil }
-func (LocalStore) Occupied(string)                                                     {}
+func (*LocalStore) Reserve(context.Context, *rooms.Room) error { return nil }
+func (*LocalStore) Unreserve(context.Context, string)          {}
+func (*LocalStore) VoiceRooms() int                            { return 0 }
+
+func (*LocalStore) RoomEnded(string)                              {}
+func (*LocalStore) RoomEmpty(string, bool)                        {}
+func (*LocalStore) AttachmentsChanged(string, []rooms.Attachment) {}
+
+func (*LocalStore) AttachSecret(string) (string, bool, error) { return "", false, nil }
+
+func (*LocalStore) SetOverride(context.Context, string, *rooms.AskToJoinOverride) error { return nil }
+func (*LocalStore) Revoke(context.Context, string, uint32, uint32) error                { return nil }
+func (*LocalStore) Occupied(string)                                                     {}
 
 // Advance always advances: the registry has already judged the period over
 // from its own lastOccupied, which here is the only one there is.
-func (LocalStore) Advance(_ context.Context, _ string, from uint32, _ func(*time.Time) bool) (uint32, bool, error) {
+func (*LocalStore) Advance(_ context.Context, _ string, from uint32, _ func(*time.Time) bool) (uint32, bool, error) {
 	return from + 1, true, nil
 }

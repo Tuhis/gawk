@@ -89,6 +89,7 @@ cd ui && npm ci && npm run build
 
 ```sh
 go vet ./...
+"$(go -C ../tools/staticcheck tool -n staticcheck)" ./...   # staticcheck, as CI runs it
 go test ./...
 ```
 

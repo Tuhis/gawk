@@ -395,6 +395,13 @@ Add to it when a new gotcha lands in `docs/`.
   wave of one-line go.mod bumps recompiles everything above each, per node,
   and filled 120Gi in a day), so the action also deletes GOCACHE entries
   unused for 48h, in the background, once per node every 6h (`trim.sh`).
+- **Cargo checks a crate's checksum when it downloads it, not when it finds it
+  in its cache.** Anything that can write to `registry/cache` or `registry/src`
+  can therefore change what gets compiled, lockfile or not. That is why CI's
+  shared crate store (`.github/actions/download-cache`) is not a Cargo
+  directory: it checks every archive against the lockfile and copies it into
+  the job's own `CARGO_HOME`. npm does check its cache on every read, so
+  npm's cache is shared directly.
 - **A BuildKit `cache-to` export fails the BUILD when the registry is down**,
   unlike `cache-from`, whose failure is only a miss. The in-cluster zot that
   carries the sampler's ffmpeg layer cache (`dev-stack-screening` in
@@ -733,6 +740,18 @@ Add to it when a new gotcha lands in `docs/`.
   `0x1E` VideoUndeliverable datagram and the viewer reconnects. Don't build a
   client heuristic for the no-audio case.
   ([docs/24](24-viewer-network-resilience.md#undeliverable-video-notice-finding-19-2026-11-06))
+- **An old keyframe is not a wedged stream path.** The native encoders count
+  their GOP in frames and capture is damage-driven, so after a static spell
+  the first frames were deltas, with the last keyframe as old as the spell.
+  The viewers' keyframe watchdog read "frames arriving, no keyframe for 8 s"
+  and reconnected a healthy session each time a still desktop moved, and
+  again and again on one that changed less than four times a second (over
+  400 recorded reconnects, 2026-12). The watchdog now times only an unbroken
+  run of frames and needs 120 deltas since the last keyframe
+  (`KEYFRAME_STALL_MIN_DELTAS`, two of the longest GOPs), and the encoders
+  allow at most 2 s of capture time between keyframes
+  (`gawk-rust-core/crates/encode/src/idr_deadline.rs`). Judge starvation by
+  what arrived, never by a timestamp's age alone.
 - **A frameID comparison means nothing across a broadcaster restart, and a
   wedged viewer can't see the restart.** A new publisher session renumbers
   from 0 while the relay keeps its subscribers, so a viewer wedged across it
@@ -769,6 +788,18 @@ Add to it when a new gotcha lands in `docs/`.
   insecure page, jsdom) is not a verdict. iOS Safari also has no Screen
   Orientation `lock()`, and on iPhone the Fullscreen API works on video
   elements only. ([reviews/mobile-touch-review.md](reviews/mobile-touch-review.md) F1, F2)
+- **Safari shares the screen without sound, on iOS and macOS.** WebKit's
+  `getDisplayMedia` drops the `audio` request without an error, so the grant
+  just has no audio track (read in `MediaDevices.cpp` on WebKit's main branch,
+  2026-12-29; not measured on a device). Nothing in the page can add it, so
+  the copy says so. The iOS app captures sound.
+- **An iPhone's silent mode mutes Web Audio** unless the page asks for
+  `navigator.audioSession.type = 'playback'` (found on the owner's phone,
+  2026-12-30: every stats counter healthy, no sound). But `'playback'` ends a
+  live microphone track, by the Audio Session spec. Both live in
+  `gawk-app/src/lib/audioSession.ts`: anything that plays through a new
+  `AudioContext` takes `holdPlayback()`, and every microphone opens through
+  `openMicrophone()`, never `getUserMedia` directly.
 
 **Frontend UI**
 
@@ -798,6 +829,14 @@ Add to it when a new gotcha lands in `docs/`.
   only the fullscreen element's own subtree, and the viewer goes fullscreen on
   its root, so a `<body>` child would be invisible over a fullscreen stream.
   ([docs/40](40-relay-server-picker.md) §4.3)
+- **A `ContextMenu` renders in its screen's `PortalHost`, never where it is
+  opened.** It is placed in window coordinates with `position: fixed`, and
+  the glass panels' `backdrop-filter` makes them its containing block: the
+  People panel's row menu landed off screen, so Remove from call could not
+  be reached. The body is no answer either, for the fullscreen reason above.
+  Each screen that goes fullscreen names its root (a full-window box with no
+  filter or transform) through `ui/portalHost.ts`; elsewhere the menu falls
+  back to the body.
 - **A full-screen centring layer stacked over a scrim eats every
   "click outside".** The dismiss handler sat on the scrim, but the transparent
   centring layer above it covered the same area and had none, so no click ever
@@ -1395,6 +1434,13 @@ entries still describe code `gawk-pubsim` runs (now
   not the symptom: assert an idle window schedules no already-due wakeups
   (`cmd/gawk-broadcast-gui/main_test.go`), never a CPU threshold.
   ([docs/19](19-linux-native-broadcaster.md))
+- **`vah264enc` ignores a `cpb-size` shorter than half a second, and its
+  `bitrate` is the target, not the ceiling.** In VBR the element's maximum is
+  `bitrate * 100 / target-percentage`; a `cpb-size` (kbit) under half that
+  maximum is dropped for the two-second default with only an INFO log. We
+  pass the upload cap as `bitrate` with 75 %, so an 8 Mbps cap allows about
+  10.7. Read from GStreamer 1.24, 1.26 and main (`_calculate_bitrate_hrd`,
+  `_ensure_rate_control`). ([docs/58](58-linux-desktop-broadcaster.md) D5)
 - **`pipewiregrab` is NOT in mainline FFmpeg** — it's an unmerged patchset
   carried downstream by Jami; mainline ffmpeg has no PipeWire input at all.
   This is why capture is a GStreamer subprocess. Don't re-propose it
@@ -1802,6 +1848,13 @@ entries still describe code `gawk-pubsim` runs (now
   { minorApiLevel = 2 } }`) to what `scripts/install-sdk.sh` installs.
 - **cargo-ndk 4 puts test binaries under `target/<triple>/release/build/<crate>/<hash>/out/`**,
   not `deps/`; `scripts/decode-fixtures.sh` looks in both.
+- **In a container job, `~/.gradle` is not where Gradle writes.** The runner
+  sets `HOME=/github/home`, but Gradle's default is Java's `user.home`, which
+  is `/root`: an `actions/cache` of `~/.gradle` saved nothing, with only a
+  warning. `android-container-setup` sets `GRADLE_USER_HOME`.
+- **Two containers can't share a `GRADLE_USER_HOME`.** Gradle hands cache
+  locks over through localhost, so the second job times out waiting. Share a
+  copy through `GRADLE_RO_DEP_CACHE` instead.
 
 **Native Linux broadcaster, in the desktop workspace (R56)**
 
@@ -1855,6 +1908,15 @@ entries still describe code `gawk-pubsim` runs (now
   after `set_state` returns can't bound it; run it on a thread you can leave
   behind, as the audio trial does. `Capture::start` still makes the call
   directly. ([docs/58](58-linux-desktop-broadcaster.md) D7)
+- **`pipewiresink` can deadlock while it starts on PipeWire 1.6** (Ubuntu
+  26.04; 1.0 on 24.04 doesn't have the wait). Its format callback waits,
+  holding the loop lock, for a buffer pool that only the streaming thread
+  activates, and that thread needs the same lock to get there. It takes a
+  streaming thread that wakes late, so a busy CI node hits it and an idle
+  machine doesn't. The stuck stream exists but never runs, and captures
+  linked to it get no samples. gawk only captures, so this is a hazard for
+  test players: wait until the node is `running`, and replace one that never
+  gets there (`emitter` in `gawk-rust-core/crates/audio/tests/support/pwtest.rs`).
 - **Pin the pipeline's clock.** `pipewiresrc` provides a clock of its own,
   and a pipeline picks the most upstream provider. `use_clock` with the
   system clock in its monotonic mode is what makes GStreamer's time the
@@ -2416,7 +2478,7 @@ entries still describe code `gawk-pubsim` runs (now
   `docs/42` §5's "(existing discipline)" parenthetical is wrong about them.**
   The relay has always logged `broadcast_id` at Info: every publisher,
   subscriber and internal-edge session attaches it with `slog.With`
-  (`internal/transport/server.go`), so does every hub (`internal/hub/hub.go`,
+  (`internal/transport/server.go`), so does every hub (`internal/hub`,
   including the "broadcast terminated" line a kill ends at), and lease
   renew/release failures log it at Warn (`internal/cluster/cluster.go`).
   R39's own moderation lines were brought into line after review — the kill
@@ -2664,6 +2726,18 @@ entries still describe code `gawk-pubsim` runs (now
   machine and 0/25 on another. The direct test
   (`TestAStaleInformerViewDoesNotDropAHeldLease`) needs no scheduling luck and
   is what pins it. ([docs/44](44-rooms.md) §4.5)
+- **An informer's delete handler can run after the object that replaced it
+  was added — and taken.** The informer updates its cache before it hands
+  events to the handlers, which run later on their own goroutine, and a pod
+  claims a room CR straight from the API, not from the cache. So when an
+  operator deletes and recreates a Room CR, the first one's delete can reach
+  `roomcluster.observeDelete` after this pod adopted the second, and
+  matching by name ended the new room ("room ended", lease dropped, camera
+  sessions closed). Tell incarnations apart by `metadata.uid`: the held
+  lease carries the UID it was claimed on, and a delete whose UID differs
+  from it, or from the cached CR when the pod holds nothing, is ignored.
+  The fake dynamic client assigns no UIDs, so tests that rely on this set
+  them. ([docs/44](44-rooms.md) §4.5)
 - **A bidirectional pipe must race both copies, not wait on one.** The room
   proxy waited on `io.Copy(participant, upstream)` and ran the other
   direction in a goroutine; a blocked read never notices that the *other*

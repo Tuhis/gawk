@@ -633,6 +633,7 @@ type roomSeed struct {
 func (r *Registry) homeLocked(rm *room, seed roomSeed) (voiceChanged bool) {
 	rm.nextPID, rm.participants = 1, make(map[uint16]*Participant)
 	r.rooms[rm.code] = rm
+	r.store.Homed(rm.code)   // a new epoch with the IDs from 1 (Store.Epoch)
 	delete(r.moved, rm.code) // here again: no longer "moved" (Rehome)
 	r.seedAskLocked(rm, seed.ask)
 	voiceChanged, _ = r.applyMumbleLocked(rm, seed.mumble)
@@ -2038,6 +2039,7 @@ func (r *Registry) EndRoom(code string, reason uint8) {
 	}
 	r.clearEmptyGraceLocked(rm)
 	delete(r.rooms, norm)
+	r.store.Unhomed(norm)
 	for _, a := range rm.attachments {
 		delete(r.slotsLocked(rm), a.id)
 	}

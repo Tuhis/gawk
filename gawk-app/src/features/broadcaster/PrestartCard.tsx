@@ -10,6 +10,7 @@ import {
   AUDIO_TIP,
   DESKTOP_CARD_TEXT,
   NATIVE_TIP,
+  PHONE_AUDIO_TIP,
   PHONE_CARD_TEXT,
   PHONE_TIPS,
   audioReactiveNote,
@@ -115,7 +116,7 @@ export function PrestartCard({
       ) : (
         <>
           <h1 className={styles.title}>Start a stream</h1>
-          <p className={styles.cardText}>{touch ? PHONE_CARD_TEXT : DESKTOP_CARD_TEXT}</p>
+          <p className={styles.cardText}>{touch ? PHONE_CARD_TEXT[guidance] : DESKTOP_CARD_TEXT}</p>
           <Button className={styles.startBtn} onClick={beginStart}>
             <PlayIcon /> Start a stream
           </Button>
@@ -146,7 +147,7 @@ export function PrestartCard({
                   clips the content during the transition. */}
               <div className={styles.tipsInner}>
                 {touch ? (
-                  PHONE_TIPS.map((tip) => (
+                  (guidance === 'unsupported' ? [...PHONE_TIPS, PHONE_AUDIO_TIP] : PHONE_TIPS).map((tip) => (
                     <p key={tip} className={styles.tipText}>
                       {tip}
                     </p>

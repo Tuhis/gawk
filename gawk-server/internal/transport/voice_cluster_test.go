@@ -11,6 +11,7 @@ package transport
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -48,11 +49,13 @@ func TestVoiceKeeperHomesAStaticRoomAndRehomesAfterDrain(t *testing.T) {
 
 	// Homed with nobody joined: observed, but not live.
 	obs := f.voiceBridge.nextLink(t)
-	if obs.observe.Code != "friends" || obs.observe.Channel != "Friends/Gaming" || obs.observe.Epoch != 1 {
+	// The CR's first lease: its generation is the time of the take.
+	first, held := a.store.Holding("friends")
+	if obs.observe.Code != "friends" || obs.observe.Channel != "Friends/Gaming" || obs.observe.Epoch == 0 || obs.observe.Epoch != uint64(first) {
 		t.Fatalf("observe = %+v", obs.observe)
 	}
-	if gen, held := a.store.Holding("friends"); !held || gen != 1 {
-		t.Fatalf("pod-a holding = %d %v", gen, held)
+	if !held || first == 0 {
+		t.Fatalf("pod-a holding = %d %v", first, held)
 	}
 	if got := a.reg.AdminRooms(); len(got) != 0 {
 		t.Fatalf("a room homed only for voice is live in the R49 API: %+v", got)
@@ -79,8 +82,8 @@ func TestVoiceKeeperHomesAStaticRoomAndRehomesAfterDrain(t *testing.T) {
 	ticket := voiceTicket(t, c)
 
 	// The cluster-PSK route: fenced on the generation, and only at the home.
-	expectStatus(t, ctx, a.url("/internal/voice/friends?psk=fleet-psk&gen=9"), f.clientTLS, http.StatusConflict)
-	expectStatus(t, ctx, b.url("/internal/voice/friends?psk=fleet-psk&gen=1"), f.clientTLS, http.StatusNotFound)
+	expectStatus(t, ctx, a.url("/internal/voice/friends?psk=fleet-psk&gen="+strconv.FormatInt(first+9, 10)), f.clientTLS, http.StatusConflict)
+	expectStatus(t, ctx, b.url("/internal/voice/friends?psk=fleet-psk&gen="+strconv.FormatInt(first, 10)), f.clientTLS, http.StatusNotFound)
 
 	// The bridge's session link lands on pod-b and is proxied home.
 	l, acc := register(t, ctx, b.url("/internal/voice/friends?psk="+testVoicePSK), f.clientTLS, ticket, "198.51.100.1:1")
@@ -109,10 +112,10 @@ func TestVoiceKeeperHomesAStaticRoomAndRehomesAfterDrain(t *testing.T) {
 		t.Fatal("pod-a did not drain")
 	}
 	again := f.voiceBridge.nextLink(t)
-	for again.observe.Epoch != 2 {
+	for again.observe.Epoch != uint64(first+1) {
 		again = f.voiceBridge.nextLink(t)
 	}
-	if gen, held := b.store.Holding("friends"); !held || gen != 2 {
+	if gen, held := b.store.Holding("friends"); !held || gen != first+1 {
 		t.Fatalf("pod-b holding = %d %v", gen, held)
 	}
 	// A ticket from the old home's epoch is refused retryably.

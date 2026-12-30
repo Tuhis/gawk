@@ -13,6 +13,7 @@
 use crate::cascade::{self, TrialAu, TrialRun};
 use crate::gst_policy::{self, Candidate, Culprit, Element, LivePlan};
 use crate::h264;
+use crate::idr_deadline::IdrDeadline;
 use crate::vt_policy::KeyframeCadence;
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -181,25 +182,34 @@ fn to_100ns(t: gst::ClockTime) -> i64 {
 }
 
 /// The keyframe rule at the encoder's input (D5): the Vulkan candidate's
-/// forced cadence and every candidate's on-demand IDR (resume re-prime,
-/// capture rebuild) go through one probe, so the two can never race.
+/// forced cadence, every candidate's on-demand IDR (resume re-prime,
+/// capture rebuild) and the time limit on a GOP counted in frames go through
+/// one probe, so they can never race.
 struct KeyRule {
     cadence: Option<KeyframeCadence>,
+    deadline: IdrDeadline,
 }
 
 impl KeyRule {
     fn new(c: Candidate, fps: u32) -> Self {
         Self {
             cadence: c.needs_forced_cadence().then(|| KeyframeCadence::new(fps)),
+            deadline: IdrDeadline::new(),
         }
     }
 
-    /// Whether this input frame must be forced to an IDR.
-    fn next(&mut self, forced: bool) -> bool {
+    /// Whether the input frame captured at `now_us` must be forced to an
+    /// IDR.
+    fn next(&mut self, forced: bool, now_us: u64) -> bool {
         match &mut self.cadence {
-            Some(c) => c.next(forced),
-            None => forced,
+            Some(c) => c.next(forced, now_us),
+            None => self.deadline.on_input(now_us, forced),
         }
+    }
+
+    /// The encoder made the frame captured at `at_us` an IDR by its own GOP.
+    fn on_idr(&mut self, at_us: u64) {
+        self.deadline.on_idr(at_us);
     }
 }
 
@@ -219,6 +229,8 @@ fn force_key_unit() -> gst::Event {
 pub struct GstTrialRunner {
     pub fps: u32,
     pub peak_bps: u32,
+    /// The advanced settings, so a trial runs what the live path will.
+    pub tuning: gst_policy::VaTuning,
 }
 
 /// How long a trial may take in all, before it is a failure.
@@ -231,7 +243,7 @@ impl cascade::TrialRunner for GstTrialRunner {
         let c = gst_policy::find(&candidate.id)
             .ok_or_else(|| format!("{} is not a cascade element", candidate.id))?;
         init()?;
-        let specs = gst_policy::trial_plan(c, self.fps, self.peak_bps);
+        let specs = gst_policy::trial_plan(c, self.fps, self.peak_bps, self.tuning);
         let missing = missing(&specs);
         if !missing.is_empty() {
             return Err(format!(
@@ -290,7 +302,7 @@ pub fn run_trial(c: Candidate, fps: u32, specs: Vec<Element>) -> Result<TrialRun
                     else {
                         return gst::PadProbeReturn::Pass;
                     };
-                    if rule.lock().unwrap().next(n == forced_at) {
+                    if rule.lock().unwrap().next(n == forced_at, pts.useconds()) {
                         pad.send_event(force_key_unit());
                     }
                     state.lock().unwrap().inputs.push(to_100ns(pts));
@@ -432,22 +444,26 @@ impl Live {
         let sink_pad = encoder
             .static_pad("sink")
             .ok_or("encoder has no sink pad")?;
+        let rule = Arc::new(Mutex::new(KeyRule::new(c, fps)));
         {
             let force = force.clone();
             let hooks = hooks.clone();
-            let rule = Mutex::new(KeyRule::new(c, fps));
+            let rule = rule.clone();
             let enc = encoder.clone();
             sink_pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
                 let forced = force.swap(false, Ordering::AcqRel);
-                if rule.lock().unwrap().next(forced) {
+                let rt = info
+                    .buffer()
+                    .and_then(|b| b.pts())
+                    .and_then(|p| pad_running_time(pad, p));
+                let key = match rt {
+                    Some(rt) => rule.lock().unwrap().next(forced, rt.useconds()),
+                    None => forced,
+                };
+                if key {
                     pad.send_event(force_key_unit());
                 }
-                if let (Some(rt), Some(base)) = (
-                    info.buffer()
-                        .and_then(|b| b.pts())
-                        .and_then(|p| pad_running_time(pad, p)),
-                    enc.base_time(),
-                ) {
+                if let (Some(rt), Some(base)) = (rt, enc.base_time()) {
                     let ns = (base + rt).nseconds();
                     fence("input", || (hooks.on_input)(ns));
                 }
@@ -475,8 +491,12 @@ impl Live {
                             return Ok(gst::FlowSuccess::Ok);
                         };
                         let data = map.as_slice().to_vec();
+                        let idr = h264::has_idr(&data);
+                        if idr {
+                            rule.lock().unwrap().on_idr(rt.useconds());
+                        }
                         let au = LiveAu {
-                            idr: h264::has_idr(&data),
+                            idr,
                             data,
                             capture_ns: (base + rt).nseconds(),
                         };

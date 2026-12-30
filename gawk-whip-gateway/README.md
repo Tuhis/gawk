@@ -202,6 +202,7 @@ carries the stream key or the raw broadcast ID ([docs/83 §13](../docs/83-whip-g
 
 ```sh
 test -z "$(gofmt -l .)" && go vet ./... && CGO_ENABLED=1 go test -race ./...
+"$(go -C ../tools/staticcheck tool -n staticcheck)" ./...   # staticcheck, as CI runs it
 CGO_ENABLED=0 go build ./...
 ```
 

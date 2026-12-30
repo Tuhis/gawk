@@ -28,6 +28,7 @@
 // Every failure releases what start() acquired (the track first: a leaked
 // track is a lit mic indicator) and surfaces as a 'capture' VoiceError.
 
+import { openMicrophone } from '../../../lib/audioSession';
 import { log } from '../../../lib/logger';
 import { VoiceError } from './voiceSession';
 import {
@@ -235,7 +236,7 @@ export async function queryMicPermission(
 
 export function realCaptureDeps(): VoiceCaptureDeps {
   return {
-    getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c),
+    getUserMedia: openMicrophone,
     isConfigSupported: (c) => AudioEncoder.isConfigSupported(c as AudioEncoderConfig),
     createEncoder: (config, cb) => {
       const enc = new AudioEncoder({

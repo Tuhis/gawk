@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.17.1](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.17.0...gawk-ios/v1.17.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* keep viewers connected when a still screen starts moving again ([#1187](https://github.com/Tuhis/gawk/issues/1187)) ([9e65e21](https://github.com/Tuhis/gawk/commit/9e65e214ced251bf32a67134ff36f25f28759a6a))
+* **report:** don't send a person report across a room restart ([#1169](https://github.com/Tuhis/gawk/issues/1169)) ([3af89fc](https://github.com/Tuhis/gawk/commit/3af89fcac1f970f35db12b6de6dd4c936afb700a)), refs [#1158](https://github.com/Tuhis/gawk/issues/1158)
+
 ## [1.17.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.16.1...gawk-ios/v1.17.0) (2026-12-29)
 
 

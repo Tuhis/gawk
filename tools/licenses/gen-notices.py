@@ -31,7 +31,7 @@ property instead — that every licence stays on the allowlist (see the
 complementary: the gate catches a copyleft dependency arriving, this
 script keeps the attribution accurate.
 
-    python3 tools/licenses/gen-notices.py            # regenerate everything but android
+    python3 tools/licenses/gen-notices.py            # regenerate everything
     python3 tools/licenses/gen-notices.py server app # regenerate some of it
     python3 tools/licenses/gen-notices.py android    # after `./gradlew :app:runtimeLicenses`
     python3 tools/licenses/gen-notices.py --check    # CI gate, see below
@@ -290,6 +290,17 @@ def collect_go(module: str, tags: str = "", cgo: bool = False) -> list[Package]:
 
 TOOLS = REPO / "tools" / "licenses"
 
+# The Android app's Maven dependencies and their POM licences, written by the
+# `runtimeLicenses` Gradle task (gawk-android/app/build.gradle.kts) and
+# COMMITTED, so that regenerating the notices needs no Gradle or Android SDK.
+# Renovate's post-upgrade task has neither: while this report lived under
+# build/, the Android file was left out of the default run, and every Rust
+# bump that reached gawk-android/rust/Cargo.lock (tokio, lock file
+# maintenance) failed android.yml's freshness check (PRs #1069, #1070).
+# android.yml's gradle job re-runs the task and fails if this file is stale,
+# so a Gradle dependency bump still needs the task run by hand.
+MAVEN_REPORT = REPO / "gawk-android" / "app" / "runtime-licenses.json"
+
 # Licence texts for packages that declare a licence and ship no text for it.
 # The uniffi crates are the case: `license = "MPL-2.0"` in every manifest and
 # no LICENSE file in any of them. The text is the one Mozilla publishes,
@@ -499,15 +510,9 @@ def collect_maven(report: Path) -> list[Package]:
 
 def collect_android() -> list[Package]:
     """The Android app (R96, docs/99 D23): the Rust core the APK loads and
-    the Gradle runtime dependencies. Run the `runtimeLicenses` task first."""
-    report = REPO / "gawk-android" / "app" / "build" / "runtime-licenses.json"
-    if not report.exists():
-        sys.exit(
-            f"! {report.relative_to(REPO)} is missing: run "
-            "`./gradlew :app:runtimeLicenses` in gawk-android first"
-        )
+    the Gradle runtime dependencies, from the committed MAVEN_REPORT."""
     cargo = collect_cargo("gawk-android/rust", "aarch64-linux-android", "gawk-android-core")
-    return sorted(cargo + collect_maven(report), key=lambda p: p.name.lower())
+    return sorted(cargo + collect_maven(MAVEN_REPORT), key=lambda p: p.name.lower())
 
 
 def npm_runtime_entries(lock: dict) -> dict[str, dict]:
@@ -981,11 +986,10 @@ COMPONENTS = {
     ),
     # The Android app (R96, docs/99 D23): its Rust core and its Gradle
     # dependencies. Shown in the app under Settings → Open-source licences.
-    # Regenerated only when named (`gen-notices.py android`): it needs the
-    # Gradle report, so android.yml's gradle job checks its freshness, not
-    # ci.yml's licenses-fresh.
+    # The Gradle half comes from the committed MAVEN_REPORT, so the default
+    # run (Renovate's, licenses-fresh's) regenerates this file too, and
+    # android.yml's gradle job checks that report against Gradle.
     "android": dict(
-        explicit=True,
         path="gawk-android",
         title="gawk-android",
         blurb=(
@@ -1091,18 +1095,11 @@ def expression_allowed(expression: str) -> bool:
     )
 
 
-def check_maven(failures: list[str], required: bool) -> int:
-    """The Android app's Maven dependencies, from the Gradle report
-    (`./gradlew :app:runtimeLicenses`). Returns how many were checked."""
-    report = REPO / "gawk-android" / "app" / "build" / "runtime-licenses.json"
-    if not report.exists():
-        if required:
-            failures.append(
-                "gawk-android: no Gradle report; run ./gradlew :app:runtimeLicenses first"
-            )
-        return 0
+def check_maven(failures: list[str]) -> int:
+    """The Android app's Maven dependencies, from the committed Gradle report
+    (MAVEN_REPORT). Returns how many were checked."""
     checked = 0
-    for entry in json.loads(report.read_text(encoding="utf-8")):
+    for entry in json.loads(MAVEN_REPORT.read_text(encoding="utf-8")):
         checked += 1
         spdx = maven_spdx(entry)
         if not expression_allowed(spdx):
@@ -1127,9 +1124,9 @@ def report_failures(failures: list[str], checked: int, what: str) -> int:
 
 def check_android() -> int:
     """Only the Android app's Maven dependencies (android.yml's gradle job,
-    which has the Gradle report and no Go or npm toolchain)."""
+    which has a fresh Gradle report and no Go or npm toolchain)."""
     failures: list[str] = []
-    return report_failures(failures, check_maven(failures, required=True), "Maven")
+    return report_failures(failures, check_maven(failures), "Maven")
 
 
 def check() -> int:
@@ -1165,9 +1162,9 @@ def check() -> int:
             elif not expression_allowed(declared):
                 failures.append(f"{project}: {name} is {declared}")
 
-    # The Android app's Maven dependencies too, when a Gradle report is
-    # there (android.yml checks them on their own with `--check android`).
-    checked += check_maven(failures, required=False)
+    # The Android app's Maven dependencies too, from the committed report
+    # (android.yml checks a fresh one on its own with `--check android`).
+    checked += check_maven(failures)
     return report_failures(failures, checked, "Go, npm and Maven")
 
 
@@ -1179,7 +1176,7 @@ def main() -> None:
         if rest:
             sys.exit("--check takes no component, or only: android")
         sys.exit(check())
-    wanted = sys.argv[1:] or [n for n, spec in COMPONENTS.items() if not spec.get("explicit")]
+    wanted = sys.argv[1:] or list(COMPONENTS)
     unknown = [name for name in wanted if name not in COMPONENTS]
     if unknown:
         sys.exit(f"unknown component(s): {', '.join(unknown)}\nknown: {', '.join(COMPONENTS)}")

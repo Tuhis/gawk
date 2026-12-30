@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// The settings a media build takes from the config; a change to one while
+/// live restarts the media.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct MediaSettings {
+    rung: (u32, u32, u32, u32),
+    cpb_ms: u32,
+    min_qp: u32,
+}
+
+impl MediaSettings {
+    pub(super) fn of(cfg: &Config) -> Self {
+        Self {
+            rung: cfg.resolve_rung(),
+            cpb_ms: cfg.encoder_cpb_ms,
+            min_qp: cfg.encoder_min_qp,
+        }
+    }
+}
+
 /// Resolves a start, a resume or a restart — with the preview stopped
 /// first, so the broadcast's capture never shares the source with it
 /// (docs/65 D5).
@@ -15,6 +34,7 @@ pub(super) fn prepare(ui: &MainWindow, sh: &mut Shell) -> Result<Prepared, Strin
         None
     };
     sh.platform.call_sound(choice);
+    sh.prepared_settings = Some(MediaSettings::of(&sh.cfg));
     sh.platform.prepare_start(ui, &sh.cfg)
 }
 
@@ -464,6 +484,19 @@ pub(super) fn end_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, error: 
 /// click, a drag or a typed size becomes one restart (docs/64 D13).
 pub(super) const QUALITY_SETTLE: std::time::Duration = std::time::Duration::from_millis(1200);
 
+/// Restarts the media once quality changes stop coming (docs/64 D13).
+pub(super) fn restart_when_settled(ui: &MainWindow, sh: &Shell, shell: &Rc<RefCell<Shell>>) {
+    let shell = shell.clone();
+    let ui = ui.as_weak();
+    sh.quality_timer
+        .start(slint::TimerMode::SingleShot, QUALITY_SETTLE, move || {
+            if let Some(ui) = ui.upgrade() {
+                log::info!("quality changed while live: restarting on the same code");
+                restart_media(&ui, &shell);
+            }
+        });
+}
+
 /// Seconds live: the broadcast's age minus its pauses.
 pub(super) fn live_secs(
     elapsed: std::time::Duration,
@@ -523,6 +556,32 @@ pub(super) fn adopt_media(ui: &MainWindow, sh: &mut Shell, media: Box<dyn Media>
     sh.last_sent = Some((info.width, info.height, fps));
     sh.media_info = Some(info);
     sh.media = Some(media);
+    note_encoder_tuning(sh);
+}
+
+/// Puts the Bitrate smoothing and Quality limit in use on the telemetry
+/// timeline, so broadcasts with different settings can be compared. Only
+/// `vah264enc` has them. Called for new media and for a new telemetry
+/// session, whichever comes last.
+pub(super) fn note_encoder_tuning(sh: &Shell) {
+    if let Some((smoothing, limit)) = encoder_tuning_in_use(sh) {
+        sh.reporter.event("bitrate-smoothing", &smoothing);
+        sh.reporter.event("quality-limit", &limit);
+    }
+}
+
+/// What the running `vah264enc` was built with.
+fn encoder_tuning_in_use(sh: &Shell) -> Option<(String, String)> {
+    use gawk_encode::gst_policy::{effective_cpb_ms, effective_min_qp};
+    sh.media_info
+        .as_ref()
+        .filter(|i| i.encoder == "vah264enc")?;
+    let used = sh.prepared_settings?;
+    let or_default = |v: Option<String>| v.unwrap_or_else(|| "default".into());
+    Some((
+        or_default(effective_cpb_ms(used.cpb_ms).map(|ms| format!("{ms} ms"))),
+        or_default(effective_min_qp(used.min_qp).map(|qp| format!("min-qp {qp}"))),
+    ))
 }
 
 /// Pause (docs/64 D9): the media goes (keeping the platform's source), the
@@ -886,5 +945,110 @@ mod tests {
             "Delivery is not a quality change: no restart"
         );
         shell.borrow_mut().session = None;
+    }
+
+    /// Media with nothing behind it but its description.
+    struct Described(MediaInfo);
+
+    impl Media for Described {
+        fn info(&self) -> &MediaInfo {
+            &self.0
+        }
+        fn force_idr(&self) {}
+        fn take_thumbnail(&self) -> Option<Thumb> {
+            None
+        }
+        fn capture_fps(&self) -> Option<f64> {
+            None
+        }
+        fn audio_state(&self) -> String {
+            "off".into()
+        }
+        fn audio_level(&self) -> f32 {
+            0.0
+        }
+        fn audio_silence_hint(&self) -> bool {
+            false
+        }
+        fn switch_audio_to_system(&self) {}
+        fn minimized(&self) -> bool {
+            false
+        }
+        fn take_failure(&self) -> Option<String> {
+            None
+        }
+        fn shutdown(self: Box<Self>) {}
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    /// A start that goes live, with `edit` made in Settings after the start
+    /// took its settings: the tuning reported, and whether a restart follows.
+    fn started_after(edit: impl FnOnce(&MainWindow)) -> (Option<(String, String)>, bool) {
+        let (ui, shell) = live_on(Arc::new(ClosingRelay::default()));
+        seed_settings(&ui, &shell.borrow().cfg);
+        let session = shell.borrow_mut().session.take().unwrap();
+        shell.borrow_mut().state = UiState::Starting;
+        let _ = prepare(&ui, &mut shell.borrow_mut());
+        edit(&ui);
+        let media = Box::new(Described(MediaInfo {
+            family: "VA-API",
+            encoder: "vah264enc".into(),
+            codec: "avc1.640028".into(),
+            capture_path: "zero-copy".into(),
+            width: 1920,
+            height: 1080,
+            show_thumbnail: false,
+        }));
+        handle_message(&ui, &shell, ShellMsg::Started { session, media });
+        let mut sh = shell.borrow_mut();
+        let restarts = sh.quality_timer.running();
+        sh.quality_timer.stop();
+        sh.session = None;
+        (encoder_tuning_in_use(&sh), restarts)
+    }
+
+    fn untuned() -> Option<(String, String)> {
+        Some(("default".into(), "default".into()))
+    }
+
+    // Review of #1177: Settings stays reachable while a start dials and
+    // trials encoders, and the start already took its settings.
+    #[test]
+    fn a_quality_change_while_starting_restarts_once_live_and_is_not_reported_early() {
+        let after = started_after(|ui| {
+            ui.set_set_quality_limit(3);
+            ui.invoke_settings_edited();
+        });
+        assert_eq!(after, (untuned(), true));
+    }
+
+    #[test]
+    fn a_start_with_no_change_does_not_restart() {
+        assert_eq!(started_after(|_| {}), (untuned(), false));
+    }
+
+    #[test]
+    fn an_encoder_tuning_change_while_live_restarts_the_media() {
+        let ui = window();
+        let (shell, _) = test_shell();
+        wire_callbacks(&ui, &shell);
+        seed_settings(&ui, &shell.borrow().cfg);
+        shell.borrow_mut().state = UiState::Live;
+        ui.invoke_settings_edited();
+        assert!(!shell.borrow().quality_timer.running(), "nothing changed");
+
+        ui.set_set_bitrate_smoothing(3);
+        ui.invoke_settings_edited();
+        assert_eq!(shell.borrow().cfg.encoder_cpb_ms, 500);
+        assert!(shell.borrow().quality_timer.running());
+        shell.borrow().quality_timer.stop();
+
+        ui.set_set_quality_limit(2);
+        ui.invoke_settings_edited();
+        assert_eq!(shell.borrow().cfg.encoder_min_qp, 24);
+        assert!(shell.borrow().quality_timer.running());
+        shell.borrow().quality_timer.stop();
     }
 }

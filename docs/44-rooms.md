@@ -239,6 +239,22 @@ tile.
 - **Drain**: on pod drain the holder releases the lease (holder cleared,
   generation kept) after closing sessions with 4002, so the next join
   claims without waiting for staleness.
+- **Where generations start**: a CR's first lease (a mint, or the first
+  take of a CR with no lease) takes the time of that take in milliseconds,
+  and every later take adds one. *(Changed 2026-12-30: it was 1.)* The
+  generation is the room's home epoch (docs/80 D7), and participant IDs
+  start at 1 with every home, so a CR deleted and created again under the
+  same code must not repeat its predecessor's generations, or a report
+  from the first room names a person in the second (docs/103 D15).
+- **A CR's delete is about that CR, not the code**: the informer may hand
+  the first CR's delete to the handlers after a recreated CR was added and
+  even taken, so the store ignores a delete whose UID is not the held
+  lease's (or, when it holds none, the cached CR's). Matching by name ended
+  the new room. So that skip never leaves an old room running, a renew that
+  finds its CR gone ends the room itself instead of waiting for the delete
+  event, and a room's end deletes a CR only if its UID is the one the room
+  was on (a recreated dynamic CR with no lease yet looked like this pod's).
+  *(Added 2026-12-30.)*
 - **Janitor**: deletes dynamic `Room` CRs whose lease is stale past a
   long window *and* whose `emptySince` is older than the empty grace, and
   nothing else. Static CRs are never janitored.
@@ -584,8 +600,7 @@ viewer uses today. Concretely:
   and (revision 2026-09-05) it stays until closed rather than fading with
   the overlays — the pin it first shipped with is gone. It holds the
   streaming list (per-POV viewer count, creator's detach), the roster
-  with the reserved speaking slot per person, the reserved chat area and
-  message input, nickname and the copy actions. On a phone it is a
+  with the reserved speaking slot per person, nickname and the copy actions. On a phone it is a
   bottom sheet.
 - **Own tile**: an accent ring and a glass bar inside the tile with
   Stop, Source, Quality, Stats and Detach; it fades with the chrome.

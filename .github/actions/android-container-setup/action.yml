@@ -1,0 +1,45 @@
+# The toolchain of android.yml's container jobs, and where their downloads are
+# kept.
+#
+# THE PREBUILT IMAGE. The jobs are meant to run in ghcr.io/tuhis/gawk-android-ci
+# (Dockerfile beside this file, published by android-ci-image.yml), which has
+# all of it already; android.yml's header says how a job gets that image. It is
+# never trusted to be current: it records the sha256 of the files it was built
+# from, and this action re-runs the script of each one that differs from the
+# checkout, on top of what the image has. So a PR that moves a pin builds with
+# the new pin, and the image catches up when it lands on main. On the stock
+# ubuntu:26.04 nothing matches and everything is installed, which is the whole
+# rollback.
+#
+# THE SHARED CACHE. The self-hosted runners have a persistent CephFS volume at
+# /mnt/ci-cache, one directory per node (ioio actions-runners/ci-cache.yaml;
+# go-shared-cache's header has the background). A container job sees it only if
+# the runner pod's dind sidecar mounts it too AND the job lists it under
+# `container.volumes`. Without the first, docker makes an empty directory
+# there, so the test below is for the filesystem, not the path. No cache: the
+# job downloads into the container, as it would on a hosted runner.
+#
+#  * Cargo: CARGO_HOME itself is shared, because cargo's lock for the registry
+#    lives at its root. Cargo drops what has not been used for one to three
+#    months by itself.
+#  * Gradle: never a shared GRADLE_USER_HOME. Gradle hands its cache locks
+#    over by talking to the owner on localhost, which cannot reach another
+#    container, so two jobs would time out on each other. The supported way is
+#    a read-only dependency cache (GRADLE_RO_DEP_CACHE): one directory per
+#    dependency set, written once by save-gradle.sh and never changed. It holds
+#    the wrapper's Gradle distribution too.
+#
+# Any job that mounts the volume can write anywhere on it, pull requests'
+# included. So a job that holds a secret must not mount it: `release`, which
+# signs the APK, does not.
+#
+# The jobs are root in their container, unlike the runner-image jobs, hence a
+# directory of their own (/mnt/ci-cache/android).
+name: Android container setup
+description: Android SDK, NDK, Rust and cargo-ndk (a no-op on a current gawk-android-ci image), and the runners' shared Cargo and Gradle downloads.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash "$GITHUB_ACTION_PATH/setup.sh"

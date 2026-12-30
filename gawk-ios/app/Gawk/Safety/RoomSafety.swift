@@ -1,4 +1,17 @@
 import Foundation
+import Synchronization
+
+/// A person report whose room started again (a new snapshot) after its
+/// sheet opened: the participant ID may now be someone else's (#1158).
+struct RoomChangedSinceOpened: Error {}
+
+/// The snapshot the room player shows now, readable where a report is sent
+/// (off the main actor).
+final class CurrentSnapshot: Sendable {
+    private let id = Mutex<UInt64>(0)
+    func set(_ value: UInt64) { id.withLock { $0 = value } }
+    var value: UInt64 { id.withLock { $0 } }
+}
 
 /// Report and Block in a room (R100, docs/103 §5.4, §5.6): the sheets'
 /// requests for a stream, a person or a native Mumble user, built once for
@@ -31,8 +44,19 @@ extension RoomPlayerModel {
     }
 
     func reportRequest(participant id: UInt16, name: String, safety: Safety) -> ReportRequest {
-        ReportRequest(
-            subject: .person(nickname: name), relay: server, send: reportSender(.person(participantId: id)),
+        // The relay names whoever has the ID when the report lands. After a
+        // new snapshot (a reconnect, the room on another pod) that may be
+        // someone else, so send nothing and the sheet shows it couldn't be
+        // sent (#1158). A rename keeps the snapshot, so it still sends.
+        let opened = rawRoom?.snapshotId ?? 0
+        let now = currentSnapshot
+        let send = reportSender(.person(participantId: id))
+        return ReportRequest(
+            subject: .person(nickname: name), relay: server,
+            send: { category, note in
+                guard opened != 0, now.value == opened else { throw RoomChangedSinceOpened() }
+                try send(category, note)
+            },
             block: blockRequest(participant: id, name: name, safety: safety))
     }
 

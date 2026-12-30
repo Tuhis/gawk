@@ -48,6 +48,7 @@ on:
       - "tools/rustcore/**"
       - ".github/actions/rust-windows-preflight/**"
       - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/download-cache/**"
       - ".github/actions/linux-container-setup/**"
       - ".github/actions/coverage/**"
       - "coverage-floors.json"
@@ -63,6 +64,7 @@ on:
       - "tools/rustcore/**"
       - ".github/actions/rust-windows-preflight/**"
       - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/download-cache/**"
       - ".github/actions/linux-container-setup/**"
       - ".github/actions/coverage/**"
       - "coverage-floors.json"
@@ -104,6 +106,9 @@ jobs:
       - uses: ./.github/actions/rust-windows-preflight
         with:
           working-directory: gawk-rust-core
+      - uses: ./.github/actions/download-cache
+        with:
+          cargo-locks: gawk-rust-core/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -133,6 +138,9 @@ jobs:
       - uses: ./.github/actions/linux-container-setup
         with:
           working-directory: gawk-rust-core
+      - uses: ./.github/actions/download-cache
+        with:
+          cargo-locks: gawk-rust-core/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -174,6 +182,9 @@ jobs:
       - uses: ./.github/actions/linux-container-setup
         with:
           working-directory: gawk-rust-core
+      - uses: ./.github/actions/download-cache
+        with:
+          cargo-locks: gawk-rust-core/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -181,7 +192,15 @@ jobs:
       # The relay integration tiers run the real gawk-server and
       # gawk-devcert, built in the background while cargo compiles and
       # handed to the harness (crates/engine/tests/support/relay.rs).
+      #
+      # The desktop pool's image has Go on PATH (linux-container-setup's
+      # Dockerfile). Looked for rather than taken from RUNNER_LABEL_DESKTOP,
+      # so an image from before it was added, and the container, still work.
+      - name: Look for Go
+        id: go
+        run: if command -v go; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-go@v7
+        if: steps.go.outputs.found != 'true'
         with:
           go-version-file: gawk-server/go.mod
           cache: false

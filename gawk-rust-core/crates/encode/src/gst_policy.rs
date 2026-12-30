@@ -147,7 +147,9 @@ impl Candidate {
 
     /// The encoder and its properties (docs/58 D5's table, the Go
     /// `cascade.go` values).
-    pub fn encoder(self, fps: u32, peak_bps: u32) -> Element {
+    ///
+    /// Only `vah264enc` acts on `tuning`.
+    pub fn encoder(self, fps: u32, peak_bps: u32, tuning: VaTuning) -> Element {
         let peak_kbps = peak_bps / 1000;
         let gop = gop_frames(fps);
         let enc = Element::new(self.element()).named(ENCODER);
@@ -167,14 +169,24 @@ impl Candidate {
                 .prop("max-bitrate", peak_kbps)
                 .prop("gop-size", gop)
                 .prop("bframes", 0),
-            // vah264enc: `bitrate` is the CEILING, target-percentage the
-            // target fraction of it.
-            Self::Va => enc
-                .prop("rate-control", "vbr")
-                .prop("bitrate", peak_kbps)
-                .prop("target-percentage", VBR_TARGET_PERCENT)
-                .prop("key-int-max", gop)
-                .prop("b-frames", 0),
+            // vah264enc: `bitrate` is the TARGET; the element's maximum is
+            // `bitrate * 100 / target-percentage`. Passing the user's cap
+            // here therefore overshoots it by a third (docs/gotchas.md).
+            Self::Va => {
+                let mut enc = enc
+                    .prop("rate-control", "vbr")
+                    .prop("bitrate", peak_kbps)
+                    .prop("target-percentage", VBR_TARGET_PERCENT)
+                    .prop("key-int-max", gop)
+                    .prop("b-frames", 0);
+                if let Some(kbit) = va_cpb_kbit(peak_kbps, tuning.cpb_ms) {
+                    enc = enc.prop("cpb-size", kbit);
+                }
+                if let Some(qp) = effective_min_qp(tuning.min_qp) {
+                    enc = enc.prop("min-qp", qp);
+                }
+                enc
+            }
         }
     }
 
@@ -190,6 +202,45 @@ impl Candidate {
 /// VBR target as a percentage of the configured ceiling: typical motion
 /// averages ~75 % of the cap, complex scenes burst to it.
 pub const VBR_TARGET_PERCENT: u32 = 75;
+
+/// The Quality page's advanced settings for `vah264enc`, as the config holds
+/// them: 0 leaves the element's own default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VaTuning {
+    /// "Bitrate smoothing" ([`effective_cpb_ms`]).
+    pub cpb_ms: u32,
+    /// "Quality limit" ([`effective_min_qp`]).
+    pub min_qp: u32,
+}
+
+/// The highest "Quality limit" applied. H.264 goes to 51, but a floor near it
+/// leaves rate control nothing to work with and the picture unusable.
+pub const MIN_QP_MAX: u32 = 40;
+
+/// The "Quality limit" setting (`encoderMinQp`) as it is applied: the lowest
+/// QP (finest quality) any frame may use. `None` for 0, the encoder's default.
+pub fn effective_min_qp(qp: u32) -> Option<u32> {
+    (qp > 0).then(|| qp.min(MIN_QP_MAX))
+}
+
+/// The shortest coded picture buffer `vah264enc` takes. Below half a second of
+/// its maximum bitrate it silently goes back to its default, two seconds.
+pub const CPB_MIN_MS: u32 = 500;
+/// `vah264enc`'s own default, and so the longest worth asking for.
+pub const CPB_MAX_MS: u32 = 2000;
+
+/// The "Bitrate smoothing" setting (`encoderCpbMs`) as it is applied: `None` for
+/// 0, the encoder's default; anything else within what the element takes.
+pub fn effective_cpb_ms(ms: u32) -> Option<u32> {
+    (ms > 0).then(|| ms.clamp(CPB_MIN_MS, CPB_MAX_MS))
+}
+
+/// `vah264enc`'s `cpb-size`, in kbit. The buffer is counted in the element's
+/// MAXIMUM bitrate, which it computes as `bitrate * 100 / target-percentage`.
+fn va_cpb_kbit(bitrate_kbps: u32, cpb_ms: u32) -> Option<u32> {
+    let max_kbps = u64::from(bitrate_kbps) * 100 / u64::from(VBR_TARGET_PERCENT);
+    effective_cpb_ms(cpb_ms).map(|ms| (max_kbps * u64::from(ms)).div_ceil(1000) as u32)
+}
 
 /// Frames per 500 ms GOP (docs/58 D5: `fps/2`, never 0).
 pub fn gop_frames(fps: u32) -> u32 {
@@ -284,6 +335,7 @@ pub struct LiveParams {
     pub height: u32,
     pub fps: u32,
     pub peak_bps: u32,
+    pub tuning: VaTuning,
 }
 
 /// The live pipeline plan (docs/58 D4): a chain from the source to the video
@@ -393,7 +445,7 @@ pub fn live_plan(c: Candidate, rung: CaptureRung, p: LiveParams) -> LivePlan {
                 .prop("max-size-bytes", 0),
         );
     }
-    v.push(c.encoder(p.fps, p.peak_bps));
+    v.push(c.encoder(p.fps, p.peak_bps, p.tuning));
     v.extend(h264_tail());
     LivePlan {
         video: v,
@@ -470,7 +522,7 @@ pub const TRIAL_HEIGHT: u32 = 360;
 /// probe can never pop a share dialog — through the candidate's convert and
 /// encoder into the same tail the live path uses. `is-live` so frames arrive
 /// paced like capture and the latency check means something.
-pub fn trial_plan(c: Candidate, fps: u32, peak_bps: u32) -> Vec<Element> {
+pub fn trial_plan(c: Candidate, fps: u32, peak_bps: u32, tuning: VaTuning) -> Vec<Element> {
     let mut v = vec![
         Element::new("videotestsrc")
             .prop("is-live", "true")
@@ -487,7 +539,7 @@ pub fn trial_plan(c: Candidate, fps: u32, peak_bps: u32) -> Vec<Element> {
         TRIAL_HEIGHT,
         fps,
     )));
-    v.push(c.encoder(fps, peak_bps));
+    v.push(c.encoder(fps, peak_bps, tuning));
     v.extend(h264_tail());
     v
 }
@@ -586,6 +638,7 @@ mod tests {
             height: 1080,
             fps: 60,
             peak_bps: 12_000_000,
+            tuning: VaTuning::default(),
         }
     }
 
@@ -624,12 +677,12 @@ mod tests {
 
     #[test]
     fn encoder_properties_are_the_go_tables() {
-        let v = Candidate::Vulkan.encoder(60, 12_000_000);
+        let v = Candidate::Vulkan.encoder(60, 12_000_000, VaTuning::default());
         assert_eq!(v.get("rate-control"), Some("cbr"));
         assert_eq!(v.get("bitrate"), Some("12000"));
         assert_eq!(v.get("gop-size"), None, "no unverifiable GOP property");
 
-        let nv = Candidate::Nvenc.encoder(60, 12_000_000);
+        let nv = Candidate::Nvenc.encoder(60, 12_000_000, VaTuning::default());
         assert_eq!(nv.get("rc-mode"), Some("vbr"));
         assert_eq!(nv.get("zerolatency"), Some("true"));
         assert_eq!(nv.get("bitrate"), Some("9000"), "75 % target");
@@ -637,23 +690,80 @@ mod tests {
         assert_eq!(nv.get("gop-size"), Some("30"), "fps/2");
         assert_eq!(nv.get("bframes"), Some("0"));
 
-        let va = Candidate::Va.encoder(120, 16_000_000);
+        let va = Candidate::Va.encoder(120, 16_000_000, VaTuning::default());
         assert_eq!(va.get("rate-control"), Some("vbr"));
         assert_eq!(
             va.get("bitrate"),
             Some("16000"),
-            "va's bitrate is the ceiling"
+            "the cap, which va takes as its target"
         );
         assert_eq!(va.get("target-percentage"), Some("75"));
         assert_eq!(va.get("key-int-max"), Some("60"));
         assert_eq!(va.get("b-frames"), Some("0"));
 
         for c in CASCADE {
-            assert_eq!(c.encoder(60, 1).name, Some(ENCODER));
+            assert_eq!(c.encoder(60, 1, VaTuning::default()).name, Some(ENCODER));
         }
         assert!(Candidate::Vulkan.needs_forced_cadence());
         assert!(!Candidate::Nvenc.needs_forced_cadence());
         assert_eq!(gop_frames(1), 1);
+    }
+
+    /// `vah264enc` drops a `cpb-size` under half its maximum bitrate and uses
+    /// two seconds instead (GStreamer `_calculate_bitrate_hrd`), so every
+    /// value the setting can produce has to clear that floor.
+    #[test]
+    fn the_bitrate_smoothing_reaches_vah264enc_above_the_floor_it_ignores() {
+        let cpb = |bps, cpb_ms| {
+            Candidate::Va
+                .encoder(30, bps, VaTuning { cpb_ms, min_qp: 0 })
+                .get("cpb-size")
+                .map(|v| v.parse::<u32>().unwrap())
+        };
+        assert_eq!(cpb(8_000_000, 0), None, "unset leaves the element alone");
+        // 8 Mbps at 75 % is a 10.666 Mbps maximum.
+        assert_eq!(cpb(8_000_000, 500), Some(5333));
+        assert_eq!(cpb(8_000_000, 1000), Some(10_666));
+        assert_eq!(cpb(8_000_000, 1), cpb(8_000_000, 500), "clamped up");
+        assert_eq!(cpb(8_000_000, 9000), cpb(8_000_000, 2000), "clamped down");
+        for bps in (1_000_000..=100_000_000).step_by(333_000) {
+            let max_kbps = bps / 1000 * 100 / VBR_TARGET_PERCENT;
+            assert!(cpb(bps, 1).unwrap() >= max_kbps / 2, "{bps}");
+        }
+    }
+
+    #[test]
+    fn the_quality_limit_reaches_vah264enc_within_its_cap() {
+        let qp = |min_qp| {
+            Candidate::Va
+                .encoder(30, 8_000_000, VaTuning { cpb_ms: 0, min_qp })
+                .get("min-qp")
+                .map(str::to_owned)
+        };
+        assert_eq!(qp(0), None, "unset leaves the element alone");
+        assert_eq!(qp(24).as_deref(), Some("24"));
+        assert_eq!(qp(99).as_deref(), Some("40"), "clamped down");
+    }
+
+    #[test]
+    fn the_tuning_is_in_the_live_and_the_trial_plan_of_vah264enc_only() {
+        let tuning = VaTuning {
+            cpb_ms: 500,
+            min_qp: 24,
+        };
+        for c in [Candidate::Vulkan, Candidate::Nvenc] {
+            assert_eq!(
+                c.encoder(30, 8_000_000, tuning),
+                c.encoder(30, 8_000_000, VaTuning::default())
+            );
+        }
+        let p = LiveParams { tuning, ..params() };
+        let live = live_plan(Candidate::Va, CaptureRung::Auto, p).video;
+        for plan in [live, trial_plan(Candidate::Va, 60, 12_000_000, tuning)] {
+            let enc = plan.iter().find(|e| e.name == Some(ENCODER)).unwrap();
+            assert_eq!(enc.get("cpb-size"), Some("8000"));
+            assert_eq!(enc.get("min-qp"), Some("24"));
+        }
     }
 
     #[test]
@@ -797,7 +907,7 @@ mod tests {
     #[test]
     fn the_trial_never_touches_the_portal() {
         for c in CASCADE {
-            let t = trial_plan(c, 60, 12_000_000);
+            let t = trial_plan(c, 60, 12_000_000, VaTuning::default());
             assert!(!factories(&t).contains(&"pipewiresrc"));
             assert_eq!(t[0].factory, "videotestsrc");
             assert_eq!(t[0].get("is-live"), Some("true"));

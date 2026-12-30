@@ -33,7 +33,7 @@ func (r *interruptedRegistry) UpsertStatic(def roomsrv.StaticRoom) error {
 func TestAnAdoptionThatLostItsLeaseKeepsNoCopy(t *testing.T) {
 	ctx := context.Background()
 	taken := func(cr *rooms.Room) *rooms.Room {
-		cr.Status.Lease = &rooms.Lease{Holder: "pod-b", Addr: "pod-b:4433", Generation: 9, RenewedAt: ptrTime(time.Now())}
+		cr.Status.Lease = &rooms.Lease{Holder: "pod-b", Addr: "pod-b:4433", Generation: firstGen + 9, RenewedAt: ptrTime(time.Now())}
 		return cr
 	}
 	for _, room := range []*rooms.Room{dynamicCR("k7xq2m", nil, nil), staticCR("tuhisroom", nil)} {

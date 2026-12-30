@@ -209,16 +209,21 @@ func runVoiceCloses(cs []voiceClose) {
 	}
 }
 
-// randomEpoch is a single pod's epoch (D7): random per process, so a
-// restarted relay refuses every ticket its previous run minted.
+// randomEpoch is a single-pod room's epoch (D7): random per room start, so
+// a restarted relay refuses every ticket its previous run minted. Never 0,
+// which the admin side reads as "no epoch" and does not compare.
 func randomEpoch() uint64 {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		// crypto/rand does not fail on any supported platform; a fixed
-		// fallback still separates nothing worse than a restart would.
-		return uint64(time.Now().UnixNano())
+	for {
+		var b [8]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			// crypto/rand does not fail on any supported platform; a fixed
+			// fallback still separates nothing worse than a restart would.
+			return uint64(time.Now().UnixNano()) | 1
+		}
+		if e := binary.BigEndian.Uint64(b[:]); e != 0 {
+			return e
+		}
 	}
-	return binary.BigEndian.Uint64(b[:])
 }
 
 // Epoch is the room's current epoch (Store.Epoch), for the observer link,

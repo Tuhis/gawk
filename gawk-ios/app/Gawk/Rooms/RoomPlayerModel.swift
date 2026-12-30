@@ -119,6 +119,8 @@ final class RoomPlayerModel {
     /// The room as the relay last sent it; `room` is it with the blocked
     /// streams, cameras and voices taken out.
     @ObservationIgnored private(set) var rawRoom: RoomView?
+    /// `rawRoom`'s snapshot, for a report's send off the main actor.
+    @ObservationIgnored let currentSnapshot = CurrentSnapshot()
     /// What D18 hides here now.
     private(set) var blocks = RoomBlocks(streams: [], cameras: [], people: [], voiceSessions: [])
     /// The Report and Block sheets over the room player (a tile's or a
@@ -331,6 +333,7 @@ final class RoomPlayerModel {
         if !room.code.isEmpty { mintCall = false }
         if !room.creatorTokenHex.isEmpty { creatorToken = room.creatorTokenHex }
         rawRoom = room
+        currentSnapshot.set(room.snapshotId)
         show(room)
         reconnectAttempt = nil
         if localRelay != nil { joinedOnLocalRelay = true }

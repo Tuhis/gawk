@@ -3,6 +3,7 @@
 // at Join. LobbyPreview.tsx draws it.
 
 import { useEffect, useRef, useState } from 'react';
+import { openMicrophone } from '../../../lib/audioSession';
 import { cameraSendSupported } from '../camera/cameraSupport';
 import { loadCameraDeviceId, loadCameraOn, saveCameraDeviceId, saveCameraOn } from '../camera/cameraPrefs';
 import { voiceCaptureSupported } from '../voice/voiceCapture';
@@ -22,7 +23,8 @@ export interface LobbyDevicesHandle {
 
 function realDeps() {
   return {
-    getUserMedia: (c: MediaStreamConstraints) => navigator.mediaDevices.getUserMedia(c),
+    getUserMedia: (c: MediaStreamConstraints) =>
+      c.audio ? openMicrophone(c) : navigator.mediaDevices.getUserMedia(c),
     enumerateDevices: () => navigator.mediaDevices.enumerateDevices(),
     permissionGranted: devicePermissionGranted,
     noiseMode: loadNoiseMode,
