@@ -1165,7 +1165,9 @@ the ceiling** and a 75% target (`vbrTargetPercentage`): typical motion
 averages ~12 Mbps of the 16 default, complex scenes still burst to the cap,
 static screens spend ~nothing (damage-driven capture already sends no
 frames). Property spelling differs per element and is easy to invert:
-va's `bitrate` is the **max** with `target-percentage` the fraction; nv's
+va's `bitrate` is the **max** with `target-percentage` the fraction
+(**wrong**, corrected 2026-12-30: it is the target, see
+[gotchas](gotchas.md)); nv's
 `bitrate` is the **target** with `max-bitrate` the cap. `vulkanh264enc`
 stays CBR deliberately — its property surface is unverified on hardware
 (same reason it pins no GOP arg) and a wrong enum would reject the lead

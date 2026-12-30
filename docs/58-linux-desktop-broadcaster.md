@@ -305,7 +305,7 @@ ever drops frames:
 |---|---|---|---|
 | `vulkanh264enc` | `vulkanupload ! vulkancolorconvert` / `memory:VulkanImage` | `rate-control=cbr bitrate=<peak kbps>` (no VBR in the element) | cadence forced by D5's keyframe rule; no B-frames by profile |
 | `nvh264enc` | `cudaupload ! cudaconvertscale` / `memory:CUDAMemory` | `rc-mode=vbr zerolatency=true bitrate=<75 %> max-bitrate=<peak>` | `gop-size=fps/2 bframes=0` |
-| `vah264enc` | `vapostproc` / `memory:VAMemory` | `rate-control=vbr bitrate=<peak> target-percentage=75` | `key-int-max=fps/2 b-frames=0` |
+| `vah264enc` | `vapostproc` / `memory:VAMemory` | `rate-control=vbr bitrate=<75 %> target-percentage=75` (the element's maximum is then the peak; it was `bitrate=<peak>` until 2026-12-30, which allowed a third more) | `key-int-max=fps/2 b-frames=0` |
 
 - **Trials use `cascade::TrialRunner`.** `videotestsrc` → convert →
   encoder → appsink. They never touch the portal.
@@ -339,8 +339,9 @@ ever drops frames:
   - It is a length in ms of the element's maximum bitrate, so it follows the
     upload cap. 0 (the default) leaves the element's own two seconds.
   - It is clamped to 500–2000 ms, because the element ignores anything
-    shorter ([gotchas](gotchas.md)). At an 8 Mbps cap the shortest is still
-    667 KB, more than those keyframes, so it may not be enough by itself.
+    shorter ([gotchas](gotchas.md)). At an 8 Mbps cap the shortest is
+    500 KB, still more than those keyframes, so it may not be enough by
+    itself.
   - The control is on the Quality page, on Linux only, and restarts the
     media while live like the rest of the page. The other two encoders
     ignore it.

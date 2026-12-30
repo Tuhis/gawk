@@ -1422,9 +1422,9 @@ entries still describe code `gawk-pubsim` runs (now
 - **`vah264enc` ignores a `cpb-size` shorter than half a second, and its
   `bitrate` is the target, not the ceiling.** In VBR the element's maximum is
   `bitrate * 100 / target-percentage`; a `cpb-size` (kbit) under half that
-  maximum is dropped for the two-second default with only an INFO log. We
-  pass the upload cap as `bitrate` with 75 %, so an 8 Mbps cap allows about
-  10.7. Read from GStreamer 1.24, 1.26 and main (`_calculate_bitrate_hrd`,
+  maximum is dropped for the two-second default with only an INFO log. Pass
+  75 % of the upload cap as `bitrate`, never the cap: until 2026-12-30 we
+  passed the cap, and 8 Mbps allowed about 10.7. Read from GStreamer 1.24, 1.26 and main (`_calculate_bitrate_hrd`,
   `_ensure_rate_control`). ([docs/58](58-linux-desktop-broadcaster.md) D5)
 - **`pipewiregrab` is NOT in mainline FFmpeg** — it's an unmerged patchset
   carried downstream by Jami; mainline ffmpeg has no PipeWire input at all.

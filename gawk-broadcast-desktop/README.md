@@ -216,6 +216,10 @@ secrets, rooms and the encoder cache carry over. These keys are Linux-only:
 | `audioApp` | The last app chosen (written by the app) |
 | `lastGoodAudioSource` | The audio cascade's cached winner (written by the app) |
 
+With `nvh264enc` and `vah264enc` the encoder aims at 75 % of the upload cap
+and may go up to the cap when the picture needs it. `vulkanh264enc` has no such
+mode and aims at the cap itself.
+
 `GAWK_DUMP_H264=<path>` in the environment writes every access unit as sent
 (Annex-B) to that file, for a bitstream bug report.
 

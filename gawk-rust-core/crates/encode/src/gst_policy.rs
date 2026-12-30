@@ -151,6 +151,7 @@ impl Candidate {
     /// Only `vah264enc` acts on `tuning`.
     pub fn encoder(self, fps: u32, peak_bps: u32, tuning: VaTuning) -> Element {
         let peak_kbps = peak_bps / 1000;
+        let target_kbps = peak_kbps * VBR_TARGET_PERCENT / 100;
         let gop = gop_frames(fps);
         let enc = Element::new(self.element()).named(ENCODER);
         match self {
@@ -165,21 +166,21 @@ impl Candidate {
             Self::Nvenc => enc
                 .prop("rc-mode", "vbr")
                 .prop("zerolatency", "true")
-                .prop("bitrate", peak_kbps * VBR_TARGET_PERCENT / 100)
+                .prop("bitrate", target_kbps)
                 .prop("max-bitrate", peak_kbps)
                 .prop("gop-size", gop)
                 .prop("bframes", 0),
-            // vah264enc: `bitrate` is the TARGET; the element's maximum is
-            // `bitrate * 100 / target-percentage`. Passing the user's cap
-            // here therefore overshoots it by a third (docs/gotchas.md).
+            // vah264enc: `bitrate` is the TARGET too; the element works its
+            // maximum out as `bitrate * 100 / target-percentage`, which is
+            // the user's cap (docs/gotchas.md).
             Self::Va => {
                 let mut enc = enc
                     .prop("rate-control", "vbr")
-                    .prop("bitrate", peak_kbps)
+                    .prop("bitrate", target_kbps)
                     .prop("target-percentage", VBR_TARGET_PERCENT)
                     .prop("key-int-max", gop)
                     .prop("b-frames", 0);
-                if let Some(kbit) = va_cpb_kbit(peak_kbps, tuning.cpb_ms) {
+                if let Some(kbit) = va_cpb_kbit(target_kbps, tuning.cpb_ms) {
                     enc = enc.prop("cpb-size", kbit);
                 }
                 if let Some(qp) = effective_min_qp(tuning.min_qp) {
@@ -237,8 +238,8 @@ pub fn effective_cpb_ms(ms: u32) -> Option<u32> {
 
 /// `vah264enc`'s `cpb-size`, in kbit. The buffer is counted in the element's
 /// MAXIMUM bitrate, which it computes as `bitrate * 100 / target-percentage`.
-fn va_cpb_kbit(bitrate_kbps: u32, cpb_ms: u32) -> Option<u32> {
-    let max_kbps = u64::from(bitrate_kbps) * 100 / u64::from(VBR_TARGET_PERCENT);
+fn va_cpb_kbit(target_kbps: u32, cpb_ms: u32) -> Option<u32> {
+    let max_kbps = u64::from(target_kbps) * 100 / u64::from(VBR_TARGET_PERCENT);
     effective_cpb_ms(cpb_ms).map(|ms| (max_kbps * u64::from(ms)).div_ceil(1000) as u32)
 }
 
@@ -694,8 +695,8 @@ mod tests {
         assert_eq!(va.get("rate-control"), Some("vbr"));
         assert_eq!(
             va.get("bitrate"),
-            Some("16000"),
-            "the cap, which va takes as its target"
+            Some("12000"),
+            "75 % target: the element's maximum is then the cap"
         );
         assert_eq!(va.get("target-percentage"), Some("75"));
         assert_eq!(va.get("key-int-max"), Some("60"));
@@ -707,6 +708,23 @@ mod tests {
         assert!(Candidate::Vulkan.needs_forced_cadence());
         assert!(!Candidate::Nvenc.needs_forced_cadence());
         assert_eq!(gop_frames(1), 1);
+    }
+
+    /// The maximum `vah264enc` works out for itself in VBR (GStreamer
+    /// `_ensure_rate_control`), from the properties it is given.
+    fn va_max_kbps(peak_bps: u32) -> u32 {
+        let enc = Candidate::Va.encoder(30, peak_bps, VaTuning::default());
+        let prop = |k| enc.get(k).unwrap().parse::<u32>().unwrap();
+        prop("bitrate") * 100 / prop("target-percentage")
+    }
+
+    #[test]
+    fn the_upload_cap_is_the_most_vah264enc_may_send() {
+        assert_eq!(va_max_kbps(8_000_000), 8000);
+        for bps in (1_000_000..=100_000_000).step_by(333_000) {
+            let (max, cap) = (va_max_kbps(bps), bps / 1000);
+            assert!(max <= cap && max + 2 >= cap, "{bps}: {max}");
+        }
     }
 
     /// `vah264enc` drops a `cpb-size` under half its maximum bitrate and uses
@@ -721,13 +739,12 @@ mod tests {
                 .map(|v| v.parse::<u32>().unwrap())
         };
         assert_eq!(cpb(8_000_000, 0), None, "unset leaves the element alone");
-        // 8 Mbps at 75 % is a 10.666 Mbps maximum.
-        assert_eq!(cpb(8_000_000, 500), Some(5333));
-        assert_eq!(cpb(8_000_000, 1000), Some(10_666));
+        assert_eq!(cpb(8_000_000, 500), Some(4000));
+        assert_eq!(cpb(8_000_000, 1000), Some(8000));
         assert_eq!(cpb(8_000_000, 1), cpb(8_000_000, 500), "clamped up");
         assert_eq!(cpb(8_000_000, 9000), cpb(8_000_000, 2000), "clamped down");
         for bps in (1_000_000..=100_000_000).step_by(333_000) {
-            let max_kbps = bps / 1000 * 100 / VBR_TARGET_PERCENT;
+            let max_kbps = va_max_kbps(bps);
             assert!(cpb(bps, 1).unwrap() >= max_kbps / 2, "{bps}");
         }
     }
@@ -761,7 +778,7 @@ mod tests {
         let live = live_plan(Candidate::Va, CaptureRung::Auto, p).video;
         for plan in [live, trial_plan(Candidate::Va, 60, 12_000_000, tuning)] {
             let enc = plan.iter().find(|e| e.name == Some(ENCODER)).unwrap();
-            assert_eq!(enc.get("cpb-size"), Some("8000"));
+            assert_eq!(enc.get("cpb-size"), Some("6000"));
             assert_eq!(enc.get("min-qp"), Some("24"));
         }
     }
