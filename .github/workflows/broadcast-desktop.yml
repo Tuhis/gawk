@@ -1263,6 +1263,42 @@ jobs:
           printf '%s\n' 'Acquire::ForceIPv4 "true";' 'Acquire::Retries "3";' \
             'Acquire::http::Timeout "15";' 'Acquire::https::Timeout "15";' \
             > /etc/apt/apt.conf.d/99-gawk-ci
+      # Most of what this job downloads is apt: 212-255 of its 257-303 MB
+      # (2026-12-30), the same files every time. On the self-hosted runners it
+      # comes through a caching proxy in the cluster (Tuhis/ioio,
+      # clusters/baremetal/actions-runners/apt-cache.yaml).
+      #
+      # The container stays the stock image with its stock sources: apt is only
+      # told to ask a proxy for these three hosts, and it still checks the
+      # archives' signatures and every package's hash itself.
+      #
+      # apt runs the script for each host when a command starts downloading.
+      # Anything but a healthy cache (another runner, a fork, the cache being
+      # down) prints DIRECT within 3 seconds. test-deb.sh handles a cache that
+      # breaks later. Inline rather than in a file, because attach_to checks
+      # out older commits. To stop using the cache, delete this step.
+      - name: Use the cluster's apt cache if there is one
+        run: |
+          cat > /usr/local/bin/gawk-apt-proxy <<'EOF'
+          #!/bin/bash
+          # Called by apt with a URL. Prints the proxy to use for it.
+          cache=apt-cache.actions-runners.svc.cluster.local
+          healthy() {
+            timeout 3 bash -c '
+              exec 3<>"/dev/tcp/$1/8080" &&
+              printf "GET /healthz/ HTTP/1.0\r\n\r\n" >&3 &&
+              read -r _ status _ <&3 && [ "$status" = 200 ]' _ "$cache" 2>/dev/null
+          }
+          case "$1" in
+            http://archive.ubuntu.com/*|http://security.ubuntu.com/*|http://deb.debian.org/*)
+              if healthy; then echo "http://$cache:8080"; exit; fi ;;
+          esac
+          echo DIRECT
+          EOF
+          chmod 755 /usr/local/bin/gawk-apt-proxy
+          echo 'Acquire::http::Proxy-Auto-Detect "/usr/local/bin/gawk-apt-proxy";' \
+            > /etc/apt/apt.conf.d/98-gawk-apt-cache
+          echo "apt will use: $(/usr/local/bin/gawk-apt-proxy http://deb.debian.org/)"
       - name: Install, check and purge the .deb
         shell: bash
         run: |
