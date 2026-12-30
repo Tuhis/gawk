@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.25.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.24.2...gawk-telemetry/v1.25.0) (2026-12-30)
+
+
+### Features
+
+* **telemetry:** count dropped batches in /metrics and remove the 2026-11 history repair ([#1179](https://github.com/Tuhis/gawk/issues/1179)) ([3ef9637](https://github.com/Tuhis/gawk/commit/3ef963721f0305f70bf3d0cb810af3f59c3e6766))
+
 ## [1.24.2](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.24.1...gawk-telemetry/v1.24.2) (2026-12-29)
 
 

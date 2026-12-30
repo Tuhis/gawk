@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.51.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.50.0...gawk-server/v0.51.0) (2026-12-30)
+
+
+### Features
+
+* **server:** play a demo clip's own sound with gawk-pubsim -file ([#1182](https://github.com/Tuhis/gawk/issues/1182)) ([40ed664](https://github.com/Tuhis/gawk/commit/40ed66415afcfa3f363c1bef6aecd5a2c6a5b67b))
+
+
+### Bug Fixes
+
+* **relay:** give a room a new epoch whenever its participant IDs restart ([#1189](https://github.com/Tuhis/gawk/issues/1189)) ([1176322](https://github.com/Tuhis/gawk/commit/1176322a2a794a6814703c7d151af7620171749c))
+* **server:** a restarted demo stream keeps its name ([#1186](https://github.com/Tuhis/gawk/issues/1186)) ([0e628a2](https://github.com/Tuhis/gawk/commit/0e628a233ec95e68ee5ca4c46fd1c03a706e7a34))
+
 ## [0.50.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.49.1...gawk-server/v0.50.0) (2026-12-29)
 
 

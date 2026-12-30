@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.1](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.16.0...gawk-admin/v1.16.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **relay:** give a room a new epoch whenever its participant IDs restart ([#1189](https://github.com/Tuhis/gawk/issues/1189)) ([1176322](https://github.com/Tuhis/gawk/commit/1176322a2a794a6814703c7d151af7620171749c))
+
 ## [1.16.0](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.4...gawk-admin/v1.16.0) (2026-12-29)
 
 
