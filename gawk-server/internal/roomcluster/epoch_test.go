@@ -51,8 +51,10 @@ func TestARecreatedRoomCRStartsAtANewEpoch(t *testing.T) {
 			defer cancel()
 			a := newTestStore(t, client, "pod-a", clock, nil)
 			// pod-b takes the recreated CR only once its own handler has
-			// seen the first one deleted: a delete handled after the take
-			// would end the new room (observeDelete goes by name).
+			// seen the first one deleted. observeDelete tells two CRs of
+			// one code apart by UID, and the fake API server gives them
+			// none, so here a delete handled after the take would end the
+			// new room.
 			deleted := make(chan string, 4)
 			b := newTestStore(t, client, "pod-b", clock, func(o *Options) {
 				o.OnRoomObserved = func(r *rooms.Room, gone bool) {
