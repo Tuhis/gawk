@@ -78,6 +78,12 @@ func TestFeedIsTheSameOnEveryReplica(t *testing.T) {
 	// Nobody consumes any more, and an event arrives.
 	stop()
 	<-done
+	// Run returns before its subscription is gone, and an event sent in between
+	// would still be handled.
+	testwait.Until(t, "the leader's last pull request to end", func() bool {
+		info, err := other.consumerInfo(ctx)
+		return err == nil && info.NumWaiting == 0
+	})
 	publish(t, url, "pod-a:2", events.TypeBroadcastEnded, "k7m2q9", events.BroadcastEndedData{BroadcastID: "k7m2q9"})
 	clock = clock.Add(2 * feedStall)
 	both(FeedOK) // the first look only notes it
