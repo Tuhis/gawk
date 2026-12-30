@@ -32,7 +32,12 @@ wasn't skipped succeed?
     nothing.
 
 To clear a failure: push a fix, or re-run the failed job on main if it was a
-flake (always, for `changes` and for a run without jobs). release-gate.yml then re-runs this check.
+flake. release-gate.yml then re-runs this check. Three failures outlive a
+fix, because the push that fixes them doesn't run them again: `changes`, a
+run without jobs, and Android's `release` job, which runs only when the
+version moves. Only a re-run clears those, and a re-run uses the old commit.
+If it can't pass, check the rest of main by hand and label the release PR
+`release-without-green-main`.
 
 Standard library only, like the other tools CI calls.
 """
@@ -205,8 +210,10 @@ def wait_for_green(
                 out(f"  {f}")
             for w in waiting:
                 out(f"  (unfinished, so not judged) {w}")
-            out("Push a fix, or re-run the job on main if it was a flake (always, for `changes`"
-                " and for a run without jobs); this check then re-runs.")
+            out("Push a fix, or re-run the job on main if it was a flake; this check then"
+                " re-runs. A failed `changes`, a run without jobs or a failed Android `release`"
+                " is cleared only by a re-run. If that can't pass, check the rest of main and"
+                " label the release PR release-without-green-main.")
             return 1
         if not waiting:
             # Seen twice: the other workflows' runs of a new push can appear
