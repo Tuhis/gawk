@@ -480,14 +480,20 @@ jobs:
           add() { images="${images:+$images,}$1"; }
           if [ "$server" = true ]; then add "$relay"; fi
           # gawk-relay embeds the app, so an app change rebuilds it too — on
-          # the wide runs, and on a PR that moves its packaging (relay_pack:
-          # the relay's command, Dockerfile.relay). Otherwise a PR leaves the
-          # two images to main: each compiled the relay cold inside BuildKit
+          # the release-please PR and a manual run, and on any change that
+          # moves its packaging (relay_pack: the relay's command,
+          # Dockerfile.relay). Everything else, a push to main included,
+          # leaves the two images to the release PR, which builds them before
+          # they can be published: each compiled the relay cold inside BuildKit
           # (179-347 s in run 41350236368, the arm64 one under QEMU), which is
           # the very binary the `relay` job already builds, embed-checks and
-          # starts with zero flags on the same PR.
+          # starts with zero flags on the same change.
+          pop_images=$relay_pack
+          if [ "$EVENT_NAME" = workflow_dispatch ] || [[ "$HEAD_REF" == release-please--* ]]; then
+            pop_images=true
+          fi
           if { [ "$server" = true ] || [ "$app" = true ]; } \
-            && { [ "$wide" = true ] || [ "$relay_pack" = true ]; }; then
+            && [ "$pop_images" = true ]; then
             add "$pop_amd64"; add "$pop_arm64"
           fi
           if [ "$app" = true ]; then add "$spa"; fi
