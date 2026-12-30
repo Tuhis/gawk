@@ -13,11 +13,13 @@
 // gesture reached the room (a join click, a tile tap) — a room with no audio
 // never constructs one.
 
+import { holdPlayback } from '../../lib/audioSession';
 import { addWorkletModule, audioSinkSupported, type AudioOutput } from '../viewer/audioSink';
 
 export class RoomAudioMixer {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private releasePlayback: (() => void) | null = null;
   private worklet: Promise<void> | null = null;
   private volume = 1;
   private muted = false;
@@ -77,6 +79,7 @@ export class RoomAudioMixer {
     if (this.disposed || !audioSinkSupported()) return null;
     if (!this.ctx) {
       this.ctx = new AudioContext({ latencyHint: 'interactive' });
+      this.releasePlayback = holdPlayback();
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : this.volume;
       this.master.connect(this.ctx.destination);
@@ -127,5 +130,6 @@ export class RoomAudioMixer {
     this.master = null;
     this.voiceBus = null;
     void ctx?.close().catch(() => {});
+    this.releasePlayback?.();
   }
 }
