@@ -1879,6 +1879,15 @@ entries still describe code `gawk-pubsim` runs (now
   after `set_state` returns can't bound it; run it on a thread you can leave
   behind, as the audio trial does. `Capture::start` still makes the call
   directly. ([docs/58](58-linux-desktop-broadcaster.md) D7)
+- **`pipewiresink` can deadlock while it starts on PipeWire 1.6** (Ubuntu
+  26.04; 1.0 on 24.04 doesn't have the wait). Its format callback waits,
+  holding the loop lock, for a buffer pool that only the streaming thread
+  activates, and that thread needs the same lock to get there. It takes a
+  streaming thread that wakes late, so a busy CI node hits it and an idle
+  machine doesn't. The stuck stream exists but never runs, and captures
+  linked to it get no samples. gawk only captures, so this is a hazard for
+  test players: wait until the node is `running`, and replace one that never
+  gets there (`emitter` in `gawk-rust-core/crates/audio/tests/support/pwtest.rs`).
 - **Pin the pipeline's clock.** `pipewiresrc` provides a clock of its own,
   and a pipeline picks the most upstream provider. `use_clock` with the
   system clock in its monotonic mode is what makes GStreamer's time the
