@@ -26,9 +26,9 @@
     },
     "gawk-broadcast-desktop": {
       "component": "gawk-broadcast-desktop",
-      "covered": 9607,
+      "covered": 9613,
       "label": "broadcast-desktop",
-      "pct": 79.2,
+      "pct": 79.3,
       "total": 12124,
       "unit": "lines"
     },
