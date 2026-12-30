@@ -92,7 +92,7 @@ script for what counts as a dependency here and why.
 | `aws-lc-rs` | 1.20.0 | `ISC AND (Apache-2.0 OR ISC)` | Copyright 2015-2016 Brian Smith |
 | `aws-lc-sys` | 0.48.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | Copyright (c) 2014-2024 Google Inc<br>Copyright (c) 2025-2026 Google Inc<br>Copyright (c) 1998-2011 The OpenSSL Project. All rights reserved<br>Copyright (c) 1995-1998 Eric Young (eay@cryptsoft.com). All rights reserved<br>Copyright (c) The mlkem-native project authors<br>Copyright (c) The mldsa-native project authors<br>Copyright (c) 2015-2020 the fiat-crypto authors<br>Copyright (C) 2017 - 2025, Stephan Mueller <smueller@chronox.de><br>Copyright 2008 Google Inc<br>Copyright (c) The Go Authors. All rights reserved |
 | `base64` | 0.23.1 | `MIT OR Apache-2.0` | Copyright (c) 2025 Alice Maz, Marshall Pierce |
-| `bitflags` | 2.13.2 | `MIT OR Apache-2.0` | Copyright (c) 2014 The Rust Project Developers |
+| `bitflags` | 2.13.3 | `MIT OR Apache-2.0` | Copyright (c) 2014 The Rust Project Developers |
 | `block-buffer` | 0.12.3 | `MIT OR Apache-2.0` | Copyright (c) 2018-2025 The RustCrypto Project Developers |
 | `blocking` | 1.7.0 | `Apache-2.0 OR MIT` | — |
 | `bytemuck` | 1.25.2 | `Zlib OR Apache-2.0 OR MIT` | Copyright (c) 2019 Daniel "Lokathor" Gee |
@@ -119,7 +119,7 @@ script for what counts as a dependency here and why.
 | `crypto-common` | 0.2.2 | `MIT OR Apache-2.0` | Copyright (c) 2021-2026 RustCrypto Developers |
 | `ctor` | 0.10.1 | `Apache-2.0 OR MIT` | — |
 | `cursor-icon` | 1.2.0 | `MIT OR Apache-2.0 OR Zlib` | Copyright 2023 Kirill Chibisov<br>Copyright (c) 2023 Kirill Chibisov |
-| `data-encoding` | 2.11.1 | `MIT` | Copyright (c) 2015-2020 Julien Cretin<br>Copyright (c) 2017-2020 Google Inc |
+| `data-encoding` | 2.12.0 | `MIT` | Copyright (c) 2015 Julien Cretin<br>Copyright (c) 2017 Google Inc |
 | `data-url` | 0.3.2 | `MIT OR Apache-2.0` | Copyright (c) 2013-2025 The rust-url developers |
 | `der-parser` | 10.0.0 | `MIT OR Apache-2.0` | Copyright (c) 2017 Pierre Chifflier |
 | `deranged` | 0.5.9 | `MIT OR Apache-2.0` | Copyright 2024 Jacob Pratt et al<br>Copyright (c) 2024 Jacob Pratt et al |
@@ -139,10 +139,10 @@ script for what counts as a dependency here and why.
 | `fastrand` | 2.5.0 | `Apache-2.0 OR MIT` | — |
 | `fdeflate` | 0.3.7 | `MIT OR Apache-2.0` | — |
 | `femtovg` | 0.28.0 | `MIT OR Apache-2.0` | Copyright 2021 femtovg contributors<br>Copyright 2021 Developers of the femtovg project |
-| `field-offset` | 0.3.7 | `MIT OR Apache-2.0` | Copyright (c) 2016-2021 Diggory Blake, and other contributors |
+| `field-offset` | 0.3.8 | `MIT OR Apache-2.0` | Copyright (c) 2016-2021 Diggory Blake, and other contributors |
 | `filetime` | 0.2.30 | `MIT/Apache-2.0` | Copyright (c) 2014 Alex Crichton |
 | `fixed_decimal` | 0.7.3 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
-| `flate2` | 1.1.11 | `MIT OR Apache-2.0` | Copyright (c) 2014-2026 Alex Crichton |
+| `flate2` | 1.2.0 | `MIT OR Apache-2.0` | Copyright (c) 2014-2026 Alex Crichton |
 | `float-cmp` | 0.9.0 | `MIT` | Copyright (c) 2014-2020 Optimal Computing (NZ) Ltd |
 | `fnv` | 1.0.7 | `Apache-2.0 / MIT` | Copyright (c) 2017 Contributors |
 | `foldhash` | 0.2.0 | `Zlib` | Copyright (c) 2024 Orson Peters |
@@ -289,9 +289,9 @@ script for what counts as a dependency here and why.
 | `portable-atomic` | 1.15.0 | `Apache-2.0 OR MIT` | — |
 | `potential_utf` | 0.1.6 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
 | `powerfmt` | 0.2.1 | `MIT OR Apache-2.0` | Copyright 2023 Jacob Pratt et al<br>Copyright (c) 2023 Jacob Pratt et al |
-| `proc-macro2` | 1.0.107 | `MIT OR Apache-2.0` | — |
+| `proc-macro2` | 1.0.113 | `MIT OR Apache-2.0` | — |
 | `pulldown-cmark` | 0.13.6 | `MIT` | Copyright 2015 Google Inc. All rights reserved |
-| `pxfm` | 0.2.2 | `BSD-3-Clause OR Apache-2.0` | Copyright 2024 Radzivon Bartoshyk<br>Copyright (c) Radzivon Bartoshyk. All rights reserved |
+| `pxfm` | 0.2.5 | `BSD-3-Clause OR Apache-2.0` | Copyright 2024 Radzivon Bartoshyk<br>Copyright (c) Radzivon Bartoshyk. All rights reserved |
 | `quick-error` | 2.0.1 | `MIT/Apache-2.0` | Copyright (c) 2015 The quick-error Developers |
 | `quinn` | 0.11.12 | `MIT OR Apache-2.0` | Copyright (c) 2018 The quinn Developers |
 | `quinn-proto` | 0.11.19 | `MIT OR Apache-2.0` | Copyright (c) 2018 The quinn Developers |
@@ -327,7 +327,7 @@ script for what counts as a dependency here and why.
 | `signal-hook-registry` | 1.4.9 | `MIT OR Apache-2.0` | Copyright (c) 2017 tokio-jsonrpc developers |
 | `simd-adler32` | 0.3.10 | `MIT` | — |
 | `simplecss` | 0.2.2 | `Apache-2.0 OR MIT` | Copyright (c) 2018 Reizner Evgeniy |
-| `siphasher` | 1.0.5 | `MIT OR Apache-2.0` | Copyright 2012-2016 The Rust Project Developers<br>Copyright 2016-2026 Frank Denis |
+| `siphasher` | 1.0.6 | `MIT OR Apache-2.0` | Copyright 2012-2016 The Rust Project Developers<br>Copyright 2016-2026 Frank Denis |
 | `skrifa` | 0.44.0 | `MIT OR Apache-2.0` | Copyright 2019 Fontations Developers<br>Copyright (c) 2019 Fontations Developers |
 | `skrifa` | 0.50.0 | `MIT OR Apache-2.0` | Copyright 2019 Fontations Developers<br>Copyright (c) 2019 Fontations Developers |
 | `slab` | 0.4.12 | `MIT` | Copyright (c) 2019 Carl Lerche |
@@ -347,12 +347,12 @@ script for what counts as a dependency here and why.
 | `subtle` | 2.6.1 | `BSD-3-Clause` | Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved<br>Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved |
 | `svgtypes` | 0.16.2 | `Apache-2.0 OR MIT` | Copyright (c) 2018 Yevhenii Reizner |
 | `swash` | 0.2.11 | `Apache-2.0 OR MIT` | Copyright (c) 2020 Chad Brokaw |
-| `syn` | 3.0.10 | `MIT OR Apache-2.0` | — |
+| `syn` | 3.0.12 | `MIT OR Apache-2.0` | — |
 | `sys-locale` | 0.3.2 | `MIT OR Apache-2.0` | Copyright (c) 2021 1Password |
 | `taffy` | 0.15.1 | `MIT` | — |
 | `tar` | 0.4.47 | `MIT OR Apache-2.0` | Copyright (c) The tar-rs Project Contributors |
 | `task-local` | 0.1.1 | `MIT OR Apache-2.0` | Copyright 2025 Bugen Zhao<br>Copyright (c) 2025 Bugen Zhao |
-| `thiserror` | 2.0.21 | `MIT OR Apache-2.0` | — |
+| `thiserror` | 2.0.27 | `MIT OR Apache-2.0` | — |
 | `thiserror` | 1.0.69 | `MIT OR Apache-2.0` | — |
 | `time` | 0.3.55 | `MIT OR Apache-2.0` | Copyright (c) Jacob Pratt et al |
 | `time-core` | 0.1.9 | `MIT OR Apache-2.0` | Copyright (c) Jacob Pratt et al |
@@ -376,8 +376,8 @@ script for what counts as a dependency here and why.
 | `unicode-segmentation` | 1.14.0 | `MIT OR Apache-2.0` | Copyright (c) 2015 The Rust Project Developers |
 | `unicode-vo` | 0.1.0 | `MIT/Apache-2.0` | Copyright (c) 2018 Reizner Evgeniy |
 | `untrusted` | 0.9.0 | `ISC` | Copyright 2015-2021 Brian Smith |
-| `ureq` | 3.6.0 | `MIT OR Apache-2.0` | Copyright (c) 2019 Martin Algesten |
-| `ureq-proto` | 0.7.2 | `MIT OR Apache-2.0` | Copyright 2022 Martin Algesten |
+| `ureq` | 3.6.1 | `MIT OR Apache-2.0` | Copyright (c) 2019 Martin Algesten |
+| `ureq-proto` | 0.7.3 | `MIT OR Apache-2.0` | Copyright 2022 Martin Algesten |
 | `url` | 2.5.9 | `MIT OR Apache-2.0` | Copyright (c) 2013-2025 The rust-url developers |
 | `usvg` | 0.49.0 | `Apache-2.0 OR MIT` | Copyright 2017 the Resvg Authors |
 | `utf8-zero` | 0.8.1 | `MIT OR Apache-2.0` | — |
@@ -395,7 +395,7 @@ script for what counts as a dependency here and why.
 | `wayland-protocols-plasma` | 0.3.12 | `MIT` | Copyright (c) 2015 Elinor Berger |
 | `wayland-protocols-wlr` | 0.3.12 | `MIT` | Copyright (c) 2015 Elinor Berger |
 | `wayland-sys` | 0.31.11 | `MIT` | Copyright (c) 2015 Elinor Berger |
-| `webbrowser` | 1.2.8 | `MIT OR Apache-2.0` | Copyright (c) 2015-2022 Amod Malviya |
+| `webbrowser` | 1.2.9 | `MIT OR Apache-2.0` | Copyright (c) 2015-2022 Amod Malviya |
 | `webpki-roots` | 1.0.12 | `CDLA-Permissive-2.0` | — |
 | `weezl` | 0.1.12 | `MIT OR Apache-2.0` | Copyright (c) HeroicKatora 2020 |
 | `winit` | 0.30.13 | `Apache-2.0` | — |
@@ -416,7 +416,7 @@ script for what counts as a dependency here and why.
 | `yeslogic-fontconfig-sys` | 6.0.2 | `MIT` | Copyright 2019 YesLogic Pty. Ltd<br>Copyright 2016 Manuel Reinhardt<br>Copyright 2014 Austin Bonander<br>Copyright 2013 The Servo Project Developers |
 | `yoke` | 0.8.4 | `Unicode-3.0` | Copyright © 2020-2024 Unicode, Inc |
 | `zbus` | 6.11.0 | `MIT` | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
-| `zbus` | 5.19.0 | `MIT` | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
+| `zbus` | 5.19.2 | `MIT` | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
 | `zbus-lockstep` | 0.5.2 | `MIT` | — |
 | `zbus_names` | 4.3.5 | `MIT` | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
 | `zbus_utils` | 6.2.1 | `MIT` | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
@@ -431,10 +431,10 @@ script for what counts as a dependency here and why.
 | `zmij` | 1.0.23 | `MIT` | — |
 | `zocket` | 0.3.0 | `MIT` | Copyright (c) 2026 Zeeshan Ali Khan & zocket contributors |
 | `zruntime` | 0.3.1 | `MIT` | Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors<br>Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan |
-| `zune-core` | 0.5.5 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) zune-image developers |
-| `zune-jpeg` | 0.5.17 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) zune-image developers |
-| `zvariant` | 5.15.1 | `MIT` | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
-| `zvariant_utils` | 4.2.0 | `MIT` | — |
+| `zune-core` | 0.5.6 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) zune-image developers |
+| `zune-jpeg` | 0.5.19 | `MIT OR Apache-2.0 OR Zlib` | Copyright (c) zune-image developers |
+| `zvariant` | 5.15.2 | `MIT` | Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors |
+| `zvariant_utils` | 4.2.1 | `MIT` | — |
 
 ## License texts
 
