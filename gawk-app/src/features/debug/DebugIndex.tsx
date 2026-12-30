@@ -5,6 +5,7 @@ const CARDS = [
   ['#/debug/view', 'View', 'Subscribe by code; full decoder + reassembly stats.'],
   ['#/debug/loopback', 'Loopback', 'Local capture → encode → decode, no network.'],
   ['#/debug/camera', 'Camera', 'What this browser’s camera frames carry: rotation, sizes, canvas copies, a crop.'],
+  ['#/debug/merge', 'Merge', 'Several streams merged into one video for iPhone native fullscreen.'],
 ] as const;
 
 // The stats-heavy troubleshooting pages, kept alive but off the production
