@@ -471,7 +471,7 @@ func (s *Store) RoomEndedSince(ctx context.Context, room string, since time.Time
 		WHERE type = $1 AND payload->>$2 = $3 AND occurred_at >= $4)`
 	var found bool
 	if err := s.pool.QueryRow(ctx, q, EventRoomEnded, PayloadRoom, room, since.UTC()).Scan(&found); err != nil {
-		return false, fmt.Errorf("store: room ended since: %w", err)
+		return false, fmt.Errorf("store: room ended since: %w", unstorable(err))
 	}
 	return found, nil
 }

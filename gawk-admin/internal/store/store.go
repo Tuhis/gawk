@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,6 +40,9 @@ import (
 var (
 	// ErrNotFound: no row with that identity.
 	ErrNotFound = errors.New("store: not found")
+	// ErrUnstorable: Postgres refused a bus event for its content, so every
+	// retry would fail the same way.
+	ErrUnstorable = errors.New("store: the event can never be stored")
 	// ErrDuplicateActive: an active ban already covers that target. The API
 	// turns this into a 409 carrying the ban that already exists (§4.7).
 	ErrDuplicateActive = errors.New("store: an active ban already covers this target")
@@ -592,6 +596,18 @@ func isUniqueViolation(err error, constraint string) bool {
 		return false
 	}
 	return constraint == "" || pgErr.ConstraintName == constraint
+}
+
+// unstorable marks an error that is about the values themselves: SQLSTATE
+// class 22, "data exception". Everything else can come right on a retry: a
+// connection, a full disk, a read-only server, and a schema this build does
+// not match, which a migration fixes.
+func unstorable(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22") {
+		return fmt.Errorf("%w: %w", ErrUnstorable, err)
+	}
+	return err
 }
 
 // noRows maps pgx's sentinel onto the package's.
