@@ -18,7 +18,7 @@
     },
     "gawk-app": {
       "component": "gawk-app",
-      "covered": 19802,
+      "covered": 19804,
       "label": "app",
       "pct": 89.6,
       "total": 22095,
