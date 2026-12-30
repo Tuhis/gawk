@@ -145,9 +145,8 @@ func RoomURL(relayURL, code, attachSecret, creatorToken string) (string, error) 
 // RoomNewURL builds the CONNECT URL that mints a dynamic room from a live
 // broadcast (docs/44 §4.4 step 1): the broadcast ID and its resume token
 // (hex, the relay's query-param encoding) are the proof of ownership; the
-// label names the tile; the create secret is the fleet's -room-create-secret
-// when it has one.
-func RoomNewURL(relayURL, broadcastID, resumeTokenHex, label, createSecret string) (string, error) {
+// label names the tile.
+func RoomNewURL(relayURL, broadcastID, resumeTokenHex, label string) (string, error) {
 	if broadcastID == "" || resumeTokenHex == "" {
 		return "", errors.New("engine: a room is minted from a live broadcast: ID and resume token are required")
 	}
@@ -164,9 +163,6 @@ func RoomNewURL(relayURL, broadcastID, resumeTokenHex, label, createSecret strin
 	q.Set("resume", resumeTokenHex)
 	if label != "" {
 		q.Set("label", label)
-	}
-	if createSecret != "" {
-		q.Set("create", createSecret)
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
@@ -213,7 +209,7 @@ func (e *RoomError) Message() string {
 	switch e.Status {
 	case http.StatusForbidden:
 		if e.Op == "new" {
-			return "The relay refused to create a room: the create secret or the broadcast's resume token was rejected."
+			return "The relay refused to create a room: the broadcast's resume token was rejected."
 		}
 		return "The room refused the attach secret. Check it matches the room's."
 	case http.StatusNotFound:
@@ -297,7 +293,6 @@ type roomClient struct {
 	mode         roomMode
 	code         string // the configured code (join) or the minted display code
 	attachSecret string
-	createSecret string
 	creatorToken string // hex; set by a mint, presented on reconnect
 	stream       RoomStream
 	sess         RoomSession
@@ -311,7 +306,7 @@ type roomClient struct {
 	wmu         sync.Mutex
 }
 
-func (s *Session) newRoomClient(parent context.Context, mode roomMode, code, attachSecret, createSecret string) *roomClient {
+func (s *Session) newRoomClient(parent context.Context, mode roomMode, code, attachSecret string) *roomClient {
 	ctx, cancel := context.WithCancel(parent)
 	return &roomClient{
 		s:            s,
@@ -322,7 +317,6 @@ func (s *Session) newRoomClient(parent context.Context, mode roomMode, code, att
 		mode:         mode,
 		code:         code,
 		attachSecret: attachSecret,
-		createSecret: createSecret,
 	}
 }
 
@@ -331,22 +325,22 @@ func (s *Session) newRoomClient(parent context.Context, mode roomMode, code, att
 func (s *Session) startConfiguredRoom(ctx context.Context) {
 	switch {
 	case s.cfg.RoomNew:
-		s.startRoom(ctx, roomModeNew, "", "", s.cfg.RoomCreateSecret)
+		s.startRoom(ctx, roomModeNew, "", "")
 	case s.cfg.Room != "":
-		s.startRoom(ctx, roomModeJoin, s.cfg.Room, s.cfg.RoomAttachSecret, "")
+		s.startRoom(ctx, roomModeJoin, s.cfg.Room, s.cfg.RoomAttachSecret)
 	}
 }
 
 // startRoom starts the session's room client. Under s.mu: a stopped session must not spawn goroutines, and the room
 // goroutine joins s.wg so Stop waits for it — the Add is safe because a live
 // session always has its supervisor in the group.
-func (s *Session) startRoom(ctx context.Context, mode roomMode, code, attachSecret, createSecret string) error {
+func (s *Session) startRoom(ctx context.Context, mode roomMode, code, attachSecret string) error {
 	s.mu.Lock()
 	if s.stopped || s.cancel == nil {
 		s.mu.Unlock()
 		return errors.New("engine: session is not live")
 	}
-	rc := s.newRoomClient(ctx, mode, code, attachSecret, createSecret)
+	rc := s.newRoomClient(ctx, mode, code, attachSecret)
 	s.room = rc
 	s.wg.Add(1)
 	s.mu.Unlock()
@@ -520,7 +514,7 @@ func (rc *roomClient) dialURL() (rawURL, op string, err error) {
 	relayURL := rc.s.relayURL()
 	if rc.mode == roomModeNew {
 		id, tok := rc.s.credentials()
-		u, err := RoomNewURL(relayURL, id, tok, rc.s.tileLabel(), rc.createSecret)
+		u, err := RoomNewURL(relayURL, id, tok, rc.s.tileLabel())
 		if err == nil && rc.s.cfg.RoomVoice {
 			u = WithRoomVoice(u)
 		}
@@ -535,7 +529,7 @@ func (rc *roomClient) dialURL() (rawURL, op string, err error) {
 // routes' own statuses.
 func roomDialTerminal(status int) bool {
 	switch status {
-	case http.StatusForbidden, // wrong attach secret / creator token / create secret
+	case http.StatusForbidden, // wrong attach secret / creator token / resume token
 		http.StatusNotFound,                   // unknown code, or unknown broadcast
 		http.StatusConflict,                   // broadcast already in a room
 		http.StatusUnavailableForLegalReasons: // banned

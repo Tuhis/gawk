@@ -303,17 +303,17 @@ func TestRoomURLBuilders(t *testing.T) {
 		t.Error("empty code accepted")
 	}
 
-	u, err = RoomNewURL("https://relay.example", "K7M2QP", testHexToken, "Desk", "invite")
+	u, err = RoomNewURL("https://relay.example", "K7M2QP", testHexToken, "Desk")
 	if err != nil {
 		t.Fatal(err)
 	}
 	p, _ = url.Parse(u)
 	q := p.Query()
 	if p.Path != "/room/new" || q.Get("broadcast") != "K7M2QP" || q.Get("resume") != testHexToken ||
-		q.Get("label") != "Desk" || q.Get("create") != "invite" {
+		q.Get("label") != "Desk" {
 		t.Errorf("mint URL = %q", u)
 	}
-	if _, err := RoomNewURL("https://relay.example", "K7M2QP", "", "", ""); err == nil {
+	if _, err := RoomNewURL("https://relay.example", "K7M2QP", "", ""); err == nil {
 		t.Error("a mint without the resume token was accepted: the relay would 403 it")
 	}
 	v, _ := url.Parse(WithRoomVoice(u))
@@ -390,7 +390,7 @@ func TestRoomMintWaitsForCredentialsAndReportsCreatorToken(t *testing.T) {
 	rd := newRoomDialer().accept(room)
 
 	created := make(chan [2]string, 1)
-	s := New(Config{RelayURL: "https://relay.example", RoomNew: true, Nickname: "Desk", RoomCreateSecret: "invite"},
+	s := New(Config{RelayURL: "https://relay.example", RoomNew: true, Nickname: "Desk"},
 		Callbacks{OnRoomCreated: func(code, tok string) { created <- [2]string{code, tok} }},
 		roomTestOpts(sess, media, rd))
 	if err := s.Start(context.Background()); err != nil {
@@ -410,7 +410,7 @@ func TestRoomMintWaitsForCredentialsAndReportsCreatorToken(t *testing.T) {
 		p, _ := url.Parse(u)
 		q := p.Query()
 		if p.Path != "/room/new" || q.Get("broadcast") != "K7M2QP" || q.Get("resume") != testHexToken ||
-			q.Get("label") != "Desk" || q.Get("create") != "invite" {
+			q.Get("label") != "Desk" {
 			t.Errorf("mint URL = %q", u)
 		}
 	case <-time.After(2 * time.Second):

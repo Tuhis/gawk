@@ -234,7 +234,6 @@ pub(super) fn start_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, resum
         },
         room_new,
         room_attach_secret: attach,
-        room_create_secret: String::new(),
         nickname: sh.cfg.nickname.clone(),
         uplink_delivery: sh.cfg.resolve_uplink_delivery(),
         congestion: sh.cfg.resolve_congestion(),

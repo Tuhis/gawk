@@ -395,9 +395,9 @@ impl RoomWatcher {
     ///
     /// `mint_call` (R94, docs/95 D2): start a call — `code` is "" and the
     /// relay mints a room with cameras (and voice where it has a bridge)
-    /// and no broadcast, presenting `create_secret` and `publish_secret`
-    /// when set. A relay without `-room-calls` ends it at once with "This
-    /// server doesn't offer calls." `creator_token_hex`: join `code` with
+    /// and no broadcast, presenting `publish_secret` when set. A
+    /// relay without `-room-calls` ends it at once with "This server
+    /// doesn't offer calls." `creator_token_hex`: join `code` with
     /// this creator grant (Rejoin after leaving a call you started).
     ///
     /// R97 (docs/100, AJ8): `attach_secret` is a static room's attach key
@@ -413,7 +413,6 @@ impl RoomWatcher {
         follow_offers = false,
         call = false,
         mint_call = false,
-        create_secret = "",
         publish_secret = "",
         creator_token_hex = "",
         attach_secret = "",
@@ -431,7 +430,6 @@ impl RoomWatcher {
         follow_offers: bool,
         call: bool,
         mint_call: bool,
-        create_secret: String,
         publish_secret: String,
         creator_token_hex: String,
         attach_secret: String,
@@ -479,7 +477,6 @@ impl RoomWatcher {
                         nickname,
                         follow_offers,
                         mint_call,
-                        create_secret,
                         publish_secret,
                         creator_token_hex,
                         attach_secret,

@@ -52,8 +52,6 @@ pub struct SessionConfig {
     pub room_mint_cameras: bool,
     /// A static room's attach key (presented on join).
     pub room_attach_secret: String,
-    /// The relay's create secret (presented on a mint).
-    pub room_create_secret: String,
     /// The room nickname; empty lets the relay assign one. It also names
     /// the tile (one name feeds both, as on the web broadcaster page) and
     /// can change while live through [`Session::room_set_nickname`].
@@ -536,7 +534,6 @@ impl Session {
             insecure: self.cfg.insecure,
             code: String::new(),
             attach_secret: String::new(),
-            create_secret: self.cfg.room_create_secret.clone(),
             creator_token_hex: String::new(),
             nickname: self.shared.lock().unwrap().nickname.clone(),
             // A live broadcast is never moved (docs/76 item 43.3).

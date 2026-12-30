@@ -50,11 +50,10 @@ function leaveLocalRelayAfter(kind: string): void {
 function targetToDial(target: RoomTarget): RoomTarget {
   if (target.kind !== 'call') return target;
   const publishSecret = useTransportStore.getState().publishSecret;
-  const { kind, createSecret, ask } = target;
+  const { kind, ask } = target;
   return {
     kind,
     ...(publishSecret !== '' ? { publishSecret } : {}),
-    ...(createSecret ? { createSecret } : {}),
     ...(ask ? { ask } : {}),
   };
 }

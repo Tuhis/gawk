@@ -1179,12 +1179,12 @@ describe('RoomSession call mint', () => {
     s.stop();
   });
 
-  it('carries the publish secret as secret= and the create secret as create=, and lr=1 like every dial', async () => {
+  it('carries the publish secret as secret=, and lr=1 like every dial', async () => {
     const { cb } = makeCallbacks();
     const s = new RoomSession(
       {
         serverUrl: 'https://relay.test:4433',
-        target: { kind: 'call', publishSecret: 'p s', createSecret: 'c&s' },
+        target: { kind: 'call', publishSecret: 'p s' },
         nickname: '',
         clientKind: ROOM_CLIENT_WEB_VIEWER,
         followOffers: true,
@@ -1193,7 +1193,7 @@ describe('RoomSession call mint', () => {
     );
     await s.start();
     await flush();
-    expect(fakes[0].url).toBe('https://relay.test:4433/room/new?lr=1&call=1&secret=p+s&create=c%26s');
+    expect(fakes[0].url).toBe('https://relay.test:4433/room/new?lr=1&call=1&secret=p+s');
     s.stop();
   });
 

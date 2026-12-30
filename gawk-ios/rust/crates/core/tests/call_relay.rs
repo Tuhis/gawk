@@ -120,7 +120,6 @@ fn the_room_player_joins_voice_hears_the_room_and_sees_its_camera() {
         String::new(),
         String::new(),
         String::new(),
-        String::new(),
         false,
     );
     until("the room with voice and cameras", 20, || {
@@ -328,7 +327,6 @@ fn a_peek_sees_a_call_and_a_call_is_started_with_no_broadcast() {
         false,
         true,
         true,
-        String::new(),
         secret,
         String::new(),
         String::new(),
@@ -468,7 +466,6 @@ fn watcher(
         false,
         true,
         mint_call,
-        String::new(),
         publish_secret.into(),
         String::new(),
         String::new(),
