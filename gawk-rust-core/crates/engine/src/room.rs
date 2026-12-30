@@ -2334,6 +2334,7 @@ mod tests {
                 ask_flags: c.ask_flags,
                 participant_id: c.participant_id,
                 claim_key: Box::leak(c.claim_key.to_vec().into_boxed_slice()),
+                secret: Box::leak(c.secret.to_owned().into_boxed_str()),
                 report_id: c.report_id,
                 report: wire::Report {
                     category: c.report.category,
