@@ -42,8 +42,6 @@ pub struct RoomConfig {
     pub code: String,
     /// A static room's attach key; presented as `?attach=` on join.
     pub attach_secret: String,
-    /// The relay's `-room-create-secret`, presented on a mint.
-    pub create_secret: String,
     /// A creator token (hex) from an earlier mint of `code`, presented as
     /// `?creator=`; the session fills this in itself after a mint so its
     /// reconnects keep the creator grant.
@@ -122,7 +120,6 @@ impl std::fmt::Debug for RoomConfig {
             .field("insecure", &self.insecure)
             .field("code_len", &self.code.len())
             .field("attach_secret", &set(&self.attach_secret))
-            .field("create_secret", &set(&self.create_secret))
             .field("creator_token", &set(&self.creator_token_hex))
             .field("nickname", &self.nickname)
             .field("follow_offers", &self.follow_offers)
@@ -841,7 +838,7 @@ async fn read_server_streams(
     }
 }
 
-/// Builds the mint URL: `/room/new?broadcast=…&resume=…[&label=…][&create=…]`
+/// Builds the mint URL: `/room/new?broadcast=…&resume=…[&label=…]`
 /// — a dynamic room minted from a LIVE broadcast whose resume token the
 /// caller holds (docs/44 §4.4). Both the ID and the hex token are required.
 pub fn room_new_url(
@@ -849,14 +846,12 @@ pub fn room_new_url(
     broadcast_id: &str,
     resume_token_hex: &str,
     label: &str,
-    create_secret: &str,
 ) -> Result<String, String> {
     room_new_url_with(
         relay_url,
         broadcast_id,
         resume_token_hex,
         label,
-        create_secret,
         false,
         false,
     )
@@ -869,7 +864,6 @@ pub fn room_new_url_with(
     broadcast_id: &str,
     resume_token_hex: &str,
     label: &str,
-    create_secret: &str,
     voice: bool,
     cameras: bool,
 ) -> Result<String, String> {
@@ -885,9 +879,6 @@ pub fn room_new_url_with(
         if !label.is_empty() {
             q.append_pair("label", label);
         }
-        if !create_secret.is_empty() {
-            q.append_pair("create", create_secret);
-        }
         if voice {
             q.append_pair("voice", "1");
         }
@@ -899,21 +890,16 @@ pub fn room_new_url_with(
 }
 
 /// Builds the call mint URL (R91, docs/95 D2): `/room/new?call=1`, with
-/// the relay's `-room-create-secret` as `create=` and its
-/// `-publish-secret` as `secret=` when set. A call needs no broadcast.
-pub fn room_new_call_url(
-    relay_url: &str,
-    create_secret: &str,
-    publish_secret: &str,
-) -> Result<String, String> {
-    room_new_call_url_with(relay_url, create_secret, publish_secret, false)
+/// the relay's `-publish-secret` as `secret=` when set. A call needs no
+/// broadcast.
+pub fn room_new_call_url(relay_url: &str, publish_secret: &str) -> Result<String, String> {
+    room_new_call_url_with(relay_url, publish_secret, false)
 }
 
 /// [`room_new_call_url`] that, with `ask`, mints a call that asks before
 /// people join (`ask=1`, R97 docs/100 D1).
 pub fn room_new_call_url_with(
     relay_url: &str,
-    create_secret: &str,
     publish_secret: &str,
     ask: bool,
 ) -> Result<String, String> {
@@ -922,9 +908,6 @@ pub fn room_new_call_url_with(
     {
         let mut q = url.query_pairs_mut();
         q.append_pair("call", "1");
-        if !create_secret.is_empty() {
-            q.append_pair("create", create_secret);
-        }
         if !publish_secret.is_empty() {
             q.append_pair("secret", publish_secret);
         }
@@ -959,7 +942,7 @@ fn parse_https(relay_url: &str) -> Result<url::Url, String> {
 pub fn room_dial_message(e: &StartError) -> String {
     match e.status {
         403 => {
-            "the relay refused the room: wrong attach key, creator token or create secret".into()
+            "the relay refused the room: wrong attach key, creator token or publish secret".into()
         }
         404 => "the relay knows no such room (or the broadcast to mint it from)".into(),
         409 => "this broadcast is already in another room".into(),
@@ -1136,7 +1119,6 @@ pub(crate) async fn run_room(mut ctx: RoomCtx) {
     let url = if call {
         room_new_call_url_with(
             &ctx.cfg.relay_url,
-            &ctx.cfg.create_secret,
             &ctx.cfg.publish_secret,
             ctx.cfg.mint_ask,
         )
@@ -1149,7 +1131,6 @@ pub(crate) async fn run_room(mut ctx: RoomCtx) {
             &id.broadcast_id,
             &hex_encode(&id.resume_token),
             truncate_utf8(&ctx.cfg.nickname, wire::MAX_ROOM_LABEL_LEN),
-            &ctx.cfg.create_secret,
             ctx.cfg.mint_voice,
             ctx.cfg.mint_cameras,
         )
@@ -2146,19 +2127,12 @@ mod tests {
             )
         );
         assert_eq!(
-            room_new_url(
-                "https://localhost:4433",
-                "K7XQ2M",
-                "deadbeef",
-                "Juho's PC",
-                ""
-            )
-            .unwrap(),
+            room_new_url("https://localhost:4433", "K7XQ2M", "deadbeef", "Juho's PC").unwrap(),
             "https://localhost:4433/room/new?broadcast=K7XQ2M&resume=deadbeef&label=Juho%27s+PC"
         );
         assert_eq!(
-            room_new_url("https://localhost:4433", "K7XQ2M", "deadbeef", "", "cr3ate").unwrap(),
-            "https://localhost:4433/room/new?broadcast=K7XQ2M&resume=deadbeef&create=cr3ate"
+            room_new_url("https://localhost:4433", "K7XQ2M", "deadbeef", "").unwrap(),
+            "https://localhost:4433/room/new?broadcast=K7XQ2M&resume=deadbeef"
         );
         // https enforced like publish_url; a mint needs both halves of the
         // identity; a join needs a code.
@@ -2171,16 +2145,15 @@ mod tests {
                 "K7XQ2M",
                 "deadbeef",
                 "Sam",
-                "",
                 true,
                 true
             )
             .unwrap(),
             "https://localhost:4433/room/new?broadcast=K7XQ2M&resume=deadbeef&label=Sam&voice=1&cameras=1"
         );
-        assert!(room_new_url("http://localhost:4433", "K7XQ2M", "deadbeef", "", "").is_err());
-        assert!(room_new_url("https://localhost:4433", "K7XQ2M", "", "", "").is_err());
-        assert!(room_new_url("https://localhost:4433", "", "deadbeef", "", "").is_err());
+        assert!(room_new_url("http://localhost:4433", "K7XQ2M", "deadbeef", "").is_err());
+        assert!(room_new_url("https://localhost:4433", "K7XQ2M", "", "").is_err());
+        assert!(room_new_url("https://localhost:4433", "", "deadbeef", "").is_err());
     }
 
     #[test]
@@ -3222,14 +3195,14 @@ mod tests {
     #[test]
     fn a_call_mint_url_needs_no_broadcast() {
         assert_eq!(
-            room_new_call_url("https://relay.example:4433", "", "").unwrap(),
+            room_new_call_url("https://relay.example:4433", "").unwrap(),
             "https://relay.example:4433/room/new?call=1"
         );
         assert_eq!(
-            room_new_call_url("https://relay.example:4433", "c r", "p&s").unwrap(),
-            "https://relay.example:4433/room/new?call=1&create=c+r&secret=p%26s"
+            room_new_call_url("https://relay.example:4433", "p&s").unwrap(),
+            "https://relay.example:4433/room/new?call=1&secret=p%26s"
         );
-        assert!(room_new_call_url("http://relay.example", "", "").is_err());
+        assert!(room_new_call_url("http://relay.example", "").is_err());
         let refused = |status| StartError {
             status,
             message: format!("status {status}"),
@@ -3820,7 +3793,6 @@ mod tests {
         let (conn2, mut relay2) = scripted();
         let cfg = RoomConfig {
             code: String::new(),
-            create_secret: "cr3ate".into(),
             ..join_cfg()
         };
         let mut h = Harness::start(cfg, vec![Ok(conn), Ok(conn2)]);
@@ -3835,7 +3807,7 @@ mod tests {
         assert_eq!(
             h.dialer.urls.lock().unwrap()[0],
             format!(
-                "https://relay.example:4433/room/new?broadcast=K7XQ2M&resume={}&label=Juho%27s+PC&create=cr3ate",
+                "https://relay.example:4433/room/new?broadcast=K7XQ2M&resume={}&label=Juho%27s+PC",
                 "ab".repeat(16)
             )
         );
@@ -4516,12 +4488,12 @@ mod tests {
     #[test]
     fn an_ask_call_mint_says_ask() {
         assert_eq!(
-            room_new_call_url_with("https://r.example", "", "", true).unwrap(),
+            room_new_call_url_with("https://r.example", "", true).unwrap(),
             "https://r.example/room/new?call=1&ask=1"
         );
         assert_eq!(
-            room_new_call_url_with("https://r.example", "c", "p", false).unwrap(),
-            room_new_call_url("https://r.example", "c", "p").unwrap()
+            room_new_call_url_with("https://r.example", "p", false).unwrap(),
+            room_new_call_url("https://r.example", "p").unwrap()
         );
     }
 
@@ -4529,7 +4501,6 @@ mod tests {
     fn credentials_never_reach_a_config_debug_string() {
         let cfg = RoomConfig {
             attach_secret: "att-secret".into(),
-            create_secret: "cre-secret".into(),
             creator_token_hex: "c0ffee".into(),
             publish_secret: "pub-secret".into(),
             companion_key_hex: hex_encode(&KEY),
@@ -4539,7 +4510,6 @@ mod tests {
         let d = format!("{cfg:?}");
         for secret in [
             "att-secret",
-            "cre-secret",
             "c0ffee",
             "pub-secret",
             TICKET_HEX,

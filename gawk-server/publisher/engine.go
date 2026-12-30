@@ -85,9 +85,6 @@ type Config struct {
 	// RoomAttachSecret is a static room's attach key, presented on the join
 	// dial. Dynamic rooms need none.
 	RoomAttachSecret string
-	// RoomCreateSecret is the fleet's -room-create-secret, presented on a
-	// mint when the relay requires one.
-	RoomCreateSecret string
 	// RoomVoice asks for a voice room on the mint (R79, ?voice=1).
 	RoomVoice bool
 	// Nickname is the one name the broadcaster carries in a room — the

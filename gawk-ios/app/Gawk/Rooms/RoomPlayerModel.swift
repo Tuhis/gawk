@@ -170,7 +170,7 @@ final class RoomPlayerModel {
         watcher = RoomWatcher.start(
             relayUrl: relayUrl, code: mintCall ? "" : code, nickname: nickname, insecure: insecure,
             listener: listener, certHashes: certHashes, followOffers: followOffers, call: true,
-            mintCall: mintCall, createSecret: "", publishSecret: mintCall ? publishSecret : "",
+            mintCall: mintCall, publishSecret: mintCall ? publishSecret : "",
             creatorTokenHex: creatorToken, attachSecret: mintCall ? "" : attachKey,
             passHex: mintCall ? "" : passHex, mintAsk: mintCall && askRequested)
         call.attach(watcher)

@@ -237,7 +237,7 @@ never sees them and their names can't clash.
   does now: it consumes every `EngineEvent` first, sends `VoiceJoin`,
   `CameraWatch` and the camera requests down `requests`, adds its
   `ctl_rx`/`cam_rx` arms and its `next_wake` timer, and sets
-  `RoomConfig`'s call fields (`want_caps`, `mint_call`, `create_secret`,
+  `RoomConfig`'s call fields (`want_caps`, `mint_call`,
   `publish_secret`, `creator_token_hex`). Android's loop in
   `gawk-android-core` drives the same core with no call.
 - **`BroadcastCore`** (plain Rust, in `gawk-client`): the `Broadcaster`

@@ -108,7 +108,6 @@ export type RoomTarget =
       broadcastId: string;
       resumeTokenHex: string;
       label: string;
-      createSecret?: string;
       // R79 (docs/80 D14, §11.1 C3): the creator asks for voice, `voice=1`
       // on /room/new. A relay without a bridge ignores it.
       voice?: boolean;
@@ -120,13 +119,12 @@ export type RoomTarget =
   // R91 (docs/95 D2): a call, `call=1` on /room/new. It needs no broadcast:
   // the relay asks for cameras and voice itself, and this session is the
   // creator and the first participant. `publishSecret` is the relay's
-  // -publish-secret where it has one (`secret=`, D3 b), `createSecret` its
-  // -room-create-secret (`create=`).
+  // -publish-secret where it has one (`secret=`, D3 b).
   //
   // R97 (docs/100 D1, §5.1): `ask` mints a call that asks before people join,
   // `ask=1`. An older relay ignores it; the first RoomState's caps and the
   // AskToJoin event say what the relay made (D15).
-  | { kind: 'call'; publishSecret?: string; createSecret?: string; ask?: boolean };
+  | { kind: 'call'; publishSecret?: string; ask?: boolean };
 
 // The grant presented on join: a creator token (dynamic rooms), an attach
 // secret (static rooms) or, R97 (docs/100 D4), an Ask to join pass, hex.
@@ -529,14 +527,12 @@ export class RoomSession {
       params.set('call', '1');
       if (this.target.ask) params.set('ask', '1');
       if (this.target.publishSecret) params.set('secret', this.target.publishSecret);
-      if (this.target.createSecret) params.set('create', this.target.createSecret);
       return `${base}/room/new?${params.toString()}`;
     }
     if (this.target.kind === 'mint') {
       params.set('broadcast', this.target.broadcastId);
       params.set('resume', this.target.resumeTokenHex);
       params.set('label', this.target.label);
-      if (this.target.createSecret) params.set('create', this.target.createSecret);
       if (this.target.voice) params.set('voice', '1');
       if (this.target.cameras) params.set('cameras', '1');
       return `${base}/room/new?${params.toString()}`;

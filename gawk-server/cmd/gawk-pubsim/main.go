@@ -134,7 +134,6 @@ func run() error {
 	room := flag.String("room", "", "attach this broadcast to an existing room (code or slug)")
 	roomAttach := flag.String("room-attach-secret", "", "a static room's attach secret, for -room (env GAWK_ROOM_ATTACH_SECRET)")
 	roomVoice := flag.Bool("room-voice", false, "with -room-new: mint a voice room (R79, ?voice=1)")
-	roomCreate := flag.String("room-create-secret", "", "the relay's room-create secret, for -room-new (env GAWK_ROOM_CREATE_SECRET)")
 	nick := flag.String("nick", "pubsim", "the simulated broadcaster's name in the room: roster entry and tile label")
 	// R87 SG0 (docs/91 §4): the committed clips are far below a real 1080p60
 	// stream, and a throughput measurement needs the real one's bitrate and
@@ -155,9 +154,6 @@ func run() error {
 	}
 	if *roomAttach == "" {
 		*roomAttach = os.Getenv("GAWK_ROOM_ATTACH_SECRET")
-	}
-	if *roomCreate == "" {
-		*roomCreate = os.Getenv("GAWK_ROOM_CREATE_SECRET")
 	}
 
 	if *secret == "" {
@@ -224,7 +220,6 @@ func run() error {
 			Room:             *room,
 			RoomNew:          *roomNew,
 			RoomAttachSecret: *roomAttach,
-			RoomCreateSecret: *roomCreate,
 			RoomVoice:        *roomVoice,
 			Nickname:         *nick,
 		},

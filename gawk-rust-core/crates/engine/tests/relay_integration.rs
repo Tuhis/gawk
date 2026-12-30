@@ -1165,7 +1165,7 @@ async fn a_knock_is_let_in_and_joins_with_its_pass() {
         "-room-calls",
     ]);
     let ask = gawk_wire::ROOM_CAP_CAMERA | gawk_wire::ROOM_CAP_ASK;
-    let mint = gawk_engine::room::room_new_call_url_with(&relay.url, "", SECRET, true).unwrap();
+    let mint = gawk_engine::room::room_new_call_url_with(&relay.url, SECRET, true).unwrap();
     let creator = Participant::dial(&mint, ask, "Kimmo").await;
     let (_, code, caps) = creator.state("the call's first state").await;
     assert_ne!(

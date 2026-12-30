@@ -120,7 +120,6 @@ func parseArgs(args []string) (options, error) {
 	broadcast := fs.String("broadcast", "", "broadcast ID to mint from (-mint)")
 	resume := fs.String("resume", "", "the broadcast's resume token, 32 hex chars (-mint)")
 	label := fs.String("label", "roomsim", "the minted attachment's tile label (-mint)")
-	create := fs.String("create-secret", "", "the relay's room-create secret, if it requires one (-mint)")
 	mintVoice := fs.Bool("mint-voice", false, "ask for a voice-live room (?voice=1) when minting (-mint)")
 	fs.BoolVar(&o.voice, "voice", false, "ask for the room's voice events (RoomCapVoice in the hello) and print them")
 	fs.BoolVar(&o.voiceJoin, "voice-join", false, "send one VoiceJoin after the first RoomState (implies -voice)")
@@ -202,9 +201,6 @@ func parseArgs(args []string) (options, error) {
 		q.Set("resume", *resume)
 		q.Set("label", *label)
 		q.Set("name", o.nick)
-		if *create != "" {
-			q.Set("create", *create)
-		}
 		if *mintVoice {
 			q.Set("voice", "1")
 		}

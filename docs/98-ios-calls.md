@@ -168,8 +168,8 @@ docs/95 is the design; D18–D27 say how it lands on iOS. The pieces:
   broadcast published elsewhere and detaches it without leaving, and the
   peek (`room_peek_url`, `dial_peek_pinned`, one uni stream of
   `RoomPeek` records).
-- **Core**: `RoomWatcher.start(…, mint_call, create_secret,
-  publish_secret, creator_token_hex)`, `share_attach` / `share_detach`,
+- **Core**: `RoomWatcher.start(…, mint_call, publish_secret,
+  creator_token_hex)`, `share_attach` / `share_detach`,
   `end_room`; `RoomView.voice_private` and `creator_token_hex`,
   `VoiceMember.listening`; `RoomPeeker` with `PeekListener` (`on_peek`,
   `on_closed(Unavailable | Lost | Ended)`).
