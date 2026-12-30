@@ -147,6 +147,9 @@ export class ApiClient {
     const page = await this.json<Partial<BroadcastsPage>>('broadcasts');
     return {
       broadcasts: page.broadcasts ?? [],
+      rooms: page.rooms ?? [],
+      roomsKnown: page.roomsKnown ?? true,
+      activity: page.activity,
       podsResolved: page.podsResolved ?? 0,
       podsAnswered: page.podsAnswered ?? 0,
     };
@@ -198,10 +201,16 @@ export class ApiClient {
    * only when this page came back full — so null means exhausted, and the view
    * stops offering "Load older" rather than paging into an empty response.
    */
-  async events(afterId?: number, limit = 50, category?: EventCategory): Promise<EventPage> {
+  async events(
+    afterId?: number,
+    limit = 50,
+    category?: EventCategory,
+    types: readonly string[] = [],
+  ): Promise<EventPage> {
     const qs = new URLSearchParams({ limit: String(limit) });
     if (afterId !== undefined) qs.set('afterId', String(afterId));
     if (category) qs.set('category', category);
+    for (const t of types) qs.append('type', t);
     const page = await this.json<EventPage>(`events?${qs.toString()}`);
     return { events: page.events ?? [], nextAfterId: page.nextAfterId ?? null };
   }

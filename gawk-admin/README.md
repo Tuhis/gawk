@@ -286,6 +286,23 @@ report never kills, bans or hides anything by itself.
   Everything is kept: incidents, notes, nicknames and hashes. Rotating the
   key unlinks old hashes.
 
+## Broadcasts by room (R103)
+
+The Broadcasts page groups streams by the room they are in, with the people
+in each ([`docs/106`](../docs/106-broadcasts-by-room.md)); **One list**
+switches back to the plain table, per browser.
+
+- **Where the rooms come from.** `GET /api/v1/broadcasts` joins them from the
+  same relay scan as the rows. The `Room` CRs are read only when a pod's
+  rooms didn't answer, or when a stream is in two rooms (a party wall and an
+  ordinary one). What neither can tell is shown as **Room unknown** or
+  "people unknown", never as outside or empty.
+- **Just now** is the last 15 minutes of starts, ends, joins and departures
+  from the stored activity, so it needs `-eventbus-url`. "Recent events may
+  be missing." means the bus consumer has stalled, a live stream's start was
+  never stored, or NATS or Postgres can't be reached. The stream list itself
+  never depends on the bus.
+
 ## Room cameras (R89)
 
 A participant's camera in a room ([`docs/93`](../docs/93-room-cameras.md)) is

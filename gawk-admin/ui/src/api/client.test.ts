@@ -42,12 +42,22 @@ describe('list routes are KEYED envelopes', () => {
   // the view distinguish a quiet fleet from an unreachable one.
   it('reads broadcasts WITH the scan-coverage counters', async () => {
     const { api, session } = client(() =>
-      json({ broadcasts: [{ marker: 'broadcasts' }], podsResolved: 3, podsAnswered: 2 }),
+      json({
+        broadcasts: [{ marker: 'broadcasts' }],
+        podsResolved: 3,
+        podsAnswered: 2,
+        rooms: [{ marker: 'rooms' }],
+        roomsKnown: false,
+        activity: { state: 'behind' },
+      }),
     );
     await expect(api.broadcasts()).resolves.toEqual({
       broadcasts: [{ marker: 'broadcasts' }],
       podsResolved: 3,
       podsAnswered: 2,
+      rooms: [{ marker: 'rooms' }],
+      roomsKnown: false,
+      activity: { state: 'behind' },
     });
     expect(session.calls[0].path).toBe('api/v1/broadcasts');
   });
@@ -79,12 +89,15 @@ describe('list routes are KEYED envelopes', () => {
 
   it('treats a missing broadcasts list and counters as empty full coverage, not a crash', async () => {
     // A degraded read — or an older binary that predates the counters — can
-    // answer with no rows and no coverage; 0/0 flags nothing.
+    // answer with no rows and no coverage; 0/0 flags nothing. No `rooms` is an
+    // older server too: plain rows, with nothing said to be unknown.
     const { api } = client(() => json({}));
     await expect(api.broadcasts()).resolves.toEqual({
       broadcasts: [],
       podsResolved: 0,
       podsAnswered: 0,
+      rooms: [],
+      roomsKnown: true,
     });
   });
 });

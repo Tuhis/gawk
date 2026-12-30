@@ -58,7 +58,7 @@ function mount(
     if (extra) return extra(path, init);
     return new Response(null, { status: 204 });
   });
-  renderWithSession(<RoomsView initialFilter={initialFilter} />, session);
+  renderWithSession(<RoomsView initialFilter={initialFilter} refreshMs={0} />, session);
   return session;
 }
 
@@ -122,7 +122,7 @@ describe('the room list (docs/44 D20)', () => {
     const session = stubSession(() =>
       json({ error: { code: 'not_found', message: 'no such endpoint' } }, 404),
     );
-    renderWithSession(<RoomsView />, session);
+    renderWithSession(<RoomsView refreshMs={0} />, session);
     expect(await screen.findByText(/not enabled on this deployment/)).toBeTruthy();
     expect(
       (screen.getByRole('button', { name: 'Create static room' }) as HTMLButtonElement).disabled,
@@ -391,7 +391,7 @@ describe('the screening exemption', () => {
       if (extra) return extra(path, init);
       return json({});
     });
-    renderWithSession(<RoomsView screening />, session);
+    renderWithSession(<RoomsView screening refreshMs={0} />, session);
     return session;
   }
 
@@ -671,4 +671,89 @@ describe('room voice (R79, docs/80 D13, D14)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(session.calls.filter((c) => c.init.method === 'PUT').length).toBe(0);
   });
+});
+
+describe('refreshing itself (R103, docs/106 OD4)', () => {
+  const REFRESH = 20;
+
+  /** Mounts with a short interval; `passes` waits until n more list reads happened. */
+  function mountRefreshing(rooms: () => Room[], extra?: (path: string, init: RequestInit) => Response) {
+    const session = stubSession((path, init) => {
+      const method = init.method ?? 'GET';
+      if (path === 'api/v1/rooms' && method === 'GET') return json({ rooms: rooms() });
+      return extra ? extra(path, init) : new Response(null, { status: 204 });
+    });
+    renderWithSession(<RoomsView refreshMs={REFRESH} />, session);
+    const reads = () =>
+      session.calls.filter((c) => c.path === 'api/v1/rooms' && (c.init.method ?? 'GET') === 'GET').length;
+    return async function passes(n: number) {
+      const from = reads();
+      await waitFor(() => expect(reads()).toBeGreaterThanOrEqual(from + n), { timeout: 5000 });
+    };
+  }
+
+  it('shows a room that opened since, and keeps a typed filter', async () => {
+    let rooms = [STATIC];
+    const passes = mountRefreshing(() => rooms);
+    await screen.findByText(STATIC.code);
+    fireEvent.change(screen.getByLabelText('Filter rooms'), { target: { value: DYNAMIC.code } });
+    expect(screen.queryByText(STATIC.code)).toBeNull();
+    rooms = [STATIC, DYNAMIC];
+    expect(await screen.findByText(DYNAMIC.code)).toBeTruthy();
+    await passes(3);
+    expect((screen.getByLabelText('Filter rooms') as HTMLInputElement).value).toBe(DYNAMIC.code);
+    expect(screen.queryByText(STATIC.code)).toBeNull();
+  });
+
+  it.each([
+    ['voice and cameras', () => fireEvent.click(screen.getByText('Voice and cameras…'))],
+    ['rotate', () => fireEvent.click(screen.getByText(/Rotate secret|Add secret/))],
+    ['delete', () => fireEvent.click(screen.getByText('Delete'))],
+  ])('keeps the %s dialog open', async (_name, open) => {
+    const passes = mountRefreshing(() => [STATIC]);
+    await screen.findByText(STATIC.code);
+    open();
+    const dialog = screen.getByRole('dialog');
+    await passes(3);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+  });
+
+  it('keeps what was typed into the create form', async () => {
+    const passes = mountRefreshing(() => [STATIC]);
+    await screen.findByText(STATIC.code);
+    fireEvent.click(screen.getByRole('button', { name: 'Create static room' }));
+    fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: 'half-typed' } });
+    await passes(3);
+    expect((screen.getByLabelText(/^Code/) as HTMLInputElement).value).toBe('half-typed');
+  });
+
+  it('keeps the one-time secret on screen', async () => {
+    const passes = mountRefreshing(
+      () => [STATIC],
+      () => json({ room: STATIC, attachSecret: 'only-once-secret' }),
+    );
+    await screen.findByText(STATIC.code);
+    fireEvent.click(screen.getByText(/Rotate secret|Add secret/));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rotate' }));
+    expect(await screen.findByLabelText('Attach secret')).toBeTruthy();
+    await passes(3);
+    expect((screen.getByLabelText('Attach secret') as HTMLInputElement).value).toBe('only-once-secret');
+  });
+
+  it('refreshes the expanded roster, and keeps the last one when a refresh fails', async () => {
+    let answer = () => json({ ...STATIC, live: true, attachments: [], participants: [person(1, 'Alice')] });
+    mountRefreshing(() => [STATIC], () => answer());
+    await screen.findByText(STATIC.code);
+    fireEvent.click(screen.getByLabelText(new RegExp(`who is in ${STATIC.code}`)));
+    expect(await screen.findByText('Alice')).toBeTruthy();
+    answer = () => json({ ...STATIC, live: true, attachments: [], participants: [person(1, 'Alice'), person(2, 'Otso')] });
+    expect(await screen.findByText('Otso')).toBeTruthy();
+    answer = () => json({ error: { code: 'internal', message: 'the roster broke' } }, 500);
+    expect(await screen.findByText(/the roster broke/)).toBeTruthy();
+    expect(screen.getByText('Otso')).toBeTruthy();
+  });
+
+  function person(id: number, nickname: string) {
+    return { id, nickname, clientKind: 'native', streaming: false, speaking: false };
+  }
 });

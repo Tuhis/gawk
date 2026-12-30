@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-admin/internal/store"
+	"github.com/Tuhis/gawk/gawk-admin/internal/store/storetest"
 	"github.com/Tuhis/gawk/gawk-server/events"
 )
 
@@ -417,5 +418,33 @@ func TestACameraIsNamedAsOne(t *testing.T) {
 	}
 	if got := store.SummarizeActivity(store.EventRoomOpened, "r7k3mx", map[string]any{"kind": "camera"}); strings.Contains(got, "camera r7k3mx") {
 		t.Errorf("a room event was named as a camera: %q", got)
+	}
+}
+
+// A nickname may hold a NUL: it is valid UTF-8, so the relay lets it through.
+// Postgres takes it in neither text nor jsonb, and an event it always refuses
+// is redelivered for a day, with the feed reported behind all the while.
+func TestAnEventWithANULIsStored(t *testing.T) {
+	ev, err := decode([]byte(`{"id":"pod-a:1","source":"relay","type":"` + events.TypeRoomParticipantJoined + `","subject":"friday",` +
+		`"time":"2026-12-30T12:00:00Z","data":{"roomCode":"friday","roomKey":"3f9a","nickname":"Mal\u0000ory","n":12345678901234567890,"path":"C:\\u0000"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ev.str(keyNickname); got != "Malory" {
+		t.Errorf("nickname = %q", got)
+	}
+	// Only the NUL goes: an escaped backslash before "u0000" is not one, and
+	// a number keeps its digits.
+	if got := ev.str("path"); got != `C:\u0000` {
+		t.Errorf("path = %q", got)
+	}
+	if !strings.Contains(string(ev.Raw), "12345678901234567890") {
+		t.Errorf("raw = %s", ev.Raw)
+	}
+
+	s := storetest.New(t)
+	in := &StoreIngester{Store: s}
+	if inserted, err := in.Ingest(t.Context(), ev); err != nil || !inserted {
+		t.Fatalf("inserted = %v, err = %v", inserted, err)
 	}
 }

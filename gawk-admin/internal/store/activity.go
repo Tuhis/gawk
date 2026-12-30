@@ -40,9 +40,8 @@ const (
 // row type string is never equal to a CloudEvents type string).
 //
 // The two delta types are deliberately absent: broadcast.viewers and
-// room.attachment_updated update an in-memory live view and are acked, never
-// stored. A write per five seconds per live thing, for data nobody audits, is
-// not an audit trail.
+// room.attachment_updated are acked and never stored. A write per five seconds
+// per live thing, for data nobody audits, is not an audit trail.
 const (
 	EventBroadcastStarted       = "broadcast.started"
 	EventBroadcastPublisherAway = "broadcast.publisher_away"

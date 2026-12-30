@@ -190,6 +190,7 @@ function Routed({
           killCooldownSeconds={cooldownSeconds}
           initialFilter={filterKey}
           screening={screening}
+          rooms={rooms}
         />
       );
     case 'reports':

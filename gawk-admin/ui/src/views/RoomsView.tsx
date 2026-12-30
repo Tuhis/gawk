@@ -9,6 +9,8 @@ import { formatInstant } from '../lib/format.ts';
 import { useLoader } from '../lib/useLoader.ts';
 import ui from '../styles/ui.module.css';
 
+const REFRESH_MS = 5_000;
+
 /**
  * Room management (R42, docs/44 D20): static rooms are created, gated with a
  * one-time attach secret and deleted here; dynamic rooms are listed and can be
@@ -38,18 +40,25 @@ import ui from '../styles/ui.module.css';
  * Since R89 (docs/93 D25) a room has cameras or not. A static room's setting
  * is a checkbox on create and a switch in the same dialog as its voice; a
  * dynamic room's was its creator's choice and is shown, never edited.
+ *
+ * Since R103 (docs/106 OD4) the list and the expanded roster refresh
+ * themselves, as Broadcasts does. A refresh changes only what was loaded: an
+ * open dialog, the filter and the one-time secret are this view's own state.
  */
 export function RoomsView({
   initialFilter = '',
   screening = false,
+  // 0 switches the poll off, as on the broadcasts view.
+  refreshMs = REFRESH_MS,
 }: {
   initialFilter?: string;
   /** R40: show the screening column and the exemption toggle. */
   screening?: boolean;
+  refreshMs?: number;
 }) {
   const api = useApi();
   const load = useCallback(() => api.rooms(), [api]);
-  const { data, error, loading, reload } = useLoader<Room[]>(load);
+  const { data, error, loading, reload } = useLoader<Room[]>(load, refreshMs);
   const rooms = data ?? [];
 
   const [filter, setFilter] = useState(initialFilter);
@@ -344,7 +353,7 @@ export function RoomsView({
                   {expanded === r.name ? (
                     <tr className={ui.recessed}>
                       <td colSpan={screening ? 13 : 12}>
-                        <RoomDetail name={r.name} />
+                        <RoomDetail name={r.name} refreshMs={refreshMs} />
                       </td>
                     </tr>
                   ) : null}
@@ -698,16 +707,18 @@ const KIND_LABEL: Record<RoomParticipant['clientKind'], string> = {
  * that is not live has an empty roster because it is UNKNOWN, and says so
  * rather than claiming nobody is there.
  */
-function RoomDetail({ name }: { name: string }) {
+function RoomDetail({ name, refreshMs }: { name: string; refreshMs: number }) {
   const api = useApi();
   const load = useCallback(() => api.room(name), [api, name]);
-  const { data, error, loading } = useLoader<Room>(load);
-  if (error) return <p className={ui.error}>{error}</p>;
+  const { data, error, loading } = useLoader<Room>(load, refreshMs);
+  if (!data && error) return <p className={ui.error}>{error}</p>;
   if (!data) return loading ? <p className={ui.dim}>Loading…</p> : null;
   const participants = data.participants ?? [];
   const attachments = data.attachments ?? [];
   return (
     <div className={ui.grid2}>
+      {/* A refresh that failed: the roster below is the last one read. */}
+      {error ? <p className={ui.error}>{error}</p> : null}
       <div>
         <h3>People</h3>
         {!data.live ? (

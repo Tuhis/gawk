@@ -39,12 +39,13 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleListBroadcasts is the fleet view: the relayscan aggregate joined with
-// ban state and the deep links.
+// ban state, the room each broadcast is in and the deep links.
 func (a *API) handleListBroadcasts(w http.ResponseWriter, r *http.Request) {
 	if a.opts.Fleet == nil {
 		writeError(w, http.StatusServiceUnavailable, CodeUnavailable, "relay enumeration is not configured")
 		return
 	}
+	feed := a.askFeed(r.Context())
 	snap, err := a.opts.Fleet.Snapshot(r.Context())
 	if err != nil {
 		a.log.Error("relay enumeration failed", "err", err)
@@ -85,6 +86,7 @@ func (a *API) handleListBroadcasts(w http.ResponseWriter, r *http.Request) {
 		out = append(out, row)
 	}
 	out = mergePopBroadcasts(out, snap.Pops, cfg, active, banStateKnown, now)
+	roomList, roomsKnown := a.joinRooms(r.Context(), out, snap)
 	// The coverage counters ride along so partial coverage is VISIBLE: relayscan
 	// treats a pod-level scrape failure as data rather than an error, and
 	// without these an empty answer from an unreachable fleet would render as a
@@ -92,6 +94,9 @@ func (a *API) handleListBroadcasts(w http.ResponseWriter, r *http.Request) {
 	// null already enforces on the Postgres axis).
 	writeJSON(w, http.StatusOK, broadcastsPageJSON{
 		Broadcasts:   out,
+		Rooms:        roomList,
+		RoomsKnown:   roomsKnown,
+		Activity:     a.activityFeed(r.Context(), <-feed, snap),
 		PodsResolved: snap.PodsResolved,
 		PodsAnswered: snap.PodsAnswered,
 	})

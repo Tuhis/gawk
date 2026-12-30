@@ -228,3 +228,33 @@ func TestActivityRowsDoNotPageAnyone(t *testing.T) {
 		}
 	}
 }
+
+// LastStarted answers "did this stream's start reach us?" (docs/106 D6): the
+// newest start per key, only from `since` on, and no other event type.
+func TestLastStarted(t *testing.T) {
+	s := storetest.New(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	add := func(source, typ, key string, ago time.Duration) {
+		t.Helper()
+		if _, err := s.AppendBusEvent(ctx, store.Event{
+			Type: typ, Category: store.CategoryActivity, Actor: "system", BroadcastKey: key,
+			OccurredAt: now.Add(-ago), Payload: json.RawMessage(`{}`),
+		}, source, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("p:1", store.EventBroadcastStarted, "a", 9*time.Minute)
+	add("p:2", store.EventBroadcastStarted, "a", 5*time.Minute)
+	add("p:3", store.EventRoomParticipantJoined, "b", time.Minute)
+	add("p:4", store.EventBroadcastStarted, "c", time.Hour)
+	add("p:5", store.EventBroadcastStarted, "d", time.Minute)
+
+	got, err := s.LastStarted(ctx, []string{"a", "b", "c"}, now.Add(-10*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got["a"].Equal(now.Add(-5*time.Minute)) {
+		t.Errorf("LastStarted = %v, want only a, five minutes ago", got)
+	}
+}

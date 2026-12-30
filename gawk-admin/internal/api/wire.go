@@ -162,6 +162,10 @@ type broadcastJSON struct {
 	// only place it can be watched from, so a camera's row has no watch link.
 	Kind       string `json:"kind,omitempty"`
 	CameraRoom string `json:"cameraRoom,omitempty"`
+	// Room is the normalized code of the room the broadcast is in, one of the
+	// page's rooms (R103, docs/106 D2). Absent when it is in none, or when
+	// that is not known (roomsKnown).
+	Room string `json:"room,omitempty"`
 }
 
 type deliveryJSON struct {
@@ -409,6 +413,14 @@ type meFeaturesJSON struct {
 // render as a reassuring "nothing is broadcasting".
 type broadcastsPageJSON struct {
 	Broadcasts []broadcastJSON `json:"broadcasts"`
+	// Rooms are the rooms the rows above are in, in the rooms view's order.
+	Rooms []broadcastRoomJSON `json:"rooms"`
+	// RoomsKnown is false when a broadcast without a room may be in one that
+	// could not be read: a pod did not answer and neither did the Room CRs.
+	RoomsKnown bool `json:"roomsKnown"`
+	// Activity says whether the stored activity is current; absent when no
+	// event bus is configured (docs/106 §5).
+	Activity *activityFeedJSON `json:"activity,omitempty"`
 	// PodsResolved is how many relay pods the scan found; PodsAnswered how
 	// many of them actually answered.
 	PodsResolved int `json:"podsResolved"`
