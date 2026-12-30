@@ -161,64 +161,71 @@ struct RoomPlayerScreen: View {
             content(model, landscape: landscape)
             callLayer(model, landscape: landscape)
         }
-        chrome(model, landscape: landscape)
-        if isCall, model.room != nil, model.endedReason == nil, !showPeople,
-            !model.waiting.isEmpty || model.askNote != nil
-        {
-            // R97 (D16, board PhoneCall): under the header, full width on a
-            // phone and at the trailing side on an iPad; it never fades with
-            // the chrome, and People open is the prompt instead.
-            let wide = sizeClass == .regular
-            VStack(alignment: .trailing, spacing: 8) {
-                KnockPrompt(
-                    knocks: model.waiting, letIn: { model.letIn($0) }, decline: { model.decline($0) },
-                    seeWho: { showPeople = true })
-                if let note = model.askNote {
-                    Chip { Text(note).lineLimit(2) }
-                        .accessibilityIdentifier("knock.note")
+        // Said, not left to the order here: once the controls have hidden and
+        // come back, iOS's accessibility hit test misses their buttons though
+        // a touch lands (CI, 2026-12-30). Everything from the controls up is in the
+        // group, so its own order stays.
+        Group {
+            chrome(model, landscape: landscape)
+            if isCall, model.room != nil, model.endedReason == nil, !showPeople,
+                !model.waiting.isEmpty || model.askNote != nil
+            {
+                // R97 (D16, board PhoneCall): under the header, full width on a
+                // phone and at the trailing side on an iPad; it never fades with
+                // the chrome, and People open is the prompt instead.
+                let wide = sizeClass == .regular
+                VStack(alignment: .trailing, spacing: 8) {
+                    KnockPrompt(
+                        knocks: model.waiting, letIn: { model.letIn($0) }, decline: { model.decline($0) },
+                        seeWho: { showPeople = true })
+                    if let note = model.askNote {
+                        Chip { Text(note).lineLimit(2) }
+                            .accessibilityIdentifier("knock.note")
+                    }
                 }
+                .frame(maxWidth: wide ? 420 : .infinity)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: wide ? .topTrailing : .top)
+                .padding(.top, headerInset(model, landscape: landscape))
+                .animation(.snappy, value: model.waiting.map(\.knockId))
             }
-            .frame(maxWidth: wide ? 420 : .infinity)
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: wide ? .topTrailing : .top)
-            .padding(.top, headerInset(model, landscape: landscape))
-            .animation(.snappy, value: model.waiting.map(\.knockId))
-        }
-        if model.room != nil, model.endedReason == nil,
-            model.room?.voiceCapable == true || isCall
-        {
-            // docs/98 D10: above the chrome's bottom row. A call's bar fades
-            // with the chrome (docs/95 OD7); a voice room's never does.
-            CallBar(
-                model: model,
-                onShare: {
-                    controls.touch()
-                    model.startShare(session: broadcast, capture: capture, settings: settings)
-                },
-                onLeave: leaveCall
-            )
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            .padding(.bottom, landscape ? 12 : 72)
-            .opacity(isCall && !controls.visible ? 0 : 1)
-            .allowsHitTesting(!isCall || controls.visible)
-            .animation(.easeOut(duration: 0.25), value: controls.visible)
-            .simultaneousGesture(TapGesture().onEnded { controls.touch() })
-        }
-        if let reason = model.endedReason {
-            PlayerCard(
-                card: .init(
-                    systemImage: "square.grid.2x2",
-                    title: startCall && model.room == nil ? CallCopy.callFailedTitle : "Room closed",
-                    body: reason, canRetry: true),
-                close: close, retry: model.start)
-        } else if model.room == nil {
-            VStack(spacing: 14) {
-                ProgressView().controlSize(.large).tint(Theme.text)
-                Text(startCall && model.code.isEmpty ? CallCopy.callStarting : "Joining \(model.code)…")
-                    .font(.subheadline).foregroundStyle(Theme.muted)
+            if model.room != nil, model.endedReason == nil,
+                model.room?.voiceCapable == true || isCall
+            {
+                // docs/98 D10: above the chrome's bottom row. A call's bar fades
+                // with the chrome (docs/95 OD7); a voice room's never does.
+                CallBar(
+                    model: model,
+                    onShare: {
+                        controls.touch()
+                        model.startShare(session: broadcast, capture: capture, settings: settings)
+                    },
+                    onLeave: leaveCall
+                )
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, landscape ? 12 : 72)
+                .opacity(isCall && !controls.visible ? 0 : 1)
+                .allowsHitTesting(!isCall || controls.visible)
+                .animation(.easeOut(duration: 0.25), value: controls.visible)
+                .simultaneousGesture(TapGesture().onEnded { controls.touch() })
             }
-            .accessibilityElement(children: .combine)
+            if let reason = model.endedReason {
+                PlayerCard(
+                    card: .init(
+                        systemImage: "square.grid.2x2",
+                        title: startCall && model.room == nil ? CallCopy.callFailedTitle : "Room closed",
+                        body: reason, canRetry: true),
+                    close: close, retry: model.start)
+            } else if model.room == nil {
+                VStack(spacing: 14) {
+                    ProgressView().controlSize(.large).tint(Theme.text)
+                    Text(startCall && model.code.isEmpty ? CallCopy.callStarting : "Joining \(model.code)…")
+                        .font(.subheadline).foregroundStyle(Theme.muted)
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
+        .zIndex(1)
     }
 
     private var closeButton: some View {
