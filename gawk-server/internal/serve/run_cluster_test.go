@@ -11,6 +11,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -88,10 +89,14 @@ func TestRunWiresClusterModeFromTheInjectedEnv(t *testing.T) {
 				// here is a Room CR that this pod leases, not a room of its own.
 				var res roomsrv.MintResult
 				if res, callErr = w.Rooms.MintCall(ctx, roomsrv.MintCallRequest{}); callErr == nil {
-					_, err := dyn.Resource(rooms.GroupVersionResource).Namespace("gawk").Get(ctx, res.Code, metav1.GetOptions{})
+					cr, err := dyn.Resource(rooms.GroupVersionResource).Namespace("gawk").Get(ctx, res.Code, metav1.GetOptions{})
 					reached["Reserve writes the CR"] = err == nil
+					var gen int64
+					if err == nil {
+						gen, _, _ = unstructured.NestedInt64(cr.Object, "status", "lease", "generation")
+					}
 					epoch, ok := w.Rooms.Epoch(res.Code)
-					reached["the epoch is the lease generation"] = ok && epoch == 1
+					reached["the epoch is the lease generation"] = ok && gen > 0 && epoch == uint64(gen)
 					w.Rooms.EndRoom(res.Code, wire.RoomEndReasonOperator)
 					_, err = dyn.Resource(rooms.GroupVersionResource).Namespace("gawk").Get(ctx, res.Code, metav1.GetOptions{})
 					reached["ending the room deletes the CR"] = apierrors.IsNotFound(err)

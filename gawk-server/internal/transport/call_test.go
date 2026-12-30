@@ -240,7 +240,7 @@ func TestCallMintMaxRoomsAndStore(t *testing.T) {
 	for err, want := range map[error]int{roomsrv.ErrUnavailable: http.StatusServiceUnavailable, roomsrv.ErrMaxRooms: http.StatusTooManyRequests} {
 		srv, sm, _, reg := newRoomOutcomeServer(t, config.Config{}, true, func(o *roomsrv.Options) {
 			callsOn(o)
-			o.Store = refusingStore{err: err}
+			o.Store = &refusingStore{err: err}
 		})
 		status, _ := callOutcome(t, srv, sm, callReq(callerA, ""))
 		if status != want {
