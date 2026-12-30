@@ -120,6 +120,7 @@ feature set exists).
 | R100 | [Report, block and contact in the apps](#r100--report-block-and-contact-in-the-apps) | 🔧 designed 2026-12-23 with the owner (OD1–OD28); **RB0–RB9 implemented 2026-12-24** — relay, `gawk-admin`, web and the native core tested, with browser, compose and kind e2e lanes; the iOS and Android app code first builds in CI; open: RB10 (owner pass and App Review) and BUGS.md's recreated-static-room epoch — what App Review guideline 1.2 asks of the iOS app, on iOS, Android and the web: Report a stream or a person (a category and an optional note) over the room or `/subscribe` session already open, behind a relay switch (`-reports`) advertised as a new `RelayIdentity` notice bit, hidden where the server doesn't advertise it; the relay rate-limits and queues reports, `gawk-admin` pulls them into incidents that page (`report.received`) and re-page hourly, with Remove and Remove and ban for a person in a room. Block is on the device and covers the IDs seen. A compiled-in contact, community rules agreed before the first watch or broadcast in the native apps, a relay-advertised terms URL (`-terms-url`), and the zero-tolerance clause in the web's bundled terms. No event carries an IP or the reporter ([docs/103](docs/103-report-and-block.md)) |
 | R101 | [A privacy policy](#r101--a-privacy-policy) | 🔧 designed 2026-12-23, not started (PY1–PY9; owner decisions OD1–OD18 2026-12-22 and 2026-12-23) — one privacy policy for every client, bundled in `gawk-app` at `#/privacy` and overridden like the terms (`privacyUrl`/`privacyHtml`). Written from data handling checked in the code and on the reference deployment: nicknames 72 h, relay-log IPs 30 days, IP bans kept indefinitely, diagnostics 30 days raw with summaries kept, no media stored. The relay names its operator's policy (`-privacy-url`, appended to `RelayIdentity` after R100's `termsUrl`), so the native apps link to the selected server's. States R100's report retention. Links in Settings and in the diagnostics setting on iOS, Android, desktop and web (Android gains its missing terms link). App Store labels and `PrivacyInfo.xcprivacy` (User ID, Performance Data, Other Diagnostic Data) held to one table. Terms §7 shrinks to point at it ([docs/104](docs/104-privacy-policy.md)) |
 | R102 | [Share part of a screen](#r102--share-part-of-a-screen) | 🔧 designed 2026-12-23, not started (PA0–PA7; questions OD1–OD6 open for the owner, each with a recommendation) — draw a rectangle and share only that, on the web and in the Windows, macOS and Linux broadcasters. A crop before the encoder, so the relay, the wire and viewers don't change, and before scaling, so half an ultrawide arrives twice as large at the same quality setting. Nothing outside the area is ever encoded: the stream holds its last picture while the area is edited or when the display changes, and never falls back to the whole screen ([docs/105](docs/105-part-of-a-screen.md)) |
+| R103 | [Broadcasts by room](#r103--broadcasts-by-room) | 🔧 designed 2026-12-30 with the owner (OD1–OD5), not started (BG1–BG6) — the portal's Broadcasts page groups streams by room and shows who is in each, with a "Just now" line of recent starts and joins that says when events may be missing, and the Rooms page refreshes itself. The relay scan stays the source of truth; the in-memory live view R50 kept for a live page is deleted. `gawk-admin` only ([docs/106](docs/106-broadcasts-by-room.md)) |
 
 ---
 
@@ -6396,6 +6397,28 @@ window where the desktop can't be drawn on. Web first is recommended (OD1).
 
 **Status**: 🔧 designed 2026-12-23, not started. OD1–OD6 are open for the
 owner.
+
+---
+
+## R103 — Broadcasts by room
+
+**Goal**: an operator opening the portal sees which streams belong together,
+who is there and what just happened, on the page they already land on.
+
+**Why**: R50 left a live fleet page for a later milestone. Drawn five ways
+with the owner on 2026-12-30, the most useful was a better Broadcasts page:
+it already refreshes every 5 s, but it is a flat list, and the people are on
+the Rooms page, which doesn't refresh.
+
+**Design**: [docs/106](docs/106-broadcasts-by-room.md). The server joins
+rooms to broadcasts from the one relay scan, falling back to the `Room` CRs
+when a room's pod doesn't answer. Recent activity comes from the events
+already stored, with a health check that works on either replica. The unused
+bus-fed live view (docs/51 D7) is deleted.
+
+**Acceptance**: docs/106 §1 (milestone) and §7 (per chunk).
+
+**Status**: 🔧 designed 2026-12-30, not started.
 
 ---
 
