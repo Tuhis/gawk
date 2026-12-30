@@ -3,6 +3,7 @@ import {
   ROOM_COMMAND_ATTACH,
   ROOM_DETACH_REASON_CREATOR,
   ROOM_DETACH_REASON_PUBLISHER,
+  ROOM_REJECT_NOT_FOUND,
   type RoomAttachment,
 } from '../../transport/wire';
 import type { RoomRejection, RoomRemoval, RoomStatus } from '../../state/roomStore';
@@ -123,9 +124,12 @@ export function useOwnStreamLifecycle({
       return;
     }
     // A screen shared from here exists only for this room: one the room won't
-    // carry must not go on by itself.
+    // carry must not go on by itself. NotFound is not that: after a relay
+    // restart the room session can be back before the stream's own, whose
+    // resume attaches it again.
     if (
       lastRejection.command === ROOM_COMMAND_ATTACH &&
+      lastRejection.reason !== ROOM_REJECT_NOT_FOUND &&
       sharedId !== null &&
       !attachments.some((a) => a.broadcastId === sharedId)
     ) {

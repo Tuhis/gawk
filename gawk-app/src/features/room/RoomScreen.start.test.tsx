@@ -57,6 +57,7 @@ const h = vi.hoisted(() => {
     onSourceStream: (s: unknown) => void;
     onBroadcastId: (id: string) => void;
     onResumeToken: (t: string) => void;
+    onResumed: () => void;
     onStats: (s: unknown) => void;
     onEnded: () => void;
   }
@@ -129,6 +130,7 @@ import {
   ROOM_COMMAND_ATTACH,
   ROOM_EVENT_COMMAND_REJECTED,
   ROOM_REJECT_LIMIT,
+  ROOM_REJECT_NOT_FOUND,
   ROOM_STATE_FLAG_ATTACH_OK,
   type RoomState,
 } from '../../transport/wire';
@@ -273,6 +275,24 @@ describe('Start streaming here opens over the room', () => {
     );
     expect(b.stops).toEqual([{ end: true }]);
     expect(screen.getByText(/the room is at its limit/)).toBeTruthy();
+  });
+
+  // A restarted relay: the room session is back before the stream's own, so
+  // the relay doesn't know the broadcast yet. The resume attaches it again.
+  it('a relay that doesn’t know the stream yet ends nothing, and the resumed stream is attached again', async () => {
+    const room = await join();
+    clickStartHere();
+    const b = await goLive();
+    act(() => {
+      room.cbs.onState(roomState({ seq: 1, attachments: [] }));
+      room.cbs.onEvent({ seq: 0, kind: ROOM_EVENT_COMMAND_REJECTED, command: ROOM_COMMAND_ATTACH, reason: ROOM_REJECT_NOT_FOUND, message: '' });
+    });
+    expect(b.stops).toEqual([]);
+    const before = room.attached.length;
+    act(() => b.cbs.onResumed());
+    await flush();
+    expect(room.attached.slice(before)).toEqual([['SCRN01', 'beef', 'tuhis']]);
+    expect(b.stops).toEqual([]);
   });
 });
 

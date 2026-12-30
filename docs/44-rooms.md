@@ -467,7 +467,9 @@ the owner:
 - **The server's publish secret** keeps its prompt before the picker. A
   refused one opens the prompt again with the reason.
 - **A stream the room won't carry is ended.** A refused Attach (the room
-  is at its limit) stops a stream started from the room.
+  is at its limit) stops a stream started from the room. `NotFound` does
+  not: after a relay restart the room session can be back before the
+  stream's own, and the stream's resume attaches it again.
 - **The desktop app's ways keep the hop** ("…or in the desktop app", and
   the automatic launch of `docs/69` D5): the app joins such a room as its
   own participant, so a room view left open would play the person's own
