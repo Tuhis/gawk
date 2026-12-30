@@ -2,7 +2,7 @@
   "components": {
     "gawk-admin": {
       "component": "gawk-admin",
-      "covered": 5887,
+      "covered": 5890,
       "label": "admin",
       "pct": 81.1,
       "total": 7263,
@@ -42,9 +42,9 @@
     },
     "gawk-mumble-bridge": {
       "component": "gawk-mumble-bridge",
-      "covered": 3122,
+      "covered": 3118,
       "label": "voice bridge",
-      "pct": 86.8,
+      "pct": 86.7,
       "total": 3595,
       "unit": "statements"
     },
@@ -58,10 +58,10 @@
     },
     "gawk-server": {
       "component": "gawk-server",
-      "covered": 20964,
+      "covered": 20919,
       "label": "relay",
-      "pct": 85.0,
-      "total": 24671,
+      "pct": 84.9,
+      "total": 24626,
       "unit": "statements"
     },
     "gawk-telemetry": {
