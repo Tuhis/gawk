@@ -68,6 +68,10 @@ export class WorkerViewerController {
   // Disarms the worker has not acknowledged: segments arriving meanwhile are
   // the old muxer's, and must not reach the next arm's presenter.
   private pendingDisarms = 0;
+  // A room's merged picture: who takes the tapped frames, and how many.
+  private onFrame: ((frame: VideoFrame) => void) | null = null;
+  private tapFps = 0;
+  private tapSent = true;
   private armAudioSent = false;
   private armAudioCodec: AudioMuxCodec | null = null;
   // R100: reports waiting for the worker's answer, by request id.
@@ -128,6 +132,12 @@ export class WorkerViewerController {
       return;
     }
     if (this.disposed) return;
+    if (msg.type === 'tappedFrame') {
+      if (this.onFrame) this.onFrame(msg.frame);
+      else msg.frame.close();
+      this.post({ type: 'frameTaken' });
+      return;
+    }
     if (msg.type === 'muxDisarmed') {
       this.pendingDisarms--;
       return;
@@ -176,6 +186,7 @@ export class WorkerViewerController {
         [offscreen],
       );
     }
+    if (!this.tapSent) this.sendTap();
     this.post({ type: 'start', ...params });
     this.flushArm();
   }
@@ -254,6 +265,21 @@ export class WorkerViewerController {
     if (this.disposed || this.armRequested || !this.presentationMux) return;
     this.armRequested = true;
     this.flushArm();
+  }
+
+  // Copies of the presented frames, at most `fps` a second; 0 stops them.
+  setFrameTap(fps: number, onFrame: ((frame: VideoFrame) => void) | null): void {
+    if (this.disposed) return;
+    this.onFrame = onFrame;
+    if (this.tapFps === fps) return;
+    this.tapFps = fps;
+    this.tapSent = false;
+    if (this.canvasTransferred) this.sendTap();
+  }
+
+  private sendTap(): void {
+    this.tapSent = true;
+    this.post({ type: 'frameTap', fps: this.tapFps });
   }
 
   // Stop muxing: a room's tile that is no longer the one fullscreen would

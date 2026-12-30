@@ -44,6 +44,10 @@ interface Props {
   onNativeSurface: (broadcastId: string, surface: NativeSurface | null) => void;
   masterVolume: number;
   masterMuted: boolean;
+  // iPhone's merged picture of several streams (native/useMergedNative).
+  mergeFps: number;
+  onMergeFrame: (broadcastId: string, frame: VideoFrame) => void;
+  onPreviewVideo: (video: HTMLVideoElement | null) => void;
 }
 
 // The stage's tiles: one flat list keyed by broadcast ID, and the
@@ -81,6 +85,9 @@ export function StageTiles({
   onNativeSurface,
   masterVolume,
   masterMuted,
+  mergeFps,
+  onMergeFrame,
+  onPreviewVideo,
 }: Props) {
   let strip = 0;
   const tiles =
@@ -121,6 +128,7 @@ export function StageTiles({
                 face={faceOn(a.broadcastId, variant === 'small')}
                 speaking={call.streamSpeaking(a.broadcastId)}
                 focusOnClick={capable}
+                onPreviewVideo={onPreviewVideo}
               />
             );
           }
@@ -150,6 +158,8 @@ export function StageTiles({
               onNativeSurface={onNativeSurface}
               masterVolume={masterVolume}
               masterMuted={masterMuted}
+              mergeFps={mergeFps}
+              onMergeFrame={onMergeFrame}
               face={faceOn(a.broadcastId, variant === 'small')}
               speaking={call.streamSpeaking(a.broadcastId)}
               focusOnClick={capable}

@@ -16,6 +16,8 @@
 import { holdPlayback } from '../../lib/audioSession';
 import { addWorkletModule, audioSinkSupported, type AudioOutput } from '../viewer/audioSink';
 
+const MAX_STREAM_DELAY_S = 5;
+
 export class RoomAudioMixer {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -26,6 +28,8 @@ export class RoomAudioMixer {
   private disposed = false;
   private voiceBus: GainNode | null = null;
   private voiceMuted = false;
+  private delay: DelayNode | null = null;
+  private delayMs = 0;
 
   // The output every tile's sink is handed. Null where Web Audio is absent —
   // the tile then plays video-only exactly like a single viewer would.
@@ -83,6 +87,7 @@ export class RoomAudioMixer {
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : this.volume;
       this.master.connect(this.ctx.destination);
+      this.setStreamDelay(this.delayMs);
     }
     return this.ctx;
   }
@@ -107,6 +112,28 @@ export class RoomAudioMixer {
     if (this.master) this.master.gain.value = muted ? 0 : this.volume;
   }
 
+  // Holds the streams' sound back, to match a picture shown late (iPhone's
+  // merged fullscreen). Voice is not touched. 0 takes the delay out.
+  setStreamDelay(ms: number): void {
+    this.delayMs = ms;
+    const { ctx, master } = this;
+    if (!ctx || !master) return;
+    if (ms > 0) {
+      if (!this.delay) {
+        this.delay = ctx.createDelay(MAX_STREAM_DELAY_S);
+        this.delay.connect(ctx.destination);
+        master.disconnect();
+        master.connect(this.delay);
+      }
+      this.delay.delayTime.value = Math.min(MAX_STREAM_DELAY_S, ms / 1000);
+    } else if (this.delay) {
+      master.disconnect();
+      this.delay.disconnect();
+      this.delay = null;
+      master.connect(ctx.destination);
+    }
+  }
+
   // The shared context is gesture-gated once, for every tile: the room's
   // single "Tap for sound" resumes it here.
   get needsGesture(): boolean {
@@ -129,6 +156,7 @@ export class RoomAudioMixer {
     this.ctx = null;
     this.master = null;
     this.voiceBus = null;
+    this.delay = null;
     void ctx?.close().catch(() => {});
     this.releasePlayback?.();
   }

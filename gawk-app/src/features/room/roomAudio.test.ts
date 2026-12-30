@@ -26,6 +26,12 @@ function stubWebAudio() {
       this.gains.push(g);
       return g;
     });
+    delays: { delayTime: { value: number }; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }[] = [];
+    createDelay = vi.fn(() => {
+      const d = { delayTime: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() };
+      this.delays.push(d);
+      return d;
+    });
     resume = vi.fn(() => {
       this.state = 'running';
       return Promise.resolve();
@@ -61,6 +67,33 @@ describe('RoomAudioMixer', () => {
     mixer.dispose();
     expect(contexts[0].close).toHaveBeenCalledTimes(1);
     expect(mixer.output()).toBeNull();
+  });
+
+  it("holds the streams' sound back on request, never the voice", () => {
+    const contexts = stubWebAudio();
+    const mixer = new RoomAudioMixer();
+    mixer.output();
+    const voice = mixer.voiceOutput()!.destination as unknown as { connect: ReturnType<typeof vi.fn> };
+    const [ctx] = contexts;
+    const master = ctx.gains[0];
+    expect(ctx.delays).toHaveLength(0);
+    mixer.setStreamDelay(600);
+    mixer.setStreamDelay(640);
+    expect(ctx.delays).toHaveLength(1);
+    expect(ctx.delays[0].delayTime.value).toBeCloseTo(0.64);
+    expect(master.connect).toHaveBeenLastCalledWith(ctx.delays[0]);
+    expect(voice.connect).toHaveBeenCalledTimes(1);
+    mixer.setStreamDelay(0);
+    expect(ctx.delays[0].disconnect).toHaveBeenCalled();
+    expect(master.connect).toHaveBeenLastCalledWith(ctx.destination);
+  });
+
+  it('a delay asked for before any sound applies to the first', () => {
+    const contexts = stubWebAudio();
+    const mixer = new RoomAudioMixer();
+    mixer.setStreamDelay(600);
+    mixer.output();
+    expect(contexts[0].gains[0].connect).toHaveBeenLastCalledWith(contexts[0].delays[0]);
   });
 
   it('master volume and mute drive the shared gain, before and after the context exists', () => {

@@ -17,6 +17,7 @@ export function MergeProbePage() {
   const probeRef = useRef<MergeProbe | null>(null);
   const [sources, setSources] = useState(2);
   const [size, setSize] = useState(0);
+  const [fps, setFps] = useState(30);
   const [running, setRunning] = useState(false);
   const [stats, setStats] = useState<MergeStats | null>(null);
   const [fullscreenStats, setFullscreenStats] = useState<MergeStats | null>(null);
@@ -29,7 +30,7 @@ export function MergeProbePage() {
 
   useEffect(() => {
     if (!running || !video) return;
-    const probe = new MergeProbe(video, { sources, ...SIZES[size] });
+    const probe = new MergeProbe(video, { sources, fps, ...SIZES[size] });
     probeRef.current = probe;
     probe.start().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
     const t = setInterval(() => setStats(probe.stats()), 1000);
@@ -38,10 +39,10 @@ export function MergeProbePage() {
       probe.stop();
       probeRef.current = null;
     };
-  }, [running, video, sources, size]);
+  }, [running, video, sources, size, fps]);
 
   const result = JSON.stringify(
-    { userAgent: navigator.userAgent, sources, output: SIZES[size].label, tier, error, inFullscreen: fullscreenStats, now: stats },
+    { userAgent: navigator.userAgent, sources, output: SIZES[size].label, fps, tier, error, inFullscreen: fullscreenStats, now: stats },
     null,
     1,
   );
@@ -70,6 +71,13 @@ export function MergeProbePage() {
                 {s.label}
               </option>
             ))}
+          </select>
+        </label>{' '}
+        <label>
+          Rate{' '}
+          <select value={fps} disabled={running} onChange={(e) => setFps(Number(e.target.value))}>
+            <option value={30}>30 fps</option>
+            <option value={60}>60 fps</option>
           </select>
         </label>
       </p>

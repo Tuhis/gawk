@@ -10,7 +10,10 @@ import { getDvrBufferMs, getMaxDecoderQueueSize } from '../config';
 const hosts: { post(ev: unknown): void }[] = [];
 const seenAtConstruction: { dvrBufferMs: number; maxDecoderQueueSize: number }[] = [];
 
-vi.mock('./render-sink', () => ({ createRenderSink: () => ({}) }));
+const sinkForks: (((f: unknown) => void) | null)[] = [];
+vi.mock('./render-sink', () => ({
+  createRenderSink: () => ({ setFrameFork: (f: ((f: unknown) => void) | null) => sinkForks.push(f) }),
+}));
 vi.mock('./viewer-worker-core', () => ({
   ViewerWorkerCore: class {
     constructor(host: { post(ev: unknown): void }) {
@@ -96,5 +99,21 @@ describe('viewer.worker disarm', () => {
     expect(armed()).toBe(false);
     send({ type: 'arm' });
     expect(armed()).toBe(true);
+  });
+});
+
+describe('viewer.worker frame tap', () => {
+  it('leaves the sink alone until asked, posts copies, and lets go at 0', async () => {
+    const scope = await bootShell();
+    const send = (data: unknown) => scope.onmessage?.({ data });
+    sinkForks.length = 0;
+    send({ type: 'init', canvas: {} });
+    expect(sinkForks).toEqual([]);
+    send({ type: 'frameTap', fps: 30 });
+    const copy = { close: vi.fn() };
+    sinkForks[0]!({ clone: () => copy });
+    expect(scope.posted.at(-1)).toEqual({ type: 'tappedFrame', frame: copy });
+    send({ type: 'frameTap', fps: 0 });
+    expect(sinkForks.at(-1)).toBeNull();
   });
 });

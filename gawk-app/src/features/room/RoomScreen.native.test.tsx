@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const { rooms, conns, muxAsked, newConn } = vi.hoisted(() => {
-  const newConn = () => ({ arm: vi.fn(), disarm: vi.fn(), setSegmentSink: vi.fn(), setSuppressed: vi.fn() });
+  const newConn = () => ({ arm: vi.fn(), disarm: vi.fn(), setSegmentSink: vi.fn(), setSuppressed: vi.fn(), setFrameTap: vi.fn() });
   return {
     rooms: [] as { cbs: { onConnected(): void; onState(s: unknown): void } }[],
     conns: new Map<string, ReturnType<typeof newConn>>(),
@@ -54,6 +54,7 @@ vi.mock('../viewer/useViewerConnection', () => ({
       endReason: 'normal',
       popFull: false,
       telemetrySessionId: null,
+      setFrameTap: c.setFrameTap,
       presentation: { probe: ok, audioProbe: ok, arm: c.arm, disarm: c.disarm, setSegmentSink: c.setSegmentSink },
       audio: {
         present: true,
@@ -66,6 +67,49 @@ vi.mock('../viewer/useViewerConnection', () => ({
         setSuppressed: c.setSuppressed,
       },
     };
+  },
+}));
+
+// What the merged picture is made of can't run in jsdom.
+const { mergers, merging } = vi.hoisted(() => ({
+  mergers: [] as {
+    ids: string[];
+    active: boolean;
+    disposed: boolean;
+    fail: () => void;
+    frames: string[];
+  }[],
+  merging: { supported: false },
+}));
+vi.mock('./native/streamMerger', () => ({
+  ACTIVE_FPS: 30,
+  IDLE_FPS: 5,
+  mergeSupported: () => merging.supported,
+  StreamMerger: class {
+    ids: string[] = [];
+    frames: string[] = [];
+    active = false;
+    disposed = false;
+    fail: () => void;
+    constructor(_video: unknown, onFail: () => void) {
+      this.fail = onFail;
+      mergers.push(this);
+    }
+    setSources(s: { id: string }[]) {
+      this.ids = s.map((x) => x.id);
+    }
+    setFrame(id: string) {
+      this.frames.push(id);
+    }
+    setActive(a: boolean) {
+      this.active = a;
+    }
+    lagMs() {
+      return null;
+    }
+    dispose() {
+      this.disposed = true;
+    }
   },
 }));
 
@@ -113,6 +157,8 @@ beforeEach(() => {
   rooms.length = 0;
   conns.clear();
   muxAsked.length = 0;
+  mergers.length = 0;
+  merging.supported = false;
   localStorage.clear();
   sessionStorage.clear();
   localStorage.setItem('gawk:nickname', 'me');
@@ -134,7 +180,7 @@ describe('RoomScreen native fullscreen (iPhone)', () => {
     expect(screen.getByRole('button', { name: 'Fullscreen' })).toBeTruthy();
   });
 
-  it('several streams side by side arm nothing and keep the page fullscreen', async () => {
+  it('several streams keep the page fullscreen where they cannot be merged', async () => {
     const container = await join(['AAAAAA', 'BBBBBB']);
     expect(nativeVideos(container)).toHaveLength(0);
     expect(conns.get('AAAAAA')!.arm).not.toHaveBeenCalled();
@@ -180,6 +226,68 @@ describe('RoomScreen native fullscreen (iPhone)', () => {
   });
 });
 
+describe('RoomScreen merged native fullscreen (iPhone, several streams)', () => {
+  beforeEach(() => {
+    merging.supported = true;
+  });
+  const lastTap = (id: string) => conns.get(id)!.setFrameTap.mock.lastCall as [number, ((f: unknown) => void) | null];
+
+  it('presents both streams as one, at full rate only while the player is up', async () => {
+    const container = await join(['AAAAAA', 'BBBBBB']);
+    const [video] = nativeVideos(container);
+    expect(container.querySelectorAll('video')).toHaveLength(1);
+    expect(video.muted).toBe(true);
+    expect(mergers).toHaveLength(1);
+    expect(mergers[0].ids).toEqual(['AAAAAA', 'BBBBBB']);
+    expect(lastTap('AAAAAA')[0]).toBe(5);
+    lastTap('BBBBBB')[1]!({});
+    expect(mergers[0].frames).toEqual(['BBBBBB']);
+
+    tap('Fullscreen');
+    expect(video.webkitEnterFullscreen).toHaveBeenCalled();
+    expect(mergers[0].active).toBe(true);
+    expect(lastTap('AAAAAA')[0]).toBe(30);
+    // The mixer keeps playing both streams.
+    expect(conns.get('AAAAAA')!.setSuppressed).not.toHaveBeenCalledWith(true);
+
+    act(() => void video.dispatchEvent(new Event('webkitendfullscreen')));
+    expect(mergers[0].active).toBe(false);
+    expect(lastTap('AAAAAA')[0]).toBe(5);
+  });
+
+  it('stays up as streams come and go, down to one, and ends with the last', async () => {
+    const container = await join(['AAAAAA', 'BBBBBB']);
+    const [video] = nativeVideos(container);
+    tap('Fullscreen');
+    act(() => rooms[0].cbs.onState(state(['AAAAAA', 'BBBBBB', 'CCCCCC'])));
+    expect(mergers[0].ids).toEqual(['AAAAAA', 'BBBBBB', 'CCCCCC']);
+    act(() => rooms[0].cbs.onState(state(['CCCCCC'])));
+    expect(mergers[0].ids).toEqual(['CCCCCC']);
+    expect(video.webkitExitFullscreen).not.toHaveBeenCalled();
+    expect(conns.get('CCCCCC')!.arm).not.toHaveBeenCalled();
+    act(() => rooms[0].cbs.onState(state([])));
+    expect(video.webkitExitFullscreen).toHaveBeenCalled();
+    expect(mergers[0].disposed).toBe(true);
+  });
+
+  it('focus uses the one stream itself', async () => {
+    localStorage.setItem('gawk:room-mode', 'focus');
+    await join(['AAAAAA', 'BBBBBB']);
+    expect(mergers).toHaveLength(0);
+    expect(conns.get('AAAAAA')!.setFrameTap).not.toHaveBeenCalled();
+    expect(conns.get('AAAAAA')!.arm).toHaveBeenCalled();
+  });
+
+  it('a merge that fails gives fullscreen back to the page', async () => {
+    const container = await join(['AAAAAA', 'BBBBBB']);
+    act(() => mergers[0].fail());
+    expect(container.querySelector('video')).toBeNull();
+    expect(lastTap('AAAAAA')).toEqual([0, null]);
+    tap('Fullscreen');
+    expect(screen.getByRole('button', { name: 'Exit fullscreen' })).toBeTruthy();
+  });
+});
+
 // Android, iPad and computers have the Element Fullscreen API: the whole room
 // goes fullscreen there, and nothing of the iPhone path may start.
 describe('RoomScreen fullscreen where the page itself can go fullscreen', () => {
@@ -207,5 +315,14 @@ describe('RoomScreen fullscreen where the page itself can go fullscreen', () => 
     const target = request.mock.contexts[0] as HTMLElement;
     expect(target.querySelector('[data-testid="room-tile"]')).not.toBeNull();
     expect(conns.get('AAAAAA')!.setSuppressed).not.toHaveBeenCalledWith(true);
+  });
+
+  it('merges nothing for several streams either', async () => {
+    merging.supported = true;
+    proto.requestFullscreen = vi.fn(() => Promise.resolve());
+    const container = await join(['AAAAAA', 'BBBBBB']);
+    expect(mergers).toHaveLength(0);
+    expect(container.querySelector('video')).toBeNull();
+    expect(conns.get('AAAAAA')!.setFrameTap).not.toHaveBeenCalled();
   });
 });

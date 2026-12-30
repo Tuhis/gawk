@@ -264,6 +264,9 @@ interface Props {
   // The room's master level: the native player plays outside the mixer.
   masterVolume?: number;
   masterMuted?: boolean;
+  // iPhone's merged picture: how many frames a second this tile hands over.
+  mergeFps?: number;
+  onMergeFrame?: (broadcastId: string, frame: VideoFrame) => void;
 }
 
 // What the current attempt's session is doing, as far as retrying goes.
@@ -355,6 +358,8 @@ function RoomTileSession({
   onNativeSurface,
   masterVolume = 1,
   masterMuted = false,
+  mergeFps = 0,
+  onMergeFrame,
 }: SessionProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { broadcastId } = attachment;
@@ -363,7 +368,7 @@ function RoomTileSession({
   // An iPhone: its fullscreen needs the mux fork, asked for when the worker
   // starts. It stays idle until this tile is the wanted one.
   const [gated] = useState(() => !elementFullscreenAvailable());
-  const { status, stats, audio, presentation, popFull, endReason, errorFatal, errorKind, codec, telemetrySessionId } = useViewerConnection(
+  const { status, stats, audio, presentation, setFrameTap, popFull, endReason, errorFatal, errorKind, codec, telemetrySessionId } = useViewerConnection(
     broadcastId,
     canvasRef,
     config.playout,
@@ -382,6 +387,16 @@ function RoomTileSession({
       telemetryAllowed,
     },
   );
+
+  useEffect(() => {
+    if (mergeFps <= 0 || !onMergeFrame) return;
+    setFrameTap(mergeFps, (frame) => onMergeFrame(broadcastId, frame));
+  }, [mergeFps, onMergeFrame, broadcastId, setFrameTap]);
+  const merging = mergeFps > 0;
+  useEffect(() => {
+    if (!merging) return;
+    return () => setFrameTap(0, null);
+  }, [merging, setFrameTap]);
 
   // docs/87 D7: the stream's shape, from the decoded frames themselves.
   const frameW = stats?.frameWidth ?? 0;
@@ -589,6 +604,8 @@ interface OwnProps {
   face?: ReactNode;
   speaking?: boolean;
   focusOnClick?: boolean;
+  // The preview's element, which iPhone's merged picture draws from.
+  onPreviewVideo?: (video: HTMLVideoElement | null) => void;
 }
 
 // The web broadcaster's own tile paints the LOCAL
@@ -609,6 +626,7 @@ export function OwnPreviewTile({
   face,
   speaking,
   focusOnClick,
+  onPreviewVideo,
 }: OwnProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null);
@@ -632,6 +650,10 @@ export function OwnPreviewTile({
       el.removeEventListener('resize', read);
     };
   }, [onAspect, broadcastId]);
+  useEffect(() => {
+    onPreviewVideo?.(videoRef.current);
+    return () => onPreviewVideo?.(null);
+  }, [onPreviewVideo]);
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;

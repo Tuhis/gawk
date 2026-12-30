@@ -9,6 +9,7 @@ import { notePlayhead } from './av-sync';
 import { AAC_CODEC, AacTranscoder } from './audio-transcode';
 import type { DecodedAudioChunk } from './audio-decode';
 import { Fmp4Muxer, type AudioMuxCodec, type Fmp4Segment } from './fmp4-muxer';
+import { FrameFork } from './frame-fork';
 import { installRuntimeConfig } from '../config';
 import { setInterpolationEnabled } from './interpolation';
 import { getPlayoutMode, setPlayoutMode, setViewerDeliveryMode } from './playout';
@@ -72,6 +73,8 @@ let transcoder: AacTranscoder | null = null;
 // encoded frames, where a MediaStream of presented frames stays black.
 // Segments post with their buffers transferred; the muxer allocates
 // exact-size buffers, so no copies happen here.
+let frameFork: FrameFork | null = null;
+
 const postSegments = (segments: Fmp4Segment[]): void => {
   for (const seg of segments) {
     const data = seg.data.buffer as ArrayBuffer;
@@ -211,6 +214,23 @@ ctx.onmessage = (e: MessageEvent) => {
       transcoder = null;
       muxer = null;
       ctx.postMessage({ type: 'muxDisarmed' });
+      break;
+    case 'frameTap':
+      if (cmd.fps > 0 && !frameFork) {
+        const fork = new FrameFork((frame) =>
+          ctx.postMessage({ type: 'tappedFrame', frame }, [frame as unknown as Transferable]),
+        );
+        frameFork = fork;
+        sink?.setFrameFork?.((frame) => fork.offer(frame));
+      }
+      frameFork?.setRate(cmd.fps);
+      if (cmd.fps === 0) {
+        sink?.setFrameFork?.(null);
+        frameFork = null;
+      }
+      break;
+    case 'frameTaken':
+      frameFork?.taken();
       break;
     case 'start':
       core?.start(cmd);
