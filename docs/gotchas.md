@@ -1833,6 +1833,13 @@ entries still describe code `gawk-pubsim` runs (now
   { minorApiLevel = 2 } }`) to what `scripts/install-sdk.sh` installs.
 - **cargo-ndk 4 puts test binaries under `target/<triple>/release/build/<crate>/<hash>/out/`**,
   not `deps/`; `scripts/decode-fixtures.sh` looks in both.
+- **In a container job, `~/.gradle` is not where Gradle writes.** The runner
+  sets `HOME=/github/home`, but Gradle's default is Java's `user.home`, which
+  is `/root`: an `actions/cache` of `~/.gradle` saved nothing, with only a
+  warning. `android-container-setup` sets `GRADLE_USER_HOME`.
+- **Two containers can't share a `GRADLE_USER_HOME`.** Gradle hands cache
+  locks over through localhost, so the second job times out waiting. Share a
+  copy through `GRADLE_RO_DEP_CACHE` instead.
 
 **Native Linux broadcaster, in the desktop workspace (R56)**
 
