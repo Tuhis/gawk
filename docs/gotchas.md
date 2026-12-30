@@ -395,6 +395,13 @@ Add to it when a new gotcha lands in `docs/`.
   wave of one-line go.mod bumps recompiles everything above each, per node,
   and filled 120Gi in a day), so the action also deletes GOCACHE entries
   unused for 48h, in the background, once per node every 6h (`trim.sh`).
+- **Cargo checks a crate's checksum when it downloads it, not when it finds it
+  in its cache.** Anything that can write to `registry/cache` or `registry/src`
+  can therefore change what gets compiled, lockfile or not. That is why CI's
+  shared crate store (`.github/actions/download-cache`) is not a Cargo
+  directory: it checks every archive against the lockfile and copies it into
+  the job's own `CARGO_HOME`. npm does check its cache on every read, so
+  npm's cache is shared directly.
 - **A BuildKit `cache-to` export fails the BUILD when the registry is down**,
   unlike `cache-from`, whose failure is only a miss. The in-cluster zot that
   carries the sampler's ffmpeg layer cache (`dev-stack-screening` in

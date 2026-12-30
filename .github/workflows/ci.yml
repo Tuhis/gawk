@@ -702,8 +702,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: gawk-app/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
       - run: npm run lint
       # `test:coverage`, not `test`: one run, both jobs — the suite is the same
@@ -820,8 +823,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: gawk-telemetry/ui/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
       - run: npm run lint
       - run: npm run test:coverage
@@ -1038,8 +1044,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: gawk-admin/ui/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
       - run: npm run lint
       # The contract is linted as OpenAPI here, beside the SPA that renders it:
@@ -1986,6 +1995,11 @@ jobs:
           python-version: "3.15"
       - name: Go and npm dependencies are on the license allowlist
         run: python3 tools/licenses/gen-notices.py --check
+      - uses: ./.github/actions/download-cache
+        with:
+          cargo-locks: >-
+            gawk-broadcast-desktop/Cargo.lock gawk-ios/rust/Cargo.lock
+            gawk-android/rust/Cargo.lock
       # A prebuilt binary, pinned: `cargo install cargo-deny` compiles for
       # several minutes on every run, which is a lot of runner time for a
       # check that takes seconds.
@@ -2019,6 +2033,15 @@ jobs:
       - name: Android Rust dependencies are on the license allowlist
         working-directory: gawk-android/rust
         run: cargo-deny check licenses
+
+      # download-cache names Cargo's registry directory itself (crates.py).
+      # A Cargo that renamed it would ignore those crates without a word.
+      - name: Cargo used the directory the shared crates went to
+        run: |
+          dirs=$(ls "${CARGO_HOME:-$HOME/.cargo}/registry/cache")
+          if [ "$(wc -l <<<"$dirs")" != 1 ]; then
+            echo "::warning::Cargo's registry directory changed: update REGISTRY_DIR in .github/actions/download-cache/crates.py ($(xargs <<<"$dirs"))"
+          fi
 
   # The other half of the licence story: the allowlist above says the terms are
   # acceptable, this says the ATTRIBUTION is accurate. THIRD-PARTY-NOTICES.md
@@ -2056,6 +2079,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
+          cargo-locks: >-
+            gawk-broadcast-desktop/Cargo.lock gawk-ios/rust/Cargo.lock
+            gawk-android/rust/Cargo.lock
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
@@ -4095,10 +4124,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: |
             gawk-app/package-lock.json
             e2e/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
         working-directory: gawk-app
       - run: npm run build
@@ -4195,10 +4227,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: |
             gawk-app/package-lock.json
             e2e/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
         working-directory: gawk-app
       - run: npm run build
@@ -4636,10 +4671,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL_DISK && 'npm' || '' }}
           cache-dependency-path: |
             gawk-app/package-lock.json
             e2e/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
         working-directory: gawk-app
       - run: npm run build
@@ -5070,8 +5108,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: gawk-app/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       # The version is the manifest's, as for every native distribution
       # here: exact on the release commit (the only build that is attached),
       # the most recent release on any other.

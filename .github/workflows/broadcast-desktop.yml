@@ -205,6 +205,7 @@ on:
       - "tools/releases/keys/**"
       - ".github/actions/rust-windows-preflight/**"
       - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/download-cache/**"
       - ".github/actions/linux-container-setup/**"
       - ".github/actions/coverage/**"
       - ".github/actions/publish-coverage-badges/**"
@@ -235,6 +236,7 @@ on:
       - "tools/releases/keys/**"
       - ".github/actions/rust-windows-preflight/**"
       - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/download-cache/**"
       - ".github/actions/linux-container-setup/**"
       - ".github/actions/coverage/**"
       - ".github/actions/publish-coverage-badges/**"
@@ -312,6 +314,11 @@ jobs:
         with:
           ref: ${{ inputs.attach_to || github.sha }}
       - uses: ./.github/actions/rust-windows-preflight
+      # A backfill's `attach_to` may predate this action, which is only a cache.
+      - uses: ./.github/actions/download-cache
+        if: hashFiles('.github/actions/download-cache/action.yml') != ''
+        with:
+          cargo-locks: gawk-broadcast-desktop/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -356,6 +363,11 @@ jobs:
         with:
           ref: ${{ inputs.attach_to || github.sha }}
       - uses: ./.github/actions/linux-container-setup
+      # A backfill's `attach_to` may predate this action, which is only a cache.
+      - uses: ./.github/actions/download-cache
+        if: hashFiles('.github/actions/download-cache/action.yml') != ''
+        with:
+          cargo-locks: gawk-broadcast-desktop/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -411,6 +423,11 @@ jobs:
         with:
           ref: ${{ inputs.attach_to || github.sha }}
       - uses: ./.github/actions/linux-container-setup
+      # A backfill's `attach_to` may predate this action, which is only a cache.
+      - uses: ./.github/actions/download-cache
+        if: hashFiles('.github/actions/download-cache/action.yml') != ''
+        with:
+          cargo-locks: gawk-broadcast-desktop/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -531,6 +548,11 @@ jobs:
         with:
           ref: ${{ inputs.attach_to || github.sha }}
       - uses: ./.github/actions/rust-windows-preflight
+      # A backfill's `attach_to` may predate this action, which is only a cache.
+      - uses: ./.github/actions/download-cache
+        if: hashFiles('.github/actions/download-cache/action.yml') != ''
+        with:
+          cargo-locks: gawk-broadcast-desktop/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -925,6 +947,11 @@ jobs:
         with:
           ref: ${{ inputs.attach_to || github.sha }}
       - uses: ./.github/actions/linux-container-setup
+      # A backfill's `attach_to` may predate this action, which is only a cache.
+      - uses: ./.github/actions/download-cache
+        if: hashFiles('.github/actions/download-cache/action.yml') != ''
+        with:
+          cargo-locks: gawk-broadcast-desktop/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
