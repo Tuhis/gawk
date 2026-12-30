@@ -74,8 +74,8 @@ export function usePublishSession({
   askForSecret,
 }: {
   // Any end of the broadcast takes the page out of its room
-  // (useBroadcastRoomState), which keeps the room to rejoin. `stopped`: by the Stop
-  // button, which ends the broadcast on the relay too.
+  // (useBroadcastRoomState), which keeps the room to rejoin. `stopped`: the relay was
+  // told, so the broadcast is over there too.
   leaveRoomWithBroadcast: (stopped: boolean) => void;
   // False when the old broadcast ID may still be in a room this start is not
   // going to: it starts under a new one.
@@ -85,8 +85,10 @@ export function usePublishSession({
 }) {
   const pipelineRef = useRef<BroadcastSessionLike | null>(null);
   const unmountedRef = useRef(false);
-  // The Stop button ended the latest start.
+  // Stop was pressed with the relay there to hear it: the broadcast is over
+  // on the relay too. A Stop while reconnecting reaches no one.
   const stoppedRef = useRef(false);
+  const connectedRef = useRef(false);
   // The display grant of the latest start. The screen owns it (handleStart
   // requests it in the click), so the unmount cleanup releases it: leaving
   // mid-connect stops a session that never consumed it and whose start()
@@ -206,6 +208,7 @@ export function usePublishSession({
     const makeCallbacks = (afterFailedReclaim: boolean) => ({
       onSourceStream: (s: MediaStream) => {
         liveRef.current = true;
+        connectedRef.current = true;
         setSourceStream(s);
         setStatus('broadcasting');
       },
@@ -245,11 +248,13 @@ export function usePublishSession({
       // Session death mid-broadcast is not terminal: amber "reconnecting"
       // until the transport auto-resume re-attaches.
       onReconnecting: (info: { attempt: number }) => {
+        connectedRef.current = false;
         telemetry.event('reconnect', `attempt ${info.attempt}`);
         setResumeAttempt(info.attempt);
         setStatus('reconnecting');
       },
       onResumed: () => {
+        connectedRef.current = true;
         telemetry.event('resumed');
         setResumeAttempt(null);
         setStatus('broadcasting');
@@ -417,7 +422,7 @@ export function usePublishSession({
 
   const handleStop = useCallback(async () => {
     if (!pipelineRef.current) return;
-    stoppedRef.current = true;
+    stoppedRef.current = connectedRef.current;
     setStatus('stopping');
     // The one deliberate Stop: the relay ends the broadcast now, so viewers
     // see the ended card instead of a frozen frame (docs/79 D9).

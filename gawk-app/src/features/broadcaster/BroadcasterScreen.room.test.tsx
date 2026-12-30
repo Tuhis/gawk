@@ -100,6 +100,7 @@ import { RoomConnectError } from '../../transport/room-session';
 import { BroadcastStartError } from '../../transport/broadcaster';
 import { acceptCurrentTerms } from '../terms/acceptance';
 import { useRoomStore } from '../../state/roomStore';
+import { useTransportStore } from '../../state/transportStore';
 import {
   ROOM_CLIENT_WEB_BROADCASTER,
   ROOM_DETACH_REASON_PUBLISHER,
@@ -950,14 +951,21 @@ describe('Start a stream opens a room by default', () => {
       render(<BroadcasterScreen />);
       start();
       await waitFor(() => expect(roomSessions).toHaveLength(1));
+      act(() => roomSessions[0].cbs.onState({ ...mintedState(), code: 'ZZ2CD3' }));
       act(stop);
-      await screen.findByTestId('pending-room');
+      await screen.findByRole('button', { name: /start a stream/i });
     }
     const captureEnds = () => created[0].callbacks.onEnded();
+    const noRoom = () => fireEvent.click(screen.getByRole('button', { name: /^Don’t (join|create) the room$/ }));
+    async function reclaimedByNextStart() {
+      start();
+      await waitFor(() => expect(created).toHaveLength(2));
+      return created[1].reclaimed;
+    }
 
     it('"No room" starts under a new ID, in no room', async () => {
       await endInFriendsRoom(captureEnds);
-      fireEvent.click(screen.getByRole('button', { name: 'Don’t join the room' }));
+      noRoom();
       start();
       await waitFor(() => expect(created).toHaveLength(2));
       expect(created[1].reclaimed).toBeUndefined();
@@ -982,9 +990,84 @@ describe('Start a stream opens a room by default', () => {
       expect(created[1].reclaimed).toBe('AB2CD3');
     });
 
+    it('a Stop while reconnecting never reached the relay: a new ID', async () => {
+      await endInFriendsRoom(() => {
+        created[0].callbacks.onReconnecting?.({ attempt: 1 } as never);
+        fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
+      });
+      noRoom();
+      expect(await reclaimedByNextStart()).toBeUndefined();
+    });
+
+    it('leaving while the room reconnects leaves the stream in it: a new ID', async () => {
+      sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'ZZ2CD3', nickname: 'roomie' }));
+      render(<BroadcasterScreen />);
+      start();
+      await waitFor(() => expect(roomSessions).toHaveLength(1));
+      act(() => roomSessions[0].cbs.onState({ ...mintedState(), code: 'ZZ2CD3' }));
+      act(() => roomSessions[0].cbs.onReconnecting({ attempt: 1 }));
+      fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+      await waitFor(() => expect(screen.queryByTestId('room-tile')).toBeNull());
+      expect(roomSessions[0].sent).not.toContainEqual(expect.objectContaining({ kind: 'detach' }));
+      act(captureEnds);
+      await screen.findByRole('button', { name: /start a stream/i });
+      expect(await reclaimedByNextStart()).toBeUndefined();
+    });
+
+    it('a stream the relay took out of the room keeps its ID', async () => {
+      await endInFriendsRoom(() => {
+        roomSessions[0].cbs.onEvent({
+          seq: 2,
+          kind: ROOM_EVENT_ATTACHMENT_REMOVED,
+          attachment: { broadcastId: 'AB2CD3' },
+          reason: ROOM_DETACH_REASON_PUBLISHER,
+        });
+        captureEnds();
+      });
+      noRoom();
+      expect(await reclaimedByNextStart()).toBe('AB2CD3');
+    });
+
+    it('a server change drops the ID and the room with it', async () => {
+      await endInFriendsRoom(captureEnds);
+      noRoom();
+      const serverUrl = useTransportStore.getState().serverUrl;
+      useTransportStore.setState({ serverUrl: 'https://other.example:4433' });
+      try {
+        expect(await reclaimedByNextStart()).toBeUndefined();
+        await screen.findByText('LIVE');
+        act(() => created[1].callbacks.onEnded());
+        await screen.findByRole('button', { name: /start a stream/i });
+        start();
+        await waitFor(() => expect(created).toHaveLength(3));
+        expect(created[2].reclaimed).toBe('AB2CD3');
+      } finally {
+        useTransportStore.setState({ serverUrl });
+      }
+    });
+
+    it('a start going back to the room holds the room choice until it is live', async () => {
+      await endInFriendsRoom(captureEnds);
+      let goLiveNow = () => {};
+      scripts.push(async (cbs) => {
+        await new Promise<void>((resolve) => {
+          goLiveNow = resolve;
+        });
+        cbs.onSourceStream(fakeStream);
+      });
+      fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
+      await waitFor(() => expect(created).toHaveLength(2));
+      expect(screen.getByTestId('pending-room').textContent).toContain('ZZ2CD3');
+      expect(screen.queryByRole('button', { name: 'Don’t join the room' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      for (const choice of screen.getAllByRole<HTMLInputElement>('radio', { name: /room/i })) expect(choice.disabled).toBe(true);
+      expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Room code or link' }).disabled).toBe(true);
+      await act(async () => goLiveNow());
+    });
+
     it('a Stop took the stream out of the room, so its ID stays', async () => {
       await endInFriendsRoom(() => void fireEvent.click(screen.getByRole('button', { name: /stop streaming/i })));
-      fireEvent.click(screen.getByRole('button', { name: 'Don’t join the room' }));
+      noRoom();
       start();
       await waitFor(() => expect(created).toHaveLength(2));
       expect(created[1].reclaimed).toBe('AB2CD3');

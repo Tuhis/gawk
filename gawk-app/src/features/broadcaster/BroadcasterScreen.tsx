@@ -1,4 +1,4 @@
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { PortalHost, usePortalHost } from '../../ui/portalHost';
 import styles from './broadcaster.module.css';
 import { useCodecMatrices, useSupportMatrix } from '../stream/useSupportMatrix';
@@ -73,6 +73,10 @@ export function BroadcasterScreen({
   });
   const { pipelineRef, videoRef, status, sourceStream, stats, encoderInfo, broadcastId, resumeTokenRef, resumeReady } = session;
 
+  const { followHeldRoom } = room;
+  useEffect(() => (broadcastId === null ? undefined : followHeldRoom(broadcastId)), [broadcastId, followHeldRoom]);
+  const roomLocked = room.boundToRoom && status === 'connecting';
+
   const resolutionSelection = useBroadcastSettingsStore((s) => s.resolutionSelection);
   // The upload notice's sentence, which describes its pill (docs/75 §6).
   const uplinkNoteId = useId();
@@ -104,7 +108,7 @@ export function BroadcasterScreen({
   const roomActions = useBroadcastRoomActions({ room, live, canMint, broadcastId, resumeTokenRef, closeSheet: closeSettings });
   const roomChip =
     pendingRoom || status === 'idle' || status === 'error' ? (
-      <RoomChip choice={room.roomChoice} pendingRoom={pendingRoom} onChoose={room.setRoomChoice} onOpen={openSettings} />
+      <RoomChip choice={room.roomChoice} pendingRoom={pendingRoom} locked={roomLocked} onChoose={room.setRoomChoice} onOpen={openSettings} />
     ) : null;
   const start = () => (roomActions.roomReady() ? beginStart() : openSettings());
   const running =
@@ -142,7 +146,7 @@ export function BroadcasterScreen({
       onClose={closeSettings}
       // In a room, the room's own panel has what there is to do about it.
       room={
-        roomTarget ? null : <RoomSettings room={room} actions={roomActions} live={live} />
+        roomTarget ? null : <RoomSettings room={room} actions={roomActions} live={live} locked={roomLocked} />
       }
       supportMatrix={supportMatrix}
       codecMatrices={codecMatrices}

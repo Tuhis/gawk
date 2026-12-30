@@ -98,8 +98,8 @@ export function useBroadcastRoomState(linkNickname: string | null) {
   // pending room, so Start rejoins it — the desktop's stop-then-resume shape
   // (docs/64 D9) — as its creator when the room handed us the token. A
   // failure keeps it too: the relay still has the broadcast in that room, and
-  // refuses to mint another for it. `stopped` is the one end that takes the
-  // broadcast out of the room on the relay: the Stop button's.
+  // refuses to mint another for it. `stopped`: the relay was told that the
+  // broadcast is over, which takes it out of the room there.
   const heldRoomRef = useRef<string | null>(null);
   const leaveRoomWithBroadcast = useCallback((stopped: boolean) => {
     const target = roomTargetRef.current;
@@ -109,8 +109,12 @@ export function useBroadcastRoomState(linkNickname: string | null) {
     setRoomTarget(null);
     const snap = useRoomStore.getState().snapshot;
     const code = target.kind === 'join' ? target.code : (snap?.code ?? '');
-    if (!stopped) heldRoomRef.current = code;
-    if (code === '') return; // a mint that never got its code: nothing to rejoin
+    if (code === '') {
+      // A mint that never got its code: nothing to rejoin, but the relay may
+      // have made the room, with the broadcast in it.
+      if (!stopped && useRoomStore.getState().status !== 'error') heldRoomRef.current = '';
+      return;
+    }
     const sameRoom = snap !== null && snap.code.toLowerCase() === code.toLowerCase();
     const grant: RoomGrant | null =
       sameRoom && snap.creatorToken.length > 0
@@ -119,6 +123,21 @@ export function useBroadcastRoomState(linkNickname: string | null) {
     setJoinTarget({ code, grant, nickname: undefined, ours: inOwnRoomRef.current || target.kind === 'mint' });
     setRoomDraft(code);
     setRoomChoice('join');
+  }, []);
+  // The room the relay has the broadcast in, as its own roster last said:
+  // being in the room's view is not it (a Detach, a removal, a leave the
+  // relay never heard). It belongs to one broadcast ID.
+  const followHeldRoom = useCallback((broadcastId: string) => {
+    const unsubscribe = useRoomStore.subscribe((s) => {
+      if (!roomTargetRef.current || !s.snapshot) return;
+      const listed = s.status !== 'ended' && s.snapshot.attachments.some((a) => a.broadcastId === broadcastId);
+      if (listed) heldRoomRef.current = s.snapshot.code;
+      else if (s.status === 'joined' || s.status === 'ended') heldRoomRef.current = null;
+    });
+    return () => {
+      unsubscribe();
+      heldRoomRef.current = null;
+    };
   }, []);
   // Whether the next start may take its old ID back. The relay may still hold
   // that ID in the last room (heldRoomRef; '' is a mint whose code never
@@ -132,15 +151,13 @@ export function useBroadcastRoomState(linkNickname: string | null) {
   useLayoutEffect(() => {
     idFitsRoomRef.current = idFitsRoom;
   });
+  // Such a start is bound to that room: the choice waits until it is live.
+  const [boundToRoom, setBoundToRoom] = useState(false);
   const mayReclaim = useCallback(() => {
-    if (idFitsRoomRef.current()) return true;
-    heldRoomRef.current = null;
-    return false;
+    const fits = idFitsRoomRef.current();
+    setBoundToRoom(fits && heldRoomRef.current !== null);
+    return fits;
   }, []);
-  // In a room again: what an earlier end left behind is settled.
-  useEffect(() => {
-    if (roomTarget) heldRoomRef.current = null;
-  }, [roomTarget]);
   // A link's name prefills the field only when no name is remembered (a
   // remembered one wins); while it is still the name in the field, the room
   // view asks before using it.
@@ -195,6 +212,8 @@ export function useBroadcastRoomState(linkNickname: string | null) {
     setRoomGrant,
     leaveRoomWithBroadcast,
     mayReclaim,
+    followHeldRoom,
+    boundToRoom,
     linkNick,
     roomLabel,
     typeName,

@@ -24,10 +24,13 @@ export function RoomSettings({
   room,
   actions,
   live,
+  locked = false,
 }: {
   room: BroadcastRoomState;
   actions: BroadcastRoomActions;
   live: boolean;
+  // The start under way can only go to the chosen room.
+  locked?: boolean;
 }) {
   const titleId = useId();
   const codeRef = useRef<HTMLInputElement | null>(null);
@@ -91,7 +94,7 @@ export function RoomSettings({
     ),
     join: (
       <>
-        <CodeField room={room} actions={actions} inputRef={codeRef} />
+        <CodeField room={room} actions={actions} inputRef={codeRef} disabled={locked} />
         {name}
       </>
     ),
@@ -107,7 +110,14 @@ export function RoomSettings({
         return (
           <div key={c.id} className={styles.option} data-on={on}>
             <label className={styles.optionHead}>
-              <input type="radio" name={titleId} aria-label={c.title} checked={on} onChange={() => setRoomChoice(c.id)} />
+              <input
+                type="radio"
+                name={titleId}
+                aria-label={c.title}
+                checked={on}
+                disabled={locked}
+                onChange={() => setRoomChoice(c.id)}
+              />
               <span>
                 <span className={styles.optionTitle}>{c.title}</span>
                 <span className={styles.optionLine}>{c.line}</span>
@@ -126,10 +136,12 @@ function CodeField({
   room,
   actions,
   inputRef,
+  disabled = false,
 }: {
   room: BroadcastRoomState;
   actions: BroadcastRoomActions;
   inputRef: React.RefObject<HTMLInputElement | null>;
+  disabled?: boolean;
 }) {
   const { roomDraftParsed, roomDraftIsLink, roomDraftGrant } = actions;
   return (
@@ -138,6 +150,7 @@ function CodeField({
         ref={inputRef}
         className={styles.modalInput}
         value={room.roomDraft}
+        disabled={disabled}
         onChange={(e) => actions.typeRoomDraft(e.target.value)}
         placeholder="Room code or link"
         aria-label="Room code or link"

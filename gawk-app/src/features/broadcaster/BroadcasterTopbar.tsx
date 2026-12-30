@@ -42,11 +42,14 @@ function renderAutoBadge(stats: BroadcastStats | null) {
 export function RoomChip({
   choice,
   pendingRoom,
+  locked = false,
   onChoose,
   onOpen,
 }: {
   choice: RoomChoice;
   pendingRoom: PendingRoom | null;
+  // The start under way can only go to this room: no X.
+  locked?: boolean;
   onChoose: (choice: RoomChoice) => void;
   onOpen: () => void;
 }) {
@@ -70,13 +73,15 @@ export function RoomChip({
           <span>{joins ? 'Joins a room: add its code' : 'Creates a new room'}</span>
         )}
       </button>
-      <IconButton
-        label={joins ? 'Don’t join the room' : 'Don’t create the room'}
-        className={styles.hintDismiss}
-        onClick={() => onChoose('none')}
-      >
-        <CloseIcon />
-      </IconButton>
+      {!locked && (
+        <IconButton
+          label={joins ? 'Don’t join the room' : 'Don’t create the room'}
+          className={styles.hintDismiss}
+          onClick={() => onChoose('none')}
+        >
+          <CloseIcon />
+        </IconButton>
+      )}
     </span>
   );
 }
