@@ -65,6 +65,9 @@ export class WorkerViewerController {
   // Opus-in-MP4 verdict needs the stream's audio config, which arrives (at 1 Hz)
   // well after the video arm. A second `arm` is idempotent in the worker.
   private armAudioRequested = false;
+  // Disarms the worker has not acknowledged: segments arriving meanwhile are
+  // the old muxer's, and must not reach the next arm's presenter.
+  private pendingDisarms = 0;
   private armAudioSent = false;
   private armAudioCodec: AudioMuxCodec | null = null;
   // R100: reports waiting for the worker's answer, by request id.
@@ -125,6 +128,11 @@ export class WorkerViewerController {
       return;
     }
     if (this.disposed) return;
+    if (msg.type === 'muxDisarmed') {
+      this.pendingDisarms--;
+      return;
+    }
+    if (msg.type === 'muxSegment' && this.pendingDisarms > 0) return;
     if (msg.type === 'reportResult') {
       const done = this.reports.get(msg.id);
       this.reports.delete(msg.id);
@@ -238,7 +246,7 @@ export class WorkerViewerController {
   }
 
   // Start the worker muxer (gated devices, at `watching`). Sent at most
-  // once — the muxer and its output timeline are session-long and survive
+  // once until a disarm — the muxer and its output timeline survive
   // reconnects. Buffered until the canvas/init exist. Guarded on the mux
   // opt-in so a non-gated worker never receives an arm (it would ignore it,
   // but the message itself is the contract).
@@ -246,6 +254,17 @@ export class WorkerViewerController {
     if (this.disposed || this.armRequested || !this.presentationMux) return;
     this.armRequested = true;
     this.flushArm();
+  }
+
+  // Stop muxing: a room's tile that is no longer the one fullscreen would
+  // present. The worker keeps the audio verdict for the next arm.
+  disarmPresentation(): void {
+    if (this.disposed || !this.armRequested) return;
+    this.armRequested = false;
+    if (!this.armSent) return;
+    this.armSent = false;
+    this.pendingDisarms++;
+    this.post({ type: 'disarm' });
   }
 
   // Start muxing the encoded audio lane too (the screen calls this

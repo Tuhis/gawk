@@ -7,12 +7,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getDvrBufferMs, getMaxDecoderQueueSize } from '../config';
 
+const hosts: { post(ev: unknown): void }[] = [];
 const seenAtConstruction: { dvrBufferMs: number; maxDecoderQueueSize: number }[] = [];
 
 vi.mock('./render-sink', () => ({ createRenderSink: () => ({}) }));
 vi.mock('./viewer-worker-core', () => ({
   ViewerWorkerCore: class {
-    constructor() {
+    constructor(host: { post(ev: unknown): void }) {
+      hosts.push(host);
       seenAtConstruction.push({
         dvrBufferMs: getDvrBufferMs(),
         maxDecoderQueueSize: getMaxDecoderQueueSize(),
@@ -73,5 +75,26 @@ describe('viewer.worker init', () => {
     scope.onmessage?.({ data: { type: 'init', canvas: {} } });
     expect(config.getDvrBufferMs()).toBe(config.DEFAULT_DVR_BUFFER_MS);
     expect(config.getMaxDecoderQueueSize()).toBe(10);
+  });
+});
+
+// A room moves fullscreen's stream between tiles: the one left behind stops
+// muxing, and a later arm starts over with a muxer that has sent no init.
+describe('viewer.worker disarm', () => {
+  it('drops the muxer, acknowledges, and arms again', async () => {
+    const scope = await bootShell();
+    const send = (data: unknown) => scope.onmessage?.({ data });
+    send({ type: 'init', canvas: {}, presentationMux: true });
+    const armed = () => {
+      hosts.at(-1)!.post({ type: 'stats', stats: {} });
+      return (scope.posted.at(-1) as { stats: { presentationMux: { armed: boolean } } }).stats.presentationMux.armed;
+    };
+    send({ type: 'arm' });
+    expect(armed()).toBe(true);
+    send({ type: 'disarm' });
+    expect(scope.posted.at(-1)).toEqual({ type: 'muxDisarmed' });
+    expect(armed()).toBe(false);
+    send({ type: 'arm' });
+    expect(armed()).toBe(true);
   });
 });

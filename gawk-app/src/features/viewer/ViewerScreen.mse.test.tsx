@@ -18,6 +18,7 @@ const conn = vi.hoisted(() => ({
     audioPresent: false,
     muted: false,
     arm: vi.fn(),
+    disarm: vi.fn(),
     setSegmentSink: vi.fn(),
     setSuppressed: vi.fn(),
   },
@@ -36,6 +37,7 @@ vi.mock('./useViewerConnection', () => ({
       probe: conn.state.probe,
       audioProbe: conn.state.audioProbe,
       arm: conn.state.arm,
+      disarm: conn.state.disarm,
       setSegmentSink: conn.state.setSegmentSink,
     },
     audio: {

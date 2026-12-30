@@ -5,7 +5,9 @@ import styles from './room.module.css';
 import { Button } from '../../ui/Button';
 import { IconButton } from '../../ui/IconButton';
 import { OpenIcon, SpeakerIcon, SpeakerMutedIcon } from '../../ui/Icons';
+import { useNativePresentation } from '../viewer/useNativePresentation';
 import { useViewerConnection } from '../viewer/useViewerConnection';
+import { elementFullscreenAvailable } from '../../lib/useFullscreen';
 import { isFullErrorKind } from '../viewer/fullRefusal';
 import { StatsOverlay } from '../viewer/StatsOverlay';
 import { DiagnosticsBuffer } from '../../lib/diagnostics';
@@ -37,6 +39,14 @@ export interface TileEdges {
 
 // Reports the stream's decoded size (docs/87 D7); the room keeps the shape.
 export type AspectReport = (broadcastId: string, width: number, height: number) => void;
+
+// iPhone native fullscreen: the tile's hidden video, and the hand-over of the
+// sound to and from the native player.
+export interface NativeSurface {
+  video: HTMLVideoElement;
+  onEnter: () => void;
+  onExit: () => void;
+}
 
 interface FrameProps {
   attachment: RoomAttachment;
@@ -247,6 +257,13 @@ interface Props {
   // R91 (docs/95 D8), a room with cameras only: a click on this screen,
   // shown among several, makes it the big one.
   focusOnClick?: boolean;
+  // This is the stream iPhone native fullscreen would present; the tile then
+  // keeps its hidden video ready and reports it (null when it goes away).
+  nativeWanted?: boolean;
+  onNativeSurface?: (broadcastId: string, surface: NativeSurface | null) => void;
+  // The room's master level: the native player plays outside the mixer.
+  masterVolume?: number;
+  masterMuted?: boolean;
 }
 
 // What the current attempt's session is doing, as far as retrying goes.
@@ -308,9 +325,7 @@ interface SessionProps extends Props {
 
 // One attempt's /subscribe session (useViewerConnection; the parent keys
 // the tile on the broadcast ID so a mode switch never remounts it), its own
-// volume pill in grid mode and the number-key badge. presentationMux stays
-// off — the room offers no native (iPhone) fullscreen per tile; the "open
-// full-screen" link is a plain #/view/ link for that.
+// volume pill in grid mode and the number-key badge.
 function RoomTileSession({
   attachment,
   index,
@@ -336,17 +351,24 @@ function RoomTileSession({
   face,
   speaking,
   focusOnClick,
+  nativeWanted = false,
+  onNativeSurface,
+  masterVolume = 1,
+  masterMuted = false,
 }: SessionProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { broadcastId } = attachment;
   // Read once per mount: the tile's level is its own persisted preference.
   const [initialVolume] = useState(() => loadTileVolume(broadcastId));
-  const { status, stats, audio, popFull, endReason, errorFatal, errorKind, codec, telemetrySessionId } = useViewerConnection(
+  // An iPhone: its fullscreen needs the mux fork, asked for when the worker
+  // starts. It stays idle until this tile is the wanted one.
+  const [gated] = useState(() => !elementFullscreenAvailable());
+  const { status, stats, audio, presentation, popFull, endReason, errorFatal, errorKind, codec, telemetrySessionId } = useViewerConnection(
     broadcastId,
     canvasRef,
     config.playout,
     config.interpolation,
-    false,
+    gated,
     config.delivery,
     config.parity === 'auto' ? undefined : config.parity,
     config.striping,
@@ -381,10 +403,27 @@ function RoomTileSession({
     void navigator.clipboard?.writeText(json).then(flashStatsCopied);
   }, [diag, broadcastId, codec, telemetrySessionId, flashStatsCopied]);
 
-  const { setSuppressed } = audio;
+  const {
+    video: nativeVideo,
+    element: nativeElement,
+    onNativeEnter,
+    onNativeExit,
+  } = useNativePresentation({
+    gated,
+    wanted: nativeWanted,
+    status,
+    presentation,
+    audio,
+    deliveryMode: config.delivery,
+    suppressed,
+    outputVolume: masterVolume,
+    outputMuted: masterMuted,
+  });
   useEffect(() => {
-    setSuppressed(suppressed);
-  }, [suppressed, setSuppressed]);
+    if (!nativeVideo || !onNativeSurface) return;
+    onNativeSurface(broadcastId, { video: nativeVideo, onEnter: onNativeEnter, onExit: onNativeExit });
+    return () => onNativeSurface(broadcastId, null);
+  }, [nativeVideo, onNativeSurface, broadcastId, onNativeEnter, onNativeExit]);
 
   const setVolume = useCallback(
     (v: number) => {
@@ -501,7 +540,12 @@ function RoomTileSession({
         frames={stats?.framesCompleted ?? 0}
         onFocus={onFocus}
         audioControls={audioControls}
-        surface={<canvas ref={canvasRef} className={styles.tileCanvas} />}
+        surface={
+          <>
+            <canvas ref={canvasRef} className={styles.tileCanvas} />
+            {nativeElement}
+          </>
+        }
         state={state}
         onContextMenu={onContextMenu}
         face={face}

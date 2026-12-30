@@ -324,6 +324,21 @@ describe('useFullscreen tier 2 (gated, native video fullscreen)', () => {
     expect(video.pause).toHaveBeenCalled();
   });
 
+  // A room's stream can leave while it is the fullscreen one; its element is
+  // gone before any webkitendfullscreen reaches the hook.
+  it('ends fullscreen when the video goes away', () => {
+    const video = fakeVideo();
+    const { result, rerender } = renderHook(
+      ({ v }: { v: HTMLVideoElement | null }) => useFullscreen({ current: null }, v),
+      { initialProps: { v: video as HTMLVideoElement | null } },
+    );
+    act(() => result.current.toggle());
+    expect(result.current.tier).toBe('video');
+    rerender({ v: null });
+    expect(result.current.isFullscreen).toBe(false);
+    expect(video.webkitExitFullscreen).toHaveBeenCalled();
+  });
+
   it('falls through to pseudo when the video is not ready (readyState < metadata)', () => {
     const video = fakeVideo({ readyState: 0 });
     const { result } = renderHook(() => useFullscreen({ current: document.createElement('div') }, video));

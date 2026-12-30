@@ -201,6 +201,18 @@ export function useFullscreen(
       presentationVideo.removeEventListener('webkitbeginfullscreen', onBegin);
       presentationVideo.removeEventListener('webkitendfullscreen', onEnd);
       watchdog.detach();
+      // The element went away while it was the fullscreen one (a room's
+      // stream left, a codec change): its webkitendfullscreen can't reach us,
+      // so end it here or the button would read "Exit fullscreen" for good.
+      if (stateRef.current.fullscreen && stateRef.current.tier === 'video') {
+        try {
+          (presentationVideo as WebKitVideoElement).webkitExitFullscreen?.();
+          presentationVideo.pause();
+        } catch {
+          // best-effort: the element is leaving the page anyway
+        }
+        setState({ fullscreen: false, tier: null });
+      }
     };
   }, [tier1Available, presentationVideo, watchdog]);
 

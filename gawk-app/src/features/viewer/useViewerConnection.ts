@@ -73,6 +73,8 @@ export interface PresentationState {
   // native player video-only and the inline AudioWorklet audible.
   audioProbe: MseAudioProbe | null;
   arm: () => void;
+  // Stops the muxing; a later arm starts over with a fresh init segment.
+  disarm: () => void;
   setSegmentSink: (cb: ((seg: MuxSegmentEvent) => void) | null) => void;
 }
 
@@ -960,6 +962,10 @@ export function useViewerConnection(
     controllerRef.current?.armPresentation();
   }, []);
 
+  const disarmPresentation = useCallback(() => {
+    controllerRef.current?.disarmPresentation();
+  }, []);
+
   const sendReport = useCallback(
     (report: Uint8Array): Promise<Uint8Array | null> => {
       if (useWorker) return controllerRef.current?.sendReport(report) ?? Promise.resolve(null);
@@ -987,6 +993,7 @@ export function useViewerConnection(
       probe: mseProbe,
       audioProbe: mseAudioProbe,
       arm: armPresentation,
+      disarm: disarmPresentation,
       setSegmentSink,
     },
     audio: {

@@ -36,7 +36,7 @@ import {
 import { STATS_HOTKEY } from '../../lib/hotkeys';
 import { DiagnosticsBuffer } from '../../lib/diagnostics';
 import type { FeatureGate, PresentationSurfaceStats } from '../../lib/featureGates';
-import { MsePresenter } from './msePresentation';
+import { useNativePresentation } from './useNativePresentation';
 import { useAutoHide } from '../../lib/useAutoHide';
 import { useSlowConnectHint } from '../../lib/slowConnectHint';
 import { useFlash } from '../../lib/useFlash';
@@ -389,96 +389,16 @@ function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
   // ContextMenu's `anchorRef`).
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  const { probe: mseProbe, audioProbe: mseAudioProbe, arm: armMux, setSegmentSink } = presentation;
-  // True once the muxed audio track is what the native player will output — which is when the inline sink must go quiet and
-  // the hidden element must be audible.
-  const nativeAudio = mseAudioProbe?.supported === true;
-  const audioMimeRef = useRef<string | null>(null);
-  audioMimeRef.current = mseAudioProbe?.mime ?? null;
-  const deliveryModeRef = useRef(deliveryMode);
-  deliveryModeRef.current = deliveryMode;
-
-  // The main-thread presenter — MMS + SourceBuffer behind the hidden <video>. One per screen, created lazily on the gated
-  // path only; survives re-renders in a ref (its cached init segment is what
-  // lets a remounted video element re-prime without a worker round-trip).
-  const presenterRef = useRef<MsePresenter | null>(null);
-  const [armed, setArmed] = useState(false);
-
-  // Pre-arm at `watching`, not lazily on the fullscreen tap —
-  // webkitEnterFullscreen must run synchronously inside the gesture on a
-  // video that already has media, and the MMS arm chain (mux → transfer →
-  // append → metadata) is async.
-  useEffect(() => {
-    if (!gated || status !== 'watching' || mseProbe?.supported !== true) return;
-    if (!presenterRef.current) {
-      presenterRef.current = new MsePresenter();
-      // The audio verdict can land first; the effect below only reaches a
-      // presenter that already exists.
-      presenterRef.current.setExpectedAudioMime(audioMimeRef.current);
-      presenterRef.current.setDeliveryMode(deliveryModeRef.current);
-    }
-    const presenter = presenterRef.current;
-    setSegmentSink((seg) => {
-      presenter.pushSegment(
-        seg.kind === 'init'
-          ? { kind: 'init', track: seg.track, mime: seg.mime, data: new Uint8Array(seg.data) }
-          : {
-              kind: 'media',
-              track: seg.track,
-              keyframe: seg.keyframe,
-              timeS: seg.timeS,
-              data: new Uint8Array(seg.data),
-            },
-      );
-    });
-    armMux();
-    setArmed(true);
-    // Deliberately no cleanup that unregisters the sink. The worker muxer emits its init segment exactly once per session and
-    // survives reconnects, while this effect re-runs whenever `status` leaves
-    // 'watching' — so clearing the sink here opens a window in which that one
-    // init can be posted with nobody to receive it, after which the presenter
-    // drops every media segment for want of it, for the rest of the session,
-    // with no error anywhere. The sink is cleared with the presenter instead,
-    // on unmount.
-  }, [gated, status, mseProbe, armMux, setSegmentSink]);
-
-  // Hand the presenter the audio mime the moment the tier is known — both
-  // SourceBuffers must be created before the first init segment is appended,
-  // so this cannot wait for the first audio segment.
-  useEffect(() => {
-    presenterRef.current?.setExpectedAudioMime(mseAudioProbe?.mime ?? null);
-  }, [mseAudioProbe]);
-
-  // The live-edge cushion follows the delivery mode (liveEdge.ts): created
-  // presenters take it above, existing ones on change.
-  useEffect(() => {
-    presenterRef.current?.setDeliveryMode(deliveryMode);
-  }, [deliveryMode]);
-
-  // Presenter teardown on real unmount. (On StrictMode's synchronous initial
-  // cleanup→remount nothing exists yet — arming starts at `watching` — so a
-  // plain cleanup is safe here.)
-  useEffect(() => {
-    return () => {
-      setSegmentSink(null);
-      presenterRef.current?.dispose();
-      presenterRef.current = null;
-    };
-  }, [setSegmentSink]);
-
-  // The hidden presentation <video>, rendered only on gated devices once
-  // armed. State (not a ref) so the effects and useFullscreen re-run when it
-  // mounts. Attached to the presenter's MediaSource; kept loaded-but-paused
-  // near live until the in-gesture play, so there is no continuous dual
-  // decode while inline.
-  const [presentationVideo, setPresentationVideo] = useState<HTMLVideoElement | null>(null);
-  useEffect(() => {
-    const video = presentationVideo;
-    const presenter = presenterRef.current;
-    if (!video || !presenter) return;
-    presenter.attach(video);
-    return () => presenter.detach();
-  }, [presentationVideo, armed]);
+  const { probe: mseProbe, audioProbe: mseAudioProbe } = presentation;
+  // The hidden native-fullscreen surface (gated devices only).
+  const {
+    video: presentationVideo,
+    element: presentationElement,
+    armed,
+    presenterRef,
+    onNativeEnter,
+    onNativeExit,
+  } = useNativePresentation({ gated, status, presentation, audio, deliveryMode });
 
   // Count frames the element actually presents (rVFC): it is what separates
   // "segments appended" from "the element presents them".
@@ -507,20 +427,6 @@ function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
     };
   }, [presentationVideo]);
 
-  // The audio handoff. Only one output may be
-  // audible at a time — the inline AudioWorklet sink (paced to the inline canvas)
-  // and the native player (paced by its own MSE playhead) are independently
-  // clocked, so both at once is an echo, not stereo. Video-only muxing (probe
-  // refused, or a broadcast without audio) leaves the inline sink alone: the
-  // native player is then silent by construction, and suppressing it would make
-  // fullscreen mute.
-  const suppressAudio = audio.setSuppressed;
-  const onNativeEnter = useCallback(() => {
-    if (nativeAudio) suppressAudio(true);
-  }, [nativeAudio, suppressAudio]);
-  const onNativeExit = useCallback(() => {
-    suppressAudio(false);
-  }, [suppressAudio]);
   const {
     isFullscreen,
     tier,
@@ -539,17 +445,6 @@ function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
     },
     deliveryMode,
   );
-
-  // The native player has no access to the viewer's volume slider, so mirror it
-  // onto the element. (Mute rides the declarative `muted` prop below.)
-  useEffect(() => {
-    if (!presentationVideo) return;
-    try {
-      presentationVideo.volume = audio.volume;
-    } catch {
-      // volume is best-effort — iOS honors the hardware switch regardless
-    }
-  }, [presentationVideo, audio.volume]);
 
   // The Feature Gates readout — derived state, rendered on every viewer.
   // NativeVideoFullscreen is active ⇔ probe passed AND the MMS surface is
@@ -883,27 +778,7 @@ function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
         }}
       />
 
-      {/* The hidden native-fullscreen surface — exists only on gated devices
-          once armed AND while the probe still passes: a mid-view codec
-          change to a VP broadcast flips the probe false, and keeping the
-          ready video mounted would let the next tap native-present stale
-          frozen content instead of falling to pseudo. Hidden by
-          size/position, never display:none (that breaks
-          webkitEnterFullscreen). Loaded but NOT autoplaying: the video sits
-          paused near live until the in-gesture play. */}
-      {gated && armed && mseProbe?.supported === true && (
-        <video
-          ref={setPresentationVideo}
-          className={styles.presentationVideo}
-          playsInline
-          // Muted unless the muxed audio track is what the native
-          // player will output — declarative so React owns it, and correct before
-          // the tap because both inputs are known in advance (an unmuted element
-          // is silent anyway while it sits paused inline).
-          muted={!nativeAudio || audio.muted}
-          aria-hidden="true"
-        />
-      )}
+      {presentationElement}
 
       {showServerPicker && <ServerPickerPanel onClose={() => setShowServerPicker(false)} />}
 

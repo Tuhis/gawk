@@ -1188,6 +1188,74 @@ against the homelab deployment:
 9. Record findings + verdicts here; sync README/ROADMAP/CLAUDE; replace the
    R16 BUGS.md entry.
 
+## Rooms (2026-12-30)
+
+A room uses the same path for the one picture on its stage: the focused
+stream in Focus, or a stream that is alone there. That is the rule a phone's
+fullscreen orientation already follows. The hook is
+`features/viewer/useNativePresentation.tsx`, shared with the viewer.
+
+- **Only that stream is armed.** When the target moves, the tile left behind
+  sends `disarm`, which drops its worker's muxer and transcoder and frees its
+  MediaSource; the next `arm` starts a fresh muxer with a fresh init segment.
+  Segments still in flight are dropped until the worker's `muxDisarmed`.
+- **Several streams side by side keep pseudo-fullscreen** (Grid and Fit with
+  two or more, and a call's people page): the native player shows one video.
+- **Only the stream's sound moves to the native player.** Voice and any other
+  stream stay on the room's AudioContext. The room's master mute and level are
+  mirrored onto the element, which plays outside the mixer.
+- **While the player is up its stream stays the target**, so a second stream
+  joining does not close it. If the stream leaves the room, fullscreen ends.
+- Faces, names and room controls are not visible in the native player.
+
+| Goal | Verified by |
+|---|---|
+| Lone and focused streams go native; side by side they do not | `RoomScreen.native.test.tsx` |
+| One armed stream at a time; no stale segments after a re-arm | same, `workerViewerController.test.ts`, `viewer.worker.test.ts` |
+| Fullscreen ends when its element goes away | `useFullscreen.test.ts`, `RoomScreen.native.test.tsx` |
+| Picture, stream sound and call voice play on an iPhone, before and after changing focus | **on-device pass pending** |
+
+### Several streams at once (investigated 2026-12-30, not built)
+
+Question: can streams shown side by side go native too, merged into one video
+in the browser?
+
+| Way | Verdict |
+|---|---|
+| Fullscreen the whole page | Not on iPhone: MDN's data still lists `Element.requestFullscreen` as iPad only, and the Safari 27 to 27.3 notes don't add it |
+| Join the H.264 streams without decoding | No: they differ in size, profile and timing, and one H.264 picture has a single set of parameters |
+| **Draw the tiles into one 2D canvas and encode that** | **Feasible; needs an iPhone measurement.** The result feeds the existing muxer and presenter |
+| Home-screen app (`display: standalone`) | Already works: no browser bars, every tile, face and control, no extra encode. Not the native player |
+
+Why the canvas way is not the one docs/21 found black: that was a **WebGL**
+canvas. A `VideoFrame` from a **2D** canvas is not black on iPhone (measured
+with `#/debug/camera`), and `capture.ts` already encodes an iPhone's upright
+camera from one. "Rejected" below turns down re-encoding for smoother motion of
+one stream; showing several is a different trade.
+
+`#/debug/merge` runs the pipeline with streams it makes itself: N H.264
+decodes, one 2D canvas, one H.264 encode at 30 fps, the production muxer and
+presenter, `useFullscreen`. In headless Chromium on the dev host (software
+decode, drawing and encode, so the speeds say nothing about a phone):
+
+| Streams, output | Every stream in the `<video>` | Merged fps | Draw p50 | Encode p50 | Added delay p50 |
+|---|---|---|---|---|---|
+| 2, 1080p | yes | 29.7 | 21 ms | 50 ms | 595 ms |
+| 4, 1080p | yes | 21.0 | 43 ms | 91 ms | 740 ms |
+| 4, 720p | yes | 22.6 | 40 ms | 84 ms | 693 ms |
+
+About 500 ms of the delay is the live-edge cushion a single stream has too.
+
+**Decide on an iPhone, in fullscreen, with 2 and 4 streams**: build it if every
+stream shows and moves, `mergedFps` is at least 27, `skippedEncoderBusy` stays
+near 0, `worstTickGapMs` is under 200, and the added delay is under 800 ms.
+Safari 27.2 fixed a stalled H.264 encoder and 27.3 one that buffered too many
+frames, so an older iOS may fail this and need the pseudo-fullscreen fallback.
+
+If it passes, still to design: sending each tile's decoded frames from its
+worker to one merging worker; drawing the names and faces in; and delaying the
+streams' sound in the room's mixer to match the picture (voice stays live).
+
 ## Non-goals
 
 - **Custom controls/overlay inside native fullscreen** — impossible under
