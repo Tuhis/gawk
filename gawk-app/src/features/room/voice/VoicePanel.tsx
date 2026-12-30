@@ -16,7 +16,7 @@
 // All render only in a room that advertises the voice capability — the room
 // view decides that, so none is ever mounted otherwise.
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { YouChip } from '../../../ui/Chips';
 import styles from './voice.module.css';
 import roomStyles from '../room.module.css';
@@ -40,6 +40,7 @@ import type { VoiceActions } from './useRoomVoice';
 import { useBlockMatcher } from '../../report/useBlockMatcher';
 import { BLOCKED_PERSON } from '../../report/reportCopy';
 import { voiceCaptureSupported } from './voiceCapture';
+import { useDismiss } from '../../../lib/useDismiss';
 import { useTouch } from '../../../lib/touch';
 import { REMOVED_MESSAGE } from './voiceController';
 import { AudioSettings, HearSelf, NoiseControl, ThresholdControl } from './VoiceAudio';
@@ -803,24 +804,14 @@ function DockBody({
   const canTalk = !s.listenOnly;
 
   // A press anywhere outside closes it; Escape closes back onto the caret.
-  useEffect(() => {
-    if (!popover) return;
-    const onDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setPopover(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault(); // handled: the panel under it stays (useEscape)
+  useDismiss(
+    rootRef,
+    popover,
+    useCallback((via) => {
       setPopover(false);
-      caretRef.current?.focus();
-    };
-    document.addEventListener('pointerdown', onDown, true);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [popover]);
+      if (via === 'escape') caretRef.current?.focus();
+    }, []),
+  );
 
   return (
     <div

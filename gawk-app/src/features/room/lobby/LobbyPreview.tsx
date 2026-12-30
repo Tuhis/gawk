@@ -10,12 +10,13 @@
 // The page calls `handOff` at Join, which lets go of both devices and says
 // what was on (D3).
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './lobby.module.css';
 import voiceStyles from '../voice/voice.module.css';
 import stageStyles from '../stage/stage.module.css';
 import { IconButton } from '../../../ui/IconButton';
 import { CameraIcon, CameraOffIcon, MicIcon, MicOffIcon } from '../../../ui/Icons';
+import { useDismiss } from '../../../lib/useDismiss';
 import { initialOf } from '../stage/stagePeople';
 import { loadMirror } from '../camera/cameraPrefs';
 import {
@@ -161,21 +162,11 @@ export function LobbyPreview({ name, handle }: { name: string; handle: LobbyDevi
   }, [camStream]);
 
   // A click outside the popover, or Escape, closes it.
-  useEffect(() => {
-    if (open === null) return;
-    const onDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(null);
-    };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+  useDismiss(
+    rootRef,
+    open !== null,
+    useCallback(() => setOpen(null), []),
+  );
 
   const any = offer.mic || offer.camera;
   const lines = (['mic', 'camera'] as const).map((k) => (offer[k] ? failureLine(k, state[k].error) : null)).filter(Boolean);

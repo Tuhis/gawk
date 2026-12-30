@@ -15,7 +15,7 @@
 // state and never fades. Whatever is open from the bar or drawn above it
 // keeps the chrome up (onBusyChange).
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import styles from './stage.module.css';
 import voiceStyles from '../voice/voice.module.css';
 import { ContextMenu, type MenuItem } from '../../../ui/ContextMenu';
@@ -50,6 +50,7 @@ import {
 } from '../roomCopy';
 import type { VoiceActions } from '../voice/useRoomVoice';
 import { JOIN_VOICE_LABEL, UNMUTE_LABEL, failureText } from '../voice/voiceCopy';
+import { useDismiss } from '../../../lib/useDismiss';
 import { useTouch } from '../../../lib/touch';
 import { DeafenToggle, HoldToTalk, MicPopover, MicToggle } from '../voice/VoicePanel';
 import { holdToTalkLabel } from '../voice/voicePrefs';
@@ -251,24 +252,17 @@ export function CallBar({
 
   // A press anywhere outside closes it; Escape closes back onto its caret.
   // The share menu is a ContextMenu, which does both itself.
-  useEffect(() => {
-    if (shown === null || shown === 'share') return;
-    const onDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setPopover(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault(); // handled: a panel under it stays (useEscape)
-      (shown === 'mic' ? micCaretRef : shown === 'obs' ? obsButtonRef : cameraCaretRef).current?.focus();
-      setPopover(null);
-    };
-    document.addEventListener('pointerdown', onDown, true);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [shown, setPopover]);
+  useDismiss(
+    rootRef,
+    shown !== null && shown !== 'share',
+    useCallback(
+      (via) => {
+        if (via === 'escape') (shown === 'mic' ? micCaretRef : shown === 'obs' ? obsButtonRef : cameraCaretRef).current?.focus();
+        setPopover(null);
+      },
+      [shown, setPopover],
+    ),
+  );
 
   const on = cameraIsOn(camera);
   const failure = cameraFailureText(camera);
