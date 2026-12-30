@@ -7,7 +7,7 @@
 // change of either is a deliberate re-dial, keyed on content below.
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { RoomSession, type RoomSessionGrant, type RoomTarget } from '../../transport/room-session';
+import { RoomSession, type RoomSessionGrant, type RoomTarget, type SecretAnswer } from '../../transport/room-session';
 import {
   CLOSE_CODE_SERVER_DRAINING,
   ROOM_COMMAND_CAMERA_ATTACH,
@@ -64,6 +64,9 @@ export interface RoomCommands {
   detach: (broadcastId: string) => void;
   setNickname: (nickname: string) => void;
   endRoom: () => void;
+  // Presents the room's attach secret in the session there is, so nothing is
+  // re-dialed (docs/44 §4.8).
+  presentSecret: (secret: string) => Promise<SecretAnswer>;
   // R79: asks for a voice ticket; false when no session can carry it now.
   voiceJoin: () => boolean;
   // R89 (docs/93 §5.1): the camera commands. Each is false when no joined
@@ -213,10 +216,15 @@ export function useRoomSession({
   const mintedRef = useRef<{ key: string; code: string; grant: RoomSessionGrant | null } | null>(null);
 
   // The grant is the same kind of thing: content identity, and a CHANGE is a
-  // deliberate re-dial (a server change already is one). It has to be — the
-  // grant rides RoomHello, so a secret supplied inside the room cannot travel
-  // as a command (see RoomView's gated-out state).
+  // deliberate re-dial (a server change already is one).
   const grantKey = grant === null ? '' : JSON.stringify(grant);
+
+  // A secret the relay took inside the room (presentSecret) is the grant of
+  // any later dial, until a grant or a retry asked for outside replaces it.
+  const dialKey = JSON.stringify([targetKey, grantKey, dialNonce]);
+  const dialKeyRef = useRef(dialKey);
+  dialKeyRef.current = dialKey;
+  const presentedRef = useRef<{ key: string; grant: RoomSessionGrant } | null>(null);
 
   useEffect(() => {
     const store = useRoomStore.getState();
@@ -237,7 +245,9 @@ export function useRoomSession({
           target: minted ? { kind: 'join', code: minted.code } : targetToDial(t),
           nickname: nicknameRef.current,
           clientKind: clientKindRef.current,
-          grant: minted?.grant ?? grantRef.current,
+          grant:
+            minted?.grant ??
+            (presentedRef.current?.key === dialKeyRef.current ? presentedRef.current.grant : grantRef.current),
           // R74 (docs/76 item 43.7): lr=1 while this tab would follow an offer.
           followOffers: willFollowOffers(),
           // R79 (docs/80 §11.1 C2): ask for the voice roster where this
@@ -351,6 +361,12 @@ export function useRoomSession({
   const detach = useCallback((id: string) => sessionRef.current?.detach(id), []);
   const setNickname = useCallback((n: string) => sessionRef.current?.setNickname(n), []);
   const endRoom = useCallback(() => sessionRef.current?.endRoom(), []);
+  const presentSecret = useCallback(async (secret: string): Promise<SecretAnswer> => {
+    const key = dialKeyRef.current;
+    const answer = (await sessionRef.current?.presentSecret(secret)) ?? 'unavailable';
+    if (answer === 'ok') presentedRef.current = { key, grant: { kind: 'attach', secret } };
+    return answer;
+  }, []);
   const voiceJoin = useCallback(() => sessionRef.current?.sendVoiceJoin() ?? false, []);
 
   const cameraStart = useCallback(() => sessionRef.current?.sendCameraStart() ?? false, []);
@@ -398,6 +414,7 @@ export function useRoomSession({
       detach,
       setNickname,
       endRoom,
+      presentSecret,
       voiceJoin,
       cameraStart,
       cameraAttach,
@@ -416,6 +433,7 @@ export function useRoomSession({
       detach,
       setNickname,
       endRoom,
+      presentSecret,
       voiceJoin,
       cameraStart,
       cameraAttach,

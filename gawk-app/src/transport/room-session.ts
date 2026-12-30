@@ -56,6 +56,7 @@ import {
   ROOM_COMMAND_DETACH,
   ROOM_COMMAND_END_ROOM,
   ROOM_COMMAND_REPORT,
+  ROOM_COMMAND_PRESENT_SECRET,
   ROOM_COMMAND_RESYNC,
   ROOM_COMMAND_SET_NICKNAME,
   ROOM_COMMAND_VOICE_JOIN,
@@ -80,7 +81,11 @@ import {
   ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
+  MAX_ROOM_SECRET_LEN,
   ROOM_PROTOCOL_VERSION,
+  ROOM_REJECT_BAD_PROOF,
+  ROOM_REJECT_UNAVAILABLE,
+  ROOM_STATE_FLAG_ATTACH_OK,
   RoomRecordReader,
   RoomUnknownKindError,
   TYPE_ROOM_EVENT,
@@ -315,6 +320,16 @@ function failureForClose(code: number | null): RoomConnectError {
   }
 }
 
+// The relay's answer to a secret presented inside the room.
+// - 'ok': the grant is ours, in this session and its reconnects.
+// - 'wrong': it is not the room's.
+// - 'unavailable': no answer, or the relay could not check it.
+// - 'dial': this session can't be asked (an older relay, too many tries, a
+//   secret too long for the command); a join with it can.
+export type SecretAnswer = 'ok' | 'wrong' | 'unavailable' | 'dial';
+
+const SECRET_ANSWER_TIMEOUT_MS = 10_000;
+
 interface Attempt {
   wt: WebTransport;
   writer: WritableStreamDefaultWriter<Uint8Array>;
@@ -345,6 +360,8 @@ export class RoomSession {
   private endingReason: number | null = null;
   private lastReason = '';
   private writeChain: Promise<void> = Promise.resolve();
+  // The secret waiting for its answer (presentSecret).
+  private answerSecret: ((answer: SecretAnswer) => void) | null = null;
   // Re-sent on every (re)connect after the hello: the relay only lets the
   // session that attached (in THIS connection) detach again.
   private autoAttach: { broadcastId: string; resumeTokenHex: string; label: string } | null = null;
@@ -395,6 +412,7 @@ export class RoomSession {
       this.timer = null;
     }
     this.dialAbort?.abort();
+    this.answerSecret?.('unavailable');
     this.closeAttempt();
   }
 
@@ -509,6 +527,25 @@ export class RoomSession {
   // re-sent after a reconnect.
   sendReport(reportId: number, category: number, target: ReportTarget, note: string): boolean {
     return this.sendJoined({ kind: ROOM_COMMAND_REPORT, reportId, category, target, note });
+  }
+
+  // Presents a static room's attach secret without a rejoin (docs/44 §4.8).
+  // One at a time: a second ends the wait for the first.
+  presentSecret(secret: string): Promise<SecretAnswer> {
+    this.answerSecret?.('unavailable');
+    if (secret === '' || new TextEncoder().encode(secret).length > MAX_ROOM_SECRET_LEN) return Promise.resolve('dial');
+    return new Promise((resolve) => {
+      const done = (answer: SecretAnswer) => {
+        clearTimeout(timer);
+        if (this.answerSecret === done) this.answerSecret = null;
+        // What a reconnect joins with from now on.
+        if (answer === 'ok' && this.grant?.kind !== 'creator') this.grant = { kind: 'attach', secret };
+        resolve(answer);
+      };
+      const timer = setTimeout(() => done('unavailable'), SECRET_ANSWER_TIMEOUT_MS);
+      this.answerSecret = done;
+      if (!this.sendJoined({ kind: ROOM_COMMAND_PRESENT_SECRET, secret })) done('unavailable');
+    });
   }
 
   private sendJoined(cmd: RoomCommand): boolean {
@@ -737,6 +774,7 @@ export class RoomSession {
           this.grant = { kind: 'creator', tokenHex: bytesToHex(state.creatorToken) };
         }
         this.cb.onState(state);
+        if ((state.flags & ROOM_STATE_FLAG_ATTACH_OK) !== 0) this.answerSecret?.('ok');
         return;
       }
       if (type !== TYPE_ROOM_EVENT) return; // unknown types are ignored, not fatal
@@ -755,6 +793,12 @@ export class RoomSession {
       if (ev.kind === ROOM_EVENT_COMMAND_REJECTED) {
         // Carries the CURRENT seq without advancing it.
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        if (ev.command === ROOM_COMMAND_PRESENT_SECRET) {
+          this.answerSecret?.(
+            ev.reason === ROOM_REJECT_BAD_PROOF ? 'wrong' : ev.reason === ROOM_REJECT_UNAVAILABLE ? 'unavailable' : 'dial',
+          );
+          return;
+        }
         if (!this.resyncing) this.cb.onEvent(ev);
         return;
       }
@@ -887,6 +931,7 @@ export class RoomSession {
     if (attempt.settled) return;
     attempt.settled = true;
     if (this.attempt === attempt) this.attempt = null;
+    this.answerSecret?.('unavailable');
     try {
       attempt.writer.releaseLock();
     } catch {

@@ -22,7 +22,11 @@ const { roomSessions, roomState, FakeRoomSession, viewerSessions, FakeViewerSess
     onEnded: (reason: number | null) => void;
     onError: (e: { kind: string; message: string }) => void;
   }
-  const roomState = { failStartWith: null as null | { kind: string; message: string } };
+  type SecretAnswer = 'ok' | 'wrong' | 'dial';
+  const roomState = {
+    failStartWith: null as null | { kind: string; message: string },
+    answerSecret: async (): Promise<SecretAnswer> => 'dial',
+  };
   class FakeRoomSession {
     opts: { target: unknown; nickname: string; clientKind: number; grant: unknown };
     cbs: RoomCbs;
@@ -57,6 +61,11 @@ const { roomSessions, roomState, FakeRoomSession, viewerSessions, FakeViewerSess
       this.sent.push({ kind: 'end' });
     }
     resync() {}
+    // 'dial' is a relay from before PresentSecret: the secret joins again.
+    presentSecret(secret: string) {
+      this.sent.push({ kind: 'secret', secret });
+      return roomState.answerSecret();
+    }
   }
   const roomSessions: FakeRoomSession[] = [];
 
@@ -106,6 +115,7 @@ vi.mock('../../lib/desktopLink', async (importActual) => ({
 }));
 
 import { LEAVE_DETACH_TIMEOUT_MS, RoomScreen, RoomView } from './RoomScreen';
+import { stashRoomRejoin } from './roomReturn';
 import { TILE_AUTO_RETRIES, TILE_RETRY_DELAYS_MS } from './tileRetry';
 import { LANDSCAPE_PHONE_QUERY, NARROW_QUERY, PORTRAIT_PHONE_QUERY } from '../../lib/useMediaMatch';
 import { TOUCH_QUERY } from '../../lib/touch';
@@ -171,6 +181,7 @@ beforeEach(() => {
   viewerSessions.length = 0;
   viewerState.refuse.clear();
   roomState.failStartWith = null;
+  roomState.answerSecret = async () => 'dial';
   localStorage.clear();
   sessionStorage.clear();
   window.location.hash = '';
@@ -1280,47 +1291,6 @@ describe('RoomScreen people-and-chat panel', () => {
     expect(localStorage.getItem('gawk:nickname')).toBe('renamed');
   });
 
-  it('"start streaming here" stashes the code AND the nickname, then hops to the broadcaster', async () => {
-    await joinAs('tuhis', { attachments: [] });
-    expect(screen.getByText('Nobody is streaming yet')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Start streaming here' }));
-    expect(JSON.parse(sessionStorage.getItem('gawk:room-return') ?? 'null')).toEqual({ code: 'AB2CD3', nickname: 'tuhis', source: 'room' });
-    expect(window.location.hash).toBe('#/broadcast');
-  });
-
-  it('"start streaming here" keeps a room link\'s relay across the hop', async () => {
-    useTransportStore.getState().setSessionOverride('https://relay.example:4433');
-    try {
-      await joinAs('tuhis', { attachments: [] });
-      fireEvent.click(screen.getByRole('button', { name: 'Start streaming here' }));
-      expect(window.location.hash).toBe(`#/broadcast?relay=${encodeURIComponent('https://relay.example:4433')}`);
-    } finally {
-      useTransportStore.getState().setSessionOverride(null);
-    }
-  });
-
-  it('a guest’s "start streaming here" hands over a null nickname, so the broadcaster asks nothing', async () => {
-    render(<RoomScreen code="AB2CD3" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Join as a guest' }));
-    await waitFor(() => expect(roomSessions).toHaveLength(1));
-    act(() => roomSessions[0].cbs.onState(state({ attachments: [] })));
-    fireEvent.click(screen.getByRole('button', { name: 'Start streaming here' }));
-    expect(JSON.parse(sessionStorage.getItem('gawk:room-return') ?? 'null')).toEqual({ code: 'AB2CD3', nickname: null, source: 'room' });
-  });
-
-  it('a guest who later picks a nickname hands it over on "start streaming here"', async () => {
-    render(<RoomScreen code="AB2CD3" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Join as a guest' }));
-    await waitFor(() => expect(roomSessions).toHaveLength(1));
-    act(() => roomSessions[0].cbs.onState(state({ attachments: [] })));
-    fireEvent.click(screen.getByRole('button', { name: 'People and chat' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit name' }));
-    fireEvent.change(screen.getByLabelText('New name'), { target: { value: 'named' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    fireEvent.click(screen.getAllByRole('button', { name: 'Start streaming here' })[0]);
-    expect(JSON.parse(sessionStorage.getItem('gawk:room-return') ?? 'null')).toEqual({ code: 'AB2CD3', nickname: 'named', source: 'room' });
-  });
-
   it('a nickname changed while the first join is connecting reaches the relay', async () => {
     localStorage.setItem('gawk:nickname', 'old');
     render(<RoomScreen code="AB2CD3" />);
@@ -1771,7 +1741,37 @@ describe('a gated static room that refused the attach grant (D8)', () => {
       <RoomView target={{ kind: 'join', code: 'AB2CD3' }} own={ownBroadcast} presetNickname="tuhis" onLeave={() => {}} />,
     );
 
-  it('says so instead of failing silently, and the typed secret re-dials with an attach grant', async () => {
+  const enterSecret = (secret: string) => {
+    fireEvent.change(screen.getByLabelText('Attach secret'), { target: { value: secret } });
+    fireEvent.click(screen.getByRole('button', { name: 'Attach' }));
+  };
+
+  it('the secret is presented in the session there is: a wrong one stays in the prompt, the right one attaches', async () => {
+    let answer: (a: 'ok' | 'wrong') => void = () => {};
+    roomState.answerSecret = () => new Promise((r) => (answer = r));
+    renderOwn();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    const room = roomSessions[0];
+    act(() => room.cbs.onState(state({ flags: 0, attachments: [] })));
+    fireEvent.click(screen.getByRole('button', { name: 'Enter the secret' }));
+    enterSecret('typo');
+    expect(screen.getByRole('button', { name: 'Checking…' })).toBeTruthy();
+    await act(async () => answer('wrong'));
+    expect(screen.getByRole('alert').textContent).toMatch(/That secret didn’t work/);
+
+    enterSecret('hunter2');
+    await act(async () => {
+      room.cbs.onState(state({ flags: ROOM_STATE_FLAG_ATTACH_OK, attachments: [] }));
+      answer('ok');
+    });
+    expect(screen.queryByLabelText('Attach secret')).toBeNull();
+    expect(room.sent).toContainEqual({ kind: 'attach', broadcastId: 'AAAAAA', resumeTokenHex: 'b'.repeat(32), label: 'me' });
+    expect(roomSessions).toHaveLength(1);
+    expect(room.stopped).toBe(false);
+    expect(JSON.parse(sessionStorage.getItem('gawk:room-grant:ab2cd3') ?? 'null')).toEqual({ kind: 'attach', secret: 'hunter2' });
+  });
+
+  it('says so instead of failing silently, and on an older relay the typed secret re-dials with an attach grant', async () => {
     renderOwn();
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     const room = roomSessions[0];
@@ -1789,7 +1789,7 @@ describe('a gated static room that refused the attach grant (D8)', () => {
     fireEvent.change(screen.getByLabelText('Attach secret'), { target: { value: ' hunter2 ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Attach' }));
 
-    // A fresh dial: the grant rides RoomHello, so it cannot be a command.
+    // The relay doesn't know the command, so the grant goes on a fresh dial.
     await waitFor(() => expect(roomSessions).toHaveLength(2));
     expect(roomSessions[1].opts.grant).toEqual({ kind: 'attach', secret: 'hunter2' });
     expect(room.stopped).toBe(true);
@@ -1893,6 +1893,21 @@ describe('the desktop handoff from a room (R67, docs/69 D1, D5)', () => {
     for (const link of links) expect(link.getAttribute('href')).toBe('gawk://broadcast?room=AB2CD3&nick=Juho%20K');
   });
 
+  it('a guest’s hop hands over a null nickname, and a room link’s relay is kept', async () => {
+    useTransportStore.getState().setSessionOverride('https://relay.example:4433');
+    try {
+      render(<RoomScreen code="AB2CD3" />);
+      fireEvent.click(screen.getByRole('button', { name: 'Join as a guest' }));
+      await waitFor(() => expect(roomSessions).toHaveLength(1));
+      act(() => roomSessions[0].cbs.onState(state({ attachments: [] })));
+      fireEvent.click(desktopLinks()[0]);
+      expect(JSON.parse(sessionStorage.getItem('gawk:room-return') ?? 'null')).toMatchObject({ code: 'AB2CD3', nickname: null });
+      expect(window.location.hash).toBe(`#/broadcast?relay=${encodeURIComponent('https://relay.example:4433')}`);
+    } finally {
+      useTransportStore.getState().setSessionOverride(null);
+    }
+  });
+
   it('launches from the click, then hops to the broadcaster, which shows the Opening modal', async () => {
     await joinAs('tuhis', { attachments: [] });
     fireEvent.click(desktopLinks()[0]);
@@ -1906,6 +1921,16 @@ describe('the desktop handoff from a room (R67, docs/69 D1, D5)', () => {
     expect(window.location.hash).toBe('#/broadcast');
   });
 
+  it('back from the hop, a guest is not asked for a name again; a reload asks as usual', async () => {
+    stashRoomRejoin('AB2CD3', null);
+    render(<RoomScreen code="AB2CD3" />);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(screen.queryByRole('button', { name: 'Join as a guest' })).toBeNull();
+    cleanup();
+    render(<RoomScreen code="AB2CD3" />);
+    expect(screen.getByRole('button', { name: 'Join as a guest' })).toBeTruthy();
+  });
+
   it('with "always" set, "Start streaming here" launches once per room in this tab', async () => {
     localStorage.setItem('gawk:desktop-handoff', 'auto');
     await joinAs('tuhis', { attachments: [] });
@@ -1913,10 +1938,13 @@ describe('the desktop handoff from a room (R67, docs/69 D1, D5)', () => {
     expect(launches).toEqual(['gawk://broadcast?room=AB2CD3&nick=tuhis']);
     expect(JSON.parse(sessionStorage.getItem('gawk:room-return') ?? 'null')).toMatchObject({ handoff: 'auto' });
 
-    // The second time in this tab it is the plain hop.
+    // The second time in this tab it starts here, in the room.
+    sessionStorage.removeItem('gawk:room-return');
+    window.location.hash = '';
     fireEvent.click(screen.getByRole('button', { name: 'Start streaming here' }));
+    expect(sessionStorage.getItem('gawk:room-return')).toBeNull();
+    expect(window.location.hash).toBe('');
     expect(launches).toHaveLength(1);
-    expect(JSON.parse(sessionStorage.getItem('gawk:room-return') ?? 'null')).not.toHaveProperty('handoff');
   });
 
   it('nothing of it without "always", on a phone, or with the switch off', async () => {

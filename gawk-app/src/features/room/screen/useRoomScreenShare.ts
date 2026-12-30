@@ -1,4 +1,5 @@
-// Share screen inside a room with cameras (docs/93 D18, revised 2026-12-05):
+// Share screen inside a room (docs/93 D18, revised 2026-12-05; since
+// 2026-12-30 every room's "Start streaming here", docs/44 §4.8):
 // the call bar's Share screen publishes the screen from the room view itself,
 // so the call goes on. It used to be "Start streaming here", a hop to
 // #/broadcast: the room view unmounted, which closed voice and the camera,
@@ -16,7 +17,7 @@
 // returned for the room view to render; each continue is a click, so the
 // picker still opens inside a user gesture.
 
-import { createElement, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { log } from '../../../lib/logger';
 import { acquireDisplayStream, type DisplayStreamGrant } from '../../../media/capture';
 import { DEFAULT_CAPTURE_CONFIG, type CaptureConfig } from '../../../media/types';
@@ -27,7 +28,16 @@ import {
   useBroadcastSettingsStore,
 } from '../../../state/broadcastSettingsStore';
 import { selectCertHashList, useTransportStore } from '../../../state/transportStore';
-import { BroadcastStartError, type BroadcastSessionLike } from '../../../transport/broadcaster';
+import { roomHasCameras, useRoomStore } from '../../../state/roomStore';
+import { BroadcastStartError, type BroadcastSessionLike, type BroadcastStats } from '../../../transport/broadcaster';
+import type { EncoderConfigured } from '../../../media/encoder';
+import { useTelemetryCollector } from '../../../lib/useTelemetry';
+import { useWakeLock } from '../../../lib/useWakeLock';
+import { readVisibility } from '../../../lib/visibility';
+import { DiagnosticsBuffer } from '../../../lib/diagnostics';
+import { BackgroundWatchdog } from '../../broadcaster/backgroundWatchdog';
+import { useBroadcastDiagnostics } from '../../broadcaster/useBroadcastDiagnostics';
+import { adoptAdvertisedUrl } from '../telemetryConsent';
 import { createBroadcastSession } from '../../broadcaster/workerBroadcastSession';
 import { pickerRefusal } from '../../broadcaster/captureGuidance';
 import { PickerWaitModal } from '../../broadcaster/PickerWait';
@@ -35,7 +45,15 @@ import { PublishSecretModal, TermsPromptModal } from '../../broadcaster/PublishP
 import { screenShareSupport, unsupportedCopy } from '../../broadcaster/phoneCapture';
 import { setBroadcasterLive } from '../../pop/switch';
 import { acceptCurrentTerms, hasAcceptedCurrentTerms } from '../../terms/acceptance';
-import { SHARE_BLOCKED_NOTE, SHARE_NOTHING_NOTE, SHARE_SECRET_SUBMIT_LABEL, shareFailedNote } from '../roomCopy';
+import {
+  HIDDEN_STOPPED,
+  PUBLISH_SECRET_REFUSED,
+  SHARE_BLOCKED_NOTE,
+  SHARE_NOTHING_NOTE,
+  SHARE_SECRET_SUBMIT_LABEL,
+  shareFailedNote,
+  type ShareNote,
+} from '../roomCopy';
 
 // The broadcaster page's capture: the screen with its sound.
 const SHARE_CAPTURE_CONFIG: CaptureConfig = { ...DEFAULT_CAPTURE_CONFIG, audio: true };
@@ -54,11 +72,6 @@ export interface SharedScreen {
   preview: MediaStream | null;
 }
 
-export interface ScreenShareNote {
-  text: string;
-  note?: string;
-}
-
 export interface RoomScreenShare {
   phase: ScreenSharePhase;
   // Set once a screen is chosen and the broadcast has its ID and resume
@@ -72,14 +85,36 @@ export interface RoomScreenShare {
   // The terms or secret prompt standing before the start, or the word that
   // the browser is asking what to share.
   prompt: ReactNode;
+  // What the own stream's Settings and Stats need (useShareControls).
+  pipelineRef: RefObject<BroadcastSessionLike | null>;
+  stats: BroadcastStats | null;
+  encoderInfo: EncoderConfigured | null;
+  bitrateBps: () => number | null;
+  copyDiagnostics: () => void;
+  statsCopied: boolean;
 }
 
 export interface RoomScreenShareOptions {
   // A one-line reason the share did not start or ended badly, for a toast.
-  onNote: (note: ScreenShareNote) => void;
+  onNote: (note: ShareNote) => void;
 }
 
 type Gate = 'terms' | 'secret' | null;
+
+// Says it once the page is visible again: a toast shown to a hidden tab is
+// gone before anyone sees it.
+function whenVisible(fn: () => void): void {
+  if (document.visibilityState === 'visible') {
+    fn();
+    return;
+  }
+  const onChange = () => {
+    if (document.visibilityState !== 'visible') return;
+    document.removeEventListener('visibilitychange', onChange);
+    fn();
+  };
+  document.addEventListener('visibilitychange', onChange);
+}
 
 // Whether the resolved server wants a publish secret before a publish: the
 // broadcaster page's rule (BroadcasterScreen proceedStart). Starting a call
@@ -101,7 +136,7 @@ function releaseGrant(grant: Promise<DisplayStreamGrant>): void {
 export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScreenShare {
   const onNoteRef = useRef(onNote);
   onNoteRef.current = onNote;
-  const setNote = useCallback((n: ScreenShareNote) => onNoteRef.current(n), []);
+  const setNote = useCallback((n: ShareNote) => onNoteRef.current(n), []);
   const [phase, setPhase] = useState<ScreenSharePhase>('idle');
   const [id, setId] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -111,6 +146,7 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
   // The browser's share prompt is open.
   const [pickerOpen, setPickerOpen] = useState(false);
   const [secretDraft, setSecretDraft] = useState('');
+  const [secretNote, setSecretNote] = useState<string | null>(null);
   const pipelineRef = useRef<BroadcastSessionLike | null>(null);
   const grantRef = useRef<Promise<DisplayStreamGrant> | null>(null);
   const unmountedRef = useRef(false);
@@ -120,8 +156,20 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
   // Bumped per start: callbacks of a finished share never touch a later one.
   const runRef = useRef(0);
 
+  // The relay refused a start that carried a publish secret: ask again next
+  // time, even where a stored one would skip the question.
+  const secretDoubtedRef = useRef(false);
+  const [stats, setStats] = useState<BroadcastStats | null>(null);
+  const [encoderInfo, setEncoderInfo] = useState<EncoderConfigured | null>(null);
+  const { diagRef, bitrateBps, copyDiagnostics, statsCopied } = useBroadcastDiagnostics(id, encoderInfo);
+  const telemetry = useTelemetryCollector<BroadcastStats>('broadcaster');
+  const watchdogRef = useRef(new BackgroundWatchdog());
+  useWakeLock(phase === 'sharing');
+
   const reset = useCallback(() => {
     pipelineRef.current = null;
+    setStats(null);
+    setEncoderInfo(null);
     stoppingRef.current = false;
     grantRef.current = null;
     setId(null);
@@ -145,6 +193,12 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
     grant.then(answered, answered);
     setPickerOpen(true);
     setPhase('starting');
+    // A room that isn't a call: this is the broadcaster page's stream, so it
+    // reports, shows stats and ends when long hidden as one started there
+    // does. A call's share does none of these (docs/97 §6).
+    const streamRoom = !roomHasCameras(useRoomStore.getState().snapshot);
+    diagRef.current = new DiagnosticsBuffer<BroadcastStats>();
+    watchdogRef.current.reset();
     const { serverUrl, publishSecret } = useTransportStore.getState();
     const certHashHex = selectCertHashList(useTransportStore.getState());
     let pipeline: BroadcastSessionLike;
@@ -163,9 +217,33 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
             setPreview(s);
             setPhase((p) => (p === 'stopping' ? p : 'sharing'));
           },
-          onEncoderConfigured: () => {},
+          onEncoderConfigured: (info) => {
+            if (current()) setEncoderInfo(info);
+          },
           onCapturePathChosen: () => {},
-          onStats: () => {},
+          onStats: (s) => {
+            if (!streamRoom || !current()) return;
+            const next: BroadcastStats = { ...s, ...readVisibility() };
+            diagRef.current.push(next);
+            telemetry.sample(next);
+            setStats(next);
+            if (watchdogRef.current.sample(next.documentHidden === true, next.encodedFrames, Date.now())) {
+              telemetry.event('background-stop');
+              whenVisible(() => {
+                if (!unmountedRef.current) setNote(HIDDEN_STOPPED);
+              });
+              void pipelineRef.current?.stop({ end: true });
+            }
+          },
+          onTelemetryHello: (hello) => {
+            if (streamRoom && current()) telemetry.begin(hello);
+          },
+          onTelemetryEndpoint: (url) => {
+            if (streamRoom && current()) adoptAdvertisedUrl(telemetry, url);
+          },
+          onReconnecting: (info) => {
+            if (streamRoom && current()) telemetry.event('reconnect', `attempt ${info.attempt}`);
+          },
           onBroadcastId: (bid) => {
             if (current()) setId(bid);
           },
@@ -180,6 +258,8 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
           onError: (err) => {
             if (!current()) return;
             log.warn('Screen share failed:', err);
+            telemetry.event('error', err.message);
+            telemetry.finish();
             setNote(shareFailedNote(err.message));
             // Terminal: release what is left and leave the room as it was.
             void pipelineRef.current?.stop();
@@ -187,7 +267,10 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
           },
           // Stop sharing, the browser's own "Stop sharing", or a failure.
           onEnded: () => {
-            if (current()) reset();
+            if (!current()) return;
+            telemetry.event('ended');
+            telemetry.finish();
+            reset();
           },
         },
         undefined,
@@ -215,6 +298,7 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
     } catch (e) {
       releaseGrant(grant);
       if (!current()) return;
+      telemetry.finish();
       // A capture-phase failure has settled the grant.
       const refusal = e instanceof BroadcastStartError && e.phase === 'capture' ? await pickerRefusal(grant) : null;
       if (!current()) return;
@@ -222,16 +306,25 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
       else if (refusal === 'blocked') setNote(SHARE_BLOCKED_NOTE);
       else {
         log.warn('Screen share did not start:', e);
-        setNote(shareFailedNote(e instanceof Error ? e.message : String(e)));
+        if (e instanceof BroadcastStartError && e.phase === 'connect' && publishSecret !== '') {
+          // Ask again, over the room as it was: nothing is running.
+          secretDoubtedRef.current = true;
+          setSecretDraft(publishSecret);
+          setSecretNote(PUBLISH_SECRET_REFUSED);
+          setGate('secret');
+        } else {
+          setNote(shareFailedNote(e instanceof Error ? e.message : String(e)));
+        }
       }
       reset();
     }
-  }, [reset, setNote]);
+  }, [reset, setNote, diagRef, telemetry]);
 
   // Past the terms: the secret where one is called for, else the picker.
   const afterTerms = useCallback(() => {
-    if (needsSecret()) {
+    if (needsSecret() || (secretDoubtedRef.current && useTransportStore.getState().resolvedSource !== 'pop')) {
       setSecretDraft(useTransportStore.getState().publishSecret);
+      setSecretNote(null);
       setGate('secret');
       return;
     }
@@ -269,8 +362,10 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
     runRef.current++;
     void pipelineRef.current?.stop({ end: true });
     if (grantRef.current) releaseGrant(grantRef.current);
+    // The relay may have been reached behind the prompt.
+    telemetry.finish();
     reset();
-  }, [reset]);
+  }, [reset, telemetry]);
 
   // A live broadcast is never moved to a PoP (docs/76 item 43.3). Only a
   // share reports: the broadcaster page embeds this view and reports its own.
@@ -310,12 +405,13 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
         })
       : gate === 'secret'
         ? createElement(PublishSecretModal, {
-            note: null,
+            note: secretNote,
             draft: secretDraft,
             onDraftChange: setSecretDraft,
             submitLabel: SHARE_SECRET_SUBMIT_LABEL,
             onCancel: () => setGate(null),
             onSubmit: () => {
+              secretDoubtedRef.current = false;
               useTransportStore.getState().setPublishSecret(secretDraft.trim());
               setGate(null);
               void launch();
@@ -325,5 +421,5 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
           ? createElement(PickerWaitModal, { onCancel: cancelPicker })
           : null;
 
-  return { phase, shared, start, stop, prompt };
+  return { phase, shared, start, stop, prompt, pipelineRef, stats, encoderInfo, bitrateBps, copyDiagnostics, statsCopied };
 }

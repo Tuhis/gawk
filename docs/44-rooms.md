@@ -349,7 +349,8 @@ Start and nothing joined. Settled:
   a chip on the pre-start card ("Joins room `CODE` when live", with a
   dismiss), and the join fires by itself the moment the broadcast has
   its ID and token. No panel to re-open, no code to re-type.
-- "Start streaming here" from a room hands over the room code **and the
+- *(Superseded 2026-12-30, below: only the desktop app's ways still hop.)*
+  "Start streaming here" from a room hands over the room code **and the
   nickname question already answered there** (a guest stays a guest;
   `roomReturn.ts`), so the broadcaster page asks nothing and the tile
   label defaults to that nickname. A grant the room link carried applies
@@ -420,6 +421,68 @@ idempotent re-attach already did). `OwnBroadcast` no longer carries a
 label. A mint's RoomHello label is still the panel's name; the first
 Attach after the snapshot replaces it. The native broadcasters already
 label with their nickname (`engine/src/room.rs`).
+
+**Revision 2026-12-30 — "Start streaming here" stays in the room.** The
+hop to `#/broadcast` took the person out of the room to press one button,
+and in a gated static room it went live first and learned that the room
+withheld `ATTACH_OK` after: the streamer was live to nobody. Settled with
+the owner:
+
+- **The click opens the browser's picker**, with no card in between. The
+  stream is the one R89's Share screen starts (`useRoomScreenShare.ts`),
+  attached through the room session already there. The footer has its
+  stats, settings and Stop streaming; Stop ends the broadcast and stays in
+  the room. What has to come first is a **dialog over the room**
+  (`screen/useStartStream.ts`, `StartStreamDialog.tsx`): the room's secret,
+  or that this browser can't share a screen.
+- **A room's secret is asked first and judged before anything starts.**
+  The button says "Needs the room's secret" before anyone presses it. A
+  wrong secret or no answer is said in the dialog, which stays open for
+  another try; Cancel is the room again, with nothing said and nothing
+  started. Share screen in a gated room with cameras asks the same.
+- **The secret is presented in the session there is**: a new command,
+  `PresentSecret` (0x06). A grant used to ride the join only, so giving the
+  secret meant joining again: the stage reloaded, and in a call voice
+  dropped. The home checks it as a join's is checked, resolved per try
+  (`presentSecret`, `internal/roomsrv/registry.go`). The right one gives
+  what a join with it gives, `ATTACH_OK` and keeper (`docs/100` D26), and
+  is answered by a `RoomState` that says so; the bound desktop companion
+  gets the grant too. A wrong one is `BadProof`, an unreadable one
+  `Unavailable`, and the session goes on. After five wrong ones in a
+  session the answer is `Limit`, right or wrong: the way in is then a
+  join, which the per-IP limiter rates, so the command is never the
+  cheaper way to guess. The secret is never logged. The page joins with it
+  on later reconnects, and keeps it for a reload of the tab.
+- **Then the picker opens.** Chromium and Firefox still count the click
+  that sent the secret, so nothing more is asked. Safari opens the picker
+  only in a click, so there the dialog has one more: **Choose what to
+  share**.
+- **On `Unsupported` (an older relay) or `Limit`** the page dials
+  `/room/{code}?attach=` beside its own session and closes it unjoined
+  (`room-attach-check.ts`): the relay refuses a wrong secret before the
+  upgrade, and a participant exists only from its `RoomHello`, so nobody
+  sees the check. The right one then joins the room again with the grant.
+- **A live stream kept out** ("Your stream isn't in this room", §11.1)
+  uses the same command from its own prompt.
+- **The server's publish secret** keeps its prompt before the picker. A
+  refused one opens the prompt again with the reason.
+- **A stream the room won't carry is ended.** A refused Attach (the room
+  is at its limit) stops a stream started from the room.
+- **The desktop app's ways keep the hop** ("…or in the desktop app", and
+  the automatic launch of `docs/69` D5): the app joins such a room as its
+  own participant, so a room view left open would play the person's own
+  stream back into their capture. Closing the modal there, "Continue in the
+  browser" included, is the room again with the same name, not the
+  broadcaster's card, which would go live before the room's secret.
+
+| Goal | Verified by |
+|---|---|
+| The click opens the picker, and the room session is never dropped without a secret; Stop stays in the room | `RoomScreen.start.test.tsx`; `node e2e/run.mjs --rooms-gated` |
+| `PresentSecret`: the grant without a rejoin, the guess limit, per-try resolution, keeper and companion, and through another pod's proxy | `present_secret_test.go`; `TestPresentSecretThroughTheRoomProxy`; golden vectors in all three wire copies |
+| The secret costs no second session, in the start and in the kept-out prompt; an older relay still works | `--rooms-gated` counts the page's room dials; `room-session.test.ts`; `RoomScreen.start.test.tsx`, `RoomScreen.test.tsx` |
+| A wrong secret or no answer is said in the dialog, Cancel is the room; no picker, no broadcast | `RoomScreen.start.test.tsx`; `room-attach-check.test.ts`; `--rooms-gated` reads the relay's `/statusz` |
+| A stream the room refuses ends | `RoomScreen.start.test.tsx` |
+| The desktop hop's way back is the room, with its name and relay | `BroadcasterScreen.handoff.test.tsx`; `RoomScreen.test.tsx` |
 
 **Revision 2026-09-23 — the Room panel is one field and one button.**
 The panel had grown four inputs and three buttons: a name section, a
@@ -1045,6 +1108,9 @@ the manual pass outcome.
   the *same* secret must still re-dial (a rotated room secret, or a typo
   "fixed" back to the same string), which is why the dial is also keyed on a
   nonce and not on the grant alone.
+  Since 2026-12-30 a participant who is already in the room presents the
+  secret in that session instead (§4.8), so this applies to a refused join,
+  an older relay and a session that used up its tries.
 - **The room knobs cross `roomOptions`, not `hub.Options`.** RM2's
   acceptance criterion said "every knob reaches `hub.Options` (the R2 test
   shape)"; the room registry is its own object, so it has its own
@@ -1227,7 +1293,7 @@ the manual pass outcome.
 | Live means the page is running: a silent publisher reads as away fleet-wide, ends at the grace only by opt-in; labels unique within a room (§4.9 revision 2026-09-06) | `internal/hub/stall_test.go` (not live after the timeout, any datagram clears it — keyframe, audio, ClockMapping, the transport's TimeSync stamp — ended with 4000 after the grace only with `PublisherStallEnds`, held and away without it, transitions reported once, `0` disables, edge hubs exempt), `cluster`: `TestLookupCarriesTheStallStamp`, `transport`: `TestRoomOnAnotherPodShowsASilentPublisherAway` (lease path and edge-hub path), `internal/roomsrv/label_test.go`, `TestRegistryOptionsCarryAllLimits`, config flag/env/bounds tests |
 | RM5 the Room panel is one code-or-link field and one create, a pre-start create waits as a pending room and mints when live, and there is no attach-secret field (§4.8 revision 2026-09-23) | `BroadcasterScreen.room.test.tsx` (the nine panel cases listed in that revision); `node e2e/run.mjs --rooms-gated` joins through the new field |
 | RM5 the room code chip copies the room link on both headers, the panel carries no copy buttons, the copy toast carries the code-visibility note, End room (panel or menu) asks before it sends, the creator is not offered "Start streaming here", and the creator sees a Creator chip with an honest help (§4.9 revision 2026-09-23) | `RoomScreen.test.tsx` (chip copy and toast, static chip, panel without copies, the confirm from the panel and from the menu, no start-streaming for the creator, the Creator chip and its help); `BroadcasterScreen.room.test.tsx` (the room pill's copy, the minting broadcaster's Creator chip) |
-| RM5 a gated static room that withheld `ATTACH_OK` says so, and the secret typed in the room re-dials with an attach grant (§11.1, fixed 2026-09-17) | `RoomScreen.test.tsx` (card in place of the empty-room card and no `Attach` sent; pill with other POVs on the stage; the second dial's grant, the stash, then the attach once `ATTACH_OK` arrives; a viewer with nothing to attach stays silent) **and** `node e2e/run.mjs --rooms-gated` — the browser broadcaster against a real `-rooms-file` room: admitted with `attachments: 0` and the copy on screen, then a wrong secret really refused (its card names the secret and offers no reload), then `attachments: 1` and its own tile after the right one. The e2e lane is the load-bearing half: this state sends no command, so only a real relay proves the flag arrives clear — and it is what corrected the assumed error kind, which is `refused`, not `forbidden` |
+| RM5 a gated static room that withheld `ATTACH_OK` says so, and the secret typed in the room lets the stream in (§11.1, fixed 2026-09-17; since 2026-12-30 in the same session, re-dialing only for an older relay, §4.8) | `RoomScreen.test.tsx` (card in place of the empty-room card and no `Attach` sent; pill with other POVs on the stage; the second dial's grant, the stash, then the attach once `ATTACH_OK` arrives; a viewer with nothing to attach stays silent) **and** `node e2e/run.mjs --rooms-gated` — the browser broadcaster against a real `-rooms-file` room: admitted with `attachments: 0` and the copy on screen, then a wrong secret really refused (said in the prompt, still in the room), then `attachments: 1` and its own tile after the right one, with one room dial in all. The e2e lane is the load-bearing half: this state sends no command, so only a real relay proves the flag arrives clear — and it is what corrected the assumed error kind, which is `refused`, not `forbidden` |
 | RM5 leaving a room by choice detaches the own stream, waits for the relay's removal (2 s at most, a re-render does not restart the wait), and the broadcast stays live; a viewer's leave detaches nothing (§4.9 revision 2026-10-02) | `RoomScreen.test.tsx` (leave button and More menu, the confirmation, the timeout, nothing to detach), `BroadcasterScreen.room.test.tsx` (the reported flow: "start streaming here", then Leave room) **and** `node e2e/run.mjs --rooms-gated`, whose last step presses Leave room and asserts on the real relay's `/statusz` that the room has 0 attachments while the broadcast is still active. That step failed against the unfixed app |
 | RM4 the dock's overlays and the tiles' chrome do not overlap; header carries the room totals (§4.9 revision 2026-09-05) | `room.module.css` bands; `RoomScreen.test.tsx` (`N streaming`, `M watching`); the dev stack's `--profile rooms` (docs/41 §4.5) is the three-POV fixture it was seen on |
 | RM6 attach visible in another participant's `RoomState` | `gawk-broadcast/internal/engine/room_integration_test.go`, `crates/engine/tests/relay_integration.rs` (ignored; CI runs it on Linux) |

@@ -122,9 +122,19 @@ export function useOwnStreamLifecycle({
       clearRejection();
       return;
     }
+    // A screen shared from here exists only for this room: one the room won't
+    // carry must not go on by itself.
+    if (
+      lastRejection.command === ROOM_COMMAND_ATTACH &&
+      sharedId !== null &&
+      !attachments.some((a) => a.broadcastId === sharedId)
+    ) {
+      detachedShareRef.current = sharedId;
+      shareStop();
+    }
     showToast(rejectionToast(lastRejection.command, lastRejection.reason, lastRejection.message));
     clearRejection();
-  }, [lastRejection, clearRejection, showToast, ownIsObs, obsAttachRejected]);
+  }, [lastRejection, clearRejection, showToast, ownIsObs, obsAttachRejected, sharedId, attachments, shareStop, detachedShareRef]);
 
   return { ownRemoved, sharedId, stopSharing, desktopRemovalRef, desktopRejectRef };
 }

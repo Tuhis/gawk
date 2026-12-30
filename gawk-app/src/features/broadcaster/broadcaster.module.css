@@ -451,6 +451,11 @@
   }
 }
 
+/* The room's start dialog: the start card's centred column. */
+.startModal {
+  align-items: center;
+}
+
 .modalTitle {
   margin: 0;
   font-size: var(--fs-lg);
