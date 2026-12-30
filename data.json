@@ -2,10 +2,10 @@
   "components": {
     "gawk-admin": {
       "component": "gawk-admin",
-      "covered": 5911,
+      "covered": 5887,
       "label": "admin",
       "pct": 81.1,
-      "total": 7289,
+      "total": 7263,
       "unit": "statements"
     },
     "gawk-admin-ui": {
