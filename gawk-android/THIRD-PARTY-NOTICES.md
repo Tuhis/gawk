@@ -180,11 +180,11 @@ script for what counts as a dependency here and why.
 | `aws-lc-rs` | 1.20.0 | `ISC AND (Apache-2.0 OR ISC)` | Copyright 2015-2016 Brian Smith |
 | `aws-lc-sys` | 0.48.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | Copyright (c) 2014-2024 Google Inc<br>Copyright (c) 2025-2026 Google Inc<br>Copyright (c) 1998-2011 The OpenSSL Project. All rights reserved<br>Copyright (c) 1995-1998 Eric Young (eay@cryptsoft.com). All rights reserved<br>Copyright (c) The mlkem-native project authors<br>Copyright (c) The mldsa-native project authors<br>Copyright (c) 2015-2020 the fiat-crypto authors<br>Copyright (C) 2017 - 2025, Stephan Mueller <smueller@chronox.de><br>Copyright 2008 Google Inc<br>Copyright (c) The Go Authors. All rights reserved |
 | `base64` | 0.23.1 | `MIT OR Apache-2.0` | Copyright (c) 2025 Alice Maz, Marshall Pierce |
-| `bitflags` | 2.13.2 | `MIT OR Apache-2.0` | Copyright (c) 2014 The Rust Project Developers |
+| `bitflags` | 2.13.3 | `MIT OR Apache-2.0` | Copyright (c) 2014 The Rust Project Developers |
 | `block-buffer` | 0.12.3 | `MIT OR Apache-2.0` | Copyright (c) 2018-2025 The RustCrypto Project Developers |
 | `bytes` | 1.12.2 | `MIT` | Copyright (c) 2018 Carl Lerche |
 | `camino` | 1.2.6 | `MIT OR Apache-2.0` | Copyright (c) The camino Contributors |
-| `cargo-platform` | 0.3.3 | `MIT OR Apache-2.0` | — |
+| `cargo-platform` | 0.3.5 | `MIT OR Apache-2.0` | — |
 | `cargo_metadata` | 0.23.1 | `MIT` | — |
 | `cfg-if` | 1.0.5 | `MIT OR Apache-2.0` | Copyright (c) 2014 Alex Crichton |
 | `chacha20` | 0.10.2 | `MIT OR Apache-2.0` | Copyright (c) 2019-2026 The RustCrypto Project Developers |
@@ -195,7 +195,7 @@ script for what counts as a dependency here and why.
 | `cpufeatures` | 0.3.2 | `MIT OR Apache-2.0` | Copyright (c) 2020-2026 The RustCrypto Project Developers |
 | `crc32fast` | 1.5.6 | `MIT OR Apache-2.0` | Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors |
 | `crypto-common` | 0.2.2 | `MIT OR Apache-2.0` | Copyright (c) 2021-2026 RustCrypto Developers |
-| `data-encoding` | 2.11.1 | `MIT` | Copyright (c) 2015-2020 Julien Cretin<br>Copyright (c) 2017-2020 Google Inc |
+| `data-encoding` | 2.12.0 | `MIT` | Copyright (c) 2015 Julien Cretin<br>Copyright (c) 2017 Google Inc |
 | `der-parser` | 10.0.0 | `MIT OR Apache-2.0` | Copyright (c) 2017 Pierre Chifflier |
 | `deranged` | 0.5.9 | `MIT OR Apache-2.0` | Copyright 2024 Jacob Pratt et al<br>Copyright (c) 2024 Jacob Pratt et al |
 | `digest` | 0.11.3 | `MIT OR Apache-2.0` | Copyright (c) 2017-2025 RustCrypto Developers<br>Copyright (c) 2017 Artyom Pavlov |
@@ -203,7 +203,7 @@ script for what counts as a dependency here and why.
 | `equivalent` | 1.0.3 | `Apache-2.0 OR MIT` | Copyright (c) 2016--2023 |
 | `errno` | 0.3.15 | `MIT OR Apache-2.0` | Copyright (c) 2014 Chris Wong |
 | `fastrand` | 2.5.0 | `Apache-2.0 OR MIT` | — |
-| `flate2` | 1.1.11 | `MIT OR Apache-2.0` | Copyright (c) 2014-2026 Alex Crichton |
+| `flate2` | 1.2.0 | `MIT OR Apache-2.0` | Copyright (c) 2014-2026 Alex Crichton |
 | `form_urlencoded` | 1.2.3 | `MIT OR Apache-2.0` | Copyright (c) 2013-2016 The rust-url developers |
 | `getrandom` | 0.2.17 | `MIT OR Apache-2.0` | Copyright (c) 2018-2024 The rust-random Project Developers<br>Copyright (c) 2014 The Rust Project Developers |
 | `getrandom` | 0.4.4 | `MIT OR Apache-2.0` | Copyright (c) 2018-2026 The rust-random Project Developers<br>Copyright (c) 2014 The Rust Project Developers |
@@ -318,8 +318,8 @@ script for what counts as a dependency here and why.
 | `uniffi_core` | 0.33.0 | `MPL-2.0` | — |
 | `uniffi_pipeline` | 0.33.0 | `MPL-2.0` | — |
 | `untrusted` | 0.9.0 | `ISC` | Copyright 2015-2021 Brian Smith |
-| `ureq` | 3.6.0 | `MIT OR Apache-2.0` | Copyright (c) 2019 Martin Algesten |
-| `ureq-proto` | 0.7.2 | `MIT OR Apache-2.0` | Copyright 2022 Martin Algesten |
+| `ureq` | 3.6.1 | `MIT OR Apache-2.0` | Copyright (c) 2019 Martin Algesten |
+| `ureq-proto` | 0.7.3 | `MIT OR Apache-2.0` | Copyright 2022 Martin Algesten |
 | `url` | 2.5.9 | `MIT OR Apache-2.0` | Copyright (c) 2013-2025 The rust-url developers |
 | `utf8-zero` | 0.8.1 | `MIT OR Apache-2.0` | — |
 | `utf8_iter` | 1.1.0 | `Apache-2.0 OR MIT` | — |
