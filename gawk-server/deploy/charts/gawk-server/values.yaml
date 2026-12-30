@@ -163,11 +163,6 @@ rooms:
   maxRooms: 10
   maxBroadcasts: 4
   maxParticipants: 50
-  # OPTIONAL gate on minting dynamic rooms — the hosted "paid / invited"
-  # switch (docs/44 D17). Static rooms are unaffected. Literal or a
-  # secretKeyRef, like config.publishSecret.
-  createSecret: ""
-  createSecretRef: {}
   # R79 room voice through gawk-mumble-bridge (docs/80). OFF BY DEFAULT and
   # off is byte-identical to a relay predating R79: no /internal/voice/
   # route, no voice capability, no observer link, no voice metric. Needs
@@ -182,7 +177,7 @@ rooms:
     # voice session on; sent to clients in every voice ticket.
     publicUrl: ""
     # Gates both links between relay and bridge. MUST equal the bridge
-    # chart's psk. Literal or a secretKeyRef, like rooms.createSecret.
+    # chart's psk. Literal or a secretKeyRef, like config.publishSecret.
     psk: ""
     pskSecretRef: {}
     # The voice ticket HMAC key, at least 16 bytes. MUST equal the bridge
@@ -232,9 +227,8 @@ rooms:
   # cameras, and with voice where rooms.voice is on, WITHOUT a broadcast:
   # "Start a call" in the app. Off by default; needs rooms.enabled and
   # rooms.cameras.enabled, or the render fails as the relay would at start.
-  # What a broadcast proved is replaced by rooms.createSecret(Ref) and
-  # config.publishSecret(Ref), each required when set, rooms.maxRooms, and
-  # maxPerIP below. Without a publish secret anyone who reaches the relay
+  # What a broadcast proved is replaced by config.publishSecret(Ref), required
+  # when set, rooms.maxRooms, and maxPerIP below. Without a publish secret anyone who reaches the relay
   # can hold maxPerIP rooms of cameras.maxPerRoom cameras each: set the
   # secret on a relay that is not private. The app shows its link only with
   # the gawk-app chart's startCalls value (docs/95 D4).

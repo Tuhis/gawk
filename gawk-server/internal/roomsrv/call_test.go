@@ -160,24 +160,6 @@ func TestMintCallNeedsCallsAndCameras(t *testing.T) {
 	}
 }
 
-// -room-create-secret gates a call as it gates every mint, and is asked
-// before the caps.
-func TestMintCallCreateSecret(t *testing.T) {
-	f := newFixture(t, func(o *Options) { callOpts(o); o.CreateSecret = "invite"; o.MaxRooms = 1 })
-	for _, presented := range []string{"", "wrong", "invite2"} {
-		if _, err := f.reg.MintCall(context.Background(), MintCallRequest{CreateSecret: presented, Source: callAddrA}); !errors.Is(err, ErrForbidden) {
-			t.Errorf("create secret %q: %v, want ErrForbidden", presented, err)
-		}
-	}
-	if _, err := f.reg.MintCall(context.Background(), MintCallRequest{CreateSecret: "invite", Source: callAddrA}); err != nil {
-		t.Fatalf("the right create secret: %v", err)
-	}
-	// At -max-rooms a wrong secret is still the secret's refusal.
-	if _, err := f.reg.MintCall(context.Background(), MintCallRequest{CreateSecret: "wrong", Source: callAddrA}); !errors.Is(err, ErrForbidden) {
-		t.Errorf("wrong secret at the room limit: %v, want ErrForbidden", err)
-	}
-}
-
 // -max-calls-per-ip: one address holds at most that many call rooms on the
 // pod while another address still mints, and a room stops counting when it
 // ends, by EndRoom or by its empty grace.

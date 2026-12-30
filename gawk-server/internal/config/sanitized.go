@@ -161,7 +161,6 @@ type SanitizedConfig struct {
 	TelemetryKey      string `json:"telemetryKey"`
 	AdminAPIToken     string `json:"adminApiToken"`
 	ScreeningToken    string `json:"screeningToken"`
-	RoomCreateSecret  string `json:"roomCreateSecret"`
 	VoiceBridgePSK    string `json:"voiceBridgePsk"`
 	VoiceTicketSecret string `json:"voiceTicketSecret"`
 	EventBusCredsFile string `json:"eventBusCredsFile"`
@@ -281,7 +280,6 @@ func (c Config) Sanitized() SanitizedConfig {
 		TelemetryKey:      setness(len(c.TelemetryKey) > 0),
 		AdminAPIToken:     setness(c.AdminAPIToken != ""),
 		ScreeningToken:    setness(c.ScreeningToken != ""),
-		RoomCreateSecret:  setness(c.RoomCreateSecret != ""),
 		VoiceBridgePSK:    setness(c.VoiceBridgePSK != ""),
 		VoiceTicketSecret: setness(c.VoiceTicketSecret != ""),
 		EventBusCredsFile: setness(c.EventBusCredsFile != ""),

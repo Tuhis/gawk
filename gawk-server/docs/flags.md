@@ -78,7 +78,6 @@ any case; anything else is a startup error, not the default.
 | `-max-rooms` | `GAWK_MAX_ROOMS` | `10` |
 | `-max-room-broadcasts` | `GAWK_MAX_ROOM_BROADCASTS` | `4` |
 | `-max-room-participants` | `GAWK_MAX_ROOM_PARTICIPANTS` | `50` |
-| `-room-create-secret` | `GAWK_ROOM_CREATE_SECRET` | (empty = anyone with a live broadcast may mint a dynamic room) |
 | `-rooms-file` | `GAWK_ROOMS_FILE` | (empty; JSON array of static rooms for non-Kubernetes deployments) |
 | `-voice-bridge-addr` | `GAWK_VOICE_BRIDGE_ADDR` | (empty; the bridge's internal QUIC `host:port` for observer links) |
 | `-voice-bridge-public-url` | `GAWK_VOICE_BRIDGE_PUBLIC_URL` | (empty; the bridge's https URL sent to browsers in every voice ticket) |
@@ -110,9 +109,8 @@ any case; anything else is a startup error, not the default.
 without R42 ([docs/44](../../docs/44-rooms.md) D17): the `/room/` routes
 are not registered, no registry is built, `/statusz` has no `rooms`
 section and no `gawk_room*` series exist. With it on, a dynamic room is
-minted by a live broadcaster (`CONNECT /room/new`, gated by
-`-room-create-secret` when set and by `-max-rooms`), joined by its
-six-character code (`CONNECT /room/{code}`), and ends after
+minted by a live broadcaster (`CONNECT /room/new`, up to `-max-rooms`),
+joined by its six-character code (`CONNECT /room/{code}`), and ends after
 `-room-empty-grace` with nobody in it — keep that grace longer than a
 client reconnect interval, or a pod drain ends every room it hosted.
 Static rooms come from `Room` CRs in cluster mode (`rooms.enabled` in the
@@ -165,8 +163,7 @@ room with cameras, and with voice where a bridge is configured and
 `-voice-max-rooms` has room, **without a broadcast**: `broadcast`, `resume`
 and `label` are ignored and the session is the room's creator. Without the
 flag the request is a `404`. What a broadcast proved is replaced by:
-`-room-create-secret` as `create=` when set (`403`), `-publish-secret` as
-`secret=` when set (`403`: a call's participants publish cameras),
+`-publish-secret` as `secret=` when set (`403`: a call's participants publish cameras),
 `-max-rooms` (`429`), and `-max-calls-per-ip` (`429`), the call rooms one
 source address may have open. That cap is per pod, not fleet-wide, exempts
 loopback and `-trusted-cidrs` as the connection rate limiter does, and a

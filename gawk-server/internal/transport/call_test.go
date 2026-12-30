@@ -103,9 +103,8 @@ func TestCallMintIs404WithoutCallsOrCameras(t *testing.T) {
 			if mutate != nil {
 				mutate(o)
 			}
-			o.CreateSecret = "invite"
 		})
-		for _, q := range []string{"", "&create=invite&secret=pub", "&create=wrong&secret=wrong"} {
+		for _, q := range []string{"", "&secret=pub", "&secret=wrong"} {
 			status, outcome := callOutcome(t, srv, sm, callReq(callerA, q))
 			wantRefused(t, name+" "+q, status, outcome, http.StatusNotFound, metrics.OutcomeNotFound)
 		}
@@ -119,35 +118,22 @@ func TestCallMintIs404WithoutCallsOrCameras(t *testing.T) {
 	wantRefused(t, "no registry", status, outcome, http.StatusNotFound, metrics.OutcomeNotFound)
 }
 
-// The create secret and the publish secret are each required when set: 403
-// on a wrong or missing one, before any room exists.
+// The publish secret is required when set: 403 on a wrong or missing one,
+// before any room exists.
 func TestCallMintSecrets(t *testing.T) {
 	for _, tc := range []struct {
-		name            string
-		create, publish string // configured
-		query           string
-		pass            bool
+		name    string
+		publish string // configured
+		query   string
+		pass    bool
 	}{
-		{"no secrets configured", "", "", "", true},
-		{"no secrets configured, some presented", "", "", "&create=x&secret=y", true},
-		{"create secret missing", "invite", "", "", false},
-		{"create secret wrong", "invite", "", "&create=nope", false},
-		{"create secret as the publish parameter", "invite", "", "&secret=invite", false},
-		{"create secret right", "invite", "", "&create=invite", true},
-		{"publish secret missing", "", "pub", "", false},
-		{"publish secret wrong", "", "pub", "&secret=nope", false},
-		{"publish secret as the create parameter", "", "pub", "&create=pub", false},
-		{"publish secret right", "", "pub", "&secret=pub", true},
-		{"both set, both right", "invite", "pub", "&create=invite&secret=pub", true},
-		{"both set, create wrong", "invite", "pub", "&create=nope&secret=pub", false},
-		{"both set, publish wrong", "invite", "pub", "&create=invite&secret=nope", false},
-		{"both set, publish missing", "invite", "pub", "&create=invite", false},
-		{"both set, create missing", "invite", "pub", "&secret=pub", false},
+		{"no secret configured", "", "", true},
+		{"no secret configured, one presented", "", "&secret=y", true},
+		{"publish secret missing", "pub", "", false},
+		{"publish secret wrong", "pub", "&secret=nope", false},
+		{"publish secret right", "pub", "&secret=pub", true},
 	} {
-		srv, sm, _, reg := newRoomOutcomeServer(t, config.Config{PublishSecret: tc.publish}, true, func(o *roomsrv.Options) {
-			callsOn(o)
-			o.CreateSecret = tc.create
-		})
+		srv, sm, _, reg := newRoomOutcomeServer(t, config.Config{PublishSecret: tc.publish}, true, callsOn)
 		status, outcome := callOutcome(t, srv, sm, callReq(callerA, tc.query))
 		if tc.pass {
 			wantPassed(t, tc.name, status, outcome)
@@ -443,18 +429,12 @@ func dialStatus(t *testing.T, ctx context.Context, url string, clientTLS *tls.Co
 func TestCallMintOverTheWire(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	relay := startCallRelay(t, ctx, func(c *config.Config) { c.PublishSecret = "pub" }, func(o *roomsrv.Options) {
-		callVoiceOn(o)
-		o.CreateSecret = "invite"
-	})
+	relay := startCallRelay(t, ctx, func(c *config.Config) { c.PublishSecret = "pub" }, callVoiceOn)
 	// No broadcast exists on this relay at all.
-	if _, status := dialStatus(t, ctx, relay.url("/room/new?call=1&create=invite"), relay.tls, ""); status != http.StatusForbidden {
+	if _, status := dialStatus(t, ctx, relay.url("/room/new?call=1"), relay.tls, ""); status != http.StatusForbidden {
 		t.Fatalf("call without the publish secret: status %d, want 403", status)
 	}
-	if _, status := dialStatus(t, ctx, relay.url("/room/new?call=1&secret=pub"), relay.tls, ""); status != http.StatusForbidden {
-		t.Fatalf("call without the create secret: status %d, want 403", status)
-	}
-	sess := dial(t, ctx, relay.url("/room/new?call=1&create=invite&secret=pub&name=Ann&broadcast=ZZZZZZ&resume=00&label=nope"), relay.tls)
+	sess := dial(t, ctx, relay.url("/room/new?call=1&secret=pub&name=Ann&broadcast=ZZZZZZ&resume=00&label=nope"), relay.tls)
 	creator := helloCaps(t, ctx, sess, "", wire.RoomCapCamera|wire.RoomCapVoice)
 	st := creator.nextState(t)
 	if st.Flags != wire.RoomStateFlagDynamic|wire.RoomStateFlagCreator|wire.RoomStateFlagAttachOK {

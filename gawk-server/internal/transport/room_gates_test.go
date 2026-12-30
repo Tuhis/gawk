@@ -211,11 +211,11 @@ func TestRoomJoinWithEmptyCodeIs404(t *testing.T) {
 // The mint route's status vocabulary, one registry sentinel per case, each
 // under the outcome the design assigns it (docs/44 §4.4 step 1).
 func TestRoomMintStatusVocabulary(t *testing.T) {
-	t.Run("wrong create secret is 403 unauthorized", func(t *testing.T) {
-		srv, sm, r, _ := newRoomOutcomeServer(t, config.Config{}, true, func(o *roomsrv.Options) { o.CreateSecret = "invite" })
-		id, tok := liveBroadcast(t, srv, r)
+	t.Run("wrong resume token is 403 unauthorized", func(t *testing.T) {
+		srv, sm, r, _ := newRoomOutcomeServer(t, config.Config{}, true, nil)
+		id, _ := liveBroadcast(t, srv, r)
 		w := httptest.NewRecorder()
-		srv.handleRoomNew(w, roomNewReq("broadcast="+id+"&resume="+tok+"&create=wrong"))
+		srv.handleRoomNew(w, roomNewReq("broadcast="+id+"&resume=00"))
 		if w.Code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403", w.Code)
 		}

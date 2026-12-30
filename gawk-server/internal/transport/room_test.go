@@ -334,7 +334,7 @@ func sessionCloseCode(t *testing.T, sess *webtransport.Session) int {
 func TestRoomJoinStatusVocabulary(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	port, clientTLS, _, _, reg := startRoomServer(t, ctx, func(o *roomsrv.Options) { o.MaxParticipants = 1; o.CreateSecret = "invite" })
+	port, clientTLS, _, _, reg := startRoomServer(t, ctx, func(o *roomsrv.Options) { o.MaxParticipants = 1 })
 	if err := reg.UpsertStatic(roomsrv.StaticRoom{Code: "TuhisRoom", AttachSecret: "key"}); err != nil {
 		t.Fatal(err)
 	}
@@ -353,12 +353,11 @@ func TestRoomJoinStatusVocabulary(t *testing.T) {
 	expect(base+"/room/nosuch", http.StatusNotFound)
 	expect(base+"/room/TuhisRoom?attach=wrong", http.StatusForbidden)
 	expect(base+"/room/TuhisRoom?creator=00000000000000000000000000000000", http.StatusForbidden)
-	// Mint gates: unknown broadcast, wrong create secret.
+	// Mint gates: unknown broadcast, wrong resume token.
 	pub, id, tokenHex := dialPublisherHandshake(t, ctx, port, clientTLS)
 	defer pub.CloseWithError(0, "")
-	expect(base+"/room/new?broadcast="+id+"&resume="+tokenHex, http.StatusForbidden)
-	expect(base+"/room/new?broadcast=ZZZZZZ&resume="+tokenHex+"&create=invite", http.StatusNotFound)
-	expect(base+"/room/new?broadcast="+id+"&resume=00&create=invite", http.StatusForbidden)
+	expect(base+"/room/new?broadcast=ZZZZZZ&resume="+tokenHex, http.StatusNotFound)
+	expect(base+"/room/new?broadcast="+id+"&resume=00", http.StatusForbidden)
 
 	// A static-room viewer needs no secret; the right secret grants attach.
 	viewer := openControl(t, ctx, base+"/room/tuhisroom", clientTLS, "v")
@@ -377,7 +376,7 @@ func TestRoomJoinStatusVocabulary(t *testing.T) {
 	token, _ := hex.DecodeString(tokenHex)
 	bc.command(t, wire.RoomCommand{Kind: wire.RoomCommandAttach, BroadcastID: id, ResumeToken: token})
 	bc.nextEvent(t, wire.RoomEventAttachmentAdded)
-	expect(base+"/room/new?broadcast="+id+"&resume="+tokenHex+"&create=invite", http.StatusConflict)
+	expect(base+"/room/new?broadcast="+id+"&resume="+tokenHex, http.StatusConflict)
 }
 
 // BUGS.md "A room mint whose answer is lost can never be retried", end to

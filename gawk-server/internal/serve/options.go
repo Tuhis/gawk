@@ -83,7 +83,6 @@ func roomOptions(cfg config.Config) roomsrv.Options {
 		MaxRooms:        cfg.MaxRooms,
 		MaxBroadcasts:   cfg.MaxRoomBroadcasts,
 		MaxParticipants: cfg.MaxRoomParticipants,
-		CreateSecret:    cfg.RoomCreateSecret,
 		// R89 (docs/93 D8): the registry's camera knobs. The ingest cap,
 		// -camera-max-bandwidth, is the transport's: it reads cfg when it
 		// mints a camera's hub (transport.startMint).

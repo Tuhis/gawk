@@ -31,7 +31,6 @@ var (
 		"StatelessResetKey",
 		"AdminAPIToken",
 		"ScreeningToken",
-		"RoomCreateSecret",
 		// R79: both voice links' PSK and the ticket HMAC key.
 		"VoiceBridgePSK",
 		"VoiceTicketSecret",

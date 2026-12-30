@@ -110,10 +110,6 @@ type Config struct {
 	RoomMaxKnocksPerIP int
 	// RoomKnockTimeout ends a knock nobody answered (docs/100 D8).
 	RoomKnockTimeout time.Duration
-	// RoomCreateSecret, when set, is required to mint a dynamic room — the
-	// hosted "paid / invited" gate. It rations creation, it is not identity,
-	// exactly like PublishSecret.
-	RoomCreateSecret string
 
 	// Room voice through gawk-mumble-bridge (R79, docs/80 §11.4). Voice is
 	// configured only when VoiceBridgeAddr, VoiceBridgePublicURL,
@@ -659,8 +655,6 @@ func (c *Config) register(k *knobs, p Profile) {
 		"maximum knocks one source address may have open through this pod (not fleet-wide); loopback and -trusted-cidrs are exempt; 0 disables")
 	k.duration(&c.RoomKnockTimeout, "room-knock-timeout", "10m", positive,
 		"how long a knock waits for someone in the room to answer before it ends as unanswered (R97)")
-	k.str(&c.RoomCreateSecret, "room-create-secret", "",
-		"when set, required (as ?create=) to mint a dynamic room; static rooms are unaffected")
 	k.trimmed(&c.VoiceBridgeAddr, "voice-bridge-addr", "",
 		"R79 room voice: gawk-mumble-bridge's internal QUIC address (host:port) the home pod dials for observer links; voice needs this, -voice-bridge-public-url, -voice-bridge-psk and -voice-ticket-secret, and -rooms")
 	k.trimmed(&c.VoiceBridgePublicURL, "voice-bridge-public-url", "",

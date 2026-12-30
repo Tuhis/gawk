@@ -50,7 +50,7 @@ The integrations are why the model is shaped the way it is.
 | D14 | **Room control travels over a new WebTransport route, `CONNECT /room/{code}`, as length-prefixed `wire` records on one bidirectional stream.** Media stays on ordinary per-broadcast `/subscribe` sessions. | Keeps the datagram path byte-identical and the relay a byte forwarder for media. Four new wire types, mirrored in all four implementations with golden vectors (D15). |
 | D15 | **New wire types 0x13–0x16 and close code 4007 (`RoomEnded`, terminal)**, allocated in `gawk-server/wire/wire.go` and mirrored in `wire.ts`, `gawk-broadcast/internal/wirecheck`, `gawk-broadcast-windows/crates/wire`. | The convention. The native mirrors need only the attach subset at runtime but carry every vector. |
 | D16 | **Room codes are joinable secrets, exactly like broadcast IDs: never exposed raw, never hashed unkeyed.** `/statusz`, metrics and telemetry key rooms by the same per-process HMAC. Static slugs are treated identically even though they are less secret. | The existing invariant, extended. |
-| D17 | **Every new knob is plumbed through `registryOptions`**: `-rooms`, `-room-empty-grace`, `-max-rooms`, `-max-room-broadcasts`, `-max-room-participants`, `-room-create-secret`, flags + `GAWK_*` envs + Helm values. `-rooms` defaults **off**. | The R2 lesson. Default-off keeps every existing deployment byte-identical until the operator turns it on; `-room-create-secret` is the hosted-deployment gate that lets dynamic-room creation be a paid or invited feature without touching static rooms. |
+| D17 | **Every new knob is plumbed through `registryOptions`**: `-rooms`, `-room-empty-grace`, `-max-rooms`, `-max-room-broadcasts`, `-max-room-participants`, flags + `GAWK_*` envs + Helm values. `-rooms` defaults **off**. | The R2 lesson. Default-off keeps every existing deployment byte-identical until the operator turns it on. *Revised 2026-12-30: the room creation secret, a separate gate on minting, was removed (§11).* |
 | D18 | **Chat and voice are designed as capabilities of the room event model now and built later.** The room snapshot carries a `capabilities` list; the event and command type spaces reserve ranges; the participant record carries a `speaking` flag from day one. The `Room` CR spec has an `integrations` block, empty in v1. | Owner's instruction that the design anticipate significant integrations. §4.11 says exactly what is reserved and why, so the later milestones are additive. |
 | D19 | **Typed codes resolve through a new `#/join/<code>` route that tries `/room/` first, then `/subscribe/`.** Links stay unambiguous: `#/view/<id>`, `#/room/<code>`. | The relay is HTTP/3-only, so a browser `fetch` to a resolve endpoint is not dependable; a WebTransport `CONNECT` is. One extra handshake on a typed broadcast code is the price, paid only by the join box. |
 | D20 | **The admin portal manages static rooms** (create, rotate the attach secret, delete, and end a dynamic room) through `Room` CRs, and a room ends fleet-wide by CR deletion, which every pod's informer sees. | Same actuation path R39 built for bans; `gawk-admin` already has the RBAC and the CRD tooling. |
@@ -176,7 +176,7 @@ Rules:
 
 1. **Mint**: only a publisher creates a dynamic room. `CONNECT /room/new`
    carries the resume token of a live broadcast (the same proof as attach,
-   D9) and is gated by `-room-create-secret` when set and by `-max-rooms`.
+   D9) and is bounded by `-max-rooms`.
    The relay mints a code, creates the CR with itself as lease holder,
    attaches that broadcast, and returns the code and the creator token in
    the first control record. The minting session is already a participant.
@@ -764,7 +764,6 @@ stack.
 | `-max-rooms` | `GAWK_MAX_ROOMS` | `10` | Live dynamic rooms per pod (fleet-wide in cluster mode, enforced at CR create) |
 | `-max-room-broadcasts` | `GAWK_MAX_ROOM_BROADCASTS` | `4` | Attachments per room (static rooms may override in spec) |
 | `-max-room-participants` | `GAWK_MAX_ROOM_PARTICIPANTS` | `50` | Control sessions per room |
-| `-room-create-secret` | `GAWK_ROOM_CREATE_SECRET` | `""` | When set, required to mint a dynamic room; the hosted "paid / invited" gate |
 | `-rooms-file` | `GAWK_ROOMS_FILE` | `""` | Static room definitions outside Kubernetes |
 
 All through `registryOptions`, all in `values.yaml`. The chart ships the
@@ -843,8 +842,6 @@ service account created, enforced by a creator stamp on the `Room` CR
 - Room participants see attached broadcast IDs (D1). A room code is
   therefore a superset secret; the UI says so where it offers the share
   action.
-- `-room-create-secret` is a fleet-level gate like `-publish-secret`: it
-  rations creation, it is not identity.
 - The internal `/internal/room/` route uses the cluster PSK and the lease
   generation, and, like `/internal/subscribe/`, must never be routed
   publicly. So does R74's `POST /internal/roomvouch/{code}`, which forwards
@@ -967,8 +964,8 @@ the manual pass outcome.
   was minted from, while that broadcast is still attached there, now
   answers with that room: the same code and creator token, no second
   room, no second `room.opened`, no second `gawk_rooms_minted_total`, and
-  a failed upgrade does not end it. The create secret and the resume proof
-  still come first, and the resume token is the minter's own credential,
+  a failed upgrade does not end it. The resume proof
+  still comes first, and the resume token is the minter's own credential,
   so the creator token goes to nobody new. A broadcast in a room it did
   not mint is still 409. The minter is not in the CR, so on a pod that
   adopted the room the repeat is still 409.
@@ -1029,10 +1026,17 @@ the manual pass outcome.
 - **Stopping a native broadcast does not detach it**; the tile shows
   *away* until the broadcast grace expires, per §4.4. Joining a different
   room detaches first (D1).
-- **`-room-create-secret` is never persisted by the native broadcasters**
-  (flag/env per run): it is the operator's invite, not a broadcaster
-  credential. "Open room view" on Linux needs `-app-url`, since that
-  broadcaster has no compiled-in app URL; the GUI shows a caption instead.
+- **The room creation secret was removed (owner decision, 2026-12-30).**
+  `-room-create-secret` (`GAWK_ROOM_CREATE_SECRET`, chart
+  `rooms.createSecret`/`createSecretRef`) made the relay refuse a mint, of
+  a room or of a call, without the secret in `create=`. No app ever had a
+  place to type it, so a relay that set it had no rooms or calls from the
+  apps. `-publish-secret` covers most of the need: a mint needs a live
+  broadcast, and a call presents the secret itself. What is gone is "may
+  stream, but may not create rooms". Building a prompt for it was turned
+  down. What an upgrading operator sees is in
+  [`self-hosting.md`](self-hosting.md) §10.
+- **"Open room view" on Linux needs `-app-url`**, since that broadcaster has no compiled-in app URL; the GUI shows a caption instead.
 - **The web broadcaster's own tile paints the local capture preview**, not
   a self-`/subscribe`: no extra uplink, muted by construction. Native
   broadcasts still appear as ordinary remote tiles. "Source" on the own
@@ -1057,9 +1061,7 @@ the manual pass outcome.
   `POST /rooms/{name}/end` on a static room is 409 ("a static room never
   ends", D7) rather than an alias of delete; rotating the secret of a
   secret-less static room *adds* the gate instead of failing.
-- **Windows: no create-secret field in the card** (the engine carries it,
-  the shell passes empty; a `-room-create-secret` relay answers 403 and the
-  status line says so), and the room session's lifetime is the broadcast's.
+- **Windows: the room session's lifetime is the broadcast's.**
 - **Native broadcasters: one name, changeable while live (revision
   2026-09-14).** The natives shipped a separate "Tile label" next to the
   nickname, and both were read once at start — a broadcaster who went live

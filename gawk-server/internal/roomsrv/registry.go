@@ -67,8 +67,8 @@ var (
 	// already upgraded when it moved is closed so that it reconnects, where
 	// a plain ErrNotFound would tell it the room is gone.
 	ErrMoved = fmt.Errorf("%w: the room moved to another pod", ErrNotFound)
-	// ErrForbidden: wrong attach secret, wrong creator token, wrong
-	// create secret, bad resume proof, or a grant the participant lacks.
+	// ErrForbidden: wrong attach secret, wrong creator token, bad
+	// resume proof, or a grant the participant lacks.
 	ErrForbidden = errors.New("roomsrv: forbidden")
 	// ErrFull: -max-room-participants reached.
 	ErrFull = errors.New("roomsrv: room full")
@@ -146,8 +146,6 @@ type Options struct {
 	MaxRooms        int
 	MaxBroadcasts   int
 	MaxParticipants int
-	// CreateSecret gates dynamic-room minting when set (-room-create-secret).
-	CreateSecret string
 	// Broadcasts is required.
 	Broadcasts BroadcastSource
 	// Tokens may be installed later with SetTokens (the transport owns the
@@ -831,8 +829,6 @@ type MintRequest struct {
 	BroadcastID string
 	ResumeToken []byte
 	Label       string
-	// CreateSecret is the presented -room-create-secret.
-	CreateSecret string
 	// Voice asks for a voice-live room (?voice=1, docs/80 C3): granted when
 	// voice is configured and -voice-max-rooms has room, else the room is
 	// minted without voice (MintResult.Voice says which).
@@ -863,9 +859,9 @@ type MintResult struct {
 }
 
 // Mint creates a dynamic room with the requesting broadcast attached
-// (docs/44 §4.4 step 1). Gate order: create secret (ErrForbidden),
-// broadcast known (ErrNotFound — /subscribe already reveals liveness, so
-// answering it before the proof leaks nothing), resume proof
+// (docs/44 §4.4 step 1). Gate order: broadcast known
+// (ErrNotFound — /subscribe already reveals liveness, so answering it
+// before the proof leaks nothing), resume proof
 // (ErrForbidden), not attached elsewhere (ErrAlreadyAttached), -max-rooms
 // (ErrMaxRooms). The room starts
 // its empty grace immediately so a mint whose session never arrives is
@@ -878,9 +874,6 @@ type MintResult struct {
 // already passed, and a broadcast's resume token is the minter's own
 // credential, so handing back the creator token grants nothing new.
 func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error) {
-	if err := r.CheckCreateSecret(req.CreateSecret); err != nil {
-		return MintResult{}, err
-	}
 	id, err := broadcastid.Normalize(req.BroadcastID)
 	if err != nil {
 		return MintResult{}, ErrNotFound
@@ -934,16 +927,6 @@ func (r *Registry) Mint(ctx context.Context, req MintRequest) (MintResult, error
 	r.log.Info("room minted", "room_key", r.opts.Obfuscate(res.Code), "broadcast_key", r.opts.Obfuscate(id), "voice", res.Voice, "cameras", res.Cameras)
 	r.notifyAttachments(rm)
 	return res, nil
-}
-
-// CheckCreateSecret is the -room-create-secret gate of both mints: nil when
-// no secret is configured or the presented one matches, ErrForbidden
-// otherwise. Compared in constant time.
-func (r *Registry) CheckCreateSecret(presented string) error {
-	if r.opts.CreateSecret != "" && subtle.ConstantTimeCompare([]byte(presented), []byte(r.opts.CreateSecret)) != 1 {
-		return fmt.Errorf("%w: create secret", ErrForbidden)
-	}
-	return nil
 }
 
 // mintPlan is what differs between the two ways a dynamic room is minted:
