@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.85.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.85.0...gawk-app/v0.85.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **app:** remove the contact from the front page footer ([#1218](https://github.com/Tuhis/gawk/issues/1218)) ([1da322a](https://github.com/Tuhis/gawk/commit/1da322a8ee9b3b990142d1c99a2ce07dbd9a023b))
+
 ## [0.85.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.84.0...gawk-app/v0.85.0) (2026-12-30)
 
 
