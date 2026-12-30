@@ -2,7 +2,7 @@
 import XCTest
 
 /// Joining (docs/70 D4, K7, K8, K12, D21): the resolver's three outcomes,
-/// room records and their migration, and what links open.
+/// room records, and what links open.
 @MainActor
 final class JoinTests: XCTestCase {
     /// A probe the test answers by hand.
@@ -57,17 +57,6 @@ final class JoinTests: XCTestCase {
 
     private func settings() -> AppSettings {
         AppSettings(defaults: UserDefaults(suiteName: "fi.ioio.gawk.tests.\(UUID().uuidString)")!)
-    }
-
-    func testAPreR68ListBecomesUnsavedRecentRooms() {
-        let defaults = UserDefaults(suiteName: "fi.ioio.gawk.tests.\(UUID().uuidString)")!
-        defaults.set(["lan-party", "K7XQ2M"], forKey: "recentRooms")
-        let s = AppSettings(defaults: defaults)
-        XCTAssertEqual(s.yourRooms.map(\.code), ["lan-party", "K7XQ2M"], "the old order")
-        XCTAssertTrue(s.yourRooms.allSatisfy { !$0.saved })
-        XCTAssertEqual(s.yourRooms.first?.server, coreInfo().defaultRelayUrl)
-        XCTAssertNotNil(defaults.data(forKey: "recentRooms"), "rewritten as records at once")
-        XCTAssertEqual(AppSettings(defaults: defaults).yourRooms, s.yourRooms, "and read back")
     }
 
     func testRoomsAreSavedFirstCappedAndKeepTheirStar() {

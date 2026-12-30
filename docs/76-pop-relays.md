@@ -1298,7 +1298,7 @@ well as or better than datagrams on the downlink in every cell.
     Linux share that load). On iOS it is held against the stream it was
     picked on, keyed as the web's are (`viewer:<code>`, `room:<code>`,
     `broadcast`, which ends when the broadcast does), and the
-    `localRelayOptOuts` user default is removed at launch and never read.
+    `localRelayOptOuts` user default of older builds is never read.
     An iOS opt-out names the PoP the session is on, so it holds even after
     the held offer expired under a room watching the PoP (no `lr=1` to
     home renews it there), and it steers only its own stream: a room's

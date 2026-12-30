@@ -50,19 +50,6 @@ struct LiveView: View {
             } header: {
                 SectionHeader("Room")
             }
-            #if DEBUG
-            Section {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    Text(CaptureDiagnostics.shared.summary)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(Theme.muted)
-                        .textSelection(.enabled)
-                }
-                .gawkRow()
-            } header: {
-                SectionHeader("Capture (debug)")
-            }
-            #endif
         }
         .gawkList()
         .safeAreaInset(edge: .bottom) { end }

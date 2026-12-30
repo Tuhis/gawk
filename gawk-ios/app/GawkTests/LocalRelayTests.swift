@@ -110,15 +110,11 @@ final class LocalRelayTests: XCTestCase {
 
     /// OD18 (item 43.6): "Use … instead" holds for the stream it was picked
     /// on, never longer, and is never stored. The next stream, or the next
-    /// broadcast, follows the PoP's offer again; a build that stored it
-    /// per handle left a key that is cleared and never read.
+    /// broadcast, follows the PoP's offer again.
     func testAnOptOutLastsTheStreamItWasPickedOnAndIsNeverStored() async throws {
         let suite = "fi.ioio.gawk.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
-        defaults.set([offer.handle], forKey: "localRelayOptOuts")
         let s = LocalRelaySwitcher(defaults: defaults)
-        XCTAssertNil(defaults.object(forKey: "localRelayOptOuts"), "the stored key is cleared")
-        XCTAssertNil(s.optedOutHandle, "and never read")
 
         let calls = Calls()
         let answer = found
