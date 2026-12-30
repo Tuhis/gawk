@@ -34,10 +34,24 @@ inputs:
 runs:
   using: composite
   steps:
-    # Explicit rather than assumed: the `licenses` job already sets Python up
-    # by hand rather than relying on the image, and this action runs inside Go,
-    # Node and Rust jobs that have no reason to carry an interpreter.
+    # Checked rather than assumed: this action runs inside Go, Node and Rust
+    # jobs that have no reason to carry an interpreter. Where one is there,
+    # coverage.py needs only the standard library of 3.12, which both Ubuntu
+    # 24.04 and the desktop pool's image have, so nothing is downloaded:
+    # setup-python fetched 119 MB for these few seconds in every test job on
+    # that pool (2026-12-29).
+    - name: Look for Python 3.12 or later
+      id: python
+      shell: bash
+      run: |
+        if python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null; then
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          python3 --version
+        else
+          echo "None on PATH; setting one up."
+        fi
     - uses: actions/setup-python@v7
+      if: steps.python.outputs.found != 'true'
       with:
         python-version: "3.15"
     - name: Measure

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,14 +50,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import fi.ioio.gawk.data.AppSettings
+import fi.ioio.gawk.data.Safety
+import fi.ioio.gawk.ui.BlockDialog
+import fi.ioio.gawk.ui.BlockRequest
 import fi.ioio.gawk.ui.GawkTheme
+import fi.ioio.gawk.ui.ReportDialog
+import fi.ioio.gawk.ui.ReportRequest
+import fi.ioio.gawk.ui.StreamSafetyMenu
 import fi.ioio.gawk.ui.Tokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import uniffi.gawk_client.ReportCategory
+import uniffi.gawk_client.ReportException
+import uniffi.gawk_client.ReportSubject
+import uniffi.gawk_client.RoomReportTarget
+import uniffi.gawk_client.RoomTile
 import uniffi.gawk_client.RoomView
 import uniffi.gawk_client.RoomWatch
 import uniffi.gawk_client.RoomWatchListener
@@ -210,6 +223,50 @@ class PlayerActivity : ComponentActivity() {
 
     @Composable
     private fun StreamScreen(code: String) {
+        // R100 (docs/103 D18): a blocked stream shows a card with Unblock
+        // instead of playing.
+        val blocks by Safety.blocks.collectAsState()
+        val blocked = remember(blocks) { Safety.isStreamBlocked(relay, code) }
+        if (blocked) {
+            BlockedCard(close = { finish() }, unblock = { Safety.unblockStream(relay, code) })
+        } else {
+            Playing(code)
+        }
+    }
+
+    @Composable
+    private fun BlockedCard(close: () -> Unit, unblock: () -> Unit) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.testTag("player.card")) {
+                Text("You blocked this stream", color = Tokens.text, fontSize = 17.sp)
+                Row {
+                    TextButton(onClick = close) { Text("Close") }
+                    TextButton(onClick = unblock, modifier = Modifier.testTag("player.unblock")) { Text("Unblock") }
+                }
+            }
+        }
+    }
+
+    /** R100 (docs/103 §5.4, §5.6): a stream's Report and Block, in a room or alone. */
+    private fun streamReport(target: RoomReportTarget.Stream?, code: String, label: String, roomCode: String): ReportRequest {
+        val watch = room
+        val session = sessions[code]
+        val send = fun(c: ReportCategory, n: String) {
+            when {
+                target != null -> (watch ?: throw ReportException.NoAnswer()).report(c, target, n)
+                else -> (session ?: throw ReportException.NoAnswer()).report(c, n)
+            }
+        }
+        return ReportRequest(ReportSubject.Stream, relay, send, streamBlock(code, label, roomCode))
+    }
+
+    private fun streamBlock(code: String, label: String, roomCode: String) = BlockRequest(relay, label) {
+        Safety.blockStream(relay, code, label, roomCode)
+        sessions.remove(code)?.close()
+    }
+
+    @Composable
+    private fun Playing(code: String) {
         val s = remember { session(code) }
         val ui by s.ui.collectAsState()
         LaunchedEffect(ui.videoSize) {
@@ -218,6 +275,10 @@ class PlayerActivity : ComponentActivity() {
         val pip by inPip.collectAsState()
         var chrome by remember { mutableStateOf(true) }
         var stats by remember { mutableStateOf(false) }
+        var reporting by remember { mutableStateOf<ReportRequest?>(null) }
+        var blocking by remember { mutableStateOf<BlockRequest?>(null) }
+        reporting?.let { ReportDialog(it) { reporting = null } }
+        blocking?.let { BlockDialog(it, close = { blocking = null }) }
         LaunchedEffect(chrome) {
             if (chrome) {
                 delay(Tokens.CONTROL_IDLE_MS)
@@ -232,7 +293,13 @@ class PlayerActivity : ComponentActivity() {
             StatusOverlay(ui.status, ui.unsupportedCodec, code, Modifier.align(Alignment.Center))
             if (!pip) {
                 AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
-                    Chrome(title = code, live = ui.status is ViewerStatus.Live, onStats = { stats = !stats })
+                    Chrome(
+                        title = code,
+                        live = ui.status is ViewerStatus.Live,
+                        onStats = { stats = !stats },
+                        onReport = if (ui.reportOffered) ({ reporting = streamReport(null, code, "", "") }) else null,
+                        onBlock = { blocking = streamBlock(code, "", "") },
+                    )
                 }
                 if (stats) StatsSheet(ui.stats, Modifier.align(Alignment.BottomCenter))
             }
@@ -240,7 +307,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Chrome(title: String, live: Boolean, onStats: () -> Unit) {
+    private fun Chrome(title: String, live: Boolean, onStats: () -> Unit, onReport: (() -> Unit)?, onBlock: () -> Unit) {
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(
                 Modifier.fillMaxWidth().padding(8.dp),
@@ -264,6 +331,7 @@ class PlayerActivity : ComponentActivity() {
                 IconButton(onClick = { enterPictureInPictureMode(PictureInPictureParams.Builder().build()) }) {
                     Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "Picture in Picture", tint = Color.White)
                 }
+                StreamSafetyMenu("player", onReport, onBlock)
             }
         }
     }
@@ -276,7 +344,26 @@ class PlayerActivity : ComponentActivity() {
         val ended by roomEnded.collectAsState()
         val pip by inPip.collectAsState()
         var focus by remember { mutableStateOf<String?>(null) }
-        val tiles = view?.tiles.orEmpty().filter { it.live }.take(MAX_PLAYING_TILES)
+        // R100 (docs/103 D18): a blocked stream is never subscribed.
+        val allBlocks by Safety.blocks.collectAsState()
+        val hidden = remember(view, allBlocks) { view?.let { Safety.roomBlocks(relay, it).streams.toSet() }.orEmpty() }
+        val tiles = view?.tiles.orEmpty().filter { it.live && it.broadcastId !in hidden }.take(MAX_PLAYING_TILES)
+        var reporting by remember { mutableStateOf<ReportRequest?>(null) }
+        var blocking by remember { mutableStateOf<BlockRequest?>(null) }
+        reporting?.let { ReportDialog(it) { reporting = null } }
+        blocking?.let { BlockDialog(it, close = { blocking = null }) }
+        val roomCode = view?.code.orEmpty()
+        val offered = view?.takesReports == true
+        val tileMenu: @Composable (RoomTile, Modifier) -> Unit = { tile, m ->
+            StreamSafetyMenu(
+                "room.tile.${tile.broadcastId}",
+                onReport = if (offered) ({
+                    reporting = streamReport(RoomReportTarget.Stream(tile.broadcastId), tile.broadcastId, tile.label, roomCode)
+                }) else null,
+                onBlock = { blocking = streamBlock(tile.broadcastId, tile.label, roomCode) },
+                modifier = m,
+            )
+        }
         // Viewers for tiles that left the room stop.
         LaunchedEffect(tiles.map { it.broadcastId }) {
             val keep = tiles.map { it.broadcastId }.toSet()
@@ -293,7 +380,10 @@ class PlayerActivity : ComponentActivity() {
                     val tile = tiles.firstOrNull { it.broadcastId == id } ?: tiles.first()
                     Box(Modifier.fillMaxSize().clickable { if (tiles.size > 1) focus = null }) {
                         VideoSurface(session(tile.broadcastId), Modifier.fillMaxSize())
-                        if (!pip) Label(tile.label, Modifier.align(Alignment.BottomStart).safeDrawingPadding().padding(12.dp))
+                        if (!pip) {
+                            Label(tile.label, Modifier.align(Alignment.BottomStart).safeDrawingPadding().padding(12.dp))
+                            tileMenu(tile, Modifier.align(Alignment.BottomEnd).safeDrawingPadding())
+                        }
                     }
                 }
                 else -> LazyVerticalGrid(
@@ -306,6 +396,7 @@ class PlayerActivity : ComponentActivity() {
                         Box(Modifier.aspectRatio(16f / 9f).background(Color.Black).clickable { focus = tile.broadcastId }) {
                             VideoSurface(session(tile.broadcastId), Modifier.fillMaxSize())
                             Label(tile.label, Modifier.align(Alignment.BottomStart).padding(6.dp))
+                            tileMenu(tile, Modifier.align(Alignment.TopEnd))
                         }
                     }
                 }

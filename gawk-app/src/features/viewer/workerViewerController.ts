@@ -67,6 +67,9 @@ export class WorkerViewerController {
   private armAudioRequested = false;
   private armAudioSent = false;
   private armAudioCodec: AudioMuxCodec | null = null;
+  // R100: reports waiting for the worker's answer, by request id.
+  private reports = new Map<number, (reply: Uint8Array | null) => void>();
+  private nextReport = 1;
 
   constructor(canvas: HTMLCanvasElement, cb: WorkerViewerCallbacks, opts: WorkerViewerOptions = {}) {
     this.canvas = canvas;
@@ -122,7 +125,24 @@ export class WorkerViewerController {
       return;
     }
     if (this.disposed) return;
+    if (msg.type === 'reportResult') {
+      const done = this.reports.get(msg.id);
+      this.reports.delete(msg.id);
+      done?.(msg.reply);
+      return;
+    }
     this.cb.onEvent(msg);
+  }
+
+  // R100 (docs/103 D4): one encoded Report on the worker's live session;
+  // resolves to the relay's answer, or null when there is none.
+  sendReport(report: Uint8Array): Promise<Uint8Array | null> {
+    if (!this.worker || this.disposed || !this.booted || !this.supported) return Promise.resolve(null);
+    const id = this.nextReport++;
+    return new Promise((resolve) => {
+      this.reports.set(id, resolve);
+      this.post({ type: 'report', id, report });
+    });
   }
 
   private post(cmd: ViewerWorkerCommand, transfer?: Transferable[]): void {
@@ -242,5 +262,7 @@ export class WorkerViewerController {
     this.disposed = true;
     this.clearBootTimer();
     this.worker?.terminate();
+    for (const done of this.reports.values()) done(null);
+    this.reports.clear();
   }
 }

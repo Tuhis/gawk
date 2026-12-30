@@ -8,7 +8,7 @@
 // ClusterIP-only listener, like the relay's ops port, and carries no
 // broadcast, session or room identifiers — nothing here is worth hiding.
 //
-// The exposition format is written by hand. It is five gauges, and the module
+// The exposition format is written by hand. It is a handful of values, and the module
 // otherwise carries no metrics dependency; client_golang would be most of its
 // dependency graph for that.
 package opsmetrics
@@ -32,10 +32,11 @@ type Registry struct {
 	// must not export an "engine down" an alert would fire on.
 	sqlExpected bool
 
-	mu       sync.Mutex
-	sqlUp    bool
-	views    []sqlengine.ViewHealth
-	probedAt time.Time
+	mu        sync.Mutex
+	sqlUp     bool
+	views     []sqlengine.ViewHealth
+	probedAt  time.Time
+	late, dup func() uint64
 }
 
 // New builds a registry.
@@ -58,6 +59,14 @@ func (r *Registry) SetViews(views []sqlengine.ViewHealth, at time.Time) {
 	r.probedAt = at
 }
 
+// SetSessionCounters wires the session writer's dropped-batch counts, read on
+// each scrape.
+func (r *Registry) SetSessionCounters(late, duplicates func() uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.late, r.dup = late, duplicates
+}
+
 // Handler serves the exposition.
 func (r *Registry) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -73,8 +82,15 @@ func (r *Registry) render() string {
 	gauge := func(name, help string) {
 		fmt.Fprintf(&b, "# HELP %s %s\n# TYPE %s gauge\n", name, help, name)
 	}
+	counter := func(name, help string, read func() uint64) {
+		if read != nil {
+			fmt.Fprintf(&b, "# HELP %s %s\n# TYPE %s counter\n%s %d\n", name, help, name, name, read())
+		}
+	}
 	gauge("gawk_telemetry_build_info", "The running version; always 1.")
 	fmt.Fprintf(&b, "gawk_telemetry_build_info{version=%q} 1\n", r.version)
+	counter("gawk_telemetry_late_batches_total", "Batches dropped because their session had already ended.", r.late)
+	counter("gawk_telemetry_duplicate_batches_total", "Batches dropped because they were already stored.", r.dup)
 
 	if !r.sqlExpected {
 		return b.String()

@@ -187,7 +187,76 @@ pub enum Command {
         hold_ms: f64,
     },
     SetPreset(PlayoutPreset),
+    /// R100 (docs/103 D4): report this session's broadcast to the server's
+    /// operator. Sent on the session in hand; with none (between sessions)
+    /// the reply is dropped, which the caller reads as not sent.
+    Report(ReportRequest),
     Stop,
+}
+
+/// How long a report waits for the relay's ack (docs/103 §5.4).
+pub const REPORT_ACK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Where a report's outcome goes, taken once.
+type ReportReply = Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
+
+/// One standalone report and where its outcome goes: `Ok` once the
+/// relay's ReportAck arrived, `Err` otherwise. Dropping it unanswered says
+/// "not sent" too.
+#[derive(Debug, Clone)]
+pub struct ReportRequest {
+    /// One of the wire's `REPORT_CATEGORY_*`.
+    pub category: u8,
+    pub note: String,
+    reply: ReportReply,
+}
+
+impl ReportRequest {
+    /// A request and the receiver its outcome arrives on.
+    pub fn new(
+        category: u8,
+        note: String,
+    ) -> (Self, tokio::sync::oneshot::Receiver<Result<(), String>>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let req = ReportRequest {
+            category,
+            note,
+            reply: Arc::new(std::sync::Mutex::new(Some(tx))),
+        };
+        (req, rx)
+    }
+
+    fn answer(&self, r: Result<(), String>) {
+        if let Some(tx) = self.reply.lock().unwrap().take() {
+            let _ = tx.send(r);
+        }
+    }
+}
+
+impl PartialEq for ReportRequest {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.reply, &other.reply)
+    }
+}
+
+/// Sends one standalone report on `session` (docs/103 D4): a Report on a
+/// fresh bidirectional stream, answered by a ReportAck on it, within
+/// [`REPORT_ACK_TIMEOUT`].
+pub async fn send_report(
+    session: &dyn RelaySession,
+    category: u8,
+    note: &str,
+) -> Result<(), String> {
+    let mut msg = Vec::new();
+    gawk_wire::append_report(&mut msg, &gawk_wire::Report { category, note })
+        .map_err(|e| e.to_string())?;
+    let answer = tokio::time::timeout(
+        REPORT_ACK_TIMEOUT,
+        session.request_bidi(msg, gawk_wire::REPORT_ACK_SIZE),
+    )
+    .await
+    .map_err(|_| "no answer from the relay".to_owned())??;
+    gawk_wire::parse_report_ack(&answer).map_err(|e| e.to_string())
 }
 
 /// What one viewer needs.
@@ -444,6 +513,9 @@ async fn run_session(
     }
     let mut tick = tokio::time::interval(Duration::from_millis(TICK_MS));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // R100: reports in flight; dropped with the session, which answers each
+    // "not sent".
+    let mut reports = tokio::task::JoinSet::new();
     let closed = session.closed();
     tokio::pin!(closed);
     let mut out = Vec::new();
@@ -489,6 +561,14 @@ async fn run_session(
                 Some(Command::SetPreset(p)) => {
                     *preset = p;
                     pipeline.set_preset(p);
+                }
+                Some(Command::Report(req)) => {
+                    let session = session.clone();
+                    reports.spawn(async move {
+                        let r = send_report(session.as_ref(), req.category, &req.note).await;
+                        req.answer(r);
+                    });
+                    while reports.try_join_next().is_some() {}
                 }
             },
         }

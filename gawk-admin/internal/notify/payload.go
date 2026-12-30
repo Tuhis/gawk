@@ -143,6 +143,68 @@ func popEvent(ev store.Event, typ, summary, externalURL string) (string, events.
 	return name, delivery, data, nil
 }
 
+// reportsPortalPath is the Reports view; a report event links to its
+// incident (R100, docs/103 §5.5).
+const reportsPortalPath = "/#/reports"
+
+// isReportEvent reports whether a row type is one of R100's
+// store.EventReport*.
+func isReportEvent(rowType string) bool {
+	return strings.HasPrefix(rowType, "report.")
+}
+
+// reportEvent builds a report.* event's subject, delivery and data from the
+// incident the row names, read through the store's closed accessor
+// (Event.ReportIncident). It names the TARGET and never the reporter: the
+// accessor has no field for a reporter's hash, nickname or address, so none
+// can be built into a delivery whatever the row holds (docs/103 D13, OD16).
+//
+// A row without its incident, its categories or its target kind is refused
+// rather than sent: those are required by the schema and have no safe
+// default, the content_flag.resolved rule.
+func reportEvent(ev store.Event, typ, summary, externalURL string) (string, events.Delivery, any, error) {
+	p := ev.ReportIncident()
+	if p.IncidentID == 0 || len(p.Categories) == 0 || p.TargetKind == "" {
+		return "", events.Delivery{}, nil, fmt.Errorf("notify: %s row %d names no report incident", ev.Type, ev.ID)
+	}
+	if typ == events.TypeReportResolved && p.Resolution == "" {
+		return "", events.Delivery{}, nil, fmt.Errorf("notify: report.resolved row %d carries no resolution", ev.ID)
+	}
+	inc := events.ReportIncident{
+		IncidentID: p.IncidentID, Categories: p.Categories, Count: p.Count, Reporters: p.Reporters,
+		TargetKind: p.TargetKind, BroadcastIDs: p.BroadcastIDs, RoomCode: p.RoomCode,
+		TargetNickname: p.TargetNickname, Note: p.Note,
+	}
+	if ev.PayloadString(store.PayloadSummary) == "" {
+		// The shared fallback names a broadcast; this one names the target.
+		summary = store.SummarizeReportFallback(ev.Type, p)
+	}
+	// A room report is about its room, a stream report about its stream
+	// (docs/52 D9): the cleartext code, else the first broadcast ID.
+	subject := p.RoomCode
+	if subject == "" && len(p.BroadcastIDs) > 0 {
+		subject = p.BroadcastIDs[0]
+	}
+	link := ""
+	if externalURL != "" {
+		link = externalURL + reportsPortalPath + "/" + strconv.FormatInt(p.IncidentID, 10)
+	}
+	delivery := events.Delivery{Summary: summary, PortalURL: link}
+	var data any
+	switch typ {
+	case events.TypeReportReceived:
+		data = events.ReportReceivedData{Actor: ev.Actor, ReportIncident: inc}
+	case events.TypeReportReminded:
+		reminder := max(p.Reminder, 1)
+		data = events.ReportRemindedData{Actor: ev.Actor, ReportIncident: inc, FirstReportAt: p.FirstReportAt, Reminder: reminder}
+	case events.TypeReportResolved:
+		data = events.ReportResolvedData{Actor: ev.Actor, ReportIncident: inc, Resolution: p.Resolution, Reason: p.Reason}
+	default:
+		return "", events.Delivery{}, nil, fmt.Errorf("notify: no data shape for %s", typ)
+	}
+	return subject, delivery, data, nil
+}
+
 // buildEvent renders a persisted moderation event as the CloudEvent a
 // webhook receives: the envelope of docs/52 D1 around the D4 projection of
 // the type's data.
@@ -197,6 +259,11 @@ func buildEvent(ev store.Event, externalURL string) (events.Event, error) {
 	if isPopEvent(ev.Type) {
 		var err error
 		if subject, delivery, data, err = popEvent(ev, typ, summary, externalURL); err != nil {
+			return events.Event{}, err
+		}
+	} else if isReportEvent(ev.Type) {
+		var err error
+		if subject, delivery, data, err = reportEvent(ev, typ, summary, externalURL); err != nil {
 			return events.Event{}, err
 		}
 	} else if isRoomEvent(ev.Type) {

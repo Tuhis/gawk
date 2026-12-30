@@ -263,6 +263,26 @@ fn the_system_cascade_picks_the_pipewire_monitor() {
     assert_eq!(chosen, Source::PipewireMonitor);
 }
 
+/// A stream nothing links blocks pipewiresrc's state change for PipeWire's
+/// own 30 s; the trial must still end at its deadline, because the broadcast
+/// start waits for it.
+#[test]
+fn a_trial_of_an_unlinked_stream_ends_at_its_deadline() {
+    let Some((d, _g)) = daemon() else { return };
+    let _frozen = d.freeze_linking();
+    let t = std::time::Instant::now();
+    let result = gstsrc::trial(
+        &Source::PipewireMonitor,
+        t + std::time::Duration::from_secs(1),
+    );
+    let took = t.elapsed();
+    assert!(result.is_err(), "nothing was linked, yet samples came");
+    assert!(
+        took < std::time::Duration::from_secs(10),
+        "a 1 s budget took {took:?}: {result:?}"
+    );
+}
+
 /// The app-sink monitor, end to end: pwctl creates and links the sink,
 /// gst captures its monitor by serial, and the samples are the app's tone
 /// as F32 stereo on the monotonic clock.

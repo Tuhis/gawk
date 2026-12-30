@@ -205,6 +205,7 @@ on:
       - "tools/releases/keys/**"
       - ".github/actions/rust-windows-preflight/**"
       - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/download-cache/**"
       - ".github/actions/linux-container-setup/**"
       - ".github/actions/coverage/**"
       - ".github/actions/publish-coverage-badges/**"
@@ -235,6 +236,7 @@ on:
       - "tools/releases/keys/**"
       - ".github/actions/rust-windows-preflight/**"
       - ".github/actions/rust-shared-cache/**"
+      - ".github/actions/download-cache/**"
       - ".github/actions/linux-container-setup/**"
       - ".github/actions/coverage/**"
       - ".github/actions/publish-coverage-badges/**"
@@ -269,10 +271,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Kept for the vendored libopus: audiopus_sys's CMakeLists predated CMake
-  # 4's floor. opusic-sys (opus 0.4+) needs only CMake 3.16, so this is now
-  # harmless belt-and-braces (gawk-audio's Cargo.toml).
-  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
   WINDOWS_TARGET: x86_64-pc-windows-msvc
   # The runner's _work volume is a 4Gi RAM-backed emptyDir (ioio
   # actions-runners/gawk.yaml) and it holds the checkout, the Go caches and
@@ -316,6 +314,11 @@ jobs:
         with:
           ref: ${{ inputs.attach_to || github.sha }}
       - uses: ./.github/actions/rust-windows-preflight
+      # A backfill's `attach_to` may predate this action, which is only a cache.
+      - uses: ./.github/actions/download-cache
+        if: hashFiles('.github/actions/download-cache/action.yml') != ''
+        with:
+          cargo-locks: gawk-broadcast-desktop/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -360,6 +363,11 @@ jobs:
         with:
           ref: ${{ inputs.attach_to || github.sha }}
       - uses: ./.github/actions/linux-container-setup
+      # A backfill's `attach_to` may predate this action, which is only a cache.
+      - uses: ./.github/actions/download-cache
+        if: hashFiles('.github/actions/download-cache/action.yml') != ''
+        with:
+          cargo-locks: gawk-broadcast-desktop/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -415,6 +423,11 @@ jobs:
         with:
           ref: ${{ inputs.attach_to || github.sha }}
       - uses: ./.github/actions/linux-container-setup
+      # A backfill's `attach_to` may predate this action, which is only a cache.
+      - uses: ./.github/actions/download-cache
+        if: hashFiles('.github/actions/download-cache/action.yml') != ''
+        with:
+          cargo-locks: gawk-broadcast-desktop/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -459,6 +472,62 @@ jobs:
         if: always() && env.RUSTC_WRAPPER != ''
         run: '"$RUSTC_WRAPPER" --show-stats'
 
+  # The Linux tests on Ubuntu 26.04 (PipeWire 1.6, GStreamer 1.28), which
+  # users run while the release is built on 24.04 (docs/58 OD14). Tests only:
+  # nothing compiled here ships, and coverage is `test`'s. The shared audio and
+  # encode crates run here too, not in rust-core.yml: they hold the PipeWire
+  # and GStreamer suites, and one 26.04 container serves both workspaces.
+  #
+  # The stock image, always in a container: the desktop pool's pods ARE
+  # Ubuntu 24.04. linux-container-setup installs everything (61-110 s).
+  test-ubuntu-26:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    container: ubuntu:26.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: gawk-broadcast-desktop
+        shell: bash
+    env:
+      # As in `test`.
+      CARGO_TARGET_DIR: /tmp/target
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
+      GAWK_REQUIRE_PIPEWIRE: "1"
+      GAWK_REQUIRE_GST: "1"
+      GAWK_REQUIRE_DBUS: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.attach_to || github.sha }}
+      - uses: ./.github/actions/linux-container-setup
+      - uses: ./.github/actions/rust-shared-cache
+        with:
+          password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
+      # The logs are for one intermittent failure: on 2026-12-29 PipeWire never
+      # connected a capture stream here, and nothing recorded why.
+      - name: Test the shared audio and encode crates
+        run: |
+          mkdir -p "$GAWK_PWTEST_LOG_DIR"
+          cargo test --locked --manifest-path ../gawk-rust-core/Cargo.toml -p gawk-audio -p gawk-encode
+        env:
+          GAWK_PWTEST_LOG_DIR: /tmp/pwtest-logs
+          GST_DEBUG: "pipewire*:6"
+          GST_DEBUG_NO_COLOR: "1"
+          GST_DEBUG_FILE: /tmp/pwtest-logs/gstreamer-%p.log
+      - name: Keep the PipeWire logs of a failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pipewire-logs-ubuntu-26-${{ github.run_attempt }}
+          path: /tmp/pwtest-logs
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Test the Linux shell
+        run: cargo test --locked -p gawk-broadcast-app-linux
+      - name: sccache stats
+        if: always() && env.RUSTC_WRAPPER != ''
+        run: '"$RUSTC_WRAPPER" --show-stats'
+
   build:
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     # Resolved rather than echoed back: `attach_to` may be a tag or a branch,
@@ -479,6 +548,11 @@ jobs:
         with:
           ref: ${{ inputs.attach_to || github.sha }}
       - uses: ./.github/actions/rust-windows-preflight
+      # A backfill's `attach_to` may predate this action, which is only a cache.
+      - uses: ./.github/actions/download-cache
+        if: hashFiles('.github/actions/download-cache/action.yml') != ''
+        with:
+          cargo-locks: gawk-broadcast-desktop/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -873,6 +947,11 @@ jobs:
         with:
           ref: ${{ inputs.attach_to || github.sha }}
       - uses: ./.github/actions/linux-container-setup
+      # A backfill's `attach_to` may predate this action, which is only a cache.
+      - uses: ./.github/actions/download-cache
+        if: hashFiles('.github/actions/download-cache/action.yml') != ''
+        with:
+          cargo-locks: gawk-broadcast-desktop/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}
@@ -1123,7 +1202,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["ubuntu:24.04", "debian:trixie"]
+        # The floors, and the newest LTS: the 24.04 build must install there.
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:trixie"]
     container:
       image: ${{ matrix.image }}
     steps:
@@ -1309,7 +1389,7 @@ jobs:
             cp staging-linux/BUILD-INFO-linux.txt staging-linux/THIRD-PARTY-NOTICES-linux.md release-assets/
             echo "linux=true" >> "$GITHUB_OUTPUT"
             # The .deb (R61, docs/63 D8) only once it installed cleanly on
-            # both floors; the tarball goes out regardless.
+            # every image in linux-deb's matrix; the tarball goes out regardless.
             # A suffixed .deb is a CI build, never a release asset (docs/63
             # D10): if one reaches here, the gate and the build disagree about
             # what this commit is, and the tarball goes out without it.

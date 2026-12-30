@@ -42,6 +42,13 @@
 #                                     profile — dev/compose.screening.yml
 #                                     says why; ./e2e/screening-assert.sh
 #                                     checks it end to end.
+#   docker compose -f docker-compose.yml -f dev/compose.reports.yml up
+#                                     the R100 reports lane: the relay takes
+#                                     reports, the portal pages a pager
+#                                     stand-in, and `mallory` sits in
+#                                     `devroom` to be reported, removed and
+#                                     banned; ./e2e/reports-assert.sh
+#                                     checks it end to end.
 #
 # Images are BUILT FROM THIS CHECKOUT (D15) — a contributor runs the stack to
 # see their own change, so nothing here pulls ghcr.io/tuhis/*.
@@ -267,7 +274,7 @@ services:
   # volume (no --tls-cert-file given); clients skip verification, which is
   # exactly as much TLS as a loopback dev control plane deserves.
   kube-apiserver:
-    image: registry.k8s.io/kube-apiserver:v1.37.4
+    image: registry.k8s.io/kube-apiserver:v1.38.0
     command:
       - kube-apiserver
       - --etcd-servers=http://kine:2379
@@ -278,6 +285,12 @@ services:
       - --token-auth-file=/kube/token.csv
       - --authorization-mode=AlwaysAllow
       - --cert-dir=/kube/self-signed
+      # kine can't serve 1.38's cache-backed writes: with this gate on (Beta,
+      # default on since 1.38) updates and deletes send etcd txns with an
+      # empty Else branch, which kine rejects as "unsupported operations in
+      # txn request" — every Lease update and the bootstrap POSTs fail. Off,
+      # writes take the classic Compare/Put/Range shape kine understands.
+      - --feature-gates=ConsistentGetFromCache=false
     ports:
       # Loopback only, NEVER ${BIND_ADDR} (the D14 rule, and this one holds
       # cluster-admin for anyone who can connect). 6445 rather than 6443 so a
@@ -464,7 +477,7 @@ services:
     build:
       context: ./gawk-server
       dockerfile: ../dev/Dockerfile.pubsim
-    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-label", "POV A", "-nick", "alice"]
+    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-nick", "alice"]
     depends_on:
       relay:
         condition: service_healthy
@@ -475,7 +488,7 @@ services:
     build:
       context: ./gawk-server
       dockerfile: ../dev/Dockerfile.pubsim
-    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-label", "POV B", "-nick", "bob"]
+    command: ["-url", "https://relay:4433", "-insecure", "-fps", "30", "-room", "devroom", "-nick", "bob"]
     depends_on:
       relay:
         condition: service_healthy

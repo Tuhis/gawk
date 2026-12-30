@@ -85,7 +85,7 @@ func TestSubscribeLostRaceToCapacityClosesWithBroadcastFull(t *testing.T) {
 	}, discardLog)
 
 	_, id := dialPublisherAndGetID(t, ctx, port, clientTLS)
-	hook := func(string) { _, _ = r.Subscribe(id, &fakeMinimalConn{}) }
+	hook := func(string) { _, _ = r.Subscribe(id, &fakeMinimalConn{}, hub.SubscribeSpec{}) }
 	srv.testHookPostUpgradeSubscribe.Store(&hook)
 
 	refused := dialSubscriber(t, ctx, port, id, clientTLS)
@@ -120,7 +120,7 @@ func TestStripeLegAtCapacityStays429PreUpgrade(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	defer pub.Close()
-	if _, err := r.Subscribe(id, &fakeMinimalConn{}); err != nil {
+	if _, err := r.Subscribe(id, &fakeMinimalConn{}, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	w := httptest.NewRecorder()

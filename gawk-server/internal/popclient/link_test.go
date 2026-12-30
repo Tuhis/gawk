@@ -32,7 +32,7 @@ func TestPairingLinksAndStoresTheCredential(t *testing.T) {
 	o := testOptions(t, f)
 	c := New(o)
 	configs := make(chan string, 8)
-	c.OnRecord(poplink.TConfig, func(rec any) { configs <- rec.(*poplink.Config).PopName })
+	c.OnRecord(poplink.TConfig, func(rec poplink.Record) { configs <- rec.(*poplink.Config).PopName })
 	run(t, c)
 
 	tok, err := pops.NewPairingToken()
@@ -338,7 +338,7 @@ func TestByeReadsIntoTheState(t *testing.T) {
 func TestLinkLossGoesOfflineAndRedials(t *testing.T) {
 	f := newFakeHome(t)
 	c, l := linkUp(t, f, testOptions(t, f), poplink.Config{PopName: "p"})
-	if err := c.SendHealth([]adminapi.HealthLine{{Key: "dns", OK: true}}); err != nil {
+	if err := c.Send(poplink.Health{Lines: []adminapi.HealthLine{{Key: "dns", OK: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	if h := expect[*poplink.Health](t, l); len(h.Lines) != 1 || h.Lines[0].Key != "dns" {
@@ -423,6 +423,25 @@ func TestHelloContentAndRefresh(t *testing.T) {
 	o.LAN.SetOverride(netip.MustParseAddr("192.168.1.77"))
 	h := expect[*poplink.Hello](t, l)
 	if h.LanAddr != "192.168.1.77:4500" {
+		t.Fatalf("refreshed hello LAN %q", h.LanAddr)
+	}
+}
+
+// A LAN change made once the link is up reaches home even when watchHello's
+// goroutine is scheduled after it: the change must not depend on that
+// goroutine having subscribed first. It did, and TestHelloContentAndRefresh
+// flaked on a loaded runner (PR #1041's server-coverage run).
+func TestHelloRefreshWhenWatcherStartsLate(t *testing.T) {
+	release := make(chan struct{})
+	testHookWatchHello = func() { <-release }
+	t.Cleanup(func() { testHookWatchHello = nil })
+	f := newFakeHome(t)
+	o := testOptions(t, f)
+	o.LAN = lanaddr.NewWatcher("192.168.1.20", 0)
+	_, l := linkUp(t, f, o, poplink.Config{PopName: "p"})
+	o.LAN.SetOverride(netip.MustParseAddr("192.168.1.77"))
+	close(release)
+	if h := expect[*poplink.Hello](t, l); h.LanAddr != "192.168.1.77" {
 		t.Fatalf("refreshed hello LAN %q", h.LanAddr)
 	}
 }

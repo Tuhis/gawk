@@ -39,7 +39,7 @@ func startK8s(ctx context.Context, opts Options) error {
 		return err
 	}
 	sink := Sink{Set: opts.Set, OnAdded: opts.OnBanAdded}
-	go RunInformer(ctx, BanListerWatcher(client, namespace), sink, opts.Log, opts.SyncTimeout, opts.ResyncInterval)
+	go RunInformer(ctx, BanListerWatcher(client, namespace), sink, opts.Log, defaultSyncTimeout, defaultResync)
 	opts.Log.Info("moderation k8s source started", "namespace", namespace,
 		"resource", moderation.GroupVersionResource.String())
 	return nil
@@ -127,12 +127,6 @@ func (s Sink) replace(recs []moderation.Record) {
 // RunInformer drives a moderation.Set from a Ban ListerWatcher, blocking
 // until ctx is cancelled. Exported for the same reason BanListerWatcher is.
 func RunInformer(ctx context.Context, lw cache.ListerWatcher, sink Sink, log *slog.Logger, syncTimeout, resync time.Duration) {
-	if syncTimeout <= 0 {
-		syncTimeout = defaultSyncTimeout
-	}
-	if resync <= 0 {
-		resync = defaultResync
-	}
 	informer := cache.NewSharedIndexInformer(lw, &unstructured.Unstructured{}, 0, cache.Indexers{})
 	_, _ = informer.AddEventHandler(BanEventHandler(sink, log))
 
@@ -257,7 +251,7 @@ func upsert(sink Sink, log *slog.Logger, obj any, why string) bool {
 
 // liftSupersededTarget removes the target a Ban CR used to carry once an
 // edit moved it somewhere else. Without this, `kubectl edit` of a CIDR
-// enforces BOTH ranges until the next resync (up to ResyncInterval), so
+// enforces BOTH ranges until the next resync (up to defaultResync), so
 // publishers in a range the operator explicitly stopped banning keep being
 // 451'd for minutes.
 //

@@ -40,8 +40,6 @@ const SILENCE_HINT_AFTER: Duration = Duration::from_secs(10);
 /// What the pre-flight chose.
 pub struct Chosen {
     source: Option<Source>,
-    /// The control plane, when app audio is live.
-    ctl: Option<PwCtl>,
     app: Option<String>,
     /// The sink follows every app but the browsers (R97 D25): the control
     /// plane stays with the broadcast to keep re-linking.
@@ -50,7 +48,9 @@ pub struct Chosen {
 }
 
 /// The pre-flight: trials within one budget, the app sink when an app was
-/// chosen. Never fails.
+/// chosen. Never fails. The broadcast start waits for it, so each budget is
+/// kept even when PipeWire never connects the stream (`gstsrc::trial`); an
+/// app's failed trial gives the system cascade a budget of its own.
 pub fn select(plan: &AudioPlan) -> Chosen {
     // `plan` is consumed by `AudioPart::start`; the control plane moves
     // there. Selection only reads it.
@@ -75,7 +75,6 @@ pub fn select(plan: &AudioPlan) -> Chosen {
                         );
                         Chosen {
                             source: Some(src),
-                            ctl: None,
                             app: Some(binary.clone()),
                             all_but_browsers: false,
                             state: "active",
@@ -104,7 +103,6 @@ pub fn select(plan: &AudioPlan) -> Chosen {
                         );
                         Chosen {
                             source: Some(src),
-                            ctl: None,
                             app: None,
                             all_but_browsers: true,
                             state: "active",
@@ -139,7 +137,6 @@ fn system(device: &str, last_good: &str) -> Chosen {
             log::info!("capturing system audio: {}", src.name());
             Chosen {
                 source: Some(src),
-                ctl: None,
                 app: None,
                 all_but_browsers: false,
                 state: "active",
@@ -159,7 +156,6 @@ impl Chosen {
     fn off(state: &'static str) -> Self {
         Self {
             source: None,
-            ctl: None,
             app: None,
             all_but_browsers: false,
             state,
@@ -212,7 +208,7 @@ impl AudioPart {
                 state: Mutex::new(chosen.state.into()),
             }),
             capture: Mutex::new(None),
-            ctl: Mutex::new(ctl.or(chosen.ctl)),
+            ctl: Mutex::new(ctl),
             app: Mutex::new(chosen.app),
             source: Mutex::new(None),
             zero_links_since: Mutex::new(None),
@@ -230,15 +226,17 @@ impl AudioPart {
     /// a capture that will not start, leaves the broadcast video-only.
     fn run(&self, src: Source) {
         let mut lane_slot = self.shared.lane.lock().unwrap();
-        if lane_slot.is_none() {
-            match Lane::new(src.name()) {
+        match lane_slot.as_mut() {
+            // A new capture into the same Opus stream.
+            Some(lane) => lane.reset(),
+            None => match Lane::new(src.name()) {
                 Ok(l) => *lane_slot = Some(l),
                 Err(e) => {
                     log::warn!("opus encoder: {e}; broadcasting without audio");
                     *self.shared.state.lock().unwrap() = "unavailable".into();
                     return;
                 }
-            }
+            },
         }
         drop(lane_slot);
         let on_pcm = {
@@ -512,6 +510,28 @@ mod tests {
         assert_eq!(s.stats().audio_packets_sent, 0);
         p.stop();
         q.stop();
+    }
+
+    /// A new capture mid-broadcast feeds the lane the last one left. The
+    /// device here doesn't exist, so the only sound is what the test feeds.
+    #[test]
+    fn a_new_capture_starts_its_own_frame() {
+        let (p, _) = part(AudioPlan::Off);
+        let pcm = vec![0u8; 1024 * 8];
+        let mut lane = Lane::new("test").unwrap();
+        // One packet, and 64 frames left waiting.
+        let out = lane.feed(Ok(Block::f32_stereo(&[&pcm], 1024, 0)));
+        assert_eq!(out.packets.len(), 1);
+        *p.shared.lane.lock().unwrap() = Some(lane);
+
+        p.run(Source::PulseDevice("gawk-test-no-such-device".into()));
+        p.stop();
+        let mut slot = p.shared.lane.lock().unwrap();
+        let out =
+            slot.as_mut()
+                .unwrap()
+                .feed(Ok(Block::f32_stereo(&[&pcm[..960 * 8]], 960, 10_000_000)));
+        assert_eq!(out.packets[0].timestamp_us, 10_000_000);
     }
 
     /// Whole-system audio through the cascade into the shared lane: Opus

@@ -59,8 +59,8 @@ func TestDownlinkLegCapIsFleetWide(t *testing.T) {
 		legs[id] = sess
 	}
 	for i, p := range f.Pods {
-		if got := p.Server.PopLegs(popName); got >= max {
-			t.Fatalf("pod %d serves %d legs: the test must spread them", i, got)
+		if got := legsServed(p); got >= max {
+			t.Fatalf("pod %d served %d legs: the test must spread them", i, got)
 		}
 	}
 	for _, i := range []int{0, 1, 2} {

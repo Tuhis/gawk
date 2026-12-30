@@ -63,7 +63,7 @@ func equalTypes(got, want []string) bool {
 // — a replacement is a broadcaster reconnecting, a gc is a stream ending.
 func TestBroadcastLifecycleOnTheBus(t *testing.T) {
 	rec := &busRecorder{}
-	r := NewRegistry(discardLog, Options{OnEvent: rec.hook})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook}})
 
 	id, _, err := r.StartPublish("")
 	if err != nil {
@@ -110,7 +110,7 @@ func TestBroadcastLifecycleOnTheBus(t *testing.T) {
 // are the same removal in the code and two different facts on the bus.
 func TestKillIsNotAGC(t *testing.T) {
 	rec := &busRecorder{}
-	r := NewRegistry(discardLog, Options{OnEvent: rec.hook})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook}})
 	id, _, err := r.StartPublish("")
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestKillIsNotAGC(t *testing.T) {
 // consumer never mistakes it for the fleet-wide number.
 func TestEdgePublishesOnlyItsOwnViewers(t *testing.T) {
 	rec := &busRecorder{}
-	r := NewRegistry(discardLog, Options{OnEvent: rec.hook})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook}})
 	id, _, err := r.EdgePublish("ABCDEF")
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestEdgePublishesOnlyItsOwnViewers(t *testing.T) {
 // flapping in the fleet.
 func TestStallTransitionsReachTheBus(t *testing.T) {
 	rec := &busRecorder{}
-	r := NewRegistry(discardLog, Options{OnEvent: rec.hook})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook}})
 	id, _, err := r.StartPublish("")
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +177,7 @@ func TestStallTransitionsReachTheBus(t *testing.T) {
 // to escalate — and the close code is what tells them apart.
 func TestSilentPublisherEndsAsGCNotKilled(t *testing.T) {
 	rec := &busRecorder{}
-	r := NewRegistry(discardLog, Options{OnEvent: rec.hook})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook}})
 	id, _, err := r.StartPublish("")
 	if err != nil {
 		t.Fatal(err)

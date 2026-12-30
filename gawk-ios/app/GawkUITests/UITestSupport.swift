@@ -138,11 +138,13 @@ extension XCTestCase {
     }
 
     /// The app from a clean start (`-gawkReset`), on the local relay when
-    /// one is set.
+    /// one is set. `agreed` (R100, docs/103 D20): the community rules are
+    /// agreed to, as every suite but the agreement's own starts.
     @MainActor
-    func launchApp(reset: Bool = true, relay: Bool = true, extra: [String] = []) -> XCUIApplication {
+    func launchApp(reset: Bool = true, relay: Bool = true, agreed: Bool = true, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         var args: [String] = reset ? ["-gawkReset"] : []
+        if agreed { args.append("-gawkAgreed") }
         if relay, let url = UIEnv.value("GAWK_UI_RELAY_URL") {
             args += ["-gawkRelay", url]
             if let secret = UIEnv.value("GAWK_UI_SECRET") { args += ["-gawkSecret", secret] }

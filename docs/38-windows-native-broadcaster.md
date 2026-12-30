@@ -223,7 +223,7 @@ field-tested behavior with its home noted, and each is a WB2 test:
 | The DecoderConfig is embedded in **every** StreamFrame and never sent as a standalone datagram — it is what the relay's priming caches | `send.go:71-79` |
 | `frameID` starts at 0, wraps as serial arithmetic, and **survives resume** — continuous frameIDs are what tell the relay a reclaim is a resume, not a restart | `send.go:140-175` |
 | Producer video queue: bounded (8 frames), never blocks capture; a dropped delta drops the rest of its GOP; a keyframe into a full queue flushes the stale backlog | `source.go:645-685` |
-| Audio queue: bounded (~32 packets ≈ 640 ms), **drop-oldest** — deliberately the opposite of video | docs/28 Decision 9 |
+| Audio: no producer queue — each Opus packet goes straight out as one datagram, which never blocks, so there is nothing to evict (docs/28 Decision 9's drop-oldest queue had no user here) | `sender.rs` `send_audio` |
 | Parity symbols (R29): GF(256) P/Q over delta chunk **payloads**, ≤ `MaxParityDataChunks` (255) data chunks, trailing the data; a parity send failure is not a frame failure | `parity.go`, `send.go` |
 | Auto-resume: 250 ms → 5 s doubling backoff, 5 min window; terminal close codes **4000/4004**; terminal HTTP statuses **401/403/404/409**; everything else (incl. status 0) retries | `resume.go` |
 | A reclaim is never a mint: no announce ⇒ no code to reclaim ⇒ give up (R1's orphaned-viewers bug) | `resume.go:112-118` |
@@ -387,7 +387,7 @@ re-derived for MF):
 | Invariant | Mechanism | Verified in trial by |
 |---|---|---|
 | No B-frames (decode order == presentation order) | `CODECAPI_AVEncMPVDefaultBPictureCount = 0` | output sample times strictly monotonic |
-| Closed 500 ms GOP | `CODECAPI_AVEncMPVGOPSize = fps/2` (frames — wall-clock GOP stretches under damage-driven capture; **measured and displayed** like Linux, EMA α = 0.3, never assumed) | IDR spacing in trial bitstream |
+| Closed 500 ms GOP | `CODECAPI_AVEncMPVGOPSize = fps/2` (frames — wall-clock GOP stretches under damage-driven capture; **measured and displayed** like Linux, EMA α = 0.3, never assumed; amended 2026-12-30: at most 2 s of capture time, then an IDR is forced, `idr_deadline.rs`) | IDR spacing in trial bitstream |
 | SPS/PPS in-band before **every** IDR | vendor MFTs differ (V-6); if absent, prepend the cached headers from `MF_MT_MPEG_SEQUENCE_HEADER` — load-bearing because extradata is empty (D10) | NAL scan of trial bitstream |
 | ≤ 1 frame encoder-internal latency | `CODECAPI_AVLowLatencyMode = TRUE` + `MF_LOW_LATENCY` | input-count minus output-count at drain |
 | Rate control: peak-constrained VBR, peak = user-facing bitrate, mean = 75 % | `eAVEncCommonRateControlMode_PeakConstrainedVBR`, `CommonMaxBitRate` = peak, `CommonMeanBitRate` = 75 % (Linux deviation 9 semantics, exactly) | properties accepted; bitrate sanity over trial |

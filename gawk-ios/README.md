@@ -37,9 +37,7 @@ The core's dependencies are held to the repository's licence allowlist by
 - rustup. `rust/rust-toolchain.toml` pins the compiler and both iOS targets,
   and rustup installs them on first use. With Homebrew's keg-only rustup, put
   `$(brew --prefix rustup)/bin` on `PATH`.
-- CMake, for the vendored libopus (`brew install cmake`). Builds set
-  `CMAKE_POLICY_VERSION_MINIMUM=3.5` for its old CMakeLists;
-  `build-core.sh` does that for you.
+- CMake, for the vendored libopus (`brew install cmake`).
 - git and network access to github.com on the first build: the viewer's
   libvpx is cloned from upstream and compiled from source (docs/67 OD12),
   using rustup's `llvm-tools`, which `rust-toolchain.toml` installs. Don't
@@ -73,6 +71,13 @@ bindings land in `app/Build/` and `app/Generated/`; both are git-ignored.
 
 Running on a device needs a signing team, which phase D of the milestone
 adds (docs/67 OD14). The Simulator needs none.
+
+## Still screens
+
+A screen that doesn't change sends no frames. The broadcaster sends a keyframe
+on the first change after 2 seconds or more, and the player reconnects for
+missing keyframes only while frames keep coming (`gawk-rust-core`'s
+`encode/src/idr_deadline.rs` and `viewer/src/pipeline.rs`).
 
 ## Tests
 

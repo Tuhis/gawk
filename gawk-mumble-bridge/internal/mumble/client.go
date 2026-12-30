@@ -64,11 +64,6 @@ type Config struct {
 	Tokens   []string
 	// TLS configures trust in murmur's certificate.
 	TLS TLSOptions
-	// Certificate is the client certificate. Nil: a fresh one is generated
-	// (NewClientCertificate); murmur needs one to create a temporary
-	// channel. NoCertificate turns that off.
-	Certificate   *tls.Certificate
-	NoCertificate bool
 	// Version is the reported client version; zero is DefaultVersion.
 	Version Version
 	// Release and OS are reported in Version; informational.
@@ -213,17 +208,12 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, &DialError{Err: err}
 	}
-	if !cfg.NoCertificate {
-		cert := cfg.Certificate
-		if cert == nil {
-			gen, err := NewClientCertificate(cfg.Username)
-			if err != nil {
-				return nil, &DialError{Err: fmt.Errorf("client certificate: %w", err)}
-			}
-			cert = &gen
-		}
-		tlsCfg.Certificates = []tls.Certificate{*cert}
+	// murmur needs a client certificate to create a temporary channel.
+	cert, err := NewClientCertificate(cfg.Username)
+	if err != nil {
+		return nil, &DialError{Err: fmt.Errorf("client certificate: %w", err)}
 	}
+	tlsCfg.Certificates = []tls.Certificate{cert}
 	ctx, cancel := context.WithTimeout(ctx, cfg.DialTimeout)
 	defer cancel()
 	dial := cfg.DialContext

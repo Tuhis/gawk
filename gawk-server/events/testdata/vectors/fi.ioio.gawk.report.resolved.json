@@ -1,0 +1,32 @@
+{
+  "specversion": "1.0",
+  "id": "6c1f1a40-2f7e-5a3b-9a1d-0b7d2c1e4f55",
+  "source": "/gawk/admin",
+  "type": "fi.ioio.gawk.report.resolved",
+  "subject": "r7k3mx",
+  "time": "2026-09-17T12:00:00Z",
+  "datacontenttype": "application/json",
+  "dataschema": "https://gawk.ioio.fi/schemas/events/fi.ioio.gawk.report.resolved.json",
+  "data": {
+    "actor": "juho@example.com",
+    "incidentId": 17,
+    "categories": [
+      "harassment",
+      "spam"
+    ],
+    "count": 2,
+    "reporters": 2,
+    "targetKind": "person",
+    "broadcastIds": [
+      "ABC234",
+      "CAM789"
+    ],
+    "roomCode": "r7k3mx",
+    "targetNickname": "Alice",
+    "note": "keeps spamming slurs & threats in voice",
+    "resolution": "dismissed",
+    "reason": "not_a_violation",
+    "summary": "report about Alice in room R7K3MX resolved by juho@example.com: dismissed (not_a_violation)",
+    "portalUrl": "https://admin.example.com/#/reports/17"
+  }
+}

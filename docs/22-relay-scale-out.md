@@ -348,6 +348,9 @@ speaks the same protocol over WAN.
     edge pod had told every edge viewer 4000 for a moderator's 4006: an IP
     ban names no broadcast on an edge pod, and an ID ban could reach its
     informer after the Lease deletion did.
+    *(2026-12-23.)* An edge hub whose broadcaster re-homes onto the pod
+    becomes an origin and needs a `MaxBroadcasts` slot like any other. A full
+    pod refuses that claim with 429 and restarts the pull it stopped for it.
 
 11. **On losing Lease holdership, an origin demotes itself.** The watch
     tells a pod its Lease was force-taken (NAT rebind, publisher re-homed

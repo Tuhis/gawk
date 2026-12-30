@@ -44,6 +44,9 @@ final class WatchModel {
     private(set) var status: ViewerStatus?
     private(set) var stats: ViewerStats?
     private(set) var unsupportedCodec: String?
+    /// R100 (docs/103 D3): what the relay said about itself on this
+    /// session; Report is offered only when it takes reports (D19).
+    private(set) var identity: SessionIdentity?
     private var isForeground = true
 
     init(
@@ -131,6 +134,9 @@ final class WatchModel {
             status = s
         case .stats(let s):
             stats = s
+            // R100: the identity rides the session; the stats tick reads it.
+            let id = engine.relayIdentity()
+            if id != identity { identity = id }
             // R74: the offer rides the session; the stats tick reads it.
             if followOffers, let offer = engine.takeLocalRelayOffer() { onOffer?(offer) }
         case .unsupportedCodec(let c): unsupportedCodec = c
@@ -162,6 +168,20 @@ final class WatchModel {
 
     /// Live and playing: the controls may hide (docs/70 D5).
     var isLive: Bool { status == .live && unsupportedCodec == nil }
+
+    /// D19: this session's relay takes reports.
+    var reportOffered: Bool { offersReport(identity: identity) }
+
+    /// Sends a report about this stream on its session (docs/103 D4).
+    /// Blocking for up to ten seconds: the Report sheet runs it off the
+    /// main actor.
+    func reportSender() -> @Sendable (ReportCategory, String) throws -> Void {
+        let viewer = engine?.currentViewer()
+        return { category, note in
+            guard let viewer else { throw ReportError.NoAnswer }
+            try viewer.report(category: category, note: note)
+        }
+    }
 }
 
 /// The engine an event came from, held weakly: the engine owns the closure
@@ -223,6 +243,10 @@ enum WatchStatusText {
         systemImage: "stop.circle", title: "Broadcast ended",
         body: "The broadcaster stopped. Keep this open and the stream comes back if they start again on this code.",
         canRetry: false)
+
+    /// R100 (docs/103 D18): a stream this device blocked plays nothing;
+    /// the card's Unblock plays it.
+    static let blocked = Card(systemImage: "hand.raised", title: "You blocked this stream", body: "", canRetry: true)
 
     static func unsupported(_ codec: String) -> Card {
         Card(

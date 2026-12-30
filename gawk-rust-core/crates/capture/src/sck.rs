@@ -78,10 +78,6 @@ impl Frame<'_> {
         ))
     }
 
-    pub fn pixel_format(&self) -> Option<u32> {
-        self.image.map(|pb| CVPixelBufferGetPixelFormatType(pb))
-    }
-
     /// The IOSurface-backed buffer itself, for VideoToolbox (MB3).
     pub fn pixel_buffer(&self) -> Option<&CVPixelBuffer> {
         self.image

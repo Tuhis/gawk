@@ -22,7 +22,15 @@ import (
 // relay integration test's fixtureSource does: bytes cloned per AU, keyframes
 // flagged by the IDR sniff.
 func Demux(ts []byte) ([]publisher.AccessUnit, error) {
+	aus, _, err := demux(ts, nil)
+	return aus, err
+}
+
+// demux returns the access units and the timestamps of those that carry one.
+// onAudio, when not nil, gets every Opus packet of the stream.
+func demux(ts []byte, onAudio func(mpegts.AudioPacket)) ([]publisher.AccessUnit, []uint64, error) {
 	var aus []publisher.AccessUnit
+	var pts []uint64
 	d := mpegts.NewDemuxer(wire.MaxKeyframeBytes, func(au mpegts.AU) error {
 		data := make([]byte, len(au.Data))
 		copy(data, au.Data)
@@ -30,23 +38,29 @@ func Demux(ts []byte) ([]publisher.AccessUnit, error) {
 			Data:     data,
 			Keyframe: publisher.HasIDR(data),
 		})
+		if au.HasPTS {
+			pts = append(pts, au.PTS)
+		}
 		return nil
 	})
+	if onAudio != nil {
+		d.OnAudioPacket(onAudio)
+	}
 	if _, err := d.Write(ts); err != nil {
-		return nil, fmt.Errorf("demux: %w", err)
+		return nil, nil, fmt.Errorf("demux: %w", err)
 	}
 	if err := d.Close(); err != nil {
-		return nil, fmt.Errorf("demux: %w", err)
+		return nil, nil, fmt.Errorf("demux: %w", err)
 	}
 	if len(aus) == 0 {
-		return nil, errors.New("demux: no access units in stream")
+		return nil, nil, errors.New("demux: no access units in stream")
 	}
 	if !aus[0].Keyframe {
 		// The loop restarts decoding from AU 0 on every wrap; a non-IDR head
 		// would make every wrap a decode gap for late joiners.
-		return nil, errors.New("demux: stream does not start with a keyframe")
+		return nil, nil, errors.New("demux: stream does not start with a keyframe")
 	}
-	return aus, nil
+	return aus, pts, nil
 }
 
 // Factory adapts a demuxed AU list into the engine's media-source seam. The

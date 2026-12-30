@@ -12,15 +12,13 @@ import (
 // room, keyed by the /statusz HMAC, never the code). Registered only with
 // voice configured, so a relay without a bridge exports no voice series.
 type VoiceCollector struct {
-	src      RoomStatsSource
 	live     *prometheus.Desc
 	sessions *prometheus.Desc
 }
 
-// NewVoiceCollector builds the collector over the rooms stats source.
-func NewVoiceCollector(src RoomStatsSource) *VoiceCollector {
+// NewVoiceCollector builds the collector.
+func NewVoiceCollector() *VoiceCollector {
 	return &VoiceCollector{
-		src: src,
 		live: prometheus.NewDesc("gawk_rooms_voice_live",
 			"Voice-live rooms this pod homes (R79).", nil, nil),
 		sessions: prometheus.NewDesc("gawk_room_voice_sessions",
@@ -28,19 +26,10 @@ func NewVoiceCollector(src RoomStatsSource) *VoiceCollector {
 	}
 }
 
-// Describe implements prometheus.Collector.
+// Describe sends the family's descriptors.
 func (c *VoiceCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.live
 	ch <- c.sessions
-}
-
-// Collect implements prometheus.Collector.
-func (c *VoiceCollector) Collect(ch chan<- prometheus.Metric) {
-	if c.src == nil {
-		ch <- prometheus.MustNewConstMetric(c.live, prometheus.GaugeValue, 0)
-		return
-	}
-	c.collect(ch, c.src.Stats(), c.src.TotalStats())
 }
 
 func (c *VoiceCollector) collect(ch chan<- prometheus.Metric, stats map[string]roomsrv.RoomStats, tot roomsrv.Totals) {

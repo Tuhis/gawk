@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.0" # x-release-please-version
+version = "1.1.1" # x-release-please-version
 edition = "2024"
 publish = false
 license = "Apache-2.0"
@@ -23,7 +23,6 @@ license = "Apache-2.0"
 # D15, OD14) must never reach the Android graph. Features unify across the
 # graph, so a single dependency line taking the default turns them back on;
 # android.yml asserts the resolved tree.
-gawk-wire = { path = "../../gawk-rust-core/crates/wire" }
 gawk-engine = { path = "../../gawk-rust-core/crates/engine", default-features = false }
 gawk-encode = { path = "../../gawk-rust-core/crates/encode" }
 gawk-audio = { path = "../../gawk-rust-core/crates/audio" }

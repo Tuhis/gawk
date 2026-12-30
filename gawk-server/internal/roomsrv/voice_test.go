@@ -109,7 +109,7 @@ func TestVoiceTicketVerifiesWithSharedSecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyTicket: %v", err)
 	}
-	epoch, _ := f.reg.VoiceEpoch("friends")
+	epoch, _ := f.reg.Epoch("friends")
 	if tk.Code != "friends" || tk.Participant != p.ID() || tk.Nickname != "alice" || tk.Epoch != epoch || !tk.Expiry.Equal(now.Add(voice.TicketTTL)) {
 		t.Fatalf("ticket = %+v (epoch %d)", tk, epoch)
 	}
@@ -153,7 +153,7 @@ func TestVoiceRosterMergesObserverAndSessionsAndGoesOnlyToVoiceClients(t *testin
 	if acc.Channel != "Friends/Gaming" || acc.Temporary || acc.Code != "friends" {
 		t.Fatalf("accepted = %+v", acc)
 	}
-	vs.Joined(9, "Alice [web]", false, false)
+	vs.Joined(9, false, false)
 	e = nextEv(t, c, wire.RoomEventVoiceRosterUpdated)
 	if len(e.VoiceRoster) != 2 || e.VoiceRoster[1].Kind != wire.RoomVoiceKindGawk || e.VoiceRoster[1].ParticipantID != p.ID() ||
 		e.VoiceRoster[1].Flags != wire.RoomVoiceUserSelfMute || e.VoiceRoster[0].Kind != wire.RoomVoiceKindMumble {
@@ -173,7 +173,7 @@ func TestVoiceRosterMergesObserverAndSessionsAndGoesOnlyToVoiceClients(t *testin
 	}
 	// The observer losing the channel empties the roster and says so.
 	id := f.reg.VoiceRooms()[0].ID
-	f.reg.VoiceObserverDown("friends", id, "link lost")
+	f.reg.VoiceObserverDown("friends", id)
 	if e = nextEv(t, c, wire.RoomEventVoiceRosterUpdated); e.VoiceFlags != 0 || len(e.VoiceRoster) != 0 {
 		t.Fatalf("roster while down = %+v", e)
 	}
@@ -232,7 +232,7 @@ func TestSecondVoiceRegistrationClosesTheFirst(t *testing.T) {
 		t.Fatal("the newer session was closed")
 	}
 	// The replaced session's late reports change nothing.
-	vs1.Joined(7, "x", false, false)
+	vs1.Joined(7, false, false)
 	vs1.Left()
 	if row := f.reg.Stats()["friends"]; row.VoiceSessions != 1 {
 		t.Fatalf("sessions = %d, want the newer one", row.VoiceSessions)
@@ -283,7 +283,7 @@ func TestVoiceTicketFromAnotherEpochIsRefused(t *testing.T) {
 	gen := uint64(4)
 	held := true
 	f := voiceRoomFixture(t, func(o *Options) {
-		o.VoiceEpoch = func(string) (uint64, bool) { mu.Lock(); defer mu.Unlock(); return gen, held }
+		storeHooks(o).epoch = func(string) (uint64, bool) { mu.Lock(); defer mu.Unlock(); return gen, held }
 	})
 	p, c := f.joinVoice(t, "friends", "alice", true)
 	raw := f.ticket(t, p, c)
@@ -304,10 +304,19 @@ func TestVoiceTicketFromAnotherEpochIsRefused(t *testing.T) {
 	if e := nextEv(t, c, wire.RoomEventCommandRejected); e.Reason != wire.RoomRejectUnavailable {
 		t.Fatalf("reject = %+v", e)
 	}
-	// A single pod's epoch is random per process.
+	// A single pod's epoch is random per room start, so per process too;
+	// a room it does not home has none.
 	a, b := newFixture(t, voiceOpts), newFixture(t, voiceOpts)
-	ea, _ := a.reg.VoiceEpoch("x")
-	eb, _ := b.reg.VoiceEpoch("x")
+	if _, ok := a.reg.Epoch("xroom"); ok {
+		t.Fatal("an epoch for a room nobody homes")
+	}
+	for _, f := range []*fixture{a, b} {
+		if err := f.reg.UpsertStatic(StaticRoom{Code: "xroom"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ea, _ := a.reg.Epoch("xroom")
+	eb, _ := b.reg.Epoch("xroom")
 	if ea == eb {
 		t.Fatal("two registries share an epoch")
 	}
@@ -373,8 +382,10 @@ func TestRegisterVoiceRefusals(t *testing.T) {
 	if _, _, err := f.reg.RegisterVoice("friends", qraw, netip.Addr{}, &fakeLink{}); err != ErrVoiceNotLive {
 		t.Errorf("voice off: %v", err)
 	}
+	// A room that ended has no epoch, as on a pod that lost its lease: the
+	// ticket is from a room that is no more.
 	f.reg.EndRoom("friends", wire.RoomEndReasonOperator)
-	if _, _, err := f.reg.RegisterVoice("friends", qraw, netip.Addr{}, &fakeLink{}); err != ErrVoiceNotLive {
+	if _, _, err := f.reg.RegisterVoice("friends", qraw, netip.Addr{}, &fakeLink{}); err != ErrVoiceEpoch {
 		t.Errorf("room gone: %v", err)
 	}
 }
@@ -616,7 +627,7 @@ func TestMintWithVoiceAndTheVoiceRoomCap(t *testing.T) {
 	f := newFixture(t, func(o *Options) {
 		voiceOpts(o)
 		o.OnVoiceChanged = func() { changed++ }
-		o.Reserve = func(_ context.Context, r *rooms.Room) error { reserved = append(reserved, r.DeepCopy()); return nil }
+		storeHooks(o).reserve = func(_ context.Context, r *rooms.Room) error { reserved = append(reserved, r.DeepCopy()); return nil }
 	})
 	mint := func(id string, wantVoice bool) MintResult {
 		t.Helper()
@@ -651,7 +662,7 @@ func TestMintWithVoiceAndTheVoiceRoomCap(t *testing.T) {
 		t.Fatalf("OnVoiceChanged = %d", changed)
 	}
 	// The fleet count, when the cluster supplies it, is what binds.
-	g := newFixture(t, func(o *Options) { voiceOpts(o); o.VoiceRoomsInUse = func() int { return 2 } })
+	g := newFixture(t, func(o *Options) { voiceOpts(o); storeHooks(o).voiceRooms = func() int { return 2 } })
 	g.bc.set("EEEEEE", BroadcastState{Live: true})
 	if res, _ := g.reg.Mint(context.Background(), MintRequest{BroadcastID: "EEEEEE", ResumeToken: g.tokens.MintResume("EEEEEE"), Voice: true}); res.Voice {
 		t.Fatal("the fleet-wide voice cap did not bind")

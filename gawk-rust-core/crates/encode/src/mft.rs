@@ -7,6 +7,7 @@
 //! requested and never used (G3).
 
 use crate::cascade::{Candidate, TrialAu, TrialRun, TrialRunner};
+use crate::idr_deadline::IdrDeadline;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use windows::Win32::Graphics::Direct3D11::{
@@ -187,6 +188,8 @@ struct Pump {
     input_rx: mpsc::Receiver<EncoderInput>,
     on_output: Box<dyn FnMut(EncodedAu) + Send>,
     in_flight: Arc<AtomicUsize>,
+    /// The GOP is counted in frames; this limits it in time.
+    idr_deadline: IdrDeadline,
 }
 
 impl EncoderSession {
@@ -381,6 +384,7 @@ impl EncoderSession {
             input_rx,
             on_output,
             in_flight: in_flight.clone(),
+            idr_deadline: IdrDeadline::new(),
         };
         let handle = std::thread::Builder::new()
             .name("mft-pump".into())
@@ -530,7 +534,7 @@ impl Pump {
     }
 
     fn feed(&mut self, input: EncoderInput) -> Result<()> {
-        if input.force_idr {
+        if self.idr_deadline.on_input(input.time_us, input.force_idr) {
             unsafe {
                 let _ = self
                     .codec_api
@@ -598,6 +602,9 @@ impl Pump {
             // Keyframe = AU contains an IDR NAL — the same classification
             // Linux uses; never the CleanPoint attribute (D10).
             let keyframe = crate::h264::has_idr(&data);
+            if keyframe {
+                self.idr_deadline.on_idr(time_us);
+            }
             (self.on_output)(EncodedAu {
                 data,
                 time_us,

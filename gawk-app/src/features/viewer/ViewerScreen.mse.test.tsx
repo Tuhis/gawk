@@ -28,7 +28,6 @@ vi.mock('./useViewerConnection', () => ({
     status: conn.state.status,
     stats: null,
     codec: 'avc1.42C00D',
-    error: null,
     errorKind: null,
     errorFatal: false,
     retryNote: null,

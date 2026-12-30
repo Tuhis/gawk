@@ -99,9 +99,6 @@ type HistoryRow struct {
 	// roomRowSummary for the keys.
 	Metrics map[string]float64 `json:"metrics,omitempty"`
 	Labels  map[string]string  `json:"labels,omitempty"`
-	// ComputedAtMs is when the stored verdict was computed — UD2 again: a
-	// verdict is a claim made at a time, under the thresholds of that day.
-	ComputedAtMs int64 `json:"computedAtMs,omitempty"`
 	// RollupOnly marks a row whose raw window has been pruned. Opening it gets
 	// the rollup view, not an empty chart (UD10).
 	RollupOnly bool `json:"rollupOnly,omitempty"`

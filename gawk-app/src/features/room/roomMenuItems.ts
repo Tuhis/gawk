@@ -2,6 +2,7 @@ import type { MenuItem } from '../../ui/ContextMenu';
 import { PRESETS, presetLabel, type PresetId } from '../viewer/playbackPresets';
 import { LEAVE_LABEL, MIC_SETTINGS_MENU_LABEL } from './roomCopy';
 import type { BarPopover } from './stage/CallBar';
+import { BLOCK_STREAM_LABEL, REPORT_STREAM_LABEL } from '../report/reportCopy';
 
 export function presetMenuItems(preset: PresetId, setPreset: (id: PresetId) => void): MenuItem[] {
   return PRESETS.map((p) => ({
@@ -36,6 +37,7 @@ export function roomMenuItems({
   setBarPopover,
   menuSheet,
   leaveRoom,
+  tileSafety = null,
 }: {
   // The remote tile the menu was opened on, if any: it adds its Stats.
   menuTile: string | undefined;
@@ -60,6 +62,10 @@ export function roomMenuItems({
   setBarPopover: (popover: BarPopover) => void;
   menuSheet: boolean;
   leaveRoom: () => void;
+  // R100 (docs/103 §5.4, §5.6): the tile the menu was opened on is someone
+  // else's stream: Report stream (only where the relay takes reports, D19)
+  // and Block stream.
+  tileSafety?: { onReport: (() => void) | null; onBlock: () => void } | null;
 }): MenuItem[] {
   return [
     ...(!menuTile && statsTarget !== null
@@ -71,6 +77,12 @@ export function roomMenuItems({
             label: statsTile === menuTile ? 'Hide stats' : 'Stats',
             onSelect: () => setStatsTile((t) => (t === menuTile ? null : menuTile)),
           },
+        ]
+      : []),
+    ...(menuTile && tileSafety
+      ? [
+          ...(tileSafety.onReport ? [{ label: REPORT_STREAM_LABEL, onSelect: tileSafety.onReport }] : []),
+          { label: BLOCK_STREAM_LABEL, onSelect: tileSafety.onBlock },
         ]
       : []),
     // F16 (UX audit): a phone's footer has no width for the quality pill,

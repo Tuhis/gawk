@@ -20,10 +20,8 @@ import {
   removeConfirmTitle,
 } from './roomCopy';
 import {
-  ROOM_CAP_CHAT,
   ROOM_CLIENT_NATIVE,
   ROOM_CLIENT_WEB_BROADCASTER,
-  ROOM_PARTICIPANT_FLAG_SPEAKING,
   ROOM_PARTICIPANT_FLAG_STREAMING,
   type RoomParticipant,
   type RoomState,
@@ -35,6 +33,20 @@ import { sanitizeNickname } from './roomPrefs';
 import { useSheetDrag } from '../../lib/useSheetDrag';
 import { VoicePeople, VoiceSection } from './voice/VoicePanel';
 import type { VoiceActions } from './voice/useRoomVoice';
+import type { VoiceRosterRow } from './voice/voiceRoster';
+import type { RoomAttachment } from '../../transport/wire';
+import type { MenuItem } from '../../ui/ContextMenu';
+import reportStyles from '../report/report.module.css';
+import {
+  BLOCKED_PERSON,
+  BLOCK_PERSON_LABEL,
+  BLOCK_STREAM_LABEL,
+  REPORT_PERSON_LABEL,
+  REPORT_STREAM_LABEL,
+  UNBLOCK_LABEL,
+  streamName,
+} from '../report/reportCopy';
+import type { VoiceUserRef } from './useRoomSafety';
 
 interface Props {
   // A bottom sheet on a narrow screen (mobile review F7): a grabber that
@@ -78,6 +90,37 @@ interface Props {
   // section above People, and Remove from call in a person's row menu (a
   // keeper, in a room that asks).
   ask?: PanelAsk;
+  // R100 (docs/103 §5.4, §5.6, D18): Report and Block on a person's row, a
+  // stream's row and a native Mumble user's voice row, and a blocked
+  // person's one collapsed row with Unblock.
+  safety?: PanelSafety;
+}
+
+export interface PanelSafety {
+  // D19: Report is offered at all.
+  reports: boolean;
+  personBlocked: (participantId: number) => boolean;
+  streamBlocked: (broadcastId: string) => boolean;
+  voiceBlocked: (v: { session: number; participantId: number; name: string }) => boolean;
+  onReportPerson: (p: RoomParticipant) => void;
+  onBlockPerson: (p: RoomParticipant) => void;
+  onUnblock: (who: { participantId?: number; voiceSession?: number }) => void;
+  onReportStream: (a: RoomAttachment) => void;
+  onBlockStream: (a: RoomAttachment) => void;
+  onReportVoiceUser: (u: VoiceUserRef) => void;
+  onBlockVoiceUser: (u: VoiceUserRef) => void;
+}
+
+// D18: one collapsed row instead of a blocked person, without their name.
+export function BlockedPersonRow({ onUnblock }: { onUnblock: () => void }) {
+  return (
+    <li className={reportStyles.blockedRow} data-testid="blocked-person-row">
+      <span>{BLOCKED_PERSON}</span>
+      <button type="button" className={reportStyles.unblock} onClick={onUnblock}>
+        {UNBLOCK_LABEL}
+      </button>
+    </li>
+  );
 }
 
 export interface PanelAsk {
@@ -103,8 +146,7 @@ function kindLabel(kind: number, flags: number): string {
 
 // The people-and-chat panel. Streams (label,
 // live/away, viewer count, open full-screen, the creator's detach), the
-// roster with its reserved speaking slot and the nickname edit, the reserved
-// chat area (rendered only when the room advertises the capability), and the
+// roster with its reserved speaking slot and the nickname edit, and the
 // share actions. Stays open until closed — it does not fade with the
 // overlays; a bottom sheet on narrow screens (CSS).
 export function RoomPanel({
@@ -124,11 +166,11 @@ export function RoomPanel({
   call = false,
   sheet = false,
   ask,
+  safety,
 }: Props) {
   const sheetDrag = useSheetDrag(onClose);
   const creator = isRoomCreator(snapshot);
   const dynamic = isDynamicRoom(snapshot);
-  const chat = (snapshot.caps & ROOM_CAP_CHAT) !== 0;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(nickname);
   // How many are in voice, for the People heading; null until known.
@@ -137,7 +179,15 @@ export function RoomPanel({
   // by participant ID.
   const canRemove = ask !== undefined && ask.keeper && ask.on;
   const [rowMenu, setRowMenu] = useState<{ id: number; x: number; y: number } | null>(null);
+  // R100: a stream row's menu (by broadcast ID) and a native Mumble user's
+  // voice row menu (by session).
+  const [streamMenu, setStreamMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [voiceMenu, setVoiceMenu] = useState<{ row: VoiceRosterRow; x: number; y: number } | null>(null);
+  if (streamMenu && !snapshot.attachments.some((a) => a.broadcastId === streamMenu.id)) setStreamMenu(null);
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
+  // A person who leaves (a reload rejoins under a new ID) closes their row
+  // menu: left open, its Remove would name someone no longer here.
+  if (rowMenu && !snapshot.participants.some((p) => p.id === rowMenu.id)) setRowMenu(null);
   const removing = confirmRemove === null ? null : (snapshot.participants.find((p) => p.id === confirmRemove) ?? null);
 
   const kindLine = (p: RoomParticipant) =>
@@ -146,8 +196,9 @@ export function RoomPanel({
       {kindLabel(p.kind, p.flags)}
     </span>
     );
+  const hasPersonMenu = canRemove || safety !== undefined;
   const ownActions = (p: RoomParticipant) =>
-    canRemove && p.id !== snapshot.yourId ? (
+    hasPersonMenu && p.id !== snapshot.yourId ? (
       <span className={styles.rowActions}>
         <IconButton
           label={personMenuLabel(p.nickname)}
@@ -173,21 +224,20 @@ export function RoomPanel({
         </IconButton>
       </span>
     ) : null;
-  const personRow = (p: RoomParticipant) => (
+  const personRow = (p: RoomParticipant) =>
+    safety && p.id !== snapshot.yourId && safety.personBlocked(p.id) ? (
+      <BlockedPersonRow key={p.id} onUnblock={() => safety.onUnblock({ participantId: p.id })} />
+    ) : (
     <li key={p.id} className={styles.row} data-testid="person-row" data-voice={voice ? 'off' : undefined}>
       {/* In a room with voice, someone not in voice gets a colourless
           avatar (a person in voice gets the voice row, VoicePeople), so the
-          one list lines up; elsewhere the reserved speaking slot. */}
+          one list lines up; elsewhere an empty circle holds the slot. */}
       {voice ? (
         <span className={voiceStyles.quietAvatar} aria-hidden="true">
           {Array.from(p.nickname.trim())[0]?.toUpperCase() ?? '?'}
         </span>
       ) : (
-        <span
-          className={styles.speaking}
-          data-on={(p.flags & ROOM_PARTICIPANT_FLAG_SPEAKING) !== 0 ? 'true' : 'false'}
-          aria-hidden="true"
-        />
+        <span className={styles.speaking} aria-hidden="true" />
       )}
       <span className={styles.rowMain}>
         <span className={styles.rowLabel}>
@@ -198,7 +248,38 @@ export function RoomPanel({
       </span>
       {ownActions(p)}
     </li>
-  );
+    );
+
+  // A person's row menu (R97's Remove, R100's Report and Block).
+  const personMenuItems = (id: number): MenuItem[] => {
+    const p = snapshot.participants.find((x) => x.id === id);
+    if (!p) return [];
+    return [
+      ...(safety?.reports ? [{ label: REPORT_PERSON_LABEL, onSelect: () => safety.onReportPerson(p) }] : []),
+      ...(safety ? [{ label: BLOCK_PERSON_LABEL, onSelect: () => safety.onBlockPerson(p) }] : []),
+      ...(canRemove ? [{ label: REMOVE_LABEL, note: REMOVE_LINE, onSelect: () => setConfirmRemove(id) }] : []),
+    ];
+  };
+  // A native Mumble user's voice row: Report (by name) and Block.
+  const voiceUserActions = (row: VoiceRosterRow) =>
+    safety && row.mumble && !row.you ? (
+      <span className={styles.rowActions}>
+        <IconButton
+          label={personMenuLabel(row.label)}
+          aria-haspopup="menu"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setVoiceMenu({ row, x: r.right, y: r.bottom + 4 });
+          }}
+        >
+          <MoreIcon />
+        </IconButton>
+      </span>
+    ) : null;
+  const blockedVoiceUser = (row: VoiceRosterRow) =>
+    safety && row.participantId === null && !row.you && safety.voiceBlocked({ session: row.session, participantId: 0, name: row.mumbleName }) ? (
+      <BlockedPersonRow key={`v${row.session}`} onUnblock={() => safety.onUnblock({ voiceSession: row.session })} />
+    ) : null;
 
   return (
     <GlassPanel
@@ -259,37 +340,54 @@ export function RoomPanel({
           <p className={styles.note}>Nobody is streaming yet.</p>
         ) : (
           <ul className={styles.list}>
-            {snapshot.attachments.map((a, i) => (
-              <li key={a.broadcastId} className={styles.row} data-testid="stream-row">
-                <span className={a.live ? styles.liveDot : styles.awayDot} aria-hidden="true" />
-                <span className={styles.rowMain}>
-                  <span className={styles.rowLabel}>
-                    {i + 1}. {a.label || a.broadcastId}
-                    {a.broadcastId === ownBroadcastId && <> <YouChip /></>}
+            {snapshot.attachments.map((a, i) => {
+              // What the row shows, and so what its buttons are named: a
+              // blocked stream's label is read out nowhere (R100 D18).
+              const name = safety?.streamBlocked(a.broadcastId) ? streamName(a.broadcastId) : a.label || a.broadcastId;
+              return (
+                <li key={a.broadcastId} className={styles.row} data-testid="stream-row">
+                  <span className={a.live ? styles.liveDot : styles.awayDot} aria-hidden="true" />
+                  <span className={styles.rowMain}>
+                    <span className={styles.rowLabel}>
+                      {i + 1}. {name}
+                      {a.broadcastId === ownBroadcastId && <> <YouChip /></>}
+                    </span>
+                    <span className={styles.rowSub}>
+                      {a.live ? 'live' : 'away'} · <EyeIcon /> {fmtWatching(a.viewerCount)}
+                    </span>
                   </span>
-                  <span className={styles.rowSub}>
-                    {a.live ? 'live' : 'away'} · <EyeIcon /> {fmtWatching(a.viewerCount)}
+                  <span className={styles.rowActions}>
+                    <a
+                      className={styles.openLink}
+                      href={buildViewLink(a.broadcastId)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Open ${name} full-screen`}
+                      title="Open full-screen"
+                    >
+                      <OpenIcon />
+                    </a>
+                    {(creator || a.broadcastId === ownBroadcastId) && (
+                      <IconButton label={`Detach ${name}`} onClick={() => onDetach(a.broadcastId)}>
+                        <CloseIcon />
+                      </IconButton>
+                    )}
+                    {safety && a.broadcastId !== ownBroadcastId && (
+                      <IconButton
+                        label={`More for stream ${name}`}
+                        aria-haspopup="menu"
+                        onClick={(e) => {
+                          const r = e.currentTarget.getBoundingClientRect();
+                          setStreamMenu({ id: a.broadcastId, x: r.right, y: r.bottom + 4 });
+                        }}
+                      >
+                        <MoreIcon />
+                      </IconButton>
+                    )}
                   </span>
-                </span>
-                <span className={styles.rowActions}>
-                  <a
-                    className={styles.openLink}
-                    href={buildViewLink(a.broadcastId)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`Open ${a.label || a.broadcastId} full-screen`}
-                    title="Open full-screen"
-                  >
-                    <OpenIcon />
-                  </a>
-                  {(creator || a.broadcastId === ownBroadcastId) && (
-                    <IconButton label={`Detach ${a.label || a.broadcastId}`} onClick={() => onDetach(a.broadcastId)}>
-                      <CloseIcon />
-                    </IconButton>
-                  )}
-                </span>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -307,6 +405,9 @@ export function RoomPanel({
             renderPerson={personRow}
             sub={kindLine}
             trailing={ownActions}
+            personBlocked={safety ? (p) => p.id !== snapshot.yourId && safety.personBlocked(p.id) : undefined}
+            outsideTrailing={voiceUserActions}
+            outsideBlocked={blockedVoiceUser}
           />
         ) : (
           <ul className={styles.list}>{snapshot.participants.map(personRow)}</ul>
@@ -333,20 +434,50 @@ export function RoomPanel({
             </div>
           </div>
         )}
-        {canRemove && rowMenu && (
+        {hasPersonMenu && rowMenu && (
           <ContextMenu
-            items={[
-              {
-                label: REMOVE_LABEL,
-                note: REMOVE_LINE,
-                onSelect: () => setConfirmRemove(rowMenu.id),
-              },
-            ]}
+            items={personMenuItems(rowMenu.id)}
             x={rowMenu.x}
             y={rowMenu.y}
             onClose={() => setRowMenu(null)}
           />
         )}
+        {safety && voiceMenu && (
+          <ContextMenu
+            items={[
+              ...(safety.reports
+                ? [
+                    {
+                      label: REPORT_PERSON_LABEL,
+                      onSelect: () => safety.onReportVoiceUser({ session: voiceMenu.row.session, name: voiceMenu.row.mumbleName }),
+                    },
+                  ]
+                : []),
+              {
+                label: BLOCK_PERSON_LABEL,
+                onSelect: () => safety.onBlockVoiceUser({ session: voiceMenu.row.session, name: voiceMenu.row.mumbleName }),
+              },
+            ]}
+            x={voiceMenu.x}
+            y={voiceMenu.y}
+            onClose={() => setVoiceMenu(null)}
+          />
+        )}
+        {safety && streamMenu && (() => {
+          const a = snapshot.attachments.find((x) => x.broadcastId === streamMenu.id);
+          if (!a) return null;
+          return (
+            <ContextMenu
+              items={[
+                ...(safety.reports ? [{ label: REPORT_STREAM_LABEL, onSelect: () => safety.onReportStream(a) }] : []),
+                { label: BLOCK_STREAM_LABEL, onSelect: () => safety.onBlockStream(a) },
+              ]}
+              x={streamMenu.x}
+              y={streamMenu.y}
+              onClose={() => setStreamMenu(null)}
+            />
+          );
+        })()}
         {editing && (
           <form
             className={styles.nickForm}
@@ -371,16 +502,6 @@ export function RoomPanel({
           </form>
         )}
       </section>
-
-      {/* Reserved: the chat slot renders only when the room
-          advertises the capability — a v1 relay never does. */}
-      {chat && (
-        <section className={styles.section}>
-          <h3 className={styles.sectionTitle}>Chat</h3>
-          <div className={styles.chatArea}>Chat is coming to this room.</div>
-          <input className={styles.nickInput} disabled placeholder="Message" aria-label="Chat message" />
-        </section>
-      )}
 
       {/* The foot: only what acts on the room (sharing lives on the header's
           code chip and the More menu). End room is a quiet destructive line

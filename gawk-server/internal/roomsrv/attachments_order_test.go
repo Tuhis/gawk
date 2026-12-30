@@ -9,7 +9,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// The cluster seam persists a room's attachment list (the Room CR's
+// The store persists a room's attachment list (the Room CR's
 // status.attachments, which a re-homed room is rebuilt from). Each change
 // snapshots the list and hands it over; two changes on two goroutines must
 // reach the seam in the order they were snapshotted, or the older list is
@@ -23,7 +23,7 @@ func TestAttachmentWritesLandInOrder(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	f := newFixture(t, func(o *Options) {
-		o.OnAttachmentsChanged = func(_ string, list []rooms.Attachment) {
+		storeHooks(o).attachments = func(_ string, list []rooms.Attachment) {
 			mu.Lock()
 			block := armed
 			armed = false

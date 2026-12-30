@@ -14,6 +14,9 @@ pub enum ServerProbe {
         rtt_ms: u32,
         name: Option<String>,
         screens: bool,
+        /// R100 (docs/103 D21): the operator's terms, which the server's
+        /// page links beside the host. https only; `None` for none.
+        terms_url: Option<String>,
     },
     Unreachable,
 }
@@ -31,18 +34,24 @@ pub fn probe_server(relay_url: String, insecure: bool, cert_hashes: Vec<String>)
         return ServerProbe::Unreachable;
     };
     let origin = gawk_engine::defaults::origin().to_owned();
-    match rt.block_on(probe::probe_pinned(&relay_url, &origin, insecure, &pins)) {
-        ProbeResult::Ok {
+    match rt.block_on(probe::probe_pinned_terms(
+        &relay_url, &origin, insecure, &pins,
+    )) {
+        (
+            ProbeResult::Ok {
+                rtt_ms,
+                name,
+                screens,
+                ..
+            },
+            terms_url,
+        ) => ServerProbe::Reachable {
             rtt_ms,
             name,
             screens,
-            ..
-        } => ServerProbe::Reachable {
-            rtt_ms,
-            name,
-            screens,
+            terms_url,
         },
-        ProbeResult::Failed => ServerProbe::Unreachable,
+        (ProbeResult::Failed, _) => ServerProbe::Unreachable,
     }
 }
 

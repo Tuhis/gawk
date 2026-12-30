@@ -54,7 +54,6 @@
   --dur-fast: 150ms;
   --dur: 220ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
-  --control-idle-ms: 3000; /* documentary only; the JS constant owns the timer */
 
   font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
 }

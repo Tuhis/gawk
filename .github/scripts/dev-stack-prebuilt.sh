@@ -6,23 +6,27 @@
 # building them from their real Dockerfiles inside BuildKit. `dev-stack`'s
 # comment on the step that runs this says what the fast path does not cover.
 #
-#     .github/scripts/dev-stack-prebuilt.sh OUT_DIR [--screening] [--whip]
+#     .github/scripts/dev-stack-prebuilt.sh OUT_DIR [--screening] [--reports] [--whip]
 #
 # Run from the repository root. Prints the override's path on stdout; the
 # caller puts it LAST in COMPOSE_FILE, after any lane override whose services
 # it replaces. --screening adds the magenta fixture publisher of R40's
 # screening lane (dev/compose.screening.yml), which only that lane runs.
+# --reports adds R100's reports lane's publisher and its gawk-roomsim
+# participants (dev/compose.reports.yml), which only that lane runs.
 # --whip adds the `whip` profile's gateway and sender (R33 WG9), which only
 # `dev-stack` runs.
 set -euo pipefail
 
-out=${1:?usage: dev-stack-prebuilt.sh OUT_DIR [--screening] [--whip]}
+out=${1:?usage: dev-stack-prebuilt.sh OUT_DIR [--screening] [--reports] [--whip]}
 shift
 screening=false
+reports=false
 whip=false
 for arg in "$@"; do
   case "$arg" in
     --screening) screening=true ;;
+    --reports) reports=true ;;
     --whip) whip=true ;;
     *) echo "dev-stack-prebuilt.sh: unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -39,8 +43,11 @@ export CGO_ENABLED=0
   cd gawk-server
   go build -trimpath -ldflags "-s -w -X main.version=dev" -o "$out/gawk-server" ./cmd/gawk-server
   go build -trimpath -ldflags "-s -w" -o "$out/gawk-echo" ./cmd/gawk-echo
-  if [ "$screening" = true ]; then
+  if [ "$screening" = true ] || [ "$reports" = true ]; then
     go build -trimpath -o "$out/gawk-pubsim" ./cmd/gawk-pubsim
+  fi
+  if [ "$reports" = true ]; then
+    go build -trimpath -o "$out/gawk-roomsim" ./cmd/gawk-roomsim
   fi
 ) >&2 &
 server_pid=$!
@@ -79,6 +86,14 @@ cp e2e/Dockerfile.prebuilt "$out/Dockerfile"
   if [ "$screening" = true ]; then
     echo "  pubsim-magenta:"
     echo "    build: { context: \"$out\", dockerfile: Dockerfile, target: pubsim }"
+  fi
+  if [ "$reports" = true ]; then
+    echo "  pubsim-reported:"
+    echo "    build: { context: \"$out\", dockerfile: Dockerfile, target: pubsim }"
+    for svc in mallory reporter; do
+      echo "  $svc:"
+      echo "    build: { context: \"$out\", dockerfile: Dockerfile, target: roomsim }"
+    done
   fi
   if [ "$whip" = true ]; then
     echo "  whip-gateway:"

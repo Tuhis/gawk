@@ -71,15 +71,15 @@ func TestVoiceListeningNamesTheListenOnlySessions(t *testing.T) {
 
 	vb, _ := f.registerVoice(t, res.Code, b, bc)
 	step("b registered, not joined", false)
-	vb.Joined(12, "bob [web]", true, true)
+	vb.Joined(12, true, true)
 	step("b joined listening", true, b.ID())
 
 	va, _ := f.registerVoice(t, res.Code, a, ac)
-	va.Joined(11, "creator [web]", true, false)
+	va.Joined(11, true, false)
 	step("a joined with a microphone", false, b.ID())
 
 	vc, _ := f.registerVoice(t, res.Code, cp, cc)
-	vc.Joined(13, "carol [web]", true, true)
+	vc.Joined(13, true, true)
 	step("c joined listening", true, b.ID(), cp.ID())
 
 	// Mute and deafen are the roster's business, not this set's.
@@ -90,7 +90,7 @@ func TestVoiceListeningNamesTheListenOnlySessions(t *testing.T) {
 	// Register, before it has joined, and joins with a microphone.
 	vb2, _ := f.registerVoice(t, res.Code, b, bc)
 	step("b unmuting: the new session registered", true, cp.ID())
-	vb2.Joined(14, "bob [web]", true, false)
+	vb2.Joined(14, true, false)
 	step("b's new session joined with a microphone", false, cp.ID())
 	vb.Left()
 	step("b's old session's link closed late", false, cp.ID())
@@ -103,7 +103,7 @@ func TestVoiceListeningNamesTheListenOnlySessions(t *testing.T) {
 	// Back to listening: Mute does not do that (the session keeps its
 	// microphone); only a session that says so at its hello does.
 	vb3, _ := f.registerVoice(t, res.Code, b, bc)
-	vb3.Joined(15, "bob [web]", true, true)
+	vb3.Joined(15, true, true)
 	step("b back, listening", true, b.ID())
 	vb3.Left()
 	step("b left voice", true)
@@ -135,7 +135,7 @@ func TestVoiceListeningFollowsARoomStateOutOfSequence(t *testing.T) {
 	after(st, wire.RoomEventVoiceRosterUpdated, wire.RoomEventVoicePrivacy, wire.RoomEventCameraRosterUpdated)
 
 	vs, _ := f.registerVoice(t, res.Code, p, c)
-	vs.Joined(9, "creator [web]", true, true)
+	vs.Joined(9, true, true)
 	if e := nextEv(t, c, wire.RoomEventVoiceListening); e.Seq != st.Seq || !sameIDs(e.VoiceListening, p.ID()) {
 		t.Fatalf("pushed listening = %+v (state seq %d)", e, st.Seq)
 	}
@@ -172,7 +172,7 @@ func TestVoiceListeningInARoomWithoutCameras(t *testing.T) {
 	p, c := f.joinVoice(t, "friends", "alice", true)
 	c.nextState(t)
 	vs, _ := f.registerVoice(t, "friends", p, c)
-	vs.Joined(9, "Alice [web]", false, false)
+	vs.Joined(9, false, false)
 	p.HandleCommand(wire.RoomCommand{Kind: wire.RoomCommandResync})
 	settle(t, p, c)
 	if n := listeningSent(c); n != 0 {
@@ -181,7 +181,7 @@ func TestVoiceListeningInARoomWithoutCameras(t *testing.T) {
 	q, qc := f.joinVoice(t, "friends", "bob", true)
 	qc.nextState(t)
 	vq, _ := f.registerVoice(t, "friends", q, qc)
-	vq.Joined(21, "bob [web]", false, true)
+	vq.Joined(21, false, true)
 	if got := listeningOf(t, c); !sameIDs(got, q.ID()) {
 		t.Fatalf("told %v, want [%d]", got, q.ID())
 	}
@@ -204,7 +204,7 @@ func TestVoiceListeningStaysEmptyWithABridgeThatNeverSaysSo(t *testing.T) {
 	f.observe(t, res.Code, false)
 	p, c, _ := f.creatorJoin(t, res, wire.RoomCapVoice)
 	vs, _ := f.registerVoice(t, res.Code, p, c)
-	vs.Joined(9, "creator [web]", true, false)
+	vs.Joined(9, true, false)
 	p.HandleCommand(wire.RoomCommand{Kind: wire.RoomCommandResync})
 	vs.Left()
 	settle(t, p, c)

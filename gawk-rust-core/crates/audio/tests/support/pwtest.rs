@@ -16,6 +16,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,7 @@ pub struct Daemon {
     pub env: Vec<(String, String)>,
     procs: Mutex<Vec<Child>>,
     dbus_pid: String,
+    wireplumber_pid: u32,
 }
 
 impl Drop for Daemon {
@@ -123,6 +125,7 @@ fn start(speakers: &str) -> Option<Daemon> {
         dir,
         procs: Mutex::new(Vec::new()),
         dbus_pid: pid.into(),
+        wireplumber_pid: 0,
     };
     // The in-process control plane under test reads these too.
     for (k, v) in &d.env {
@@ -150,7 +153,7 @@ fn start(speakers: &str) -> Option<Daemon> {
     }
     let mut d = d;
     d.env.extend(env_extra);
-    d.spawn("wireplumber", &[]);
+    d.wireplumber_pid = d.spawn("wireplumber", &[]);
     d.null_sink("speakers", "Audio/Sink", speakers);
     if !wait_until(Duration::from_secs(10), || {
         d.find_node(|n| n.name == "speakers").is_some()
@@ -264,16 +267,39 @@ impl Daemon {
     }
 
     fn spawn(&self, name: &str, args: &[&str]) -> u32 {
-        let child = self
-            .cmd(name, args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+        let mut cmd = self.cmd(name, args);
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        // CI keeps the daemons' logs: a stream that never links is only
+        // explained by WirePlumber's side of it.
+        if let Some(dir) = std::env::var_os("GAWK_PWTEST_LOG_DIR") {
+            let path = Path::new(&dir).join(format!("{name}-{}.log", std::process::id()));
+            let log = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            cmd.stderr(log)
+                .env("PIPEWIRE_DEBUG", "3")
+                .env("WIREPLUMBER_DEBUG", "4");
+        }
+        let child = cmd
             .spawn()
             .unwrap_or_else(|e| panic!("starting {name}: {e}"));
         let pid = child.id();
         PIDS.lock().unwrap().push(pid.to_string());
         self.procs.lock().unwrap().push(child);
         pid
+    }
+
+    /// Stops the session manager until the guard drops: PipeWire still
+    /// answers, but nothing links a new stream, so it never gets a format.
+    pub fn freeze_linking(&self) -> Frozen {
+        // SAFETY: signals a child this harness spawned and has not reaped.
+        assert_eq!(
+            unsafe { libc::kill(self.wireplumber_pid as i32, libc::SIGSTOP) },
+            0
+        );
+        Frozen(self.wireplumber_pid)
     }
 
     pub fn null_sink(&self, name: &str, class: &str, positions: &str) {
@@ -383,6 +409,10 @@ impl Daemon {
                     &format!("audio/x-raw,channels={channels}"),
                     "!",
                     "pipewiresink",
+                    // On PipeWire 1.6 (Ubuntu 26.04) a live source into a
+                    // synced pipewiresink never plays: the stream stays
+                    // suspended and every monitor reads silence.
+                    "sync=false",
                 ],
             )
             .stdout(Stdio::null())
@@ -396,28 +426,16 @@ impl Daemon {
         e
     }
 
-    /// Whether `serial`'s monitor carries signal (peak > 0.05): short
-    /// captures, retried until one hears it or [`SETTLE`] runs out. One
-    /// fixed window was a race on a starved node: `pw-record` must start,
-    /// connect and be linked inside it, and a window that closes first
-    /// reads as silence.
+    /// Whether `serial`'s monitor carries signal (peak > 0.05) within
+    /// [`SETTLE`]. ONE recording, read while it grows: a starved node can
+    /// need longer than any short window to start `pw-record`, connect it and
+    /// link it, so retried short captures were each killed before the first
+    /// sample and read as 30 s of silence (CI, 2026-12-28).
     pub fn hears(&self, serial: u32) -> bool {
-        let t = Instant::now();
-        loop {
-            if self.capture_peak(serial, Duration::from_millis(700)) > 0.05 {
-                return true;
-            }
-            if t.elapsed() >= SETTLE {
-                return false;
-            }
-        }
-    }
-
-    /// Peak |sample| of a capture of `serial`'s monitor over `dur`, 0..1.
-    pub fn capture_peak(&self, serial: u32, dur: Duration) -> f64 {
+        static CAPTURES: AtomicU32 = AtomicU32::new(0);
         let path = self.dir.join(format!(
             "cap-{serial}-{}.wav",
-            Instant::now().elapsed().as_nanos()
+            CAPTURES.fetch_add(1, Ordering::Relaxed)
         ));
         let mut child = self
             .cmd(
@@ -440,21 +458,26 @@ impl Daemon {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        std::thread::sleep(dur);
+        let heard = wait_until(SETTLE, || {
+            peak(wav_samples(&std::fs::read(&path).unwrap_or_default())) > 0.05
+        });
         let _ = child.kill();
         let _ = child.wait();
-        let data = std::fs::read(&path).unwrap_or_default();
         let _ = std::fs::remove_file(&path);
-        let body = wav_samples(&data);
-        let peak = body
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&b| i16::from_le_bytes(b).unsigned_abs())
-            .max()
-            .unwrap_or(0);
-        f64::from(peak) / 32768.0
+        heard
     }
+}
+
+/// Peak |sample| of s16le `body`, 0..1.
+fn peak(body: &[u8]) -> f64 {
+    let max = body
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| i16::from_le_bytes(b).unsigned_abs())
+        .max()
+        .unwrap_or(0);
+    f64::from(max) / 32768.0
 }
 
 fn wav_samples(b: &[u8]) -> &[u8] {
@@ -476,6 +499,15 @@ fn wav_samples(b: &[u8]) -> &[u8] {
         off = body + size + (size & 1);
     }
     &[]
+}
+
+pub struct Frozen(u32);
+
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        // SAFETY: as in `freeze_linking`.
+        unsafe { libc::kill(self.0 as i32, libc::SIGCONT) };
+    }
 }
 
 pub struct Emitter {

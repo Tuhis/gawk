@@ -360,8 +360,9 @@ const (
 // RoomEvent kinds. 0x40–0x4F (chat) is reserved, 0x50–0x5F is voice (R79
 // allocates 0x50 and 0x51, R91 0x52 and 0x53), 0x60–0x6F is cameras (R89
 // allocates 0x60 to 0x62), 0x70–0x7F is telemetry (R93 allocates 0x70),
-// 0x80–0x8F is admission (R97 allocates 0x80 to 0x84) and 0x90–0x9F is the
-// desktop share (R97 allocates 0x90 to 0x92); a parser returns
+// 0x80–0x8F is admission (R97 allocates 0x80 to 0x84), 0x90–0x9F is the
+// desktop share (R97 allocates 0x90 to 0x92) and 0xA0–0xAF is moderation
+// (R100 allocates 0xA0 to 0xA1, report.go); a parser returns
 // ErrUnknownRoomKind for any kind it does not know.
 const (
 	RoomEventParticipantJoined  = 0x01
@@ -733,7 +734,8 @@ type RoomEvent struct {
 	// the input record on parse.
 	CameraNonce  []byte
 	CameraTicket []byte
-	// Cameras and StreamOwners are a CameraRosterUpdated event's two lists.
+	// Cameras and StreamOwners are a CameraRosterUpdated event's two lists;
+	// StreamOwners alone is a StreamOwners event's (R100).
 	Cameras      []RoomCamera
 	StreamOwners []RoomStreamOwner
 	// CameraViewTicket and CameraViewTTLMillis are a CameraViewTicket
@@ -766,6 +768,8 @@ type RoomEvent struct {
 	ShareClaimKey []byte
 	// CompanionKey is a CompanionKey event's key; aliases the input.
 	CompanionKey []byte
+	// ReportID is a ReportAck event's: the reporter's own number (R100).
+	ReportID uint16
 }
 
 // RoomKnockEntry is one person waiting to be let in (docs/100 §5.4).
@@ -824,6 +828,10 @@ type RoomCommand struct {
 	// ClaimKey is ClaimShare's key, exactly ShareClaimKeySize bytes.
 	// Aliases the input record on parse.
 	ClaimKey []byte
+	// ReportID, Report and ReportTarget are a Report's (R100, report.go).
+	ReportID     uint16
+	Report       Report
+	ReportTarget ReportTarget
 }
 
 // --- record framing ---------------------------------------------------------
@@ -1456,6 +1464,19 @@ func AppendRoomEvent(dst []byte, e RoomEvent) ([]byte, error) {
 			return nil, fmt.Errorf("%w: share ended reason %d", ErrBadRoomEvent, e.Reason)
 		}
 		dst = append(dst, e.Reason)
+	case RoomEventReportAck:
+		dst = binary.BigEndian.AppendUint16(dst, e.ReportID)
+	case RoomEventStreamOwners:
+		if len(e.StreamOwners) > MaxRoomStreamOwners {
+			return nil, fmt.Errorf("%w: %d stream owners, max %d", ErrBadRoomEvent, len(e.StreamOwners), MaxRoomStreamOwners)
+		}
+		dst = append(dst, uint8(len(e.StreamOwners)))
+		for _, o := range e.StreamOwners {
+			if dst, err = appendBroadcastID(dst, o.BroadcastID, ErrBadRoomEvent); err != nil {
+				return nil, err
+			}
+			dst = binary.BigEndian.AppendUint16(dst, o.ParticipantID)
+		}
 	default:
 		return nil, fmt.Errorf("%w: event 0x%02x", ErrUnknownRoomKind, e.Kind)
 	}
@@ -1659,6 +1680,16 @@ func ParseRoomEvent(msg []byte) (RoomEvent, error) {
 		if r.err == nil && (e.Reason == 0 || e.Reason > roomShareEndedMax) {
 			r.fail(ErrBadRoomEvent, "share ended reason %d", e.Reason)
 		}
+	case RoomEventReportAck:
+		e.ReportID = r.u16(ErrBadRoomEvent)
+	case RoomEventStreamOwners:
+		n := int(r.u8(ErrBadRoomEvent))
+		for i := 0; i < n && r.err == nil; i++ {
+			var o RoomStreamOwner
+			o.BroadcastID = r.broadcastID(ErrBadRoomEvent)
+			o.ParticipantID = r.u16(ErrBadRoomEvent)
+			e.StreamOwners = append(e.StreamOwners, o)
+		}
 	default:
 		return e, fmt.Errorf("%w: event 0x%02x", ErrUnknownRoomKind, e.Kind)
 	}
@@ -1725,6 +1756,8 @@ func AppendRoomCommand(dst []byte, c RoomCommand) ([]byte, error) {
 			return nil, fmt.Errorf("%w: claim key %d bytes, want %d", ErrBadRoomCommand, len(c.ClaimKey), ShareClaimKeySize)
 		}
 		dst = append(dst, c.ClaimKey...)
+	case RoomCommandReport:
+		dst, err = appendRoomReport(dst, c)
 	case RoomCommandEndRoom, RoomCommandResync, RoomCommandVoiceJoin,
 		RoomCommandCameraStart, RoomCommandCameraStop, RoomCommandCameraWatch,
 		RoomCommandShareHandoff:
@@ -1792,6 +1825,8 @@ func ParseRoomCommand(msg []byte) (RoomCommand, error) {
 		}
 	case RoomCommandClaimShare:
 		c.ClaimKey = r.fixed(ErrBadRoomCommand, "claim key", ShareClaimKeySize)
+	case RoomCommandReport:
+		r.roomReport(&c)
 	case RoomCommandEndRoom, RoomCommandResync, RoomCommandVoiceJoin,
 		RoomCommandCameraStart, RoomCommandCameraStop, RoomCommandCameraWatch,
 		RoomCommandShareHandoff:

@@ -32,7 +32,7 @@ func TestRoomCollectorExportsHomeRowsAndFoldsProxies(t *testing.T) {
 		},
 		tot: roomsrv.Totals{Static: 1, Dynamic: 1, Participants: 4, Attachments: 2},
 	}
-	collector := NewRoomCollector(src)
+	collector := NewRoomsCollector(src, RoomSeries{})
 	if _, err := testutil.CollectAndLint(collector); err != nil {
 		t.Errorf("CollectAndLint: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestRoomCollectorExportsHomeRowsAndFoldsProxies(t *testing.T) {
 	}
 
 	// No rooms at all: the kind gauges are 0 and the proxy gauge is 0.
-	empty := NewRoomCollector(fakeRoomStats{})
+	empty := NewRoomsCollector(fakeRoomStats{}, RoomSeries{})
 	emptyReg := prometheus.NewPedanticRegistry()
 	emptyReg.MustRegister(empty)
 	mfs, err = emptyReg.Gather()

@@ -1,4 +1,4 @@
-# R96 Android app (docs/99 D22). Four jobs:
+# R96 Android app (docs/99 D22). `changes` decides what a change needs, then:
 #
 # `rust`     the Android core's host tests and the release-please lock guard,
 #            clippy for both ABIs (the workspace and the Android-only code in
@@ -19,14 +19,39 @@
 #            artifact and attached to this commit's `gawk-android/v*`
 #            release when there is one (attach-release-assets' gate).
 #
-# Everything that compiles Linux code for Android runs in the ubuntu:24.04
-# container with the SDK pieces scripts/install-sdk.sh pins (docs/58 D12's
-# rule, on the self-hosted runners per OD12). The emulator needs /dev/kvm,
-# which the self-hosted pods don't expose, so that one job runs on
-# GitHub-hosted ubuntu-latest unless ANDROID_EMULATOR_RUNNER names a pool
-# that has it (OD12; recorded in docs/99 §12).
+# A change to the relay alone (gawk-server outside wire/) triggers this for the
+# emulator job, which runs that relay: `rust` and `release` are skipped, and
+# `gradle` only builds the APK the emulator installs.
+#
+# `rust`, `gradle` and `release` run in a container on the self-hosted runners
+# (OD12). The emulator needs /dev/kvm, which the self-hosted pods don't expose,
+# so that one job runs on GitHub-hosted ubuntu-latest unless
+# ANDROID_EMULATOR_RUNNER names a pool that has it (OD12; recorded in docs/99
+# §12).
+#
+# THE CONTAINER IMAGE is the ANDROID_CI_IMAGE repository variable, or the stock
+# ubuntu:26.04 when that is unset. On the self-hosted runners the variable
+# names ghcr.io/tuhis/gawk-android-ci through the in-cluster registry cache:
+#
+#     registry-cache.actions-runners.svc.cluster.local:5000/tuhis/gawk-android-ci:latest
+#
+# (directly, because dockerd mirrors only Docker Hub; ioio
+# actions-runners/registry-cache.yaml). Before it, every job fetched the SDK,
+# the NDK, Rust and the apt packages from the internet, 1.9 to 2.4 GB a job,
+# and could not cache them: the actions/cache archive did not fit in the
+# runners' 4Gi RAM-backed work volume. The android-container-setup action makes
+# the job correct whichever image it gets, so if the registry cache or the
+# image breaks, DELETE THE VARIABLE: the jobs go back to installing everything,
+# with no commit. Forks never have it set.
+#
+# Cargo's and Gradle's downloads are kept on the runners' CephFS volume, except
+# in `release` (its `container:` says why); the same action has the how. These
+# jobs have no actions/cache on purpose: a restore is a download too, and the
+# repository's cache is full.
 name: android
 
+# A path added to these lists goes into the `changes` job's pattern too, unless
+# only the emulator job needs it.
 on:
   push:
     branches: [main]
@@ -46,6 +71,7 @@ on:
       - "tools/licenses/**"
       - "release-please-config.json"
       - ".github/workflows/android.yml"
+      - ".github/actions/android-container-setup/**"
   pull_request:
     paths:
       - "gawk-android/**"
@@ -63,6 +89,7 @@ on:
       - "tools/licenses/**"
       - "release-please-config.json"
       - ".github/workflows/android.yml"
+      - ".github/actions/android-container-setup/**"
   workflow_dispatch:
 
 permissions:
@@ -73,53 +100,71 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_INCREMENTAL: "0"
   ANDROID_HOME: /opt/android
   ANDROID_NDK_HOME: /opt/android/ndk/29.0.14206865
-  CARGO_NDK_VERSION: "4.1.2"
 
 jobs:
+  changes:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+      release_image: ${{ steps.pin.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # diff-base.sh needs the base commit.
+          fetch-depth: 0
+      - name: The app, or only the relay the emulator runs?
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=$(./.github/scripts/diff-base.sh "$EVENT_NAME" "$BASE_SHA" "$HEAD_SHA" "$BEFORE_SHA")
+          app=true
+          if [ -n "$base" ]; then
+            changed=$(git diff --name-only "${base}...HEAD")
+            # Relay-only means the diff touches the relay and nothing the app
+            # is built from. Anything unexpected runs everything.
+            if grep -qE '^gawk-server/' <<<"$changed" && ! grep -qE \
+              '^(gawk-android/|gawk-rust-core/|gawk-server/wire/|assets/icon/|gawk-app/src/styles/global\.css$|gawk-broadcast-desktop/crates/ui/main\.slint$|tools/licenses/|release-please-config\.json$|\.github/workflows/android\.yml$|\.github/actions/android-container-setup/)' \
+              <<<"$changed"; then
+              app=false
+            fi
+          fi
+          echo "app=$app" | tee -a "$GITHUB_OUTPUT"
+      # The registry cache takes anonymous writes from every runner pod, so a
+      # tag there proves nothing. GHCR says which digest `latest` is, and
+      # docker refuses any other content for it, wherever the bytes come from.
+      - name: Pin the release job's image
+        id: pin
+        if: github.event_name != 'pull_request' && vars.ANDROID_CI_IMAGE != ''
+        env:
+          IMAGE: ${{ vars.ANDROID_CI_IMAGE }}
+        # Named, for its pipefail: a script that fails must fail the step.
+        shell: bash
+        run: bash .github/actions/android-container-setup/pin-image.sh "$IMAGE" | tee -a "$GITHUB_OUTPUT"
+
   rust:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
-      image: ubuntu:24.04
+      # Both are explained in the header.
+      image: ${{ vars.ANDROID_CI_IMAGE || 'ubuntu:26.04' }}
+      volumes: ["/mnt/ci-cache:/mnt/ci-cache"]
     defaults:
       run:
         working-directory: gawk-android/rust
         shell: bash
     steps:
-      - name: Packages
-        working-directory: /
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends ca-certificates curl unzip git build-essential \
-            cmake pkg-config python3 openjdk-21-jdk-headless \
-            libglib2.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libpipewire-0.3-dev \
-            libclang-dev libdbus-1-dev >/dev/null
       - uses: actions/checkout@v7
-      - uses: actions/cache@v4
-        with:
-          path: /opt/android
-          key: android-sdk-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
-      - name: Android SDK and NDK
-        working-directory: .
-        run: bash gawk-android/scripts/install-sdk.sh
-      - name: Rust
-        run: |
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup show active-toolchain || rustup toolchain install
-          cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v0-android-${{ hashFiles('gawk-android/rust/rust-toolchain.toml') }}
-          workspaces: |
-            gawk-android/rust
-            gawk-rust-core
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/android-container-setup
 
       - name: Format
         run: cargo fmt --all --check
@@ -166,51 +211,24 @@ jobs:
           done
 
   gradle:
+    needs: changes
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
-      image: ubuntu:24.04
+      # Both are explained in the header.
+      image: ${{ vars.ANDROID_CI_IMAGE || 'ubuntu:26.04' }}
+      volumes: ["/mnt/ci-cache:/mnt/ci-cache"]
     defaults:
       run:
         working-directory: gawk-android
         shell: bash
     steps:
-      - name: Packages
-        working-directory: /
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends ca-certificates curl unzip git build-essential \
-            cmake pkg-config python3 openjdk-21-jdk-headless >/dev/null
       - uses: actions/checkout@v7
-      - uses: actions/cache@v4
-        with:
-          path: /opt/android
-          key: android-sdk-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
-      - name: Android SDK and NDK
-        working-directory: .
-        run: bash gawk-android/scripts/install-sdk.sh
-      - name: Rust
-        run: |
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          (cd rust && rustup toolchain install)
-          (cd rust && cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked)
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: v0-android-gradle-${{ hashFiles('gawk-android/rust/rust-toolchain.toml') }}
-          workspaces: |
-            gawk-android/rust
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('gawk-android/gradle/libs.versions.toml', 'gawk-android/gradle/wrapper/gradle-wrapper.properties') }}
+      - uses: ./.github/actions/android-container-setup
 
       # docs/99 D19: Theme.kt copies gawk-app's and the desktop's tokens. The
       # second half proves the check can fail.
       - name: The theme matches the web and desktop tokens
+        if: needs.changes.outputs.app == 'true'
         working-directory: .
         run: |
           bash gawk-android/scripts/check-theme.sh
@@ -220,13 +238,22 @@ jobs:
             exit 1
           fi
 
+      # assembleDebugAndroidTest compiles the instrumented UI tests (R100's
+      # SafetyUiTest among them), which nothing here runs on a device: a
+      # test that does not compile must still fail the PR.
       - name: Build, unit tests and lint
-        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
+        if: needs.changes.outputs.app == 'true'
+        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest testDebugUnitTest lintDebug
+
+      - name: Build the emulator's APK (a relay-only change)
+        if: needs.changes.outputs.app != 'true'
+        run: ./gradlew --no-daemon assembleDebug
 
       # D22: the Gradle dependencies' licences, against the same allowlist
       # as everything else, and D23's notices file still what the generator
       # writes for the Rust core and those dependencies.
       - name: Maven licences are on the allowlist; the notices are fresh
+        if: needs.changes.outputs.app == 'true'
         run: |
           ./gradlew --no-daemon runtimeLicenses
           python3 ../tools/licenses/gen-notices.py --check android
@@ -243,6 +270,11 @@ jobs:
           name: gawk-android-debug-${{ github.sha }}
           path: gawk-android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
+
+      # Only the full build: a relay-only one downloads part of the set.
+      - name: Save the Gradle downloads for the next jobs
+        if: needs.changes.outputs.app == 'true'
+        run: bash ../.github/actions/android-container-setup/save-gradle.sh
 
   emulator:
     # The APK is the gradle job's (both ABIs): Gradle on the hosted image
@@ -269,14 +301,14 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "27"
       - uses: actions/setup-go@v7
         with:
           go-version-file: gawk-server/go.mod
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: android-sdk
           key: android-sdk-emu-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
@@ -285,8 +317,7 @@ jobs:
         run: bash gawk-android/scripts/install-sdk.sh --emulator
       - name: Rust
         run: |
-          (cd rust && rustup toolchain install)
-          (cd rust && cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked)
+          bash ../.github/actions/android-container-setup/install-toolchain.sh rust
       - uses: Swatinem/rust-cache@v2
         with:
           prefix-key: v0-android-emu-${{ hashFiles('gawk-android/rust/rust-toolchain.toml') }}
@@ -348,10 +379,13 @@ jobs:
 
   release:
     if: github.event_name != 'pull_request'
-    needs: [rust, gradle]
+    needs: [changes, rust, gradle]
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
-      image: ubuntu:24.04
+      # This job holds the signing key, which can't be replaced, so it trusts
+      # nothing a pull request's job can write: its image is pinned by digest
+      # (`changes`), and it has no /mnt/ci-cache.
+      image: ${{ needs.changes.outputs.release_image || 'ubuntu:26.04' }}
     permissions:
       contents: write
     defaults:
@@ -359,27 +393,8 @@ jobs:
         working-directory: gawk-android
         shell: bash
     steps:
-      - name: Packages
-        working-directory: /
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends ca-certificates curl unzip git build-essential \
-            cmake pkg-config python3 openjdk-21-jdk-headless >/dev/null
       - uses: actions/checkout@v7
-      - uses: actions/cache@v4
-        with:
-          path: /opt/android
-          key: android-sdk-${{ hashFiles('gawk-android/scripts/install-sdk.sh') }}
-      - name: Android SDK and NDK
-        working-directory: .
-        run: bash gawk-android/scripts/install-sdk.sh
-      - name: Rust
-        run: |
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          (cd rust && rustup toolchain install)
-          (cd rust && cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked)
+      - uses: ./.github/actions/android-container-setup
       # OD16: the one release key, from Actions secrets, on this job only.
       # Without it (a fork, or before the key exists) the APK is left
       # unsigned and nothing is attached to a release.

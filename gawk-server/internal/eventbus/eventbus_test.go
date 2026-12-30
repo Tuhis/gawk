@@ -166,6 +166,11 @@ func TestPublishesCloudEvents(t *testing.T) {
 	if string(msg.Data()) != string(want) {
 		t.Errorf("body\n got: %s\nwant: %s", msg.Data(), want)
 	}
+	// Counted once the client has taken the message, which can be after the
+	// stream has it.
+	for deadline := time.Now().Add(5 * time.Second); m.sent() == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
 	if n := m.sent(); n != 1 {
 		t.Errorf("published = %d, want 1", n)
 	}

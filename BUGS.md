@@ -492,6 +492,12 @@ anything durable they taught us into the relevant `docs/NN-*.md` gotchas).
   "`granted` → switch silently" for Firefox. Re-check on each Firefox
   release: `tools/popprobe/headless.sh`.
 
+(The "A recreated static room reuses its home epoch" entry was resolved
+2026-12-30: a Room CR's first lease generation is the time of its first
+take in milliseconds rather than 1, and a single pod's epoch is random per
+room start rather than per process, which closed the same hole for a static
+room the rooms file lost for one poll. See docs/103 §10 and docs/44 §4.5.)
+
 (The "Viewer latency metrics emit session-age values" entry was resolved
 2026-09-25 by #376: a frame whose parity arrived before its data kept
 timestamp 0, so the metrics measured from the broadcaster tab's time origin.

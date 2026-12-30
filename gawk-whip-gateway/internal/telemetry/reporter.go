@@ -108,9 +108,6 @@ type Options struct {
 	URL string
 	// Version is this build's version string; it doubles as the schema version.
 	Version string
-	// ClientClass is app.browser, the producer's client class
-	// ("gawk-whip-gateway" when empty).
-	ClientClass string
 	// OS is app.os: the coarse OS class of the machine the stream comes
 	// from ("Windows", "macOS", "Linux"), or "" when unknown.
 	OS     string
@@ -197,9 +194,6 @@ func New(opts Options) *Reporter {
 	}
 	if opts.Version == "" {
 		opts.Version = "dev"
-	}
-	if opts.ClientClass == "" {
-		opts.ClientClass = "gawk-whip-gateway"
 	}
 	r := &Reporter{opts: opts, log: opts.Log, url: opts.URL, sendCh: make(chan outbound, sendQueueDepth)}
 	r.wg.Add(1)
@@ -485,7 +479,7 @@ func (r *Reporter) take(final bool) (Batch, bool) {
 		App: AppInfo{
 			Version: r.opts.Version,
 			Surface: "broadcaster",
-			Browser: r.opts.ClientClass,
+			Browser: "gawk-whip-gateway",
 			OS:      r.opts.OS,
 		},
 		StartedAtMs: r.startedAtUnixMs,

@@ -249,6 +249,42 @@ kill path here.
 The Keycloak `flagger` client and the sampler chart:
 [`docs/self-hosting.md`](../docs/self-hosting.md).
 
+## Viewers' reports (R100)
+
+The portal half of [`docs/103`](../docs/103-report-and-block.md): viewers
+report a stream or a person from the apps, the relay that took the report
+queues it, and this portal pulls, folds and pages. Nothing is automatic: a
+report never kills, bans or hides anything by itself.
+
+- **The pull.** The leader reads every relay pod's
+  `GET /internal/admin/reports` on the relay scan's cadence, remembering each
+  pod's `(boot, seq)` in Postgres (`report_scan_cursor`, migration `0007`), so
+  a handover reads nothing twice and a restarted pod is read from its start.
+  A relay without `-reports` answers 404, which means "no reports here".
+- **The reporter's address is hashed and dropped.** `-report-hash-key`
+  (chart `reports.hashKeyRef`, a Secret) keys an HMAC-SHA256 of the address,
+  cut to 16 hex characters; only the hash is stored. Without a key, reports
+  are refused, left on the relay (it keeps them 24 h), counted in
+  `gawk_admin_reports_total{outcome="refused"}`, and the Reports tab says so.
+- **One incident per target, one page.** Reports sharing a broadcast ID, a
+  participant in a room's home epoch, or a Mumble user's name fold into the
+  oldest unresolved incident. Opening one is `report.received`; the reports
+  after it update the row. An open incident whose target is still live
+  re-pages (`report.reminded`) every `-report-repage` (`1h`) until someone
+  acknowledges it. If no enabled webhook would deliver `report.received`, the
+  Reports tab shows a banner.
+- **Acting.** `/api/v1/reports/{id}`: acknowledge, dismiss
+  (`not_a_violation`, `duplicate`, `other`), remove from the room, and remove
+  and ban, which reads the person's address from the room's home pod, writes
+  the IP ban (an active one stands), and only then removes them. Kill and
+  ban are the Broadcasts actions; a kill or a ban of one of an incident's
+  broadcasts, from anywhere in the portal, resolves it (`report.resolved`).
+- **What never leaves the portal.** No event carries an address, a reporter's
+  nickname or their hash; the incident page is the one place the last two
+  show. Remove and ban's address goes into the `bans` row and nowhere else.
+  Everything is kept: incidents, notes, nicknames and hashes. Rotating the
+  key unlinks old hashes.
+
 ## Room cameras (R89)
 
 A participant's camera in a room ([`docs/93`](../docs/93-room-cameras.md)) is

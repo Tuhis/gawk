@@ -1,6 +1,7 @@
 package fi.ioio.gawk.ui
 
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,10 +31,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import fi.ioio.gawk.BuildConfig
 import fi.ioio.gawk.data.AppSettings
+import fi.ioio.gawk.data.Safety
 import fi.ioio.gawk.data.Server
 import fi.ioio.gawk.data.hostOf
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +46,8 @@ import uniffi.gawk_android_core.thirdPartyNotices
 import uniffi.gawk_client.Notices
 import uniffi.gawk_client.Preset
 import uniffi.gawk_client.ServerProbe
+import uniffi.gawk_client.appContact
+import uniffi.gawk_client.appContactMailto
 import uniffi.gawk_client.probeServer
 
 /** The Settings tab (docs/70's Settings; docs/99 D18, D19). */
@@ -53,6 +58,10 @@ fun SettingsScreen(settings: AppSettings, pendingServer: Server?, onPendingHandl
     var editing by remember { mutableStateOf<Server?>(null) }
     var adding by remember { mutableStateOf(false) }
     var licences by remember { mutableStateOf(false) }
+    // R100 (docs/103 §5.6, §5.7): Settings › Blocked and the community rules.
+    var blocked by remember { mutableStateOf(false) }
+    var rules by remember { mutableStateOf(false) }
+    val blocks by Safety.blocks.collectAsState()
     LaunchedEffect(pendingServer) {
         if (pendingServer != null) {
             editing = pendingServer
@@ -61,6 +70,14 @@ fun SettingsScreen(settings: AppSettings, pendingServer: Server?, onPendingHandl
     }
     if (licences) {
         LicencesScreen { licences = false }
+        return
+    }
+    if (blocked) {
+        BlockedScreen { blocked = false }
+        return
+    }
+    if (rules) {
+        CommunityRulesScreen { rules = false }
         return
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -96,6 +113,15 @@ fun SettingsScreen(settings: AppSettings, pendingServer: Server?, onPendingHandl
             )
         }
         Footer("Shown to others in a room.")
+        Card {
+            Row(
+                Modifier.fillMaxWidth().clickable { blocked = true }.testTag("settings.blocked"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Blocked", color = Tokens.text, modifier = Modifier.weight(1f))
+                if (blocks.isNotEmpty()) Text("${blocks.size}", color = Tokens.muted)
+            }
+        }
 
         SectionHeader("Playout delay")
         Card {
@@ -144,6 +170,20 @@ fun SettingsScreen(settings: AppSettings, pendingServer: Server?, onPendingHandl
         Card {
             val info = remember { coreInfo() }
             Row2("Version", info.version)
+            // R100 (docs/103 §5.8): the app's rules in the app, and its contact.
+            Text(
+                "Community rules",
+                color = Tokens.text,
+                modifier = Modifier.fillMaxWidth().clickable { rules = true }.testTag("settings.rules"),
+            )
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse(appContactMailto())))
+                }.testTag("settings.contact"),
+            ) {
+                Text("Contact", color = Tokens.text, modifier = Modifier.weight(1f))
+                Text(appContact(), color = Tokens.muted)
+            }
             Text("Open-source licences", color = Tokens.text, modifier = Modifier.fillMaxWidth().clickable { licences = true })
         }
     }
@@ -160,8 +200,12 @@ private fun ServerDialog(settings: AppSettings, server: Server?, close: () -> Un
     var label by remember { mutableStateOf(server?.label.orEmpty()) }
     var secret by remember { mutableStateOf(server?.let { settings.secrets.publishSecret(it.url) }.orEmpty()) }
     var probe by remember { mutableStateOf<String?>(null) }
+    // R100 (docs/103 D21): the operator's terms, from the server's identity.
+    var terms by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     LaunchedEffect(url) {
         probe = null
+        terms = null
         if (url.startsWith("https://")) {
             val pins = server?.certHashes.orEmpty()
             val r = withContext(Dispatchers.IO) { probeServer(url, settings.prefs.value.insecure, pins) }
@@ -169,6 +213,7 @@ private fun ServerDialog(settings: AppSettings, server: Server?, close: () -> Un
                 is ServerProbe.Reachable -> "Reachable · ${r.rttMs} ms" + (r.name?.let { " · $it" } ?: "")
                 ServerProbe.Unreachable -> "Not reachable"
             }
+            terms = (r as? ServerProbe.Reachable)?.termsUrl
         }
     }
     AlertDialog(
@@ -181,6 +226,17 @@ private fun ServerDialog(settings: AppSettings, server: Server?, close: () -> Un
                 OutlinedTextField(secret, { secret = it }, label = { Text("Publish secret") }, singleLine = true)
                 Text("Only needed if the server asks for one. It stays on this phone and is sent to this server only.", color = Tokens.muted, fontSize = 12.sp)
                 probe?.let { Text(it, color = Tokens.muted, fontSize = 12.sp) }
+                terms?.let { t ->
+                    // Beside the host, never in its place (docs/40 F6).
+                    Text(
+                        "Terms · ${hostOf(url)}",
+                        color = Tokens.accentText,
+                        fontSize = 13.sp,
+                        modifier = Modifier.clickable {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(t)))
+                        }.testTag("server.terms"),
+                    )
+                }
             }
         },
         confirmButton = {

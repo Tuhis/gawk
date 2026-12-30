@@ -108,7 +108,6 @@ impl RoomPeeker {
                         let url =
                             peek::room_peek_url_with(&relay_url, &code, true).map_err(|e| {
                                 StartError {
-                                    phase: gawk_engine::relay::StartPhase::Connect,
                                     status: 0,
                                     message: e,
                                 }
@@ -202,7 +201,7 @@ pub(crate) async fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gawk_engine::relay::{BoxFuture, SessionClose, StartPhase};
+    use gawk_engine::relay::{BoxFuture, SessionClose};
     use std::collections::VecDeque;
 
     #[derive(Default)]
@@ -353,7 +352,6 @@ mod tests {
     #[tokio::test]
     async fn a_refused_dial_is_unavailable() {
         let refused = StartError {
-            phase: StartPhase::Connect,
             status: 404,
             message: "status 404".into(),
         };

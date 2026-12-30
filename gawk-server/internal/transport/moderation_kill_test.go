@@ -71,7 +71,7 @@ func newKillFixture(t *testing.T, srv *Server, r *hub.Registry, remote string) *
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &killFixture{srv: srv, id: id, pub: pub, sess: &killSession{}, viewer: &edgeConn{}}
-	if _, err := r.Subscribe(id, f.viewer); err != nil {
+	if _, err := r.Subscribe(id, f.viewer, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	srv.trackPublisher(id, f.sess, netip.MustParseAddr(remote))
@@ -255,7 +255,7 @@ func TestHandleBanAddedStopsTheEdgePull(t *testing.T) {
 	srv.wiring.Store(&clusterWiring{edges: h.manager})
 
 	viewer := &edgeConn{}
-	if _, err := h.registry.Subscribe(id, viewer); err != nil {
+	if _, err := h.registry.Subscribe(id, viewer, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 

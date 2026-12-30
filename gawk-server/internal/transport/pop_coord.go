@@ -1,29 +1,12 @@
 package transport
 
 import (
-	"context"
 	"errors"
 	"net/http"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
 )
-
-// PopCoordinator is the coordinator slice an R74 PoP's uplink leg
-// (/pop/publish/{id}, docs/76 item 17) claims through: only a Lease reserved
-// for that PoP is takeable, and every other claimant gets
-// cluster.ErrReserved. Reached by a type assertion on the installed
-// ClusterCoordinator (popCoord), so the existing fakes need not grow it.
-type PopCoordinator interface {
-	ClaimForPop(ctx context.Context, broadcastID, pop string, force bool) (int64, error)
-}
-
-// popCoord returns the cluster coordinator as a PopCoordinator, or nil when
-// cluster mode is off or the coordinator cannot claim for a PoP.
-func (s *Server) popCoord() PopCoordinator {
-	pc, _ := s.clusterCoord().(PopCoordinator)
-	return pc
-}
 
 // HandleOriginClaimed is the cluster informer's OnOriginClaimed dispatch: a
 // PoP reservation gained a holder (the PoP's uplink leg landed on some pod,

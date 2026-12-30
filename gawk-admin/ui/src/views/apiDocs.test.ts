@@ -7,6 +7,8 @@ import {
   docsSlug,
   legacyDocsRoute,
   redocOptions,
+  fromDocsRouter,
+  toDocsRouter,
 } from './apiDocs.ts';
 import { parseHash } from '../router/router.ts';
 
@@ -101,5 +103,16 @@ describe('the docs routes (docs/49 D5, revised 2026-11-01)', () => {
     for (const hash of ['', '#', '#/api', '#/api/bans/createban', '#/bans', '#tagged/x']) {
       expect(legacyDocsRoute(hash), hash).toBeNull();
     }
+  });
+});
+
+describe('docs routes inside the router (basename DOCS_BASE_PATH)', () => {
+  it('strips and restores the basename', () => {
+    expect(toDocsRouter('/api/bans/createban')).toBe('/bans/createban');
+    expect(toDocsRouter('/api')).toBe('/');
+    expect(fromDocsRouter('/bans/createban')).toBe('/api/bans/createban');
+    expect(fromDocsRouter('/')).toBe('/api');
+    // `/apiary` is not under `/api`.
+    expect(toDocsRouter('/apiary/x')).toBe('/apiary/x');
   });
 });

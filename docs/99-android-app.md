@@ -1068,6 +1068,11 @@ G8 (D21).
 - **D22 — KVM.** The self-hosted pods expose no `/dev/kvm`, so the
   emulator job runs on GitHub-hosted `ubuntu-latest` (OD12's fallback)
   unless `ANDROID_EMULATOR_RUNNER` names a pool that has it.
+- **D22 — the container.** The jobs run in `ghcr.io/tuhis/gawk-android-ci`
+  (`android-ci-image.yml`), pulled through the in-cluster registry cache,
+  once the `ANDROID_CI_IMAGE` repository variable names it, and in stock
+  `ubuntu:26.04` otherwise. `android-container-setup` installs whatever the
+  image lacks either way. `android.yml`'s header has the detail.
 - **D22 — notices.** `gen-notices.py android` reads the Gradle runtime
   classpath's POM licences from a `runtimeLicenses` task, and `--check`
   gates them against the same allowlist. It is regenerated only when named,

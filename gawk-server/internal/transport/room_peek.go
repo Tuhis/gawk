@@ -3,7 +3,6 @@ package transport
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -120,91 +119,12 @@ func roomPeekProxyPath(code string, gen int64, ask bool) string {
 // built before the route existed answers its 404, which passes through like
 // every pre-upgrade status.
 func (s *Server) proxyRoomUni(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code string, home roomcluster.Home, path, route string) {
-	log := s.log.With("route", route, "room_key", s.broadcastKey(code), "home", home.Holder)
-	dialCtx, cancel := context.WithTimeout(r.Context(), edgeAttachTimeout)
-	status, up, err := rc.dial(dialCtx, home.Addr, path)
-	cancel()
-	if err != nil {
-		if status != 0 {
-			s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-			log.Info("room peek proxy: home rejected pre-upgrade", "status", status)
-			w.WriteHeader(status)
-			return
-		}
-		s.metrics.Connection(route, metrics.OutcomeError)
-		log.Warn("room peek proxy: home unreachable", "err", err)
-		w.WriteHeader(http.StatusServiceUnavailable)
-		return
-	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		up.close(0, "peeker upgrade failed")
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		log.Warn("room peek proxy upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden)
-		return
-	}
-	defer s.trackSession(sess)()
-	s.metrics.Connection(route, metrics.OutcomeAccepted)
-
-	ctx := sess.Context()
-	openCtx, cancel := context.WithTimeout(ctx, roomHelloTimeout)
-	upstream, err := up.sess.AcceptUniStream(openCtx)
-	var client *webtransport.SendStream
-	if err == nil {
-		client, err = sess.OpenUniStreamSync(openCtx)
-	}
-	cancel()
-	if err != nil {
-		log.Warn("room peek proxy: stream setup failed", "err", err)
-		sess.CloseWithError(webtransport.SessionErrorCode(wire.CloseCodeServerDraining), "room home lost")
-		up.close(0, "stream setup failed")
-		return
-	}
-	go s.refusePeekerStreams(ctx, sess)
-
-	fromHome := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(client, upstream)
-		fromHome <- err
-	}()
-	select {
-	case <-ctx.Done():
-		// The peeker left, or broke the protocol and was closed.
-		up.close(0, "peeker left")
-	case upErr := <-fromHome:
-		if ctx.Err() != nil {
-			up.close(0, "peeker left")
-			return
-		}
-		// The home's own code when it sent one (4007 after the ended
-		// record, 408 at the peek's age), else the non-terminal 4002.
-		code, reason := uint32(wire.CloseCodeServerDraining), "room home lost"
-		var se *webtransport.SessionError
-		if errors.As(upErr, &se) {
-			code, reason = uint32(se.ErrorCode), "room home closed"
-		} else if err := peekUpstreamCloseError(up.sess); err != nil {
-			code, reason = uint32(err.ErrorCode), "room home closed"
-		}
-		log.Info("room peek proxy upstream ended", "close_code", code, "err", upErr)
-		sess.CloseWithError(webtransport.SessionErrorCode(code), reason)
-		up.close(0, "")
-	}
-}
-
-// peekUpstreamCloseError asks a closed upstream session for its close
-// error: the read that noticed the close may have returned a bare EOF or a
-// stream error instead (docs/gotchas.md, "Go clients do read the code, but
-// not from every call").
-func peekUpstreamCloseError(sess *webtransport.Session) *webtransport.SessionError {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	_, err := sess.AcceptUniStream(ctx)
-	var se *webtransport.SessionError
-	if errors.As(err, &se) {
-		return se
-	}
-	return nil
+	s.proxyToHome(w, r, rc, code, home, homeProxy{
+		route: route, what: "room peek proxy", peer: "peeker",
+		path:    path,
+		refused: metrics.OutcomeUnauthorized,
+		open:    s.openToClient,
+	})
 }
 
 // handleInternalRoomPeek is the home's side of a proxied peek. Gates, as on

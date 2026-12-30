@@ -154,8 +154,8 @@ func TestDateListingsAreSortedAndIgnoreForeignEntries(t *testing.T) {
 	if d, err := s.RollupDates(); err != nil || len(d) != 0 {
 		t.Errorf("empty store RollupDates = %v, %v", d, err)
 	}
-	if d, err := s.SessionDates(); err != nil || len(d) != 0 {
-		t.Errorf("empty store SessionDates = %v, %v", d, err)
+	if d, err := s.dates(sessionsDir); err != nil || len(d) != 0 {
+		t.Errorf("empty store dates(sessions) = %v, %v", d, err)
 	}
 	for _, d := range []string{"2026-07-26", "2026-07-01", "2026-07-12"} {
 		if err := s.AppendRollup(d, []byte(`{}`)); err != nil {
@@ -192,12 +192,12 @@ func TestDateListingsAreSortedAndIgnoreForeignEntries(t *testing.T) {
 	if want := []string{"2026-07-01", "2026-07-12", "2026-07-26"}; !reflect.DeepEqual(rd, want) {
 		t.Errorf("RollupDates = %v, want %v", rd, want)
 	}
-	sd, err := s.SessionDates()
+	sd, err := s.dates(sessionsDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"2026-07-02", "2026-07-20"}; !reflect.DeepEqual(sd, want) {
-		t.Errorf("SessionDates = %v, want %v", sd, want)
+		t.Errorf("dates(sessions) = %v, want %v", sd, want)
 	}
 }
 
@@ -213,8 +213,8 @@ func TestMissingTreesReadAsEmpty(t *testing.T) {
 	if d, err := s.RollupDates(); err != nil || d != nil {
 		t.Errorf("RollupDates = %v, %v", d, err)
 	}
-	if d, err := s.SessionDates(); err != nil || d != nil {
-		t.Errorf("SessionDates = %v, %v", d, err)
+	if d, err := s.dates(sessionsDir); err != nil || d != nil {
+		t.Errorf("dates(sessions) = %v, %v", d, err)
 	}
 	if l, err := s.ReadRollups(time.Time{}); err != nil || l != nil {
 		t.Errorf("ReadRollups = %v, %v", l, err)

@@ -204,7 +204,7 @@ func (s Serve) Options() proxy.Options {
 // OpsOptions hands the ops knobs to the ops listener; routesFn is the
 // proxy's last routes check.
 func (s Serve) OpsOptions(routesFn func() (routes.State, error)) ops.Options {
-	return ops.Options{Listen: s.OpsListen, MurmurPort: s.MurmurPort, RequireRoutes: s.RequireRoutes, Routes: routesFn}
+	return ops.Options{MurmurPort: s.MurmurPort, RequireRoutes: s.RequireRoutes, Routes: routesFn}
 }
 
 // LogAttrs is the start-up log line. Nothing here is secret, and no client

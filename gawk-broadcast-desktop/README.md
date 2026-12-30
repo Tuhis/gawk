@@ -205,12 +205,13 @@ preselected.
 
 Settings live in `~/.config/gawk/broadcast.json` (honouring
 `XDG_CONFIG_HOME`): the older Go app's file, read as it is, so relays,
-secrets, rooms and the encoder cache carry over. Four keys are Linux-only
-and hand-edited:
+secrets, rooms and the encoder cache carry over. These keys are Linux-only:
 
 | Key | Effect |
 |---|---|
 | `encoder` | Pin one cascade element (`vulkanh264enc`, `nvh264enc`, `vah264enc`); it is still trialled |
+| `encoderCpbMs` | **Quality → Bitrate smoothing (advanced)**: `vah264enc`'s coded picture buffer, 500–2000 ms; 0 is the encoder's default. Shorter evens out frame sizes, at some cost in picture quality; it adds no delay |
+| `encoderMinQp` | **Quality → Quality limit (advanced)**: `vah264enc`'s lowest quantiser, up to 40; 0 is the encoder's default. Higher makes frames smaller and the picture softer; it adds no delay |
 | `audioDevice` | Pin a PulseAudio device name; skips the audio cascade and the whose-audio step |
 | `audioApp` | The last app chosen (written by the app) |
 | `lastGoodAudioSource` | The audio cascade's cached winner (written by the app) |
@@ -291,7 +292,7 @@ Blank settings mean "the default", resolved at use, never at save
 | Update check | On: one GET of the release manifest from GitHub at launch, at most every 15 minutes, or on **Check now** (launch check off in Settings → App, or `GAWK_NO_UPDATE_CHECK=1`) |
 | Update download | Windows and the Linux tarball: once a check finds a newer release and you are not live, its asset, `SHA256SUMS` and `SHA256SUMS.minisig` from GitHub, verified against the compiled-in release key before **Install and relaunch** appears (docs/48) |
 | Origin | `gawk-broadcast://windows` — the relay's `-allowed-origins` must include it |
-| Rung | 1080p60, 500 ms GOP, 12 Mbps peak VBR — the resolution is a bounding box: the stream keeps the source's aspect ratio inside it |
+| Rung | 1080p60, 500 ms GOP (counted in frames, so longer on a screen that hardly changes, up to 2 s), 12 Mbps peak VBR — the resolution is a bounding box: the stream keeps the source's aspect ratio inside it |
 
 ## Rooms
 
@@ -379,9 +380,6 @@ cargo build --release                     # target/release/gawk-broadcast(.exe)
 
 Quirks that will bite you:
 
-- **libopus needs `CMAKE_POLICY_VERSION_MINIMUM=3.5`** in the environment:
-  the bundled source's CMakeLists predates CMake 4's floor. CI sets it;
-  set it locally or `cargo test` dies in `audiopus_sys`'s build script.
 - Cross-type-checking from a non-Windows host works two ways. The quick
   local one is the `x86_64-pc-windows-gnu` target + mingw-w64. The one CI
   uses is **`cargo xwin` against `x86_64-pc-windows-msvc`**, which links

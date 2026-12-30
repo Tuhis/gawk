@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.25.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.24.2...gawk-telemetry/v1.25.0) (2026-12-30)
+
+
+### Features
+
+* **telemetry:** count dropped batches in /metrics and remove the 2026-11 history repair ([#1179](https://github.com/Tuhis/gawk/issues/1179)) ([3ef9637](https://github.com/Tuhis/gawk/commit/3ef963721f0305f70bf3d0cb810af3f59c3e6766))
+
+## [1.24.2](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.24.1...gawk-telemetry/v1.24.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **telemetry:** keep the SQL console up when a query returns no rows ([#1174](https://github.com/Tuhis/gawk/issues/1174)) ([7ad996e](https://github.com/Tuhis/gawk/commit/7ad996eb7a522ffadb619e5310bfc781021c411f))
+
+## [1.24.1](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.24.0...gawk-telemetry/v1.24.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **telemetry:** keep storing a session after a failed write ([#1150](https://github.com/Tuhis/gawk/issues/1150)) ([e0ca7d4](https://github.com/Tuhis/gawk/commit/e0ca7d469f83405acfcad32d79a1f1c9bf278e17))
+
+## [1.24.0](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.23.1...gawk-telemetry/v1.24.0) (2026-12-17)
+
+
+### Features
+
+* **android:** Android app, emulator phase (R96 phase E) ([#1000](https://github.com/Tuhis/gawk/issues/1000)) ([b17a3da](https://github.com/Tuhis/gawk/commit/b17a3da5f31e3b830125eeb319f09d7778056023))
+
+
+### Bug Fixes
+
+* **admin:** move apiextensions-apiserver to v0.38.0 with client-go ([a19f2f3](https://github.com/Tuhis/gawk/commit/a19f2f3823d4f87df81838980ed1244648bfacc2))
+* **server:** subscribe the PoP hello refresh before the link dials ([4587ea3](https://github.com/Tuhis/gawk/commit/4587ea381effb6bd2e4d289eb7ebebbd4fa012b3))
+* **telemetry:** count a dropped KindAny stats field once; raise telemetry coverage and floors ([#1005](https://github.com/Tuhis/gawk/issues/1005)) ([5978c67](https://github.com/Tuhis/gawk/commit/5978c67913c091005c2fee37213213e44e9fa2c8))
+
 ## [1.23.1](https://github.com/Tuhis/gawk/compare/gawk-telemetry/v1.23.0...gawk-telemetry/v1.23.1) (2026-12-08)
 
 

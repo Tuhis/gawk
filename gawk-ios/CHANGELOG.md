@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.17.1](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.17.0...gawk-ios/v1.17.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* keep viewers connected when a still screen starts moving again ([#1187](https://github.com/Tuhis/gawk/issues/1187)) ([9e65e21](https://github.com/Tuhis/gawk/commit/9e65e214ced251bf32a67134ff36f25f28759a6a))
+* **report:** don't send a person report across a room restart ([#1169](https://github.com/Tuhis/gawk/issues/1169)) ([3af89fc](https://github.com/Tuhis/gawk/commit/3af89fcac1f970f35db12b6de6dd4c936afb700a)), refs [#1158](https://github.com/Tuhis/gawk/issues/1158)
+
+## [1.17.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.16.1...gawk-ios/v1.17.0) (2026-12-29)
+
+
+### Features
+
+* **r100:** report, block and contact in the apps ([#1114](https://github.com/Tuhis/gawk/issues/1114)) ([001d462](https://github.com/Tuhis/gawk/commit/001d462371e698a67bf139471cab96c45949e4ef))
+
+## [1.16.1](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.16.0...gawk-ios/v1.16.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **ios:** say when a broadcast has lost its sound ([#1152](https://github.com/Tuhis/gawk/issues/1152)) ([3884d3b](https://github.com/Tuhis/gawk/commit/3884d3b732e9899e912e5bec45a4fd8f8b108615))
+* start rooms and calls on home before following a local relay ([#1123](https://github.com/Tuhis/gawk/issues/1123)) ([da711f0](https://github.com/Tuhis/gawk/commit/da711f03af475fc0eb7b226343e879aaaf4d5a7a))
+
+## [1.16.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.15.1...gawk-ios/v1.16.0) (2026-12-17)
+
+
+### Features
+
+* **android:** Android app, emulator phase (R96 phase E) ([#1000](https://github.com/Tuhis/gawk/issues/1000)) ([b17a3da](https://github.com/Tuhis/gawk/commit/b17a3da5f31e3b830125eeb319f09d7778056023))
+
 ## [1.15.1](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.15.0...gawk-ios/v1.15.1) (2026-12-10)
 
 

@@ -68,10 +68,7 @@ export function findingToMarkdown(f: Finding): string {
 }
 
 /** A whole report as markdown: findings, what passed, what could not run. */
-export function reportToMarkdown(
-  rep: Report,
-  opts: { title?: string; notes?: Annotation[] } = {},
-): string {
+export function reportToMarkdown(rep: Report, opts: { title?: string } = {}): string {
   const out: string[] = [];
   out.push(`## ${opts.title ?? `${rep.scope} ${rep.subject}`}`);
   out.push('');
@@ -102,14 +99,6 @@ export function reportToMarkdown(
     out.push('**Could not be evaluated**');
     for (const u of rep.unavailable) {
       out.push(`- \`${u.id}\` — missing ${u.missingSignals.map((s) => `\`${s}\``).join(', ')}`);
-    }
-    out.push('');
-  }
-  if (opts.notes?.length) {
-    out.push('**Notes**');
-    for (const n of opts.notes) {
-      const at = n.atMs ? `${absoluteTime(n.atMs)} — ` : '';
-      out.push(`- ${at}${n.text}${n.author ? ` _(${n.author})_` : ''}`);
     }
     out.push('');
   }

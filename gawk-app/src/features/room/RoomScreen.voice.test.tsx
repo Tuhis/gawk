@@ -290,12 +290,16 @@ describe('room voice UI', () => {
     const bobRow = () => within(panel).getAllByTestId('voice-row').find((r) => r.textContent?.includes('bob'))!;
     const textBefore = bobRow().textContent;
     act(() => vs.cb.onFrame({ end: false, target: 0, speaker: 3, seq: 1 }, new Uint8Array([1])));
-    await waitFor(() => expect(bobRow().querySelector('[data-on="true"]')).toBeTruthy());
     // Speaking colours the row; it never adds a word that shifts the row's
-    // icons about.
-    const row = bobRow();
-    expect(row.getAttribute('data-speaking')).toBe('true');
-    expect(row.textContent).toBe(textBefore);
+    // icons about. Read in one go: speaking holds only SPEAKING_HOLD_MS
+    // (250 ms) of real time, which a loaded runner can pass between two
+    // separate reads (CI, 2026-12-28).
+    await waitFor(() => {
+      const row = bobRow();
+      expect(row.querySelector('[data-on="true"]')).toBeTruthy();
+      expect(row.getAttribute('data-speaking')).toBe('true');
+      expect(row.textContent).toBe(textBefore);
+    });
     fireEvent.click(within(panel).getByRole('button', { name: 'Leave voice' }));
     expect(vs.closed).toBe(1);
     expect(screen.queryByTestId('voice-dock')).toBeNull();
@@ -310,10 +314,13 @@ describe('room voice UI', () => {
     const textBefore = summary().textContent;
     const orderBefore = avatars();
     act(() => vs.cb.onFrame({ end: false, target: 0, speaker: 3, seq: 1 }, new Uint8Array([1])));
-    await waitFor(() => expect(summary().querySelector('[data-on="true"]')).toBeTruthy());
-    expect(summary().getAttribute('data-speaking')).toBe('true');
-    expect(summary().textContent).toBe(textBefore);
-    expect(avatars()).toEqual(orderBefore);
+    // Read in one go: speaking holds for 250 ms of real time (see above).
+    await waitFor(() => {
+      expect(summary().querySelector('[data-on="true"]')).toBeTruthy();
+      expect(summary().getAttribute('data-speaking')).toBe('true');
+      expect(summary().textContent).toBe(textBefore);
+      expect(avatars()).toEqual(orderBefore);
+    });
   });
 
   it('per-person volume persists by Mumble name', async () => {

@@ -98,6 +98,7 @@ jobs:
       e2e_voice: ${{ steps.filter.outputs.e2e_voice }}
       dev_stack: ${{ steps.filter.outputs.dev_stack }}
       screening: ${{ steps.filter.outputs.screening }}
+      reports: ${{ steps.filter.outputs.reports }}
       dev_stack_images: ${{ steps.filter.outputs.dev_stack_images }}
       coverage_tool: ${{ steps.filter.outputs.coverage_tool }}
       release_tool: ${{ steps.filter.outputs.release_tool }}
@@ -339,6 +340,23 @@ jobs:
           fi
           echo "screening=${screening}" >> "$GITHUB_OUTPUT"
           printf '  %-14s %s\n' screening "$screening" >&2
+          # R100's reports lane (docs/103 RB9) is its own job too,
+          # `dev-stack-reports`, on the same terms: on a PR it runs when the
+          # report path can have moved. That is the relay's report code (the
+          # queue, the transport and room handlers, the ops routes and the
+          # options that switch them on), the wire and the admin API types
+          # and events it speaks, gawk-admin (the pull, incidents, pages and
+          # actions), the two sims the lane drives, and the lane's own
+          # override, sink, script and fast-path packaging. The wide runs
+          # take it whenever `dev_stack` runs.
+          reports=false
+          if [ "$all" = true ] \
+            || grep -qE '^(gawk-admin/|gawk-server/(adminapi|events|wire|internal/(reports|ops|serve)|cmd/gawk-(roomsim|pubsim))/|gawk-server/internal/(transport/reports|roomsrv/report)(_test)?\.go$|dev/(compose\.reports\.yml|Dockerfile\.(pubsim|roomsim)|webhook-sink\.py)$|docker-compose\.yml$|\.env\.example$|e2e/(reports-assert\.sh|Dockerfile\.prebuilt)$|\.github/scripts/dev-stack-prebuilt\.sh$)' "$changed" \
+            || { [ "$wide" = true ] && [ "$dev_stack" = true ]; }; then
+            reports=true
+          fi
+          echo "reports=${reports}" >> "$GITHUB_OUTPUT"
+          printf '  %-14s %s\n' reports "$reports" >&2
           # Not WHETHER dev-stack runs but HOW it builds its Go images: from
           # the real Dockerfiles (true) or from runner-compiled binaries
           # (false, the fast path; see the job). Only an edit to what those
@@ -684,8 +702,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: gawk-app/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
       - run: npm run lint
       # `test:coverage`, not `test`: one run, both jobs — the suite is the same
@@ -802,8 +823,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: gawk-telemetry/ui/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
       - run: npm run lint
       - run: npm run test:coverage
@@ -1020,8 +1044,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: gawk-admin/ui/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
       - run: npm run lint
       # The contract is linted as OpenAPI here, beside the SPA that renders it:
@@ -1968,6 +1995,11 @@ jobs:
           python-version: "3.15"
       - name: Go and npm dependencies are on the license allowlist
         run: python3 tools/licenses/gen-notices.py --check
+      - uses: ./.github/actions/download-cache
+        with:
+          cargo-locks: >-
+            gawk-broadcast-desktop/Cargo.lock gawk-ios/rust/Cargo.lock
+            gawk-android/rust/Cargo.lock
       # A prebuilt binary, pinned: `cargo install cargo-deny` compiles for
       # several minutes on every run, which is a lot of runner time for a
       # check that takes seconds.
@@ -2001,6 +2033,15 @@ jobs:
       - name: Android Rust dependencies are on the license allowlist
         working-directory: gawk-android/rust
         run: cargo-deny check licenses
+
+      # download-cache names Cargo's registry directory itself (crates.py).
+      # A Cargo that renamed it would ignore those crates without a word.
+      - name: Cargo used the directory the shared crates went to
+        run: |
+          dirs=$(ls "${CARGO_HOME:-$HOME/.cargo}/registry/cache")
+          if [ "$(wc -l <<<"$dirs")" != 1 ]; then
+            echo "::warning::Cargo's registry directory changed: update REGISTRY_DIR in .github/actions/download-cache/crates.py ($(xargs <<<"$dirs"))"
+          fi
 
   # The other half of the licence story: the allowlist above says the terms are
   # acceptable, this says the ATTRIBUTION is accurate. THIRD-PARTY-NOTICES.md
@@ -2038,6 +2079,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
+          cargo-locks: >-
+            gawk-broadcast-desktop/Cargo.lock gawk-ios/rust/Cargo.lock
+            gawk-android/rust/Cargo.lock
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
@@ -2317,6 +2364,24 @@ jobs:
             --set oidc.roomsManagerRole= --show-only templates/deployment.yaml)
           grep -A1 'GAWK_ADMIN_ROOMS_MANAGER_ROLE' <<<"$off" | grep -q '"off"' || {
             echo "::error::oidc.roomsManagerRole='' did not render GAWK_ADMIN_ROOMS_MANAGER_ROLE=off — the role stays granted"; exit 1; }
+
+      # R100 (docs/103 D10, D14): the report knobs reach the binary, the hash
+      # key only ever from a Secret or an explicit literal, and with neither
+      # no key variable renders at all (the portal then refuses reports).
+      - name: admin chart renders the report knobs (R100)
+        run: |
+          set -euo pipefail
+          chart=gawk-admin/deploy/charts/gawk-admin
+          def=$(helm template "$chart" $ADMIN_PG --show-only templates/deployment.yaml)
+          grep -A1 'GAWK_ADMIN_REPORT_REPAGE' <<<"$def" | grep -q '"1h"'
+          if grep -q 'GAWK_ADMIN_REPORT_HASH_KEY' <<<"$def"; then
+            echo "::error::a report hash key rendered with none configured"; exit 1
+          fi
+          out=$(helm template "$chart" $ADMIN_PG --set reports.repage=20m \
+            --set reports.hashKeyRef.name=gawk-admin-report-hash --set reports.hashKeyRef.key=key \
+            --show-only templates/deployment.yaml)
+          grep -A1 'GAWK_ADMIN_REPORT_REPAGE' <<<"$out" | grep -q '"20m"'
+          grep -A4 'GAWK_ADMIN_REPORT_HASH_KEY' <<<"$out" | grep -q 'name: "gawk-admin-report-hash"'
 
       # HA of the moderation plane is a chart property (docs/42 D16), not a
       # later migration.
@@ -2886,6 +2951,24 @@ jobs:
           grep -A4 'name: GAWK_SCREENING_TOKEN' <<<"$out" | grep -q 'key: "k"'
           if helm template "$chart" --set screening.token=t --set metrics.enabled=false >/dev/null 2>&1; then
             echo "::error::a screening token rendered with the ops listener off"; exit 1; fi
+
+      # R100 (docs/103 D1, D7): the report knobs reach the relay's env, a
+      # default render carries none of them, and reports without the ops
+      # listener (where gawk-admin pulls the queue) refuse to render.
+      - name: relay chart report knobs
+        run: |
+          set -euo pipefail
+          chart=gawk-server/deploy/charts/gawk-server
+          if helm template "$chart" | grep -qE 'GAWK_REPORT|GAWK_TERMS_URL'; then
+            echo "::error::a default render carries report env"; exit 1; fi
+          out=$(helm template "$chart" --set reports.enabled=true --set reports.ratePerSession=3 \
+            --set reports.ratePerIP=9 --set config.termsUrl=https://gawk.example/terms)
+          grep -A1 'name: GAWK_REPORTS$' <<<"$out" | grep -q 'value: "true"'
+          grep -A1 'name: GAWK_REPORT_RATE_SESSION' <<<"$out" | grep -q 'value: "3"'
+          grep -A1 'name: GAWK_REPORT_RATE_IP' <<<"$out" | grep -q 'value: "9"'
+          grep -A1 'name: GAWK_TERMS_URL' <<<"$out" | grep -q 'value: "https://gawk.example/terms"'
+          if helm template "$chart" --set reports.enabled=true --set metrics.enabled=false >/dev/null 2>&1; then
+            echo "::error::reports rendered with the ops listener off"; exit 1; fi
 
       # R40 (docs/71 D1, D11, D14, D15): the portal's screening knobs render,
       # screening is off by default, both automatic kills are `off` by default
@@ -3907,6 +3990,70 @@ jobs:
         if: always()
         run: docker compose down -v --remove-orphans
 
+  # R100's reports lane (docs/103 RB9, docs/41 §4.5's override pattern): the
+  # relay with -reports, gawk-admin with a reporter hash key and a webhook
+  # pager, a broadcast and a room participant to report, and reporters that
+  # are each a container of their own (e2e/reports-assert.sh says what it
+  # proves). A job of its own, like `dev-stack-screening`, so that it gates
+  # only the PRs that can reach the report path (`changes` says which).
+  dev-stack-reports:
+    needs: changes
+    if: needs.changes.outputs.reports == 'true'
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    # The stack's image builds and about two minutes of the script, most of
+    # it gawk-admin's 15 s pull.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-buildx
+      # See `dev-stack`: the runner image has no compose plugin.
+      - uses: docker/setup-compose-action@v2
+      - uses: actions/setup-go@v7
+        if: ${{ !vars.RUNNER_LABEL }}
+        with:
+          go-version-file: gawk-server/go.mod
+          cache-dependency-path: |
+            gawk-server/go.sum
+            gawk-admin/go.sum
+      - uses: ./.github/actions/go-shared-cache
+      # See the server job — the sims dial QUIC.
+      - name: Ensure UDP buffer limits for quic-go
+        run: |
+          need=7340032
+          if [ "$(sysctl -n net.core.rmem_max)" -lt "$need" ] || [ "$(sysctl -n net.core.wmem_max)" -lt "$need" ]; then
+            sudo sysctl -w net.core.rmem_max="$need" net.core.wmem_max="$need"
+          fi
+      # `dev-stack-screening`'s split: the relay, gawk-admin and the fake IdP
+      # always from runner-compiled binaries; the lane's pubsim and roomsim
+      # too on the fast path, and from dev/Dockerfile.pubsim and
+      # dev/Dockerfile.roomsim on the slow one (dev_stack_images), which is
+      # the only job that builds the latter.
+      - name: Prebuild the relay, gawk-admin and fake-IdP (and the sims, on the fast path)
+        env:
+          SIMS: ${{ needs.changes.outputs.dev_stack_images == 'false' && '--reports' || '' }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086 # empty or one flag, on purpose
+          override=$(.github/scripts/dev-stack-prebuilt.sh "$RUNNER_TEMP/prebuilt" $SIMS)
+          echo "COMPOSE_FILE=docker-compose.yml:dev/compose.reports.yml:$override" | tee -a "$GITHUB_ENV"
+      # HOST_UID/HOST_GID: see `dev-stack`.
+      - name: Bring the stack up with the reports lane
+        run: |
+          set -euo pipefail
+          {
+            echo "HOST_UID=$(id -u)"
+            echo "HOST_GID=$(id -g)"
+          } >> .env
+          docker compose up -d --build --wait
+      - name: Reports page once, fold, and Remove and ban refuses the rejoin
+        run: ./e2e/reports-assert.sh
+      - name: Logs, if anything above failed
+        if: failure()
+        run: docker compose logs --no-color | tail -150
+      - name: Tear down
+        if: always()
+        run: docker compose down -v --remove-orphans
+
   # R20 tier 1 (docs/25): browser E2E on every PR — the real relay
   # (-dev-cert), the real native engine publishing the committed H.264
   # fixture (gawk-pubsim), and the production viewer surface in headless
@@ -3977,10 +4124,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: |
             gawk-app/package-lock.json
             e2e/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
         working-directory: gawk-app
       - run: npm run build
@@ -4077,10 +4227,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: |
             gawk-app/package-lock.json
             e2e/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
         working-directory: gawk-app
       - run: npm run build
@@ -4114,6 +4267,12 @@ jobs:
       # rollup rows from late batches, an unimplemented relayCoverage join, a
       # false-positive diagnose() verdict on a clean stream, and legitimate
       # nulls counted as data-quality anomalies.
+      - name: Run the Report and Block E2E (R100)
+        if: matrix.group == 'viewer'
+        run: node reports.mjs
+        working-directory: e2e
+        env:
+          GAWK_E2E_OUT_DIR: out-reports
       - name: Run the telemetry E2E (R28)
         if: matrix.group == 'publish'
         run: node run.mjs --telemetry
@@ -4253,6 +4412,7 @@ jobs:
             e2e/out-rooms-gated/
             e2e/out-cameras/
             e2e/out-ask-to-join/
+            e2e/out-reports/
             e2e/out-screening-notice/
             e2e/out-pop-pinned/
             e2e/out-pop-uplink-full/
@@ -4465,6 +4625,7 @@ jobs:
             --set rooms.enabled=true \
             --set rooms.cameras.enabled=true \
             --set rooms.calls.enabled=true \
+            --set reports.enabled=true \
             --set pops.enabled=true \
             --set pops.uplinkLinger=2s \
             --set-json 'extraEnv=[{"name":"SSL_CERT_FILE","value":"/tls/tls.crt"}]' \
@@ -4510,10 +4671,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL_DISK && 'npm' || '' }}
           cache-dependency-path: |
             gawk-app/package-lock.json
             e2e/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       - run: npm ci
         working-directory: gawk-app
       - run: npm run build
@@ -4594,6 +4758,8 @@ jobs:
       # the portal tier below never sees them. ~25s (22s locally).
       - name: Assert the party wall with a linked PoP (R74 PP11)
         run: ./e2e/pop-wall-assert.sh gawk-e2e 90
+      - name: Assert a report from a proxying pod and its removal (R100 RB9)
+        run: ./e2e/reports-cluster-assert.sh gawk-e2e "$ADMIN_API_TOKEN" 120
       # R39 (docs/42 §11.1's kind-tier row): the PORTAL half of the tier —
       # gawk-admin installed for real (waited install, so the migrate hook and
       # /readyz gate genuinely converge), a throwaway Postgres, a TEST-ONLY
@@ -4800,8 +4966,12 @@ jobs:
         run: |
           set -euo pipefail
           asset=$(curl -fsS http://127.0.0.1:8080/ | grep -oE '/assets/index-[^"]+\.js' | head -1)
+          # -a: the bundle is valid JS but not always "text" to grep. Since
+          # vite 8.4.4 (rolldown 1.5) the minifier writes a `\u0000` escape
+          # as a raw NUL byte, and grep then prints "binary file matches"
+          # instead of the match.
           for name in rnnoise opus; do
-            wasm=$(curl -fsS "http://127.0.0.1:8080${asset}" | grep -oE "assets/${name}-[A-Za-z0-9_-]+\.wasm" | head -1)
+            wasm=$(curl -fsS "http://127.0.0.1:8080${asset}" | grep -aoE "assets/${name}-[A-Za-z0-9_-]+\.wasm" | head -1)
             [ -n "$wasm" ] || { echo "::error::no ${name}.wasm reference in ${asset}"; exit 1; }
             headers=$(curl -fsS -o /dev/null -D - -H 'Accept-Encoding: gzip' "http://127.0.0.1:8080/${wasm}")
             echo "$headers"
@@ -4860,7 +5030,7 @@ jobs:
         run: |
           set -euo pipefail
           # /healthz answers before the read listener exists: gawk-telemetry
-          # serves it from a start gate while its startup history repair runs
+          # serves it from a start gate while the rest of startup runs
           # (docs/33 §4.17), so wait for this port rather than assume it.
           meta=$(curl -fsS --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors \
             "http://127.0.0.1:${{ matrix.read_port }}/v1/meta")
@@ -4938,8 +5108,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-          cache: npm
+          cache: ${{ !vars.RUNNER_LABEL && 'npm' || '' }}
           cache-dependency-path: gawk-app/package-lock.json
+      - uses: ./.github/actions/download-cache
+        with:
+          npm: true
       # The version is the manifest's, as for every native distribution
       # here: exact on the release commit (the only build that is attached),
       # the most recent release on any other.

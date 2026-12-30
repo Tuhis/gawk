@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -62,9 +61,9 @@ func TestPopsFileCredentialsLinkWithoutPairing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := freeUDPPort(t)
+	udpConn := listenUDP(t)
 	cfg := config.Config{
-		Addr: fmt.Sprintf("127.0.0.1:%d", port), MaxSubscribers: 4, MaxIdleTimeout: 30 * time.Second,
+		Addr: udpConn.LocalAddr().String(), MaxSubscribers: 4, MaxIdleTimeout: 30 * time.Second,
 		KeepAlivePeriod: 10 * time.Second, BroadcastGrace: time.Minute, Pops: true, PopsFile: path,
 	}
 	r := hub.NewRegistry(log, hub.Options{MaxSubscribers: 4, BroadcastGrace: time.Minute})
@@ -74,12 +73,11 @@ func TestPopsFileCredentialsLinkWithoutPairing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := New(Options{Pod: "home", PodAddr: cfg.Addr, Source: src, Status: popsrc.NewMemStatus(src), Registry: r,
+	m := New(ctx, Options{Pod: "home", PodAddr: cfg.Addr, Source: src, Status: popsrc.NewMemStatus(src), Registry: r,
 		HomeOrigin: "https://gawk.example", Log: log, LeaseRenew: 100 * time.Millisecond, ByeGrace: 200 * time.Millisecond})
-	t.Cleanup(m.Close)
 	srv.SetPopHome(m)
 	done := make(chan struct{})
-	go func() { _ = srv.Run(ctx); close(done) }()
+	go func() { _ = srv.Serve(ctx, udpConn); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
 
 	pool := certPool(cert)
@@ -92,7 +90,7 @@ func TestPopsFileCredentialsLinkWithoutPairing(t *testing.T) {
 	go func() { _ = c.Run(cctx); close(cdone) }()
 	t.Cleanup(func() { ccancel(); <-cdone })
 
-	endpoint := fmt.Sprintf("127.0.0.1:%d", port)
+	endpoint := udpConn.LocalAddr().String()
 	if err := c.Pair(ctx, popclient.CredentialPrefix+endpoint+"/"+cred); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +155,7 @@ func TestAuthenticateFailureLimiter(t *testing.T) {
 	cred, _ := pops.NewCredential()
 	p := pops.FilePop{Name: "lan", UID: fileUID, CredentialSHA256: pops.CredentialSHA256(cred)}.ToPop()
 	src := &fakeSource{pops: map[string]*pops.Pop{"lan": &p}}
-	m := New(Options{Source: src, Status: popsrc.NewMemStatus(src), Now: func() time.Time { return now }, Log: harnessLog(t)})
+	m := New(t.Context(), Options{Source: src, Status: popsrc.NewMemStatus(src), Now: func() time.Time { return now }, Log: harnessLog(t)})
 	req := func(bearer, remote string) *http.Request {
 		r := httptest.NewRequest(http.MethodConnect, "/pop/link?proto=1", nil)
 		r.RemoteAddr = remote
@@ -216,7 +214,7 @@ func TestCheckPairingLetsAValidStringThroughASourceOverTheLimit(t *testing.T) {
 	exp := metav1.NewTime(time.Now().Add(time.Hour))
 	p.Spec.Pairing.ExpiresAt = &exp
 	src := &fakeSource{pops: map[string]*pops.Pop{"lan": &p}}
-	m := New(Options{Source: src, Status: popsrc.NewMemStatus(src), Log: harnessLog(t)})
+	m := New(t.Context(), Options{Source: src, Status: popsrc.NewMemStatus(src), Log: harnessLog(t)})
 	req := func(pair string) *http.Request {
 		r := httptest.NewRequest(http.MethodConnect, "/pop/link?proto=1&pair="+pair, nil)
 		r.RemoteAddr = "198.51.100.2:5000"
