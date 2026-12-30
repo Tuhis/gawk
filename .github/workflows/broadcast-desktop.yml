@@ -494,11 +494,23 @@ jobs:
   # encode crates run here too, not in rust-core.yml: they hold the PipeWire
   # and GStreamer suites, and one 26.04 container serves both workspaces.
   #
-  # The stock image, always in a container: the desktop pool's pods ARE
-  # Ubuntu 24.04. linux-container-setup installs everything (61-110 s).
+  # Always in a container: the desktop pool's pods ARE Ubuntu 24.04. The image
+  # is the DESKTOP_CI_IMAGE_26_04 repository variable, or the stock ubuntu:26.04
+  # when that is unset. On the self-hosted runners the variable names our
+  # prebuilt one (desktop-ci-image.yml) through the in-cluster registry cache:
+  #
+  #   registry-cache.actions-runners.svc.cluster.local:5000/tuhis/gawk-desktop-ci:latest-26.04
+  #
+  # On the stock image linux-container-setup installs everything, which took
+  # over two minutes and most of the 822 MB this job downloaded per run
+  # (2026-12-30). If the image or the cache breaks, DELETE THE VARIABLE: the
+  # job goes back to that with no commit. Forks never have it set.
   test-ubuntu-26:
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
-    container: ubuntu:26.04
+    container:
+      image: ${{ vars.DESKTOP_CI_IMAGE_26_04 || 'ubuntu:26.04' }}
+      # For download-cache. Empty where the runner has no such volume.
+      volumes: ["/mnt/ci-cache:/mnt/ci-cache"]
     timeout-minutes: 45
     defaults:
       run:
@@ -519,7 +531,16 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.attach_to || github.sha }}
+      # The variable could name any image, and this job on 24.04 would pass.
+      - name: This is Ubuntu 26.04
+        run: grep -x 'VERSION_ID="26.04"' /etc/os-release
       - uses: ./.github/actions/linux-container-setup
+      # After the setup, which installs python3 on the stock image.
+      # A backfill's `attach_to` may predate this action, which is only a cache.
+      - uses: ./.github/actions/download-cache
+        if: hashFiles('.github/actions/download-cache/action.yml') != ''
+        with:
+          cargo-locks: gawk-broadcast-desktop/Cargo.lock gawk-rust-core/Cargo.lock
       - uses: ./.github/actions/rust-shared-cache
         with:
           password: ${{ secrets.SCCACHE_WEBDAV_PASSWORD }}

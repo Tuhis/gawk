@@ -41,6 +41,9 @@
 # The action still works unchanged in plain ubuntu:24.04, so pointing a job
 # back at it is the whole rollback.
 #
+# `test-ubuntu-26` does all of this on Ubuntu 26.04: its image is the same
+# Dockerfile stage on that base (tag `latest-26.04`).
+#
 # Since 2026-10-02 the same applies with no container at all: on the
 # ioio-k8s-desktop pool the runner pod IS the image (its `runner` stage), and
 # the job runs as the image's `runner` user, so apt goes through sudo.

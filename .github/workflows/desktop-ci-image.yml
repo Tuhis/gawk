@@ -1,7 +1,8 @@
 # Publishes ghcr.io/tuhis/gawk-desktop-ci, the prebuilt ubuntu:24.04 toolchain
 # broadcast-desktop.yml's Linux jobs build with, in two forms: the container
 # image (`latest`) and the runner image of the ioio-k8s-desktop scale set
-# (`runner-*`). What is in them and why:
+# (`runner-*`). `latest-26.04` is the container image again on ubuntu:26.04,
+# for that workflow's `test-ubuntu-26`. What is in them and why:
 # .github/actions/linux-container-setup/Dockerfile. Why a stale or missing
 # copy cannot break a build: that action's header.
 #
@@ -49,6 +50,14 @@ jobs:
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ubuntu: "24.04"
+            suffix: ""
+          - ubuntu: "26.04"
+            suffix: "-26.04"
     env:
       PUSH: ${{ github.event_name != 'pull_request' }}
     steps:
@@ -61,10 +70,20 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Each `check` comes right before the push it guards, which then reuses
+      # its layers. Checking both stages first downloaded the 24.04 packages
+      # twice: the runners' 9Gi docker store does not keep both images' layers.
+      - name: The container image is Ubuntu ${{ matrix.ubuntu }}
+        run: >-
+          docker buildx build --target check --output type=cacheonly
+          --build-arg IMAGE=ci --build-arg UBUNTU=${{ matrix.ubuntu }}
+          --build-arg EXPECT=${{ matrix.ubuntu }}
+          -f .github/actions/linux-container-setup/Dockerfile .
       - uses: docker/build-push-action@v7
         with:
           context: .
           file: .github/actions/linux-container-setup/Dockerfile
+          build-args: UBUNTU=${{ matrix.ubuntu }}
           # Pushing is the `push=` in `outputs`, not the action's `push:` input,
           # which would add a second output (--push) alongside this one.
           # zstd layers, not gzip. Every desktop job unpacks the whole image
@@ -72,12 +91,18 @@ jobs:
           # the in-cluster cache the gzip download took ~7 s and the unpack
           # ~36 s (gawk run 36924378225, `test`). zstd decompresses several
           # times faster; dockerd, zot and GHCR all take OCI zstd layers.
-          # `force-compression` re-compresses the ubuntu:24.04 base layer too.
+          # `force-compression` re-compresses the ubuntu base layer too.
           target: ci
           outputs: type=image,push=${{ env.PUSH }},oci-mediatypes=true,compression=zstd,compression-level=6,force-compression=true
           tags: |
-            ghcr.io/tuhis/gawk-desktop-ci:latest
-            ghcr.io/tuhis/gawk-desktop-ci:${{ github.sha }}
+            ghcr.io/tuhis/gawk-desktop-ci:latest${{ matrix.suffix }}
+            ghcr.io/tuhis/gawk-desktop-ci:${{ github.sha }}${{ matrix.suffix }}
+      - name: The runner image is Ubuntu 24.04
+        if: matrix.ubuntu == '24.04'
+        run: >-
+          docker buildx build --target check --output type=cacheonly
+          --build-arg IMAGE=runner --build-arg EXPECT=24.04
+          -f .github/actions/linux-container-setup/Dockerfile .
       # The `runner` stage: the image the ioio-k8s-desktop scale set runs as
       # its runner pods (the Dockerfile says why). Same package, `runner-`
       # tags. The timestamp tag is what ioio's Flux image policy pins and
@@ -87,9 +112,11 @@ jobs:
       # unpacks it once per tag, not once per job, and gzip is the format
       # every containerd takes.
       - name: Runner image tag
+        if: matrix.ubuntu == '24.04'
         id: stamp
         run: echo "ts=$(date -u +%Y%m%d%H%M%S)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v7
+        if: matrix.ubuntu == '24.04'
         with:
           context: .
           file: .github/actions/linux-container-setup/Dockerfile
@@ -107,13 +134,23 @@ jobs:
       # resolve.
       - name: Warm the in-cluster registry cache
         if: env.PUSH == 'true'
+        env:
+          TAG: latest${{ matrix.suffix }}
         run: |
           mirror=registry-cache.actions-runners.svc.cluster.local
           if ! getent hosts "$mirror" >/dev/null; then
             echo "No in-cluster registry cache here; nothing to warm."
             exit 0
           fi
-          out=$(curl -s -o /dev/null -I --max-time 600 -w '%{http_code} %{time_total}s' \
-            -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json' \
-            "http://$mirror:5000/v2/tuhis/gawk-desktop-ci/manifests/latest" || true)
-          echo "registry cache: $out"
+          # The tag names an index, and asking zot for that copies only the
+          # index. The layers come with the manifests it lists, so ask for each.
+          # zot closed a request that took 75 s to copy the image (2026-12-30)
+          # but finished the copy: hence the retry.
+          accept='Accept: application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json'
+          repo=http://$mirror:5000/v2/tuhis/gawk-desktop-ci/manifests
+          index=$(curl -fsS --max-time 60 -H "$accept" "$repo/$TAG" || true)
+          for digest in $(grep -o 'sha256:[0-9a-f]\{64\}' <<<"$index" | sort -u); do
+            out=$(curl -s -o /dev/null --max-time 600 --retry 3 --retry-all-errors \
+              -w '%{http_code} %{time_total}s' -H "$accept" "$repo/$digest" || true)
+            echo "registry cache: $digest $out"
+          done

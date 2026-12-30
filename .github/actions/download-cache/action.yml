@@ -4,6 +4,14 @@
 # its own subdirectory). Where that is not mounted, which includes a
 # `container:` job that does not mount it itself, this does nothing.
 #
+# A `container:` job is root, and the store belongs to the runners' own user.
+# A root-owned directory there would shut every other job out, and a root-owned
+# archive can't have its date refreshed, so what root adds is given to the
+# store's owner (crates.py does the archives) and the trim is left to the other
+# jobs. A mount that root owns is a volume no runner has used yet, or, outside
+# our runners, the empty directory docker made: root leaves both alone. Not for
+# `npm`, which writes its own cache: use that from jobs that are not root.
+#
 # npm: npm_config_cache points at the shared cache. npm checks every package
 # it reads there against the lockfile's integrity hash, fetches what is missing
 # or damaged, and writes entries whole, so concurrent jobs can share it.
@@ -64,12 +72,21 @@ runs:
           echo "No shared cache mounted at $root: this job downloads its own packages."
           exit 0
         fi
-        # As in go-shared-cache: a new subvolume belongs to root.
-        if [ ! -w "$root" ]; then
-          sudo chown "$(id -u):$(id -g)" "$root"
-        fi
         dir="$root/downloads"
-        mkdir -p "$dir/npm" "$dir/crates"
+        if [ "$(id -u)" = 0 ]; then
+          if [ "$(stat -c %u "$root")" = 0 ]; then
+            echo "$root belongs to root, so it is not a cache our runners use: this job downloads its own packages."
+            exit 0
+          fi
+          mkdir -p "$dir/npm" "$dir/crates"
+          chown --reference="$root" "$dir" "$dir/npm" "$dir/crates"
+        else
+          # As in go-shared-cache: a new subvolume belongs to root.
+          if [ ! -w "$root" ]; then
+            sudo chown "$(id -u):$(id -g)" "$root"
+          fi
+          mkdir -p "$dir/npm" "$dir/crates"
+        fi
         if [ "$NPM" = true ]; then
           echo "npm_config_cache=$dir/npm" >> "$GITHUB_ENV"
           echo "Shared npm cache: $dir/npm"
@@ -84,7 +101,7 @@ runs:
         fi
 
         TRIM_DAYS=14
-        if [ -n "$(find "$dir/trim.stamp" -mmin -1440 2>/dev/null)" ] || ! command -v flock >/dev/null; then
+        if [ "$(id -u)" = 0 ] || [ -n "$(find "$dir/trim.stamp" -mmin -1440 2>/dev/null)" ] || ! command -v flock >/dev/null; then
           exit 0
         fi
         setsid nohup flock -n "$dir/trim.lock" \

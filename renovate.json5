@@ -61,7 +61,7 @@
 
   packageRules: [
     {
-      description: "Keep the Linux desktop build on Ubuntu 24.04: its glibc is the released app's floor (docs/58 OD14), and a 26.04 build would leave Ubuntu 24.04 and Debian 13 behind. PR #683 moved the image to 26.04 and nothing failed, because our own runners use the Dockerfile's other stage. The tests cover 26.04 in broadcast-desktop.yml's `test-ubuntu-26`. Drop this rule when the floor moves.",
+      description: "Keep the Linux desktop build on Ubuntu 24.04: its glibc is the released app's floor (docs/58 OD14), and a 26.04 build would leave Ubuntu 24.04 and Debian 13 behind. PR #683 moved the image to 26.04 and nothing failed, because our own runners use the Dockerfile's other stage. The tests cover 26.04 in broadcast-desktop.yml's `test-ubuntu-26`, whose image is the same Dockerfile with UBUNTU=26.04 (desktop-ci-image.yml passes it). That workflow also refuses to push an image of another release. Drop this rule when the floor moves.",
       matchFileNames: [".github/actions/linux-container-setup/Dockerfile"],
       matchPackageNames: ["ubuntu"],
       allowedVersions: "/^24\\.04$/",
