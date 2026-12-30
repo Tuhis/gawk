@@ -9,6 +9,7 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-admin/internal/store"
 	"github.com/Tuhis/gawk/gawk-admin/internal/store/storetest"
+	"github.com/Tuhis/gawk/gawk-admin/internal/testwait"
 	"github.com/Tuhis/gawk/gawk-server/events"
 )
 
@@ -446,5 +447,32 @@ func TestAnEventWithANULIsStored(t *testing.T) {
 	in := &StoreIngester{Store: s}
 	if inserted, err := in.Ingest(t.Context(), ev); err != nil || !inserted {
 		t.Fatalf("inserted = %v, err = %v", inserted, err)
+	}
+}
+
+// An event Postgres will never take is dropped once, loudly, instead of being
+// retried for a day with the feed reported behind. What follows it is stored.
+func TestAnUnstorableEventIsDroppedAndCounted(t *testing.T) {
+	url := runNATS(t)
+	c := leading(t, url, &StoreIngester{Store: storetest.New(t)})
+	outcomes := recordOutcomes(c)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = c.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	// Half an emoji: the relay's own encoder never writes one.
+	publish(t, url, "pod-a:1", events.TypeRoomParticipantJoined, "friday",
+		json.RawMessage(`{"roomCode":"friday","roomKey":"3f9a","nickname":"\ud83d"}`))
+	publish(t, url, "pod-a:2", events.TypeRoomParticipantJoined, "friday",
+		json.RawMessage(`{"roomCode":"friday","roomKey":"3f9a","nickname":"Alice"}`))
+	testwait.Until(t, "both to be acked", func() bool {
+		info, err := c.consumerInfo(ctx)
+		return err == nil && info.AckFloor.Stream == 2
+	})
+	for outcome, want := range map[string]int{"unstorable": 1, "stored": 1, "redeliver": 0} {
+		if got := outcomes.count(outcome); got != want {
+			t.Errorf("%s = %d, want %d", outcome, got, want)
+		}
 	}
 }

@@ -32,6 +32,7 @@ import { SHARING_FROM_DESKTOP, SHARING_FROM_OBS, obsLeftToast, obsShareNote, obs
 import { loadNickname } from './roomPrefs';
 import { setVisibility, toggleStream } from './roomVisibility';
 import { clearGrant, readGrant, stashGrant, stashPass } from './grantHandoff';
+import { clearRoomRejoin, readRoomRejoin } from './roomReturn';
 import { AttachSecretPrompt } from './AttachSecretPrompt';
 import { useRoomSession, type RoomCommands } from './useRoomSession';
 import { useRoomVoice } from './voice/useRoomVoice';
@@ -71,6 +72,10 @@ import { useRoomChrome } from './useRoomChrome';
 import { useRoomLeave } from './useRoomLeave';
 import { useRoomLinks } from './useRoomLinks';
 import { useRoomShareActions } from './useRoomShareActions';
+import { StartStreamDialog } from './screen/StartStreamDialog';
+import { useShareControls } from './screen/ShareControls';
+import { useStartStream } from './screen/useStartStream';
+import { useOnOwnWall } from '../pop/wall';
 import { useInviteAskLine } from './useInviteAskLine';
 import { presetMenuItems, roomMenuItems } from './roomMenuItems';
 import { useStageGeometry, useVoiceFooterFit } from './useStageGeometry';
@@ -112,8 +117,8 @@ export function RoomView({
   presetNickname,
   linkNickname,
   header,
-  footerActions,
-  footerExit,
+  footerActions: hostActions,
+  footerExit: hostExit,
   onRemoved,
   onPassRefused,
 }: RoomViewProps) {
@@ -148,8 +153,14 @@ export function RoomView({
 
   // The room's code: the relay's form once it has one, else the link's.
   const code = snapshot?.code ?? (target.kind === 'join' ? target.code : '');
-  const secret = useAttachSecret({ grant, attachOk: mayAttach(snapshot), code });
-  const { attachSecret, setSecretPromptOpen } = secret;
+  const secret = useAttachSecret({
+    grant,
+    attachOk: mayAttach(snapshot),
+    joined: status === 'joined',
+    code,
+    commandsRef,
+  });
+  const { attachSecret } = secret;
 
   const mixerRef = useRoomMixer();
 
@@ -200,6 +211,7 @@ export function RoomView({
     cameraEvents: camera.events,
     telemetryEvents: callTelemetry.events,
     askEvents,
+    onSecretAccepted: secret.onSecretAccepted,
   });
   commandsRef.current = commands;
   // R100 (docs/103): Report and Block, and what blocking hides here.
@@ -288,7 +300,7 @@ export function RoomView({
   const menus = useRoomMenus(shownIds);
   const { menu, setMenu, statsTile, setStatsTile, presetMenu, setPresetMenu, menuButtonRef, presetButtonRef } = menus;
 
-  const { toast, showToast, linkCopied, flashLinkCopied } = useRoomToast();
+  const { toast, showToast, clearToast, linkCopied, flashLinkCopied } = useRoomToast();
 
   const lifecycle = useOwnStreamLifecycle({
     status,
@@ -407,11 +419,31 @@ export function RoomView({
 
   const creator = isRoomCreator(snapshot);
   const dynamic = isDynamicRoom(snapshot);
+  // Said by the button, so the question isn't a surprise.
+  const onWall = useOnOwnWall(code);
+  const startNeedsSecret = snapshot !== null && !mayAttach(snapshot) && !onWall;
+  const startStream = useStartStream({
+    code,
+    status,
+    attachOk: mayAttach(snapshot),
+    capable,
+    onWall,
+    startShare: share.start,
+    presentSecret: secret.presentSecret,
+    dialWithSecret: secret.dialWithSecret,
+    forgetDialedSecret: secret.forgetDialedSecret,
+    clearToast,
+  });
+  const shareControls = useShareControls({ share, capable, stopSharing });
+  const footerActions = hostActions ?? shareControls?.footerActions;
+  const footerExit = hostExit ?? shareControls?.footerExit;
   const shareActions = useRoomShareActions({
     code,
     guest,
     nickname,
     onStartStreaming,
+    startInRoom: startStream.begin,
+    onWall,
     commandsRef,
     commands,
     capable,
@@ -772,11 +804,12 @@ export function RoomView({
         onShowAll={() => changeVis((s) => setVisibility(s, 'all', roomIds))}
         onChoose={chooseOpen}
         gatedOut={gatedOut}
-        onEnterSecret={() => setSecretPromptOpen(true)}
+        onEnterSecret={secret.openSecretPrompt}
         capable={capable}
         othersOnStage={callLayout.othersOnStage}
         aloneInCall={aloneInCall}
         canStartStreaming={canStartStreaming}
+        startNeedsSecret={startNeedsSecret}
         obsArmedNow={obsArmedNow}
         startHere={startHere}
         desktopAction={desktopAction}
@@ -1023,6 +1056,7 @@ export function RoomView({
             // R99 (docs/102 D6): while OBS is armed, its pill is the share;
             // a hop from here would leave this room armed for the next visit.
             onStartStreaming={canStartStreaming && !obsArmedNow ? startHere : null}
+            startNeedsSecret={startNeedsSecret}
             desktopAction={canStartStreaming && !obsArmedNow ? desktopAction : null}
             obsAction={
               obsOffered && !obsArmedNow
@@ -1120,8 +1154,15 @@ export function RoomView({
         <NicknamePrompt initial={shownNickname} editing onSubmit={submitNickname} onCancel={() => setEditingNick(false)} />
       )}
       {secret.secretPromptOpen && (
-        <AttachSecretPrompt onSubmit={secret.submitAttachSecret} onCancel={() => setSecretPromptOpen(false)} />
+        <AttachSecretPrompt
+          checking={secret.secretChecking}
+          error={secret.secretError}
+          onSubmit={(s) => void secret.submitSecretPrompt(s)}
+          onCancel={secret.cancelSecretPrompt}
+        />
       )}
+      {shareControls?.overlays}
+      <StartStreamDialog start={startStream} share={share} capable={capable} />
       {share.prompt}
       {camera.terms.open && (
         <TermsPromptModal lead={CAMERA_TERMS_LEAD} onCancel={camera.terms.cancel} onAccept={camera.terms.accept} />
@@ -1165,7 +1206,9 @@ export function RoomScreen({ code, linkNickname = null }: { code: string; linkNi
   const [removedStatic, setRemovedStatic] = useState(false);
   // The name the lobby settled: a string, null for a guest, or undefined
   // where the room view asks as it always has.
-  const [preset, setPreset] = useState<string | null | undefined>(undefined);
+  // Coming back from a desktop-app hop, it is the name from before it.
+  const [preset, setPreset] = useState<string | null | undefined>(() => readRoomRejoin(code));
+  useEffect(clearRoomRejoin, []);
   if (phase === 'gate') {
     return (
       <CallGate

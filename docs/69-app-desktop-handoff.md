@@ -74,7 +74,7 @@ remembers what the user chose.
 | Surface | What changes |
 |---|---|
 | `BroadcasterScreen` pre-start card ("Start a stream") | A secondary action under the primary **Start a stream**: "Open in the desktop app". Start stays the primary button (G7). |
-| `RoomScreen` / `RoomPanel` "Start streaming here" | A secondary "…or in the desktop app" beside it. Its click launches the app (the click is the activation), stashes the room like "Start streaming here" does with `handoff: 'opening'`, and goes to `#/broadcast`, which opens the **Opening** modal over the card without launching again. **Continue in the browser** then leaves the user exactly where "Start streaming here" would have. |
+| `RoomScreen` / `RoomPanel` "Start streaming here" | A secondary "…or in the desktop app" beside it. Its click launches the app (the click is the activation), stashes the room like "Start streaming here" does with `handoff: 'opening'`, and goes to `#/broadcast`, which opens the **Opening** modal over the card without launching again. **Continue in the browser**, or closing the modal any other way, goes back to the room (since 2026-12-30, when "Start streaming here" began to start from the room itself, `docs/44` §4.8). |
 | The "Sharing tips" `NATIVE_TIP` | Copy updated to "Windows, macOS or Linux" (macOS shipped in R52); its download link is unchanged |
 
 Nothing changes on the landing page, viewer screens or `#/join` (G3).
@@ -212,7 +212,8 @@ returns R66's canonical `gawk://broadcast?…`.
 
 `takeRoomReturn` empties the `gawk:room-return` stash on mount. Launching
 the app does not change that: the room stays the browser card's pending
-room, so **Continue in the browser** loses nothing. The two paths are
+room, so **Continue in the browser** loses nothing (a hop from a room view
+goes back to that room instead, `docs/44` §4.8). The two paths are
 independent; neither waits for the other.
 
 ### D7 — Operator switch

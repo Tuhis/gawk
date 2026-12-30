@@ -162,6 +162,8 @@ import (
 //	    Detach:      uint8 idLen + broadcast ID
 //	    SetNickname: uint8 nickLen + nickname
 //	    EndRoom, Resync: no payload
+//	    PresentSecret: uint8 secretLen (1..MaxRoomSecretLen) + the static
+//	                 room's attach secret, UTF-8
 //	    VoiceJoin (R79): no payload
 //	    CameraStart, CameraStop, CameraWatch (R89): no payload
 //	    CameraAttach (R89): uint8 idLen + broadcast ID, uint8 tokenLen
@@ -240,6 +242,9 @@ const (
 	MaxRoomIdentityLen = 64
 	// MaxRoomRejectMessageLen bounds a CommandRejected message.
 	MaxRoomRejectMessageLen = 128
+	// MaxRoomSecretLen bounds the attach secret in a PresentSecret command:
+	// what its uint8 length can say. A longer one still works on a join.
+	MaxRoomSecretLen = 255
 	// RoomCreatorTokenSize is the byte length of a dynamic room's creator
 	// token: the same truncated-HMAC construction as the resume token
 	// (docs/44 D8), with its own domain-separation prefix.
@@ -459,6 +464,15 @@ const (
 	RoomCommandSetNickname = 0x03
 	RoomCommandEndRoom     = 0x04
 	RoomCommandResync      = 0x05
+	// RoomCommandPresentSecret presents a static room's attach secret from
+	// inside the room (docs/44 §4.8): a join's `attach=` without the
+	// rejoin. The right one is answered by a RoomState with
+	// RoomStateFlagAttachOK set; anything else by a CommandRejected:
+	// BadProof for a wrong secret, Limit after too many of them in one
+	// session (a join's own rate limit then applies), Unavailable when the
+	// secret can't be read. The session goes on either way. Allocated
+	// 2026-12-30; an older relay answers Unsupported.
+	RoomCommandPresentSecret = 0x06
 	// RoomCommandVoiceJoin asks for a voice ticket (docs/80 D5). Answered
 	// by a VoiceTicket event, or a CommandRejected: Unsupported when the
 	// room has no voice, Limit at -voice-max-users-per-room, Unavailable
@@ -606,7 +620,8 @@ const (
 const (
 	// RoomRejectLimit: -max-room-broadcasts (or the CR's override) reached.
 	RoomRejectLimit = 1
-	// RoomRejectBadProof: the attach resume token does not verify.
+	// RoomRejectBadProof: the attach resume token does not verify, or the
+	// secret presented is not the room's.
 	RoomRejectBadProof = 2
 	// RoomRejectNotFound: the broadcast is unknown to the fleet, or the
 	// attachment to detach does not exist.
@@ -819,6 +834,9 @@ type RoomCommand struct {
 	Label string
 	// Nickname is the new nickname (SetNickname only).
 	Nickname string
+	// Secret is the attach secret (PresentSecret only). A credential:
+	// never logged.
+	Secret string
 	// KnockID is the knock answered (Admit, Decline).
 	KnockID uint16
 	// AskFlags is SetAskToJoin's flags (RoomAskFlagOn only).
@@ -1720,6 +1738,11 @@ func AppendRoomCommand(dst []byte, c RoomCommand) ([]byte, error) {
 		dst, err = appendBroadcastID(dst, c.BroadcastID, ErrBadRoomCommand)
 	case RoomCommandSetNickname:
 		dst, err = appendStr8(dst, c.Nickname, MaxRoomNicknameLen, ErrBadRoomCommand, "nickname")
+	case RoomCommandPresentSecret:
+		if c.Secret == "" {
+			return nil, fmt.Errorf("%w: empty secret", ErrBadRoomCommand)
+		}
+		dst, err = appendStr8(dst, c.Secret, MaxRoomSecretLen, ErrBadRoomCommand, "secret")
 	case RoomCommandCameraAttach:
 		if len(c.ResumeToken) != ResumeTokenSize {
 			return nil, fmt.Errorf("%w: resume token %d bytes, want %d", ErrBadRoomCommand, len(c.ResumeToken), ResumeTokenSize)
@@ -1794,6 +1817,11 @@ func ParseRoomCommand(msg []byte) (RoomCommand, error) {
 		c.BroadcastID = r.broadcastID(ErrBadRoomCommand)
 	case RoomCommandSetNickname:
 		c.Nickname = r.str8(ErrBadRoomCommand, "nickname", MaxRoomNicknameLen)
+	case RoomCommandPresentSecret:
+		c.Secret = r.str8(ErrBadRoomCommand, "secret", MaxRoomSecretLen)
+		if r.err == nil && c.Secret == "" {
+			r.fail(ErrBadRoomCommand, "empty secret")
+		}
 	case RoomCommandCameraAttach:
 		c.BroadcastID = r.broadcastID(ErrBadRoomCommand)
 		tok := r.bytes8(ErrBadRoomCommand, "resume token", ResumeTokenSize)

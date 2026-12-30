@@ -292,6 +292,43 @@ export function shareFailedNote(cause: string): { text: string; note?: string } 
   return c === '' ? { text: 'Couldn’t share your screen' } : { text: 'Couldn’t share your screen', note: c };
 }
 
+// "Start streaming here" (docs/44 §4.8, revision 2026-12-30): everything
+// before the stream is a dialog over the room. A gated static room's secret
+// is asked first and checked by the relay before the picker opens, so no
+// stream ever runs that the room won't carry.
+export const START_SECRET_TITLE = 'This room needs a secret';
+export const START_SECRET_BODY = 'You need the room’s secret to stream here. Whoever set the room up has it.';
+// Said beside the button too, before anyone presses it.
+export const START_SECRET_HINT = 'Needs the room’s secret';
+// In the dialog, which stays open for another try.
+export const START_SECRET_REFUSED = 'That secret didn’t work. Check it with whoever set the room up.';
+// A party wall seen from another relay (docs/76 item 33): it has no secret.
+export const START_SECRET_NONE =
+  'No secret will help: this room only takes streams from its own local relay. Join from the network it’s on to stream here.';
+export const START_SECRET_UNCHECKED = 'The server didn’t answer, so the secret couldn’t be checked. Try again in a moment.';
+export function secretError(answer: 'wrong' | 'unavailable' | 'closed'): string {
+  if (answer === 'wrong') return START_SECRET_REFUSED;
+  return answer === 'closed' ? START_SECRET_NONE : START_SECRET_UNCHECKED;
+}
+export const START_DIALOG_TITLE = 'Start streaming here';
+export const START_DIALOG_BUTTON = 'Choose what to share';
+export const START_DIALOG_BODY = 'Share a screen or window with everyone in this room.';
+export const START_DIALOG_BODY_PHONE = 'Share your screen with everyone in this room.';
+export const START_DIALOG_BODY_PHONE_SILENT = 'Share your screen, without sound, with everyone in this room.';
+// A refused connect with a publish secret sent: the browser hides the reason,
+// and the secret is the likeliest.
+export const PUBLISH_SECRET_REFUSED = 'The server refused the connection. The publish secret may be wrong.';
+export const START_JOINING = 'Joining with the secret…';
+
+export interface ShareNote {
+  text: string;
+  note?: string;
+}
+export const HIDDEN_STOPPED: ShareNote = {
+  text: 'Your stream stopped',
+  note: 'This window was hidden or covered for 5 minutes with no video.',
+};
+
 // R89 CM6 (docs/93 OD23): the phone's two pages.
 export const PAGES_LABEL = 'Pages';
 export const STREAM_PAGE_LABEL = 'Stream';

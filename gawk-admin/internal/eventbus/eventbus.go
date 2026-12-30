@@ -43,6 +43,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/Tuhis/gawk/gawk-admin/internal/store"
 	"github.com/Tuhis/gawk/gawk-server/events"
 )
 
@@ -112,8 +113,8 @@ type Options struct {
 	Ingest        Ingester
 	Now           func() time.Time
 	// OnOutcome, when set, is told each message's outcome for the metrics
-	// listener (R59, docs/61 D9): "stored", "live", "redeliver" or
-	// "undecodable".
+	// listener (R59, docs/61 D9): "stored", "live", "redeliver",
+	// "unstorable" or "undecodable".
 	OnOutcome func(outcome string)
 }
 
@@ -127,8 +128,8 @@ type Ingester interface {
 }
 
 // Event is one decoded CloudEvent off the bus, with the parts a consumer acts
-// on lifted out of the envelope. Raw carries the whole event verbatim, which
-// is what the row's payload stores.
+// on lifted out of the envelope. Raw carries the whole event, verbatim
+// but for NULs (withoutNULs), which is what the row's payload stores.
 type Event struct {
 	ID      string
 	Source  string
@@ -542,9 +543,9 @@ func (c *Consumer) runOnce(ctx context.Context) error {
 
 // handle ingests one message and acks it.
 //
-// Every path acks, including the failures that would never succeed on a
-// retry: a message this build cannot parse, or a type it does not know, would
-// otherwise be redelivered forever and stall the consumer behind it. An
+// Only a failure that a retry can fix is left unacked. A message this build
+// cannot parse, a type it does not know, or an event the database refuses for
+// its content would otherwise be redelivered until it expired. An
 // unknown type is expected — a newer relay may publish one — and the rule from
 // the contract is to treat it as unknown, not as an error (docs/52 D6).
 func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) {
@@ -575,6 +576,13 @@ func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) {
 	case errors.Is(err, context.Canceled):
 		// Leadership moved or the process is stopping: do NOT ack. The next
 		// leader redelivers and the row is written there.
+	case errors.Is(err, store.ErrUnstorable):
+		// No retry can store it. Left alone it would be redelivered until the
+		// stream let it go, with the feed reported behind for all of that day.
+		c.outcome("unstorable")
+		c.log.Error("the database can never store this bus event, dropping it",
+			"type", ev.Type, "id", ev.ID, "err", err)
+		ack(c.log, msg)
 	default:
 		c.outcome("redeliver")
 		c.log.Warn("ingest failed, leaving the message for redelivery",

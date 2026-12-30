@@ -54,6 +54,12 @@ import {
   parseRoomHello,
   type RoomEvent,
   type RoomState,
+  ROOM_COMMAND_PRESENT_SECRET,
+  ROOM_REJECT_BAD_PROOF,
+  ROOM_REJECT_FORBIDDEN,
+  ROOM_REJECT_UNAVAILABLE,
+  ROOM_REJECT_UNSUPPORTED,
+  ROOM_STATE_FLAG_ATTACH_OK,
 } from './wire';
 import { ABRUPT_DROP_RETRY_DELAY_MS } from './reconnect';
 import {
@@ -237,6 +243,7 @@ function makeCallbacks() {
     onReconnecting: vi.fn(),
     onEnded: vi.fn(),
     onError: vi.fn(),
+    onSecretAccepted: vi.fn(),
   };
   return { cb, events, states };
 }
@@ -1308,6 +1315,142 @@ describe('R100 report and the relay identity', () => {
     fakes[0].push(encodeRoomEvent(joined(11, 9)));
     await flush();
     expect(commandsOf(fakes[0]).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);
+    s.stop();
+  });
+});
+
+// PresentSecret (docs/44 §4.8): the room's secret in the session we have.
+describe('presentSecret', () => {
+  const rejection = (reason: number): RoomEvent => ({
+    seq: 10,
+    kind: ROOM_EVENT_COMMAND_REJECTED,
+    command: ROOM_COMMAND_PRESENT_SECRET,
+    reason,
+    message: '',
+  });
+  async function inRoom() {
+    const { cb, events, states } = makeCallbacks();
+    const s = new RoomSession(
+      { serverUrl: 'https://relay.test:4433', target: { kind: 'join', code: 'TuhisRoom' }, nickname: 'tuhis', clientKind: ROOM_CLIENT_WEB_VIEWER },
+      cb,
+    );
+    await s.start();
+    fakes[0].push(encodeRoomState(baseState()));
+    await flush();
+    return { s, cb, events, states };
+  }
+
+  it('is answered by a state with ATTACH_OK, without a new dial, and a reconnect joins with it', async () => {
+    const { s, states } = await inRoom();
+    let got: string | null = null;
+    void s.presentSecret('s3cret').then((a) => (got = a));
+    await flush();
+    expect(commandsOf(fakes[0])).toEqual([{ kind: ROOM_COMMAND_PRESENT_SECRET, secret: 's3cret' }]);
+    // A snapshot for another reason (a resync) is no answer.
+    fakes[0].push(encodeRoomState(baseState()));
+    await flush();
+    expect(got).toBeNull();
+    fakes[0].push(encodeRoomState(baseState({ flags: ROOM_STATE_FLAG_ATTACH_OK })));
+    await flush();
+    expect(got).toBe('ok');
+    expect(states).toHaveLength(3);
+    expect(fakes).toHaveLength(1);
+    fakes[0].end(CLOSE_CODE_SERVER_DRAINING, 'draining');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fakes[1].url).toContain('attach=s3cret');
+    s.stop();
+  });
+
+  it.each([
+    [ROOM_REJECT_BAD_PROOF, 'wrong'],
+    [ROOM_REJECT_UNAVAILABLE, 'unavailable'],
+    [ROOM_REJECT_FORBIDDEN, 'closed'],
+    [ROOM_REJECT_LIMIT, 'dial'],
+    [ROOM_REJECT_UNSUPPORTED, 'dial'],
+  ])('a rejection with reason %i is %s, stays out of onEvent, and is not kept for a reconnect', async (reason, want) => {
+    const { s, events } = await inRoom();
+    const answer = s.presentSecret('nope');
+    fakes[0].push(encodeRoomEvent(rejection(reason)));
+    await flush();
+    expect(await answer).toBe(want);
+    expect(events).toEqual([]);
+    fakes[0].end(CLOSE_CODE_SERVER_DRAINING, 'draining');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fakes[1].url).not.toContain('attach=');
+    s.stop();
+  });
+
+  it('a dropped session, a stop or silence is no answer', async () => {
+    const dropped = await inRoom();
+    const a = dropped.s.presentSecret('x');
+    fakes[0].end(CLOSE_CODE_SERVER_DRAINING, 'draining');
+    await flush();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await a).toBe('unavailable');
+    dropped.s.stop();
+    fakes.length = 0;
+    const stopped = await inRoom();
+    const b = stopped.s.presentSecret('x');
+    stopped.s.stop();
+    expect(await b).toBe('unavailable');
+    fakes.length = 0;
+    const silent = await inRoom();
+    const c = silent.s.presentSecret('x');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await c).toBe('unavailable');
+    silent.s.stop();
+  });
+
+  // Answers carry no ID: they come in the order the tries were sent.
+  const granted = () => encodeRoomState(baseState({ flags: ROOM_STATE_FLAG_ATTACH_OK }));
+  const reconnectUrl = async () => {
+    fakes[0].end(CLOSE_CODE_SERVER_DRAINING, 'draining');
+    await vi.advanceTimersByTimeAsync(1000);
+    return fakes[1].url;
+  };
+
+  it('a late no to an abandoned try is not the next one’s answer', async () => {
+    const { s, cb } = await inRoom();
+    void s.presentSecret('bad');
+    const right = s.presentSecret('good');
+    fakes[0].push(encodeRoomEvent(rejection(ROOM_REJECT_BAD_PROOF)));
+    fakes[0].push(granted());
+    await flush();
+    expect(await right).toBe('ok');
+    expect(cb.onSecretAccepted).toHaveBeenCalledExactlyOnceWith('good');
+    expect(await reconnectUrl()).toContain('attach=good');
+    s.stop();
+  });
+
+  it('a late yes to an abandoned try keeps that try’s secret, not the next one', async () => {
+    const { s, cb } = await inRoom();
+    void s.presentSecret('good');
+    const wrong = s.presentSecret('bad');
+    fakes[0].push(granted());
+    fakes[0].push(encodeRoomEvent(rejection(ROOM_REJECT_BAD_PROOF)));
+    await flush();
+    expect(await wrong).toBe('wrong');
+    expect(cb.onSecretAccepted).toHaveBeenCalledExactlyOnceWith('good');
+    expect(await reconnectUrl()).toContain('attach=good');
+    s.stop();
+  });
+
+  it('a yes after the wait was given up is still kept', async () => {
+    const { s, cb } = await inRoom();
+    const slow = s.presentSecret('good');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await slow).toBe('unavailable');
+    fakes[0].push(granted());
+    await flush();
+    expect(cb.onSecretAccepted).toHaveBeenCalledExactlyOnceWith('good');
+    expect(await reconnectUrl()).toContain('attach=good');
+    s.stop();
+  });
+
+  it('a secret too long for the command goes on a dial', async () => {
+    const { s } = await inRoom();
+    expect(await s.presentSecret('ä'.repeat(128))).toBe('dial');
+    expect(commandsOf(fakes[0])).toEqual([]);
     s.stop();
   });
 });

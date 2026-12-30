@@ -16,6 +16,7 @@ import {
   REMOVE_LABEL,
   REMOVE_LINE,
   START_FROM_OBS_LABEL,
+  START_SECRET_HINT,
   personMenuLabel,
   removeConfirmTitle,
 } from './roomCopy';
@@ -67,6 +68,8 @@ interface Props {
   ownBroadcastId: string | null;
   // A participant without a broadcast may start one.
   onStartStreaming: (() => void) | null;
+  // The room asks for its secret before it carries a stream from here.
+  startNeedsSecret?: boolean;
   // …or start it in the desktop app (R67, docs/69 D1): the `gawk://` link
   // and the click that launches it and hops to the broadcaster.
   desktopAction: { href: string; onClick: (e: MouseEvent) => void } | null;
@@ -160,6 +163,7 @@ export function RoomPanel({
   onConfirmingEndChange,
   ownBroadcastId,
   onStartStreaming,
+  startNeedsSecret = false,
   desktopAction,
   obsAction = null,
   voice,
@@ -509,9 +513,18 @@ export function RoomPanel({
       {((onStartStreaming && !call) || (creator && dynamic)) && (
       <div className={styles.panelFoot}>
         {onStartStreaming && !call && (
-          <Button variant="secondary" onClick={onStartStreaming}>
+          <Button
+            variant="secondary"
+            onClick={onStartStreaming}
+            aria-describedby={startNeedsSecret ? 'panel-start-secret-hint' : undefined}
+          >
             Start streaming here
           </Button>
+        )}
+        {onStartStreaming && !call && startNeedsSecret && (
+          <p id="panel-start-secret-hint" className={`${styles.note} ${styles.startHint}`}>
+            {START_SECRET_HINT}
+          </p>
         )}
         {onStartStreaming && !call && desktopAction && (
           <a href={desktopAction.href} className={styles.handoffLink} onClick={desktopAction.onClick}>

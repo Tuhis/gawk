@@ -1513,6 +1513,8 @@ function validateTelemetryEndpointUrl(url: string): void {
 //       Detach:      uint8 idLen + broadcast ID
 //       SetNickname: uint8 nickLen + nickname
 //       EndRoom, Resync: no payload
+//       PresentSecret: uint8 secretLen (1..MAX_ROOM_SECRET_LEN) + the static
+//                    room's attach secret, UTF-8
 //       VoiceJoin (R79): no payload
 //       CameraStart, CameraStop, CameraWatch (R89): no payload
 //       CameraAttach (R89): uint8 idLen + broadcast ID, uint8 tokenLen
@@ -1552,6 +1554,9 @@ export const MAX_ROOM_LABEL_LEN = 32;
 export const MAX_ROOM_IDENTITY_LEN = 64;
 // A CommandRejected message bound.
 export const MAX_ROOM_REJECT_MESSAGE_LEN = 128;
+// Bounds the attach secret in a PresentSecret command. A longer one still
+// works on a join.
+export const MAX_ROOM_SECRET_LEN = 255;
 // Byte length of a dynamic room's creator token: the same truncated-HMAC
 // construction as the resume token, own domain-separation prefix.
 export const ROOM_CREATOR_TOKEN_SIZE = 16;
@@ -1742,6 +1747,11 @@ export const ROOM_COMMAND_DETACH = 0x02;
 export const ROOM_COMMAND_SET_NICKNAME = 0x03;
 export const ROOM_COMMAND_END_ROOM = 0x04;
 export const ROOM_COMMAND_RESYNC = 0x05;
+// Presents a static room's attach secret from inside the room (docs/44 §4.8).
+// The right one is answered by a RoomState with ROOM_STATE_FLAG_ATTACH_OK; else
+// a CommandRejected: BadProof for a wrong secret, Limit after too many in one
+// session, Unavailable when it can't be read, Unsupported from an older relay.
+export const ROOM_COMMAND_PRESENT_SECRET = 0x06;
 // R79 (docs/80 D5): asks for a voice ticket. Answered by a VoiceTicket event,
 // or a CommandRejected: Unsupported when the room has no voice, Limit at the
 // room's voice-user cap, Unavailable while its Mumble channel is unreachable.
@@ -1884,7 +1894,8 @@ export const ROOM_DETACH_REASON_REMOVED = 4;
 // a command can hit crosses the wire as its own reason, never a catch-all.
 // -max-room-broadcasts (or the CR's override) reached.
 export const ROOM_REJECT_LIMIT = 1;
-// The attach resume token does not verify.
+// The attach resume token does not verify, or the secret presented is not the
+// room's.
 export const ROOM_REJECT_BAD_PROOF = 2;
 // The broadcast is unknown to the fleet, or the attachment to detach does not
 // exist.
@@ -2117,6 +2128,7 @@ export type RoomCommand =
   | { kind: typeof ROOM_COMMAND_SET_NICKNAME; nickname: string }
   | { kind: typeof ROOM_COMMAND_END_ROOM }
   | { kind: typeof ROOM_COMMAND_RESYNC }
+  | { kind: typeof ROOM_COMMAND_PRESENT_SECRET; secret: string } // a credential: never logged
   | { kind: typeof ROOM_COMMAND_VOICE_JOIN }
   | { kind: typeof ROOM_COMMAND_CAMERA_START }
   | {
@@ -3049,6 +3061,10 @@ export function encodeRoomCommand(c: RoomCommand): Uint8Array<ArrayBuffer> {
     case ROOM_COMMAND_SET_NICKNAME:
       w.str8(c.nickname, MAX_ROOM_NICKNAME_LEN, 'nickname');
       break;
+    case ROOM_COMMAND_PRESENT_SECRET:
+      if (c.secret === '') w.fail('empty secret');
+      w.str8(c.secret, MAX_ROOM_SECRET_LEN, 'secret');
+      break;
     case ROOM_COMMAND_CAMERA_ATTACH:
       if (c.resumeToken.length !== RESUME_TOKEN_SIZE) {
         w.fail(`resume token ${c.resumeToken.length} bytes, want ${RESUME_TOKEN_SIZE}`);
@@ -3145,6 +3161,12 @@ export function parseRoomCommand(msg: Uint8Array): RoomCommand {
     case ROOM_COMMAND_SET_NICKNAME:
       c = { kind, nickname: r.str8('nickname', MAX_ROOM_NICKNAME_LEN) };
       break;
+    case ROOM_COMMAND_PRESENT_SECRET: {
+      const secret = r.str8('secret', MAX_ROOM_SECRET_LEN);
+      if (secret === '') throw new WireError('invalid room command: empty secret');
+      c = { kind, secret };
+      break;
+    }
     case ROOM_COMMAND_CAMERA_ATTACH: {
       const broadcastId = r.broadcastId();
       const resumeToken = r.bytes8('resume token', RESUME_TOKEN_SIZE);
