@@ -428,26 +428,13 @@ func (c *RoomClient) SetScreening(ctx context.Context, name, value string, check
 			return before, RoomObject{}, err
 		}
 	}
-	var spec any = value
+	var screening any = value
 	if value == "" {
-		spec = nil // a merge patch's null removes the key
+		screening = nil // a merge patch's null removes the key
 	}
-	body := map[string]any{"spec": map[string]any{"screening": spec}}
-	if uid := before.Room.UID; uid != "" {
-		body["metadata"] = map[string]any{"uid": string(uid)}
-	}
-	patch, err := json.Marshal(body)
-	if err != nil {
-		return before, RoomObject{}, fmt.Errorf("kube: encode room screening patch: %w", err)
-	}
-	u, err := c.ri.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
-			return before, RoomObject{}, ErrRoomNotFound
-		}
-		return before, RoomObject{}, fmt.Errorf("kube: set screening on room %s: %w", name, err)
-	}
-	return before, decodeRoom(u), nil
+	spec := map[string]any{"screening": screening}
+	after, err := c.patchSpec(ctx, before, spec, "set screening on")
+	return before, after, err
 }
 
 // SetMumble replaces a room's voice mapping, spec.integrations.mumble (R79,
@@ -479,22 +466,9 @@ func (c *RoomClient) SetMumble(ctx context.Context, name string, m *rooms.Mumble
 		}
 		mumble = fields
 	}
-	body := map[string]any{"spec": map[string]any{"integrations": map[string]any{"mumble": mumble}}}
-	if uid := before.Room.UID; uid != "" {
-		body["metadata"] = map[string]any{"uid": string(uid)}
-	}
-	patch, err := json.Marshal(body)
-	if err != nil {
-		return before, RoomObject{}, fmt.Errorf("kube: encode room voice patch: %w", err)
-	}
-	u, err := c.ri.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
-			return before, RoomObject{}, ErrRoomNotFound
-		}
-		return before, RoomObject{}, fmt.Errorf("kube: set voice on room %s: %w", name, err)
-	}
-	return before, decodeRoom(u), nil
+	spec := map[string]any{"integrations": map[string]any{"mumble": mumble}}
+	after, err := c.patchSpec(ctx, before, spec, "set voice on")
+	return before, after, err
 }
 
 // SetCameras sets a room's camera setting, spec.cameras (R89, docs/93 D25),
@@ -520,22 +494,9 @@ func (c *RoomClient) SetCameras(ctx context.Context, name string, on bool, check
 	if on {
 		cameras = true
 	}
-	body := map[string]any{"spec": map[string]any{"cameras": cameras}}
-	if uid := before.Room.UID; uid != "" {
-		body["metadata"] = map[string]any{"uid": string(uid)}
-	}
-	patch, err := json.Marshal(body)
-	if err != nil {
-		return before, RoomObject{}, fmt.Errorf("kube: encode room cameras patch: %w", err)
-	}
-	u, err := c.ri.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
-			return before, RoomObject{}, ErrRoomNotFound
-		}
-		return before, RoomObject{}, fmt.Errorf("kube: set cameras on room %s: %w", name, err)
-	}
-	return before, decodeRoom(u), nil
+	spec := map[string]any{"cameras": cameras}
+	after, err := c.patchSpec(ctx, before, spec, "set cameras on")
+	return before, after, err
 }
 
 // SetWall keeps a PoP's wall room in step with its Pop (R74, docs/76 item
@@ -558,20 +519,28 @@ func (c *RoomClient) SetWall(ctx context.Context, name, pop string, maxBroadcast
 	if v := strings.TrimSpace(displayName); v != "" {
 		spec["displayName"] = v
 	}
+	return c.patchSpec(ctx, before, spec, "update wall")
+}
+
+// patchSpec merge-patches the spec of the room read as before and returns
+// the room after. The patch carries the UID read as a precondition, so a room
+// deleted and re-created under the same name in between is ErrRoomNotFound,
+// never edited. verb words the error: "kube: <verb> room <name>".
+func (c *RoomClient) patchSpec(ctx context.Context, before RoomObject, spec map[string]any, verb string) (RoomObject, error) {
 	body := map[string]any{"spec": spec}
 	if uid := before.Room.UID; uid != "" {
 		body["metadata"] = map[string]any{"uid": string(uid)}
 	}
 	patch, err := json.Marshal(body)
 	if err != nil {
-		return RoomObject{}, fmt.Errorf("kube: encode wall room patch: %w", err)
+		return RoomObject{}, fmt.Errorf("kube: encode patch to %s room %s: %w", verb, before.Name, err)
 	}
-	u, err := c.ri.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	u, err := c.ri.Patch(ctx, before.Name, types.MergePatchType, patch, metav1.PatchOptions{})
 	if err != nil {
 		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
 			return RoomObject{}, ErrRoomNotFound
 		}
-		return RoomObject{}, fmt.Errorf("kube: update wall room %s: %w", name, err)
+		return RoomObject{}, fmt.Errorf("kube: %s room %s: %w", verb, before.Name, err)
 	}
 	return decodeRoom(u), nil
 }
