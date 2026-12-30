@@ -19,7 +19,8 @@ const (
 	FeedOff FeedState = ""
 	// FeedOK: nothing is waiting, or what waits is being worked through.
 	FeedOK FeedState = "ok"
-	// FeedBehind: messages wait and nothing is acking them.
+	// FeedBehind: messages wait, and nothing is acking them or storing them
+	// fails.
 	FeedBehind FeedState = "behind"
 	// FeedUnknown: this replica could not ask.
 	FeedUnknown FeedState = "unknown"
@@ -81,7 +82,9 @@ func (c *Consumer) Feed(ctx context.Context) FeedState {
 func (f feedCheck) next(now time.Time, info *jetstream.ConsumerInfo) feedCheck {
 	waiting := info.NumPending > 0 || info.NumAckPending > 0
 	last := info.AckFloor.Last
-	stalled := waiting && (last == nil || now.Sub(*last) > feedStall)
+	// A message on its second try was not stored on its first (AckWait passed),
+	// whatever else is being acked: viewer counts are, without being stored.
+	stalled := waiting && (info.NumRedelivered > 0 || last == nil || now.Sub(*last) > feedStall)
 	out := feedCheck{at: now, state: FeedOK, stalled: stalled, stalledAt: info.AckFloor.Stream}
 	if stalled && f.stalled && f.stalledAt == out.stalledAt {
 		out.state = FeedBehind

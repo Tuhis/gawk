@@ -119,3 +119,38 @@ func TestFeedDoesNotCacheACancelledCaller(t *testing.T) {
 		t.Errorf("the next caller: feed = %q, want ok", got)
 	}
 }
+
+// Viewer counts are acked without touching the table, so acks keep arriving
+// while no event can be stored. The feed is behind all the same.
+func TestFeedIsBehindWhenOnlyStoringFails(t *testing.T) {
+	url := runNATS(t)
+	leader := leading(t, url, &fakeIngest{err: errors.New("disk full")})
+	clock := time.Now()
+	leader.opts.Now = func() time.Time { return clock }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// Redelivery comes after 30 s in production; a test cannot wait for it.
+	if _, err := leader.stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
+		Durable: ConsumerName, AckPolicy: jetstream.AckExplicitPolicy, AckWait: 200 * time.Millisecond, MaxDeliver: -1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	leader.opts.ManageStream = false // keep that consumer as it is
+	done := make(chan struct{})
+	go func() { defer close(done); _ = leader.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	publish(t, url, "pod-a:1", events.TypeRoomParticipantJoined, "friday", events.RoomParticipantJoinedData{})
+	publish(t, url, "pod-a:2", events.TypeBroadcastViewers, "k7m2q9", events.BroadcastViewersData{BroadcastID: "k7m2q9"})
+	testwait.Until(t, "a delta acked and the join tried again", func() bool {
+		info, err := leader.consumerInfo(ctx)
+		return err == nil && info.AckFloor.Last != nil && info.NumRedelivered > 0
+	})
+	if got := leader.Feed(ctx); got != FeedOK {
+		t.Errorf("first look = %q, want ok", got)
+	}
+	clock = clock.Add(2 * feedTTL)
+	if got := leader.Feed(ctx); got != FeedBehind {
+		t.Errorf("second look = %q, want behind", got)
+	}
+}

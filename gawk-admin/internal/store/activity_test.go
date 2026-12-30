@@ -229,7 +229,7 @@ func TestActivityRowsDoNotPageAnyone(t *testing.T) {
 	}
 }
 
-// LastStarted answers "did this stream's start reach us?" (docs/106 D5): the
+// LastStarted answers "did this stream's start reach us?" (docs/106 D6): the
 // newest start per key, only from `since` on, and no other event type.
 func TestLastStarted(t *testing.T) {
 	s := storetest.New(t)

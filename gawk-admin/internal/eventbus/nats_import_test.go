@@ -25,7 +25,7 @@ func TestOnlyTheEventBusImportsNATS(t *testing.T) {
 		"internal/eventbus/eventbus_test.go": true,
 		// The insecure switch is a nats.Option, so it lives with the client.
 		"internal/eventbus/tls.go": true,
-		// The feed state is read from the durable consumer (docs/106 D5); its test
+		// The feed state is read from the durable consumer (docs/106 D6); its test
 		// stalls one.
 		"internal/eventbus/feed.go":      true,
 		"internal/eventbus/feed_test.go": true,
