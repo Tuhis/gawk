@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.82.2](https://github.com/Tuhis/gawk/compare/gawk-app/v0.82.1...gawk-app/v0.82.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **app:** play streams on an iPhone in silent mode ([#1200](https://github.com/Tuhis/gawk/issues/1200)) ([82531be](https://github.com/Tuhis/gawk/commit/82531be89c170e5a20092ad6302ff21544f8bfbc))
+
 ## [0.82.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.82.0...gawk-app/v0.82.1) (2026-12-30)
 
 

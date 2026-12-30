@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.51.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.51.0...gawk-server/v0.51.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **relay:** a late delete of an earlier room CR leaves the new room alone ([#1192](https://github.com/Tuhis/gawk/issues/1192)) ([3a593d7](https://github.com/Tuhis/gawk/commit/3a593d71a433d300ebe77a3160702fba053f6a84))
+
 ## [0.51.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.50.0...gawk-server/v0.51.0) (2026-12-30)
 
 
