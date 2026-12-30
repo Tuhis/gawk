@@ -29,6 +29,10 @@
 #    dependency set, written once by save-gradle.sh and never changed. It holds
 #    the wrapper's Gradle distribution too.
 #
+# Any job that mounts the volume can write anywhere on it, pull requests'
+# included. So a job that holds a secret must not mount it: `release`, which
+# signs the APK, does not.
+#
 # The jobs are root in their container, unlike the runner-image jobs, hence a
 # directory of their own (/mnt/ci-cache/android).
 name: Android container setup

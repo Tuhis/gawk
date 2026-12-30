@@ -44,9 +44,10 @@
 # image breaks, DELETE THE VARIABLE: the jobs go back to installing everything,
 # with no commit. Forks never have it set.
 #
-# Cargo's and Gradle's downloads are kept on the runners' CephFS volume; the
-# same action has the how and why. These jobs have no actions/cache on purpose:
-# a restore is a download too, and the repository's cache is full.
+# Cargo's and Gradle's downloads are kept on the runners' CephFS volume, except
+# in `release` (its `container:` says why); the same action has the how. These
+# jobs have no actions/cache on purpose: a restore is a download too, and the
+# repository's cache is full.
 name: android
 
 # A path added to these lists goes into the `changes` job's pattern too, unless
@@ -109,6 +110,7 @@ jobs:
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     outputs:
       app: ${{ steps.filter.outputs.app }}
+      release_image: ${{ steps.pin.outputs.image }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -136,6 +138,15 @@ jobs:
             fi
           fi
           echo "app=$app" | tee -a "$GITHUB_OUTPUT"
+      # The registry cache takes anonymous writes from every runner pod, so a
+      # tag there proves nothing. GHCR says which digest `latest` is, and
+      # docker refuses any other content for it, wherever the bytes come from.
+      - name: Pin the release job's image
+        id: pin
+        if: github.event_name != 'pull_request' && vars.ANDROID_CI_IMAGE != ''
+        env:
+          IMAGE: ${{ vars.ANDROID_CI_IMAGE }}
+        run: bash .github/actions/android-container-setup/pin-image.sh "$IMAGE" | tee -a "$GITHUB_OUTPUT"
 
   rust:
     needs: changes
@@ -366,12 +377,13 @@ jobs:
 
   release:
     if: github.event_name != 'pull_request'
-    needs: [rust, gradle]
+    needs: [changes, rust, gradle]
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
-      # Both are explained in the header.
-      image: ${{ vars.ANDROID_CI_IMAGE || 'ubuntu:26.04' }}
-      volumes: ["/mnt/ci-cache:/mnt/ci-cache"]
+      # This job holds the signing key, which can't be replaced, so it trusts
+      # nothing a pull request's job can write: its image is pinned by digest
+      # (`changes`), and it has no /mnt/ci-cache.
+      image: ${{ needs.changes.outputs.release_image || 'ubuntu:26.04' }}
     permissions:
       contents: write
     defaults:
