@@ -2,17 +2,19 @@
   position: fixed;
   inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 1.5rem;
-  overflow: hidden;
+  gap: 1.5rem;
+  padding: 1.5rem 1.5rem max(1.25rem, env(safe-area-inset-bottom, 0px));
+  /* A short window scrolls; the card, the chip and the footer never overlap. */
+  overflow: hidden auto;
   background: var(--bg);
 }
 
 /* Quiet, slow-drifting gradient behind the card. Low-contrast on purpose;
    under prefers-reduced-motion the global rule stops the animation. */
 .bg {
-  position: absolute;
+  position: fixed;
   inset: -25%;
   z-index: 0;
   background:
@@ -32,11 +34,21 @@
   }
 }
 
+.hero {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  margin-top: auto;
+  text-align: center;
+}
+
 .card {
   position: relative;
   z-index: 1;
+  flex: none;
+  margin-bottom: auto;
   width: min(92vw, 400px);
-  padding: 2.25rem 2rem 1.75rem;
+  padding: 1.75rem 2rem;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -44,15 +56,32 @@
 }
 
 .brand {
-  font-weight: 700;
-  font-size: 1.1rem;
-  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  font-weight: 800;
+  font-size: clamp(3rem, 14vw, 4rem);
+  line-height: 1;
+  letter-spacing: -0.04em;
   color: var(--text);
-  margin-bottom: 1.75rem;
+}
+
+.bolt {
+  height: 0.8em;
+  filter: drop-shadow(0 0 1.5rem rgba(134, 59, 255, 0.6));
+}
+
+.tagline {
+  margin: 0.9rem 0 0;
+  font-size: var(--fs-lg);
+  line-height: 1.35;
+  color: var(--text);
+  text-wrap: balance;
 }
 
 .prompt {
-  margin: 0 0 1.5rem;
+  margin: 0 0 1.25rem;
   font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.18em;
@@ -62,12 +91,22 @@
 
 .hint {
   margin: 0.9rem 0 0;
-  font-size: var(--fs-xs);
-  color: var(--faint);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* Empty until a code or link doesn't work; its line is always there, so the
+   buttons don't move when it speaks. */
+.codeHint {
+  margin: 0.6rem 0;
+  min-height: 1.4em;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--warning);
 }
 
 .join {
-  margin-top: 1.5rem;
   width: 100%;
 }
 
@@ -89,53 +128,43 @@
   background: var(--border);
 }
 
-/* The start links under the divider: one, or two side by side where the
-   deployment offers calls (docs/95 OD1). They wrap on a narrow card. */
+/* Starting something, under the divider: one button, or two side by side
+   where the deployment offers calls. They wrap on a narrow card. */
 .startRow {
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: 0 0.5rem;
+  gap: 0.6rem;
 }
 
-.startLink {
-  font: inherit;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  background: transparent;
-  border: none;
-  padding: 0.35rem 0.6rem;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-  transition: color var(--dur-fast) var(--ease);
+.startRow > button {
+  flex: 1 1 9rem;
+  white-space: nowrap;
+  padding-inline: 0.6rem;
 }
 
-.startLink:hover {
-  color: var(--text);
-}
-
-/* A quiet footer pinned below the card: the terms, source and site links.
-   Wraps on narrow viewports rather than colliding with the card.
-
-   width: max-content, because an absolutely positioned box centred by
-   left:50% + translate only gets the right half of the viewport as its
-   shrink-to-fit width, which wraps the links early and pushes the top line
-   into the server chip. max-content lets the row use the full max-width
-   before flex-wrap takes over. */
-.foot {
-  position: absolute;
+/* The server chip over the footer, in the page's flow: a footer that wraps
+   pushes the chip up instead of sliding under it. */
+.bottom {
+  position: relative;
   z-index: 1;
-  bottom: 1.25rem;
-  left: 50%;
-  transform: translateX(-50%);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 100%;
+}
+
+/* The terms, source and site links. Wraps on narrow viewports. */
+.foot {
   display: flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
   gap: 0.5rem;
-  width: max-content;
-  max-width: 92vw;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
+  color: var(--faint);
 }
 
 .foot a {
@@ -152,14 +181,16 @@
   color: var(--faint);
 }
 
-/* The server chip row, pinned above the terms link: present but out of the
- * join-by-code eye line. */
 .chipRow {
-  position: absolute;
-  z-index: 1;
-  bottom: 3rem;
-  left: 50%;
-  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.chipRow:empty {
+  display: none;
 }
 
 /* Mobile review F8: the rejoin offer after a Leave, above the footer. */
@@ -177,17 +208,15 @@
   margin: -0.75rem 0;
 }
 
-/* Mobile review F3: on a touch screen the start link and the footer links
-   get thumb-sized hit areas without changing how they look, and the server
-   chip moves up clear of the links' taller rows. */
+/* Mobile review F3: on a touch screen the footer links get thumb-sized hit
+   areas without changing how they look. */
 @media (pointer: coarse) {
-  .startLink {
-    min-height: 2.75rem;
-    padding: 0.35rem 0.9rem;
+  .bottom {
+    gap: 0;
   }
 
   .foot {
-    bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+    row-gap: 0;
   }
 
   .foot a {
@@ -197,9 +226,5 @@
     min-width: 2.75rem;
     min-height: 2.75rem;
     padding: 0 0.15rem;
-  }
-
-  .chipRow {
-    bottom: calc(max(0.5rem, env(safe-area-inset-bottom, 0px)) + 3.25rem);
   }
 }

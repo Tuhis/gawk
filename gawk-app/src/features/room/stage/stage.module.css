@@ -525,10 +525,17 @@ button.picture:focus-visible {
   min-height: var(--touch-target, 44px);
 }
 
-/* Leave (docs/95 OD11): the exit's colour, as the footer's Leave has in
-   every other room, and a rule that sets it apart from what you send. */
+/* Leave (docs/95 OD11): a phone's red hang-up button, filled, since a muted
+   microphone's glyph is red too. A rule sets it apart from what you send. */
 .cb.cb.leave {
-  color: var(--danger);
+  font-size: 1.35rem;
+  color: #fff;
+  background: var(--danger);
+}
+
+.cb.cb.leave:hover:not(:disabled) {
+  color: #fff;
+  background: color-mix(in srgb, var(--danger) 85%, #fff);
 }
 
 .barSep {

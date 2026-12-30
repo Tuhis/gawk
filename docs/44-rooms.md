@@ -440,6 +440,37 @@ held. Settled:
   (`ATTACH_GATED_CARD`, `AttachSecretPrompt`, §11.1 2026-09-17); a link
   can carry it as `?rt=a:…`. Asking up front added a field and a term
   ("static room") the user shouldn't need.
+- **A stream opens a room of its own (owner, 2026-12-29).** Once live the
+  page mints a room with voice, enters it without asking for a name (a
+  remembered one is used) and shows the room's invite until someone else is
+  there (not while the stream is outside the room, as in one still asking for
+  its secret). It happens once per broadcast: Leave does not open another. A
+  refused mint (no rooms on the server, or `-max-rooms` reached) leaves the
+  plain stream with a toast; Start after a Stop rejoins the room, or opens a
+  new one when `-room-empty-grace` has closed it. Every stream now asks for a
+  room, so an operator should size `-max-rooms` and `-voice-max-rooms` with
+  `-max-broadcasts` in mind; past the voice cap the room is minted without
+  voice. The web app only: OBS and the native apps still ask.
+- **The Room sheet became a choice in Settings (owner, 2026-12-29).** The
+  sheet offered actions ("Join", "Create a new room") at a moment when
+  nothing can act, before the stream is live. Settings now opens with "When
+  you go live": **Create a new room** (the default, holding the voice
+  switch), **Join a friend's room** (holding the code field) or **No room**.
+  There is nothing to press: the choice is the setting, and the name field
+  saves as it is typed. A typed code is looked up with a peek (docs/95 §5.9)
+  after a pause and the field says who is there; the answer never blocks,
+  since an older relay cannot give one. Start with Join chosen and no code
+  opens the sheet at the field instead of starting.
+- **The start card's chip is the same choice.** "Creates a new room" or
+  "Joins room `X` when live"; its text opens Settings and its X chooses No
+  room, which leaves "Add a room" in its place. It holds for the visit and is
+  not stored. The start card and the live topbar have no Room button.
+- **Live outside a room, Settings acts at once and says so**: "Create a room
+  now" and "Join now". In a room the section is absent: the people panel is
+  the room's.
+  These four supersede the pending *create*, the sheet's buttons and the
+  "Joining as" line below. Verified in `BroadcasterScreen.room.test.tsx`
+  ("opens a room by default") and `RoomSettings.test.tsx`.
 - **"Create a new room" works before the stream starts.** It becomes a
   pending room of kind *create* — the chip reads "Creates a room when
   live" with its own dismiss — and mints the moment the broadcast has its
@@ -564,6 +595,17 @@ The canvas itself is the reference for RM4/RM5 and is linked from §12.
   no Start and the own tile watching its own ended broadcast. Verified by
   `BroadcasterScreen.room.test.tsx` (Stop in a minted room, "Stop sharing"
   in a joined one with its voice controller disposed, LIVE during a stop).
+  *(Revision 2026-12-30.)* A failure keeps the room as the pending room too.
+  The relay leaves a failed broadcast in its room for the grace period and
+  refuses to mint another room for it, so "Try again" rejoins the same room
+  rather than opening a new one. Verified by `BroadcasterScreen.room.test.tsx`
+  ("Try again after a failure in a friend's room rejoins that room").
+  Only a Stop the relay hears ends the broadcast there. After any other end,
+  a stream the room's roster last listed is still in that room, so a start
+  that goes to a different room, or to none, uses a new broadcast ID; the old
+  stream link stops working in that case. A start going back to the same room
+  keeps the ID, and the room choice is locked until it is live. Verified by the same file ("another choice
+  after the capture ended in a friend's room").
 - *(Revision 2026-10-02.)* **Leaving a room by choice takes your stream
   out of it.** The footer's leave button and More → Leave room send
   `Detach` for the own broadcast, then close the control session once the

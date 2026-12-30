@@ -321,7 +321,8 @@ renders the override host on the armed card for the same reason.
 
 - **The chip.** A small server indicator on the landing page. On the default
   server it is visually quiet (muted, iconographic — the join-by-code flow
-  reads exactly as today); on a non-default selection or an active session
+  reads exactly as today; since 2026-12-29 plain text of the footer's
+  weight, in flow above it); on a non-default selection or an active session
   override it is prominent and names the host. The chip is the only new
   landing-page element (priority 1). Hidden entirely when
   `allowCustomRelays` is false.

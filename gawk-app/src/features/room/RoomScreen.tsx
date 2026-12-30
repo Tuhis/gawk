@@ -435,6 +435,8 @@ export function RoomView({
   const watching =
     snapshot?.participants.filter((p) => (p.flags & ROOM_PARTICIPANT_FLAG_STREAMING) === 0).length ?? 0;
 
+  const inCall = capable && snapshot !== null ? snapshot.participants.length : null;
+
   // ⋮'s Quality… (phones): the preset menu where ⋮ was, anchored to it.
   const openPresetFromMenu = () => {
     const r = menuButtonRef.current?.getBoundingClientRect();
@@ -897,6 +899,7 @@ export function RoomView({
           code,
           streaming,
           watching,
+          inCall,
           panelOpen,
           togglePanel,
           sideOpen,
@@ -918,6 +921,7 @@ export function RoomView({
           creatorBadge={creatorBadge}
           streaming={streaming}
           watching={watching}
+          inCall={inCall}
           voiceButton={voiceButton}
           waitingCount={waitingCount}
           panelOpen={panelOpen}

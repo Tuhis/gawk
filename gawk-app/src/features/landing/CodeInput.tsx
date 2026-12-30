@@ -1,12 +1,17 @@
 import { useRef } from 'react';
 import styles from './CodeInput.module.css';
-import { BROADCAST_ID_LENGTH, sanitizeBroadcastId } from '../../lib/broadcastId';
+import { BROADCAST_ID_LENGTH, findBroadcastId, sanitizeBroadcastId } from '../../lib/broadcastId';
 
 interface Props {
   value: string;
   onChange: (value: string) => void;
   onComplete?: (value: string) => void;
   onEnter?: () => void;
+  // A pasted link, whole: the page decides where it goes.
+  onLink?: (text: string) => void;
+  // A typed character no code has (0, O, 1, I, L): it is dropped, and the
+  // page says why.
+  onUnusable?: () => void;
   autoFocus?: boolean;
 }
 
@@ -20,10 +25,39 @@ export function CodeInput({
   onChange,
   onComplete,
   onEnter,
+  onLink,
+  onUnusable,
   autoFocus,
 }: Props) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const activeIndex = Math.min(value.length, BROADCAST_ID_LENGTH - 1);
+
+  // No maxLength on the field: the browser cuts a paste to it before anything
+  // here sees the text, which lost the end of " K7QMXR" and of every link.
+  const onText = (raw: string) => {
+    const inserted = raw.startsWith(value) ? raw.slice(value.length) : raw;
+    // More than one character at once is a paste (or a keyboard's clipboard
+    // chip, which fires no paste event).
+    if (inserted.length > 1) {
+      if (inserted.includes('/')) {
+        onLink?.(inserted.trim());
+        return;
+      }
+      const code = findBroadcastId(inserted);
+      if (code !== null) {
+        if (code !== value) onChange(code);
+        onComplete?.(code);
+        return;
+      }
+    }
+    const clean = sanitizeBroadcastId(raw);
+    if (clean === value) {
+      if (/[0O1IL]/i.test(inserted)) onUnusable?.();
+      return;
+    }
+    onChange(clean);
+    if (clean.length === BROADCAST_ID_LENGTH) onComplete?.(clean);
+  };
 
   return (
     <div className={styles.wrap} onClick={() => inputRef.current?.focus()}>
@@ -48,12 +82,7 @@ export function CodeInput({
         ref={inputRef}
         className={styles.input}
         value={value}
-        onChange={(e) => {
-          const clean = sanitizeBroadcastId(e.target.value);
-          if (clean === value) return;
-          onChange(clean);
-          if (clean.length === BROADCAST_ID_LENGTH) onComplete?.(clean);
-        }}
+        onChange={(e) => onText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') onEnter?.();
         }}
@@ -62,7 +91,6 @@ export function CodeInput({
         enterKeyHint="go"
         autoCapitalize="characters"
         spellCheck={false}
-        maxLength={BROADCAST_ID_LENGTH}
         aria-label="Join code"
         // eslint-disable-next-line jsx-a11y/no-autofocus -- the code field is
         // the sole purpose of the landing page; focusing it is expected.

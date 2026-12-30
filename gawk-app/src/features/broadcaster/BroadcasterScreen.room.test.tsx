@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The broadcaster's Room panel. The publish session and the room control
+// The broadcaster's room: its part of Settings and the start card's chip. The publish session and the room control
 // session are both faked at their transport seams; the test walks the real
 // page from "Start a stream" through "New room" to the in-page room view, and
 // asserts the mint carries the running broadcast's ID and resume token, that
@@ -19,6 +19,8 @@ import type { BroadcastCallbacks } from '../../transport/broadcaster';
 const { created, scripts, roomSessions, FakeRoomSession } = vi.hoisted(() => {
   interface FakeSession {
     callbacks: BroadcastCallbacks;
+    // The ID a start reclaims, if any.
+    reclaimed?: string;
     start(): Promise<void>;
     stop(): Promise<void>;
     setLadder(): void;
@@ -70,11 +72,12 @@ const { created, scripts, roomSessions, FakeRoomSession } = vi.hoisted(() => {
 });
 
 vi.mock('./workerBroadcastSession', () => ({
-  createBroadcastSession: async (_config: unknown, _url: string, _opts: unknown, callbacks: BroadcastCallbacks) => {
+  createBroadcastSession: async (_config: unknown, _url: string, _opts: unknown, callbacks: BroadcastCallbacks, reclaimed?: string) => {
     const script = scripts.shift();
     if (!script) throw new Error('test bug: no session script queued');
     const session = {
       callbacks,
+      reclaimed,
       start: () => script(callbacks),
       stop: async () => callbacks.onEnded(),
       setLadder: () => {},
@@ -91,10 +94,13 @@ vi.mock('../../transport/room-session', async (importActual) => ({
 }));
 
 import { BroadcasterScreen } from './BroadcasterScreen';
+import { ROOM_CODE_NEEDED, ROOM_NOT_OPENED } from './useBroadcastRoom';
 import { VoiceController } from '../room/voice/voiceController';
+import { RoomConnectError } from '../../transport/room-session';
 import { BroadcastStartError } from '../../transport/broadcaster';
 import { acceptCurrentTerms } from '../terms/acceptance';
 import { useRoomStore } from '../../state/roomStore';
+import { useTransportStore } from '../../state/transportStore';
 import {
   ROOM_CLIENT_WEB_BROADCASTER,
   ROOM_DETACH_REASON_PUBLISHER,
@@ -131,6 +137,8 @@ async function goLive() {
     cbs.onSourceStream(fakeStream);
   });
   render(<BroadcasterScreen />);
+  // On its own: no room.
+  fireEvent.click(screen.getByRole('button', { name: 'Don’t create the room' }));
   fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
   await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
 }
@@ -159,27 +167,30 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe('BroadcasterScreen Room panel (RM5)', () => {
+describe('BroadcasterScreen room settings (RM5)', () => {
   // R79 (docs/80 D14, §11.1 C3): the creator asks for voice on the mint.
-  it('the Voice toggle asks the new room for voice', async () => {
+  it('a new room has voice unless it is unticked', async () => {
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /With voice chat/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create a new room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const voice = screen.getByRole('switch', { name: 'Voice chat' }) as HTMLInputElement;
+    expect(voice.checked).toBe(true);
+    fireEvent.click(voice);
+    fireEvent.click(screen.getByRole('button', { name: 'Create a room now' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
-    expect(roomSessions[0].opts.target).toMatchObject({ kind: 'mint', voice: true });
+    expect(roomSessions[0].opts.target).toMatchObject({ kind: 'mint' });
+    expect(roomSessions[0].opts.target).not.toHaveProperty('voice');
   });
 
   // docs/95 D18 (2026-12-07): a room with cameras is a call, and a call
   // starts from "Start a call", so the stream room's sheet offers voice only
   // and its mint never asks for cameras.
-  it('the Room sheet offers no cameras checkbox, and a mint asks for no cameras', async () => {
+  it('Settings offers no cameras checkbox, and a mint asks for no cameras', async () => {
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    expect(screen.getByRole('checkbox', { name: /With voice chat/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(screen.getByRole('switch', { name: 'Voice chat' })).toBeTruthy();
     expect(screen.queryByRole('checkbox', { name: /camera/i })).toBeNull();
     expect(screen.queryByText(/camera/i)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Create a new room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create a room now' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.target).toMatchObject({ kind: 'mint' });
     expect(roomSessions[0].opts.target).not.toHaveProperty('cameras');
@@ -187,22 +198,16 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
 
   it('New room mints from the running broadcast and lands in the room view with the own tile', async () => {
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    const panel = screen.getByRole('dialog', { name: 'Room' });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const panel = screen.getByRole('dialog', { name: 'Settings' });
     expect(panel).toBeTruthy();
-    // A remembered name is one line, not a field; Change opens the field.
-    expect(panel.textContent).toContain('Joining as tuhis');
-    expect(screen.queryByRole('textbox', { name: 'Your name' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Change your name' }));
+    expect((screen.getByRole('textbox', { name: 'Your name' }) as HTMLInputElement).value).toBe('tuhis');
     fireEvent.change(screen.getByRole('textbox', { name: 'Your name' }), { target: { value: 'my desk' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
-    expect(screen.queryByRole('textbox', { name: 'Your name' })).toBeNull();
-    expect(panel.textContent).toContain('Joining as my desk');
-    fireEvent.click(screen.getByRole('button', { name: 'Create a new room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create a room now' }));
 
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     const room = roomSessions[0];
-    expect(room.opts.target).toEqual({ kind: 'mint', broadcastId: 'AB2CD3', resumeTokenHex: TOKEN, label: 'my desk' });
+    expect(room.opts.target).toEqual({ kind: 'mint', broadcastId: 'AB2CD3', resumeTokenHex: TOKEN, label: 'my desk', voice: true });
     expect(room.opts.clientKind).toBe(ROOM_CLIENT_WEB_BROADCASTER);
     // The one name field names the tile AND the participant.
     expect(room.opts.nickname).toBe('my desk');
@@ -221,7 +226,7 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     // The room pill copies like the stream's own code chip beside it.
     expect(within(screen.getByTestId('room-pill')).getByRole('button', { name: 'Copy link: Room RM2CD3' })).toBeTruthy();
     // …and its name says which: the stream chip beside it copies another link.
-    expect(screen.getByRole('button', { name: /^Copy link: [A-Z0-9]{6}$/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Copy link: Stream [A-Z0-9]{6}$/ })).toBeTruthy();
     // The broadcaster minted the room, so the topbar says whose it is.
     expect(screen.getByRole('button', { name: 'Creator' })).toBeTruthy();
     // Top says what it is, bottom is what you do: the people toggle stays
@@ -292,8 +297,8 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
   // the room and says the broadcast STOPPED, not that it "couldn't start".
   it('a broadcast that fails while in a room leaves the room and says it stopped', async () => {
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create a new room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create a room now' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     const room = roomSessions[0];
     act(() => room.cbs.onState(mintedState()));
@@ -318,8 +323,8 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
   // with no Start and the own tile watching its own ended broadcast.
   it('Stop inside the room leaves the room view, keeps the room pending, and Start rejoins it', async () => {
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create a new room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create a room now' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     const room = roomSessions[0];
     act(() => room.cbs.onState({ ...mintedState(), creatorToken: new Uint8Array(16).fill(0xab) }));
@@ -350,11 +355,11 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
   it('the browser ending the capture inside a joined room does the same, and leaves the room’s voice', async () => {
     const dispose = vi.spyOn(VoiceController.prototype, 'dispose');
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Room code or link' }), {
       target: { value: 'TuhisRoom' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join now' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     const room = roomSessions[0];
     act(() => room.cbs.onState({ ...mintedState(), code: 'TuhisRoom', flags: ROOM_STATE_FLAG_ATTACH_OK }));
@@ -385,10 +390,10 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
 
   it('one field takes a bare code; there is no attach-secret field (the room view asks for it)', async () => {
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.queryByLabelText('Attach secret')).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: 'Room code or link' }), { target: { value: 'TuhisRoom' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join now' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.target).toEqual({ kind: 'join', code: 'TuhisRoom' });
     expect(roomSessions[0].opts.grant).toBeNull();
@@ -397,74 +402,62 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
   it('a bare code still picks up a grant a native launch stashed for it', async () => {
     sessionStorage.setItem('gawk:room-grant:tuhisroom', JSON.stringify({ kind: 'attach', secret: 'hunter2' }));
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Room code or link' }), { target: { value: 'TuhisRoom' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join now' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.grant).toEqual({ kind: 'attach', secret: 'hunter2' });
   });
 
   it('the same field takes a link, says what it read, and uses its ?rt= grant', async () => {
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Room code or link' }), {
       target: { value: `https://gawk.example/#/room/devroom?rt=a:hunter2` },
     });
     expect(screen.getByTestId('room-link-read').textContent).toBe('Room devroom · key included');
-    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join now' }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.target).toEqual({ kind: 'join', code: 'devroom' });
     expect(roomSessions[0].opts.grant).toEqual({ kind: 'attach', secret: 'hunter2' });
   });
 
-  it('something that is neither a code nor a link is refused in place', async () => {
+  it('live, something that is neither a code nor a link is refused in place', async () => {
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Room code or link' }), { target: { value: 'no way!' } });
     expect(screen.queryByTestId('room-link-read')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join now' }));
     expect(screen.getByText('That isn’t a room code or link.')).toBeTruthy();
-    expect(screen.getByRole('dialog', { name: 'Room' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
     expect(roomSessions).toHaveLength(0);
   });
 
-  it('with no name remembered the field is open; only Save (never focus loss) folds it, and not while empty', async () => {
-    localStorage.removeItem('gawk:nickname');
+  it('a name typed in Settings goes with the join and is remembered, with nothing to save', async () => {
     await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    expect(screen.queryByRole('button', { name: 'Change your name' })).toBeNull();
-    const save = screen.getByRole('button', { name: 'Save name' }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
-    const field = screen.getByRole('textbox', { name: 'Your name' });
-    fireEvent.change(field, { target: { value: 'desk' } });
-    fireEvent.blur(field);
-    expect(screen.getByRole('textbox', { name: 'Your name' })).toBeTruthy();
-    // Enter submits the field's form (jsdom does not synthesize that from a
-    // keydown, so submit it directly).
-    fireEvent.submit(field.closest('form')!);
-    expect(screen.queryByRole('textbox', { name: 'Your name' })).toBeNull();
-    expect(screen.getByRole('dialog', { name: 'Room' }).textContent).toContain('Joining as desk');
-  });
-
-  it('Escape in the name field puts the old name back', async () => {
-    await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Change your name' }));
-    const field = screen.getByRole('textbox', { name: 'Your name' });
-    fireEvent.change(field, { target: { value: 'oops' } });
-    fireEvent.keyDown(field, { key: 'Escape' });
-    expect(screen.queryByRole('textbox', { name: 'Your name' })).toBeNull();
-    // Escape cancels the edit, not the whole sheet.
-    expect(screen.getByRole('dialog', { name: 'Room' }).textContent).toContain('Joining as tuhis');
-  });
-
-  it('a name typed but not saved still goes with the join', async () => {
-    await goLive();
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Change your name' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Your name' }), { target: { value: 'desk' } });
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: 'Room code or link' }), { target: { value: 'TuhisRoom' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    // A live stream joins when told to, not as the code is typed.
+    expect(roomSessions).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Join now' }));
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.nickname).toBe('desk');
+    expect(localStorage.getItem('gawk:nickname')).toBe('desk');
+  });
+
+  it('a name typed in Settings beats the one a room’s "start streaming here" brought', async () => {
+    sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'AB2CD3', nickname: 'roomie' }));
+    scripts.push(async (cbs) => {
+      cbs.onBroadcastId?.('AB2CD3');
+      cbs.onResumeToken?.(TOKEN);
+      cbs.onSourceStream(fakeStream);
+    });
+    render(<BroadcasterScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Your name' }), { target: { value: 'desk' } });
+    fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
     await waitFor(() => expect(roomSessions).toHaveLength(1));
     expect(roomSessions[0].opts.nickname).toBe('desk');
   });
@@ -483,7 +476,7 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     render(<BroadcasterScreen />);
     // One hop, one use; nothing opens, the card just says what will happen.
     expect(sessionStorage.getItem('gawk:room-return')).toBeNull();
-    expect(screen.queryByRole('dialog', { name: 'Room' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
     expect(screen.getByTestId('pending-room').textContent).toContain('AB2CD3');
     expect(roomSessions).toHaveLength(0);
 
@@ -559,17 +552,17 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     expect(localStorage.getItem('gawk:nickname')).toBe('mumble-name');
   });
 
-  it('the Room panel’s name is the remembered one over a #/broadcast?nick= link’s', async () => {
+  it('Settings’ name is the remembered one over a #/broadcast?nick= link’s', async () => {
     render(<BroadcasterScreen linkNickname="mumble-name" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    expect(screen.getByRole('dialog', { name: 'Room' }).textContent).toContain('Joining as tuhis');
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect((screen.getByRole('textbox', { name: 'Your name' }) as HTMLInputElement).value).toBe('tuhis');
   });
 
-  it('with nothing remembered, a #/broadcast?nick= link prefills the Room panel’s name', async () => {
+  it('with nothing remembered, a #/broadcast?nick= link prefills Settings’ name', async () => {
     localStorage.removeItem('gawk:nickname');
     render(<BroadcasterScreen linkNickname="mumble-name" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    expect(screen.getByRole('dialog', { name: 'Room' }).textContent).toContain('Joining as mumble-name');
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect((screen.getByRole('textbox', { name: 'Your name' }) as HTMLInputElement).value).toBe('mumble-name');
   });
 
   // The relay keeps an attachment across a session end on purpose (a reload
@@ -638,12 +631,13 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
       cbs.onSourceStream(fakeStream);
     });
     render(<BroadcasterScreen />);
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Join a friend’s room' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Room code or link' }), { target: { value: 'TuhisRoom' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
-    // The panel closes; the page is still the pre-start card with the
-    // pending chip; no room session was dialed (nothing to attach yet).
-    expect(screen.queryByRole('dialog', { name: 'Room' })).toBeNull();
+    // The code is the choice: nothing to press, and nothing dialed yet.
+    expect(screen.queryByRole('button', { name: /^join( now)?$/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
     expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy();
     expect(screen.getByTestId('pending-room').textContent).toContain('TuhisRoom');
     expect(roomSessions).toHaveLength(0);
@@ -662,9 +656,9 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy());
     // A join chosen while stopped is pending.
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Join a friend’s room' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Room code or link' }), { target: { value: 'TuhisRoom' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
     expect(screen.getByTestId('pending-room').textContent).toContain('TuhisRoom');
     // Start reclaims the old ID first; the relay refuses (connect phase),
     // so the page falls back to a mint — which resets the ID and the token
@@ -710,43 +704,460 @@ describe('BroadcasterScreen Room panel (RM5)', () => {
     await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
     expect(roomSessions).toHaveLength(0);
   });
+});
 
-  it('a new room asked for before the stream starts waits on the card, then mints from the live broadcast', async () => {
+// Owner, 2026-12-29: starting a stream opens a room with voice, unless the
+// start card's chip was dismissed.
+describe('Start a stream opens a room by default', () => {
+  const chip = () => screen.queryByTestId('new-room');
+  const dismiss = () => fireEvent.click(screen.getByRole('button', { name: 'Don’t create the room' }));
+  const script = () =>
     scripts.push(async (cbs) => {
       cbs.onBroadcastId?.('AB2CD3');
       cbs.onResumeToken?.(TOKEN);
       cbs.onSourceStream(fakeStream);
     });
-    render(<BroadcasterScreen />);
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    const create = screen.getByRole('button', { name: 'Create a new room' }) as HTMLButtonElement;
-    expect(create.disabled).toBe(false);
-    expect(screen.getByRole('dialog', { name: 'Room' }).textContent).toContain('Made when you go live.');
-    fireEvent.click(create);
-    expect(screen.queryByRole('dialog', { name: 'Room' })).toBeNull();
-    expect(screen.getByTestId('pending-room').textContent).toContain('Creates a room when live');
-    expect(roomSessions).toHaveLength(0);
-
+  const start = () => {
+    script();
     fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
+  };
+
+  it('the chip says so, and the live stream mints a room with voice', async () => {
+    render(<BroadcasterScreen />);
+    expect(chip()!.textContent).toBe('Creates a new room');
+    start();
     await waitFor(() => expect(roomSessions).toHaveLength(1));
-    expect(roomSessions[0].opts.target).toEqual({ kind: 'mint', broadcastId: 'AB2CD3', resumeTokenHex: TOKEN, label: 'tuhis' });
-    expect(roomSessions[0].opts.clientKind).toBe(ROOM_CLIENT_WEB_BROADCASTER);
-    expect(screen.queryByTestId('pending-room')).toBeNull();
+    expect(roomSessions[0].opts.target).toEqual({ kind: 'mint', broadcastId: 'AB2CD3', resumeTokenHex: TOKEN, label: 'tuhis', voice: true });
   });
 
-  it('a pending new room can be dismissed before the stream starts', async () => {
+  it('dismissed, the stream goes live on its own; the next visit has the chip again', async () => {
+    const { unmount } = render(<BroadcasterScreen />);
+    dismiss();
+    expect(chip()).toBeNull();
+    start();
+    await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
+    expect(roomSessions).toHaveLength(0);
+    unmount();
+    render(<BroadcasterScreen />);
+    expect(chip()).toBeTruthy();
+  });
+
+  const option = (name: string) => screen.getByRole('radio', { name }) as HTMLInputElement;
+  const settings = () => fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+
+  it('the chip and Settings are one choice', async () => {
+    render(<BroadcasterScreen />);
+    // The chip's text opens the choice.
+    fireEvent.click(screen.getByRole('button', { name: 'Creates a new room' }));
+    expect(option('Create a new room').checked).toBe(true);
+    dismiss();
+    expect(option('No room').checked).toBe(true);
+    // A room's fields go with it.
+    expect(screen.queryByRole('textbox', { name: 'Your name' })).toBeNull();
+    fireEvent.click(option('Create a new room'));
+    expect(chip()).toBeTruthy();
+    expect(roomSessions).toHaveLength(0);
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.target).toMatchObject({ kind: 'mint', voice: true });
+  });
+
+  it('a dismissed chip leaves a way back beside Start', () => {
+    render(<BroadcasterScreen />);
+    dismiss();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a room' }));
+    expect(chip()).toBeTruthy();
+  });
+
+  it('Start with a room to join and no code asks for it instead of starting', async () => {
+    const focus = vi.spyOn(HTMLInputElement.prototype, 'focus');
+    render(<BroadcasterScreen />);
+    settings();
+    fireEvent.click(option('Join a friend’s room'));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getByTestId('pending-room').textContent).toBe('Joins a room: add its code');
+    fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
+    expect(created).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toBe(ROOM_CODE_NEEDED);
+    const field = screen.getByRole('textbox', { name: 'Room code or link' });
+    expect(document.activeElement).toBe(field);
+    // The sheet is still sliding in from the right: a focus that scrolls to
+    // the field would drag the whole page sideways.
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    focus.mockRestore();
+    fireEvent.change(field, { target: { value: 'TuhisRoom' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.target).toEqual({ kind: 'join', code: 'TuhisRoom' });
+  });
+
+  it('a code left in the field while live is the one Join holds after a Stop', async () => {
+    render(<BroadcasterScreen />);
+    dismiss();
+    start();
+    await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
+    settings();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Room code or link' }), { target: { value: 'TuhisRoom' } });
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /start a stream/i })).toBeTruthy());
+    fireEvent.click(option('Join a friend’s room'));
+    expect(screen.getByTestId('pending-room').textContent).toContain('TuhisRoom');
+  });
+
+  it('dismissing a room to join means no room, not one of its own', () => {
+    sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'ZZ2CD3', nickname: 'roomie' }));
+    render(<BroadcasterScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Don’t join the room' }));
+    expect(screen.queryByTestId('pending-room')).toBeNull();
+    expect(chip()).toBeNull();
+  });
+
+  // Someone may be choosing a quality when the stream goes live.
+  it('the room opening by itself leaves Settings open, without its Room part', async () => {
+    render(<BroadcasterScreen />);
+    start();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
+    expect(screen.getByText('Stream quality')).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Room code or link' })).toBeNull();
+  });
+
+  it('someone with no name yet goes in as a guest: no prompt over a live stream', async () => {
+    localStorage.removeItem('gawk:nickname');
+    render(<BroadcasterScreen />);
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.nickname).toBe('');
+  });
+
+  it('shows the room’s invite until someone else is there', async () => {
+    render(<BroadcasterScreen />);
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onState(mintedState()));
+    expect(screen.getByTestId('invite-code').textContent).toBe('RM2CD3');
+    expect(screen.getByTestId('invite-link').textContent).toContain('#/room/RM2CD3');
+    const st = mintedState();
+    act(() => roomSessions[0].cbs.onState({ ...st, seq: 2, participants: [...st.participants, { id: 2, kind: 1, flags: 0, nickname: 'bob', identity: '' }] }));
+    expect(screen.queryByTestId('invite-card')).toBeNull();
+  });
+
+  // A room that wants a secret admits the stream's owner without the stream,
+  // and asks for the secret where the invite would be.
+  it('shows no invite while the stream is not in the room', async () => {
+    render(<BroadcasterScreen />);
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onState({ ...mintedState(), attachments: [] }));
+    expect(screen.getByTestId('room-pill')).toBeTruthy();
+    expect(screen.queryByTestId('invite-card')).toBeNull();
+    act(() => roomSessions[0].cbs.onState({ ...mintedState(), seq: 2 }));
+    expect(screen.getByTestId('invite-card')).toBeTruthy();
+  });
+
+  it('a server that opens no room leaves the stream live on its own code, and says so', async () => {
+    render(<BroadcasterScreen />);
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onError(new RoomConnectError('refused', 'no')));
+    expect(await screen.findByText(ROOM_NOT_OPENED)).toBeTruthy();
+    expect(screen.getByText('LIVE')).toBeTruthy();
+    expect(screen.getByTestId('invite-code').textContent).toBe('AB2CD3');
+    expect(created).toHaveLength(1);
+    // Not tried again on this broadcast.
+    expect(roomSessions).toHaveLength(1);
+  });
+
+  // The hop back to the plain stage mounts a new preview <video>.
+  it('a server that opens no room leaves the preview showing the capture', async () => {
+    const shown = new WeakMap<HTMLMediaElement, unknown>();
+    Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', {
+      configurable: true,
+      get(this: HTMLMediaElement) {
+        return shown.get(this) ?? null;
+      },
+      set(this: HTMLMediaElement, v: unknown) {
+        shown.set(this, v);
+      },
+    });
+    const { container } = render(<BroadcasterScreen />);
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onError(new RoomConnectError('refused', 'no')));
+    expect(await screen.findByText(ROOM_NOT_OPENED)).toBeTruthy();
+    expect(container.querySelector('video')?.srcObject).toBe(fakeStream);
+  });
+
+  it('leaving the room does not open another', async () => {
+    render(<BroadcasterScreen />);
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onState(mintedState()));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    act(() =>
+      roomSessions[0].cbs.onEvent({
+        seq: 2,
+        kind: ROOM_EVENT_ATTACHMENT_REMOVED,
+        attachment: { broadcastId: 'AB2CD3' },
+        reason: ROOM_DETACH_REASON_PUBLISHER,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('room-tile')).toBeNull());
+    expect(screen.getByText('LIVE')).toBeTruthy();
+    expect(roomSessions).toHaveLength(1);
+  });
+
+  // The relay closes an empty room after a minute: a Start later than that
+  // finds the last room gone.
+  it('Stop, then Start after the room is gone, opens a new one', async () => {
+    render(<BroadcasterScreen />);
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onState(mintedState()));
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
+    await waitFor(() => expect(screen.getByTestId('pending-room').textContent).toContain('RM2CD3'));
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(2));
+    expect(roomSessions[1].opts.target).toEqual({ kind: 'join', code: 'RM2CD3' });
+    act(() => roomSessions[1].cbs.onError(new RoomConnectError('notFound', 'gone', 404)));
+    await waitFor(() => expect(roomSessions).toHaveLength(3));
+    expect(roomSessions[2].opts.target).toMatchObject({ kind: 'mint', voice: true });
+  });
+
+  // The relay keeps a failed broadcast in its room for the grace period, and
+  // refuses a room minted for a broadcast that is still in another one.
+  it('Try again after a failure in a friend’s room rejoins that room', async () => {
+    sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'ZZ2CD3', nickname: 'roomie' }));
+    render(<BroadcasterScreen />);
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => {
+      created[0].callbacks.onError(new Error('The encoder failed.'));
+      created[0].callbacks.onEnded();
+    });
+    script();
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(roomSessions).toHaveLength(2));
+    expect(roomSessions[1].opts.target).toEqual({ kind: 'join', code: 'ZZ2CD3' });
+  });
+
+  // The relay keeps a broadcast that wasn't stopped by hand in its room for
+  // the grace period: under the same ID it would be back in that room.
+  describe('another choice after the capture ended in a friend’s room', () => {
+    async function endInFriendsRoom(stop: () => void) {
+      sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'ZZ2CD3', nickname: 'roomie' }));
+      render(<BroadcasterScreen />);
+      start();
+      await waitFor(() => expect(roomSessions).toHaveLength(1));
+      act(() => roomSessions[0].cbs.onState({ ...mintedState(), code: 'ZZ2CD3' }));
+      act(stop);
+      await screen.findByRole('button', { name: /start a stream/i });
+    }
+    const captureEnds = () => created[0].callbacks.onEnded();
+    const noRoom = () => fireEvent.click(screen.getByRole('button', { name: /^Don’t (join|create) the room$/ }));
+    async function reclaimedByNextStart() {
+      start();
+      await waitFor(() => expect(created).toHaveLength(2));
+      return created[1].reclaimed;
+    }
+
+    it('"No room" starts under a new ID, in no room', async () => {
+      await endInFriendsRoom(captureEnds);
+      noRoom();
+      start();
+      await waitFor(() => expect(created).toHaveLength(2));
+      expect(created[1].reclaimed).toBeUndefined();
+      await screen.findByText('LIVE');
+      expect(roomSessions).toHaveLength(1);
+    });
+
+    it('"Create a new room" starts under a new ID and mints', async () => {
+      await endInFriendsRoom(captureEnds);
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      fireEvent.click(screen.getByRole('radio', { name: 'Create a new room' }));
+      start();
+      await waitFor(() => expect(roomSessions).toHaveLength(2));
+      expect(created[1].reclaimed).toBeUndefined();
+      expect(roomSessions[1].opts.target).toMatchObject({ kind: 'mint' });
+    });
+
+    it('the same room keeps the ID', async () => {
+      await endInFriendsRoom(captureEnds);
+      start();
+      await waitFor(() => expect(created).toHaveLength(2));
+      expect(created[1].reclaimed).toBe('AB2CD3');
+    });
+
+    it('a Stop while reconnecting never reached the relay: a new ID', async () => {
+      await endInFriendsRoom(() => {
+        created[0].callbacks.onReconnecting?.({ attempt: 1 } as never);
+        fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
+      });
+      noRoom();
+      expect(await reclaimedByNextStart()).toBeUndefined();
+    });
+
+    it('leaving while the room reconnects leaves the stream in it: a new ID', async () => {
+      sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'ZZ2CD3', nickname: 'roomie' }));
+      render(<BroadcasterScreen />);
+      start();
+      await waitFor(() => expect(roomSessions).toHaveLength(1));
+      act(() => roomSessions[0].cbs.onState({ ...mintedState(), code: 'ZZ2CD3' }));
+      act(() => roomSessions[0].cbs.onReconnecting({ attempt: 1 }));
+      fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+      await waitFor(() => expect(screen.queryByTestId('room-tile')).toBeNull());
+      expect(roomSessions[0].sent).not.toContainEqual(expect.objectContaining({ kind: 'detach' }));
+      act(captureEnds);
+      await screen.findByRole('button', { name: /start a stream/i });
+      expect(await reclaimedByNextStart()).toBeUndefined();
+    });
+
+    it('a stream the relay took out of the room keeps its ID', async () => {
+      await endInFriendsRoom(() => {
+        roomSessions[0].cbs.onEvent({
+          seq: 2,
+          kind: ROOM_EVENT_ATTACHMENT_REMOVED,
+          attachment: { broadcastId: 'AB2CD3' },
+          reason: ROOM_DETACH_REASON_PUBLISHER,
+        });
+        captureEnds();
+      });
+      noRoom();
+      expect(await reclaimedByNextStart()).toBe('AB2CD3');
+    });
+
+    it('a server change drops the ID and the room with it', async () => {
+      await endInFriendsRoom(captureEnds);
+      noRoom();
+      const serverUrl = useTransportStore.getState().serverUrl;
+      useTransportStore.setState({ serverUrl: 'https://other.example:4433' });
+      try {
+        expect(await reclaimedByNextStart()).toBeUndefined();
+        await screen.findByText('LIVE');
+        act(() => created[1].callbacks.onEnded());
+        await screen.findByRole('button', { name: /start a stream/i });
+        start();
+        await waitFor(() => expect(created).toHaveLength(3));
+        expect(created[2].reclaimed).toBe('AB2CD3');
+      } finally {
+        useTransportStore.setState({ serverUrl });
+      }
+    });
+
+    it('another room’s roster does not say the stream left the first', async () => {
+      sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'ZZ2CD3', nickname: 'roomie' }));
+      render(<BroadcasterScreen />);
+      start();
+      await waitFor(() => expect(roomSessions).toHaveLength(1));
+      act(() => roomSessions[0].cbs.onState({ ...mintedState(), code: 'ZZ2CD3' }));
+      act(() => roomSessions[0].cbs.onReconnecting({ attempt: 1 }));
+      fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+      await waitFor(() => expect(screen.queryByTestId('room-tile')).toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Room code or link' }), { target: { value: 'YY2CD3' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Join now' }));
+      await waitFor(() => expect(roomSessions).toHaveLength(2));
+      act(() => roomSessions[1].cbs.onState({ ...mintedState(), code: 'YY2CD3', attachments: [] }));
+      act(captureEnds);
+      await screen.findByRole('button', { name: /start a stream/i });
+      expect(await reclaimedByNextStart()).toBeUndefined();
+    });
+
+    it('a start whose old ID was refused holds no room choice', async () => {
+      await endInFriendsRoom(captureEnds);
+      scripts.push(async () => {
+        throw new BroadcastStartError('connect', new Error('opening handshake failed'));
+      });
+      let goLiveNow = () => {};
+      scripts.push(async (cbs) => {
+        await new Promise<void>((resolve) => {
+          goLiveNow = resolve;
+        });
+        cbs.onSourceStream(fakeStream);
+      });
+      fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
+      await waitFor(() => expect(created).toHaveLength(2));
+      expect(created[1].reclaimed).toBe('AB2CD3');
+      await waitFor(() => expect(created).toHaveLength(3));
+      expect(created[2].reclaimed).toBeUndefined();
+      expect(await screen.findByRole('button', { name: 'Don’t join the room' })).toBeTruthy();
+      await act(async () => goLiveNow());
+    });
+
+    it('a start going back to the room holds the room choice until it is live', async () => {
+      await endInFriendsRoom(captureEnds);
+      let goLiveNow = () => {};
+      scripts.push(async (cbs) => {
+        await new Promise<void>((resolve) => {
+          goLiveNow = resolve;
+        });
+        cbs.onSourceStream(fakeStream);
+      });
+      fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
+      await waitFor(() => expect(created).toHaveLength(2));
+      expect(screen.getByTestId('pending-room').textContent).toContain('ZZ2CD3');
+      expect(screen.queryByRole('button', { name: 'Don’t join the room' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      for (const choice of screen.getAllByRole<HTMLInputElement>('radio', { name: /room/i })) expect(choice.disabled).toBe(true);
+      expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Room code or link' }).disabled).toBe(true);
+      await act(async () => goLiveNow());
+    });
+
+    it('a Stop took the stream out of the room, so its ID stays', async () => {
+      await endInFriendsRoom(() => void fireEvent.click(screen.getByRole('button', { name: /stop streaming/i })));
+      noRoom();
+      start();
+      await waitFor(() => expect(created).toHaveLength(2));
+      expect(created[1].reclaimed).toBe('AB2CD3');
+    });
+  });
+
+  it('a start that fails after the capture leaves the room and shows its error', async () => {
+    let fail: (e: Error) => void = () => {};
     scripts.push(async (cbs) => {
       cbs.onBroadcastId?.('AB2CD3');
       cbs.onResumeToken?.(TOKEN);
       cbs.onSourceStream(fakeStream);
+      await new Promise<void>((_, reject) => {
+        fail = reject;
+      });
     });
     render(<BroadcasterScreen />);
-    fireEvent.click(screen.getByRole('button', { name: 'Room' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create a new room' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Don’t create the room' }));
-    expect(screen.queryByTestId('pending-room')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /start a stream/i }));
-    await waitFor(() => expect(screen.getByText('LIVE')).toBeTruthy());
-    expect(roomSessions).toHaveLength(0);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onState(mintedState()));
+    act(() => fail(new Error('The frame pump failed.')));
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.queryByTestId('room-tile')).toBeNull();
+    expect(roomSessions[0].stopped).toBe(true);
+  });
+
+  it('a room made by hand is replaced too, once it is gone', async () => {
+    render(<BroadcasterScreen />);
+    dismiss();
+    start();
+    await screen.findByText('LIVE');
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create a room now' }));
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    act(() => roomSessions[0].cbs.onState(mintedState()));
+    fireEvent.click(screen.getByRole('button', { name: /stop streaming/i }));
+    await screen.findByTestId('pending-room');
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(2));
+    act(() => roomSessions[1].cbs.onError(new RoomConnectError('notFound', 'gone', 404)));
+    await waitFor(() => expect(roomSessions).toHaveLength(3));
+    expect(roomSessions[2].opts.target).toMatchObject({ kind: 'mint' });
+  });
+
+  it('a room chosen to join wins over the default', async () => {
+    sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'ZZ2CD3', nickname: 'roomie' }));
+    render(<BroadcasterScreen />);
+    expect(chip()).toBeNull();
+    start();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    expect(roomSessions[0].opts.target).toEqual({ kind: 'join', code: 'ZZ2CD3' });
   });
 });

@@ -33,10 +33,20 @@ export function FullscreenExitIcon(props: SVGProps<SVGSVGElement>) {
 }
 
 export function LeaveIcon(props: SVGProps<SVGSVGElement>) {
-  // A power/exit glyph: leave a stream or a room. Only exits use it.
+  // A power/exit glyph: leave a stream or a room. Only exits use it;
+  // a call has HangUpIcon.
   return (
     <svg {...base} {...props}>
       <path d="M12 4v8M8.5 6.5a7 7 0 1 0 7 0" />
+    </svg>
+  );
+}
+
+// A handset put down: leave a call. Filled, as a phone's own hang-up button.
+export function HangUpIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} fill="currentColor" stroke="none" {...props}>
+      <path d="M2.7 14.9c-.9-1-.9-2.5.1-3.4C5.2 9.3 8.5 8 12 8s6.8 1.3 9.2 3.5c1 .9 1 2.4.1 3.4l-1 1.1c-.5.5-1.2.6-1.8.2l-2.6-1.7c-.4-.3-.7-.7-.7-1.2v-1.7a11.5 11.5 0 0 0-6.4 0v1.7c0 .5-.3.9-.7 1.2l-2.6 1.7c-.6.4-1.3.3-1.8-.2z" />
     </svg>
   );
 }

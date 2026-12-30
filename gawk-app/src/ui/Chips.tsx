@@ -8,9 +8,10 @@ import styles from './Chips.module.css';
 
 interface CodeChipProps {
   code: string;
-  // A room's code reads "Room" before it, so the broadcaster in a room can
-  // tell their stream's code from the room's.
-  room?: boolean;
+  // The word before the code. A room's always reads "Room"; a stream's reads
+  // "Stream" only beside a room's, so the broadcaster in a room can tell
+  // them apart.
+  kind?: 'Room' | 'Stream';
   copyLabel: string;
   copied: boolean;
   onCopy: () => void;
@@ -21,7 +22,8 @@ interface CodeChipProps {
 
 // The whole chip is the copy button: the code is what people share, so the
 // big target copies its link.
-export function CodeChip({ code, room = false, copyLabel, copied, onCopy, share = false }: CodeChipProps) {
+export function CodeChip({ code, kind, copyLabel, copied, onCopy, share = false }: CodeChipProps) {
+  const room = kind === 'Room';
   return (
     <button
       type="button"
@@ -30,12 +32,12 @@ export function CodeChip({ code, room = false, copyLabel, copied, onCopy, share 
       // The label replaces the button's content as its name, so it carries
       // what the chip shows: a streamer in a room has two side by side
       // (review, #919), and the visible text belongs in the name.
-      aria-label={copied ? 'Copied' : `${copyLabel}: ${room ? 'Room ' : ''}${code}`}
+      aria-label={copied ? 'Copied' : `${copyLabel}: ${kind ? `${kind} ` : ''}${code}`}
       data-share={share ? 'true' : undefined}
       onClick={onCopy}
       data-testid={room ? 'room-code' : 'stream-code'}
     >
-      {room && <span className={styles.kind}>Room</span>}
+      {kind && <span className={styles.kind}>{kind}</span>}
       <code className={styles.codeText}>{code}</code>
       {share ? <ShareIcon /> : <CopyIcon />}
     </button>
@@ -72,8 +74,24 @@ export function AudienceChip({ count }: { count: number }) {
   );
 }
 
-// A room's two totals in one chip, beside the room's code chip.
-export function RoomCountChip({ streaming, watching }: { streaming: number; watching: number }) {
+// A room's two totals in one chip, beside the room's code chip. In a call
+// (`inCall`, how many are in it) nobody is "watching": it is one number.
+export function RoomCountChip({
+  streaming,
+  watching,
+  inCall = null,
+}: {
+  streaming: number;
+  watching: number;
+  inCall?: number | null;
+}) {
+  if (inCall !== null) {
+    return (
+      <span className={styles.chip} data-testid="room-count">
+        <span>{inCall} in the call</span>
+      </span>
+    );
+  }
   return (
     <span className={styles.chip} data-live={streaming > 0 ? 'true' : 'false'} data-testid="room-count">
       <span className={styles.streaming}>{streaming} streaming</span>

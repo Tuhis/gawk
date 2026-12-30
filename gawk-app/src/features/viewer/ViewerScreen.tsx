@@ -56,6 +56,7 @@ import type { ViewerEndReason, ViewerErrorKind } from '../../transport/viewer-se
 import type { PlayoutMode } from '../../transport/playout';
 import type { ViewerStats } from '../../transport/viewer';
 import { HOME } from '../../routing';
+import { useServerUp } from './useServerUp';
 import { ServerIndicator } from '../servers/ServerIndicator';
 import { ServerPickerPanel } from '../servers/ServerPickerPanel';
 import { enterStream } from '../pop/switch';
@@ -128,11 +129,12 @@ function loadPlayoutMode(): PlayoutMode {
 // transport error, which goes to the console instead (useViewerConnection
 // logs it) — "Opening handshake failed." means nothing to a viewer. Caveat
 // on 'unreachable': a WebTransportError hides the HTTP status, so "no such
-// broadcast", "relay full" (max subscribers) and "relay down" are
-// indistinguishable client-side — this copy hedges toward the common case
-// and is knowingly misleading on a full relay.
+// broadcast" and "relay full" (max subscribers) are indistinguishable
+// client-side — this copy hedges toward the common case and is knowingly
+// misleading on a full relay. A relay that is down is told apart by asking
+// it (useServerUp).
 function errorCardCopy(
-  kind: ViewerErrorKind,
+  kind: ViewerErrorKind | 'server-unreachable',
   broadcastId: string,
   codec: string | null,
 ): { title: string; body: string } {
@@ -141,6 +143,11 @@ function errorCardCopy(
       return {
         title: 'Streamer offline',
         body: `No one is streaming at “${broadcastId}” right now. Check that the code is right, or try again once the streamer is live.`,
+      };
+    case 'server-unreachable':
+      return {
+        title: 'Can’t reach the server',
+        body: 'The stream server didn’t answer, so we can’t tell whether the stream is live. Check your connection and try again in a moment.',
       };
     case 'lost':
       return {
@@ -327,7 +334,7 @@ function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
   // owns decode + render and reports back only view state — no VideoFrame ever
   // reaches this component.
   const {
-    status,
+    status: connectionStatus,
     stats,
     codec,
     errorKind,
@@ -350,6 +357,14 @@ function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
     parityChoice === 'auto' ? undefined : parityChoice,
     stripeMode,
   );
+  // The browser hides why a connect failed, so ask the relay whether it is
+  // there before blaming the streamer or the code. Until it answers (one
+  // handshake, 4 s at most) the page is still connecting. A kind-less error
+  // only happens on a drop before we ever connected ('ended' while
+  // 'connecting'): read it as the stream being unreachable.
+  const unreachable = connectionStatus === 'error' && (errorKind ?? 'unreachable') === 'unreachable';
+  const serverUp = useServerUp(unreachable);
+  const status: ViewerStatus = unreachable && serverUp === null ? 'connecting' : connectionStatus;
 
   // R100: the Report or Block sheet, while open.
   const [safetySheet, setSafetySheet] = useState<SafetySheetMode | null>(null);
@@ -617,12 +632,12 @@ function ViewerPlayer({ broadcastId }: { broadcastId: string }) {
   useHotkey(STATS_HOTKEY, () => setShowStats((s) => !s));
   useHotkey({ key: 'f' }, () => toggleFullscreen());
 
-  // A kind-less error only happens on a drop before we ever connected
-  // ('ended' while 'connecting') — read it as the stream being unreachable.
   // A capacity refusal (4018/4019) shows its card while the session retries.
   const full = status === 'reconnecting' && isFullErrorKind(errorKind);
   const errorCopy =
-    status === 'error' || full ? errorCardCopy(errorKind ?? 'unreachable', broadcastId, codec) : null;
+    status === 'error' || full
+      ? errorCardCopy(unreachable && !serverUp ? 'server-unreachable' : (errorKind ?? 'unreachable'), broadcastId, codec)
+      : null;
   const slowHint = useSlowConnectHint(status === 'connecting', status === 'error');
   const endCopy = status === 'ended' ? endCardCopy(endReason) : null;
 

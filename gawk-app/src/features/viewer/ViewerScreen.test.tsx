@@ -67,6 +67,17 @@ vi.mock('../../transport/viewer-session', () => ({
   RECONNECT_MAX_ATTEMPTS: 10,
 }));
 
+// The one question asked after a failed first connect: is the relay itself
+// there? jsdom has no WebTransport to ask with.
+const reach = vi.hoisted(() => ({ value: Promise.resolve(true) as Promise<boolean>, asked: 0 }));
+vi.mock('../servers/probe', async (importActual) => ({
+  ...(await importActual<typeof import('../servers/probe')>()),
+  relayReachable: () => {
+    reach.asked++;
+    return reach.value;
+  },
+}));
+
 // isDevEnvironment() is unconditionally true under vitest
 // (import.meta.env.DEV), so a real viewer's behaviour — the cert-hash
 // field's absence, and the production menu's row ceiling — is only assertable
@@ -215,6 +226,39 @@ describe('ViewerScreen states', () => {
     expect(screen.getByText(/No one is streaming at “AB2CD3”/)).toBeTruthy();
     expect(screen.queryByText(/handshake/i)).toBeNull();
     expect(screen.getByText('Retry')).toBeTruthy();
+  });
+
+  // UX review 2026-12-29: with the relay down, the card blamed the streamer
+  // and the code.
+  it('says the server can’t be reached when it is the server, not the streamer', async () => {
+    reach.value = Promise.resolve(false);
+    try {
+      sessionState.failStartWith = new Error('WebTransportError: Opening handshake failed.');
+      render(<ViewerScreen broadcastId="AB2CD3" />);
+      await waitFor(() => expect(screen.getByText('Can’t reach the server')).toBeTruthy());
+      expect(screen.queryByText('Streamer offline')).toBeNull();
+      expect(screen.getByText('Retry')).toBeTruthy();
+    } finally {
+      reach.value = Promise.resolve(true);
+    }
+  });
+
+  it('keeps connecting until it knows which, and asks once', async () => {
+    let answer: (up: boolean) => void = () => {};
+    reach.value = new Promise((r) => (answer = r));
+    reach.asked = 0;
+    try {
+      sessionState.failStartWith = new Error('WebTransportError: Opening handshake failed.');
+      render(<ViewerScreen broadcastId="AB2CD3" />);
+      await waitFor(() => expect(reach.asked).toBe(1));
+      expect(screen.getByText('Connecting to AB2CD3…')).toBeTruthy();
+      expect(screen.queryByText('Streamer offline')).toBeNull();
+      await act(async () => answer(true));
+      expect(screen.getByText('Streamer offline')).toBeTruthy();
+      expect(reach.asked).toBe(1);
+    } finally {
+      reach.value = Promise.resolve(true);
+    }
   });
 
   it('shows the lost-stream card when reconnects are exhausted', async () => {

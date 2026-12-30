@@ -27,13 +27,15 @@ import {
   useBroadcastSettingsStore,
 } from '../../../state/broadcastSettingsStore';
 import { selectCertHashList, useTransportStore } from '../../../state/transportStore';
-import type { BroadcastSessionLike } from '../../../transport/broadcaster';
+import { BroadcastStartError, type BroadcastSessionLike } from '../../../transport/broadcaster';
 import { createBroadcastSession } from '../../broadcaster/workerBroadcastSession';
+import { pickerRefusal } from '../../broadcaster/captureGuidance';
+import { PickerWaitModal } from '../../broadcaster/PickerWait';
 import { PublishSecretModal, TermsPromptModal } from '../../broadcaster/PublishPrompts';
 import { screenShareSupport, unsupportedCopy } from '../../broadcaster/phoneCapture';
 import { setBroadcasterLive } from '../../pop/switch';
 import { acceptCurrentTerms, hasAcceptedCurrentTerms } from '../../terms/acceptance';
-import { SHARE_SECRET_SUBMIT_LABEL, shareFailedNote } from '../roomCopy';
+import { SHARE_BLOCKED_NOTE, SHARE_NOTHING_NOTE, SHARE_SECRET_SUBMIT_LABEL, shareFailedNote } from '../roomCopy';
 
 // The broadcaster page's capture: the screen with its sound.
 const SHARE_CAPTURE_CONFIG: CaptureConfig = { ...DEFAULT_CAPTURE_CONFIG, audio: true };
@@ -59,13 +61,16 @@ export interface ScreenShareNote {
 
 export interface RoomScreenShare {
   phase: ScreenSharePhase;
-  // Set once the broadcast has its ID and resume token.
+  // Set once a screen is chosen and the broadcast has its ID and resume
+  // token: the relay names it while the picker is still open, and a room
+  // must not list a screen that may never come.
   shared: SharedScreen | null;
   // Call inside the click: the picker must open in the user gesture.
   start: () => void;
   // Detach first (the caller's), then end the broadcast.
   stop: () => void;
-  // The terms or secret prompt, when one stands before the start.
+  // The terms or secret prompt standing before the start, or the word that
+  // the browser is asking what to share.
   prompt: ReactNode;
 }
 
@@ -103,6 +108,8 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
   const [epoch, setEpoch] = useState(0);
   const [preview, setPreview] = useState<MediaStream | null>(null);
   const [gate, setGate] = useState<Gate>(null);
+  // The browser's share prompt is open.
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [secretDraft, setSecretDraft] = useState('');
   const pipelineRef = useRef<BroadcastSessionLike | null>(null);
   const grantRef = useRef<Promise<DisplayStreamGrant> | null>(null);
@@ -120,6 +127,7 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
     setId(null);
     setToken(null);
     setPreview(null);
+    setPickerOpen(false);
     setPhase('idle');
   }, []);
 
@@ -128,10 +136,14 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
     // Nothing may be awaited above this line (Safari's user-gesture rule,
     // BroadcasterScreen handleStart).
     const grant = acquireDisplayStream(SHARE_CAPTURE_CONFIG);
-    grant.catch(() => {});
     grantRef.current = grant;
     const run = ++runRef.current;
     const current = () => run === runRef.current && !unmountedRef.current;
+    const answered = () => {
+      if (current()) setPickerOpen(false);
+    };
+    grant.then(answered, answered);
+    setPickerOpen(true);
     setPhase('starting');
     const { serverUrl, publishSecret } = useTransportStore.getState();
     const certHashHex = selectCertHashList(useTransportStore.getState());
@@ -203,9 +215,12 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
     } catch (e) {
       releaseGrant(grant);
       if (!current()) return;
-      // A cancelled picker is the person saying no: nothing to report.
-      const name = (e as { cause?: { name?: unknown } } | null)?.cause?.name;
-      if (name !== 'NotAllowedError' && name !== 'AbortError') {
+      // A capture-phase failure has settled the grant.
+      const refusal = e instanceof BroadcastStartError && e.phase === 'capture' ? await pickerRefusal(grant) : null;
+      if (!current()) return;
+      if (refusal === 'cancelled') setNote(SHARE_NOTHING_NOTE);
+      else if (refusal === 'blocked') setNote(SHARE_BLOCKED_NOTE);
+      else {
         log.warn('Screen share did not start:', e);
         setNote(shareFailedNote(e instanceof Error ? e.message : String(e)));
       }
@@ -248,6 +263,15 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
     void pipeline.stop({ end: true });
   }, []);
 
+  // Give up on the browser's prompt, which the page cannot close: whatever is
+  // still chosen there is released, and this run's callbacks are dead.
+  const cancelPicker = useCallback(() => {
+    runRef.current++;
+    void pipelineRef.current?.stop({ end: true });
+    if (grantRef.current) releaseGrant(grantRef.current);
+    reset();
+  }, [reset]);
+
   // A live broadcast is never moved to a PoP (docs/76 item 43.3). Only a
   // share reports: the broadcaster page embeds this view and reports its own.
   const live = phase !== 'idle';
@@ -271,8 +295,8 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
   }, []);
 
   const shared = useMemo<SharedScreen | null>(
-    () => (id !== null && token !== null ? { broadcastId: id, resumeTokenHex: token, attachEpoch: epoch, preview } : null),
-    [id, token, epoch, preview],
+    () => (id !== null && token !== null && phase !== 'starting' ? { broadcastId: id, resumeTokenHex: token, attachEpoch: epoch, preview } : null),
+    [id, token, epoch, preview, phase],
   );
 
   const prompt: ReactNode =
@@ -297,7 +321,9 @@ export function useRoomScreenShare({ onNote }: RoomScreenShareOptions): RoomScre
               void launch();
             },
           })
-        : null;
+        : pickerOpen && phase === 'starting'
+          ? createElement(PickerWaitModal, { onCancel: cancelPicker })
+          : null;
 
   return { phase, shared, start, stop, prompt };
 }

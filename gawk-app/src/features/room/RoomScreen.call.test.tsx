@@ -153,7 +153,13 @@ const h = vi.hoisted(() => {
     constructor(cbs: ShareCbs) {
       this.cbs = cbs;
     }
-    async start() {}
+    async start() {
+      if (h.pickers.refuse !== null) {
+        // The worker hands a refusal back as text, without its name.
+        const { BroadcastStartError } = await import('../../transport/broadcaster');
+        throw new BroadcastStartError('capture', new Error(h.pickers.refuse));
+      }
+    }
     async stop(opts?: unknown) {
       this.stops.push(opts ?? {});
     }
@@ -162,7 +168,7 @@ const h = vi.hoisted(() => {
     setDelivery() {}
   }
   const broadcasts: FakeBroadcast[] = [];
-  const pickers = { opened: 0 };
+  const pickers = { opened: 0, refuse: null as string | null };
   return { broadcasts, FakeBroadcast, pickers, roomSessions, FakeRoomSession, viewerSessions, FakeViewerSession, faceSessions, FakeFace, voiceSessions, FakeVoiceSession, FakeCapture, cams, camera, FakePublisher };
 });
 
@@ -216,7 +222,7 @@ vi.mock('../../media/capture', async (importActual) => ({
   ...(await importActual<typeof import('../../media/capture')>()),
   acquireDisplayStream: () => {
     h.pickers.opened++;
-    return new Promise(() => {});
+    return h.pickers.refuse === null ? new Promise(() => {}) : Promise.reject(new DOMException(h.pickers.refuse, 'NotAllowedError'));
   },
 }));
 vi.mock('../../transport/camera-publisher', () => ({ CameraPublisher: h.FakePublisher }));
@@ -347,6 +353,7 @@ beforeEach(() => {
   cams.length = 0;
   broadcasts.length = 0;
   pickers.opened = 0;
+  pickers.refuse = null;
   launches.length = 0;
   h.camera.fail = null;
   h.camera.facing = null;
@@ -404,10 +411,10 @@ describe('§5.5 row 1: no stream', () => {
     expect(screen.queryByText('Nobody is streaming yet')).toBeNull();
   });
 
-  it('with nobody on the stage either, the room is the empty room it was', async () => {
+  it('with nobody on the stage either, a card points at the call bar', async () => {
     await join({ state: NO_STREAMS, voice: false, cameras: [[], []] });
     expect(screen.queryByTestId('stage-people')).toBeNull();
-    expect(screen.getByText('Nobody is streaming yet')).toBeTruthy();
+    expect(screen.getByText('Nobody is sharing yet')).toBeTruthy();
   });
 });
 
@@ -1572,6 +1579,58 @@ describe('Share screen keeps you in the call (D18, 2026-12-05)', () => {
       room.cbs.onEvent({ seq: 5, kind: ROOM_EVENT_ATTACHMENT_REMOVED, attachment: { broadcastId: 'SCRN01', label: 'Sami', live: true, viewerCount: 0 }, reason: ROOM_DETACH_REASON_PUBLISHER }),
     );
     expect(screen.queryByText(/left the room/)).toBeNull();
+  });
+
+  // UX review 2026-12-29: the wait read "Starting…" and a closed picker said
+  // nothing, or "Permission denied" where capture runs in the worker.
+  it('while the browser asks, a dialog says to choose there; Cancel gives the call back', async () => {
+    const room = await join();
+    fireEvent.click(within(callBar()).getByRole('button', { name: 'Share screen' }));
+    await flush();
+    const dialog = screen.getByRole('dialog', { name: 'Choose what to share' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await flush();
+    expect(screen.queryByRole('dialog', { name: 'Choose what to share' })).toBeNull();
+    expect(broadcasts[0].stops).toHaveLength(1);
+    expect(room.stopped).toBe(false);
+    // A late callback of the cancelled share touches nothing.
+    act(() => broadcasts[0].cbs.onBroadcastId!('SCRN01'));
+    expect(room.attached).toEqual([]);
+    fireEvent.click(within(callBar()).getByRole('button', { name: 'Share screen' }));
+    expect(pickers.opened).toBe(2);
+  });
+
+  // The relay names the broadcast while the picker is still open. Attached
+  // then, everyone had a tile that never connected, and closing the picker
+  // told you "Your desktop app stopped sharing."
+  it('nothing is attached to the room until a screen is chosen', async () => {
+    const room = await join();
+    fireEvent.click(within(callBar()).getByRole('button', { name: 'Share screen' }));
+    await flush();
+    const b = broadcasts[0];
+    act(() => {
+      b.cbs.onBroadcastId!('SCRN01');
+      b.cbs.onResumeToken!('beef');
+    });
+    await flush();
+    expect(room.attached).toEqual([]);
+    act(() => b.cbs.onSourceStream(SCREEN));
+    await flush();
+    expect(room.attached).toEqual([['SCRN01', 'beef', 'Sami']]);
+  });
+
+  it.each([
+    ['Permission denied', /Nothing was shared/],
+    ['Permission denied by system', /system blocked screen sharing/],
+  ])('a refused picker (%s) says why nothing is shared', async (message, said) => {
+    pickers.refuse = message;
+    await join();
+    fireEvent.click(within(callBar()).getByRole('button', { name: 'Share screen' }));
+    await flush();
+    expect(await screen.findByText(said)).toBeTruthy();
+    expect(screen.queryByText(message)).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Choose what to share' })).toBeNull();
+    expect(within(callBar()).getByRole('button', { name: 'Share screen' })).toBeTruthy();
   });
 
   it('a first share asks for the terms before the picker', async () => {

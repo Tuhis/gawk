@@ -52,7 +52,7 @@ export function useDesktopHandoff({
   // (docs/69 D3). Rebuilt on every render, so it follows the room chip, the
   // name and the server picker (the screen subscribes to the server URL).
   const handoffHref = buildDesktopBroadcastLink({
-    room: pendingRoom?.kind === 'join' ? pendingRoom.code : null,
+    room: pendingRoom?.code ?? null,
     nick: sanitizeNickname(roomLabel) || null,
     relay: nonDefaultRelayOrigin(),
   });

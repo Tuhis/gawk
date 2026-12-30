@@ -1,5 +1,10 @@
 # R6 — Production UI: Design + Implementation Plan
 
+> **Revision 2026-12-29** ([the first-time UX review](reviews/first-time-ux-review.md)):
+> the landing page says what gawk is and its start actions are buttons; the
+> code box takes a pasted link; a stream that just went live shows an invite
+> card; `--faint` was raised to 4.5:1. The mockups below predate it.
+
 Design doc for [ROADMAP R6](../ROADMAP.md#r6--production-ui). The UI stops
 looking like a diagnostics rig and becomes something a friend can be handed a
 link to. Three production surfaces — a **landing** page (join by code / start a

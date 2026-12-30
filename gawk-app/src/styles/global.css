@@ -21,7 +21,9 @@
   /* ── Text ── */
   --text: #e8eaed;
   --muted: #9aa1ad;
-  --faint: #626873;
+  /* The quietest text that still reads: 4.5:1 or better on every surface
+     above (faintContrast.test.ts). */
+  --faint: #868d99;
 
   /* ── The single cool accent — focus rings, the live/active state only ── */
   --accent: #6b8afe;

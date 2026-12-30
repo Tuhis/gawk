@@ -1437,6 +1437,8 @@ async function startBrowserBroadcast({ relayUrl, certHash, attempt, delivery = n
     const page = await context.newPage();
     wirePageLogs(page, `console-broadcaster-${attempt}`);
     await page.goto(`${APP_URL}/#/broadcast`);
+    // The broadcast on its own, without the room a stream opens by default.
+    await page.getByRole('button', { name: 'Don’t create the room' }).click();
     await page.getByRole('button', { name: 'Start a stream' }).click();
 
     // LIVE = the topbar shows the minted broadcast code. Covers connect +
@@ -2242,9 +2244,9 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
   const { browser, page, id } = await startBrowserBroadcast({ relayUrl, certHash, attempt: 'gated' });
   try {
     // Join the gated room by code with NO secret — the reported flow.
-    await page.getByRole('button', { name: 'Room' }).click();
+    await page.getByRole('button', { name: 'Settings' }).click();
     await page.getByRole('textbox', { name: 'Room code or link' }).fill(GATED_ROOM_CODE);
-    await page.getByRole('button', { name: 'Join', exact: true }).click();
+    await page.getByRole('button', { name: 'Join now', exact: true }).click();
     // D10: the nickname is asked BEFORE the first dial, so nothing reaches
     // the relay until it is answered. A guest is one click and keeps the
     // pass free of a remembered-nickname side effect.

@@ -1,15 +1,17 @@
 import styles from './broadcaster.module.css';
 import { IconButton } from '../../ui/IconButton';
 import { AudienceChip, CodeChip, LiveBadge, RoomCountChip } from '../../ui/Chips';
-import { CloseIcon, PeopleIcon } from '../../ui/Icons';
+import { CloseIcon, PeopleIcon, PlusIcon } from '../../ui/Icons';
 import type { BroadcastStats } from '../../transport/broadcaster';
 import type { EncoderConfigured } from '../../media/encoder';
 import type { ResolutionSelection } from '../../media/ladder';
 import { fmt } from '../../lib/format';
+import type { ReactNode } from 'react';
+import { useCompact } from '../../lib/useMediaMatch';
 import { PartyWallLine } from '../pop/PartyWallLine';
 import type { RoomHeaderContext } from '../room/RoomScreen';
 import { sentQuality, UPLINK_NOTICE_PILL, uplinkNoticeSentence } from './uplinkNotice';
-import type { PendingRoom } from './useBroadcastRoom';
+import type { PendingRoom, RoomChoice } from './useBroadcastRoom';
 import type { Status } from './usePublishSession';
 
 function selectionLabel(selection: ResolutionSelection): string {
@@ -34,35 +36,61 @@ function renderAutoBadge(stats: BroadcastStats | null) {
   return null;
 }
 
-// Shown on the pre-start card and the live topbar while a room waits.
-export function PendingRoomChip({ pendingRoom, onCancel }: { pendingRoom: PendingRoom; onCancel: () => void }) {
+// What the stream does about a room once it is live, on the pre-start card
+// and, while a join waits, the live topbar. Its text opens the choice in
+// Settings and its X means no room, which leaves a quiet way back.
+export function RoomChip({
+  choice,
+  pendingRoom,
+  locked = false,
+  onChoose,
+  onOpen,
+}: {
+  choice: RoomChoice;
+  pendingRoom: PendingRoom | null;
+  // The start under way can only go to this room: no X.
+  locked?: boolean;
+  onChoose: (choice: RoomChoice) => void;
+  onOpen: () => void;
+}) {
+  if (choice === 'none') {
+    return (
+      <button type="button" className={styles.addRoom} onClick={() => onChoose('new')}>
+        <PlusIcon /> Add a room
+      </button>
+    );
+  }
+  const joins = choice === 'join';
   return (
-    <span className={styles.pendingRoom} role="status" data-testid="pending-room">
-      <PeopleIcon />
-      {pendingRoom.kind === 'create' ? (
-        <span>Creates a room when live</span>
-      ) : (
-        <span>
-          Joins room <code>{pendingRoom.code}</code> when live
-        </span>
+    <span className={styles.pendingRoom} role="status" data-testid={joins ? 'pending-room' : 'new-room'}>
+      <button type="button" className={styles.roomChipOpen} onClick={onOpen}>
+        <PeopleIcon />
+        {pendingRoom ? (
+          <span>
+            Joins room <code>{pendingRoom.code}</code> when live
+          </span>
+        ) : (
+          <span>{joins ? 'Joins a room: add its code' : 'Creates a new room'}</span>
+        )}
+      </button>
+      {!locked && (
+        <IconButton
+          label={joins ? 'Don’t join the room' : 'Don’t create the room'}
+          className={styles.hintDismiss}
+          onClick={() => onChoose('none')}
+        >
+          <CloseIcon />
+        </IconButton>
       )}
-      <IconButton
-        label={pendingRoom.kind === 'create' ? 'Don’t create the room' : 'Don’t join the room'}
-        className={styles.hintDismiss}
-        onClick={onCancel}
-      >
-        <CloseIcon />
-      </IconButton>
     </span>
   );
 }
 
 // Top says what it is, bottom is what you do — the viewer's and the
 // room's split. The live topbar — LIVE · code · watching · badges |
-// sending · room — is the same element on the plain live stage and over
-// the room's stage: in a room it gains the room pill and its Room button
-// toggles the people panel instead of the join sheet, and it follows the
-// room's chrome fade and panel offset. The actions (stats, settings, Stop)
+// sending — is the same element on the plain live stage and over the
+// room's stage: in a room it gains the room pill and the button for the
+// people panel, and it follows the room's chrome fade and panel offset. The actions (stats, settings, Stop)
 // are a bottom-right bar on the plain stage and join the room's footer in
 // a room, in the order every stage view shares.
 export function BroadcasterTopbar({
@@ -81,10 +109,8 @@ export function BroadcasterTopbar({
   label,
   resolutionSelection,
   uplinkNoteId,
-  pendingRoom,
-  onCancelPendingRoom,
+  roomChip,
   encoderInfo,
-  toggleRoomPanel,
 }: {
   // The room's header context when over the room's stage, else null.
   room: RoomHeaderContext | null;
@@ -104,11 +130,12 @@ export function BroadcasterTopbar({
   resolutionSelection: ResolutionSelection;
   // The upload notice's sentence, which describes its pill (docs/75 §6).
   uplinkNoteId: string;
-  pendingRoom: PendingRoom | null;
-  onCancelPendingRoom: () => void;
+  // The room it is about to join, while that waits for the resume token.
+  roomChip: ReactNode;
   encoderInfo: EncoderConfigured | null;
-  toggleRoomPanel: () => void;
 }) {
+  // A phone's bar holds one code: in a room, the room's.
+  const roomOnly = useCompact() && room !== null;
   return (
     <div
       className={[styles.topbar, (room ? room.showChrome : liveBarsVisible) ? '' : styles.chromeHidden].join(' ')}
@@ -119,9 +146,11 @@ export function BroadcasterTopbar({
         {/* What the broadcast is, not what the page shows: a stop in flight
             (the preview still up) is no longer live. */}
         {live && <LiveBadge />}
-        {broadcastId && (
+        {broadcastId && !roomOnly && (
           <CodeChip
             code={broadcastId}
+            // Beside the room's code, each chip says whose it is.
+            kind={room ? 'Stream' : undefined}
             copyLabel={shareable ? 'Share link' : 'Copy link'}
             share={shareable}
             copied={copied}
@@ -133,7 +162,7 @@ export function BroadcasterTopbar({
             Reconnecting{resumeAttempt != null ? ` (attempt ${resumeAttempt})` : ''}…
           </span>
         )}
-        {stats?.viewerCount != null && <AudienceChip count={stats.viewerCount} />}
+        {stats?.viewerCount != null && !roomOnly && <AudienceChip count={stats.viewerCount} />}
         {/* R74 (docs/76 §7.3): on a PoP, where this is live and the party
             wall's Hide / Show. Nothing anywhere else. */}
         <PartyWallLine
@@ -146,11 +175,11 @@ export function BroadcasterTopbar({
             grouped so its count is not read as this stream's. */}
         {room && (
           <span className={styles.roomGroup} data-testid="room-pill">
-            <CodeChip room code={room.code} copyLabel="Copy link" copied={room.linkCopied} onCopy={room.copyLink} />
-            <RoomCountChip streaming={room.streaming} watching={room.watching} />
+            <CodeChip kind="Room" code={room.code} copyLabel="Copy link" copied={room.linkCopied} onCopy={room.copyLink} />
+            <RoomCountChip streaming={room.streaming} watching={room.watching} inCall={room.inCall} />
           </span>
         )}
-        {room?.creatorBadge}
+        {!roomOnly && room?.creatorBadge}
         {renderAutoBadge(stats)}
         {stats?.encoderPressure && (
           <span className={`${styles.badge} ${styles.warnBadge}`}>
@@ -174,7 +203,7 @@ export function BroadcasterTopbar({
             </span>
           </span>
         )}
-        {!room && pendingRoom && <PendingRoomChip pendingRoom={pendingRoom} onCancel={onCancelPendingRoom} />}
+        {!room && roomChip}
       </div>
       <div className={styles.right}>
         {encoderInfo && (
@@ -183,17 +212,13 @@ export function BroadcasterTopbar({
           </span>
         )}
         {room?.voiceButton}
-        {room ? (
+        {room && (
           <IconButton
             label={room.panelOpen ? 'Hide people and chat' : 'People and chat'}
             aria-pressed={room.panelOpen}
             className={room.panelOpen ? styles.pressed : undefined}
             onClick={room.togglePanel}
           >
-            <PeopleIcon />
-          </IconButton>
-        ) : (
-          <IconButton label="Room" onClick={toggleRoomPanel}>
             <PeopleIcon />
           </IconButton>
         )}

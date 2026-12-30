@@ -326,6 +326,71 @@
   color: var(--warning);
 }
 
+/* While the browser's share prompt is open (PickerWait). */
+.pickerWait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.pickerWaitIcon {
+  font-size: 2.25rem;
+  line-height: 0;
+  color: var(--accent);
+  animation: pickerPulse 1.8s ease-in-out infinite;
+}
+
+.pickerWaitIcon svg {
+  width: 1em;
+  height: 1em;
+}
+
+@keyframes pickerPulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.pickerWait + .modalActions {
+  margin-top: 0.75rem;
+}
+
+.pickerWaitText {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  text-wrap: balance;
+}
+
+/* The settings sheet's folded Advanced section. */
+.advanced > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2rem;
+}
+
+.advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced > summary::before {
+  content: '›';
+  color: var(--muted);
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.advanced[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.advanced[open] > summary {
+  margin-bottom: 0.4rem;
+}
+
 .spinner {
   width: 34px;
   height: 34px;
@@ -464,33 +529,6 @@
   accent-color: var(--accent);
 }
 
-/* The Room sheet's Create options (F20): a tight list, left-aligned like the
-   rest of the sheet; each row is still a 32 px target. */
-.sheetChecks {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  padding-left: 0.15rem;
-}
-
-.sheetCheck {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  min-height: 32px;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.sheetCheck input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  flex: none;
-  accent-color: var(--accent);
-}
-
 /* The handoff modals carry two actions with long labels: a little wider than
    the other modals, labels kept whole, and the pair wrapping as buttons
    (never mid-label) on a phone. The download and "Open again" are anchors
@@ -574,6 +612,22 @@
   margin-top: -0.05rem;
 }
 
+/* The invite card on the live stage, between the two bars. It covers only the
+   streamer's own preview. */
+.invite {
+  position: absolute;
+  inset: 3.6rem 0 4rem;
+  z-index: 18;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.invite > * {
+  pointer-events: auto;
+}
+
 /* The collapsed pre-start "Sharing tips" disclosure. A single quiet line an
    experienced broadcaster's eye skips; opening it reveals the tips. */
 .tips {
@@ -650,52 +704,123 @@
   color: var(--muted);
 }
 
-/* The Room panel's pieces — one code-or-link field with its Join beside it,
-   an "or" rule before Create, and the name as a quiet line at the foot. */
-.joinRow {
+/* Settings' room choice: a card per option, the chosen one holding what it
+   needs. Live outside a room, the same cards hold an action each. */
+.option {
   display: flex;
-  gap: 0.5rem;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
 
-.joinRow .modalInput {
-  flex: 1;
+.option[data-on='false']:hover {
+  border-color: var(--border);
+}
+
+.option[data-on='true'] {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+/* The whole card is the target, not only its text. */
+.optionHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  margin: -0.75rem -0.85rem;
+  padding: 0.75rem 0.85rem;
+  cursor: pointer;
+}
+
+.optionHead input {
+  width: 16px;
+  height: 16px;
+  margin: 0.1rem 0 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.optionTitle {
+  display: block;
+  margin-bottom: 0.15rem;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.optionLine {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.optionLine[data-found='true'] {
+  color: var(--text);
+}
+
+.optionField {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.option .modalInput,
+.optionField .modalInput {
   text-align: left;
+}
+
+.optionSwitch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  min-height: 32px;
+  font-size: var(--fs-md);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.optionSwitch input {
+  appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  flex: none;
+  border-radius: 999px;
+  background: var(--border);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.optionSwitch input::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.optionSwitch input:checked {
+  background: var(--accent);
+}
+
+.optionSwitch input:checked::before {
+  transform: translateX(16px);
 }
 
 .roomCodeRead {
   font-family: ui-monospace, monospace;
   font-weight: 700;
   color: var(--text);
-}
-
-.orDivider {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--faint);
-}
-
-.orDivider::before,
-.orDivider::after {
-  content: '';
-  flex: 1;
-  border-top: 1px solid var(--border-soft);
-}
-
-.nameBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding-top: 1.1rem;
-  border-top: 1px solid var(--border-soft);
-}
-
-.nameStrong {
-  color: var(--text);
-  font-weight: 600;
 }
 
 .linkBtn {
@@ -721,7 +846,7 @@
   align-items: center;
   gap: 0.5rem;
   max-width: 100%;
-  padding: 0.3rem 0.35rem 0.3rem 0.7rem;
+  padding: 0 0.15rem 0 0.7rem;
   font-size: var(--fs-sm);
   color: var(--text);
   background: var(--glass);
@@ -730,6 +855,46 @@
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   border-radius: 999px;
   white-space: nowrap;
+}
+
+.roomChipOpen {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.roomChipOpen:hover > span {
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 0.2em;
+}
+
+/* What the dismissed chip leaves: the same height, so nothing jumps. */
+.addRoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 40px;
+  padding: 0 0.8rem;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  background: none;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.addRoom:hover {
+  color: var(--text);
 }
 
 .pendingRoom code {

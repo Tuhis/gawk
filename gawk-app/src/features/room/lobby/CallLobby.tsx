@@ -80,7 +80,7 @@ export function CallLobby({ code, peek, voice, linkNickname = null, onJoin, asks
   const copyLink = () => {
     void navigator.clipboard?.writeText(buildRoomLink(code)).then(() => setCopied(true));
   };
-  const chip = <CodeChip code={code} room copyLabel="Copy link" copied={copied} onCopy={copyLink} />;
+  const chip = <CodeChip code={code} kind="Room" copyLabel="Copy link" copied={copied} onCopy={copyLink} />;
 
   return (
     <div className={styles.root} data-testid="call-lobby">

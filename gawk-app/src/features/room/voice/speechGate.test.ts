@@ -50,6 +50,12 @@ function pool(ms: GateMetrics[]): GateMetrics {
   }));
 }
 
+// The worklet's watchdog (D14) reads Date.now() and turns RNNoise off when it
+// runs slower than its budget. On a busy machine it did so mid-test, and the
+// gate was judged without RNNoise. It has its own tests; here the clock stands.
+beforeEach(() => void vi.spyOn(Date, 'now').mockReturnValue(0));
+afterEach(() => void vi.restoreAllMocks());
+
 describe('the default gate over RNNoise, by NS0’s rules (docs/81 §1)', () => {
   // The worklet's watchdog (D14) turns RNNoise off when Date.now() says the
   // machine is too slow for it, which a busy CI runner can be. That is

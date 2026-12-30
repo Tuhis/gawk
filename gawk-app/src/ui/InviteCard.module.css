@@ -1,0 +1,86 @@
+.card {
+  position: relative;
+  width: min(90vw, 380px);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 2rem 1.75rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.75rem;
+}
+
+.close {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.6rem;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--fs-lg);
+}
+
+/* Room for the close button on both sides, so the title stays centred and
+   never runs under it on a phone. */
+.close + .title {
+  padding: 0 1.25rem;
+  text-wrap: balance;
+}
+
+.code {
+  font-family: ui-monospace, monospace;
+  font-size: var(--fs-hero);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.12em;
+  /* The trailing space of the last letter would pull it off centre. */
+  margin-right: -0.12em;
+  user-select: all;
+}
+
+/* The link, selectable whole. */
+.link {
+  margin: 0;
+  max-width: 100%;
+  padding: 0.45rem 0.7rem;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.actions {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 0.25rem;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* R91 CL12: the QR code with its two lines, under a rule. The picture is
+   white in every theme (ui/QrCode). */
+.scan {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  text-align: left;
+}
+
+.scanTitle {
+  font-size: var(--fs-sm);
+}
+
+.scanText {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}

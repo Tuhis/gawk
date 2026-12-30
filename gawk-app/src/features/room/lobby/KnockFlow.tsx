@@ -251,7 +251,7 @@ export function KnockFlow({ code, nickname, count, onAdmitted, onCancel, onUnava
   }
 
   // Waiting (canvas board 4): the lobby's layout, the form become the wait.
-  const chip = <CodeChip code={code} room copyLabel="Copy link" copied={false} onCopy={() => void navigator.clipboard?.writeText(buildRoomLink(code))} />;
+  const chip = <CodeChip code={code} kind="Room" copyLabel="Copy link" copied={false} onCopy={() => void navigator.clipboard?.writeText(buildRoomLink(code))} />;
   return (
     <div className={styles.root} data-testid="knock-waiting">
       <div className={styles.bg} aria-hidden="true" />

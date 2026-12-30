@@ -278,6 +278,8 @@ async function hasCameraUi(p) {
 // broadcast code.
 async function goLive(p) {
   await p.page.goto(`${APP_URL}/#/broadcast`);
+  // The passes pick their rooms themselves.
+  await p.page.getByRole('button', { name: 'Don’t create the room' }).click();
   await p.page.getByRole('button', { name: 'Start a stream' }).click();
   const code = p.page.locator('code').first();
   await pollFor(
@@ -289,13 +291,15 @@ async function goLive(p) {
   return (await code.textContent()).trim();
 }
 
-// Creates a room from the live broadcaster's Room panel and returns its
+// Creates a room from the live broadcaster's Settings and returns its
 // code. The sheet offers voice and no cameras (docs/95 D18): a room with
 // cameras is a call, started at #/call.
 async function createRoom(p, { own }) {
-  await p.page.getByRole('button', { name: 'Room', exact: true }).click();
-  if ((await p.page.getByRole('checkbox', { name: /camera/i }).count()) > 0) fail('the Room sheet offers a cameras checkbox');
-  await p.page.getByRole('button', { name: 'Create a new room' }).click();
+  // An idle stage's controls have faded and take no clicks.
+  await wake(p);
+  await p.page.getByRole('button', { name: 'Settings', exact: true }).click();
+  if ((await p.page.getByRole('checkbox', { name: /camera/i }).count()) > 0) fail('Settings offers a cameras checkbox');
+  await p.page.getByRole('button', { name: 'Create a room now' }).click();
   return roomCodeBeside(p, own);
 }
 
@@ -327,12 +331,14 @@ async function startCall(p) {
   );
 }
 
-// A live broadcaster joins a room by its code from the Room sheet, which
+// A live broadcaster joins a room by its code from Settings, which
 // attaches the broadcast to it.
 async function joinFromBroadcaster(p, code, own) {
-  await p.page.getByRole('button', { name: 'Room', exact: true }).click();
+  // An idle stage's controls have faded and take no clicks.
+  await wake(p);
+  await p.page.getByRole('button', { name: 'Settings', exact: true }).click();
   await p.page.getByLabel('Room code or link').fill(code);
-  await p.page.getByRole('button', { name: 'Join', exact: true }).click();
+  await p.page.getByRole('button', { name: 'Join now', exact: true }).click();
   const got = await roomCodeBeside(p, own);
   if (got !== code) fail(`${p.nick} joined ${got}, not ${code}`);
 }

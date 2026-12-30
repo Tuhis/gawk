@@ -4,19 +4,46 @@ import { bytesToHex } from '../../transport/connection';
 import { useRoomStore } from '../../state/roomStore';
 import { parseGrant, readGrant, type RoomGrant } from '../room/grantHandoff';
 import { takeRoomReturn } from '../room/roomReturn';
-import { loadNickname } from '../room/roomPrefs';
+import { loadNickname, saveNickname } from '../room/roomPrefs';
 import { parseRoomLink } from '../../lib/roomCode';
 
-// A room chosen before the broadcast is live, joined — or, for `create`,
-// minted — the moment it is. `nickname` undefined ⇒ the room view asks /
+// The toast when the server opened no room for the stream (none offered, or
+// all taken). The stream itself is fine.
+export const ROOM_NOT_OPENED = 'No room opened, but you’re live.';
+
+const ROOM_NOT_OPENED_MS = 8000;
+
+// What going live does about a room: create one, join one, or neither.
+export type RoomChoice = 'new' | 'join' | 'none';
+
+// Start with "Join a friend’s room" chosen and no usable code.
+export const ROOM_CODE_NEEDED = 'Add the room’s code or link, or choose another option.';
+export const ROOM_CODE_UNREADABLE = 'That isn’t a room code or link.';
+
+// What the one field reads: a link's own grant wins; else a grant a native
+// launch stashed for this code (grantHandoff.ts) still applies. A static
+// room's attach secret is not asked for here: a gated room admits us as a
+// watcher and the room view asks for it (ATTACH_GATED_CARD).
+function readDraft(text: string): PendingRoom | null {
+  const parsed = parseRoomLink(text);
+  if (!parsed) return null;
+  return { code: parsed.code, grant: parsed.grant ? parseGrant(parsed.grant) : readGrant(parsed.code), nickname: undefined };
+}
+
+// A room to join chosen before the broadcast is live, joined the moment it
+// is. `ours` is the stream's own room from before a Stop, which the relay may
+// have closed since: then a new one is opened. `nickname` undefined ⇒ the room view asks /
 // remembers as usual; a string or null is an answer the hop from a room
 // already has (roomReturn.ts).
-export type PendingRoom =
-  | { kind: 'join'; code: string; grant: RoomGrant | null; nickname: string | null | undefined }
-  | { kind: 'create' };
+export interface PendingRoom {
+  code: string;
+  grant: RoomGrant | null;
+  nickname: string | null | undefined;
+  ours?: boolean;
+}
 
 // The broadcast page's room: the one it is in, the one it waits to join,
-// and the Room sheet's fields.
+// and the Room fields of the Settings sheet.
 export function useBroadcastRoomState(linkNickname: string | null) {
   // `roomTarget` set ⇒ the page renders the room view in place of the
   // preview, with the publish session untouched — no hash change, the
@@ -29,27 +56,30 @@ export function useBroadcastRoomState(linkNickname: string | null) {
   // the broadcast is live. Sources: a room's "start streaming here"
   // (roomReturn.ts — carrying the nickname already answered there), a
   // `#/broadcast?room=` link (the same stash, no nickname yet), and the
-  // Room panel's join or create used from the pre-start card.
+  // code typed in Settings before the start. Otherwise the stream opens a
+  // room of its own, unless "No room" is chosen.
   const [roomReturn] = useState(takeRoomReturn);
-  const [pendingRoom, setPendingRoom] = useState<PendingRoom | null>(() =>
+  const [joinTarget, setJoinTarget] = useState<PendingRoom | null>(() =>
     roomReturn
-      ? { kind: 'join', code: roomReturn.code, grant: readGrant(roomReturn.code), nickname: roomReturn.nickname }
+      ? { code: roomReturn.code, grant: readGrant(roomReturn.code), nickname: roomReturn.nickname }
       : null,
   );
+  // Settings' choice and the start card's chip are one thing: the chip says
+  // it, its X makes it 'none' (owner, 2026-12-29). It holds for this visit;
+  // the next one starts at 'new' again.
+  const [roomChoice, setRoomChoice] = useState<RoomChoice>(roomReturn ? 'join' : 'new');
+  const pendingRoom = roomChoice === 'join' ? joinTarget : null;
+  // The room the page is in is the stream's own, opened without being asked
+  // for by name: a refusal falls back to the plain stream, not to a card.
+  const [inOwnRoom, setInOwnRoom] = useState(false);
+  const inOwnRoomRef = useRef(false);
   // The nickname to bring into the room view without asking: the hop's
   // answer, else the room view asks / remembers as usual (undefined).
   const [roomNickname, setRoomNickname] = useState<string | null | undefined>(() =>
     roomReturn ? roomReturn.nickname : undefined,
   );
   // One field for a code or a link (parseRoomLink reads both).
-  const [roomDraft, setRoomDraft] = useState('');
-  const [roomPanelOpen, setRoomPanelOpen] = useState(false);
-  // The name is one line ("Joining as …") until Change opens its field; it
-  // opens by itself when there is no name yet. Escape restores the name the
-  // edit started from.
-  const [nameEditing, setNameEditing] = useState(false);
-  const focusNameRef = useRef(false);
-  const nameBeforeEditRef = useRef('');
+  const [roomDraft, setRoomDraft] = useState(roomReturn?.code ?? '');
   const [roomTarget, setRoomTarget] = useState<RoomTarget | null>(null);
   const [roomGrant, setRoomGrant] = useState<RoomGrant | null>(null);
   // The room view as the publish callbacks see it: they are made once per
@@ -60,41 +90,114 @@ export function useBroadcastRoomState(linkNickname: string | null) {
   useLayoutEffect(() => {
     roomTargetRef.current = roomTarget;
     roomGrantRef.current = roomGrant;
-  }, [roomTarget, roomGrant]);
+    inOwnRoomRef.current = inOwnRoom;
+  }, [roomTarget, roomGrant, inOwnRoom]);
   // The page's room exists only for a live broadcast, so any end of the
   // broadcast takes the page out of the room view (the room session, and
-  // any voice call in it, close with the view). A normal end keeps the room
-  // as the pending room, so Start rejoins it — the desktop's stop-then-resume
-  // shape (docs/64 D9) — as its creator when the room handed us the token.
-  // A failure only leaves: its card says what happened.
-  const leaveRoomWithBroadcast = useCallback((keepPending: boolean) => {
+  // any voice call in it, close with the view). The room is kept as the
+  // pending room, so Start rejoins it — the desktop's stop-then-resume shape
+  // (docs/64 D9) — as its creator when the room handed us the token. A
+  // failure keeps it too: the relay still has the broadcast in that room, and
+  // refuses to mint another for it. `stopped`: the relay was told that the
+  // broadcast is over, which takes it out of the room there.
+  const heldRoomRef = useRef<string | null>(null);
+  const leaveRoomWithBroadcast = useCallback((stopped: boolean) => {
     const target = roomTargetRef.current;
+    if (stopped) heldRoomRef.current = null;
     if (!target) return;
     roomTargetRef.current = null;
     setRoomTarget(null);
-    if (!keepPending) return;
     const snap = useRoomStore.getState().snapshot;
     const code = target.kind === 'join' ? target.code : (snap?.code ?? '');
-    if (code === '') return; // a mint that never got its code: nothing to rejoin
+    if (code === '') {
+      // A mint that never got its code: nothing to rejoin, but the relay may
+      // have made the room, with the broadcast in it.
+      if (!stopped && useRoomStore.getState().status !== 'error') heldRoomRef.current = '';
+      return;
+    }
     const sameRoom = snap !== null && snap.code.toLowerCase() === code.toLowerCase();
     const grant: RoomGrant | null =
       sameRoom && snap.creatorToken.length > 0
         ? { kind: 'creator', tokenHex: bytesToHex(snap.creatorToken) }
         : roomGrantRef.current;
-    setPendingRoom({ kind: 'join', code, grant, nickname: undefined });
+    setJoinTarget({ code, grant, nickname: undefined, ours: inOwnRoomRef.current || target.kind === 'mint' });
+    setRoomDraft(code);
+    setRoomChoice('join');
+  }, []);
+  // The start under way keeps an ID the relay holds in a room, so it can only
+  // go there: the room choice waits until it is live.
+  const [boundToRoom, setBoundToRoom] = useState(false);
+  // The room the relay has the broadcast in, as its own roster last said:
+  // being in the room's view is not it (a Detach, a removal, a leave the
+  // relay never heard). A room speaks only for itself, and what is held
+  // belongs to one broadcast ID.
+  const followHeldRoom = useCallback((broadcastId: string) => {
+    const unsubscribe = useRoomStore.subscribe((s) => {
+      if (!roomTargetRef.current || !s.snapshot) return;
+      const listed = s.status !== 'ended' && s.snapshot.attachments.some((a) => a.broadcastId === broadcastId);
+      if (listed) heldRoomRef.current = s.snapshot.code;
+      else if (
+        (s.status === 'joined' || s.status === 'ended') &&
+        heldRoomRef.current?.toLowerCase() === s.snapshot.code.toLowerCase()
+      ) {
+        heldRoomRef.current = null;
+      }
+    });
+    return () => {
+      unsubscribe();
+      heldRoomRef.current = null;
+      setBoundToRoom(false);
+    };
+  }, []);
+  // Whether the next start may take its old ID back. The relay may still hold
+  // that ID in the last room (heldRoomRef; '' is a mint whose code never
+  // came), so only a start going to the same room may.
+  const idFitsRoom = () => {
+    const held = heldRoomRef.current;
+    if (held === null) return true;
+    return held === '' ? roomChoice === 'new' : pendingRoom?.code.toLowerCase() === held.toLowerCase();
+  };
+  const idFitsRoomRef = useRef(idFitsRoom);
+  useLayoutEffect(() => {
+    idFitsRoomRef.current = idFitsRoom;
+  });
+  const mayReclaim = useCallback(() => {
+    const fits = idFitsRoomRef.current();
+    setBoundToRoom(fits && heldRoomRef.current !== null);
+    return fits;
   }, []);
   // A link's name prefills the field only when no name is remembered (a
   // remembered one wins); while it is still the name in the field, the room
   // view asks before using it.
   const [linkNick] = useState(() => (loadNickname() === null ? linkNickname : null));
   const [roomLabel, setRoomLabel] = useState(() => roomReturn?.nickname ?? linkNick ?? loadNickname() ?? '');
+  // Remembered as it is typed: there is no Save to press. A name typed here
+  // beats the one the hop from a room brought.
+  const typeName = useCallback((text: string) => {
+    setRoomLabel(text);
+    saveNickname(text);
+    setRoomNickname(undefined);
+    setJoinTarget((t) => t && { ...t, nickname: undefined });
+  }, []);
   // R79 (docs/80 D14, §11.1 C3): the new room asks for voice. Offered without
   // knowing whether the relay has a bridge — the mint is the first moment it
   // could say — and a relay without one ignores the request.
-  const [roomVoice, setRoomVoice] = useState(false);
+  const [roomVoice, setRoomVoice] = useState(true);
   // No cameras here (docs/95 D18): a room with cameras is a call, and a call
   // starts from "Start a call".
   const [roomNote, setRoomNote] = useState<string | null>(null);
+  const chooseRoom = useCallback(
+    (choice: RoomChoice) => {
+      setRoomNote(null);
+      setRoomChoice(choice);
+      if (choice !== 'join') return;
+      // What the field shows is what Join holds: a live stream's field is
+      // typed in without choosing.
+      const typed = readDraft(roomDraft);
+      setJoinTarget((t) => (t && t.code === typed?.code ? t : typed));
+    },
+    [roomDraft],
+  );
   // Set by the own tile's Detach: the broadcast stays live and the
   // broadcaster stays in the room as a participant; no re-attach follows.
   const [ownDetached, setOwnDetached] = useState(false);
@@ -102,25 +205,26 @@ export function useBroadcastRoomState(linkNickname: string | null) {
   return {
     roomReturn,
     pendingRoom,
-    setPendingRoom,
+    setJoinTarget,
+    roomChoice,
+    setRoomChoice: chooseRoom,
+    inOwnRoom,
+    setInOwnRoom,
     roomNickname,
     setRoomNickname,
     roomDraft,
     setRoomDraft,
-    roomPanelOpen,
-    setRoomPanelOpen,
-    nameEditing,
-    setNameEditing,
-    focusNameRef,
-    nameBeforeEditRef,
     roomTarget,
     setRoomTarget,
     roomGrant,
     setRoomGrant,
     leaveRoomWithBroadcast,
+    mayReclaim,
+    followHeldRoom,
+    boundToRoom,
     linkNick,
     roomLabel,
-    setRoomLabel,
+    typeName,
     roomVoice,
     setRoomVoice,
     roomNote,
@@ -136,25 +240,34 @@ export type BroadcastRoomState = ReturnType<typeof useBroadcastRoomState>;
 // or create one.
 export function useBroadcastRoomActions({
   room,
+  live,
   canMint,
   broadcastId,
   resumeTokenRef,
+  closeSheet,
 }: {
   room: BroadcastRoomState;
+  live: boolean;
   // The broadcast is live with its ID and resume token: a room can be
   // joined or minted now.
   canMint: boolean;
   broadcastId: string | null;
   resumeTokenRef: RefObject<string | null>;
+  // Closes the Settings sheet: a join or create made in it is done with it.
+  // The stream's own room opening by itself leaves the sheet alone.
+  closeSheet: () => void;
 }) {
   const {
     pendingRoom,
-    setPendingRoom,
+    setJoinTarget,
+    roomChoice,
+    setRoomChoice,
+    inOwnRoom,
+    setInOwnRoom,
+    roomTarget,
     setRoomNickname,
     roomDraft,
-    roomPanelOpen,
-    setRoomPanelOpen,
-    setNameEditing,
+    setRoomDraft,
     setRoomTarget,
     setRoomGrant,
     roomLabel,
@@ -162,28 +275,22 @@ export function useBroadcastRoomActions({
     setRoomNote,
     setOwnDetached,
   } = room;
-  const enterRoom = useCallback((target: RoomTarget, grant: RoomGrant | null) => {
+  const roomChoiceRef = useRef(roomChoice);
+  useLayoutEffect(() => {
+    roomChoiceRef.current = roomChoice;
+  }, [roomChoice]);
+  const enterRoom = useCallback((target: RoomTarget, grant: RoomGrant | null, ours = false) => {
     setRoomGrant(grant);
+    setInOwnRoom(ours);
     setOwnDetached(false);
+    // The next Start of a stream that joined a room opens one again.
+    if (target.kind === 'join') setRoomChoice(roomChoiceRef.current === 'join' ? 'new' : roomChoiceRef.current);
     setRoomNote(null);
-    setRoomPanelOpen(false);
-    setPendingRoom(null);
+    setJoinTarget(null);
+    setRoomDraft('');
     setRoomTarget(target);
   }, []);
-  // A join chosen before the stream is live waits for it (see pendingRoom).
-  const joinRoom = useCallback(
-    (code: string, grant: RoomGrant | null) => {
-      if (canMint) {
-        enterRoom({ kind: 'join', code }, grant);
-        return;
-      }
-      setPendingRoom({ kind: 'join', code, grant, nickname: undefined });
-      setRoomNote(null);
-      setRoomPanelOpen(false);
-    },
-    [canMint, enterRoom],
-  );
-  const mintRoom = useCallback(() => {
+  const mintRoom = useCallback((ours = false) => {
     const token = resumeTokenRef.current;
     if (!broadcastId || !token) return;
     enterRoom(
@@ -195,52 +302,105 @@ export function useBroadcastRoomActions({
         ...(roomVoice ? { voice: true } : {}),
       },
       null,
+      ours,
     );
   }, [broadcastId, roomLabel, roomVoice, enterRoom]);
-  // A room is minted from a running broadcast; asked for before the
-  // stream is live, it waits the same way a join does.
+  // The live stream's "Create a room now". Pressed before the resume token is
+  // here, it is the choice the token's arrival carries out.
   const newRoom = useCallback(() => {
-    if (canMint) {
-      mintRoom();
-      return;
-    }
-    setPendingRoom({ kind: 'create' });
-    setRoomNote(null);
-    setRoomPanelOpen(false);
-  }, [canMint, mintRoom]);
-  // What the one field reads, as the user types: a link's code and whether
-  // it carries a key. A bare code needs no echo.
+    closeSheet();
+    if (canMint) mintRoom();
+    else setRoomChoice('new');
+  }, [canMint, mintRoom, closeSheet]);
+  // What the one field reads, as the user types. Before the stream is live
+  // the code is the choice itself; a live stream joins only when told to.
   const roomDraftParsed = parseRoomLink(roomDraft);
   const roomDraftIsLink = roomDraftParsed !== null && roomDraftParsed.code !== roomDraft.trim();
   const roomDraftGrant = roomDraftParsed?.grant ? parseGrant(roomDraftParsed.grant) : null;
+  const typeRoomDraft = useCallback(
+    (text: string) => {
+      setRoomDraft(text);
+      setRoomNote(null);
+      if (!live) setJoinTarget(readDraft(text));
+    },
+    [live],
+  );
+  // The live stream's "Join now".
   const joinRoomFromDraft = useCallback(() => {
-    const parsed = parseRoomLink(roomDraft);
-    if (!parsed) {
-      setRoomNote('That isn’t a room code or link.');
+    const target = readDraft(roomDraft);
+    if (!target) {
+      setRoomNote(ROOM_CODE_UNREADABLE);
       return;
     }
-    // The link's own grant wins; else a grant a native launch stashed for
-    // this code (grantHandoff.ts) still applies. A static room's attach
-    // secret is not asked for here: a gated room admits us as a watcher and
-    // the room view asks for it (ATTACH_GATED_CARD, AttachSecretPrompt).
-    joinRoom(parsed.code, parsed.grant ? parseGrant(parsed.grant) : readGrant(parsed.code));
-  }, [roomDraft, joinRoom]);
-  const toggleRoomPanel = useCallback(() => {
-    if (!roomPanelOpen) setNameEditing(roomLabel.trim() === '');
-    setRoomPanelOpen(!roomPanelOpen);
-  }, [roomPanelOpen, roomLabel]);
-  // The pending room joins (or is minted) the moment the broadcast is live:
-  // ID minted, resume token in hand (both arrive before onSourceStream flips
-  // the stage). The hop's nickname answer, if any, goes with a join.
+    closeSheet();
+    if (canMint) {
+      enterRoom({ kind: 'join', code: target.code }, target.grant);
+      return;
+    }
+    setJoinTarget(target);
+    setRoomChoice('join');
+  }, [roomDraft, canMint, enterRoom, closeSheet]);
+  // Start with a room to join and no code for it: says so, and holds.
+  const roomReady = useCallback(() => {
+    if (roomChoice !== 'join' || pendingRoom) return true;
+    setRoomNote(roomDraft.trim() === '' ? ROOM_CODE_NEEDED : ROOM_CODE_UNREADABLE);
+    return false;
+  }, [roomChoice, pendingRoom, roomDraft]);
+  // The moment the broadcast is live (ID minted, resume token in hand; both
+  // arrive before onSourceStream flips the stage), the pending room joins,
+  // or the stream's own room is opened. Once per broadcast: leaving the room
+  // must not open another.
+  const dueRef = useRef(true);
   useEffect(() => {
-    if (!pendingRoom || !canMint) return;
-    if (pendingRoom.kind === 'create') {
-      mintRoom();
+    if (!canMint) {
+      dueRef.current = true;
       return;
     }
-    if (pendingRoom.nickname !== undefined) setRoomNickname(pendingRoom.nickname);
-    enterRoom({ kind: 'join', code: pendingRoom.code }, pendingRoom.grant);
-  }, [pendingRoom, canMint, enterRoom, mintRoom]);
+    if (pendingRoom) {
+      dueRef.current = false;
+      if (pendingRoom.nickname !== undefined) setRoomNickname(pendingRoom.nickname);
+      enterRoom({ kind: 'join', code: pendingRoom.code }, pendingRoom.grant, pendingRoom.ours);
+      return;
+    }
+    if (!dueRef.current) return;
+    dueRef.current = false;
+    if (roomChoice === 'new') mintRoom(true);
+  }, [pendingRoom, canMint, roomChoice, enterRoom, mintRoom]);
 
-  return { newRoom, roomDraftParsed, roomDraftIsLink, roomDraftGrant, joinRoomFromDraft, toggleRoomPanel };
+  // The stream's own room did not open. Its last one may have been closed
+  // while the stream was stopped: open a new one. A mint refused (a server
+  // without rooms, or with none left) leaves the plain stream.
+  const [roomNotOpened, setRoomNotOpened] = useState(false);
+  const neverJoined = useRoomStore((s) => s.status === 'error' && s.snapshot === null);
+  useEffect(() => {
+    if (!inOwnRoom || !roomTarget || !neverJoined) return;
+    // Re-targeted in this same commit: the room view has reset the store and
+    // is dialling, and this render's reading is the last room's.
+    if (useRoomStore.getState().status !== 'error') return;
+    if (roomTarget.kind === 'join' && canMint) {
+      mintRoom(true);
+      return;
+    }
+    setInOwnRoom(false);
+    setRoomTarget(null);
+    setRoomNotOpened(true);
+  }, [inOwnRoom, roomTarget, neverJoined, canMint, mintRoom]);
+  useEffect(() => {
+    if (!roomNotOpened) return;
+    const t = setTimeout(() => setRoomNotOpened(false), ROOM_NOT_OPENED_MS);
+    return () => clearTimeout(t);
+  }, [roomNotOpened]);
+
+  return {
+    roomNotOpened,
+    newRoom,
+    roomDraftParsed,
+    roomDraftIsLink,
+    roomDraftGrant,
+    typeRoomDraft,
+    joinRoomFromDraft,
+    roomReady,
+  };
 }
+
+export type BroadcastRoomActions = ReturnType<typeof useBroadcastRoomActions>;

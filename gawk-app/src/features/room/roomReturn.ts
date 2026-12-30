@@ -38,7 +38,7 @@ export function stashRoomReturn(ret: RoomReturn): void {
   try {
     sessionStorage.setItem(KEY, JSON.stringify(ret));
   } catch {
-    // the user can still join by code from the Room panel
+    // the user can still join by code from Settings
   }
 }
 

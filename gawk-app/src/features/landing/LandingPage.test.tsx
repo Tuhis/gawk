@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { LandingPage } from './LandingPage';
+import { CODE_HINT_BAD_LINK, CODE_HINT_UNUSABLE, LANDING_TAGLINE } from './landingCopy';
 import { noteLeft } from '../../lib/leftNote';
 import { SITE_DOWNLOAD_URL, SITE_URL, SOURCE_URL } from '../../config';
 import { DEFAULT_SERVER_ID, useTransportStore } from '../../state/transportStore';
@@ -47,19 +50,88 @@ describe('LandingPage calls (R91)', () => {
     expect(screen.getByRole('button', { name: /Start a stream/ })).toBeTruthy();
   });
 
-  it('with startCalls, "Start a call" sits before "Start a stream", as quiet, and goes to #/call', () => {
+  it('with startCalls, "Start a stream" and "Start a call" are buttons, and the call goes to #/call', () => {
     window.__GAWK_CONFIG__ = { startCalls: true };
     render(<LandingPage />);
     const call = screen.getByRole('button', { name: /Start a call/ });
     const stream = screen.getByRole('button', { name: /Start a stream/ });
-    expect(call.textContent).toBe('Start a call →');
-    expect(call.className).toBe(stream.className);
+    expect(call.textContent?.trim()).toBe('Start a call');
     expect(call.parentElement).toBe(stream.parentElement);
-    expect(call.compareDocumentPosition(stream) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(stream.compareDocumentPosition(call) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(call);
     expect(window.location.hash).toBe('#/call');
     // Still nothing that starts a room.
     expect(screen.queryByText(/start a room/i)).toBeNull();
+  });
+});
+
+// UX review 2026-12-29: what someone without a code meets.
+describe('LandingPage for a first visit', () => {
+  const type = (value: string) => fireEvent.change(screen.getByLabelText('Join code'), { target: { value } });
+
+  beforeEach(() => {
+    window.location.hash = '';
+  });
+
+  it('keeps the bright button on what can be pressed: Start a stream, then Join', () => {
+    render(<LandingPage />);
+    const cls = (name: string) => screen.getByRole('button', { name }).className;
+    const [join, stream] = [cls('Join'), cls('Start a stream')];
+    expect(join).not.toBe(stream);
+    type('K7QMXR');
+    expect(cls('Join')).toMatch(/primary/);
+    expect(cls('Start a stream')).toMatch(/secondary/);
+    expect(stream).toMatch(/primary/);
+  });
+
+  it('says what gawk is', () => {
+    render(<LandingPage />);
+    expect(screen.getByText(LANDING_TAGLINE)).toBeTruthy();
+  });
+
+  it.each([
+    ['https://gawk.ioio.fi/#/view/K7QMXR', '#/view/K7QMXR'],
+    ['https://gawk.ioio.fi/#/room/K7QMXR', '#/room/K7QMXR'],
+    ['gawk.ioio.fi/#/join/K7QMXR', '#/join/K7QMXR'],
+    ['Watch K7QMXR on gawk https://gawk.ioio.fi/#/view/K7QMXR', '#/view/K7QMXR'],
+    [
+      'https://gawk.ioio.fi/#/view/K7QMXR?relay=https%3A%2F%2Frelay.example%3A4433',
+      '#/view/K7QMXR?relay=https%3A%2F%2Frelay.example%3A4433',
+    ],
+  ])('opens a pasted link %s', (link, hash) => {
+    render(<LandingPage />);
+    type(link);
+    expect(window.location.hash).toBe(hash);
+  });
+
+  it.each(['https://example.com/watch', 'https://gawk.ioio.fi/#/debug/view'])(
+    'says %s is not a stream, room or call link, and stays',
+    (link) => {
+      render(<LandingPage />);
+      type(link);
+      expect(window.location.hash).toBe('');
+      expect(screen.getByTestId('code-hint').textContent).toBe(CODE_HINT_BAD_LINK);
+      type('A');
+      expect(screen.getByTestId('code-hint').textContent).toBe('');
+    },
+  );
+
+  it('explains a character no code has, until the next good one', () => {
+    render(<LandingPage />);
+    type('0');
+    expect(screen.getByTestId('code-hint').textContent).toBe(CODE_HINT_UNUSABLE);
+    type('A');
+    expect(screen.getByTestId('code-hint').textContent).toBe('');
+  });
+
+  // The server chip and the footer were two boxes pinned at fixed heights: a
+  // footer that wrapped (the operator's contact, on a phone) slid under it.
+  it('lays the server chip and the footer out in one flow, so a wrapped footer moves it', () => {
+    const css = readFileSync(resolve(__dirname, 'landing.module.css'), 'utf8');
+    for (const cls of ['foot', 'chipRow']) {
+      const rule = new RegExp(`\\.${cls} \\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+      expect(rule).not.toMatch(/position:\s*(absolute|fixed)/);
+    }
   });
 });
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import styles from './landing.module.css';
 import { CodeInput } from './CodeInput';
+import { CODE_HINT_BAD_LINK, CODE_HINT_UNUSABLE, LANDING_TAGLINE } from './landingCopy';
 import { Button } from '../../ui/Button';
 import { GlassPanel } from '../../ui/GlassPanel';
 import { isValidBroadcastId } from '../../lib/broadcastId';
@@ -9,6 +10,8 @@ import { ContactLink } from '../report/Contact';
 import { useBlockStore } from '../report/blockStore';
 import { BLOCKED_PAGE_TITLE, CONTACT_LABEL } from '../report/reportCopy';
 import { JOIN_WITH_CODE_HEADING, START_CALL_LABEL } from '../room/roomCopy';
+import { parseRoute } from '../../routing';
+import { CameraIcon, ScreenIcon } from '../../ui/Icons';
 import { ServerChip } from '../servers/ServerChip';
 import { relayQuerySuffix } from '../../lib/shareLink';
 import { useTransportStore } from '../../state/transportStore';
@@ -34,14 +37,25 @@ function saveAndUseOverride(): void {
   if (id !== null) useTransportStore.getState().selectServer(id);
 }
 
-// The front door. Segmented code entry is the hero; the quiet "start a
-// stream" link sits below, with "start a call" beside it where the deployment
-// offers calls (R91, docs/95 OD1). A friend handed a #/view/<id> link never
-// sees this page.
+// The `#/…` of a pasted view, room or join link, or null. The host is not
+// checked: the apps and a PoP hand out links on other origins, and a link off
+// this deployment's relay names its own (`?relay=`).
+function linkHash(text: string): string | null {
+  const hash = /#\/\S+/.exec(text)?.[0];
+  if (hash === undefined) return null;
+  const { view } = parseRoute(hash);
+  return view === 'viewer' || view === 'room' || view === 'join' ? hash : null;
+}
+
+// The front door. It says what gawk is, then takes a code; starting a stream,
+// and a call where the deployment offers them, are buttons
+// under it (UX review 2026-12-29, which reverses the quiet links of docs/95
+// OD1). A friend handed a #/view/<id> link never sees this page.
 export function LandingPage() {
   const contact = getOperatorContact();
   const anyBlocked = useBlockStore((s) => s.entries.length > 0);
   const [code, setCode] = useState('');
+  const [codeHint, setCodeHint] = useState('');
   const valid = isValidBroadcastId(code);
   // An unsaved link override (`#/?relay=…`): offer to keep it. Saved or
   // matching a saved entry, there is nothing to offer.
@@ -68,20 +82,39 @@ export function LandingPage() {
   return (
     <div className={styles.root}>
       <div className={styles.bg} aria-hidden="true" />
+      <header className={styles.hero}>
+        <div className={styles.brand}>
+          <img className={styles.bolt} src="/favicon.svg" alt="" />
+          gawk
+        </div>
+        <p className={styles.tagline}>{LANDING_TAGLINE}</p>
+      </header>
       <GlassPanel className={styles.card}>
-        <div className={styles.brand}>gawk</div>
         <h1 className={styles.prompt}>{JOIN_WITH_CODE_HEADING}</h1>
 
         <CodeInput
           value={code}
-          onChange={setCode}
+          onChange={(next) => {
+            setCode(next);
+            setCodeHint('');
+          }}
+          onLink={(text) => {
+            const hash = linkHash(text);
+            if (hash !== null) window.location.hash = hash;
+            else setCodeHint(CODE_HINT_BAD_LINK);
+          }}
+          onUnusable={() => setCodeHint(CODE_HINT_UNUSABLE)}
           onComplete={(id) => join(id)}
           onEnter={() => join()}
           autoFocus
         />
-        <p className={styles.hint}>enter the 6-character code</p>
+        <p className={styles.codeHint} aria-live="polite" data-testid="code-hint">
+          {codeHint}
+        </p>
 
-        <Button className={styles.join} disabled={!valid} onClick={() => join()}>
+        {/* One bright button at a time, and always one that can be pressed:
+            Start a stream until the code is complete, then Join. */}
+        <Button className={styles.join} variant={valid ? 'primary' : 'secondary'} disabled={!valid} onClick={() => join()}>
           Join
         </Button>
 
@@ -90,22 +123,24 @@ export function LandingPage() {
         </div>
 
         <div className={styles.startRow}>
-          {calls && (
-            <button className={styles.startLink} onClick={() => (window.location.hash = `#/call${relayQuerySuffix()}`)}>
-              {START_CALL_LABEL} <span aria-hidden="true">→</span>
-            </button>
-          )}
-          <button
-            className={styles.startLink}
+          <Button
+            variant={valid ? 'secondary' : 'primary'}
             onClick={() => (window.location.hash = `#/broadcast${relayQuerySuffix()}`)}
           >
-            Start a stream <span aria-hidden="true">→</span>
-          </button>
+            <ScreenIcon /> Start a stream
+          </Button>
+          {calls && (
+            <Button variant="secondary" onClick={() => (window.location.hash = `#/call${relayQuerySuffix()}`)}>
+              <CameraIcon /> {START_CALL_LABEL}
+            </Button>
+          )}
         </div>
       </GlassPanel>
 
-      {/* The server chip: quiet on the default relay, hidden when the
-          deployment disallows custom relays. */}
+      <div className={styles.bottom}>
+      {/* The server chip: a footer-weight word on the default relay, a chip
+          naming the host on any other, hidden when the deployment disallows
+          custom relays. */}
       <div className={styles.chipRow}>
         <ServerChip />
         {unsavedOverride && (
@@ -114,14 +149,6 @@ export function LandingPage() {
           </Button>
         )}
       </div>
-      {leftNote && (
-        <Toast className={styles.leftToast}>
-          Left {leftNote.kind === 'room' ? `room ${leftNote.code}` : leftNote.code} ·{' '}
-          <a className={styles.rejoin} href={leftNote.href}>
-            Rejoin
-          </a>
-        </Toast>
-      )}
       {relayLinkNote !== null && (
         <p className={styles.hint} role="status">
           {relayLinkNote}
@@ -173,6 +200,15 @@ export function LandingPage() {
           </>
         )}
       </footer>
+      </div>
+      {leftNote && (
+        <Toast className={styles.leftToast}>
+          Left {leftNote.kind === 'room' ? `room ${leftNote.code}` : leftNote.code} ·{' '}
+          <a className={styles.rejoin} href={leftNote.href}>
+            Rejoin
+          </a>
+        </Toast>
+      )}
     </div>
   );
 }

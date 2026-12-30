@@ -416,6 +416,16 @@
   pointer-events: none;
 }
 
+/* A host's footer (its stats, settings and Stop too) is wider than a phone:
+   the stage's choices take a row of their own above the actions. */
+@media (max-width: 719px) {
+  .footer[data-hosted='true'] {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 0.25rem;
+  }
+}
+
 .footerHidden::before {
   opacity: 0;
 }
@@ -889,43 +899,6 @@
   margin-top: 0.25rem;
   flex-wrap: wrap;
   justify-content: center;
-}
-
-/* R91 (docs/95 §5.4): the room link on the invite card, selectable whole. */
-.inviteLink {
-  margin: 0;
-  max-width: 100%;
-  padding: 0.45rem 0.7rem;
-  font-size: var(--fs-sm);
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  overflow-wrap: anywhere;
-  user-select: all;
-}
-
-/* R91 CL12 (docs/95 §5.4): the link as a QR code with its two lines, under
-   a rule. The picture is white in every theme (ui/QrCode). */
-.inviteScan {
-  align-self: stretch;
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  margin-top: 0.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
-  text-align: left;
-}
-
-.inviteScanTitle {
-  font-size: var(--fs-sm);
-}
-
-.inviteScanText {
-  margin: 0.15rem 0 0;
-  color: var(--muted);
-  font-size: var(--fs-xs);
 }
 
 /* R67 (docs/69 D1): "…or in the desktop app", a quiet line beside or

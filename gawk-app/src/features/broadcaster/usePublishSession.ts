@@ -23,6 +23,7 @@ import { BACKGROUND_STOP_NOTE, BackgroundWatchdog } from './backgroundWatchdog';
 import { leaveUnreachableLocalRelay, noteLocalRelay, willFollowOffers } from '../pop/switch';
 import { usePopStore } from '../pop/popStore';
 import { isWallHidden } from '../pop/wall';
+import { START_CONNECT_ERROR, START_SECRET_HINT, SYSTEM_BLOCKED_ERROR, pickerRefusal } from './captureGuidance';
 import { SECRET_MAYBE_REQUIRED_NOTE } from './PublishPrompts';
 
 export type Status = 'idle' | 'connecting' | 'broadcasting' | 'reconnecting' | 'stopping' | 'error';
@@ -32,6 +33,23 @@ export type Status = 'idle' | 'connecting' | 'broadcasting' | 'reconnecting' | '
 // audioState 'unavailable'), so there is nothing to decide here. The
 // `#/debug/*` surfaces keep plain DEFAULT_CAPTURE_CONFIG, audio absent.
 const BROADCASTER_CAPTURE_CONFIG: CaptureConfig = { ...DEFAULT_CAPTURE_CONFIG, audio: true };
+
+// Why a start failed, in the person's terms. Null: no screen was chosen,
+// which has a card of its own.
+async function startFailureText(e: unknown, grant: Promise<DisplayStreamGrant>, secretSent: boolean): Promise<string | null> {
+  // A capture-phase failure has settled the grant.
+  if (e instanceof BroadcastStartError && e.phase === 'capture') {
+    const refusal = await pickerRefusal(grant);
+    if (refusal === 'cancelled') return null;
+    if (refusal === 'blocked') return SYSTEM_BLOCKED_ERROR;
+  }
+  // The browser hides why a dial failed; its own words ("Opening handshake
+  // failed.") are in the console.
+  if (e instanceof BroadcastStartError && e.phase === 'connect') {
+    return secretSent ? `${START_CONNECT_ERROR} ${START_SECRET_HINT}` : START_CONNECT_ERROR;
+  }
+  return e instanceof Error ? e.message : String(e);
+}
 
 // Stops a display grant after a failed start. A start that fails before the
 // session consumed the grant (a connect failure) would otherwise leave the
@@ -52,22 +70,30 @@ function releaseGrant(grant: Promise<DisplayStreamGrant>): void {
 // reclaims the previous broadcast ID and falls back to minting a new one.
 export function usePublishSession({
   leaveRoomWithBroadcast,
+  mayReclaim,
   askForSecret,
 }: {
   // Any end of the broadcast takes the page out of its room
-  // (useBroadcastRoomState); `keepPending` keeps the room to rejoin.
-  leaveRoomWithBroadcast: (keepPending: boolean) => void;
+  // (useBroadcastRoomState), which keeps the room to rejoin. `stopped`: the relay was
+  // told, so the broadcast is over there too.
+  leaveRoomWithBroadcast: (stopped: boolean) => void;
+  // False when the old broadcast ID may still be in a room this start is not
+  // going to: it starts under a new one.
+  mayReclaim: () => boolean;
   // A secret-less connect to a non-default relay failed: ask for one.
   askForSecret: (draft: string, note: string | null) => void;
 }) {
   const pipelineRef = useRef<BroadcastSessionLike | null>(null);
   const unmountedRef = useRef(false);
+  // Stop was pressed with the relay there to hear it: the broadcast is over
+  // on the relay too. A Stop while reconnecting reaches no one.
+  const stoppedRef = useRef(false);
+  const connectedRef = useRef(false);
   // The display grant of the latest start. The screen owns it (handleStart
   // requests it in the click), so the unmount cleanup releases it: leaving
   // mid-connect stops a session that never consumed it and whose start()
   // never settles, and the share indicator would otherwise stay on.
   const grantRef = useRef<Promise<DisplayStreamGrant> | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const [status, setStatus] = useState<Status>('idle');
   const [sourceStream, setSourceStream] = useState<MediaStream | null>(null);
@@ -89,6 +115,10 @@ export function usePublishSession({
   // broadcast after five minutes hidden with no frame encoded, and the note
   // explains the stop on the card the broadcaster comes back to.
   const watchdogRef = useRef(new BackgroundWatchdog());
+  // The browser's share prompt is open: the page waits for an answer there.
+  const [pickerOpen, setPickerOpen] = useState(false);
+  // The last start ended there, with no screen chosen.
+  const [pickerCancelled, setPickerCancelled] = useState(false);
   const [backgroundStopNote, setBackgroundStopNote] = useState<string | null>(null);
   const [resumeAttempt, setResumeAttempt] = useState<number | null>(null);
   // The relay-minted resume token, kept next to the broadcast ID (a ref, not
@@ -112,12 +142,27 @@ export function usePublishSession({
   // renders and the diagnostics buffer holds — a pipe, not a measurement.
   const telemetry = useTelemetryCollector<BroadcastStats>('broadcaster');
 
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    el.srcObject = sourceStream;
-    if (sourceStream) void el.play().catch(() => { /* autoplay races on mount */ });
-  }, [sourceStream]);
+  // A callback ref: the plain stage and the room's stage each mount their own
+  // preview <video>, and every one of them needs the capture.
+  const videoRef = useCallback(
+    (el: HTMLVideoElement | null) => {
+      if (!el) return;
+      el.srcObject = sourceStream;
+      if (sourceStream) void el.play().catch(() => { /* autoplay races on mount */ });
+    },
+    [sourceStream],
+  );
+
+  const showStartFailure = useCallback(
+    async (e: unknown, grant: Promise<DisplayStreamGrant>, secretSent: boolean) => {
+      const text = await startFailureText(e, grant, secretSent);
+      if (unmountedRef.current) return;
+      setPickerCancelled(text === null);
+      setError(text);
+      setStatus(text === null ? 'idle' : 'error');
+    },
+    [],
+  );
 
   const handleStart = useCallback(async () => {
     if (pipelineRef.current) return;
@@ -131,8 +176,12 @@ export function usePublishSession({
     const grant = acquireDisplayStream(BROADCASTER_CAPTURE_CONFIG);
     // A cancelled picker surfaces through the session that consumes the
     // grant (phase 'capture'); this only keeps an unconsumed one quiet.
-    grant.catch(() => {});
+    const answered = () => {
+      if (grantRef.current === grant && !unmountedRef.current) setPickerOpen(false);
+    };
+    grant.then(answered, answered);
     grantRef.current = grant;
+    setPickerOpen(true);
     const { serverUrl, publishSecret } = useTransportStore.getState();
     const certHashHex = selectCertHashList(useTransportStore.getState());
     // R74 (docs/76 items 43.7 and 34): lr=1 while this tab would follow an
@@ -154,10 +203,12 @@ export function usePublishSession({
     diagRef.current = new DiagnosticsBuffer<BroadcastStats>();
     watchdogRef.current.reset();
     setBackgroundStopNote(null);
+    setPickerCancelled(false);
 
     const makeCallbacks = (afterFailedReclaim: boolean) => ({
       onSourceStream: (s: MediaStream) => {
         liveRef.current = true;
+        connectedRef.current = true;
         setSourceStream(s);
         setStatus('broadcasting');
       },
@@ -197,11 +248,13 @@ export function usePublishSession({
       // Session death mid-broadcast is not terminal: amber "reconnecting"
       // until the transport auto-resume re-attaches.
       onReconnecting: (info: { attempt: number }) => {
+        connectedRef.current = false;
         telemetry.event('reconnect', `attempt ${info.attempt}`);
         setResumeAttempt(info.attempt);
         setStatus('reconnecting');
       },
       onResumed: () => {
+        connectedRef.current = true;
         telemetry.event('resumed');
         setResumeAttempt(null);
         setStatus('broadcasting');
@@ -230,7 +283,7 @@ export function usePublishSession({
         setStatus((prev) => (prev === 'error' ? prev : 'idle'));
         // Stop, the browser's "Stop sharing", the hidden-tab watchdog: back
         // to the card (its Start, its note), with the room pending.
-        leaveRoomWithBroadcast(true);
+        leaveRoomWithBroadcast(stoppedRef.current);
       },
       // This session's telemetry identity. A transport auto-resume delivers a
       // new one, which begins a new telemetry session — the relay session it
@@ -255,9 +308,10 @@ export function usePublishSession({
 
     const { resolutionSelection: res, framerateSelection } =
       useBroadcastSettingsStore.getState();
+    stoppedRef.current = false;
     let activeId = broadcastId;
     let triedReclaim = false;
-    if (activeId && broadcastServerRef.current !== serverUrl) {
+    if (activeId && (broadcastServerRef.current !== serverUrl || !mayReclaim())) {
       setBroadcastId(null);
       resumeTokenRef.current = null;
       setResumeReady(false);
@@ -298,8 +352,8 @@ export function usePublishSession({
           // already flipped the stage to LIVE — reset it here or the screen
           // is stranded on a dead LIVE stage with the error card unreachable.
           setSourceStream(null);
-          setError(err.message);
-          setStatus('error');
+          leaveRoomWithBroadcast(false);
+          await showStartFailure(e, grant, publishSecret !== '');
           return;
         }
         log.warn('Reclaim failed, falling back to mint:', e);
@@ -339,6 +393,7 @@ export function usePublishSession({
       // Same stage reset as the reclaim catch above: no onEnded follows a
       // start() rejection.
       setSourceStream(null);
+      leaveRoomWithBroadcast(false);
       pipelineRef.current = null;
       // A connect-phase failure against a non-default relay with no secret
       // presented is offered as "may require a publish secret" + retry — the
@@ -361,13 +416,13 @@ export function usePublishSession({
         askForSecret('', SECRET_MAYBE_REQUIRED_NOTE);
         return;
       }
-      setError(err.message);
-      setStatus('error');
+      await showStartFailure(e, grant, publishSecret !== '');
     }
-  }, [broadcastId, telemetry, leaveRoomWithBroadcast, askForSecret]);
+  }, [broadcastId, telemetry, leaveRoomWithBroadcast, mayReclaim, askForSecret]);
 
   const handleStop = useCallback(async () => {
     if (!pipelineRef.current) return;
+    stoppedRef.current = connectedRef.current;
     setStatus('stopping');
     // The one deliberate Stop: the relay ends the broadcast now, so viewers
     // see the ended card instead of a frozen frame (docs/79 D9).
@@ -427,6 +482,8 @@ export function usePublishSession({
     broadcastId,
     reclaimFailedNote,
     backgroundStopNote,
+    pickerOpen,
+    pickerCancelled,
     resumeAttempt,
     resumeTokenRef,
     resumeReady,

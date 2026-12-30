@@ -19,6 +19,7 @@ export function RoomHeaderBar({
   creatorBadge,
   streaming,
   watching,
+  inCall,
   voiceButton,
   waitingCount,
   panelOpen,
@@ -35,6 +36,8 @@ export function RoomHeaderBar({
   creatorBadge: ReactNode;
   streaming: number;
   watching: number;
+  // How many are in the call, or null in a room that isn't one.
+  inCall: number | null;
   voiceButton: ReactNode;
   waitingCount: number;
   panelOpen: boolean;
@@ -51,7 +54,7 @@ export function RoomHeaderBar({
             is on a plain stream: click copies the room link (the More
             menu offers both copies). */}
         <CodeChip
-          room
+          kind="Room"
           code={code}
           copyLabel={shareable ? 'Share link' : 'Copy link'}
           share={shareable}
@@ -59,7 +62,7 @@ export function RoomHeaderBar({
           onCopy={shareable ? shareLink : copyLink}
         />
         {creatorBadge}
-        <RoomCountChip streaming={streaming} watching={watching} />
+        <RoomCountChip streaming={streaming} watching={watching} inCall={inCall} />
       </div>
       <div className={styles.headerRight}>
         {voiceButton}

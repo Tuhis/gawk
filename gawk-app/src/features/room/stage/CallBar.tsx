@@ -20,7 +20,7 @@ import styles from './stage.module.css';
 import voiceStyles from '../voice/voice.module.css';
 import { ContextMenu, type MenuItem } from '../../../ui/ContextMenu';
 import { IconButton } from '../../../ui/IconButton';
-import { CameraIcon, CameraOffIcon, LeaveIcon, MicIcon, MicOffIcon, PeopleIcon, ScreenIcon, SwitchCameraIcon } from '../../../ui/Icons';
+import { CameraIcon, CameraOffIcon, HangUpIcon, MicIcon, MicOffIcon, PeopleIcon, ScreenIcon, SwitchCameraIcon } from '../../../ui/Icons';
 import askStyles from '../ask/ask.module.css';
 import {
   CAMERA_LABEL,
@@ -533,7 +533,7 @@ export function CallBar({
             width for the rule: the exit's colour sets it apart there. */}
         {!narrow && <span className={styles.barSep} aria-hidden="true" />}
         <IconButton label={LEAVE_LABEL} tone="danger" className={[cb, styles.leave].join(' ')} data-testid="leave-button" onClick={onLeave}>
-          <LeaveIcon />
+          <HangUpIcon />
         </IconButton>
       </div>
       {/* Outside the bar's own box: the bar is transformed, and the menu is

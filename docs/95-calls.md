@@ -63,7 +63,7 @@ A call is not a new object. It is a dynamic room with cameras and voice
 
 | # | Question | Decision |
 |---|---|---|
-| OD1 | Where does a call start? | **A "Start a call →" link on the start page**, as quiet as "Start a stream →". The code boxes stay the main thing and the heading becomes "Join with a code". This reverses docs/44 §4.9 for calls (D2). |
+| OD1 | Where does a call start? | **A "Start a call →" link on the start page**, as quiet as "Start a stream →". The code boxes stay the main thing and the heading becomes "Join with a code". This reverses docs/44 §4.9 for calls (D2). *Revised 2026-12-29 by [the first-time UX review](reviews/first-time-ux-review.md) (F1): both are now buttons, stream first, under a line saying what gawk is; Join takes the primary look once a code is complete.* |
 | OD2 | Is a call its own kind of room? | **No.** "Call mode" is a room with cameras. One room model, as docs/93 D13 says. |
 | OD3 | What is on stage when nobody shares? | **The other people's faces, edge to edge.** No padding, a 2 px gap, as stream tiles have. |
 | OD4 | Is voice a separate step? | **No.** Joining a call joins voice, listening. The browser asks for the microphone at the first Unmute and for the camera at the first Camera click, never before. Someone who was unmuted last time and whose browser already allows the microphone starts unmuted. |
@@ -73,7 +73,7 @@ A call is not a new object. It is a dynamic room with cameras and voice
 | OD8 | Layout modes | **Grid, Fit and Focus are not offered in a room with cameras.** The stage arranges itself; with two or more screens a two-way switch, All screens / One big, appears. |
 | OD9 | The People panel in a room with cameras | **One panel, with the parts the call bar covers switched off**: no Voice section, no Leave voice, no "Start streaming here", no kind line under a name. Rooms without cameras keep today's panel. |
 | OD10 | Share screen | **A split button**: the button shares from the browser; its arrow offers "Share from the desktop app". |
-| OD11 | Leave | **In the call bar.** |
+| OD11 | Leave | **In the call bar.** *Confirmed 2026-12-30, with a red hang-up phone in place of the power glyph every other exit has.* |
 | OD12 | Is a call's voice private? | **The bridge makes it so and checks it, for calls only.** Rooms with voice and no cameras keep the shared channel and its notice. The app says "Only people in this call can hear you" only after the check. |
 | OD13 | Left out for now | **Remembering rooms ("Your rooms"), and raise hand.** Reactions too (2026-12-06, after CL8). |
 | OD14 | Someone on the Mumble server got into a call's channel before the lock | **They stay, and the people list shows them** (2026-12-06, after CL2 was built with a remove-and-recreate step). The bridge does not remove the channel. A proper way for Mumble users to join a call comes later. |
@@ -136,7 +136,7 @@ canvas shows it:
 | D15 | **The People panel in a room with cameras** renders its header, a Streaming section only while something is attached, People without the kind line, and the creator's End room. No Voice section and no "Start streaming here". | OD9. |
 | D16 | **Listening is told by the bridge, kept by the relay per voice session, and sent as a new out-of-sequence room event**, `RoomEventVoiceListening` (0x53): the IDs of the participants whose joined voice session is listen-only. The bridge sets `listenOnly` on the session link's Joined from the browser's hello flag. It is not a voice roster flag. | OD15. Listen-only is fixed at the voice hello (D7), so one bit per session is all there is to say. Every shipped parser rejects an unknown voice roster flag bit and skips an unknown event kind (§5.8), so a new kind is the only way that cannot break a deployed client. |
 | D17 | **Looking at a room is its own session on its own route, `CONNECT /room/{code}/peek`, and what it is sent is its own record, `RoomPeek` (0x20).** A peeker is not a participant: it is in no roster or count, publishes nothing, can send nothing, is sent no room state, event, ticket or chat, and does not keep a room open (§5.9). | OD16. A parameter on the join route (`?peek=1`) is ignored by every relay already deployed, which would join the person; a path no older relay has is a 404 there, and the app then joins as before. A record with only a count, names and two capability bits has no field a broadcast ID, the room key or a ticket could ride in. |
-| D18 | **The broadcaster page's Room sheet offers voice only; a dynamic room gets cameras by being started as a call (2026-12-07).** The sheet's "With cameras, if the server has them" checkbox is removed and its mint never sends `cameras=1`. Nothing else changes: the relay still honours `cameras=1` on `/room/new` from any client, `RoomCapCamera`, static rooms' cameras (`spec.cameras`, `-rooms-file`, the `gawk-admin` form and API) and `?call=1` are untouched, and a live broadcaster still joins a call from the sheet by its code, attaching their stream. On a relay with `-room-cameras` and without `-room-calls`, dynamic rooms have no cameras from the app; static rooms keep them. *Revises docs/93 D25's dynamic-room half.* | OD20. One way into a call, under words that say what it is. Keeping the relay's parameter costs nothing, and removing it would break older apps and third-party clients that send it (R37). |
+| D18 | **The broadcaster page's Room sheet (part of Settings since 2026-12-29) offers voice only; a dynamic room gets cameras by being started as a call (2026-12-07).** The sheet's "With cameras, if the server has them" checkbox is removed and its mint never sends `cameras=1`. Nothing else changes: the relay still honours `cameras=1` on `/room/new` from any client, `RoomCapCamera`, static rooms' cameras (`spec.cameras`, `-rooms-file`, the `gawk-admin` form and API) and `?call=1` are untouched, and a live broadcaster still joins a call from the sheet by its code, attaching their stream. On a relay with `-room-cameras` and without `-room-calls`, dynamic rooms have no cameras from the app; static rooms keep them. *Revises docs/93 D25's dynamic-room half.* | OD20. One way into a call, under words that say what it is. Keeping the relay's parameter costs nothing, and removing it would break older apps and third-party clients that send it (R37). |
 
 ---
 
@@ -343,8 +343,9 @@ Where the code is more exact than the paragraph above:
 
 ### 5.4 App: starting and joining (CL4, CL5)
 
-- Landing: heading "Join with a code"; under the divider, "Start a call →"
-  (when `startCalls`) beside "Start a stream →".
+- Landing: heading "Join with a code"; under the divider, a "Start a
+  stream" button and, when `startCalls`, a "Start a call" button
+  (quiet links until 2026-12-29, [the first-time UX review](reviews/first-time-ux-review.md)).
 - `#/call`: the publish-secret gate where the server needs one (the
   broadcaster's own modal), the nickname prompt as in any room, then
   `RoomView` with `target: {kind: 'call'}`. `url()` builds
@@ -356,7 +357,11 @@ Where the code is more exact than the paragraph above:
   link can join. The call stays open while someone is in it."
   Wider than a phone it also draws the same link as a QR code, "Or scan
   with a phone" (CL12): a first-party encoder, `gawk-app/src/lib/qr.ts`,
-  since the app takes no dependency for one picture.
+  since the app takes no dependency for one picture. The card is
+  `ui/InviteCard`, which a live stream nobody has watched yet shows too.
+- With others in the call and nobody sharing, a viewer without the invite
+  card reads "Nobody is sharing yet", which points at the call bar and
+  offers no streaming actions; the count chip reads "N in the call".
 - Voice (D6, D7): `useCallVoice` in the room view. Auto-join once per
   room join; `unmute()`; the failure line; `gawk:call-mic`. The first-join
   talk-mode card is not shown in a room with cameras: Voice activity is
