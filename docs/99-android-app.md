@@ -703,9 +703,13 @@ number is ever quoted as evidence for G2, G3, G4 or G8.
   docs/67 D24, on Android. If the self-hosted runners lack `/dev/kvm`,
   only this job runs on GitHub-hosted `ubuntu-latest` (OD12), and AN1
   records which.
-- **Artifacts**: a debug-signed APK on every PR. On pushes to `main` and on
-  `gawk-android/v*` tags, a release-signed APK (OD16), attached to the
-  GitHub release by the release workflow. That's the sideload path (OD7).
+- **Artifacts**: a debug-signed APK on every PR. On a push to `main` that
+  moves `gawk-android`'s version (a release) and on a manual run, a
+  release-signed APK (OD16), attached to the GitHub release by
+  `android.yml`'s `release` job. The release PR builds the same APK
+  unsigned, so a broken release build shows before the merge. That's the
+  sideload path (OD7). Until 2026-12-30 every matching push to `main` built
+  the signed APK.
 
 ### D23 — Versioning, signing, conventions
 
