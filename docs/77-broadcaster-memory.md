@@ -70,7 +70,7 @@ From reading every shell (2026-10-24):
 | Holder | Platforms | Bound |
 |---|---|---|
 | Capture frame pool | Windows WGC: 2 BGRA frames at the **source** size, GPU. macOS SCK: 5 NV12 IOSurfaces at the encode size. iOS SCK: default depth at native size. Linux pipewiresrc: element defaults, mostly DMA-BUF | fixed per stream |
-| Conversion targets | Windows VideoProcessor: 1 + 4 ring NV12 textures at the encode size. iOS: two `CVPixelBufferPool`s | fixed per stream |
+| Conversion targets | Windows VideoProcessor: 4 ring NV12 textures at the encode size. iOS: two `CVPixelBufferPool`s | fixed per stream |
 | Encoder internals | MFT, VideoToolbox, GStreamer: opaque | driver-owned |
 | `FrameGate` (encoder → sender) | all, engine | 8 access units |
 | Carrier lane queue | all, engine | **unbounded within a GOP** (shed at each keyframe) |

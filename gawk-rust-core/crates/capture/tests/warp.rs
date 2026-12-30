@@ -39,10 +39,10 @@ fn mean(bytes: &[u8]) -> f64 {
 fn bgra_to_nv12_converts_solid_red_plausibly() {
     let Some(gpu) = warp_or_skip() else { return };
     let (w, h) = (64u32, 64u32);
-    let conv = Converter::new(&gpu, w, h, w, h).expect("converter");
+    let mut conv = Converter::new(&gpu, w, h, w, h).expect("converter");
     let tex = texture_from_bgra(&gpu, w, h, &solid_bgra(w, h, 0, 0, 255)).unwrap();
-    conv.convert(&tex).expect("convert");
-    let nv12 = conv.read_nv12().expect("readback");
+    let out = conv.convert_rotating(&tex).expect("convert");
+    let nv12 = conv.read_nv12(&out).expect("readback");
     assert_eq!(nv12.len(), (w * h * 3 / 2) as usize);
 
     let y = mean(&nv12[..(w * h) as usize]);
@@ -61,7 +61,7 @@ fn bgra_to_nv12_converts_solid_red_plausibly() {
 fn scaling_halves_dimensions_and_keeps_content() {
     let Some(gpu) = warp_or_skip() else { return };
     let (in_w, in_h, out_w, out_h) = (128u32, 128u32, 64u32, 64u32);
-    let conv = Converter::new(&gpu, in_w, in_h, out_w, out_h).expect("converter");
+    let mut conv = Converter::new(&gpu, in_w, in_h, out_w, out_h).expect("converter");
     // Left half black, right half white.
     let mut bgra = Vec::with_capacity((in_w * in_h * 4) as usize);
     for _ in 0..in_h {
@@ -71,8 +71,8 @@ fn scaling_halves_dimensions_and_keeps_content() {
         }
     }
     let tex = texture_from_bgra(&gpu, in_w, in_h, &bgra).unwrap();
-    conv.convert(&tex).expect("convert");
-    let nv12 = conv.read_nv12().expect("readback");
+    let out = conv.convert_rotating(&tex).expect("convert");
+    let nv12 = conv.read_nv12(&out).expect("readback");
     assert_eq!(nv12.len(), (out_w * out_h * 3 / 2) as usize);
 
     // Sample away from the seam: left quarter dark, right quarter bright.

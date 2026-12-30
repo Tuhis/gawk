@@ -182,12 +182,9 @@ pub struct Converter {
     processor: ID3D11VideoProcessor,
     in_width: u32,
     in_height: u32,
-    /// The NV12 output the encoder consumes, reused frame to frame.
-    nv12: ID3D11Texture2D,
-    nv12_view: ID3D11VideoProcessorOutputView,
-    /// Rotating outputs for the live path (`convert_rotating`): the async
-    /// MFT consumes samples after we return, so a single reused output
-    /// would be overwritten mid-encode. See [`RING_SLOTS`] for the bound
+    /// The rotating NV12 outputs the encoder consumes (`convert_rotating`):
+    /// the async MFT consumes samples after we return, so a single reused
+    /// output would be overwritten mid-encode. See [`RING_SLOTS`] for the bound
     /// that keeps a slot from being reused while still in flight.
     ring: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
     ring_next: usize,
@@ -213,10 +210,10 @@ pub const RING_SLOTS: usize = 4;
 
 impl Converter {
     /// The pixel bytes of the textures this converter has allocated: the
-    /// reused NV12 output and the ring slots filled so far (docs/77 D4).
+    /// ring slots filled so far (docs/77 D4).
     pub fn pixel_bytes(&self) -> u64 {
         let nv12 = u64::from(self.out_width) * u64::from(self.out_height) * 3 / 2;
-        nv12 * (1 + self.ring.len() as u64)
+        nv12 * self.ring.len() as u64
     }
 
     pub fn new(
@@ -259,31 +256,6 @@ impl Converter {
             }
         }
 
-        let nv12 = new_texture(
-            &gpu.device,
-            out_width,
-            out_height,
-            DXGI_FORMAT_NV12,
-            D3D11_USAGE_DEFAULT,
-            D3D11_BIND_RENDER_TARGET.0 as u32,
-            0,
-        )?;
-        let nv12_view = unsafe {
-            let mut view = None;
-            video.CreateVideoProcessorOutputView(
-                &nv12,
-                &enumerator,
-                &D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
-                    ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-                    Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                        Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 },
-                    },
-                },
-                Some(&mut view),
-            )?;
-            view.expect("output view create succeeded without a view")
-        };
-
         // Aspect preservation on mid-broadcast resizes (docs/38 D11
         // amendment): the encoder's dimensions are fixed for the session,
         // so when this converter's INPUT aspect no longer matches the
@@ -322,8 +294,6 @@ impl Converter {
             processor,
             in_width,
             in_height,
-            nv12,
-            nv12_view,
             ring: Vec::new(),
             ring_next: 0,
             out_width,
@@ -336,17 +306,7 @@ impl Converter {
         self.in_width == width && self.in_height == height
     }
 
-    /// Converts one BGRA texture into the reused NV12 output and returns it.
-    /// The caller must be done with the previous frame's output — the MFT
-    /// copies/consumes the sample before the next convert (one pump, no
-    /// pipelining, which is exactly the ≤1-frame-latency posture).
-    pub fn convert(&self, input: &ID3D11Texture2D) -> Result<ID3D11Texture2D> {
-        let input_view = self.input_view(input)?;
-        self.blt(&input_view, &self.nv12_view, self.dest_rect)?;
-        Ok(self.nv12.clone())
-    }
-
-    /// The live-path convert: writes into a rotating output so the async
+    /// Converts one BGRA texture to NV12, into a rotating output so the async
     /// encoder can still be reading the previous frame's texture when the
     /// next convert runs. Slots are created lazily.
     pub fn convert_rotating(&mut self, input: &ID3D11Texture2D) -> Result<ID3D11Texture2D> {
@@ -440,11 +400,10 @@ impl Converter {
         Ok((w, h, rgba))
     }
 
-    /// Staging readback of the NV12 output — WARP-test support (the
-    /// conversion-correctness pin) and never the live path.
-    pub fn read_nv12(&self) -> Result<Vec<u8>> {
-        let (row_pitch, bytes) =
-            read_texture(&self.gpu, &self.nv12, self.out_width, self.out_height, 1)?;
+    /// Staging readback of an NV12 output of `convert_rotating` — WARP-test
+    /// support (the conversion-correctness pin) and never the live path.
+    pub fn read_nv12(&self, nv12: &ID3D11Texture2D) -> Result<Vec<u8>> {
+        let (row_pitch, bytes) = read_texture(&self.gpu, nv12, self.out_width, self.out_height, 1)?;
         // NV12: H rows of Y then H/2 rows of interleaved UV, both W wide.
         let w = self.out_width as usize;
         let h = self.out_height as usize;
