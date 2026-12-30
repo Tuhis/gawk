@@ -53,6 +53,25 @@ func TestExpositionCarriesTheProbeVerdicts(t *testing.T) {
 	}
 }
 
+// The writer's dropped batches are counted so they are visible; that needs
+// them exported, with the SQL console on or off.
+func TestExpositionCarriesTheDroppedBatches(t *testing.T) {
+	r := New("1.9.0", false)
+	late := uint64(2)
+	r.SetSessionCounters(func() uint64 { return late }, func() uint64 { return 7 })
+	late = 3 // read at scrape time, not at wiring time
+	out := scrape(t, r)
+	for _, want := range []string{
+		"# TYPE gawk_telemetry_late_batches_total counter",
+		"gawk_telemetry_late_batches_total 3",
+		"gawk_telemetry_duplicate_batches_total 7",
+	} {
+		if !strings.Contains(out, want+"\n") {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
 // The chart's alert rules name these metrics in PromQL strings that nothing
 // compiles. A renamed gauge would leave an alert that can never fire — the
 // exact silent-rot shape the alerts exist to end — so every name the rules use

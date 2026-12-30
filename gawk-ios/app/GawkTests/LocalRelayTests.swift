@@ -387,6 +387,15 @@ final class LocalRelayTests: XCTestCase {
         XCTAssertEqual(failed.n, 1, "an opt-out is not a failure")
     }
 
+    /// A shared screen is a home broadcast: its resume token must not follow
+    /// the room to a party's local relay (docs/76 §8).
+    func testARoomWithASharedScreenStaysHome() {
+        XCTAssertTrue(RoomPlayerModel.mayMove(share: .idle))
+        XCTAssertFalse(RoomPlayerModel.mayMove(share: .starting))
+        XCTAssertFalse(RoomPlayerModel.mayMove(share: .sharing))
+        XCTAssertFalse(RoomPlayerModel.mayMove(share: .stopping))
+    }
+
     /// The 4012 copy is the shared engine's (docs/76 item 28).
     func testThePartyFullCopy() {
         XCTAssertEqual(

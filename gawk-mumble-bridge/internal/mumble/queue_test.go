@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -40,29 +41,45 @@ func TestAudioQueueDropsOldestWithoutBlocking(t *testing.T) {
 }
 
 func TestAudioQueuePopWaitsAndCloses(t *testing.T) {
-	q := NewAudioQueue(0) // clamps to 1
-	go func() {
-		time.Sleep(20 * time.Millisecond)
+	// A bubble: the clock is fake and synctest.Wait returns once every
+	// goroutine in it is durably blocked, so "Pop is waiting" is observed,
+	// not slept for.
+	synctest.Test(t, func(t *testing.T) {
+		q := NewAudioQueue(0) // clamps to 1
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		type popped struct {
+			p   AudioPacket
+			err error
+		}
+		got := make(chan popped, 1)
+		go func() {
+			p, err := q.Pop(ctx)
+			got <- popped{p, err}
+		}()
+		synctest.Wait()
+		select {
+		case r := <-got:
+			t.Fatalf("Pop returned %+v %v from an empty queue", r.p, r.err)
+		default:
+		}
 		q.Push(AudioPacket{Seq: 1, Opus: []byte{1}})
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	p, err := q.Pop(ctx)
-	if err != nil || p.Seq != 1 {
-		t.Fatalf("pop %+v %v", p, err)
-	}
-	q.Push(AudioPacket{Seq: 2, Opus: []byte{2}})
-	q.Close()
-	q.Push(AudioPacket{Seq: 3, Opus: []byte{3}}) // discarded after close
-	if p, err := q.Pop(ctx); err != nil || p.Seq != 2 {
-		t.Fatalf("queued packet survives close: %+v %v", p, err)
-	}
-	if _, err := q.Pop(ctx); !errors.Is(err, ErrClosed) {
-		t.Fatalf("closed and empty: %v", err)
-	}
-	short, cancel2 := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel2()
-	if _, err := NewAudioQueue(1).Pop(short); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("ctx: %v", err)
-	}
+		if r := <-got; r.err != nil || r.p.Seq != 1 {
+			t.Fatalf("pop %+v %v", r.p, r.err)
+		}
+		q.Push(AudioPacket{Seq: 2, Opus: []byte{2}})
+		q.Close()
+		q.Push(AudioPacket{Seq: 3, Opus: []byte{3}}) // discarded after close
+		if p, err := q.Pop(ctx); err != nil || p.Seq != 2 {
+			t.Fatalf("queued packet survives close: %+v %v", p, err)
+		}
+		if _, err := q.Pop(ctx); !errors.Is(err, ErrClosed) {
+			t.Fatalf("closed and empty: %v", err)
+		}
+		short, cancel2 := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel2()
+		if _, err := NewAudioQueue(1).Pop(short); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("ctx: %v", err)
+		}
+	})
 }

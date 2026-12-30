@@ -29,22 +29,19 @@ import (
 // ever holds its lock across the other's.
 func TestHubAndRoomRegistryNeverDeadlock(t *testing.T) {
 	discardLog := slog.New(slog.NewTextHandler(io.Discard, nil))
-	var roomReg *roomsrv.Registry
-	r := hub.NewRegistry(discardLog, hub.Options{
-		BroadcastGrace: time.Minute,
-		IDReserved:     func(id string) bool { return roomReg != nil && roomReg.Has(id) },
-	})
+	r := hub.NewRegistry(discardLog, hub.Options{BroadcastGrace: time.Minute})
 	// The broadcast source is the transport's, as in Run: single-pod shape
 	// here (no SetCluster), so it is the local hub behind one more call.
 	cfg := config.Config{Addr: "127.0.0.1:0", MaxIdleTimeout: 30 * time.Second, KeepAlivePeriod: 10 * time.Second, Rooms: true}
 	srv := transport.New(cfg, r, func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return nil, errors.New("no cert") },
 		discardLog, metrics.NewServerMetrics(prometheus.NewRegistry()))
-	roomReg = roomsrv.NewRegistry(roomsrv.Options{
+	roomReg := roomsrv.NewRegistry(roomsrv.Options{
 		Broadcasts: srv.RoomBroadcasts(),
 		Obfuscate:  r.ObfuscateID,
 		Log:        discardLog,
 		EmptyGrace: time.Hour,
 	})
+	r.Bind(hubHooks(hubPeers{rooms: roomReg}, discardLog))
 
 	// One live broadcast attached to one adopted room, so Refresh has
 	// something to ask the hub about.

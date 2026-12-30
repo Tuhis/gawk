@@ -862,6 +862,9 @@ func (p *Projection) endBroadcastLocked(b *broadcastState, now time.Time) {
 	delete(p.bcasts, b.key)
 }
 
+// appendEndedLocked moves a broadcast into the recessed history group with its
+// stored verdict (owner decision, §4.8.1). Served from there rather than
+// recomputed — it shows the FINAL verdict, and it costs nothing.
 func (p *Projection) appendEndedLocked(v BroadcastView, at time.Time) {
 	v.Lifecycle = "ended"
 	// One key, one tombstone. A broadcast key names the CODE, not one session
@@ -1106,15 +1109,6 @@ func (p *Projection) EndSession(broadcastKey, sessionID string) {
 	if b, ok := p.bcasts[broadcastKey]; ok {
 		delete(b.sessions, sessionID)
 	}
-}
-
-// NoteEnded moves a broadcast into the recessed history group with its stored
-// verdict (owner decision, §4.8.1). Served from there rather than
-// recomputed — it shows the FINAL verdict, and it costs nothing.
-func (p *Projection) NoteEnded(v BroadcastView) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.appendEndedLocked(v, p.now())
 }
 
 // Snapshot renders the current fleet, evaluating the SAME rules diagnose()

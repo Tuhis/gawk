@@ -249,7 +249,13 @@ export default defineConfig({
     // The shared session package (docs/55 D3) is tested where it lives, by
     // this run: it has no toolchain of its own. Every consumer's vitest
     // includes it, so a change to it is exercised against each of them.
-    include: ['src/**/*.test.{ts,tsx}', '../../common-ts/oidc-session/**/*.test.ts'],
+    // scripts/ holds the CI gate on the event catalogue (validate-asyncapi.mjs,
+    // docs/52 D3); its test proves the gate can fail.
+    include: [
+      'src/**/*.test.{ts,tsx}',
+      'scripts/**/*.test.ts',
+      '../../common-ts/oidc-session/**/*.test.ts',
+    ],
     coverage: {
       provider: 'v8',
       include: ['src/**/*.{ts,tsx}', '**/common-ts/oidc-session/*.ts'],

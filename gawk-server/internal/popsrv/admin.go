@@ -28,9 +28,7 @@ func (m *Manager) AdminPops() []adminapi.PopState {
 		}
 		p, _ := m.pop(l.name)
 		row := l.adminState(p)
-		if of := m.offers.Load(); of != nil {
-			row.OffersSent = of.Sent(l.name)
-		}
+		row.OffersSent = m.offers.count(l.name)
 		out = append(out, row)
 	}
 	slices.SortFunc(out, func(a, b adminapi.PopState) int {

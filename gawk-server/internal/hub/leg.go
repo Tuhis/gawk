@@ -38,18 +38,16 @@ import (
 // one of the far end's MaxUplinkCarriers slots into the next rotation.
 const LegResetDelay = 150 * time.Millisecond
 
-// LegOptions configures SubscribeLeg.
+// LegOptions configures a PoP leg (SubscribeSpec.Leg).
 type LegOptions struct {
 	// Carrier selects carrier delivery for deltas and parity. False is a
-	// datagram leg, byte-identical to SubscribeInternal (home's
+	// datagram leg, byte-identical to an edge session (home's
 	// -uplink-carriers=false, or -pop-leg-delivery=datagram).
 	Carrier bool
 	// ResetDelay is how long a finished carrier lives before its reset.
 	// Zero means LegResetDelay.
 	ResetDelay time.Duration
-	// Now and AfterFunc are the clock, replaced in tests. Nil means the
-	// time package's.
-	Now       func() time.Time
+	// AfterFunc arms the reset, replaced in tests. Nil means time.AfterFunc.
 	AfterFunc func(time.Duration, func()) (stop func() bool)
 }
 
@@ -57,29 +55,10 @@ func (o LegOptions) withDefaults() LegOptions {
 	if o.ResetDelay <= 0 {
 		o.ResetDelay = LegResetDelay
 	}
-	if o.Now == nil {
-		o.Now = time.Now
-	}
 	if o.AfterFunc == nil {
 		o.AfterFunc = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
 	}
 	return o
-}
-
-// SubscribeLeg registers a PoP leg on broadcast id (docs/76 item 18): an
-// internal subscriber (as SubscribeInternal: exempt from the caps, out of the
-// viewer count, a downstream count it reports honoured, all parity served,
-// never an audio lane) whose keyframe streams never evict it for being slow,
-// since a leg crosses a WAN. With o.Carrier its deltas and parity are written
-// as carrier records under the rules above; without, it is a datagram leg.
-func (r *Registry) SubscribeLeg(id string, conn Conn, o LegOptions) (*Subscriber, error) {
-	so := subscribeOpts{internal: true, leg: true}
-	if o.Carrier {
-		so.reliable = true
-		so.legCarrier = true
-		so.legOpts = o.withDefaults()
-	}
-	return r.subscribeOpts(id, conn, so)
 }
 
 // legKfValid marks legKfID as holding a keyframe's frameID.
@@ -159,19 +138,13 @@ func (s *Subscriber) drainLeg() {
 				s.carrierRecordsDropped.Add(1)
 				break
 			}
-			scratch, err = wire.AppendCarrierRecord(scratch[:0], dgram)
-			if err != nil {
+			needsOpen := s.currentCarrier() == nil
+			framed, n, ok := frameCarrierRecord(dgram, &scratch, needsOpen)
+			if !ok {
 				s.carrierRecordsDropped.Add(1)
 				break
 			}
-			needsOpen := s.currentCarrier() == nil
-			n := len(scratch)
-			if needsOpen {
-				n += wire.CarrierPrologueSize
-			}
-			if !s.hub.registry.consumeBandwidth(n) {
-				s.dropped.Add(1)
-				s.hub.countBandwidthDrop(n)
+			if !s.chargeEgress(n) {
 				break
 			}
 			res := legOK
@@ -179,7 +152,7 @@ func (s *Subscriber) drainLeg() {
 				res = s.legOpenCarrier(carSeen)
 			}
 			if res == legOK {
-				res = s.legWrite(scratch, carSeen)
+				res = s.legWrite(framed, carSeen)
 			}
 			if res == legAbandoned {
 				continue
@@ -189,9 +162,7 @@ func (s *Subscriber) drainLeg() {
 				s.carrierRecordsDropped.Add(1)
 				break
 			}
-			s.carrierRecords.Add(1)
-			s.egressCarrierBytes.Add(uint64(len(scratch)))
-			s.noteCarrierParity(dgram, len(scratch))
+			s.noteCarrierRecord(dgram, framed)
 			break
 		}
 	}
@@ -200,21 +171,10 @@ func (s *Subscriber) drainLeg() {
 // legOpenCarrier opens the current GOP's carrier and writes its prologue.
 // Open failures feed the same eviction streak as a viewer's carrier opens.
 func (s *Subscriber) legOpenCarrier(carSeen uint64) legResult {
-	st, err := s.sender.OpenCarrierStream()
-	if err != nil {
-		s.noteCarrierOpenFailed()
+	st, ok := s.installCarrier()
+	if !ok {
 		return legFailed
 	}
-	s.noteCarrierOpenSucceeded()
-	s.carMu.Lock()
-	if s.closed.Load() {
-		s.carMu.Unlock()
-		st.CancelWrite()
-		return legFailed
-	}
-	s.carCurrent = st
-	s.carMu.Unlock()
-	s.carrierStreams.Add(1)
 	// No deadline on a leg's records: only a rotation ends a write.
 	_ = st.SetWriteDeadline(time.Time{})
 

@@ -105,6 +105,54 @@ func (p *uplinkPoP) row(id string) (BroadcastUplink, bool) {
 	return BroadcastUplink{}, false
 }
 
+// barrier returns once the PoP has dispatched every record home sent
+// before it: records are dispatched in order on the link's one reader, and a
+// want for an ID the PoP never saw is answered with a refusal.
+func (p *uplinkPoP) barrier(t *testing.T) {
+	t.Helper()
+	const unknown = "ZZZZZZ"
+	p.l.send(poplink.Want{ID: unknown})
+	for {
+		if r := expect[*poplink.Refuse](t, p.l); r.ID == unknown {
+			return
+		}
+	}
+}
+
+// legDone is the done channel of id's current leg loop: closed when the
+// loop has returned and will dial no more.
+func (p *uplinkPoP) legDone(t *testing.T, id string) chan struct{} {
+	t.Helper()
+	p.c.up.mu.Lock()
+	defer p.c.up.mu.Unlock()
+	b := p.c.up.bcasts[id]
+	if b == nil || b.legDone == nil {
+		t.Fatalf("%s: no leg loop", id)
+	}
+	return b.legDone
+}
+
+func waitClosed(t *testing.T, ch <-chan struct{}, desc string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(waitFor):
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+}
+
+// eventually polls cond until it holds, failing the test after waitFor.
+func eventually(t *testing.T, cond func() bool, desc string) {
+	t.Helper()
+	deadline := time.Now().Add(waitFor)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", desc)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func (p *uplinkPoP) waitRow(t *testing.T, id string, ok func(BroadcastUplink, bool) bool) BroadcastUplink {
 	t.Helper()
 	deadline := time.Now().Add(waitFor)
@@ -166,7 +214,7 @@ func TestReserveMintLinked(t *testing.T) {
 	p.waitRow(t, "JKM345", func(b BroadcastUplink, ok bool) bool { return ok && b.Reservation == resOK })
 	// A reserved answer for an ID the uplink never saw is ignored.
 	p.l.send(poplink.Reserved{ID: "NPQ678", Result: poplink.ReservedOK})
-	time.Sleep(20 * time.Millisecond)
+	p.barrier(t)
 	if _, ok := p.row("NPQ678"); ok {
 		t.Fatal("an unknown reserved answer created a broadcast")
 	}
@@ -264,15 +312,15 @@ func TestWantOpensTheLegUntilNoDemand(t *testing.T) {
 		t.Fatalf("stats record %+v", st)
 	}
 	// The leg pings home at once: bytes counted.
-	deadline := time.Now().Add(waitFor)
-	for p.c.UplinkStats().Bytes == 0 || leg.datagrams() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the leg wrote nothing")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	eventually(t, func() bool { return p.c.UplinkStats().Bytes != 0 && leg.datagrams() != 0 }, "the leg to write")
+	// A repeated want is handled in order, and a second leg would replace
+	// the loop's done channel when the want is admitted.
+	done := p.legDone(t, id)
 	p.l.send(poplink.Want{ID: id})
-	time.Sleep(30 * time.Millisecond)
+	p.barrier(t)
+	if p.legDone(t, id) != done {
+		t.Fatal("a repeated want started a second leg loop")
+	}
 	if n := len(p.f.dialsTo("/pop/publish/")); n != 1 {
 		t.Fatalf("%d leg dials after a repeated want", n)
 	}
@@ -281,7 +329,8 @@ func TestWantOpensTheLegUntilNoDemand(t *testing.T) {
 	if s := p.c.UplinkStats(); s.Streams != 0 {
 		t.Fatalf("stats after 4013: %+v", s)
 	}
-	time.Sleep(50 * time.Millisecond)
+	// The leg loop returned: nothing is left to redial.
+	waitClosed(t, done, "the leg loop to end on 4013")
 	if n := len(p.f.dialsTo("/pop/publish/")); n != 1 {
 		t.Fatalf("redialled after 4013: %d dials", n)
 	}
@@ -390,6 +439,81 @@ func TestWantWaitsForTheBroadcaster(t *testing.T) {
 	p.waitRow(t, id, func(_ BroadcastUplink, found bool) bool { return !found })
 }
 
+// A kept want is admitted when its broadcaster returns, not before
+// (docs/76 items 19 and 27): the budget may have gone to another broadcast
+// meanwhile. Then home is told once, as for any want over the budget, and the
+// want is dropped, so a later want is what opens the leg.
+func TestAReturningBroadcasterIsAdmittedAgain(t *testing.T) {
+	p := newUplinkPoP(t, poplink.Config{PopName: "p", Uplink: pops.Budget{MaxStreams: 1}})
+	a, apub := p.publish(t)
+	p.reserve(t, a, poplink.ReservedOK)
+	b, bpub := p.publish(t)
+	defer bpub.Close()
+	p.reserve(t, b, poplink.ReservedOK)
+	p.l.send(poplink.Want{ID: a})
+	p.nextLeg(t)
+	apub.Close()
+	// Wait for the budget slot itself: the row also reads "not forwarded"
+	// before the leg's session has started.
+	eventually(t, func() bool {
+		p.c.up.mu.Lock()
+		defer p.c.up.mu.Unlock()
+		return p.c.up.bcasts[a].wanted && p.c.up.bcasts[a].leg == nil
+	}, "the away broadcast's leg to close")
+	p.l.send(poplink.Want{ID: b})
+	legB := p.nextLeg(t)
+	p.waitRow(t, b, func(r BroadcastUplink, _ bool) bool { return r.Forwarded })
+
+	_, apub2, err := p.r.ResumePublish(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer apub2.Close()
+	if r := expect[*poplink.Refuse](t, p.l); r.ID != a || r.Reason != poplink.RefuseBudget {
+		t.Fatalf("returning broadcaster over the budget: %+v", r)
+	}
+	if row, _ := p.row(a); row.Wanted || !row.BudgetFull {
+		t.Fatalf("refused row %+v", row)
+	}
+	// Once: the next ticks neither repeat it nor dial.
+	none[*poplink.Refuse](t, p.l, 3*uplinkTick)
+	if n := len(p.f.dialsTo("/pop/publish/")); n != 2 {
+		t.Fatalf("%d leg dials, want 2", n)
+	}
+
+	legB.homeClose(wire.CloseCodePopNoDemand)
+	p.waitRow(t, a, func(r BroadcastUplink, _ bool) bool { return !r.BudgetFull })
+	p.l.send(poplink.Want{ID: a})
+	p.nextLeg(t)
+}
+
+// One tick that sees a broadcaster leave and another return gives the slot
+// over, whichever of the two it looks at first.
+func TestALeavingBroadcasterFreesTheBudgetInTheSameTick(t *testing.T) {
+	for range 8 { // the broadcasts are a map: try several orders
+		p := newUplinkPoP(t, poplink.Config{PopName: "p", Uplink: pops.Budget{MaxStreams: 1}})
+		a, apub := p.publish(t)
+		p.reserve(t, a, poplink.ReservedOK)
+		b, bpub := p.publish(t)
+		p.reserve(t, b, poplink.ReservedOK)
+		apub.Close()
+		p.l.send(poplink.Want{ID: a}) // kept: a is away
+		p.l.send(poplink.Want{ID: b})
+		p.nextLeg(t)
+		p.waitRow(t, a, func(r BroadcastUplink, _ bool) bool { return r.Wanted })
+
+		p.c.up.mu.Lock() // hold the tick off while both change
+		bpub.Close()
+		_, apub2, err := p.r.ResumePublish(a)
+		p.c.up.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.waitRow(t, a, func(r BroadcastUplink, _ bool) bool { return r.Forwarded })
+		apub2.Close()
+	}
+}
+
 // Home refusing a leg: 404/409 means the reservation is gone (reserve
 // again, drop the want); 451/401/403/426 drop the want; anything else is
 // retried.
@@ -422,15 +546,10 @@ func TestLegDialRefusals(t *testing.T) {
 				p.waitRow(t, id, func(b BroadcastUplink, _ bool) bool { return !b.Wanted && b.Reservation == resPending })
 				return
 			}
-			deadline := time.Now().Add(waitFor)
-			for len(p.f.dialsTo("/pop/publish/")) == 0 {
-				if time.Now().After(deadline) {
-					t.Fatal("no leg dial")
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
+			eventually(t, func() bool { return len(p.f.dialsTo("/pop/publish/")) != 0 }, "a leg dial")
 			p.waitRow(t, id, func(b BroadcastUplink, _ bool) bool { return !b.Wanted && b.Reservation == resOK })
-			time.Sleep(legRetryMax / 10)
+			// The leg loop returned: nothing is left to retry.
+			waitClosed(t, p.legDone(t, id), "the leg loop to end on a terminal refusal")
 			if n := len(p.f.dialsTo("/pop/publish/")); n != 1 {
 				t.Fatalf("%d dials for a terminal refusal", n)
 			}
@@ -448,13 +567,7 @@ func TestLegDialRefusals(t *testing.T) {
 			return nil, nil, nil
 		})
 		p.l.send(poplink.Want{ID: id})
-		deadline := time.Now().Add(waitFor)
-		for len(p.f.dialsTo("/pop/publish/")) < 2 {
-			if time.Now().After(deadline) {
-				t.Fatal("a transient refusal was not retried")
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		eventually(t, func() bool { return len(p.f.dialsTo("/pop/publish/")) >= 2 }, "a transient refusal to be retried")
 		if row, _ := p.row(id); !row.Wanted {
 			t.Fatalf("want dropped on a transient refusal: %+v", row)
 		}

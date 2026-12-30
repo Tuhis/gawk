@@ -1,5 +1,55 @@
 # Changelog
 
+## [1.16.1](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.16.0...gawk-admin/v1.16.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **relay:** give a room a new epoch whenever its participant IDs restart ([#1189](https://github.com/Tuhis/gawk/issues/1189)) ([1176322](https://github.com/Tuhis/gawk/commit/1176322a2a794a6814703c7d151af7620171749c))
+
+## [1.16.0](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.4...gawk-admin/v1.16.0) (2026-12-29)
+
+
+### Features
+
+* **r100:** report, block and contact in the apps ([#1114](https://github.com/Tuhis/gawk/issues/1114)) ([001d462](https://github.com/Tuhis/gawk/commit/001d462371e698a67bf139471cab96c45949e4ef))
+
+## [1.15.4](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.3...gawk-admin/v1.15.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* **admin:** drop ended broadcasts and rooms from the event bus live view ([#1151](https://github.com/Tuhis/gawk/issues/1151)) ([fdae9b5](https://github.com/Tuhis/gawk/commit/fdae9b52e6cb8b4e81b85d7c3d62dc2bfdb0abe2))
+
+## [1.15.3](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.2...gawk-admin/v1.15.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **gawk-admin:** let the portal nav leave the API page ([#1067](https://github.com/Tuhis/gawk/issues/1067)) ([ce27213](https://github.com/Tuhis/gawk/commit/ce27213cc79860523abb787cf515ac6f522813ed))
+
+## [1.15.2](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.1...gawk-admin/v1.15.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **admin:** move apiextensions-apiserver to v0.38.0 with client-go ([a19f2f3](https://github.com/Tuhis/gawk/commit/a19f2f3823d4f87df81838980ed1244648bfacc2))
+* **server:** subscribe the PoP hello refresh before the link dials ([4587ea3](https://github.com/Tuhis/gawk/commit/4587ea381effb6bd2e4d289eb7ebebbd4fa012b3))
+
+## [1.15.1](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.15.0...gawk-admin/v1.15.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **server:** ten relay bugs from the architecture review, and the refactors that came with them ([#968](https://github.com/Tuhis/gawk/issues/968)) ([46dba00](https://github.com/Tuhis/gawk/commit/46dba0069dc0774d24ee1fbd2cbc72d2f4d182ff))
+
+## [1.15.0](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.14.0...gawk-admin/v1.15.0) (2026-12-08)
+
+
+### Features
+
+* **r97:** ask to join a call, and share from the desktop app as you ([#965](https://github.com/Tuhis/gawk/issues/965)) ([3c57b08](https://github.com/Tuhis/gawk/commit/3c57b08991c0450581705a60168fab058ac4fb5b))
+
 ## [1.14.0](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.13.0...gawk-admin/v1.14.0) (2026-11-29)
 
 

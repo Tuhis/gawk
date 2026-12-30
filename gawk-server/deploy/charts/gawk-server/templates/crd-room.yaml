@@ -142,6 +142,15 @@ spec:
                     relay without -room-cameras. A dynamic room gets it from
                     `?cameras=1` at creation; on a static room a change
                     applies at once, and turning it off ends every camera.
+                askToJoin:
+                  type: boolean
+                  description: >-
+                    R97 (docs/100 D1, D26): the room asks before people join.
+                    The link alone no longer lets anyone in; someone inside
+                    lets them in, and on a static room the attach secret
+                    walks in. Only with cameras. A call gets it from `?ask=1`
+                    at creation; on a static room an edit applies at once and
+                    clears a keeper's override (status.askToJoin).
                 screening:
                   type: string
                   enum: [exempt]
@@ -242,6 +251,49 @@ spec:
                     empties, cleared by the next join. The janitor deletes a
                     dynamic room whose lease is stale past its long window
                     AND whose emptySince is older than the empty grace.
+                askToJoin:
+                  type: object
+                  nullable: true
+                  description: >-
+                    R97 (docs/100 D26): a keeper's mid-call override of
+                    spec.askToJoin, valid while `spec` equals spec.askToJoin.
+                    Cleared when the pass epoch advances.
+                  required: ["on", "spec"]
+                  properties:
+                    # Quoted: YAML 1.1 reads a bare `on` as true, and the API
+                    # server then refuses the whole CRD.
+                    "on":
+                      type: boolean
+                    spec:
+                      type: boolean
+                passEpoch:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  maximum: 4294967295
+                  description: >-
+                    R97 (docs/100 D26): the room's open period. Every Ask to
+                    join pass is bound to it; the home pod advances it once
+                    the room has been empty longer than the empty grace plus
+                    the lease duration. 0 for a call's whole life.
+                lastOccupied:
+                  type: string
+                  format: date-time
+                  nullable: true
+                  description: >-
+                    R97 (docs/100 D26): the home pod's heartbeat while the
+                    room has a participant, written in every lease renewal.
+                passesRevoked:
+                  type: array
+                  maxItems: 256
+                  description: >-
+                    R97 (docs/100 D13): IDs of passes a keeper removed in the
+                    current epoch; every pod refuses them. Never a pass.
+                  items:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                    maximum: 4294967295
       # `kubectl get rooms` is the operator's view of the fleet's rooms: what
       # kind each is, its code, and which pod homes it right now.
       additionalPrinterColumns:

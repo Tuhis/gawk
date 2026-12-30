@@ -260,7 +260,9 @@ type wireRoom struct {
 		Streaming    int `json:"streaming"`
 		Watching     int `json:"watching"`
 		Attachments  int `json:"attachments"`
+		Knocks       int `json:"knocks"`
 	} `json:"counts"`
+	AskToJoin   bool `json:"askToJoin"`
 	Attachments *[]struct {
 		BroadcastID string `json:"broadcastId"`
 		Label       string `json:"label"`

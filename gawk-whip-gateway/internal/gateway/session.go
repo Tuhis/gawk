@@ -324,8 +324,12 @@ func (ss *session) onConnectionState(st webrtc.PeerConnectionState) {
 			// The sender closed it (DTLS close_notify): its DELETE is on the
 			// way; keep the session (and the relay publish) findable until it
 			// arrives, then end as lost.
-			time.AfterFunc(remoteCloseGrace, func() { ss.end(endCause{kind: endLost, reason: status.ReasonLost}) })
+			lost := func() { ss.end(endCause{kind: endLost, reason: status.ReasonLost}) }
+			ss.srv.opts.Hooks.remoteCloseTimer(remoteCloseGrace, lost)
 		}
+	}
+	if h := ss.srv.opts.Hooks.connState; h != nil {
+		h(ss, st)
 	}
 }
 
@@ -355,6 +359,9 @@ func (ss *session) goLive() {
 		r.LastErrorAt = time.Time{}
 		r.Session = &snap
 	})
+	if h := ss.srv.opts.Hooks.afterLiveRecord; h != nil {
+		h(ss)
+	}
 }
 
 func (ss *session) sendPLI(trigger string) {
@@ -409,6 +416,9 @@ func (ss *session) loop() {
 		case <-stats.C:
 			ss.sample()
 			ss.reportTelemetry()
+			if h := ss.srv.opts.Hooks.sampled; h != nil {
+				h(ss)
+			}
 		case <-connect.C:
 			ss.mu.Lock()
 			live := ss.live
@@ -558,6 +568,9 @@ func (ss *session) isLive() bool {
 // authoritative signal — whichever of DELETE, ICE failure, a violation or
 // the engine's own end arrives first decides, and the rest are no-ops).
 func (ss *session) end(c endCause) {
+	if h := ss.srv.opts.Hooks.ended; h != nil {
+		defer h(ss)
+	}
 	ss.mu.Lock()
 	if ss.ending {
 		ss.mu.Unlock()

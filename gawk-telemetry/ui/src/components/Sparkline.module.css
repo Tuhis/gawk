@@ -14,15 +14,6 @@
   fill: var(--s1);
 }
 
-.quiet circle {
-  fill: var(--text-3);
-}
-
-.quiet path {
-  stroke: var(--text-3);
-  stroke-width: 1;
-}
-
 .none {
   display: inline-block;
   color: var(--text-3);

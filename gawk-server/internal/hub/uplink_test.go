@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -125,51 +126,32 @@ func newUplinkSide(t *testing.T) *uplinkSide {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	u := &uplinkSide{r: r, id: id, pub: pub, datagram: &fakeSender{}, reliable: &fakeSender{}, dvr: &fakeSender{}}
-	s1, err := r.SubscribeParity(id, u.datagram, 2, "")
+	s1, err := r.subscribeParity(id, u.datagram, 2, "")
 	if err != nil {
-		t.Fatalf("SubscribeParity: %v", err)
+		t.Fatalf("subscribeParity: %v", err)
 	}
-	s2, err := r.SubscribeReliable(id, u.reliable, 2)
+	s2, err := r.subscribeReliable(id, u.reliable, 2)
 	if err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+		t.Fatalf("subscribeReliable: %v", err)
 	}
-	s3, err := r.SubscribeDVR(id, u.dvr, 30_000, 2, "")
+	s3, err := r.subscribeDVR(id, u.dvr, 30_000, 2, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	u.subs = []*Subscriber{s1, s2, s3}
 	return u
 }
 
-// settle waits until every subscriber's queue is empty and the reliable
-// viewer's carrier bytes have stopped moving: delivery is asynchronous, and
-// closing a subscriber cancels whatever its drain has not written yet.
+// settle waits until every subscriber's drain is idle (it runs in a synctest
+// bubble): delivery is asynchronous, and closing a subscriber cancels
+// whatever its drain has not written yet. No virtual time passes, so the two
+// sides' DVR drains, paced off the same clock, stand at the same point.
 func (u *uplinkSide) settle(t *testing.T) {
 	t.Helper()
-	carrierBytesNow := func() int {
-		n := 0
-		for _, st := range u.reliable.carrierStreams() {
-			n += len(st.bytes())
-		}
-		return n
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	last, stable := -1, 0
-	for stable < 3 {
-		if time.Now().After(deadline) {
-			t.Fatal("subscribers never settled")
-		}
-		time.Sleep(5 * time.Millisecond)
-		idle := true
-		for _, d := range uplinkStats(t, u.r, u.id).SubscriberDetails {
-			if d.QueueDepth != 0 {
-				idle = false
-			}
-		}
-		if n := carrierBytesNow(); idle && n == last {
-			stable++
-		} else {
-			last, stable = n, 0
+	synctest.Wait()
+	for _, d := range uplinkStats(t, u.r, u.id).SubscriberDetails {
+		if d.QueueDepth != 0 {
+			t.Fatalf("a subscriber's queue holds %d after its drain went idle", d.QueueDepth)
 		}
 	}
 }
@@ -187,7 +169,11 @@ func (u *uplinkSide) dvrContents(t *testing.T) [][][]byte {
 	defer b.dvr.mu.RUnlock()
 	var out [][][]byte
 	for _, g := range b.dvr.gops {
-		out = append(out, append([][]byte{g.keyframe}, g.records...))
+		gop := [][]byte{g.keyframe}
+		for _, rec := range g.records {
+			gop = append(gop, rec.data)
+		}
+		out = append(out, gop)
 	}
 	return out
 }
@@ -210,6 +196,10 @@ func comparableStats(s Stats) Stats {
 // fan-out to datagram, R19-carrier and DVR subscribers, the same accounting,
 // the same ring (docs/75 RU1, property over random frames).
 func TestUplinkCarrierRecordsIngestExactlyAsDatagrams(t *testing.T) {
+	synctest.Test(t, testUplinkCarrierRecordsIngestExactlyAsDatagrams)
+}
+
+func testUplinkCarrierRecordsIngestExactlyAsDatagrams(t *testing.T) {
 	for seed := uint64(1); seed <= 40; seed++ {
 		rng := rand.New(rand.NewPCG(seed, 0x75))
 		gops := randomUplink(t, rng)
@@ -224,6 +214,7 @@ func TestUplinkCarrierRecordsIngestExactlyAsDatagrams(t *testing.T) {
 				// carrier rotates on it: let it land on both sides first, so
 				// the two relays see the same interleaving.
 				keyframes++
+				synctest.Wait()
 				for _, side := range []*uplinkSide{viaDgram, viaCarrier} {
 					waitKeyframes(t, side.datagram, keyframes)
 					waitKeyframes(t, side.reliable, keyframes)
@@ -376,7 +367,7 @@ func TestUplinkCarrierMalformedRecordEndsCarrier(t *testing.T) {
 				t.Fatalf("StartPublish: %v", err)
 			}
 			f := &fakeSender{}
-			s, err := r.Subscribe(id, f)
+			s, err := r.Subscribe(id, f, SubscribeSpec{})
 			if err != nil {
 				t.Fatalf("Subscribe: %v", err)
 			}
@@ -416,7 +407,7 @@ func TestUplinkCarrierDropsRecordsBehindNewestKeyframe(t *testing.T) {
 				t.Fatalf("StartPublish: %v", err)
 			}
 			f := &fakeSender{}
-			s, err := r.Subscribe(id, f)
+			s, err := r.Subscribe(id, f, SubscribeSpec{})
 			if err != nil {
 				t.Fatalf("Subscribe: %v", err)
 			}

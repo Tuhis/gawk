@@ -107,8 +107,8 @@ Work from the design doc, not just the diff. For gawk, milestone docs
 ## Gates (all must pass before merge)
 
 ```sh
-cd gawk-server            && test -z "$(gofmt -l .)" && go vet ./... && CGO_ENABLED=1 go test -race ./...
-cd gawk-telemetry         && go vet ./... && go test ./...   # plus -tags duckdb
+cd gawk-server            && test -z "$(gofmt -l .)" && go vet ./... && sc ./... && CGO_ENABLED=1 go test -race ./...
+cd gawk-telemetry         && go vet ./... && go test ./...   # plus -tags duckdb, and sc -matrix
 cd gawk-app               && npm test && npm run lint && npm run build
 cd gawk-telemetry/ui      && npm ci && npm run lint && npm test && npm run build
 cd gawk-broadcast-desktop && cargo xwin clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings
@@ -122,6 +122,12 @@ the block above is a summary, not a second source of truth.
 
 `gofmt -l` prints nothing when clean — it joined the gates after R2 landed
 unformatted files (`go vet` does not check formatting, so nothing failed).
+
+`sc` is staticcheck at the version `tools/staticcheck/go.mod` pins, run in
+every Go module (`CONTRIBUTING.md` defines it). It joined the gates once the
+modules were clean, so any finding is new: fix it, or, where the fix would
+be wrong, suppress that line with `//lint:ignore <check> <reason>`. Never a
+bare ignore, and never a config file that switches a check off for everyone.
 
 Chart template changes additionally get a `helm template` render check of
 the touched values (default + one override).

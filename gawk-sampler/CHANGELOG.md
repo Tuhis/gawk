@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.2](https://github.com/Tuhis/gawk/compare/gawk-sampler/v1.2.1...gawk-sampler/v1.2.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **admin:** move apiextensions-apiserver to v0.38.0 with client-go ([a19f2f3](https://github.com/Tuhis/gawk/commit/a19f2f3823d4f87df81838980ed1244648bfacc2))
+* **server:** subscribe the PoP hello refresh before the link dials ([4587ea3](https://github.com/Tuhis/gawk/commit/4587ea381effb6bd2e4d289eb7ebebbd4fa012b3))
+
+## [1.2.1](https://github.com/Tuhis/gawk/compare/gawk-sampler/v1.2.0...gawk-sampler/v1.2.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **sampler:** retry fetch-model on a dropped connection, a 5xx or a 429 ([#956](https://github.com/Tuhis/gawk/issues/956)) ([f7cc0f0](https://github.com/Tuhis/gawk/commit/f7cc0f0796261232ed44f93b96e8bd0506acda2d))
+
 ## [1.2.0](https://github.com/Tuhis/gawk/compare/gawk-sampler/v1.1.2...gawk-sampler/v1.2.0) (2026-11-29)
 
 

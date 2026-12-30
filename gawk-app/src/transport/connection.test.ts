@@ -186,6 +186,31 @@ describe('connectWebTransport unanswered handshakes', () => {
     expect(dialed.every((d) => d.closeCalls === 1)).toBe(true);
   });
 
+  // Review of #965 round 1, finding 8: a room URL carries credentials in its
+  // query (pass=, creator=, attach=). Neither the retry log nor the timeout
+  // error, which reaches the room's log and its error text, may carry them.
+  it('never logs or reports the query of a dial URL', async () => {
+    stubHandDialedWebTransport();
+    const secret = 'deadbeefdeadbeefdeadbeefdeadbeef';
+    const result = connectWebTransport(`https://relay.test:4433/room/k7m2qx?pass=${secret}&creator=${secret}`).catch(
+      (e: unknown) => e,
+    );
+    await vi.advanceTimersByTimeAsync(DIAL_TIMEOUT_MS);
+    const err = (await result) as Error;
+    expect(err).toBeInstanceOf(DialTimeoutError);
+    expect(err.message).not.toContain(secret);
+    expect(err.message).toContain('https://relay.test:4433/room/k7m2qx');
+    expect(messages.some((m) => m.includes('retrying'))).toBe(true);
+    // And the line a successful dial logs.
+    const dialed = stubHandDialedWebTransport();
+    const ok = connectWebTransport(`https://relay.test:4433/room/k7m2qx?pass=${secret}`);
+    dialed[0].resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    await ok;
+    expect(messages.some((m) => m.includes('WebTransport connected'))).toBe(true);
+    expect(messages.filter((m) => m.includes(secret))).toEqual([]);
+  });
+
   it('does not retry a handshake the relay refused', async () => {
     const dialed = stubHandDialedWebTransport();
     const result = connectWebTransport('https://relay.test:4433/publish').catch((e: unknown) => e);

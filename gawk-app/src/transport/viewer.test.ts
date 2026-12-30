@@ -340,14 +340,76 @@ describe('ViewerPipeline', () => {
       await vi.advanceTimersByTimeAsync(0);
 
       // Deltas keep arriving, but no keyframe ever lands again.
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < 240; i++) {
         deliver(frameDgram(i + 2, false));
-        await vi.advanceTimersByTimeAsync(200);
+        await vi.advanceTimersByTimeAsync(50);
       }
 
       expect(errors.length).toBeGreaterThan(0);
       // Reconnectable, not fatal: no close code means ViewerSession retries.
       expect((errors[0] as Error & { closeCode?: number }).closeCode).toBeUndefined();
+
+      await pipeline.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not reconnect when a static screen moves again before its next keyframe', async () => {
+    // Capture is damage-driven: a static screen sends nothing, and the native
+    // encoders count their GOP in frames, so the first frames after it are
+    // deltas while the last keyframe is as old as the pause. The same goes for
+    // a slow trickle (a blinking cursor), whose GOP lasts many seconds.
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'],
+    });
+    try {
+      let deliver!: (d: Uint8Array) => void;
+      const fakeTransport: ViewerTransport = {
+        kind: 'in-process',
+        connect: async (cb) => {
+          deliver = cb.onDatagram;
+        },
+        sampleConnectionStats: () => null,
+        sampleTimeSync: () => null,
+        close: () => {},
+      };
+      const { cbs, errors } = makeCallbacks();
+      const pipeline = new ViewerPipeline(
+        'https://relay.test:4433',
+        'K7XQ2M',
+        {},
+        cbs,
+        null,
+        () => fakeTransport,
+      );
+      await pipeline.start();
+
+      // A healthy start: config + a keyframe, so the watchdog has a baseline.
+      deliver(configDgram());
+      deliver(frameDgram(1, true));
+      await vi.advanceTimersByTimeAsync(0);
+
+      let id = 2;
+      // The screen stands still, with the relay's keepalive proving the session.
+      for (let i = 0; i < 6; i++) {
+        deliver(encodeViewerCount(1));
+        await vi.advanceTimersByTimeAsync(5000);
+      }
+      // It moves again: most of a GOP of deltas, no keyframe yet.
+      for (let i = 0; i < 25; i++) {
+        deliver(frameDgram(id++, false));
+        await vi.advanceTimersByTimeAsync(16);
+      }
+      expect(errors).toEqual([]);
+
+      // Then two changes a second: a 30-frame GOP lasts 15 s.
+      deliver(frameDgram(id++, true));
+      for (let i = 0; i < 29; i++) {
+        deliver(frameDgram(id++, false));
+        await vi.advanceTimersByTimeAsync(500);
+      }
+      expect(errors).toEqual([]);
 
       await pipeline.stop();
     } finally {

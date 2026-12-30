@@ -92,7 +92,7 @@ docs/19 and docs/38 warn.
 | OD11 | `gawk-pubsim` | **Keep a shrunk Go module as test tooling** (`engine`, `fixture`, `mpegts`, `opus`, `pubsim`, `wirecheck`). Its release-please component and Linux release stop. Porting pubsim to Rust is a separate, later milestone. **Reversed 2026-10-08 by owner decision**: pubsim moved into `gawk-server` (`cmd/gawk-pubsim`, `internal/pubsim/{engine,fixture,mpegts,opus}`) and the `gawk-broadcast` module was deleted, `wirecheck` with it (see LX9). |
 | OD12 | Linux-only knobs kept | **All four**: the encoder pin (`encoder`), the audio-device pin (`audioDevice`), the H.264 dump tap (`GAWK_DUMP_H264`), and the mid-session capture rebuild. |
 | OD13 | Thumbnail | **Yes**: the 1 Hz "what viewers see" thumbnail from the live frames, as on Windows and macOS. Reverses docs/19 D16. It is dropped on any capture path where it would break zero-copy (D4, V-3). |
-| OD14 | Distro floor | **Ubuntu 24.04-class**: built in an `ubuntu:24.04` container (glibc 2.39, GStreamer 1.24, PipeWire 1.0). Covers Ubuntu 24.04+, Debian 13, Fedora 40+ and Arch. The Go card's "glibc 2.34" was never the real floor, because GStreamer ≥ 1.24 already excluded Ubuntu 22.04 and Debian 12. |
+| OD14 | Distro floor | **Ubuntu 24.04-class**: built in an `ubuntu:24.04` container (glibc 2.39, GStreamer 1.24, PipeWire 1.0). Covers Ubuntu 24.04+, Debian 13, Fedora 40+ and Arch. The Go card's "glibc 2.34" was never the real floor, because GStreamer ≥ 1.24 already excluded Ubuntu 22.04 and Debian 12. *Reaffirmed 2026-12-29:* the build stays on 24.04 and the tests also run on 26.04 (`test-ubuntu-26`). A 26.04 build would link against glibc 2.43, newer than Ubuntu 24.04's 2.39 and Debian 13's 2.41. |
 | OD15 | Version | **The desktop workspace goes to 2.0.0** on the release that first ships Linux (a one-time `release-as` override, D13), so Linux users never see 1.15 → 1.6. |
 
 ## 3. Non-goals
@@ -330,12 +330,44 @@ ever drops frames:
   so a user's cached winner carries over (D10).
 - **The encoder pin** (`encoder`, OD12) skips the cascade and still trials
   the pinned candidate.
+- **The Bitrate smoothing setting** (`encoderCpbMs`, 2026-12-29) sets
+  `vah264enc`'s `cpb-size`, to try evening out keyframe size on real
+  broadcasts: one 1440p30 broadcast at an 8 Mbps cap had 460 KB keyframes,
+  81 % of its bytes, and viewers saw them as a hitch every GOP.
+  - It is a rate-control window, not a queue: it holds no frame back and
+    adds no delay.
+  - It is a length in ms of the element's maximum bitrate, so it follows the
+    upload cap. 0 (the default) leaves the element's own two seconds.
+  - It is clamped to 500–2000 ms, because the element ignores anything
+    shorter ([gotchas](gotchas.md)). At an 8 Mbps cap the shortest is still
+    667 KB, more than those keyframes, so it may not be enough by itself.
+  - The control is on the Quality page, on Linux only, and restarts the
+    media while live like the rest of the page. The other two encoders
+    ignore it.
+- **The Quality limit setting** (`encoderMinQp`, 2026-12-29) sets
+  `vah264enc`'s `min-qp`, beside Bitrate smoothing and under the same rules
+  (Linux only, `vah264enc` only, 0 is the default, adds no delay).
+  - It is the lowest quantiser any frame may use, so keyframes that would
+    have been encoded finer come out smaller. It is not a size cap: a
+    keyframe already above the limit doesn't change.
+  - The choices are 20, 24 and 28; a hand-edited value is capped at 40. They
+    are starting points, not measurements, because the QP of our keyframes
+    isn't recorded. Whether a driver honours it is its own business.
+
+  | Criterion | Verified by |
+  |---|---|
+  | A chosen limit reaches `min-qp` in the live and the trial pipeline, capped; unset sets no property | unit (`gst_policy`) |
+  | A chosen length reaches `cpb-size` in the live and the trial pipeline, never below the floor; unset sets no property | unit (`gst_policy`) |
+  | A choice of either persists, a hand-edited value survives, a change while live restarts the media once | unit (`ui`) |
+  | The values in use are in telemetry (`bitrate-smoothing` and `quality-limit` events) and the log | code; seen on a real broadcast |
+  | On AMD or Intel hardware, average keyframe size (`keyframeBytesSent / keyframes`) at each setting's strongest against the default, same content, and whether text stays readable | owner, by hand |
 - **Forced IDR, new on Linux.** An upstream `GstForceKeyUnit` event on the
   encoder's sink pad serves the trial's forced-IDR check, the resume IDR
   (docs/38 D5) and the capture-rebuild restart.
 - **Keyframe cadence.** GOP = `fps/2` frames at the encoder input.
   Wall-clock GOP is measured and displayed (EMA α = 0.3), like the other
-  two apps.
+  two apps. Amended 2026-12-30: at most 2 s of capture time pass between
+  IDRs, on every candidate (`idr_deadline.rs`).
 - **Rung**: the shared defaults, **1920×1080, 60 fps, 12 Mbps peak,
   500 ms GOP**, with the shared advanced overrides.
   - Linux's old unset default of 16 Mbps drops to 12 (the docs/38 F-12
@@ -393,7 +425,9 @@ pipeline, on the same `GstSystemClock`:
 | `app-sink-monitor` | `pipewiresrc target-object=<sink serial> stream-properties=props,stream.capture.sink=true` | window mode + an app chosen (D8) |
 
 - **Trials** take 25 buffers (~500 ms) within one 8 s budget. The winner is
-  cached in `lastGoodAudioSource`.
+  cached in `lastGoodAudioSource`. Each runs on its own thread: when nothing
+  links the stream, `pipewiresrc` blocks its state change for 30 s, so the
+  budget is kept by leaving that thread behind (2026-12-29).
 - **Encoding moves out of gst.** The appsink feeds
   `gawk_audio::lane::Lane`: the shared `Framer` → libopus → first-packet
   TOC gate. The R25 contract (48 kHz, stereo, 128 kbps CBR, 20 ms,
@@ -564,7 +598,10 @@ and icon match the window. This is verified in V-11. The desktop entry's
   as the Go job did for the helper, so a new runtime dependency is a
   reviewed change.
 
-### D12 — Build and CI: an `ubuntu:24.04` container for everything that compiles Linux code
+### D12 — Build and CI: an `ubuntu:24.04` container for everything that builds the shipped Linux app
+
+*Since 2026-12-29* `test-ubuntu-26` also runs the Linux tests on
+`ubuntu:26.04`; nothing it compiles ships (OD14).
 
 - **In the container.** The Linux product build, plus the host clippy,
   tests and coverage for `cfg(target_os = "linux")` modules, run in an
@@ -1145,7 +1182,8 @@ The Share card's source icon shows a window for a window pick
   Linux card is `data-dl-until-released` and `data-dl-superseded-by` hides
   the Go card only once the new card has a release, so there is no window
   in which the Linux download points at a release without a tarball. D13
-  said "switches".
+  said "switches". The new app has shipped since, so the Go card and the
+  switch are gone.
 - **CI**: since every Linux host build of the workspace now links GStreamer
   and PipeWire, the host clippy moved from `lint` to `test`, and `test` runs
   in the `ubuntu:24.04` container. The skip gates are `GAWK_REQUIRE_GST` and

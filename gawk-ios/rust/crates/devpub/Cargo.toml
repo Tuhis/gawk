@@ -9,4 +9,5 @@ license.workspace = true
 [dependencies]
 gawk-encode.workspace = true
 gawk-engine.workspace = true
+gawk-wire.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }

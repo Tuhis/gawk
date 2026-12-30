@@ -177,16 +177,3 @@ func TestFixtureKeyframeCadence(t *testing.T) {
 		lastIDR = i
 	}
 }
-
-func TestUnescapeRBSP(t *testing.T) {
-	// 00 00 03 01 → the 0x03 is an emulation-prevention byte, not data.
-	got := unescapeRBSP([]byte{0x00, 0x00, 0x03, 0x01, 0x00, 0x00, 0x03, 0x02})
-	want := []byte{0x00, 0x00, 0x01, 0x00, 0x00, 0x02}
-	if !bytes.Equal(got, want) {
-		t.Errorf("unescapeRBSP = %x, want %x", got, want)
-	}
-	// A 0x03 not preceded by two zeros is ordinary data.
-	if got := unescapeRBSP([]byte{0x01, 0x03, 0x04}); !bytes.Equal(got, []byte{0x01, 0x03, 0x04}) {
-		t.Errorf("unescapeRBSP stripped a real 0x03: %x", got)
-	}
-}

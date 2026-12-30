@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -94,15 +95,15 @@ func subscribeStripe(t *testing.T, r *Registry, id string, n, bufferMs int) (*Su
 	for j := range conns {
 		conns[j] = &fakeSender{}
 	}
-	primary, err := r.SubscribeDVR(id, conns[0], bufferMs, 0, testOwner)
+	primary, err := r.subscribeDVR(id, conns[0], bufferMs, 0, testOwner)
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	var legs []*Subscriber
 	for j := 1; j < n; j++ {
-		leg, err := r.SubscribeStripeLeg(id, conns[j], StripeLeg{N: n, Member: j, Owner: testOwner, BufferMs: bufferMs}, 0)
+		leg, err := r.subscribeStripeLeg(id, conns[j], StripeLeg{N: n, Member: j, Owner: testOwner, BufferMs: bufferMs}, 0)
 		if err != nil {
-			t.Fatalf("SubscribeStripeLeg(%d): %v", j, err)
+			t.Fatalf("subscribeStripeLeg(%d): %v", j, err)
 		}
 		legs = append(legs, leg)
 	}
@@ -117,8 +118,9 @@ func subscribeStripe(t *testing.T, r *Registry, id string, n, bufferMs int) (*Su
 func TestStripedDVRPartitionIsExactCover(t *testing.T) {
 	const gops, deltas = 600, 3
 	for n := 2; n <= wire.MaxStripeLegs; n++ {
-		t.Run(fmt.Sprintf("N=%d", n), func(t *testing.T) {
+		t.Run(fmt.Sprintf("N=%d", n), inBubble(func(t *testing.T) {
 			r := NewRegistry(discardLog, stripedDVROpts())
+			endAllAtCleanup(t, r)
 			id, p, err := r.StartPublish("")
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
@@ -144,7 +146,7 @@ func TestStripedDVRPartitionIsExactCover(t *testing.T) {
 				}
 				return total >= gops+1
 			}, "every GOP to be served")
-			time.Sleep(20 * time.Millisecond) // let the last records land
+			synctest.Wait() // let the last records land
 
 			servedBy := make(map[uint32]int)
 			for j, c := range conns {
@@ -187,11 +189,11 @@ func TestStripedDVRPartitionIsExactCover(t *testing.T) {
 				}
 			}
 			for _, s := range append([]*Subscriber{primary}, legs...) {
-				if s.DVRResyncs() != 0 {
+				if s.dvrResyncs.Load() != 0 {
 					t.Errorf("a connection resynced on a ring that held everything")
 				}
 			}
-		})
+		}))
 	}
 }
 
@@ -199,7 +201,12 @@ func TestStripedDVRPartitionIsExactCover(t *testing.T) {
 // StripeState refresh stops, the primary serves every GOP again. No GOP may
 // go unserved across the expiry; duplicates are the accepted cost.
 func TestStripedDVRExpirySendsPrimaryBackToEveryGOP(t *testing.T) {
+	synctest.Test(t, testStripedDVRExpirySendsPrimaryBackToEveryGOP)
+}
+
+func testStripedDVRExpirySendsPrimaryBackToEveryGOP(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -272,8 +279,13 @@ func TestStripedDVRExpirySendsPrimaryBackToEveryGOP(t *testing.T) {
 // viewer's buffer resyncs on its own; the primary and the other leg keep
 // their cursors and serve every GOP of their residues.
 func TestStripedDVRLegFallsBehindAlone(t *testing.T) {
+	synctest.Test(t, testStripedDVRLegFallsBehindAlone)
+}
+
+func testStripedDVRLegFallsBehindAlone(t *testing.T) {
 	const n, bufferMs = 3, MinDVRBufferMs
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -294,7 +306,7 @@ func TestStripedDVRLegFallsBehindAlone(t *testing.T) {
 	}
 	ingestStripeGOP(t, p, gops, 0)
 
-	waitFor(t, 10*time.Second, func() bool { return legs[0].DVRResyncs() > 0 }, "the blocked leg to resync")
+	waitFor(t, 10*time.Second, func() bool { return legs[0].dvrResyncs.Load() > 0 }, "the blocked leg to resync")
 	want := func(member int) []uint32 {
 		var ids []uint32
 		for k := range gops + 1 {
@@ -315,9 +327,9 @@ func TestStripedDVRLegFallsBehindAlone(t *testing.T) {
 			t.Errorf("connection %d served %v, want its residue %v", j, got, want(j))
 		}
 	}
-	if primary.DVRResyncs() != 0 || legs[1].DVRResyncs() != 0 {
+	if primary.dvrResyncs.Load() != 0 || legs[1].dvrResyncs.Load() != 0 {
 		t.Errorf("resyncs: primary %d, leg 2 %d — only the blocked leg may resync",
-			primary.DVRResyncs(), legs[1].DVRResyncs())
+			primary.dvrResyncs.Load(), legs[1].dvrResyncs.Load())
 	}
 	close(block)
 }
@@ -331,9 +343,9 @@ func TestStripedDVRPacerShare(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	plain, err := r.SubscribeDVR(id, &fakeSender{}, 3000, 0, "")
+	plain, err := r.subscribeDVR(id, &fakeSender{}, 3000, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	primary, legs, _ := subscribeStripe(t, r, id, 3, 3000)
 	ring := plain.dvr
@@ -355,12 +367,12 @@ func TestStripedDVRPacerShare(t *testing.T) {
 		"striped primary": {primary, max(live/3, floor)},
 		"leg":             {legs[0], max(live/3, floor)},
 	} {
-		if got := tc.s.dvrPaceBps(); got != tc.want {
+		if got := tc.s.dvrPaceBps(live); got != tc.want {
 			t.Errorf("%s: pace rate %d, want %d", name, got, tc.want)
 		}
 	}
 	primary.ApplyStripeState(wire.StripeState{})
-	if got := primary.dvrPaceBps(); got != live {
+	if got := primary.dvrPaceBps(live); got != live {
 		t.Errorf("unstriped primary: pace rate %d, want the full %d", got, live)
 	}
 
@@ -437,9 +449,9 @@ func TestApplyStripeStateOnDVRPrimary(t *testing.T) {
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
-			s, err := r.SubscribeDVR(id, &fakeSender{}, 3000, 0, tc.owner)
+			s, err := r.subscribeDVR(id, &fakeSender{}, 3000, 0, tc.owner)
 			if err != nil {
-				t.Fatalf("SubscribeDVR: %v", err)
+				t.Fatalf("subscribeDVR: %v", err)
 			}
 			defer s.Close()
 			s.ApplyStripeState(wire.StripeState{Striped: true, StripeN: 2})
@@ -475,7 +487,7 @@ func TestStripedDVRLegNeedsTheRelayFlag(t *testing.T) {
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
-			s, err := r.SubscribeStripeLeg(id, &fakeSender{}, StripeLeg{N: 2, Member: tc.member, Owner: testOwner, BufferMs: 3000}, 0)
+			s, err := r.subscribeStripeLeg(id, &fakeSender{}, StripeLeg{N: 2, Member: tc.member, Owner: testOwner, BufferMs: 3000}, 0)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err = %v, want error %v", err, tc.wantErr)
 			}
@@ -542,7 +554,12 @@ func TestStripedDVRStatsAndReap(t *testing.T) {
 // seconds before the GOP its new legs start at. The GOPs in between are no
 // leg's: the primary must serve them in full rather than skip by residue.
 func TestStripedDVRPrimaryEngagingBehindServesItsBacklog(t *testing.T) {
+	synctest.Test(t, testStripedDVRPrimaryEngagingBehindServesItsBacklog)
+}
+
+func testStripedDVRPrimaryEngagingBehindServesItsBacklog(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -550,17 +567,17 @@ func TestStripedDVRPrimaryEngagingBehindServesItsBacklog(t *testing.T) {
 	pconn := &fakeSender{}
 	block := make(chan struct{})
 	pconn.setCarBlock(block) // the primary is stuck behind
-	primary, err := r.SubscribeDVR(id, pconn, 30000, 0, testOwner)
+	primary, err := r.subscribeDVR(id, pconn, 30000, 0, testOwner)
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	const backlog, more = 10, 10
 	for k := range backlog {
 		ingestStripeGOP(t, p, k, 2)
 	}
 	legConn := &fakeSender{}
-	if _, err := r.SubscribeStripeLeg(id, legConn, StripeLeg{N: 2, Member: 1, Owner: testOwner, BufferMs: 30000}, 0); err != nil {
-		t.Fatalf("SubscribeStripeLeg: %v", err)
+	if _, err := r.subscribeStripeLeg(id, legConn, StripeLeg{N: 2, Member: 1, Owner: testOwner, BufferMs: 30000}, 0); err != nil {
+		t.Fatalf("subscribeStripeLeg: %v", err)
 	}
 	time.Sleep(2 * time.Millisecond)
 	primary.ApplyStripeState(wire.StripeState{Striped: true, StripeN: 2})
@@ -593,32 +610,43 @@ func TestStripedDVRPrimaryEngagingBehindServesItsBacklog(t *testing.T) {
 }
 
 // waitUntilCond polls cond until it holds or the timeout elapses, leaving
-// the verdict to the caller.
+// the verdict to the caller. It must run in a synctest bubble.
 func waitUntilCond(timeout time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(timeout)
-	for !cond() {
+	for {
+		// Every caller runs in a bubble: let it settle first, so cond never
+		// reads a leg mid-GOP (its carrier opened, its keyframe not yet
+		// counted, which servedGOPs rejects as a fault).
+		synctest.Wait()
+		if cond() {
+			return true
+		}
 		if time.Now().After(deadline) {
 			return false
 		}
 		time.Sleep(time.Millisecond)
 	}
-	return true
 }
 
 // TestStripedDVRSkippingIsNotStalling (D3): a healthy leg whose residue sees
 // no GOP for longer than DVRProgressTimeout has had nothing to send, which
 // is idleness, not unreachability. It must not be evicted.
 func TestStripedDVRSkippingIsNotStalling(t *testing.T) {
+	synctest.Test(t, testStripedDVRSkippingIsNotStalling)
+}
+
+func testStripedDVRSkippingIsNotStalling(t *testing.T) {
 	opts := stripedDVROpts()
 	opts.DVRProgressTimeout = 300 * time.Millisecond
 	r := NewRegistry(discardLog, opts)
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	legConn := &fakeSender{}
-	if _, err := r.SubscribeStripeLeg(id, legConn, StripeLeg{N: 2, Member: 1, Owner: testOwner, BufferMs: 30000}, 0); err != nil {
-		t.Fatalf("SubscribeStripeLeg: %v", err)
+	if _, err := r.subscribeStripeLeg(id, legConn, StripeLeg{N: 2, Member: 1, Owner: testOwner, BufferMs: 30000}, 0); err != nil {
+		t.Fatalf("subscribeStripeLeg: %v", err)
 	}
 	// One second of GOPs that all belong to the primary.
 	sent := 0
@@ -643,9 +671,14 @@ func TestStripedDVRSkippingIsNotStalling(t *testing.T) {
 // half the time. Skipping those must not count as progress, or the dead
 // leg dodges DVRProgressTimeout forever.
 func TestStripedDVRDeadLegIsStillEvicted(t *testing.T) {
+	synctest.Test(t, testStripedDVRDeadLegIsStillEvicted)
+}
+
+func testStripedDVRDeadLegIsStillEvicted(t *testing.T) {
 	opts := stripedDVROpts()
 	opts.DVRProgressTimeout = 3 * time.Second
 	r := NewRegistry(discardLog, opts)
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -653,8 +686,8 @@ func TestStripedDVRDeadLegIsStillEvicted(t *testing.T) {
 	legConn := &fakeSender{}
 	legConn.setKfWriteErr(errors.New("peer gone"))
 	legConn.setCarBlock(make(chan struct{}))
-	if _, err := r.SubscribeStripeLeg(id, legConn, StripeLeg{N: 2, Member: 1, Owner: testOwner, BufferMs: MinDVRBufferMs}, 0); err != nil {
-		t.Fatalf("SubscribeStripeLeg: %v", err)
+	if _, err := r.subscribeStripeLeg(id, legConn, StripeLeg{N: 2, Member: 1, Owner: testOwner, BufferMs: MinDVRBufferMs}, 0); err != nil {
+		t.Fatalf("subscribeStripeLeg: %v", err)
 	}
 	evicted := func() bool {
 		code, closed := legConn.getCloseInfo()
@@ -674,7 +707,12 @@ func TestStripedDVRDeadLegIsStillEvicted(t *testing.T) {
 // old leg closes — while its primary is behind. The GOPs between the
 // primary's cursor and the new legs' start must still be served.
 func TestStripedDVRWideningBehindLeavesNoHole(t *testing.T) {
+	synctest.Test(t, testStripedDVRWideningBehindLeavesNoHole)
+}
+
+func testStripedDVRWideningBehindLeavesNoHole(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -682,14 +720,14 @@ func TestStripedDVRWideningBehindLeavesNoHole(t *testing.T) {
 	pconn := &fakeSender{}
 	block := make(chan struct{})
 	pconn.setCarBlock(block)
-	primary, err := r.SubscribeDVR(id, pconn, 30000, 0, testOwner)
+	primary, err := r.subscribeDVR(id, pconn, 30000, 0, testOwner)
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	oldLegConn := &fakeSender{}
-	oldLeg, err := r.SubscribeStripeLeg(id, oldLegConn, StripeLeg{N: 2, Member: 1, Owner: testOwner, BufferMs: 30000}, 0)
+	oldLeg, err := r.subscribeStripeLeg(id, oldLegConn, StripeLeg{N: 2, Member: 1, Owner: testOwner, BufferMs: 30000}, 0)
 	if err != nil {
-		t.Fatalf("SubscribeStripeLeg: %v", err)
+		t.Fatalf("subscribeStripeLeg: %v", err)
 	}
 	primary.ApplyStripeState(wire.StripeState{Striped: true, StripeN: 2})
 	time.Sleep(2 * time.Millisecond)
@@ -708,8 +746,8 @@ func TestStripedDVRWideningBehindLeavesNoHole(t *testing.T) {
 
 	newConns := []*fakeSender{{}, {}}
 	for j, c := range newConns {
-		if _, err := r.SubscribeStripeLeg(id, c, StripeLeg{N: 3, Member: j + 1, Owner: testOwner, BufferMs: 30000}, 0); err != nil {
-			t.Fatalf("SubscribeStripeLeg(new %d): %v", j+1, err)
+		if _, err := r.subscribeStripeLeg(id, c, StripeLeg{N: 3, Member: j + 1, Owner: testOwner, BufferMs: 30000}, 0); err != nil {
+			t.Fatalf("subscribeStripeLeg(new %d): %v", j+1, err)
 		}
 	}
 	time.Sleep(2 * time.Millisecond)
@@ -746,14 +784,19 @@ func TestStripedDVRWideningBehindLeavesNoHole(t *testing.T) {
 // the old period's start (review R87 SG1, round 1). A refresh of the same
 // width keeps the start; a new width or an expiry starts a new period.
 func TestDVRStripeStateIsPublishedWhole(t *testing.T) {
+	synctest.Test(t, testDVRStripeStateIsPublishedWhole)
+}
+
+func testDVRStripeStateIsPublishedWhole(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, _, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	s, err := r.SubscribeDVR(id, &fakeSender{}, 3000, 0, testOwner)
+	s, err := r.subscribeDVR(id, &fakeSender{}, 3000, 0, testOwner)
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	defer s.Close()
 	s.ApplyStripeState(wire.StripeState{Striped: true, StripeN: 2})
@@ -802,8 +845,11 @@ func TestDVRStripeStateIsPublishedWhole(t *testing.T) {
 // and new-N legs together. Each keeps serving its own residue (duplicates,
 // no holes), the counters see every leg and one striped primary, and the
 // primary's close still reaps all of them.
-func TestStripedDVROverlappingWidths(t *testing.T) {
+func TestStripedDVROverlappingWidths(t *testing.T) { synctest.Test(t, testStripedDVROverlappingWidths) }
+
+func testStripedDVROverlappingWidths(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -811,8 +857,8 @@ func TestStripedDVROverlappingWidths(t *testing.T) {
 	primary, _, conns := subscribeStripe(t, r, id, 2, 30000)
 	for j := 1; j < 3; j++ {
 		c := &fakeSender{}
-		if _, err := r.SubscribeStripeLeg(id, c, StripeLeg{N: 3, Member: j, Owner: testOwner, BufferMs: 30000}, 0); err != nil {
-			t.Fatalf("SubscribeStripeLeg(N=3, %d): %v", j, err)
+		if _, err := r.subscribeStripeLeg(id, c, StripeLeg{N: 3, Member: j, Owner: testOwner, BufferMs: 30000}, 0); err != nil {
+			t.Fatalf("subscribeStripeLeg(N=3, %d): %v", j, err)
 		}
 		conns = append(conns, c)
 	}
@@ -865,9 +911,9 @@ func TestStripedDVROverlappingWidths(t *testing.T) {
 func subscribeDrainLeg(t *testing.T, r *Registry, id string, bufferMs int) (*Subscriber, *fakeSender) {
 	t.Helper()
 	c := &fakeSender{}
-	leg, err := r.SubscribeStripeLeg(id, c, StripeLeg{N: 2, Member: 1, Owner: testOwner, BufferMs: bufferMs}, 0)
+	leg, err := r.subscribeStripeLeg(id, c, StripeLeg{N: 2, Member: 1, Owner: testOwner, BufferMs: bufferMs}, 0)
 	if err != nil {
-		t.Fatalf("SubscribeStripeLeg: %v", err)
+		t.Fatalf("subscribeStripeLeg: %v", err)
 	}
 	return leg, c
 }
@@ -934,8 +980,8 @@ func TestStripedDVRLegDrain(t *testing.T) {
 			t.Errorf("owed GOP %d delivered %d of 2 records", g.kf, len(g.records))
 		}
 	}
-	if leg.DVRResyncs() != 0 {
-		t.Errorf("resyncs = %d on a ring that held everything", leg.DVRResyncs())
+	if leg.dvrResyncs.Load() != 0 {
+		t.Errorf("resyncs = %d on a ring that held everything", leg.dvrResyncs.Load())
 	}
 	if bs := singleBroadcastStats(t, r); bs.StripeLegs != 0 || bs.StripeLegsReaped != 0 {
 		t.Errorf("after the drain: StripeLegs %d, StripeLegsReaped %d; want 0 and 0 (a drain is not a reap)",
@@ -974,20 +1020,25 @@ func TestStripedDVRLegDrainIsIdempotent(t *testing.T) {
 // TestStripedDVRDrainIgnoredElsewhere: an unstriped StripeState keeps its
 // existing meaning on a primary, and is ignored on a live-mode leg.
 func TestStripedDVRDrainIgnoredElsewhere(t *testing.T) {
+	synctest.Test(t, testStripedDVRDrainIgnoredElsewhere)
+}
+
+func testStripedDVRDrainIgnoredElsewhere(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	pconn := &fakeSender{}
-	primary, err := r.SubscribeDVR(id, pconn, 30000, 0, testOwner)
+	primary, err := r.subscribeDVR(id, pconn, 30000, 0, testOwner)
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	liveConn := &fakeSender{}
-	live, err := r.SubscribeStripeLeg(id, liveConn, StripeLeg{N: 2, Member: 1, Owner: testOwner}, 0)
+	live, err := r.subscribeStripeLeg(id, liveConn, StripeLeg{N: 2, Member: 1, Owner: testOwner}, 0)
 	if err != nil {
-		t.Fatalf("SubscribeStripeLeg(live): %v", err)
+		t.Fatalf("subscribeStripeLeg(live): %v", err)
 	}
 	primary.ApplyStripeState(wire.StripeState{Striped: true, StripeN: 2})
 	primary.ApplyStripeState(drainState)
@@ -1002,7 +1053,7 @@ func TestStripedDVRDrainIgnoredElsewhere(t *testing.T) {
 		ingestStripeGOP(t, p, k, 1)
 	}
 	waitFor(t, 5*time.Second, func() bool { return len(pconn.receivedKeyframes()) == 6 }, "the unstriped primary to serve every GOP")
-	time.Sleep(50 * time.Millisecond)
+	synctest.Wait()
 	for name, c := range map[string]*fakeSender{"primary": pconn, "live leg": liveConn} {
 		if _, closed := c.getCloseInfo(); closed {
 			t.Errorf("the %s was closed by an unstriped StripeState", name)
@@ -1015,7 +1066,12 @@ func TestStripedDVRDrainIgnoredElsewhere(t *testing.T) {
 // does not resync: the backlog it abandons was a superseded leg's, not frame
 // loss of the viewer, so it must not count in dvrResyncs.
 func TestStripedDVRLegDrainFallingBehind(t *testing.T) {
+	synctest.Test(t, testStripedDVRLegDrainFallingBehind)
+}
+
+func testStripedDVRLegDrainFallingBehind(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -1036,7 +1092,7 @@ func TestStripedDVRLegDrainFallingBehind(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	waitFor(t, 10*time.Second, func() bool { return legClosedDrained(c) }, "the drained leg to close once it fell behind")
-	if n := leg.DVRResyncs(); n != 0 {
+	if n := leg.dvrResyncs.Load(); n != 0 {
 		t.Errorf("dvrResyncs = %d: a draining leg that fell behind counted a resync", n)
 	}
 	if n := singleBroadcastStats(t, r).DVRResyncs; n != 0 {
@@ -1169,9 +1225,14 @@ func TestStripeDrainLingerDefault(t *testing.T) {
 // subscriber's /statusz key and the lag at the moment of the resync, which
 // is not the stale published one when the cursor fell off the tail.
 func TestDVRResyncLogNamesTheSubscriber(t *testing.T) {
+	synctest.Test(t, testDVRResyncLogNamesTheSubscriber)
+}
+
+func testDVRResyncLogNamesTheSubscriber(t *testing.T) {
 	var buf syncBuffer
 	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	r := NewRegistry(log, Options{DVR: DVROptions{Window: 30 * time.Second, MaxBytes: 512}})
+	endAllAtCleanup(t, r)
 	id, p, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
@@ -1180,9 +1241,9 @@ func TestDVRResyncLogNamesTheSubscriber(t *testing.T) {
 	block := make(chan struct{})
 	f.setCarBlock(block)
 	defer close(block)
-	sub, err := r.SubscribeDVR(id, f, 3000, 0, "")
+	sub, err := r.subscribeDVR(id, f, 3000, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	for g := range 12 {
 		ingestKeyframe(t, p, keyframeMsg(t, uint32(g*100), "vp8", "KEY"))
@@ -1191,7 +1252,7 @@ func TestDVRResyncLogNamesTheSubscriber(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	waitFor(t, 10*time.Second, func() bool { return sub.DVRResyncs() > 0 }, "a resync")
+	waitFor(t, 10*time.Second, func() bool { return sub.dvrResyncs.Load() > 0 }, "a resync")
 	var line string
 	for _, l := range strings.Split(buf.String(), "\n") {
 		if strings.Contains(l, "msg=\"dvr resync\"") {

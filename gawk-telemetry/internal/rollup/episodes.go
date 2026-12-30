@@ -34,11 +34,6 @@ const (
 	// MinBaselineFps is the baseline below which a session has no meaningful
 	// steady state to dip FROM, and every wobble would read as an episode.
 	MinBaselineFps = 5
-	// DipShareBad / DipCountBad are where "degraded" becomes "broken from a
-	// viewer's point of view". A tenth of a session spent collapsed, or four
-	// separate collapses, is not a blip.
-	DipShareBad = 0.1
-	DipCountBad = 4
 	// FallbackIntervalMs stands in for the first sample's duration, which has
 	// no predecessor to measure against. It is the relay's default report
 	// interval; a session whose real cadence differs corrects itself from the
@@ -242,9 +237,6 @@ func DetectEpisodeSpans(samples []Sample, field string, counters []string) (*Epi
 		// sample BEFORE it so the dip's onset is included. A counter that went
 		// backwards is a restart, not negative traffic, and is skipped.
 		base := runStart - 1
-		if base < 0 {
-			base = 0
-		}
 		span := Span{
 			StartMs: samples[runStart].TMs, EndMs: samples[end].TMs,
 			DurationMs: runMs, WorstValue: runWorst, Baseline: baseline,

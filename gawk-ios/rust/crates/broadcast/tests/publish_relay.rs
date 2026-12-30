@@ -9,7 +9,7 @@
 
 #![cfg(target_os = "macos")]
 
-#[path = "../../../../../gawk-broadcast-desktop/crates/engine/tests/support/relay.rs"]
+#[path = "../../../../../gawk-rust-core/crates/engine/tests/support/relay.rs"]
 mod relay;
 
 use gawk_broadcast::pipeline::Pipeline;
@@ -68,7 +68,7 @@ impl ViewerSink for Sink {
 async fn push_frames(p: &Pipeline, w: u32, h: u32, n: u32) {
     for i in 0..n {
         let pb = vt::synthetic_frame(w, h, i as u8).expect("a synthetic 420v frame");
-        p.push_video(&pb, Some(host::now_100ns()), 0);
+        p.push_video(&pb, host::now_100ns(), 0);
         tokio::time::sleep(Duration::from_millis(33)).await;
     }
 }
@@ -153,6 +153,7 @@ async fn the_ios_pipeline_rotates_and_resumes_on_the_same_code() {
             broadcast_id: id.clone(),
             preset: PlayoutPreset::LowestLatency,
             follow_offers: false,
+            camera_ticket: String::new(),
         },
         Arc::new(WtSubscribeDialer {
             origin: "gawk://ios".into(),
@@ -248,6 +249,7 @@ async fn an_invalidated_encoder_session_is_rebuilt_not_fatal() {
             broadcast_id: id.clone(),
             preset: PlayoutPreset::LowestLatency,
             follow_offers: false,
+            camera_ticket: String::new(),
         },
         Arc::new(WtSubscribeDialer {
             origin: "gawk://ios".into(),

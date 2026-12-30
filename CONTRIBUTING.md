@@ -113,7 +113,7 @@ it. Every rule in `CODE-REVIEW.md` exists because its absence cost a real bug;
 this one most of all.
 
 **The wire format has three copies.** `gawk-server/wire/wire.go` is the source
-of truth. `gawk-app`'s `wire.ts` and `gawk-broadcast-desktop/crates/wire` each
+of truth. `gawk-app`'s `wire.ts` and `gawk-rust-core/crates/wire` each
 restate it, with golden vectors kept **byte-identical** across all three —
 deliberately restated, never imported or generated, because a shared fixture
 could be edited once and stay green everywhere. A new wire type or close code
@@ -140,19 +140,30 @@ one that releases (`feat`/`fix`), or the touched paths bump nothing. The `Ban` C
 (additive-only, docs/42 §4.2) and upgrade ordering (relay chart first,
 docs/self-hosting.md §9).
 
-**A shared desktop crate change is a `gawk-ios` change too.** The iOS app's
-Rust core (`gawk-ios/rust`, R65) uses `gawk-broadcast-desktop`'s `wire`,
-`engine`, `capture`, `encode` and `audio` crates by path (docs/67 OD9), and
-release-please attributes by path, so a semantic change to one of them
-releases the desktop broadcasters and never the iOS app. Treat it as the
-`gawk-admin` rule above treats the relay's public packages: carry a commit
-**touching `gawk-ios/`** in the same PR (scope `ios`, e.g.
-`feat(ios): …`), with a releasing PR title. CI runs both sides on either
-path: `ios.yml` watches the shared crates and `broadcast-desktop.yml` watches
-`gawk-ios/rust/`. Leave the engine's `self-update` feature out of anything
-the iOS core reaches: the shared crates depend on the engine with
-`default-features = false`, and `ios.yml` fails if the iOS graph turns it on
-(docs/67 D4).
+**A `gawk-rust-core` change is a change to every app it reaches.** The
+shared Rust crates (`wire`, `engine`, `capture`, `encode`, `audio`, the
+viewer, `gawk-client` and the vendored patches, R95, docs/99) live in
+`gawk-rust-core/`, which is no release component: the desktop broadcasters,
+the iOS app and the Android app depend on them by path, and release-please attributes by
+path, so a fix there releases **nothing** on its own. Treat it as the
+`gawk-admin` rule above treats the relay's public packages: with a
+releasing PR title, carry a commit **touching each app's directory** that
+ships the changed crate (`gawk-broadcast-desktop/`, `gawk-ios/`,
+`gawk-android/`), e.g. a
+line in the app's code or docs that the change explains, or label the PR
+`core-no-release:<app>` (for example `core-no-release:gawk-ios`) when that
+app deliberately shouldn't release. The `core-coupling` workflow checks
+this on every PR that touches `gawk-rust-core/`, re-running when the title
+or labels change; tests, test data and Markdown under the core don't count,
+and `python3 tools/rustcore/rustcore.py apps` prints which crates each app
+ships. CI runs every side on a core change: `rust-core.yml` (the crates'
+own gates), `broadcast-desktop.yml`, `ios.yml` and `android.yml`. Leave the
+engine's `self-update` feature out of anything the iOS and Android cores
+reach: the shared crates depend on the engine with `default-features =
+false`, and `ios.yml` and `android.yml` fail if their graph turns it on
+(docs/67 D4). Likewise libvpx: the viewer's `vpx` feature is on by default
+and must stay off in the Android graph (docs/99 OD14), which `android.yml`
+checks. Use the `android` scope for the Android app's commits.
 
 **`gawk-server/oidcauth/` has three consumers.** The one OIDC verifier (R53,
 docs/55 D2) is compiled into the relay's ops listener, `gawk-admin` and
@@ -171,10 +182,11 @@ carries a commit touching `gawk-admin/` **and** one touching
 pinned by golden values on purpose: changing it moves every live broadcast
 to a different sampler on the next rollout and resets its window.
 
-**`gawk-server/publisher/` is compiled into `gawk-whip-gateway`.** The Go
-publisher engine (R33, docs/83 OD1) is public so the WHIP gateway reuses it
-rather than mirroring it, and release-please attributes by path, so a change
-there releases the relay and never the gateway. A semantic change to it
+**`gawk-server/publisher/` and `gawk-server/h264/` are compiled into
+`gawk-whip-gateway`.** The Go publisher engine (R33, docs/83 OD1) and the
+SPS parser are public so the WHIP gateway reuses them rather than mirroring
+them, and release-please attributes by path, so a change there releases the
+relay and never the gateway. A semantic change to either
 carries a commit touching `gawk-whip-gateway/` in the same PR, with a
 releasing PR title; the gateway's CI already runs on any `gawk-server/`
 change.
@@ -209,27 +221,42 @@ CI runs these on every PR; running them locally first is much faster than
 waiting for a red check.
 
 ```sh
-cd gawk-server            && go vet ./... && CGO_ENABLED=1 go test -race ./...
+# staticcheck at the version tools/staticcheck/go.mod pins (its README says how):
+sc() { "$(go -C "$(git rev-parse --show-toplevel)/tools/staticcheck" tool -n staticcheck)" "$@"; }
+
+cd gawk-server            && go vet ./... && sc ./... && CGO_ENABLED=1 go test -race ./...
 cd gawk-telemetry         && go vet ./... && go test ./...   # plus -tags duckdb
+cd gawk-telemetry         && printf 'default:\nduckdb: -tags=duckdb\n' | sc -matrix ./...
 cd gawk-app               && npm ci && npm run lint && npm test && npm run build
 cd gawk-telemetry/ui      && npm ci && npm run lint && npm test && npm run build
-cd gawk-admin             && go vet ./... && go test ./...   # Postgres-backed
+cd gawk-admin             && go vet ./... && sc ./... && go test ./...   # Postgres-backed
                                                              # tests SKIP unless
                                                              # GAWK_ADMIN_TEST_DSN is set
 cd gawk-admin/ui          && npm ci && npm run lint && npm test && npm run build
-cd gawk-sampler           && go vet ./... && CGO_ENABLED=1 go test ./...   # ffmpeg/ONNX tests SKIP
+cd gawk-sampler           && go vet ./... && sc ./... && CGO_ENABLED=1 go test ./...   # ffmpeg/ONNX tests SKIP
                                                              # unless pointed at the binaries
-cd gawk-mumble-bridge     && go vet ./... && CGO_ENABLED=1 go test -race ./...  # murmur tests SKIP
+cd gawk-mumble-bridge     && go vet ./... && sc ./... && CGO_ENABLED=1 go test -race ./...  # murmur tests SKIP
                                                              # until testdata/murmur.sh up
-cd gawk-mmproxy           && go vet ./... && CGO_ENABLED=1 go test -race ./...  # namespaced tests SKIP
+cd gawk-whip-gateway      && go vet ./... && sc ./... && CGO_ENABLED=1 go test -race ./...
+cd gawk-mmproxy           && go vet ./... ./testdata/probe && sc ./... ./testdata/probe && \
+                             CGO_ENABLED=1 go test -race ./...  # namespaced tests SKIP
                                                              # without user namespaces; real-murmur
                                                              # tests until testdata/topology.sh up
+cd gawk-rust-core        && cargo test --workspace --exclude gawk-viewer --exclude gawk-client && \
+                             cargo xwin clippy --workspace --exclude gawk-viewer --exclude gawk-client \
+                               --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+                             # on a Mac: cargo test --workspace (the viewer and client link libvpx)
 cd gawk-broadcast-desktop && cargo test --workspace && \
                              cargo xwin clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 cd gawk-ios/rust          && cargo test --workspace && cargo clippy --all-targets -- -D warnings
 cd gawk-ios/app           && xcodegen && xcodebuild -scheme Gawk \
                              -destination 'platform=iOS Simulator,name=iPhone 17' \
                              CODE_SIGNING_ALLOWED=NO test     # macOS + Xcode 27 only
+cd gawk-android/rust      && cargo test --workspace && \
+                             cargo ndk --platform 34 -t arm64-v8a clippy --all-targets -- -D warnings
+cd gawk-android           && ./gradlew assembleDebug testDebugUnitTest lintDebug
+                             # needs the SDK pieces scripts/install-sdk.sh pins; with
+                             # an emulator: scripts/decode-fixtures.sh, scripts/emulator-e2e.sh
 cd tools/icon             && go test ./... && go run . check   # after editing assets/icon/gawk.svg:
                                                                # go run . generate, commit the derivatives
 ```
@@ -263,8 +290,10 @@ at a pool you control.
 
 Dependencies are held to gawk's license policy, and CI enforces it: the
 `licenses` job fails on anything outside the permissive, notice-only set
-(`tools/licenses/gen-notices.py` for Go and npm; for Rust, `deny.toml` in
-`gawk-broadcast-desktop/` and in `gawk-ios/rust/`).
+(`tools/licenses/gen-notices.py` for Go, npm and the Android app's Maven
+dependencies; for Rust, `deny.toml` in `gawk-broadcast-desktop/`,
+`gawk-ios/rust/` and `gawk-android/rust/`, which judge what each app ships,
+`gawk-rust-core`'s crates included).
 Copyleft dependencies — GPL, LGPL, AGPL — cannot be linked into what this
 project redistributes. If you believe an exception is warranted, raise it in
 the issue *before* writing the code; it is a licensing decision, not a build
@@ -282,8 +311,13 @@ this is not something you can forget — but it is quicker to run it than to
 learn about it from a red check. It needs Go, Node, Python and cargo on your
 PATH, and it goes to the network.
 
+The Android app's file needs its Gradle dependencies' licences first, so
+it is regenerated only when named: `./gradlew :app:runtimeLicenses` in
+`gawk-android/`, then `python3 tools/licenses/gen-notices.py android`.
+`android.yml` fails when it is stale.
+
 The native apps **embed** their file (`gawk-broadcast-desktop/THIRD-PARTY-NOTICES*.md`,
-`gawk-ios/THIRD-PARTY-NOTICES.md`) and show it under Settings → Open-source
+`gawk-ios/THIRD-PARTY-NOTICES.md`, `gawk-android/THIRD-PARTY-NOTICES.md`) and show it under Settings → Open-source
 licences ([docs/74](docs/74-open-source-licences-in-app.md)), so a stale file
 ships inside the binary. A new `-sys` crate that compiles a C library in
 needs an entry in the generator's `NATIVE_LIBRARIES`, because `cargo tree`

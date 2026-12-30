@@ -3,6 +3,13 @@
 // read in flight, showing it again reads at once and resumes. A null key
 // (Forget key) stops it. The subscription is keyed on the key itself, which
 // only changes on an explicit action (create, paste, reset, forget).
+//
+// R99 (docs/102 OB1): `whileHidden` keeps polling in a hidden tab. A room
+// that keeps an OBS stream in it is usually behind OBS or a game while OBS
+// goes live, and it must see that without being looked at; so must an OBS
+// page waiting to create a room. A hidden tab's timers may be throttled by
+// the browser: Chrome stretches 2 s to 3 s, and no further (docs/102
+// §8.1).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readWhipStatus, type StatusRead } from './status';
 
@@ -15,6 +22,7 @@ function tabHidden(): boolean {
 export function useWhipStatus(
   statusUrl: string,
   key: string | null,
+  { whileHidden = false }: { whileHidden?: boolean } = {},
 ): { read: StatusRead | null; readAt: number; refresh: () => void } {
   // Tagged with the key it answers for, so a reset or a forget never shows
   // the previous key's status for a render.
@@ -37,13 +45,14 @@ export function useWhipStatus(
       ctrl?.abort();
       ctrl = null;
     };
+    const hidden = () => !whileHidden && tabHidden();
     const schedule = () => {
-      if (cancelled || timer !== null || tabHidden()) return;
+      if (cancelled || timer !== null || hidden()) return;
       timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
     };
     const poll = async () => {
       stop();
-      if (cancelled || tabHidden()) return;
+      if (cancelled || hidden()) return;
       const mine = new AbortController();
       ctrl = mine;
       const read = await readWhipStatus(statusUrl, key, mine.signal);
@@ -54,8 +63,8 @@ export function useWhipStatus(
       schedule();
     };
     const onVisibility = () => {
-      if (tabHidden()) stop();
-      else void poll();
+      if (!tabHidden()) void poll();
+      else if (!whileHidden) stop();
     };
 
     refreshRef.current = () => void poll();
@@ -66,7 +75,7 @@ export function useWhipStatus(
       stop();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [statusUrl, key]);
+  }, [statusUrl, key, whileHidden]);
 
   const refresh = useCallback(() => refreshRef.current(), []);
   const current = state !== null && state.key === key ? state : null;

@@ -3,10 +3,12 @@ package popclient
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,7 +32,7 @@ func TestPairingLinksAndStoresTheCredential(t *testing.T) {
 	o := testOptions(t, f)
 	c := New(o)
 	configs := make(chan string, 8)
-	c.OnRecord(poplink.TConfig, func(rec any) { configs <- rec.(*poplink.Config).PopName })
+	c.OnRecord(poplink.TConfig, func(rec poplink.Record) { configs <- rec.(*poplink.Config).PopName })
 	run(t, c)
 
 	tok, err := pops.NewPairingToken()
@@ -336,7 +338,7 @@ func TestByeReadsIntoTheState(t *testing.T) {
 func TestLinkLossGoesOfflineAndRedials(t *testing.T) {
 	f := newFakeHome(t)
 	c, l := linkUp(t, f, testOptions(t, f), poplink.Config{PopName: "p"})
-	if err := c.SendHealth([]adminapi.HealthLine{{Key: "dns", OK: true}}); err != nil {
+	if err := c.Send(poplink.Health{Lines: []adminapi.HealthLine{{Key: "dns", OK: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	if h := expect[*poplink.Health](t, l); len(h.Lines) != 1 || h.Lines[0].Key != "dns" {
@@ -421,6 +423,25 @@ func TestHelloContentAndRefresh(t *testing.T) {
 	o.LAN.SetOverride(netip.MustParseAddr("192.168.1.77"))
 	h := expect[*poplink.Hello](t, l)
 	if h.LanAddr != "192.168.1.77:4500" {
+		t.Fatalf("refreshed hello LAN %q", h.LanAddr)
+	}
+}
+
+// A LAN change made once the link is up reaches home even when watchHello's
+// goroutine is scheduled after it: the change must not depend on that
+// goroutine having subscribed first. It did, and TestHelloContentAndRefresh
+// flaked on a loaded runner (PR #1041's server-coverage run).
+func TestHelloRefreshWhenWatcherStartsLate(t *testing.T) {
+	release := make(chan struct{})
+	testHookWatchHello = func() { <-release }
+	t.Cleanup(func() { testHookWatchHello = nil })
+	f := newFakeHome(t)
+	o := testOptions(t, f)
+	o.LAN = lanaddr.NewWatcher("192.168.1.20", 0)
+	_, l := linkUp(t, f, o, poplink.Config{PopName: "p"})
+	o.LAN.SetOverride(netip.MustParseAddr("192.168.1.77"))
+	close(release)
+	if h := expect[*poplink.Hello](t, l); h.LanAddr != "192.168.1.77" {
 		t.Fatalf("refreshed hello LAN %q", h.LanAddr)
 	}
 }
@@ -571,4 +592,62 @@ func TestDefaultDialerErrors(t *testing.T) {
 	if _, _, err := d(ctx, "udp6", "https://127.0.0.1:1/pop/addr", http.Header{}); err == nil {
 		t.Fatal("udp6 to an IPv4 literal succeeded")
 	}
+}
+
+// TestHelloRefreshDuringLinkSetup: a LAN change that lands while the
+// first hello is still being written reaches home. The refresh used to
+// find no stream yet (the link published it after the hello), so Send
+// answered ErrNotLinked, watchHello dropped it and home kept the old
+// address until the next relink.
+func TestHelloRefreshDuringLinkSetup(t *testing.T) {
+	f := newFakeHome(t)
+	o := testOptions(t, f)
+	o.LAN = lanaddr.NewWatcher("192.168.1.20", 0)
+	var once sync.Once
+	o.Dial = func(ctx context.Context, network, target string, h http.Header) (Session, *http.Response, error) {
+		s, rsp, err := f.dial(ctx, network, target, h)
+		if err != nil || !strings.Contains(target, "/pop/link") {
+			return s, rsp, err
+		}
+		return &firstWriteHook{Session: s, hook: func() {
+			once.Do(func() {
+				o.LAN.SetOverride(netip.MustParseAddr("192.168.1.77"))
+				// Give watchHello its chance to try, inside the window.
+				time.Sleep(200 * time.Millisecond)
+			})
+		}}, rsp, nil
+	}
+	_, l := linkUp(t, f, o, poplink.Config{PopName: "p"})
+	if l.hello.LanAddr != "192.168.1.20" {
+		t.Fatalf("first hello LAN %q", l.hello.LanAddr)
+	}
+	if h := expect[*poplink.Hello](t, l); h.LanAddr != "192.168.1.77" {
+		t.Fatalf("refreshed hello LAN %q", h.LanAddr)
+	}
+}
+
+// firstWriteHook runs hook after each write on its control stream. A
+// pointer: the client compares sessions, and a func field is not comparable.
+type firstWriteHook struct {
+	Session
+	hook func()
+}
+
+func (s *firstWriteHook) OpenStream(ctx context.Context) (io.ReadWriteCloser, error) {
+	st, err := s.Session.OpenStream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &hookStream{ReadWriteCloser: st, hook: s.hook}, nil
+}
+
+type hookStream struct {
+	io.ReadWriteCloser
+	hook func()
+}
+
+func (s *hookStream) Write(p []byte) (int, error) {
+	n, err := s.ReadWriteCloser.Write(p)
+	s.hook()
+	return n, err
 }

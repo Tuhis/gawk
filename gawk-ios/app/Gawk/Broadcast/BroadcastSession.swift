@@ -82,6 +82,9 @@ final class BroadcastSession {
     private(set) var quality: Quality?
     /// Where frames went and the upload rate, sampled once a second (K4).
     private(set) var counters: BroadcastCounters?
+    /// The broadcast goes on without sound (docs/67 D11: audio never fails
+    /// a broadcast, so the live screen says it instead).
+    private(set) var soundLost = false
     /// The last broadcast's numbers, for the summary card (B4, K5).
     private(set) var summary: BroadcastSummary?
     /// The last broadcast's code, which viewers keep for the relay's grace.
@@ -157,6 +160,10 @@ final class BroadcastSession {
                 certHashes: pop.certHashes)
         }
     }
+    /// The broadcast's ID and resume token, on every start and resume: the
+    /// room player's Share screen attaches it to its call with them
+    /// (docs/98 §3.7).
+    @ObservationIgnored var onIdentity: (@MainActor (_ code: String, _ resumeTokenHex: String) -> Void)?
     /// The Live Activity's hooks (D15).
     @ObservationIgnored var activity: BroadcastActivity?
     @ObservationIgnored private let identity: IdentityStore
@@ -215,7 +222,9 @@ final class BroadcastSession {
             roomCreatorTokenHex: joining.creatorToken,
             certHashes: certHashes,
             followOffers: followOffers,
-            wallHidden: wallHidden
+            wallHidden: wallHidden,
+            roomVoice: joining.new && newRoomVoice,
+            roomCameras: joining.new && newRoomCameras
         )
         failure = nil
         refusal = nil
@@ -232,6 +241,7 @@ final class BroadcastSession {
         localRelayInfo = nil
         liveSince = nil
         counters = nil
+        soundLost = false
         tracker = SummaryTracker()
         self.quality = quality
         phase = .connecting
@@ -343,6 +353,11 @@ final class BroadcastSession {
 
     // MARK: Room actions (D16–D18)
 
+    /// R94 (docs/98 D15): the room sheet's two switches for a new room,
+    /// off every time the sheet opens and never remembered.
+    var newRoomVoice = false
+    var newRoomCameras = false
+
     /// A room chosen in the sheet: the next start joins it, and a live
     /// broadcast joins it now.
     func chooseRoom(_ choice: RoomChoice) {
@@ -358,7 +373,7 @@ final class BroadcastSession {
             let o = roomOptions(choice, relay: relay)
             broadcaster.roomJoin(code: o.code, attachSecret: o.attachKey, creatorTokenHex: o.creatorToken)
         case .create:
-            broadcaster.roomCreate()
+            broadcaster.roomCreate(voice: newRoomVoice, cameras: newRoomCameras)
         }
     }
 
@@ -468,6 +483,7 @@ final class BroadcastSession {
                 guard let self, let b = self.broadcaster else { return }
                 let c = b.counters()
                 self.counters = c
+                self.applyAudio(b.audioState())
                 if case .live = self.phase, c.uploadAvailable {
                     self.tracker.upload(bps: c.uploadBps)
                 }
@@ -479,6 +495,13 @@ final class BroadcastSession {
                 if let offer = b.takeLocalRelayOffer() { self.onLiveOffer?(offer) }
             }
         }
+    }
+
+    /// The core's audio state. "off" is a pipeline that isn't up yet, or one
+    /// being replaced (a quality change): not lost sound.
+    func applyAudio(_ state: String) {
+        let lost = state == "error" || state == "unavailable"
+        if lost != soundLost { soundLost = lost }
     }
 
     func setViewers(_ n: UInt32) {
@@ -621,6 +644,7 @@ final class BroadcastSession {
 
         func onIdentity(code: String, resumeTokenHex: String) {
             identity.save(relay: relay, code: code, token: resumeTokenHex)
+            current { $0.onIdentity?(code, resumeTokenHex) }
         }
 
         func onViewerCount(count: UInt32) {

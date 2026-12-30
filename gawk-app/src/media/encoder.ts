@@ -120,7 +120,6 @@ export class Encoder {
   private config: CaptureConfig;
   private cadence: KeyframeCadence;
   private captureStartMap = new Map<number, number>();
-  private chosenCodec: string | null = null;
   private disposed = false;
   // Frames handed to the browser's encoder that it has not given back yet.
   private inFlight = 0;
@@ -178,7 +177,6 @@ export class Encoder {
               continue;
             }
             this.encoder.configure(finalConfig);
-            this.chosenCodec = codec;
             if (hwRejected && acceleration !== 'hardware') {
               // Firefox's WebCodecs VideoEncoder is software-only — browser
               // HW-acceleration settings don't change this. Say so once here
@@ -221,10 +219,6 @@ export class Encoder {
     throw new Error(
       `No codec / config combination supported at ${at}. See console for full list.`,
     );
-  }
-
-  get codec(): string | null {
-    return this.chosenCodec;
   }
 
   forceNextKeyframe(): void {

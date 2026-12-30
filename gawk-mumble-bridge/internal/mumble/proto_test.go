@@ -21,15 +21,18 @@ func unhex(t *testing.T, s string) []byte {
 
 // UserState.listening_channel_add is field 21 (tag a8 01) and
 // listening_channel_remove field 22 (tag b0 01), both repeated uint32.
-const userStateListenHex = "0805" + // session 5
-	"a80107" + // listen to 7
-	"a801ac02" + // listen to 300
-	"b00109" // stop listening to 9
+const (
+	userStateListenAddHex = "0805" + // session 5
+		"a80107" + // listen to 7
+		"a801ac02" // listen to 300
+	userStateListenHex = userStateListenAddHex +
+		"b00109" // stop listening to 9
+)
 
 func TestUserStateListeningEncode(t *testing.T) {
-	got := encodeUserState(userStateUpdate{Session: 5, ListenAdd: []uint32{7, 300}, ListenRemove: []uint32{9}})
-	if hex.EncodeToString(got) != userStateListenHex {
-		t.Fatalf("encodeUserState = %x, want %s", got, userStateListenHex)
+	got := encodeUserState(userStateUpdate{Session: 5, ListenAdd: []uint32{7, 300}})
+	if hex.EncodeToString(got) != userStateListenAddHex {
+		t.Fatalf("encodeUserState = %x, want %s", got, userStateListenAddHex)
 	}
 	// Without listening fields nothing of them is written.
 	if got := encodeUserState(userStateUpdate{Session: 5}); hex.EncodeToString(got) != "0805" {

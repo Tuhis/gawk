@@ -377,11 +377,11 @@ func TestRoomEndedBranches(t *testing.T) {
 	t.Run("unknown and static", func(t *testing.T) {
 		client := newFakeDynamic(t, roomObject(t, staticCR("tuhisroom", nil)))
 		a, logs := loggingStore(t, client, "pod-a", nil)
-		a.RoomEnded("nosuch", wire.RoomEndReasonEmpty)
+		a.RoomEnded("nosuch")
 		if err := a.Adopt(ctx, "tuhisroom"); err != nil {
 			t.Fatal(err)
 		}
-		a.RoomEnded("tuhisroom", wire.RoomEndReasonOperator)
+		a.RoomEnded("tuhisroom")
 		getRoom(t, client, "tuhisroom")
 		if _, held := a.Holding("tuhisroom"); held {
 			t.Error("RoomEnded left the renew loop running")
@@ -397,7 +397,7 @@ func TestRoomEndedBranches(t *testing.T) {
 			t.Fatal(err)
 		}
 		failRooms(client, "get")
-		a.RoomEnded("k7xq2m", wire.RoomEndReasonEmpty)
+		a.RoomEnded("k7xq2m")
 		if !logs.contains("room end: get failed") {
 			t.Errorf("get failure not logged:\n%s", logs)
 		}
@@ -409,7 +409,7 @@ func TestRoomEndedBranches(t *testing.T) {
 			t.Fatal(err)
 		}
 		failRooms(client, "delete")
-		a.RoomEnded("k7xq2m", wire.RoomEndReasonEmpty)
+		a.RoomEnded("k7xq2m")
 		if !logs.contains("room end: delete failed") {
 			t.Errorf("delete failure not logged:\n%s", logs)
 		}

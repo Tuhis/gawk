@@ -49,7 +49,7 @@ class SignSums(unittest.TestCase):
         pub = (HERE / "keys" / "gawk-release.pub").read_text().splitlines()
         self.assertEqual(pub[0], "untrusted comment: minisign public key EFB62FBC86D13877")
         update_rs = (
-            HERE.parents[1] / "gawk-broadcast-desktop" / "crates" / "engine" / "src" / "update.rs"
+            HERE.parents[1] / "gawk-rust-core" / "crates" / "engine" / "src" / "update.rs"
         ).read_text()
         self.assertIn(f'pub const RELEASE_KEY: &str = "{pub[1]}";', update_rs)
 

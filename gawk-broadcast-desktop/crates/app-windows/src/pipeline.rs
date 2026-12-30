@@ -63,6 +63,9 @@ pub struct PipelineParams {
     pub bitrate_bps: u32,
     pub last_good_encoder: Option<String>,
     pub audio_mode: AudioMode,
+    /// What a call share's "Whose audio?" switch decides with: the shared
+    /// window's process, for "<App> only", and the config's "no audio".
+    pub sound_switch: crate::SoundSwitch,
 }
 
 /// Shared, GUI-readable audio state.
@@ -78,7 +81,6 @@ unsafe impl Send for Pipeline {}
 
 pub struct Pipeline {
     info: MediaInfo,
-    gpu: GpuDevice,
     capture: Option<wgc::Capture>,
     audio: Mutex<Option<LoopbackCapture>>,
     audio_shared: Arc<AudioShared>,
@@ -92,6 +94,7 @@ pub struct Pipeline {
     sender: Arc<Sender>,
     clock: Arc<dyn Clock>,
     hwnd: Option<isize>,
+    sound_switch: crate::SoundSwitch,
 }
 
 impl Pipeline {
@@ -127,7 +130,7 @@ impl Pipeline {
         let item = wgc::create_item(params.target).map_err(|e| {
             StartFailure::Capture(format!("could not open the capture target: {e}"))
         })?;
-        let (enc_width, enc_height) = match wgc::item_size(&item) {
+        let (enc_width, enc_height) = match item.Size() {
             Ok(size) => gawk_capture::fit::encode_size(
                 size.Width.max(0) as u32,
                 size.Height.max(0) as u32,
@@ -393,7 +396,6 @@ impl Pipeline {
                 // The 1 Hz confidence thumbnail, in both modes (docs/65 D1).
                 show_thumbnail: true,
             },
-            gpu,
             capture: Some(capture),
             audio: Mutex::new(audio),
             audio_shared,
@@ -406,6 +408,7 @@ impl Pipeline {
             sender,
             clock,
             hwnd,
+            sound_switch: params.sound_switch,
         })
     }
 }
@@ -465,6 +468,26 @@ impl Media for Pipeline {
         );
     }
 
+    /// R97 (docs/100 D25): a call share's "Whose audio?" while live. Like
+    /// the switch above, a new capture into the same Opus stream; only the
+    /// audio lane changes. "No audio" stops the capture and the line says
+    /// so; video never notices.
+    fn switch_sound(&self, choice: &gawk_ui::sound::Choice) {
+        // The config's "no audio" holds here too: it never starts one.
+        let mode = self.sound_switch.mode(choice, crate::browser_root);
+        log::info!("call share sound switched to {choice:?} ({mode:?})");
+        let mut audio = self.audio.lock().unwrap();
+        if let Some(old) = audio.take() {
+            old.stop();
+        }
+        if mode == AudioMode::Off {
+            *self.audio_shared.state.lock().unwrap() = "off".into();
+            return;
+        }
+        let mapper = qpc::mapper(&*self.clock);
+        *audio = start_audio(mode, &self.sender, &self.clock, &self.audio_shared, mapper);
+    }
+
     /// Whether the captured window is minimized (mode 1): WGC delivers no
     /// frames for minimized windows; the GUI hint owns that honesty.
     fn minimized(&self) -> bool {
@@ -485,7 +508,6 @@ impl Media for Pipeline {
             a.stop();
         }
         self.send_task.abort();
-        let _ = &self.gpu;
         memory::set(memory::Component::Capture, 0);
         // EncoderSession's Drop closes input and joins the pump.
     }
@@ -500,6 +522,8 @@ fn start_audio(
 ) -> Option<LoopbackCapture> {
     let source = match mode {
         AudioMode::ProcessLoopback { .. } => "process-loopback",
+        // The same capture path; the format's `source` names the mode.
+        AudioMode::ExcludeProcessTree { .. } => "process-loopback-exclude",
         AudioMode::SystemLoopback => "system-loopback",
         AudioMode::Off => return None,
     };
@@ -542,7 +566,7 @@ fn start_audio(
                 clock.now_us(),
                 pkt.buffered_ahead_samples,
             );
-            for frame in framer.push(&pkt.interleaved, ts) {
+            for frame in framer.push_captured(&pkt.interleaved, ts, pkt.reopened) {
                 shared_cb
                     .level
                     .lock()

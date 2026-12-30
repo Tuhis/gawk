@@ -83,7 +83,7 @@ The publish and subscribe dials gain three optional parameters:
 
 | Param | Values | Sent by |
 |---|---|---|
-| `app` | `web`, `desktop`, `ios` | web app; desktop broadcaster; iOS app (R65, docs/67 D5) |
+| `app` | `web`, `desktop`, `ios`, `android` | web app; desktop broadcaster; iOS app (R65, docs/67 D5); Android app (R96, docs/99 D20) |
 | `os` | `windows`, `macos`, `linux`, `android`, `ios`, `chromeos` | both |
 | `browser` | `chromium`, `firefox`, `safari` | web app only |
 

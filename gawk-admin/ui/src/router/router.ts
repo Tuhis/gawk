@@ -15,6 +15,7 @@ import { useSyncExternalStore } from 'react';
 
 export type ViewName =
   | 'broadcasts'
+  | 'reports'
   | 'bans'
   | 'events'
   | 'relays'
@@ -39,8 +40,9 @@ export interface Route {
   key: string;
   /**
    * The path's second segment: `#/broadcasts/<broadcastKey>` is one
-   * broadcast's moderation timeline (R70, docs/72 D9), and `#/pops/<name>`
-   * one PoP's detail page (R74). Empty otherwise.
+   * broadcast's moderation timeline (R70, docs/72 D9), `#/pops/<name>`
+   * one PoP's detail page (R74), and `#/reports/<id>` one report incident
+   * (R100). Empty otherwise.
    */
   detail: string;
 }
@@ -51,6 +53,7 @@ export interface Route {
 // `calibration` (R40) follows the same rule.
 const VIEWS: readonly ViewName[] = [
   'broadcasts',
+  'reports',
   'bans',
   'events',
   'relays',
@@ -96,6 +99,11 @@ export function href(view: ViewName): string {
 /** One broadcast's moderation timeline, by its HMAC'd key — never a raw ID. */
 export function timelineHref(broadcastKey: string): string {
   return `#/broadcasts/${encodeURIComponent(broadcastKey)}`;
+}
+
+/** One report incident (R100, docs/103 §5.5): where a report page links. */
+export function reportHref(id: number): string {
+  return `#/reports/${id}`;
 }
 
 /** One PoP's detail page (R74, docs/76 §7.2), by its CR name. */

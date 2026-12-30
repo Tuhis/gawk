@@ -39,6 +39,16 @@ func entry(name, uid, cred string) string {
 	return "- name: " + name + "\n  uid: " + uid + "\n  credentialSHA256: " + cred + "\n"
 }
 
+// loadFile parses the file at path as the source does.
+func loadFile(t *testing.T, path string) ([]pops.Pop, error) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parseFile(path, data)
+}
+
 func TestLoadFileParsesYAMLAndJSON(t *testing.T) {
 	dir := t.TempDir()
 	y := filepath.Join(dir, "pops.yaml")
@@ -52,7 +62,7 @@ func TestLoadFileParsesYAMLAndJSON(t *testing.T) {
   guests: {autoSwitch: false}
   wall: {roomCode: assembly-2026}
 `)
-	got, err := LoadFile(y)
+	got, err := loadFile(t, y)
 	if err != nil {
 		t.Fatalf("LoadFile: %v", err)
 	}
@@ -77,14 +87,14 @@ func TestLoadFileParsesYAMLAndJSON(t *testing.T) {
 
 	j := filepath.Join(dir, "pops.json")
 	writeFile(t, j, `[{"name":"lan","uid":"`+uidB+`","credentialSHA256":"`+credHash+`"}]`)
-	got, err = LoadFile(j)
+	got, err = loadFile(t, j)
 	if err != nil || len(got) != 1 || got[0].Name != "lan" {
 		t.Fatalf("JSON LoadFile = %+v, %v", got, err)
 	}
 
 	empty := filepath.Join(dir, "empty.yaml")
 	writeFile(t, empty, "")
-	if got, err := LoadFile(empty); err != nil || len(got) != 0 {
+	if got, err := loadFile(t, empty); err != nil || len(got) != 0 {
 		t.Errorf("empty file = %+v, %v", got, err)
 	}
 }
@@ -107,7 +117,7 @@ func TestLoadFileRejects(t *testing.T) {
 	} {
 		path := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "-")+".yaml")
 		writeFile(t, path, tc.body)
-		_, err := LoadFile(path)
+		_, err := loadFile(t, path)
 		if err == nil {
 			t.Errorf("%s: LoadFile accepted it", tc.name)
 			continue
@@ -118,9 +128,6 @@ func TestLoadFileRejects(t *testing.T) {
 		if strings.Contains(err.Error(), credHash) {
 			t.Errorf("%s: error leaks the credential hash: %v", tc.name, err)
 		}
-	}
-	if _, err := LoadFile(filepath.Join(dir, "absent.yaml")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("absent file: %v, want ErrNotExist", err)
 	}
 }
 

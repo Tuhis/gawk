@@ -24,6 +24,13 @@ struct LiveView: View {
                             message: "Your viewers keep the code while gawk reconnects.")
                             .accessibilityIdentifier("broadcast.reconnecting")
                     }
+                    if session.soundLost {
+                        Banner(
+                            kind: .warning, systemImage: "speaker.slash",
+                            title: "Viewers can't hear your sound.",
+                            message: "They still see your screen. To try the sound again, end the broadcast and go live again.")
+                            .accessibilityIdentifier("broadcast.soundLost")
+                    }
                     status
                     code
                     localRelay
@@ -107,7 +114,7 @@ struct LiveView: View {
     /// "Your code", the boxes, the link, Copy link and Share (D11).
     @ViewBuilder private var code: some View {
         if let code = session.liveCode, session.liveSince != nil {
-            let link = watchLink(broadcastId: code)
+            let link = watchLink(broadcastId: code, relay: settings.relayURL)
             VStack(alignment: .leading, spacing: 14) {
                 SectionHeader("Your code")
                 Button {

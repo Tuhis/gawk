@@ -94,7 +94,7 @@ func newEdgeStreamsRig(t *testing.T) *edgeStreamsRig {
 		viewer:   &edgeConn{},
 		done:     make(chan error, 1),
 	}
-	sub, err := h.registry.Subscribe(id, rig.viewer)
+	sub, err := h.registry.Subscribe(id, rig.viewer, hub.SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}

@@ -8,6 +8,9 @@
 // It imports the engine and wire only — no Gio, no cgo, no GStreamer — so it
 // builds anywhere the relay does.
 //
+// With -file it loops a clip of your own instead, which is how a public demo
+// stream runs without a capturing machine (README.md, "Demo streams").
+//
 // The minted broadcast code is printed to stdout as a single machine-readable
 // line for harnesses:
 //
@@ -60,6 +63,11 @@ import (
 // refusal from a crash without parsing prose, and 3 rather than 2 because
 // flag.Parse already owns 2 for a bad flag.
 const exitDialRejected = 3
+
+// stopLinger is how long a stopped demo stream's process stays up so its stop
+// reaches the relay: as long as the publisher engine keeps the closed
+// session's connection open.
+const stopLinger = 2 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -118,13 +126,15 @@ func run() error {
 	fixtureName := flag.String("fixture", "default",
 		"committed clip to publish: default (320x240), large (720p noise, >8-chunk deltas — the R30 striping fixture) "+
 			"or magenta (R40 screening: 45 s solid magenta then 45 s solid grey at 30 fps, looped; 1350 frames per phase at other rates)")
+	file := flag.String("file", "",
+		"publish this H.264 MPEG-TS clip instead of a committed one, looped at its own frame rate; "+
+			"its Opus audio is published too (README.md has the ffmpeg recipe)")
 	// R42 rooms.
 	roomNew := flag.Bool("room-new", false, "mint a room from this broadcast and print `ROOM <CODE> <creatorTokenHex>` on stdout")
 	room := flag.String("room", "", "attach this broadcast to an existing room (code or slug)")
-	roomAttach := flag.String("room-attach-secret", "", "a static room's attach secret, for -room")
+	roomAttach := flag.String("room-attach-secret", "", "a static room's attach secret, for -room (env GAWK_ROOM_ATTACH_SECRET)")
 	roomVoice := flag.Bool("room-voice", false, "with -room-new: mint a voice room (R79, ?voice=1)")
 	roomCreate := flag.String("room-create-secret", "", "the relay's room-create secret, for -room-new (env GAWK_ROOM_CREATE_SECRET)")
-	label := flag.String("label", "", "deprecated and ignored: the nickname (-nick) names the tile now")
 	nick := flag.String("nick", "pubsim", "the simulated broadcaster's name in the room: roster entry and tile label")
 	// R87 SG0 (docs/91 §4): the committed clips are far below a real 1080p60
 	// stream, and a throughput measurement needs the real one's bitrate and
@@ -133,6 +143,19 @@ func run() error {
 	padKeyframe := flag.Int("pad-keyframe-bytes", 0, "pad every keyframe AU to at least this many bytes with an H.264 filler NAL (0 = as committed)")
 	padDelta := flag.Int("pad-delta-bytes", 0, "pad every delta AU to at least this many bytes with an H.264 filler NAL (0 = as committed)")
 	flag.Parse()
+	set := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if *file != "" {
+		// The clip brings its own picture, rate and sound: refuse what would otherwise be ignored.
+		for _, name := range []string{"fixture", "fps", "audio"} {
+			if set[name] {
+				return fmt.Errorf("-file cannot be combined with -%s", name)
+			}
+		}
+	}
+	if *roomAttach == "" {
+		*roomAttach = os.Getenv("GAWK_ROOM_ATTACH_SECRET")
+	}
 	if *roomCreate == "" {
 		*roomCreate = os.Getenv("GAWK_ROOM_CREATE_SECRET")
 	}
@@ -141,16 +164,32 @@ func run() error {
 		*secret = os.Getenv("GAWK_SECRET")
 	}
 
-	aus, err := fixtureAUs(*fixtureName)
-	if err != nil {
-		return err
+	var (
+		aus     []publisher.AccessUnit
+		packets [][]byte
+		clip    *pubsim.Clip
+		err     error
+	)
+	if *file != "" {
+		if clip, err = loadClip(*file); err != nil {
+			return err
+		}
+		clip.AUs = padAUs(clip.AUs, *padKeyframe, *padDelta)
+		aus, *fps = clip.AUs, clip.Fps
+	} else {
+		if aus, err = fixtureAUs(*fixtureName); err != nil {
+			return err
+		}
+		aus = padAUs(aus, *padKeyframe, *padDelta)
 	}
-	aus = padAUs(aus, *padKeyframe, *padDelta)
-	var packets [][]byte
 	if *audio {
 		if packets, err = fixture.SplitAudio(fixture.Audio); err != nil {
 			return err
 		}
+	}
+	factory := pubsim.Factory(aus, *fps, packets)
+	if clip != nil {
+		factory = pubsim.ClipFactory(clip)
 	}
 
 	level := slog.LevelWarn
@@ -158,9 +197,6 @@ func run() error {
 		level = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	if *label != "" {
-		log.Warn("the nickname names the tile now; -label is ignored (use -nick)")
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -234,15 +270,26 @@ func run() error {
 		},
 		publisher.Options{
 			Log:          log,
-			MediaFactory: pubsim.Factory(aus, *fps, packets),
+			MediaFactory: factory,
 		},
 	)
 
 	if err := sess.Start(ctx); err != nil {
 		return err
 	}
-	defer sess.Stop()
-	fmt.Fprintf(os.Stderr, "publishing the %d-frame fixture at %d fps to %s\n", len(aus), *fps, *url)
+	stopSession := sess.Stop
+	if clip != nil {
+		// A stopped demo is over: it comes back as a new broadcast. Plain Stop
+		// leaves this one in the relay's grace, and its tile keeps the name,
+		// so the restarted stream would show up as "Demo 1 (2)". The fixtures
+		// keep Stop: the harnesses use them as a broadcaster who went away.
+		stopSession = sess.StopBroadcast
+	}
+	defer stopSession()
+	fmt.Fprintf(os.Stderr, "publishing the %d-frame clip at %d fps to %s\n", len(aus), *fps, *url)
+	if clip != nil {
+		fmt.Fprintf(os.Stderr, "…with %d Opus packets of the clip's own audio\n", len(clip.Packets))
+	}
 	if *audio {
 		fmt.Fprintf(os.Stderr, "…with %d Opus packets on the audio lane (%d ms, looping)\n",
 			len(packets), len(packets)*publisher.AudioFrameMs)
@@ -255,7 +302,14 @@ func run() error {
 	select {
 	case <-ctx.Done():
 		// Signal or -duration elapsed: both are a clean end.
-		return sess.Stop()
+		err := stopSession()
+		if clip != nil {
+			// The engine only queues the stop. Exiting now could take it
+			// along, unsent or lost with nobody left to resend it, and
+			// nothing reports its arrival.
+			time.Sleep(stopLinger)
+		}
+		return err
 	case <-ended:
 		// The relay closed us or the loop broke — either way this synthetic
 		// publisher should have run until told to stop.
@@ -263,9 +317,19 @@ func run() error {
 	}
 }
 
-// roomLine is the -room-new stdout contract: `ROOM <CODE> <creatorTokenHex>`
-// followed by a newline, the code upper-cased so a harness can compare it
-// without normalizing (dynamic codes are case-insensitive, docs/44 §4.2).
+// loadClip reads and checks a -file clip.
+func loadClip(path string) (*pubsim.Clip, error) {
+	ts, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	clip, err := pubsim.LoadClip(ts)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return clip, nil
+}
+
 // fixtureAUs demuxes the named committed clip into the access units the
 // source loops.
 func fixtureAUs(name string) ([]publisher.AccessUnit, error) {
@@ -312,6 +376,9 @@ func padAUs(aus []publisher.AccessUnit, kfBytes, deltaBytes int) []publisher.Acc
 	return out
 }
 
+// roomLine is the -room-new stdout contract: `ROOM <CODE> <creatorTokenHex>`
+// followed by a newline, the code upper-cased so a harness can compare it
+// without normalizing (dynamic codes are case-insensitive, docs/44 §4.2).
 func roomLine(code, creatorTokenHex string) string {
 	return fmt.Sprintf("ROOM %s %s\n", strings.ToUpper(code), creatorTokenHex)
 }

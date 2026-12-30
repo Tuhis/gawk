@@ -1,12 +1,16 @@
 package publisher
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/Tuhis/gawk/gawk-server/h264"
+)
 
 // H.264 NAL unit types we care about.
 const (
-	nalTypeNonIDR = 1
-	nalTypeIDR    = 5
-	nalTypeSPS    = 7
+	nalTypeNonIDR = h264.NALNonIDR
+	nalTypeIDR    = h264.NALIDR
+	nalTypeSPS    = h264.NALSPS
 )
 
 // ParseCodecString derives the WebCodecs codec string ("avc1.42E02A") from the
@@ -72,80 +76,15 @@ func HasBSlices(au []byte) bool {
 }
 
 // sliceType reads slice_type from a slice NAL's header. The header begins with
-// first_mb_in_slice (ue), then slice_type (ue) — so two exp-Golomb reads. The
-// values wrap at 5 (0..4 and 5..9 mean the same types), hence the %5 above:
-// 0=P 1=B 2=I 3=SP 4=SI.
+// first_mb_in_slice (ue), then slice_type (ue) — so two exp-Golomb reads,
+// past the emulation-prevention bytes ParseCodecString can ignore and a
+// slice header cannot. The values wrap at 5 (0..4 and 5..9 mean the same
+// types), hence the %5 above: 0=P 1=B 2=I 3=SP 4=SI.
 func sliceType(nal []byte) (uint32, bool) {
-	br := &bitReader{buf: unescapeRBSP(nal[1:])}
-	if _, ok := br.ue(); !ok { // first_mb_in_slice
-		return 0, false
-	}
-	return br.ue()
-}
-
-// unescapeRBSP removes emulation-prevention bytes: the encoder inserts a 0x03
-// after any 00 00 that would otherwise look like a start code, and a bit
-// reader must not see it. ParseCodecString can skip this because the three
-// bytes it reads sit before any position an EPB can legally occupy; a slice
-// header cannot.
-func unescapeRBSP(b []byte) []byte {
-	out := make([]byte, 0, len(b))
-	zeros := 0
-	for _, c := range b {
-		if zeros >= 2 && c == 0x03 {
-			zeros = 0
-			continue // the emulation-prevention byte itself
-		}
-		if c == 0 {
-			zeros++
-		} else {
-			zeros = 0
-		}
-		out = append(out, c)
-	}
-	return out
-}
-
-// bitReader reads unsigned exp-Golomb values, MSB first.
-type bitReader struct {
-	buf []byte
-	pos int // bit position
-}
-
-func (r *bitReader) bit() (uint32, bool) {
-	if r.pos >= len(r.buf)*8 {
-		return 0, false
-	}
-	b := (r.buf[r.pos/8] >> (7 - uint(r.pos%8))) & 1
-	r.pos++
-	return uint32(b), true
-}
-
-// ue reads one ue(v): count leading zeros, then read that many bits.
-func (r *bitReader) ue() (uint32, bool) {
-	zeros := 0
-	for {
-		b, ok := r.bit()
-		if !ok {
-			return 0, false
-		}
-		if b == 1 {
-			break
-		}
-		zeros++
-		if zeros > 31 {
-			return 0, false // malformed; refuse rather than loop
-		}
-	}
-	var v uint32
-	for i := 0; i < zeros; i++ {
-		b, ok := r.bit()
-		if !ok {
-			return 0, false
-		}
-		v = v<<1 | b
-	}
-	return v + (1 << uint(zeros)) - 1, true
+	br := h264.NewBitReader(h264.Unescape(nal[1:]))
+	br.UE() // first_mb_in_slice
+	t := br.UE()
+	return t, !br.Overrun()
 }
 
 // annexBNALs iterates the NAL units in an Annex-B buffer, yielding each NAL's

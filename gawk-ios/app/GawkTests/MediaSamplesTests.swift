@@ -12,7 +12,7 @@ final class MediaSamplesTests: XCTestCase {
     private func fixtureNals() throws -> [Data] {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
-            .appendingPathComponent("../../rust/crates/viewer/tests/fixtures/h264-320x240.h264")
+            .appendingPathComponent("../../../gawk-rust-core/crates/viewer/tests/fixtures/h264-320x240.h264")
             .standardizedFileURL
         return annexBNals(try Data(contentsOf: url))
     }

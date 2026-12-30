@@ -7,8 +7,7 @@
 // It sits between the room registry (internal/roomsrv, which knows nothing
 // about Kubernetes) and the Kubernetes API (a dynamic client, the R39 Ban
 // pattern: hand-written types, no code generator, no controller-runtime).
-// The registry's cluster seams — Reserve, OnRoomEnded, OnRoomEmpty,
-// OnAttachmentsChanged — are implemented here; the transport asks it who
+// It is the registry's roomsrv.Store; the transport asks it who
 // homes a room (Resolve), whether this pod does (Holding), and to take one
 // over (Adopt).
 //
@@ -32,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/cache"
@@ -98,8 +98,9 @@ type Options struct {
 	Obfuscate func(string) string
 	Log       *slog.Logger
 	// OnLeaseLost fires when a room this pod holds turns out to be held by
-	// someone else (force-taken after a stale renew). The transport closes
-	// the room's sessions non-terminally and drops the local copy.
+	// someone else (force-taken after a stale renew), or when its lease went
+	// while the room was being adopted. The transport closes the room's
+	// sessions non-terminally and drops the local copy, if there is one.
 	OnLeaseLost func(code string)
 	// OnStaticVoiceRoom fires when the informer sees a static CR with a
 	// Mumble mapping that this pod does not hold (R79, docs/80 D12): the
@@ -112,6 +113,10 @@ type Options struct {
 	// ended, moved, turned cameras off or denied a participant. Optional;
 	// must not block.
 	OnRoomObserved func(r *rooms.Room, deleted bool)
+	// Occupied tells the lease renewal whether a room this pod holds has a
+	// participant and no due epoch advance, so it stamps
+	// status.lastOccupied (R97, docs/100 D26). Nil stamps nothing.
+	Occupied func(code string) bool
 
 	// Test seams. Zero values mean production defaults.
 	LeaseDuration   time.Duration
@@ -130,12 +135,53 @@ type Store struct {
 
 	mu   sync.Mutex
 	held map[string]*heldLease
+	// adopting is the adoption under way per code: one at a time, and the
+	// joins that arrive meanwhile share its result (adopt).
+	adopting map[string]*adoption
+	// departing is the rooms whose local copy is being dropped, a lease lost
+	// or a CR deleted (departLocked). An adoption waits for it.
+	departing map[string]*departure
+	// drained: ReleaseAll has run, and this pod adopts nothing any more.
+	drained bool
+}
+
+// adoption is one adoption under way. err and abandoned are set before done
+// closes.
+type adoption struct {
+	done chan struct{}
+	err  error
+	// abandoned: it failed because the join it ran for went away, which says
+	// nothing about the room. Whoever waited tries for itself.
+	abandoned bool
+}
+
+type departure struct {
+	n    int
+	done chan struct{}
+	// uid is the UID of the CR whose room is departing, the first known
+	// one, for RoomEnded: the code may already name a recreated CR, which
+	// is not this room's to delete (giveBack). Counted with n, so two
+	// overlapping ends of one room keep it until both are done.
+	uid types.UID
 }
 
 type heldLease struct {
 	generation int64
-	cancel     context.CancelFunc
-	done       chan struct{}
+	// uid is the UID of the CR the lease is on: a CR deleted and created
+	// again under the same code is another object, and the first one's
+	// delete, which the informer may deliver after this pod took the new
+	// one, is not about this lease (observeDelete). Empty when unknown.
+	uid    types.UID
+	cancel context.CancelFunc
+	done   chan struct{}
+
+	// Spec refreshes of this holding (refreshStatic). observed counts the
+	// spec changes seen, under Store.mu; refreshMu makes "is this still the
+	// newest spec, and do we still hold the room" and the registry write
+	// one step, and guards applied, the newest change written so far.
+	observed  uint64
+	refreshMu sync.Mutex
+	applied   uint64
 }
 
 // Home is what the transport needs to route a join: who holds the room,
@@ -189,7 +235,8 @@ func New(opts Options) (*Store, error) {
 	if opts.Obfuscate == nil {
 		opts.Obfuscate = func(s string) string { return s }
 	}
-	s := &Store{opts: opts, held: make(map[string]*heldLease)}
+	s := &Store{opts: opts, held: make(map[string]*heldLease),
+		adopting: make(map[string]*adoption), departing: make(map[string]*departure)}
 	s.informer = cache.NewSharedIndexInformer(RoomListerWatcher(opts.Client, opts.Namespace),
 		&unstructured.Unstructured{}, 0, cache.Indexers{})
 	_, _ = s.informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
@@ -211,11 +258,11 @@ var secretGVR = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 func RoomListerWatcher(client dynamic.Interface, namespace string) cache.ListerWatcher {
 	ri := client.Resource(rooms.GroupVersionResource).Namespace(namespace)
 	return &cache.ListWatch{
-		ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-			return ri.List(context.Background(), options)
+		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			return ri.List(ctx, options)
 		},
-		WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-			return ri.Watch(context.Background(), options)
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			return ri.Watch(ctx, options)
 		},
 	}
 }
@@ -312,6 +359,44 @@ func (s *Store) updateStatus(ctx context.Context, r *rooms.Room) (*rooms.Room, e
 	return roomFrom(out)
 }
 
+// casStatus reads the CR, has fn change it, and writes its status, again
+// from a fresh read for as long as the write conflicts (claimRetries). fn
+// holds the caller's fence: it judges the CR just read, every time, and an
+// error from it ends the loop with nothing written. what names the write in
+// the error of a loop that ran out.
+func (s *Store) casStatus(ctx context.Context, norm, what string, fn func(*rooms.Room) error) error {
+	var lastErr error
+	for range claimRetries {
+		r, err := s.get(ctx, norm)
+		if err != nil {
+			return err
+		}
+		if err := fn(r); err != nil {
+			return err
+		}
+		if _, err = s.updateStatus(ctx, r); err == nil {
+			return nil
+		} else if !apierrors.IsConflict(err) {
+			return unavailable(err)
+		}
+		lastErr = err
+	}
+	return fmt.Errorf("roomcluster: %s retries exhausted: %w", what, apiError{lastErr})
+}
+
+// deleteFenced deletes the CR if it is still the version r is. One that
+// moved belongs to whoever moved it, and one already gone is fine: neither
+// is an error, and deleted says whether this call removed it.
+func (s *Store) deleteFenced(ctx context.Context, r *rooms.Room) (deleted bool, err error) {
+	err = s.rooms().Delete(ctx, r.Name, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{ResourceVersion: &r.ResourceVersion},
+	})
+	if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // stale reports whether a lease's renewedAt is older than window.
 func (s *Store) stale(l *rooms.Lease, window time.Duration) bool {
 	if l == nil || l.RenewedAt == nil {
@@ -348,7 +433,7 @@ func (s *Store) cached(code string) (*rooms.Room, bool) {
 }
 
 // Known reports whether a Room CR exists for the code (any home). Chained
-// into hub.Options.IDReserved so /publish never mints an ID naming a room
+// into hub.Hooks.IDReserved so /publish never mints an ID naming a room
 // homed on another pod (docs/44 §4.2 mirror check).
 func (s *Store) Known(code string) bool {
 	_, ok := s.cached(code)
@@ -378,7 +463,9 @@ func (s *Store) heldLease(norm string) *heldLease {
 
 // Holding reports whether this pod holds the room's lease and at which
 // generation — the /internal/room 404 (not home) vs 409 (stale generation)
-// split, the twin of cluster.OriginGeneration.
+// split, the twin of cluster.OriginGeneration. A room being adopted is not
+// held yet: its lease may be claimed, but the registry does not have it, and
+// a join served on the lease alone would be told there is no such room.
 func (s *Store) Holding(code string) (int64, bool) {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
@@ -387,11 +474,42 @@ func (s *Store) Holding(code string) (int64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h, ok := s.held[norm]
-	if !ok {
+	if !ok || s.adopting[norm] != nil {
 		return 0, false
 	}
 	return h.generation, true
 }
+
+// Epoch is roomsrv.Store: the generation of the lease this pod
+// holds, known from the claim on, since the registry reads it while it
+// inserts an adopted room. Every take advances it, and a CR's first lease
+// starts at firstGeneration, so a CR deleted and created again under the
+// same code does not repeat the epochs of the one before (docs/103 D15).
+func (s *Store) Epoch(code string) (uint64, bool) {
+	norm, err := rooms.NormalizeCode(code)
+	if err != nil {
+		return 0, false
+	}
+	h := s.heldLease(norm)
+	if h == nil {
+		return 0, false
+	}
+	return uint64(h.generation), true
+}
+
+// Homed and Unhomed are roomsrv.Store: the epoch is the lease's, which the
+// claim already set.
+func (*Store) Homed(string)   {}
+func (*Store) Unhomed(string) {}
+
+// firstGeneration is the generation of a CR's first lease: the time of the
+// first take in milliseconds, where it was once 1. Participant IDs start at
+// 1 with every home, so a generation the code's earlier CR had would let a
+// report from that room name a person in this one (docs/103 D15). A later
+// CR starts above every generation an earlier one reached, unless it took
+// one lease per millisecond of its life. Below 2^53 until the year 287396,
+// so it survives a JavaScript number.
+func firstGeneration(now time.Time) int64 { return now.UnixMilli() }
 
 // voiceMapped reports whether a CR carries a valid Mumble mapping.
 func voiceMapped(r *rooms.Room) bool {
@@ -421,9 +539,9 @@ func (s *Store) UnhomedVoiceRooms() []string {
 	return out
 }
 
-// CountVoiceDynamic counts the voice-live dynamic rooms fleet-wide, from the
-// CR cache: -voice-max-rooms's fleet count (roomsrv.Options.VoiceRoomsInUse).
-func (s *Store) CountVoiceDynamic() int {
+// VoiceRooms is roomsrv.Store: the voice-live dynamic rooms fleet-wide, from
+// the CR cache.
+func (s *Store) VoiceRooms() int {
 	n := 0
 	for _, obj := range s.informer.GetStore().List() {
 		if r, err := roomFrom(obj); err == nil && r.Spec.Kind == rooms.KindDynamic && voiceMapped(r) {
@@ -443,9 +561,14 @@ func (s *Store) countDynamic() int {
 	return n
 }
 
-// --- registry seams ---------------------------------------------------
+// --- roomsrv.Store ----------------------------------------------------
 
-// Reserve is roomsrv.Options.Reserve: the CR create is the atomic
+var _ roomsrv.Store = (*Store)(nil)
+
+// Shared is roomsrv.Store: every pod reads the CRs.
+func (s *Store) Shared() bool { return true }
+
+// Reserve is roomsrv.Store: the CR create is the atomic
 // reservation of a dynamic code (docs/44 §4.2). The fleet-wide -max-rooms
 // binds here, counted from the informer cache. AlreadyExists means the code
 // is taken (any error other than the two pass-throughs makes Mint re-mint);
@@ -464,7 +587,7 @@ func (s *Store) Reserve(ctx context.Context, room *rooms.Room) error {
 	// Mint starts the empty grace (docs/44 §4.4 step 1), so the janitor's
 	// clock starts here too.
 	cr.Status.EmptySince = &now
-	cr.Status.Lease = &rooms.Lease{Holder: s.opts.PodName, Addr: s.opts.AdvertiseAddr, Generation: 1, RenewedAt: &now}
+	cr.Status.Lease = &rooms.Lease{Holder: s.opts.PodName, Addr: s.opts.AdvertiseAddr, Generation: firstGeneration(now.Time), RenewedAt: &now}
 	u, err := toUnstructured(cr)
 	if err != nil {
 		return err
@@ -483,72 +606,77 @@ func (s *Store) Reserve(ctx context.Context, room *rooms.Room) error {
 		_ = s.rooms().Delete(ctx, cr.Name, metav1.DeleteOptions{})
 		return unavailable(err)
 	}
-	s.startRenew(cr.Name, 1)
+	s.startRenew(cr.Name, cr.Status.Lease.Generation, created.GetUID())
 	s.opts.Log.Info("room reserved", "room_key", cr.Status.Key)
 	return nil
 }
 
-// RoomEnded is roomsrv.Options.OnRoomEnded: stop renewing and, for a
-// dynamic room this pod holds (or whose lease was released), delete the CR
-// so every pod's informer sees the end. Holder-gated for the reason
-// cluster.Delete is: a stale home reaching its grace expiry must not end a
-// room that lives on under a new home.
-func (s *Store) RoomEnded(code string, _ uint8) {
-	s.stopRenew(code)
+// RoomEnded is roomsrv.Store: stop renewing and, for a dynamic room this pod
+// holds (or whose lease was released), delete the CR so every pod's informer
+// sees the end. Holder-gated for the reason cluster.Delete is: a stale home
+// reaching its grace expiry must not end a room that lives on under a new
+// home.
+func (s *Store) RoomEnded(code string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	r, err := s.get(ctx, code)
-	if err != nil {
-		if !errors.Is(err, ErrNotFound) {
-			s.opts.Log.Warn("room end: get failed", "room_key", s.opts.Obfuscate(code), "err", err)
-		}
-		return
-	}
-	if r.Spec.Kind != rooms.KindDynamic {
-		return
-	}
-	if l := r.Status.Lease; l != nil && l.Holder != "" && l.Holder != s.opts.PodName {
-		return
-	}
-	err = s.rooms().Delete(ctx, r.Name, metav1.DeleteOptions{
-		Preconditions: &metav1.Preconditions{ResourceVersion: &r.ResourceVersion},
+	s.giveBack(ctx, code, "room end", true, func(r *rooms.Room) bool {
+		l := r.Status.Lease
+		return r.Spec.Kind == rooms.KindDynamic && (l == nil || l.Holder == "" || l.Holder == s.opts.PodName)
 	})
-	if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
-		s.opts.Log.Warn("room end: delete failed", "room_key", s.opts.Obfuscate(code), "err", err)
-	}
 }
 
-// Unreserve is roomsrv.Options.Unreserve: Reserve created the CR and
-// started renewing its lease, then Mint found the code taken locally (an
-// adoption raced the mint). Give both back — the CR would otherwise count
-// against -max-rooms until the janitor's long window. The delete is fenced
-// on the version this pod wrote; a CR that moved since belongs to whoever
-// moved it, and one already gone is fine.
+// Unreserve is roomsrv.Store: Reserve created the CR and started renewing
+// its lease, then the mint was lost (an adoption or another mint raced it).
+// Give both back — the CR would otherwise count against -max-rooms until the
+// janitor's long window.
 func (s *Store) Unreserve(ctx context.Context, code string) {
+	s.giveBack(ctx, code, "room unreserve", false, func(r *rooms.Room) bool {
+		l := r.Status.Lease
+		return l != nil && l.Holder == s.opts.PodName
+	})
+}
+
+// giveBack stops renewing the room's lease and deletes its CR when ours says
+// it is this pod's to delete. ended says a room ended: its CR may be one
+// whose delete is departing; otherwise (Unreserve) it is the held lease's.
+func (s *Store) giveBack(ctx context.Context, code, what string, ended bool, ours func(*rooms.Room) bool) {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
 		return
 	}
+	// The CR this room is on: for a room that ended, the departing one's
+	// when its delete or a renew's NotFound is what is ending it, else the
+	// held lease's. A CR the code names now under another UID is a
+	// recreated room, not this one, and is not deleted. The lease is
+	// stopped whatever its UID: EndRoom works by code, so the room that
+	// ended may be one an adoption of the new CR had just inserted, and a
+	// lease renewing with no room behind it would answer every join with
+	// 404. Stopped, it goes stale and the next join adopts again.
+	s.mu.Lock()
+	var uid types.UID
+	if d := s.departing[norm]; ended && d != nil && d.uid != "" {
+		uid = d.uid
+	} else if h := s.held[norm]; h != nil {
+		uid = h.uid
+	}
+	s.mu.Unlock()
 	s.stopRenew(norm)
 	r, err := s.get(ctx, norm)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
-			s.opts.Log.Warn("room unreserve: get failed", "room_key", s.opts.Obfuscate(norm), "err", err)
+			s.opts.Log.Warn(what+": get failed", "room_key", s.opts.Obfuscate(norm), "err", err)
 		}
 		return
 	}
-	if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName {
+	if anotherUID(uid, r.UID) || !ours(r) {
 		return
 	}
-	err = s.rooms().Delete(ctx, r.Name, metav1.DeleteOptions{
-		Preconditions: &metav1.Preconditions{ResourceVersion: &r.ResourceVersion},
-	})
-	if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
-		s.opts.Log.Warn("room unreserve: delete failed", "room_key", s.opts.Obfuscate(norm), "err", describe(err))
+	if _, err := s.deleteFenced(ctx, r); err != nil {
+		s.opts.Log.Warn(what+": delete failed", "room_key", s.opts.Obfuscate(norm), "err", describe(err))
 	}
 }
 
-// RoomEmpty is roomsrv.Options.OnRoomEmpty: stamp or clear
+// RoomEmpty is roomsrv.Store: stamp or clear
 // status.emptySince (docs/44 §4.4 step 3).
 func (s *Store) RoomEmpty(code string, empty bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -566,7 +694,7 @@ func (s *Store) RoomEmpty(code string, empty bool) {
 	}
 }
 
-// AttachmentsChanged is roomsrv.Options.OnAttachmentsChanged: rewrite
+// AttachmentsChanged is roomsrv.Store: rewrite
 // status.attachments so the next home can rebuild them (docs/44 D5).
 func (s *Store) AttachmentsChanged(code string, list []rooms.Attachment) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -630,8 +758,9 @@ func (s *Store) DenyCameraViewer(code string, generation int64, participant uint
 		// wipe the list of the generation that is live now; the newer
 		// generation already refuses every ticket of this one. The
 		// lease record is compared, not only its number: a CR deleted
-		// and created again starts at generation 1 again, with
-		// participant IDs from 1 again.
+		// and created again starts at a generation of its own
+		// (firstGeneration), but one written before that started at 1,
+		// as its predecessor had.
 		if s.heldLease(norm) != lease {
 			return errLost
 		}
@@ -708,30 +837,20 @@ func (s *Store) patchStatus(ctx context.Context, code string, fn func(*rooms.Roo
 	if err != nil {
 		return ErrNotFound
 	}
-	var lastErr error
-	for range claimRetries {
-		gen, held := s.Holding(norm)
-		if !held {
+	if s.heldLease(norm) == nil {
+		return errLost // without asking the API
+	}
+	return s.casStatus(ctx, norm, "status write", func(r *rooms.Room) error {
+		h := s.heldLease(norm)
+		if h == nil {
 			return errLost
 		}
-		r, err := s.get(ctx, norm)
-		if err != nil {
-			return err
-		}
-		if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName || l.Generation != gen {
+		if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName || l.Generation != h.generation {
 			return errLost
 		}
 		fn(&r.Status)
-		if _, err := s.updateStatus(ctx, r); err != nil {
-			if apierrors.IsConflict(err) {
-				lastErr = err
-				continue
-			}
-			return unavailable(err)
-		}
 		return nil
-	}
-	return fmt.Errorf("roomcluster: status write retries exhausted: %w", apiError{lastErr})
+	})
 }
 
 // --- lease ------------------------------------------------------------
@@ -745,18 +864,25 @@ func (s *Store) Claim(ctx context.Context, code string, force bool) (int64, erro
 	if err != nil {
 		return 0, ErrNotFound
 	}
-	var lastErr error
-	for range claimRetries {
-		r, err := s.get(ctx, norm)
-		if err != nil {
-			return 0, err
-		}
+	var (
+		gen int64
+		uid types.UID
+	)
+	err = s.casStatus(ctx, norm, "claim", func(r *rooms.Room) error {
+		uid = r.UID
 		home := s.homeOf(r)
 		if home.Live && home.Holder != s.opts.PodName && !force {
-			return 0, fmt.Errorf("%w: %s", ErrHeldElsewhere, home.Holder)
+			return fmt.Errorf("%w: %s", ErrHeldElsewhere, home.Holder)
 		}
-		gen := home.Generation + 1
 		now := metav1.NewTime(s.now())
+		gen = home.Generation + 1
+		if r.Status.Lease == nil {
+			gen = firstGeneration(now.Time) // the CR's first lease
+		}
+		// A static room's open period ends in this same write when it is
+		// due (docs/100 D26): read against the lease as it was before this
+		// claim, since the adopting pod starts with nobody in the room.
+		s.advanceOnClaim(r)
 		r.Status.Lease = &rooms.Lease{Holder: s.opts.PodName, Addr: s.opts.AdvertiseAddr, Generation: gen, RenewedAt: &now}
 		r.Status.Key = s.opts.Obfuscate(norm)
 		if r.Status.CreatedAt == nil {
@@ -764,27 +890,146 @@ func (s *Store) Claim(ctx context.Context, code string, force bool) (int64, erro
 		}
 		if r.Spec.Kind == rooms.KindDynamic {
 			// The adopting pod starts with an empty roster (docs/44 §4.5);
-			// the first join clears this through OnRoomEmpty.
+			// the first join clears this through RoomEmpty.
 			r.Status.EmptySince = &now
 		}
-		if _, err := s.updateStatus(ctx, r); err != nil {
-			if apierrors.IsConflict(err) {
-				lastErr = err
-				continue
-			}
-			return 0, unavailable(err)
-		}
-		s.startRenew(norm, gen)
-		return gen, nil
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
-	return 0, fmt.Errorf("roomcluster: claim retries exhausted for room: %w", apiError{lastErr})
+	s.startRenew(norm, gen, uid)
+	return gen, nil
+}
+
+// advanceOnClaim advances a static camera room's pass epoch in the claim's
+// own write when its open period has ended: lastOccupied, or the pre-claim
+// lease's renewedAt when it was never set, older than the empty grace plus
+// the lease duration. Claim writes lastOccupied only here, as the start of
+// the new period.
+func (s *Store) advanceOnClaim(r *rooms.Room) {
+	if r.Spec.Kind != rooms.KindStatic || !r.Spec.Cameras {
+		return
+	}
+	var last *metav1.Time
+	if r.Status.LastOccupied != nil {
+		last = r.Status.LastOccupied
+	} else if l := r.Status.Lease; l != nil {
+		last = l.RenewedAt
+	}
+	if last != nil && s.now().Sub(last.Time) <= s.opts.EmptyGrace+s.opts.LeaseDuration {
+		return
+	}
+	advanceStatus(&r.Status, s.now())
+}
+
+// advanceStatus is the open period's end, as one status change: a new
+// epoch, and the revocations and the keeper's override of the old one gone.
+func advanceStatus(st *rooms.RoomStatus, now time.Time) {
+	st.PassEpoch++
+	// The new period starts now (see roomsrv's applyAdvanceLocked): a home
+	// that adopts or advances must not find it due again at once.
+	stamp := metav1.NewTime(now)
+	st.LastOccupied = &stamp
+	st.PassesRevoked = nil
+	st.AskToJoin = nil
+}
+
+// SetOverride is roomsrv.Store: write status.askToJoin (R97).
+func (s *Store) SetOverride(ctx context.Context, code string, o *rooms.AskToJoinOverride) error {
+	return s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+		if o == nil {
+			st.AskToJoin = nil
+			return
+		}
+		c := *o
+		st.AskToJoin = &c
+	})
+}
+
+// errRevokedFull refuses a removal the revocation list cannot hold.
+var errRevokedFull = errors.New("roomcluster: passesRevoked is full")
+
+// Revoke is roomsrv.Store: add a pass ID to status.passesRevoked for
+// epoch (R97, docs/100 D13). A revocation for an epoch that has already
+// ended is moot and succeeds.
+func (s *Store) Revoke(ctx context.Context, code string, epoch uint32, passID uint32) error {
+	var full bool
+	err := s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+		full = false
+		if st.PassEpoch != epoch {
+			return
+		}
+		for _, id := range st.PassesRevoked {
+			if id == passID {
+				return
+			}
+		}
+		if len(st.PassesRevoked) >= rooms.MaxPassesRevoked {
+			full = true
+			return
+		}
+		st.PassesRevoked = append(st.PassesRevoked, passID)
+	})
+	if err == nil && full {
+		return errRevokedFull
+	}
+	return err
+}
+
+// Advance is roomsrv.Store: end the open period from `from` when due
+// holds on the fresh CR (R97, docs/100 D26). patchStatus re-runs the check
+// on every attempt, against the lastOccupied it just read.
+func (s *Store) Advance(ctx context.Context, code string, from uint32, due func(*time.Time) bool) (uint32, bool, error) {
+	var (
+		epoch    uint32
+		advanced bool
+	)
+	err := s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+		epoch, advanced = st.PassEpoch, false
+		if st.PassEpoch != from {
+			// Already advanced (by a claim, or an earlier attempt that
+			// landed): nothing to do, and the epoch is what it is.
+			return
+		}
+		var last *time.Time
+		if st.LastOccupied != nil {
+			t := st.LastOccupied.Time
+			last = &t
+		}
+		if !due(last) {
+			return
+		}
+		advanceStatus(st, s.now())
+		epoch, advanced = st.PassEpoch, true
+	})
+	if err != nil {
+		return from, false, err
+	}
+	return epoch, advanced, nil
+}
+
+// Occupied is roomsrv.Store: the join that filled an empty room stamps
+// status.lastOccupied now (R97, docs/100 D26). Best effort: the next lease
+// renewal stamps it too.
+func (s *Store) Occupied(code string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := s.patchStatus(ctx, code, func(st *rooms.RoomStatus) {
+		now := metav1.NewTime(s.now())
+		st.LastOccupied = &now
+	})
+	if err != nil && !errors.Is(err, errLost) && !errors.Is(err, ErrNotFound) {
+		s.opts.Log.Warn("room lastOccupied write failed", "room_key", s.opts.Obfuscate(code), "err", err)
+	}
 }
 
 // Adopt takes the room over (docs/44 §4.5 "Adoption"): claim the lease
 // (force only when the current one is stale, never against a live home)
 // and rebuild the room locally — a dynamic room from the CR's attachments,
 // a static one from its spec (attach secret read from the referenced
-// Secret). A live foreign home is ErrHeldElsewhere; the caller proxies.
+// Secret). A live foreign home is ErrHeldElsewhere; the caller proxies. A
+// room this pod already homes is nil: there is nothing to take.
 func (s *Store) Adopt(ctx context.Context, code string) error {
 	return s.adopt(ctx, code, false)
 }
@@ -796,11 +1041,60 @@ func (s *Store) AdoptVoice(ctx context.Context, code string) error {
 	return s.adopt(ctx, code, true)
 }
 
+// adopt runs one adoption at a time per code. When a home drains, everyone
+// it served reconnects at once, and each join asks for the room here: a
+// claim may take a lease this pod itself holds (a pod restarted under the
+// same name must), so without this every join would bump the generation
+// under the ones before it. A join that arrives meanwhile waits and shares
+// the result.
 func (s *Store) adopt(ctx context.Context, code string, voiceOnly bool) error {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
 		return ErrNotFound
 	}
+	for {
+		s.mu.Lock()
+		var wait <-chan struct{}
+		a, d := s.adopting[norm], s.departing[norm]
+		switch {
+		case a != nil:
+			wait = a.done
+		case s.held[norm] != nil:
+			s.mu.Unlock()
+			return nil
+		case s.drained:
+			s.mu.Unlock()
+			return fmt.Errorf("%w: this pod is draining", roomsrv.ErrUnavailable)
+		case d != nil:
+			wait = d.done
+		default:
+			a = &adoption{done: make(chan struct{})}
+			s.adopting[norm] = a
+			s.mu.Unlock()
+			defer func() {
+				s.mu.Lock()
+				delete(s.adopting, norm)
+				s.mu.Unlock()
+				close(a.done)
+			}()
+			a.err = s.adoptOnce(ctx, norm, voiceOnly)
+			a.abandoned = a.err != nil && ctx.Err() != nil
+			return a.err
+		}
+		s.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if a != nil && !a.abandoned {
+			return a.err
+		}
+	}
+}
+
+// adoptOnce is one adoption of a normalized code.
+func (s *Store) adoptOnce(ctx context.Context, norm string, voiceOnly bool) error {
 	r, err := s.get(ctx, norm)
 	if err != nil {
 		return err
@@ -817,6 +1111,7 @@ func (s *Store) adopt(ctx context.Context, code string, voiceOnly bool) error {
 	if err != nil {
 		return err
 	}
+	h := s.heldLease(norm)
 	// Re-read: the CR's attachments may have moved since the first Get.
 	if r, err = s.get(ctx, norm); err != nil {
 		s.stopRenew(norm)
@@ -833,10 +1128,22 @@ func (s *Store) adopt(ctx context.Context, code string, voiceOnly bool) error {
 		// registry ignores them on a plain refresh of a room it holds.
 		def.Attachments = append([]rooms.Attachment(nil), r.Status.Attachments...)
 		def.VoiceOnly = voiceOnly
+		// The admission state as the claim left it: it may have advanced the
+		// pass epoch (docs/100 D26).
+		def.Ask = roomsrv.AskStateFromCR(r)
 		if err := s.opts.Registry.UpsertStatic(def); err != nil {
 			s.stopRenew(norm)
 			return err
 		}
+	}
+	// The lease or the CR may have gone while the room was being inserted, and
+	// whoever noticed found no room here to drop. Drop it now, or this pod
+	// keeps a copy with no lease behind it. The caller asks again.
+	if h == nil || s.heldLease(norm) != h {
+		if s.opts.OnLeaseLost != nil {
+			s.opts.OnLeaseLost(norm)
+		}
+		return fmt.Errorf("%w: the room's lease was lost while adopting it", roomsrv.ErrUnavailable)
 	}
 	s.opts.Log.Info("room adopted", "room_key", s.opts.Obfuscate(norm), "kind", r.Spec.Kind, "generation", gen, "previous_holder", home.Holder)
 	return nil
@@ -848,7 +1155,7 @@ func (s *Store) adopt(ctx context.Context, code string, voiceOnly bool) error {
 func (s *Store) staticDef(ctx context.Context, r *rooms.Room) (roomsrv.StaticRoom, error) {
 	def := roomsrv.StaticRoom{Code: r.Name, DisplayCode: r.Spec.DisplayCode, DisplayName: r.Spec.DisplayName,
 		MaxBroadcasts: r.Spec.MaxBroadcasts, MaxParticipants: r.Spec.MaxParticipants, Pop: r.Spec.Pop,
-		Mumble: r.Spec.Integrations.Mumble, Cameras: r.Spec.Cameras}
+		Mumble: r.Spec.Integrations.Mumble, Cameras: r.Spec.Cameras, Ask: roomsrv.AskStateFromCR(r)}
 	if r.Spec.Kind == rooms.KindDynamic || r.Spec.AttachSecretRef == nil {
 		return def, nil
 	}
@@ -880,7 +1187,7 @@ func (s *Store) readAttachSecret(ctx context.Context, ref *rooms.SecretKeyRef) (
 	return string(raw), nil
 }
 
-// AttachSecret is roomsrv.Options.AttachSecret: the attach secret of a
+// AttachSecret is roomsrv.Store: the attach secret of a
 // static room resolved AT JOIN TIME from its Secret (review finding A). The
 // portal rotates the Secret in place and never touches the CR, so a copy
 // taken at adoption would keep admitting the old value; reading per join
@@ -902,13 +1209,13 @@ func (s *Store) AttachSecret(code string) (string, bool, error) {
 	return secret, true, nil
 }
 
-func (s *Store) startRenew(code string, generation int64) {
+func (s *Store) startRenew(code string, generation int64, uid types.UID) {
 	s.mu.Lock()
 	if prev, ok := s.held[code]; ok {
 		prev.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &heldLease{generation: generation, cancel: cancel, done: make(chan struct{})}
+	h := &heldLease{generation: generation, uid: uid, cancel: cancel, done: make(chan struct{})}
 	s.held[code] = h
 	s.mu.Unlock()
 	go s.renewLoop(ctx, code, h)
@@ -939,46 +1246,104 @@ func (s *Store) renewOnce(ctx context.Context, code string, h *heldLease) error 
 	r, err := s.get(opCtx, code)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			// The CR is gone (ended elsewhere); the informer's delete
-			// handler ends the room locally. Nothing left to renew.
-			s.forgetHeld(code, h)
+			// The CR is gone (ended elsewhere): end the room here, as the
+			// informer's delete handler would. That handler may never act
+			// on it: it ignores a delete that is not about the CR this pod
+			// holds, and once the lease is forgotten and the code recreated
+			// it cannot tell, and a coalesced relist sends no delete at all.
+			// Ending twice is harmless.
+			s.endGone(code, h)
 			return errLost
 		}
 		return err
 	}
-	if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName || l.Generation != h.generation {
-		// Force-taken from under us: the stale home must never fight the
+	if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName || l.Generation != h.generation || anotherUID(h.uid, r.UID) {
+		// Force-taken from under us (or the CR replaced by another): the stale home must never fight the
 		// new one (docs/44 §4.5 "Fencing").
-		if s.forgetHeld(code, h) {
-			s.lost(code)
-		}
+		s.lose(code, h)
 		return errLost
 	}
 	now := metav1.NewTime(s.now())
 	r.Status.Lease.RenewedAt = &now
+	// The open period's heartbeat rides the renewal (docs/100 D26): one
+	// write, and a renewal that failed heals at the next one.
+	if s.opts.Occupied != nil && s.opts.Occupied(code) {
+		r.Status.LastOccupied = &now
+	}
 	if _, err := s.updateStatus(opCtx, r); err != nil {
 		return unavailable(err)
 	}
 	return nil
 }
 
-// forgetHeld drops h if it is still the held record for code; reports
-// whether it was.
-func (s *Store) forgetHeld(code string, h *heldLease) bool {
+// endGone drops h, whose CR is gone, and ends the room it is for: a
+// renew's NotFound. A no-op when h is no longer the held record.
+func (s *Store) endGone(code string, h *heldLease) {
 	s.mu.Lock()
-	cur, ok := s.held[code]
-	if ok && cur == h {
-		delete(s.held, code)
+	if s.held[code] != h {
+		s.mu.Unlock()
+		h.cancel()
+		return
 	}
+	delete(s.held, code)
+	departed := s.departLocked(code, h.uid)
 	s.mu.Unlock()
+	defer departed()
 	h.cancel()
-	return ok && cur == h
+	s.opts.Log.Info("room CR gone on renew: room ended", "room_key", s.opts.Obfuscate(code))
+	// The registry tells the store (RoomEnded) from inside EndRoom, while
+	// the departure names the CR (giveBack).
+	s.opts.Registry.EndRoom(code, wire.RoomEndReasonOperator)
 }
 
-func (s *Store) lost(code string) {
+// anotherUID reports whether have and got are two known, different UIDs:
+// two incarnations of one code. An unknown UID never counts.
+func anotherUID(have, got types.UID) bool {
+	return have != "" && got != "" && have != got
+}
+
+// lose drops h, whose lease another pod took, and has the transport drop the
+// room (OnLeaseLost). A no-op when h is no longer the held record.
+func (s *Store) lose(code string, h *heldLease) {
+	s.mu.Lock()
+	if s.held[code] != h {
+		s.mu.Unlock()
+		h.cancel()
+		return
+	}
+	delete(s.held, code)
+	departed := s.departLocked(code, h.uid)
+	s.mu.Unlock()
+	defer departed()
+	h.cancel()
 	s.opts.Log.Info("room lease lost", "room_key", s.opts.Obfuscate(code))
 	if s.opts.OnLeaseLost != nil {
 		s.opts.OnLeaseLost(code)
+	}
+}
+
+// departLocked notes, under s.mu and with the held record's removal, that
+// the registry's copy of the room is about to be dropped; the returned func
+// says it has been. An adoption that overtook the drop would find the old
+// copy, keep it, and then lose it, leaving this pod with a lease on a room
+// it does not have.
+func (s *Store) departLocked(code string, uid types.UID) func() {
+	d := s.departing[code]
+	if d == nil {
+		d = &departure{done: make(chan struct{})}
+		s.departing[code] = d
+	}
+	if d.uid == "" {
+		d.uid = uid
+	}
+	d.n++
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if d.n--; d.n == 0 {
+			delete(s.departing, code)
+			close(d.done)
+		}
 	}
 }
 
@@ -999,44 +1364,50 @@ func (s *Store) stopRenew(code string) *heldLease {
 	return h
 }
 
+// errNotOurs ends a Release of a lease this pod does not hold.
+var errNotOurs = errors.New("roomcluster: lease not held by this pod")
+
 // Release clears this pod's holdership without touching the generation
 // (the drain, docs/44 §4.5): the next join claims without waiting for
 // staleness.
 func (s *Store) Release(ctx context.Context, code string) error {
 	s.stopRenew(code)
-	// A Conflict is retried from a fresh Get, as patchStatus does (PR #302):
-	// the drain closes this pod's sessions first, and the RoomEmpty stamp
-	// their leaving triggers is a status write racing this one. Losing that
-	// CAS and giving up left the holder in place, so the reconnect had to
-	// wait out the staleness window instead of adopting at once.
-	var lastErr error
-	for range claimRetries {
-		r, err := s.get(ctx, code)
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return nil
-			}
-			return err
-		}
+	// The retry on a conflict matters here (PR #302): the drain closes this
+	// pod's sessions first, and the RoomEmpty stamp their leaving triggers is
+	// a status write racing this one. Giving up left the holder in place, so
+	// the reconnect had to wait out the staleness window.
+	err := s.casStatus(ctx, code, "release", func(r *rooms.Room) error {
 		l := r.Status.Lease
 		if l == nil || l.Holder != s.opts.PodName {
-			return nil
+			return errNotOurs
 		}
 		l.Holder, l.Addr = "", ""
-		if _, err := s.updateStatus(ctx, r); err != nil {
-			if apierrors.IsConflict(err) {
-				lastErr = err
-				continue
-			}
-			return unavailable(err)
-		}
+		return nil
+	})
+	if errors.Is(err, errNotOurs) || errors.Is(err, ErrNotFound) {
 		return nil
 	}
-	return fmt.Errorf("roomcluster: release retries exhausted: %w", apiError{lastErr})
+	return err
 }
 
-// ReleaseAll releases every room lease this pod holds (drain).
+// ReleaseAll releases every room lease this pod holds (drain), and has it
+// adopt nothing from here on: a room taken now would be stranded on a pod
+// that is going away until its lease went stale. An adoption already under
+// way is waited for, so its lease is released with the rest.
 func (s *Store) ReleaseAll(ctx context.Context) {
+	s.mu.Lock()
+	s.drained = true
+	var pending []*adoption
+	for _, a := range s.adopting {
+		pending = append(pending, a)
+	}
+	s.mu.Unlock()
+	for _, a := range pending {
+		select {
+		case <-a.done:
+		case <-ctx.Done():
+		}
+	}
 	s.mu.Lock()
 	codes := make([]string, 0, len(s.held))
 	for code := range s.held {
@@ -1067,18 +1438,18 @@ func (s *Store) ReleaseAll(ctx context.Context) {
 // view with no lease at all is likewise ambiguous — it may simply predate the
 // first take — and is left to renewOnce, whose read is authoritative and
 // which sees a genuine clear on its next tick. Only a generation at or beyond
-// ours, held by someone else, is a take.
+// ours, held by someone else, is a take: a lease that names this pod is one
+// it wrote, whatever its generation.
 //
-// What this gives up, deliberately: a CR deleted and recreated under the same
-// name comes back at generation 1, which is BELOW ours, so a take of the new
-// CR by another pod is ignored here and caught by renewOnce instead — within
-// one RenewInterval (5s by default) rather than on the event. Bounded, and
-// the right trade against abandoning live rooms on every stale replay.
+// A CR deleted and recreated under the same name comes back at a generation
+// above ours (firstGeneration), so a take of the new CR by another pod counts
+// as one here. If it did not (a CR whose life took a lease per millisecond,
+// or one written before firstGeneration with a generation counted from 1),
+// renewOnce still catches it, within one RenewInterval (5s by default)
+// rather than on the event: the right trade against abandoning live rooms on
+// every stale replay.
 func leaseTakenFromUs(l *rooms.Lease, pod string, generation int64) bool {
-	if l == nil || l.Generation < generation {
-		return false
-	}
-	return l.Holder != pod || l.Generation != generation
+	return l != nil && l.Generation >= generation && l.Holder != pod
 }
 
 // observe handles an added or updated CR: a held room the lease was taken
@@ -1108,31 +1479,54 @@ func (s *Store) observe(oldObj, obj any) {
 	s.mu.Lock()
 	h, held := s.held[r.Name]
 	lost := held && leaseTakenFromUs(r.Status.Lease, s.opts.PodName, h.generation)
-	if lost {
-		delete(s.held, r.Name)
+	refresh := held && !lost && specChanged && r.Spec.Kind == rooms.KindStatic
+	var seq uint64
+	if refresh {
+		h.observed++
+		seq = h.observed
 	}
 	s.mu.Unlock()
 	if lost {
-		h.cancel()
-		s.lost(r.Name)
+		s.lose(r.Name, h)
 		return
 	}
 	if !held && s.opts.OnStaticVoiceRoom != nil && r.Spec.Kind != rooms.KindDynamic && r.Spec.Pop == "" && voiceMapped(r) && !s.homeOf(r).Live {
 		s.opts.OnStaticVoiceRoom(r.Name)
 	}
-	if held && specChanged && r.Spec.Kind == rooms.KindStatic {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			def, err := s.staticDef(ctx, r)
-			if err != nil {
-				s.opts.Log.Warn("static room spec refresh failed", "room_key", s.opts.Obfuscate(r.Name), "err", err)
-				return
-			}
-			if err := s.opts.Registry.UpsertStatic(def); err != nil {
-				s.opts.Log.Warn("static room refresh rejected", "room_key", s.opts.Obfuscate(r.Name), "err", err)
-			}
-		}()
+	if refresh {
+		go s.refreshStatic(r, h, seq)
+	}
+}
+
+// refreshStatic applies a held static room's changed spec to the registry.
+// It runs off the informer's goroutine because it reads a Secret, so by the
+// time it writes, two things may have changed and both are checked under
+// h.refreshMu:
+//
+//   - a newer spec change was already written (each refresh is its own
+//     goroutine and the Secret read decides who finishes first): this one
+//     is stale and is dropped, or the room would keep the older spec;
+//   - the lease is gone (taken, released, or the CR deleted): the room was
+//     ended here and upserting it would create it again with no lease
+//     behind it. The registry closes what is left of that window, a lease
+//     lost between this check and its own lock: RefreshOnly never creates.
+func (s *Store) refreshStatic(r *rooms.Room, h *heldLease, seq uint64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	def, err := s.staticDef(ctx, r)
+	if err != nil {
+		s.opts.Log.Warn("static room spec refresh failed", "room_key", s.opts.Obfuscate(r.Name), "err", err)
+		return
+	}
+	def.RefreshOnly = true
+	h.refreshMu.Lock()
+	defer h.refreshMu.Unlock()
+	if seq < h.applied || s.heldLease(r.Name) != h {
+		return
+	}
+	h.applied = seq
+	if err := s.opts.Registry.UpsertStatic(def); err != nil {
+		s.opts.Log.Warn("static room refresh rejected", "room_key", s.opts.Obfuscate(r.Name), "err", err)
 	}
 }
 
@@ -1151,8 +1545,15 @@ func (s *Store) observeDelete(obj any) {
 	}
 	s.mu.Lock()
 	h := s.held[r.Name]
+	if s.anotherIncarnationLocked(r, h) {
+		s.mu.Unlock()
+		s.opts.Log.Info("delete of an earlier room CR ignored: the code has a new one", "room_key", s.opts.Obfuscate(r.Name))
+		return
+	}
 	delete(s.held, r.Name)
+	departed := s.departLocked(r.Name, r.UID)
 	s.mu.Unlock()
+	defer departed()
 	if h != nil {
 		h.cancel()
 	}
@@ -1160,6 +1561,22 @@ func (s *Store) observeDelete(obj any) {
 		s.opts.OnRoomObserved(r, true)
 	}
 	s.opts.Registry.EndRoom(r.Name, wire.RoomEndReasonOperator)
+}
+
+// anotherIncarnationLocked reports whether deleted, a CR the informer says
+// is gone, is an earlier object under a code that has a newer one: this
+// pod's lease is on another UID (taken from the API, perhaps before the
+// informer saw the new CR), or the informer's cache already holds another.
+// The informer updates its cache before the handlers run, so a delete can
+// reach observeDelete after the CR that replaced it was added and taken;
+// acting on it would end the new room by name. A UID that is not known
+// (empty) never counts as another. Called under s.mu.
+func (s *Store) anotherIncarnationLocked(deleted *rooms.Room, h *heldLease) bool {
+	if h != nil && h.uid != "" {
+		return anotherUID(h.uid, deleted.UID)
+	}
+	cur, ok := s.cached(deleted.Name)
+	return ok && anotherUID(cur.UID, deleted.UID)
 }
 
 // Run starts the informer and the janitor, blocking until ctx ends. Start
@@ -1225,14 +1642,12 @@ func (s *Store) JanitorSweep(ctx context.Context) {
 		if now.Sub(r.Status.EmptySince.Time) <= s.opts.EmptyGrace {
 			continue
 		}
-		err = s.rooms().Delete(ctx, r.Name, metav1.DeleteOptions{
-			Preconditions: &metav1.Preconditions{ResourceVersion: &r.ResourceVersion},
-		})
-		if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+		deleted, err := s.deleteFenced(ctx, r)
+		if err != nil {
 			s.opts.Log.Warn("room janitor delete failed", "room_key", r.Status.Key, "err", describe(err))
 			continue
 		}
-		if err == nil {
+		if deleted {
 			s.opts.Log.Info("room janitor deleted a stale empty room", "room_key", r.Status.Key)
 		}
 	}

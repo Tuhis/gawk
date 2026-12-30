@@ -106,9 +106,13 @@ type SanitizedConfig struct {
 	RoomCalls     bool `json:"roomCalls"`
 	MaxCallsPerIP int  `json:"maxCallsPerIP"`
 	// R91 CL9 peeks (docs/95 §5.9).
-	RoomMaxPeeks      int    `json:"roomMaxPeeks"`
-	RoomMaxPeeksPerIP int    `json:"roomMaxPeeksPerIP"`
-	RoomsFile         string `json:"roomsFile"`
+	RoomMaxPeeks      int `json:"roomMaxPeeks"`
+	RoomMaxPeeksPerIP int `json:"roomMaxPeeksPerIP"`
+	// R97 Ask to join (docs/100 §5.8).
+	RoomMaxKnocks      int    `json:"roomMaxKnocks"`
+	RoomMaxKnocksPerIP int    `json:"roomMaxKnocksPerIP"`
+	RoomKnockTimeout   string `json:"roomKnockTimeout"`
+	RoomsFile          string `json:"roomsFile"`
 
 	// Room voice (R79). The PSK and the ticket secret are secrets below.
 	VoiceBridgeAddr       string `json:"voiceBridgeAddr"`
@@ -140,6 +144,12 @@ type SanitizedConfig struct {
 	// Screening (R40). The token's presence is the route's switch, so its
 	// setness below answers "can a sampler read keyframes here?".
 	ScreeningNotice bool `json:"screeningNotice"`
+
+	// Reports (R100).
+	Reports           bool   `json:"reports"`
+	TermsURL          string `json:"termsUrl"`
+	ReportRateSession int    `json:"reportRateSession"`
+	ReportRateIP      int    `json:"reportRateIp"`
 
 	// Secret-bearing fields. Every one of these renders as a placeholder and
 	// NEVER as its value; a sentinel test proves it. EventBusCredsFile is a
@@ -230,6 +240,9 @@ func (c Config) Sanitized() SanitizedConfig {
 		MaxCallsPerIP:           c.MaxCallsPerIP,
 		RoomMaxPeeks:            c.RoomMaxPeeks,
 		RoomMaxPeeksPerIP:       c.RoomMaxPeeksPerIP,
+		RoomMaxKnocks:           c.RoomMaxKnocks,
+		RoomMaxKnocksPerIP:      c.RoomMaxKnocksPerIP,
+		RoomKnockTimeout:        c.RoomKnockTimeout.String(),
 		RoomsFile:               c.RoomsFile,
 
 		VoiceBridgeAddr:       c.VoiceBridgeAddr,
@@ -254,6 +267,11 @@ func (c Config) Sanitized() SanitizedConfig {
 		AdminOIDCRole:       c.AdminOIDCRole,
 
 		ScreeningNotice: c.ScreeningNotice,
+
+		Reports:           c.Reports,
+		TermsURL:          c.TermsURL,
+		ReportRateSession: c.ReportRateSession,
+		ReportRateIP:      c.ReportRateIP,
 
 		PublishSecret:     setness(c.PublishSecret != ""),
 		InternalPSK:       setness(c.InternalPSK != ""),
@@ -339,7 +357,3 @@ func cidrStrings(nets []*net.IPNet) []string {
 	}
 	return out
 }
-
-// Compile-time check that LogLevel is an slog.Level, whose String method
-// Sanitized renders.
-var _ slog.Level = Config{}.LogLevel

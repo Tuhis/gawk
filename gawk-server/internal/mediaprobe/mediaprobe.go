@@ -8,7 +8,11 @@
 // an error: a probe that fails costs a label, never the media path.
 package mediaprobe
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/Tuhis/gawk/gawk-server/h264"
+)
 
 // Codec families, the closed vocabulary of the codec label.
 const (
@@ -109,45 +113,45 @@ func vp8KeyframeSize(p []byte) (w, h int, ok bool) {
 // vp9KeyframeSize parses the start of a VP9 uncompressed header (VP9
 // bitstream spec §6.2) up to frame_size() on a keyframe.
 func vp9KeyframeSize(p []byte) (w, h int, ok bool) {
-	br := bitReader{buf: p}
-	if br.u(2) != 2 { // frame_marker
+	br := h264.NewBitReader(p)
+	if br.U(2) != 2 { // frame_marker
 		return 0, 0, false
 	}
-	low := br.u(1)
-	high := br.u(1)
+	low := br.U(1)
+	high := br.U(1)
 	profile := high<<1 | low
 	if profile == 3 {
-		br.u(1) // reserved_zero
+		br.U(1) // reserved_zero
 	}
-	if br.u(1) == 1 { // show_existing_frame
+	if br.U(1) == 1 { // show_existing_frame
 		return 0, 0, false
 	}
-	if br.u(1) != 0 { // frame_type: 0 = KEY_FRAME
+	if br.U(1) != 0 { // frame_type: 0 = KEY_FRAME
 		return 0, 0, false
 	}
-	br.u(1) // show_frame
-	br.u(1) // error_resilient_mode
-	if br.u(8) != 0x49 || br.u(8) != 0x83 || br.u(8) != 0x42 {
+	br.U(1) // show_frame
+	br.U(1) // error_resilient_mode
+	if br.U(8) != 0x49 || br.U(8) != 0x83 || br.U(8) != 0x42 {
 		return 0, 0, false
 	}
 	// color_config()
 	if profile >= 2 {
-		br.u(1) // ten_or_twelve_bit
+		br.U(1) // ten_or_twelve_bit
 	}
 	const csRGB = 7
-	if br.u(3) != csRGB { // color_space
-		br.u(1) // color_range
+	if br.U(3) != csRGB { // color_space
+		br.U(1) // color_range
 		if profile == 1 || profile == 3 {
-			br.u(1) // subsampling_x
-			br.u(1) // subsampling_y
-			br.u(1) // reserved_zero
+			br.U(1) // subsampling_x
+			br.U(1) // subsampling_y
+			br.U(1) // reserved_zero
 		}
 	} else if profile == 1 || profile == 3 {
-		br.u(1) // reserved_zero
+		br.U(1) // reserved_zero
 	}
-	w = int(br.u(16)) + 1
-	h = int(br.u(16)) + 1
-	if br.overrun {
+	w = int(br.U(16)) + 1
+	h = int(br.U(16)) + 1
+	if br.Overrun() {
 		return 0, 0, false
 	}
 	return w, h, true
@@ -197,163 +201,13 @@ func annexBFirstSPS(p []byte) []byte {
 	return nil
 }
 
-// h264SPSSize parses an SPS NAL (header byte included; H.264 §7.3.2.1.1)
-// far enough to compute the cropped frame size.
+// h264SPSSize is the cropped frame size an SPS NAL (header byte included)
+// declares: the gawk-server/h264 parser, which the publisher engine and the
+// WHIP gateway read their SPS with too.
 func h264SPSSize(nal []byte) (w, h int, ok bool) {
-	if len(nal) < 4 || nal[0]&0x1f != 7 {
+	sps, ok := h264.ParseSPS(nal)
+	if !ok {
 		return 0, 0, false
 	}
-	br := bitReader{buf: unescapeRBSP(nal[1:])}
-	profile := br.u(8)
-	br.u(8) // constraint flags + reserved
-	br.u(8) // level_idc
-	br.ue() // seq_parameter_set_id
-	chromaFormat := uint32(1)
-	separateColourPlanes := uint32(0)
-	switch profile {
-	case 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135:
-		chromaFormat = br.ue()
-		if chromaFormat == 3 {
-			separateColourPlanes = br.u(1)
-		}
-		br.ue()           // bit_depth_luma_minus8
-		br.ue()           // bit_depth_chroma_minus8
-		br.u(1)           // qpprime_y_zero_transform_bypass_flag
-		if br.u(1) == 1 { // seq_scaling_matrix_present_flag
-			lists := 8
-			if chromaFormat == 3 {
-				lists = 12
-			}
-			for i := 0; i < lists; i++ {
-				if br.u(1) == 1 {
-					size := 16
-					if i >= 6 {
-						size = 64
-					}
-					skipScalingList(&br, size)
-				}
-			}
-		}
-	}
-	br.ue()          // log2_max_frame_num_minus4
-	switch br.ue() { // pic_order_cnt_type
-	case 0:
-		br.ue() // log2_max_pic_order_cnt_lsb_minus4
-	case 1:
-		br.u(1) // delta_pic_order_always_zero_flag
-		br.se() // offset_for_non_ref_pic
-		br.se() // offset_for_top_to_bottom_field
-		n := br.ue()
-		if n > 255 {
-			return 0, 0, false
-		}
-		for i := uint32(0); i < n; i++ {
-			br.se()
-		}
-	}
-	br.ue() // max_num_ref_frames
-	br.u(1) // gaps_in_frame_num_value_allowed_flag
-	widthMbs := int(br.ue()) + 1
-	heightMapUnits := int(br.ue()) + 1
-	frameMbsOnly := int(br.u(1))
-	if frameMbsOnly == 0 {
-		br.u(1) // mb_adaptive_frame_field_flag
-	}
-	br.u(1) // direct_8x8_inference_flag
-	w = widthMbs * 16
-	h = (2 - frameMbsOnly) * heightMapUnits * 16
-	if br.u(1) == 1 { // frame_cropping_flag
-		left, right, top, bottom := int(br.ue()), int(br.ue()), int(br.ue()), int(br.ue())
-		cropX, cropY := 1, 2-frameMbsOnly
-		if separateColourPlanes == 0 && chromaFormat != 0 {
-			if chromaFormat == 1 || chromaFormat == 2 {
-				cropX = 2
-			}
-			if chromaFormat == 1 {
-				cropY *= 2
-			}
-		}
-		w -= (left + right) * cropX
-		h -= (top + bottom) * cropY
-	}
-	if br.overrun || w <= 0 || h <= 0 || w > 16384 || h > 16384 {
-		return 0, 0, false
-	}
-	return w, h, true
-}
-
-func skipScalingList(br *bitReader, size int) {
-	last, next := int32(8), int32(8)
-	for j := 0; j < size; j++ {
-		if next != 0 {
-			next = (last + br.se() + 256) % 256
-		}
-		if next != 0 {
-			last = next
-		}
-	}
-}
-
-// unescapeRBSP drops the emulation-prevention bytes (00 00 03 → 00 00). Only
-// the SPS is unescaped, and an SPS is tens of bytes.
-func unescapeRBSP(p []byte) []byte {
-	out := make([]byte, 0, len(p))
-	zeros := 0
-	for _, b := range p {
-		if zeros >= 2 && b == 3 {
-			zeros = 0
-			continue
-		}
-		if b == 0 {
-			zeros++
-		} else {
-			zeros = 0
-		}
-		out = append(out, b)
-	}
-	return out
-}
-
-// bitReader reads MSB-first. Reading past the end yields zeros and sets
-// overrun, so a truncated header parses to garbage the caller then rejects.
-type bitReader struct {
-	buf     []byte
-	pos     int
-	overrun bool
-}
-
-func (b *bitReader) u(n int) uint32 {
-	var v uint32
-	for i := 0; i < n; i++ {
-		v <<= 1
-		if b.pos >= len(b.buf)*8 {
-			b.overrun = true
-			continue
-		}
-		v |= uint32(b.buf[b.pos/8]>>(7-b.pos%8)) & 1
-		b.pos++
-	}
-	return v
-}
-
-// ue reads an unsigned Exp-Golomb code. More than 31 leading zeros is
-// malformed; it marks overrun rather than overflowing.
-func (b *bitReader) ue() uint32 {
-	zeros := 0
-	for b.u(1) == 0 {
-		if b.overrun || zeros == 31 {
-			b.overrun = true
-			return 0
-		}
-		zeros++
-	}
-	return (1<<zeros - 1) + b.u(zeros)
-}
-
-func (b *bitReader) se() int32 {
-	k := b.ue()
-	if k&1 == 1 {
-		return int32((k + 1) / 2)
-	}
-	return -int32(k / 2)
+	return sps.Width, sps.Height, true
 }

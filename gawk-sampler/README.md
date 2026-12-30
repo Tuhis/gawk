@@ -153,8 +153,9 @@ never routed: operational numbers only, never a frame or a broadcast ID.
 `ghcr.io/tuhis/gawk-sampler` — chart version, appVersion and image tag always
 equal. A StatefulSet of `replicas` (2) pods, each screening a fixed share;
 the model is fetched by an init container running this image's `fetch-model`
-against the pinned NudeNet release asset, or mounted from a volume you
-provide. The values file documents every knob; enabling screening end to end
+against the pinned NudeNet release asset (a dropped connection, a 5xx or a
+429 is retried three times within `-timeout`; a hash mismatch never is), or
+mounted from a volume you provide. The values file documents every knob; enabling screening end to end
 (the relay's `screening.token` and `screening.notice`, `gawk-admin`'s
 `screening.enabled`, the `flagger` client) is
 [`docs/self-hosting.md`](../docs/self-hosting.md).

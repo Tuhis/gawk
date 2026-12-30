@@ -14,7 +14,7 @@ import {
 } from './desktopLink';
 import { parseRoute } from '../routing';
 
-// R66's broadcast vectors (gawk-broadcast-desktop/crates/engine/tests/
+// R66's broadcast vectors (gawk-rust-core/crates/engine/tests/
 // link-vectors.json), restated, never imported (docs/69 G5): each parsed
 // link and the canonical `gawk://` form the desktop engine's `to_gawk`
 // builds from it. Distinct pairs only; the file has more inputs per pair.
@@ -87,6 +87,28 @@ describe('buildDesktopBroadcastLink (R67 D3, G5)', () => {
     // The only inputs are room, nick and relay: a grant has nowhere to go.
     const withExtra = { room: 'abc', nick: null, relay: null, rt: 'c:secret' } as DesktopBroadcastLink;
     expect(buildDesktopBroadcastLink(withExtra)).toBe('gawk://broadcast?room=abc');
+  });
+});
+
+// R97 (docs/100 D18, D19): a call's desktop share carries its one-time
+// ticket, last, and only when there is one.
+describe('buildDesktopBroadcastLink with a share ticket (R97 AJ11)', () => {
+  it('appends share= after the rest', () => {
+    expect(buildDesktopBroadcastLink({ room: 'K7XQ2P', nick: 'Aino', relay: null, share: 'a1b2' })).toBe(
+      'gawk://broadcast?room=K7XQ2P&nick=Aino&share=a1b2',
+    );
+    expect(
+      buildDesktopBroadcastLink({ room: 'K7XQ2P', nick: null, relay: 'https://relay.example:4433', share: 'ff00' }),
+    ).toBe('gawk://broadcast?room=K7XQ2P&relay=https%3A%2F%2Frelay.example%3A4433&share=ff00');
+  });
+
+  it('has none without a ticket', () => {
+    expect(buildDesktopBroadcastLink({ room: 'K7XQ2P', nick: 'Aino', relay: null, share: null })).toBe(
+      'gawk://broadcast?room=K7XQ2P&nick=Aino',
+    );
+    expect(buildDesktopBroadcastLink({ room: 'K7XQ2P', nick: 'Aino', relay: null, share: '' })).toBe(
+      'gawk://broadcast?room=K7XQ2P&nick=Aino',
+    );
   });
 });
 

@@ -1,5 +1,5 @@
 // "Your upload can't keep up" (docs/75 RU9, §6), on the native monitor's rule
-// exactly (gawk-broadcast-desktop/crates/engine/src/uplink.rs): one sample a
+// exactly (gawk-rust-core/crates/engine/src/uplink.rs): one sample a
 // second; a second is bad on any stale drop, on two or more keyframe streams
 // superseded or failed, or on a sent rate under 75 % of the encode rate above
 // 20 fps; five bad seconds raise the notice, fifteen good ones clear it.

@@ -336,3 +336,32 @@ func TestRoomsHomeUnreachableSaysWhetherTheHomePodAnswered(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// R97 (docs/100 D26, §7): the portal shows whether a room asks and how many
+// wait, from the CR when no home answered and from the home when one did. It
+// never shows who waits.
+func TestRoomsShowAskToJoin(t *testing.T) {
+	f := newFakeRooms()
+	h := newHarnessWithoutPostgres(t, withRooms(f, &memoryRecorder{}))
+	if _, err := f.CreateStatic(t.Context(), kube.StaticRoom{Code: "family"}); err != nil {
+		t.Fatal(err)
+	}
+	obj := f.rooms["family"]
+	obj.Room.Spec.Cameras, obj.Room.Spec.AskToJoin = true, true
+	f.rooms["family"] = obj
+	var body struct {
+		Rooms []wireRoom `json:"rooms"`
+	}
+	h.decode(http.MethodGet, "/api/v1/rooms", nil, http.StatusOK, &body)
+	if len(body.Rooms) != 1 || !body.Rooms[0].AskToJoin || body.Rooms[0].Counts.Knocks != 0 {
+		t.Fatalf("from the CR: %+v", body.Rooms)
+	}
+	live := liveRoom("family", "family", "gawk-server-1")
+	live.AskToJoin, live.Knocks = false, 2
+	h.fleet.set(relayscan.Snapshot{Rooms: []relayscan.RoomAggregate{live}})
+	body.Rooms = nil
+	h.decode(http.MethodGet, "/api/v1/rooms", nil, http.StatusOK, &body)
+	if r := body.Rooms[0]; r.AskToJoin || r.Counts.Knocks != 2 {
+		t.Fatalf("from the home (a keeper turned it off, two still waiting): %+v", r)
+	}
+}

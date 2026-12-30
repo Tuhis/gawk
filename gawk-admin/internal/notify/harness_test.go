@@ -186,16 +186,6 @@ func deadStore(t *testing.T) *store.Store {
 	return st
 }
 
-// seedEvent appends one event, failing the test if it cannot.
-func seedEvent(t *testing.T, st *store.Store, ev store.Event) store.Event {
-	t.Helper()
-	saved, err := st.AppendEvent(context.Background(), ev)
-	if err != nil {
-		t.Fatalf("append event: %v", err)
-	}
-	return saved
-}
-
 // mustRecord records one event through the dispatcher — the production path:
 // event and fan-out in one transaction — failing the test if it cannot.
 func mustRecord(t *testing.T, d *Dispatcher, ev store.Event) store.Event {

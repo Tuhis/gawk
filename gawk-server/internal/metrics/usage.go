@@ -12,7 +12,7 @@ import (
 
 // R59 usage series (docs/61 §4). The transport records sessions as they
 // start and end; the hub reports an origin broadcast's lifetime when its hub
-// is removed (hub.Options.OnOriginEnded).
+// is removed (hub.Hooks.OnOriginEnded).
 
 // Broadcast start kinds (docs/61 D3) and viewer join kinds (D4).
 const (

@@ -56,16 +56,16 @@ describe('markdown export', () => {
     expect(md).toContain('`u1` — missing `relay.x`');
   });
 
-  it('includes annotations beside the findings', () => {
+  // A caveat qualifies every finding under it ("clock offset unknown", say),
+  // so it leads the export rather than trailing it.
+  it('puts the caveats first, as a quote block', () => {
     const md = reportToMarkdown(
-      { subject: 'abc', scope: 'session', healthy: true, passed: ['p'] },
-      {
-        notes: [
-          { id: '1', createdAtMs: 1, atMs: Date.UTC(2026, 6, 29, 21, 4), text: 'switched to WiFi' },
-        ],
-      },
+      { subject: 'abc', scope: 'session', healthy: false, caveats: ['clock offset unknown', 'raw pruned'], findings: [{ id: 'f', verdict: 'v', severity: 'bad' }] },
+      { title: 'My session' },
     );
-    expect(md).toContain('switched to WiFi');
+    expect(md.startsWith('## My session\n')).toBe(true);
+    expect(md).toContain('> **Caveats**\n> - clock offset unknown\n> - raw pruned');
+    expect(md.indexOf('Caveats')).toBeLessThan(md.indexOf('`f`'));
   });
 });
 

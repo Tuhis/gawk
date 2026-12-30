@@ -65,6 +65,12 @@ export interface GawkRuntimeConfig {
   // Default false, as the relay's flag is.
   startCalls?: boolean;
 
+  // R97 (docs/100 D15): whether the start card offers "Ask before people
+  // join". The relay must be one that knows Ask to join (R97 or later): an
+  // older one ignores `ask=1` and mints an open call, which the app then
+  // says on the invite card. Default false.
+  askToJoin?: boolean;
+
   // Hex SHA-256 of a local stack's self-signed relay certificate (rendered by
   // dev/config-gen.sh), so #/view/{id} works in a fresh profile. Read only in a
   // dev environment and deliberately not a chart value: a production
@@ -165,6 +171,12 @@ export function startCallsEnabled(): boolean {
   return getRuntimeConfig().startCalls === true;
 }
 
+// A missing key offers no Ask to join on the start card (docs/100 D15): a
+// deployment turns it on once its relay knows the setting.
+export function askToJoinEnabled(): boolean {
+  return getRuntimeConfig().askToJoin === true;
+}
+
 // '' when unset: no directory section in the picker.
 export function getServerDirectoryUrl(): string {
   const v = getRuntimeConfig().serverDirectoryUrl;
@@ -258,8 +270,10 @@ export const SITE_DOWNLOAD_URL = `${SITE_URL}#download`;
 // to re-prompt broadcasters after a meaningful edit. 2026-10-13: Section 6
 // gained the automated-screening paragraph (R40, docs/71 D13). 2026-11-29:
 // the terms cover room cameras and say cameras are screened (R89, docs/93
-// D23).
-export const BUNDLED_TERMS_VERSION = '2026-11-29';
+// D23). 2026-12-24: Section 6 states zero tolerance for objectionable
+// content and abusive users, and how Report and Block work (R100, docs/103
+// §5.8, OD20).
+export const BUNDLED_TERMS_VERSION = '2026-12-24';
 
 // Empty string counts as unset — the ConfigMap renders an empty default rather
 // than duplicating the version constant, so an un-configured install falls

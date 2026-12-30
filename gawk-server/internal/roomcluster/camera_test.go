@@ -20,7 +20,7 @@ import (
 // passed or when it belongs to an earlier generation, and a participant's
 // newer denial replaces their older one.
 func TestDenyCameraViewerWritesAndPrunes(t *testing.T) {
-	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	client := newFakeDynamic(t, roomObject(t, heldBefore(staticCR("faces", nil), 0)))
 	clock := newFakeClock()
 	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
 	b := newTestStore(t, client, "pod-b", clock, func(o *Options) { o.RenewInterval = time.Hour })
@@ -82,7 +82,7 @@ func TestDenyCameraViewerWritesAndPrunes(t *testing.T) {
 // reaches the registry on adoption and again when the spec changes.
 func TestInformerDispatchesRoomsAndCarriesTheCameraSetting(t *testing.T) {
 	withListWatchReflector(t)
-	cr := staticCR("faces", nil)
+	cr := heldBefore(staticCR("faces", nil), 0)
 	cr.Spec.Cameras = true
 	client := newFakeDynamic(t, roomObject(t, cr))
 	clock := newFakeClock()
@@ -158,7 +158,7 @@ func TestInformerDispatchesRoomsAndCarriesTheCameraSetting(t *testing.T) {
 // The CR carries Until at whole seconds (metav1.Time). The entry is written
 // rounded up, so a denial never lapses before the last ticket it covers.
 func TestDenyCameraViewerRoundsUntilUp(t *testing.T) {
-	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	client := newFakeDynamic(t, roomObject(t, heldBefore(staticCR("faces", nil), 0)))
 	clock := newFakeClock()
 	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
 	if _, err := a.Claim(context.Background(), "faces", false); err != nil {
@@ -183,7 +183,7 @@ func TestDenyCameraViewerRoundsUntilUp(t *testing.T) {
 // At the cap, the entry that lapses soonest goes, not the oldest written: a
 // short-lived entry written last must not push out a long-lived one.
 func TestDenyCameraViewerCapEvictsTheSoonestToLapse(t *testing.T) {
-	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	client := newFakeDynamic(t, roomObject(t, heldBefore(staticCR("faces", nil), 0)))
 	clock := newFakeClock()
 	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
 	if _, err := a.Claim(context.Background(), "faces", false); err != nil {
@@ -217,7 +217,7 @@ func TestDenyCameraViewerRetriesATransientFailure(t *testing.T) {
 	old := cameraDenyBackoff
 	cameraDenyBackoff = time.Millisecond
 	t.Cleanup(func() { cameraDenyBackoff = old })
-	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	client := newFakeDynamic(t, roomObject(t, heldBefore(staticCR("faces", nil), 0)))
 	clock := newFakeClock()
 	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
 	if _, err := a.Claim(context.Background(), "faces", false); err != nil {
@@ -265,7 +265,7 @@ func TestDenyCameraViewerRetryStopsAtANewGeneration(t *testing.T) {
 	old := cameraDenyBackoff
 	cameraDenyBackoff = 300 * time.Millisecond
 	t.Cleanup(func() { cameraDenyBackoff = old })
-	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	client := newFakeDynamic(t, roomObject(t, heldBefore(staticCR("faces", nil), 0)))
 	clock := newFakeClock()
 	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
 	ctx := context.Background()
@@ -324,7 +324,7 @@ func TestDenyCameraViewerRetryStopsAtARecreatedRoom(t *testing.T) {
 	old := cameraDenyBackoff
 	cameraDenyBackoff = 300 * time.Millisecond
 	t.Cleanup(func() { cameraDenyBackoff = old })
-	client := newFakeDynamic(t, roomObject(t, staticCR("faces", nil)))
+	client := newFakeDynamic(t, roomObject(t, heldBefore(staticCR("faces", nil), 0)))
 	clock := newFakeClock()
 	a := newTestStore(t, client, "pod-a", clock, func(o *Options) { o.RenewInterval = time.Hour })
 	ctx := context.Background()
@@ -357,7 +357,7 @@ func TestDenyCameraViewerRetryStopsAtARecreatedRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.observeDelete(gone)
-	if _, err := ri.Create(ctx, roomObject(t, staticCR("faces", nil)), metav1.CreateOptions{}); err != nil {
+	if _, err := ri.Create(ctx, roomObject(t, heldBefore(staticCR("faces", nil), 0)), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	again, err := a.Claim(ctx, "faces", false)

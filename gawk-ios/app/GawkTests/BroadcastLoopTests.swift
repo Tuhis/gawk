@@ -139,7 +139,7 @@ final class BroadcastLoopTests: XCTestCase {
         XCTAssertGreaterThan(after.formats, before.formats, "the viewer re-primed on the new config")
         XCTAssertGreaterThanOrEqual(after.samples, before.samples + 10, "and kept playing")
         XCTAssertFalse(phases.contains { $0.isResuming }, "no narration: \(phases)")
-        XCTAssertEqual(session.phase, .live(code: code, joinLink: watchLink(broadcastId: code)), "the same code")
+        XCTAssertEqual(session.phase, .live(code: code, joinLink: watchLink(broadcastId: code, relay: relay)), "the same code")
         XCTAssertEqual(identity.load(relay: relay)?.code, code)
         XCTAssertEqual(identity.load(relay: relay)?.token, token, "the same token")
         XCTAssertEqual(session.quality, .standard)

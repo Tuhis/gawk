@@ -147,4 +147,59 @@ describe('CallsView', () => {
     render(<CallsView />);
     expect(await screen.findByText(/No calls in this range/)).toBeTruthy();
   });
+
+  it('pages on with Load more, appending the next page and carrying the cursor', async () => {
+    const [first, second, third] = page.rows;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const cursor = new URLSearchParams(String(input).split('?')[1]).get('cursor');
+      const body: CallsPage = cursor
+        ? { rows: [third], total: 3, coverage: { rawFromMs: 0 } }
+        : { rows: [first, second], total: 3, nextCursor: 'c2', coverage: { rawFromMs: 0 } };
+      return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<CallsView />);
+    expect(await screen.findByText('2 of 3')).toBeTruthy();
+    screen.getByRole('button', { name: 'Load more' }).click();
+    expect(await screen.findByText('3 of 3 · the whole range is shown')).toBeTruthy();
+    const nextUrl = String((fetchMock.mock.calls[1] as unknown[])[0]);
+    expect(new URLSearchParams(nextUrl.split('?')[1]).get('cursor')).toBe('c2');
+    const table = screen.getByRole('table', { name: 'calls' });
+    expect(within(table).getAllByRole('row').slice(1)).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
+  it('keeps the rows it has and shows the error when a page fails', async () => {
+    let n = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        n++ === 0
+          ? new Response(JSON.stringify({ ...page, nextCursor: 'c2', total: 9 }), { headers: { 'Content-Type': 'application/json' } })
+          : new Response('', { status: 500 }),
+      ),
+    );
+    render(<CallsView />);
+    (await screen.findByRole('button', { name: 'Load more' })).click();
+    expect(await screen.findByText('HTTP 500')).toBeTruthy();
+    expect(within(screen.getByRole('table', { name: 'calls' })).getAllByRole('row').slice(1)).toHaveLength(3);
+  });
+
+  it('shows the error when the first read fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
+    render(<CallsView />);
+    expect(await screen.findByText('HTTP 503')).toBeTruthy();
+  });
+
+  it('tells an unanswerable range from one before the service existed', async () => {
+    stub({ rows: [], total: 0, coverage: { rawFromMs: 0, reason: 'none' } });
+    render(<CallsView />);
+    expect(await screen.findByText(/nothing stored at all yet — the range is unanswerable/)).toBeTruthy();
+    cleanup();
+
+    stub({ rows: [], total: 0, coverage: { rawFromMs: 0, reason: 'before-data', rollupsFromMs: Date.now() - 86_400_000 } });
+    render(<CallsView />);
+    expect(await screen.findByText(/Nothing is missing: the service has only been collecting since/)).toBeTruthy();
+    expect(screen.getByText(/^data since /)).toBeTruthy();
+  });
 });

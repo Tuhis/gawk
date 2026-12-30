@@ -10,15 +10,12 @@ func TestMint(t *testing.T) {
 	const samples = 10000
 	seen := make(map[rune]bool)
 	for i := 0; i < samples; i++ {
-		id, err := Mint()
-		if err != nil {
-			t.Fatalf("Mint failed: %v", err)
-		}
+		id := Mint()
 		if len(id) != Length {
 			t.Errorf("expected ID length %d, got %d for %q", Length, len(id), id)
 		}
 		for _, r := range id {
-			if strings.IndexRune(Alphabet, r) == -1 {
+			if !strings.ContainsRune(Alphabet, r) {
 				t.Errorf("character %q not in Alphabet in ID %q", r, id)
 			}
 			seen[r] = true

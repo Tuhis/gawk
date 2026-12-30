@@ -291,6 +291,26 @@ describe('constraints (docs/81 D11, docs/82 D5)', () => {
       channelCount: 1,
     });
   });
+
+  it('asks for the picked microphone as ideal, so a missing one falls back to the default (docs/101 D4)', () => {
+    expect(voiceAudioConstraints('rnnoise', 'mic-2')).toEqual({ ...voiceAudioConstraints('rnnoise'), deviceId: { ideal: 'mic-2' } });
+    expect(voiceAudioConstraints('browser', null)).toEqual(voiceAudioConstraints('browser'));
+  });
+
+  it('opens the microphone picked in the lobby (gawk:mic-device)', async () => {
+    const store = new Map<string, string>([['gawk:mic-device', 'mic-2']]);
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    });
+    try {
+      await started('browser');
+      expect(gumCalls).toEqual([voiceAudioConstraints('browser', 'mic-2')]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('VoiceCapture, the gain after the gate (docs/82 D6)', () => {

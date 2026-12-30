@@ -1,0 +1,48 @@
+[package]
+name = "gawk-audio"
+description = "Audio capture + Opus encode: WASAPI, ScreenCaptureKit and PipeWire/GStreamer (docs/38 D8, docs/54 D6, docs/58 D7/D8)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# No default features: the shells pick `self-update`, and the iOS app
+# (docs/67 D4) must be able to leave it off through this crate.
+gawk-engine = { path = "../engine", default-features = false }
+# Vendored static libopus (docs/38 D8: fits the single-EXE story), built
+# by `opusic-sys` (libopus 1.6.x) since opus 0.4. Its CMakeLists needs CMake
+# 3.16+. The notices generator pins the libopus version it builds
+# (tools/licenses/gen-notices.py).
+opus = "0.4"
+# The portable pwgraph controller reports refused links (and the Linux
+# modules narrate into debug.log) through the facade.
+log = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Multimedia",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Performance",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+windows-core = "0.101"
+
+# Linux (R56, docs/58 D7/D8): the system-audio cascade in GStreamer, into the
+# shared libopus lane, and the docs/39 app-audio tee on an in-process
+# PipeWire connection of its own. Capped at the Ubuntu 24.04 floor (OD14):
+# GStreamer 1.24, PipeWire 1.0.
+[target.'cfg(target_os = "linux")'.dependencies]
+gstreamer = { version = "0.25", features = ["v1_24"] }
+gstreamer-app = { version = "0.25", features = ["v1_24"] }
+pipewire = "0.10"
+
+# The headless-PipeWire integration harness (tests/support/pwtest.rs).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"
+serde_json = "1"

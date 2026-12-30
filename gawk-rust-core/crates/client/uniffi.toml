@@ -1,0 +1,5 @@
+# Kotlin only (R96, docs/99 D8): a Kotlin exception's `message` is
+# Throwable's, so an error variant's own `message` field can't keep its name
+# there. Swift's bindings are unaffected.
+[bindings.kotlin.rename]
+"LinkError.Invalid.message" = "detail"

@@ -558,7 +558,9 @@ sits anywhere in the catch-up band (`bufferedAheadMs: 1672` at capture, with
 Measured, not inferred: on iOS 18.7 / Safari 26.5.2,
 `isTypeSupported('audio/mp4; codecs="opus"')` is **false** through
 `ManagedMediaSource` — on the one device this whole feature exists for. Chrome
-accepts it (the CI proof), so the Opus path stays as the cheap tier; below it the
+accepts it (the CI proof), so the Opus path stays as the cheap tier (in the app
+its audio tap reached no muxer until 2026-12-29, because `ViewerSession` dropped
+`onAudioMux`; no measured device takes this tier); below it the
 probe now falls back to **AAC-LC (`mp4a.40.2`)**, the codec Apple's own HLS
 mandates, by re-encoding the already-decoded PCM in the viewer worker.
 

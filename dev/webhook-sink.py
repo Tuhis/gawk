@@ -1,11 +1,13 @@
-"""A webhook receiver for the local stack's screening lane (R40, docs/71 §9.7).
+"""A webhook receiver for the local stack's screening and reports lanes (R40,
+docs/71 §9.7; R100, docs/103 RB9).
 
-TEST ONLY. It stands in for the operator's pager: gawk-admin's two static
-webhooks in dev/compose.screening.yml post here, and every delivery becomes
-one JSON line on stdout — the path it arrived on (`/pager` or `/observed`)
-and the CloudEvent's time, type, subject and data — which is what
-`docker compose logs webhook-sink` shows a developer and what
-e2e/screening-assert.sh reads.
+TEST ONLY. It stands in for the operator's pager: gawk-admin's static
+webhooks in dev/compose.screening.yml and dev/compose.reports.yml post here,
+and every delivery becomes one JSON line on stdout — the path it arrived on
+(`/pager` or `/observed`), the CloudEvent's time, type, subject and data,
+and the whole body as it arrived (`raw`, so a lane can say what no delivery
+carries) — which is what `docker compose logs webhook-sink` shows a
+developer and what e2e/screening-assert.sh and e2e/reports-assert.sh read.
 
 It verifies no signature and keeps nothing: a receiver that checked the HMAC
 would need the secret, and this one exists to make the delivery visible, not
@@ -33,6 +35,7 @@ class Sink(BaseHTTPRequestHandler):
                     "type": event.get("type"),
                     "subject": event.get("subject"),
                     "data": event.get("data"),
+                    "raw": body.decode("utf-8", "replace"),
                 }
             ),
             flush=True,

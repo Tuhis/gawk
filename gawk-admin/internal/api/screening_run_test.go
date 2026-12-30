@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-admin/internal/store"
+	"github.com/Tuhis/gawk/gawk-admin/internal/testwait"
 	"github.com/Tuhis/gawk/gawk-server/events"
 	"github.com/Tuhis/gawk/gawk-server/screening"
 )
@@ -33,18 +34,6 @@ func oldObservedFlag(t *testing.T, h *harness, id string, at time.Time) store.Co
 	return out
 }
 
-// waitFor polls cond until it holds or the deadline passes.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
 // The loop's first pass does both jobs without waiting a tick: calibration
 // data past the retention is pruned and a due reminder goes out. Cancelling
 // the context — leadership lost — returns it.
@@ -60,10 +49,10 @@ func TestRunScreeningPrunesSweepsAndStopsWithLeadership(t *testing.T) {
 		defer close(done)
 		h.api.RunScreening(ctx)
 	}()
-	waitFor(t, "the first sweep's reminder", func() bool {
+	testwait.Until(t, "the first sweep's reminder", func() bool {
 		return len(h.flagEvents(store.EventContentFlagReminded)) == 1
 	})
-	waitFor(t, "the start-up prune", func() bool {
+	testwait.Until(t, "the start-up prune", func() bool {
 		_, err := h.store.GetContentFlag(t.Context(), stale.ID)
 		return err != nil
 	})

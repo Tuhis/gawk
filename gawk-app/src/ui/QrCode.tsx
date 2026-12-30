@@ -13,14 +13,14 @@ export const QR_TARGET_PX = 88;
 // A QR code of `text`: dark modules on white whatever the theme, since a
 // scanner needs that contrast and polarity. Renders nothing for a text that
 // does not fit.
-export function QrCode({ text, label, className }: { text: string; label: string; className?: string }) {
+export function QrCode({ text, label }: { text: string; label: string }) {
   const code = useMemo(() => encodeQr(text, { maxVersion: QR_MAX_SHOWN_VERSION }), [text]);
   if (code === null) return null;
   const side = code.size + 2 * QR_QUIET_MODULES;
   const px = qrSidePx(code.size, QR_TARGET_PX);
   return (
     <svg
-      className={[styles.qr, className].filter(Boolean).join(' ')}
+      className={styles.qr}
       width={px}
       height={px}
       viewBox={`0 0 ${side} ${side}`}

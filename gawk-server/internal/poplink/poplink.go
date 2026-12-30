@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
 // ProtoMajor is the link protocol's major version, sent as ?proto= on every
@@ -35,7 +37,7 @@ const (
 
 // CloseCodeLinkEnd closes a link home ends for good (repair, revoked,
 // expired): wire.CloseCodeTerminatedByOperator, always after a Bye.
-const CloseCodeLinkEnd = 4006
+const CloseCodeLinkEnd = wire.CloseCodeTerminatedByOperator
 
 // Origin is the Origin header every PoP dial carries; home honours it only
 // on /pop/* (transport's popOrigin, pinned equal by a test there).
@@ -65,13 +67,9 @@ var (
 )
 
 // Write frames one record: a u32 big-endian body length, then the record's
-// JSON with its "t" set. rec is one of this package's record types (value
-// or pointer).
-func Write(w io.Writer, rec any) error {
+// JSON with its "t" set.
+func Write(w io.Writer, rec Record) error {
 	t := TypeOf(rec)
-	if t == "" {
-		return fmt.Errorf("poplink: %T is not a link record", rec)
-	}
 	body, err := json.Marshal(rec)
 	if err != nil {
 		return fmt.Errorf("poplink: encode %s: %w", t, err)
@@ -102,7 +100,7 @@ func Write(w io.Writer, rec any) error {
 // *Config, ...). An unknown type returns (nil, nil): minor additions are
 // ignored, and the stream stays in sync. A clean end of stream before a
 // record is io.EOF.
-func Read(r io.Reader) (any, error) {
+func Read(r io.Reader) (Record, error) {
 	var h [4]byte
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		return nil, err

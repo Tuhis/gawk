@@ -23,6 +23,8 @@ func (callTokens) MintCreator(code string) []byte {
 func (callTokens) VerifyCreator(string, []byte) bool { return true }
 func (callTokens) VerifyResume(string, []byte) bool  { return false }
 func (callTokens) CameraKey() []byte                 { return []byte("camera-key") }
+func (callTokens) PassKey() []byte                   { return []byte("pass-key-pass-key") }
+func (callTokens) ShareKey() []byte                  { return []byte("share-key-share-key") }
 
 type noBroadcasts struct{}
 
@@ -52,17 +54,17 @@ func TestCallIsReservedAsACRAndARehomedCallKeepsCamerasAndVoice(t *testing.T) {
 	defer cancel()
 	runSynced(t, ctx, client, a.Store)
 
-	registry := func(reserve func(context.Context, *rooms.Room) error) *roomsrv.Registry {
+	registry := func(store roomsrv.Store) *roomsrv.Registry {
 		return roomsrv.NewRegistry(roomsrv.Options{
 			Broadcasts: noBroadcasts{}, Tokens: callTokens{}, Log: discardLog,
 			Cameras: roomsrv.CameraOptions{Enabled: true},
 			Calls:   roomsrv.CallOptions{Enabled: true, MaxPerIP: 2},
 			Voice:   roomsrv.VoiceOptions{Enabled: true, PublicURL: "https://voice.example/voice", TicketSecret: []byte("0123456789abcdef")},
-			Reserve: reserve,
+			Store:   store,
 		})
 	}
 	const creator = "203.0.113.7"
-	home := registry(a.Reserve)
+	home := registry(a.Store)
 	res, err := home.MintCall(ctx, roomsrv.MintCallRequest{Source: netip.MustParseAddr(creator)})
 	if err != nil {
 		t.Fatalf("MintCall: %v", err)
@@ -70,7 +72,7 @@ func TestCallIsReservedAsACRAndARehomedCallKeepsCamerasAndVoice(t *testing.T) {
 	if !res.Cameras || !res.Voice {
 		t.Fatalf("MintCall = %+v", res)
 	}
-	if gen, held := a.Holding(res.Code); !held || gen != 1 {
+	if gen, held := a.Holding(res.Code); !held || gen != firstGen {
 		t.Fatalf("the store does not hold the call's lease: %d, %v", gen, held)
 	}
 

@@ -179,6 +179,17 @@ final class PlayerEngine: ViewerListener, @unchecked Sendable {
         queue.sync { viewer?.takeLocalRelayOffer() }
     }
 
+    /// R100 (docs/103 D3): what the relay said about itself on this session.
+    func relayIdentity() -> SessionIdentity? {
+        queue.sync { viewer?.relayIdentity() }
+    }
+
+    /// The core's viewer, for a report, which blocks and so is sent off
+    /// this queue (docs/103 D4).
+    func currentViewer() -> Viewer? {
+        queue.sync { viewer }
+    }
+
     /// A consistent snapshot, for the stats sheet and the smoke test.
     func snapshot() -> Counters {
         queue.sync { counters }
@@ -420,6 +431,8 @@ final class PlayerEngine: ViewerListener, @unchecked Sendable {
     // MARK: Audio session (D22)
 
     private static func activateAudioSession() {
+        // R94 (docs/98 D2): a call holds the session in `.playAndRecord`.
+        guard !CallAudioSession.isHeld else { return }
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .moviePlayback)

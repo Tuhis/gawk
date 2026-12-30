@@ -214,6 +214,7 @@ func (e *engine) outsideRoot(err error) error {
 	if err == nil || !strings.Contains(err.Error(), "file system operations are disabled by configuration") {
 		return err
 	}
+	//lint:ignore ST1005 shown verbatim to the console user as its own sentence under DuckDB's error
 	return fmt.Errorf("%w\nThis console only reads files under the data directory (%s).", err, e.opts.Root)
 }
 
@@ -362,7 +363,8 @@ func (e *engine) Query(q string) (*Result, error) {
 		return nil, err
 	}
 	types, _ := rows.ColumnTypes()
-	res := &Result{Columns: cols, Views: views}
+	// Rows starts non-nil: a nil slice encodes as null, and clients read an array.
+	res := &Result{Columns: cols, Rows: [][]any{}, Views: views}
 	for _, t := range types {
 		res.Types = append(res.Types, t.DatabaseTypeName())
 	}

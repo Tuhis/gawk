@@ -48,10 +48,14 @@ final class IdentityStore: @unchecked Sendable {
 
     /// A room credential (docs/70 K12): a static room's attach key or the
     /// creator token of a room this app made, bound to the relay it was
-    /// stored for and never presented to another (docs/68 D5a).
+    /// stored for and never presented to another (docs/68 D5a). R97 adds
+    /// the Ask to join pass (docs/100 D4, the web's `p:` grant): the one a
+    /// Let in or a join handed this app, which walks back in while the
+    /// call's open period lasts.
     enum RoomCredential: String {
         case attachKey = "roomKey"
         case creatorToken = "roomCreator"
+        case pass = "roomPass"
     }
 
     func roomCredential(_ kind: RoomCredential, relay: String, code: String) -> String {

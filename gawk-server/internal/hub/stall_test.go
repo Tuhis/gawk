@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -35,7 +36,9 @@ func stallRegistry(stall, grace time.Duration, opt ...func(*Options)) *Registry 
 	return NewRegistry(discardLog, o)
 }
 
-func TestStalledPublisherIsNotLive(t *testing.T) {
+func TestStalledPublisherIsNotLive(t *testing.T) { synctest.Test(t, testStalledPublisherIsNotLive) }
+
+func testStalledPublisherIsNotLive(t *testing.T) {
 	r := stallRegistry(30*time.Millisecond, time.Hour)
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -82,6 +85,10 @@ func TestStalledPublisherIsNotLive(t *testing.T) {
 // else. TimeSync never reaches the hub (the transport answers it inline), so
 // the transport stamps it through NoteSeen.
 func TestAnyPublisherDatagramCountsAsSeen(t *testing.T) {
+	synctest.Test(t, testAnyPublisherDatagramCountsAsSeen)
+}
+
+func testAnyPublisherDatagramCountsAsSeen(t *testing.T) {
 	r := stallRegistry(30*time.Millisecond, time.Hour)
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -128,6 +135,10 @@ func TestAnyPublisherDatagramCountsAsSeen(t *testing.T) {
 }
 
 func TestStallSweepEndsTheBroadcastAfterGraceWhenOptedIn(t *testing.T) {
+	synctest.Test(t, testStallSweepEndsTheBroadcastAfterGraceWhenOptedIn)
+}
+
+func testStallSweepEndsTheBroadcastAfterGraceWhenOptedIn(t *testing.T) {
 	r := stallRegistry(20*time.Millisecond, 60*time.Millisecond, func(o *Options) { o.PublisherStallEnds = true })
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -138,7 +149,7 @@ func TestStallSweepEndsTheBroadcastAfterGraceWhenOptedIn(t *testing.T) {
 		t.Fatal("BindConn = false on a fresh publisher")
 	}
 	f := &fakeSender{}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -175,6 +186,10 @@ func TestStallSweepEndsTheBroadcastAfterGraceWhenOptedIn(t *testing.T) {
 // grace the broadcast is still held — away, not ended — and the slot stays
 // taken; the operator sees it on /statusz and has /internal/admin.
 func TestStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
+	synctest.Test(t, testStallPastTheGraceWithoutTheKnobStaysAwayAndHeld)
+}
+
+func testStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
 	r := stallRegistry(20*time.Millisecond, 40*time.Millisecond, func(o *Options) { o.MaxBroadcasts = 1 })
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -186,9 +201,12 @@ func TestStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
 		t.Fatal("BindConn = false on a fresh publisher")
 	}
 	f := &fakeSender{}
-	if _, err := r.Subscribe(id, f); err != nil {
+	sub, err := r.Subscribe(id, f, SubscribeSpec{})
+	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
+	// The bubble must end with no goroutine left: stop the drain.
+	defer sub.Close()
 	time.Sleep(70 * time.Millisecond) // well past stall + grace
 	r.SweepStalledPublishers(time.Now())
 	if _, closed := f.getCloseInfo(); closed {
@@ -210,10 +228,14 @@ func TestStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
 // on the onset and on recovery, outside the lock, once per transition — so
 // the origin can stamp its lease and other pods' rooms show the tile away.
 func TestStallSweepReportsTransitionsOnce(t *testing.T) {
+	synctest.Test(t, testStallSweepReportsTransitionsOnce)
+}
+
+func testStallSweepReportsTransitionsOnce(t *testing.T) {
 	var mu sync.Mutex
 	var calls []bool
 	r := stallRegistry(20*time.Millisecond, time.Hour, func(o *Options) {
-		o.OnPublisherStalled = func(_ string, stalled bool) {
+		o.Hooks.OnPublisherStalled = func(_ string, stalled bool) {
 			mu.Lock()
 			calls = append(calls, stalled)
 			mu.Unlock()
@@ -247,7 +269,9 @@ func TestStallSweepReportsTransitionsOnce(t *testing.T) {
 	}
 }
 
-func TestStallDisabledByZeroTimeout(t *testing.T) {
+func TestStallDisabledByZeroTimeout(t *testing.T) { synctest.Test(t, testStallDisabledByZeroTimeout) }
+
+func testStallDisabledByZeroTimeout(t *testing.T) {
 	r := stallRegistry(0, 30*time.Millisecond, func(o *Options) { o.PublisherStallEnds = true })
 	id, p, err := r.StartPublish("")
 	if err != nil {
@@ -261,7 +285,9 @@ func TestStallDisabledByZeroTimeout(t *testing.T) {
 	}
 }
 
-func TestEdgeHubNeverStalls(t *testing.T) {
+func TestEdgeHubNeverStalls(t *testing.T) { synctest.Test(t, testEdgeHubNeverStalls) }
+
+func testEdgeHubNeverStalls(t *testing.T) {
 	r := stallRegistry(10*time.Millisecond, time.Hour)
 	id, p, err := r.EdgePublish("ABCDEF")
 	if err != nil {
@@ -271,5 +297,42 @@ func TestEdgeHubNeverStalls(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 	if live, _, known := r.BroadcastState(id); !known || !live {
 		t.Fatalf("edge hub: live=%v known=%v, want live (the Lease is its liveness)", live, known)
+	}
+}
+
+// The sweep picks its victims under the lock and ends them after its hooks,
+// which do Kubernetes I/O. A broadcaster that came back meanwhile, by a new
+// session or by waking up, must not be ended for the old silence.
+func TestStallSweepSparesABroadcastThatCameBack(t *testing.T) {
+	for name, comeBack := range map[string]func(r *Registry, id string, p *Publisher){
+		"reclaimed": func(r *Registry, id string, _ *Publisher) {
+			if _, _, err := r.TakeOverPublish(id); err != nil {
+				t.Errorf("TakeOverPublish: %v", err)
+			}
+		},
+		"woke up": func(_ *Registry, _ string, p *Publisher) { p.NoteSeen() },
+	} {
+		t.Run(name, inBubble(func(t *testing.T) {
+			var r *Registry
+			var p *Publisher
+			r = stallRegistry(20*time.Millisecond, 40*time.Millisecond, func(o *Options) {
+				o.PublisherStallEnds = true
+				o.Hooks.OnPublisherStalled = func(id string, stalled bool) {
+					time.Sleep(10 * time.Millisecond) // the Lease update
+					comeBack(r, id, p)
+				}
+			})
+			endAllAtCleanup(t, r)
+			id, pub, err := r.StartPublish("")
+			if err != nil {
+				t.Fatalf("StartPublish: %v", err)
+			}
+			p = pub
+			time.Sleep(100 * time.Millisecond)
+			r.SweepStalledPublishers(time.Now())
+			if live, _, known := r.BroadcastState(id); !known || !live {
+				t.Fatalf("live=%v known=%v after coming back during the sweep, want live", live, known)
+			}
+		}))
 	}
 }

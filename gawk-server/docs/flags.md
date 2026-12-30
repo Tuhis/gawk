@@ -7,6 +7,9 @@ deliberate exception: `-eventbus-insecure` has no chart value, because a
 deployment must not be able to turn TLS verification off by setting one
 (docs/51 D6).
 
+A boolean's environment value is `true`/`false`, `1`/`0` or `yes`/`no`, in
+any case; anything else is a startup error, not the default.
+
 | Flag | Env | Default |
 |------|-----|---------|
 | `-addr` | `GAWK_ADDR` | `:4433` |
@@ -92,6 +95,9 @@ deployment must not be able to turn TLS verification off by setting one
 | `-max-calls-per-ip` | `GAWK_MAX_CALLS_PER_IP` | `2` (call rooms one source address may have open on a pod; `0` disables) |
 | `-room-max-peeks` | `GAWK_ROOM_MAX_PEEKS` | `50` (R91 CL9: sessions looking at one room without joining it, on its home pod) |
 | `-room-max-peeks-per-ip` | `GAWK_ROOM_MAX_PEEKS_PER_IP` | `8` (peeks one source address may have open through a pod; `0` disables) |
+| `-room-max-knocks` | `GAWK_ROOM_MAX_KNOCKS` | `10` (R97 Ask to join: people waiting to be let into one room, on its home pod; at most `32`) |
+| `-room-max-knocks-per-ip` | `GAWK_ROOM_MAX_KNOCKS_PER_IP` | `4` (knocks one source address may have open through a pod; `0` disables) |
+| `-room-knock-timeout` | `GAWK_ROOM_KNOCK_TIMEOUT` | `10m` (a knock nobody answers ends after this) |
 | `-pops` | `GAWK_POPS` | `false` (R74 PoP relays; needs `-cluster-mode` or `-pops-file`) |
 | `-pops-file` | `GAWK_POPS_FILE` | (empty; YAML or JSON list of PoPs for non-Kubernetes deployments; no chart value) |
 | `-pop-uplink-linger` | `GAWK_POP_UPLINK_LINGER` | `30s` |

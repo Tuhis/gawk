@@ -5,6 +5,11 @@
 // (desktopLink.test.ts restates its vectors). It never carries a grant, an
 // attach secret or a publish secret (D3): there is no parameter for one.
 //
+// R97 (docs/100 D18, D19) narrows D3 for one parameter: `share=`, a call's
+// one-time share ticket (hex), so the desktop app shares as the person who
+// clicked. Single use and two minutes long; it goes in the link only and is
+// never stored or logged here.
+//
 // The page cannot tell whether the app is installed (docs/69 §3), so nothing
 // here guesses: a launch is fired and forgotten, and the screen always keeps
 // the browser path underneath.
@@ -21,15 +26,18 @@ export interface DesktopBroadcastLink {
   // The normalized origin of a relay other than the default fleet. Absent
   // means the default fleet, never "whatever the app has selected" (D3).
   relay: string | null;
+  // R97: the share ticket, hex; absent outside a call's desktop share.
+  share?: string | null;
 }
 
 // The desktop engine's encoder escapes everything but [A-Za-z0-9-_.!~*'()],
 // which is exactly encodeURIComponent's set.
-export function buildDesktopBroadcastLink({ room, nick, relay }: DesktopBroadcastLink): string {
+export function buildDesktopBroadcastLink({ room, nick, relay, share = null }: DesktopBroadcastLink): string {
   const parts: string[] = [];
   if (room !== null && room !== '') parts.push(`room=${encodeURIComponent(room)}`);
   if (nick !== null && nick !== '') parts.push(`nick=${encodeURIComponent(nick)}`);
   if (relay !== null && relay !== '') parts.push(`relay=${encodeURIComponent(relay)}`);
+  if (share !== null && share !== '') parts.push(`share=${encodeURIComponent(share)}`);
   return parts.length === 0 ? 'gawk://broadcast' : `gawk://broadcast?${parts.join('&')}`;
 }
 

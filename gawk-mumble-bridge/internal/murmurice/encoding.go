@@ -26,10 +26,6 @@ func (e *encoder) boolean(v bool) {
 
 func (e *encoder) i16(v int16) { e.b = binary.LittleEndian.AppendUint16(e.b, uint16(v)) }
 func (e *encoder) i32(v int32) { e.b = binary.LittleEndian.AppendUint32(e.b, uint32(v)) }
-func (e *encoder) i64(v int64) { e.b = binary.LittleEndian.AppendUint64(e.b, uint64(v)) }
-func (e *encoder) f32(v float32) {
-	e.b = binary.LittleEndian.AppendUint32(e.b, math.Float32bits(v))
-}
 
 func (e *encoder) size(n int) {
 	if n < 255 {

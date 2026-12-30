@@ -145,10 +145,9 @@ func TestClientDecodesUsersChannelsVersion(t *testing.T) {
 }
 
 func TestVersionGate(t *testing.T) {
-	for v, unsafe := range map[string]bool{"1.5.939": false, "1.6.0": true, "1.6.870": true, "1.6.871": false, "1.6.1001": false, "1.7.0": false} {
-		pv, err := ParseVersion(v)
-		if err != nil || pv.CallbacksUnsafe() != unsafe {
-			t.Errorf("%s: unsafe %v, want %v (%v)", v, pv.CallbacksUnsafe(), unsafe, err)
+	for v, unsafe := range map[Version]bool{{1, 5, 939}: false, {1, 6, 0}: true, {1, 6, 870}: true, {1, 6, 871}: false, {1, 6, 1001}: false, {1, 7, 0}: false} {
+		if v.CallbacksUnsafe() != unsafe {
+			t.Errorf("%s: unsafe %v, want %v", v, v.CallbacksUnsafe(), unsafe)
 		}
 	}
 }
@@ -294,9 +293,11 @@ func TestRetryOnlyIdempotentCalls(t *testing.T) {
 }
 
 func TestCallOutlivingItsDeadline(t *testing.T) {
+	// The getUsers reply is held until the call has given up, then sent.
+	release, sent := make(chan struct{}), make(chan struct{})
 	f := &fakeMurmur{override: func(r icetest.Request) (icetest.Reply, bool) {
 		if r.Operation == "getUsers" {
-			return icetest.Reply{Delay: 500 * time.Millisecond}, true
+			return icetest.Reply{Hold: release, Sent: sent}, true
 		}
 		return icetest.Reply{}, false
 	}}
@@ -310,8 +311,14 @@ func TestCallOutlivingItsDeadline(t *testing.T) {
 	if d := time.Since(start); d > 300*time.Millisecond {
 		t.Fatalf("took %s", d)
 	}
-	// The late reply is dropped; the connection still works.
-	time.Sleep(500 * time.Millisecond)
+	// The late reply is dropped; the connection still works. It is written
+	// before the next request, so the client reads it first.
+	close(release)
+	select {
+	case <-sent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the late reply was never sent")
+	}
 	if _, err := c.Version(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -476,8 +483,9 @@ func TestEndpointCloseConnsKeepsListening(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Dial read the endpoint's validate message, so the endpoint holds the
+	// connection; the close is synchronous, and the call reads EOF.
 	ep.CloseConns()
-	time.Sleep(50 * time.Millisecond)
 	if _, _, err := k.Twoway("", id.Name, "ice_ping", nil); err == nil {
 		t.Fatal("connection survived CloseConns")
 	}

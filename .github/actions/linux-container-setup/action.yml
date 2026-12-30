@@ -1,5 +1,5 @@
-# Shared by the jobs in .github/workflows/broadcast-desktop.yml that compile
-# Linux code (R56, docs/58 D12): they run in an `ubuntu:24.04` container, not
+# Shared by the jobs in .github/workflows/broadcast-desktop.yml and, since R95,
+# rust-core.yml that compile Linux code (R56, docs/58 D12): they run in an `ubuntu:24.04` container, not
 # on the runner image, so the build's glibc floor is pinned by the container
 # (OD14) rather than by whenever the runner image is upgraded — and the runner
 # image stays exactly as it is.
@@ -47,6 +47,16 @@
 name: Linux container setup
 description: Install the Linux build/test toolchain inside the ubuntu:24.04 container (a no-op on a current gawk-desktop-ci image).
 
+inputs:
+  working-directory:
+    # rustup resolves the toolchain from the rust-toolchain.toml in its
+    # working directory, and a composite action's steps do not inherit the
+    # job's `defaults.run.working-directory`. Every workspace pins the same
+    # channel (docs/99 D6), so either answer installs the same compiler.
+    description: Directory holding the rust-toolchain.toml to install.
+    required: false
+    default: gawk-broadcast-desktop
+
 runs:
   using: composite
   steps:
@@ -74,7 +84,7 @@ runs:
         # which the runner points at its own /github/home.
         git config --global --add safe.directory '*'
     - shell: bash
-      working-directory: gawk-broadcast-desktop
+      working-directory: ${{ inputs.working-directory }}
       run: |
         set -euo pipefail
         # The image keeps rustup in /opt (RUSTUP_HOME, plus the proxies in

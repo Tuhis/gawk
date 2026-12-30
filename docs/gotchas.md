@@ -15,19 +15,49 @@ Add to it when a new gotcha lands in `docs/`.
 
 **Environment**
 
+- **`nix-shell -p nasm` sets `AS=as`, and libvpx's configure then
+  assembles with GNU `as`** ("can't open elf64 for reading"), so the iOS
+  Rust core's host tests fail to build on a NixOS host. Run them as
+  `nix-shell -p nasm --run 'env -u AS cargo test …'`. ([docs/98](98-ios-calls.md))
+- **The macOS CI runners have no Docker, so real murmur can't run there.**
+  The iOS app's call tests use `gawk-fakemurmur` (the bridge's
+  `mumbletest` fake as a process) behind a real bridge; anything the fake
+  doesn't model is the bridge's own integration tests' to catch.
+  ([docs/98](98-ios-calls.md) D17)
+
 - **`kind load docker-image` fails for a pulled multi-platform image** under
   Docker's containerd image store ("ctr: content digest … not found"), and
-  `docker save --platform` can refuse the same image. Let the kind node pull
-  it from its registry instead, and load only images you built. ([docs/92](92-mumble-real-client-addresses.md)
+  `docker save --platform` refuses an image whose local copy has lost its
+  layers (a long-lived store; a fresh pull exports fine). Import with
+  `docker save --platform … | ctr images import`. Don't make the kind node
+  pull from Docker Hub instead: it has no mirror or credentials, and the
+  pull failed intermittently in CI. ([docs/92](92-mumble-real-client-addresses.md)
   §3.1 F21)
 - **Two `vite preview` servers cannot run from one `gawk-app` checkout.**
   The second fails in `vite:command-lock` and never listens, whatever port
   it was given, so an E2E script started while another's preview is up
   times out "waiting for vite preview". Stop the first. ([docs/93](93-room-cameras.md) §11.2)
+- **A compose service built as a YAML merge of one with `network_mode:
+  service:…` keeps that network mode**, and `!reset null` did not clear it
+  on Compose 5.4: every `docker compose run` of it shares the other's
+  address. And a `run --rm` container's freed address goes straight to the
+  next one, so two reporters run one after the other are one address. The
+  reports lane defines its reporter without the merge and keeps the first
+  reporter running while the second reports. ([docs/103](103-report-and-block.md) §10 RB9)
 - **Playwright closes the browser on SIGTERM by default**, before the
   script's own handler runs. A script that is told to stop with a signal and
   then reads the page once more must launch with `handleSIGTERM: false`
   (`e2e/cameras.mjs --hold-camera`). ([docs/93](93-room-cameras.md) §11.2)
+- **A Playwright page is never a hidden tab.** Playwright gives every page
+  its own window and turns on focus emulation, so `document.visibilityState`
+  stays `visible` even for a page behind another, headless or headed, and
+  its default flags (`--disable-background-timer-throttling`,
+  `--disable-renderer-backgrounding`, …) switch off the throttling a hidden
+  tab gets. Minimizing the window over CDP does nothing under Xvfb with no
+  window manager. A hidden-tab test drives a plain Chrome over raw CDP
+  (`--remote-debugging-port`), headed under `xvfb-run`, and opens the
+  hidden page with `Target.createTarget({background: true})` in the visible
+  page's window. ([docs/100](100-ask-to-join.md) AJ0)
 - **Chromium's fake screen capture is not a 1080p60 stream.** Under
   `--use-fake-ui-for-media-stream`, headless, `getSettings()` reports
   3840×2160 (or 3840×2280) at 60 fps, and the frames arrive at about
@@ -365,6 +395,13 @@ Add to it when a new gotcha lands in `docs/`.
   wave of one-line go.mod bumps recompiles everything above each, per node,
   and filled 120Gi in a day), so the action also deletes GOCACHE entries
   unused for 48h, in the background, once per node every 6h (`trim.sh`).
+- **Cargo checks a crate's checksum when it downloads it, not when it finds it
+  in its cache.** Anything that can write to `registry/cache` or `registry/src`
+  can therefore change what gets compiled, lockfile or not. That is why CI's
+  shared crate store (`.github/actions/download-cache`) is not a Cargo
+  directory: it checks every archive against the lockfile and copies it into
+  the job's own `CARGO_HOME`. npm does check its cache on every read, so
+  npm's cache is shared directly.
 - **A BuildKit `cache-to` export fails the BUILD when the registry is down**,
   unlike `cache-from`, whose failure is only a miss. The in-cluster zot that
   carries the sampler's ffmpeg layer cache (`dev-stack-screening` in
@@ -703,6 +740,18 @@ Add to it when a new gotcha lands in `docs/`.
   `0x1E` VideoUndeliverable datagram and the viewer reconnects. Don't build a
   client heuristic for the no-audio case.
   ([docs/24](24-viewer-network-resilience.md#undeliverable-video-notice-finding-19-2026-11-06))
+- **An old keyframe is not a wedged stream path.** The native encoders count
+  their GOP in frames and capture is damage-driven, so after a static spell
+  the first frames were deltas, with the last keyframe as old as the spell.
+  The viewers' keyframe watchdog read "frames arriving, no keyframe for 8 s"
+  and reconnected a healthy session each time a still desktop moved, and
+  again and again on one that changed less than four times a second (over
+  400 recorded reconnects, 2026-12). The watchdog now times only an unbroken
+  run of frames and needs 120 deltas since the last keyframe
+  (`KEYFRAME_STALL_MIN_DELTAS`, two of the longest GOPs), and the encoders
+  allow at most 2 s of capture time between keyframes
+  (`gawk-rust-core/crates/encode/src/idr_deadline.rs`). Judge starvation by
+  what arrived, never by a timestamp's age alone.
 - **A frameID comparison means nothing across a broadcaster restart, and a
   wedged viewer can't see the restart.** A new publisher session renumbers
   from 0 while the relay keeps its subscribers, so a viewer wedged across it
@@ -722,6 +771,14 @@ Add to it when a new gotcha lands in `docs/`.
   write never feeds the slow-keyframe eviction streak.
   ([docs/24](24-viewer-network-resilience.md#undeliverable-video-notice-finding-19-2026-11-06))
 
+- **iCloud Private Relay stops Safari's WebTransport on any port.** Measured
+  2026-12-29 on an iPhone (Safari 27.3.1): with Private Relay on, no session
+  reached the relay on :4433, on Wi-Fi or on mobile data, and a third party's
+  echo server on UDP :443 did not connect either; off, gawk connected at once.
+  So moving the relay to 443 does not help. The dial isn't refused, it goes
+  unanswered, and a page can't detect Private Relay, so a Safari connect
+  unanswered for 5 s says where to turn it off (`lib/slowConnectHint.ts`).
+  Only a transport that isn't WebTransport would work with it on.
 - **Safari on iOS 27 shares the screen; Android browsers still don't.**
   iOS/iPadOS 27 brought `getDisplayMedia` to Safari (so to every iOS
   browser), and the web broadcaster streams from it. Chrome, Firefox and
@@ -731,6 +788,11 @@ Add to it when a new gotcha lands in `docs/`.
   insecure page, jsdom) is not a verdict. iOS Safari also has no Screen
   Orientation `lock()`, and on iPhone the Fullscreen API works on video
   elements only. ([reviews/mobile-touch-review.md](reviews/mobile-touch-review.md) F1, F2)
+- **Safari shares the screen without sound, on iOS and macOS.** WebKit's
+  `getDisplayMedia` drops the `audio` request without an error, so the grant
+  just has no audio track (read in `MediaDevices.cpp` on WebKit's main branch,
+  2026-12-29; not measured on a device). Nothing in the page can add it, so
+  the copy says so. The iOS app captures sound.
 
 **Frontend UI**
 
@@ -1357,6 +1419,13 @@ entries still describe code `gawk-pubsim` runs (now
   not the symptom: assert an idle window schedules no already-due wakeups
   (`cmd/gawk-broadcast-gui/main_test.go`), never a CPU threshold.
   ([docs/19](19-linux-native-broadcaster.md))
+- **`vah264enc` ignores a `cpb-size` shorter than half a second, and its
+  `bitrate` is the target, not the ceiling.** In VBR the element's maximum is
+  `bitrate * 100 / target-percentage`; a `cpb-size` (kbit) under half that
+  maximum is dropped for the two-second default with only an INFO log. We
+  pass the upload cap as `bitrate` with 75 %, so an 8 Mbps cap allows about
+  10.7. Read from GStreamer 1.24, 1.26 and main (`_calculate_bitrate_hrd`,
+  `_ensure_rate_control`). ([docs/58](58-linux-desktop-broadcaster.md) D5)
 - **`pipewiregrab` is NOT in mainline FFmpeg** — it's an unmerged patchset
   carried downstream by Jami; mainline ffmpeg has no PipeWire input at all.
   This is why capture is a GStreamer subprocess. Don't re-propose it
@@ -1473,9 +1542,6 @@ entries still describe code `gawk-pubsim` runs (now
   per-app audio: it returns an item with no HWND and no PID, and process-
   loopback capture needs the PID — hence the in-app picker.
   ([docs/38](38-windows-native-broadcaster.md) D6)
-- **Vendored libopus needs `CMAKE_POLICY_VERSION_MINIMUM=3.5`** under
-  CMake 4, or the build script dies before compiling a line.
-  ([docs/38](38-windows-native-broadcaster.md) F-7)
 - **`lld-link` and `link.exe` take a compiled `.res` as a plain input** —
   no `rc.exe`, `llvm-rc` or resource crate is needed to give the EXE an
   icon once the `.res` exists, which is why the icon's `.res` is a
@@ -1558,11 +1624,10 @@ entries still describe code `gawk-pubsim` runs (now
 
 **iOS app (R65)**
 
-- **`gawk-ios/rust` needs `nasm` or `yasm` on `PATH` and
-  `CMAKE_POLICY_VERSION_MINIMUM=3.5` to build on a Linux host**
-  (shiguredo_libvpx's source build). And `gawk-core`'s `broadcast` module is
-  `cfg(macos|ios)`, so a Linux `cargo test` there does not compile it:
-  only `ios.yml` checks those edits. ([docs/76](76-pop-relays.md) §11.1)
+- **`gawk-ios/rust` needs `nasm` or `yasm` on `PATH` to build on a Linux
+  host** (shiguredo_libvpx's source build). And `gawk-core`'s `broadcast`
+  module is `cfg(macos|ios)`, so a Linux `cargo test` there does not compile
+  it: only `ios.yml` checks those edits. ([docs/76](76-pop-relays.md) §11.1)
 - **The iOS 27 SDK deprecates the ReplayKit broadcast extension.**
   `RPBroadcastSampleHandler` is "No longer supported" and `RPSampleBufferType`
   points at `SCStreamOutputType`: iOS 27 brings `SCStream` and
@@ -1709,6 +1774,73 @@ entries still describe code `gawk-pubsim` runs (now
   (`bringAbove` in `UITestSupport.swift`).
   ([docs/70](70-ios-ux-redesign.md) §10.5)
 
+**Android app (R96)**
+
+- **Never call a codec from an NDK MediaCodec callback.** The NDK delivers
+  `AMediaCodec_setAsyncNotifyCallback`'s callbacks on the same looper that
+  serves MediaCodec's own synchronous calls, so `releaseOutputBuffer` or
+  `queueInputBuffer` from inside one waits on itself forever (the first
+  emulator run hung there; `debuggerd -b` showed it). The callbacks only
+  queue events; a worker thread per codec makes every call
+  (`gawk_encode::mediacodec::AsyncCodec`). Set the callback before
+  `configure`. ([docs/99](99-android-app.md) §12)
+- **An encoder may refuse `prepend-sps-pps-to-idr-frames` outright.** The
+  emulator's `c2.android.avc.encoder` fails `configure` with it ("Failed to
+  set KEY_PREPEND_HEADER_TO_SYNC_FRAMES"), it doesn't ignore it. Each cascade
+  step is tried with it and then without; the backend prepends the stored
+  `codec-config` itself. ([docs/99](99-android-app.md) D10, §12)
+- **A persistent input surface feeds one encoder at a time.** Stop the old
+  encoder before the next one takes the surface, and never build two at
+  once: a rotation and a codec error both asked for a rebuild, and two
+  cascades fought over the surface. Builds are serialised, and only the
+  live encoder's error rebuilds. ([docs/99](99-android-app.md) §12)
+- **A `Surface`'s hardware canvas keeps the first buffer size it saw.**
+  After a rotation, `lockHardwareCanvas` kept drawing the old size into an
+  encoder configured for the new one, which produced nothing. The debug
+  synthetic source draws with a software canvas, which takes the size the
+  encoder in place asks for on every frame; the real path resizes the
+  VirtualDisplay. ([docs/99](99-android-app.md) D9, §12)
+- **Give MediaCodec the SPS and PPS before every IDR.** A native
+  broadcaster's `DecoderConfig` has empty extradata, so the decoder has no
+  `csd`, and the viewer's passthrough lifts in-band sets out of the stream.
+  When the first IDR arrived before the player had a surface, the sets went
+  with it and the decoder never decoded a frame. `annex_b_sample` puts them
+  in front of every IDR. ([docs/99](99-android-app.md) D15, §12)
+- **A decoder's own hold is not a backlog.** Android decoders keep a few
+  frames (the emulator's ~170 ms), which is more than D15's drop-to-live
+  threshold of two playout offsets, so the session dropped to live again
+  and again, and dropping every slightly late frame starved it of
+  `Presented`. The decoder reports its measured hold (`RendererHold`) and
+  shows frames up to 200 ms late. ([docs/99](99-android-app.md) D16, §12)
+- **MediaCodec scales a picture to whatever surface it gets.** A
+  `SurfaceView` the wrong shape stretches the stream; the player sizes its
+  surface from the decoder's output format (`Viewer::video_size`).
+  ([docs/99](99-android-app.md) D16)
+- **UniFFI's Kotlin bindings can't name a field `message` on an error
+  variant**: it collides with `Throwable.message` and the generated file
+  doesn't compile. `gawk-client/uniffi.toml` renames the existing
+  `LinkError.Invalid.message` for Kotlin only; name new fields otherwise.
+- **UniFFI's library mode reads its metadata from the library's symbol
+  table**, so `strip = true` made bindgen find nothing. The Android
+  workspace strips debug info only; AGP strips what it packages.
+- **rustls-platform-verifier 0.7's Kotlin component is not inside the
+  crate.** It comes from the project's GitHub-hosted Maven repository
+  (group `org.rustls`), at the version of the `rustls-platform-verifier-android`
+  crate in `Cargo.lock`, which `app/build.gradle.kts` reads.
+  ([docs/99](99-android-app.md) D13, §12)
+- **AGP 9.5 wants build-tools 36 and Compose 1.13 wants compileSdk 37.1**;
+  both are pinned explicitly (`buildToolsVersion`, `compileSdk { release(37)
+  { minorApiLevel = 2 } }`) to what `scripts/install-sdk.sh` installs.
+- **cargo-ndk 4 puts test binaries under `target/<triple>/release/build/<crate>/<hash>/out/`**,
+  not `deps/`; `scripts/decode-fixtures.sh` looks in both.
+- **In a container job, `~/.gradle` is not where Gradle writes.** The runner
+  sets `HOME=/github/home`, but Gradle's default is Java's `user.home`, which
+  is `/root`: an `actions/cache` of `~/.gradle` saved nothing, with only a
+  warning. `android-container-setup` sets `GRADLE_USER_HOME`.
+- **Two containers can't share a `GRADLE_USER_HOME`.** Gradle hands cache
+  locks over through localhost, so the second job times out waiting. Share a
+  copy through `GRADLE_RO_DEP_CACHE` instead.
+
 **Native Linux broadcaster, in the desktop workspace (R56)**
 
 - **On Wayland the window's own icon is dropped; the installed desktop
@@ -1730,7 +1862,16 @@ entries still describe code `gawk-pubsim` runs (now
   comes before `/usr/share`, so an earlier `install-desktop.sh` entry keeps
   launching the tarball binary. Run `install-desktop.sh --uninstall` first.
   ([docs/63](63-linux-deb-package.md) D9)
-- **Never build zbus with its `tokio` feature in the desktop workspace.**
+- **A headless-PipeWire test may not bet on a fixed window.** CI's
+  desktop-pool pods request one CPU on shared nodes, and a node can sit at
+  100% (both `pwctl_daemon` failures on PR #953 did, while the same suite
+  passed at 94%). Starved, a 700 ms `pw-record` window closes before any
+  sample arrives, and a child that tears down 500 ms after reporting takes
+  its links with it before the parent looks. Poll for the condition up to
+  `pwtest::SETTLE` (`hears`, `wait_for`) and hand off with a signal, never
+  a sleep.
+- **Never build zbus with its `tokio` feature in the desktop workspace**
+  (or in `gawk-rust-core`, whose `capture` crate links ashpd, since R95).
   ashpd's *default* feature is `tokio`, which turns on `zbus/tokio`. Cargo
   unifies features, so every zbus user in the process then needs a tokio
   runtime, including code in Slint's stack that calls zbus on the GUI thread.
@@ -1747,6 +1888,11 @@ entries still describe code `gawk-pubsim` runs (now
   buffer. To stop a source after N frames, make the probe blocking
   (`BLOCK | BUFFER`) and return `Ok` to hold it and `Pass` to let a buffer
   through. ([docs/58](58-linux-desktop-broadcaster.md) §11 F-4)
+- **`pipewiresrc` blocks its state change for up to 30 s, uninterruptibly,
+  when the session manager never links the stream.** A deadline checked
+  after `set_state` returns can't bound it; run it on a thread you can leave
+  behind, as the audio trial does. `Capture::start` still makes the call
+  directly. ([docs/58](58-linux-desktop-broadcaster.md) D7)
 - **Pin the pipeline's clock.** `pipewiresrc` provides a clock of its own,
   and a pipeline picks the most upstream provider. `use_clock` with the
   system clock in its monotonic mode is what makes GStreamer's time the
@@ -1961,10 +2107,10 @@ entries still describe code `gawk-pubsim` runs (now
   that has since slowed paces the rest of the connection. The desktop
   engine builds against a patched copy for this
   ([docs/38](38-windows-native-broadcaster.md) F-14).
-- **Bumping quinn-proto means re-deriving its vendored copy.** All three
-  Rust workspaces (`gawk-broadcast-desktop`, `gawk-ios/rust`,
-  `tools/uplinklab`) `[patch]` it to
-  `gawk-broadcast-desktop/vendor/quinn-proto`. Cargo skips a `[patch]`
+- **Bumping quinn-proto means re-deriving its vendored copy.** Every
+  Rust workspace (`gawk-rust-core`, `gawk-broadcast-desktop`,
+  `gawk-ios/rust`, `gawk-rust-core/tools/uplinklab`) `[patch]`es it to
+  `gawk-rust-core/vendor/quinn-proto` (R95, docs/99 D1). Cargo skips a `[patch]`
   whose version no longer matches with only a warning, so `gawk-engine`
   names a constant only the patched copy has: a quinn bump that drags
   quinn-proto forward fails to compile there until `gawk-derive.sh` has
@@ -2213,6 +2359,14 @@ entries still describe code `gawk-pubsim` runs (now
   `rancher/kine` runs as `nobody`, so a named volume mounted anywhere but the
   image's own declared `/db` directory is root-owned and unwritable ("unable
   to open database file").
+- **kube-apiserver 1.38 can't write through kine with
+  `ConsistentGetFromCache` on** (Beta, default on from 1.38). Cache-backed
+  updates and deletes send etcd txns with an empty `Else` branch; kine only
+  recognises the `Compare`/`Put`/`Range` shape and answers "etcdserver:
+  unsupported operations in txn request", so Lease renewals and
+  `kube-bootstrap`'s POSTs fail. The compose lane runs the apiserver with
+  `--feature-gates=ConsistentGetFromCache=false`; drop it only once a kine
+  release accepts the new shape.
 - **go-oidc's `RemoteKeySet` unblocks waiters before clearing its in-flight
   fetch entry**, so a verification arriving just after a FAILED fetch can join
   that stale in-flight and inherit its error — a spurious 401 that spends no
@@ -2338,9 +2492,18 @@ entries still describe code `gawk-pubsim` runs (now
   docs route into `location.pathname` — fatal in the hash-routed portal (a
   reload under an Ingress sub-path 404s, and the OIDC redirect URI is
   `origin + pathname`). The API view wraps it in a `HashRouter` with
-  `basePath="/api"`, and `react-router` is a direct dependency so the two
+  `basename="/api"`, and `react-router` is a direct dependency so the two
   share one module instance: a second copy would not count as "a router
   above it". ([docs/49](49-admin-openapi.md) OA6)
+- **Redoc 3 rewrites any location its router hands it that is not one of its
+  routes** — a `replace` navigation to the route the path most resembles.
+  With the router at the hash root and Redoc's `basePath="/api"`, the
+  portal's own `#/broadcasts` nav link reached Redoc before the portal
+  unmounted the page and became `#/api/broadcasts` (the `broadcasts` tag),
+  so the header's Broadcasts link only scrolled the reference. The base is
+  the router's `basename` instead: react-router renders nothing outside it,
+  so Redoc never sees a portal route. ([docs/49](49-admin-openapi.md) OA6,
+  fixed 2026-12-21)
 - **A CSS custom property derived on `:root` does not follow an override
   on a descendant.** `var()` resolves where the property is declared, so
   Redoc's `--sidebar-bg-color: var(--bg-color)` on `:root` keeps Redoc's
@@ -2382,8 +2545,10 @@ entries still describe code `gawk-pubsim` runs (now
   coordinator. Started earlier, that is a data race, and a kill in the
   window tears the broadcast down locally but never deletes its origin
   Lease, so the rest of the fleet keeps routing viewers to a dead origin.
-  `wireSubsystems` (`internal/serve/wiring.go` since R74, shared by
-  `gawk-server` and `gawk-relay`) fixes the order, and a test asserts it. ([docs/42](42-admin-moderation-portal.md))
+  `serve.Run` (shared by `gawk-server` and `gawk-relay`) builds every
+  subsystem, connects them, and only then starts the sources
+  (`startSources`); `TestABanPresentAtStartupKillsThroughAConnectedRelay`
+  asserts it. ([docs/42](42-admin-moderation-portal.md))
 
 **Rooms (R42)**
 
@@ -2394,7 +2559,7 @@ entries still describe code `gawk-pubsim` runs (now
   "gawk-room-creator-v1" ‖ 0x00 ‖ code)`; the broadcast construction is
   untouched. The same rule applies to the mint-time mirror check: the hub
   never mints an ID that names a live room and the room registry never
-  mints a code that names a live broadcast (`hub.Options.IDReserved`).
+  mints a code that names a live broadcast (`hub.Hooks.IDReserved`).
   ([docs/44](44-rooms.md) D3, §11)
 - **A client cannot compute an HMAC'd key it does not hold the key for.**
   Anything that must be reported by a client under the fleet's obfuscated
@@ -2537,6 +2702,18 @@ entries still describe code `gawk-pubsim` runs (now
   machine and 0/25 on another. The direct test
   (`TestAStaleInformerViewDoesNotDropAHeldLease`) needs no scheduling luck and
   is what pins it. ([docs/44](44-rooms.md) §4.5)
+- **An informer's delete handler can run after the object that replaced it
+  was added — and taken.** The informer updates its cache before it hands
+  events to the handlers, which run later on their own goroutine, and a pod
+  claims a room CR straight from the API, not from the cache. So when an
+  operator deletes and recreates a Room CR, the first one's delete can reach
+  `roomcluster.observeDelete` after this pod adopted the second, and
+  matching by name ended the new room ("room ended", lease dropped, camera
+  sessions closed). Tell incarnations apart by `metadata.uid`: the held
+  lease carries the UID it was claimed on, and a delete whose UID differs
+  from it, or from the cached CR when the pod holds nothing, is ignored.
+  The fake dynamic client assigns no UIDs, so tests that rely on this set
+  them. ([docs/44](44-rooms.md) §4.5)
 - **A bidirectional pipe must race both copies, not wait on one.** The room
   proxy waited on `io.Copy(participant, upstream)` and ran the other
   direction in a goroutine; a blocked read never notices that the *other*
@@ -2585,8 +2762,12 @@ entries still describe code `gawk-pubsim` runs (now
   `/pop/*` has its own failure limiter instead.
   ([docs/76](76-pop-relays.md) §6.9)
 - **`popsrv` imports `transport`, never the reverse**, so a test in package
-  `transport` cannot use `popsrv.StartHomeAndPop`; put it in an external
-  `transport_test` file. ([docs/76](76-pop-relays.md) §10)
+  `transport` cannot use `popsrvtest.StartHomeAndPop`; put it in an external
+  `transport_test` file. The harness is in `popsrv/popsrvtest` so it is not
+  linked into the binaries, which means a test in package `popsrv` cannot
+  use it either: fleet tests there are in package `popsrv_test`, and what
+  they need from inside the package goes through `popsrv/export_test.go`.
+  ([docs/76](76-pop-relays.md) §10)
 - **The `Pop` and `Room` CRDs are structural: a field missing from the
   chart's schema is silently pruned on write.** A new spec field needs its
   schema entry and an envtest row in
@@ -3320,7 +3501,7 @@ entries still describe code `gawk-pubsim` runs (now
   (`leaseWatchRegistered` in `internal/cluster/cluster_test.go`); raising the
   wait deadline can never fix a lost event.
 - **AsyncAPI 3.0.0 has no `info.summary`** — it is a 3.1 field, and
-  `asyncapi validate` fails the whole document on it (`Property "summary" is
+  the AsyncAPI validator fails the whole document on it (`Property "summary" is
   not expected to be here`) while accepting `summary` on channels and
   operations. The catalogue pins `asyncapi: 3.0.0` on purpose (docs/52 D3);
   put the one-liner in `description`. ([docs/52](52-event-contract.md) EC1)
@@ -3418,3 +3599,17 @@ entries still describe code `gawk-pubsim` runs (now
   drops the Gateway-wide timeouts (ioio's sets `requestTimeout: 0s` and a
   300 s stream idle timeout). The WHIP gateway's policy sets
   `mergeType: StrategicMerge`. ([docs/83](83-whip-gateway.md) §12.5)
+- **The WHIP gateway reads `live` a moment before the relay knows the
+  broadcast.** Its status goes live when OBS's session is up; the publish
+  reaches the relay's hub after that, so an Attach sent on the first live
+  read can come back `NotFound`. Retry it (a second apart, ten times),
+  quietly: `gawk-whipsim`'s `attachWithRetry` and the room view's Share
+  from OBS (`useObsShare`, `OBS_ATTACH_RETRY_MS`) both do.
+  ([docs/102](102-obs-in-rooms.md) D5)
+- **A hidden Chrome tab polls every 3 s where it asked for 2 s, and stays
+  there.** Hidden, Chrome runs a timer on the next whole second; its
+  intensive throttling (once a minute after five minutes hidden) never
+  starts for a poll whose `setTimeout` is set from a `fetch` response,
+  since that does not grow a timer chain. Measured over 12 minutes,
+  headed under Xvfb over raw CDP. A loop of plain `setTimeout`s would be
+  throttled. ([docs/102](102-obs-in-rooms.md) §8.1)

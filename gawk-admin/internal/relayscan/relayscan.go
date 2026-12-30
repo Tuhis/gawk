@@ -225,16 +225,6 @@ func (s Snapshot) Broadcast(id string) (Aggregate, bool) {
 	return Aggregate{}, false
 }
 
-// Pop finds one PoP by name.
-func (s Snapshot) Pop(name string) (PopAggregate, bool) {
-	for _, p := range s.Pops {
-		if p.Name == name {
-			return p, true
-		}
-	}
-	return PopAggregate{}, false
-}
-
 // Room finds one live room by normalized code.
 func (s Snapshot) Room(code string) (RoomAggregate, bool) {
 	for _, r := range s.Rooms {
@@ -521,7 +511,12 @@ func (s *Scanner) get(ctx context.Context, addr, path string, out any) error {
 		}
 		return fmt.Errorf("%s returned %d", path, resp.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out)
+	return decodeLimited(resp.Body, out)
+}
+
+// decodeLimited decodes one bounded JSON body.
+func decodeLimited(body io.Reader, out any) error {
+	return json.NewDecoder(io.LimitReader(body, 8<<20)).Decode(out)
 }
 
 // aggregate merges each pod's view of a broadcast into one row.

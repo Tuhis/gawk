@@ -6,7 +6,6 @@ import (
 	"github.com/quic-go/webtransport-go"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
-	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 )
 
 // handlePopAddr is CONNECT /pop/addr (docs/76 item 13): a short-lived dial
@@ -16,34 +15,12 @@ import (
 // it: the address goes into status.link.publicAddrs.
 func (s *Server) handlePopAddr(w http.ResponseWriter, r *http.Request) {
 	const route = "pop_addr"
-	if s.rejectedDraining(w, route) {
+	home, pop := s.admitPop(w, r, route, PopHome.Authenticate)
+	if pop == nil {
 		return
 	}
-	home := s.popHomeOrNil()
-	if home == nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	if _, err := poplink.CheckProto(r.URL.Query()); err != nil {
-		s.metrics.Connection(route, metrics.OutcomeError)
-		popRefuse(w, http.StatusUpgradeRequired, poplink.ReasonProto)
-		return
-	}
-	pop, status, err := home.Authenticate(r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-		reason := poplink.RefusalReason(err)
-		if status == http.StatusTooManyRequests {
-			reason = poplink.ReasonLimited
-		}
-		popRefuse(w, status, reason)
-		return
-	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		w.WriteHeader(http.StatusInternalServerError)
+	sess, ok := s.upgrade(w, r, route, "pop addr", http.StatusInternalServerError)
+	if !ok {
 		return
 	}
 	defer s.trackSession(sess)()

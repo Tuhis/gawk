@@ -1,3 +1,5 @@
 [
-  { "code": "lan-party", "displayName": "LAN party", "attachSecret": "k3y" }
+  { "code": "lan-party", "displayName": "LAN party", "attachSecret": "k3y" },
+  { "code": "ios-call", "displayName": "Call", "cameras": true, "mumble": { "channel": "ios-call" } },
+  { "code": "ios-call-stream", "displayName": "Call with a stream", "cameras": true, "mumble": { "channel": "ios-call-stream" } }
 ]

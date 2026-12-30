@@ -452,6 +452,10 @@ func TestACLSetQueryAndRestriction(t *testing.T) {
 	if err != nil || st.Channel != id || !st.Inherit || len(st.Entries) != 1 || !st.Entries[0].Inherited {
 		t.Fatalf("creator's read: %+v %v", st, err)
 	}
+	// b learns of the channel from its own ChannelState, which can still be
+	// on its way when a's CreateChannel returns; until then QueryACL rightly
+	// says the channel is not found (a CI flake, 2026-12-07).
+	eventually(t, "b to see the channel", func() bool { _, ok := b.Channel(id); return ok })
 	var den *mumble.DeniedError
 	if _, err := b.QueryACL(ctx, id); !errors.As(err, &den) || den.Type != mumble.DenyPermission {
 		t.Fatalf("another user's read: %v", err)

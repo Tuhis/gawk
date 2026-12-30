@@ -20,7 +20,6 @@ type RoomStatsSource interface {
 // /statusz uses (docs/44 D16). Registered only with -rooms on, so a relay
 // without rooms exposes no room series at all.
 type RoomCollector struct {
-	src          RoomStatsSource
 	live         *prometheus.Desc
 	participants *prometheus.Desc
 	attachments  *prometheus.Desc
@@ -28,9 +27,8 @@ type RoomCollector struct {
 }
 
 // NewRoomCollector builds the collector.
-func NewRoomCollector(src RoomStatsSource) *RoomCollector {
+func NewRoomCollector() *RoomCollector {
 	return &RoomCollector{
-		src: src,
 		live: prometheus.NewDesc("gawk_rooms_live",
 			"Rooms this pod holds, by kind (R42).", []string{"kind"}, nil),
 		participants: prometheus.NewDesc("gawk_room_participants",
@@ -42,7 +40,7 @@ func NewRoomCollector(src RoomStatsSource) *RoomCollector {
 	}
 }
 
-// Describe implements prometheus.Collector.
+// Describe sends the family's descriptors.
 func (c *RoomCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.live
 	ch <- c.participants
@@ -50,13 +48,11 @@ func (c *RoomCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.proxied
 }
 
-// Collect implements prometheus.Collector.
-func (c *RoomCollector) Collect(ch chan<- prometheus.Metric) {
-	tot := c.src.TotalStats()
+func (c *RoomCollector) collect(ch chan<- prometheus.Metric, stats map[string]roomsrv.RoomStats, tot roomsrv.Totals) {
 	ch <- prometheus.MustNewConstMetric(c.live, prometheus.GaugeValue, float64(tot.Static), "static")
 	ch <- prometheus.MustNewConstMetric(c.live, prometheus.GaugeValue, float64(tot.Dynamic), "dynamic")
 	proxied := 0
-	for key, row := range c.src.Stats() {
+	for key, row := range stats {
 		if row.Role == "proxy" {
 			proxied += row.Participants
 			continue
@@ -65,4 +61,66 @@ func (c *RoomCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.attachments, prometheus.GaugeValue, float64(row.Attachments), key)
 	}
 	ch <- prometheus.MustNewConstMetric(c.proxied, prometheus.GaugeValue, float64(proxied))
+}
+
+// RoomSeries says which optional room families a relay exports: a relay
+// without a voice bridge has no voice series, one without cameras no camera
+// or Ask to join series (docs/80, docs/93 D12, docs/100 §5.9).
+type RoomSeries struct {
+	Voice   bool
+	Cameras bool
+}
+
+// RoomsCollector is every room family a relay exports, from one read of the
+// registry's rooms and one of its totals per scrape. The four collectors
+// above used to be registered side by side, each reading for itself: three
+// walks of every room and four totals per scrape, so two families could
+// show different moments. The rooms and the totals are still two reads, a
+// lock apart, so a per-room row and a total can differ by a change that
+// landed between them.
+type RoomsCollector struct {
+	src    RoomStatsSource
+	rooms  *RoomCollector
+	voice  *VoiceCollector
+	camera *CameraCollector
+	ask    *AskCollector
+}
+
+// NewRoomsCollector builds the combined collector. src must not be nil.
+func NewRoomsCollector(src RoomStatsSource, series RoomSeries) *RoomsCollector {
+	c := &RoomsCollector{src: src, rooms: NewRoomCollector()}
+	if series.Voice {
+		c.voice = NewVoiceCollector()
+	}
+	if series.Cameras {
+		c.camera = NewCameraCollector()
+		// Ask to join needs cameras, so it rides the same switch.
+		c.ask = NewAskCollector()
+	}
+	return c
+}
+
+// Describe implements prometheus.Collector.
+func (c *RoomsCollector) Describe(ch chan<- *prometheus.Desc) {
+	c.rooms.Describe(ch)
+	if c.voice != nil {
+		c.voice.Describe(ch)
+	}
+	if c.camera != nil {
+		c.camera.Describe(ch)
+		c.ask.Describe(ch)
+	}
+}
+
+// Collect implements prometheus.Collector.
+func (c *RoomsCollector) Collect(ch chan<- prometheus.Metric) {
+	stats, tot := c.src.Stats(), c.src.TotalStats()
+	c.rooms.collect(ch, stats, tot)
+	if c.voice != nil {
+		c.voice.collect(ch, stats, tot)
+	}
+	if c.camera != nil {
+		c.camera.collect(ch, stats, tot)
+		c.ask.collect(ch, tot)
+	}
 }

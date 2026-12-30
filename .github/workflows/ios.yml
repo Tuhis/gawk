@@ -8,8 +8,10 @@
 # path, so `Select Xcode` pins by the version `xcodebuild` reports, not by
 # the app's file name.
 #
-# `rust`  — the core's host tests, the shared desktop crates' tests in the
-#           iOS configuration (`self-update` off, docs/67 D4), a check that the
+# `rust`  — the core's host tests, gawk-rust-core's viewer and client (R95,
+#           docs/99 D4: they left this workspace, and macOS is the host they
+#           have always been tested on), the shared crates' tests in the iOS
+#           configuration (`self-update` off, docs/67 D4), a check that the
 #           resolved graph really has it off, both iOS cross-builds, and the
 #           app's unsigned device build on top of the device one. Phase S
 #           needs no team (OD14); signing belongs to the distribution
@@ -21,9 +23,9 @@
 #           Everything is built before the Simulator boots, and nothing is
 #           published or tested until the boot has settled.
 #
-# Triggers follow the path dependencies (OD9): a change to a shared desktop
-# crate or to the canonical wire runs this workflow as well as the desktop
-# one, which in turn watches gawk-ios/rust/**. assets/icon/** is here
+# Triggers follow the path dependencies (docs/99 D1): a change to
+# gawk-rust-core or to the canonical wire runs this workflow as well as the
+# desktop and rust-core ones. assets/icon/** is here
 # because the app builds the icon catalogs tools/icon writes there
 # (docs/70 K13), and global.css and main.slint because Theme.swift copies
 # their tokens (K10's drift check). release-please-config.json is watched
@@ -35,13 +37,10 @@ on:
     branches: [main]
     paths:
       - "gawk-ios/**"
-      - "gawk-broadcast-desktop/crates/wire/**"
-      - "gawk-broadcast-desktop/crates/engine/**"
-      - "gawk-broadcast-desktop/crates/capture/**"
-      - "gawk-broadcast-desktop/crates/encode/**"
-      - "gawk-broadcast-desktop/crates/audio/**"
-      - "gawk-broadcast-desktop/vendor/**"
+      - "gawk-rust-core/**"
       - "gawk-server/wire/**"
+      - "gawk-mumble-bridge/cmd/gawk-fakemurmur/**"
+      - "gawk-mumble-bridge/internal/mumble/mumbletest/**"
       - "assets/icon/**"
       - "gawk-app/src/styles/global.css"
       - "gawk-broadcast-desktop/crates/ui/main.slint"
@@ -50,13 +49,10 @@ on:
   pull_request:
     paths:
       - "gawk-ios/**"
-      - "gawk-broadcast-desktop/crates/wire/**"
-      - "gawk-broadcast-desktop/crates/engine/**"
-      - "gawk-broadcast-desktop/crates/capture/**"
-      - "gawk-broadcast-desktop/crates/encode/**"
-      - "gawk-broadcast-desktop/crates/audio/**"
-      - "gawk-broadcast-desktop/vendor/**"
+      - "gawk-rust-core/**"
       - "gawk-server/wire/**"
+      - "gawk-mumble-bridge/cmd/gawk-fakemurmur/**"
+      - "gawk-mumble-bridge/internal/mumble/mumbletest/**"
       - "assets/icon/**"
       - "gawk-app/src/styles/global.css"
       - "gawk-broadcast-desktop/crates/ui/main.slint"
@@ -72,10 +68,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Kept for the vendored libopus: audiopus_sys's CMakeLists predated CMake
-  # 4's floor. opusic-sys (opus 0.4+) needs only CMake 3.16, so this is now
-  # harmless belt-and-braces (gawk-audio's Cargo.toml).
-  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
   # docs/67 D24: a pinned Xcode, never the image default, which can lag a
   # major version behind the iOS 27 SDK the app builds against (OD6).
   XCODE_VERSION: "27.0"
@@ -135,7 +127,7 @@ jobs:
           prefix-key: v0-rust-${{ hashFiles('gawk-ios/rust/rust-toolchain.toml') }}
           workspaces: |
             gawk-ios/rust
-            gawk-broadcast-desktop
+            gawk-rust-core
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # docs/70 K10: Theme.swift's colours are copies of gawk-app's and the
@@ -163,6 +155,21 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      # R95 (docs/99 D3, D4): the viewer and the platform-neutral half of
+      # the core moved to gawk-rust-core, so this workspace's clippy and
+      # tests above no longer reach them. Run from here with the core's
+      # manifest, so the toolchain is this directory's (the iOS targets,
+      # llvm-tools for libvpx); the target dir is the core's own. Formatting
+      # is rust-core.yml's.
+      - name: Clippy (host) — gawk-rust-core's viewer and client
+        run: cargo clippy --manifest-path ../../gawk-rust-core/Cargo.toml -p gawk-viewer -p gawk-client --all-targets -- -D warnings
+
+      - name: Clippy (iOS) — gawk-client
+        run: cargo clippy --manifest-path ../../gawk-rust-core/Cargo.toml --target aarch64-apple-ios -p gawk-client -- -D warnings
+
+      - name: Test — gawk-rust-core's viewer and client
+        run: cargo test --manifest-path ../../gawk-rust-core/Cargo.toml -p gawk-viewer -p gawk-client
+
       # docs/67 D4: App Store apps must not update themselves. Features unify
       # across the graph, so one dependency line that takes the engine's
       # default would quietly turn `self-update` back on; this reads the
@@ -181,8 +188,7 @@ jobs:
       # (IO1's acceptance: "the iOS host tests pass with it off"). They are
       # path dependencies, not members, so they run from their workspace.
       - name: Test the shared crates with self-update off
-        working-directory: gawk-broadcast-desktop
-        run: cargo test -p gawk-wire -p gawk-engine --no-default-features
+        run: cargo test --manifest-path ../../gawk-rust-core/Cargo.toml -p gawk-wire -p gawk-engine --no-default-features
 
       - name: Build (device and simulator)
         env:
@@ -225,11 +231,11 @@ jobs:
           echo "GAWK_IT_RELAY_BIN_DIR=$bin" >> "$GITHUB_ENV"
           echo "GAWK_IT_PUBSIM_BIN=$bin/gawk-pubsim" >> "$GITHUB_ENV"
 
-      # `--workspace` with `--test`, not `-p`: features resolve per selected
-      # package, so `-p gawk-viewer` resolved a narrower graph than `Test`
-      # did and rebuilt all of it (3m 38s, for an 11 s test).
+      # The same `-p` selection as the viewer's `Test` step above: features
+      # resolve per selected package, and a narrower selection rebuilt the
+      # whole graph (3m 38s, for an 11 s test).
       - name: Integration — the viewer through loss and a relay restart
-        run: cargo test --workspace --test relay_viewer -- --ignored --test-threads=1
+        run: cargo test --manifest-path ../../gawk-rust-core/Cargo.toml -p gawk-viewer -p gawk-client --test relay_viewer -- --ignored --test-threads=1
 
       # docs/67 D24 (IO2): the broadcast pipeline on real VideoToolbox
       # through a rotation and a relay restart. It needs a hardware H.264
@@ -316,12 +322,16 @@ jobs:
           go-version-file: gawk-server/go.mod
           cache-dependency-path: |
             gawk-server/go.sum
+            gawk-mumble-bridge/go.sum
 
+      # R94 (docs/98 D17): the call's voice runs through a real bridge in
+      # front of the bridge's fake murmur (no Docker on these runners).
       - name: Build the relay
         run: |
           bin="$RUNNER_TEMP/relay"
           mkdir -p "$bin"
           go -C ../../gawk-server build -o "$bin/" ./cmd/gawk-server ./cmd/gawk-devcert ./cmd/gawk-loadgen
+          go -C ../../gawk-mumble-bridge build -o "$bin/" ./cmd/gawk-mumble-bridge ./cmd/gawk-fakemurmur ./cmd/gawk-mumblesim
           "$bin/gawk-devcert" -out "$bin/cert"
 
       - name: Rust toolchain and crates
@@ -439,7 +449,10 @@ jobs:
       # (docs/70 §8): the UI tests go live a few dozen times, a room holds
       # five fixture streams plus the tests', the away tile must outlast the
       # run, and a fixture room must outlast its publishers' room sessions
-      # going quiet through a stall (gawk-devpub joins it again).
+      # going quiet through a stall (gawk-devpub joins it again). Calls are
+      # on (R91's -room-calls) for the call tests' Start a call (docs/98);
+      # the call mint presents the publish secret, as a call publishes
+      # cameras.
       - name: Start a local relay
         run: |
           bin="$RUNNER_TEMP/relay"
@@ -448,7 +461,10 @@ jobs:
             -publish-secret smoke -rooms -rooms-file ../scripts/static-rooms.json \
             -max-broadcasts 120 -max-room-broadcasts 10 -max-subscribers 40 \
             -max-total-subscribers 200 -conn-rate-limit 0 -broadcast-grace 60m \
-            -room-empty-grace 60m \
+            -room-empty-grace 60m -room-cameras -room-calls \
+            -voice-bridge-addr 127.0.0.1:4444 -voice-bridge-public-url https://127.0.0.1:4443/voice \
+            -voice-bridge-psk gawkci-bridge-psk-0001 -voice-ticket-secret gawkci-ticket-secret-0001 \
+            -voice-bridge-ca-file "$bin/cert/cert.pem" \
             > "$RUNNER_TEMP/relay.log" 2>&1 &
           for i in $(seq 60); do curl -sf http://127.0.0.1:4498/healthz && break; sleep 1; done
 
@@ -471,6 +487,12 @@ jobs:
       # GAWK_UI_* variables (scripts/room-fixtures.sh says which is which).
       - name: Publish the room fixtures
         run: ../scripts/room-fixtures.sh https://127.0.0.1:4499 smoke "$RUNNER_TEMP/rooms" >> "$GITHUB_ENV"
+
+      # R94 (docs/98 D17): the call's rooms — voice with a native Mumble
+      # user speaking, and a camera — as GAWK_UI_CALL_* variables.
+      - name: Publish the call fixtures
+        if: matrix.device == 'iPhone'
+        run: ../scripts/call-fixtures.sh "$RUNNER_TEMP/relay" "$RUNNER_TEMP/relay/cert" "$RUNNER_TEMP/call" >> "$GITHUB_ENV"
 
       # The broadcast loop's first QUIC dial sometimes never reaches the
       # relay on a fresh runner (2026-10-04); the relay logs nothing for a
@@ -518,6 +540,8 @@ jobs:
           TEST_RUNNER_GAWK_UI_AWAY_ROOM="$GAWK_UI_AWAY_ROOM" \
           TEST_RUNNER_GAWK_UI_CREATOR_ROOM="$GAWK_UI_CREATOR_ROOM" \
           TEST_RUNNER_GAWK_UI_CREATOR_TOKEN="$GAWK_UI_CREATOR_TOKEN" \
+          TEST_RUNNER_GAWK_UI_CALL_ROOM="${GAWK_UI_CALL_ROOM:-}" \
+          TEST_RUNNER_GAWK_UI_CALL_STREAM_ROOM="${GAWK_UI_CALL_STREAM_ROOM:-}" \
           xcodebuild test-without-building -project Gawk.xcodeproj -scheme Gawk \
             -destination "id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/dd" \
             -collect-test-diagnostics never -resultBundlePath "$RUNNER_TEMP/results/tests.xcresult" \
@@ -529,6 +553,8 @@ jobs:
           cat "$RUNNER_TEMP/relay.log"
           echo "--- fixtures"
           tail -n 20 "$RUNNER_TEMP"/devpub.log "$RUNNER_TEMP"/rooms/*.log || true
+          echo "--- the call's bridge, murmur and fixtures"
+          tail -n 40 "$RUNNER_TEMP"/call/*.log || true
           echo "--- the fixtures after the tests"
           ../scripts/fixtures-streaming.sh https://127.0.0.1:4499 "$RUNNER_TEMP/relay/gawk-loadgen" \
             ${SMOKE_ID:+"$SMOKE_ID"} $(sed -n 's/^GAWK_DEVPUB_ID=//p' "$RUNNER_TEMP"/rooms/{P1,P2,P3,P4,P5,Keeper,Guest}.out) || true
@@ -536,6 +562,16 @@ jobs:
           sudo pkill tcpdump || true
           sleep 1
           cat "$RUNNER_TEMP/udp.txt"
+
+      # The UI tests' screenshots, from every run: the before/after record a
+      # UI change is reviewed against.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-screenshots-${{ matrix.device }}
+          path: ${{ runner.temp }}/ui
+          retention-days: 30
+          if-no-files-found: ignore
 
       # The screenshots and result bundles of a failed run: a CI-only UI
       # failure is otherwise a log line with nothing to look at.
@@ -546,5 +582,6 @@ jobs:
           path: |
             ${{ runner.temp }}/ui
             ${{ runner.temp }}/results
+            ${{ runner.temp }}/call
           retention-days: 7
           if-no-files-found: ignore

@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.5.1](https://github.com/Tuhis/gawk/compare/gawk-mumble-bridge/v1.5.0...gawk-mumble-bridge/v1.5.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **admin:** move apiextensions-apiserver to v0.38.0 with client-go ([a19f2f3](https://github.com/Tuhis/gawk/commit/a19f2f3823d4f87df81838980ed1244648bfacc2))
+* **server:** subscribe the PoP hello refresh before the link dials ([4587ea3](https://github.com/Tuhis/gawk/commit/4587ea381effb6bd2e4d289eb7ebebbd4fa012b3))
+
+## [1.5.0](https://github.com/Tuhis/gawk/compare/gawk-mumble-bridge/v1.4.0...gawk-mumble-bridge/v1.5.0) (2026-12-07)
+
+
+### Features
+
+* **ios:** the room player joins the call — voice, cameras and R91's call (R94) ([#947](https://github.com/Tuhis/gawk/issues/947)) ([1e2a7f7](https://github.com/Tuhis/gawk/commit/1e2a7f7a874741770b08a23a84262bbfd8a251fb))
+
 ## [1.4.0](https://github.com/Tuhis/gawk/compare/gawk-mumble-bridge/v1.3.1...gawk-mumble-bridge/v1.4.0) (2026-12-06)
 
 

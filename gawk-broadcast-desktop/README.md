@@ -21,7 +21,10 @@ unit-tested cross-platform; the Windows halves are type-checked and linted
 for `x86_64-pc-windows-msvc` in CI.
 
 This is a Rust Cargo workspace, deliberately its own top-level component
-with its own CI job and release line. No container, no Helm chart, no
+with its own CI job and release line. The crates under the window and the
+shells (wire, engine, capture, encode, audio and the vendored patches)
+live in [`gawk-rust-core`](../gawk-rust-core/README.md) since R95, shared
+with the iOS app by path; a change there is a change to this component too. No container, no Helm chart, no
 deploy: a single binary you run on your own gaming PC.
 
 The directory was `gawk-broadcast-windows/` until R52 renamed it ahead of a
@@ -202,12 +205,13 @@ preselected.
 
 Settings live in `~/.config/gawk/broadcast.json` (honouring
 `XDG_CONFIG_HOME`): the older Go app's file, read as it is, so relays,
-secrets, rooms and the encoder cache carry over. Four keys are Linux-only
-and hand-edited:
+secrets, rooms and the encoder cache carry over. These keys are Linux-only:
 
 | Key | Effect |
 |---|---|
 | `encoder` | Pin one cascade element (`vulkanh264enc`, `nvh264enc`, `vah264enc`); it is still trialled |
+| `encoderCpbMs` | **Quality → Bitrate smoothing (advanced)**: `vah264enc`'s coded picture buffer, 500–2000 ms; 0 is the encoder's default. Shorter evens out frame sizes, at some cost in picture quality; it adds no delay |
+| `encoderMinQp` | **Quality → Quality limit (advanced)**: `vah264enc`'s lowest quantiser, up to 40; 0 is the encoder's default. Higher makes frames smaller and the picture softer; it adds no delay |
 | `audioDevice` | Pin a PulseAudio device name; skips the audio cascade and the whose-audio step |
 | `audioApp` | The last app chosen (written by the app) |
 | `lastGoodAudioSource` | The audio cascade's cached winner (written by the app) |
@@ -288,7 +292,7 @@ Blank settings mean "the default", resolved at use, never at save
 | Update check | On: one GET of the release manifest from GitHub at launch, at most every 15 minutes, or on **Check now** (launch check off in Settings → App, or `GAWK_NO_UPDATE_CHECK=1`) |
 | Update download | Windows and the Linux tarball: once a check finds a newer release and you are not live, its asset, `SHA256SUMS` and `SHA256SUMS.minisig` from GitHub, verified against the compiled-in release key before **Install and relaunch** appears (docs/48) |
 | Origin | `gawk-broadcast://windows` — the relay's `-allowed-origins` must include it |
-| Rung | 1080p60, 500 ms GOP, 12 Mbps peak VBR — the resolution is a bounding box: the stream keeps the source's aspect ratio inside it |
+| Rung | 1080p60, 500 ms GOP (counted in frames, so longer on a screen that hardly changes, up to 2 s), 12 Mbps peak VBR — the resolution is a bounding box: the stream keeps the source's aspect ratio inside it |
 
 ## Rooms
 
@@ -357,8 +361,10 @@ brings the open window to the front.
 
 ## Building
 
-Any host builds and tests the portable crates (wire, engine); the
-Windows- and macOS-only code compiles empty elsewhere. A **Linux** host also
+Any host builds and tests the portable code; the Windows- and macOS-only
+code compiles empty elsewhere. `cargo test` here runs the window's and the
+shells' tests; the shared crates' own tests run from
+[`gawk-rust-core`](../gawk-rust-core/README.md). A **Linux** host also
 builds the Linux shell, which links GStreamer and PipeWire, so it needs
 their headers: on Ubuntu 24.04, `libgstreamer1.0-dev
 libgstreamer-plugins-base1.0-dev libpipewire-0.3-dev libfontconfig-dev
@@ -367,19 +373,13 @@ bindings' bindgen). The pinned toolchain in `rust-toolchain.toml`
 auto-installs via rustup.
 
 ```
-cargo test                                # golden vectors, chunking, defaults
+cargo test                                # the window, the shells
 cargo clippy --all-targets -- -D warnings
 cargo build --release                     # target/release/gawk-broadcast(.exe)
 ```
 
 Quirks that will bite you:
 
-- **libopus needs `CMAKE_POLICY_VERSION_MINIMUM=3.5`** in the environment:
-  the bundled source's CMakeLists predates CMake 4's floor. CI sets it;
-  set it locally or `cargo test` dies in `audiopus_sys`'s build script.
-- **The WARP conversion tests self-skip on hosts whose WARP lacks D3D11
-  video** (hosted runners do). Run `cargo test -p gawk-capture` on a real
-  Windows machine to actually execute them.
 - Cross-type-checking from a non-Windows host works two ways. The quick
   local one is the `x86_64-pc-windows-gnu` target + mingw-w64. The one CI
   uses is **`cargo xwin` against `x86_64-pc-windows-msvc`**, which links
@@ -388,7 +388,8 @@ Quirks that will bite you:
   fails), and the MSVC SDK. All three are baked into the CI runner image —
   see docs/38 D18 before reproducing it by hand.
 - **The Linux integration tests need a sound server and GStreamer's
-  plugins.** `crates/audio/tests/pwctl_daemon.rs` starts a private
+  plugins.** The Linux shell's tests use `gawk-rust-core`'s
+  `crates/audio/tests/support/pwtest.rs` harness, which starts a private
   PipeWire, WirePlumber and session bus (`pipewire wireplumber dbus
   pipewire-bin`), and the gst tests use `videotestsrc` and a test-only
   `x264enc` (`gstreamer1.0-plugins-{base,good,bad,ugly}
@@ -413,27 +414,14 @@ Quirks that will bite you:
 
 | Crate | Role |
 |---|---|
-| `crates/wire` | The wire-format mirror — see below |
-| `crates/engine` | Session lifecycle, send policy, resume supervisor. No GUI, no COM/WinRT; media enters through traits, the network through a `RelaySession` seam |
-| `crates/capture` | Windows.Graphics.Capture frame source + window/monitor picker enumeration; on macOS the ScreenCaptureKit stream and the system content picker (`sck`, `sck_picker`), with their frame policy in the portable `sck_policy`; on Linux the screen-share portal (`portal`) and the one-clock mapper (`pwclock`) |
-| `crates/encode` | Hardware H.264, trial-gated: the Media Foundation MFT cascade on Windows, VideoToolbox's low-latency session (`vt`) on macOS, the GStreamer cascade in-process on Linux (`gst`, with its plan in the portable `gst_policy`); the Annex-B and cadence rules are portable |
-| `crates/audio` | Opus under R25's contract: WASAPI process/system loopback on Windows; on macOS the portable PCM shim and audio lane fed by ScreenCaptureKit's audio (`pcm`, `lane`); on Linux the system cascade in GStreamer (`gstsrc`) and the app-audio control plane on its own PipeWire connection (`pwctl`, with its graph rules in the portable `pwgraph`) |
 | `crates/ui` | The window both apps show (`main.slint`, compiled once) and the shell that drives it (`shell`: settings, rooms, the session lifecycle, stats, diagnostics) — each app plugs in a `Platform` and a `Media` pipeline |
 | `crates/app-windows` | The Windows platform — WGC picker, Media Foundation pipeline, toasts, DPAPI — built as `gawk-broadcast.exe` |
 | `crates/app-macos` | The macOS platform — system picker, ScreenCaptureKit → VideoToolbox pipeline — built as `gawk-broadcast-macos`, bundled as `gawk-broadcast-macos.app` by `tools/macos/bundle.sh` (R52, [docs/54](../docs/54-macos-native-broadcaster.md); a stub off macOS) |
 | `crates/app-linux` | The Linux platform — portal Share card, whose-audio sheet, the cascade × capture-ladder walk with mid-session rebuild, D-Bus notifications — built as `gawk-broadcast-linux`, packed with `tools/linux/` into the tarball (R56, [docs/58](../docs/58-linux-desktop-broadcaster.md); a stub off Linux) |
 
-### The wire crate is a mirror, not an implementation
-
-`gawk-server/wire/wire.go` is the source of truth; `gawk-app`'s `wire.ts`
-is the other mirror. The golden
-vectors in `crates/wire/tests/golden.rs` are deliberately **restated as
-literal hex**, never imported or generated — a shared fixture could be
-edited once and stay green everywhere, defeating the purpose. Every wire
-change lands in `wire.go` first and must be hand-mirrored here,
-byte-identically. The GF(256) parity symbols are additionally pinned
-against bytes generated by running the Go `ComputeParity` — the two
-implementations must compute identical P/Q.
+The wire mirror, the engine, capture, encode and audio are
+[`gawk-rust-core`](../gawk-rust-core/README.md)'s, and its README
+describes them.
 
 ## Licensing: the one dependency that is a choice
 

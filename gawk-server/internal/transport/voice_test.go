@@ -283,7 +283,7 @@ func TestObserverLinkRedialsAfterDrop(t *testing.T) {
 		t.Fatal(err)
 	}
 	obs := b.nextLink(t)
-	epoch, _ := reg.VoiceEpoch("friends")
+	epoch, _ := reg.Epoch("friends")
 	if m := obs.observe; m.Type != voice.TypeObserve || m.Code != "friends" || m.DisplayCode != "Friends" || m.Channel != "Friends/Gaming" || m.Temporary || m.Epoch != epoch {
 		t.Fatalf("observe = %+v (epoch %d)", m, epoch)
 	}
@@ -339,6 +339,17 @@ func TestObserverLinkRedialsAfterDrop(t *testing.T) {
 	// The room ending stops the link for good.
 	reg.EndRoom("friends", wire.RoomEndReasonOperator)
 	waitFor(t, 5*time.Second, func() bool { return len(srv.voice.Load().m.running()) == 0 }, "observer link stopped")
+}
+
+// running reports the observed rooms.
+func (m *voiceManager) running() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, 0, len(m.runs))
+	for code := range m.runs {
+		out = append(out, code)
+	}
+	return out
 }
 
 func roomStatszFrom(t *testing.T, body []byte) map[string]roomsrv.RoomStats {

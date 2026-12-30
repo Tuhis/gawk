@@ -35,11 +35,7 @@ export function parseRoomLink(input: string): { code: string; grant: string | nu
       return null;
     }
     if (m[2]) {
-      try {
-        grant = new URLSearchParams(m[2]).get('rt') || null;
-      } catch {
-        grant = null;
-      }
+      grant = new URLSearchParams(m[2]).get('rt') || null;
     }
   } else if (SLUG.test(raw)) {
     code = raw;

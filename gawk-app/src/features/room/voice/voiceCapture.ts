@@ -42,7 +42,7 @@ import {
 } from './voiceFraming';
 import { blockRms } from './talkGate';
 import { compileRnnoise, wasmSimdSupported } from './rnnoise';
-import type { NoiseMode } from './voicePrefs';
+import { loadMicDeviceId, type NoiseMode } from './voicePrefs';
 
 export const VOICE_BITRATE_BPS = 40_000;
 export const VOICE_SAMPLE_RATE = VOICE_CAPTURE_RATE;
@@ -65,13 +65,19 @@ const GAIN_RISE_PER_BLOCK = 10 ** (0.5 / 20);
 // tell them apart (VX0 §12); the gain after the gate (D6) does its job.
 // RNNoise and Off keep one set of constraints, so switching between them
 // stays the worklet's alone.
-export function voiceAudioConstraints(mode: NoiseMode): MediaTrackConstraints {
-  return {
+//
+// R98 (docs/101 D4): the microphone picked in a call's lobby, as an `ideal`
+// deviceId, so a device that is gone falls back to the default instead of
+// failing the join.
+export function voiceAudioConstraints(mode: NoiseMode, deviceId: string | null = null): MediaTrackConstraints {
+  const c: MediaTrackConstraints = {
     echoCancellation: true,
     noiseSuppression: mode === 'browser',
     autoGainControl: mode === 'browser',
     channelCount: 1,
   };
+  if (deviceId) c.deviceId = { ideal: deviceId };
+  return c;
 }
 
 export interface VoiceEncoderConfig {
@@ -366,7 +372,7 @@ export class VoiceCapture implements VoiceCaptureLike {
       if (this.running === 'rnnoise') this.requestModule();
       let stream: MediaStream;
       try {
-        stream = await this.deps.getUserMedia({ audio: voiceAudioConstraints(this.running), video: false });
+        stream = await this.deps.getUserMedia({ audio: voiceAudioConstraints(this.running, loadMicDeviceId()), video: false });
       } catch (e) {
         throw micOpenError(e);
       }
@@ -492,7 +498,7 @@ export class VoiceCapture implements VoiceCaptureLike {
     this.source = null;
     let stream: MediaStream;
     try {
-      stream = await this.deps.getUserMedia({ audio: voiceAudioConstraints(target), video: false });
+      stream = await this.deps.getUserMedia({ audio: voiceAudioConstraints(target, loadMicDeviceId()), video: false });
     } catch (e) {
       this.fail(micOpenError(e, 're-opened'));
       return;

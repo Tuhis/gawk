@@ -8,7 +8,9 @@ changed is in §12. **CL11 (the Listening mark others see, OD15) is built
 too (2026-12-06)**, §5.8, **and so is CL12 (the invite card's QR code)**,
 §12. **CL9 (looking at a room without joining it, the lobby and the
 after-call screen, OD16) is built (2026-12-06)**, §5.9 and §5.10. CL10 (the
-e2e script and the revision notes in docs/44 and docs/93) is not done.
+e2e script and the revision notes in docs/44 and docs/93) is not done. **CL16 (2026-12-07, OD20, D18)**: the stream
+room's create sheet no longer offers cameras; a dynamic room gets them by
+being started as a call.
 
 **Design canvas**: <https://claude.ai/artifact/LRHSQSqgJfpX88AVGQoqwd>.
 The canvas is private to the owner until shared from its Share menu. Its
@@ -80,6 +82,7 @@ A call is not a new object. It is a dynamic room with cameras and voice
 | OD17 | Several screens, all shown, on a desktop: where do the faces go? | **Fit over the whole stage, and the faces as circles** (2026-12-06, after CL13's first pass was seen): "we should use the 'fill' logic when more than one screen is being shared (and none is focused). That'd work best with circles." The row of tiles under the screens, built that morning from board S1, squeezed the screens and left black bands beside them (four 16:9 screens at 1280×800 were 494 px wide with 145 px free on either side). A phone keeps CL13's one screen with tabs and tiles below. |
 | OD18 | Where is your own preview while you share a screen? | **On your own screen, and never twice** (2026-12-06): "When the user themself is sharing, the preview should go to their screen and they shouldn't ever see themselves twice." This revises OD5 and canvas rule 9 for the sharer (D9). |
 | OD19 | Where on a screen does its sharer's face go? | **Always the top right corner of their video** (2026-12-06): "To avoid overlaps, prob. it is clearest if users' cameras go always to their video's top-right corner?" The left edge is where the floating circles stand, the top left has the screen's label chips and the bottom has the call bar. "Always" includes a screen shown big: its sharer's face rides it instead of standing in the left column. This revises docs/93 D15 and D29's starting place (the bottom left of a tile) and CL14's rule for your own big screen. |
+| OD20 | Does the stream room's create sheet still offer cameras? (2026-12-07) | **No.** "Now that we've dedicated call support, I think we should drop the cameras checkbox from the normal stream room creation." A room with cameras is a call (D1), so the checkbox made a call from the broadcaster page under a label that said none of that. The owner accepted that a relay with `-room-cameras` and without `-room-calls` then has cameras in static rooms only, and that the mechanism stays (D18). |
 
 What changed after the boards were drawn, and is therefore not as the
 canvas shows it:
@@ -93,7 +96,9 @@ canvas shows it:
   (OD17): the screens have the whole stage and the faces are circles
   beside them, not a row of tiles under them.
 - The lobby has no microphone and camera toggles on its preview, and no
-  "By joining you accept the Terms of use" line (§12, CL9).
+  "By joining you accept the Terms of use" line (§12, CL9). *Revised by
+  R98 (2026-12-09, [docs/101](101-lobby-devices.md)): the toggles, with
+  device pickers and a camera preview, are built.*
 - With one screen shown (boards 6 and 7), the sharer is not in the left
   column with everyone else: their face is in the top right of their
   screen (OD19). On every screen the face is top right, where board S1
@@ -124,13 +129,14 @@ canvas shows it:
 | D8 | **The stage arranges itself in a room with cameras.** No stream: the others' faces as edge-to-edge tiles. One stream shown: Focus, faces as circles. Two or more: the person's choice between All screens (today's Fit over the whole stage, the people who are not sharing as circles where the screens leave room) and One big (Focus), All by default; clicking a stream makes it big. On a phone held upright, two or more screens are one page: one screen at a time under the header, tabs to switch, the faces below. *Revised twice on 2026-12-06. CL6 put the faces in Fit's side gutter and a phone kept its two pages. CL13 first made the faces a row of tiles under the screens, as board S1 draws; the owner withdrew that the same day (OD17): the row squeezed the screens and left black bands beside them.* The Grid · Fit · Focus segment is not rendered; the two-way segment is, only with two or more streams. | OD3, OD8, OD17. This is docs/93's layout model with the choice of mode taken away where there is nothing to choose. |
 | D9 | **You are on the stage once. You are never in the tiles or the column; you are one circle in the bottom-right corner**, above the call bar, with your name chip reading "You" and your microphone state, **except while a screen you share is on your stage as one of several or as the big one: then that one circle rides your screen**, where a sharer's face rides theirs (its top right, OD19), and the corner has none (§5.5). *Revised 2026-12-06 (OD18): it read "never … on your own stream tile; … always the corner". Revised again the same day (OD19): your own big screen carries it too.* **No face is drawn larger for speaking** in any layout; the speaker's outline and name turn green. *Revises docs/93 D27*: the speaker sizes (15 % of the stage, 136–184 px) are gone and every Focus circle uses the bubble size. | OD5, OD6, OD18. One place to check how you look and whether you are muted. A column that reflows every time the speaker changes moves faces over whatever is being read. |
 | D10 | **The call bar**: Unmute or the microphone toggle with its settings arrow, Camera with its arrow, Share screen with its arrow, Deafen, then Leave. It fades with the rest of the chrome (OD7). *Revises docs/93 D17*, which had no Leave and never faded. The footer's own Leave is not rendered in a room with cameras. | OD10, OD11. With your microphone mark on your own circle, the bar is no longer the only sign that the microphone is live. |
-| D11 | **"Share from the desktop app" opens the desktop link and stays in the call.** It does not hop to `#/broadcast`. | The hop unmounts the room view and ends voice and the camera (docs/93 D18's reason). The desktop app joins the room with the link's own room and name. |
+| D11 | **"Share from the desktop app" opens the desktop link and stays in the call.** It does not hop to `#/broadcast`. | The hop unmounts the room view and ends voice and the camera (docs/93 D18's reason). The desktop app joins the room with the link's own room and name.  *Revised by R97 (docs/100 D18–D24): the desktop app no longer joins as a participant of its own; it shares as the person who clicked, through a one-time ticket in the link.* |
 | D12 | **A call's temporary Mumble channel is locked by whoever creates it, before any audio goes there.** Right after creating the channel the bridge's connection sets the channel's own ACL (deny `@all` Enter, Traverse, Speak, Whisper, TextMessage and Listen; grant the access-token group those plus Write and Move) and reads it back. A connection that joins an existing channel reads the ACL back and reports what it found. Whoever entered, or started listening, before the ACL stays; the room's voice roster names them, the listener included (OD14). *Revised 2026-12-06: the first version removed and recreated such a channel, at most twice.* | OD12, OD14, CL0 (§10). The creator of a temporary channel has Write on it, so this needs neither Ice nor the operator. A stranger who entered or started listening before the ACL keeps hearing; the owner chose to show them over removing the channel. |
 | D13 | **Private is asked for by the relay and answered by the bridge.** The relay sets `private: true` on the `voice` link's Observe and Accepted messages for a dynamic room with cameras; the bridge answers in each session's Joined. The relay holds the room private while at least one session is joined and every joined session said so, and tells participants with a new out-of-sequence room event, `RoomEventVoicePrivacy` (0x52). | The relay's home pod is the authority over a room's voice (docs/80 D2). A new event kind is skipped by parsers that do not know it, where a new flag bit in an existing record would be rejected by every shipped parser. |
 | D14 | **The app's notice follows the event**: "Only people in this call can hear you." while the room is private, today's Mumble notice otherwise, in the Microphone popover. | OD12: never claim it before the check, and say the truth when the check fails. |
 | D15 | **The People panel in a room with cameras** renders its header, a Streaming section only while something is attached, People without the kind line, and the creator's End room. No Voice section and no "Start streaming here". | OD9. |
 | D16 | **Listening is told by the bridge, kept by the relay per voice session, and sent as a new out-of-sequence room event**, `RoomEventVoiceListening` (0x53): the IDs of the participants whose joined voice session is listen-only. The bridge sets `listenOnly` on the session link's Joined from the browser's hello flag. It is not a voice roster flag. | OD15. Listen-only is fixed at the voice hello (D7), so one bit per session is all there is to say. Every shipped parser rejects an unknown voice roster flag bit and skips an unknown event kind (§5.8), so a new kind is the only way that cannot break a deployed client. |
 | D17 | **Looking at a room is its own session on its own route, `CONNECT /room/{code}/peek`, and what it is sent is its own record, `RoomPeek` (0x20).** A peeker is not a participant: it is in no roster or count, publishes nothing, can send nothing, is sent no room state, event, ticket or chat, and does not keep a room open (§5.9). | OD16. A parameter on the join route (`?peek=1`) is ignored by every relay already deployed, which would join the person; a path no older relay has is a 404 there, and the app then joins as before. A record with only a count, names and two capability bits has no field a broadcast ID, the room key or a ticket could ride in. |
+| D18 | **The broadcaster page's Room sheet offers voice only; a dynamic room gets cameras by being started as a call (2026-12-07).** The sheet's "With cameras, if the server has them" checkbox is removed and its mint never sends `cameras=1`. Nothing else changes: the relay still honours `cameras=1` on `/room/new` from any client, `RoomCapCamera`, static rooms' cameras (`spec.cameras`, `-rooms-file`, the `gawk-admin` form and API) and `?call=1` are untouched, and a live broadcaster still joins a call from the sheet by its code, attaching their stream. On a relay with `-room-cameras` and without `-room-calls`, dynamic rooms have no cameras from the app; static rooms keep them. *Revises docs/93 D25's dynamic-room half.* | OD20. One way into a call, under words that say what it is. Keeping the relay's parameter costs nothing, and removing it would break older apps and third-party clients that send it (R37). |
 
 ---
 
@@ -139,7 +145,7 @@ canvas shows it:
 - **Mint**: `handleRoomNew` (`gawk-server/internal/transport/room.go`)
   and `Registry.Mint` (`internal/roomsrv/registry.go`). `Mint` requires a
   known broadcast and its resume token and attaches it. A call needs a
-  sibling path that reserves the code the same way (`Options.Reserve` in
+  sibling path that reserves the code the same way (`Store.Reserve` in
   cluster mode), applies cameras and voice, arms the empty grace and
   attaches nothing. `AdoptDynamic` and the janitor need nothing from an
   attachment, so a re-homed call is restored from its CR as any room is.
@@ -330,9 +336,10 @@ Where the code is more exact than the paragraph above:
 - **`/statusz`**: the home row of a room that asked has
   `voicePrivateRequested: true`, and `voicePrivate: true` while the mark
   is on.
-- **Native apps** (desktop, iOS) never ask for the voice capability and so
-  are never sent the event. Their shared parser knows the kind, and their
-  room clients skip it.
+- **Native apps**: the desktop broadcasters never ask for the voice
+  capability and so are never sent the event. The iOS room player asks
+  for it since R94 and shows it (docs/98 D27). Their shared parser knows
+  the kind.
 
 ### 5.4 App: starting and joining (CL4, CL5)
 
@@ -691,9 +698,10 @@ hold to the home fleet over its link. The link carries no peek, so such a
 room answers 404 to a peek on the PoP. A room the PoP holds itself, a call
 started there, is peeked there.
 
-**Native apps** never peek. The Rust wire crate has the type, its parser
-and the vectors, as every mirror carries every message; nothing in the
-engine or the iOS core reads it.
+**Native apps**: the desktop broadcasters never peek. The iOS app peeks
+for its lobby and after-call screen since R94 (docs/98 D25), through the
+shared engine; the Rust wire crate has the type, its parser and the
+vectors.
 
 ### 5.10 App: the lobby and the after-call screen (CL9)
 
@@ -784,12 +792,12 @@ The words are in `lobby/lobbyCopy.ts`, pinned by its test.
   designed as R92 ([docs/96](96-room-chat.md)), not started.
 - **The mini window** (Document Picture-in-Picture).
 - **Microphone and camera toggles in the lobby**, and a camera preview
-  there (§12, CL9).
+  there (§12, CL9). *Built by R98 ([docs/101](101-lobby-devices.md)).*
 - **Faces as tiles beside several screens.** They are circles (OD17).
 - **Dragging your own circle.**
-- **The desktop broadcasters and the iOS app** starting or joining a call
-  as a call. Their parser knows the two new event kinds and their room
-  clients skip both.
+- **The desktop broadcasters** starting or joining a call as a call.
+  Their parser knows the two new event kinds and their room clients skip
+  both. The iOS app does both since R94 (docs/98 §3.6).
 - **Changing docs/93's camera cap or per-viewer adaptation.**
 
 ---
@@ -847,6 +855,7 @@ The words are in `lobby/lobbyCopy.ts`, pinned by its test.
 | **CL13** | App: several screens all shown. Fit over the whole stage with the faces as circles where the screens leave room (`stage/screenFaces.ts`, OD17), and a phone's one-screen-at-a-time page (`stage/phoneScreens.ts`). *Revised 2026-12-06: the row of tiles under the screens was built and withdrawn the same day* | Done 2026-12-06 (§12). For two, three and four 16:9 screens, two of different shapes and three of mixed shapes, with 1 to 8 people, at 1280×800, 1920×1080, 900×700 and 940×800: every circle is on the stage between the header's band and the bar's, off your own circle and off every other; where the stage has a band it covers no screen; over video it is off every sharer's face and label while everyone has a place. Two screens at 1280×800 give a column centred in the left band, and in the right band above your circle when the faces are kept right; screens with room above give a row under the header; with room only under them, a row short of your circle; four screens at 1920×1080 give the Focus column's edge with every label and sharer's face kept off; three screens at 1920×1080 fill the free corners first; a crowded stage gives up labels before a place. In the room view at 1280×800: the screens reach the top and bottom edges, no gutter, the faces are draggable bubbles in the band, your circle is not among them, nothing moves when someone speaks or the controls fade, a dragged circle is remembered and "Back to the column" returns it, everyone sharing leaves no other circle, "+N" and speaker promotion follow the plan's places. On a phone at 390×844: one tile in a 390×219 box under the header, a tab per screen, a tab and a swipe change the screen, the faces under the tabs with "+N", one screen and a phone on its side unchanged. A room without cameras is unchanged (its tests untouched) |
 | **CL14** | App: your own preview goes to your own screen, and you are on the stage once (OD18, D9, §5.5) | Done 2026-12-06 (§12). Exactly one element is your preview (`data-self`), and you are no other face, in: not sharing with no screen, one big and all screens; sharing with all screens (on your tile, no corner circle, the same spot, size and drag as another sharer's face, the "You" chip and the muted mark, no menu); one big with your screen big, and with another's big (the corner); docked (the corner, not the column) and undocked again; the only sharer; your screen not shown; after you stop sharing and after you start; a phone's screens page on your tab (on the screen) and another's (the corner); a phone with one screen, on both pages. It does not fade or move when the controls fade or someone speaks. With four screens filling the stage no circle of the column reaches into the corner of your screen where your preview starts |
 | **CL15** | App: a sharer's face starts in the top right of their screen's picture, on a big screen too (OD19, §5.5). *Revises CL14 for your own big screen* | Done 2026-12-06 (§12). `sharerFaceBox`: the top right of the picture 10 px in; below the header's band on a picture that starts in it; 40 px lower on a face area under 350 px, and the label and the face never touch from 200 to 709 px; beside the thumbnails and under a right-hand label on a big screen; on the letterboxed picture, not the cell. `placeFaces`: in Focus the big stream carries its sharer's face and nobody stands in the column with a screen icon; a sharer with two streams rides the big one. In the room view: a tile's and a big screen's face start at spot (1, 0) with the tile face's size and drag; the root says when thumbnails hold the right; "Back to the corner" returns a dragged face to the top right; your preview rides your big screen and your only screen, and is the corner circle on a thumbnail, docked, not shown and on a phone's people page; exactly one `data-self` element in each; a dragged circle lands on neither the thumbnails nor the big screen's face; the stylesheet has the px rule's numbers and no rule ties the face to the fade |
+| **CL16** | App: the stream room's create sheet without cameras (OD20, D18); the cameras e2e starts its camera rooms as calls | Done 2026-12-07. The broadcaster page's Room sheet has the voice checkbox and no cameras one, and its mint carries no `cameras`; `CREATE_WITH_CAMERAS_LABEL` is gone; `e2e/cameras.mjs` runs its relay with `-room-calls`, makes its plain room from the sheet and asserts the sheet has no cameras checkbox, and starts its camera room at `#/call` with the live broadcaster joining it from the sheet by code; `--hold-camera` starts a call, and the cluster tier's relay runs `rooms.calls.enabled`; `e2e/measure/cm0.mjs` starts its room the same way; the relay's `cameras=1` tests pass unchanged |
 
 Order: CL1 and CL2 are independent. CL3 needs both. CL4 needs CL1. CL5
 needs CL3 for the notice only. CL6 to CL8 need nothing from the relay. CL11 needs CL3's event path and
@@ -1149,7 +1158,9 @@ screen, where the code differs from the canvas or from what one would
 expect:
 
 - **No microphone and camera toggles on the lobby's preview, and no
-  camera preview.** The canvas draws two round toggles. The browser may
+  camera preview.** *Revised 2026-12-09 by R98 ([docs/101](101-lobby-devices.md)):
+  the toggles are built, ask the browser only from a tap, and carry into
+  the call. The note below is the CL9 reasoning they replace.* The canvas draws two round toggles. The browser may
   not be asked before Unmute or Camera in the call (OD4), and a toggle
   that only remembered a wish would look like a switch without being one.
   The preview is the person's initial and name, which is what the others

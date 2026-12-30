@@ -69,27 +69,27 @@ func kill9(t *testing.T, cmd *exec.Cmd) {
 }
 
 // probeUntilDead sends datagrams on sess until it dies or the window ends;
-// it returns the error and how long after the first probe it arrived.
+// it returns how long after the first probe the error arrived, and the error.
 //
 // The probe is deliberately large: quic-go answers an unknown connection ID
 // with a stateless reset only when the triggering packet is longer than the
 // smallest reset it can send (42 bytes), so that a reset can never amplify;
 // a five-byte datagram's packet is below that and draws nothing.
-func probeUntilDead(ctx context.Context, sess *webtransport.Session, window time.Duration) (error, time.Duration) {
+func probeUntilDead(ctx context.Context, sess *webtransport.Session, window time.Duration) (time.Duration, error) {
 	probe := make([]byte, 600)
 	start := time.Now()
 	for time.Since(start) < window {
 		if err := sess.SendDatagram(probe); err != nil {
-			return err, time.Since(start)
+			return time.Since(start), err
 		}
 		rctx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
 		_, err := sess.ReceiveDatagram(rctx)
 		cancel()
 		if err != nil && rctx.Err() == nil {
-			return err, time.Since(start)
+			return time.Since(start), err
 		}
 	}
-	return nil, time.Since(start)
+	return time.Since(start), nil
 }
 
 // docs/76 PP2: after a kill -9 and a restart, a connected client gets a
@@ -138,7 +138,7 @@ func TestRelayKill9RestartSendsStatelessReset(t *testing.T) {
 			fresh := dialRetry(t, ctx, dialer(t, pinnedTLS(t, restartDir)), fmt.Sprintf("https://127.0.0.1:%d/echo", port))
 			fresh.CloseWithError(0, "")
 
-			err, after := probeUntilDead(ctx, sess, 2*time.Second)
+			after, err := probeUntilDead(ctx, sess, 2*time.Second)
 			if !tc.sameState {
 				if err != nil {
 					t.Fatalf("session died (%v) with a different reset key; the control is broken", err)

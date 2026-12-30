@@ -27,7 +27,7 @@ func (fakeCameraRooms) TotalStats() roomsrv.Totals { return roomsrv.Totals{Camer
 // Rooms are keyed by the HMAC'd code; a room without cameras and a proxied
 // one export nothing.
 func TestCameraCollector(t *testing.T) {
-	c := NewCameraCollector(fakeCameraRooms{})
+	c := NewRoomsCollector(fakeCameraRooms{}, RoomSeries{Cameras: true})
 	if _, err := testutil.CollectAndLint(c); err != nil {
 		t.Fatal(err)
 	}
@@ -40,11 +40,8 @@ gawk_room_cameras{room="aaaaaaaaaaaa",state="starting"} 1
 # TYPE gawk_rooms_with_cameras gauge
 gawk_rooms_with_cameras 1
 `
-	if err := testutil.CollectAndCompare(c, strings.NewReader(want)); err != nil {
+	if err := testutil.CollectAndCompare(c, strings.NewReader(want), "gawk_room_cameras", "gawk_rooms_with_cameras"); err != nil {
 		t.Fatal(err)
-	}
-	if n := testutil.CollectAndCount(NewCameraCollector(nil)); n != 1 {
-		t.Fatalf("a nil source yields %d series", n)
 	}
 }
 

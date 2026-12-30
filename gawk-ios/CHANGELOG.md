@@ -1,5 +1,63 @@
 # Changelog
 
+## [1.17.1](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.17.0...gawk-ios/v1.17.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* keep viewers connected when a still screen starts moving again ([#1187](https://github.com/Tuhis/gawk/issues/1187)) ([9e65e21](https://github.com/Tuhis/gawk/commit/9e65e214ced251bf32a67134ff36f25f28759a6a))
+* **report:** don't send a person report across a room restart ([#1169](https://github.com/Tuhis/gawk/issues/1169)) ([3af89fc](https://github.com/Tuhis/gawk/commit/3af89fcac1f970f35db12b6de6dd4c936afb700a)), refs [#1158](https://github.com/Tuhis/gawk/issues/1158)
+
+## [1.17.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.16.1...gawk-ios/v1.17.0) (2026-12-29)
+
+
+### Features
+
+* **r100:** report, block and contact in the apps ([#1114](https://github.com/Tuhis/gawk/issues/1114)) ([001d462](https://github.com/Tuhis/gawk/commit/001d462371e698a67bf139471cab96c45949e4ef))
+
+## [1.16.1](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.16.0...gawk-ios/v1.16.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **ios:** say when a broadcast has lost its sound ([#1152](https://github.com/Tuhis/gawk/issues/1152)) ([3884d3b](https://github.com/Tuhis/gawk/commit/3884d3b732e9899e912e5bec45a4fd8f8b108615))
+* start rooms and calls on home before following a local relay ([#1123](https://github.com/Tuhis/gawk/issues/1123)) ([da711f0](https://github.com/Tuhis/gawk/commit/da711f03af475fc0eb7b226343e879aaaf4d5a7a))
+
+## [1.16.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.15.1...gawk-ios/v1.16.0) (2026-12-17)
+
+
+### Features
+
+* **android:** Android app, emulator phase (R96 phase E) ([#1000](https://github.com/Tuhis/gawk/issues/1000)) ([b17a3da](https://github.com/Tuhis/gawk/commit/b17a3da5f31e3b830125eeb319f09d7778056023))
+
+## [1.15.1](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.15.0...gawk-ios/v1.15.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* native share links name a relay other than the default fleet ([#977](https://github.com/Tuhis/gawk/issues/977)) ([f7c7959](https://github.com/Tuhis/gawk/commit/f7c79590f906352cdf6c819d8910c751682e1254))
+
+## [1.15.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.14.0...gawk-ios/v1.15.0) (2026-12-08)
+
+
+### Features
+
+* **r97:** ask to join a call, and share from the desktop app as you ([#965](https://github.com/Tuhis/gawk/issues/965)) ([3c57b08](https://github.com/Tuhis/gawk/commit/3c57b08991c0450581705a60168fab058ac4fb5b))
+
+## [1.14.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.13.0...gawk-ios/v1.14.0) (2026-12-07)
+
+
+### Features
+
+* **ios:** the room player joins the call — voice, cameras and R91's call (R94) ([#947](https://github.com/Tuhis/gawk/issues/947)) ([1e2a7f7](https://github.com/Tuhis/gawk/commit/1e2a7f7a874741770b08a23a84262bbfd8a251fb))
+
+## [1.13.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.12.0...gawk-ios/v1.13.0) (2026-12-07)
+
+
+### Features
+
+* **r93:** calls in telemetry, asked first ([#942](https://github.com/Tuhis/gawk/issues/942)) ([b2c450d](https://github.com/Tuhis/gawk/commit/b2c450d4631bd06c0f7aa35047dea4fd458e1a3b))
+
 ## [1.12.0](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.11.0...gawk-ios/v1.12.0) (2026-12-06)
 
 

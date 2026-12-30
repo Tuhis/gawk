@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.2](https://github.com/Tuhis/gawk/compare/gawk-whip-gateway/v1.2.1...gawk-whip-gateway/v1.2.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **admin:** move apiextensions-apiserver to v0.38.0 with client-go ([a19f2f3](https://github.com/Tuhis/gawk/commit/a19f2f3823d4f87df81838980ed1244648bfacc2))
+* **server:** subscribe the PoP hello refresh before the link dials ([4587ea3](https://github.com/Tuhis/gawk/commit/4587ea381effb6bd2e4d289eb7ebebbd4fa012b3))
+
+## [1.2.1](https://github.com/Tuhis/gawk/compare/gawk-whip-gateway/v1.2.0...gawk-whip-gateway/v1.2.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **server:** ten relay bugs from the architecture review, and the refactors that came with them ([#968](https://github.com/Tuhis/gawk/issues/968)) ([46dba00](https://github.com/Tuhis/gawk/commit/46dba0069dc0774d24ee1fbd2cbc72d2f4d182ff))
+
 ## [1.2.0](https://github.com/Tuhis/gawk/compare/gawk-whip-gateway/v1.1.0...gawk-whip-gateway/v1.2.0) (2026-11-04)
 
 

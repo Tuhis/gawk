@@ -101,8 +101,9 @@ type Kicker interface {
 }
 
 // BusHealth reports the R50 event bus's health for the relays view.
-// Implemented by *eventbus.Consumer; nil when no bus is configured, which is
-// how /relays says "not configured" rather than "quiet".
+// Implemented by *eventbus.Consumer, whose Health is nil when no bus is
+// configured (a nil *Consumer included). A nil Health means off, which is how
+// /relays says "not configured" rather than "quiet".
 type BusHealth interface {
 	Health(ctx context.Context) *eventbus.Health
 }
@@ -162,6 +163,13 @@ type Options struct {
 	Fleet Fleet
 	// Bus reports event-bus health on /relays. nil when the bus is off.
 	Bus BusHealth
+	// Relay calls the R100 relay routes: the report queue the leader pulls
+	// and the two room actions (docs/103 D8, D15). Implemented by
+	// *relayscan.Scanner; nil turns the pull off and makes Remove answer 503.
+	Relay RelayOps
+	// OnReport counts each pulled report's outcome
+	// (gawk_admin_reports_total); nil counts nothing.
+	OnReport func(outcome string)
 	// Rooms manages Room CRs (R42). nil means rooms are OFF: no /rooms route
 	// is registered (the catch-all answers 404) and /me reports the feature
 	// absent, so the SPA shows no rooms view. main.go sets it only under
@@ -223,6 +231,9 @@ type API struct {
 	// own explanation.
 	readyMu   sync.Mutex
 	lastReady *bool
+
+	// reports is the R100 pull's in-memory half (reports.go).
+	reports reportState
 }
 
 // New builds an API.
@@ -457,6 +468,22 @@ var routeTable = []routeEntry{
 	{Route{Method: "PATCH", Pattern: "/api/v1/rooms/{name}", Roles: []string{RoleOperator}, Requires: RequiresScreening},
 		func(a *API) http.HandlerFunc { return a.handlePatchRoom }},
 
+	// R100 report incidents (docs/103 §5.5). Always served: a deployment
+	// whose relays take no reports lists none. Operator-only: the incident
+	// view is the one place a reporter's nickname and hash are shown.
+	{Route{Method: "GET", Pattern: "/api/v1/reports", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleListReports }},
+	{Route{Method: "GET", Pattern: "/api/v1/reports/{id}", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleGetReport }},
+	{Route{Method: "POST", Pattern: "/api/v1/reports/{id}/acknowledge", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleAcknowledgeReport }},
+	{Route{Method: "POST", Pattern: "/api/v1/reports/{id}/dismiss", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleDismissReport }},
+	{Route{Method: "POST", Pattern: "/api/v1/reports/{id}/remove", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleRemoveReported }},
+	{Route{Method: "POST", Pattern: "/api/v1/reports/{id}/remove-and-ban", Roles: []string{RoleOperator}},
+		func(a *API) http.HandlerFunc { return a.handleRemoveAndBanReported }},
+
 	// R74 PoPs (docs/76 §7.2), only with -pops. Operator-only: a pairing
 	// string is a credential until redeemed, and a PoP's live view carries
 	// its public and LAN addresses.
@@ -685,10 +712,6 @@ func (a *API) noteReadiness(ready bool, err error) {
 	}
 }
 
-// StoreReady exposes the Postgres half of readiness on its own, for a caller
-// that composes the whole answer itself.
-func (a *API) StoreReady(ctx context.Context) error { return a.opts.Store.Ready(ctx) }
-
 func (a *API) now() time.Time { return a.opts.Clock() }
 
 // caller returns the authenticated identity. Its absence on a protected route
@@ -723,9 +746,6 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	// list is a stale kill button.
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if body == nil {
-		return
-	}
 	_ = json.NewEncoder(w).Encode(body)
 }
 

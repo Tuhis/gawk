@@ -129,11 +129,6 @@ impl LocalSwitch {
         OfferStep::Probe(offer)
     }
 
-    /// The offer being probed, for a retry.
-    pub fn probing(&self) -> Option<&Offer> {
-        self.probing.as_ref().map(|(o, _)| o)
-    }
-
     /// The probe of the offer's candidates came back.
     pub fn on_probed(&mut self, found: Option<Switch>, live: bool, now: Instant) -> ProbedStep {
         let Some((offer, mut retry)) = self.probing.take() else {

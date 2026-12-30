@@ -493,7 +493,7 @@ func TestRoomStatsSourceMergesProxyRows(t *testing.T) {
 		t.Fatal("stats keyed by the raw room code")
 	}
 
-	collector := metrics.NewRoomCollector(src)
+	collector := metrics.NewRoomsCollector(src, metrics.RoomSeries{})
 	if _, err := testutil.CollectAndLint(collector); err != nil {
 		t.Errorf("CollectAndLint: %v", err)
 	}

@@ -96,13 +96,22 @@ type Room struct {
 	// Key is the HMAC'd handle /statusz and the metrics use.
 	Key string `json:"key"`
 	// Kind is "static" or "dynamic" (rooms.KindStatic / KindDynamic).
-	Kind        string    `json:"kind"`
+	Kind string `json:"kind"`
+	// Epoch is the room's home epoch (the home lease's generation): R100's
+	// participant routes refuse a stale one, because a new home re-issues
+	// participant IDs (docs/103 D15).
+	Epoch       uint64    `json:"epoch,omitempty"`
 	DisplayCode string    `json:"displayCode"`
 	DisplayName string    `json:"displayName,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
 	// EmptySince is set while the room has no participants and its empty
 	// grace is running.
-	EmptySince   *time.Time        `json:"emptySince,omitempty"`
+	EmptySince *time.Time `json:"emptySince,omitempty"`
+	// AskToJoin is true while the room asks before people join (R97,
+	// docs/100 D1); Knocks is how many people are waiting to be let in.
+	// Their names and addresses are never here.
+	AskToJoin    bool              `json:"askToJoin,omitempty"`
+	Knocks       int               `json:"knocks,omitempty"`
 	Attachments  []RoomAttachment  `json:"attachments"`
 	Participants []RoomParticipant `json:"participants"`
 }

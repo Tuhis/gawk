@@ -1,0 +1,104 @@
+# The R100 reports lane of the local development stack (docs/103 RB9).
+# TEST ONLY, like the rest of the stack.
+#
+#     docker compose -f docker-compose.yml -f dev/compose.reports.yml up -d --build --wait
+#     ./e2e/reports-assert.sh            # the operator's side, end to end
+#
+# What it adds: the relay takes reports (-reports), gawk-admin pulls them
+# with a reporter hash key and pages a webhook receiver standing in for the
+# operator's pager, a synthetic broadcaster to report as a stream, and
+# `mallory`, a synthetic participant in the static room `devroom` to report
+# as a person, remove and ban. The reporters are not services that start:
+# e2e/reports-assert.sh runs each one with `docker compose run --rm
+# reporter …`, so each report comes from a container, and an address, of
+# its own — two reporters are two reporters to the hash.
+#
+# Open the portal (http://localhost:8088) to see the Reports tab, and
+# `docker compose logs -f webhook-sink` for the pages. The web app's Report
+# sheet works here too: open http://localhost:8080/#/room/devroom.
+#
+# An OVERRIDE FILE rather than a docs/41 D11 profile, for the screening
+# lane's reason: it must change two default services (the relay's
+# -reports, gawk-admin's hash key and pager), not only add some.
+
+services:
+  relay:
+    environment:
+      GAWK_REPORTS: "true"
+
+  admin:
+    environment:
+      # The reporter's keyed hash (docs/103 D10). Without it gawk-admin
+      # refuses every report and says so in its status.
+      GAWK_ADMIN_REPORT_HASH_KEY: "${REPORT_HASH_KEY:-gawk-dev-report-hash-key}"
+      # The pager: unfiltered, so it receives every moderation event,
+      # report.received, .reminded and .resolved among them.
+      GAWK_ADMIN_STATIC_WEBHOOKS: >-
+        [{"name":"dev-pager","url":"http://webhook-sink:8080/pager","secretEnv":"GAWK_DEV_WEBHOOK_SECRET"}]
+      # base64("dev-webhook-secret"): the sink verifies nothing.
+      GAWK_DEV_WEBHOOK_SECRET: "whsec_ZGV2LXdlYmhvb2stc2VjcmV0"
+
+  # The stream a viewer reports from its player: a broadcast in no room.
+  # -insecure for the reason the `sim` profile gives (docs/41 §5).
+  pubsim-reported:
+    build:
+      context: ./gawk-server
+      dockerfile: ../dev/Dockerfile.pubsim
+    command: ["-url", "https://relay:4433", "-insecure", "-fps", "15", "-nick", "reported"]
+    depends_on:
+      relay:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Mallory's address. Mallory is removed and banned by address, and the
+  # assert script then rejoins as mallory from the SAME address: a
+  # `docker compose run` of `mallory` joins this container's network
+  # namespace, as the first run did. A container that only sleeps holds the
+  # namespace, because mallory's own exits when the relay removes it.
+  mallory-net:
+    image: alpine:3.25
+    command: ["sleep", "infinity"]
+    init: true
+    restart: unless-stopped
+
+  # The person reported in devroom. The Origin is the native one the relay's
+  # allowed origins carry (docker-compose.yml).
+  mallory:
+    build: &roomsim-build
+      context: ./gawk-server
+      dockerfile: ../dev/Dockerfile.roomsim
+    network_mode: "service:mallory-net"
+    command: ["-url", "https://relay:4433", "-insecure", "-origin", "gawk-broadcast://native",
+      "-code", "devroom", "-nick", "mallory", "-duration", "0"]
+    depends_on:
+      relay:
+        condition: service_healthy
+      mallory-net:
+        condition: service_started
+    # Removed is the point: it stays down until the next `up`.
+    restart: "no"
+
+  # The reporters' image, run by e2e/reports-assert.sh one report at a time
+  # (`docker compose run --rm reporter <flags>`); the profile keeps a plain
+  # `up` from starting it. Its own network address, unlike mallory's: no
+  # merge from mallory, whose network_mode a merge would carry along.
+  reporter:
+    build: *roomsim-build
+    profiles: ["reports-tools"]
+    command: ["-h"]
+    depends_on:
+      relay:
+        condition: service_healthy
+
+  # The pager stand-in: one JSON line per delivery on stdout (dev/webhook-sink.py).
+  webhook-sink:
+    image: python:3.15-alpine
+    command: ["python", "-u", "/sink/webhook-sink.py"]
+    volumes:
+      - ./dev/webhook-sink.py:/sink/webhook-sink.py:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped

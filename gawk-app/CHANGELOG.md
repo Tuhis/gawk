@@ -1,5 +1,79 @@
 # Changelog
 
+## [0.82.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.82.0...gawk-app/v0.82.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **app:** connect the encoded sound to iPhone fullscreen ([#1185](https://github.com/Tuhis/gawk/issues/1185)) ([7d7a362](https://github.com/Tuhis/gawk/commit/7d7a3627d5ae67173a3ef6dff0509017e57d5845))
+* **app:** say that phone browsers share the screen without sound ([#1178](https://github.com/Tuhis/gawk/issues/1178)) ([c71cdef](https://github.com/Tuhis/gawk/commit/c71cdeff1822f76ab8135a17dd285b06b4ad4aa2))
+* keep viewers connected when a still screen starts moving again ([#1187](https://github.com/Tuhis/gawk/issues/1187)) ([9e65e21](https://github.com/Tuhis/gawk/commit/9e65e214ced251bf32a67134ff36f25f28759a6a))
+* **report:** don't send a person report across a room restart ([#1169](https://github.com/Tuhis/gawk/issues/1169)) ([3af89fc](https://github.com/Tuhis/gawk/commit/3af89fcac1f970f35db12b6de6dd4c936afb700a)), refs [#1158](https://github.com/Tuhis/gawk/issues/1158)
+
+## [0.82.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.81.1...gawk-app/v0.82.0) (2026-12-29)
+
+
+### Features
+
+* **r100:** report, block and contact in the apps ([#1114](https://github.com/Tuhis/gawk/issues/1114)) ([001d462](https://github.com/Tuhis/gawk/commit/001d462371e698a67bf139471cab96c45949e4ef))
+
+
+### Bug Fixes
+
+* **app:** say when iCloud Private Relay may be blocking Safari ([#1171](https://github.com/Tuhis/gawk/issues/1171)) ([6188d33](https://github.com/Tuhis/gawk/commit/6188d33bb19516c1797f90b09bfbc4150bbdb013))
+
+## [0.81.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.81.0...gawk-app/v0.81.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **app:** restore the LIVE badge, code and viewer chips for OBS streams ([#1149](https://github.com/Tuhis/gawk/issues/1149)) ([ebb58c1](https://github.com/Tuhis/gawk/commit/ebb58c16c08d010f84cb41c5804a3fdc7445269b))
+* **gawk-app:** fit the call lobby to a phone screen ([#1078](https://github.com/Tuhis/gawk/issues/1078)) ([516e10c](https://github.com/Tuhis/gawk/commit/516e10c19b7fdbb787651b14c5571ea95341c69e))
+* **gawk-app:** keep the room's centre card out from under a phone sheet ([#1093](https://github.com/Tuhis/gawk/issues/1093)) ([a5db612](https://github.com/Tuhis/gawk/commit/a5db612cffd3fbdd456b7dc8ecaee4ae278461ed))
+* start rooms and calls on home before following a local relay ([#1123](https://github.com/Tuhis/gawk/issues/1123)) ([da711f0](https://github.com/Tuhis/gawk/commit/da711f03af475fc0eb7b226343e879aaaf4d5a7a))
+
+## [0.81.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.80.0...gawk-app/v0.81.0) (2026-12-17)
+
+
+### Features
+
+* **r99:** put an OBS stream in a room or a call ([#991](https://github.com/Tuhis/gawk/issues/991)) ([41a5a1f](https://github.com/Tuhis/gawk/commit/41a5a1f6aa96d6f988ac302e877fd90d9529f69b))
+
+
+### Bug Fixes
+
+* **app:** leave an ended room once and clear the broadcaster's copy flashes ([#1012](https://github.com/Tuhis/gawk/issues/1012)) ([9c9d5a0](https://github.com/Tuhis/gawk/commit/9c9d5a08bf538460f2153909754236bd207f87f1))
+* **app:** put context menus on screen and clear the remaining copy flashes ([#1030](https://github.com/Tuhis/gawk/issues/1030)) ([342a2d9](https://github.com/Tuhis/gawk/commit/342a2d9ecfbbf17cd0e7e4d4a4631574c5be80e8))
+
+## [0.80.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.79.0...gawk-app/v0.80.0) (2026-12-10)
+
+
+### Features
+
+* **r98:** turn on and preview your microphone and camera in the lobby ([#990](https://github.com/Tuhis/gawk/issues/990)) ([0111822](https://github.com/Tuhis/gawk/commit/01118222919fdb0001d6d8b0e0f2890b6397946f))
+
+## [0.79.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.78.0...gawk-app/v0.79.0) (2026-12-08)
+
+
+### Features
+
+* **r97:** ask to join a call, and share from the desktop app as you ([#965](https://github.com/Tuhis/gawk/issues/965)) ([3c57b08](https://github.com/Tuhis/gawk/commit/3c57b08991c0450581705a60168fab058ac4fb5b))
+
+## [0.78.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.77.0...gawk-app/v0.78.0) (2026-12-07)
+
+
+### Features
+
+* **app:** drop the cameras checkbox from stream room creation ([#954](https://github.com/Tuhis/gawk/issues/954)) ([af0d2ef](https://github.com/Tuhis/gawk/commit/af0d2efaa44202e13dabf53f22a1748e87f72c30))
+* **app:** show the tile's CSS crop in the camera probe ([#950](https://github.com/Tuhis/gawk/issues/950)) ([24e3ba6](https://github.com/Tuhis/gawk/commit/24e3ba6c8dbbebf37de8bb4e67700ea4a498f655))
+
+## [0.77.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.76.1...gawk-app/v0.77.0) (2026-12-07)
+
+
+### Features
+
+* **r93:** calls in telemetry, asked first ([#942](https://github.com/Tuhis/gawk/issues/942)) ([b2c450d](https://github.com/Tuhis/gawk/commit/b2c450d4631bd06c0f7aa35047dea4fd458e1a3b))
+
 ## [0.76.1](https://github.com/Tuhis/gawk/compare/gawk-app/v0.76.0...gawk-app/v0.76.1) (2026-12-07)
 
 

@@ -1,0 +1,12 @@
+# Gradle's and the build's working files.
+.gradle/
+.kotlin/
+build/
+local.properties
+# The Rust core's target dir, when cargo runs here without CARGO_TARGET_DIR.
+rust/target/
+# OD16: the release key never enters the repository; it lives in Actions
+# secrets and the owner's offline backup.
+*.jks
+*.keystore
+dist/

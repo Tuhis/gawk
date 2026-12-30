@@ -66,6 +66,8 @@ func (t fakeTokens) VerifyCreator(code string, tok []byte) bool {
 }
 func (t fakeTokens) MintResume(id string) []byte { return t.mac("", id) }
 func (t fakeTokens) CameraKey() []byte           { return t.mac("camera-key", "") }
+func (t fakeTokens) PassKey() []byte             { return t.mac("pass-key", "") }
+func (t fakeTokens) ShareKey() []byte            { return t.mac("share-key", "") }
 func (t fakeTokens) VerifyResume(id string, tok []byte) bool {
 	return hmac.Equal(tok, t.mac("", strings.ToUpper(id)))
 }
@@ -138,13 +140,21 @@ func (c *fakeConn) next(t *testing.T) any {
 	return nil
 }
 
+// nextState skips R100's stream owner events, which go to everyone out of
+// sequence (owners.go); owners_test.go checks them.
 func (c *fakeConn) nextState(t *testing.T) wire.RoomState {
 	t.Helper()
-	s, ok := c.next(t).(wire.RoomState)
-	if !ok {
+	for {
+		switch r := c.next(t).(type) {
+		case wire.RoomState:
+			return r
+		case wire.RoomEvent:
+			if r.Kind == wire.RoomEventStreamOwners {
+				continue
+			}
+		}
 		t.Fatal("expected a RoomState")
 	}
-	return s
 }
 
 func (c *fakeConn) nextEvent(t *testing.T, kind uint8) wire.RoomEvent {
@@ -646,17 +656,17 @@ func TestBroadcastLifecycleHooks(t *testing.T) {
 // away, BroadcastExpired → removed) fire on the broadcast's ORIGIN pod,
 // which need not be the room's home (PR #302 review, registry.go ~1248).
 // The home learns of the expiry only through the poll: with
-// UnknownIsExpired, a source that stops knowing a broadcast — no local hub
+// a shared store, a source that stops knowing a broadcast — no local hub
 // and no lease anywhere — removes the attachment with reason expired,
-// tells the participants, and hands the cluster seam the shrunk list so
+// tells the participants, and hands the store the shrunk list so
 // the CR stops naming a dead broadcast. Without the flag (single-pod mode)
 // the poll keeps ignoring unknowns: there the expiry hook is the whole
 // lifecycle.
 func TestRefreshExpiresUnknownAttachmentsInClusterMode(t *testing.T) {
 	changed := make(chan []rooms.Attachment, 4)
 	f := newFixture(t, func(o *Options) {
-		o.UnknownIsExpired = true
-		o.OnAttachmentsChanged = func(_ string, list []rooms.Attachment) { changed <- list }
+		storeHooks(o).shared = true
+		storeHooks(o).attachments = func(_ string, list []rooms.Attachment) { changed <- list }
 	})
 	res := f.mint(t, "ABCDEF")
 	_, c := f.join(t, res.Code, "v", Grants{}, nil)
@@ -681,10 +691,10 @@ func TestRefreshExpiresUnknownAttachmentsInClusterMode(t *testing.T) {
 	select {
 	case list := <-changed:
 		if len(list) != 0 {
-			t.Fatalf("OnAttachmentsChanged = %+v, want the attachment dropped", list)
+			t.Fatalf("AttachmentsChanged = %+v, want the attachment dropped", list)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("OnAttachmentsChanged never fired for the poll-driven expiry")
+		t.Fatal("AttachmentsChanged never fired for the poll-driven expiry")
 	}
 	f.reg.Refresh() // nothing left to expire; no event, no panic
 

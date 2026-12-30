@@ -61,6 +61,11 @@
 # that finds an entry gone treats it as a miss and rebuilds it. GOMODCACHE is
 # left alone; trim.log reports its size so that can be decided on numbers.
 #
+# staticcheck's analysis cache (STATICCHECK_CACHE, the staticcheck action) lives
+# beside GOCACHE for the same reason: from cold, staticcheck re-analyses every
+# dependency (87 s for gawk-server, 4.6 s warm). Its cache is a fork of Go's,
+# with the same layout and the same mtime refresh, so the trim covers it too.
+#
 # Run it AFTER setup-go wherever setup-go does run: setup-go resolves the
 # cache paths from `go env` when it runs, and this action overrides them
 # through GITHUB_ENV.
@@ -95,10 +100,11 @@ runs:
         if [ ! -w "$root" ]; then
           sudo chown "$(id -u):$(id -g)" "$root"
         fi
-        mkdir -p "$root/go/mod" "$root/go/build"
+        mkdir -p "$root/go/mod" "$root/go/build" "$root/go/staticcheck"
         {
           echo "GOMODCACHE=$root/go/mod"
           echo "GOCACHE=$root/go/build"
+          echo "STATICCHECK_CACHE=$root/go/staticcheck"
           if [ "$TEST_RESULTS" != cached ]; then
             echo "GOFLAGS=${GOFLAGS:+$GOFLAGS }-count=1"
           fi
