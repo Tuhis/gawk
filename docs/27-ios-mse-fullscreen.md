@@ -1267,8 +1267,9 @@ How a room does it (`features/room/native/`):
   this doc uses. Android, iPad and computers start none of it.
 - **Frames come from the tiles' workers** (`transport/frame-fork.ts`): copies
   of what each tile presents, at most two on their way per tile, since a held
-  frame is one the decoder can't reuse. Never the tiles' own canvases: those
-  are WebGL.
+  frame is one the decoder can't reuse. On these devices the worker also keeps
+  the newest one, for a screen that was already still when the merge began.
+  Never the tiles' own canvases: those are WebGL.
 - **Drawing and encoding run on the main thread**, as measured, into 1920×1080
   with the stream names drawn in. Faces and call controls are not in it.
 - **Before the tap it runs at 1 fps**, because the video must have media loaded

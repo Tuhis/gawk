@@ -1,8 +1,8 @@
 // Copies of the frames a viewer worker presents, for the main thread to draw
 // into a room's merged picture (docs/27 "Rooms"). At most `fps` a second and
 // two on their way: a frame held up here is one the decoder can't reuse. The
-// newest frame always arrives, late if it has to be, so a still screen isn't
-// left on an old picture.
+// newest frame always arrives, late if it has to be, and it is kept: a screen
+// that went still before the merge asked has no next frame to send.
 
 import { log } from '../lib/logger';
 
@@ -14,7 +14,9 @@ export class FrameFork {
   private readonly post: (frame: VideoFrame) => void;
   private readonly now: () => number;
   private intervalMs = 0;
-  private pending: VideoFrame | null = null;
+  private last: VideoFrame | null = null;
+  private unsent = false;
+  private broken = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inFlight = 0;
   private lastMs = -Infinity;
@@ -24,24 +26,21 @@ export class FrameFork {
     this.now = now;
   }
 
-  // 0 stops it.
+  // 0 stops it. Starting sends the frame that is up now.
   setRate(fps: number): void {
+    if (this.intervalMs === 0) this.unsent = this.last !== null;
     this.intervalMs = fps > 0 ? 1000 / fps : 0;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
-    if (this.intervalMs === 0) {
-      this.pending?.close();
-      this.pending = null;
-    } else {
-      this.pump();
-    }
+    this.pump();
   }
 
   // The caller keeps its frame.
   offer(frame: VideoFrame): void {
-    if (this.intervalMs === 0) return;
-    this.pending?.close();
-    this.pending = frame.clone();
+    if (this.broken) return;
+    this.last?.close();
+    this.last = frame.clone();
+    this.unsent = true;
     this.pump();
   }
 
@@ -52,8 +51,7 @@ export class FrameFork {
   }
 
   private pump(): void {
-    const frame = this.pending;
-    if (!frame || this.intervalMs === 0 || this.inFlight >= MAX_IN_FLIGHT) return;
+    if (!this.last || !this.unsent || this.intervalMs === 0 || this.inFlight >= MAX_IN_FLIGHT) return;
     const wait = this.lastMs + this.intervalMs - this.now();
     if (wait > SLACK_MS) {
       this.timer ??= setTimeout(() => {
@@ -62,8 +60,9 @@ export class FrameFork {
       }, wait);
       return;
     }
-    this.pending = null;
+    this.unsent = false;
     this.lastMs = this.now();
+    const frame = this.last.clone();
     try {
       this.post(frame);
       this.inFlight++;
@@ -71,7 +70,9 @@ export class FrameFork {
       // This browser can't hand frames between threads: no merged picture.
       log.warn('Frames cannot leave the viewer worker:', e);
       frame.close();
-      this.setRate(0);
+      this.last.close();
+      this.last = null;
+      this.broken = true;
     }
   }
 }

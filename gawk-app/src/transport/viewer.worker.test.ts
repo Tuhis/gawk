@@ -103,17 +103,26 @@ describe('viewer.worker disarm', () => {
 });
 
 describe('viewer.worker frame tap', () => {
-  it('leaves the sink alone until asked, posts copies, and lets go at 0', async () => {
+  const start = async (init: object) => {
     const scope = await bootShell();
-    const send = (data: unknown) => scope.onmessage?.({ data });
     sinkForks.length = 0;
-    send({ type: 'init', canvas: {} });
+    const send = (data: unknown) => scope.onmessage?.({ data });
+    send({ type: 'init', canvas: {}, ...init });
+    return { scope, send };
+  };
+
+  it('never touches the sink where the page can go fullscreen itself', async () => {
+    await start({});
     expect(sinkForks).toEqual([]);
-    send({ type: 'frameTap', fps: 30 });
-    const copy = { close: vi.fn() };
-    sinkForks[0]!({ clone: () => copy });
-    expect(scope.posted.at(-1)).toEqual({ type: 'tappedFrame', frame: copy });
-    send({ type: 'frameTap', fps: 0 });
-    expect(sinkForks.at(-1)).toBeNull();
+  });
+
+  it('hands over the frame presented before it was asked', async () => {
+    const { scope, send } = await start({ presentationMux: true });
+    const sent = { close: vi.fn() };
+    const before = scope.posted.length;
+    sinkForks[0]!({ clone: () => ({ clone: () => sent, close: vi.fn() }) });
+    expect(scope.posted).toHaveLength(before);
+    send({ type: 'frameTap', fps: 1 });
+    expect(scope.posted.at(-1)).toEqual({ type: 'tappedFrame', frame: sent });
   });
 });

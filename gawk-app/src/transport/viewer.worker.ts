@@ -63,6 +63,9 @@ let sink: RenderSink | null = null;
 // reconnect without re-arming. Created on 'arm' (gated devices only); until
 // then the frame tap is a null check per frame.
 let muxRequested = false;
+// Copies of the presented frames for a room's merged picture; gated devices
+// only, as it holds the newest frame.
+let frameFork: FrameFork | null = null;
 // Which audio encapsulation the main thread negotiated: 'opus' muxes the
 // audio lane verbatim, 'aac' transcodes the decoded PCM for iOS.
 let muxAudio: AudioMuxCodec | null = null;
@@ -73,8 +76,6 @@ let transcoder: AacTranscoder | null = null;
 // encoded frames, where a MediaStream of presented frames stays black.
 // Segments post with their buffers transferred; the muxer allocates
 // exact-size buffers, so no copies happen here.
-let frameFork: FrameFork | null = null;
-
 const postSegments = (segments: Fmp4Segment[]): void => {
   for (const seg of segments) {
     const data = seg.data.buffer as ArrayBuffer;
@@ -188,6 +189,13 @@ ctx.onmessage = (e: MessageEvent) => {
       installRuntimeConfig(cmd.config);
       muxRequested = Boolean(cmd.presentationMux);
       sink = createRenderSink(cmd.canvas);
+      if (muxRequested) {
+        const fork = new FrameFork((frame) =>
+          ctx.postMessage({ type: 'tappedFrame', frame }, [frame as unknown as Transferable]),
+        );
+        frameFork = fork;
+        sink.setFrameFork?.((frame) => fork.offer(frame));
+      }
       core = new ViewerWorkerCore({
         post,
         renderSink: sink,
@@ -216,18 +224,7 @@ ctx.onmessage = (e: MessageEvent) => {
       ctx.postMessage({ type: 'muxDisarmed' });
       break;
     case 'frameTap':
-      if (cmd.fps > 0 && !frameFork) {
-        const fork = new FrameFork((frame) =>
-          ctx.postMessage({ type: 'tappedFrame', frame }, [frame as unknown as Transferable]),
-        );
-        frameFork = fork;
-        sink?.setFrameFork?.((frame) => fork.offer(frame));
-      }
       frameFork?.setRate(cmd.fps);
-      if (cmd.fps === 0) {
-        sink?.setFrameFork?.(null);
-        frameFork = null;
-      }
       break;
     case 'frameTaken':
       frameFork?.taken();
