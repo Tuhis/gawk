@@ -91,6 +91,18 @@ to that version, so remove it in the PR right after the release goes out.
 Prefer this to a `Release-As:` commit footer, which depends on the squash
 commit's body and applies to every component the commit touches.
 
+### The release PR waits for `main`
+
+The release PR does not repeat the suites that the push to `main` already ran
+on the same code. It runs what `main` doesn't (the e2e tiers, the
+`gawk-relay` images, an unsigned Android release build) and what a version
+bump can break (charts, licences, lock files). Its `main-green` check
+(`release-gate.yml`, `tools/releasegate`) stays pending until `main`'s runs
+finish, and fails unless every job's newest run since the last release
+passed. Clear a failure with a fix, or by re-running a flaky job on `main`;
+the check re-runs by itself. To release anyway, put the
+`release-without-green-main` label on the release PR.
+
 ## Where things live
 
 `CLAUDE.md` has the map, and it is a rule rather than a courtesy: each fact

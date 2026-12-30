@@ -23,6 +23,10 @@
 #            commit's `gawk-android/v*` release when there is one
 #            (attach-release-assets' gate).
 #
+# On the release PR only that release build runs: main's push already ran the
+# rest on the same code, and release-gate.yml holds the release until main is
+# green.
+#
 # A change to the relay alone (gawk-server outside wire/) triggers this for the
 # emulator job, which runs that relay: `rust` and `release` are skipped, and
 # `gradle` only builds the APK the emulator installs.
@@ -99,13 +103,14 @@ on:
 permissions:
   contents: read
 
-# A release commit gets a group of its own. GitHub keeps one PENDING run per
-# group and cancels it when a newer one arrives, whatever cancel-in-progress
-# says, and no later push can attach that release's files
-# (attach-release-assets' gate). gawk-broadcast-desktop v2.26.1 was published
-# with nothing attached that way.
+# Every push to main gets a group of its own, as in ci.yml. GitHub keeps one
+# PENDING run per group and cancels it when a newer one arrives, whatever
+# cancel-in-progress says. For a release that loses its files for good (no
+# later push can attach them: attach-release-assets' gate), and `changes` skips
+# jobs by path, so a newer run doesn't stand in for a cancelled one
+# (tools/releasegate).
 concurrency:
-  group: "android-${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release main') && github.run_id || github.ref }}"
+  group: android-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -120,6 +125,7 @@ jobs:
     outputs:
       app: ${{ steps.filter.outputs.app }}
       version_moved: ${{ steps.filter.outputs.version_moved }}
+      release_pr: ${{ steps.filter.outputs.release_pr }}
       release_image: ${{ steps.pin.outputs.image }}
     steps:
       - uses: actions/checkout@v7
@@ -133,6 +139,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          RELEASE_PR: ${{ startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           set -euo pipefail
           base=$(./.github/scripts/diff-base.sh "$EVENT_NAME" "$BASE_SHA" "$HEAD_SHA" "$BEFORE_SHA")
@@ -147,6 +154,8 @@ jobs:
               app=false
             fi
           fi
+          if [ "$RELEASE_PR" = true ]; then app=false; fi
+          echo "release_pr=$RELEASE_PR" | tee -a "$GITHUB_OUTPUT"
           echo "app=$app" | tee -a "$GITHUB_OUTPUT"
           # Does this change release the app? release-please moves its version
           # in the manifest in the release PR, and nothing else does. With no
@@ -233,6 +242,7 @@ jobs:
 
   gradle:
     needs: changes
+    if: needs.changes.outputs.release_pr != 'true' || needs.changes.outputs.version_moved == 'true'
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
       # Both are explained in the header.
@@ -267,7 +277,7 @@ jobs:
         run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest testDebugUnitTest lintDebug
 
       - name: Build the emulator's APK (a relay-only change)
-        if: needs.changes.outputs.app != 'true'
+        if: needs.changes.outputs.app != 'true' && needs.changes.outputs.release_pr != 'true'
         run: ./gradlew --no-daemon assembleDebug
 
       # Unsigned: this job never sees the release key. On a push the `release`
@@ -317,6 +327,7 @@ jobs:
           retention-days: 14
 
       - uses: actions/upload-artifact@v7
+        if: needs.changes.outputs.release_pr != 'true'
         with:
           name: gawk-android-debug-${{ github.sha }}
           path: gawk-android/app/build/outputs/apk/debug/app-debug.apk
@@ -331,7 +342,8 @@ jobs:
     # The APK is the gradle job's (both ABIs): Gradle on the hosted image
     # couldn't resolve the Kotlin Compose plugin, which the gradle job's
     # container resolves, so this job builds only the Rust test binary.
-    needs: gradle
+    needs: [changes, gradle]
+    if: needs.changes.outputs.release_pr != 'true'
     runs-on: ${{ vars.ANDROID_EMULATOR_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     defaults:

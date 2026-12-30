@@ -307,6 +307,10 @@ jobs:
   # a Linux host build of the workspace now needs the GStreamer and PipeWire
   # headers (see "THE LINUX CONTAINER" above).
   lint:
+    # Not on the release PR (nor is any other job with this `if`): main's push
+    # already ran them on the same code, and release-gate.yml holds the
+    # release until main is green.
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     defaults:
       run:
@@ -348,6 +352,7 @@ jobs:
   # 8:18 for `linux` + `linux-deb`). The cost is one more pool slot and one
   # more container start.
   lint-host:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     # THE DESKTOP POOL — see "THE LINUX CONTAINER" above.
     runs-on: ${{ vars.RUNNER_LABEL_DESKTOP || vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
@@ -393,6 +398,7 @@ jobs:
   # (docs/58 D12). Until R95 this job also ran the shared crates' real-relay
   # integration tiers; rust-core.yml's `test` runs them now.
   test:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     # THE DESKTOP POOL — see "THE LINUX CONTAINER" above.
     runs-on: ${{ vars.RUNNER_LABEL_DESKTOP || vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
@@ -503,6 +509,7 @@ jobs:
   # The stock image, always in a container: the desktop pool's pods ARE
   # Ubuntu 24.04. linux-container-setup installs everything (61-110 s).
   test-ubuntu-26:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container: ubuntu:26.04
     timeout-minutes: 45
@@ -550,6 +557,7 @@ jobs:
         run: '"$RUSTC_WRAPPER" --show-stats'
 
   build:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     # Resolved rather than echoed back: `attach_to` may be a tag or a branch,
     # and the gate compares commit SHAs. This is also the single fact that ties
@@ -704,6 +712,7 @@ jobs:
   # platforms. attach-release attaches the macOS bundle only when this passed
   # too, which is what the single job used to guarantee by construction.
   macos-check:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: macos-latest
     defaults:
       run:
@@ -744,6 +753,7 @@ jobs:
       # since R95 (docs/99 D4).
 
   macos:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: macos-latest
     defaults:
       run:
@@ -945,6 +955,7 @@ jobs:
   # R14's artifact-as-verification pattern: the tarball a tester runs on real
   # hardware (LX7) is this job's upload, available before merge.
   linux:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     # THE DESKTOP POOL — see "THE LINUX CONTAINER" above.
     runs-on: ${{ vars.RUNNER_LABEL_DESKTOP || vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:

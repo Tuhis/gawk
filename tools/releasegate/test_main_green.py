@@ -1,0 +1,183 @@
+"""Tests for main_green.py: python3 -m unittest discover -s tools/releasegate"""
+
+import unittest
+import urllib.error
+
+import main_green as mg
+
+REL = "chore: release main (#1)"
+
+
+def job(name, conclusion="success"):
+    return {"name": name, "conclusion": conclusion, "html_url": f"job/{name}"}
+
+
+class Repo:
+    """A fake API: commits newest first, and runs per workflow."""
+
+    def __init__(self, *commits):
+        self.commits = [{"sha": s, "commit": {"message": m}} for s, m in commits]
+        self.runs = {wf: [] for wf in mg.WORKFLOWS}
+        self.jobs = {}
+        self.calls = []
+
+    def run(self, wf, sha, jobs=(), status="completed", conclusion="success"):
+        rid = len(self.jobs) + 1
+        self.jobs[rid] = list(jobs)
+        self.runs[wf].append({
+            "id": rid, "run_attempt": 1, "name": wf, "head_sha": sha, "status": status,
+            "conclusion": conclusion if status == "completed" else None, "html_url": f"run/{rid}",
+        })
+        return self
+
+    def get(self, path):
+        self.calls.append(path)
+        if path.startswith("commits?"):
+            return self.commits
+        if path.startswith("actions/workflows/"):
+            return {"workflow_runs": self.runs[path.split("/")[2]]}
+        rid = int(path.split("/")[2])
+        page = int(path.rsplit("page=", 1)[1])
+        jobs = self.jobs[rid]
+        return {"total_count": len(jobs), "jobs": jobs[(page - 1) * 100 : page * 100]}
+
+    def state(self):
+        return mg.Main(self.get).state()
+
+
+class State(unittest.TestCase):
+    def assertGreen(self, repo):
+        self.assertEqual(repo.state()[1:], ([], []))
+
+    def assertFailed(self, repo, text):
+        _, waiting, failed = repo.state()
+        self.assertEqual(waiting, [])
+        self.assertEqual(len(failed), 1, failed)
+        self.assertIn(text, failed[0])
+
+    def test_green(self):
+        self.assertGreen(Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "b", [job("server")]))
+
+    def test_a_failure_hidden_by_a_later_skip_still_counts(self):
+        r = Repo(("c", "docs: x"), ("b", "fix: x"), ("a", REL))
+        r.run("ci.yml", "c", [job("changes"), job("server", "skipped")])
+        r.run("ci.yml", "b", [job("changes"), job("server", "failure")], conclusion="failure")
+        self.assertFailed(r, "server: failure")
+
+    def test_a_later_success_clears_a_failure(self):
+        r = Repo(("c", "fix: y"), ("b", "fix: x"), ("a", REL))
+        r.run("ci.yml", "c", [job("server")])
+        r.run("ci.yml", "b", [job("server", "failure")], conclusion="failure")
+        self.assertGreen(r)
+
+    def test_order_is_the_commits_not_the_apis(self):
+        r = Repo(("c", "fix: y"), ("b", "fix: x"), ("a", REL))
+        r.run("ci.yml", "b", [job("server")])
+        r.run("ci.yml", "c", [job("server", "failure")], conclusion="failure")
+        self.assertFailed(r, "server: failure")
+
+    def test_the_last_releases_own_push_counts_and_nothing_older(self):
+        r = Repo(("b", "docs: x"), ("a", REL), ("z", "fix: old"))
+        r.run("ci.yml", "b", [job("changes")])
+        r.run("ios.yml", "z", [job("xcode", "failure")], conclusion="failure")
+        self.assertGreen(r)
+        r.run("ios.yml", "a", [job("rust", "failure")], conclusion="failure")
+        self.assertFailed(r, "rust: failure")
+
+    def test_an_unfinished_run_waits_even_over_an_older_failure(self):
+        r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "b", [job("changes")])
+        r.run("ios.yml", "b", status="queued")
+        r.run("ios.yml", "a", [job("xcode", "failure")], conclusion="failure")
+        _, waiting, failed = r.state()
+        self.assertEqual((len(waiting), failed), (1, []))
+
+    def test_ci_not_started_on_the_tip_waits(self):
+        r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "a", [job("changes")])
+        self.assertIn("not started", r.state()[1][0])
+
+    def test_a_superseded_pending_run_is_answered_by_the_newer_one(self):
+        r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "b", [job("changes")])
+        r.run("ios.yml", "b", [job("xcode")])
+        r.run("ios.yml", "a", [], conclusion="cancelled")
+        self.assertGreen(r)
+
+    def test_a_cancelled_run_with_nothing_newer_is_not_green(self):
+        r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "b", [job("changes")])
+        r.run("ios.yml", "a", [], conclusion="cancelled")
+        self.assertFailed(r, "without running a job")
+
+    def test_a_workflow_that_did_not_load_is_not_green(self):
+        r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "b", [job("changes")])
+        r.run("broadcast-desktop.yml", "b", [], conclusion="failure")
+        self.assertFailed(r, "without running a job")
+
+    def test_a_job_cancelled_midway_is_not_green(self):
+        r = Repo(("a", REL)).run("ci.yml", "a", [job("server", "cancelled")], conclusion="cancelled")
+        self.assertFailed(r, "server: cancelled")
+
+    def test_a_cancelled_badge_publish_is_not_a_verdict(self):
+        r = Repo(("a", REL))
+        r.run("ci.yml", "a", [job("server"), job("coverage-badges", "cancelled")], conclusion="cancelled")
+        self.assertGreen(r)
+
+    def test_an_unexpanded_cancelled_matrix_is_answered_by_newer_legs(self):
+        r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "b", [job("changes")])
+        r.run("broadcast-desktop.yml", "b", [job("linux-deb (a)"), job("linux-deb (b)")])
+        r.run("broadcast-desktop.yml", "a", [job("linux-deb", "cancelled")], conclusion="cancelled")
+        self.assertGreen(r)
+
+    def test_matrix_legs_are_judged_one_by_one(self):
+        r = Repo(("b", "fix: x"), ("a", REL))
+        r.run("ci.yml", "b", [job("docker (app)")])
+        r.run("ci.yml", "a", [job("docker (relay)", "failure")], conclusion="failure")
+        self.assertFailed(r, "docker (relay)")
+
+    def test_every_page_of_jobs_is_read(self):
+        jobs = [job(f"j{i}") for i in range(100)] + [job("last", "failure")]
+        self.assertFailed(Repo(("a", REL)).run("ci.yml", "a", jobs, conclusion="failure"), "last")
+
+
+class Wait(unittest.TestCase):
+    def wait(self, states, **kw):
+        clock = [0.0]
+        lines = []
+
+        class Fake:
+            def state(self):
+                s = states.pop(0) if len(states) > 1 else states[0]
+                if isinstance(s, Exception):
+                    raise s
+                return s
+
+        def sleep(s):
+            clock[0] += s
+
+        kw = {"timeout": 1000, "interval": 100, "settle": 10, **kw}
+        rc = mg.wait_for_green(Fake(), sleep=sleep, now=lambda: clock[0], out=lines.append, **kw)
+        return rc, clock[0], lines
+
+    def test_green_is_seen_twice(self):
+        self.assertEqual(self.wait([("a", [], [])])[:2], (0, 10))
+
+    def test_a_run_appearing_after_the_first_look_is_waited_for(self):
+        rc, _, lines = self.wait([("a", [], []), ("a", ["ios"], []), ("a", [], ["ios / xcode"])])
+        self.assertEqual(rc, 1)
+        self.assertIn("  ios / xcode", lines)
+
+    def test_a_new_tip_starts_over(self):
+        self.assertEqual(self.wait([("a", [], []), ("b", [], []), ("b", [], [])])[:2], (0, 20))
+
+    def test_gives_up(self):
+        self.assertEqual(self.wait([("a", ["ios"], [])])[:2], (1, 1000))
+
+    def test_a_failure_also_names_what_was_not_judged(self):
+        rc, _, lines = self.wait([("a", ["ios in_progress"], ["CI / server"])])
+        self.assertEqual(rc, 1)
+        self.assertIn("  (unfinished, so not judged) ios in_progress", lines)
+
+    def test_an_api_error_is_retried(self):
+        self.assertEqual(self.wait([urllib.error.URLError("x"), ("a", [], [])])[0], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
