@@ -49,7 +49,8 @@
 //                             snapshot. Last, Leave must take the stream
 //                             out of the room (the relay keeps attachments
 //                             across a session end) with the broadcast still
-//                             live.
+//                             live. Then "Start streaming here" as a guest in
+//                             the same room: a wrong secret starts nothing.
 //   node run.mjs --screening-notice
 //                             R40 CF7 (docs/71 D13) — the relay runs with
 //                             -screening-notice, the server picker's probe
@@ -1417,7 +1418,7 @@ function assertBroadcastFlow(d1, d2) {
 // Z5's front half: a browser on the production broadcaster surface, LIVE with
 // a minted ID. Shared with the gated-rooms pass, which then keeps driving the
 // same page — so this returns it rather than closing over it.
-async function startBrowserBroadcast({ relayUrl, certHash, attempt, delivery = null }) {
+async function startBrowserBroadcast({ relayUrl, certHash, attempt, delivery = null, beforeLoad = null }) {
   const browser = await launchBrowser([
     `--auto-select-tab-capture-source-by-title=${ANIM_TITLE}`,
   ]);
@@ -1436,6 +1437,7 @@ async function startBrowserBroadcast({ relayUrl, certHash, attempt, delivery = n
 
     const page = await context.newPage();
     wirePageLogs(page, `console-broadcaster-${attempt}`);
+    await beforeLoad?.(page);
     await page.goto(`${APP_URL}/#/broadcast`);
     // The broadcast on its own, without the room a stream opens by default.
     await page.getByRole('button', { name: 'Don’t create the room' }).click();
@@ -2231,6 +2233,32 @@ async function roomsPass({ relayUrl, certHash, opsUrl }) {
   }
 }
 
+// A button in the room's footer, pressed by keyboard. The footer fades, and
+// stops taking clicks, while the pointer is still: on a slow machine that
+// happens between the pointer move that brings it back and the click.
+async function pressFooter(page, name) {
+  await page.getByRole('button', { name, exact: true }).press('Enter');
+}
+
+// Counts the page's room sessions: a secret given inside the room must not
+// cost a second one. The peek before a join (/room/<code>/peek) is not one.
+async function countRoomDials(page) {
+  await page.addInitScript(() => {
+    window.__roomDials = 0;
+    const Real = window.WebTransport;
+    window.WebTransport = new Proxy(Real, {
+      construct(target, args) {
+        if (/^\/room\/[^/]+$/.test(new URL(args[0]).pathname)) window.__roomDials++;
+        return new target(...args);
+      },
+    });
+  });
+}
+async function assertOneRoomDial(page, when) {
+  const n = await page.evaluate(() => window.__roomDials);
+  if (n !== 1) fail(`the page dialed the room ${n} times ${when}, want 1`);
+}
+
 // R42 D8 (docs/44 §11.1): the gated static room, against the real relay.
 //
 // This is the one room state no unit test can prove: it exists precisely
@@ -2239,9 +2267,14 @@ async function roomsPass({ relayUrl, certHash, opsUrl }) {
 // the snapshot proves the copy renders; only a real -rooms-file room proves
 // the flag arrives clear in the first place, that the participant is admitted
 // anyway (a watcher, not a refusal), and that the secret typed in the room
-// re-dials into a real attachment.
+// makes a real attachment in the session it is in.
 async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
-  const { browser, page, id } = await startBrowserBroadcast({ relayUrl, certHash, attempt: 'gated' });
+  const { browser, page, id } = await startBrowserBroadcast({
+    relayUrl,
+    certHash,
+    attempt: 'gated',
+    beforeLoad: countRoomDials,
+  });
   try {
     // Join the gated room by code with NO secret — the reported flow.
     await page.getByRole('button', { name: 'Settings' }).click();
@@ -2277,33 +2310,21 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
     // "Attach secret" field too, and it stays mounted behind the room view.
     const secretDialog = page.locator('[role="dialog"][aria-label="Attach secret for this room"]');
     const typeSecret = async (secret) => {
-      await page.getByRole('button', { name: 'Enter the secret' }).click();
-      await secretDialog.waitFor({ state: 'visible', timeout: 5_000 });
       await secretDialog.getByLabel('Attach secret').fill(secret);
       await secretDialog.getByRole('button', { name: 'Attach' }).click();
     };
 
-    // A WRONG secret is a different state, and the relay decides it: a gated
-    // room refuses the grant at join (403, docs/44 §11.1), so the re-dial
-    // fails outright rather than landing us back in the room ungranted.
+    // The relay judges the secret in the session there is (PresentSecret,
+    // docs/44 §4.8): a wrong one is said in the prompt, and neither the room
+    // nor the live broadcast is touched.
+    await page.getByRole('button', { name: 'Enter the secret' }).click();
+    await secretDialog.waitFor({ state: 'visible', timeout: 5_000 });
     await typeSecret('not-the-secret');
-    await page.getByText('That secret didn’t work').waitFor({ state: 'visible', timeout: 15_000 });
-    // Never a page reload here: this page is running a live broadcast.
-    if (await page.getByRole('button', { name: 'Retry' }).isVisible().catch(() => false)) {
-      fail('the refused-secret card offers Retry, which reloads and kills the live broadcast');
-    }
-    log('wrong secret ok: the relay refused the re-dial, and the card names the secret');
+    await secretDialog.getByText('That secret didn’t work').waitFor({ state: 'visible', timeout: 15_000 });
+    log('wrong secret ok: the relay refused it and the prompt says so');
     writeFileSync(join(OUT, 'rooms-gated-wrong-secret.png'), await page.screenshot());
 
-    // …and the way out keeps the broadcast alive: another secret, no reload.
-    // (The card's other action returns to the live page; "Retry" — which
-    // reloads and would kill the broadcast — is deliberately not offered
-    // here.) This is also the right secret's path, so the attach below is
-    // reached from the refused state, not from a fresh join.
-    await page.getByRole('button', { name: 'Try another secret' }).click();
-    await secretDialog.waitFor({ state: 'visible', timeout: 5_000 });
-    await secretDialog.getByLabel('Attach secret').fill(GATED_ROOM_SECRET);
-    await secretDialog.getByRole('button', { name: 'Attach' }).click();
+    await typeSecret(GATED_ROOM_SECRET);
     await pollFor(
       async () => {
         const r = await gatedRoom();
@@ -2317,7 +2338,8 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
     if (await page.getByText('Your stream isn’t in this room').isVisible().catch(() => false)) {
       fail('the gated copy is still on screen after the stream attached');
     }
-    log('secret ok: the re-dial attached the stream and the gated copy is gone');
+    await assertOneRoomDial(page, 'after the secret');
+    log('secret ok: the stream attached without joining again, and the gated copy is gone');
     writeFileSync(join(OUT, 'rooms-gated-attached.png'), await page.screenshot());
 
     // Leave takes the stream out of the room, and the broadcast keeps
@@ -2325,8 +2347,7 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
     // (a reload must not detach — docs/44 §4.4), so a leave that only closed
     // the control session left the stream playing to everyone in the room.
     // The footer fades after the idle period; a pointer move brings it back.
-    await page.mouse.move(400, 300);
-    await page.getByRole('button', { name: 'Leave', exact: true }).click();
+    await pressFooter(page, 'Leave');
     await pollFor(
       async () => {
         const { rooms } = await relayRooms(opsUrl);
@@ -2341,6 +2362,84 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
     await page.getByRole('button', { name: 'Stop streaming' }).waitFor({ state: 'visible', timeout: 10_000 });
     log('leave ok: the stream is out of the room, the broadcast is still live');
     writeFileSync(join(OUT, 'rooms-gated-left.png'), await page.screenshot());
+    // Ended here, not by the browser closing: a close the relay never hears
+    // leaves the broadcast up until the idle timeout, into the next pass.
+    await pressFooter(page, 'Stop streaming');
+    await pollFor(async () => (await relayRooms(opsUrl)).active.length === 0, 10_000, 200, 'Stop to end the broadcast');
+  } finally {
+    await browser.close();
+  }
+}
+
+// "Start streaming here" in the same gated room (docs/44 §4.8, revision
+// 2026-12-30): the start is over the room, and the relay judges the secret in
+// the session there is before anything is captured or published. The relay's own view is
+// the witness that a wrong secret starts no broadcast and never drops the
+// participant, and the page's own dials that the secret cost no second one.
+async function roomsGatedStartPass({ relayUrl, certHash, opsUrl }) {
+  const browser = await launchBrowser([`--auto-select-tab-capture-source-by-title=${ANIM_TITLE}`]);
+  try {
+    const context = await newAppContext(browser, { relayUrl, certHash });
+    const animPage = await context.newPage();
+    await animPage.setContent(ANIM_HTML);
+    const page = await context.newPage();
+    wirePageLogs(page, 'console-gated-start');
+    await countRoomDials(page);
+    await page.goto(`${APP_URL}/#/room/${GATED_ROOM_CODE}`);
+    await page.getByRole('button', { name: 'Join as a guest' }).click();
+    const gatedRoom = async () => (await relayRooms(opsUrl)).rooms.find((r) => r.participants >= 1) ?? null;
+    await pollFor(async () => (await gatedRoom()) != null, 20_000, 500, 'the relay to list the guest');
+
+    const startHere = page.getByRole('button', { name: 'Start streaming here' });
+    const secretDialog = page.locator('[role="dialog"][aria-label="This room needs a secret"]');
+    const typeSecret = async (secret) => {
+      await secretDialog.getByLabel('Room secret').fill(secret);
+      await secretDialog.getByRole('button', { name: 'Continue' }).click();
+    };
+    await page.getByText('Needs the room’s secret').waitFor({ state: 'visible', timeout: 5_000 });
+    writeFileSync(join(OUT, 'rooms-gated-start-hint.png'), await page.screenshot());
+    await startHere.click();
+    await secretDialog.waitFor({ state: 'visible', timeout: 5_000 });
+    writeFileSync(join(OUT, 'rooms-gated-start-secret.png'), await page.screenshot());
+    await secretDialog.getByRole('button', { name: 'Cancel' }).click();
+
+    await secretDialog.waitFor({ state: 'hidden', timeout: 5_000 });
+    await startHere.click();
+    await secretDialog.waitFor({ state: 'visible', timeout: 5_000 });
+    await typeSecret('not-the-secret');
+    await secretDialog.getByText('That secret didn’t work').waitFor({ state: 'visible', timeout: 15_000 });
+    writeFileSync(join(OUT, 'rooms-gated-start-wrong.png'), await page.screenshot());
+    if (!page.url().includes(`#/room/${GATED_ROOM_CODE}`)) fail(`a refused secret left the room for ${page.url()}`);
+    const after = await relayRooms(opsUrl);
+    if (after.active.length !== 0) fail(`a refused secret started a broadcast (active publishers=${after.active.length})`);
+    const still = await gatedRoom();
+    if (still?.participants !== 1) fail(`the check should leave exactly our participant (got ${still?.participants ?? 0})`);
+    log('start here, wrong secret ok: told why in the dialog, still in the room, no broadcast on the relay');
+
+    await typeSecret(GATED_ROOM_SECRET);
+    // Chromium's picker opens on the click that sent the secret.
+    // The room may carry the attachment only with the broadcast live.
+    await pollFor(async () => (await gatedRoom())?.attachments === 1, 30_000, 500, 'the stream in the room');
+    if (!page.url().includes(`#/room/${GATED_ROOM_CODE}`)) fail(`starting left the room for ${page.url()}`);
+    await pollFor(async () => (await readTiles(page)).length === 1, 15_000, 500, 'the own tile to appear on the stage');
+    await assertOneRoomDial(page, 'by the time the stream is live');
+    await page.mouse.move(400, 300);
+    writeFileSync(join(OUT, 'rooms-gated-start-live.png'), await page.screenshot());
+    await pressFooter(page, 'Settings');
+    await page.getByRole('dialog', { name: 'Settings' }).waitFor({ state: 'visible', timeout: 5_000 });
+    writeFileSync(join(OUT, 'rooms-gated-start-settings.png'), await page.screenshot());
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+    await pressFooter(page, 'Stop streaming');
+    await pollFor(
+      async () => {
+        const { rooms, active } = await relayRooms(opsUrl);
+        return active.length === 0 && rooms.some((r) => r.participants === 1 && r.attachments === 0);
+      },
+      15_000,
+      500,
+      'the broadcast to end with us still in the room',
+    );
+    log('start here ok: live in the room without leaving it, and Stop keeps us there');
   } finally {
     await browser.close();
   }
@@ -2496,6 +2595,7 @@ async function main() {
   // it needs the preview server too.
   if (ROOMS_GATED_CHECK) {
     await roomsGatedPass({ relayUrl, certHash, opsUrl });
+    await roomsGatedStartPass({ relayUrl, certHash, opsUrl });
     log('PASS');
     return;
   }

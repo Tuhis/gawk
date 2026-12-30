@@ -26,6 +26,8 @@ export function useRoomShareActions({
   guest,
   nickname,
   onStartStreaming,
+  startInRoom,
+  onWall,
   commandsRef,
   commands,
   capable,
@@ -51,6 +53,9 @@ export function useRoomShareActions({
   guest: boolean;
   nickname: string | null;
   onStartStreaming: (() => void) | undefined;
+  // The start as a dialog over the room (useStartStream).
+  startInRoom: () => void;
+  onWall: boolean;
   commandsRef: RefObject<RoomCommands | null>;
   commands: RoomCommands;
   capable: boolean;
@@ -72,6 +77,11 @@ export function useRoomShareActions({
   obsStop: () => void;
   showToast: (text: string, note?: string) => void;
 }) {
+  // "Start streaming here" stays in the room (docs/44 §4.8, revision
+  // 2026-12-30). Only the desktop app's ways and a party wall still hop to the broadcaster
+  // page: the app joins the room as its own participant there, and a room
+  // view left open beside it would play the app's own stream back.
+  //
   // The hop carries the nickname this participant already answered (a guest
   // stays a guest), so the broadcaster page never asks again.
   //
@@ -94,16 +104,13 @@ export function useRoomShareActions({
   const hopToBroadcaster = (handoff?: 'opening' | 'auto') => {
     if (code !== '') {
       const nick = guest ? null : nickname;
-      stashRoomReturn(
-        handoff === undefined
-          ? { code, nickname: nick, source: 'room' }
-          : { code, nickname: nick, source: 'room', handoff },
-      );
+      stashRoomReturn({ code, nickname: nick, source: 'room', ...(handoff ? { handoff } : {}) });
     }
     onStartStreaming?.();
   };
   const startStreaming = () => {
     if (
+      !capable &&
       handoffOffered &&
       code !== '' &&
       useTransportStore.getState().relayLinkNote === null &&
@@ -114,7 +121,13 @@ export function useRoomShareActions({
       hopToBroadcaster('auto');
       return;
     }
-    hopToBroadcaster();
+    // A party wall takes what is published on its relay, not an attach: the
+    // broadcaster page publishes there, with a remembered Hide.
+    if (onWall && !capable) {
+      hopToBroadcaster();
+      return;
+    }
+    startInRoom();
   };
   // The click launches through the hidden iframe rather than the anchor's own
   // navigation, because the page navigates to the broadcaster right after;
@@ -177,17 +190,14 @@ export function useRoomShareActions({
   // (docs/95 D1): its creator is whoever started it, often from this very
   // tab (#/call), and shares a screen from the call bar as anyone does.
   const canStartStreaming = onStartStreaming != null && !own && (!creator || capable);
-  // In a room with cameras, every "start streaming" shares from here
-  // instead of hopping to the broadcaster page, which would end the call.
-  // The automatic desktop handoff is not offered on this path.
-  const shareHere = capable && hostedOwn === null && onStartStreaming != null;
+  // Every "start streaming" shares from here: the room, its voice and its
+  // camera go on. In a call the automatic desktop handoff is not offered.
+  const shareHere = hostedOwn === null && onStartStreaming != null;
   const sharing = shareHere && share.phase !== 'idle';
-  const startHere = shareHere
-    ? () => {
-        if (obsArmedNow) takeObsOut();
-        share.start();
-      }
-    : startStreaming;
+  const startHere = () => {
+    if (obsArmedNow) takeObsOut();
+    startStreaming();
+  };
   // R99 (docs/102 §5): where Share from OBS is offered — a server that takes
   // OBS, a desktop, a view that could start a stream and isn't sharing one.
   const obsOffered = obs.offered && canStartStreaming && hostedOwn === null;

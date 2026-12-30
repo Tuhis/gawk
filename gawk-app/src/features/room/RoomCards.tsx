@@ -26,6 +26,7 @@ import {
   OWN_REMOVED_CARD,
   SHARE_LINK_LABEL,
   START_FROM_OBS_LABEL,
+  START_SECRET_HINT,
   callErrorCard,
   endedCard,
   errorCard,
@@ -139,6 +140,7 @@ export interface RoomCardsProps {
   othersOnStage: boolean;
   aloneInCall: boolean;
   canStartStreaming: boolean;
+  startNeedsSecret: boolean;
   obsArmedNow: boolean;
   startHere: () => void;
   desktopAction: { href: string; onClick: (e: MouseEvent) => void } | null;
@@ -186,6 +188,7 @@ export function RoomCards({
   othersOnStage,
   aloneInCall,
   canStartStreaming,
+  startNeedsSecret,
   obsArmedNow,
   startHere,
   desktopAction,
@@ -301,7 +304,14 @@ export function RoomCards({
           EMPTY_ROOM_CARD.body,
           canStartStreaming && !obsArmedNow ? (
             <>
-              <Button onClick={startHere}>Start streaming here</Button>
+              <Button onClick={startHere} aria-describedby={startNeedsSecret ? 'start-secret-hint' : undefined}>
+                Start streaming here
+              </Button>
+              {startNeedsSecret && (
+                <p id="start-secret-hint" className={styles.note}>
+                  {START_SECRET_HINT}
+                </p>
+              )}
               {desktopAction && (
                 <a href={desktopAction.href} className={styles.handoffLink} onClick={desktopAction.onClick}>
                   <ScreenIcon /> …or in the desktop app

@@ -381,7 +381,7 @@ export function BroadcasterScreen({
           auto={handoff.handoffAuto}
           appKnown={loadDesktopAppKnown()}
           onAutoChange={handoff.setAutoHandoff}
-          onClose={() => handoff.setHandoffModal(null)}
+          onClose={handoff.closeHandoffModal}
         />
       )}
 

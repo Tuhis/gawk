@@ -18,9 +18,36 @@ deb=$(realpath "${1:?package .deb}")
 APP_ID=fi.ioio.gawk.broadcast
 export DEBIAN_FRONTEND=noninteractive
 
+# In CI apt may download through a caching proxy (broadcast-desktop.yml's
+# linux-deb job writes this file). A bad cache can fail a download but not get
+# anything wrong installed: apt checks signatures and hashes itself. So that
+# it doesn't fail the test either, each download is first tried on its own:
+# through the cache, then with the cache told to fetch the files again, then
+# without the cache. Without the file this does nothing.
+#
+# timeout: if the cache's node dies mid-download, apt waits 15 s for each of
+# the hundreds of files left. The second attempt probes the cache again, so
+# then it already goes direct, and keeps what the first one finished.
+apt_cache=/etc/apt/apt.conf.d/98-gawk-apt-cache
+download() {
+  [ -e "$apt_cache" ] || return 0
+  local err # apt names every file that failed, hundreds of lines: show three
+  err=$(timeout 120 apt-get -qq -o Acquire::Retries=0 "$@" 2>&1 >/dev/null) && return 0
+  echo "::warning::apt could not download through the cache; asking it to fetch the files again"
+  head -3 <<<"$err"
+  err=$(timeout 120 apt-get -qq -o Acquire::Retries=0 -o Acquire::http::No-Cache=true "$@" 2>&1 >/dev/null) && return 0
+  echo "::warning::that failed too; using the archives directly from here on"
+  head -3 <<<"$err"
+  rm -f "$apt_cache"
+}
+
+# Error-Mode: otherwise update succeeds with indexes missing.
+download -o APT::Update::Error-Mode=any update
 apt-get update -qq
 # xdg-utils for G9's handler query (R66 docs/68 D11); not a dependency.
-apt-get install -y -qq --no-install-recommends lintian desktop-file-utils xdg-utils >/dev/null
+tools=(lintian desktop-file-utils xdg-utils)
+download install -y --no-install-recommends --download-only "${tools[@]}"
+apt-get install -y -qq --no-install-recommends "${tools[@]}" >/dev/null
 
 echo "=== lintian"
 # Errors fail; warnings and info are printed for review (no manual page, for
@@ -28,6 +55,7 @@ echo "=== lintian"
 lintian --fail-on error --no-tag-display-limit "$deb"
 
 echo "=== apt install"
+download install -y --no-install-recommends --download-only "$deb"
 apt-get install -y -qq --no-install-recommends "$deb"
 pkg=$(dpkg-deb -f "$deb" Package)
 dpkg -s "$pkg" | sed -n '/^Version/p;/^Depends/p'

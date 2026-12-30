@@ -56,6 +56,7 @@ import {
   ROOM_COMMAND_DETACH,
   ROOM_COMMAND_END_ROOM,
   ROOM_COMMAND_REPORT,
+  ROOM_COMMAND_PRESENT_SECRET,
   ROOM_COMMAND_RESYNC,
   ROOM_COMMAND_SET_NICKNAME,
   ROOM_COMMAND_VOICE_JOIN,
@@ -80,7 +81,12 @@ import {
   ROOM_EVENT_VOICE_PRIVACY,
   ROOM_EVENT_VOICE_ROSTER_UPDATED,
   ROOM_EVENT_VOICE_TICKET,
+  MAX_ROOM_SECRET_LEN,
   ROOM_PROTOCOL_VERSION,
+  ROOM_REJECT_BAD_PROOF,
+  ROOM_REJECT_FORBIDDEN,
+  ROOM_REJECT_UNAVAILABLE,
+  ROOM_STATE_FLAG_ATTACH_OK,
   RoomRecordReader,
   RoomUnknownKindError,
   TYPE_ROOM_EVENT,
@@ -283,6 +289,9 @@ export interface RoomSessionCallbacks {
   // R100 (docs/103 D4): the relay received the report sendReport() sent
   // with this ID. Out of sequence; never through onEvent.
   onReportAck?: (reportId: number) => void;
+  // The relay took a secret presentSecret() sent, perhaps after its caller
+  // stopped waiting: the grant of this session and its reconnects.
+  onSecretAccepted?: (secret: string) => void;
 }
 
 // Post-upgrade close codes the relay uses for join failures:
@@ -312,6 +321,17 @@ function failureForClose(code: number | null): RoomConnectError {
       return new RoomConnectError('refused', REFUSED_MESSAGE, code);
   }
 }
+
+// The relay's answer to a secret presented inside the room.
+// - 'ok': the grant is ours, in this session and its reconnects.
+// - 'wrong': it is not the room's.
+// - 'unavailable': no answer, or the relay could not check it.
+// - 'dial': this session can't be asked (an older relay, too many tries, a
+//   secret too long for the command); a join with it can.
+// - 'closed': no secret will do, the room is a party wall (docs/76 item 33).
+export type SecretAnswer = 'ok' | 'wrong' | 'unavailable' | 'dial' | 'closed';
+
+const SECRET_ANSWER_TIMEOUT_MS = 10_000;
 
 interface Attempt {
   wt: WebTransport;
@@ -343,6 +363,12 @@ export class RoomSession {
   private endingReason: number | null = null;
   private lastReason = '';
   private writeChain: Promise<void> = Promise.resolve();
+  // The secrets the relay has yet to answer, oldest first (presentSecret).
+  // Answers carry no ID and come in order, so one whose caller gave up stays
+  // until its own arrives.
+  private secretTries: { secret: string; answer: (answer: SecretAnswer) => void }[] = [];
+  // The last snapshot had ATTACH_OK.
+  private attachGranted = false;
   // Re-sent on every (re)connect after the hello: the relay only lets the
   // session that attached (in THIS connection) detach again.
   private autoAttach: { broadcastId: string; resumeTokenHex: string; label: string } | null = null;
@@ -393,6 +419,7 @@ export class RoomSession {
       this.timer = null;
     }
     this.dialAbort?.abort();
+    this.dropSecretTries();
     this.closeAttempt();
   }
 
@@ -507,6 +534,31 @@ export class RoomSession {
   // re-sent after a reconnect.
   sendReport(reportId: number, category: number, target: ReportTarget, note: string): boolean {
     return this.sendJoined({ kind: ROOM_COMMAND_REPORT, reportId, category, target, note });
+  }
+
+  // Presents a static room's attach secret without a rejoin (docs/44 §4.8).
+  // The wait ends after SECRET_ANSWER_TIMEOUT_MS, but a yes that comes later
+  // still counts (onSecretAccepted): the relay has given the grant.
+  presentSecret(secret: string): Promise<SecretAnswer> {
+    if (secret === '' || new TextEncoder().encode(secret).length > MAX_ROOM_SECRET_LEN) return Promise.resolve('dial');
+    return new Promise((resolve) => {
+      if (!this.sendJoined({ kind: ROOM_COMMAND_PRESENT_SECRET, secret })) {
+        resolve('unavailable');
+        return;
+      }
+      const timer = setTimeout(() => resolve('unavailable'), SECRET_ANSWER_TIMEOUT_MS);
+      this.secretTries.push({
+        secret,
+        answer: (answer) => {
+          clearTimeout(timer);
+          resolve(answer);
+        },
+      });
+    });
+  }
+
+  private dropSecretTries(): void {
+    for (const t of this.secretTries.splice(0)) t.answer('unavailable');
   }
 
   private sendJoined(cmd: RoomCommand): boolean {
@@ -733,6 +785,18 @@ export class RoomSession {
           this.grant = { kind: 'creator', tokenHex: bytesToHex(state.creatorToken) };
         }
         this.cb.onState(state);
+        const had = this.attachGranted;
+        this.attachGranted = (state.flags & ROOM_STATE_FLAG_ATTACH_OK) !== 0;
+        const accepted = this.attachGranted ? this.secretTries.shift() : undefined;
+        if (accepted) {
+          // What a reconnect joins with from now on. A session that had the
+          // grant keeps what gave it: this snapshot may be a resync's.
+          if (!had) {
+            if (this.grant?.kind !== 'creator') this.grant = { kind: 'attach', secret: accepted.secret };
+            this.cb.onSecretAccepted?.(accepted.secret);
+          }
+          accepted.answer('ok');
+        }
         return;
       }
       if (type !== TYPE_ROOM_EVENT) return; // unknown types are ignored, not fatal
@@ -751,6 +815,18 @@ export class RoomSession {
       if (ev.kind === ROOM_EVENT_COMMAND_REJECTED) {
         // Carries the CURRENT seq without advancing it.
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
+        if (ev.command === ROOM_COMMAND_PRESENT_SECRET) {
+          this.secretTries.shift()?.answer(
+            ev.reason === ROOM_REJECT_BAD_PROOF
+              ? 'wrong'
+              : ev.reason === ROOM_REJECT_UNAVAILABLE
+                ? 'unavailable'
+                : ev.reason === ROOM_REJECT_FORBIDDEN
+                  ? 'closed'
+                  : 'dial',
+          );
+          return;
+        }
         if (!this.resyncing) this.cb.onEvent(ev);
         return;
       }
@@ -883,6 +959,8 @@ export class RoomSession {
     if (attempt.settled) return;
     attempt.settled = true;
     if (this.attempt === attempt) this.attempt = null;
+    this.dropSecretTries();
+    this.attachGranted = false;
     try {
       attempt.writer.releaseLock();
     } catch {
