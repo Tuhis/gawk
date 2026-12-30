@@ -1255,11 +1255,22 @@ The marks set for an iPhone, in fullscreen: every stream shows and moves,
 | 2 | 29.9 | 13/14 ms | 23/25 ms | 0 | 60 ms | 569 ms |
 | 4 | 30.0 | 17/19 ms | 27/29 ms | 0 | 31 ms | 652 ms |
 
-**Why 30 fps and not 60**: 60 leaves 16.7 ms a frame, and drawing alone took 13
-to 17 ms, on the thread that also runs the page. Not measured yet: the probe
-offers 60 fps and 720p to decide it on an iPhone. The marks for 60: `mergedFps`
-and `presentedFps` at least 55, `skippedEncoderBusy` near 0, `mergeMsP95` under
-12 ms so the page keeps its share, and the same gap and delay as above.
+**1080p at 30 fps, not 60** (owner decision, 2026-12-30). Measured at 60 on the
+same iPhone, in fullscreen:
+
+| Streams, output | Merged fps | Draw p50/p95 | Encode p50/p95 | Skipped | Presented fps | By eye |
+|---|---|---|---|---|---|---|
+| 2, 1080p | 59.5 | 11/12 ms | 27/33 ms | 0 | 43.5 | not smooth |
+| 4, 1080p | 59.9 | 14/15 ms | 32/45 ms | 0 | 49.7 | not smooth |
+| 2, 720p | 60.0 | 9/10 ms | 16/26 ms | 0 | 49.6 | smooth |
+| 4, 720p | 60.0 | 11/12 ms | 19/28 ms | 0 | 54.5 | smooth |
+
+Merging and encoding keep up at 60; the player does not at 1080p. 720p would,
+but leaves each of 2 or 4 streams 640×360 instead of 960×540, so small text goes
+soft. If this is reopened: 900p is the untested size between, and the probe's
+`presentedFps` reads low, since it counts the page's frame callbacks (a busy page
+misses some) and takes in the player opening and closing. Use
+`requestVideoFrameCallback`'s `presentedFrames` between the first and last frame.
 
 How a room does it (`features/room/native/`):
 
