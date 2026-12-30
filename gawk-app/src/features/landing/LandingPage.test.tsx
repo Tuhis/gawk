@@ -125,7 +125,7 @@ describe('LandingPage for a first visit', () => {
   });
 
   // The server chip and the footer were two boxes pinned at fixed heights: a
-  // footer that wrapped (the operator's contact, on a phone) slid under it.
+  // footer that wrapped (on a phone) slid under it.
   it('lays the server chip and the footer out in one flow, so a wrapped footer moves it', () => {
     const css = readFileSync(resolve(__dirname, 'landing.module.css'), 'utf8');
     for (const cls of ['foot', 'chipRow']) {
@@ -272,8 +272,8 @@ describe('LandingPage after a Leave', () => {
   });
 });
 
-// R100 (docs/103 OD25, D22, §5.6): the deployment's contact in the footer,
-// nowhere when unset, and the Blocked page once something is blocked.
+// R100 (docs/103 OD25, §5.6): the Blocked page is linked once something is
+// blocked. The deployment's contact stays off the front page.
 describe('LandingPage footer (R100)', () => {
   afterEach(() => {
     delete window.__GAWK_CONFIG__;
@@ -281,16 +281,10 @@ describe('LandingPage footer (R100)', () => {
     useBlockStore.getState().reload();
   });
 
-  it('shows no contact when operatorContact is unset', () => {
-    render(<LandingPage />);
-    expect(screen.queryByTestId('landing-contact')).toBeNull();
-  });
-
-  it('shows the operator contact as a mailto link', () => {
+  it('does not show the operator contact, even when it is set', () => {
     window.__GAWK_CONFIG__ = { operatorContact: 'info@tuhismedia.fi' };
     render(<LandingPage />);
-    expect(screen.getByTestId('landing-contact').textContent).toBe('Contact: info@tuhismedia.fi');
-    expect(screen.getByRole('link', { name: 'info@tuhismedia.fi' }).getAttribute('href')).toBe('mailto:info@tuhismedia.fi');
+    expect(screen.queryByText(/info@tuhismedia\.fi/)).toBeNull();
   });
 
   it('links #/blocked only once something is blocked', () => {
