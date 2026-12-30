@@ -190,6 +190,20 @@ describe('the new badge (D8)', () => {
     expect(within(fresh).getByText('new')).toBeTruthy();
     expect(screen.getAllByText('new')).toHaveLength(1);
   });
+
+  it('marks nothing when only an edge pod answered: its age is the edge’s own', async () => {
+    const startedAt = new Date().toISOString();
+    const pod = { pod: 'relay-1', viewersLocal: 0 };
+    mount({
+      broadcasts: [
+        broadcast('AAA111', { startedAt, pods: [{ ...pod, role: 'edge' }] }),
+        broadcast('BBB222', { startedAt, pods: [{ ...pod, role: 'edge' }, { ...pod, role: 'origin' }] }),
+      ],
+    });
+    const edgeOnly = (await screen.findByText('AAA111')).closest('tr') as HTMLElement;
+    expect(within(edgeOnly).queryByText('new')).toBeNull();
+    expect(screen.getAllByText('new')).toHaveLength(1);
+  });
 });
 
 describe('Just now (D5)', () => {

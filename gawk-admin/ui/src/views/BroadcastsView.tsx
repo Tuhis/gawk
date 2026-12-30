@@ -34,6 +34,12 @@ const REFRESH_MS = 5_000;
 /** How long after its start a broadcast is marked new (docs/106 D8). */
 const NEW_MS = 10 * 60_000;
 
+/** Only the origin pod knows a stream's age: an edge gives its own copy's. */
+function isNew(b: Broadcast, now: number): boolean {
+  const edgeOnly = b.pods.length > 0 && !b.pods.some((p) => p.role === 'origin');
+  return !edgeOnly && now - Date.parse(b.startedAt) < NEW_MS;
+}
+
 /**
  * The fleet view, and the portal's landing page — `#/broadcasts` is also the
  * route every webhook payload's `portalUrl` points at (docs/42 §4.10), so it
@@ -313,7 +319,7 @@ export function BroadcastsView({
               <KindBadge kind={b.kind} />
               <code className={ui.mono}>{b.id}</code>
               <CopyButton value={b.id} />
-              {now - Date.parse(b.startedAt) < NEW_MS ? (
+              {isNew(b, now) ? (
                 <span className={ui.badge} title="Started in the last 10 minutes">
                   new
                 </span>
