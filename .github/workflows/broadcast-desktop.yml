@@ -414,6 +414,12 @@ jobs:
       GAWK_REQUIRE_GST: "1"
       # And the single-instance tests' private dbus-daemon (R66, docs/68 D8).
       GAWK_REQUIRE_DBUS: "1"
+      # The sound daemons' and GStreamer's logs, as in `test-ubuntu-26`: a
+      # stream that never starts is only explained by them.
+      GAWK_PWTEST_LOG_DIR: /tmp/pwtest-logs
+      GST_DEBUG: "pipewire*:6"
+      GST_DEBUG_NO_COLOR: "1"
+      GST_DEBUG_FILE: /tmp/pwtest-logs/gstreamer-%p.log
     steps:
       # `inputs.attach_to` is empty on push and pull_request, so this is the
       # ordinary checkout in every case but a backfill. A backfill lints, tests
@@ -452,7 +458,17 @@ jobs:
       # included by path) and a private dbus-daemon. The shared crates' suite
       # and the real-relay tiers are rust-core.yml's since R95 (docs/99 D4).
       - name: Test
-        run: cargo llvm-cov --workspace --no-report
+        run: |
+          mkdir -p "$GAWK_PWTEST_LOG_DIR"
+          cargo llvm-cov --workspace --no-report
+      - name: Keep the PipeWire logs of a failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pipewire-logs-ubuntu-24-${{ github.run_attempt }}
+          path: /tmp/pwtest-logs
+          if-no-files-found: ignore
+          retention-days: 14
 
       # --summary-only drops the per-file arrays: the badge needs the totals.
       - name: Coverage report
