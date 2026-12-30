@@ -203,10 +203,13 @@ func TestOverlappingEndsKeepTheFenceOnTheRecreatedCR(t *testing.T) {
 }
 
 // An adoption can claim the recreated CR while the first CR's room is still
-// being ended here. The end's RoomEnded is about the first CR: it must
-// neither delete the new one nor stop the renewal of its lease (review of
-// #1192, round 1).
-func TestARoomEndDuringAnAdoptionOfTheNewCRLeavesItsLease(t *testing.T) {
+// being ended here. The end's RoomEnded is about the first CR: it must not
+// delete the new one (review of #1192, round 1). It still stops the lease
+// this pod holds: EndRoom works by code, so the room it ended may be the
+// new CR's, and a lease renewing with no room behind it answers every join
+// with 404 until it is taken (round 2). Stopped, the lease goes stale and
+// the next join adopts the room again.
+func TestARoomEndDuringAnAdoptionOfTheNewCRKeepsTheCR(t *testing.T) {
 	client := newFakeDynamic(t, roomObject(t, withUID(dynamicCR("k7xq2m", nil, nil), "uid-second")))
 	a := newTestStore(t, client, "pod-a", newFakeClock(), func(o *Options) { o.RenewInterval = time.Hour })
 	if err := a.Adopt(context.Background(), "k7xq2m"); err != nil {
@@ -222,7 +225,29 @@ func TestARoomEndDuringAnAdoptionOfTheNewCRLeavesItsLease(t *testing.T) {
 	if got := getRoom(t, client, "k7xq2m"); got.UID != "uid-second" {
 		t.Fatalf("the CR now is %q", got.UID)
 	}
-	if _, held := a.Holding("k7xq2m"); !held {
-		t.Fatal("the new CR's lease stopped renewing")
+	if _, held := a.Holding("k7xq2m"); held {
+		t.Fatal("the lease is still renewing for a room EndRoom may have ended")
+	}
+}
+
+// Unreserve gives back the CR Reserve just created: its own held lease's,
+// whatever room of that code is departing meanwhile (review of #1192,
+// round 2). Fenced on a departing UID instead, the reservation was neither
+// deleted nor released and counted against -max-rooms.
+func TestUnreserveGivesBackItsOwnCRDuringADeparture(t *testing.T) {
+	client := newFakeDynamic(t, roomObject(t, withUID(dynamicCR("k7xq2m", nil, nil), "uid-second")))
+	a := newTestStore(t, client, "pod-a", newFakeClock(), func(o *Options) { o.RenewInterval = time.Hour })
+	ctx := context.Background()
+	if err := a.Adopt(ctx, "k7xq2m"); err != nil {
+		t.Fatalf("Adopt: %v", err)
+	}
+	a.mu.Lock()
+	departed := a.departLocked("k7xq2m", "uid-first")
+	a.mu.Unlock()
+	a.Unreserve(ctx, "k7xq2m")
+	departed()
+
+	if _, err := a.rooms().Get(ctx, "k7xq2m", metav1.GetOptions{}); err == nil {
+		t.Fatal("the reservation's CR is still there")
 	}
 }

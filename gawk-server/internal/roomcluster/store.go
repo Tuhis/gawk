@@ -619,7 +619,7 @@ func (s *Store) Reserve(ctx context.Context, room *rooms.Room) error {
 func (s *Store) RoomEnded(code string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	s.giveBack(ctx, code, "room end", func(r *rooms.Room) bool {
+	s.giveBack(ctx, code, "room end", true, func(r *rooms.Room) bool {
 		l := r.Status.Lease
 		return r.Spec.Kind == rooms.KindDynamic && (l == nil || l.Holder == "" || l.Holder == s.opts.PodName)
 	})
@@ -630,37 +630,37 @@ func (s *Store) RoomEnded(code string) {
 // Give both back — the CR would otherwise count against -max-rooms until the
 // janitor's long window.
 func (s *Store) Unreserve(ctx context.Context, code string) {
-	s.giveBack(ctx, code, "room unreserve", func(r *rooms.Room) bool {
+	s.giveBack(ctx, code, "room unreserve", false, func(r *rooms.Room) bool {
 		l := r.Status.Lease
 		return l != nil && l.Holder == s.opts.PodName
 	})
 }
 
 // giveBack stops renewing the room's lease and deletes its CR when ours says
-// it is this pod's to delete.
-func (s *Store) giveBack(ctx context.Context, code, what string, ours func(*rooms.Room) bool) {
+// it is this pod's to delete. ended says a room ended: its CR may be one
+// whose delete is departing; otherwise (Unreserve) it is the held lease's.
+func (s *Store) giveBack(ctx context.Context, code, what string, ended bool, ours func(*rooms.Room) bool) {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
 		return
 	}
-	// The CR this room is on: the departing one's when its delete or a
-	// renew's NotFound is what is ending it, else the held lease's. A CR
-	// the code names now under another UID is a recreated room, not this
-	// one, and so is a lease held on it: an adoption that claimed the new
-	// CR while the old room was being ended keeps renewing it.
+	// The CR this room is on: for a room that ended, the departing one's
+	// when its delete or a renew's NotFound is what is ending it, else the
+	// held lease's. A CR the code names now under another UID is a
+	// recreated room, not this one, and is not deleted. The lease is
+	// stopped whatever its UID: EndRoom works by code, so the room that
+	// ended may be one an adoption of the new CR had just inserted, and a
+	// lease renewing with no room behind it would answer every join with
+	// 404. Stopped, it goes stale and the next join adopts again.
 	s.mu.Lock()
 	var uid types.UID
-	h := s.held[norm]
-	if d := s.departing[norm]; d != nil && d.uid != "" {
+	if d := s.departing[norm]; ended && d != nil && d.uid != "" {
 		uid = d.uid
-	} else if h != nil {
+	} else if h := s.held[norm]; h != nil {
 		uid = h.uid
 	}
-	keepLease := h != nil && anotherUID(h.uid, uid)
 	s.mu.Unlock()
-	if !keepLease {
-		s.stopRenew(norm)
-	}
+	s.stopRenew(norm)
 	r, err := s.get(ctx, norm)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
