@@ -267,13 +267,16 @@ permissions:
 # they are finite pods — a queue of stale runs still delays real ones, and
 # this workflow now claims three slots per run rather than one.
 #
-# A release commit gets a group of its own. GitHub keeps one PENDING run per
-# group and cancels it when a newer one arrives, whatever cancel-in-progress
-# says. v2.26.1's run was cancelled that way by the next three merges, so the
-# release was published with nothing attached, and no later push can attach it
-# (attach-release-assets' gate; `attach_to` above is the backfill).
+# Every push to main gets a group of its own, as in ci.yml. GitHub keeps one
+# PENDING run per group and cancels it when a newer one arrives, whatever
+# cancel-in-progress says. v2.26.1's run was cancelled that way by the next
+# three merges, so the release was published with nothing attached, and no
+# later push can attach it (attach-release-assets' gate; `attach_to` above is
+# the backfill). In one shared group a run waiting for a macOS runner would
+# also hold back the next push's Linux and Windows jobs, which a release waits
+# for (tools/releasegate).
 concurrency:
-  group: "broadcast-desktop-${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release main') && github.run_id || github.ref }}"
+  group: broadcast-desktop-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -307,6 +310,10 @@ jobs:
   # a Linux host build of the workspace now needs the GStreamer and PipeWire
   # headers (see "THE LINUX CONTAINER" above).
   lint:
+    # Not on the release PR (nor is any other job with this `if`): main's push
+    # already ran them on the same code, and release-gate.yml holds the
+    # release until main is green.
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     defaults:
       run:
@@ -348,6 +355,7 @@ jobs:
   # 8:18 for `linux` + `linux-deb`). The cost is one more pool slot and one
   # more container start.
   lint-host:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     # THE DESKTOP POOL — see "THE LINUX CONTAINER" above.
     runs-on: ${{ vars.RUNNER_LABEL_DESKTOP || vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
@@ -393,6 +401,7 @@ jobs:
   # (docs/58 D12). Until R95 this job also ran the shared crates' real-relay
   # integration tiers; rust-core.yml's `test` runs them now.
   test:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     # THE DESKTOP POOL — see "THE LINUX CONTAINER" above.
     runs-on: ${{ vars.RUNNER_LABEL_DESKTOP || vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
@@ -512,6 +521,7 @@ jobs:
   # (2026-12-30). If the image or the cache breaks, DELETE THE VARIABLE: the
   # job goes back to that with no commit. Forks never have it set.
   test-ubuntu-26:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
       image: ${{ vars.DESKTOP_CI_IMAGE_26_04 || 'ubuntu:26.04' }}
@@ -571,6 +581,7 @@ jobs:
         run: '"$RUSTC_WRAPPER" --show-stats'
 
   build:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     # Resolved rather than echoed back: `attach_to` may be a tag or a branch,
     # and the gate compares commit SHAs. This is also the single fact that ties
@@ -725,6 +736,7 @@ jobs:
   # platforms. attach-release attaches the macOS bundle only when this passed
   # too, which is what the single job used to guarantee by construction.
   macos-check:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: macos-latest
     defaults:
       run:
@@ -765,6 +777,7 @@ jobs:
       # since R95 (docs/99 D4).
 
   macos:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: macos-latest
     defaults:
       run:
@@ -966,6 +979,7 @@ jobs:
   # R14's artifact-as-verification pattern: the tarball a tester runs on real
   # hardware (LX7) is this job's upload, available before merge.
   linux:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     # THE DESKTOP POOL — see "THE LINUX CONTAINER" above.
     runs-on: ${{ vars.RUNNER_LABEL_DESKTOP || vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
@@ -1263,6 +1277,42 @@ jobs:
           printf '%s\n' 'Acquire::ForceIPv4 "true";' 'Acquire::Retries "3";' \
             'Acquire::http::Timeout "15";' 'Acquire::https::Timeout "15";' \
             > /etc/apt/apt.conf.d/99-gawk-ci
+      # Most of what this job downloads is apt: 212-255 of its 257-303 MB
+      # (2026-12-30), the same files every time. On the self-hosted runners it
+      # comes through a caching proxy in the cluster (Tuhis/ioio,
+      # clusters/baremetal/actions-runners/apt-cache.yaml).
+      #
+      # The container stays the stock image with its stock sources: apt is only
+      # told to ask a proxy for these three hosts, and it still checks the
+      # archives' signatures and every package's hash itself.
+      #
+      # apt runs the script for each host when a command starts downloading.
+      # Anything but a healthy cache (another runner, a fork, the cache being
+      # down) prints DIRECT within 3 seconds. test-deb.sh handles a cache that
+      # breaks later. Inline rather than in a file, because attach_to checks
+      # out older commits. To stop using the cache, delete this step.
+      - name: Use the cluster's apt cache if there is one
+        run: |
+          cat > /usr/local/bin/gawk-apt-proxy <<'EOF'
+          #!/bin/bash
+          # Called by apt with a URL. Prints the proxy to use for it.
+          cache=apt-cache.actions-runners.svc.cluster.local
+          healthy() {
+            timeout 3 bash -c '
+              exec 3<>"/dev/tcp/$1/8080" &&
+              printf "GET /healthz/ HTTP/1.0\r\n\r\n" >&3 &&
+              read -r _ status _ <&3 && [ "$status" = 200 ]' _ "$cache" 2>/dev/null
+          }
+          case "$1" in
+            http://archive.ubuntu.com/*|http://security.ubuntu.com/*|http://deb.debian.org/*)
+              if healthy; then echo "http://$cache:8080"; exit; fi ;;
+          esac
+          echo DIRECT
+          EOF
+          chmod 755 /usr/local/bin/gawk-apt-proxy
+          echo 'Acquire::http::Proxy-Auto-Detect "/usr/local/bin/gawk-apt-proxy";' \
+            > /etc/apt/apt.conf.d/98-gawk-apt-cache
+          echo "apt will use: $(/usr/local/bin/gawk-apt-proxy http://deb.debian.org/)"
       - name: Install, check and purge the .deb
         shell: bash
         run: |

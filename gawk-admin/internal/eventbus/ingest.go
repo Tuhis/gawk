@@ -211,7 +211,8 @@ func roomClosedRow(ev Event) store.Event {
 	}
 }
 
-// payload is the row's jsonb: the whole CloudEvent verbatim plus the one human
+// payload is the row's jsonb: the whole CloudEvent verbatim, but for
+// NULs, which Postgres refuses (withoutNULs), plus the one human
 // sentence and, for a room event, the keys the portal renders rooms by.
 //
 // Verbatim because the row is the record of what arrived — raw identifiers

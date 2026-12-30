@@ -1216,6 +1216,10 @@
   line-height: 1.4;
 }
 
+.startHint {
+  text-align: center;
+}
+
 .panelFoot {
   margin-top: auto;
   padding-top: 0.75rem;
@@ -1354,6 +1358,12 @@
   text-align: center;
 }
 
+.modalError {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--danger);
+  line-height: 1.4;
+}
 .modalInput:focus {
   border-color: var(--accent);
   outline: none;

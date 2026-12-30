@@ -49,6 +49,7 @@ const base = (over: Partial<RoomCardsProps>): RoomCardsProps => ({
   othersOnStage: false,
   aloneInCall: false,
   canStartStreaming: false,
+  startNeedsSecret: false,
   obsArmedNow: false,
   startHere: noop,
   desktopAction: null,

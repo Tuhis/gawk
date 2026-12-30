@@ -16,9 +16,9 @@ import { useTelemetryCollector } from '../../lib/useTelemetry';
 import type { TelemetryHelloMessage } from '../../transport/wire';
 import type { LocalRelayEvent } from '../../transport/local-relay';
 import { useWakeLock } from '../../lib/useWakeLock';
-import { useFlash } from '../../lib/useFlash';
 import { useSlowConnectHint } from '../../lib/slowConnectHint';
 import { log } from '../../lib/logger';
+import { useBroadcastDiagnostics } from './useBroadcastDiagnostics';
 import { BACKGROUND_STOP_NOTE, BackgroundWatchdog } from './backgroundWatchdog';
 import { leaveUnreachableLocalRelay, noteLocalRelay, willFollowOffers } from '../pop/switch';
 import { usePopStore } from '../pop/popStore';
@@ -133,10 +133,7 @@ export function usePublishSession({
   const [resumeReady, setResumeReady] = useState(false);
   // Bumped on every publish auto-resume so the room view re-sends Attach.
   const [attachEpoch, setAttachEpoch] = useState(0);
-  const [statsCopied, flashStatsCopied] = useFlash(1800);
-
-  // Rolling stat samples backing "Copy diagnostics" + the sent bitrate.
-  const diagRef = useRef(new DiagnosticsBuffer<BroadcastStats>());
+  const { diagRef, statsCopied, copyDiagnostics, bitrateBps } = useBroadcastDiagnostics(broadcastId, encoderInfo);
 
   // The send-side telemetry collector samples the same objects the overlay
   // renders and the diagnostics buffer holds — a pipe, not a measurement.
@@ -418,7 +415,7 @@ export function usePublishSession({
       }
       await showStartFailure(e, grant, publishSecret !== '');
     }
-  }, [broadcastId, telemetry, leaveRoomWithBroadcast, mayReclaim, askForSecret]);
+  }, [broadcastId, telemetry, diagRef, leaveRoomWithBroadcast, mayReclaim, askForSecret]);
 
   const handleStop = useCallback(async () => {
     if (!pipelineRef.current) return;
@@ -447,27 +444,6 @@ export function usePublishSession({
   // just dimming one desk. Held through 'reconnecting': auto-resume keeps
   // capture and the encoder alive across it.
   useWakeLock(status === 'broadcasting' || status === 'reconnecting');
-
-  const copyDiagnostics = useCallback(() => {
-    const { resolutionSelection: res, framerateSelection, hwPreference, bitrateOverride, codecOverride } =
-      useBroadcastSettingsStore.getState();
-    const json = diagRef.current.build({
-      surface: 'broadcaster',
-      broadcastId,
-      encoder: encoderInfo,
-      resolutionSelection: res,
-      framerateSelection,
-      hwPreference,
-      bitrateOverride,
-      codecOverride,
-    });
-    void navigator.clipboard?.writeText(json).then(flashStatsCopied);
-  }, [broadcastId, encoderInfo, flashStatsCopied]);
-  // The sent bitrate, from the diagnostics window's byte counter.
-  const bitrateBps = () => {
-    const bytesRate = diagRef.current.rate((s) => s.bytesSent);
-    return bytesRate == null ? null : bytesRate * 8;
-  };
 
   return {
     pipelineRef,

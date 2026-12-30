@@ -87,6 +87,8 @@ import {
   ROOM_COMMAND_SET_NICKNAME,
   ROOM_COMMAND_END_ROOM,
   ROOM_COMMAND_RESYNC,
+  ROOM_COMMAND_PRESENT_SECRET,
+  MAX_ROOM_SECRET_LEN,
   ROOM_END_REASON_CREATOR,
   ROOM_DETACH_REASON_EXPIRED,
   ROOM_REJECT_LIMIT,
@@ -1335,6 +1337,8 @@ const GOLDEN_ROOM_COMMAND_NICK_HEX = '0116' + '03' + '057475686973';
 // RoomCommand EndRoom / Resync: no payload.
 const GOLDEN_ROOM_COMMAND_END_HEX = '011604';
 const GOLDEN_ROOM_COMMAND_RESYNC_HEX = '011605';
+// RoomCommand PresentSecret "s3cret".
+const GOLDEN_ROOM_COMMAND_SECRET_HEX = '0116' + '06' + '06733363726574';
 
 const goldenRoomHello: RoomHello = {
   protocol: 1,
@@ -1485,6 +1489,7 @@ describe('room control protocol (R42)', () => {
     ['nick', GOLDEN_ROOM_COMMAND_NICK_HEX, { kind: ROOM_COMMAND_SET_NICKNAME, nickname: 'tuhis' }],
     ['end', GOLDEN_ROOM_COMMAND_END_HEX, { kind: ROOM_COMMAND_END_ROOM }],
     ['resync', GOLDEN_ROOM_COMMAND_RESYNC_HEX, { kind: ROOM_COMMAND_RESYNC }],
+    ['secret', GOLDEN_ROOM_COMMAND_SECRET_HEX, { kind: ROOM_COMMAND_PRESENT_SECRET, secret: 's3cret' }],
   ] satisfies [string, string, RoomCommand][])('encodes and parses the golden %s RoomCommand', (_name, hex, want) => {
     expect(toHex(encodeRoomCommand(want))).toBe(hex);
     expect(parseRoomCommand(fromHex(hex))).toEqual(want);
@@ -3176,5 +3181,22 @@ describe('R97 ask to join wire', () => {
     const enc = encodeRoomEvent(ev);
     expect(enc.length).toBeLessThanOrEqual(2048);
     expect(parseRoomEvent(enc)).toEqual(ev);
+  });
+});
+
+describe('RoomCommand PresentSecret bounds', () => {
+  it.each([
+    ['empty', [1, 0x16, 6, 0]],
+    ['short', [1, 0x16, 6, 2, 0x61]],
+    ['trailing', [1, 0x16, 6, 1, 0x61, 0x62]],
+    ['not utf-8', [1, 0x16, 6, 1, 0xff]],
+  ])('refuses a malformed one (%s)', (_name, bytes) => {
+    expect(() => parseRoomCommand(new Uint8Array(bytes))).toThrow(WireError);
+  });
+  it('encodes 1 to 255 bytes only', () => {
+    const encode = (secret: string) => encodeRoomCommand({ kind: ROOM_COMMAND_PRESENT_SECRET, secret });
+    expect(() => encode('')).toThrow(WireError);
+    expect(() => encode('a'.repeat(MAX_ROOM_SECRET_LEN + 1))).toThrow(WireError);
+    expect(encode('a'.repeat(MAX_ROOM_SECRET_LEN))).toHaveLength(4 + MAX_ROOM_SECRET_LEN);
   });
 });

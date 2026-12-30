@@ -64,6 +64,38 @@ export function takeRoomReturn(): RoomReturn | null {
   }
 }
 
+// The way back from a desktop-app hop: "Continue in the browser" is the room
+// again, where a stream starts (docs/44 §4.8), with the name it had. Read by
+// the room page's mount, cleared once it is up.
+const REJOIN_KEY = 'gawk:room-rejoin';
+
+export function stashRoomRejoin(code: string, nickname: string | null): void {
+  try {
+    sessionStorage.setItem(REJOIN_KEY, JSON.stringify({ code, nickname }));
+  } catch {
+    // the room asks for the name again
+  }
+}
+
+// Undefined: nothing for this room. Null: a guest.
+export function readRoomRejoin(code: string): string | null | undefined {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(REJOIN_KEY) ?? 'null') as { code?: unknown; nickname?: unknown } | null;
+    if (typeof parsed?.code !== 'string' || parsed.code.toLowerCase() !== code.toLowerCase()) return undefined;
+    return typeof parsed.nickname === 'string' && parsed.nickname !== '' ? parsed.nickname : null;
+  } catch {
+    return undefined;
+  }
+}
+
+export function clearRoomRejoin(): void {
+  try {
+    sessionStorage.removeItem(REJOIN_KEY);
+  } catch {
+    // nothing was stored either
+  }
+}
+
 // Called synchronously from App.tsx's route resolution, before the screen
 // renders: a `?room=` on the broadcast route becomes a pending room, and the
 // parameter leaves the URL so a reload does not join again.

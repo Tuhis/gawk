@@ -37,7 +37,8 @@ export function SettingsSheet({
   guidance: CaptureGuidance['guidance'];
   resolvedServerUrl: string;
   running: boolean;
-  onChangeServer: () => void;
+  // Absent in a room: the room is on this server, so it can't change here.
+  onChangeServer?: () => void;
 }) {
   const [advancedOpen] = useState(() => {
     const s = useBroadcastSettingsStore.getState();
@@ -72,7 +73,7 @@ export function SettingsSheet({
           <p className={styles.settingsAudioNote}>{(touch ? AUDIO_SETTINGS_TOUCH : AUDIO_SETTINGS)[guidance]}</p>
         </section>
 
-        {allowCustomRelays() && (
+        {onChangeServer && allowCustomRelays() && (
           <section className={styles.group}>
             <h3 className={styles.groupTitle}>Server</h3>
             <p className={styles.settingsAudioNote}>
@@ -102,7 +103,10 @@ export function SettingsSheet({
         </details>
 
         <div className={styles.settingsFoot}>
-          <a href="#/terms">Terms of use</a>
+          {/* A new tab: leaving this page would end a live stream. */}
+          <a href="#/terms" target="_blank" rel="noopener noreferrer">
+            Terms of use
+          </a>
         </div>
       </GlassPanel>
     </>

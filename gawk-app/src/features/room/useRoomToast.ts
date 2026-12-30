@@ -18,6 +18,7 @@ export function useRoomToast() {
     if (toastTimer.current !== null) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   }, []);
+  const clearToast = useCallback(() => setToast(null), []);
   useEffect(() => () => {
     if (toastTimer.current !== null) clearTimeout(toastTimer.current);
   }, []);
@@ -27,5 +28,5 @@ export function useRoomToast() {
     linkCopiedTimer.current = setTimeout(() => setLinkCopied(false), 1800);
   }, []);
 
-  return { toast, showToast, linkCopied, flashLinkCopied };
+  return { toast, showToast, clearToast, linkCopied, flashLinkCopied };
 }

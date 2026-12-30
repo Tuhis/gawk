@@ -78,6 +78,10 @@ env:
 
 jobs:
   rust:
+    # Not on the release PR (nor is any other job with this `if`): main's push
+    # already runs them on the same code. release-gate.yml does not wait for
+    # macOS jobs, so look at main's run before an iOS release.
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: xcode-27
     defaults:
       run:
@@ -249,6 +253,7 @@ jobs:
   # fixture publishers to give up, and the iPad grid then found one tile of
   # five. On its own runner it boots on a quiet machine, and both run at once.
   xcode:
+    if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     name: xcode (${{ matrix.device }})
     runs-on: xcode-27
     strategy:
