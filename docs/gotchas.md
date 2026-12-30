@@ -793,6 +793,13 @@ Add to it when a new gotcha lands in `docs/`.
   just has no audio track (read in `MediaDevices.cpp` on WebKit's main branch,
   2026-12-29; not measured on a device). Nothing in the page can add it, so
   the copy says so. The iOS app captures sound.
+- **An iPhone's silent mode mutes Web Audio** unless the page asks for
+  `navigator.audioSession.type = 'playback'` (found on the owner's phone,
+  2026-12-30: every stats counter healthy, no sound). But `'playback'` ends a
+  live microphone track, by the Audio Session spec. Both live in
+  `gawk-app/src/lib/audioSession.ts`: anything that plays through a new
+  `AudioContext` takes `holdPlayback()`, and every microphone opens through
+  `openMicrophone()`, never `getUserMedia` directly.
 
 **Frontend UI**
 

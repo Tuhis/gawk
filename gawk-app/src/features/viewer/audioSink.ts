@@ -11,6 +11,7 @@
 // Blob keeps it in this module instead of adding a build entry that would
 // serve raw TypeScript the browser can't parse.
 
+import { holdPlayback } from '../../lib/audioSession';
 import { log } from '../../lib/logger';
 import { AudioJitterBuffer, type AudioBufferProfile, type AudioChunk } from '../../transport/audio-buffer';
 import { timeOriginMs } from '../../transport/time-sync';
@@ -241,6 +242,8 @@ const OUTPUT_TIMESTAMP_MAX_DELTA_S = 0.1;
 
 export class AudioSink {
   private ctx: AudioContext | null = null;
+  // Held with a context of the sink's own; a room's mixer holds for its tiles.
+  private releasePlayback: (() => void) | null = null;
   private node: AudioWorkletNode | null = null;
   private gain: GainNode | null = null;
   private buffer: AudioJitterBuffer;
@@ -439,6 +442,7 @@ export class AudioSink {
         const ctx = this.ctx;
         this.ctx = null;
         void ctx?.close().catch(() => {});
+        this.releasePlayback?.();
       }
       throw e;
     });
@@ -465,6 +469,7 @@ export class AudioSink {
     // when a browser hands back the device rate.
     const ctx = this.output ? this.output.context : this.openContext(sampleRate);
     this.ctx = ctx;
+    if (!this.output) this.releasePlayback = holdPlayback();
     this.contextSampleRate = ctx.sampleRate ?? null;
     if (this.contextSampleRate !== null && this.contextSampleRate !== sampleRate) {
       // Not an error: the worklet resamples. Logged because it is the one
@@ -684,6 +689,7 @@ export class AudioSink {
     // A shared context belongs to its owner (the room's mixer); closing it
     // here would silence every other tile.
     if (!this.output) void ctx?.close().catch(() => {});
+    this.releasePlayback?.();
   }
 }
 
