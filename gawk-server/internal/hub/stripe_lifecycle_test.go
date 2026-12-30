@@ -30,7 +30,7 @@ import (
 // orphaned legs) — the field signature, reproduced.
 func TestStripeLegsReapedWhenPrimaryEvicted(t *testing.T) {
 	r := NewRegistry(discardLog, Options{StripedDelivery: true})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestStripeLegReapScopedToOwner(t *testing.T) {
 	const ownerA = "aaaaaaaa11111111"
 	const ownerB = "bbbbbbbb22222222"
 	r := NewRegistry(discardLog, Options{StripedDelivery: true})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestStripeLegReapScopedToOwner(t *testing.T) {
 // be built, and the worst a tokenless client gets is duplicates.
 func TestUnownedPrimaryCannotStripe(t *testing.T) {
 	r := NewRegistry(discardLog, Options{StripedDelivery: true})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestUnownedPrimaryCannotStripe(t *testing.T) {
 // unreapable-orphan class.
 func TestUnownedLegRejectedAtHub(t *testing.T) {
 	r := NewRegistry(discardLog, Options{StripedDelivery: true})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -228,7 +228,7 @@ func TestUnownedLegRejectedAtHub(t *testing.T) {
 // invite a reconnect into a dead broadcast (docs/35 §14 Decision 2).
 func TestBroadcastExpiryClosesLegsTerminally(t *testing.T) {
 	r := NewRegistry(discardLog, Options{StripedDelivery: true, BroadcastGrace: time.Minute})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestBroadcastExpiryClosesLegsTerminally(t *testing.T) {
 // 1 Hz heartbeat, so silence from the first second is already the failure.
 func TestStripeLegLeaseReapsSilentLeg(t *testing.T) {
 	r := NewRegistry(discardLog, Options{StripedDelivery: true, StripeLegLease: 50 * time.Millisecond})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -287,7 +287,7 @@ func TestStripeLegLeaseReapsSilentLeg(t *testing.T) {
 // lives indefinitely — and dies one lease after the heartbeats stop.
 func TestStripeLegLeaseRenewedByInbound(t *testing.T) {
 	r := NewRegistry(discardLog, Options{StripedDelivery: true, StripeLegLease: 300 * time.Millisecond})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

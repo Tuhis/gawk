@@ -329,7 +329,7 @@ func TestMintOnlyPassesEveryPublishGate(t *testing.T) {
 			name: "at max-broadcasts", opts: hub.Options{MaxBroadcasts: 1},
 			target: "https://relay/publish?mint=1",
 			setup: func(t *testing.T, _ *Server, r *hub.Registry) {
-				_, pub, err := r.StartPublish("")
+				_, pub, err := r.StartPublish()
 				if err != nil {
 					t.Fatalf("StartPublish: %v", err)
 				}

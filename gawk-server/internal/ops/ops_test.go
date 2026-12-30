@@ -36,7 +36,7 @@ func testHandlerReady(t *testing.T, ready func() bool) (http.Handler, *hub.Regis
 
 func TestHandlerServesAllRoutes(t *testing.T) {
 	h, r := testHandler(t)
-	if _, _, err := r.StartPublish(""); err != nil {
+	if _, _, err := r.StartPublish(); err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
 
@@ -193,7 +193,7 @@ func TestCachedStatuszBuildsOneSnapshotPerWindow(t *testing.T) {
 	if n, _ := statuszBroadcasts(t, h); n != 0 {
 		t.Fatalf("first snapshot lists %d broadcasts, want 0", n)
 	}
-	if _, _, err := r.StartPublish(""); err != nil {
+	if _, _, err := r.StartPublish(); err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	for i := 0; i < 50; i++ {
@@ -242,7 +242,7 @@ func TestCachedStatuszConcurrentRequestsShareOneBuild(t *testing.T) {
 // The cached document is the uncached one, byte for byte.
 func TestCachedStatuszMatchesUncachedBytes(t *testing.T) {
 	r := hub.NewRegistry(discardLog, hub.Options{})
-	if _, _, err := r.StartPublish(""); err != nil {
+	if _, _, err := r.StartPublish(); err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	_, fresh := statuszBroadcasts(t, StatuszHandler(r, nil, discardLog))
@@ -259,7 +259,7 @@ func TestOpsListenerStatuszIsNotCached(t *testing.T) {
 	if n, _ := statuszBroadcasts(t, h); n != 0 {
 		t.Fatalf("first read lists %d broadcasts, want 0", n)
 	}
-	if _, _, err := r.StartPublish(""); err != nil {
+	if _, _, err := r.StartPublish(); err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	if n, _ := statuszBroadcasts(t, h); n != 1 {

@@ -121,7 +121,7 @@ func TestStripedDVRPartitionIsExactCover(t *testing.T) {
 		t.Run(fmt.Sprintf("N=%d", n), inBubble(func(t *testing.T) {
 			r := NewRegistry(discardLog, stripedDVROpts())
 			endAllAtCleanup(t, r)
-			id, p, err := r.StartPublish("")
+			id, p, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -207,7 +207,7 @@ func TestStripedDVRExpirySendsPrimaryBackToEveryGOP(t *testing.T) {
 func testStripedDVRExpirySendsPrimaryBackToEveryGOP(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -286,7 +286,7 @@ func testStripedDVRLegFallsBehindAlone(t *testing.T) {
 	const n, bufferMs = 3, MinDVRBufferMs
 	r := NewRegistry(discardLog, stripedDVROpts())
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -339,7 +339,7 @@ func testStripedDVRLegFallsBehindAlone(t *testing.T) {
 // unstriped viewer, but never below dvrStripeMinConnCatchup × live.
 func TestStripedDVRPacerShare(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -445,7 +445,7 @@ func TestApplyStripeStateOnDVRPrimary(t *testing.T) {
 			opts := stripedDVROpts()
 			opts.StripedDVR = tc.stripedDVR
 			r := NewRegistry(discardLog, opts)
-			id, _, err := r.StartPublish("")
+			id, _, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -483,7 +483,7 @@ func TestStripedDVRLegNeedsTheRelayFlag(t *testing.T) {
 			opts := stripedDVROpts()
 			opts.StripedDVR = tc.stripedDVR
 			r := NewRegistry(discardLog, opts)
-			id, _, err := r.StartPublish("")
+			id, _, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -504,7 +504,7 @@ func TestStripedDVRLegNeedsTheRelayFlag(t *testing.T) {
 // does datagram legs.
 func TestStripedDVRStatsAndReap(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -560,7 +560,7 @@ func TestStripedDVRPrimaryEngagingBehindServesItsBacklog(t *testing.T) {
 func testStripedDVRPrimaryEngagingBehindServesItsBacklog(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -640,7 +640,7 @@ func testStripedDVRSkippingIsNotStalling(t *testing.T) {
 	opts.DVRProgressTimeout = 300 * time.Millisecond
 	r := NewRegistry(discardLog, opts)
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -679,7 +679,7 @@ func testStripedDVRDeadLegIsStillEvicted(t *testing.T) {
 	opts.DVRProgressTimeout = 3 * time.Second
 	r := NewRegistry(discardLog, opts)
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -713,7 +713,7 @@ func TestStripedDVRWideningBehindLeavesNoHole(t *testing.T) {
 func testStripedDVRWideningBehindLeavesNoHole(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -790,7 +790,7 @@ func TestDVRStripeStateIsPublishedWhole(t *testing.T) {
 func testDVRStripeStateIsPublishedWhole(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
 	endAllAtCleanup(t, r)
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -850,7 +850,7 @@ func TestStripedDVROverlappingWidths(t *testing.T) { synctest.Test(t, testStripe
 func testStripedDVROverlappingWidths(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -949,7 +949,7 @@ func assertServedUpTo(t *testing.T, c *fakeSender, k int) map[uint32]bool {
 // the drain point, then ends the session.
 func TestStripedDVRLegDrain(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -993,7 +993,7 @@ func TestStripedDVRLegDrain(t *testing.T) {
 // sends a burst) never moves the point.
 func TestStripedDVRLegDrainIsIdempotent(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1026,7 +1026,7 @@ func TestStripedDVRDrainIgnoredElsewhere(t *testing.T) {
 func testStripedDVRDrainIgnoredElsewhere(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1072,7 +1072,7 @@ func TestStripedDVRLegDrainFallingBehind(t *testing.T) {
 func testStripedDVRLegDrainFallingBehind(t *testing.T) {
 	r := NewRegistry(discardLog, stripedDVROpts())
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1119,7 +1119,7 @@ func TestStripedDVRLegDrainOnEmptyRing(t *testing.T) {
 	opts := stripedDVROpts()
 	opts.StripeDrainLinger = 300 * time.Millisecond
 	r := NewRegistry(discardLog, opts)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1157,7 +1157,7 @@ func TestStripedDVRLegDrainLingers(t *testing.T) {
 	opts := stripedDVROpts()
 	opts.StripeDrainLinger = 400 * time.Millisecond
 	r := NewRegistry(discardLog, opts)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1233,7 +1233,7 @@ func testDVRResyncLogNamesTheSubscriber(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	r := NewRegistry(log, Options{DVR: DVROptions{Window: 30 * time.Second, MaxBytes: 512}})
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

@@ -105,7 +105,7 @@ func TestHubMintSkipsReservedIDs(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	r := hub.NewRegistry(log, hub.Options{})
 	r.Bind(hubHooks(hubPeers{pops: reserveAll{}}, log))
-	if id, _, err := r.StartPublish(""); err == nil {
+	if id, _, err := r.StartPublish(); err == nil {
 		t.Fatalf("minted %s with every ID reserved", id)
 	}
 }
@@ -123,7 +123,7 @@ func TestHubHooksReachTheRoomRegistry(t *testing.T) {
 	r := hub.NewRegistry(log, hub.Options{})
 	reg := roomsrv.NewRegistry(roomsrv.Options{Broadcasts: noBroadcasts{}, Obfuscate: r.ObfuscateID, Log: log})
 	r.Bind(hubHooks(hubPeers{rooms: reg}, log))
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}

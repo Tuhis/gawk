@@ -778,7 +778,7 @@ func TestRoomBroadcastsAnswersLocalHubThenOriginLease(t *testing.T) {
 	if st, known := src.BroadcastState("ZZZZZZ"); known || st.Live || st.Viewers != 0 {
 		t.Fatalf("unknown broadcast: %+v, known=%v", st, known)
 	}
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

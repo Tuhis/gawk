@@ -65,7 +65,7 @@ func TestBroadcastLifecycleOnTheBus(t *testing.T) {
 	rec := &busRecorder{}
 	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook}})
 
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestBroadcastLifecycleOnTheBus(t *testing.T) {
 func TestKillIsNotAGC(t *testing.T) {
 	rec := &busRecorder{}
 	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook}})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestEdgePublishesOnlyItsOwnViewers(t *testing.T) {
 func TestStallTransitionsReachTheBus(t *testing.T) {
 	rec := &busRecorder{}
 	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook}})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestStallTransitionsReachTheBus(t *testing.T) {
 func TestSilentPublisherEndsAsGCNotKilled(t *testing.T) {
 	rec := &busRecorder{}
 	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook}})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}

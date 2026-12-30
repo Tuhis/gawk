@@ -48,7 +48,7 @@ func TestReclaimRefusedAtTheCapKeepsTheEdgesViewers(t *testing.T) {
 	}
 
 	for podB.registry.CheckPublishNew() == nil {
-		if _, _, err := podB.registry.StartPublish(""); err != nil {
+		if _, _, err := podB.registry.StartPublish(); err != nil {
 			t.Fatalf("StartPublish on pod B: %v", err)
 		}
 	}

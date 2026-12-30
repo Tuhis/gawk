@@ -64,7 +64,7 @@ func (p *uplinkPoP) nextLeg(t *testing.T) *fakeLeg {
 // publish starts a live broadcast in the PoP's hub.
 func (p *uplinkPoP) publish(t *testing.T) (string, *hub.Publisher) {
 	t.Helper()
-	id, pub, err := p.r.StartPublish("")
+	id, pub, err := p.r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}

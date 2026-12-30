@@ -269,7 +269,7 @@ func TestDVRSubscriberLosesNothingAcrossAStall(t *testing.T) {
 	r := NewRegistry(discardLog, Options{
 		DVR: DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -343,7 +343,7 @@ func TestDVRSubscriberResyncsWhenItFallsOffTheTail(t *testing.T) {
 		// A ring far too small to hold what follows.
 		DVR: DVROptions{Window: 30 * time.Second, MaxBytes: 512},
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -423,7 +423,7 @@ func TestDVRLaggingButAdvancingSubscriberIsNotEvicted(t *testing.T) {
 	r := NewRegistry(discardLog, Options{
 		DVR: DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -457,7 +457,7 @@ func TestDVRStuckSubscriberIsEvicted(t *testing.T) {
 		// measured in tens of seconds.
 		DVRProgressTimeout: 300 * time.Millisecond,
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -492,7 +492,7 @@ func TestDVRStuckSubscriberIsEvicted(t *testing.T) {
 // the test pass at *any* value of it, which is precisely what it exists to stop.
 func TestDVRDefaultProgressTimeoutBracketsSixSeconds(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -540,7 +540,7 @@ func TestDVRSubscriberSurvivesAnAwayBroadcaster(t *testing.T) {
 		DVR:                DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 		DVRProgressTimeout: 300 * time.Millisecond,
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -582,7 +582,7 @@ func TestDVRKeyframeOpenFailuresEvict(t *testing.T) {
 		DVR:                DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 		DVRProgressTimeout: time.Minute,
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -612,7 +612,7 @@ func TestDVRDoesNotDisturbOtherModesEviction(t *testing.T) {
 		DVR:                DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 		DVRProgressTimeout: 300 * time.Millisecond,
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -663,7 +663,7 @@ func TestDVRSubscriberGetsKeyframesOnlyFromItsCursor(t *testing.T) {
 	r := NewRegistry(discardLog, Options{
 		DVR: DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -701,7 +701,7 @@ func TestDVRResyncsSurviveSubscriberAndBroadcastEnd(t *testing.T) {
 	r := NewRegistry(discardLog, Options{
 		DVR: DVROptions{Window: 30 * time.Second, MaxBytes: 512},
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

@@ -461,10 +461,10 @@ func TestPublishNeverMintsALiveRoomCode(t *testing.T) {
 	r := hub.NewRegistry(discardLog, hub.Options{Hooks: hub.Hooks{IDReserved: func(id string) bool { return reserved[id] }}})
 	// Reserve everything: minting must fail rather than hand out a taken ID.
 	all := hub.NewRegistry(discardLog, hub.Options{Hooks: hub.Hooks{IDReserved: func(string) bool { return true }}})
-	if _, _, err := all.StartPublish(""); err == nil {
+	if _, _, err := all.StartPublish(); err == nil {
 		t.Fatal("minted an ID every one of which names a room")
 	}
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}

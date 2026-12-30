@@ -20,7 +20,7 @@ func TestDVRRingIsFreedWithTheLastDVRSubscriber(t *testing.T) {
 		DVR:      DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 		DVRAudio: true,
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestDVRCloseWaitsForTheControlSideband(t *testing.T) {
 	r := NewRegistry(discardLog, Options{
 		DVR: DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestDVRCloseCancelsABlockedAudioWrite(t *testing.T) {
 		DVR:      DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 		DVRAudio: true,
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -210,7 +210,7 @@ func testDVRPacedKeyframeIsRetriedWithoutAnAppend(t *testing.T) {
 		DVRMaxCatchup: 1,
 	})
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestDVRJoinerAfterAReclaimGetsNoStaleKeyframe(t *testing.T) {
 				DVR: DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 			})
 			endAllAtCleanup(t, r)
-			id, p, err := r.StartPublish("")
+			id, p, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}

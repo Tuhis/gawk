@@ -66,7 +66,7 @@ func subscriberDetail(t *testing.T, r *Registry, internal bool) SubscriberStats 
 // newest keyframe the relay could not deliver.
 func TestUndeliverableNoticeWhileKeyframesMoveNoBytes(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UndeliverableAfter: undeliverableAfterForTest})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	defer p.Close()
 
 	wedged := &fakeSender{kfBlock: make(chan struct{})} // never released
@@ -116,7 +116,7 @@ func TestUndeliverableNoticeWhileKeyframesMoveNoBytes(t *testing.T) {
 // closes a session that WebKit may never report closed.
 func TestUndeliverableNoticeOnKeyframeOpenFailuresPrecedesEviction(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UndeliverableAfter: undeliverableAfterForTest})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	defer p.Close()
 
 	f := &fakeSender{kfOpenErr: errors.New("no stream credit")}
@@ -142,7 +142,7 @@ func TestUndeliverableNoticeOnKeyframeOpenFailuresPrecedesEviction(t *testing.T)
 // "has video it cannot deliver" is false when there is no video.
 func TestNoUndeliverableNoticeOnStaticScreen(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UndeliverableAfter: undeliverableAfterForTest})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	defer p.Close()
 
 	f := &fakeSender{kfWriteErr: errors.New("write deadline exceeded")}
@@ -170,7 +170,7 @@ func TestNoUndeliverableNoticeOnStaticScreen(t *testing.T) {
 // reconnect would not help it: no notice, however long it lasts.
 func TestNoUndeliverableNoticeWhileBytesStillMove(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UndeliverableAfter: undeliverableAfterForTest})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	defer p.Close()
 
 	f := &fakeSender{kfWriteErr: errors.New("write deadline exceeded"), kfWriteN: 3}
@@ -194,7 +194,7 @@ func TestNoUndeliverableNoticeWhileBytesStillMove(t *testing.T) {
 // time reset, so two failures straddling a success never add up to a notice.
 func TestUndeliverableStreakResetsOnDeliveredKeyframe(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UndeliverableAfter: undeliverableAfterForTest})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	defer p.Close()
 
 	f := &fakeSender{kfWriteErr: errors.New("stall")}
@@ -227,7 +227,7 @@ func TestUndeliverableStreakResetsOnDeliveredKeyframe(t *testing.T) {
 // written as a datagram, the path a stream wedge leaves open.
 func TestUndeliverableNoticeReachesReliableViewerOnDatagrams(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UndeliverableAfter: undeliverableAfterForTest})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	defer p.Close()
 
 	f := &fakeSender{kfBlock: make(chan struct{})} // every keyframe write parks
@@ -254,7 +254,7 @@ func TestUndeliverableNoticeReachesDVRViewer(t *testing.T) {
 		DVR:                DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 		DVRProgressTimeout: time.Minute,
 	})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	defer p.Close()
 
 	// A failing write, not a parked one: drainDVR writes keyframes inline,
@@ -273,7 +273,7 @@ func TestUndeliverableNoticeReachesDVRViewer(t *testing.T) {
 // its publisher. Never sent there.
 func TestNoUndeliverableNoticeToInternalSubscriber(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UndeliverableAfter: undeliverableAfterForTest})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	defer p.Close()
 
 	f := &fakeSender{kfBlock: make(chan struct{})} // parked, superseded: never evicted
@@ -299,7 +299,7 @@ func TestNoUndeliverableNoticeToInternalSubscriber(t *testing.T) {
 // the relay goes quiet until a hand-off moves a byte again.
 func TestUndeliverableNoticesStopAfterTheEpisodeCap(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UndeliverableAfter: undeliverableAfterForTest})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	defer p.Close()
 
 	f := &fakeSender{kfBlock: make(chan struct{})}
@@ -325,7 +325,7 @@ func TestUndeliverableNoticesStopAfterTheEpisodeCap(t *testing.T) {
 // send spacing, at least UndeliverableNoticeInterval).
 func TestUndeliverableEpisodeSurvivesABroadcasterRestart(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UndeliverableAfter: undeliverableAfterForTest})
-	id, old, _ := r.StartPublish("")
+	id, old, _ := r.StartPublish()
 	defer old.Close()
 
 	f := &fakeSender{kfBlock: make(chan struct{})}

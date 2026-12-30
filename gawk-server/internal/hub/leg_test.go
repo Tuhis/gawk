@@ -126,7 +126,7 @@ func (l *legSender) maxLiveCarriers() int {
 func newLegBroadcast(t *testing.T, opts Options) (*Registry, string, *Publisher) {
 	t.Helper()
 	r := NewRegistry(discardLog, opts)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

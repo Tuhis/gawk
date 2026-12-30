@@ -58,7 +58,7 @@ func newRoomOutcomeServer(t *testing.T, cfg config.Config, withRegistry bool, mu
 // hex resume token the mint route expects as proof.
 func liveBroadcast(t *testing.T, srv *Server, r *hub.Registry) (id, tokenHex string) {
 	t.Helper()
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

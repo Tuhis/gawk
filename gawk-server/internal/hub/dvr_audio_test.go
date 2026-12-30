@@ -98,7 +98,7 @@ func TestDVRAudioSurvivesAStall(t *testing.T) {
 		DVR:      DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 		DVRAudio: true,
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestDVRAudioIsNotHeldBackAtTheLiveEdge(t *testing.T) {
 				DVRAudio: true,
 			})
 			endAllAtCleanup(t, r)
-			id, p, err := r.StartPublish("")
+			id, p, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -192,7 +192,7 @@ func testDVRAudioWaitsForAStuckVideoCursor(t *testing.T) {
 		DVRAudio: true,
 	})
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

@@ -30,7 +30,7 @@ func testEvictionLog(t *testing.T, f *fakeSender, dvr bool, want ...string) {
 	var buf syncBuffer
 	r := NewRegistry(slog.New(slog.NewTextHandler(&buf, nil)), Options{})
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

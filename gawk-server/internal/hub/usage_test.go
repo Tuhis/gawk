@@ -35,7 +35,7 @@ func TestBroadcastEndObservesDurationAndPeak(t *testing.T) {
 	var rec endRecorder
 	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnOriginEnded: rec.record}})
 	t0 := time.Now()
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestBroadcastEndObservesDurationAndPeak(t *testing.T) {
 func TestBroadcastEndForcedAndEdge(t *testing.T) {
 	var rec endRecorder
 	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnOriginEnded: rec.record}})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestBroadcastEndForcedAndEdge(t *testing.T) {
 // for VP8 — and a new publisher session re-probes both.
 func TestHubProbesCodecAndHeightFromMedia(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestHubProbesCodecAndHeightFromMedia(t *testing.T) {
 // it must agree with what /statusz reports for the same broadcast.
 func TestIngressBytesMatchesTheStatsSnapshot(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

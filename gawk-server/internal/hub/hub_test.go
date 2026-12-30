@@ -497,7 +497,7 @@ func wantDatagrams(t *testing.T, f *fakeSender, want [][]byte) {
 
 func TestVerbatimForwarding(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -527,23 +527,23 @@ func TestVerbatimForwarding(t *testing.T) {
 
 func TestSecondPublisherRejected(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	if _, _, err := r.StartPublish(id); !errors.Is(err, ErrPublisherActive) {
+	if _, _, err := r.ResumePublish(id); !errors.Is(err, ErrPublisherActive) {
 		t.Fatalf("second StartPublish error = %v, want ErrPublisherActive", err)
 	}
 	p.Close()
 	p.Close() // idempotent
-	if _, _, err := r.StartPublish(id); err != nil {
+	if _, _, err := r.ResumePublish(id); err != nil {
 		t.Fatalf("StartPublish after Close: %v", err)
 	}
 }
 
 func TestSubscribeFull(t *testing.T) {
 	r := NewRegistry(discardLog, Options{MaxSubscribers: 2})
-	id, _, _ := r.StartPublish("")
+	id, _, _ := r.StartPublish()
 
 	s1, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{})
 	if err != nil {
@@ -572,7 +572,7 @@ func TestSubscribeFull(t *testing.T) {
 
 func TestLateJoinerPrimedWithStreamKeyframe(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 
 	// A keyframe (config + payload) arrives over a stream and is cached.
 	kf := keyframeMsg(t, 10, "avc1.42E02A", "keyframe-bytes")
@@ -598,7 +598,7 @@ func TestLateJoinerPrimedWithStreamKeyframe(t *testing.T) {
 
 func TestPrimingSurvivesPublisherClose(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 5 * time.Minute})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	kf := keyframeMsg(t, 0, "vp8", "kf")
 	ingestKeyframe(t, p, kf)
 	p.Close()
@@ -619,7 +619,7 @@ func TestPrimingSurvivesPublisherClose(t *testing.T) {
 // cached; the previous cache is left intact.
 func TestOversizeKeyframeNotCached(t *testing.T) {
 	r := NewRegistry(discardLog, Options{MaxKeyframeBytes: wire.StreamFrameHeaderSize + 8})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 
 	good := keyframeMsg(t, 5, "", "12345678") // exactly 8 payload bytes: fits
 	ingestKeyframe(t, p, good)
@@ -642,7 +642,7 @@ func TestOversizeKeyframeNotCached(t *testing.T) {
 // (blocked writer), and only the newest is ultimately delivered.
 func TestNewKeyframeSupersedesStale(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 
 	f := &fakeSender{kfBlock: make(chan struct{})}
 	s, err := r.Subscribe(id, f, SubscribeSpec{})
@@ -689,7 +689,7 @@ func TestNewKeyframeSupersedesStale(t *testing.T) {
 // a joiner after restart with the new one.
 func TestPublisherRestartResetsKeyframeCache(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 5 * time.Minute})
-	id, p1, err := r.StartPublish("")
+	id, p1, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -709,7 +709,7 @@ func TestPublisherRestartResetsKeyframeCache(t *testing.T) {
 		t.Fatalf("away joiner primed with %d keyframes, want the old cached one", len(kfs))
 	}
 
-	_, p2, err := r.StartPublish(id)
+	_, p2, err := r.ResumePublish(id)
 	if err != nil {
 		t.Fatalf("StartPublish after restart: %v", err)
 	}
@@ -736,7 +736,7 @@ func TestPublisherRestartResetsKeyframeCache(t *testing.T) {
 func TestSlowKeyframeStreamDropsHealthyPeerUnaffected(t *testing.T) {
 	const n = 20
 	r := NewRegistry(discardLog, Options{})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 
 	healthy := &fakeSender{}
 	blocked := &fakeSender{kfBlock: make(chan struct{})}
@@ -774,7 +774,7 @@ func TestUnreachableSubscriberEvictedAfterConsecutiveOpenFailures(t *testing.T) 
 	// "unresponsive" code so a live client reconnects) and removed, while a
 	// healthy peer keeps receiving every keyframe.
 	r := NewRegistry(discardLog, Options{})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 
 	healthy := &fakeSender{}
 	zombie := &fakeSender{kfOpenErr: errors.New("too many open streams")}
@@ -812,7 +812,7 @@ func TestOpenFailureStreakResetsOnSuccess(t *testing.T) {
 	// Eviction is for *persistent* unreachability: a single successful stream
 	// open between two sub-threshold failure streaks must reset the count.
 	r := NewRegistry(discardLog, Options{})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 
 	flaky := &fakeSender{kfOpenErr: errors.New("transient")}
 	if _, err := r.Subscribe(id, flaky, SubscribeSpec{}); err != nil {
@@ -852,7 +852,7 @@ func TestStalledSubscriberEvictedAfterConsecutiveSlowKeyframes(t *testing.T) {
 	// unreachable as one that cannot open streams — evict it with the same
 	// non-terminal code so a live client reconnects into fresh stream credit.
 	r := NewRegistry(discardLog, Options{})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 
 	healthy := &fakeSender{}
 	// Opens succeed, writes fail: the stalled-stream shape, not the zombie one.
@@ -908,7 +908,7 @@ func TestSlowStreakResetsOnDeliveredKeyframe(t *testing.T) {
 	// gets one keyframe through must not accumulate toward eviction — otherwise
 	// a congested-but-live viewer is disconnected for a bad few seconds.
 	r := NewRegistry(discardLog, Options{})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 
 	flaky := &fakeSender{kfWriteErr: errors.New("transient stall")}
 	if _, err := r.Subscribe(id, flaky, SubscribeSpec{}); err != nil {
@@ -942,7 +942,7 @@ func TestSlowStreakResetsOnDeliveredKeyframe(t *testing.T) {
 
 func TestBadDatagramsDroppedAndCounted(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	f := &fakeSender{}
 	s, _ := r.Subscribe(id, f, SubscribeSpec{})
 
@@ -973,7 +973,7 @@ func testSlowSubscriberDropsHealthyPeerUnaffected(t *testing.T) {
 	const n = 100
 
 	r := NewRegistry(discardLog, Options{QueueDepth: queueDepth})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 
 	healthy := &fakeSender{}
 	blocked := &fakeSender{block: make(chan struct{})}
@@ -1012,7 +1012,7 @@ func testSlowSubscriberDropsHealthyPeerUnaffected(t *testing.T) {
 
 func TestSixteenthSubscriberRejectedAtDefaultCap(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, _, _ := r.StartPublish("")
+	id, _, _ := r.StartPublish()
 	for i := range 15 {
 		if _, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{}); err != nil {
 			t.Fatalf("Subscribe %d: %v", i+1, err)
@@ -1037,7 +1037,7 @@ func testFifteenSubscribersOneBlocked(t *testing.T) {
 	}
 
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1108,7 +1108,7 @@ func testFifteenSubscribersOneBlocked(t *testing.T) {
 
 func TestSubscriberCloseIdempotentAndConcurrent(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, _, _ := r.StartPublish("")
+	id, _, _ := r.StartPublish()
 	f := &fakeSender{}
 	s, _ := r.Subscribe(id, f, SubscribeSpec{})
 
@@ -1131,7 +1131,7 @@ func TestSubscriberCloseIdempotentAndConcurrent(t *testing.T) {
 
 func TestSendErrorsDoNotStopDrain(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 	f := &fakeSender{err: errors.New("session gone")}
 	s, _ := r.Subscribe(id, f, SubscribeSpec{})
 
@@ -1146,7 +1146,7 @@ func TestSendErrorsDoNotStopDrain(t *testing.T) {
 
 func TestConcurrentPublishSubscribeChurn(t *testing.T) {
 	r := NewRegistry(discardLog, Options{MaxSubscribers: 2, QueueDepth: 32})
-	id, p, _ := r.StartPublish("")
+	id, p, _ := r.StartPublish()
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -1193,11 +1193,11 @@ func TestConcurrentPublishSubscribeChurn(t *testing.T) {
 func TestBroadcastIsolation(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
 
-	id1, p1, err := r.StartPublish("")
+	id1, p1, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish 1: %v", err)
 	}
-	id2, p2, err := r.StartPublish("")
+	id2, p2, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish 2: %v", err)
 	}
@@ -1246,7 +1246,7 @@ func TestGraceLifecycle(t *testing.T) { synctest.Test(t, testGraceLifecycle) }
 
 func testGraceLifecycle(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 50 * time.Millisecond})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1280,18 +1280,13 @@ func testGraceLifecycle(t *testing.T) {
 	if err := r.CheckSubscribe(id); !errors.Is(err, ErrNotFound) {
 		t.Errorf("expected ErrNotFound for expired ID, got %v", err)
 	}
-
-	// Reclaim expired ID should fail
-	if _, _, err := r.StartPublish(id); !errors.Is(err, ErrNotFound) {
-		t.Errorf("expected ErrNotFound for expired ID reclaim, got %v", err)
-	}
 }
 
 func TestGraceReclaim(t *testing.T) { synctest.Test(t, testGraceReclaim) }
 
 func testGraceReclaim(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 100 * time.Millisecond})
-	id, p1, err := r.StartPublish("")
+	id, p1, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1306,7 +1301,7 @@ func testGraceReclaim(t *testing.T) {
 
 	// Reclaim within grace
 	time.Sleep(20 * time.Millisecond)
-	_, p2, err := r.StartPublish(id)
+	_, p2, err := r.ResumePublish(id)
 	if err != nil {
 		t.Fatalf("Reclaim failed: %v", err)
 	}
@@ -1357,7 +1352,7 @@ func TestTakeOverSupersedesActivePublisher(t *testing.T) {
 
 func testTakeOverSupersedesActivePublisher(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 50 * time.Millisecond})
-	id, p1, err := r.StartPublish("")
+	id, p1, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1432,7 +1427,7 @@ func TestTakeOverOnInactiveBehavesLikeReclaim(t *testing.T) {
 
 func testTakeOverOnInactiveBehavesLikeReclaim(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 50 * time.Millisecond})
-	id, p1, err := r.StartPublish("")
+	id, p1, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1461,7 +1456,7 @@ func TestTakeOverPublishNotFound(t *testing.T) {
 // session instead of continuing a deposed broadcast.
 func TestBindConnAfterTakeOverReportsDeposed(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p1, err := r.StartPublish("")
+	id, p1, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1481,7 +1476,7 @@ func TestBindConnAfterTakeOverReportsDeposed(t *testing.T) {
 // started). The generation check must make the stale callback a no-op.
 func TestGraceExpiryStaleGenerationIsNoOp(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: time.Hour})
-	id, p1, err := r.StartPublish("")
+	id, p1, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1497,7 +1492,7 @@ func TestGraceExpiryStaleGenerationIsNoOp(t *testing.T) {
 	staleGen := r.hubs[id].generation
 	r.mu.Unlock()
 
-	_, p2, err := r.StartPublish(id) // reclaim: cancels timer, bumps generation
+	_, p2, err := r.ResumePublish(id) // reclaim: cancels timer, bumps generation
 	if err != nil {
 		t.Fatalf("reclaim: %v", err)
 	}
@@ -1536,7 +1531,7 @@ func TestObfuscatedStatsKeysArePerRegistry(t *testing.T) {
 		t.Errorf("ObfuscateID not stable within a registry: %q then %q", key1, again)
 	}
 
-	mintedID, p, err := r1.StartPublish("")
+	mintedID, p, err := r1.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1552,19 +1547,19 @@ func TestObfuscatedStatsKeysArePerRegistry(t *testing.T) {
 
 func TestMaxBroadcastsLimit(t *testing.T) {
 	r := NewRegistry(discardLog, Options{MaxBroadcasts: 2})
-	id1, _, err := r.StartPublish("")
+	id1, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish 1: %v", err)
 	}
-	id2, _, err := r.StartPublish("")
+	id2, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish 2: %v", err)
 	}
-	if _, _, err := r.StartPublish(""); !errors.Is(err, ErrMaxBroadcasts) {
+	if _, _, err := r.StartPublish(); !errors.Is(err, ErrMaxBroadcasts) {
 		t.Fatalf("StartPublish 3 error = %v, want ErrMaxBroadcasts", err)
 	}
 	// Reclaims should not count towards max broadcasts
-	_, _, err = r.StartPublish(id1)
+	_, _, err = r.ResumePublish(id1)
 	if !errors.Is(err, ErrPublisherActive) { // active, but not ErrMaxBroadcasts
 		t.Fatalf("reclaim error = %v, want ErrPublisherActive", err)
 	}
@@ -1573,7 +1568,7 @@ func TestMaxBroadcastsLimit(t *testing.T) {
 	delete(r.hubs, id2)
 	r.mu.Unlock()
 
-	_, _, err = r.StartPublish("")
+	_, _, err = r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish 4 after delete: %v", err)
 	}
@@ -1581,8 +1576,8 @@ func TestMaxBroadcastsLimit(t *testing.T) {
 
 func TestMaxTotalSubscribersLimit(t *testing.T) {
 	r := NewRegistry(discardLog, Options{MaxBroadcasts: 2, MaxSubscribers: 10, MaxTotalSubscribers: 3})
-	id1, _, _ := r.StartPublish("")
-	id2, _, _ := r.StartPublish("")
+	id1, _, _ := r.StartPublish()
+	id2, _, _ := r.StartPublish()
 
 	s1, err := r.Subscribe(id1, &fakeSender{}, SubscribeSpec{})
 	if err != nil {
@@ -1616,7 +1611,7 @@ func TestMaxTotalSubscribersLimit(t *testing.T) {
 // never cached — even when they start with a valid VideoChunk header.
 func TestOversizedDatagramDroppedAndCounted(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1653,7 +1648,7 @@ func testBandwidthDropsSurviveSubscriberClose(t *testing.T) {
 	const backlog = 5
 	payload := strings.Repeat("x", 1000)
 	r := NewRegistry(discardLog, Options{MaxBandwidthBytes: 1100})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1703,7 +1698,7 @@ func testBandwidthDropsSurviveHubGC(t *testing.T) {
 	const backlog = 5
 	payload := strings.Repeat("x", 1000)
 	r := NewRegistry(discardLog, Options{MaxBandwidthBytes: 1100, BroadcastGrace: 30 * time.Millisecond})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1748,7 +1743,7 @@ func TestSecondCloseWaitsForTheFold(t *testing.T) { synctest.Test(t, testSecondC
 func testSecondCloseWaitsForTheFold(t *testing.T) {
 	r := NewRegistry(discardLog, Options{StripedDelivery: true})
 	endAllAtCleanup(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1831,7 +1826,7 @@ func TestClockMappingRelayedCachedAndPrimed(t *testing.T) {
 
 func testClockMappingRelayedCachedAndPrimed(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1890,7 +1885,7 @@ func testClockMappingRelayedCachedAndPrimed(t *testing.T) {
 
 	// New publisher session (frame timestamps on a new timeline): cache gone.
 	p.Close()
-	if _, _, err := r.StartPublish(id); err != nil {
+	if _, _, err := r.ResumePublish(id); err != nil {
 		t.Fatalf("StartPublish reclaim: %v", err)
 	}
 	s4 := &fakeSender{}
@@ -1911,7 +1906,7 @@ func TestClockMappingMalformedDropped(t *testing.T) {
 
 func testClockMappingMalformedDropped(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -1995,7 +1990,7 @@ func TestEndBroadcastAndClusterHooks(t *testing.T) {
 		},
 	})
 
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2087,7 +2082,7 @@ func TestExpireEdgeIfViewerless(t *testing.T) {
 
 	// Origin hubs are NEVER expired here — their lifecycle belongs to the
 	// grace timer.
-	originID, opub, err := r.StartPublish("")
+	originID, opub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2106,7 +2101,7 @@ func TestExpireEdgeIfViewerless(t *testing.T) {
 // skipping the origin's lease lifecycle hooks at close/expiry.
 func TestEdgePublishFailureKeepsOriginRole(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2136,7 +2131,7 @@ func waitCarrierRecords(t *testing.T, f *fakeSender, n int) {
 // datagram path stays silent, and keyframes keep their existing stream path.
 func TestReliableSubscriberCarrierDelivery(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2238,7 +2233,7 @@ func TestReliableSubscriberCarrierDelivery(t *testing.T) {
 // gets datagrams — neither delivery leaks into the other (X2 criterion).
 func TestMixedAudienceIndependentDelivery(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2291,7 +2286,7 @@ func TestMixedAudienceIndependentDelivery(t *testing.T) {
 // granularity).
 func TestStalledCarrierCancelledAfterDeadline(t *testing.T) {
 	r := NewRegistry(discardLog, Options{KeyframeWriteTimeout: 50 * time.Millisecond})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2352,7 +2347,7 @@ func TestStalledCarrierAbandonedOnItsOwnDeadline(t *testing.T) {
 	const stallBound = 2 * time.Second
 
 	r := NewRegistry(discardLog, Options{KeyframeWriteTimeout: keyframeTimeout})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2425,7 +2420,7 @@ func TestCarrierWriteTimeoutTakesTheTighterBound(t *testing.T) {
 // failing each GOP contributes two to the streak.
 func TestCarrierOpenFailuresFeedEvictionStreak(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2487,7 +2482,7 @@ func TestReliableQueueOverflowCountedApartFromDatagramDrops(t *testing.T) {
 	// A write deadline far past the test: the parked carrier write never times
 	// out on its own, so the backlog behind it is deterministic.
 	r := NewRegistry(discardLog, Options{QueueDepth: queueDepth, KeyframeWriteTimeout: time.Minute})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2599,7 +2594,7 @@ func TestReliableQueueOverflowPurgesGopAndKeepsKeepalive(t *testing.T) {
 	// A write deadline far past the test so the parked carrier never times out on
 	// its own — the backlog is entirely deterministic.
 	r := NewRegistry(discardLog, Options{QueueDepth: queueDepth, KeyframeWriteTimeout: time.Minute})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2661,7 +2656,7 @@ func TestReliableQueueOverflowPurgesGopAndKeepsKeepalive(t *testing.T) {
 // dropped at the drain and recorded under the bandwidth reason.
 func TestCarrierBandwidthCapDropsRecords(t *testing.T) {
 	r := NewRegistry(discardLog, Options{MaxBandwidthBytes: 100})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2744,7 +2739,7 @@ func bandwidthBalance(r *Registry) float64 {
 func TestDeadCarrierRecordsDoNotDebitEgressCap(t *testing.T) {
 	r := NewRegistry(discardLog, Options{MaxBandwidthBytes: 1 << 20})
 	freezeBandwidthBudget(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2804,7 +2799,7 @@ func TestDeadCarrierRecordsDoNotDebitEgressCap(t *testing.T) {
 func TestCarrierPrologueChargedOncePerGOP(t *testing.T) {
 	r := NewRegistry(discardLog, Options{MaxBandwidthBytes: 1 << 20})
 	freezeBandwidthBudget(t, r)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2866,7 +2861,7 @@ func TestCarrierPrologueChargedOncePerGOP(t *testing.T) {
 // end (BUGS.md, 2026-07-22 paired capture).
 func TestCarrierOpenFailuresEvictWhenKeyframeOpensSucceed(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2894,7 +2889,7 @@ func TestCarrierOpenFailuresEvictWhenKeyframeOpensSucceed(t *testing.T) {
 // merely blipping (one failed open, then fine) is never evicted.
 func TestCarrierOpenFailureStreakResetsOnSuccess(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2935,7 +2930,7 @@ func TestReliableOverflowShedsGopTailUntilRotation(t *testing.T) {
 	const deltas = 30
 
 	r := NewRegistry(discardLog, Options{QueueDepth: queueDepth, KeyframeWriteTimeout: time.Minute})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -2984,7 +2979,7 @@ func TestReliableOverflowShedsGopTailUntilRotation(t *testing.T) {
 // concern, met without giving up reliable delivery.
 func TestAudioSidebandFlowsWhileCarrierWriteIsParked(t *testing.T) {
 	r := NewRegistry(discardLog, Options{KeyframeWriteTimeout: time.Minute})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

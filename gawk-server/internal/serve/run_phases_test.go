@@ -77,7 +77,7 @@ func TestABanPresentAtStartupKillsThroughAConnectedRelay(t *testing.T) {
 							t.Errorf("%d bans loaded before the start phase", n)
 						}
 						var err error
-						if id, _, err = w.Registry.StartPublish(""); err != nil {
+						if id, _, err = w.Registry.StartPublish(); err != nil {
 							return err
 						}
 						if clusterMode {

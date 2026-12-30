@@ -68,7 +68,7 @@ func countType(f *fakeSender, msgType uint8) int {
 
 func TestAudioFrameFannedOutVerbatim(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestAudioFrameFannedOutVerbatim(t *testing.T) {
 
 func TestAudioConfigRelayedCachedAndPrimed(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestAudioConfigRelayedCachedAndPrimed(t *testing.T) {
 
 	// New publisher session: cache invalidated (the toggle may have flipped).
 	p.Close()
-	if _, _, err := r.StartPublish(id); err != nil {
+	if _, _, err := r.ResumePublish(id); err != nil {
 		t.Fatalf("StartPublish reclaim: %v", err)
 	}
 	s4 := &fakeSender{}
@@ -172,7 +172,7 @@ func TestAudioConfigRelayedCachedAndPrimed(t *testing.T) {
 // beside origin B's packets.
 func TestAudioConfigInvalidatedOnInvalidatePrimes(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestAudioMalformedDropped(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := NewRegistry(discardLog, Options{})
-			id, p, err := r.StartPublish("")
+			id, p, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -325,7 +325,7 @@ func classifyCarriers(t *testing.T, f *fakeSender) (audio, other []*fakeCarrierS
 // and no audio record ever reached a carrier.
 func TestAudioToReliableSubscriberRidesItsOwnCarrier(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -388,7 +388,7 @@ func TestAudioToReliableSubscriberRidesItsOwnCarrier(t *testing.T) {
 // but that is one link, so the operator opts in and measures.
 func TestLiveEdgeAudioRidesCarrierWhenEnabled(t *testing.T) {
 	r := NewRegistry(discardLog, Options{LiveEdgeAudioOnReliableStream: true})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -432,7 +432,7 @@ func TestLiveEdgeAudioRidesCarrierWhenEnabled(t *testing.T) {
 // no stream at all and gets its audio exactly as it did before.
 func TestLiveEdgeAudioStaysDatagramsByDefault(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -458,7 +458,7 @@ func TestLiveEdgeAudioStaysDatagramsByDefault(t *testing.T) {
 // session, in order, across any number of video rotations.
 func TestReliableAudioCarrierSurvivesVideoGOPRotation(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

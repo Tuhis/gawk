@@ -110,7 +110,7 @@ func TestConsoleHealthLines(t *testing.T) {
 func TestConsoleLiveRowsAreLocalOrigins(t *testing.T) {
 	c := testConsole(t)
 	r := hub.NewRegistry(slog.New(slog.DiscardHandler), hub.Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}

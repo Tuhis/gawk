@@ -45,7 +45,7 @@ func TestHubAndRoomRegistryNeverDeadlock(t *testing.T) {
 
 	// One live broadcast attached to one adopted room, so Refresh has
 	// something to ask the hub about.
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestHubAndRoomRegistryNeverDeadlock(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range rounds {
-				_, p, err := r.StartPublish("")
+				_, p, err := r.StartPublish()
 				if err == nil {
 					p.Close()
 				}

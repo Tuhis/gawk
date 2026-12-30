@@ -279,7 +279,7 @@ func TestConsoleShowsTheLinksUse(t *testing.T) {
 	reg := hub.NewRegistry(slog.New(slog.NewTextHandler(io.Discard, nil)), hub.Options{})
 	var ids []string
 	for range 3 {
-		id, pub, err := reg.StartPublish("")
+		id, pub, err := reg.StartPublish()
 		if err != nil {
 			t.Fatal(err)
 		}

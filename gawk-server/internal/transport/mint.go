@@ -86,7 +86,7 @@ func (s *Server) claimMint(ctx context.Context, sess *webtransport.Session, id s
 // moment its hub exists (docs/93 D8).
 func (s *Server) startMint(cameraRoom string) (string, *hub.Publisher, error) {
 	if cameraRoom == "" {
-		return s.registry.StartPublish("")
+		return s.registry.StartPublish()
 	}
 	return s.registry.StartCameraPublish(cameraRoom, s.cfg.CameraMaxBandwidthBytes)
 }
