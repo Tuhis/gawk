@@ -23,7 +23,7 @@ const { roomSessions, roomState, FakeRoomSession, viewerSessions, FakeViewerSess
     onError: (e: { kind: string; message: string }) => void;
     onSecretAccepted: (secret: string) => void;
   }
-  type SecretAnswer = 'ok' | 'wrong' | 'dial';
+  type SecretAnswer = 'ok' | 'wrong' | 'unavailable' | 'dial';
   const roomState = {
     failStartWith: null as null | { kind: string; message: string },
     answerSecret: async (): Promise<SecretAnswer> => 'dial',
@@ -1771,6 +1771,24 @@ describe('a gated static room that refused the attach grant (D8)', () => {
     expect(roomSessions).toHaveLength(1);
     expect(room.stopped).toBe(false);
     expect(JSON.parse(sessionStorage.getItem('gawk:room-grant:ab2cd3') ?? 'null')).toEqual({ kind: 'attach', secret: 'hunter2' });
+  });
+
+  it('a yes after the wait was given up closes the prompt', async () => {
+    roomState.answerSecret = async () => 'unavailable';
+    renderOwn();
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+    const room = roomSessions[0];
+    act(() => room.cbs.onState(state({ flags: 0, attachments: [] })));
+    fireEvent.click(screen.getByRole('button', { name: 'Enter the secret' }));
+    enterSecret('hunter2');
+    await act(async () => {});
+    expect(screen.getByRole('alert').textContent).toMatch(/couldn’t be checked/);
+    await act(async () => {
+      room.cbs.onState(state({ flags: ROOM_STATE_FLAG_ATTACH_OK, attachments: [] }));
+      room.cbs.onSecretAccepted('hunter2');
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(room.sent).toContainEqual({ kind: 'attach', broadcastId: 'AAAAAA', resumeTokenHex: 'b'.repeat(32), label: 'me' });
   });
 
   it('says so instead of failing silently, and on an older relay the typed secret re-dials with an attach grant', async () => {

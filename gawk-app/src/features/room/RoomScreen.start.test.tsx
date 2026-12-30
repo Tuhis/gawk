@@ -379,6 +379,41 @@ describe('a room that needs a secret', () => {
     expectSameSession();
   });
 
+  // The relay answers after the dialog stopped waiting for that try.
+  const lateYes = (secret: string) =>
+    act(async () => {
+      rooms[0].cbs.onState(roomState());
+      rooms[0].cbs.onSecretAccepted(secret);
+    });
+
+  it('a yes after the wait was given up ends the asking, and starts nothing by itself', async () => {
+    h.state.lateClick = true;
+    await join(GATED);
+    clickStartHere();
+    await typeSecret('right');
+    await judge('unavailable');
+    expect(saidWhy()).toMatch(/couldn’t be checked/);
+    await lateYes('right');
+    expect(secretDialog()).toBeNull();
+    expect(h.state.pickers).toBe(0);
+    clickChoose();
+    expect(h.state.pickers).toBe(1);
+  });
+
+  it('a wrong one, when an earlier one has let us in, does not ask again', async () => {
+    await join(GATED);
+    clickStartHere();
+    await typeSecret('right');
+    fireEvent.click(within(secretDialog()!).getByRole('button', { name: 'Cancel' }));
+    clickStartHere();
+    await typeSecret('wrong');
+    await lateYes('right');
+    await judge('wrong');
+    expect(secretDialog()).toBeNull();
+    clickChoose();
+    expect(h.state.pickers).toBe(1);
+  });
+
   it('cancelled while checking: a late yes starts nothing', async () => {
     h.state.lateClick = true;
     await join(GATED);

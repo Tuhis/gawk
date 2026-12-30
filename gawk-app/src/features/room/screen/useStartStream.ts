@@ -152,6 +152,15 @@ export function useStartStream({
     startShare();
   };
 
+  // Let in while still asking: the relay's yes came after the wait for it, or
+  // to an earlier try. The click it was sent with may be too old for the
+  // picker, so there is one more.
+  useEffect(() => {
+    if (step !== 'secret' || !canStart) return;
+    setError(null);
+    setStep('ready');
+  }, [step, canStart]);
+
   // The re-dial's answer. A secret the relay took a moment ago and now
   // refuses (it was rotated) is forgotten, which joins the room again as it
   // was, and the dialog asks again. And a room that is over takes the

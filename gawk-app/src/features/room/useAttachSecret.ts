@@ -84,6 +84,11 @@ export function useAttachSecret({
     [joined, dialWithSecret, presentSecret],
   );
 
+  // Let in while still asking (a yes after the wait for it): nothing to ask.
+  useEffect(() => {
+    if (secretPromptOpen && attachOk) cancelSecretPrompt();
+  }, [secretPromptOpen, attachOk, cancelSecretPrompt]);
+
   // Kept for this tab (grantHandoff.ts), like the one a room link carries, so
   // a reload rejoins with it — but only once the relay has granted ATTACH_OK
   // on it. Stashing a typo would make every reload fail the same way with no
