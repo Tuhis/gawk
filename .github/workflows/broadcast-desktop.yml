@@ -266,8 +266,14 @@ permissions:
 # Cancel superseded PR runs; never cancel main. The runners are free now, but
 # they are finite pods — a queue of stale runs still delays real ones, and
 # this workflow now claims three slots per run rather than one.
+#
+# A release commit gets a group of its own. GitHub keeps one PENDING run per
+# group and cancels it when a newer one arrives, whatever cancel-in-progress
+# says. v2.26.1's run was cancelled that way by the next three merges, so the
+# release was published with nothing attached, and no later push can attach it
+# (attach-release-assets' gate; `attach_to` above is the backfill).
 concurrency:
-  group: broadcast-desktop-${{ github.ref }}
+  group: "broadcast-desktop-${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release main') && github.run_id || github.ref }}"
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

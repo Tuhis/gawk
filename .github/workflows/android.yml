@@ -9,15 +9,19 @@
 # `gradle`   the debug APK for both ABIs, the Kotlin unit tests, Android lint,
 #            the theme drift check, the Maven licences against the allowlist
 #            and the Android notices' freshness, and the APK as an artifact.
+#            On a PR that moves the app's version (the release PR), also the
+#            release APK, unsigned: that build runs nowhere else before the
+#            release itself.
 # `emulator` an API 34 x86_64 emulator with KVM: the decode fixtures through
 #            MediaCodec (G7's "Rust tests on recorded streams"), then the
 #            synthetic broadcast to a relay built in the job, through a relay
 #            restart (G6's CI half), played by the app's native player and
 #            ended from the Broadcast tab (scripts/emulator-e2e.sh).
-# `release`  on main and on a manual run: the release APK, signed with the
-#            release key (OD16) when its secrets exist, uploaded as an
-#            artifact and attached to this commit's `gawk-android/v*`
-#            release when there is one (attach-release-assets' gate).
+# `release`  on a push that moves the app's version (a release) and on a manual
+#            run: the release APK, signed with the release key (OD16) when its
+#            secrets exist, uploaded as an artifact and attached to this
+#            commit's `gawk-android/v*` release when there is one
+#            (attach-release-assets' gate).
 #
 # A change to the relay alone (gawk-server outside wire/) triggers this for the
 # emulator job, which runs that relay: `rust` and `release` are skipped, and
@@ -95,8 +99,13 @@ on:
 permissions:
   contents: read
 
+# A release commit gets a group of its own. GitHub keeps one PENDING run per
+# group and cancels it when a newer one arrives, whatever cancel-in-progress
+# says, and no later push can attach that release's files
+# (attach-release-assets' gate). gawk-broadcast-desktop v2.26.1 was published
+# with nothing attached that way.
 concurrency:
-  group: android-${{ github.ref }}
+  group: "android-${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release main') && github.run_id || github.ref }}"
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -110,6 +119,7 @@ jobs:
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     outputs:
       app: ${{ steps.filter.outputs.app }}
+      version_moved: ${{ steps.filter.outputs.version_moved }}
       release_image: ${{ steps.pin.outputs.image }}
     steps:
       - uses: actions/checkout@v7
@@ -138,6 +148,17 @@ jobs:
             fi
           fi
           echo "app=$app" | tee -a "$GITHUB_OUTPUT"
+          # Does this change release the app? release-please moves its version
+          # in the manifest in the release PR, and nothing else does. With no
+          # base (a manual run) nothing can be ruled out.
+          version() { git show "$1:.release-please-manifest.json" | jq -er '."gawk-android"'; }
+          moved=true
+          if [ -n "$base" ]; then
+            old=$(version "$base")
+            new=$(version HEAD)
+            if [ "$old" = "$new" ]; then moved=false; fi
+          fi
+          echo "version_moved=$moved" | tee -a "$GITHUB_OUTPUT"
       # The registry cache takes anonymous writes from every runner pod, so a
       # tag there proves nothing. GHCR says which digest `latest` is, and
       # docker refuses any other content for it, wherever the bytes come from.
@@ -248,6 +269,14 @@ jobs:
       - name: Build the emulator's APK (a relay-only change)
         if: needs.changes.outputs.app != 'true'
         run: ./gradlew --no-daemon assembleDebug
+
+      # Unsigned: this job never sees the release key. On a push the `release`
+      # job builds the real one.
+      - name: The release build works (a PR that moves the app's version)
+        if: github.event_name == 'pull_request' && needs.changes.outputs.version_moved == 'true'
+        run: |
+          ./gradlew --no-daemon assembleRelease
+          ls -l app/build/outputs/apk/release/app-release-unsigned.apk
 
       # D22: the Gradle dependencies' licences, against the same allowlist
       # as everything else, and D23's notices file still what the generator
@@ -400,7 +429,7 @@ jobs:
           tail -50 "$RUNNER_TEMP/emulator.log" || true
 
   release:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.version_moved == 'true'
     needs: [changes, rust, gradle]
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     container:
