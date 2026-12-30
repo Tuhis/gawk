@@ -146,6 +146,8 @@ jobs:
         if: github.event_name != 'pull_request' && vars.ANDROID_CI_IMAGE != ''
         env:
           IMAGE: ${{ vars.ANDROID_CI_IMAGE }}
+        # Named, for its pipefail: a script that fails must fail the step.
+        shell: bash
         run: bash .github/actions/android-container-setup/pin-image.sh "$IMAGE" | tee -a "$GITHUB_OUTPUT"
 
   rust:
