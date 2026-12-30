@@ -442,7 +442,7 @@ IdP's client-credentials grant serves a `flagger` client beside the rooms bot.
 The relay runs with a dev screening token and the notice on. CI's
 `dev-stack-screening` job runs the profile and asserts the flag path end to
 end, so the lane cannot rot unnoticed: on a PR when the flag path can have
-moved, and on every main push and release PR that touches the stack.
+moved, and on every main push that touches the stack.
 
 ### 9.8 Where the disclosure shows (owner, 2026-10-13)
 

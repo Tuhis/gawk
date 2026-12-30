@@ -1,0 +1,93 @@
+# A release PR merges only when main is green.
+#
+# The release PR no longer re-runs the suites main's own push already ran on
+# the same code (ci.yml's `release_pr`), and release-please.yml publishes a
+# release's images without waiting for CI. This is what stands between a red
+# main and a release: tools/releasegate/main_green.py says what "green" means.
+#
+# `main-green` is meant to be a REQUIRED check on main's ruleset. On every
+# other PR the job is skipped, which reports as a success and takes no runner.
+#
+# To release anyway, put the `release-without-green-main` label on the release
+# PR. It covers that release only: the next release PR starts without it.
+#
+# `refresh` re-runs the check when its answer can have changed:
+#   * a push to main. release-please leaves its PR alone when a commit
+#     releases nothing (refactor, test, ci), so the PR's own events miss it.
+#   * a run on main finishing, for a check that had failed: a re-run flake.
+#     Whatever its conclusion, because a macOS job GitHub never started turns
+#     a run red, and main_green.py doesn't count those.
+#
+# Hosted runners on purpose: the check mostly waits, and must not hold one of
+# the self-hosted slots main's runs are waiting for.
+name: release-gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [CI, android, broadcast-desktop, rust-core]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-gate-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  main-green:
+    if: >-
+      github.event_name == 'pull_request' &&
+      startsWith(github.head_ref, 'release-please--') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # main_green.py gives up first, with a reason.
+    timeout-minutes: 300
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Released without a green main, by label
+        if: contains(github.event.pull_request.labels.*.name, 'release-without-green-main')
+        run: echo "::warning::release-without-green-main is set, so main's runs were not checked"
+      - name: main is green
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'release-without-green-main') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/releasegate/main_green.py
+
+  refresh:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - name: Re-run the release PR's check if its answer can have changed
+        run: |
+          set -euo pipefail
+          head=$(gh pr list --base main --state open --json headRefName,headRefOid,isCrossRepository \
+            --jq '[.[] | select((.headRefName | startswith("release-please--")) and (.isCrossRepository | not))][0].headRefOid // empty')
+          if [ -z "$head" ]; then echo "No release PR is open."; exit 0; fi
+          read -r id status conclusion < <(gh api \
+            "repos/$GH_REPO/actions/workflows/release-gate.yml/runs?head_sha=$head&event=pull_request&per_page=1" \
+            --jq '.workflow_runs[0] | "\(.id // "none") \(.status) \(.conclusion)"')
+          echo "check on $head: run $id, $status, $conclusion"
+          # One still running reads main afresh on every look.
+          if [ "$id" = none ] || [ "$status" != completed ]; then exit 0; fi
+          if [ "$EVENT_NAME" = workflow_run ] && [ "$conclusion" = success ]; then exit 0; fi
+          gh run rerun "$id"

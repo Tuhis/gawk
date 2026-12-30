@@ -11,6 +11,8 @@
 
 import { log } from '../../lib/logger';
 import { readStored, writeStored } from '../../lib/storage';
+import { useTransportStore } from '../../state/transportStore';
+import { usePopStore } from './popStore';
 import {
   RoomSession,
   type RoomSessionCallbacks,
@@ -39,6 +41,14 @@ function norm(code: string): string {
 
 export function isWallHidden(wallCode: string): boolean {
   return wallCode !== '' && readHidden().includes(norm(wallCode));
+}
+
+// Whether the room is the party wall of the PoP this tab is on. It grants no
+// attach and has no secret: the PoP puts what is published there on it.
+export function useOnOwnWall(code: string): boolean {
+  const record = usePopStore((s) => s.info);
+  const serverUrl = useTransportStore((s) => s.serverUrl);
+  return code !== '' && record !== null && record.relayUrl === serverUrl && norm(record.info.wallCode) === norm(code);
 }
 
 export function setWallHidden(wallCode: string, hidden: boolean): void {

@@ -1,7 +1,9 @@
 package store_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -256,5 +258,42 @@ func TestLastStarted(t *testing.T) {
 	}
 	if len(got) != 1 || !got["a"].Equal(now.Add(-5*time.Minute)) {
 		t.Errorf("LastStarted = %v, want only a, five minutes ago", got)
+	}
+}
+
+// What Postgres refuses for the event's own content is ErrUnstorable, so the
+// bus consumer can stop retrying it. What it refuses for any other reason must
+// not be: those events are stored once the cause is gone.
+func TestUnstorableIsOnlyABadEvent(t *testing.T) {
+	s := storetest.New(t)
+	row := store.Event{
+		Type: store.EventRoomParticipantJoined, Category: store.CategoryActivity, Actor: "system",
+		OccurredAt: time.Now(), Payload: json.RawMessage(`{}`),
+	}
+	for name, edit := range map[string]func(*store.Event){
+		"half a surrogate pair in the payload": func(e *store.Event) { e.Payload = json.RawMessage(`{"nickname":"\ud83d"}`) },
+		"a NUL in a text column":               func(e *store.Event) { e.BroadcastKey = "k\x00" },
+	} {
+		bad := row
+		edit(&bad)
+		if _, err := s.AppendBusEvent(t.Context(), bad, "p:"+name, nil); !errors.Is(err, store.ErrUnstorable) {
+			t.Errorf("%s: err = %v, want ErrUnstorable", name, err)
+		}
+	}
+	if _, err := s.RoomEndedSince(t.Context(), "r\x00", time.Now()); !errors.Is(err, store.ErrUnstorable) {
+		t.Errorf("room ended dedup: err = %v, want ErrUnstorable", err)
+	}
+
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.AppendBusEvent(gone, row, "p:cancelled", nil); err == nil || errors.Is(err, store.ErrUnstorable) {
+		t.Errorf("cancelled: err = %v, want an ordinary error", err)
+	}
+	// A schema that is wrong is this side's fault, and fixing it saves the event.
+	if _, err := s.Pool().Exec(t.Context(), `ALTER TABLE moderation_events RENAME COLUMN payload TO payload_old`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AppendBusEvent(t.Context(), row, "p:schema", nil); err == nil || errors.Is(err, store.ErrUnstorable) {
+		t.Errorf("wrong schema: err = %v, want an ordinary error", err)
 	}
 }

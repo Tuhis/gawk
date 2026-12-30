@@ -23,6 +23,9 @@ Two user decisions anchor the scope (2026-07-18):
    minutes. The trade-off is accepted: a cluster-breaking PR merges green
    and the failure surfaces on the release PR (one step removed in
    attribution, never past a release).
+   (2026-12-30: the release PR now runs these tiers and little else. It
+   leaves the suites `main`'s push ran to that run, and `release-gate.yml`
+   holds it until `main` is green; see `CONTRIBUTING.md`.)
 2. **The GitHub free tier is a design constraint, but not at the expense of
    quality.** The repo is private (`Tuhis/gawk`), so every runner minute is
    billable against the 2,000 free minutes/month — the pipeline is designed

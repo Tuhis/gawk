@@ -23,6 +23,8 @@ vi.mock('../../lib/desktopLink', async (importActual) => ({
 
 import { BroadcasterScreen } from './BroadcasterScreen';
 import { useTransportStore } from '../../state/transportStore';
+import { claimAutomaticHandoff } from '../../lib/desktopLink';
+import { readRoomRejoin } from '../room/roomReturn';
 
 const WINDOWS_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
@@ -290,5 +292,53 @@ describe('?desktop=1 (D9)', () => {
     render(<BroadcasterScreen />);
     expect(within(modal()!).getByText('Opening the desktop app…')).toBeTruthy();
     expect(launches).toEqual([]);
+  });
+});
+
+describe('back from a room hop (docs/44 §4.8)', () => {
+  const hop = (handoff: 'opening' | 'auto', nickname: string | null) =>
+    sessionStorage.setItem('gawk:room-return', JSON.stringify({ code: 'AB2CD3', nickname, source: 'room', handoff }));
+  beforeEach(() => {
+    window.location.hash = '#/broadcast';
+  });
+
+  it('"Continue in the browser" is the room again, with the name from before', () => {
+    hop('opening', 'tuhis');
+    render(<BroadcasterScreen />);
+    fireEvent.click(within(modal()!).getByRole('button', { name: 'Continue in the browser' }));
+    expect(window.location.hash).toBe('#/room/AB2CD3');
+    expect(readRoomRejoin('AB2CD3')).toBe('tuhis');
+    // With "always" on, the room's button must not launch the app again.
+    expect(claimAutomaticHandoff('AB2CD3')).toBe(false);
+  });
+
+  it('so are Escape and "Stop doing this", and a guest stays one', () => {
+    hop('auto', null);
+    render(<BroadcasterScreen />);
+    fireEvent.keyDown(modal()!, { key: 'Escape' });
+    expect(window.location.hash).toBe('#/room/AB2CD3');
+    expect(readRoomRejoin('AB2CD3')).toBeNull();
+    cleanup();
+    window.location.hash = '#/broadcast';
+    hop('auto', null);
+    render(<BroadcasterScreen />);
+    fireEvent.click(within(modal()!).getByRole('button', { name: 'Stop doing this' }));
+    expect(window.location.hash).toBe('#/room/AB2CD3');
+  });
+
+  it('keeps a room link’s relay', () => {
+    useTransportStore.getState().setSessionOverride('https://relay.example:4433');
+    hop('opening', 'tuhis');
+    render(<BroadcasterScreen />);
+    fireEvent.click(within(modal()!).getByRole('button', { name: 'Continue in the browser' }));
+    expect(window.location.hash).toContain('#/room/AB2CD3?relay=');
+  });
+
+  it('a link from outside stays on this page', () => {
+    linkStash('vip-qy346he235');
+    render(<BroadcasterScreen linkDesktop />);
+    fireEvent.click(within(modal()!).getByRole('button', { name: 'Continue in the browser' }));
+    expect(modal()).toBeNull();
+    expect(window.location.hash).toBe('#/broadcast');
   });
 });

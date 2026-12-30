@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -983,4 +984,40 @@ func TestRoomOnAnotherPodShowsASilentPublisherAway(t *testing.T) {
 	}
 	pinging.Store(true)
 	creator.nextAttachmentLive(t, id, true)
+}
+
+// PresentSecret (docs/44 §4.8) is the home's to answer, wherever the session
+// came in: a participant proxied by another pod is granted in the session it
+// has, from the room's Secret.
+func TestPresentSecretThroughTheRoomProxy(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	room := staticRoomObject(t, "tuhisroom")
+	if err := unstructured.SetNestedMap(room.Object, map[string]any{"name": "room-tuhisroom", "key": "attach"}, "spec", "attachSecretRef"); err != nil {
+		t.Fatal(err)
+	}
+	secret := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Secret",
+		"metadata": map[string]any{"name": "room-tuhisroom", "namespace": "gawk"},
+		"data":     map[string]any{"attach": base64.StdEncoding.EncodeToString([]byte("s3cret"))},
+	}}
+	f := newRoomFleet(t, room, secret)
+	a := f.startRoomPod(t, ctx, "pod-a")
+	b := f.startRoomPod(t, ctx, "pod-b")
+
+	first := openControl(t, ctx, a.url("/room/tuhisroom"), f.clientTLS, "first")
+	first.nextState(t)
+	waitFor(t, 15*time.Second, func() bool { h, ok := b.store.Resolve("tuhisroom"); return ok && h.Live }, "pod-b to see the home")
+	second := openControl(t, ctx, b.url("/room/tuhisroom"), f.clientTLS, "second")
+	if st := second.nextState(t); st.Flags&wire.RoomStateFlagAttachOK != 0 {
+		t.Fatalf("a watcher may attach: %+v", st)
+	}
+	second.command(t, wire.RoomCommand{Kind: wire.RoomCommandPresentSecret, Secret: "nope"})
+	if e := second.nextEvent(t, wire.RoomEventCommandRejected); e.Command != wire.RoomCommandPresentSecret || e.Reason != wire.RoomRejectBadProof {
+		t.Fatalf("wrong secret: %+v", e)
+	}
+	second.command(t, wire.RoomCommand{Kind: wire.RoomCommandPresentSecret, Secret: "s3cret"})
+	if st := second.nextState(t); st.Flags&wire.RoomStateFlagAttachOK == 0 || len(st.Participants) != 2 {
+		t.Fatalf("right secret: %+v", st)
+	}
 }
