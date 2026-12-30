@@ -105,6 +105,8 @@ func CloudEventsType(rowType string) (string, bool) {
 // AppendBusEvent inserts one row ingested from the relay event bus, ignoring a
 // duplicate, and fans it out to webhooks when its type is webhook-eligible.
 //
+// An event Postgres refuses for its content is ErrUnstorable.
+//
 // The (inserted=false, err=nil) return is the ordinary case for a redelivery,
 // not an error: the consumer acks either way, which is exactly what makes the
 // bus's at-least-once delivery exactly-once storage.
@@ -149,7 +151,7 @@ func (s *Store) AppendBusEvent(ctx context.Context, e Event, source string, conf
 		// The duplicate case: this exact bus message is already a row.
 		return false, nil
 	case err != nil:
-		return false, fmt.Errorf("store: append bus event: %w", err)
+		return false, fmt.Errorf("store: append bus event: %w", unstorable(err))
 	}
 
 	// Only webhook-eligible types fan out, and each webhook's filter decides

@@ -200,6 +200,13 @@ view and pruned by `-activity-retention` (the audit trail never is). Ingest is
 exactly-once: every row carries the bus message's CloudEvents id in a unique
 `source` column, so a redelivery writes nothing and is acked anyway.
 
+An event that fails to store is retried for 24 hours, so a database outage
+loses nothing shorter than that. The exception is an event Postgres refuses for
+its content (SQLSTATE class 22), which no retry can store. It is dropped with
+an error in the log and counted as
+`gawk_admin_events_ingested_total{outcome="unstorable"}`. No known event does
+this, so any count is a bug to report.
+
 Turning it on cannot take the portal down: the consumer connects in the
 background and the leader retries the stream, so an unreachable or
 misconfigured NATS leaves the feed empty and everything else working. `GET
