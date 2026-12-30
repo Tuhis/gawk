@@ -29,6 +29,9 @@ struct ContactLine: View {
                 Text("Contact: \(appContact())")
                     .font(.footnote)
                     .foregroundStyle(Theme.accentText)
+                    // A footnote alone is 15 pt high, too small to tap.
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
             }
             .accessibilityIdentifier("safety.contact")
         }
