@@ -173,6 +173,7 @@ config:
     - gawk-broadcast://macos       # the macOS native broadcaster
     - gawk-broadcast://native      # gawk-pubsim (and the removed Go Linux app)
     - gawk://ios                   # the iOS app, to watch as well as broadcast
+    - gawk://android               # the Android app, to watch as well as broadcast
 
   # Capacity. Defaults are conservative; raise them against your uplink.
   maxSubscribers: 15               # per broadcast
@@ -196,6 +197,7 @@ Three kinds of client, and only the first two go in the list:
 | `gawk-broadcast-windows` | `gawk-broadcast://windows` | **Add it** if anyone will broadcast from Windows |
 | `gawk-broadcast-macos` | `gawk-broadcast://macos` | **Add it** if anyone will broadcast from a Mac |
 | `gawk-ios` | `gawk://ios` | **Add it** if anyone will watch or broadcast from an iPhone or iPad: the check covers `/subscribe` and `/echo` too. Since R94 the app joins room voice, so add it to the **bridge's** `allowedOrigins` too ([§15](#15-room-voice-through-mumble-r79)) |
+| `gawk-android` | `gawk://android` | **Add it** if anyone will watch or broadcast from an Android phone. The app has no calls, so the bridge doesn't need it |
 | Relay pods, in cluster mode | `gawk-server://native-internal-edge` | **Do not add it.** Built in |
 
 The native broadcasters do not send an `https://` origin — they are not
