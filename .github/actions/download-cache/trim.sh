@@ -12,10 +12,14 @@ start=$(date +%s)
 removed=$({ find "$dir/npm" "$dir/crates" -ignore_readdir_race -type f \
   -mtime +"$days" -printf '%s\n' -delete || true; } |
   awk '{ n++; b += $1 } END { printf "%d files, %.0f MiB", n, b / 2^20 }')
+
+# Logged before the sizes, as in go-shared-cache: the job may end during du.
+log=$dir/trim.log
+node=${CI_CACHE_NODE:-$(hostname)}
+echo "$(date -u +%FT%TZ) $node: removed $removed older than ${days}d in $(($(date +%s) - start))s" >>"$log"
 touch "$dir/trim.stamp"
+
 sizes=$({ du -sm "$dir/npm" "$dir/crates" 2>/dev/null || true; } |
   awk '{ sub(".*/", "", $2); printf "%s%s=%sMiB", sep, $2, $1; sep = " " }')
-
-log=$dir/trim.log
-echo "$(date -u +%FT%TZ) ${CI_CACHE_NODE:-$(hostname)}: removed $removed older than ${days}d in $(($(date +%s) - start))s; now $sizes" >>"$log"
+echo "$(date -u +%FT%TZ) $node: now $sizes" >>"$log"
 tail -n 200 "$log" >"$log.tmp" && mv "$log.tmp" "$log"

@@ -55,11 +55,12 @@
 # 5 days, and took the 120Gi quota from 61 to 120 GiB in a day (2026-10-27,
 # runs 40460177076, 40459397621, ...). Here an entry goes after TRIM_HOURS
 # unused. At most one job per node every 6 hours runs the pass, in the
-# background so no job waits on it, and appends a line to go/trim.log that
-# the next job prints. It deletes exactly what Go's own trim deletes, just
-# sooner: Go refreshes an entry's mtime on use (at most hourly), and a job
-# that finds an entry gone treats it as a miss and rebuilds it. GOMODCACHE is
-# left alone; trim.log reports its size so that can be decided on numbers.
+# background so no job waits on it, and appends to go/trim.log, whose end the
+# next job prints: what it removed, then the sizes if its job lasted that long.
+# It deletes exactly what Go's own trim deletes, just sooner: Go refreshes an
+# entry's mtime on use (at most hourly), and a job that finds an entry gone
+# treats it as a miss and rebuilds it. GOMODCACHE is left alone; trim.log
+# reports its size so that can be decided on numbers.
 #
 # staticcheck's analysis cache (STATICCHECK_CACHE, the staticcheck action) lives
 # beside GOCACHE for the same reason: from cold, staticcheck re-analyses every
@@ -119,7 +120,7 @@ runs:
         fi
         df -h "$root" | sed 's/^/  /'
         if [ -f "$root/go/trim.log" ]; then
-          echo "  last trim: $(tail -n 1 "$root/go/trim.log")"
+          tail -n 2 "$root/go/trim.log" | sed 's/^/  trim log: /'
         fi
 
         # The trim (header). The stamp is touched when a pass finishes, so a
