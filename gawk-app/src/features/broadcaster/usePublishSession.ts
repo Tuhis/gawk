@@ -70,16 +70,23 @@ function releaseGrant(grant: Promise<DisplayStreamGrant>): void {
 // reclaims the previous broadcast ID and falls back to minting a new one.
 export function usePublishSession({
   leaveRoomWithBroadcast,
+  mayReclaim,
   askForSecret,
 }: {
   // Any end of the broadcast takes the page out of its room
-  // (useBroadcastRoomState), which keeps the room to rejoin.
-  leaveRoomWithBroadcast: () => void;
+  // (useBroadcastRoomState), which keeps the room to rejoin. `stopped`: by the Stop
+  // button, which ends the broadcast on the relay too.
+  leaveRoomWithBroadcast: (stopped: boolean) => void;
+  // False when the old broadcast ID may still be in a room this start is not
+  // going to: it starts under a new one.
+  mayReclaim: () => boolean;
   // A secret-less connect to a non-default relay failed: ask for one.
   askForSecret: (draft: string, note: string | null) => void;
 }) {
   const pipelineRef = useRef<BroadcastSessionLike | null>(null);
   const unmountedRef = useRef(false);
+  // The Stop button ended the latest start.
+  const stoppedRef = useRef(false);
   // The display grant of the latest start. The screen owns it (handleStart
   // requests it in the click), so the unmount cleanup releases it: leaving
   // mid-connect stops a session that never consumed it and whose start()
@@ -258,7 +265,7 @@ export function usePublishSession({
         // The page's room exists only for a live broadcast: a failure takes
         // the page out of it, so the card saying what happened is what the
         // broadcaster sees — not a room view still reading LIVE.
-        leaveRoomWithBroadcast();
+        leaveRoomWithBroadcast(false);
       },
       onEnded: () => {
         liveRef.current = false;
@@ -271,7 +278,7 @@ export function usePublishSession({
         setStatus((prev) => (prev === 'error' ? prev : 'idle'));
         // Stop, the browser's "Stop sharing", the hidden-tab watchdog: back
         // to the card (its Start, its note), with the room pending.
-        leaveRoomWithBroadcast();
+        leaveRoomWithBroadcast(stoppedRef.current);
       },
       // This session's telemetry identity. A transport auto-resume delivers a
       // new one, which begins a new telemetry session — the relay session it
@@ -296,9 +303,10 @@ export function usePublishSession({
 
     const { resolutionSelection: res, framerateSelection } =
       useBroadcastSettingsStore.getState();
+    stoppedRef.current = false;
     let activeId = broadcastId;
     let triedReclaim = false;
-    if (activeId && broadcastServerRef.current !== serverUrl) {
+    if (activeId && (broadcastServerRef.current !== serverUrl || !mayReclaim())) {
       setBroadcastId(null);
       resumeTokenRef.current = null;
       setResumeReady(false);
@@ -339,6 +347,7 @@ export function usePublishSession({
           // already flipped the stage to LIVE — reset it here or the screen
           // is stranded on a dead LIVE stage with the error card unreachable.
           setSourceStream(null);
+          leaveRoomWithBroadcast(false);
           await showStartFailure(e, grant, publishSecret !== '');
           return;
         }
@@ -379,6 +388,7 @@ export function usePublishSession({
       // Same stage reset as the reclaim catch above: no onEnded follows a
       // start() rejection.
       setSourceStream(null);
+      leaveRoomWithBroadcast(false);
       pipelineRef.current = null;
       // A connect-phase failure against a non-default relay with no secret
       // presented is offered as "may require a publish secret" + retry — the
@@ -403,10 +413,11 @@ export function usePublishSession({
       }
       await showStartFailure(e, grant, publishSecret !== '');
     }
-  }, [broadcastId, telemetry, leaveRoomWithBroadcast, askForSecret]);
+  }, [broadcastId, telemetry, leaveRoomWithBroadcast, mayReclaim, askForSecret]);
 
   const handleStop = useCallback(async () => {
     if (!pipelineRef.current) return;
+    stoppedRef.current = true;
     setStatus('stopping');
     // The one deliberate Stop: the relay ends the broadcast now, so viewers
     // see the ended card instead of a frozen frame (docs/79 D9).

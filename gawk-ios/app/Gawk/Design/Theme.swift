@@ -21,7 +21,7 @@ enum Theme {
     /// Text, and the primary button's fill.
     static let text = Color(css: "#e8eaed") // global.css --text
     static let muted = Color(css: "#9aa1ad") // global.css --muted
-    /// Chevrons and placeholders only: it fails 4.5:1 for body text.
+    /// Chevrons and placeholders: the quietest text that still reads.
     static let faint = Color(css: "#868d99") // global.css --faint
 
     static let accent = Color(css: "#6b8afe") // global.css --accent

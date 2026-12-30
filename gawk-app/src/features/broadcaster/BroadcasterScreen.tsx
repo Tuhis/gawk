@@ -68,6 +68,7 @@ export function BroadcasterScreen({
   const prompts = usePublishPrompts();
   const session = usePublishSession({
     leaveRoomWithBroadcast: room.leaveRoomWithBroadcast,
+    mayReclaim: room.mayReclaim,
     askForSecret: prompts.askForSecret,
   });
   const { pipelineRef, videoRef, status, sourceStream, stats, encoderInfo, broadcastId, resumeTokenRef, resumeReady } = session;

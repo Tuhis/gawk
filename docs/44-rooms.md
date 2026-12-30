@@ -584,6 +584,11 @@ The canvas itself is the reference for RM4/RM5 and is linked from §12.
   refuses to mint another room for it, so "Try again" rejoins the same room
   rather than opening a new one. Verified by `BroadcasterScreen.room.test.tsx`
   ("Try again after a failure in a friend's room rejoins that room").
+  Only the Stop button ends the broadcast on the relay. After any other end,
+  a start that goes to a different room, or to none, uses a new broadcast ID,
+  because the old one would come back in the old room; the old stream link
+  stops working in that case. Verified by the same file ("another choice
+  after the capture ended in a friend's room").
 - *(Revision 2026-10-02.)* **Leaving a room by choice takes your stream
   out of it.** The footer's leave button and More → Leave room send
   `Detach` for the own broadcast, then close the control session once the
