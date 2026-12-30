@@ -9,11 +9,17 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Tuhis/gawk/gawk-admin/internal/kube"
 	"github.com/Tuhis/gawk/gawk-admin/internal/relayscan"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 )
+
+// roomListTimeout bounds the Room CR list. It runs just when a pod has already
+// cost the scan its own timeout, and the view polls every 5 s and drops an
+// answer that takes longer.
+const roomListTimeout = time.Second
 
 // broadcastRoomJSON is one room that a row of the broadcasts list is in.
 type broadcastRoomJSON struct {
@@ -69,15 +75,23 @@ func (a *API) joinRooms(ctx context.Context, rows []broadcastJSON, snap relaysca
 		}
 	}
 
+	complete := known
 	walls := map[string]bool{}
 	if (!known || twoRooms) && a.opts.Rooms != nil {
-		crs, err := a.opts.Rooms.List(ctx)
+		listCtx, cancel := context.WithTimeout(ctx, roomListTimeout)
+		crs, err := a.opts.Rooms.List(listCtx)
+		cancel()
 		if err != nil {
 			a.log.Warn("listing rooms for the broadcast view failed; grouping by the scan alone", "err", err)
 		} else {
 			known = true
 			for _, obj := range crs {
 				if obj.Err != nil {
+					// Unreadable. If a pod is missing, this may be the room of a
+					// stream nothing else places.
+					if _, live := byName[obj.Name]; !live && !complete {
+						known = false
+					}
 					continue
 				}
 				walls[obj.Name] = obj.Room.Spec.Pop != ""

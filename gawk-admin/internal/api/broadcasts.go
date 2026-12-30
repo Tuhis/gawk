@@ -45,6 +45,7 @@ func (a *API) handleListBroadcasts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, CodeUnavailable, "relay enumeration is not configured")
 		return
 	}
+	feed := a.askFeed(r.Context())
 	snap, err := a.opts.Fleet.Snapshot(r.Context())
 	if err != nil {
 		a.log.Error("relay enumeration failed", "err", err)
@@ -95,7 +96,7 @@ func (a *API) handleListBroadcasts(w http.ResponseWriter, r *http.Request) {
 		Broadcasts:   out,
 		Rooms:        roomList,
 		RoomsKnown:   roomsKnown,
-		Activity:     a.activityFeed(r.Context(), snap),
+		Activity:     a.activityFeed(r.Context(), <-feed, snap),
 		PodsResolved: snap.PodsResolved,
 		PodsAnswered: snap.PodsAnswered,
 	})

@@ -322,3 +322,77 @@ func TestActivityIsUnknownWhenPostgresIsDown(t *testing.T) {
 		t.Errorf("activity = %+v, want unknown", got)
 	}
 }
+
+// A CR that cannot be read may be the room of a stream nothing else places.
+// That matters only while a pod has not answered.
+func TestAnUnreadableRoomLeavesStreamsUnknown(t *testing.T) {
+	bad := kube.RoomObject{Name: "friday", Err: errors.New("spec: wrong type")}
+	h := newHarnessWithoutPostgres(t, withRooms(newFakeRooms(bad), &memoryRecorder{}))
+	h.fleet.set(scan([]relayscan.Pod{upPod("relay-0"), {Name: "10.0.0.2:2112"}}, "AAA222"))
+	if getBroadcastRooms(h).RoomsKnown {
+		t.Error("a pod is down and a CR is unreadable, but roomsKnown is true")
+	}
+
+	complete := scan([]relayscan.Pod{upPod("relay-0")}, "AAA222")
+	complete.Rooms = []relayscan.RoomAggregate{
+		room("one", rooms.KindStatic, time.Now(), "AAA222"), room("two", rooms.KindStatic, time.Now(), "AAA222"),
+	}
+	h.fleet.set(complete)
+	if !getBroadcastRooms(h).RoomsKnown {
+		t.Error("every pod answered, so the unreadable CR hides nothing")
+	}
+}
+
+// slowFleet, stuckRooms and slowBus are an outage that takes a relay pod, the
+// API server and NATS with it.
+type slowFleet struct {
+	snap relayscan.Snapshot
+	wait time.Duration
+}
+
+func (f slowFleet) Snapshot(context.Context) (relayscan.Snapshot, error) {
+	time.Sleep(f.wait)
+	return f.snap, nil
+}
+
+func (slowFleet) Invalidate() {}
+
+type stuckRooms struct{ *fakeRooms }
+
+func (stuckRooms) List(ctx context.Context) ([]kube.RoomObject, error) {
+	// Not for ever: a caller that sets no limit must fail the test, not hang it.
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(6 * time.Second):
+		return nil, errors.New("nobody gave up on it")
+	}
+}
+
+type slowBus struct{ wait time.Duration }
+
+func (slowBus) Health(context.Context) *eventbus.Health { return nil }
+func (b slowBus) Feed(context.Context) eventbus.FeedState {
+	time.Sleep(b.wait)
+	return eventbus.FeedUnknown
+}
+
+// The page polls every 5 s and drops an answer that takes longer, so what the
+// rooms and the feed add to a slow scan is bounded (docs/106 §5).
+func TestBroadcastsAnswerDuringAnOutage(t *testing.T) {
+	const slow = 2 * time.Second
+	h := newHarnessWithoutPostgres(t, func(o *api.Options, _ *harness) {
+		o.Fleet = slowFleet{scan([]relayscan.Pod{upPod("relay-0"), {Name: "10.0.0.2:2112"}}, "AAA222"), slow}
+		o.Rooms, o.Recorder = stuckRooms{newFakeRooms()}, &memoryRecorder{}
+		o.Bus = slowBus{slow}
+	})
+	start := time.Now()
+	page := getBroadcastRooms(h)
+	// The scan and the feed side by side, then the bounded CR list.
+	if took, limit := time.Since(start), slow+1800*time.Millisecond; took > limit {
+		t.Errorf("answered in %v, want under %v", took, limit)
+	}
+	if page.RoomsKnown || page.Activity == nil || page.Activity.State != "unknown" {
+		t.Errorf("page = %+v", page)
+	}
+}

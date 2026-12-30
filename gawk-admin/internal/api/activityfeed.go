@@ -29,11 +29,19 @@ type activityFeedJSON struct {
 	State eventbus.FeedState `json:"state"`
 }
 
-func (a *API) activityFeed(ctx context.Context, snap relayscan.Snapshot) *activityFeedJSON {
+// askFeed puts the question to the bus and returns at once. NATS can take its
+// whole timeout to not answer, and the page must not add that to a slow scan.
+func (a *API) askFeed(ctx context.Context) <-chan eventbus.FeedState {
+	out := make(chan eventbus.FeedState, 1)
 	if a.opts.Bus == nil {
-		return nil
+		out <- eventbus.FeedOff
+		return out
 	}
-	state := a.opts.Bus.Feed(ctx)
+	go func() { out <- a.opts.Bus.Feed(ctx) }()
+	return out
+}
+
+func (a *API) activityFeed(ctx context.Context, state eventbus.FeedState, snap relayscan.Snapshot) *activityFeedJSON {
 	if state == eventbus.FeedOff {
 		return nil
 	}
