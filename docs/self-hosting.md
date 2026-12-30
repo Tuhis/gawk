@@ -1361,7 +1361,6 @@ rooms:
   maxRooms: 10
   maxBroadcasts: 4
   maxParticipants: 50
-  # createSecretRef: {name: gawk-room-invite, key: secret}   # optional gate on minting
 ```
 
 That renders the `Room` CRD (kept on uninstall, like `Ban`), the room
@@ -1369,9 +1368,26 @@ knobs, and — in cluster mode — a Role that lets the pods write `Room` CRs
 and read the Secrets static rooms reference. Dynamic rooms need nothing
 else: a broadcaster mints one from the broadcaster page (or
 the native broadcasters' Room row), viewers type the six-character code into the
-same join box a broadcast code goes in. `-room-create-secret` (chart
-`rooms.createSecret`/`createSecretRef`) makes minting invite-only; static
-rooms are unaffected by it.
+same join box a broadcast code goes in.
+
+**The room creation secret is gone** (removed 2026-12-30). Relays used to
+take `-room-create-secret` (`GAWK_ROOM_CREATE_SECRET`, chart
+`rooms.createSecret`/`createSecretRef`), which refused a new room or call
+without it. If you set it, an upgrade changes two things:
+
+- Anyone who can stream to your relay can now create rooms, and, with
+  `rooms.calls.enabled`, start calls. `config.publishSecret` is the gate
+  that remains: **set it before you upgrade** if creation should stay
+  limited to people you invited. `rooms.maxRooms` bounds how many rooms
+  exist.
+- A relay started with the `-room-create-secret` **flag** refuses to start
+  ("flag provided but not defined") until you remove it. The
+  `GAWK_ROOM_CREATE_SECRET` variable and the two chart values are ignored
+  **without a warning**, so remove them yourself; a Secret that
+  `createSecretRef` named is no longer read and can be deleted.
+
+Joining a room never needed the secret, and static rooms, their attach
+secrets and creator tokens work as before.
 
 **Whoever holds a room's code can see who is in it without joining**
 (R91, [`docs/95`](95-calls.md) §5.9): the app's call lobby and its
@@ -1526,8 +1542,7 @@ Turn it on in both charts:
   link's request is refused.
 
 **Set `config.publishSecret`** on a relay that is not private. A call
-starts with no broadcast, so the publish secret (and
-`rooms.createSecret`, when set) is what gates it. Without one, anyone who
+starts with no broadcast, so the publish secret is what gates it. Without one, anyone who
 reaches the relay can open `rooms.calls.maxPerIP` calls (default 2) of
 `rooms.cameras.maxPerRoom` cameras each. That cap is per pod and exact
 only with `service.externalTrafficPolicy: Local`; `rooms.maxRooms` bounds

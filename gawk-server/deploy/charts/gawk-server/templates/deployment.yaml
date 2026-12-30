@@ -302,17 +302,6 @@ spec:
               value: {{ .Values.rooms.knocks.maxPerIP | quote }}
             - name: GAWK_ROOM_KNOCK_TIMEOUT
               value: {{ .Values.rooms.knocks.timeout | quote }}
-            {{- if or .Values.rooms.createSecretRef .Values.rooms.createSecret }}
-            - name: GAWK_ROOM_CREATE_SECRET
-              {{- if .Values.rooms.createSecretRef }}
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.rooms.createSecretRef.name | quote }}
-                  key: {{ .Values.rooms.createSecretRef.key | quote }}
-              {{- else }}
-              value: {{ .Values.rooms.createSecret | quote }}
-              {{- end }}
-            {{- end }}
             {{- if .Values.rooms.cameras.enabled }}
             # R89 (docs/93 D8): cameras in a room, with every knob plumbed.
             - name: GAWK_ROOM_CAMERAS

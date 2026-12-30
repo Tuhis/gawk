@@ -581,14 +581,13 @@ func TestRoomKnobs(t *testing.T) {
 		"-max-rooms", "3",
 		"-max-room-broadcasts", "2",
 		"-max-room-participants", "7",
-		"-room-create-secret", "invite",
 		"-rooms-file", "/etc/gawk/rooms.json",
 	}, noEnv)
 	if err != nil {
 		t.Fatalf("ParseFlags: %v", err)
 	}
 	if !cfg.Rooms || cfg.RoomEmptyGrace != 90*time.Second || cfg.MaxRooms != 3 || cfg.MaxRoomBroadcasts != 2 ||
-		cfg.MaxRoomParticipants != 7 || cfg.RoomCreateSecret != "invite" || cfg.RoomsFile != "/etc/gawk/rooms.json" {
+		cfg.MaxRoomParticipants != 7 || cfg.RoomsFile != "/etc/gawk/rooms.json" {
 		t.Errorf("flags not carried through: %+v", cfg)
 	}
 	cfg, err = ParseFlags(nil, envMap(map[string]string{
@@ -597,14 +596,13 @@ func TestRoomKnobs(t *testing.T) {
 		"GAWK_MAX_ROOMS":             "4",
 		"GAWK_MAX_ROOM_BROADCASTS":   "3",
 		"GAWK_MAX_ROOM_PARTICIPANTS": "8",
-		"GAWK_ROOM_CREATE_SECRET":    "env-invite",
 		"GAWK_ROOMS_FILE":            "/env/rooms.json",
 	}))
 	if err != nil {
 		t.Fatalf("ParseFlags(env): %v", err)
 	}
 	if !cfg.Rooms || cfg.RoomEmptyGrace != 45*time.Second || cfg.MaxRooms != 4 || cfg.MaxRoomBroadcasts != 3 ||
-		cfg.MaxRoomParticipants != 8 || cfg.RoomCreateSecret != "env-invite" || cfg.RoomsFile != "/env/rooms.json" {
+		cfg.MaxRoomParticipants != 8 || cfg.RoomsFile != "/env/rooms.json" {
 		t.Errorf("env fallback not honoured: %+v", cfg)
 	}
 	cfg, err = ParseFlags([]string{"-max-rooms", "9"}, envMap(map[string]string{"GAWK_MAX_ROOMS": "4"}))

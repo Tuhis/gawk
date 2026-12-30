@@ -90,7 +90,6 @@ func TestRoomOptionsCarryAllKnobs(t *testing.T) {
 		MaxRooms:            3,
 		MaxRoomBroadcasts:   5,
 		MaxRoomParticipants: 11,
-		RoomCreateSecret:    "invite",
 		// R79 (docs/80 §11.4): the voice knobs the registry consumes.
 		VoiceBridgeAddr:      "bridge:4444",
 		VoiceBridgePublicURL: "https://voice.example/voice",
@@ -117,7 +116,6 @@ func TestRoomOptionsCarryAllKnobs(t *testing.T) {
 		MaxRooms:        3,
 		MaxBroadcasts:   5,
 		MaxParticipants: 11,
-		CreateSecret:    "invite",
 		Voice: roomsrv.VoiceOptions{
 			Enabled:         true,
 			PublicURL:       "https://voice.example/voice",
@@ -223,7 +221,6 @@ func TestStartupLogCarriesTheSanitizedConfig(t *testing.T) {
 		AdminOIDCIssuer:  "https://idp.example/realms/gawk",
 		PublishSecret:    "sentinel-publish",
 		AdminAPIToken:    "sentinel-admin",
-		RoomCreateSecret: "sentinel-room",
 		InternalPSK:      "sentinel-psk",
 		ResumeTokenKey:   []byte("sentinel-resume"),
 		TelemetryKey:     []byte("sentinel-telemetry"),

@@ -26,8 +26,6 @@ type CallOptions struct {
 // MintCallRequest is a /room/new?call=1 request after the transport's own
 // gates (drain, rate limit, ban, the publish secret).
 type MintCallRequest struct {
-	// CreateSecret is the presented -room-create-secret.
-	CreateSecret string
 	// Source is the address -max-calls-per-ip counts the room against. The
 	// zero value is not counted: the transport passes it for the addresses
 	// its connection rate limiter also exempts.
@@ -45,9 +43,8 @@ func (r *Registry) CallsEnabled() bool {
 // MintCall creates a dynamic room with no broadcast (docs/95 D2): cameras
 // on, and a temporary Mumble channel when voice is configured and
 // -voice-max-rooms has room (a call without voice is still created). Gate
-// order: calls enabled (ErrCallsDisabled), create secret (ErrForbidden),
-// the source's open calls (ErrMaxCalls), -max-rooms (ErrMaxRooms), the
-// store (ErrUnavailable). Like Mint, the room starts its empty grace at
+// order: calls enabled (ErrCallsDisabled), the source's open calls
+// (ErrMaxCalls), -max-rooms (ErrMaxRooms), the store (ErrUnavailable). Like Mint, the room starts its empty grace at
 // once, so a call whose session never arrives is reclaimed.
 //
 // There is no repeat: a call has no minter to recognise one by, so a
@@ -56,9 +53,6 @@ func (r *Registry) CallsEnabled() bool {
 func (r *Registry) MintCall(ctx context.Context, req MintCallRequest) (MintResult, error) {
 	if !r.CallsEnabled() {
 		return MintResult{}, ErrCallsDisabled
-	}
-	if err := r.CheckCreateSecret(req.CreateSecret); err != nil {
-		return MintResult{}, err
 	}
 	r.mu.Lock()
 	tokens := r.tokens

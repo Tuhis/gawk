@@ -3828,9 +3828,7 @@ explicit hooks for both without building either.
   accounts. Dynamic rooms are created only from a running broadcast; the
   landing page is unchanged. Native broadcasters attach by flag/profile
   and get an "open room view" action.
-- Every knob through `registryOptions`; `-rooms` defaults off, and
-  `-room-create-secret` is the hosted-deployment gate for dynamic-room
-  creation.
+- Every knob through `registryOptions`; `-rooms` defaults off.
 
 **Non-goals**: voice, chat, input forwarding and room recording (hooks
 only); thumbnails for non-focused tiles (listed follow-up); accounts;

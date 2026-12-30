@@ -2858,14 +2858,6 @@ jobs:
           grep -qE 'name: POD_IP$' <<<"$both"
           grep -qE 'name: POD_NAME$' <<<"$both"
           grep -q 'POD_NAMESPACE' <<<"$both"
-          # The create-secret rides the same literal-or-ref plumbing as
-          # publishSecret, and the Ref form never leaks a literal.
-          lit=$(helm template "$chart" --set rooms.enabled=true --set rooms.createSecret=invite-only)
-          grep -A1 'name: GAWK_ROOM_CREATE_SECRET' <<<"$lit" | grep -q 'value: "invite-only"'
-          ref=$(helm template "$chart" --set rooms.enabled=true \
-                  --set rooms.createSecretRef.name=room-create --set rooms.createSecretRef.key=secret)
-          grep -A4 'name: GAWK_ROOM_CREATE_SECRET' <<<"$ref" | grep -q 'name: "room-create"'
-          if grep -q 'invite-only' <<<"$ref"; then echo "::error::the Ref form leaked a literal"; exit 1; fi
           helm lint "$chart" --set rooms.enabled=true --set config.clusterMode=true
 
       # R74 PP6 (docs/76 §11): the Pop CRD and the RBAC that writes its

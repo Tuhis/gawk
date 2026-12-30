@@ -271,34 +271,31 @@ func (allLive) BroadcastState(string) (BroadcastState, bool) {
 }
 
 func TestMintGates(t *testing.T) {
-	f := newFixture(t, func(o *Options) { o.CreateSecret = "s3cret"; o.MaxRooms = 1 })
+	f := newFixture(t, func(o *Options) { o.MaxRooms = 1 })
 	ctx := context.Background()
 	f.bc.set("ABCDEF", BroadcastState{Live: true})
 	tok := f.tokens.MintResume("ABCDEF")
-	if _, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "ABCDEF", ResumeToken: tok}); !errors.Is(err, ErrForbidden) {
-		t.Errorf("missing create secret: %v", err)
-	}
-	if _, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "ABCDEF", ResumeToken: f.tokens.MintResume("OTHER1"), CreateSecret: "s3cret"}); !errors.Is(err, ErrForbidden) {
+	if _, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "ABCDEF", ResumeToken: f.tokens.MintResume("OTHER1")}); !errors.Is(err, ErrForbidden) {
 		t.Errorf("wrong resume token: %v", err)
 	}
-	if _, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "ZZZZZZ", ResumeToken: f.tokens.MintResume("ZZZZZZ"), CreateSecret: "s3cret"}); !errors.Is(err, ErrNotFound) {
+	if _, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "ZZZZZZ", ResumeToken: f.tokens.MintResume("ZZZZZZ")}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown broadcast: %v", err)
 	}
-	res, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "ABCDEF", ResumeToken: tok, CreateSecret: "s3cret"})
+	res, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "ABCDEF", ResumeToken: tok})
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
 	// The same broadcast minting again gets its room back, and that takes
 	// no second slot: the limit below still counts one room.
-	if again, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "ABCDEF", ResumeToken: tok, CreateSecret: "s3cret"}); err != nil || again.Code != res.Code {
+	if again, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "ABCDEF", ResumeToken: tok}); err != nil || again.Code != res.Code {
 		t.Errorf("the same broadcast minting again: %+v, %v; want its room", again, err)
 	}
 	f.bc.set("GHJKMN", BroadcastState{Live: true})
-	if _, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "GHJKMN", ResumeToken: f.tokens.MintResume("GHJKMN"), CreateSecret: "s3cret"}); !errors.Is(err, ErrMaxRooms) {
+	if _, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "GHJKMN", ResumeToken: f.tokens.MintResume("GHJKMN")}); !errors.Is(err, ErrMaxRooms) {
 		t.Errorf("max rooms: %v", err)
 	}
 	f.reg.EndRoom(res.Code, wire.RoomEndReasonCreator)
-	if _, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "GHJKMN", ResumeToken: f.tokens.MintResume("GHJKMN"), CreateSecret: "s3cret"}); err != nil {
+	if _, err := f.reg.Mint(ctx, MintRequest{BroadcastID: "GHJKMN", ResumeToken: f.tokens.MintResume("GHJKMN")}); err != nil {
 		t.Errorf("mint after the first room ended: %v", err)
 	}
 }

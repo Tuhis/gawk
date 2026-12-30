@@ -131,12 +131,12 @@ func (s *Server) roomRejectBanned(w http.ResponseWriter, r *http.Request, route 
 // handleRoomNew mints a dynamic room (docs/44 §4.4 step 1). With call=1 it
 // mints a call instead, which needs no broadcast (handleCallNew). Query params:
 // broadcast (the live broadcast to attach), resume (its resume token, hex),
-// label (tile label), create (the -room-create-secret), name (nickname
+// label (tile label), name (nickname
 // fallback), voice (=1 asks for a voice-live room, R79 docs/80 C3; granted
 // only with voice configured and under -voice-max-rooms, otherwise the room
-// is minted without it). Every gate answers pre-upgrade: 403 wrong create secret or
-// resume token, 404 unknown broadcast, 409 broadcast already in a room it
-// did not mint, 429 -max-rooms, 503 store unavailable. A broadcast still in
+// is minted without it). Every gate answers pre-upgrade: 403 wrong resume
+// token, 404 unknown broadcast, 409 broadcast already in a room it did not
+// mint, 429 -max-rooms, 503 store unavailable. A broadcast still in
 // the room it minted gets that room again (roomsrv.Registry.Mint).
 func (s *Server) handleRoomNew(w http.ResponseWriter, r *http.Request) {
 	const route = "room"
@@ -163,11 +163,10 @@ func (s *Server) handleRoomNew(w http.ResponseWriter, r *http.Request) {
 	}
 	token, _ := hex.DecodeString(q.Get("resume"))
 	res, err := reg.Mint(r.Context(), roomsrv.MintRequest{
-		BroadcastID:  q.Get("broadcast"),
-		ResumeToken:  token,
-		Label:        q.Get("label"),
-		CreateSecret: q.Get("create"),
-		Voice:        q.Get("voice") == "1",
+		BroadcastID: q.Get("broadcast"),
+		ResumeToken: token,
+		Label:       q.Get("label"),
+		Voice:       q.Get("voice") == "1",
 		// R89 (docs/93 D25): ignored by the registry without -room-cameras.
 		Cameras: q.Get("cameras") == "1",
 		// R97 (docs/100 D1): only with cameras.
@@ -208,16 +207,16 @@ func (s *Server) handleRoomNew(w http.ResponseWriter, r *http.Request) {
 // broadcast. broadcast, resume, label, voice and cameras are ignored. The
 // drain, the rate limiter and the IP ban have already answered; the rest,
 // in order and each before the upgrade: 404 without -room-calls and
-// -room-cameras, 403 wrong or missing create secret, 403 wrong or missing
-// publish secret (a call's participants publish cameras, D3), 429
-// -max-calls-per-ip, 429 -max-rooms, 503 store unavailable.
+// -room-cameras, 403 wrong or missing publish secret (a call's
+// participants publish cameras, D3), 429 -max-calls-per-ip, 429
+// -max-rooms, 503 store unavailable.
 func (s *Server) handleCallNew(w http.ResponseWriter, r *http.Request, reg *roomsrv.Registry) {
 	const route = "room"
 	q := r.URL.Query()
-	err := s.checkCallGates(reg, q.Get("create"), q.Get("secret"))
+	err := s.checkCallGates(reg, q.Get("secret"))
 	var res roomsrv.MintResult
 	if err == nil {
-		res, err = reg.MintCall(r.Context(), roomsrv.MintCallRequest{CreateSecret: q.Get("create"), Source: s.callSource(r),
+		res, err = reg.MintCall(r.Context(), roomsrv.MintCallRequest{Source: s.callSource(r),
 			// R97 (docs/100 D1): the call asks before people join.
 			Ask: q.Get("ask") == "1"})
 	}
@@ -252,16 +251,12 @@ func (s *Server) handleCallNew(w http.ResponseWriter, r *http.Request, reg *room
 var errCallPublishSecret = fmt.Errorf("%w: publish secret", roomsrv.ErrForbidden)
 
 // checkCallGates runs the call mint's gates that precede the caps, in the
-// design's order: enabled, create secret, publish secret. The registry
-// checks the first two again in MintCall; they are asked here so the
-// publish secret, which is the transport's, is answered between them and
-// the caps.
-func (s *Server) checkCallGates(reg *roomsrv.Registry, create, secret string) error {
+// design's order: enabled, publish secret. The registry checks the first
+// again in MintCall; it is asked here so the publish secret, which is the
+// transport's, is answered between it and the caps.
+func (s *Server) checkCallGates(reg *roomsrv.Registry, secret string) error {
 	if !reg.CallsEnabled() {
 		return roomsrv.ErrCallsDisabled
-	}
-	if err := reg.CheckCreateSecret(create); err != nil {
-		return err
 	}
 	if s.cfg.PublishSecret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(s.cfg.PublishSecret)) != 1 {
 		return errCallPublishSecret
