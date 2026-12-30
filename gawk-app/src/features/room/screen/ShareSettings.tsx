@@ -25,6 +25,7 @@ export function ShareSettings({
   return (
     <SettingsSheet
       onClose={onClose}
+      room={null}
       supportMatrix={supportMatrix}
       codecMatrices={codecMatrices}
       pipelineRef={share.pipelineRef}

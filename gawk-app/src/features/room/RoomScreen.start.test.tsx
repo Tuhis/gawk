@@ -80,7 +80,7 @@ const h = vi.hoisted(() => {
   const broadcasts: FakeBroadcast[] = [];
   const presented: { secret: string; answer: (a: unknown) => void }[] = [];
   const checks: { secret: string; signal: AbortSignal; answer: (a: 'ok' | 'refused' | 'unreachable') => void }[] = [];
-  const state = { pickers: 0, startError: null as unknown, support: 'desktop', oldRelay: false, lateClick: false };
+  const state = { pickers: 0, pick: (() => {}) as (grant: unknown) => void, startError: null as unknown, support: 'desktop', oldRelay: false, lateClick: false };
   return { rooms, FakeRoomSession, broadcasts, FakeBroadcast, presented, checks, state };
 });
 
@@ -110,7 +110,7 @@ vi.mock('../../media/capture', async (importActual) => ({
   ...(await importActual<typeof import('../../media/capture')>()),
   acquireDisplayStream: () => {
     h.state.pickers++;
-    return new Promise(() => {});
+    return new Promise((pick) => (h.state.pick = pick));
   },
 }));
 vi.mock('../broadcaster/phoneCapture', async (importActual) => ({
@@ -224,6 +224,11 @@ describe('Start streaming here opens over the room', () => {
     clickStartHere();
     expect(h.state.pickers).toBe(1);
     expect(screen.queryByTestId('start-stream-dialog')).toBeNull();
+    // The browser asks first; then the stream connects.
+    expect(screen.getByRole('dialog', { name: 'Choose what to share' })).toBeTruthy();
+    expect(screen.queryByText('Starting…')).toBeNull();
+    await act(async () => h.state.pick({ stream: SCREEN }));
+    expect(screen.queryByRole('dialog', { name: 'Choose what to share' })).toBeNull();
     expect(screen.getByText('Starting…')).toBeTruthy();
     expect(window.location.hash).toBe('');
     expect(sessionStorage.getItem('gawk:room-return')).toBeNull();

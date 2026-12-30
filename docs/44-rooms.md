@@ -457,6 +457,8 @@ the owner:
   that sent the secret, so nothing more is asked. Safari opens the picker
   only in a click, so there the dialog has one more: **Choose what to
   share**.
+  While the browser asks, the room says where to answer and offers Cancel
+  (the call's own dialog); then **Starting…** until the stream is live.
 - **On `Unsupported` (an older relay) or `Limit`** the page dials
   `/room/{code}?attach=` beside its own session and closes it unjoined
   (`room-attach-check.ts`): the relay refuses a wrong secret before the
