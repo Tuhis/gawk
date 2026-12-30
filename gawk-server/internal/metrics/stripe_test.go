@@ -14,7 +14,7 @@ import (
 // flat gauge is the flapping signature.
 func TestStripeMetricsExposeLegsAndSuppression(t *testing.T) {
 	r := hub.NewRegistry(discardLog, hub.Options{ParityDefault: 2, StripedDelivery: true})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestStripeMetricsExposeLegsAndSuppression(t *testing.T) {
 // (a series that appears only under load is worse than one that reads 0).
 func TestStripeMetricsZeroWhenUnused(t *testing.T) {
 	r := hub.NewRegistry(discardLog, hub.Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

@@ -51,7 +51,7 @@ func cachedKeyframe(t *testing.T, r *Registry, id string) []byte {
 // joining meanwhile must be primed with it (docs/88 BR1, red first).
 func TestKeyframeCarrierKeyframeLandsBeforeFIN(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UplinkCarriers: true})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -195,7 +195,7 @@ func testKeyframeCarrierIngestsExactlyAsKeyframeStreamAndDatagrams(t *testing.T)
 // shared with RU1's carriers, for its whole life.
 func TestKeyframeCarrierCountsAgainstMaxUplinkCarriers(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UplinkCarriers: true})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestKeyframeCarrierRejectsBadKeyframes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := NewRegistry(discardLog, Options{UplinkCarriers: true, MaxKeyframeBytes: 1024})
-			id, p, err := r.StartPublish("")
+			id, p, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -310,7 +310,7 @@ func TestKeyframeCarrierRejectsBadKeyframes(t *testing.T) {
 // keyframe and the records before it were handed on, nothing after it is.
 func TestKeyframeCarrierMalformedRecordAfterKeyframe(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UplinkCarriers: true})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

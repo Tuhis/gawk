@@ -23,7 +23,7 @@ import (
 // another PoP holds, and limit past spec.limits.maxBroadcasts.
 func TestReserveRecordsAreAnsweredPerID(t *testing.T) {
 	r := hub.NewRegistry(harnessLog(t), hub.Options{})
-	homeID, _, err := r.StartPublish("")
+	homeID, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}

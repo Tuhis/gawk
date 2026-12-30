@@ -115,31 +115,6 @@ func parsePublisherIP(values []string) (netip.Addr, bool) {
 	return addr, true
 }
 
-// rateLimitedSource is rateLimited for a publish source: with a proxied
-// source the loopback exemption, the trustedCidrs exemption and the bucket
-// all key on the proxied address, never on the gateway peer's.
-func (s *Server) rateLimitedSource(r *http.Request, src requestSource) bool {
-	if !src.proxied {
-		return s.rateLimited(r)
-	}
-	if s.limiter == nil {
-		return false
-	}
-	if src.addr.IsLoopback() && !s.testHookRateLimitLoopback.Load() {
-		return false
-	}
-	if addrInCIDRs(src.addr, s.cfg.TrustedCIDRs) {
-		return false
-	}
-	if s.limiter.Allow(src.addr.String()) {
-		return false
-	}
-	s.metrics.RateLimited()
-	s.log.Warn("connection rate limited",
-		"remote", src.remote, "proxy", r.RemoteAddr, "origin", r.Header.Get("Origin"), "path", r.URL.Path)
-	return true
-}
-
 // addrInCIDRs reports whether a canonical address falls in any CIDR.
 func addrInCIDRs(addr netip.Addr, cidrs []*net.IPNet) bool {
 	if !addr.IsValid() {

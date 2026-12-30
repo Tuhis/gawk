@@ -26,7 +26,7 @@ func parityDgram(t *testing.T, frameID uint32, index uint8) []byte {
 // across a fleet — which is the whole reason the default is a chart value.
 func TestParityMetricsExposeForwardedSuppressedAndBytes(t *testing.T) {
 	r := hub.NewRegistry(discardLog, hub.Options{ParityDefault: 2})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestParityMetricsExposeForwardedSuppressedAndBytes(t *testing.T) {
 // disjoint and turn every egress dashboard into an overcount.
 func TestParityBytesAreASliceOfDatagramEgress(t *testing.T) {
 	r := hub.NewRegistry(discardLog, hub.Options{ParityDefault: 2})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestParityBytesAreASliceOfDatagramEgress(t *testing.T) {
 // worse than one that reads 0).
 func TestParityMetricsZeroWhenFleetOff(t *testing.T) {
 	r := hub.NewRegistry(discardLog, hub.Options{ParityDefault: 0})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

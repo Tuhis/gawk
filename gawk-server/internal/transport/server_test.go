@@ -601,7 +601,7 @@ func TestPublicStatuszServesStoredSnapshot(t *testing.T) {
 	if n := broadcasts(first); n != 0 {
 		t.Fatalf("first snapshot lists %d broadcasts, want 0", n)
 	}
-	if _, _, err := r.StartPublish(""); err != nil {
+	if _, _, err := r.StartPublish(); err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	_, second := h3Get(t, ctx, clientTLS, url)

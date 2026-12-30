@@ -64,7 +64,7 @@ func TestNegotiateParityClamps(t *testing.T) {
 // matching its own k — from a single fan-out, with no relay-side computation.
 func TestParityFanOutIsPerSubscriberPrefix(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestParityFanOutIsPerSubscriberPrefix(t *testing.T) {
 // the k=1 code; serving Q instead would be undecodable on its own.
 func TestParityPrefixServesPNotQ(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestParityRidesTheCarrier(t *testing.T) {
 				ParityDefault: 2,
 				DVR:           DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 			})
-			id, p, err := r.StartPublish("")
+			id, p, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -238,7 +238,7 @@ func TestDVRRingRetainsParity(t *testing.T) {
 		ParityDefault: 2,
 		DVR:           DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 	})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestParityEgressCountedOnTheCarrier(t *testing.T) {
 				ParityDefault: 2,
 				DVR:           DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 			})
-			id, p, err := r.StartPublish("")
+			id, p, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -323,7 +323,7 @@ func TestParityEgressCountedOnTheCarrier(t *testing.T) {
 // A parity datagram is relayed verbatim, byte for byte.
 func TestParityForwardedVerbatim(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -353,7 +353,7 @@ func TestParityForwardedVerbatim(t *testing.T) {
 // loss estimate.
 func TestParityDoesNotCountAsFrame(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -386,7 +386,7 @@ func TestParityDoesNotCountAsFrame(t *testing.T) {
 // the R19 "convert at the serving pod" rule).
 func TestParityReachesEdgeSessionsWhole(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -418,7 +418,7 @@ func TestParityReachesEdgeSessionsWhole(t *testing.T) {
 // prefixes. This is the assertion the two-pod e2e makes, at unit speed.
 func TestParitySurvivesTheCascade(t *testing.T) {
 	origin := NewRegistry(discardLog, Options{ParityDefault: 2})
-	id, pub, err := origin.StartPublish("")
+	id, pub, err := origin.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -468,7 +468,7 @@ func TestParitySurvivesTheCascade(t *testing.T) {
 // is suppressed for every subscriber.
 func TestParityFleetOffSuppressesEverything(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 0})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -500,7 +500,7 @@ func TestParityFleetOffIsByteIdenticalInEveryMode(t *testing.T) {
 			ParityDefault: 0,
 			DVR:           DVROptions{Window: 30 * time.Second, MaxBytes: 1 << 20},
 		})
-		id, p, err := r.StartPublish("")
+		id, p, err := r.StartPublish()
 		if err != nil {
 			t.Fatalf("StartPublish: %v", err)
 		}

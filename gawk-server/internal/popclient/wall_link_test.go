@@ -96,7 +96,7 @@ func TestWallSyncsHomeAndLocal(t *testing.T) {
 	if info, ok := p.rooms.Lookup(wallCode); !ok || info.Code != wallCode {
 		t.Fatalf("local wall %+v %v", info, ok)
 	}
-	id, pub, err := p.r.StartPublish("")
+	id, pub, err := p.r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestWallSyncsHomeAndLocal(t *testing.T) {
 func TestAPublishDuringTheWallsCreationLandsOnTheLocalWall(t *testing.T) {
 	f := newFakeHome(t)
 	r, srv := relayParts(t)
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestAPublishDuringTheWallsCreationLandsOnTheLocalWall(t *testing.T) {
 // and a relink's resync still attaches it.
 func TestARoomDoesNotTakeABroadcastOffTheWall(t *testing.T) {
 	p := newWallPoP(t)
-	id, pub, err := p.r.StartPublish("")
+	id, pub, err := p.r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func (anyResume) VerifyResume(string, []byte) bool             { return true }
 // it and the 0x18 carries no wall code.
 func TestWallConfigChanges(t *testing.T) {
 	p := newWallPoP(t)
-	id, pub, err := p.r.StartPublish("")
+	id, pub, err := p.r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ func TestEdgeHubsDoNotFillMaxBroadcasts(t *testing.T) {
 	if err := r.CheckPublishNew(); err != nil {
 		t.Fatalf("CheckPublishNew with only edge hubs = %v, want nil", err)
 	}
-	if _, _, err := r.StartPublish(""); err != nil {
+	if _, _, err := r.StartPublish(); err != nil {
 		t.Fatalf("StartPublish beside edge hubs: %v", err)
 	}
 	if _, _, err := r.StartCameraPublish("faces", 0); err != nil {
@@ -34,7 +34,7 @@ func TestEdgeHubsDoNotFillMaxBroadcasts(t *testing.T) {
 	if err := r.CheckPublishNew(); !errors.Is(err, ErrMaxBroadcasts) {
 		t.Errorf("CheckPublishNew at the cap = %v, want ErrMaxBroadcasts", err)
 	}
-	if _, _, err := r.StartPublish(""); !errors.Is(err, ErrMaxBroadcasts) {
+	if _, _, err := r.StartPublish(); !errors.Is(err, ErrMaxBroadcasts) {
 		t.Errorf("StartPublish at the cap = %v, want ErrMaxBroadcasts", err)
 	}
 	if _, _, err := r.StartCameraPublish("faces", 0); !errors.Is(err, ErrMaxBroadcasts) {
@@ -48,7 +48,7 @@ func TestEdgeHubsDoNotFillMaxBroadcasts(t *testing.T) {
 // A graced origin still holds its slot: its broadcaster may come back.
 func TestGracedOriginStillCountsAgainstMaxBroadcasts(t *testing.T) {
 	r := NewRegistry(discardLog, Options{MaxBroadcasts: 1, BroadcastGrace: time.Hour})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestEdgeHubBecomingOriginNeedsASlot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EdgePublish: %v", err)
 	}
-	other, origin, err := r.StartPublish("")
+	other, origin, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestPopFedBroadcastDoesNotCountAgainstMaxBroadcasts(t *testing.T) {
 		t.Fatalf("EdgePublish: %v", err)
 	}
 	wait.Close()
-	id, origin, err := r.StartPublish("")
+	id, origin, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

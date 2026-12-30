@@ -109,7 +109,7 @@ func TestAdminRoutesAreDarkWithoutACredential(t *testing.T) {
 // endpoint is not a byte-at-a-time oracle for the token.
 func TestAdminStaticTokenAuth(t *testing.T) {
 	h, r := adminHandler(t, config.Config{AdminAPIToken: adminToken}, staticAuth(t, adminToken), nil)
-	if _, _, err := r.StartPublish(""); err != nil {
+	if _, _, err := r.StartPublish(); err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
 
@@ -152,7 +152,7 @@ func TestAdminStaticTokenAuth(t *testing.T) {
 func TestAdminBroadcastsCarriesRawAndObfuscatedIDs(t *testing.T) {
 	h, r := adminHandler(t, config.Config{AdminAPIToken: adminToken}, staticAuth(t, adminToken),
 		func(string) (netip.Addr, bool) { return netip.MustParseAddr("203.0.113.7"), true })
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestAdminBroadcastsCarriesRawAndObfuscatedIDs(t *testing.T) {
 // share one handler, and this asserts that the R39 additions changed neither.
 func TestStatuszStaysByteIdenticalOnBothListeners(t *testing.T) {
 	r := hub.NewRegistry(discardLog, hub.Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -615,7 +615,7 @@ func TestAdminJWTAuthAcceptsAnOperatorToken(t *testing.T) {
 	idp := newFakeIDP(t)
 	h, r := adminHandler(t, config.Config{AdminOIDCIssuer: idp.url, AdminOIDCAudience: testAud},
 		oidcAuth(t, idp, nil), nil)
-	if _, _, err := r.StartPublish(""); err != nil {
+	if _, _, err := r.StartPublish(); err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
 

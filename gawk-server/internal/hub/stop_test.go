@@ -21,7 +21,7 @@ func TestPublisherStopEndsTheBroadcastNow(t *testing.T) {
 			OnBroadcastExpired: func(id string) { expired = append(expired, id) },
 		},
 	})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestPublisherStopEndsTheBroadcastNow(t *testing.T) {
 
 func TestPlainPublisherCloseKeepsTheGrace(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 5 * time.Minute})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestPlainPublisherCloseKeepsTheGrace(t *testing.T) {
 // by a token-bearing reclaim must not end its successor on the way out.
 func TestStaleStopDoesNotEndTheSuccessor(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 5 * time.Minute})
-	id, old, err := r.StartPublish("")
+	id, old, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestStaleStopDoesNotEndTheSuccessor(t *testing.T) {
 // Start, desktop End's undo) starts the broadcast again on that code.
 func TestPublisherStopThenReclaimRecreates(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 5 * time.Minute})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}

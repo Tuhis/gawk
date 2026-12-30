@@ -40,7 +40,7 @@ func TestStalledPublisherIsNotLive(t *testing.T) { synctest.Test(t, testStalledP
 
 func testStalledPublisherIsNotLive(t *testing.T) {
 	r := stallRegistry(30*time.Millisecond, time.Hour)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestAnyPublisherDatagramCountsAsSeen(t *testing.T) {
 
 func testAnyPublisherDatagramCountsAsSeen(t *testing.T) {
 	r := stallRegistry(30*time.Millisecond, time.Hour)
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestStallSweepEndsTheBroadcastAfterGraceWhenOptedIn(t *testing.T) {
 
 func testStallSweepEndsTheBroadcastAfterGraceWhenOptedIn(t *testing.T) {
 	r := stallRegistry(20*time.Millisecond, 60*time.Millisecond, func(o *Options) { o.PublisherStallEnds = true })
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
 
 func testStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
 	r := stallRegistry(20*time.Millisecond, 40*time.Millisecond, func(o *Options) { o.MaxBroadcasts = 1 })
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -241,7 +241,7 @@ func testStallSweepReportsTransitionsOnce(t *testing.T) {
 			mu.Unlock()
 		}
 	})
-	_, p, err := r.StartPublish("")
+	_, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestStallDisabledByZeroTimeout(t *testing.T) { synctest.Test(t, testStallDi
 
 func testStallDisabledByZeroTimeout(t *testing.T) {
 	r := stallRegistry(0, 30*time.Millisecond, func(o *Options) { o.PublisherStallEnds = true })
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestStallSweepSparesABroadcastThatCameBack(t *testing.T) {
 				}
 			})
 			endAllAtCleanup(t, r)
-			id, pub, err := r.StartPublish("")
+			id, pub, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}

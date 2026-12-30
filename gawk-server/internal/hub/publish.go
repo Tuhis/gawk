@@ -9,46 +9,35 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// StartPublish claims a publisher slot.
-// With an empty id, it mints a new broadcast ID.
-// With a non-empty id, it attempts to reclaim the broadcast: ErrNotFound if it doesn't
-// exist or has expired, and ErrPublisherActive if another publisher holds it.
-func (r *Registry) StartPublish(id string) (string, *Publisher, error) {
+// StartPublish mints a new broadcast ID and claims its publisher slot. An
+// existing broadcast is claimed by ResumePublish or TakeOverPublish, whose
+// callers have verified its resume token.
+func (r *Registry) StartPublish() (string, *Publisher, error) {
+	return r.startPublish("", 0)
+}
+
+// startPublish is StartPublish's and StartCameraPublish's body: cameraRoom
+// and ingestBytesPerSec are the camera's, zero for a stream.
+func (r *Registry) startPublish(cameraRoom string, ingestBytesPerSec int64) (string, *Publisher, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-
-	if id != "" {
-		normID, err := broadcastid.Normalize(id)
-		if err != nil {
-			return "", nil, ErrNotFound
-		}
-		id = normID
-	} else {
-		if err := r.originSlotLocked(nil); err != nil {
-			return "", nil, err
-		}
-		newID, err := r.drawIDLocked()
-		if err != nil {
-			return "", nil, err
-		}
-		id = newID
-		r.newHubLocked(id)
-	}
-
-	b, exists := r.hubs[id]
-	if !exists {
-		return "", nil, ErrNotFound
-	}
-	if err := r.originSlotLocked(b); err != nil {
+	if err := r.originSlotLocked(nil); err != nil {
 		return "", nil, err
 	}
-	pub, err := r.claimPublisherLocked(b)
+	id, err := r.drawIDLocked()
 	if err != nil {
 		return "", nil, err
 	}
-	b.popFed = false
-	// A real publisher claim makes (or re-makes) this hub the origin — a
-	// prior demote-to-edge is over when the broadcaster comes home.
+	b := r.newHubLocked(id)
+	b.cameraRoom = cameraRoom
+	if ingestBytesPerSec > 0 {
+		b.ingestCap = newBandwidthLimiter(float64(ingestBytesPerSec))
+	}
+	pub, err := r.claimPublisherLocked(b)
+	if err != nil {
+		delete(r.hubs, id)
+		return "", nil, err
+	}
 	r.setRoleLocked(b, false)
 	r.busStarted(id, cameraKind(b))
 	return id, pub, nil

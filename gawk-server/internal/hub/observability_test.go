@@ -152,7 +152,7 @@ func TestIngressWindowJumpBeyondWindowDoesNotInventLosses(t *testing.T) {
 
 func TestIngressLossViaPublisherAndRestartReset(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestIngressLossViaPublisherAndRestartReset(t *testing.T) {
 	// (no phantom losses from the old sequence) while the cumulative counter
 	// survives.
 	pub.Close()
-	if _, pub, err = r.StartPublish(id); err != nil {
+	if _, pub, err = r.ResumePublish(id); err != nil {
 		t.Fatalf("StartPublish reclaim: %v", err)
 	}
 	for fid := uint32(1); fid <= 2*ingressWindowFrames; fid++ {
@@ -199,7 +199,7 @@ func TestKeyframeDropReasons(t *testing.T) {
 		// A 1-byte/s budget rejects any keyframe; the drop must land under the
 		// keyframe bandwidth reason, NOT the datagram bandwidth counter.
 		r := NewRegistry(discardLog, Options{MaxBandwidthBytes: 1})
-		id, pub, _ := r.StartPublish("")
+		id, pub, _ := r.StartPublish()
 		f := &fakeSender{}
 		sub, err := r.Subscribe(id, f, SubscribeSpec{})
 		if err != nil {
@@ -222,7 +222,7 @@ func TestKeyframeDropReasons(t *testing.T) {
 
 	t.Run("open_failed", func(t *testing.T) {
 		r := NewRegistry(discardLog, Options{})
-		id, pub, _ := r.StartPublish("")
+		id, pub, _ := r.StartPublish()
 		f := &fakeSender{kfOpenErr: errors.New("stream limit reached")}
 		sub, err := r.Subscribe(id, f, SubscribeSpec{})
 		if err != nil {
@@ -241,7 +241,7 @@ func TestKeyframeDropReasons(t *testing.T) {
 		// An uncancelled write failure (deadline exceeded / peer error) is the
 		// subscriber's fault: reason "slow".
 		r := NewRegistry(discardLog, Options{KeyframeWriteTimeout: 50 * time.Millisecond})
-		id, pub, _ := r.StartPublish("")
+		id, pub, _ := r.StartPublish()
 		f := &fakeSender{kfWriteErr: errors.New("deadline exceeded")}
 		sub, err := r.Subscribe(id, f, SubscribeSpec{})
 		if err != nil {
@@ -256,7 +256,7 @@ func TestKeyframeDropReasons(t *testing.T) {
 
 	t.Run("superseded", func(t *testing.T) {
 		r := NewRegistry(discardLog, Options{})
-		id, pub, _ := r.StartPublish("")
+		id, pub, _ := r.StartPublish()
 		f := &fakeSender{kfBlock: make(chan struct{})}
 		sub, err := r.Subscribe(id, f, SubscribeSpec{})
 		if err != nil {
@@ -283,7 +283,7 @@ func TestKeyframeDropReasons(t *testing.T) {
 
 func TestSendErrorsAndEgressBytesExposed(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, _ := r.StartPublish("")
+	id, pub, _ := r.StartPublish()
 
 	ok := &fakeSender{}
 	failing := &fakeSender{err: errors.New("send failed")}
@@ -337,7 +337,7 @@ func TestSendErrorsAndEgressBytesExposed(t *testing.T) {
 
 func TestSubscriberDetailsInStats(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, _ := r.StartPublish("")
+	id, pub, _ := r.StartPublish()
 	defer pub.Close()
 
 	f1, f2 := &fakeSender{}, &fakeSender{}
@@ -411,7 +411,7 @@ func TestIngressWindowCountsDamagedFramesAndTheirPopulation(t *testing.T) {
 
 func TestIngressDamagedFramesReachBroadcastAndTotalStats(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	_, pub, err := r.StartPublish("")
+	_, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -449,7 +449,7 @@ func TestIngressDamagedFramesReachBroadcastAndTotalStats(t *testing.T) {
 // leaving under the leg it was measured on.
 func TestAPopLegsIngressIsItsOwnLeg(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -481,7 +481,7 @@ func TestAPopLegsIngressIsItsOwnLeg(t *testing.T) {
 	if s := singleBroadcastStats(t, r); s.PublisherKind != "" {
 		t.Errorf("PublisherKind after the leg left = %q, want empty", s.PublisherKind)
 	}
-	if _, _, err = r.StartPublish(id); err != nil {
+	if _, _, err = r.ResumePublish(id); err != nil {
 		t.Fatalf("StartPublish reclaim: %v", err)
 	}
 	tot = r.Stats().Totals
@@ -503,7 +503,7 @@ func (p *pathStatsSender) PathStats() (PathStats, bool) { return p.ps, true }
 // its transport reports them, and are omitted when it doesn't.
 func TestSubscriberDetailsCarryPathStats(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, _ := r.StartPublish("")
+	id, pub, _ := r.StartPublish()
 	defer pub.Close()
 
 	withStats := &pathStatsSender{ps: PathStats{

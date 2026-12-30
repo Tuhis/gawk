@@ -47,7 +47,7 @@ func (r *Registry) viewerSubscribers(id string) int {
 // Combinations no route asks for are refused, not half-served.
 func TestSubscribeRefusesAnInvalidSpec(t *testing.T) {
 	r := NewRegistry(discardLog, Options{StripedDelivery: true, StripedDVR: true})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

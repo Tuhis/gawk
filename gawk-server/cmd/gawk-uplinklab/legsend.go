@@ -96,7 +96,7 @@ func runLegSend(args []string) error {
 	defer sess.CloseWithError(0, "done")
 
 	reg := hub.NewRegistry(slog.New(slog.NewTextHandler(io.Discard, nil)), hub.Options{MaxSubscribers: 4, BroadcastGrace: time.Minute})
-	id, pub, err := reg.StartPublish("")
+	id, pub, err := reg.StartPublish()
 	if err != nil {
 		return err
 	}

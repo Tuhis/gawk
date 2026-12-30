@@ -129,7 +129,7 @@ func TestScreeningRouteIsDarkWithoutAToken(t *testing.T) {
 				opts.Registry = r
 			}
 			h := Handler(r, nil, metrics.NewBaseRegistry("v"), discardLog, nil, nil, opts)
-			id, pub, err := r.StartPublish("")
+			id, pub, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -149,7 +149,7 @@ func TestScreeningRouteAuthIsItsOwn(t *testing.T) {
 	idp := newFakeIDP(t)
 	adminAuth := oidcAuth(t, idp, func(o *AdminAuthOptions) { o.Token = adminToken })
 	h, r := screeningHandler(t, screeningToken, adminAuth)
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestScreeningRouteServesEveryKeyframeShape(t *testing.T) {
 	for name, fx := range keyframeFixtures(t) {
 		t.Run(name, func(t *testing.T) {
 			h, r := screeningHandler(t, screeningToken, nil)
-			id, pub, err := r.StartPublish("")
+			id, pub, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -267,7 +267,7 @@ func TestScreeningRouteNotFoundAndNewSession(t *testing.T) {
 	if w := getWith(h, keyframePath("ZZZZZZ"), screeningToken, ""); w.Code != http.StatusNotFound {
 		t.Fatalf("unknown ID = %d, want 404", w.Code)
 	}
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestScreeningRouteSaysACameraIsACamera(t *testing.T) {
 		t.Fatalf("StartCameraPublish: %v", err)
 	}
 	defer camPub.Close()
-	streamID, streamPub, err := r.StartPublish("")
+	streamID, streamPub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

@@ -64,7 +64,7 @@ func ptr[T any](v T) *T { return &v }
 // refused here) and ends the live broadcast; it is listed while in force.
 func TestForwardedBanEndsTheBroadcast(t *testing.T) {
 	c, m, set := moderated(t)
-	id, _, err := c.opts.Registry.StartPublish("")
+	id, _, err := c.opts.Registry.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -115,7 +115,7 @@ func TestSubscribeUnknownBroadcastStays404PreUpgrade(t *testing.T) {
 // reads no streams on a leg, and a refused leg just leaves it unstriped.
 func TestStripeLegAtCapacityStays429PreUpgrade(t *testing.T) {
 	srv, sm, r := newOutcomeServer(t, config.Config{StripedDelivery: true}, hub.Options{MaxSubscribers: 1})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

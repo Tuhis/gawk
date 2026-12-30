@@ -121,7 +121,7 @@ type uplinkSide struct {
 func newUplinkSide(t *testing.T) *uplinkSide {
 	t.Helper()
 	r := NewRegistry(discardLog, Options{ParityDefault: 2, UplinkCarriers: true, QueueDepth: 1 << 16})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -308,7 +308,7 @@ func uplinkStats(t *testing.T, r *Registry, id string) Stats {
 // a finished carrier is reusable.
 func TestUplinkCarrierFourthConcurrentIsRejected(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UplinkCarriers: true})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -362,7 +362,7 @@ func TestUplinkCarrierMalformedRecordEndsCarrier(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := NewRegistry(discardLog, Options{UplinkCarriers: true})
-			id, p, err := r.StartPublish("")
+			id, p, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -402,7 +402,7 @@ func TestUplinkCarrierDropsRecordsBehindNewestKeyframe(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := NewRegistry(discardLog, Options{UplinkCarriers: true})
-			id, p, err := r.StartPublish("")
+			id, p, err := r.StartPublish()
 			if err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
@@ -439,7 +439,7 @@ func TestUplinkCarrierDropsRecordsBehindNewestKeyframe(t *testing.T) {
 	// make the new session's records stale.
 	t.Run("new session", func(t *testing.T) {
 		r := NewRegistry(discardLog, Options{UplinkCarriers: true, BroadcastGrace: time.Minute})
-		id, p, err := r.StartPublish("")
+		id, p, err := r.StartPublish()
 		if err != nil {
 			t.Fatalf("StartPublish: %v", err)
 		}
@@ -462,7 +462,7 @@ func TestUplinkCarrierDropsRecordsBehindNewestKeyframe(t *testing.T) {
 // returns the read error for the transport to reset; it is not malformed.
 func TestUplinkCarrierTruncatedIsNotBad(t *testing.T) {
 	r := NewRegistry(discardLog, Options{UplinkCarriers: true})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

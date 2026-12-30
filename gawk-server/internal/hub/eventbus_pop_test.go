@@ -16,7 +16,7 @@ func TestBroadcastEventsCarryThePop(t *testing.T) {
 	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec.hook, PopOf: func(string) string { return pop }}})
 
 	pop = "assembly-2026"
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestBroadcastEventsCarryThePop(t *testing.T) {
 	pop = ""
 	rec2 := &busRecorder{}
 	r2 := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec2.hook, PopOf: func(string) string { return pop }}})
-	if _, _, err := r2.StartPublish(""); err != nil {
+	if _, _, err := r2.StartPublish(); err != nil {
 		t.Fatal(err)
 	}
 	if d := rec2.only(events.TypeBroadcastStarted)[0].Data.(events.BroadcastStartedData); d.Pop != "" {
@@ -79,7 +79,7 @@ func TestBroadcastEventsCarryThePop(t *testing.T) {
 	// Nil PopOf (every relay before R74) is the same.
 	rec3 := &busRecorder{}
 	r3 := NewRegistry(discardLog, Options{Hooks: Hooks{OnEvent: rec3.hook}})
-	if _, _, err := r3.StartPublish(""); err != nil {
+	if _, _, err := r3.StartPublish(); err != nil {
 		t.Fatal(err)
 	}
 	if d := rec3.only(events.TypeBroadcastStarted)[0].Data.(events.BroadcastStartedData); d.Pop != "" {

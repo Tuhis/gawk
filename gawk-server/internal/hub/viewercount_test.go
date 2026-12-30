@@ -74,7 +74,7 @@ func (p *pubPush) counts() []uint32 {
 
 func TestViewerCountReachesViewersAndPublisher(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestViewerCountZeroViewersPushedToPublisher(t *testing.T) {
 	// The broadcaster's own preview structurally can't be counted: a
 	// publisher is never a member of b.subs, so an audience of nobody is 0.
 	r := NewRegistry(discardLog, Options{})
-	_, pub, err := r.StartPublish("")
+	_, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestViewerCountZeroViewersPushedToPublisher(t *testing.T) {
 
 func TestViewerCountChangeDrivenWithKeepalive(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestViewerCountChangeDrivenWithKeepalive(t *testing.T) {
 
 func TestViewerCountJoinPrimedImmediately(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestViewerCountJoinPrimedImmediately(t *testing.T) {
 
 func TestViewerCountStormEmitsOncePerTick(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestViewerCountStormEmitsOncePerTick(t *testing.T) {
 
 func TestViewerCountDropsOnSubscriberClose(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestViewerCountDropsOnSubscriberClose(t *testing.T) {
 
 func TestViewerCountCacheClearedOnNewPublisherAndInvalidatePrimes(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestViewerCountCacheClearedOnNewPublisherAndInvalidatePrimes(t *testing.T) 
 	prev := time.Now()
 	r.PumpViewerCounts(prev) // re-cache for the current session
 	pub.Close()
-	if _, _, err := r.StartPublish(id); err != nil {
+	if _, _, err := r.ResumePublish(id); err != nil {
 		t.Fatalf("StartPublish reclaim: %v", err)
 	}
 	f3 := &fakeSender{}
@@ -295,7 +295,7 @@ func TestViewerCountCacheClearedOnNewPublisherAndInvalidatePrimes(t *testing.T) 
 // (for forwarding) exactly like viewers.
 func TestViewerCountClusterAggregation(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -382,7 +382,7 @@ func TestViewerCountEdgeHubForwardsAndPrimes(t *testing.T) {
 // reaching viewers or the cache (Decision 6).
 func TestViewerCountFromBroadcasterIgnoredOnOrigin(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -421,7 +421,7 @@ func TestViewerCountFromBroadcasterIgnoredOnOrigin(t *testing.T) {
 // the pump for an away publisher made those two indistinguishable on the wire.
 func TestViewerCountKeepaliveContinuesWhilePublisherAway(t *testing.T) {
 	r := NewRegistry(discardLog, Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -458,7 +458,7 @@ func TestViewerCountKeepaliveContinuesWhilePublisherAway(t *testing.T) {
 // within a pump tick), never 0 while someone here is watching.
 func TestBroadcastStateReportsFleetGlobalViewers(t *testing.T) {
 	origin := NewRegistry(discardLog, Options{})
-	id, pub, err := origin.StartPublish("")
+	id, pub, err := origin.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

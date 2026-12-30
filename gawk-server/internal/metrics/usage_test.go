@@ -18,7 +18,7 @@ import (
 // "unknown", never blank.
 func TestBroadcastInfoGaugeLabels(t *testing.T) {
 	r := hub.NewRegistry(discardLog, hub.Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,33 +24,12 @@ import (
 // TestCameraKindIsOneWord holds the three equal.
 const KindCamera = "camera"
 
-// StartCameraPublish is StartPublish("") for a camera of room: it mints an
+// StartCameraPublish is StartPublish for a camera of room: it mints an
 // ID and claims the publisher slot of a hub marked as that room's camera and
 // capped at ingestBytesPerSec of publisher ingress (0 = no cap). It counts
 // against MaxBroadcasts like any mint (D8).
 func (r *Registry) StartCameraPublish(room string, ingestBytesPerSec int64) (string, *Publisher, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if err := r.originSlotLocked(nil); err != nil {
-		return "", nil, err
-	}
-	id, err := r.drawIDLocked()
-	if err != nil {
-		return "", nil, err
-	}
-	b := r.newHubLocked(id)
-	b.cameraRoom = room
-	if ingestBytesPerSec > 0 {
-		b.ingestCap = newBandwidthLimiter(float64(ingestBytesPerSec))
-	}
-	pub, err := r.claimPublisherLocked(b)
-	if err != nil {
-		delete(r.hubs, id)
-		return "", nil, err
-	}
-	r.setRoleLocked(b, false)
-	r.busStarted(id, KindCamera)
-	return id, pub, nil
+	return r.startPublish(room, ingestBytesPerSec)
 }
 
 // EdgePublishCamera is EdgePublish for a broadcast whose origin Lease says

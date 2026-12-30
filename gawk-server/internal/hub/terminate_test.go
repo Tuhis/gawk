@@ -30,7 +30,7 @@ type liveBroadcast struct {
 func newLiveBroadcast(t *testing.T, opts Options) *liveBroadcast {
 	t.Helper()
 	r := NewRegistry(discardLog, opts)
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestTerminateBroadcastClosesEverySessionKind(t *testing.T) {
 // "hub.go:1918-1921 becomes parameterized").
 func TestExpiryStillSends4000AfterParameterization(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: time.Hour})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -351,7 +351,7 @@ func TestTerminateBroadcastFiresExpiredHookForOriginOnly(t *testing.T) {
 				if _, pub, err = r.EdgePublish(id); err != nil {
 					t.Fatalf("EdgePublish: %v", err)
 				}
-			} else if id, pub, err = r.StartPublish(""); err != nil {
+			} else if id, pub, err = r.StartPublish(); err != nil {
 				t.Fatalf("StartPublish: %v", err)
 			}
 			defer pub.Close()
@@ -371,7 +371,7 @@ func TestTerminateBroadcastFiresExpiredHookForOriginOnly(t *testing.T) {
 // must not have relaxed it for anybody else (docs/42 §3).
 func TestGCGuardStillHoldsForEndBroadcast(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: time.Hour})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -415,7 +415,7 @@ func TestTerminatedPublisherCloseArmsNoGraceTimer(t *testing.T) {
 			OnPublisherClosed: func(id string) { graced = append(graced, id) },
 		},
 	})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

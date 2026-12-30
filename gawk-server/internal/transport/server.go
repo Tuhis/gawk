@@ -231,26 +231,37 @@ func (s *Server) rejectedDraining(w http.ResponseWriter, route string) bool {
 }
 
 // rateLimited reports whether a connection attempt should be rejected with
-// 429. Loopback bypasses it (k8s exec probes hit /echo every cycle) unless
+// 429, for every route but a publish (rateLimitedSource).
+func (s *Server) rateLimited(r *http.Request) bool {
+	return s.rateLimitedSource(r, peerSource(r))
+}
+
+// rateLimitedSource is the connection rate limit for a request from src.
+// Loopback bypasses it (k8s exec probes hit /echo every cycle) unless
 // the test hook forces it; trusted CIDRs bypass it too (behind MetalLB L2 +
 // etp=Cluster the relay sees SNAT'd node IPs, and a rollout's reconnect herd
-// must not burn viewers' fatal-on-first-connect budget).
-func (s *Server) rateLimited(r *http.Request) bool {
+// must not burn viewers' fatal-on-first-connect budget). With a proxied
+// source both exemptions and the bucket key on the proxied address, never on
+// the gateway peer's (docs/83 D4).
+func (s *Server) rateLimitedSource(r *http.Request, src requestSource) bool {
 	if s.limiter == nil {
 		return false
 	}
-	if isLoopbackAddr(r.RemoteAddr) && !s.testHookRateLimitLoopback.Load() {
+	if src.addr.IsLoopback() && !s.testHookRateLimitLoopback.Load() {
 		return false
 	}
-	if isTrustedAddr(r.RemoteAddr, s.cfg.TrustedCIDRs) {
+	if addrInCIDRs(src.addr, s.cfg.TrustedCIDRs) {
 		return false
 	}
-	if s.limiter.Allow(r.RemoteAddr) {
+	if s.limiter.Allow(src.remote) {
 		return false
 	}
 	s.metrics.RateLimited()
-	s.log.Warn("connection rate limited",
-		"remote", r.RemoteAddr, "origin", r.Header.Get("Origin"), "path", r.URL.Path)
+	attrs := []any{"remote", src.remote, "origin", r.Header.Get("Origin"), "path", r.URL.Path}
+	if src.proxied {
+		attrs = append(attrs, "proxy", r.RemoteAddr)
+	}
+	s.log.Warn("connection rate limited", attrs...)
 	return true
 }
 
@@ -2241,27 +2252,6 @@ func isLoopbackAddr(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
-}
-
-// isTrustedAddr reports whether addr falls in any trusted CIDR.
-func isTrustedAddr(addr string, cidrs []*net.IPNet) bool {
-	if len(cidrs) == 0 {
-		return false
-	}
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return false
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	for _, c := range cidrs {
-		if c.Contains(ip) {
-			return true
-		}
-	}
-	return false
 }
 
 // handleEcho upgrades the CONNECT request and echoes every datagram back.

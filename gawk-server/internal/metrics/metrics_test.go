@@ -110,7 +110,7 @@ func value(mfs []*dto.MetricFamily, name string, labels map[string]string) float
 
 func TestRegistryCollectorScenario(t *testing.T) {
 	r := hub.NewRegistry(discardLog, hub.Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestReliableQueueOverflowHasItsOwnDropReason(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 
 	// Broadcast A: one resilient subscriber whose carrier is wedged.
-	reliableID, reliablePub, err := r.StartPublish("")
+	reliableID, reliablePub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -230,7 +230,7 @@ func TestReliableQueueOverflowHasItsOwnDropReason(t *testing.T) {
 
 	// Broadcast B: one normal subscriber whose datagram sends are wedged —
 	// the control that must stay in the generic bucket.
-	datagramID, datagramPub, err := r.StartPublish("")
+	datagramID, datagramPub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -304,7 +304,7 @@ func TestRegistryCollectorTotalsSurviveGC(t *testing.T) {
 	// Counters folded from an expired broadcast must remain visible in the
 	// gawk_relay_* totals even after the per-broadcast series disappear.
 	r := hub.NewRegistry(discardLog, hub.Options{BroadcastGrace: 1}) // ~instant GC
-	_, pub, err := r.StartPublish("")
+	_, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -372,7 +372,7 @@ func TestLossAttributionByLeg(t *testing.T) {
 	// its 1024-frame ring (reordering robustness): create the gap, then
 	// advance far enough to evict the missing slots.
 	// Origin hub: frames 1, 4 seen; 2 and 3 age out ⇒ 2 lost.
-	originID, originPub, err := r.StartPublish("")
+	originID, originPub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -393,7 +393,7 @@ func TestLossAttributionByLeg(t *testing.T) {
 
 	// docs/77 D16 — PoP-leg hub: frames 1, 5 seen; 2..4 age out ⇒ 3 lost,
 	// the venue's uplink, in neither family above.
-	popID, popPub, err := r.StartPublish("")
+	popID, popPub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish (pop leg): %v", err)
 	}
@@ -498,7 +498,7 @@ func TestLossAttributionByLeg(t *testing.T) {
 // both ratios' populations, per leg, per broadcast and relay-wide.
 func TestIngressFrameLossFamilies(t *testing.T) {
 	r := hub.NewRegistry(discardLog, hub.Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -586,7 +586,7 @@ func TestLossAttributionSurvivesRoleFlip(t *testing.T) {
 
 	// Origin life: frames 1, 4 seen; 2 and 3 age out ⇒ 2 lost on the
 	// broadcaster leg.
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -676,7 +676,7 @@ func TestUplinkCarrierSeries(t *testing.T) {
 
 	run := func(on bool) []*dto.MetricFamily {
 		r := hub.NewRegistry(discardLog, hub.Options{UplinkCarriers: on})
-		_, p, err := r.StartPublish("")
+		_, p, err := r.StartPublish()
 		if err != nil {
 			t.Fatalf("StartPublish: %v", err)
 		}

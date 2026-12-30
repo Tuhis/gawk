@@ -55,7 +55,7 @@ func TestBroadcastKindLabelsOnlyCameras(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer camPub.Close()
-	_, streamPub, err := r.StartPublish("")
+	_, streamPub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}

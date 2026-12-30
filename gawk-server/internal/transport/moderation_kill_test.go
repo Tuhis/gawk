@@ -66,7 +66,7 @@ type killFixture struct {
 
 func newKillFixture(t *testing.T, srv *Server, r *hub.Registry, remote string) *killFixture {
 	t.Helper()
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

@@ -126,7 +126,7 @@ func TestStripeLegPartitionIsExactCover(t *testing.T) {
 		for stripeN := 1; stripeN <= wire.MaxStripeLegs; stripeN++ {
 			t.Run(fmt.Sprintf("chunks=%d/N=%d", n, stripeN), func(t *testing.T) {
 				r := NewRegistry(discardLog, Options{ParityDefault: 2, StripedDelivery: true})
-				id, p, err := r.StartPublish("")
+				id, p, err := r.StartPublish()
 				if err != nil {
 					t.Fatalf("StartPublish: %v", err)
 				}
@@ -208,7 +208,7 @@ func parityDgramN(t *testing.T, frameID uint32, index uint8, chunkCount uint16) 
 // negotiated k — the R29 prefix and the R30 mod filter are both applied.
 func TestStripeLegParityPrefixComposes(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2, StripedDelivery: true})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -236,7 +236,7 @@ func TestStripeLegParityPrefixComposes(t *testing.T) {
 // the join primes are skipped entirely (docs/35 §5.1).
 func TestStripeLegReceivesNoControlOrAudio(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2, StripedDelivery: true})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestStripeLegReceivesNoControlOrAudio(t *testing.T) {
 // TTL expiry — restore them (docs/35 §5.3).
 func TestStripeSuppressionOnPrimary(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2, StripedDelivery: true})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -346,7 +346,7 @@ func TestStripeSuppressionOnPrimary(t *testing.T) {
 // the TTL without counting as a new transition.
 func TestStripeRefreshDoesNotInflateTransitions(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2, StripedDelivery: true})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -372,7 +372,7 @@ func TestStripeRefreshDoesNotInflateTransitions(t *testing.T) {
 // any other unrecognized datagram.
 func TestApplyStripeStateInertOnWrongSessions(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2, StripedDelivery: true, DVR: DVROptions{Window: time.Second, MaxBytes: 1 << 20}})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -409,7 +409,7 @@ func TestApplyStripeStateInertOnWrongSessions(t *testing.T) {
 // inflates the audience number.
 func TestStripeLegCountsAgainstCapsNotViewers(t *testing.T) {
 	r := NewRegistry(discardLog, Options{MaxSubscribers: 2, StripedDelivery: true})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -452,7 +452,7 @@ func TestStripeLegCountsAgainstCapsNotViewers(t *testing.T) {
 // TestStripeSubscriberDetails: the /statusz join of one viewer's sessions.
 func TestStripeSubscriberDetails(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2, StripedDelivery: true})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -529,7 +529,7 @@ func subscribed(t *testing.T) func(*Subscriber, error) *Subscriber {
 func TestStripeOwnerJoinsViewerSessions(t *testing.T) {
 	must := subscribed(t)
 	r := NewRegistry(discardLog, Options{ParityDefault: 2, StripedDelivery: true, MaxSubscribers: 16})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -590,7 +590,7 @@ func TestStripeOwnerKeyIsFleetShared(t *testing.T) {
 	ownerKeyOn := func(statsKey []byte, leg bool) string {
 		t.Helper()
 		r := NewRegistry(discardLog, Options{StripedDelivery: true, StatsKey: statsKey})
-		id, _, err := r.StartPublish("")
+		id, _, err := r.StartPublish()
 		if err != nil {
 			t.Fatalf("StartPublish: %v", err)
 		}
@@ -618,7 +618,7 @@ func TestStripeOwnerKeyIsFleetShared(t *testing.T) {
 func TestStripeOwnerOmittedWhenStripingOff(t *testing.T) {
 	must := subscribed(t)
 	r := NewRegistry(discardLog, Options{})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -638,7 +638,7 @@ func TestStripeOwnerOmittedWhenStripingOff(t *testing.T) {
 func TestBroadcastStatsByRawIDOmitsStripeOwner(t *testing.T) {
 	must := subscribed(t)
 	r := NewRegistry(discardLog, Options{StripedDelivery: true})
-	id, _, err := r.StartPublish("")
+	id, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -672,7 +672,7 @@ func BenchmarkFanOutStriped(b *testing.B) {
 
 func benchmarkFanOut(b *testing.B, striped bool) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2, StripedDelivery: true, MaxSubscribers: 32})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		b.Fatalf("StartPublish: %v", err)
 	}
@@ -708,7 +708,7 @@ func benchmarkFanOut(b *testing.B, striped bool) {
 // expiry is also a Prometheus counter going backwards.
 func TestExpiryKeepsStripeAndParityTotals(t *testing.T) {
 	r := NewRegistry(discardLog, Options{ParityDefault: 2, StripedDelivery: true, BroadcastGrace: time.Minute})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

@@ -83,7 +83,7 @@ func TestPublishOutcomeUnauthorizedOnTokenlessClaim(t *testing.T) {
 // deposing the incumbent, so stray requests can't kill a healthy broadcast.
 func TestPublishActiveReclaimUpgradeFailureLeavesIncumbent(t *testing.T) {
 	srv, sm, r := newOutcomeServer(t, config.Config{}, hub.Options{})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestPublishActiveReclaimUpgradeFailureLeavesIncumbent(t *testing.T) {
 
 func TestPublishOutcomeLimitRejectedAtCapacity(t *testing.T) {
 	srv, sm, r := newOutcomeServer(t, config.Config{}, hub.Options{MaxBroadcasts: 1})
-	if _, pub, err := r.StartPublish(""); err != nil {
+	if _, pub, err := r.StartPublish(); err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	} else {
 		defer pub.Close()
@@ -141,7 +141,7 @@ func TestSubscribeOutcomeNotFound(t *testing.T) {
 
 func TestSubscribeOutcomeLimitRejected(t *testing.T) {
 	srv, sm, r := newOutcomeServer(t, config.Config{}, hub.Options{MaxSubscribers: 1})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

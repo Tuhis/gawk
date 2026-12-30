@@ -49,7 +49,7 @@ func TestMintUnusedIDSkipsReservedIDs(t *testing.T) {
 func TestMintUnusedIDSkipsLiveIDs(t *testing.T) {
 	var live string
 	r := NewRegistry(discardLog, Options{Hooks: Hooks{IDReserved: func(id string) bool { return live != "" && id != live }}})
-	id, pub, err := r.StartPublish("")
+	id, pub, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

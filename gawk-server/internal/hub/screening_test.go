@@ -28,7 +28,7 @@ func adminRow(t *testing.T, r *Registry, id string) AdminBroadcast {
 // — with the frame ID, the session's epoch and the probed codec.
 func TestScreeningKeyframeIsVerbatim(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 5 * time.Minute})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -71,7 +71,7 @@ func bytesLower(s string) string { return string(bytes.ToLower([]byte(s))) }
 // — reclaim and takeover included — mints a new one.
 func TestScreeningNewSessionChangesETag(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 5 * time.Minute})
-	id, p1, err := r.StartPublish("")
+	id, p1, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestScreeningNewSessionChangesETag(t *testing.T) {
 // must not score a frozen frame, answers nothing for the away broadcast.
 func TestScreeningEpochWithoutTelemetryAndAfterLeave(t *testing.T) {
 	r := NewRegistry(discardLog, Options{BroadcastGrace: 5 * time.Minute})
-	id, p, err := r.StartPublish("")
+	id, p, err := r.StartPublish()
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}

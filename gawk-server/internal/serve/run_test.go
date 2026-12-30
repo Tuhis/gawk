@@ -239,7 +239,7 @@ func TestRunWiresTheHubLifecycleHooks(t *testing.T) {
 	var failure string
 	err := Run(t.Context(), cfg, devCertFunc(t), slog.New(slog.DiscardHandler), Options{
 		Extra: []func(context.Context, Wired) error{func(_ context.Context, w Wired) error {
-			id, pub, err := w.Registry.StartPublish("")
+			id, pub, err := w.Registry.StartPublish()
 			if err != nil {
 				failure = fmt.Sprintf("StartPublish: %v", err)
 				return done

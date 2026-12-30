@@ -22,7 +22,7 @@ func TestCameraHubIsMarkedLabelledAndCounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer camPub.Close()
-	streamID, streamPub, err := r.StartPublish("")
+	streamID, streamPub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestCameraHubIsMarkedLabelledAndCounted(t *testing.T) {
 	if _, _, err := r.StartCameraPublish("faces", 0); err != ErrMaxBroadcasts {
 		t.Fatalf("a third broadcast: %v, want ErrMaxBroadcasts", err)
 	}
-	if _, _, err := r.StartPublish(""); err != ErrMaxBroadcasts {
+	if _, _, err := r.StartPublish(); err != ErrMaxBroadcasts {
 		t.Fatalf("a third broadcast: %v, want ErrMaxBroadcasts", err)
 	}
 }
@@ -142,7 +142,7 @@ func TestCameraIngestCap(t *testing.T) {
 	if st.IngestCapDroppedBytes != 1200 || st.BadDatagrams != 2 {
 		t.Fatalf("dropped %d bytes, %d bad datagrams; want 1200 and 2", st.IngestCapDroppedBytes, st.BadDatagrams)
 	}
-	sid, spub, err := r.StartPublish("")
+	sid, spub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestCameraEventsCarryTheKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	streamID, _, err := r.StartPublish("")
+	streamID, _, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestScreeningKeyframeCarriesTheKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer camPub.Close()
-	streamID, streamPub, err := r.StartPublish("")
+	streamID, streamPub, err := r.StartPublish()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestACameraEndingClosesItsViewersWith4014(t *testing.T) {
 			if camera {
 				id, pub, err = r.StartCameraPublish("faces", 0)
 			} else {
-				id, pub, err = r.StartPublish("")
+				id, pub, err = r.StartPublish()
 			}
 			if err != nil {
 				t.Fatal(err)
