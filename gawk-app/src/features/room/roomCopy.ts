@@ -302,7 +302,14 @@ export const START_SECRET_BODY = 'You need the room’s secret to stream here. W
 export const START_SECRET_HINT = 'Needs the room’s secret';
 // In the dialog, which stays open for another try.
 export const START_SECRET_REFUSED = 'That secret didn’t work. Check it with whoever set the room up.';
+// A party wall seen from another relay (docs/76 item 33): it has no secret.
+export const START_SECRET_NONE =
+  'No secret will help: this room only takes streams from its own local relay. Join from the network it’s on to stream here.';
 export const START_SECRET_UNCHECKED = 'The server didn’t answer, so the secret couldn’t be checked. Try again in a moment.';
+export function secretError(answer: 'wrong' | 'unavailable' | 'closed'): string {
+  if (answer === 'wrong') return START_SECRET_REFUSED;
+  return answer === 'closed' ? START_SECRET_NONE : START_SECRET_UNCHECKED;
+}
 export const START_DIALOG_TITLE = 'Start streaming here';
 export const START_DIALOG_BUTTON = 'Choose what to share';
 export const START_DIALOG_BODY = 'Share a screen or window with everyone in this room.';

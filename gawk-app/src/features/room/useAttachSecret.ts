@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { SecretAnswer } from '../../transport/room-session';
 import { stashGrant, type RoomGrant } from './grantHandoff';
-import { START_SECRET_REFUSED, START_SECRET_UNCHECKED } from './roomCopy';
+import { secretError as errorFor } from './roomCopy';
 import type { RoomCommands } from './useRoomSession';
 
 // The room's attach secret, typed inside the room (docs/44 §4.8). It is
@@ -82,7 +82,7 @@ export function useAttachSecret({
       setSecretChecking(false);
       if (answer === 'dial') dialWithSecret(secret);
       else if (answer === 'ok') setSecretPromptOpen(false);
-      else setSecretError(answer === 'wrong' ? START_SECRET_REFUSED : START_SECRET_UNCHECKED);
+      else setSecretError(errorFor(answer));
     },
     [joined, dialWithSecret, presentSecret],
   );

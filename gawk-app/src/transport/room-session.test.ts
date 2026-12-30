@@ -56,6 +56,7 @@ import {
   type RoomState,
   ROOM_COMMAND_PRESENT_SECRET,
   ROOM_REJECT_BAD_PROOF,
+  ROOM_REJECT_FORBIDDEN,
   ROOM_REJECT_UNAVAILABLE,
   ROOM_REJECT_UNSUPPORTED,
   ROOM_STATE_FLAG_ATTACH_OK,
@@ -1362,6 +1363,7 @@ describe('presentSecret', () => {
   it.each([
     [ROOM_REJECT_BAD_PROOF, 'wrong'],
     [ROOM_REJECT_UNAVAILABLE, 'unavailable'],
+    [ROOM_REJECT_FORBIDDEN, 'closed'],
     [ROOM_REJECT_LIMIT, 'dial'],
     [ROOM_REJECT_UNSUPPORTED, 'dial'],
   ])('a rejection with reason %i is %s, stays out of onEvent, and is not kept for a reconnect', async (reason, want) => {

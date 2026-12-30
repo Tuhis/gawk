@@ -27,6 +27,7 @@ export function useRoomShareActions({
   nickname,
   onStartStreaming,
   startInRoom,
+  onWall,
   commandsRef,
   commands,
   capable,
@@ -54,6 +55,7 @@ export function useRoomShareActions({
   onStartStreaming: (() => void) | undefined;
   // The start as a dialog over the room (useStartStream).
   startInRoom: () => void;
+  onWall: boolean;
   commandsRef: RefObject<RoomCommands | null>;
   commands: RoomCommands;
   capable: boolean;
@@ -76,7 +78,7 @@ export function useRoomShareActions({
   showToast: (text: string, note?: string) => void;
 }) {
   // "Start streaming here" stays in the room (docs/44 §4.8, revision
-  // 2026-12-30). Only the desktop app's ways still hop to the broadcaster
+  // 2026-12-30). Only the desktop app's ways and a party wall still hop to the broadcaster
   // page: the app joins the room as its own participant there, and a room
   // view left open beside it would play the app's own stream back.
   //
@@ -99,10 +101,10 @@ export function useRoomShareActions({
       share: shareHex,
     });
   const desktopHref = () => desktopLinkWith(null);
-  const hopToBroadcaster = (handoff: 'opening' | 'auto') => {
+  const hopToBroadcaster = (handoff?: 'opening' | 'auto') => {
     if (code !== '') {
       const nick = guest ? null : nickname;
-      stashRoomReturn({ code, nickname: nick, source: 'room', handoff });
+      stashRoomReturn({ code, nickname: nick, source: 'room', ...(handoff ? { handoff } : {}) });
     }
     onStartStreaming?.();
   };
@@ -117,6 +119,12 @@ export function useRoomShareActions({
     ) {
       launchDesktopLink(desktopHref());
       hopToBroadcaster('auto');
+      return;
+    }
+    // A party wall takes what is published on its relay, not an attach: the
+    // broadcaster page publishes there, with a remembered Hide.
+    if (onWall && !capable) {
+      hopToBroadcaster();
       return;
     }
     startInRoom();

@@ -472,6 +472,12 @@ the owner:
   is at its limit) stops a stream started from the room. `NotFound` does
   not: after a relay restart the room session can be back before the
   stream's own, and the stream's resume attaches it again.
+- **A party wall has no secret** (`docs/76` item 33), and never grants the
+  attach. On its own relay the start asks for none and keeps the hop: the
+  PoP puts what is published there on the wall, and the broadcaster page
+  carries a remembered Hide. From another relay the page can't tell a wall
+  from a gated room until the command is answered `Forbidden`; the dialog
+  then says that no secret will do.
 - **The desktop app's ways keep the hop** ("…or in the desktop app", and
   the automatic launch of `docs/69` D5): the app joins such a room as its
   own participant, so a room view left open would play the person's own

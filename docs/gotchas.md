@@ -2700,8 +2700,9 @@ entries still describe code `gawk-pubsim` runs (now
   stream was missing from the room they were standing in. Whenever a
   client skips a command because a capability flag says it would be
   refused, the *flag* now owes the user the sentence the rejection used to
-  carry. (And supplying the secret is a re-dial, not a command: the grant
-  rides `RoomHello`.) ([docs/44](44-rooms.md) §11.1)
+  carry. (Since 2026-12-30 the secret is itself a command, `PresentSecret`;
+  only a refused join, an older relay or a session out of tries re-dials
+  with it.) ([docs/44](44-rooms.md) §11.1)
 
 - **Never name a shell variable `HOME` in an e2e script.** `rooms-assert.sh`
   used `HOME` for the home pod and set it to `""`; every child `kubectl`

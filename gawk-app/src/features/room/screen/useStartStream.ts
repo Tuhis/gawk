@@ -22,7 +22,7 @@ import type { RoomStatus } from '../../../state/roomStore';
 import { checkAttachSecret } from '../../../transport/room-attach-check';
 import type { SecretAnswer } from '../../../transport/room-session';
 import { pickerOpensAfterAnAnswer, screenShareSupport } from '../../broadcaster/phoneCapture';
-import { START_SECRET_REFUSED, START_SECRET_UNCHECKED } from '../roomCopy';
+import { START_SECRET_REFUSED, secretError } from '../roomCopy';
 
 export type StartStep = 'secret' | 'checking' | 'ready' | 'unsupported' | null;
 
@@ -44,6 +44,7 @@ export function useStartStream({
   status,
   attachOk,
   capable,
+  onWall,
   startShare,
   presentSecret,
   dialWithSecret,
@@ -54,6 +55,8 @@ export function useStartStream({
   status: RoomStatus;
   attachOk: boolean;
   capable: boolean;
+  // A party wall on its own relay: it withholds the grant and has no secret.
+  onWall: boolean;
   startShare: () => void;
   presentSecret: (secret: string) => Promise<SecretAnswer>;
   // Joins the room again with the secret, and takes that back.
@@ -88,7 +91,7 @@ export function useStartStream({
       setStep('unsupported');
       return;
     }
-    if (!attachOk && !unsupported) {
+    if (!attachOk && !unsupported && !onWall) {
       setError(null);
       setStep('secret');
       return;
@@ -105,7 +108,6 @@ export function useStartStream({
     void (async () => {
       const presented = await presentSecret(secret);
       if (check.signal.aborted) return;
-      let refused = presented === 'wrong';
       if (presented === 'ok') {
         checkRef.current = null;
         if (pickerOpensAfterAnAnswer()) {
@@ -116,7 +118,9 @@ export function useStartStream({
         }
         return;
       }
-      if (presented === 'dial') {
+      let failed: 'wrong' | 'unavailable' | 'closed';
+      if (presented !== 'dial') failed = presented;
+      else {
         const { serverUrl } = useTransportStore.getState();
         const certHashHex = selectCertHashList(useTransportStore.getState());
         const answer = await checkAttachSecret({ serverUrl, certHashHex, code, secret }, check.signal);
@@ -128,10 +132,10 @@ export function useStartStream({
           setStep('ready');
           return;
         }
-        refused = answer === 'refused';
+        failed = answer === 'refused' ? 'wrong' : 'unavailable';
       }
       checkRef.current = null;
-      setError(refused ? START_SECRET_REFUSED : START_SECRET_UNCHECKED);
+      setError(secretError(failed));
       setStep('secret');
     })();
   };

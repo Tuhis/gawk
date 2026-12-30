@@ -123,6 +123,7 @@ vi.mock('../broadcaster/phoneCapture', async (importActual) => ({
 import { RoomScreen } from './RoomScreen';
 import { useRoomStore } from '../../state/roomStore';
 import { useTransportStore } from '../../state/transportStore';
+import { INITIAL_POP_STATE, usePopStore } from '../pop/popStore';
 import { BroadcastStartError } from '../../transport/broadcaster';
 import { acceptCurrentTerms } from '../terms/acceptance';
 import {
@@ -212,6 +213,7 @@ beforeEach(() => {
   window.location.hash = '';
   useTransportStore.getState().setPublishSecret('');
   useRoomStore.getState().reset();
+  usePopStore.setState({ ...INITIAL_POP_STATE });
 });
 afterEach(() => {
   cleanup();
@@ -507,6 +509,47 @@ describe('a room that needs a secret, on a relay from before PresentSecret', () 
     fireEvent.click(within(screen.getByTestId('call-bar')).getByRole('button', { name: 'Share screen' }));
     expect(h.state.pickers).toBe(0);
     expect(secretDialog()).toBeTruthy();
+  });
+});
+
+// A party wall (docs/76 item 33) grants no attach and has no secret: its PoP
+// puts the broadcasts published there on it.
+describe('a party wall', () => {
+  const onItsRelay = () =>
+    usePopStore.setState({
+      info: {
+        relayUrl: useTransportStore.getState().serverUrl,
+        info: { linked: true, onWall: false, name: 'Party', homeOrigin: '', wallCode: 'DevRoom' },
+      },
+    });
+
+  it('on its own relay asks for no secret, and starts from the broadcaster page', async () => {
+    onItsRelay();
+    await join(GATED);
+    expect(screen.queryByText('Needs the room’s secret')).toBeNull();
+    clickStartHere();
+    expect(secretDialog()).toBeNull();
+    expect(h.state.pickers).toBe(0);
+    expect(window.location.hash).toBe('#/broadcast');
+    expect(JSON.parse(sessionStorage.getItem('gawk:room-return') ?? 'null')).toEqual({ code: 'devroom', nickname: 'tuhis', source: 'room' });
+  });
+
+  it('with cameras, on its own relay, shares from the room without a secret', async () => {
+    onItsRelay();
+    await join({ ...GATED, caps: ROOM_CAP_CAMERA });
+    fireEvent.click(within(screen.getByTestId('call-bar')).getByRole('button', { name: 'Share screen' }));
+    expect(secretDialog()).toBeNull();
+    expect(h.state.pickers).toBe(1);
+  });
+
+  it('from another relay, the dialog says no secret will do', async () => {
+    await join(GATED);
+    clickStartHere();
+    await typeSecret('any');
+    await act(async () => presented[0].answer('closed'));
+    expect(saidWhy()).toMatch(/only takes streams from its own local relay/);
+    expect(checks).toHaveLength(0);
+    expect(h.state.pickers).toBe(0);
   });
 });
 

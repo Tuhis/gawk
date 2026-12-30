@@ -84,6 +84,7 @@ import {
   MAX_ROOM_SECRET_LEN,
   ROOM_PROTOCOL_VERSION,
   ROOM_REJECT_BAD_PROOF,
+  ROOM_REJECT_FORBIDDEN,
   ROOM_REJECT_UNAVAILABLE,
   ROOM_STATE_FLAG_ATTACH_OK,
   RoomRecordReader,
@@ -326,7 +327,8 @@ function failureForClose(code: number | null): RoomConnectError {
 // - 'unavailable': no answer, or the relay could not check it.
 // - 'dial': this session can't be asked (an older relay, too many tries, a
 //   secret too long for the command); a join with it can.
-export type SecretAnswer = 'ok' | 'wrong' | 'unavailable' | 'dial';
+// - 'closed': no secret will do, the room is a party wall (docs/76 item 33).
+export type SecretAnswer = 'ok' | 'wrong' | 'unavailable' | 'dial' | 'closed';
 
 const SECRET_ANSWER_TIMEOUT_MS = 10_000;
 
@@ -795,7 +797,13 @@ export class RoomSession {
         if (ev.seq > this.lastSeq + 1) this.noteGap(ev.seq);
         if (ev.command === ROOM_COMMAND_PRESENT_SECRET) {
           this.answerSecret?.(
-            ev.reason === ROOM_REJECT_BAD_PROOF ? 'wrong' : ev.reason === ROOM_REJECT_UNAVAILABLE ? 'unavailable' : 'dial',
+            ev.reason === ROOM_REJECT_BAD_PROOF
+              ? 'wrong'
+              : ev.reason === ROOM_REJECT_UNAVAILABLE
+                ? 'unavailable'
+                : ev.reason === ROOM_REJECT_FORBIDDEN
+                  ? 'closed'
+                  : 'dial',
           );
           return;
         }

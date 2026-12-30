@@ -75,6 +75,7 @@ import { useRoomShareActions } from './useRoomShareActions';
 import { StartStreamDialog } from './screen/StartStreamDialog';
 import { useShareControls } from './screen/ShareControls';
 import { useStartStream } from './screen/useStartStream';
+import { useOnOwnWall } from '../pop/wall';
 import { useInviteAskLine } from './useInviteAskLine';
 import { presetMenuItems, roomMenuItems } from './roomMenuItems';
 import { useStageGeometry, useVoiceFooterFit } from './useStageGeometry';
@@ -392,12 +393,14 @@ export function RoomView({
   const creator = isRoomCreator(snapshot);
   const dynamic = isDynamicRoom(snapshot);
   // Said by the button, so the question isn't a surprise.
-  const startNeedsSecret = snapshot !== null && !mayAttach(snapshot);
+  const onWall = useOnOwnWall(code);
+  const startNeedsSecret = snapshot !== null && !mayAttach(snapshot) && !onWall;
   const startStream = useStartStream({
     code,
     status,
     attachOk: mayAttach(snapshot),
     capable,
+    onWall,
     startShare: share.start,
     presentSecret: secret.presentSecret,
     dialWithSecret: secret.dialWithSecret,
@@ -413,6 +416,7 @@ export function RoomView({
     nickname,
     onStartStreaming,
     startInRoom: startStream.begin,
+    onWall,
     commandsRef,
     commands,
     capable,
