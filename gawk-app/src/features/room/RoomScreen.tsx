@@ -240,10 +240,13 @@ export function RoomView({
   const hasVoice = roomHasVoice(snapshot);
   const { voicePhase, voiceListening, voicePrivate, voiceRosterLen, voiceAvailable, micSettingsOffered, micLive } =
     useRoomVoiceStatus(hasVoice);
+  // iPhone's merged player is up. It is fed by every tile, and a phone held
+  // upright mounts one at a time: turning it keeps the wide layout until it closes.
+  const [mergedUp, setMergedUp] = useState(false);
   const callLayout = useCallLayout({
     rootRef,
     capable,
-    narrow,
+    narrow: narrow && !mergedUp,
     snapshot,
     you,
     roomKey: picksKey,
@@ -372,6 +375,8 @@ export function RoomView({
       label: `${a.label || a.broadcastId}${a.live ? '' : ' · away'}`,
       video: own?.preview && a.broadcastId === own.broadcastId ? previewVideo : null,
     })),
+    active: mergedUp,
+    setActive: setMergedUp,
     mixerRef,
     onSurface: onNativeSurface,
   });

@@ -19,11 +19,16 @@ const DELAY_SLACK_MS = 60;
 export function useMergedNative({
   wanted,
   sources,
+  active,
+  setActive,
   mixerRef,
   onSurface,
 }: {
   wanted: boolean;
   sources: MergeSource[];
+  // The player is up: the caller's state, which its layout reads too.
+  active: boolean;
+  setActive: (active: boolean) => void;
   mixerRef: RefObject<RoomAudioMixer | null>;
   onSurface: (id: string, surface: NativeSurface | null) => void;
 }) {
@@ -31,7 +36,6 @@ export function useMergedNative({
   const [supported] = useState(mergeSupported);
   const on = wanted && supported && !failed;
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
-  const [active, setActive] = useState(false);
   const mergerRef = useRef<StreamMerger | null>(null);
   const sourcesRef = useRef(sources);
   sourcesRef.current = sources;
@@ -63,7 +67,7 @@ export function useMergedNative({
       mixerRef.current?.setStreamDelay(0);
       setActive(false);
     };
-  }, [video, onSurface, mixerRef]);
+  }, [video, onSurface, mixerRef, setActive]);
 
   // By value: the list is built on every render of the room.
   const key = sources.map((s) => `${s.id}\n${s.label}\n${s.video ? 1 : 0}`).join('\n\n');

@@ -115,7 +115,8 @@ vi.mock('./native/streamMerger', () => ({
 
 import { RoomScreen } from './RoomScreen';
 import { useRoomStore } from '../../state/roomStore';
-import { ROOM_CLIENT_WEB_VIEWER, ROOM_STATE_FLAG_ATTACH_OK, ROOM_STATE_FLAG_DYNAMIC } from '../../transport/wire';
+import { NARROW_QUERY } from '../../lib/useMediaMatch';
+import { ROOM_CAP_CAMERA, ROOM_CLIENT_WEB_VIEWER, ROOM_STATE_FLAG_ATTACH_OK, ROOM_STATE_FLAG_DYNAMIC } from '../../transport/wire';
 
 function state(ids: string[]) {
   return {
@@ -268,6 +269,42 @@ describe('RoomScreen merged native fullscreen (iPhone, several streams)', () => 
     act(() => rooms[0].cbs.onState(state([])));
     expect(video.webkitExitFullscreen).toHaveBeenCalled();
     expect(mergers[0].disposed).toBe(true);
+  });
+
+  // Turned upright a call shows one screen at a time, which ends the others'
+  // sessions; the player would keep their last frames.
+  it('turning the phone in a call keeps every stream feeding the player until it closes', async () => {
+    let narrow = false;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() {
+        return query === NARROW_QUERY && narrow;
+      },
+      addEventListener: (_t: string, f: () => void) => listeners.add(f),
+      removeEventListener: (_t: string, f: () => void) => listeners.delete(f),
+    }));
+    try {
+      const { container } = render(<RoomScreen code="AB2CD3" />);
+      await waitFor(() => expect(rooms).toHaveLength(1));
+      act(() => rooms[0].cbs.onState({ ...state(['AAAAAA', 'BBBBBB']), caps: ROOM_CAP_CAMERA }));
+      const video = container.querySelector<WebKitVideo>('[data-testid="merged-video"]')!;
+      Object.defineProperty(video, 'readyState', { get: () => 1 });
+      video.play = vi.fn().mockResolvedValue(undefined) as unknown as typeof video.play;
+      video.pause = vi.fn();
+      video.webkitEnterFullscreen = vi.fn();
+      const variants = () => screen.getAllByTestId('room-tile').map((t) => t.dataset.variant);
+      expect(variants()).toEqual(['grid', 'grid']);
+      tap('Fullscreen');
+      narrow = true;
+      act(() => listeners.forEach((f) => f()));
+      expect(variants()).toEqual(['grid', 'grid']);
+      expect(mergers[0].disposed).toBe(false);
+
+      act(() => void video.dispatchEvent(new Event('webkitendfullscreen')));
+      expect(variants()).toContain('focus');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('focus uses the one stream itself', async () => {
