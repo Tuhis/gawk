@@ -119,11 +119,33 @@ class State(unittest.TestCase):
         r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "a", [job("changes")])
         self.assertIn("not started", r.state()[1][0])
 
-    def test_a_superseded_pending_run_is_answered_by_the_newer_one(self):
-        r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "b", [job("changes")])
-        r.run("rust-core.yml", "b", [job("xcode")])
-        r.run("rust-core.yml", "a", [], conclusion="cancelled")
-        self.assertGreen(r)
+    def test_a_run_cancelled_before_its_first_job_is_not_green_whatever_followed(self):
+        r = Repo(("b", "docs: x"), ("a", REL))
+        r.run("ci.yml", "b", [job("changes"), job("server", "skipped")])
+        r.run("ci.yml", "a", [], conclusion="cancelled")
+        self.assertFailed(r, "without running a job")
+
+    def test_a_failed_changes_job_is_not_answered_by_a_newer_one(self):
+        r = Repo(("b", "docs: x"), ("a", REL))
+        r.run("ci.yml", "b", [job("changes"), job("server", "skipped")])
+        r.run("ci.yml", "a", [job("changes", "failure"), job("server", "skipped")], conclusion="failure")
+        self.assertFailed(r, "changes: failure")
+
+    def finish(self, before, after, conclusion):
+        """One Main looks while the run is going, then again once it is done."""
+        r = Repo(("a", REL)).run("ci.yml", "a", before, status="in_progress")
+        main = mg.Main(r.get)
+        self.assertEqual(len(main.state()[1]), 1)
+        r.jobs[1] = after
+        r.runs["ci.yml"][0].update(status="completed", conclusion=conclusion)
+        return main.state()[1:]
+
+    def test_a_job_that_passes_between_looks_is_green(self):
+        self.assertEqual(self.finish([job("server", None)], [job("server")], "success"), ([], []))
+
+    def test_a_job_listed_and_failed_between_looks_is_seen(self):
+        _, failed = self.finish([job("linux")], [job("linux"), job("deb", "failure")], "failure")
+        self.assertEqual(len(failed), 1)
 
     def test_a_cancelled_run_with_nothing_newer_is_not_green(self):
         r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "b", [job("changes")])

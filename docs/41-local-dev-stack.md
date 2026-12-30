@@ -541,7 +541,7 @@ portal from inside it; their metrics are published from there on loopback
 (`127.0.0.1:9190`, `:9191`). `e2e/screening-assert.sh` walks the whole flag
 path against it. CI runs both in their own job, `dev-stack-screening`: on a
 PR when the flag path can have moved (`ci.yml`'s `changes` job lists the
-paths), and on every main push and release PR that touches the stack. The
+paths), and on every main push that touches the stack. The
 sampler always builds from its own Dockerfile — it is cgo with ffmpeg and
 ONNX Runtime beside it, so CI's prebuilt fast path has nothing to offer it;
 its ffmpeg stage is the one layer CI caches, in the in-cluster registry.

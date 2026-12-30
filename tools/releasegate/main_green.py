@@ -20,12 +20,19 @@ wasn't skipped succeed?
   * A run that hasn't finished: wait for it, unless only macOS jobs are left.
     It may re-decide any job.
   * A run that ended without a job tested nothing: a workflow that did not
-    load, or one cancelled while it waited its turn. Not green, except that a
-    newer run stands in for a cancelled one. Every workflow here gives each
-    push to main its own concurrency group, so GitHub cancels none by itself.
+    load, or one cancelled before it started. Not green, and no newer run
+    stands in for it, since that one skipped what its own push didn't touch.
+    Every workflow here gives each push to main its own concurrency group, so
+    GitHub cancels none by itself.
+  * A failed `changes` job skips every suite behind it. A newer push diffs
+    only its own commits, so its `changes` doesn't answer for that either:
+    only re-running the failed one does.
+  * Jobs that need a macOS job (relay-release, attach-release) are not listed
+    until it ends, so they aren't waited for. They publish files and test
+    nothing.
 
 To clear a failure: push a fix, or re-run the failed job on main if it was a
-flake. release-gate.yml then re-runs this check.
+flake (always, for `changes` and for a run without jobs). release-gate.yml then re-runs this check.
 
 Standard library only, like the other tools CI calls.
 """
@@ -49,6 +56,8 @@ EVERY_PUSH = "ci.yml"
 # Publishes a number and tests nothing, and three workflows share its
 # concurrency group, so a busy main cancels it routinely.
 NOT_A_TEST = {"coverage-badges"}
+# Decides which jobs its run skips (ci.yml, android.yml).
+PATH_FILTER = "changes"
 RELEASE_SUBJECT = "chore: release main"
 
 Get = Callable[[str], object]
@@ -84,18 +93,18 @@ def judge(runs: list[dict], jobs_of: Callable[[dict], list[dict]]) -> tuple[list
         return waiting, []
     failed: list[str] = []
     decided: set[str] = set()
-    for i, run in enumerate(runs):
+    for run in runs:
         jobs = jobs_of(run)
         if not jobs:
-            superseded = run["conclusion"] == "cancelled" and i > 0
-            if not superseded:
-                failed.append(f"{run['name']} ended as {run['conclusion']} without running a job: {run['html_url']}")
+            failed.append(f"{run['name']} ended as {run['conclusion']} without running a job: {run['html_url']}")
             continue
         for job in jobs:
             if on_mac(job):
                 continue
             name, verdict = job["name"], job["conclusion"]
-            if verdict == "skipped" or name in decided or name in NOT_A_TEST:
+            if verdict == "skipped" or name in NOT_A_TEST:
+                continue
+            if name in decided and name != PATH_FILTER:
                 continue
             # A matrix job cancelled before its matrix expanded has the bare
             # name; the legs of a newer run answer for it.
@@ -117,17 +126,19 @@ class Main:
     def jobs(self, run: dict) -> list[dict]:
         # A finished attempt's jobs don't change; a re-run is a new attempt.
         key = (run["id"], run["run_attempt"])
-        if key not in self._jobs or run["status"] != "completed":
-            found: list[dict] = []
-            page = 1
-            while True:
-                got = self.get(f"actions/runs/{run['id']}/jobs?per_page=100&page={page}")
-                found += got["jobs"]
-                if not got["jobs"] or len(found) >= got["total_count"]:
-                    break
-                page += 1
+        if key in self._jobs:
+            return self._jobs[key]
+        found: list[dict] = []
+        page = 1
+        while True:
+            got = self.get(f"actions/runs/{run['id']}/jobs?per_page=100&page={page}")
+            found += got["jobs"]
+            if not got["jobs"] or len(found) >= got["total_count"]:
+                break
+            page += 1
+        if run["status"] == "completed":
             self._jobs[key] = found
-        return self._jobs[key]
+        return found
 
     def state(self) -> tuple[str, list[str], list[str]]:
         """(main's tip, waiting, failed). Green is both lists empty."""
@@ -194,7 +205,8 @@ def wait_for_green(
                 out(f"  {f}")
             for w in waiting:
                 out(f"  (unfinished, so not judged) {w}")
-            out("Push a fix, or re-run the job on main if it was a flake; this check then re-runs.")
+            out("Push a fix, or re-run the job on main if it was a flake (always, for `changes`"
+                " and for a run without jobs); this check then re-runs.")
             return 1
         if not waiting:
             # Seen twice: the other workflows' runs of a new push can appear
@@ -222,7 +234,7 @@ def main() -> int:
     p.add_argument("--once", action="store_true", help="look once instead of waiting")
     p.add_argument("--timeout", type=float, default=290 * 60, help="seconds to wait")
     # GITHUB_TOKEN gets 1000 requests an hour for the whole repository; a
-    # look costs about six.
+    # look costs about five, and one or two more per unfinished run.
     p.add_argument("--interval", type=float, default=120)
     p.add_argument("--settle", type=float, default=30)
     a = p.parse_args()
