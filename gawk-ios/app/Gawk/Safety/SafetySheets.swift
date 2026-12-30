@@ -214,6 +214,8 @@ struct BlockSheet: View {
         }
         .padding(22)
         .presentationDetents([.medium, .large])
+        // Solid: the system's glass lets a bright video show behind the text.
+        .presentationBackground(Theme.s1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("block.sheet")
     }
