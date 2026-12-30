@@ -272,13 +272,6 @@ func (e *RoomRejectError) Message() string {
 	return "The relay rejected the room command: " + e.Detail
 }
 
-// AsRoomError extracts a *RoomError from err, if there is one.
-func AsRoomError(err error) (*RoomError, bool) {
-	var re *RoomError
-	ok := errors.As(err, &re)
-	return re, ok
-}
-
 // --- the client --------------------------------------------------------------
 
 type roomMode int
@@ -296,7 +289,6 @@ type roomClient struct {
 
 	ctx    context.Context
 	cancel context.CancelFunc
-	done   chan struct{}
 
 	// wake is poked whenever the attach credentials may have completed, so a
 	// mint waiting on them does not poll.
@@ -326,7 +318,6 @@ func (s *Session) newRoomClient(parent context.Context, mode roomMode, code, att
 		log:          s.log,
 		ctx:          ctx,
 		cancel:       cancel,
-		done:         make(chan struct{}),
 		wake:         make(chan struct{}, 1),
 		mode:         mode,
 		code:         code,
@@ -437,7 +428,6 @@ func (rc *roomClient) stop() {
 // run is the client's life: dial, serve, reconnect — until the room ends,
 // the relay refuses for good, or the client is stopped.
 func (rc *roomClient) run() {
-	defer close(rc.done)
 	// A client that ends on its own (room ended, refused for good) is no
 	// longer the session's room; one replaced by JoinRoom/LeaveRoom already
 	// isn't, so only clear our own reference.

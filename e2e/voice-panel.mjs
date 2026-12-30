@@ -113,7 +113,8 @@ async function main() {
     // The app asks for voice, and since R89 for cameras beside it (0x04,
     // docs/93 D3); this fake room has none, so its RoomState grants voice only.
     const want = (await e2e()).wantCaps;
-    if ((want & 0x02) === 0 || (want & ~0x06) !== 0) fail(`RoomHello wantCaps 0x${want.toString(16)}, want ROOM_CAP_VOICE with or without ROOM_CAP_CAMERA`);
+    // R97: ROOM_CAP_ASK (0x08) rides along too; nothing beyond it.
+    if ((want & 0x02) === 0 || (want & ~0x0e) !== 0) fail(`RoomHello wantCaps 0x${want.toString(16)}, want ROOM_CAP_VOICE with or without ROOM_CAP_CAMERA and ROOM_CAP_ASK`);
     await page.screenshot({ path: join(OUT, 'invite-1280.png') });
     await page.getByRole('button', { name: /^Voice: / }).click();
     const section = page.getByTestId('voice-panel');

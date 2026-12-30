@@ -1,5 +1,65 @@
 # Changelog
 
+## [2.26.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.25.1...gawk-broadcast-desktop/v2.26.0) (2026-12-30)
+
+
+### Features
+
+* **desktop:** add bitrate smoothing and quality limit settings to the Linux app ([#1177](https://github.com/Tuhis/gawk/issues/1177)) ([c9f7f50](https://github.com/Tuhis/gawk/commit/c9f7f50e99eb4bb74ad8d28e582ab5e5b771df21))
+
+
+### Bug Fixes
+
+* **desktop:** keep the audio check's 8-second limit when PipeWire never connects ([#1175](https://github.com/Tuhis/gawk/issues/1175)) ([b6dce80](https://github.com/Tuhis/gawk/commit/b6dce808f9b9cfbe440a891d7982834eb7cfbaa0))
+* keep viewers connected when a still screen starts moving again ([#1187](https://github.com/Tuhis/gawk/issues/1187)) ([9e65e21](https://github.com/Tuhis/gawk/commit/9e65e214ced251bf32a67134ff36f25f28759a6a))
+
+## [2.25.1](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.25.0...gawk-broadcast-desktop/v2.25.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **desktop:** don't join old sound to new when audio capture restarts ([#1154](https://github.com/Tuhis/gawk/issues/1154)) ([aa5bab8](https://github.com/Tuhis/gawk/commit/aa5bab8c1297932c5df3b0ea65a6e109f528308d))
+
+## [2.25.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.24.1...gawk-broadcast-desktop/v2.25.0) (2026-12-17)
+
+
+### Features
+
+* **android:** Android app, emulator phase (R96 phase E) ([#1000](https://github.com/Tuhis/gawk/issues/1000)) ([b17a3da](https://github.com/Tuhis/gawk/commit/b17a3da5f31e3b830125eeb319f09d7778056023))
+
+## [2.24.1](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.24.0...gawk-broadcast-desktop/v2.24.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* native share links name a relay other than the default fleet ([#977](https://github.com/Tuhis/gawk/issues/977)) ([f7c7959](https://github.com/Tuhis/gawk/commit/f7c79590f906352cdf6c819d8910c751682e1254))
+
+## [2.24.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.23.0...gawk-broadcast-desktop/v2.24.0) (2026-12-08)
+
+
+### Features
+
+* **r97:** ask to join a call, and share from the desktop app as you ([#965](https://github.com/Tuhis/gawk/issues/965)) ([3c57b08](https://github.com/Tuhis/gawk/commit/3c57b08991c0450581705a60168fab058ac4fb5b))
+
+## [2.23.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.22.0...gawk-broadcast-desktop/v2.23.0) (2026-12-07)
+
+
+### Features
+
+* **ios:** the room player joins the call — voice, cameras and R91's call (R94) ([#947](https://github.com/Tuhis/gawk/issues/947)) ([1e2a7f7](https://github.com/Tuhis/gawk/commit/1e2a7f7a874741770b08a23a84262bbfd8a251fb))
+
+
+### Bug Fixes
+
+* **broadcast-desktop:** name the shared app on the Sound line, and design R97 Ask to join ([#955](https://github.com/Tuhis/gawk/issues/955)) ([4f3e5b3](https://github.com/Tuhis/gawk/commit/4f3e5b36b8969df1bba638a9f395ea3cb658c546))
+
+## [2.22.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.21.0...gawk-broadcast-desktop/v2.22.0) (2026-12-07)
+
+
+### Features
+
+* **r93:** calls in telemetry, asked first ([#942](https://github.com/Tuhis/gawk/issues/942)) ([b2c450d](https://github.com/Tuhis/gawk/commit/b2c450d4631bd06c0f7aa35047dea4fd458e1a3b))
+
 ## [2.21.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.20.0...gawk-broadcast-desktop/v2.21.0) (2026-12-06)
 
 

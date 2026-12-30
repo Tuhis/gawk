@@ -3,17 +3,20 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-admin/internal/config"
 	"github.com/Tuhis/gawk/gawk-admin/internal/identity"
+	"github.com/Tuhis/gawk/gawk-admin/internal/testwait"
 )
 
 // testConfig goes through config.ParseFlags rather than building a struct
@@ -83,27 +86,22 @@ func newTestAuth(t *testing.T, cfg config.Config, opts Options) *Auth {
 // silently exercise the happy path instead.
 func waitResolveError(t *testing.T, a *Auth) error {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if err := a.ResolveError(); err != nil {
-			return err
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no resolution failure was recorded")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	var err error
+	testwait.Until(t, "a resolution failure to be recorded", func() bool {
+		err = a.ResolveError()
+		return err != nil
+	})
+	return err
 }
 
 func waitReady(t *testing.T, a *Auth) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !a.Ready() {
-		if time.Now().After(deadline) {
-			t.Fatalf("auth never became ready: %v", a.ResolveError())
+	testwait.UntilErr(t, "auth to become ready", func() error {
+		if a.Ready() {
+			return nil
 		}
-		time.Sleep(time.Millisecond)
-	}
+		return fmt.Errorf("last resolution error: %v", a.ResolveError())
+	})
 }
 
 func waitPrimed(t *testing.T, a *Auth) {
@@ -1067,9 +1065,17 @@ func TestConcurrentVerificationAcrossARotation(t *testing.T) {
 	})
 	h := testStack(a, idp.url())
 
-	var wg sync.WaitGroup
+	// completed counts finished requests, whatever their answer. Each key is
+	// held until every worker has had a request answered under it, so the
+	// cache really is swapped under concurrent readers six times — counted,
+	// not hoped for from a pause that a loaded runner can spend elsewhere.
+	const workers = 8
+	var (
+		wg        sync.WaitGroup
+		completed atomic.Int64
+	)
 	stop := make(chan struct{})
-	for range 8 {
+	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -1082,6 +1088,7 @@ func TestConcurrentVerificationAcrossARotation(t *testing.T) {
 				// Mint inside the loop so the token always carries the
 				// issuer's current key, rotation or not.
 				rec := do(t, h, http.MethodGet, "/api/v1/me", idp.mint(t, idp.claims()))
+				completed.Add(1)
 				if rec.Code != http.StatusOK && rec.Code != http.StatusUnauthorized {
 					t.Errorf("unexpected status under concurrent rotation: %d (%q)", rec.Code, rec.Body.String())
 					return
@@ -1095,7 +1102,12 @@ func TestConcurrentVerificationAcrossARotation(t *testing.T) {
 		} else {
 			idp.useKey("key-a", keyA())
 		}
-		time.Sleep(10 * time.Millisecond)
+		// Strictly more than one round after the flip, so at least one
+		// request both started and finished under the new key.
+		target := completed.Load() + 2*workers
+		testwait.Until(t, "requests to be answered under the rotated key", func() bool {
+			return completed.Load() >= target || t.Failed()
+		})
 	}
 	close(stop)
 	wg.Wait()
@@ -1133,13 +1145,9 @@ func TestCloseReturnsPromptlyWhileTheIssuerHangs(t *testing.T) {
 
 	// Measured against the priming fetch already on the counter, so this waits
 	// for the STALLED one rather than reading a hit that landed at startup.
-	deadline := time.Now().Add(5 * time.Second)
-	for idp.keyFetches.Load() < 2 {
-		if time.Now().After(deadline) {
-			t.Fatal("no JWKS fetch arrived to hang")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	testwait.Within(t, 5*time.Second, "a JWKS fetch to arrive and hang", func() bool {
+		return idp.keyFetches.Load() >= 2
+	})
 
 	closed := make(chan struct{})
 	go func() {

@@ -151,6 +151,9 @@ const (
 	EventContentFlagReminded = "content_flag.reminded"
 	EventContentFlagResolved = "content_flag.resolved"
 
+	// R100 report incidents (docs/103 D13) are moderation rows too; their
+	// constants live with the lifecycle in reports.go (EventReport*).
+
 	// Room events (R42, docs/44 D20 / §9 RM7). room.ended is recorded both by
 	// the portal (an operator ended or deleted a room) and by the reconciler's
 	// sweep (the relay ended a dynamic room on its own — grace expiry or the
@@ -191,6 +194,9 @@ func AllEventTypes() []string {
 		EventContentFlag,
 		EventContentFlagReminded,
 		EventContentFlagResolved,
+		EventReportReceived,
+		EventReportReminded,
+		EventReportResolved,
 		EventRoomCreated,
 		EventRoomEnded,
 		EventRoomSecretRotated,

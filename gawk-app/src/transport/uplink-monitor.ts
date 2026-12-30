@@ -1,6 +1,6 @@
 // Whether to tell the browser broadcaster "Your upload can't keep up"
 // (docs/75 RU9, §6). The native monitor's rule exactly
-// (gawk-broadcast-desktop/crates/engine/src/uplink.rs), over the browser's
+// (gawk-rust-core/crates/engine/src/uplink.rs), over the browser's
 // own counts: pure arithmetic over one sample a second, no clocks.
 //
 // A second is bad on any stale drop, video or audio (the engine's "frames

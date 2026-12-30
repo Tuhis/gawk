@@ -23,30 +23,36 @@ import { RoomScreen, RoomView } from './RoomScreen';
 import { CallEnded } from './lobby/CallEnded';
 import { CallStart } from './lobby/CallStart';
 import { saveNickname } from './roomPrefs';
+import { useRoomStartHold } from './useRoomStartHold';
 import { stashGrant } from './grantHandoff';
 import { CALL_SECRET_NOTE, START_CALL_LABEL } from './roomCopy';
 import { needsSecret } from './screen/useRoomScreenShare';
 import { PublishSecretModal } from '../broadcaster/PublishPrompts';
 import { relayQuerySuffix } from '../../lib/shareLink';
 import { HOME } from '../../routing';
+import { clearLobbyIntent } from './lobby/lobbyIntent';
 import { useRoomStore } from '../../state/roomStore';
 import { useTransportStore } from '../../state/transportStore';
 import { bytesToHex } from '../../transport/connection';
 import type { RoomTarget } from '../../transport/room-session';
 
-function callTarget(): RoomTarget {
+// `ask`: the start card's "Ask before people join" (R97, docs/100 §5.1).
+function callTarget(ask: boolean): RoomTarget {
   const secret = useTransportStore.getState().publishSecret;
-  return secret !== '' ? { kind: 'call', publishSecret: secret } : { kind: 'call' };
+  const base: RoomTarget = secret !== '' ? { kind: 'call', publishSecret: secret } : { kind: 'call' };
+  return ask ? { ...base, ask: true } : base;
 }
 
 export function CallStarter() {
   // The start card's answer, null while the card is up: the name to start
   // under, or a null nickname for a guest.
-  const [started, setStarted] = useState<{ nickname: string | null } | null>(null);
+  const [started, setStarted] = useState<{ nickname: string | null; ask: boolean } | null>(null);
   // Decided once, on Start call: the target is a dial input, and a new
   // object would be a second mint.
   const [target, setTarget] = useState<RoomTarget | null>(null);
   const [secretDraft, setSecretDraft] = useState(() => useTransportStore.getState().publishSecret);
+
+  useRoomStartHold();
 
   // The call's first room state: the one event that names the room. Read
   // from the store's own change, never from a render.
@@ -67,6 +73,12 @@ export function CallStarter() {
     });
   }, []);
 
+  // The start card's word on the microphone and camera (docs/101 D3) is for
+  // the call this starts. Leaving without it (Cancel on the secret, a failed
+  // mint, any other way off the route) must not leave it for another room
+  // (review of #990). A call that joined took it already.
+  useEffect(() => () => clearLobbyIntent(), []);
+
   // R91 CL9 (docs/95 §5.10): the person who started the call left it. The
   // after-call screen, and from Rejoin the room's own route component: this
   // tab holds the creator grant, so that joins directly, as the creator.
@@ -82,10 +94,10 @@ export function CallStarter() {
   if (started === null) {
     return (
       <CallStart
-        onStart={(nickname) => {
+        onStart={(nickname, ask) => {
           if (nickname !== null) saveNickname(nickname);
-          setStarted({ nickname });
-          if (!needsSecret()) setTarget(callTarget());
+          setStarted({ nickname, ask });
+          if (!needsSecret()) setTarget(callTarget(ask));
         }}
       />
     );
@@ -102,7 +114,7 @@ export function CallStarter() {
           onCancel={() => (window.location.hash = HOME)}
           onSubmit={() => {
             useTransportStore.getState().setPublishSecret(secretDraft.trim());
-            setTarget(callTarget());
+            setTarget(callTarget(started.ask));
           }}
         />
       </div>

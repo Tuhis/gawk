@@ -14,13 +14,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
+	"github.com/Tuhis/gawk/gawk-server/internal/filewatch"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
 )
 
@@ -40,14 +37,9 @@ type Sink interface {
 }
 
 type fileSource struct {
-	path string
+	file *filewatch.File
 	sink Sink
 	log  *slog.Logger
-
-	lastMod    time.Time
-	lastSize   int64
-	missing    bool
-	unreadable bool
 }
 
 // StartFile loads path synchronously, then keeps it in sync until ctx ends.
@@ -63,81 +55,40 @@ func StartFile(ctx context.Context, path string, opts Options) error {
 	if poll <= 0 {
 		poll = defaultPoll
 	}
-	f := &fileSource{path: path, sink: opts.Registry, log: opts.Log}
+	f := &fileSource{file: filewatch.New(path), sink: opts.Registry, log: opts.Log}
 	f.reload("startup")
-
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
-	go func() {
-		defer signal.Stop(hup)
-		ticker := time.NewTicker(poll)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-hup:
-				f.reload("sighup")
-			case <-ticker.C:
-				if f.changed() {
-					f.reload("file changed")
-				}
-			}
-		}
-	}()
+	f.file.Run(ctx, poll, f.reload)
 	opts.Log.Info("rooms file source started", "path", path, "poll_interval", poll)
 	return nil
 }
 
-func (f *fileSource) changed() bool {
-	fi, err := os.Stat(f.path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return !f.missing
-		}
-		return !f.unreadable
-	}
-	return f.missing || f.unreadable || !fi.ModTime().Equal(f.lastMod) || fi.Size() != f.lastSize
-}
-
 func (f *fileSource) reload(why string) {
-	data, err := os.ReadFile(f.path)
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			if !f.unreadable {
-				f.log.Warn("rooms file unreadable: keeping the previous static rooms", "path", f.path, "reason", why, "err", err)
-			}
-			f.unreadable = true
-			return
+	path := f.file.Path()
+	res := f.file.Read()
+	switch res.State {
+	case filewatch.Unreadable:
+		if res.First {
+			f.log.Warn("rooms file unreadable: keeping the previous static rooms", "path", path, "reason", why, "err", res.Err)
 		}
-		f.log.Warn("rooms file absent: no static rooms", "path", f.path, "reason", why)
+		return
+	case filewatch.Absent:
+		f.log.Warn("rooms file absent: no static rooms", "path", path, "reason", why)
 		f.sink.ReplaceStatic(nil)
-		f.missing, f.unreadable = true, false
-		f.lastMod, f.lastSize = time.Time{}, -1
 		return
 	}
 	var defs []rooms.FileRoom
-	if err := json.Unmarshal(data, &defs); err != nil {
-		f.log.Warn("rooms file is not a JSON array of rooms: keeping the previous static rooms", "path", f.path, "reason", why, "err", err)
-		f.markLoaded()
+	if err := json.Unmarshal(res.Data, &defs); err != nil {
+		f.log.Warn("rooms file is not a JSON array of rooms: keeping the previous static rooms", "path", path, "reason", why, "err", err)
 		return
 	}
 	valid := defs[:0]
 	for _, d := range defs {
 		if _, err := rooms.NormalizeCode(d.Code); err != nil {
-			f.log.Warn("rooms file entry skipped", "path", f.path, "err", fmt.Errorf("code: %w", err))
+			f.log.Warn("rooms file entry skipped", "path", path, "err", fmt.Errorf("code: %w", err))
 			continue
 		}
 		valid = append(valid, d)
 	}
 	f.sink.ReplaceStatic(valid)
-	f.markLoaded()
-	f.log.Info("rooms file loaded", "path", f.path, "reason", why, "rooms", len(valid), "skipped", len(defs)-len(valid))
-}
-
-func (f *fileSource) markLoaded() {
-	f.missing, f.unreadable = false, false
-	if fi, err := os.Stat(f.path); err == nil {
-		f.lastMod, f.lastSize = fi.ModTime(), fi.Size()
-	}
+	f.log.Info("rooms file loaded", "path", path, "reason", why, "rooms", len(valid), "skipped", len(defs)-len(valid))
 }

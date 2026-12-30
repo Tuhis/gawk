@@ -11,7 +11,7 @@ import (
 
 // R93 (docs/97 D9): RoomEventTelemetryHello. These two vectors are restated
 // byte for byte in gawk-app/src/transport/wire.telemetryRoom.test.ts and
-// gawk-broadcast-desktop/crates/wire/tests/golden.rs.
+// gawk-rust-core/crates/wire/tests/golden.rs.
 const (
 	goldenRoomEventTelemetryHelloURLHex = "0115" + "00000007" + "70" +
 		"01" + "07d0" +

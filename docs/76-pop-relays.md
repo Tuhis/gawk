@@ -520,7 +520,14 @@ well as or better than datagrams on the downlink in every cell.
 
 11. **Records** (PP7 pins the schema). PoP → home: `hello` (version, LAN
     address, pinned hashes, named host, health), `reserve`/`release`
-    (broadcast IDs), `state` (live/away per broadcast), `wall` (attach/detach
+    (broadcast IDs), `held` (2026-12-08: every broadcast the PoP holds or
+    awaits a reservation for, once after each (re)link and after that
+    link's `reserve`; home releases the PoP's reservations it does not
+    list, which is what recovers a `release` lost while the link was down
+    and the reservations of a relay that restarted. A relay that has just
+    started sends it two minutes late, so broadcasters still reconnecting
+    are in it. Home handles one PoP's `reserve`, `release` and `held` in
+    arrival order), `state` (live/away per broadcast), `wall` (attach/detach
     with label), `refuse` (a want it can't meet, with a reason), `csr`,
     `stats` and `health`. Home → PoP:
     - `config`: display name, home app origin, budget ceilings, wall code,
@@ -751,14 +758,14 @@ well as or better than datagrams on the downlink in every cell.
     Cubic. Table O's Cubic rows (§3) are the case for OD15, and PP8 repeats
     them with this sender.
 
-    *Built:* the writer is `hub.SubscribeLeg` (`internal/hub/leg.go`). A
+    *Built:* the writer is `hub.SubscribeSpec.Leg` (`internal/hub/leg.go`). A
     leg is an internal subscriber: exempt from the caps, outside the local
     viewer count, served every parity symbol, with no audio lane. With
     `LegOptions.Carrier` its records have no write deadline; the superseded
     carrier is finished at rotation and reset `LegResetDelay` (150 ms)
     later, and the oldest is reset first if a third would open. Slow
     keyframe streams on a leg are logged and counted but never evict it.
-    Without `Carrier` the leg is byte-identical to `SubscribeInternal`. The
+    Without `Carrier` the leg is byte-identical to an edge session. The
     edge pump (`classifyUniStream`, `transport/edge_streams.go`) reads each
     upstream uni stream's prologue: a carrier gives its keyframe slot back
     and goes to `Publisher.IngestUplinkCarrier`, and a refused or failed
@@ -771,9 +778,15 @@ well as or better than datagrams on the downlink in every cell.
 19. **The leg is open exactly while the broadcast is wanted, live and
     admitted.** If the party broadcaster goes away, the PoP closes the leg,
     C enters the ordinary grace and outsiders see the "broadcaster away"
-    state. When the broadcaster returns, the PoP redials, the new leg
+    state. When the broadcaster returns, the PoP checks the budget again
+    (item 27) and redials, the new leg
     force-takes the Lease, and the docs/22 origin-move path re-homes the
-    edges. A leg that dies mid-stream is the same case.
+    edges. A leg that dies mid-stream is the same case, except that it
+    kept its place in the budget.
+
+    *Built:* if other broadcasts took the budget while the broadcaster was
+    away, the PoP sends `refuse{budget}` once and forgets the want. Home
+    asks again while viewers wait, and each want is answered as in item 27.
 
 20. **Release.** When C's hub for X has had no downstream (local viewers or
     edge sessions) for `-pop-uplink-linger` (default 30 s), C closes the leg
@@ -891,7 +904,8 @@ well as or better than datagrams on the downlink in every cell.
 
     When the link moves, a live leg takes its slot again at the new link
     home within 15 s, or ends with `4003` and re-dials into the cap. A
-    single-pod home counts locally.
+    single-pod home holds every link itself, so its count is the same one,
+    under the same rules.
 
     Verified by `internal/popsrv/downlink_cap_test.go`:
     - the 21st distinct broadcast is refused across three pods;
@@ -1002,7 +1016,7 @@ well as or better than datagrams on the downlink in every cell.
     limiter or the IP-ban check (tests pin it). Reservations are released
     on a revoke or CR deletion, and for a `spec.notAfter` that passes with
     no event, by a sweep every lease renewal. A linked PoP mirrors home's
-    screening notice through `transport.Server.SetScreeningNotice`; the
+    screening notice through its `transport.HomeLink`; the
     override only ever adds the notice, so a host's own
     `-screening-notice` stays on, and an unlinked or revoked PoP drops the
     mirrored bit.
@@ -1222,7 +1236,9 @@ well as or better than datagrams on the downlink in every cell.
     offer is valid for one hour. Metrics: `gawk_pop_offers_total` and
     `gawk_pop_offer_defers_total`, with no PoP label, because a PoP's name
     is its default wall code; `/internal/admin/pops` rows carry
-    `offersSent`, counted per pod.
+    `offersSent`, counted per pod. A pod offers a PoP linked elsewhere only
+    while `status.lease.renewedAt` is at most 30 s old (six missed
+    renewals): a link-home pod that died leaves `status.link` connected.
 
 43. **The switch** (OD3), in every client:
     1. **Only on a fresh offer.** A remembered PoP never triggers a switch on
@@ -1263,10 +1279,10 @@ well as or better than datagrams on the downlink in every cell.
     session screen calls `enterStream`: `viewer:<id>`, `room:<code>`, or
     `broadcast`, which ends when the broadcast does), and it stops `lr=1`
     for that PoP on that stream only. Builds before OD18 stored opt-outs
-    under `gawk.popOptOut`; the app clears that key at startup and never
-    reads it. Notices on the `/echo` probe each ride their own uni stream, and
-    home's `0x19` can arrive after the `0x10` identity, so the probe keeps
-    reading after the identity.
+    under `gawk.popOptOut`, which the app never reads. Notices on the
+    `/echo` probe each ride their own uni stream, and home's `0x19` can
+    arrive after the `0x10` identity, so the probe keeps reading after the
+    identity.
 
     *Built, native (2026-11-25):* the desktop Ready page and the iOS start
     screen, player and room probe home with `lr=1`, switch to a fresh
@@ -1514,6 +1530,13 @@ sign-off):
   `-telemetry-key`; home mints a PoP's telemetry tokens, docs/78 D1). A PoP holds its own keys
   and one credential that is scoped to its reservations and its legs. A
   party machine is not part of the fleet.
+- **No client credential of home's reaches a PoP either**, room grants aside
+  (a join is forwarded home, item 36). The publish secret is read for the
+  server being dialed; a resume token goes only to the server that minted
+  it. A room or call is therefore started on home and only its join moves:
+  the web client holds an offer until the room exists (`holdLocalRelay`),
+  and iOS starts a call without following offers and keeps a room with a
+  shared screen on home.
 - **`/pop/*` routes** require the credential, and are exempt from the per-IP
   limiter and IP bans (item 30). An unauthenticated or wrong-credential
   `/pop/*` request is refused before upgrade and logged at debug level.
@@ -1560,8 +1583,8 @@ The origin and URL rules are hand checks, byte for byte the same in Go, TS
 and Rust, with no platform URL parser. The golden vectors live in
 `gawk-server/wire/localrelay_test.go` and are restated in `wire.test.ts`
 and `crates/wire/tests/golden.rs`. Code: `wire/localrelay.go`, `wire.go`
-(4012/4013), `internal/transport/session_notices.go` (`SetLocalRelay` on a
-PoP, `SetOfferer` at home), `closenotice.go` (4012 in `noticedCloseCode`).
+(4012/4013), `internal/transport/session_notices.go` (`SetHomeLink` on a
+PoP, `SetPopHome` at home), `closenotice.go` (4012 in `noticedCloseCode`).
 
 The link records are JSON in `internal/poplink`, not wire types (item 10).
 The room protocol does not change (item 35). The legs need no allocation:
@@ -1741,8 +1764,8 @@ operator-facing setup is [`docs/self-hosting.md`](self-hosting.md) §14.
   `transport/connection.ts` `webTransportInit` pins every hash, from a
   comma-separated `certHashHex` and/or `certHashes`; `probe.ts` finds
   `RelayIdentity` by its type byte, not by stream order.
-- R74's own code, as built: `cmd/gawk-relay` (features register through
-  `registerPart` in their own files, `console.go` and `pop.go`),
+- R74's own code, as built: `cmd/gawk-relay` (`run` builds the
+  PoP link, the named tier and the console, `pop.go` and `console.go`),
   `internal/serve` (the shared relay body), `internal/relayconsole`,
   `internal/relaystate`, `internal/lanaddr`, `internal/tlsutil/rolling.go`,
   `internal/poplink`, `internal/popclient` (the PoP side),
@@ -1827,7 +1850,7 @@ in §6 and §7:
 ### 11.2 PP8 lab: the PoP's leg writer (2026-10-22)
 
 Measured with `tools/uplinklab` on the agent host. The sender is
-`gawk-uplinklab legsend`, the hub's `SubscribeLeg` writer, on quic-go's
+`gawk-uplinklab legsend`, the hub's leg writer, on quic-go's
 Cubic. The lab binary is byte-identical (`cmp`) to a fresh `go build` of
 `./cmd/gawk-uplinklab` at `ccb2f870` (r74/w3-uplink; `04f9c177` after it
 changes no Go). Go's embedded VCS stamp reads `d0da1e64` for every build in
@@ -1981,7 +2004,7 @@ direction the venue's downlink: the leg's media and an `iperf3 -R -P 4`
 download (kernel Cubic; `-P 8` in one cell) from 20 s through one tbf with
 a 50 ms drop-tail queue, 5 ms netem each way (10 ms RTT, as table O),
 acknowledgements back unshaped; the leg for 80 s. The sender is
-`gawk-uplinklab legsend`, `hub.SubscribeLeg`, the writer `/pop/subscribe`
+`gawk-uplinklab legsend`, `hub.SubscribeSpec.Leg`, the writer `/pop/subscribe`
 runs at home (`transport/pop_subscribe.go`), with `LegOptions.Carrier`
 from `?delivery=carrier`; the lab's adapter differs from home's
 `webtransportSessionAdapter` only in having no `PathStats`, which the leg

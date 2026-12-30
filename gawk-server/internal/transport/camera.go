@@ -262,34 +262,8 @@ func (s *Server) admitCameraPublish(ctx context.Context, q url.Values) (roomsrv.
 // home refuses.
 func (s *Server) handleInternalRoomCamera(w http.ResponseWriter, r *http.Request) {
 	const route = "internal-roomcamera"
-	rc := s.roomClusterWiring()
-	reg := s.roomRegistry()
-	if rc == nil || reg == nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	q := r.URL.Query()
-	if subtle.ConstantTimeCompare([]byte(q.Get("psk")), []byte(s.cfg.InternalPSK)) != 1 {
-		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-		s.log.Warn("internal room camera unauthorized: bad PSK", "remote", r.RemoteAddr)
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	norm, err := rooms.NormalizeCode(r.PathValue("code"))
-	if err != nil {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	heldGen, held := rc.store.Holding(norm)
-	if !held {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	if gen, err := strconv.ParseInt(q.Get("gen"), 10, 64); err != nil || gen != heldGen {
-		s.metrics.Connection(route, metrics.OutcomeConflict)
-		w.WriteHeader(http.StatusConflict)
+	reg, norm, ok := s.internalHomeGate(w, r, route, "internal room camera")
+	if !ok {
 		return
 	}
 	var req cameraRPC
@@ -314,13 +288,6 @@ func (s *Server) handleInternalRoomCamera(w http.ResponseWriter, r *http.Request
 	}
 	s.metrics.Connection(route, metrics.OutcomeAccepted)
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// cameraClaimer is the coordinator's camera mint claim (cluster.Coordinator
-// implements it). A coordinator without it cannot mark the Lease, and an
-// unmarked camera would be a stream to every edge, so the publish fails.
-type cameraClaimer interface {
-	ClaimCamera(ctx context.Context, broadcastID, room string) (int64, error)
 }
 
 // isCameraBroadcast reports whether id is a camera, by this pod's hub or, in
@@ -404,10 +371,12 @@ func (s *Server) endCameraPublish(cp *cameraPublish) {
 	sess := cp.sess
 	cp.sess = nil
 	s.cams.mu.Unlock()
+	// Detach first, so the hub's removal finds no publisher to close: this
+	// is the one place that closes it, after the in-band notice. A second
+	// caller (the expiry and the home's end can come together) finds sess
+	// taken, and must not get to the removal before the first has detached.
+	cp.pub.Close()
 	if sess != nil {
-		// Detach first, so the hub's removal finds no publisher to close
-		// with its own code.
-		cp.pub.Close()
 		closeWithNoticeAsync(sess, cameraPublisherEndCode, cameraEndedReason)
 	}
 	s.registry.StopBroadcast(cp.id)
@@ -611,12 +580,6 @@ func (s *Server) cameraGoneForTicket(q url.Values) bool {
 	if err != nil {
 		return false
 	}
-	ok, _ := s.cameraViewerCheck(v)
-	return ok
-}
-
-// cameraViewerAllowed is cameraViewerCheck's verdict alone.
-func (s *Server) cameraViewerAllowed(v *cameraViewer) bool {
 	ok, _ := s.cameraViewerCheck(v)
 	return ok
 }

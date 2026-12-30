@@ -210,7 +210,20 @@ func TestAgainstRealMurmur(t *testing.T) {
 	t.Run("murmur down is a FIN, not a reset (D6, F9)", func(t *testing.T) {
 		topo(t, "stop-murmur")
 		defer topo(t, "start-murmur")
-		time.Sleep(300 * time.Millisecond)
+		// docker stop has returned; wait until murmur's port refuses a
+		// direct dial, which the proxy plays no part in.
+		for deadline := time.Now().Add(10 * time.Second); ; {
+			c, err := net.DialTimeout("tcp", e.murmur, time.Second)
+			if err == nil {
+				c.Close()
+			} else if errors.Is(err, syscall.ECONNREFUSED) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("murmur's port still answers after docker stop: %v", err)
+			}
+			time.Sleep(20 * time.Millisecond) // the poll tick
+		}
 		err := handshake(t, e, "203.0.113.40:40040")
 		if err == nil || isReset(err) {
 			t.Fatalf("handshake with murmur down: %v, want EOF", err)

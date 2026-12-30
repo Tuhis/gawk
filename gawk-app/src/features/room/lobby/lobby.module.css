@@ -12,9 +12,11 @@
   background: var(--bg);
 }
 
-/* The start page's own backdrop (landing.module.css). */
+/* The start page's own backdrop (landing.module.css). Fixed, not absolute:
+   .root scrolls, and an absolute backdrop's bleed (inset: -25%) would be
+   scrollable overflow, panning the page sideways on a phone. */
 .bg {
-  position: absolute;
+  position: fixed;
   inset: -25%;
   z-index: 0;
   pointer-events: none;
@@ -75,8 +77,15 @@
   gap: 0.65rem;
 }
 
-/* How you will look in the call until you turn the camera on: your initial
-   and your name. Nothing is captured here. */
+/* R98 (docs/101 §5.1): the preview and the toggles on it. The toggles sit
+   over the picture's bottom edge but outside its clip, so a device popover
+   can open upward past the picture. */
+.previewWrap {
+  position: relative;
+}
+
+/* How you will look in the call: your camera once it is on, else your
+   initial and your name. Nothing here is sent. */
 .preview {
   position: relative;
   display: grid;
@@ -87,10 +96,69 @@
   background: var(--surface-2);
 }
 
+.previewVideo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .previewInitial {
   font-size: 2.5rem;
   font-weight: 600;
   color: var(--muted);
+}
+
+/* The waiting page: rings knock out from the initial while the request is
+   open (docs/101 §5.2). Under reduced motion one ring stays still. */
+.knockAvatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 5.5rem;
+  height: 5.5rem;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.knockAvatar .previewInitial {
+  position: relative;
+}
+
+.knockRing {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  opacity: 0;
+  animation: knock 2.4s cubic-bezier(0.2, 0.6, 0.4, 1) infinite;
+}
+
+.knockRing + .knockRing {
+  animation-delay: 1.2s;
+}
+
+@keyframes knock {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .knockRing {
+    animation: none;
+    transform: scale(1.15);
+    opacity: 0.5;
+  }
+  .knockRing + .knockRing {
+    display: none;
+  }
 }
 
 .previewName {
@@ -107,14 +175,105 @@
   white-space: nowrap;
 }
 
-.hint {
-  margin: 0;
-  font-size: var(--fs-xs);
-  color: var(--muted);
+/* The microphone's level: five bars in the preview's top right. */
+.micLevel {
+  position: absolute;
+  right: 0.6rem;
+  top: 0.6rem;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 22px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
 }
 
-.previewCol .hint {
+.micLevel > span {
+  width: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.3);
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.micLevel > span:nth-child(1) { height: 4px; }
+.micLevel > span:nth-child(2) { height: 7px; }
+.micLevel > span:nth-child(3) { height: 10px; }
+.micLevel > span:nth-child(4) { height: 12px; }
+.micLevel > span:nth-child(5) { height: 14px; }
+
+.micLevel > span[data-lit='true'] {
+  background: var(--ok);
+}
+
+.toggles {
+  position: absolute;
+  left: 50%;
+  bottom: 0.75rem;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 0.6rem;
+}
+
+/* The call bar's split control (stage.module.css .split), on the picture. */
+.toggleSplit {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: rgba(18, 19, 23, 0.72);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+.toggleSplit[data-open='true'] {
+  background: var(--accent-soft);
+}
+
+/* Doubled class: over ui/IconButton's own box. Off is the call bar's red
+   struck-through icon; on is filled. */
+.toggle.toggle {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  color: var(--danger);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.toggle.toggle:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.toggle.toggle[data-on='true'],
+.toggle.toggle[data-on='true']:hover:not(:disabled) {
+  color: #0a0b0d;
+  background: var(--text);
+  opacity: 1;
+}
+
+.toggleCaret.toggleCaret {
+  width: 1.5rem;
+  height: 44px;
+  font-size: 0.7rem;
+  border-radius: 999px;
+}
+
+.devicePopover.devicePopover {
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+}
+
+/* Why a device is not on (refused, none found): the call bar's note. */
+.deviceNote {
+  margin: 0;
+  padding: 0.45rem 0.75rem;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
   text-align: center;
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
+  border-radius: var(--r-md);
 }
 
 .side {
@@ -230,20 +389,12 @@
   min-height: 2.75rem;
 }
 
+/* The terms link, alone: a quiet line, not a box (R98, docs/101 §5.3). */
 .notices {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.6rem 0.75rem;
   font-size: var(--fs-xs);
   line-height: 1.4;
+  text-align: center;
   color: var(--muted);
-  background: rgba(255, 255, 255, 0.04);
-  border-radius: var(--r-md);
-}
-
-.noticeLead {
-  color: var(--text);
 }
 
 .notices a {
@@ -388,6 +539,59 @@
   }
 }
 
+/* A phone on its side: too short to stack the preview over the form (the
+   button fell below the fold) and too narrow for the wide layout's wrap
+   point, so the two columns sit side by side at any width. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .root {
+    padding: 0.5rem 0.75rem;
+  }
+
+  .lobby {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 1.25rem;
+    padding: 1rem 1.25rem;
+  }
+
+  .phoneHead {
+    display: none;
+  }
+
+  .head .codeSlot {
+    display: inline;
+  }
+
+  .previewCol,
+  .side {
+    flex: 1 1 0;
+  }
+
+  .side,
+  .form {
+    gap: 0.75rem;
+  }
+
+  .preview {
+    aspect-ratio: 16 / 10;
+  }
+
+  .head {
+    gap: 0.5rem;
+  }
+
+  .title {
+    font-size: 1.4rem;
+  }
+
+  .nameInput,
+  .join {
+    height: 2.75rem;
+    min-height: 2.75rem;
+  }
+}
+
 /* ── The diagnostics box (R93, docs/97 D2): one quiet line under the
    button, the size and colour of the hints, no border or panel. ── */
 
@@ -488,4 +692,71 @@
   .diagLabel {
     min-height: 2.75rem;
   }
+}
+
+/* ── R97 Ask to join (docs/100 §5.1-§5.3) ── */
+
+/* The start card's box under the name field (canvas board 1). */
+.askBox {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+.askCheck {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0.15rem 0 0;
+  accent-color: var(--accent, #6b8afe);
+  cursor: pointer;
+}
+
+.askText {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.askTitle {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* The lobby's line in a call that asks, under who is here. */
+.askLead {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+/* The waiting page: the name the people inside see, and the quiet line. */
+.seenAs {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.seenAs strong {
+  color: var(--text);
+}
+
+.keepOpen {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.endedActions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.6rem;
+  width: 100%;
 }

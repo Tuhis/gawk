@@ -167,7 +167,7 @@ async function startStack() {
     '-dev-cert',
     '-addr', `127.0.0.1:${RELAY_PORT}`,
     '-metrics-addr', `127.0.0.1:${OPS_PORT}`,
-    '-rooms', '-room-cameras', '-rooms-file', roomsFile,
+    '-rooms', '-room-cameras', '-room-calls', '-rooms-file', roomsFile,
     '-conn-rate-limit', '1000', '-conn-burst-limit', '4000',
     // A camera counts toward -max-broadcasts (default 5: a stream and four
     // cameras) and its viewers toward the subscriber caps (docs/93 D8).
@@ -245,7 +245,13 @@ async function press(p, name) {
 
 async function joinRoom(p, code) {
   await p.page.goto(`${APP_URL}/#/room/${code}`);
-  await p.page.getByRole('button', { name: 'Leave', exact: true }).waitFor({ state: 'attached', timeout: 20_000 });
+  // A room with cameras opens on the lobby for someone following its link
+  // (R91 CL9, docs/95 §5.10).
+  const leave = p.page.getByRole('button', { name: 'Leave', exact: true });
+  const lobby = p.page.getByRole('button', { name: 'Join call', exact: true });
+  await leave.or(lobby).first().waitFor({ state: 'attached', timeout: 20_000 });
+  if (await lobby.count()) await lobby.click();
+  await leave.waitFor({ state: 'attached', timeout: 20_000 });
 }
 
 async function cameraOn(p) {
@@ -259,15 +265,24 @@ async function goLiveWithRoom(p) {
   const code = p.page.locator('code').first();
   await pollFor(async () => /^[A-Z0-9]{6}$/.test(((await code.textContent().catch(() => '')) ?? '').trim()), 30_000, 500, 'going live');
   const own = (await code.textContent()).trim();
+  // A room with cameras is a call (docs/95 D18): a second page of the same
+  // context starts one, the broadcaster joins it from the Room sheet, which
+  // attaches the stream, and the starter page goes.
+  const starter = await p.context.newPage();
+  await starter.goto(`${APP_URL}/#/call`);
+  await starter.getByRole('button', { name: 'Start call', exact: true }).click();
+  const call = await pollFor(async () => /^#\/room\/([A-Z0-9]{6})/.exec(new URL(starter.url()).hash)?.[1], 20_000, 250, 'the call to be minted');
   await p.page.getByRole('button', { name: 'Room', exact: true }).click();
-  await p.page.getByLabel('With cameras, if the server has them').check();
-  await p.page.getByRole('button', { name: 'Create a new room' }).click();
-  return pollFor(
+  await p.page.getByLabel('Room code or link').fill(call);
+  await p.page.getByRole('button', { name: 'Join', exact: true }).click();
+  const room = await pollFor(
     async () => (await p.page.locator('code').allTextContents()).map((s) => s.trim()).find((c) => /^[A-Z0-9]{6}$/.test(c) && c !== own),
     15_000,
     250,
-    'the new room code',
+    'the room code beside the broadcast',
   );
+  await starter.close();
+  return room;
 }
 
 const rec = (p) => p.page.evaluate(() => JSON.parse(JSON.stringify({ ...window.__cm0, readFrameNumber: undefined, mark: undefined })));

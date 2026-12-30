@@ -26,7 +26,7 @@ mod video;
 // because a `#[path]` inside an inline module resolves from a directory
 // that does not exist.
 #[cfg(all(test, target_os = "linux"))]
-#[path = "../../audio/tests/support/pwtest.rs"]
+#[path = "../../../../gawk-rust-core/crates/audio/tests/support/pwtest.rs"]
 mod pwtest;
 
 /// Runs the app until its window closes.

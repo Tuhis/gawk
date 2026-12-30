@@ -48,3 +48,7 @@ coverage-llvm.json
 /gawk-server/gawk-echo
 /gawk-server/gawk-devcert
 /gawk-server/gawk-loadgen
+
+# A `go build` in the tool's own directory leaves the binary beside its
+# source; one was committed that way (15 MB) and nothing used it.
+gawk-server/cmd/gawk-uplinklab/gawk-uplinklab

@@ -240,17 +240,6 @@ func (m *voiceManager) stopAll() {
 	}
 }
 
-// running reports the observed rooms (tests).
-func (m *voiceManager) running() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]string, 0, len(m.runs))
-	for code := range m.runs {
-		out = append(out, code)
-	}
-	return out
-}
-
 // observe holds one room's observer link until ctx ends, redialling with
 // the backoff after every failure or drop and marking the roster
 // unavailable in between.
@@ -258,18 +247,15 @@ func (m *voiceManager) observe(ctx context.Context, run *observerRun) {
 	defer close(run.done)
 	spec := run.spec
 	log := m.s.log.With("room_key", m.s.broadcastKey(spec.Code))
-	down := func(reason string) {
-		if reg := m.s.roomRegistry(); reg != nil {
-			reg.VoiceObserverDown(spec.Code, spec.ID, reason)
-		}
-	}
 	backoff := m.backoffBase
 	for {
 		got, err := m.observeOnce(ctx, spec)
 		if ctx.Err() != nil {
 			return
 		}
-		down("observer link lost")
+		if reg := m.s.roomRegistry(); reg != nil {
+			reg.VoiceObserverDown(spec.Code, spec.ID)
+		}
 		if got {
 			backoff = m.backoffBase
 			log.Info("voice observer link dropped, redialling", "err", err)
@@ -303,7 +289,7 @@ func (m *voiceManager) observeOnce(ctx context.Context, spec roomsrv.VoiceRoom) 
 	defer link.Close()
 	stop := context.AfterFunc(ctx, link.Close)
 	defer stop()
-	epoch, _ := reg.VoiceEpoch(spec.Code)
+	epoch, _ := reg.Epoch(spec.Code)
 	obs := voice.Message{Type: voice.TypeObserve, Code: spec.Code, DisplayCode: spec.DisplayCode,
 		Channel: spec.Channel, Temporary: spec.Temporary, Private: spec.Private, Epoch: epoch}
 	if err := link.Send(obs); err != nil {

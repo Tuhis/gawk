@@ -101,19 +101,22 @@ func TestTwoDispatchersNeverDoubleSend(t *testing.T) {
 			defer wg.Done()
 			// Drain until the queue stops handing out work. Each pass claims
 			// at most one row, so both dispatchers keep coming back for more.
-			idle := 0
-			for idle < 3 {
+			//
+			// One empty pass is the end, with no idle retries: DispatchOnce
+			// delivers what it claims before it returns, every row is due
+			// from the start, and every send succeeds. So a pass that claims
+			// nothing means each remaining row is inside the other
+			// dispatcher's claim, which delivers it. A row this left behind
+			// would fail the delivered-state check below, not pass it.
+			for {
 				n, err := d.DispatchOnce(ctx)
 				if err != nil {
 					t.Errorf("DispatchOnce: %v", err)
 					return
 				}
 				if n == 0 {
-					idle++
-					time.Sleep(10 * time.Millisecond)
-					continue
+					return
 				}
-				idle = 0
 			}
 		}(d)
 	}

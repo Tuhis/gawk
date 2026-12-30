@@ -226,18 +226,9 @@ func renderEvent(e store.Event, deliveries []store.Delivery) eventJSON {
 		BroadcastID:  e.BroadcastID,
 		Reason:       e.PayloadString(store.PayloadReason),
 		Summary:      e.PayloadString(store.PayloadSummary),
-		Category:     category(e.Category),
+		Category:     e.Category,
 		Deliveries:   renderDeliveries(deliveries),
 	}
-}
-
-// category defaults an empty column to moderation: rows written before the
-// R50 migration carry the default, and a client should never see "".
-func category(c string) string {
-	if c == "" {
-		return store.CategoryModeration
-	}
-	return c
 }
 
 type relayJSON struct {

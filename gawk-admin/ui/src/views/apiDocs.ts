@@ -40,19 +40,41 @@ export const OPENAPI_URL = 'api/v1/openapi.json';
 export const ASYNCAPI_URL = 'api/v1/asyncapi.json';
 
 /**
- * Redoc's routing base on this page, inside the portal's hash.
+ * Where the docs routes live in the portal's hash: the `basename` of the API
+ * view's `HashRouter`.
  *
  * Redoc 3 is a react-router application: every page of the reference — an
- * operation, a tag, a section — is a ROUTE, `<base>/<tag>/<operationid>`.
- * Left to itself it mounts a `BrowserRouter` and writes those routes into
+ * operation, a tag, a section — is a ROUTE, `/<tag>/<operationid>`. Left to
+ * itself it mounts a `BrowserRouter` and writes those routes into
  * `location.pathname`, which the portal cannot have: the portal is hash-routed
  * (router.ts says why), and a pathname rewrite would break a reload under an
  * Ingress sub-path and the OIDC redirect URI with it. So `ApiView` hands Redoc
- * a `HashRouter`, and with this base every docs URL is `#/api/...` — a route
- * `parseHash` already resolves to this page, so reloads, bookmarks, the Back
- * button and a shared link all land on the operation they name.
+ * a `HashRouter` with this basename, and every docs URL is `#/api/...` — a
+ * route `parseHash` already resolves to this page, so reloads, bookmarks, the
+ * Back button and a shared link all land on the operation they name.
+ *
+ * **A basename, not Redoc's `basePath`** (fixed 2026-12-21). Redoc
+ * canonicalises every location its router hands it: a path that is not one of
+ * its routes is replaced with the route it most resembles. With the router at
+ * the hash root, the portal's own nav link `#/broadcasts` reached Redoc before
+ * the portal unmounted the page, and was rewritten to the `broadcasts` tag at
+ * `#/api/broadcasts` — the header's Broadcasts link only scrolled the
+ * reference. Under a basename, react-router renders nothing for a hash outside
+ * `#/api`, so Redoc never sees the portal's routes. Inside the router, paths
+ * are therefore relative to this base: `toDocsRouter`/`fromDocsRouter`.
  */
 export const DOCS_BASE_PATH = '/api';
+
+/** A docs route in the hash (`/api/bans/createban`) as the router sees it (`/bans/createban`). */
+export function toDocsRouter(route: string): string {
+  if (route === DOCS_BASE_PATH) return '/';
+  return route.startsWith(`${DOCS_BASE_PATH}/`) ? route.slice(DOCS_BASE_PATH.length) : route;
+}
+
+/** A router path (`/bans/createban`) as the docs route in the hash (`/api/bans/createban`). */
+export function fromDocsRouter(pathname: string): string {
+  return pathname === '/' ? DOCS_BASE_PATH : `${DOCS_BASE_PATH}${pathname}`;
+}
 
 /**
  * Redoc's slug for a name in a docs route: lower case, whitespace to `-`.

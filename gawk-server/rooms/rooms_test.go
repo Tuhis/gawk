@@ -180,6 +180,10 @@ func TestDeepCopyDoesNotAlias(t *testing.T) {
 			Attachments: []Attachment{{BroadcastID: "ABCDEF", AttachedAt: now.DeepCopy()}},
 			Lease:       &Lease{Holder: "h", Generation: 1, RenewedAt: now.DeepCopy()},
 			EmptySince:  now.DeepCopy(),
+			// R97 (docs/100 D26).
+			AskToJoin:     &AskToJoinOverride{On: true, Spec: false},
+			LastOccupied:  now.DeepCopy(),
+			PassesRevoked: []uint32{7},
 		},
 	}
 	cp, ok := orig.DeepCopyObject().(*Room)
@@ -195,6 +199,9 @@ func TestDeepCopyDoesNotAlias(t *testing.T) {
 	cp.Status.Lease.Holder = "mutated"
 	cp.Status.Lease.RenewedAt.Time = cp.Status.Lease.RenewedAt.Add(time.Hour)
 	cp.Status.EmptySince.Time = cp.Status.EmptySince.Add(time.Hour)
+	cp.Status.AskToJoin.On = false
+	cp.Status.LastOccupied.Time = cp.Status.LastOccupied.Add(time.Hour)
+	cp.Status.PassesRevoked[0] = 8
 
 	if orig.Labels["a"] != "b" {
 		t.Error("labels aliased")
@@ -216,6 +223,9 @@ func TestDeepCopyDoesNotAlias(t *testing.T) {
 	}
 	if !orig.Status.EmptySince.Time.Equal(now.Time) {
 		t.Error("emptySince aliased")
+	}
+	if !orig.Status.AskToJoin.On || !orig.Status.LastOccupied.Time.Equal(now.Time) || orig.Status.PassesRevoked[0] != 7 {
+		t.Error("ask to join status aliased")
 	}
 
 	list := &RoomList{Items: []Room{*orig}}
@@ -393,5 +403,32 @@ func TestCamerasFieldAndDenyListRoundTrip(t *testing.T) {
 	var fr FileRoom
 	if err := json.Unmarshal([]byte(`{"code":"faces","cameras":true}`), &fr); err != nil || !fr.Cameras {
 		t.Fatalf("FileRoom = %+v, %v", fr, err)
+	}
+}
+
+// docs/100 D26: a keeper's override holds only while spec.askToJoin is what
+// it was set against, and nothing asks without cameras.
+func TestAskToJoinOn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spec RoomSpec
+		o    *AskToJoinOverride
+		want bool
+	}{
+		"off":                        {RoomSpec{Cameras: true}, nil, false},
+		"spec on":                    {RoomSpec{Cameras: true, AskToJoin: true}, nil, true},
+		"no cameras":                 {RoomSpec{AskToJoin: true}, nil, false},
+		"override off":               {RoomSpec{Cameras: true, AskToJoin: true}, &AskToJoinOverride{On: false, Spec: true}, false},
+		"override on":                {RoomSpec{Cameras: true}, &AskToJoinOverride{On: true, Spec: false}, true},
+		"operator edit voids it":     {RoomSpec{Cameras: true, AskToJoin: true}, &AskToJoinOverride{On: false, Spec: false}, true},
+		"operator edit voids it off": {RoomSpec{Cameras: true}, &AskToJoinOverride{On: true, Spec: true}, false},
+	} {
+		r := &Room{Spec: tc.spec, Status: RoomStatus{AskToJoin: tc.o}}
+		if got := r.AskToJoinOn(); got != tc.want {
+			t.Errorf("%s: AskToJoinOn = %v, want %v", name, got, tc.want)
+		}
+	}
+	var nilRoom *Room
+	if nilRoom.AskToJoinOn() {
+		t.Error("nil room asks")
 	}
 }

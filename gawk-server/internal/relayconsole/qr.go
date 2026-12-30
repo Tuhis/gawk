@@ -11,8 +11,6 @@ package relayconsole
 // the tables are the standard's.
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -474,22 +472,6 @@ func (q *QR) SVG() []byte {
 	}
 	b.WriteString(`"/></svg>`)
 	return []byte(b.String())
-}
-
-// fingerprint pins a symbol in tests: a hash of its modules, row by row.
-func (q *QR) fingerprint() string {
-	h := sha256.New()
-	for y := 0; y < q.Size; y++ {
-		for x := 0; x < q.Size; x++ {
-			if q.Dark(x, y) {
-				h.Write([]byte{'1'})
-			} else {
-				h.Write([]byte{'0'})
-			}
-		}
-		h.Write([]byte{'\n'})
-	}
-	return fmt.Sprintf("v%d-%s", q.Version, hex.EncodeToString(h.Sum(nil))[:16])
 }
 
 func abs(v int) int {

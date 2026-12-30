@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -58,6 +59,20 @@ func startTestServerCfgLog(t *testing.T, ctx context.Context, cfg config.Config,
 	return
 }
 
+// listenLoopback binds the socket a test server serves on. The server is
+// given the socket, not its port: another package's test process dials from
+// ephemeral ports too, and one that took the port in between left every dial
+// here waiting for an answer that never came.
+func listenLoopback(t *testing.T) *net.UDPConn {
+	t.Helper()
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
 // startTestServerCfgLogSrv additionally returns the *Server so tests can set
 // its unexported test hooks.
 func startTestServerCfgLogSrv(t *testing.T, ctx context.Context, cfg config.Config, log *slog.Logger) (port int, clientTLS *tls.Config, r *hub.Registry, done chan error, srv *Server) {
@@ -68,12 +83,8 @@ func startTestServerCfgLogSrv(t *testing.T, ctx context.Context, cfg config.Conf
 		t.Fatalf("GenerateDevCert: %v", err)
 	}
 
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port = pc.LocalAddr().(*net.UDPAddr).Port
-	pc.Close()
+	udpConn := listenLoopback(t)
+	port = udpConn.LocalAddr().(*net.UDPAddr).Port
 
 	cfg.Addr = fmt.Sprintf("127.0.0.1:%d", port)
 	r = hub.NewRegistry(log, hub.Options{
@@ -93,7 +104,7 @@ func startTestServerCfgLogSrv(t *testing.T, ctx context.Context, cfg config.Conf
 	srv.testHookStatuszFresh.Store(true) // tests read state right after changing it
 
 	done = make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
+	go func() { done <- srv.Serve(ctx, udpConn) }()
 
 	pool := x509.NewCertPool()
 	pool.AddCert(cert.Leaf)
@@ -124,7 +135,9 @@ func dialWithOrigin(t *testing.T, ctx context.Context, url string, clientTLS *tl
 	}
 	var sess *webtransport.Session
 	var err error
-	deadline := time.Now().Add(5 * time.Second)
+	// One attempt can take quic-go's whole 5 s handshake timeout on a loaded
+	// machine, so the budget covers several.
+	deadline := time.Now().Add(20 * time.Second)
 	for {
 		_, sess, err = d.Dial(ctx, url, hdr)
 		if err == nil {
@@ -1127,8 +1140,8 @@ func TestE4Specifics(t *testing.T) {
 	pubSess.CloseWithError(0, "")
 	waitFor(t, 5*time.Second, func() bool { return !r.Stats().Broadcasts[r.ObfuscateID(id)].PublisherActive }, "publisher inactive")
 
-	// Wait for grace timeout (100ms) to GC the broadcast
-	time.Sleep(200 * time.Millisecond)
+	// The grace timeout (100ms) GCs the broadcast.
+	waitFor(t, 5*time.Second, func() bool { return errors.Is(r.CheckSubscribe(id), hub.ErrNotFound) }, "the broadcast GC'd")
 
 	// Subscriber session must have been closed
 	recvCtx, recvCancel := context.WithTimeout(ctx, 2*time.Second)
@@ -1538,7 +1551,13 @@ func TestConnRateLimitLoopbackBypass(t *testing.T) {
 	}
 }
 
+// The limiter's buckets refill off time.Now: in a synctest bubble the clock
+// is virtual, so the refill below is exactly 250ms of it.
 func TestIPRateLimiter(t *testing.T) {
+	synctest.Test(t, testIPRateLimiter)
+}
+
+func testIPRateLimiter(t *testing.T) {
 	// Rate limit: 5 attempts per second, burst 2
 	lim := newIPRateLimiter(5.0, 2)
 	defer lim.Close()

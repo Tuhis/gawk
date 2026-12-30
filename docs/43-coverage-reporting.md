@@ -218,6 +218,10 @@ prototype; it deserves its own issue, not a floor that quietly blesses it.
 its Gio GUI is compiled into the profile and cannot be driven without a
 display.
 
+The `gawk-telemetry-ui` finding was closed on 2026-12-13 (97.2%, floor 96),
+with `gawk-telemetry` raised beside it; the measurements are in
+`coverage-floors.json`'s `_comment`, which is where current floors live.
+
 ## 6. What the numbers mean — and what they do not
 
 Read the badges with three caveats, all structural:

@@ -36,6 +36,11 @@ export function isCall(peek: RoomPeek): boolean {
   return (peek.caps & ROOM_CAP_CAMERA) !== 0;
 }
 
+// R97 (docs/100 D14): the room asks before people join.
+export function peekAsks(peek: RoomPeek): boolean {
+  return peek.asks === true;
+}
+
 export function lobbyHasVoice(peek: RoomPeek): boolean {
   return (peek.caps & ROOM_CAP_VOICE) !== 0;
 }
@@ -44,7 +49,9 @@ const LOOKING: PeekView = { status: 'looking' };
 const UNAVAILABLE: PeekView = { status: 'unavailable' };
 
 // `code` null means "do not look" (the view is 'unavailable').
-export function useRoomPeek(code: string | null, events: PeekEvents = {}): PeekView {
+// `ask`: peek with `?ask=1` (R97, docs/100 D14), so an Ask to join room says
+// so. The lobby asks; the after-call screen needs only the count.
+export function useRoomPeek(code: string | null, events: PeekEvents = {}, ask = false): PeekView {
   const serverUrl = useTransportStore((s) => s.serverUrl);
   const certHashHex = useTransportStore(selectCertHashList);
   const eventsRef = useRef(events);
@@ -64,7 +71,7 @@ export function useRoomPeek(code: string | null, events: PeekEvents = {}): PeekV
     // cleanup, mount must not reach the relay twice.
     const dial = setTimeout(() => {
       session = new RoomPeekSession(
-        { serverUrl, certHashHex, code },
+        ask ? { serverUrl, certHashHex, code, ask: true } : { serverUrl, certHashHex, code },
         {
           onPeek: (peek) => {
             if (!active) return;
@@ -90,7 +97,7 @@ export function useRoomPeek(code: string | null, events: PeekEvents = {}): PeekV
       clearTimeout(dial);
       session?.stop();
     };
-  }, [code, serverUrl, certHashHex]);
+  }, [code, serverUrl, certHashHex, ask]);
 
   return view;
 }

@@ -12,9 +12,10 @@
 // This file is the allocation map and source of truth. Two hand-written
 // mirrors restate its golden vectors byte-identically and must be updated
 // with every wire change: the TS frontend (gawk-app/src/transport/wire.ts)
-// and the Rust desktop and iOS broadcasters
-// (gawk-broadcast-desktop/crates/wire, R34 — docs/38 D4; note its CI job is
-// path-filtered, so the mirror's gates only run once its own commit lands).
+// and the Rust crate every native app builds on
+// (gawk-rust-core/crates/wire, R34 — docs/38 D4, moved there in R95,
+// docs/99 D1). rust-core.yml triggers on gawk-server/wire/** too, so the
+// mirror's gates run in the same PR as a change here.
 //
 // Every datagram starts with a common 2-byte prefix: byte 0 is the protocol
 // version (Version) and byte 1 is the message type (TypeVideoChunk or
@@ -239,7 +240,8 @@ const (
 
 	// 0x13–0x1D are allocated beside their messages: room.go (0x13–0x16),
 	// closing.go (0x17), localrelay.go (0x18–0x19) and voice.go (0x1A–0x1D).
-	// roompeek.go holds 0x20 the same way.
+	// roompeek.go holds 0x20, roomknock.go 0x21 and report.go 0x22–0x23 the
+	// same way.
 
 	// TypeVideoUndeliverable identifies a VideoUndeliverable datagram
 	// (docs/24 finding 19): relay→viewer, "I hold video for you and cannot get it
@@ -438,6 +440,10 @@ const (
 // non-leg session, and never noticed in-band (a leg reads no notices).
 // Allocated 2026-11-20 (R87).
 const CloseCodeStripeLegDrained = 4020
+
+// 4021 (CloseCodeRoomRemoved) and 4022 (CloseCodeRoomShareEnded) are R97's
+// room codes (room.go): a removed participant's room session, and a desktop
+// companion whose share ended. Both terminal, room control sessions only.
 
 // Size constants for the wire format.
 const (
@@ -1327,8 +1333,10 @@ func ParseStreamFrameHeader(buf []byte) (StreamFrameHeader, error) {
 //	          bytes of printable-ASCII release version ("1.42.0")
 //	next      uint8 nameLen (0–MaxRelayIdentityNameLen), then that many bytes
 //	          of valid UTF-8 operator display name (empty = unset)
-//	next      uint8 notices (R40, docs/71 §9.3) — OPTIONAL: written only
-//	          when non-zero, absent reads as 0
+//	next      uint8 notices (R40, docs/71 §9.3) — OPTIONAL: written when
+//	          non-zero or when a later field is present, absent reads as 0
+//	next      uint8 termsUrlLen + an https URL (R100, docs/103 D2) —
+//	          OPTIONAL: written only when set; a malformed one is dropped
 //	rest      reserved extension bytes — ignored by parsers (see the type
 //	          constant's doc comment for why this deviates from house
 //	          strictness)
@@ -1345,6 +1353,12 @@ type RelayIdentity struct {
 	// older reader. Zero is not written, which keeps a relay with no notice
 	// byte-identical to an R37 one.
 	Notices uint8
+	// TermsURL is the operator's terms (R100, docs/103 D2, -terms-url), or
+	// "". An appended field after Notices: uint8 termsUrlLen + the URL.
+	// Like Name it is attacker-influenced; a parser DROPS a TermsURL that
+	// fails ValidTermsURL (or overruns the message) and keeps the rest of
+	// the identity (D21).
+	TermsURL string
 }
 
 // RelayNoticeScreening is the Notices bit a relay sets when its operator
@@ -1355,8 +1369,9 @@ const RelayNoticeScreening uint8 = 0x01
 // AppendRelayIdentity appends a RelayIdentity message encoding id to dst and
 // returns the extended slice. It returns ErrBadRelayIdentity for an empty or
 // oversize version, a non-printable-ASCII version, an oversize name, or a
-// name that is not valid UTF-8. The notices byte is appended only when
-// id.Notices is non-zero.
+// name that is not valid UTF-8, or a TermsURL that fails ValidTermsURL. The
+// notices byte is appended when id.Notices is non-zero or a TermsURL
+// follows it, so an identity with neither is byte-identical to an R37 one.
 func AppendRelayIdentity(dst []byte, id RelayIdentity) ([]byte, error) {
 	if len(id.ServerVersion) == 0 || len(id.ServerVersion) > MaxRelayIdentityVersionLen {
 		return nil, fmt.Errorf("%w: version %d bytes, want 1-%d", ErrBadRelayIdentity, len(id.ServerVersion), MaxRelayIdentityVersionLen)
@@ -1376,8 +1391,15 @@ func AppendRelayIdentity(dst []byte, id RelayIdentity) ([]byte, error) {
 	dst = append(dst, id.ServerVersion...)
 	dst = append(dst, uint8(len(id.Name)))
 	dst = append(dst, id.Name...)
-	if id.Notices != 0 {
+	if id.TermsURL != "" && !ValidTermsURL(id.TermsURL) {
+		return nil, fmt.Errorf("%w: terms URL is not a valid https URL of at most %d bytes", ErrBadRelayIdentity, MaxTermsURLLen)
+	}
+	if id.Notices != 0 || id.TermsURL != "" {
 		dst = append(dst, id.Notices)
+	}
+	if id.TermsURL != "" {
+		dst = append(dst, uint8(len(id.TermsURL)))
+		dst = append(dst, id.TermsURL...)
 	}
 	return dst, nil
 }
@@ -1426,12 +1448,24 @@ func ParseRelayIdentity(msg []byte) (RelayIdentity, error) {
 		return RelayIdentity{}, fmt.Errorf("%w: name is not valid UTF-8", ErrBadRelayIdentity)
 	}
 	id := RelayIdentity{ServerVersion: serverVersion, Name: name}
-	if nameStart+nameLen < len(msg) {
+	off := nameStart + nameLen
+	if off < len(msg) {
 		// All eight bits are kept: a reader tests the bits it knows and
 		// ignores the rest.
-		id.Notices = msg[nameStart+nameLen]
+		id.Notices = msg[off]
+		off++
 	}
-	// Bytes past the notices are the reserved extension space — ignored.
+	if off < len(msg) {
+		// R100's terms URL. A malformed one is dropped, never an error: it
+		// sits in the extension space older parsers ignore (docs/103 D21).
+		n := int(msg[off])
+		if off+1+n <= len(msg) {
+			if u := string(msg[off+1 : off+1+n]); ValidTermsURL(u) {
+				id.TermsURL = u
+			}
+		}
+	}
+	// Bytes past the known fields are the reserved extension space — ignored.
 	return id, nil
 }
 

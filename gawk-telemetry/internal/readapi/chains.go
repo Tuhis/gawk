@@ -50,7 +50,6 @@ type chain struct {
 }
 
 func (c chain) first() rollup.Row { return c.rows[0] }
-func (c chain) last() rollup.Row  { return c.rows[len(c.rows)-1] }
 
 // buildChains partitions one broadcast's sessions into chains, each in start
 // order, the chains themselves ordered broadcaster first and then by start.

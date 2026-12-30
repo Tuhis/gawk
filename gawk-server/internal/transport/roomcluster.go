@@ -7,10 +7,11 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -20,7 +21,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/rooms"
-	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
 // Cluster-mode rooms (docs/44 §4.5). A public CONNECT /room/{code} on a pod
@@ -155,32 +155,20 @@ func (s *Server) homedElsewhere(w http.ResponseWriter, r *http.Request, code str
 	if err != nil {
 		return false
 	}
-	if _, held := rc.store.Holding(norm); held {
+	switch route, home, err := rc.routeHome(r.Context(), norm, true); route {
+	case homeLocal:
 		return false
-	}
-	home, found := rc.store.Resolve(norm)
-	if !found {
-		return false
-	}
-	if home.Live && home.Holder != rc.podName {
-		proxy(w, r, rc, norm, home)
-		return true
-	}
-	// Absent, released or stale lease: adopt.
-	switch err := rc.store.Adopt(r.Context(), norm); {
-	case err == nil:
+	case homeAdopted:
 		s.metrics.Connection("room-adopt", metrics.OutcomeAccepted)
 		return false
-	case errors.Is(err, roomcluster.ErrHeldElsewhere):
-		// Lost the race to another pod: it is the home now.
-		if home, ok := rc.store.Resolve(norm); ok && home.Live && home.Holder != rc.podName {
-			proxy(w, r, rc, norm, home)
-			return true
-		}
+	case homeRemote:
+		proxy(w, r, rc, norm, home)
+		return true
+	case homeContended:
 		s.metrics.Connection("room-adopt", metrics.OutcomeConflict)
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return true
-	case errors.Is(err, roomcluster.ErrNotFound):
+	case homeGone:
 		s.metrics.Connection("room-adopt", metrics.OutcomeNotFound)
 		w.WriteHeader(http.StatusNotFound)
 		return true
@@ -192,6 +180,64 @@ func (s *Server) homedElsewhere(w http.ResponseWriter, r *http.Request, code str
 	}
 }
 
+// homeRoute is where a room-scoped request is served (docs/44 §4.5).
+type homeRoute int
+
+const (
+	// homeLocal: this pod serves it. It holds the room's home lease, or the
+	// room has no CR and the local registry decides.
+	homeLocal homeRoute = iota
+	// homeAdopted: homeLocal, by an adoption this call just made.
+	homeAdopted
+	// homeRemote: another pod holds a live lease; the Home says where.
+	homeRemote
+	// homeNone: nobody holds it and the caller does not adopt.
+	homeNone
+	// homeContended: the adoption lost its race and no live holder showed.
+	homeContended
+	// homeGone: the CR vanished under the adoption.
+	homeGone
+	// homeFailed: the adoption failed; the error says how.
+	homeFailed
+)
+
+// routeHome decides where a request for a room is served: here, on the pod
+// that holds its live home lease, or, for a caller that adopts, here after
+// taking a lease nobody holds (absent, released or stale). A join and a
+// PoP's wall vouch adopt; a peek and a knock keep no room alive and do not.
+//
+// The decision was written out in each of those callers.
+func (rc *roomClusterWiring) routeHome(ctx context.Context, norm string, adopt bool) (homeRoute, roomcluster.Home, error) {
+	if _, held := rc.store.Holding(norm); held {
+		return homeLocal, roomcluster.Home{}, nil
+	}
+	home, found := rc.store.Resolve(norm)
+	if !found {
+		return homeLocal, roomcluster.Home{}, nil
+	}
+	elsewhere := func(h roomcluster.Home) bool { return h.Live && h.Holder != rc.podName }
+	if elsewhere(home) {
+		return homeRemote, home, nil
+	}
+	if !adopt {
+		return homeNone, roomcluster.Home{}, nil
+	}
+	switch err := rc.store.Adopt(ctx, norm); {
+	case err == nil:
+		return homeAdopted, roomcluster.Home{}, nil
+	case errors.Is(err, roomcluster.ErrHeldElsewhere):
+		// Lost the race to another pod: it is the home now.
+		if home, ok := rc.store.Resolve(norm); ok && elsewhere(home) {
+			return homeRemote, home, nil
+		}
+		return homeContended, roomcluster.Home{}, nil
+	case errors.Is(err, roomcluster.ErrNotFound):
+		return homeGone, roomcluster.Home{}, nil
+	default:
+		return homeFailed, roomcluster.Home{}, err
+	}
+}
+
 // roomProxyPath builds the internal route: the participant's own query
 // (creator token, attach secret, nickname fallback) forwarded untouched,
 // plus the lease generation. The PSK is the dialer's to add.
@@ -200,7 +246,7 @@ func roomProxyPath(code string, gen int64, q url.Values) string {
 	for k, v := range q {
 		// vouch is set only by a link stream's pipe (popVouchPath), never
 		// carried over from a public request.
-		if k == "psk" || k == "gen" || k == popVouchParam {
+		if k == "psk" || k == "gen" || k == popVouchParam || k == roomPeerParam {
 			continue
 		}
 		fwd[k] = v
@@ -211,108 +257,52 @@ func roomProxyPath(code string, gen int64, q url.Values) string {
 
 // proxyRoom forwards one participant's control session to the home pod.
 func (s *Server) proxyRoom(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code string, home roomcluster.Home) {
-	const route = "room-proxy"
-	log := s.log.With("route", route, "room_key", s.broadcastKey(code), "home", home.Holder)
-	dialCtx, cancel := context.WithTimeout(r.Context(), edgeAttachTimeout)
-	status, up, err := rc.dial(dialCtx, home.Addr, roomProxyPath(code, home.Generation, r.URL.Query()))
-	cancel()
-	if err != nil {
-		if status != 0 {
-			// The home answered pre-upgrade: pass its status through.
-			s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-			log.Info("room proxy: home rejected pre-upgrade", "status", status)
-			w.WriteHeader(status)
-			return
-		}
-		// Dead upstream, but the lease is still live by the cache's clock,
-		// so not adoptable yet; the client's reconnect adopts after staleness.
-		s.metrics.Connection(route, metrics.OutcomeError)
-		log.Warn("room proxy: home unreachable", "err", err)
-		w.WriteHeader(http.StatusServiceUnavailable)
-		return
-	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		up.close(0, "participant upgrade failed")
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		log.Warn("room proxy upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden)
-		return
-	}
-	defer s.trackSession(sess)()
-	s.sendSessionNotices(sess, r, kindRoom)
-	defer s.trackProxied(code, home.Kind)()
-	s.metrics.Connection(route, metrics.OutcomeAccepted)
-	log = log.With("remote", sess.RemoteAddr())
+	s.proxyToHome(w, r, rc, code, home, homeProxy{
+		route: "room-proxy", what: "room proxy", peer: "participant",
+		path:    roomProxyPath(code, home.Generation, r.URL.Query()) + roomPeerQuery(r),
+		refused: metrics.OutcomeUnauthorized,
+		started: func(sess *webtransport.Session) func() {
+			s.sendSessionNotices(sess, r, kindRoom)
+			return s.trackProxied(code, home.Kind)
+		},
+		open:      openTwoWay(roomHelloTimeout),
+		logRemote: true,
+	})
+}
 
-	ctx := r.Context()
-	helloCtx, cancel := context.WithTimeout(ctx, roomHelloTimeout)
-	client, err := sess.AcceptStream(helloCtx)
-	cancel()
-	if err != nil {
-		log.Warn("room proxy: participant opened no control stream", "err", err)
-		sess.CloseWithError(roomCloseBadRequest, "no control stream")
-		up.close(0, "participant left")
-		return
-	}
-	upstream, err := up.sess.OpenStreamSync(ctx)
-	if err != nil {
-		log.Warn("room proxy: upstream stream open failed", "err", err)
-		sess.CloseWithError(webtransport.SessionErrorCode(wire.CloseCodeServerDraining), "room home lost")
-		up.close(0, "stream open failed")
-		return
-	}
-	log.Info("room proxy session started", "generation", home.Generation)
+// roomPeerParam names, on /internal/room, the participant's own address as
+// the proxying pod saw it (R100, docs/103 D6, D15): the home records it for
+// a report's reporter and for the operator's Remove and ban. PSK-gated like
+// the route, and stripped from anything a public request carried.
+const roomPeerParam = "peer"
 
-	// Pipe both ways; whichever side ends first decides the other's fate.
-	// The participant leaving closes the upstream cleanly. The upstream
-	// ending closes the participant with the home's own code when it sent
-	// one (RoomEnded 4007 must reach the client to be terminal), else with
-	// the non-terminal draining code so it reconnects wherever the room
-	// lands. The copies are raced: a quiet room sends nothing that would
-	// fail against a dead participant, so waiting on home→participant
-	// alone would leave a departed participant on the roster.
-	fromClient := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(upstream, client)
-		fromClient <- err
-	}()
-	fromHome := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(client, upstream)
-		fromHome <- err
-	}()
-	participantLeft := func(err error) {
-		log.Info("room proxy session ended", "reason", sessionEndReason(ctx, err))
-		sess.CloseWithError(0, "")
-		up.close(0, "participant left")
+// roomPeerQuery is the "&peer=…" a proxying pod appends for r's client, or
+// "" when its address does not parse.
+func roomPeerQuery(r *http.Request) string {
+	a := remoteIP(r.RemoteAddr)
+	if !a.IsValid() {
+		return ""
 	}
-	select {
-	case err := <-fromClient:
-		participantLeft(err)
-	case upErr := <-fromHome:
-		select {
-		case err := <-fromClient:
-			// Both ended at once: a dead participant also fails the
-			// home→participant write.
-			participantLeft(err)
-			return
-		default:
+	return "&" + roomPeerParam + "=" + url.QueryEscape(a.Unmap().String())
+}
+
+// roomSessionAddr is the participant address a room session records: the
+// peer's own on a public route, the forwarded one on /internal/room, and
+// none when neither parses (a PoP's piped guest carries none).
+func roomSessionAddr(r *http.Request) netip.Addr {
+	if strings.HasPrefix(r.URL.Path, "/internal/") {
+		a, err := netip.ParseAddr(r.URL.Query().Get(roomPeerParam))
+		if err != nil {
+			return netip.Addr{}
 		}
-		code, reason := uint32(wire.CloseCodeServerDraining), "room home lost"
-		var se *webtransport.SessionError
-		if errors.As(upErr, &se) {
-			code, reason = uint32(se.ErrorCode), "room home closed"
-		}
-		log.Info("room proxy upstream ended", "close_code", code, "err", upErr)
-		sess.CloseWithError(webtransport.SessionErrorCode(code), reason)
-		up.close(0, "")
+		return a.Unmap()
 	}
+	return remoteIP(r.RemoteAddr).Unmap()
 }
 
 // handleInternalRoom is the home's side of proxying. Gates, in order: 404
 // without cluster wiring, 401 bad PSK, 404 not the home, 409 stale
-// generation, then the ordinary join gate (CheckJoin with the forwarded
+// generation, then the ordinary join gate (CheckJoinWith with the forwarded
 // params) and serveRoomSession. No rate limit or ban check: the proxying pod
 // already applied both.
 func (s *Server) handleInternalRoom(w http.ResponseWriter, r *http.Request) {
@@ -320,42 +310,14 @@ func (s *Server) handleInternalRoom(w http.ResponseWriter, r *http.Request) {
 	if s.rejectedDraining(w, route) {
 		return
 	}
-	rc := s.roomClusterWiring()
-	reg := s.roomRegistry()
-	if rc == nil || reg == nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
+	reg, norm, ok := s.internalHomeGate(w, r, route, "internal room")
+	if !ok {
 		return
 	}
 	q := r.URL.Query()
-	if subtle.ConstantTimeCompare([]byte(q.Get("psk")), []byte(s.cfg.InternalPSK)) != 1 {
-		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-		s.log.Warn("internal room unauthorized: bad PSK", "remote", r.RemoteAddr)
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	norm, err := rooms.NormalizeCode(r.PathValue("code"))
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	heldGen, held := rc.store.Holding(norm)
-	if !held {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		s.log.Warn("internal room rejected: not home", "room_key", s.broadcastKey(norm), "remote", r.RemoteAddr)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	gen, err := strconv.ParseInt(q.Get("gen"), 10, 64)
-	if err != nil || gen != heldGen {
-		s.metrics.Connection(route, metrics.OutcomeConflict)
-		s.log.Warn("internal room rejected: stale generation", "room_key", s.broadcastKey(norm),
-			"remote", r.RemoteAddr, "got", q.Get("gen"), "held", heldGen)
-		w.WriteHeader(http.StatusConflict)
-		return
-	}
-	grants, err := reg.CheckJoin(norm, q.Get("creator"), q.Get("attach"), q.Has("attach"))
+	// The home's verdict is the gate (docs/100 D26): the pass is checked
+	// here, against this pod's epoch and revocations, never a proxy's copy.
+	grants, err := reg.CheckJoinWith(norm, joinCreds(q))
 	if err != nil {
 		status, outcome := roomJoinStatus(err)
 		s.metrics.Connection(route, outcome)
@@ -363,11 +325,8 @@ func (s *Server) handleInternalRoom(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		return
 	}
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		s.log.Warn("internal room upgrade failed", "err", err)
-		w.WriteHeader(http.StatusForbidden)
+	sess, ok := s.upgrade(w, r, route, "internal room", http.StatusForbidden)
+	if !ok {
 		return
 	}
 	if pop := q.Get(popVouchParam); pop != "" {
@@ -378,58 +337,19 @@ func (s *Server) handleInternalRoom(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleRoomLeaseLost is the store's OnLeaseLost dispatch: this pod's copy of
-// the room is stale. Its sessions are closed with the non-terminal draining
-// code so they reconnect wherever the room now lives, and the local copy is
-// dropped so a later adoption rebuilds from the CR. EndRoom's 4007 reaches
-// nobody: the first close code on a QUIC session is the one the peer sees.
+// the room is stale. The registry closes every session of the room with the
+// non-terminal draining code, so they reconnect wherever the room now lives,
+// and drops the local copy so a later adoption rebuilds from the CR
+// (roomsrv.Registry.Rehome, which also says why the order matters).
 func (s *Server) HandleRoomLeaseLost(code string) {
 	norm, err := rooms.NormalizeCode(code)
 	if err != nil {
 		return
 	}
-	s.sessMu.Lock()
-	sessions := make([]drainSession, 0, len(s.roomSessions[norm]))
-	for sess := range s.roomSessions[norm] {
-		sessions = append(sessions, sess)
-	}
-	s.sessMu.Unlock()
-	s.log.Info("room lease lost: closing local control sessions", "room_key", s.broadcastKey(norm), "sessions", len(sessions))
-	for _, sess := range sessions {
-		_ = sess.CloseWithError(webtransport.SessionErrorCode(wire.CloseCodeServerDraining), "room re-homed")
-	}
 	if reg := s.roomRegistry(); reg != nil {
-		// Announce the move first — participant_left{reason: home_moved}
-		// each, and no room.closed from EndRoom — or bus consumers would see a
-		// live room end and its people vanish.
-		reg.ReleaseHome(norm)
-		reg.EndRoom(norm, wire.RoomEndReasonOperator)
+		reg.Rehome(norm)
 	}
-}
-
-// trackRoomSession registers a local control session under its room so a
-// lease loss can close exactly that room's sessions.
-func (s *Server) trackRoomSession(code string, sess drainSession) func() {
-	s.sessMu.Lock()
-	if s.roomSessions == nil {
-		s.roomSessions = make(map[string]map[drainSession]struct{})
-	}
-	set := s.roomSessions[code]
-	if set == nil {
-		set = make(map[drainSession]struct{})
-		s.roomSessions[code] = set
-	}
-	set[sess] = struct{}{}
-	s.sessMu.Unlock()
-	return func() {
-		s.sessMu.Lock()
-		if set := s.roomSessions[code]; set != nil {
-			delete(set, sess)
-			if len(set) == 0 {
-				delete(s.roomSessions, code)
-			}
-		}
-		s.sessMu.Unlock()
-	}
+	s.log.Info("room lease lost: local copy dropped, its sessions closed to reconnect", "room_key", s.broadcastKey(norm))
 }
 
 // proxiedRoom is the /statusz view of one proxied room on this pod.
@@ -502,4 +422,63 @@ func (s *Server) RoomStatsSource() metrics.RoomStatsSource {
 		return nil
 	}
 	return roomStatsSource{s}
+}
+
+// internalHomeGate is the fence every pod-to-pod room route passes before it
+// does anything for the caller (docs/44 §4.5): the cluster wiring and the
+// registry exist, the fleet PSK matches, the code is one, this pod holds
+// the room's home lease, and the caller dialled the generation it holds, so
+// a pod that lost the lease a moment ago answers nothing for the room. It
+// writes the refusal and reports ok=false, or returns the registry and the
+// normalized code. what names the route in the logs.
+//
+// It was written out in each of the five handlers, and the copies had
+// drifted in which refusals they counted and logged.
+func (s *Server) internalHomeGate(w http.ResponseWriter, r *http.Request, route, what string) (reg *roomsrv.Registry, code string, ok bool) {
+	rc := s.roomClusterWiring()
+	reg = s.roomRegistry()
+	if rc == nil || reg == nil {
+		s.metrics.Connection(route, metrics.OutcomeNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		return nil, "", false
+	}
+	q := r.URL.Query()
+	if subtle.ConstantTimeCompare([]byte(q.Get("psk")), []byte(s.cfg.InternalPSK)) != 1 {
+		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
+		s.log.Warn(what+" unauthorized: bad PSK", "remote", r.RemoteAddr)
+		w.WriteHeader(http.StatusUnauthorized)
+		return nil, "", false
+	}
+	norm, err := rooms.NormalizeCode(r.PathValue("code"))
+	if err != nil {
+		s.metrics.Connection(route, metrics.OutcomeNotFound)
+		w.WriteHeader(http.StatusNotFound)
+		return nil, "", false
+	}
+	if !s.homeFence(w, r, rc, norm, route, what) {
+		return nil, "", false
+	}
+	return reg, norm, true
+}
+
+// homeFence is the lease half of internalHomeGate: 404 when this pod does
+// not hold the room's home lease, 409 when the caller dialled another
+// generation of it.
+func (s *Server) homeFence(w http.ResponseWriter, r *http.Request, rc *roomClusterWiring, code, route, what string) bool {
+	heldGen, held := rc.store.Holding(code)
+	if !held {
+		s.metrics.Connection(route, metrics.OutcomeNotFound)
+		s.log.Warn(what+" rejected: not home", "room_key", s.broadcastKey(code), "remote", r.RemoteAddr)
+		w.WriteHeader(http.StatusNotFound)
+		return false
+	}
+	got := r.URL.Query().Get("gen")
+	if gen, err := strconv.ParseInt(got, 10, 64); err != nil || gen != heldGen {
+		s.metrics.Connection(route, metrics.OutcomeConflict)
+		s.log.Warn(what+" rejected: stale generation", "room_key", s.broadcastKey(code),
+			"remote", r.RemoteAddr, "got", got, "held", heldGen)
+		w.WriteHeader(http.StatusConflict)
+		return false
+	}
+	return true
 }

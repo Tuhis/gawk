@@ -6,6 +6,7 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-admin/internal/store"
 	"github.com/Tuhis/gawk/gawk-admin/internal/store/storetest"
+	"github.com/Tuhis/gawk/gawk-admin/internal/testwait"
 	"github.com/Tuhis/gawk/gawk-server/screening"
 )
 
@@ -57,27 +58,24 @@ func TestATrippedPostRacingADismissalIsMuted(t *testing.T) {
 		done <- result{res, err}
 	}()
 
-	// Commit only once the POST is parked on the flag's row lock.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	// Commit only once the POST is parked on the flag's row lock. Postgres
+	// announces a lock wait nowhere but pg_stat_activity, so this polls it.
+	testwait.Until(t, "the POST to wait on the dismissal's lock", func() bool {
 		var waiting int
 		if err := s.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting > 0 {
-			break
+			return true
 		}
 		select {
 		case r := <-done:
 			t.Fatalf("the POST finished without waiting for the dismissal's lock: %+v, %v", r.res, r.err)
 		default:
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the POST never waited on the dismissal's lock")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	})
 	if err := dismiss.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}

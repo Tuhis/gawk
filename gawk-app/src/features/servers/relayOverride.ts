@@ -35,6 +35,7 @@ export function applyRouteRelay(route: Route): void {
     route.view !== 'viewer' &&
     route.view !== 'broadcaster' &&
     route.view !== 'broadcaster-obs' &&
+    route.view !== 'obs-room' &&
     route.view !== 'room' &&
     route.view !== 'join' &&
     route.view !== 'call'

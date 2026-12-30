@@ -17,6 +17,7 @@ const { created, scripts } = vi.hoisted(() => {
     callbacks: BroadcastCallbacks;
     url: string;
     opts: ConnectOptions;
+    broadcastId?: string;
   }
   const created: FakeSession[] = [];
   const scripts: Array<(cbs: BroadcastCallbacks) => Promise<void>> = [];
@@ -24,13 +25,14 @@ const { created, scripts } = vi.hoisted(() => {
 });
 
 vi.mock('./workerBroadcastSession', () => ({
-  createBroadcastSession: async (_config: unknown, url: string, opts: ConnectOptions, callbacks: BroadcastCallbacks) => {
+  createBroadcastSession: async (_config: unknown, url: string, opts: ConnectOptions, callbacks: BroadcastCallbacks, broadcastId?: string) => {
     const script = scripts.shift();
     if (!script) throw new Error('test bug: no session script queued');
     const session = {
       callbacks,
       url,
       opts,
+      broadcastId,
       start: () => script(callbacks),
       stop: async () => callbacks.onEnded(),
       setLadder: () => {},
@@ -119,6 +121,35 @@ describe('the web broadcaster and local relays', () => {
     expect(created[0].opts.certHashHex).toBe('11'.repeat(32));
     // On the PoP it follows no further offer, so it says no lr=1.
     expect(created[0].opts.followOffers).toBeFalsy();
+  });
+
+  // docs/76 §8: home's ID and resume token stay with home.
+  it('Start again reclaims on the same server, and is a new broadcast on a PoP it switched to', async () => {
+    const TOKEN = 'cd'.repeat(16);
+    const live = async (cbs: BroadcastCallbacks) => {
+      cbs.onBroadcastId?.('K7XQ2M');
+      cbs.onResumeToken?.(TOKEN);
+      cbs.onSourceStream(fakeStream);
+    };
+    render(<BroadcasterScreen />);
+    scripts.push(live);
+    startBroadcast();
+    await waitFor(() => expect(created).toHaveLength(1));
+    act(() => created[0].callbacks.onEnded());
+    scripts.push(live);
+    startBroadcast();
+    await waitFor(() => expect(created).toHaveLength(2));
+    expect(created[1].opts.resumeToken).toBe(TOKEN);
+    expect(created[1].broadcastId).toBe('K7XQ2M');
+    act(() => created[1].callbacks.onEnded());
+
+    act(() => useTransportStore.getState().setOfferOverride(LAN, [], 'pop-uid-1', 'Assembly 2026'));
+    scripts.push(live);
+    startBroadcast();
+    await waitFor(() => expect(created).toHaveLength(3));
+    expect(created[2].url).toBe(LAN);
+    expect(created[2].opts.resumeToken).toBeUndefined();
+    expect(created[2].broadcastId).toBeUndefined();
   });
 
   it('says lr=1 on a /publish to home', async () => {

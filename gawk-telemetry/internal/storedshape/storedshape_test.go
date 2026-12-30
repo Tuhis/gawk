@@ -199,8 +199,9 @@ func TestOfFlattensLikeEncodingJSON(t *testing.T) {
 		A       any               `json:"a"`
 		Q       int64             `json:"q,string"`
 		Skipped string            `json:"-"`
-		hidden  int
-		Untag   float64
+		//lint:ignore U1000 the unexported field is the case under test: Of must skip it
+		hidden int
+		Untag  float64
 	}
 	got := storedshape.Of("v", reflect.TypeOf(row{}))
 	want := map[string]string{

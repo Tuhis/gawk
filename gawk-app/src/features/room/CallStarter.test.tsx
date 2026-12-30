@@ -7,6 +7,7 @@
 // refusals.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearLobbyIntent, takeLobbyCamera, takeLobbyMic } from './lobby/lobbyIntent';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const h = vi.hoisted(() => {
@@ -100,6 +101,7 @@ import {
   type RoomState,
 } from '../../transport/wire';
 import { cameraRoster } from './stage/callTestKit';
+import { noteLocalRelay, resetSwitchForTest, setSwitchDepsForTest } from '../pop/switch';
 
 const { roomSessions } = h;
 const TOKEN = new Uint8Array(16).map((_, i) => 0xa0 + i);
@@ -173,6 +175,7 @@ beforeEach(() => {
   window.addEventListener('hashchange', onHashChange);
 });
 afterEach(() => {
+  clearLobbyIntent();
   window.removeEventListener('hashchange', onHashChange);
   cleanup();
   vi.unstubAllGlobals();
@@ -314,13 +317,12 @@ describe('the start card (R93)', () => {
     localStorage.setItem('gawk:nickname', 'Sami');
     const card = open();
     expect(card.getByRole('heading', { name: 'Start a call' })).toBeTruthy();
-    expect(card.getByText('You get a link to send. The call stays open while someone is in it.')).toBeTruthy();
+    expect(card.getByText('You get a link to share.')).toBeTruthy();
     expect((card.getByRole('textbox', { name: 'What should we call you?' }) as HTMLInputElement).value).toBe('Sami');
-    expect(card.getByText(/Leave it empty to start as a guest\.$/)).toBeTruthy();
+    expect(card.getByRole('textbox', { name: 'What should we call you?' }).getAttribute('placeholder')).toBe('Guest');
     expect(box(card).checked).toBe(true);
     fireEvent.click(card.getByRole('button', { name: 'What is sent' }));
     expect(card.getByRole('link', { name: 'Full terms of use' }).getAttribute('href')).toBe('#/terms');
-    expect(card.getByText('Your camera is seen only by people in this gawk room.')).toBeTruthy();
     expect(card.getByRole('link', { name: 'Terms of use' }).getAttribute('href')).toBe('#/terms');
     await new Promise((r) => setTimeout(r, 20));
     expect(roomSessions).toHaveLength(0);
@@ -359,6 +361,37 @@ describe('the start card (R93)', () => {
   });
 });
 
+describe('the start card’s microphone and camera (R98, docs/101)', () => {
+  it('turned on there, they are let go at Start call and left to the call', async () => {
+    for (const name of ['AudioEncoder', 'AudioWorkletNode', 'AudioData', 'VideoEncoder', 'VideoDecoder']) {
+      vi.stubGlobal(name, class {});
+    }
+    const stopped: string[] = [];
+    const getUserMedia = vi.fn(async (c: MediaStreamConstraints) => {
+      const kind = c.audio ? 'audio' : 'video';
+      const track = { kind, stop: () => stopped.push(kind), getSettings: () => ({}), addEventListener() {} };
+      return { getTracks: () => [track], getAudioTracks: () => (c.audio ? [track] : []), getVideoTracks: () => (c.audio ? [] : [track]) };
+    });
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia, enumerateDevices: async () => [] },
+    });
+    window.history.replaceState(null, '', '/#/call');
+    render(<App />);
+    const card = within(screen.getByTestId('call-start'));
+    expect(getUserMedia).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(card.getByRole('button', { name: 'Turn microphone on' })));
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    pressStart();
+    expect(stopped).toEqual(['audio']);
+    expect(localStorage.getItem('gawk:call-mic')).toBe('on');
+    expect(localStorage.getItem('gawk:camera-on')).toBe('0');
+    expect(takeLobbyMic('AB2CD3')).toBe(true);
+    expect(takeLobbyCamera('AB2CD3')).toBe(false);
+    await waitFor(() => expect(roomSessions).toHaveLength(1));
+  });
+});
+
 describe('the publish secret (D3 b)', () => {
   it('where the server requires one, the broadcaster’s modal precedes the mint', async () => {
     window.__GAWK_CONFIG__ = { requirePublishSecret: true };
@@ -394,6 +427,10 @@ describe('the publish secret (D3 b)', () => {
     fireEvent.click(within(modal).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(window.location.hash).toBe('#/'));
     expect(roomSessions).toHaveLength(0);
+    // The start card's word is for the call it would have started: gone with
+    // it, so no other room acts on it (review of #990).
+    await waitFor(() => expect(takeLobbyMic('AB2CD3')).toBeNull());
+    expect(takeLobbyCamera('AB2CD3')).toBeNull();
   });
 
   it('where the server requires none, there is no modal', async () => {
@@ -578,5 +615,75 @@ describe('a call that does not start (D4)', () => {
     await waitFor(() => expect(useRoomStore.getState().status).toBe('error'));
     expect(screen.getByText('Room not found or refused')).toBeTruthy();
     expect(screen.queryByText(/start a call/i)).toBeNull();
+  });
+});
+
+// R74 (docs/76 item 43, §8 "a party machine is not part of the fleet"): a
+// followed LocalRelayOffer moves the tab to a party PoP, and the room view
+// re-dials there. The re-dial must not carry the home server's publish
+// secret: a PoP is run by the party's host, and home's -publish-secret is a
+// fleet-wide credential.
+describe('a call that follows a party PoP (docs/76 item 43)', () => {
+  const POP = 'https://192.168.1.20:4433';
+  const POP_HASH = 'ab'.repeat(32);
+
+  async function startThenFollowPop() {
+    useTransportStore.getState().setPublishSecret('home-secret');
+    const room = await startCall();
+    expect(room.opts.target).toEqual({ kind: 'call', publishSecret: 'home-secret' });
+    await answered(room);
+    act(() => useTransportStore.getState().setOfferOverride(POP, [POP_HASH], 'pop-uid-1', 'Assembly 2026'));
+    await waitFor(() => expect(roomSessions).toHaveLength(2));
+    expect(room.stopped).toBe(true);
+    const redial = roomSessions[1];
+    expect((redial.opts as unknown as { serverUrl: string }).serverUrl).toBe(POP);
+    return redial;
+  }
+
+  afterEach(() => useTransportStore.getState().clearOfferOverride());
+
+  it('never sends the home publish secret to the PoP', async () => {
+    const redial = await startThenFollowPop();
+    expect(JSON.stringify(redial.opts)).not.toContain('home-secret');
+  });
+
+  it('rejoins the call it minted, as its creator, rather than minting a second one there', async () => {
+    const redial = await startThenFollowPop();
+    expect(redial.opts.target).toEqual({ kind: 'join', code: '5UP4XW' });
+    expect(redial.opts.grant).toEqual({ kind: 'creator', tokenHex: TOKEN_HEX });
+    // A later state without the token, then the way home: still the creator.
+    act(() => redial.cbs.onState(minted({ seq: 2, creatorToken: new Uint8Array() })));
+    act(() => useTransportStore.getState().clearOfferOverride());
+    await waitFor(() => expect(roomSessions).toHaveLength(3));
+    expect(roomSessions[2].opts.target).toEqual({ kind: 'join', code: '5UP4XW' });
+    expect(roomSessions[2].opts.grant).toEqual({ kind: 'creator', tokenHex: TOKEN_HEX });
+  });
+
+  it('a server change before the call exists dials without the first server’s secret', async () => {
+    useTransportStore.getState().setPublishSecret('home-secret');
+    await startCall();
+    act(() => useTransportStore.getState().setOfferOverride(POP, [POP_HASH], 'pop-uid-1', 'Assembly 2026'));
+    await waitFor(() => expect(roomSessions).toHaveLength(2));
+    expect(roomSessions[1].opts.target).toEqual({ kind: 'call' });
+  });
+
+  it('acts on an offer only once the call exists', async () => {
+    const probe = vi.fn(async () => ({ state: 'ok' as const, rttMs: 1, identity: null }));
+    setSwitchDepsForTest({ probe, queryPermission: async () => 'granted' });
+    try {
+      const room = await startCall();
+      noteLocalRelay(
+        { kind: 'offer', offer: { handle: 'pop-uid-1', name: 'Assembly 2026', validity: 3600, candidates: [{ url: POP, hashes: [] }] } },
+        'room',
+      );
+      await flush();
+      expect(probe).not.toHaveBeenCalled();
+      expect(roomSessions).toHaveLength(1);
+      await answered(room);
+      await waitFor(() => expect(roomSessions).toHaveLength(2));
+      expect(roomSessions[1].opts.target).toEqual({ kind: 'join', code: '5UP4XW' });
+    } finally {
+      resetSwitchForTest();
+    }
   });
 });

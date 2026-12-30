@@ -49,7 +49,7 @@ func NegotiateParity(param string, fleetDefault int) (requested, served int) {
 }
 
 // isParityDatagram reports whether a fanned-out datagram is a parity symbol.
-// Deliberately separate from isVideoChunkDatagram: parity must not be counted
+// Deliberately not a video chunk: parity must not be counted
 // as a relayed frame by the ingress-loss window. Where parity travels WITH the
 // video chunks — the DVR ring, the carrier's dead-GOP shed — the check is
 // isCarrierMediaDatagram.

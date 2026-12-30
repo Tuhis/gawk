@@ -74,7 +74,7 @@ export function currentRoomKey(): string | null {
 // call session, the camera and every face this page opens in one room, so the
 // dashboard draws them as one participant. Memory only, and a new one for
 // another room: it links one person's sessions inside one call, nothing wider.
-let chain: { roomKey: string; id: string | null } | null = null;
+let chain: { roomKey: string; id: string } | null = null;
 
 export function callChainId(roomKey: string | null): string | null {
   if (roomKey === null || roomKey === '') return null;

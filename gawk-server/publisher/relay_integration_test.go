@@ -15,6 +15,7 @@ package publisher_test
 // relay source isn't present or `go` isn't available (`-short` skips it too).
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -27,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -154,16 +156,6 @@ func freePort(t *testing.T) int {
 	return pc.LocalAddr().(*net.UDPAddr).Port
 }
 
-func freeTCPPort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
 // The relay and devcert binaries are built once per test binary, not once per
 // test: the *AgainstRealRelay tests run in parallel, and eight concurrent
 // `go build`s of the same two commands turned each ~5s test into a ~45s one
@@ -218,6 +210,11 @@ func TestMain(m *testing.M) {
 // address.
 func startRelay(t *testing.T, extraArgs ...string) (relayURL string, opsAddr string) {
 	t.Helper()
+	return startRelayWith(t, freePort, extraArgs...)
+}
+
+func startRelayWith(t *testing.T, pickUDP func(*testing.T) int, extraArgs ...string) (relayURL string, opsAddr string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("skipping the relay integration test in -short mode")
 	}
@@ -241,34 +238,139 @@ func startRelay(t *testing.T, extraArgs ...string) (relayURL string, opsAddr str
 		t.Fatalf("gawk-devcert: %v\n%s", err, out)
 	}
 
-	port, ops := freePort(t), freeTCPPort(t)
-	args := append([]string{
+	// The ops listener binds port 0 and the relay's own log names the port
+	// it got, so nothing else can hold it and /healthz can only reach this
+	// process. The QUIC port can't work that way (the relay logs the address
+	// it was given, not the one it bound), so it is picked here, and a relay
+	// that loses it to another process before binding exits and is started
+	// again on a fresh one.
+	const attempts = 5
+	for attempt := 1; ; attempt++ {
+		port := pickUDP(t)
+		relayURL, opsAddr, out, err := launchRelay(t, bin, port, append([]string{
+			"-cert-file", filepath.Join(certDir, "cert.pem"),
+			"-key-file", filepath.Join(certDir, "key.pem"),
+		}, extraArgs...))
+		if err == nil {
+			return relayURL, opsAddr
+		}
+		if !strings.Contains(out, "address already in use") || attempt == attempts {
+			t.Fatalf("relay did not start (attempt %d): %v\n%s", attempt, err, out)
+		}
+		t.Logf("relay lost port %d before binding it; retrying (attempt %d)", port, attempt)
+	}
+}
+
+// launchRelay runs one relay process on QUIC port port and waits until it
+// has bound both listeners and answers /healthz. On failure it returns the
+// relay's log so far; the process is reaped either way.
+func launchRelay(t *testing.T, bin string, port int, args []string) (relayURL, opsAddr, out string, err error) {
+	t.Helper()
+	cmd := exec.Command(bin, append([]string{
 		"-addr", fmt.Sprintf("127.0.0.1:%d", port),
-		"-metrics-addr", fmt.Sprintf("127.0.0.1:%d", ops),
-		"-cert-file", filepath.Join(certDir, "cert.pem"),
-		"-key-file", filepath.Join(certDir, "key.pem"),
-	}, extraArgs...)
-	cmd := exec.Command(bin, args...)
-	cmd.Stderr = os.Stderr
+		"-metrics-addr", "127.0.0.1:0",
+		"-log-format", "json",
+	}, args...)...)
+	// The relay logs to stdout, read here for the two "listening" lines and
+	// otherwise kept only for a failure report (the test used to discard
+	// it). A fatal error goes to stderr, which still reaches the test's.
+	var (
+		mu   sync.Mutex
+		logs strings.Builder
+	)
+	cmd.Stderr = io.MultiWriter(os.Stderr, lockedWriter{&mu, &logs})
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	})
 
-	opsAddr = fmt.Sprintf("http://127.0.0.1:%d", ops)
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	opsBound := make(chan string, 1)
+	quicBound := make(chan struct{}, 1)
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		sc := bufio.NewScanner(stdout)
+		sc.Buffer(make([]byte, 64*1024), 1<<20)
+		for sc.Scan() {
+			line := sc.Text()
+			mu.Lock()
+			logs.WriteString(line + "\n")
+			mu.Unlock()
+			var rec struct{ Msg, Addr string }
+			if json.Unmarshal([]byte(line), &rec) != nil {
+				continue
+			}
+			switch rec.Msg {
+			case "ops endpoint listening":
+				select {
+				case opsBound <- rec.Addr:
+				default:
+				}
+			case "listening":
+				select {
+				case quicBound <- struct{}{}:
+				default:
+				}
+			}
+		}
+		_, _ = io.Copy(io.Discard, stdout)
+		_ = cmd.Wait() // after the last read, as StdoutPipe requires
+	}()
+	stop := func() {
+		_ = cmd.Process.Kill()
+		<-exited
+	}
+	logSoFar := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return logs.String()
+	}
+
+	deadline := time.After(15 * time.Second)
+	for opsAddr == "" || quicBound != nil {
+		select {
+		case addr := <-opsBound:
+			opsAddr = "http://" + addr
+		case <-quicBound:
+			quicBound = nil
+		case <-exited:
+			return "", "", logSoFar(), fmt.Errorf("relay exited during startup")
+		case <-deadline:
+			stop()
+			return "", "", logSoFar(), fmt.Errorf("relay did not bind its listeners")
+		}
+	}
+	t.Cleanup(stop)
+
+	for {
 		if resp, err := http.Get(opsAddr + "/healthz"); err == nil {
 			resp.Body.Close()
-			return fmt.Sprintf("https://127.0.0.1:%d", port), opsAddr
+			return fmt.Sprintf("https://127.0.0.1:%d", port), opsAddr, "", nil
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-exited:
+			return "", "", logSoFar(), fmt.Errorf("relay exited during startup")
+		case <-deadline:
+			return "", "", logSoFar(), fmt.Errorf("relay did not become healthy")
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
-	t.Fatal("relay did not become healthy")
-	return "", ""
+}
+
+// lockedWriter appends to b under mu: the relay's stderr is copied by
+// exec's goroutine while the stdout reader appends its own lines.
+type lockedWriter struct {
+	mu *sync.Mutex
+	b  *strings.Builder
+}
+
+func (w lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
 }
 
 func fetchStatusz(t *testing.T, opsAddr string) statusz {
@@ -570,10 +672,14 @@ func TestSubscriberReceivesAUsableStream(t *testing.T) {
 //
 // The same reasoning as the video test above, one lane over: the relay's own
 // accounting says only that datagrams arrived, and every interop risk in a
-// second audio producer lives at the viewer's end — whether the config leads
-// the frames (a frame that arrives first is thrown away, because there is
-// nothing to configure the decoder with), whether the sequence space is its
-// own, and whether the packets are single, unchunked Opus.
+// second audio producer lives at the viewer's end — whether a config reaches
+// it to configure the decoder with, whether the sequence space is its own,
+// and whether the packets are single, unchunked Opus.
+//
+// Datagrams may be lost or arrive out of order, on a loaded loopback too, so
+// this holds the lane only to what survives that. The order and the numbers
+// the publisher sends are send_audio_test.go's
+// (TestAudioConfigLeadsTheFirstPacket, TestAudioSeqIsItsOwnSpace).
 //
 // It publishes through the real relay with pubsim's audio source, which is the
 // same lane gawk-pubsim -audio drives in CI.
@@ -620,14 +726,20 @@ func TestSubscriberReceivesAudio(t *testing.T) {
 	}
 	defer viewer.CloseWithError(0, "")
 
+	// Five packets in a row, whatever order they came in: the sequence space
+	// is audio's own, with no gap the publisher put there. The run starts
+	// anywhere, since the packets sent before this viewer attached never
+	// reach it, and a lost packet only starts it later.
+	const wantRun = 5
 	var (
 		sawConfig bool
-		seqs      []uint32
+		run       uint32
+		seqs      = map[uint32]bool{}
 	)
-	for len(seqs) < 5 {
+	for run < wantRun {
 		dgram, err := viewer.ReceiveDatagram(ctx)
 		if err != nil {
-			t.Fatalf("datagram read after %d audio frames (config seen: %v): %v", len(seqs), sawConfig, err)
+			t.Fatalf("datagram read after %d audio frames, no %d in a row (config seen: %v): %v", len(seqs), wantRun, sawConfig, err)
 		}
 		_, typ, err := wire.PeekType(dgram)
 		if err != nil {
@@ -645,7 +757,7 @@ func TestSubscriberReceivesAudio(t *testing.T) {
 			sawConfig = true
 		case wire.TypeAudioFrame:
 			if !sawConfig {
-				t.Fatal("an audio frame arrived before any config: the viewer would have nothing to configure its decoder with")
+				continue // nothing to configure a decoder with yet: a viewer drops it
 			}
 			h, payload, err := wire.ParseAudioFrame(dgram)
 			if err != nil {
@@ -659,24 +771,17 @@ func TestSubscriberReceivesAudio(t *testing.T) {
 			if payload[0]>>3 != 31 || payload[0]&0x04 == 0 {
 				t.Errorf("payload does not begin with a stereo fullband TOC: %#02x", payload[0])
 			}
-			seqs = append(seqs, h.Seq)
-		}
-	}
-
-	// Audio's own sequence space, monotonic and gapless on a loopback link —
-	// anchored on the FIRST seq observed, never on 0.
-	//
-	// Audio frames are unreliable datagrams with no per-frame join prime (the
-	// hub caches the audio *config*, not the packets), so anything the
-	// publisher emitted before this subscriber attached was never fanned out
-	// to it. Demanding seqs[0] == 0 asserts that the viewer won a startup race
-	// the relay never promised; it lost that race on a loaded CI runner
-	// (2026-07-28, seqs 1..5) and turned an unrelated PR red. Contiguity of
-	// what the viewer *does* receive is the real claim, and it still fails on
-	// a genuine drop.
-	for i, seq := range seqs {
-		if want := seqs[0] + uint32(i); seq != want {
-			t.Errorf("audio seq[%d] = %d, want %d (gap in a loopback stream)", i, seq, want)
+			if seqs[h.Seq] {
+				t.Errorf("audio seq %d arrived twice", h.Seq)
+			}
+			seqs[h.Seq] = true
+			first := h.Seq
+			for first > 0 && seqs[first-1] {
+				first--
+			}
+			for run = 0; seqs[first+run]; {
+				run++
+			}
 		}
 	}
 

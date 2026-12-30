@@ -195,7 +195,7 @@ func runE2E(t *testing.T, relayArgs []string, proxyToken string) {
 
 	g := startGW(t, nil, func(o *Options) {
 		o.Dial = nil // the engine's real WebTransport dial
-		o.Relay = RelayOptions{URL: relayURL, PublishSecret: "e2e-secret", PublishProxyToken: proxyToken, Insecure: true}
+		o.Relay = RelayOptions{URL: relayURL, PublishSecret: "e2e-secret", PublishProxyToken: proxyToken, Insecure: true, DialTimeout: 10 * time.Second}
 	})
 	c := connect(t, g.public.URL, key)
 	stop := make(chan struct{})

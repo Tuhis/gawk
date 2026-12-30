@@ -180,7 +180,7 @@ func bearerToken(r *http.Request) (string, error) {
 	}
 	scheme, value, found := strings.Cut(h, " ")
 	if !found || !strings.EqualFold(scheme, "Bearer") {
-		return "", errors.New("Authorization header is not a Bearer credential")
+		return "", errors.New("the Authorization header is not a Bearer credential")
 	}
 	value = strings.TrimSpace(value)
 	if value == "" {

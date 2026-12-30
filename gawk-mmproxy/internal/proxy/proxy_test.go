@@ -442,7 +442,10 @@ func TestMurmurClosingBeforeAByteIsARefusalEvenAsAFIN(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		c := r.dial(t)
 		c.Write(header(netip.MustParseAddrPort("198.51.100.20:1")))
-		time.Sleep(20 * time.Millisecond) // murmur closes before the ClientHello
+		// Murmur closes before the ClientHello: hold it back until the proxy
+		// has seen murmur's FIN (the fixed 20 ms this replaced only made that
+		// likely). Sent sooner, the ClientHello races murmur's close.
+		waitFor(t, "the proxy to count murmur's FIN as a refusal", func() bool { return r.m.Snapshot().Resets == uint64(i+1) })
 		c.Write(clientHello)
 		if err := readEnd(t, c); err != syscall.ECONNRESET {
 			t.Fatalf("run %d: end %v, want a reset", i, err)

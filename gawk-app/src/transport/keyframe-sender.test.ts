@@ -1,5 +1,5 @@
 // The browser broadcaster's keyframe streams, on the engine's F-12 rule
-// (gawk-broadcast-desktop/crates/engine/src/sender.rs, docs/38 F-12) with the
+// (gawk-rust-core/crates/engine/src/sender.rs, docs/38 F-12) with the
 // browser's two clocks (docs/75 RU9): a stream is handed over when its
 // write() resolves and acknowledged when its close() does. One being written,
 // one draining, a single pending slot where the newest waiter wins, a 2 s

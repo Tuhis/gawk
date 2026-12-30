@@ -197,13 +197,12 @@ describe('describeObsStatus (U4)', () => {
     });
   });
 
-  it.each(WARNING_REASONS.map((r) => [r]))('warning %s is the amber banner on the keyframes cell', (reason) => {
+  it.each(WARNING_REASONS.map((r) => [r]))('warning %s is the amber banner', (reason) => {
     const v = describeObsStatus(st({ state: 'live', gopMs: 2000, warnings: [{ reason, gopMs: 2000 }] }), CODE);
     expect(v).toEqual({
       kind: 'live',
       title: 'You’re live from OBS',
       warning: {
-        cell: 'keyframes',
         cause:
           'OBS sends a keyframe every 2.0 s. At 1 s, viewers who join or hit a glitch see a moving picture again sooner.',
         fix: 'In OBS: Settings → Output → Keyframe Interval → 1 s. It applies the next time you start streaming.',

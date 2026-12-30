@@ -13,6 +13,14 @@ import { HIDE_CAMERA_LABEL, backToLabel, dockFacesLabel } from '../camera/camera
 import type { VoiceActions } from '../voice/useRoomVoice';
 import { MAX_SPEAKER_VOLUME, loadSpeakerVolume } from '../voice/voicePrefs';
 import type { FaceHome, FaceMenuParts, StagePerson } from './stagePeople';
+import { BLOCK_PERSON_LABEL, REPORT_PERSON_LABEL } from '../../report/reportCopy';
+
+// R100 (docs/103 §5.4, §5.6): Report (where the relay takes reports) and
+// Block, on someone else's face.
+export interface FaceSafety {
+  onReport: (() => void) | null;
+  onBlock: () => void;
+}
 
 // Distance kept from every viewport edge (ui/ContextMenu's).
 const PAD = 8;
@@ -29,9 +37,10 @@ interface Props {
   // CM10: a dragged face back to its default place.
   onBack: (home: FaceHome) => void;
   onClose: () => void;
+  safety?: FaceSafety | null;
 }
 
-export function FaceMenu({ person, parts, x, y, actions, onToggleHidden, onToggleDocked, onBack, onClose }: Props) {
+export function FaceMenu({ person, parts, x, y, actions, onToggleHidden, onToggleDocked, onBack, onClose, safety = null }: Props) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState({ x, y });
   const row = person.voice;
@@ -145,6 +154,16 @@ export function FaceMenu({ person, parts, x, y, actions, onToggleHidden, onToggl
       {parts.moved !== null && (
         <button type="button" role="menuitem" className={menuStyles.item} onClick={pick(() => onBack(parts.moved!))}>
           {backToLabel(parts.moved)}
+        </button>
+      )}
+      {safety?.onReport && (
+        <button type="button" role="menuitem" className={menuStyles.item} onClick={pick(safety.onReport)}>
+          {REPORT_PERSON_LABEL}
+        </button>
+      )}
+      {safety && (
+        <button type="button" role="menuitem" className={menuStyles.item} onClick={pick(safety.onBlock)}>
+          {BLOCK_PERSON_LABEL}
         </button>
       )}
     </div>

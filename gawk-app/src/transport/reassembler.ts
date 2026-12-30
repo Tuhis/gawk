@@ -478,10 +478,6 @@ export class Reassembler {
       return;
     }
     if (!assembly.parity) assembly.parity = new Array<Uint8Array | null>(MAX_PARITY_SYMBOLS).fill(null);
-    if (header.parityIndex >= assembly.parity.length) {
-      this.stats.badDatagrams++;
-      return;
-    }
     if (assembly.parity[header.parityIndex] !== null) {
       this.stats.duplicateChunks++;
       return;

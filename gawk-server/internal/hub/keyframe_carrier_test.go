@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/gawk/gawk-server/wire"
@@ -55,7 +56,7 @@ func TestKeyframeCarrierKeyframeLandsBeforeFIN(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -110,6 +111,10 @@ func TestKeyframeCarrierKeyframeLandsBeforeFIN(t *testing.T) {
 // subscribers, the same accounting and the same ring as the keyframe stream
 // and datagrams it replaces (docs/88 G7; RU1's property over random frames).
 func TestKeyframeCarrierIngestsExactlyAsKeyframeStreamAndDatagrams(t *testing.T) {
+	synctest.Test(t, testKeyframeCarrierIngestsExactlyAsKeyframeStreamAndDatagrams)
+}
+
+func testKeyframeCarrierIngestsExactlyAsKeyframeStreamAndDatagrams(t *testing.T) {
 	for seed := uint64(1); seed <= 40; seed++ {
 		rng := rand.New(rand.NewPCG(seed, 0x84))
 		gops := randomUplink(t, rng)
@@ -130,6 +135,7 @@ func TestKeyframeCarrierIngestsExactlyAsKeyframeStreamAndDatagrams(t *testing.T)
 					t.Fatalf("write head: %v", err)
 				}
 				keyframes++
+				synctest.Wait()
 				for _, side := range []*uplinkSide{viaDgram, viaCarrier} {
 					waitKeyframes(t, side.datagram, keyframes)
 					waitKeyframes(t, side.reliable, keyframes)
@@ -272,7 +278,7 @@ func TestKeyframeCarrierRejectsBadKeyframes(t *testing.T) {
 				t.Fatalf("StartPublish: %v", err)
 			}
 			f := &fakeSender{}
-			s, err := r.Subscribe(id, f)
+			s, err := r.Subscribe(id, f, SubscribeSpec{})
 			if err != nil {
 				t.Fatalf("Subscribe: %v", err)
 			}
@@ -309,7 +315,7 @@ func TestKeyframeCarrierMalformedRecordAfterKeyframe(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	s, err := r.Subscribe(id, f)
+	s, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}

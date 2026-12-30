@@ -8,7 +8,7 @@ struct BroadcastView: View {
     @Environment(Capture.self) private var capture
     @Environment(AppRouter.self) private var router
     @Environment(LocalRelaySwitcher.self) private var switcher
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(Safety.self) private var safety
     @State private var showRoomPicker = false
     @State private var showRoomManager = false
     @State private var roomKey = ""
@@ -139,8 +139,11 @@ struct BroadcastView: View {
         let again = session.summary != nil && session.lastCode != nil
         return VStack(spacing: 8) {
             Button {
-                settings.sawCaptureNote = true
-                capture.start(session: session, settings: settings, switcher: switcher)
+                // R100 (docs/103 D20): the community rules come first.
+                safety.gate {
+                    settings.sawCaptureNote = true
+                    capture.start(session: session, settings: settings, switcher: switcher)
+                }
             } label: {
                 HStack(spacing: 10) {
                     Circle().fill(Theme.live).frame(width: 10, height: 10)
@@ -362,6 +365,7 @@ struct RoomRow: View {
 /// and Leave.
 struct RoomCardRow: View {
     @Environment(BroadcastSession.self) private var session
+    @Environment(AppSettings.self) private var settings
     let room: RoomView
     var manage: () -> Void
     @State private var copier = Copier()
@@ -390,7 +394,7 @@ struct RoomCardRow: View {
         .gawkRow()
         HStack(spacing: 10) {
             Button {
-                copier.copy(roomLink(code: room.code, grant: nil), announcement: "Room link copied")
+                copier.copy(roomLink(code: room.code, grant: nil, relay: settings.relayURL), announcement: "Room link copied")
             } label: {
                 Label("Copy room link", systemImage: CopyFeedback.symbol(copied: copier.isCopied))
             }

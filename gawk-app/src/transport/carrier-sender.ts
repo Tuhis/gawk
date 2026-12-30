@@ -25,7 +25,7 @@ import { CAP_KEYFRAME_CARRIERS, CAP_UPLINK_CARRIERS } from './parity';
 import { CARRIER_RECORD_HEADER_SIZE, encodeCarrierRecord } from './wire';
 
 // The broadcaster's Delivery setting (docs/88 §7, D6), the native app's words
-// (gawk-broadcast-desktop/crates/engine/src/carrier.rs `Delivery`). Stored and
+// (gawk-rust-core/crates/engine/src/carrier.rs `Delivery`). Stored and
 // reported (`uplinkModeRequested`) as the native app's values.
 export type Delivery = 'reliable' | 'lowest-latency';
 export const DELIVERIES: readonly Delivery[] = ['reliable', 'lowest-latency'];

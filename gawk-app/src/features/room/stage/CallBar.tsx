@@ -20,7 +20,8 @@ import styles from './stage.module.css';
 import voiceStyles from '../voice/voice.module.css';
 import { ContextMenu, type MenuItem } from '../../../ui/ContextMenu';
 import { IconButton } from '../../../ui/IconButton';
-import { CameraIcon, CameraOffIcon, LeaveIcon, MicIcon, MicOffIcon, ScreenIcon, SwitchCameraIcon } from '../../../ui/Icons';
+import { CameraIcon, CameraOffIcon, LeaveIcon, MicIcon, MicOffIcon, PeopleIcon, ScreenIcon, SwitchCameraIcon } from '../../../ui/Icons';
+import askStyles from '../ask/ask.module.css';
 import {
   CAMERA_LABEL,
   CAMERA_NOTICE,
@@ -35,11 +36,17 @@ import { useRoomCamera, type RoomCamera } from '../camera/RoomCamera';
 import {
   LEAVE_LABEL,
   MORE_SHARE_LABEL,
+  OBS_CANCEL_LABEL,
+  OBS_PAGE_LABEL,
+  OBS_PROBLEM_LABEL,
+  OBS_WAITING_LABEL,
   SHARE_FROM_BROWSER_LABEL,
   SHARE_FROM_DESKTOP_LABEL,
+  SHARE_FROM_OBS_LABEL,
   SHARE_SCREEN_LABEL,
   SHARING_STARTING_LABEL,
   STOP_SHARING_LABEL,
+  peopleWaitingLabel,
 } from '../roomCopy';
 import type { VoiceActions } from '../voice/useRoomVoice';
 import { JOIN_VOICE_LABEL, UNMUTE_LABEL, failureText } from '../voice/voiceCopy';
@@ -53,7 +60,18 @@ import { BAR_GAP_PX, BAR_PADDING_PX, PHONE_BAR_MAX_CONTROLS, TOUCH_TARGET_PX, ph
 // What is open from the bar: the Microphone or the Camera popover, or the
 // Share arrow's menu. One at a time; the room view holds it, so its ⋮ can
 // open the microphone's on a phone, whose bar has no room for that caret.
-export type BarPopover = 'mic' | 'camera' | 'share';
+export type BarPopover = 'mic' | 'camera' | 'share' | 'obs';
+
+// R99 (docs/102 §5.1): armed for OBS and not live. The Share button reads
+// Waiting for OBS (or that OBS has a problem) and opens this.
+export interface BarObs {
+  problem: boolean;
+  title: string;
+  body: string;
+  // The OBS page, in a new tab.
+  pageHref: string;
+  onCancel: () => void;
+}
 
 // The Camera caret's popover: the camera to use and "Mirror my view". Voice
 // has no microphone picker; the camera needs one from day one, because a
@@ -113,6 +131,12 @@ interface Props {
   // desktop link and stays in the call. Null where the desktop handoff is
   // not offered; the arrow then has nothing more to offer and is not drawn.
   onShareDesktop: (() => void) | null;
+  // R99 (docs/102 D2): the Share arrow's "Share from OBS", with its line
+  // (the key's code, or that there is none). Null where OBS is not offered.
+  onShareObs?: (() => void) | null;
+  obsNote?: string;
+  // Armed for OBS and not live: the button is OBS's status.
+  obs?: BarObs | null;
   // Leave (docs/95 OD11): the room view's own leave, which takes a shared
   // screen out of the room first.
   onLeave: () => void;
@@ -135,6 +159,15 @@ interface Props {
   // sharing; null is not sharing.
   sharing?: 'busy' | 'on' | null;
   onStopSharing?: () => void;
+  // R97 (docs/100 D22): the screen is shared from elsewhere — the desktop
+  // app, as this person. The button still reads Stop sharing; this is its
+  // tooltip and accessible name. The Share arrow stays, so Share from this
+  // browser can take the screen over (D21).
+  sharingFrom?: string;
+  // R97 (docs/100 D16, canvas board 9): how many wait to be let in. On a
+  // phone the bar then holds People with the count, which opens the panel.
+  waiting?: number;
+  onOpenPeople?: () => void;
   // A side panel holds the right-hand column.
   panel: boolean;
   // CM6 (OD23, canvas P3): a phone. The bar sits on the band above the
@@ -160,6 +193,9 @@ export function CallBar({
   onUnmute,
   onShareScreen,
   onShareDesktop,
+  onShareObs = null,
+  obsNote,
+  obs = null,
   onLeave,
   hidden = false,
   popover,
@@ -169,6 +205,9 @@ export function CallBar({
   onAboveBox,
   sharing = null,
   onStopSharing,
+  sharingFrom,
+  waiting = 0,
+  onOpenPeople,
   panel,
   narrow = false,
   raised = false,
@@ -185,12 +224,19 @@ export function CallBar({
   const micCaretRef = useRef<HTMLButtonElement | null>(null);
   const cameraCaretRef = useRef<HTMLButtonElement | null>(null);
   const shareCaretRef = useRef<HTMLButtonElement | null>(null);
+  const obsButtonRef = useRef<HTMLButtonElement | null>(null);
   // Where the Share arrow's menu opens: the arrow's top right, measured in
   // its click.
   const [shareAt, setShareAt] = useState<{ x: number; y: number } | null>(null);
   // The Share arrow: only while not sharing, only where there is another
   // way to offer, and not on a phone's bar.
-  const shareSplit = sharing === null && onShareScreen !== null && onShareDesktop !== null && !narrow;
+  const shareItems: MenuItem[] = [];
+  if (onShareScreen) {
+    shareItems.push({ label: SHARE_FROM_BROWSER_LABEL, onSelect: onShareScreen });
+    if (onShareDesktop) shareItems.push({ label: SHARE_FROM_DESKTOP_LABEL, onSelect: onShareDesktop });
+    if (onShareObs) shareItems.push({ label: SHARE_FROM_OBS_LABEL, note: obsNote, onSelect: onShareObs });
+  }
+  const shareSplit = (sharing === null || sharingFrom !== undefined) && obs === null && shareItems.length >= 2 && !narrow;
   // A popover left open never outlives what it belongs to.
   const shown =
     popover === 'mic' && !canTalk
@@ -199,7 +245,9 @@ export function CallBar({
         ? null
         : popover === 'share' && (!shareSplit || shareAt === null)
           ? null
-          : popover;
+          : popover === 'obs' && (obs === null || sharing !== null)
+            ? null
+            : popover;
 
   // A press anywhere outside closes it; Escape closes back onto its caret.
   // The share menu is a ContextMenu, which does both itself.
@@ -211,7 +259,7 @@ export function CallBar({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault(); // handled: a panel under it stays (useEscape)
-      (shown === 'mic' ? micCaretRef : cameraCaretRef).current?.focus();
+      (shown === 'mic' ? micCaretRef : shown === 'obs' ? obsButtonRef : cameraCaretRef).current?.focus();
       setPopover(null);
     };
     document.addEventListener('pointerdown', onDown, true);
@@ -260,13 +308,6 @@ export function CallBar({
   }, [hasAbove, onAboveBox]);
   useEffect(() => () => onAboveBox?.(null), [onAboveBox]);
 
-  const shareItems: MenuItem[] =
-    onShareScreen && onShareDesktop
-      ? [
-          { label: SHARE_FROM_BROWSER_LABEL, onSelect: onShareScreen },
-          { label: SHARE_FROM_DESKTOP_LABEL, onSelect: onShareDesktop },
-        ]
-      : [];
   // A phone's bar: Switch camera is the one control past what every phone
   // holds, so it is drawn only where the window has the width.
   const switchFits = phoneBarFits(PHONE_BAR_MAX_CONTROLS + 1, windowWidthPx);
@@ -274,6 +315,42 @@ export function CallBar({
     <button type="button" className={[styles.cb, styles.share].join(' ')} data-testid="share-button" onClick={onShareScreen}>
       <ScreenIcon /> <span className={styles.cbLabel}>{SHARE_SCREEN_LABEL}</span>
     </button>
+  );
+
+  const stopButton = (
+    <button
+      type="button"
+      className={[styles.cb, styles.share].join(' ')}
+      data-on={sharing === 'on' ? 'true' : 'false'}
+      disabled={sharing === 'busy'}
+      data-testid="share-button"
+      title={sharingFrom}
+      aria-label={sharingFrom}
+      onClick={onStopSharing}
+    >
+      <ScreenIcon />{' '}
+      <span className={styles.cbLabel}>{sharing === 'on' ? STOP_SHARING_LABEL : SHARING_STARTING_LABEL}</span>
+    </button>
+  );
+
+  // R99: armed for OBS, not live. The button is the status; the popover
+  // says what to do and offers the OBS page and Cancel.
+  const obsButton = obs && (
+    <span className={styles.split} data-open={shown === 'obs' ? 'true' : 'false'}>
+      <button
+        ref={obsButtonRef}
+        type="button"
+        className={[styles.cb, styles.share].join(' ')}
+        data-testid="share-button"
+        data-obs={obs.problem ? 'problem' : 'waiting'}
+        aria-haspopup="dialog"
+        aria-expanded={shown === 'obs'}
+        onClick={() => setPopover(shown === 'obs' ? null : 'obs')}
+      >
+        <span className={obs.problem ? styles.obsDotProblem : styles.obsDot} aria-hidden="true" />{' '}
+        <span className={styles.cbLabel}>{obs.problem ? OBS_PROBLEM_LABEL : OBS_WAITING_LABEL}</span>
+      </button>
+    </span>
   );
 
   return (
@@ -377,6 +454,32 @@ export function CallBar({
           </span>
         )}
         {shown === 'camera' && <CameraPopover camera={camera} />}
+        {shown === 'obs' && obs && (
+          <div
+            className={[voiceStyles.popover, styles.cameraPopover].join(' ')}
+            role="dialog"
+            aria-label={obs.title}
+            data-testid="obs-popover"
+          >
+            <strong className={voiceStyles.popoverTitle}>{obs.title}</strong>
+            <p className={styles.obsBody}>{obs.body}</p>
+            <span className={styles.obsActions}>
+              <a href={obs.pageHref} target="_blank" rel="noopener" className={styles.obsPage}>
+                {OBS_PAGE_LABEL} ↗
+              </a>
+              <button
+                type="button"
+                className={voiceStyles.linkBtn}
+                onClick={() => {
+                  setPopover(null);
+                  obs.onCancel();
+                }}
+              >
+                {OBS_CANCEL_LABEL}
+              </button>
+            </span>
+          </div>
+        )}
         {/* Front ⇄ back. The controller swaps the track inside the one
             publisher session, so the broadcast and the roster entry stay. */}
         {narrow && switchFits && camera.canSend && on && camera.canSwitchFacing && (
@@ -384,21 +487,13 @@ export function CallBar({
             <SwitchCameraIcon />
           </IconButton>
         )}
-        {sharing !== null ? (
-          <button
-            type="button"
-            className={[styles.cb, styles.share].join(' ')}
-            data-on={sharing === 'on' ? 'true' : 'false'}
-            disabled={sharing === 'busy'}
-            data-testid="share-button"
-            onClick={onStopSharing}
-          >
-            <ScreenIcon />{' '}
-            <span className={styles.cbLabel}>{sharing === 'on' ? STOP_SHARING_LABEL : SHARING_STARTING_LABEL}</span>
-          </button>
+        {sharing === null && obsButton ? (
+          obsButton
+        ) : sharing !== null && !shareSplit ? (
+          stopButton
         ) : shareSplit ? (
           <span className={styles.split} data-open={shown === 'share' ? 'true' : 'false'}>
-            {shareButton}
+            {sharing !== null ? stopButton : shareButton}
             <IconButton
               ref={shareCaretRef}
               label={MORE_SHARE_LABEL}
@@ -420,6 +515,18 @@ export function CallBar({
           </span>
         ) : (
           shareButton
+        )}
+        {/* A phone's way to who waits: the header's People is up there,
+            the bar is where the thumb is. Only while someone waits. */}
+        {narrow && waiting > 0 && onOpenPeople && (
+          <span className={askStyles.badged}>
+            <IconButton label={peopleWaitingLabel('People', waiting)} className={cb} data-testid="bar-people" onClick={onOpenPeople}>
+              <PeopleIcon />
+            </IconButton>
+            <span className={askStyles.badge} aria-hidden="true">
+              {waiting}
+            </span>
+          </span>
         )}
         {live && <DeafenToggle actions={actions} s={s} className={cb} />}
         {/* The way out, last and apart (docs/95 OD11). A phone's bar has no

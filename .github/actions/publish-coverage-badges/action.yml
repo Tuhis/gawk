@@ -15,9 +15,10 @@
 # produce. Publishing the run's output wholesale would blank five badges on
 # nearly every push.
 #
-# Two workflows call it: ci.yml for the seven components it builds, and
-# broadcast-desktop.yml for the Rust one, which lives in its own workflow and
-# therefore cannot share ci.yml's artifacts. They can land at the same second
+# Three workflows call it: ci.yml for the components it builds, and
+# broadcast-desktop.yml and (since R95) rust-core.yml for the Rust ones, which
+# live in workflows of their own and therefore cannot share ci.yml's
+# artifacts. They can land at the same second
 # on a release commit, so pushes race — hence the fetch-rebuild-retry loop,
 # and hence the shared `concurrency` group on both calling jobs.
 name: Publish coverage badges
@@ -109,8 +110,8 @@ runs:
           exit 0
         fi
 
-        # The race is real on a release commit, where ci.yml and
-        # broadcast-desktop.yml both finish against the same SHA. Rebuild
+        # The race is real on a release commit, where ci.yml,
+        # broadcast-desktop.yml and rust-core.yml finish against the same SHA. Rebuild
         # rather than rebase: the merge lives in coverage.py, which folds this
         # run's records into whatever the branch now holds, so re-running it
         # after a fetch is the conflict resolution.

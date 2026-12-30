@@ -1,0 +1,20 @@
+[package]
+name = "gawk-voice"
+description = "Room voice for the iOS app: the bridge session, the talk gate, the Opus sender and the playout (R94, docs/98 D5)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# Builds and tests on any host (docs/98 D5): no libvpx, no Apple framework.
+# The core links it into the app; Swift only moves PCM in and out.
+[dependencies]
+gawk-engine.workspace = true
+gawk-wire.workspace = true
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+# The crate and version the viewer decodes stream audio with, so the app
+# keeps one vendored static libopus.
+opus = "0.4"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "test-util"] }

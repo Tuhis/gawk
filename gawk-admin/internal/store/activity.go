@@ -283,8 +283,9 @@ func SummarizeActivity(eventType, key string, data map[string]any) string {
 	case EventRoomParticipantJoined:
 		return nickOr("someone", str("nickname")) + " joined " + room
 	case EventRoomParticipantLeft:
-		// Three of the four reasons are not departures at all, and a feed that
-		// rendered them as one would read as an exodus every time a pod rolls.
+		// Every reason but the plain one is not a departure at all, and a feed
+		// that rendered them as one would read as an exodus every time a pod
+		// rolls.
 		who := nickOr("someone", str("nickname"))
 		switch str("reason") {
 		case events.ParticipantLeftHomeMoved:
@@ -293,6 +294,8 @@ func SummarizeActivity(eventType, key string, data map[string]any) string {
 			return who + " was disconnected when " + room + " ended"
 		case events.ParticipantLeftTimeout:
 			return who + " stopped responding and was dropped from " + room
+		case events.ParticipantLeftRemoved:
+			return who + " was removed from " + room
 		default:
 			return who + " left " + room
 		}

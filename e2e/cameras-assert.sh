@@ -14,10 +14,10 @@
 # What it proves, in order:
 #
 #   1. A browser (the production app on Chromium's fake camera, cameras.mjs
-#      --hold-camera) creates a room with cameras through the load balancer
-#      and turns its camera on. The room's CR carries spec.cameras, and one
-#      pod's /statusz lists a broadcast of kind "camera" with a live
-#      publisher: the camera's origin.
+#      --hold-camera) starts a call, a room with cameras (docs/95 D18),
+#      through the load balancer and turns its camera on. The room's CR
+#      carries spec.cameras, and one pod's /statusz lists a broadcast of
+#      kind "camera" with a live publisher: the camera's origin.
 #   2. gawk-camsim, a raw client that does not behave, joins the room and
 #      dials the camera with NO view ticket, on every pod its flows reach:
 #      every dial is refused with 403 before the upgrade.

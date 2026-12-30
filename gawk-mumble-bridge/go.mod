@@ -1,6 +1,6 @@
 module github.com/Tuhis/gawk/gawk-mumble-bridge
 
-go 1.26.0
+go 1.27.0
 
 // The voice wire (VoiceHello/Frame/State/Control, SessionClosing, the room
 // record framing) and the relay ↔ bridge contract (the ticket, the channel
@@ -26,8 +26,8 @@ require (
 	github.com/prometheus/common v0.72.0 // indirect
 	github.com/prometheus/procfs v0.22.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )

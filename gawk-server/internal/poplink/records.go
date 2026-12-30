@@ -15,12 +15,14 @@ const (
 	THello   = "hello"
 	TReserve = "reserve"
 	TRelease = "release"
-	TState   = "state"
-	TWall    = "wall"
-	TRefuse  = "refuse"
-	TCSR     = "csr"
-	TStats   = "stats"
-	THealth  = "health"
+	// THeld (2026-12): the PoP's whole reservation set, after every (re)link.
+	THeld   = "held"
+	TState  = "state"
+	TWall   = "wall"
+	TRefuse = "refuse"
+	TCSR    = "csr"
+	TStats  = "stats"
+	THealth = "health"
 	// R77 (docs/78 D2, D7): token requests and the PoP's relay-side view.
 	TTelemetryMint = "telemetryMint"
 	TTelemetryObs  = "telemetryObs"
@@ -45,9 +47,7 @@ const (
 	WallDetach = "detach"
 
 	RefuseBudget  = "budget"
-	RefuseNotLive = "not-live"
 	RefuseUnknown = "unknown"
-	RefuseBanned  = "banned"
 
 	ReservedOK       = "ok"
 	ReservedConflict = "conflict"
@@ -62,7 +62,6 @@ const (
 	// TelemetryRefused reasons (docs/78 D4).
 	TelemetryRefusedScope = "scope"
 	TelemetryRefusedRate  = "rate"
-	TelemetryRefusedOff   = "off"
 	// TelemetryRefusedError: home failed to mint; ask again later.
 	TelemetryRefusedError = "error"
 )
@@ -80,13 +79,12 @@ const DefaultRelayPort = 4433
 // can tell a fresh install from a restart. LanAddr is an IP literal, with
 // ":port" when the relay listens elsewhere than DefaultRelayPort.
 type Hello struct {
-	Version       string                `json:"version,omitempty"`
-	Proto         int                   `json:"proto,omitempty"`
-	LanAddr       string                `json:"lanAddr,omitempty"`
-	LanCandidates []string              `json:"lanCandidates,omitempty"`
-	PinnedHashes  []string              `json:"pinnedHashes,omitempty"`
-	NamedHost     string                `json:"namedHost,omitempty"`
-	Health        []adminapi.HealthLine `json:"health,omitempty"`
+	Version       string   `json:"version,omitempty"`
+	Proto         int      `json:"proto,omitempty"`
+	LanAddr       string   `json:"lanAddr,omitempty"`
+	LanCandidates []string `json:"lanCandidates,omitempty"`
+	PinnedHashes  []string `json:"pinnedHashes,omitempty"`
+	NamedHost     string   `json:"namedHost,omitempty"`
 }
 
 // Reserve asks home to reserve broadcast IDs minted at the PoP; home
@@ -97,6 +95,15 @@ type Reserve struct {
 
 // Release gives reserved IDs back.
 type Release struct {
+	IDs []string `json:"ids,omitempty"`
+}
+
+// Held is every broadcast the PoP holds a reservation for, or is waiting on
+// one for, sent once after each (re)link, after that link's Reserve. Home
+// releases the reservations it has for the PoP that are not listed: the
+// ones whose Release was lost while the link was down, and all of a relay
+// that restarted. A home that predates the record ignores it.
+type Held struct {
 	IDs []string `json:"ids,omitempty"`
 }
 
@@ -254,78 +261,64 @@ type RoomOpen struct {
 	RawQuery string `json:"rawQuery,omitempty"`
 }
 
+// Record is one of this package's record types, by value or by pointer. Read
+// returns pointers.
+type Record interface{ recordType() string }
+
+func (Hello) recordType() string            { return THello }
+func (Reserve) recordType() string          { return TReserve }
+func (Release) recordType() string          { return TRelease }
+func (Held) recordType() string             { return THeld }
+func (State) recordType() string            { return TState }
+func (Wall) recordType() string             { return TWall }
+func (Refuse) recordType() string           { return TRefuse }
+func (CSR) recordType() string              { return TCSR }
+func (Stats) recordType() string            { return TStats }
+func (Health) recordType() string           { return THealth }
+func (TelemetryMint) recordType() string    { return TTelemetryMint }
+func (TelemetryObs) recordType() string     { return TTelemetryObs }
+func (Credential) recordType() string       { return TCredential }
+func (Config) recordType() string           { return TConfig }
+func (Reserved) recordType() string         { return TReserved }
+func (Want) recordType() string             { return TWant }
+func (Ban) recordType() string              { return TBan }
+func (Certificate) recordType() string      { return TCertificate }
+func (Bye) recordType() string              { return TBye }
+func (TelemetryTokens) recordType() string  { return TTelemetryTokens }
+func (TelemetryRefused) recordType() string { return TTelemetryRefused }
+func (RoomOpen) recordType() string         { return TRoomOpen }
+
+// TypeOf returns a record's type name.
+func TypeOf(rec Record) string { return rec.recordType() }
+
 // factories maps a type name to a fresh record.
-var factories = map[string]func() any{
-	THello:       func() any { return new(Hello) },
-	TReserve:     func() any { return new(Reserve) },
-	TRelease:     func() any { return new(Release) },
-	TState:       func() any { return new(State) },
-	TWall:        func() any { return new(Wall) },
-	TRefuse:      func() any { return new(Refuse) },
-	TCSR:         func() any { return new(CSR) },
-	TStats:       func() any { return new(Stats) },
-	THealth:      func() any { return new(Health) },
-	TCredential:  func() any { return new(Credential) },
-	TConfig:      func() any { return new(Config) },
-	TReserved:    func() any { return new(Reserved) },
-	TWant:        func() any { return new(Want) },
-	TBan:         func() any { return new(Ban) },
-	TCertificate: func() any { return new(Certificate) },
-	TBye:         func() any { return new(Bye) },
-	TRoomOpen:    func() any { return new(RoomOpen) },
-
-	TTelemetryMint:    func() any { return new(TelemetryMint) },
-	TTelemetryObs:     func() any { return new(TelemetryObs) },
-	TTelemetryTokens:  func() any { return new(TelemetryTokens) },
-	TTelemetryRefused: func() any { return new(TelemetryRefused) },
-}
-
-// TypeOf returns a record's type name, value or pointer, or "" for
-// anything that is not a record.
-func TypeOf(rec any) string {
-	switch rec.(type) {
-	case Hello, *Hello:
-		return THello
-	case Reserve, *Reserve:
-		return TReserve
-	case Release, *Release:
-		return TRelease
-	case State, *State:
-		return TState
-	case Wall, *Wall:
-		return TWall
-	case Refuse, *Refuse:
-		return TRefuse
-	case CSR, *CSR:
-		return TCSR
-	case Stats, *Stats:
-		return TStats
-	case Health, *Health:
-		return THealth
-	case Credential, *Credential:
-		return TCredential
-	case Config, *Config:
-		return TConfig
-	case Reserved, *Reserved:
-		return TReserved
-	case Want, *Want:
-		return TWant
-	case Ban, *Ban:
-		return TBan
-	case Certificate, *Certificate:
-		return TCertificate
-	case Bye, *Bye:
-		return TBye
-	case RoomOpen, *RoomOpen:
-		return TRoomOpen
-	case TelemetryMint, *TelemetryMint:
-		return TTelemetryMint
-	case TelemetryObs, *TelemetryObs:
-		return TTelemetryObs
-	case TelemetryTokens, *TelemetryTokens:
-		return TTelemetryTokens
-	case TelemetryRefused, *TelemetryRefused:
-		return TTelemetryRefused
+var factories = func() map[string]func() Record {
+	m := map[string]func() Record{}
+	for _, mk := range []func() Record{
+		func() Record { return new(Hello) },
+		func() Record { return new(Reserve) },
+		func() Record { return new(Release) },
+		func() Record { return new(Held) },
+		func() Record { return new(State) },
+		func() Record { return new(Wall) },
+		func() Record { return new(Refuse) },
+		func() Record { return new(CSR) },
+		func() Record { return new(Stats) },
+		func() Record { return new(Health) },
+		func() Record { return new(TelemetryMint) },
+		func() Record { return new(TelemetryObs) },
+		func() Record { return new(Credential) },
+		func() Record { return new(Config) },
+		func() Record { return new(Reserved) },
+		func() Record { return new(Want) },
+		func() Record { return new(Ban) },
+		func() Record { return new(Certificate) },
+		func() Record { return new(Bye) },
+		func() Record { return new(TelemetryTokens) },
+		func() Record { return new(TelemetryRefused) },
+		func() Record { return new(RoomOpen) },
+	} {
+		m[TypeOf(mk())] = mk
 	}
-	return ""
-}
+	return m
+}()

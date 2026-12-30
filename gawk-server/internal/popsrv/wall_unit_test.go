@@ -34,6 +34,7 @@ func (h *fakeWallHost) got() []string {
 }
 
 type mapOwner struct {
+	Reservations
 	mu sync.Mutex
 	m  map[string]string
 }
@@ -51,18 +52,16 @@ func (o *mapOwner) set(id, pop string) {
 	o.m[id] = pop
 }
 
-func newUnitWall(t *testing.T, wait time.Duration) (*Wall, *fakeWallHost, *mapOwner) {
+func newUnitWall(t *testing.T, wait time.Duration) (*wall, *fakeWallHost, *mapOwner) {
 	t.Helper()
 	src := &fakeSource{pops: map[string]*pops.Pop{popName: {
 		ObjectMeta: metav1.ObjectMeta{Name: popName, UID: "u"},
 		Spec:       pops.PopSpec{Wall: &pops.Wall{RoomCode: "assembly-2026"}},
 	}}}
-	m := New(Options{Source: src, Log: harnessLog(t)})
 	host := &fakeWallHost{}
 	owner := &mapOwner{m: map[string]string{}}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	w := StartWall(ctx, m, WallOptions{Host: host, Owner: owner, OwnerWait: wait, OwnerPoll: 10 * time.Millisecond})
+	w := New(t.Context(), Options{Source: src, Reservations: owner, Wall: host, Log: harnessLog(t)}).wall
+	w.ownerWait, w.ownerPoll = wait, 10*time.Millisecond
 	return w, host, owner
 }
 

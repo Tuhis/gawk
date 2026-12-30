@@ -1076,7 +1076,7 @@ Raising the two subscriber caps ~5× is the intended follow-up, and it is a
 values change rather than code. Exempting legs from the cap was considered and
 **rejected**: nothing ties a leg dial to a primary session, so an exemption
 would remove the bound on how many connections one client can open —
-the cap is a DoS guard, and `SubscribeInternal`'s exemption is safe only
+the cap is a DoS guard, and `SubscribeSpec.Internal`'s exemption is safe only
 because an edge dial must present the internal PSK.
 
 ---
@@ -1265,7 +1265,7 @@ the session.
    fallback). gawk's small live audience made a one-time compatibility
    break acceptable, and it deletes a whole heuristic:
    - a **leg dial without a valid token is rejected 400 pre-upgrade**
-     (`NegotiateStripe`, plus a hub-level guard in `SubscribeStripeLeg`
+     (`NegotiateStripe`, plus a hub-level guard in `Subscribe`
      against future transport refactors) — the strict-leg-validation rule
      §5.3 already established, extended by one parameter;
    - an **unowned primary cannot engage striping**: `ApplyStripeState` is

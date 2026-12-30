@@ -68,6 +68,7 @@ import {
 } from '../../../transport/wire';
 import type { RoomCameraEvents, RoomCommands } from '../useRoomSession';
 import { acceptCurrentTerms } from '../../terms/acceptance';
+import { clearLobbyIntent, setLobbyIntent, takeLobbyCamera } from '../lobby/lobbyIntent';
 import { cameraFailureText } from './cameraCopy';
 import { loadCameraDeviceId, loadCameraOn, loadMirror } from './cameraPrefs';
 import {
@@ -147,6 +148,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearLobbyIntent();
 });
 
 describe('useRoomCamera', () => {
@@ -240,6 +242,72 @@ describe('useRoomCameraHost', () => {
     expect(terms.open).toBe(false);
     expect(cams).toHaveLength(1);
     expect(sent).toEqual([['start']]);
+  });
+
+  // R98 (docs/101 D3): the lobby's camera.
+  it("starts the lobby's camera once the room is joined, and only once", async () => {
+    setLobbyIntent({ mic: false, camera: true });
+    render(<View />);
+    await settle();
+    expect(cams).toHaveLength(0);
+    act(() => {
+      useRoomStore.getState().noteConnected();
+      useRoomStore.getState().replaceState(roomState());
+    });
+    await settle();
+    expect(cams).toHaveLength(1);
+    expect(sent).toEqual([['start']]);
+    act(() => useRoomStore.getState().replaceState(roomState({ seq: 4 })));
+    await settle();
+    expect(cams).toHaveLength(1);
+    expect(takeLobbyCamera('AB2CD3')).toBeNull();
+  });
+
+  // Review of #990: the word is the room's whose lobby said it. Another room
+  // (a grant's rejoin, a peek that failed) leaves it alone.
+  it("another room's lobby camera is not this room's", async () => {
+    setLobbyIntent({ mic: false, camera: true }, 'ZZ9ZZ9');
+    render(<View />);
+    act(() => {
+      useRoomStore.getState().noteConnected();
+      useRoomStore.getState().replaceState(roomState());
+    });
+    await settle();
+    expect(cams).toHaveLength(0);
+    expect(sent).toEqual([]);
+  });
+
+  it("the lobby's camera waits for the terms, as a click does", async () => {
+    localStorage.clear();
+    setLobbyIntent({ mic: false, camera: true });
+    render(<View />);
+    act(() => useRoomStore.getState().replaceState(roomState()));
+    await settle();
+    expect(terms.open).toBe(true);
+    expect(cams).toHaveLength(0);
+    act(() => terms.accept());
+    await settle();
+    expect(cams).toHaveLength(1);
+  });
+
+  it("the lobby's camera is dropped where this participant may not send one", async () => {
+    setLobbyIntent({ mic: false, camera: true });
+    render(<View />);
+    act(() => useRoomStore.getState().replaceState(roomState({ flags: 0 })));
+    await settle();
+    expect(cams).toHaveLength(0);
+    expect(sent).toEqual([]);
+    expect(takeLobbyCamera('AB2CD3')).toBeNull();
+  });
+
+  it("the lobby's camera off, or no lobby, starts nothing", async () => {
+    setLobbyIntent({ mic: true, camera: false });
+    localStorage.setItem('gawk:camera-on', '1');
+    render(<View />);
+    act(() => useRoomStore.getState().replaceState(roomState()));
+    await settle();
+    expect(cams).toHaveLength(0);
+    expect(sent).toEqual([]);
   });
 
   it('a rejected CameraStart renders its line', async () => {

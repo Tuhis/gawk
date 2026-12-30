@@ -20,7 +20,7 @@ script for what counts as a dependency here and why.
 
 | Package | Version | License | Copyright |
 |---|---|---|---|
-| `golang.org/x/sys` | v0.50.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
+| `golang.org/x/sys` | v0.51.0 | `BSD-3-Clause` | Copyright 2009 The Go Authors |
 
 ## License texts
 

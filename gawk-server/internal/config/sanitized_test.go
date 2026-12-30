@@ -54,7 +54,7 @@ var (
 		"Rooms", "RoomEmptyGrace", "MaxRooms", "MaxRoomBroadcasts",
 		"MaxRoomParticipants", "RoomsFile",
 		"RoomCameras", "MaxRoomCameras", "CameraMaxBandwidthBytes",
-		"RoomCalls", "MaxCallsPerIP", "RoomMaxPeeks", "RoomMaxPeeksPerIP",
+		"RoomCalls", "MaxCallsPerIP", "RoomMaxPeeks", "RoomMaxPeeksPerIP", "RoomMaxKnocks", "RoomMaxKnocksPerIP", "RoomKnockTimeout",
 		// R50: the bus URL, prefix, interval and the insecure switch are
 		// operational facts an operator debugging a silent bus needs to see.
 		// The creds FILE PATH is classified secret-bearing below — not because
@@ -67,6 +67,7 @@ var (
 		"EventBusTLSCert", "EventBusTLSKey", "EventBusCAFile",
 		// R40: whether broadcasters are told they are screened.
 		"ScreeningNotice",
+		"Reports", "TermsURL", "ReportRateSession", "ReportRateIP",
 		// R74: whether this home accepts PoPs, the file it reads them from
 		// and its timings; none of them is a credential.
 		"Pops", "PopsFile", "PopUplinkLinger", "PopOfferDefer", "PopDemandTimeout",

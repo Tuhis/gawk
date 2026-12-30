@@ -43,15 +43,15 @@ func newLiveBroadcast(t *testing.T, opts Options) *liveBroadcast {
 		r: r, id: id, pub: pub, pubConn: conn,
 		viewer: &fakeSender{}, internal: &fakeSender{}, leg: &fakeSender{},
 	}
-	if _, err := r.Subscribe(id, lb.viewer); err != nil {
+	if _, err := r.Subscribe(id, lb.viewer, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe(viewer): %v", err)
 	}
-	if _, err := r.SubscribeInternal(id, lb.internal); err != nil {
-		t.Fatalf("SubscribeInternal: %v", err)
+	if _, err := r.subscribeInternal(id, lb.internal); err != nil {
+		t.Fatalf("subscribeInternal: %v", err)
 	}
-	if _, err := r.SubscribeStripeLeg(id, lb.leg,
+	if _, err := r.subscribeStripeLeg(id, lb.leg,
 		StripeLeg{N: 2, Member: 0, Owner: testOwner}, 0); err != nil {
-		t.Fatalf("SubscribeStripeLeg: %v", err)
+		t.Fatalf("subscribeStripeLeg: %v", err)
 	}
 	return lb
 }
@@ -107,7 +107,7 @@ func TestExpiryStillSends4000AfterParameterization(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	f := &fakeSender{}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	pub.Close()
@@ -128,8 +128,8 @@ func TestTerminateBroadcastPurgesPrimesRingsAndGraceTimer(t *testing.T) {
 	// Fill every cache the kill has to clear: a keyframe prime (+ embedded
 	// config), a clock mapping, an audio config, and a DVR ring with content.
 	dvr := &fakeSender{}
-	if _, err := lb.r.SubscribeDVR(lb.id, dvr, 1000, 0, ""); err != nil {
-		t.Fatalf("SubscribeDVR: %v", err)
+	if _, err := lb.r.subscribeDVR(lb.id, dvr, 1000, 0, ""); err != nil {
+		t.Fatalf("subscribeDVR: %v", err)
 	}
 	ingestKeyframe(t, lb.pub, keyframeMsg(t, 1, "avc1.42E01F", "keyframe-payload"))
 	lb.pub.HandleDatagram(wire.AppendClockMapping(nil, 1234))
@@ -223,6 +223,9 @@ func TestTerminateBroadcastFoldsEveryCounter(t *testing.T) {
 			nonZero++
 		}
 	}
+	if n := reflect.TypeFor[Counters]().NumField(); len(counterFields(before)) < n {
+		t.Fatalf("the walk found %d counters; Counters alone has %d", len(counterFields(before)), n)
+	}
 	if nonZero == 0 {
 		t.Fatal("test setup produced no non-zero counters; the fold assertion would be vacuous")
 	}
@@ -258,10 +261,9 @@ func counterFields(t TotalStats) []string {
 		"StripeLegs": true, "StripedPrimaries": true,
 	}
 	var out []string
-	rt := reflect.TypeOf(t)
-	for i := range rt.NumField() {
-		f := rt.Field(i)
-		if gauges[f.Name] {
+	// VisibleFields: most of them are promoted from the embedded Counters.
+	for _, f := range reflect.VisibleFields(reflect.TypeOf(t)) {
+		if gauges[f.Name] || f.Anonymous {
 			continue
 		}
 		switch f.Type.Kind() {
@@ -337,7 +339,9 @@ func TestTerminateBroadcastFiresExpiredHookForOriginOnly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var expired []string
 			r := NewRegistry(discardLog, Options{
-				OnBroadcastExpired: func(id string) { expired = append(expired, id) },
+				Hooks: Hooks{
+					OnBroadcastExpired: func(id string) { expired = append(expired, id) },
+				},
 			})
 			var id string
 			var pub *Publisher
@@ -373,7 +377,7 @@ func TestGCGuardStillHoldsForEndBroadcast(t *testing.T) {
 	}
 	defer pub.Close()
 	f := &fakeSender{}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -406,8 +410,10 @@ func TestGCGuardStillHoldsForEndBroadcast(t *testing.T) {
 func TestTerminatedPublisherCloseArmsNoGraceTimer(t *testing.T) {
 	var graced []string
 	r := NewRegistry(discardLog, Options{
-		BroadcastGrace:    time.Hour,
-		OnPublisherClosed: func(id string) { graced = append(graced, id) },
+		BroadcastGrace: time.Hour,
+		Hooks: Hooks{
+			OnPublisherClosed: func(id string) { graced = append(graced, id) },
+		},
 	})
 	id, pub, err := r.StartPublish("")
 	if err != nil {

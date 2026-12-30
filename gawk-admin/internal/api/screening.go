@@ -754,10 +754,6 @@ func (a *API) handlePatchRoom(w http.ResponseWriter, r *http.Request) {
 		"exempt", after.Room.Spec.Screening == rooms.ScreeningExempt)
 	live := a.liveRooms(r.Context()).only(name)
 	rows := a.mergeRooms([]kube.RoomObject{after}, live, false)
-	if len(rows) == 0 {
-		writeError(w, http.StatusNotFound, CodeNotFound, "no such room")
-		return
-	}
 	writeJSON(w, http.StatusOK, rows[0])
 }
 

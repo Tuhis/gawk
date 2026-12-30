@@ -11,7 +11,7 @@ import (
 // collision rules: never a reserved code.
 func TestMintUnusedIDCreatesNothing(t *testing.T) {
 	rec := &busRecorder{}
-	r := NewRegistry(discardLog, Options{MaxBroadcasts: 1, OnEvent: rec.hook})
+	r := NewRegistry(discardLog, Options{MaxBroadcasts: 1, Hooks: Hooks{OnEvent: rec.hook}})
 	id, err := r.MintUnusedID()
 	if err != nil {
 		t.Fatalf("MintUnusedID: %v", err)
@@ -38,7 +38,7 @@ func TestMintUnusedIDCreatesNothing(t *testing.T) {
 }
 
 func TestMintUnusedIDSkipsReservedIDs(t *testing.T) {
-	r := NewRegistry(discardLog, Options{IDReserved: func(string) bool { return true }})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{IDReserved: func(string) bool { return true }}})
 	if id, err := r.MintUnusedID(); err == nil {
 		t.Fatalf("minted %s with every ID reserved", id)
 	}
@@ -48,7 +48,7 @@ func TestMintUnusedIDSkipsReservedIDs(t *testing.T) {
 // one live, the draw gives up rather than hand out the live broadcast's ID.
 func TestMintUnusedIDSkipsLiveIDs(t *testing.T) {
 	var live string
-	r := NewRegistry(discardLog, Options{IDReserved: func(id string) bool { return live != "" && id != live }})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{IDReserved: func(id string) bool { return live != "" && id != live }}})
 	id, pub, err := r.StartPublish("")
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)

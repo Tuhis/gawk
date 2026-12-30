@@ -7,7 +7,7 @@
 //! The encoder is fed *session-clock* timestamps (the host PTS mapped once,
 //! D5), so what VideoToolbox returns needs no second mapping.
 
-use gawk_audio::lane::{Block, Lane};
+use gawk_audio::lane::{Block, Lane, Output};
 use gawk_capture::host;
 use gawk_capture::sck::{AudioBlock, Capture, Frame, OnAudio, StreamSettings};
 use gawk_capture::sck_picker::Picked;
@@ -39,6 +39,9 @@ pub struct Params {
     /// The config's audio switch (D6); off means byte-identical to a
     /// video-only broadcaster.
     pub audio: bool,
+    /// R97 (docs/100 D25): a call share's "No audio": the stream's audio
+    /// runs but nothing is sent until the sheet turns it on.
+    pub muted: bool,
 }
 
 /// GUI-readable audio state (the shell's audio line and silence hint).
@@ -47,6 +50,9 @@ struct AudioShared {
     state: Mutex<String>,
     /// The lane, fed on the audio queue; the GUI reads its level meter.
     lane: Mutex<Option<Lane>>,
+    /// R97 (docs/100 D25): a call share's "No audio" — buffers are dropped
+    /// before the lane, so the wire carries no audio.
+    muted: AtomicBool,
 }
 
 // The GUI reads below run on the UI thread every tick. The audio queue
@@ -55,6 +61,19 @@ struct AudioShared {
 // lane is dead (D6: audio stops, video runs on), so a poisoned lock reads
 // as silence instead of unwrapping into a UI-thread panic.
 impl AudioShared {
+    /// One block from the audio queue into the lane, or dropped while muted.
+    /// What waited in the lane goes with it: sound from before a mute must
+    /// not lead what follows it.
+    fn feed(&self, block: Result<Block<'_>, String>) -> Option<Output> {
+        let mut slot = self.lane.lock().unwrap();
+        let lane = slot.as_mut()?;
+        if self.muted.load(Ordering::Acquire) {
+            lane.reset();
+            return None;
+        }
+        Some(lane.feed(block))
+    }
+
     fn level(&self) -> f32 {
         match self.lane.lock() {
             Ok(lane) => lane.as_ref().map_or(0.0, |l| l.level().level()),
@@ -242,6 +261,7 @@ impl Pipeline {
         let audio = Arc::new(AudioShared {
             state: Mutex::new("off".into()),
             lane: Mutex::new(None),
+            muted: AtomicBool::new(params.muted),
         });
         let on_audio = if params.audio {
             audio_lane(
@@ -343,6 +363,9 @@ impl Media for Pipeline {
         if self.capture.as_ref().is_some_and(|c| c.audio_failed()) {
             return "error".into();
         }
+        if self.audio.muted.load(Ordering::Acquire) {
+            return "off".into();
+        }
         self.audio.state.lock().unwrap().clone()
     }
 
@@ -360,6 +383,16 @@ impl Media for Pipeline {
     /// same seq space, viewers notice nothing.
     fn switch_audio_to_system(&self) {
         self.wants_system_audio.store(true, Ordering::Release);
+    }
+
+    /// R97 (docs/100 D25): the sheet while live. The filter decides whose
+    /// sound the stream carries (D6) and the sheet offers no row that
+    /// would change it, so this only mutes and unmutes; video never
+    /// notices.
+    fn switch_sound(&self, choice: &gawk_ui::sound::Choice) {
+        let mute = *choice == gawk_ui::sound::Choice::NoAudio;
+        log::info!("call share sound {}", if mute { "muted" } else { "on" });
+        self.audio.muted.store(mute, Ordering::Release);
     }
 
     fn capture_mode(&self) -> Option<&'static str> {
@@ -457,9 +490,8 @@ fn audio_lane(
                 timestamp_us,
             }
         });
-        let out = match shared.lane.lock().unwrap().as_mut() {
-            Some(lane) => lane.feed(block),
-            None => return,
+        let Some(out) = shared.feed(block) else {
+            return;
         };
         if let Some(format) = out.advertise {
             sender.set_audio_format(format);
@@ -479,6 +511,28 @@ fn audio_lane(
 mod tests {
     use super::*;
 
+    /// R97 (docs/100 D25): muting a call share cuts the sound there, and
+    /// what follows the mute carries its own time.
+    #[test]
+    fn sound_from_before_a_mute_never_leads_what_follows_it() {
+        let shared = AudioShared {
+            state: Mutex::new("active".into()),
+            lane: Mutex::new(Some(Lane::new("sck-app").unwrap())),
+            muted: AtomicBool::new(false),
+        };
+        let feed = |frames: usize, ts: u64| {
+            let pcm = vec![0u8; frames * 8];
+            shared.feed(Ok(Block::f32_stereo(&[&pcm], frames, ts)))
+        };
+        // One packet, and 64 frames left waiting.
+        assert_eq!(feed(1024, 0).unwrap().packets.len(), 1);
+        shared.muted.store(true, Ordering::Release);
+        assert!(feed(1024, 21_333).is_none(), "nothing leaves while muted");
+        shared.muted.store(false, Ordering::Release);
+        let out = feed(960, 10_000_000).unwrap();
+        assert_eq!(out.packets[0].timestamp_us, 10_000_000);
+    }
+
     /// D6: an audio panic stops audio, never the broadcast. The audio queue
     /// holds the lane's lock while it feeds it, so a panic there poisons
     /// the mutex — and the GUI reads the level every 250 ms on the UI
@@ -488,6 +542,7 @@ mod tests {
         let shared = AudioShared {
             state: Mutex::new("active".into()),
             lane: Mutex::new(Some(Lane::new("sck-app").unwrap())),
+            muted: AtomicBool::new(false),
         };
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(|_| {})); // keep the output clean

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pion/rtp"
+	"github.com/pion/webrtc/v4"
 	"github.com/quic-go/webtransport-go"
 
 	"github.com/Tuhis/gawk/gawk-server/publisher"
@@ -23,12 +24,18 @@ import (
 // and end the broadcast with 4014, recording ended without lastError.
 func TestWG5D8OBSStopClosesPeerConnectionThenDeletes(t *testing.T) {
 	relay := newFakeRelay()
-	g := startGW(t, relay, nil)
+	remoteClosed := make(chan struct{}, 1)
+	g := startGW(t, relay, func(o *Options) {
+		o.Hooks.remoteCloseTimer = func(d time.Duration, f func()) {
+			time.AfterFunc(d, f) // the real grace: the DELETE must beat it
+			signal(remoteClosed, struct{}{})
+		}
+	})
 	key := newKey(t)
 	c := connect(t, g.public.URL, key)
 	waitLive(t, g, c, func() status.Status { return g.status(key) })
 	_ = c.pc.Close()
-	time.Sleep(150 * time.Millisecond) // the close_notify lands first
+	await(t, "the gateway handling the close_notify", 5*time.Second, remoteClosed) // it lands first
 	if r := c.delete(); r.code != http.StatusOK {
 		t.Fatalf("DELETE after the close: %d, want 200", r.code)
 	}
@@ -43,15 +50,34 @@ func TestWG5D8OBSStopClosesPeerConnectionThenDeletes(t *testing.T) {
 // Review finding 1: a remote close with no DELETE is lost, after the grace.
 func TestWG5D8RemoteCloseWithoutDeleteIsLostAfterTheGrace(t *testing.T) {
 	relay := newFakeRelay()
-	g := startGW(t, relay, nil)
+	// The test is the grace's clock: it runs out when the test says so.
+	grace := make(chan func(), 1)
+	var graceLen atomic.Int64
+	g := startGW(t, relay, func(o *Options) {
+		o.Hooks.remoteCloseTimer = func(d time.Duration, f func()) {
+			graceLen.Store(int64(d))
+			signal(grace, f)
+		}
+	})
 	key := newKey(t)
 	c := connect(t, g.public.URL, key)
 	waitLive(t, g, c, func() status.Status { return g.status(key) })
 	_ = c.pc.Close()
-	time.Sleep(300 * time.Millisecond)
+	expire := await(t, "the remote close starting the grace", 5*time.Second, grace)
+	if d := time.Duration(graceLen.Load()); d != remoteCloseGrace {
+		t.Fatalf("grace %v, want %v", d, remoteCloseGrace)
+	}
+	// Inside the grace the session and the relay publish stay findable.
 	if sessions(g) != 1 {
 		t.Fatal("the session ended before the DELETE grace ran out")
 	}
+	if got := relay.closeCodes(key.ID); len(got) != 0 {
+		t.Fatalf("relay closed %v inside the grace", got)
+	}
+	if st := g.status(key); st.LastError != nil {
+		t.Fatalf("status %+v inside the grace, want no lastError yet", st)
+	}
+	expire()
 	eventually(t, "lost", 5*time.Second, func() bool {
 		st := g.status(key)
 		return st.LastError != nil && st.LastError.Reason == status.ReasonLost
@@ -138,8 +164,22 @@ func TestWG5CapCheckAndReservationAreAtomic(t *testing.T) {
 // Review finding 6: a POST that fails after the relay dial must not record
 // an end for a session that never existed (wiping an earlier lastError).
 func TestWG7FailedPostAfterDialRecordsNothing(t *testing.T) {
-	g := startGW(t, newFakeRelay(), nil)
 	key := newKey(t)
+	// What runs after the failed POST has answered: the engine's OnEnded
+	// (an end() of its own) and pion's Closed callback, both async.
+	ended, closed := make(chan struct{}, 1), make(chan struct{}, 1)
+	g := startGW(t, newFakeRelay(), func(o *Options) {
+		o.Hooks.ended = func(ss *session) {
+			if ss.key.Hash == key.Hash {
+				signal(ended, struct{}{})
+			}
+		}
+		o.Hooks.connState = func(ss *session, st webrtc.PeerConnectionState) {
+			if ss.key.Hash == key.Hash && st == webrtc.PeerConnectionStateClosed {
+				signal(closed, struct{}{})
+			}
+		}
+	})
 	_, hevc := newClientPC(t, clientOpts{videoMime: "video/H265", fmtp: "level-id=93;profile-id=1;tier-flag=0;tx-mode=SRST"})
 	if r := do(t, http.MethodPost, g.public.URL+"/whip", key.String(), "application/sdp", hevc, nil); r.code != 406 {
 		t.Fatalf("406 expected, got %d", r.code)
@@ -151,7 +191,8 @@ func TestWG7FailedPostAfterDialRecordsNothing(t *testing.T) {
 	if r := do(t, http.MethodPost, g.public.URL+"/whip", key.String(), "application/sdp", offer, nil); r.code != http.StatusInternalServerError {
 		t.Fatalf("POST: %d, want 500", r.code)
 	}
-	time.Sleep(500 * time.Millisecond)
+	await(t, "the engine's end() for the failed POST", 5*time.Second, ended)
+	await(t, "the Closed callback for the failed POST", 5*time.Second, closed)
 	if st := g.status(key); st.State != status.StateIdle || st.LastError == nil || st.LastError.Reason != status.ReasonCodec {
 		t.Fatalf("status %+v, want the earlier codec refusal untouched", st)
 	}
@@ -159,7 +200,9 @@ func TestWG7FailedPostAfterDialRecordsNothing(t *testing.T) {
 
 // Review finding 7: an end racing goLive must not leave the record live.
 func TestWG7EndRacingGoLiveNeverLeavesALiveRecord(t *testing.T) {
+	liveRecorded := make(chan struct{}, 1)
 	g := startGW(t, newFakeRelay(), func(o *Options) {
+		o.Hooks.afterLiveRecord = func(*session) { signal(liveRecorded, struct{}{}) }
 		o.Hooks.beforeLiveRecord = func(ss *session) {
 			done := make(chan struct{})
 			go func() { ss.end(endCause{kind: endLost, reason: status.ReasonLost}); close(done) }()
@@ -175,7 +218,9 @@ func TestWG7EndRacingGoLiveNeverLeavesALiveRecord(t *testing.T) {
 		t.Fatalf("POST %d", r.code)
 	}
 	eventually(t, "session gone", 10*time.Second, func() bool { return sessions(g) == 0 })
-	time.Sleep(500 * time.Millisecond)
+	// Both writers are done: end's (it removes the session after its write)
+	// and goLive's.
+	await(t, "goLive's record write", 5*time.Second, liveRecorded)
 	rec, ok := g.srv.table.Get(key.Hash, g.clock.now())
 	if !ok || rec.State != status.StateEnded || rec.LastError == nil || rec.LastError.Reason != status.ReasonLost {
 		t.Fatalf("record %+v, want ended+lost", rec)

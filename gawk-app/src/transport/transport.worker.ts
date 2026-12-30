@@ -32,6 +32,9 @@ ctx.onmessage = (e: MessageEvent) => {
     case 'stripe':
       core.setStripe(cmd.n, cmd.layout);
       break;
+    case 'report':
+      core.report(cmd.id, cmd.report);
+      break;
     case 'close':
       core.close();
       // Give the graceful wt.close() a beat to flush its close frame, then

@@ -8,23 +8,35 @@ import type { RoomPeek } from '../../../transport/wire';
 
 export const LOBBY_TITLE = 'Ready to join?';
 export const LOBBY_JOIN_LABEL = 'Join call';
+// R98 (docs/101 §5.3): the lobby says as little as it can. The preview, its
+// toggles and the button say the rest; no hint under the name or the
+// preview, and no line about what joining does to the microphone.
 export const LOBBY_NAME_LABEL = 'What should we call you?';
-// The nickname prompt's own sentence (NicknamePrompt.tsx), and its second
-// half for a field left empty: the lobby has one button, so a guest is
-// whoever joins without a name.
-export const LOBBY_NAME_HINT =
-  'Shown to the others in the room. Remembered in this browser; no account needed. Leave it empty to join as a guest.';
-// Under the preview. The canvas says "Both are off until you turn them on"
-// beside two toggles; the lobby has none, so it says where they are.
-export const LOBBY_DEVICES_HINT =
-  'Your microphone and camera are off until you turn them on in the call. Your browser asks the first time you do.';
-// In a call with voice: what joining does (docs/95 OD4, OD15).
-export const LOBBY_LISTENING_NOTICE =
-  'You hear the call straight away. The others see you as listening until you unmute.';
-// The same, for someone whose microphone was on in the last call and whose
-// browser already allows it: they start unmuted (docs/95 D7).
-export const LOBBY_MIC_ON_NOTICE = 'You hear the call straight away, and your microphone is on, as you left it.';
+export const LOBBY_NAME_PLACEHOLDER = 'Guest';
 export const LOBBY_LOOKING = 'Opening the room…';
+
+// ---- The preview's toggles (R98, docs/101 §5.1) ----------------------------
+
+export const MIC_LABEL = 'Microphone';
+export const MIC_SETTINGS_LABEL = 'Microphone settings';
+export function micToggleLabel(on: boolean): string {
+  return on ? 'Turn microphone off' : 'Turn microphone on';
+}
+// A microphone in the picker: its own label once the browser gives one,
+// else its place in the list.
+export function micDeviceLabel(label: string, index: number): string {
+  return label.trim() !== '' ? label : `Microphone ${index + 1}`;
+}
+export const MIC_LEVEL_LABEL = 'Microphone level';
+const MIC_FAILURE_TEXT = {
+  denied: 'Couldn’t use the microphone. Allow microphone access for this site in your browser, then try again.',
+  'no-device': 'No microphone found. Connect one, then try again.',
+  'in-use': 'Couldn’t start the microphone. Another app may be using it.',
+  failed: 'Couldn’t start the microphone.',
+} as const;
+export function micFailureText(reason: keyof typeof MIC_FAILURE_TEXT): string {
+  return MIC_FAILURE_TEXT[reason];
+}
 
 // ---- Diagnostics (R93, docs/97 D2) ------------------------------------------
 
@@ -44,11 +56,70 @@ export const DIAGNOSTICS_TERMS_LINK = 'Full terms of use';
 // ---- Starting a call (R93, docs/97 OD3) -------------------------------------
 
 export const START_TITLE = 'Start a call';
-export const START_LINE = 'You get a link to send. The call stays open while someone is in it.';
+export const START_LINE = 'You get a link to share.';
 export const START_LABEL = 'Start call';
-// The lobby's sentence, with the start card's own ending.
-export const START_NAME_HINT =
-  'Shown to the others in the room. Remembered in this browser; no account needed. Leave it empty to start as a guest.';
+
+// ---- Ask to join (R97, docs/100 §5.1-§5.3; canvas boards 1, 3-6) ----------
+
+// The start card's box (OD1: unticked, remembered on the device).
+export const START_ASK_LABEL = 'Ask before people join';
+
+// The lobby of a call that asks: count only, one line, a required name.
+export const LOBBY_ASK_LINE = 'Someone in the call lets you in.';
+// A name is needed to ask; the field says so instead of a hint under it.
+export const LOBBY_ASK_NAME_PLACEHOLDER = 'Needed to ask';
+export const LOBBY_ASK_LABEL = 'Ask to join';
+
+// The waiting page.
+export const KNOCK_WAITING_TITLE = 'Asking to be let in…';
+export function knockWaitingLine(count: number | null): string {
+  if (count === null || count <= 0) return 'You join as soon as someone lets you in.';
+  if (count === 1) return '1 person is here. You join as soon as they let you in.';
+  return `${count} people are here. You join as soon as one of them lets you in.`;
+}
+export const KNOCK_SEEN_AS = 'They see you as';
+export const KNOCK_CANCEL_LABEL = 'Cancel';
+export const KNOCK_KEEP_OPEN = 'Keep this page open.';
+// The tab's title while waiting.
+export const KNOCK_TAB_TITLE = 'Waiting · gawk';
+
+// How a knock ends. No card names who declined (docs/100 §8).
+export const KNOCK_DECLINED_CARD = {
+  title: "You weren't let in",
+  body: 'Someone in the call said no. You can ask once more in a moment.',
+};
+export const KNOCK_EXPIRED_CARD = {
+  title: 'Nobody answered',
+  body: 'Your request ended after 10 minutes. The people in the call may have stepped away.',
+};
+export const KNOCK_NOBODY_CARD = {
+  title: 'Nobody is in the call yet',
+  body: "Your request stays open. You're let in when someone arrives who can answer it.",
+};
+export const KNOCK_REFUSED_TITLE = "This call isn't taking requests from you";
+export const ASK_AGAIN_LABEL = 'Ask again';
+// Ask again, counted down while the cooldown runs.
+export function askAgainLabel(secondsLeft: number): string {
+  if (secondsLeft <= 0) return ASK_AGAIN_LABEL;
+  const m = Math.floor(secondsLeft / 60);
+  const s = Math.floor(secondsLeft % 60);
+  return `${ASK_AGAIN_LABEL} · ${m}:${String(s).padStart(2, '0')}`;
+}
+
+// Removed from the call (OD4, D13). A static room has no person who started
+// it: its keepers hold the room's secret (D26).
+export const REMOVED_TITLE = 'You were removed from the call';
+// A tab's pass refused on its first dial while the server could not be
+// reached either: it may be the network, so the pass is kept (review of
+// #965, finding 9).
+export const PASS_CHECK_TITLE = 'Couldn’t reach the call';
+export const PASS_CHECK_BODY = 'The server didn’t answer. If you’re offline, try again once you’re back.';
+export const RETRY_LABEL = 'Retry';
+export function removedBody(staticRoom: boolean): string {
+  return staticRoom
+    ? "Someone with the room's secret took you out. To come back, ask to join again."
+    : 'The person who started it took you out. To come back, ask to join again.';
+}
 
 // Who is in the room, for the line beside the faces. Up to three names are
 // said; past that the rest are counted.

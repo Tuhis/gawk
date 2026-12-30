@@ -33,15 +33,15 @@ func (e *endRecorder) all() []BroadcastEnd {
 // audience it reached. Stripe legs are one viewer's extra connections.
 func TestBroadcastEndObservesDurationAndPeak(t *testing.T) {
 	var rec endRecorder
-	r := NewRegistry(discardLog, Options{OnOriginEnded: rec.record})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnOriginEnded: rec.record}})
 	t0 := time.Now()
 	id, pub, err := r.StartPublish("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, _ := r.Subscribe(id, &fakeSender{})
-	b, _ := r.Subscribe(id, &fakeSender{})
-	leg, err := r.SubscribeStripeLeg(id, &fakeSender{}, StripeLeg{N: 2, Member: 0, Owner: "aabbccdd00112233"}, 0)
+	a, _ := r.Subscribe(id, &fakeSender{}, SubscribeSpec{})
+	b, _ := r.Subscribe(id, &fakeSender{}, SubscribeSpec{})
+	leg, err := r.subscribeStripeLeg(id, &fakeSender{}, StripeLeg{N: 2, Member: 0, Owner: "aabbccdd00112233"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestBroadcastEndObservesDurationAndPeak(t *testing.T) {
 // edge hub is derived state and reports nothing.
 func TestBroadcastEndForcedAndEdge(t *testing.T) {
 	var rec endRecorder
-	r := NewRegistry(discardLog, Options{OnOriginEnded: rec.record})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnOriginEnded: rec.record}})
 	id, _, err := r.StartPublish("")
 	if err != nil {
 		t.Fatal(err)
@@ -143,5 +143,27 @@ func TestHubProbesCodecAndHeightFromMedia(t *testing.T) {
 	ingestKeyframe(t, pub, keyframeMsg(t, 1, "vp8", string(vp8)))
 	if s := stats(); s.Codec != "vp8" || s.CodedHeight != 720 {
 		t.Errorf("after the VP8 keyframe: codec=%q height=%d, want vp8/720", s.Codec, s.CodedHeight)
+	}
+}
+
+// IngressBytes is the narrow read of the two counters a rate sampler needs;
+// it must agree with what /statusz reports for the same broadcast.
+func TestIngressBytesMatchesTheStatsSnapshot(t *testing.T) {
+	r := NewRegistry(discardLog, Options{})
+	id, p, err := r.StartPublish("")
+	if err != nil {
+		t.Fatalf("StartPublish: %v", err)
+	}
+	ingestKeyframe(t, p, keyframeMsg(t, 1, "vp8", "KEY"))
+	p.HandleDatagram(chunkDgram(t, false, 2, 0, 1, "delta"))
+
+	st := r.Stats().Broadcasts[r.ObfuscateID(id)]
+	want := st.IngressDatagramBytes + st.KeyframeBytesIn
+	got, ok := r.IngressBytes(id)
+	if !ok || want == 0 || got != want {
+		t.Fatalf("IngressBytes = %d, %v; the snapshot says %d", got, ok, want)
+	}
+	if _, ok := r.IngressBytes("ZZZZZZ"); ok {
+		t.Fatal("an unknown broadcast has ingress bytes")
 	}
 }

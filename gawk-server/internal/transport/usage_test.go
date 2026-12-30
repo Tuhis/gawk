@@ -24,6 +24,11 @@ func TestBroadcastsStartedCountsMintAsNewAndClaimAsResumed(t *testing.T) {
 
 	resumed := dialPublisherReclaim(t, ctx, port, id, token, clientTLS)
 	defer resumed.CloseWithError(0, "")
+	// The handshake reaches the publisher before its start is counted.
+	waitFor(t, 5*time.Second, func() bool {
+		return sm.BroadcastsStartedCount(metrics.BroadcastNew, "web", "windows", "chromium") >= 1 &&
+			sm.BroadcastsStartedCount(metrics.BroadcastResumed, "unknown", "unknown", "unknown") >= 1
+	}, "both starts counted")
 
 	if got := sm.BroadcastsStartedCount(metrics.BroadcastNew, "web", "windows", "chromium"); got != 1 {
 		t.Errorf("new{web,windows,chromium} = %v, want 1", got)
@@ -54,6 +59,12 @@ func TestViewerJoinsCountPrimariesOnly(t *testing.T) {
 	leg := dial(t, ctx, base+"?stripe=2&leg=0&owner="+owner+"&app=web&os=ios&browser=safari", clientTLS)
 	rejoin := dial(t, ctx, base+"?delivery=reliable&rejoin=1&app=web&os=linux&browser=firefox", clientTLS)
 	waitFor(t, 5*time.Second, func() bool { return r.Stats().Totals.Subscribers == 3 }, "three sessions registered")
+	// A session registers with the hub before its join is counted, so the
+	// counts lag the subscriber total: wait for them too.
+	waitFor(t, 5*time.Second, func() bool {
+		return sm.ViewerJoinsCount(metrics.JoinFirst, "datagrams", "web", "ios", "safari") >= 1 &&
+			sm.ViewerJoinsCount(metrics.JoinRejoin, "reliable", "web", "linux", "firefox") >= 1
+	}, "the joins counted")
 
 	if got := sm.ViewerJoinsCount(metrics.JoinFirst, "datagrams", "web", "ios", "safari"); got != 1 {
 		t.Errorf("first{datagrams,web,ios,safari} = %v, want 1 (the leg must not count)", got)

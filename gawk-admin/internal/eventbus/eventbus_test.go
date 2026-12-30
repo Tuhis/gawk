@@ -20,6 +20,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/Tuhis/gawk/gawk-admin/internal/testwait"
 	"github.com/Tuhis/gawk/gawk-server/events"
 )
 
@@ -139,7 +140,7 @@ func publish(t *testing.T, url, id, typ, subject string, data any) {
 		t.Fatal(err)
 	}
 	scope := "room"
-	if typ == events.TypeBroadcastStarted || typ == events.TypeBroadcastViewers {
+	if typ == events.TypeBroadcastStarted || typ == events.TypeBroadcastViewers || typ == events.TypeBroadcastEnded {
 		scope = "broadcast"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -154,18 +155,6 @@ func publish(t *testing.T, url, id, typ, subject string, data any) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
 }
 
 // TestEnsureStreamIsIdempotent: two leaders may overlap across a handover, and
@@ -221,9 +210,9 @@ func TestConsumesAndIngestsOnce(t *testing.T) {
 		}
 	}()
 
-	waitFor(t, "two ingested events", func() bool { return ing.count() == 2 })
+	testwait.Until(t, "two ingested events", func() bool { return ing.count() == 2 })
 	// R59: each stored row is one "stored" outcome on /metrics.
-	waitFor(t, "two stored outcomes", func() bool { return outcomes.count("stored") == 2 })
+	testwait.Until(t, "two stored outcomes", func() bool { return outcomes.count("stored") == 2 })
 	want := []string{events.TypeRoomOpened, events.TypeRoomParticipantJoined}
 	got := ing.types()
 	for i := range want {
@@ -258,8 +247,8 @@ func TestDeltasAreNotStored(t *testing.T) {
 	defer cancel()
 	go func() { _ = c.Run(ctx) }()
 
-	waitFor(t, "the live view to see the delta", func() bool { return len(c.Live()) == 1 })
-	waitFor(t, "a live outcome", func() bool { return outcomes.count("live") == 1 })
+	testwait.Until(t, "the live view to see the delta", func() bool { return len(c.Live()) == 1 })
+	testwait.Until(t, "a live outcome", func() bool { return outcomes.count("live") == 1 })
 	if n := outcomes.count("stored"); n != 0 {
 		t.Errorf("a delta was reported stored %d times", n)
 	}
@@ -270,6 +259,95 @@ func TestDeltasAreNotStored(t *testing.T) {
 	if entry.Data["viewersLocal"] != float64(42) {
 		t.Errorf("live entry = %+v", entry)
 	}
+}
+
+// liveEvent is one decoded event, for the live view's own rules.
+func liveEvent(typ, subject string, at time.Time, data map[string]any) Event {
+	return Event{Type: typ, Subject: subject, Time: at, Data: data}
+}
+
+// TestLiveViewForgetsWhatEnded: the live view holds what is live. Before, no
+// entry ever left it, so a leader grew by one per broadcast and room it had
+// ever heard of until it restarted.
+func TestLiveViewForgetsWhatEnded(t *testing.T) {
+	now := time.Now()
+	c := &Consumer{opts: Options{Now: func() time.Time { return now }}, live: map[string]LiveEntry{}}
+	viewers := func(id string) Event {
+		return liveEvent(events.TypeBroadcastViewers, id, now, map[string]any{"viewersLocal": float64(1)})
+	}
+	attachment := func(room, broadcast string) Event {
+		return liveEvent(events.TypeRoomAttachmentUpdated, room, now, map[string]any{"broadcastId": broadcast})
+	}
+	c.remember(viewers("k7m2q9"))
+	c.remember(viewers("other1"))
+	c.remember(attachment("pf4tzn", "k7m2q9"))
+	c.remember(attachment("room22", "other1"))
+
+	c.forgetEnded(liveEvent(events.TypeBroadcastPublisherAway, "k7m2q9", now, nil))
+	if n := len(c.Live()); n != 4 {
+		t.Fatalf("a broadcaster who is only away changed the live view: %d entries, want 4", n)
+	}
+
+	// A reconnecting broadcaster replaces its own session: the relay says the
+	// old one ended, and the broadcast and its viewers carry on.
+	c.forgetEnded(liveEvent(events.TypeBroadcastEnded, "k7m2q9", now, map[string]any{"reason": events.BroadcastEndedReplaced}))
+	if n := len(c.Live()); n != 4 {
+		t.Fatalf("a publisher takeover changed the live view: %d entries, want 4", n)
+	}
+
+	c.forgetEnded(liveEvent(events.TypeBroadcastEnded, "k7m2q9", now, map[string]any{"reason": events.BroadcastEndedGC}))
+	c.forgetEnded(liveEvent(events.TypeRoomClosed, "pf4tzn", now, nil))
+	live := c.Live()
+	if len(live) != 2 {
+		t.Fatalf("live = %v, want the other broadcast and room only", live)
+	}
+
+	// The room's entry is about one of its streams; another one leaving is
+	// not that stream's news.
+	c.forgetEnded(liveEvent(events.TypeRoomDetached, "room22", now, map[string]any{"broadcastId": "k7m2q9"}))
+	if n := len(c.Live()); n != 2 {
+		t.Fatalf("another stream's detach dropped the entry: %d entries, want 2", n)
+	}
+	c.forgetEnded(liveEvent(events.TypeRoomDetached, "room22", now, map[string]any{"broadcastId": "other1"}))
+	if _, ok := c.Live()[events.TypeRoomAttachmentUpdated+"|room22"]; ok {
+		t.Error("the entry outlived the stream it describes")
+	}
+}
+
+// TestLiveViewDropsStaleEntries: an end can be missed (dropped by the relay,
+// expired unread) or be overtaken by a held viewer count or an edge pod's, so
+// age bounds what the ends do not.
+func TestLiveViewDropsStaleEntries(t *testing.T) {
+	now := time.Now()
+	c := &Consumer{opts: Options{Now: func() time.Time { return now }}, live: map[string]LiveEntry{}}
+	c.remember(liveEvent(events.TypeBroadcastViewers, "lost01", now, nil))
+	now = now.Add(MaxAge + time.Minute)
+	c.remember(liveEvent(events.TypeBroadcastViewers, "k7m2q9", now, nil))
+	live := c.Live()
+	if _, ok := live[events.TypeBroadcastViewers+"|k7m2q9"]; !ok || len(live) != 1 {
+		t.Errorf("live = %v, want only the fresh entry", live)
+	}
+}
+
+// TestAnEndReachesTheLiveView: the same over a real bus, where the end is a
+// stored event and takes the other path through handle.
+func TestAnEndReachesTheLiveView(t *testing.T) {
+	url := runNATS(t)
+	ing := &fakeIngest{}
+	c := leading(t, url, ing)
+	outcomes := recordOutcomes(c)
+	publish(t, url, "pod-a:1", events.TypeBroadcastViewers, "k7m2q9",
+		events.BroadcastViewersData{BroadcastID: "k7m2q9", BroadcastKey: "3f9a1c4e7b2d", Role: events.RoleOrigin})
+	publish(t, url, "pod-a:2", events.TypeBroadcastEnded, "k7m2q9",
+		events.BroadcastEndedData{BroadcastID: "k7m2q9", BroadcastKey: "3f9a1c4e7b2d", Reason: events.BroadcastEndedGC})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = c.Run(ctx) }()
+
+	testwait.Until(t, "the end to be stored", func() bool { return ing.count() == 1 })
+	testwait.Until(t, "the delta to be seen", func() bool { return outcomes.count("live") == 1 })
+	testwait.Until(t, "the live view to empty", func() bool { return len(c.Live()) == 0 })
 }
 
 // TestGapsAreCountedNotRepaired: a gap in one pod's sequence means events were
@@ -289,7 +367,7 @@ func TestGapsAreCounted(t *testing.T) {
 	defer cancel()
 	go func() { _ = c.Run(ctx) }()
 
-	waitFor(t, "both events", func() bool { return ing.count() == 2 })
+	testwait.Until(t, "both events", func() bool { return ing.count() == 2 })
 	h := c.Health(ctx)
 	if h.Pods[0].Gaps != 1 {
 		t.Errorf("gaps = %d, want 1", h.Pods[0].Gaps)
@@ -537,5 +615,5 @@ func TestBindsToAStreamItDoesNotOwn(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	waitFor(t, "the bound consumer to deliver", func() bool { return ing.count() == 1 })
+	testwait.Until(t, "the bound consumer to deliver", func() bool { return ing.count() == 1 })
 }

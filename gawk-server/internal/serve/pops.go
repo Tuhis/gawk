@@ -4,35 +4,30 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net"
-	"os"
 	"strings"
-
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/rest"
 
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrc"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
 )
 
-// wirePops installs the home side of R74 PoP relays (docs/76) when -pops is
-// on: the Pop source (the CRs in cluster mode, else -pops-file), the
-// relays' status writer, the link manager behind the /pop/* routes, and
-// each Wave 3 subsystem on top of it. Run calls it after wireSubsystems, so
-// the cluster and the ban source it builds on are already wired. It returns
-// the manager (nil with -pops off) for the admin route.
+// wirePops builds the home side of R74 PoP relays (docs/76) when -pops is
+// on, over the Pop source (the CRs in cluster mode, else -pops-file) and its
+// status writer, and installs it on the server. Run calls it last in the
+// connect phase: the cluster is connected, and the ban source has not started
+// yet, so no ban passes the PoPs by. It returns the manager (nil with -pops
+// off) for the admin and telemetry routes.
 func wirePops(ctx context.Context, w Wired, log *slog.Logger) (*popsrv.Manager, error) {
 	cfg := w.Cfg
 	if !cfg.Pops {
 		return nil, nil
 	}
-	src, status, err := popSource(ctx, cfg, log)
+	src, status, err := popSource(ctx, w.Env, cfg, log)
 	if err != nil {
 		return nil, err
 	}
-	pod, podAddr := popPodIdentity(cfg)
-	m := popsrv.New(popsrv.Options{
+	pod, podAddr := popPodIdentity(w.Env, cfg)
+	o := popsrv.Options{
 		Pod:             pod,
 		PodAddr:         podAddr,
 		Source:          src,
@@ -42,19 +37,26 @@ func wirePops(ctx context.Context, w Wired, log *slog.Logger) (*popsrv.Manager, 
 		HomeOrigin:      HomeOrigin(cfg),
 		HomeRooms:       cfg.Rooms,
 		ScreeningNotice: cfg.ScreeningNotice,
-		ClusterPSK:      cfg.InternalPSK,
 		Reservations:    w.Reservations,
-		Log:             log,
-	})
-	w.Server.SetPopHome(m)
-	for _, wire := range []func(context.Context, Wired, *popsrv.Manager, *slog.Logger) error{
-		wirePopUplink, wirePopDownlink, wirePopModeration, wirePopWall, wirePopNamed, wirePopOffers,
-		wirePopTelemetry,
-	} {
-		if err := wire(ctx, w, m, log); err != nil {
-			return nil, err
-		}
+		Bans:            w.Bans,
+		DemandTimeout:   cfg.PopDemandTimeout,
+		OfferDefer:      cfg.PopOfferDefer,
+		Telemetry: popsrv.TelemetryOptions{
+			Key:              cfg.TelemetryKey,
+			ReportIntervalMs: w.Server.TelemetryReportIntervalMs(),
+			AdvertiseURL:     cfg.TelemetryAdvertiseURL,
+			ServesDownlink:   w.Server.PopServesDownlink,
+		},
+		Log: log,
 	}
+	if w.Rooms != nil {
+		o.Wall = w.Server
+	}
+	if w.Prom != nil { // a nil *Registry in the interface would not be nil
+		o.Prom = w.Prom
+	}
+	m := popsrv.New(ctx, o)
+	w.Server.SetPopHome(m)
 	log.Info("pop relays enabled", "source", popSourceName(cfg), "pod", pod, "home_origin", HomeOrigin(cfg))
 	return m, nil
 }
@@ -62,7 +64,7 @@ func wirePops(ctx context.Context, w Wired, log *slog.Logger) (*popsrv.Manager, 
 // popSource builds the Pop source and the matching status writer. An
 // explicit -pops-file wins (a single-pod home: no shared status, so the
 // lease and link live in memory); otherwise cluster mode reads the CRs.
-func popSource(ctx context.Context, cfg config.Config, log *slog.Logger) (popsrc.Source, popsrc.StatusWriter, error) {
+func popSource(ctx context.Context, env *Env, cfg config.Config, log *slog.Logger) (popsrc.Source, popsrc.StatusWriter, error) {
 	if cfg.PopsFile != "" {
 		if cfg.ClusterMode {
 			log.Warn("-pops-file set in cluster mode: PoP links are per pod and the lease is not shared; use the Pop CRs on a fleet")
@@ -76,23 +78,11 @@ func popSource(ctx context.Context, cfg config.Config, log *slog.Logger) (popsrc
 	if !cfg.ClusterMode {
 		return nil, nil, fmt.Errorf("-pops requires -cluster-mode or -pops-file")
 	}
-	restCfg, err := rest.InClusterConfig()
-	if err != nil {
-		return nil, nil, fmt.Errorf("pops in cluster-mode require in-cluster kubernetes config: %w", err)
-	}
-	dc, err := dynamic.NewForConfig(restCfg)
+	src, err := popsrc.StartK8s(ctx, env.Dynamic, env.Namespace, log)
 	if err != nil {
 		return nil, nil, err
 	}
-	ns := os.Getenv("POD_NAMESPACE")
-	if ns == "" {
-		return nil, nil, fmt.Errorf("pops in cluster-mode require POD_NAMESPACE (downward API)")
-	}
-	src, err := popsrc.StartK8s(ctx, dc, ns, log)
-	if err != nil {
-		return nil, nil, err
-	}
-	return src, popsrc.NewK8sStatus(dc, ns), nil
+	return src, popsrc.NewK8sStatus(env.Dynamic, env.Namespace), nil
 }
 
 func popSourceName(cfg config.Config) string {
@@ -104,18 +94,14 @@ func popSourceName(cfg config.Config) string {
 
 // popPodIdentity names this pod in status.lease: the downward API's
 // POD_NAME and POD_IP with the relay's port, else the hostname and -addr.
-func popPodIdentity(cfg config.Config) (pod, addr string) {
-	pod = os.Getenv("POD_NAME")
-	if pod == "" {
-		pod, _ = os.Hostname()
-	}
+func popPodIdentity(env *Env, cfg config.Config) (pod, addr string) {
 	addr = cfg.Addr
-	if ip := os.Getenv("POD_IP"); ip != "" {
-		if _, port, err := net.SplitHostPort(cfg.Addr); err == nil {
-			addr = net.JoinHostPort(ip, port)
+	if env.PodIP != "" {
+		if a, err := env.advertise(cfg.Addr); err == nil {
+			addr = a
 		}
 	}
-	return pod, addr
+	return env.identity(""), addr
 }
 
 // HomeOrigin is the home app origin a linked PoP is told (docs/76 item

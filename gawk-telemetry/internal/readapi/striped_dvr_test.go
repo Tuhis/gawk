@@ -171,7 +171,7 @@ func TestStoredLowRateSessionWithAudioIsNotUndersupply(t *testing.T) {
 // the samples where frames flowed, shows a viewer that kept up.
 func TestStoredDVRSessionWithAPauseIsNotUndersupply(t *testing.T) {
 	f := newFixture(t)
-	row, in, lines := dvrSessionLive(t, 10e6, 10.2e6, 10.7e6, 41, 40, 0)
+	_, in, lines := dvrSessionLive(t, 10e6, 10.2e6, 10.7e6, 41, 40, 0)
 	bytes := 0.0
 	for i := range in.Samples {
 		st := in.Samples[i].Stats
@@ -187,7 +187,7 @@ func TestStoredDVRSessionWithAPauseIsNotUndersupply(t *testing.T) {
 		st["dvrGoodputBps"] = goodput
 		st["dvrLiveRateBps"] = 10.2e6
 	}
-	row = rollup.Compute(in)
+	row := rollup.Compute(in)
 	rep := f.api.DiagnoseRow(row, in, lines)
 	if fd := findOne(rep, "resilient-undersupply"); fd != nil {
 		t.Errorf("a paused broadcaster read as undersupply: %+v", fd)

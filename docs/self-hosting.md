@@ -173,6 +173,7 @@ config:
     - gawk-broadcast://macos       # the macOS native broadcaster
     - gawk-broadcast://native      # gawk-pubsim (and the removed Go Linux app)
     - gawk://ios                   # the iOS app, to watch as well as broadcast
+    - gawk://android               # the Android app, to watch as well as broadcast
 
   # Capacity. Defaults are conservative; raise them against your uplink.
   maxSubscribers: 15               # per broadcast
@@ -195,7 +196,8 @@ Three kinds of client, and only the first two go in the list:
 | `gawk-pubsim`, the simulated publisher | `gawk-broadcast://native` | **Add it** if you drive this relay with pubsim (the dev stack does). The removed Go Linux app, last released as `gawk-broadcast/v1.15.3`, sent it too |
 | `gawk-broadcast-windows` | `gawk-broadcast://windows` | **Add it** if anyone will broadcast from Windows |
 | `gawk-broadcast-macos` | `gawk-broadcast://macos` | **Add it** if anyone will broadcast from a Mac |
-| `gawk-ios` | `gawk://ios` | **Add it** if anyone will watch or broadcast from an iPhone or iPad: the check covers `/subscribe` and `/echo` too |
+| `gawk-ios` | `gawk://ios` | **Add it** if anyone will watch or broadcast from an iPhone or iPad: the check covers `/subscribe` and `/echo` too. Since R94 the app joins room voice, so add it to the **bridge's** `allowedOrigins` too ([§15](#15-room-voice-through-mumble-r79)) |
+| `gawk-android` | `gawk://android` | **Add it** if anyone will watch or broadcast from an Android phone. The app has no calls, so the bridge doesn't need it |
 | Relay pods, in cluster mode | `gawk-server://native-internal-edge` | **Do not add it.** Built in |
 
 The native broadcasters do not send an `https://` origin — they are not
@@ -1287,6 +1289,62 @@ short-lived, so fetch a new one on `401` rather than caching one for a day; and
 revoking the bot means removing its service-account role or the client itself,
 which takes effect at its next token, not instantly.
 
+### 9.9 Reports from the apps (R100)
+
+The iOS, Android and web apps offer **Report** on a stream or a person only on
+a server that says it takes reports ([docs/103](103-report-and-block.md) D19).
+That is one relay switch, and **the relay cannot see whether anyone reads what
+it collects**, so turn it on only together with the rest:
+
+1. `gawk-admin` installed and scanning this fleet (§9.2), with a reporter
+   hash key. Its leader pulls every pod's report queue from
+   `GET /internal/admin/reports` on the ops listener every 15 s. Without the
+   key it refuses reports (they stay on the relay for 24 h) and the portal
+   says so in a banner:
+
+   ```sh
+   kubectl -n gawk create secret generic gawk-admin-report-hash \
+     --from-literal=key=$(openssl rand -hex 32)
+   ```
+
+   ```yaml
+   # gawk-admin values
+   reports:
+     hashKeyRef: {name: gawk-admin-report-hash, key: key}
+     repage: 1h            # how often an unacknowledged, live incident re-pages
+   ```
+2. A webhook that delivers `report.received` (§9.5) to someone who will
+   look. Unacknowledged incidents re-page every hour (`report.reminded`)
+   while their target is live.
+3. Then the relay:
+
+   ```yaml
+   reports:
+     enabled: true        # GAWK_REPORTS; needs metrics.enabled (the ops listener)
+     ratePerSession: 5    # reports a minute per session (default)
+     ratePerIP: 20        # reports an hour per address (default)
+   config:
+     termsUrl: "https://gawk.example.com/#/terms"   # optional; GAWK_TERMS_URL
+   ```
+
+With `reports.enabled` and no `gawk-admin`, reports are acknowledged to the
+reporter and dropped from the relay's memory after 24 hours, unread. Each pod
+keeps at most 1 000. `gawk_reports_queued_total` and
+`gawk_reports_dropped_total{reason}` say what the queue did.
+
+`config.termsUrl` is independent: it advertises your terms to the native
+apps, which link them from your server's page. Either knob makes the relay
+send its identity on every viewer and room session; with both off those
+sessions are unchanged.
+
+**What a report holds.** The reporter's room nickname and address reach
+`gawk-admin` over the ops listener. `gawk-admin` keeps a keyed hash of the
+address, never the address, and keeps the nickname, the category and the note
+with the incident. No event or webhook carries an address, the reporter's
+nickname or the hash. A report never carries frames or audio, and never the
+reported person's address: **Remove and ban** reads that from the relay at the
+moment you act and writes it into the ban alone (docs/103 D15).
+
 ## 10. Rooms (R42)
 
 Optional, **off by default**, and off is byte-identical to a relay without
@@ -1324,6 +1382,23 @@ broadcast ID. Nobody in the room is told, and a room is not kept open by
 being looked at. It comes with rooms and has no switch; `rooms.peeks`
 bounds it (50 looks at one room, 8 from one address on a pod). An app
 talking to a relay older than this joins directly, as before.
+
+**A room with cameras can ask before people join** (R97,
+[`docs/100`](100-ask-to-join.md)). The link then gets someone to the
+lobby; they ask with a name, and anyone in the room lets them in. A call
+asks when its creator ticks "Ask before people join" on the start card,
+which the app shows only with the app chart's `askToJoin: true`
+(`config.js`). A static room asks when its CR has `spec.askToJoin: true`
+(or `askToJoin: true` in its `-rooms-file` entry) and `spec.cameras`; people
+who join with its attach secret walk in and may switch it off and on, and
+remove someone. The portal shows the setting but does not change it: edit
+the CR. A static room's let-in passes last one open period: once it has
+been empty for `-room-empty-grace` plus 15 s, everyone let in asks again.
+The relay serves it with rooms and has no switch; `rooms.knocks` bounds
+it (10 people waiting at one room, 4 knocks from one address on a pod,
+ten minutes before an unanswered knock ends). In cluster mode the
+"Share from the desktop app" handoff and a companion's reconnect after a
+pod restart need an explicit `-resume-token-key`, as cameras do.
 
 **A static room** is a `Room` CR with a stable slug. The recipe by hand:
 
@@ -2190,7 +2265,7 @@ relayUrl: https://relay.example.com:4433      # the relay's public URL, or its
                                                # in-cluster Service with
                                                # relayServerName set to the
                                                # certificate's name
-allowedOrigins: [https://gawk.example.com]
+allowedOrigins: [https://gawk.example.com, gawk://ios]   # the iOS app joins voice too (R94)
 pskRef: {name: gawk-voice, key: psk}
 ticketSecretRef: {name: gawk-voice, key: ticketSecret}
 certificate:

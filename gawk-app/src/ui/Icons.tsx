@@ -1,5 +1,5 @@
-// Inline UI icons for the production surfaces (public/icons.svg holds only
-// social marks). All draw with currentColor so they inherit button color;
+// Inline UI icons for the production surfaces.
+// All draw with currentColor so they inherit button color;
 // sized 1em so they scale with font-size. Kept minimal and consistent
 // (1.6px stroke, round caps/joins) to match the restrained design language.
 import type { SVGProps } from 'react';
@@ -268,22 +268,23 @@ export function OpenIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-// A pin — keep the people-and-chat panel open while the chrome fades.
-export function PinIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg {...base} {...props}>
-      <path d="M9 4h6l-1 6 3 3v1.5H7V13l3-3-1-6Z" />
-      <path d="M12 14.5V21" />
-    </svg>
-  );
-}
-
 // A monitor — the broadcaster's "change source" on their own tile.
 export function ScreenIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...base} {...props}>
       <rect x="3" y="5" width="18" height="12" rx="1.6" />
       <path d="M9 20h6M12 17v3" />
+    </svg>
+  );
+}
+
+// R99 (docs/102): OBS, as a broadcast source — a generic record mark (two
+// rings), never OBS's own logo.
+export function ObsIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="3" />
     </svg>
   );
 }

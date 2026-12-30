@@ -33,12 +33,6 @@ type legTimer struct {
 
 func newLegClock() *legClock { return &legClock{now: time.Unix(1_000_000, 0)} }
 
-func (c *legClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
 func (c *legClock) AfterFunc(d time.Duration, fn func()) func() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -85,7 +79,7 @@ func (c *legClock) pending() int {
 }
 
 func (c *legClock) opts() LegOptions {
-	return LegOptions{Carrier: true, Now: c.Now, AfterFunc: c.AfterFunc}
+	return LegOptions{Carrier: true, AfterFunc: c.AfterFunc}
 }
 
 // legSender is a fakeSender that records the most carriers ever live at once:
@@ -141,9 +135,9 @@ func newLegBroadcast(t *testing.T, opts Options) (*Registry, string, *Publisher)
 
 func subscribeLeg(t *testing.T, r *Registry, id string, conn Conn, o LegOptions) *Subscriber {
 	t.Helper()
-	sub, err := r.SubscribeLeg(id, conn, o)
+	sub, err := r.subscribeLeg(id, conn, o)
 	if err != nil {
-		t.Fatalf("SubscribeLeg: %v", err)
+		t.Fatalf("subscribeLeg: %v", err)
 	}
 	return sub
 }
@@ -175,16 +169,16 @@ func wantRecords(t *testing.T, c *fakeCarrierStream, want ...[]byte) {
 }
 
 // A datagram leg (Carrier false, as with home's -uplink-carriers=false or
-// -pop-leg-delivery=datagram) is SubscribeInternal: the same datagrams and the
+// -pop-leg-delivery=datagram) is an edge session: the same datagrams and the
 // same keyframe streams, byte for byte, in the same order.
 func TestLegDatagramIsByteIdenticalToSubscribeInternal(t *testing.T) {
 	r, id, p := newLegBroadcast(t, Options{})
 
 	internal := &fakeSender{}
 	leg := &fakeSender{}
-	si, err := r.SubscribeInternal(id, internal)
+	si, err := r.subscribeInternal(id, internal)
 	if err != nil {
-		t.Fatalf("SubscribeInternal: %v", err)
+		t.Fatalf("subscribeInternal: %v", err)
 	}
 	sl := subscribeLeg(t, r, id, leg, LegOptions{})
 	// Keyframe fan-out runs off the ingest path and a newer keyframe may
@@ -251,7 +245,7 @@ func TestLegDatagramIsByteIdenticalToSubscribeInternal(t *testing.T) {
 func TestLegIsInternal(t *testing.T) {
 	for _, carrier := range []bool{false, true} {
 		r, id, _ := newLegBroadcast(t, Options{MaxSubscribers: 1})
-		v, err := r.Subscribe(id, &fakeSender{})
+		v, err := r.Subscribe(id, &fakeSender{}, SubscribeSpec{})
 		if err != nil {
 			t.Fatalf("Subscribe: %v", err)
 		}
@@ -259,8 +253,8 @@ func TestLegIsInternal(t *testing.T) {
 		if got := r.ExternalSubscribers(id); got != 1 {
 			t.Errorf("carrier=%v: ExternalSubscribers = %d, want 1 (the leg is not a viewer)", carrier, got)
 		}
-		if got := r.ViewerSubscribers(id); got != 1 {
-			t.Errorf("carrier=%v: ViewerSubscribers = %d, want 1", carrier, got)
+		if got := r.viewerSubscribers(id); got != 1 {
+			t.Errorf("carrier=%v: viewerSubscribers = %d, want 1", carrier, got)
 		}
 		sl.Close()
 		v.Close()

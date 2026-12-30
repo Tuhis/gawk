@@ -169,12 +169,17 @@ type countingBans struct {
 	upserts int
 	deletes int
 	stamps  int
+	// lists counts List calls. A sweep lists the CRs once, so the (N+1)th
+	// list means N sweeps have finished: how a test waits out "several
+	// sweeps" by counting them instead of sleeping through them.
+	lists int
 	// failList makes the k8s API look unreachable.
 	failList bool
 }
 
 func (c *countingBans) List(ctx context.Context) ([]kube.BanObject, error) {
 	c.mu.Lock()
+	c.lists++
 	fail := c.failList
 	c.mu.Unlock()
 	if fail {
@@ -208,6 +213,12 @@ func (c *countingBans) counts() (upserts, deletes int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.upserts, c.deletes
+}
+
+func (c *countingBans) listCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lists
 }
 
 // remove is the portal's unban, applied straight to the record store: the row

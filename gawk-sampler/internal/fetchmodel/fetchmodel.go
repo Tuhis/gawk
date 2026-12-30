@@ -61,6 +61,32 @@ func Fetch(ctx context.Context, client *http.Client, url, sum, out string, maxBy
 		return false, nil
 	}
 
+	for attempt := 0; ; attempt++ {
+		transient, err := download(ctx, client, url, want, out, maxBytes)
+		if err == nil {
+			return true, nil
+		}
+		if !transient || attempt >= len(retryDelays) {
+			return false, err
+		}
+		t := time.NewTimer(retryDelays[attempt])
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return false, err
+		case <-t.C:
+		}
+	}
+}
+
+// retryDelays are the waits before each retry of a transient failure: a
+// dropped or timed-out connection, a 5xx or a 429. Everything else is a
+// definite answer and fails at once, a hash mismatch above all. The whole
+// loop stays inside the caller's deadline (-timeout).
+var retryDelays = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second}
+
+// download is one attempt. transient says whether it is worth another.
+func download(ctx context.Context, client *http.Client, url string, want []byte, out string, maxBytes int64) (transient bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return false, fmt.Errorf("fetch-model: %w", err)
@@ -72,11 +98,12 @@ func Fetch(ctx context.Context, client *http.Client, url, sum, out string, maxBy
 	req.Header.Set("Accept", "application/octet-stream")
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, fmt.Errorf("fetch-model: %w", err)
+		return ctx.Err() == nil, fmt.Errorf("fetch-model: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("fetch-model: %s answered %d", url, resp.StatusCode)
+		retry := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
+		return retry, fmt.Errorf("fetch-model: %s answered %d", url, resp.StatusCode)
 	}
 
 	tmp, err := os.CreateTemp(filepath.Dir(out), "."+filepath.Base(out)+".*")
@@ -85,7 +112,11 @@ func Fetch(ctx context.Context, client *http.Client, url, sum, out string, maxBy
 	}
 	defer os.Remove(tmp.Name()) // a no-op once renamed
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, maxBytes+1))
+	body := &readErr{r: resp.Body}
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(body, maxBytes+1))
+	// A body cut off mid-download is the network's fault; the size cap
+	// and a local write error are not.
+	bodyCut := body.err != nil && ctx.Err() == nil
 	if err == nil && n > maxBytes {
 		err = fmt.Errorf("download larger than %d bytes", maxBytes)
 	}
@@ -96,7 +127,7 @@ func Fetch(ctx context.Context, client *http.Client, url, sum, out string, maxBy
 		err = cerr
 	}
 	if err != nil {
-		return false, fmt.Errorf("fetch-model: %w", err)
+		return bodyCut, fmt.Errorf("fetch-model: %w", err)
 	}
 	if got := h.Sum(nil); hex.EncodeToString(got) != hex.EncodeToString(want) {
 		return false, fmt.Errorf("fetch-model: SHA-256 mismatch: got %x, want %x — refusing to install %s", got, want, out)
@@ -107,7 +138,22 @@ func Fetch(ctx context.Context, client *http.Client, url, sum, out string, maxBy
 	if err := os.Rename(tmp.Name(), out); err != nil {
 		return false, fmt.Errorf("fetch-model: %w", err)
 	}
-	return true, nil
+	return false, nil
+}
+
+// readErr remembers the error its reader returned, so a failed copy can
+// tell a cut-off body from a failed write.
+type readErr struct {
+	r   io.Reader
+	err error
+}
+
+func (r *readErr) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if err != nil && err != io.EOF {
+		r.err = err
+	}
+	return n, err
 }
 
 func fileSum(path string) ([]byte, error) {

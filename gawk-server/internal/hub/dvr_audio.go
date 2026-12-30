@@ -51,14 +51,6 @@ func NewDVRAudioRing(opts DVROptions) *DVRAudioRing {
 	return &DVRAudioRing{opts: opts, wake: make(chan struct{})}
 }
 
-// Wait returns a channel closed by the next append; take it before the final
-// read or an append landing in between is missed.
-func (r *DVRAudioRing) Wait() <-chan struct{} {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.wake
-}
-
 // Append retains one audio datagram (frame or config), copied — the ring
 // outlives the caller's buffer by seconds.
 func (r *DVRAudioRing) Append(dgram []byte, at time.Time) {
@@ -82,15 +74,14 @@ func (r *DVRAudioRing) Append(dgram []byte, at time.Time) {
 	r.wake = make(chan struct{})
 }
 
-// Oldest is a cursor at the ring's tail — where a subscriber resyncs to after
-// falling off, and where a joiner starts (any audio packet is an entry point).
-func (r *DVRAudioRing) Oldest() DVRAudioCursor {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if len(r.packets) == 0 {
-		return DVRAudioCursor{seq: r.nextSeq}
-	}
-	return DVRAudioCursor{seq: r.packets[0].seq}
+// Purge drops every retained packet and wakes every waiter.
+func (r *DVRAudioRing) Purge() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.packets = nil
+	r.bytes = 0
+	close(r.wake)
+	r.wake = make(chan struct{})
 }
 
 // Newest is a cursor past the last packet — where a DVR subscriber that is
@@ -101,28 +92,33 @@ func (r *DVRAudioRing) Newest() DVRAudioCursor {
 	return DVRAudioCursor{seq: r.nextSeq}
 }
 
-// At resolves a cursor. ok is false at the head of the ring (nothing new yet)
-// and for a cursor that fell off the tail — the caller tells them apart with
-// FellOffTail.
-func (r *DVRAudioRing) At(c DVRAudioCursor) ([]byte, time.Time, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	for i := range r.packets {
-		if r.packets[i].seq == c.seq {
-			return r.packets[i].data, r.packets[i].at, true
-		}
-	}
-	return nil, time.Time{}, false
+// dvrAudioView is what the ring holds for a cursor, read in one step.
+type dvrAudioView struct {
+	// state is dvrRecordReady, dvrEvicted or dvrPending (nothing new yet).
+	state dvrState
+	data  []byte
+	at    time.Time
+	// oldest is the ring's tail, where a subscriber that fell off it
+	// resyncs: any audio packet is an entry point.
+	oldest DVRAudioCursor
+	// wake is closed by the first append after this view.
+	wake <-chan struct{}
 }
 
-// FellOffTail reports that this cursor's packets have been evicted.
-func (r *DVRAudioRing) FellOffTail(c DVRAudioCursor) bool {
+// Read returns what the ring holds for a cursor right now.
+func (r *DVRAudioRing) Read(c DVRAudioCursor) dvrAudioView {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if len(r.packets) == 0 {
-		return false
+	v := dvrAudioView{wake: r.wake, oldest: DVRAudioCursor{seq: r.nextSeq - int64(len(r.packets))}}
+	i := c.seq - v.oldest.seq
+	switch {
+	case len(r.packets) == 0 || i >= int64(len(r.packets)):
+	case i < 0:
+		v.state = dvrEvicted
+	default:
+		v.state, v.data, v.at = dvrRecordReady, r.packets[i].data, r.packets[i].at
 	}
-	return c.seq < r.packets[0].seq
+	return v
 }
 
 // DueFor reports whether a packet that arrived at packetAt may be released to
@@ -147,27 +143,25 @@ func (r *DVRAudioRing) Bytes() int {
 // discontinuity the viewer's jitter buffer already handles (gap → conceal,
 // large jump → re-anchor).
 func (s *Subscriber) drainDVRAudio() {
-	defer s.retireAudioCarrier(&s.dvrAudioCar)
+	defer s.dvrAudioCar.retire(s)
 	var scratch []byte
 	for {
 		if s.closed.Load() {
 			return
 		}
-		wake := s.dvrAudio.Wait()
-
-		if s.dvrAudio.FellOffTail(s.dvrAudioCur) {
+		v := s.dvrAudio.Read(s.dvrAudioCur)
+		if v.state == dvrEvicted {
 			// Past the ring: rejoin at the tail. The config may be needed
 			// before the broadcaster's next 1 Hz re-send, so re-emit the
 			// cached one first (the video path gets this for free — config
 			// rides every keyframe).
-			s.dvrAudioCur = s.dvrAudio.Oldest()
+			s.dvrAudioCur = v.oldest
 			s.sendCachedAudioConfig(&scratch)
 			continue
 		}
-		pkt, at, ok := s.dvrAudio.At(s.dvrAudioCur)
-		if !ok {
+		if v.state == dvrPending {
 			select {
-			case <-wake:
+			case <-v.wake:
 			case <-s.dvrStop:
 				return
 			}
@@ -177,7 +171,7 @@ func (s *Subscriber) drainDVRAudio() {
 		// video cursor still draining its backlog — and the viewer, holding
 		// audio against the video schedule, would overflow-drop exactly what
 		// the ring just rescued.
-		if !s.dvrAudio.DueFor(at, s.dvrVideoCursorAt(), AudioSkewBudget) {
+		if !s.dvrAudio.DueFor(v.at, s.dvrVideoCursorAt(), AudioSkewBudget) {
 			select {
 			case <-s.dvrStop:
 				return
@@ -185,7 +179,7 @@ func (s *Subscriber) drainDVRAudio() {
 			}
 			continue
 		}
-		if !s.writeAudioRecord(pkt, &scratch) {
+		if !s.writeAudioRecord(v.data, &scratch) {
 			select {
 			case <-s.dvrStop:
 				return
@@ -197,16 +191,16 @@ func (s *Subscriber) drainDVRAudio() {
 	}
 }
 
-// dvrVideoCursorAt is the arrival time of the GOP the video cursor is in,
-// read from the atomic dvrNoteCursor publishes.
+// dvrVideoCursorAt is how far the video drain has got, in arrival time, as
+// dvrNoteVideoAt and dvrNoteVideoLive publish it.
 func (s *Subscriber) dvrVideoCursorAt() time.Time {
-	ms := s.dvrCursorAtMs.Load()
-	if ms == 0 {
+	at := s.dvrVideoAt.Load()
+	if at == 0 {
 		// The video drain has not placed its cursor yet. Hold audio rather
 		// than racing ahead of a video position that does not exist.
 		return time.Time{}
 	}
-	return time.UnixMilli(ms)
+	return time.Unix(0, at)
 }
 
 func (s *Subscriber) sendCachedAudioConfig(scratch *[]byte) {
@@ -219,22 +213,20 @@ func (s *Subscriber) sendCachedAudioConfig(scratch *[]byte) {
 
 // writeAudioRecord frames one audio datagram onto the DVR audio carrier,
 // opening it lazily. Framing and stream handling are the shared audio carrier
-// (hub.go); what stays here is what only a DVR subscriber has — the catch-up
+// (carrier.go); what stays here is what only a DVR subscriber has — the catch-up
 // pacer, and the progress note its health check reads.
 func (s *Subscriber) writeAudioRecord(dgram []byte, scratch *[]byte) bool {
-	framed, n, ok := frameAudioRecord(dgram, scratch, s.dvrAudioCar == nil)
+	framed, n, ok := frameCarrierRecord(dgram, scratch, !s.dvrAudioCar.up())
 	if !ok {
 		return true // undeliverable by construction; skip it
 	}
-	if !s.dvrPace.allow(n, s.dvrPaceBps()) {
+	if !s.dvrPace.allow(n, s.dvrPaceBps(s.dvr.LiveRateBps())) {
 		return false
 	}
-	if !s.hub.registry.consumeBandwidth(n) {
-		s.dropped.Add(1)
-		s.hub.countBandwidthDrop(n)
+	if !s.chargeEgress(n) {
 		return false
 	}
-	if !s.emitAudioRecord(&s.dvrAudioCar, framed) {
+	if !s.dvrAudioCar.write(s, framed) {
 		return false
 	}
 	s.dvrNoteProgress()

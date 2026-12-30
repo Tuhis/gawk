@@ -21,14 +21,14 @@ on:
     branches: [main]
     paths:
       - ".github/actions/linux-container-setup/**"
-      - "gawk-broadcast-desktop/rust-toolchain.toml"
+      - "gawk-rust-core/rust-toolchain.toml"
       - ".github/workflows/desktop-ci-image.yml"
   # Build without pushing, so a broken Dockerfile is a red PR rather than a
   # red main.
   pull_request:
     paths:
       - ".github/actions/linux-container-setup/**"
-      - "gawk-broadcast-desktop/rust-toolchain.toml"
+      - "gawk-rust-core/rust-toolchain.toml"
       - ".github/workflows/desktop-ci-image.yml"
   # Weekly, for the Ubuntu point updates the per-job `apt-get install` used to
   # pick up for free. Nothing breaks without it; the image just ages.

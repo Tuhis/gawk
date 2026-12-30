@@ -56,12 +56,8 @@ func (p *clusteredPod) addr() string { return fmt.Sprintf("127.0.0.1:%d", p.port
 func startClusteredPod(t *testing.T, ctx context.Context, cs *fake.Clientset, podName string, cert tls.Certificate, pool *x509.CertPool, clusterMax int, mutate ...func(*config.Config)) *clusteredPod {
 	t.Helper()
 
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := pc.LocalAddr().(*net.UDPAddr).Port
-	pc.Close()
+	udpConn := listenLoopback(t)
+	port := udpConn.LocalAddr().(*net.UDPAddr).Port
 
 	cfg := config.Config{
 		Addr:               fmt.Sprintf("127.0.0.1:%d", port),
@@ -79,8 +75,8 @@ func startClusteredPod(t *testing.T, ctx context.Context, cs *fake.Clientset, po
 	for _, m := range mutate {
 		m(&cfg)
 	}
-	// The lease callbacks close over the late-bound server, exactly like
-	// main.go's wiring (the coordinator and server reference each other).
+	// The coordinator and the server refer to each other. serve builds the
+	// server first; here the callbacks close over it instead.
 	var srv *Server
 	coord, err := cluster.New(cluster.Options{
 		Client:         cs,
@@ -121,7 +117,7 @@ func startClusteredPod(t *testing.T, ctx context.Context, cs *fake.Clientset, po
 	srv.edgeManager().dial = newEdgeDialer(cfg.InternalServerName, cfg.InternalPSK, pool, discardLog)
 
 	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
+	go func() { done <- srv.Serve(ctx, udpConn) }()
 	return &clusteredPod{name: podName, port: port, registry: r, coord: coord, srv: srv, done: done}
 }
 

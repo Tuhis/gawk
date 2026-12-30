@@ -14,7 +14,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
-	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -57,28 +56,8 @@ type popLegClaim struct {
 // another PoP's (or a home broadcast), 451 for a banned ID.
 func (s *Server) handlePopPublish(w http.ResponseWriter, r *http.Request) {
 	const route = "pop_publish"
-	if s.rejectedDraining(w, route) {
-		return
-	}
-	home := s.popHomeOrNil()
-	if home == nil {
-		s.metrics.Connection(route, metrics.OutcomeNotFound)
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	if _, err := poplink.CheckProto(r.URL.Query()); err != nil {
-		s.metrics.Connection(route, metrics.OutcomeError)
-		popRefuse(w, http.StatusUpgradeRequired, poplink.ReasonProto)
-		return
-	}
-	pop, status, err := home.Authenticate(r)
-	if err != nil {
-		s.metrics.Connection(route, metrics.OutcomeUnauthorized)
-		reason := poplink.RefusalReason(err)
-		if status == http.StatusTooManyRequests {
-			reason = poplink.ReasonLimited
-		}
-		popRefuse(w, status, reason)
+	_, pop := s.admitPop(w, r, route, PopHome.Authenticate)
+	if pop == nil {
 		return
 	}
 	id, err := broadcastid.Normalize(r.PathValue("id"))
@@ -107,18 +86,15 @@ func (s *Server) handlePopPublish(w http.ResponseWriter, r *http.Request) {
 	if edges := s.edgeManager(); edges != nil {
 		edges.StopEdge(id)
 	}
-	_, pub, err := s.registry.ResumePublish(id)
+	_, pub, err := s.registry.ResumePopLeg(id)
 	if err != nil && !errors.Is(err, hub.ErrPublisherActive) {
 		s.metrics.Connection(route, metrics.OutcomeError)
 		s.log.Warn("pop uplink leg refused", "pop", pop.Name, "broadcast_key", s.broadcastKey(id), "err", err)
-		if errors.Is(err, hub.ErrMaxBroadcasts) {
-			w.WriteHeader(http.StatusTooManyRequests)
-		} else {
-			w.WriteHeader(http.StatusBadRequest)
-		}
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	var gen int64
+	var status int
 	if pub != nil {
 		if gen, status = s.claimForPop(r.Context(), id, pop.Name); status != 0 {
 			pub.Close()
@@ -136,13 +112,11 @@ func (s *Server) handlePopPublish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	sess, err := s.wt.Upgrade(w, r)
-	if err != nil {
+	sess, ok := s.upgrade(w, r, route, "pop uplink leg", http.StatusForbidden)
+	if !ok {
 		if pub != nil {
 			pub.Close()
 		}
-		s.metrics.Connection(route, metrics.OutcomeUpgradeFailed)
-		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	if pub == nil {
@@ -173,7 +147,7 @@ func (s *Server) handlePopPublish(w http.ResponseWriter, r *http.Request) {
 		closeWithNotice(sess, wire.CloseCodeTerminatedByOperator, terminationReason)
 		return
 	}
-	s.publisherLive(r, id, pub)
+	s.publisherLive(r, id)
 	if !pub.BindConn(&webtransportSessionAdapter{Session: sess}) {
 		s.metrics.Connection(route, metrics.OutcomeConflict)
 		sess.CloseWithError(webtransport.SessionErrorCode(wire.CloseCodePublisherSuperseded), "superseded by a newer leg")
@@ -225,8 +199,8 @@ func (s *Server) handlePopPublish(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// resumePull puts back the pull handlePopPublish stopped for a leg whose
-// claim could not be decided, when anyone is still downstream of the hub
+// resumePull puts back the pull stopped for a claim that then failed (a PoP
+// leg's that could not be decided, a reclaim refused at the cap), when anyone is still downstream of the hub
 // (HandleLeaseLost's self-demote, for a hub this pod never held).
 func (s *Server) resumePull(id string) {
 	edges := s.edgeManager()
@@ -237,50 +211,50 @@ func (s *Server) resumePull(id string) {
 		ctx, cancel := context.WithTimeout(context.Background(), edgeAttachTimeout)
 		defer cancel()
 		if err := edges.EnsureEdge(ctx, id); err != nil {
-			s.log.Warn("pop uplink leg: pull not resumed", "broadcast_key", s.broadcastKey(id), "err", err)
+			s.log.Warn("edge pull not resumed after a refused claim", "broadcast_key", s.broadcastKey(id), "err", err)
 		}
 	}()
 }
 
-// popOwnership checks id is reserved for pop before anything is touched:
-// 0 when it is (or the cache has not seen it yet — the claim decides then),
-// else the status to refuse with.
-func (s *Server) popOwnership(id string, pop *pops.Pop) int {
+// popOwner names the PoP that broadcast id belongs to, from the Lease cache
+// in cluster mode and the reservation set on a single-pod home. known false
+// is an ID neither has seen; a known one with no owner is a home broadcast
+// (the cache's answer only: the reservation set knows no home broadcasts).
+func (s *Server) popOwner(id string) (pop string, known bool) {
 	if coord := s.clusterCoord(); coord != nil {
 		origin, _, _, ok := coord.Lookup(id)
-		if ok && origin.Pop != pop.Name {
-			return http.StatusConflict
-		}
-		if s.popCoord() == nil {
-			return http.StatusNotFound
-		}
+		return origin.Pop, ok
+	}
+	if h := s.popHomeOrNil(); h != nil {
+		return h.ReservedFor(id)
+	}
+	return "", false
+}
+
+// popOwnership checks id is reserved for pop before anything is touched:
+// 0 when it is, else the status to refuse with. An ID a cluster's cache has
+// not seen yet passes: the claim decides then.
+func (s *Server) popOwnership(id string, pop *pops.Pop) int {
+	owner, known := s.popOwner(id)
+	switch {
+	case known && owner != pop.Name:
+		return http.StatusConflict
+	case known:
+		return 0
+	case s.clusterCoord() != nil:
 		return 0
 	}
-	h := s.popDemand()
-	if h == nil {
-		return http.StatusNotFound
-	}
-	owner, ok := h.ReservedFor(id)
-	switch {
-	case !ok:
-		return http.StatusNotFound
-	case owner != pop.Name:
-		return http.StatusConflict
-	}
-	return 0
+	return http.StatusNotFound
 }
 
 // claimForPop takes id's Lease as origin for pop's leg (cluster mode; a
 // no-op single-pod): the generation, or the status to refuse with.
 func (s *Server) claimForPop(ctx context.Context, id, pop string) (int64, int) {
-	pc := s.popCoord()
-	if s.clusterCoord() == nil {
+	coord := s.clusterCoord()
+	if coord == nil {
 		return 0, 0
 	}
-	if pc == nil {
-		return 0, http.StatusNotFound
-	}
-	gen, err := pc.ClaimForPop(ctx, id, pop, true)
+	gen, err := coord.ClaimForPop(ctx, id, pop, true)
 	switch {
 	case err == nil:
 		return gen, 0
@@ -407,11 +381,6 @@ func (s *Server) legClaimStands(c *popLegClaim) bool {
 	return ok && edges != nil && o.Holder == edges.podName && o.Generation == c.gen
 }
 
-// legReleaser is the coordinator's fenced Release (cluster.Coordinator).
-type legReleaser interface {
-	ReleaseGeneration(ctx context.Context, broadcastID string, generation int64) (bool, error)
-}
-
 // handBack is the linger's end: 4013 to the leg first, then the Lease back
 // to a reservation, then the hub. The close goes first because the Lease's
 // release is a lease loss on this pod (HandleLeaseLost), which closes the
@@ -428,20 +397,18 @@ func (s *Server) handBack(c *popLegClaim) {
 		}
 	}
 	if coord := s.clusterCoord(); coord != nil {
-		if rel, ok := coord.(legReleaser); ok {
-			// Fenced on this leg's generation: a newer leg that claimed the
-			// Lease here while the close above ran keeps it, its renew
-			// loop and its hub.
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			released, err := rel.ReleaseGeneration(ctx, c.id, c.gen)
-			cancel()
-			if err != nil {
-				s.log.Warn("pop uplink linger: lease hand-back failed", "broadcast_key", s.broadcastKey(c.id), "err", err)
-			} else if !released {
-				s.log.Info("pop uplink linger: a newer claim holds the lease; nothing handed back",
-					"pop", c.pop, "broadcast_key", s.broadcastKey(c.id))
-				return
-			}
+		// Fenced on this leg's generation: a newer leg that claimed the
+		// Lease here while the close above ran keeps it, its renew loop
+		// and its hub.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		released, err := coord.ReleaseGeneration(ctx, c.id, c.gen)
+		cancel()
+		if err != nil {
+			s.log.Warn("pop uplink linger: lease hand-back failed", "broadcast_key", s.broadcastKey(c.id), "err", err)
+		} else if !released {
+			s.log.Info("pop uplink linger: a newer claim holds the lease; nothing handed back",
+				"pop", c.pop, "broadcast_key", s.broadcastKey(c.id))
+			return
 		}
 	}
 	s.registry.EndBroadcast(c.id)

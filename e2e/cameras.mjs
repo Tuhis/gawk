@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // R89 CM8 (docs/93 §9): cameras in a room, end to end on one relay.
 //
-//   the relay (-rooms -room-cameras)  ←  the web app in headless Chromium,
+//   the relay (-rooms -room-cameras   ←  the web app in headless Chromium,
+//              -room-calls)
 //                                        each browser on Chromium's fake
 //                                        camera and fake screen capture
 //
@@ -15,10 +16,13 @@
 //
 // The passes, in order (each one's assertion is in the log line it prints):
 //
-//   1. a room without cameras — created with the checkbox unticked, on this
-//                               camera-enabled relay: no Camera button and no
-//                               call bar, for its creator and for a guest
-//   2. camera on and off      — a room created with the checkbox ticked;
+//   1. a room without cameras — created from the broadcaster's Room sheet,
+//                               which offers no cameras (docs/95 D18), on
+//                               this camera-enabled relay: no Camera button
+//                               and no call bar, for its creator and a guest
+//   2. camera on and off      — a room with cameras is a call: carol starts
+//                               one, alice joins it from her live broadcast's
+//                               Room sheet, bob by the link;
 //                               alice's camera is seen by bob and carol, and
 //                               turning it off removes it and ends its
 //                               broadcast at once. On a 900 px window the
@@ -42,7 +46,7 @@
 //
 // `node cameras.mjs --hold-camera` is the cluster tier's publisher
 // (e2e/cameras-assert.sh): against the relay in GAWK_E2E_URL, pinned to
-// GAWK_E2E_CERT_HASH, one browser goes live, makes a room with cameras,
+// GAWK_E2E_CERT_HASH, one browser starts a call (a room with cameras),
 // turns its camera on, prints `GAWK_CAMERA_ROOM=<code>` and holds it until
 // SIGTERM.
 //
@@ -86,7 +90,6 @@ const STATIC_ROOM = 'camse2e';
 
 // The app's own words (gawk-app/src/features/room/camera/cameraCopy.ts and
 // BroadcasterScreen): what a person sees is the claim.
-const CREATE_WITH_CAMERAS = 'With cameras, if the server has them';
 const CAMERA_ON = 'Turn camera on';
 const CAMERA_OFF = 'Turn camera off';
 const MODERATED_TEXT = 'Your camera was turned off by the server operator.';
@@ -287,14 +290,18 @@ async function goLive(p) {
 }
 
 // Creates a room from the live broadcaster's Room panel and returns its
-// code. The cameras checkbox must start unchecked every time (docs/93 D25).
-async function createRoom(p, { cameras, own }) {
+// code. The sheet offers voice and no cameras (docs/95 D18): a room with
+// cameras is a call, started at #/call.
+async function createRoom(p, { own }) {
   await p.page.getByRole('button', { name: 'Room', exact: true }).click();
-  const box = p.page.getByLabel(CREATE_WITH_CAMERAS);
-  if (await box.isChecked()) fail('the cameras checkbox did not start unchecked');
-  if (cameras) await box.check();
+  if ((await p.page.getByRole('checkbox', { name: /camera/i }).count()) > 0) fail('the Room sheet offers a cameras checkbox');
   await p.page.getByRole('button', { name: 'Create a new room' }).click();
-  // The topbar then carries two codes: the broadcast's and the room's.
+  return roomCodeBeside(p, own);
+}
+
+// The topbar of a live broadcaster in a room carries two codes: the
+// broadcast's and the room's.
+function roomCodeBeside(p, own) {
   return pollFor(
     async () => {
       const codes = (await p.page.locator('code').allTextContents()).map((s) => s.trim()).filter((s) => /^[A-Z0-9]{6}$/.test(s));
@@ -304,6 +311,30 @@ async function createRoom(p, { cameras, own }) {
     250,
     `${p.nick}'s new room code`,
   );
+}
+
+// Starts a call (docs/95 D5): #/call, the start card with the remembered
+// name, Start call; the address becomes the room's link on the first room
+// state. Returns the room's code.
+async function startCall(p) {
+  await p.page.goto(`${APP_URL}/#/call`);
+  await p.page.getByRole('button', { name: 'Start call', exact: true }).click();
+  return pollFor(
+    async () => /^#\/room\/([A-Z0-9]{6})/.exec(new URL(p.page.url()).hash)?.[1],
+    20_000,
+    250,
+    `${p.nick}'s call to be minted`,
+  );
+}
+
+// A live broadcaster joins a room by its code from the Room sheet, which
+// attaches the broadcast to it.
+async function joinFromBroadcaster(p, code, own) {
+  await p.page.getByRole('button', { name: 'Room', exact: true }).click();
+  await p.page.getByLabel('Room code or link').fill(code);
+  await p.page.getByRole('button', { name: 'Join', exact: true }).click();
+  const got = await roomCodeBeside(p, own);
+  if (got !== code) fail(`${p.nick} joined ${got}, not ${code}`);
 }
 
 async function joinRoom(p, code) {
@@ -381,8 +412,7 @@ async function holdCamera() {
   const browser = await launchBrowser({ handleSIGTERM: false, handleSIGINT: false });
   try {
     const alice = await newParticipant(browser, 'alice', certHash);
-    const streamId = await goLive(alice);
-    const room = await createRoom(alice, { cameras: true, own: streamId });
+    const room = await startCall(alice);
     await press(alice, CAMERA_ON);
     await alice.page.getByRole('button', { name: CAMERA_OFF, exact: true }).waitFor({ state: 'attached', timeout: 20_000 });
     await pollFor(async () => (await liveFaces(alice)).some((f) => f.state === 'self'), 20_000, 200, 'alice’s own camera to be on');
@@ -416,7 +446,7 @@ async function main() {
     '-dev-cert',
     '-addr', `127.0.0.1:${RELAY_PORT}`,
     '-metrics-addr', `127.0.0.1:${OPS_PORT}`,
-    '-rooms', '-room-cameras', '-rooms-file', roomsFile,
+    '-rooms', '-room-cameras', '-room-calls', '-rooms-file', roomsFile,
     '-moderation-source', `file:${bansFile}`,
     '-admin-api-token', ADMIN_TOKEN,
     // Every browser here dials from 127.0.0.1, and each camera toggle is a
@@ -443,7 +473,7 @@ async function main() {
 
     // ---- 1. a room created without cameras -----------------------------
     const streamId = await goLive(alice);
-    const plain = await createRoom(alice, { cameras: false, own: streamId });
+    const plain = await createRoom(alice, { own: streamId });
     await joinRoom(bob, plain);
     await pollFor(async () => (await relayRooms()).some((r) => r.kind === 'dynamic' && r.participants === 2), 15_000, 250, 'both to be in the plain room');
     for (const p of [alice, bob]) {
@@ -452,14 +482,14 @@ async function main() {
     }
     if ((await relayRooms()).some((r) => r.camerasOn && r.kind === 'dynamic')) fail('the relay gave cameras to a room created without them');
     await shot(bob, '1-plain-room');
-    log('1 ok: a room created with the checkbox unticked has no Camera button and no call bar, for its creator and a guest');
+    log('1 ok: the Room sheet offers no cameras, and its room has no Camera button and no call bar, for its creator and a guest');
     await leaveRoom(bob);
     await leaveRoom(alice);
 
     // ---- 2. camera on, camera off --------------------------------------
-    const room = await createRoom(alice, { cameras: true, own: streamId });
+    const room = await startCall(carol);
+    await joinFromBroadcaster(alice, room, streamId);
     await joinRoom(bob, room);
-    await joinRoom(carol, room);
     for (const p of [alice, bob, carol]) {
       const ui = await hasCameraUi(p);
       if (!ui.button || !ui.bar) fail(`${p.nick} has no camera UI in a room created with cameras (button=${ui.button}, call bar=${ui.bar})`);

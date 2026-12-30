@@ -2,7 +2,8 @@
 <!--
   The gawk application icon (R44, docs/53): the web app's lightning bolt on a
   rounded purple tile. This file is the single source of truth. png/,
-  gawk.ico, gawk.res, gawk.icns and the iOS asset catalogs under ios/ are
+  gawk.ico, gawk.res, gawk.icns, the iOS asset catalogs under ios/ and the
+  Android launcher layers under android/ are
   generated from it by `go run ./tools/icon generate` and drift-checked in CI
   by `go run ./tools/icon check`. Edit this, regenerate, commit all of it.
 

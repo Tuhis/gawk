@@ -1470,6 +1470,14 @@ since come back.
 
 ### 4.17 History repair: two corruptions rewritten (2026-11-01)
 
+*Removed 2026-12-29 (owner decision).* The repair ran on the reference
+deployment, and its code, `-repair-history` and `config.repairHistory` are
+gone. This section stays as the record of what rows with a `repairs` field
+went through. The bound and the readers' leg rule below still apply, and so
+does the start gate, which now covers the orphan sweep. A data dir last
+written by v1.14.1 or older should boot any release from v1.14.2 until this
+removal once before going further.
+
 **Owner decision, 2026-11-01:** two known corruptions in stored history are
 rewritten in place, despite D4's "the rollup row is permanent". D4 still
 holds for everything else. This is a one-time repair with a recorded scope,
@@ -1801,7 +1809,7 @@ second says *why*:
 
 | Rule | Fires when | Verdict |
 |---|---|---|
-| `intermittent-fps-dips` | ≥1 episode in the window; `bad` at ≥ `DipShareBad` (0.1) of the window or ≥ `DipCountBad` (4) episodes, else `warn` | "Intermittent frame-rate collapse — episodes a median hides" |
+| `intermittent-fps-dips` | ≥1 episode in the window; `bad` at ≥ `dipShareBad` (0.1) of the window or ≥ `dipCountBad` (4) episodes, else `warn` | "Intermittent frame-rate collapse — episodes a median hides" |
 | `keyframe-only-delivery` | during dips, `resyncs ≥ keyframes × 0.5` with ≥2 keyframes seen | "Delta loss is eating whole GOPs — only keyframes are surviving, so the viewer sees the keyframe cadence as its framerate" |
 
 `keyframe-only-delivery` is deliberately **not** a replacement for

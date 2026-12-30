@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,7 +79,20 @@ func TestWG11SessionReportsBroadcasterTelemetry(t *testing.T) {
 	ingest := newIngestCapture(t)
 	relay := newFakeRelay()
 	relay.hello = telemetryHello(t)
-	g := startGW(t, relay, func(o *Options) { o.TelemetryURL = ingest.srv.URL })
+	// Stats ticks whose sample carried the engine's stats (its own 1 s
+	// cadence, so the first tick or two may come before them).
+	var withEngine atomic.Int32
+	g := startGW(t, relay, func(o *Options) {
+		o.TelemetryURL = ingest.srv.URL
+		o.Hooks.sampled = func(ss *session) {
+			ss.mu.Lock()
+			encoded := ss.engStats.EncodedFrames
+			ss.mu.Unlock()
+			if encoded > 0 {
+				withEngine.Add(1)
+			}
+		}
+	})
 	key := newKey(t)
 
 	c, offer := newClientPC(t, clientOpts{})
@@ -93,10 +107,14 @@ func TestWG11SessionReportsBroadcasterTelemetry(t *testing.T) {
 	}
 	c.waitConnected()
 
-	deadline := time.Now().Add(2500 * time.Millisecond)
-	for time.Now().Before(deadline) {
+	// Media until a sample holds both sides: the gateway's (every tick)
+	// and the engine's. The 250 ms report interval keeps every 1 s tick.
+	deadline := time.Now().Add(10 * time.Second)
+	for withEngine.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no stats tick saw the engine's stats")
+		}
 		c.sendGOP(10)
-		time.Sleep(50 * time.Millisecond)
 	}
 	if r := c.delete(); r.code != http.StatusOK && r.code != http.StatusNoContent {
 		t.Fatalf("DELETE: %d %s", r.code, r.body)
@@ -270,7 +288,8 @@ func TestWG11ShutdownWaitsForTheFinalBatch(t *testing.T) {
 			g := startGW(t, relay, func(o *Options) { o.TelemetryURL = ingest.URL })
 			c := connect(t, g.public.URL, newKey(t))
 			c.sendGOP(10)
-			time.Sleep(600 * time.Millisecond) // a few samples
+			// A sample in the reporter: the session's first stats tick.
+			eventually(t, "a stats tick", 5*time.Second, func() bool { return g.ticks.Load() > 0 })
 
 			start := time.Now()
 			g.srv.Close()

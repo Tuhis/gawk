@@ -75,8 +75,6 @@ struct Audio {
 /// See the module docs.
 pub struct Pipeline {
     sender: Arc<Sender>,
-    rt: tokio::runtime::Handle,
-    clock: Arc<dyn Clock>,
     mapper: QpcMapper,
     quality: Quality,
     gate: Arc<Mutex<FrameGate>>,
@@ -90,29 +88,15 @@ pub struct Pipeline {
     /// past the check finishes before `close` returns.
     retired: Arc<Mutex<bool>>,
     pub dropped_backpressure: AtomicU64,
-    /// Frames dropped while no encoder could be built (iOS backgrounding).
-    dropped_no_encoder: AtomicU64,
     /// Encoders the system took away and the pipeline replaced.
     encoder_restarts: AtomicU64,
     pushed: AtomicU64,
     encoded: Arc<AtomicU64>,
 }
 
-/// Where frames went, for the live status and diagnostics.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PipelineCounters {
-    pub pushed: u64,
-    pub admitted: u64,
-    pub dropped_no_content: u64,
-    pub dropped_over_rate: u64,
-    pub dropped_backpressure: u64,
-    pub dropped_no_encoder: u64,
-    pub encoder_restarts: u64,
-    /// Access units out of the encoder.
-    pub encoded: u64,
-    pub width: u32,
-    pub height: u32,
-}
+// The counters the run loop reads, and the seam it reads them through,
+// are `gawk-client`'s (R96, docs/99 D25): the loop is shared with Android.
+pub use gawk_client::broadcast::PipelineCounters;
 
 impl Pipeline {
     /// The send pump starts now; the encoder is built for the first frame's
@@ -146,8 +130,6 @@ impl Pipeline {
         let mapper = host::mapper(&*clock);
         Self {
             sender,
-            rt,
-            clock,
             mapper,
             quality,
             gate,
@@ -177,7 +159,6 @@ impl Pipeline {
             failed: Arc::default(),
             retired: Arc::default(),
             dropped_backpressure: AtomicU64::new(0),
-            dropped_no_encoder: AtomicU64::new(0),
             encoder_restarts: AtomicU64::new(0),
             pushed: AtomicU64::new(0),
             encoded: Arc::new(AtomicU64::new(0)),
@@ -188,7 +169,7 @@ impl Pipeline {
     /// face up/down or unknown) at host time `pts_100ns`: D9's debounced
     /// rotation and D8's rung for the upright size.
     pub fn plan(&self, w: u32, h: u32, rotation: Option<Rotation>, pts_100ns: i64) -> Plan {
-        let ts = self.session_us(Some(pts_100ns));
+        let ts = self.mapper.to_session_us(pts_100ns);
         let r = self.video.lock().unwrap().rotation.observe(rotation, ts);
         let (uw, uh) = r.upright(w, h);
         let rung = self.quality.rung(uw, uh);
@@ -199,13 +180,9 @@ impl Pipeline {
         }
     }
 
-    fn session_us(&self, pts_100ns: Option<i64>) -> u64 {
-        pts_100ns.map_or_else(|| self.clock.now_us(), |p| self.mapper.to_session_us(p))
-    }
-
     /// One upright frame, with its capture status (`SCFrameStatus` raw).
-    pub fn push_video(&self, pixels: &CVPixelBuffer, pts_100ns: Option<i64>, status_raw: i64) {
-        let ts = self.session_us(pts_100ns);
+    pub fn push_video(&self, pixels: &CVPixelBuffer, pts_100ns: i64, status_raw: i64) {
+        let ts = self.mapper.to_session_us(pts_100ns);
         let status = FrameStatus::from_raw(status_raw);
         let mut v = self.video.lock().unwrap();
         // Read under the video lock: a rebuild, which names the codec on
@@ -235,7 +212,6 @@ impl Pipeline {
             // in the background iOS may refuse new sessions until the app
             // is back in front.
             if v.rebuild_retry_at_us.is_some_and(|at| ts < at) {
-                self.dropped_no_encoder.fetch_add(1, Ordering::Relaxed);
                 return;
             }
             let had_encoder = v.lineages > 0;
@@ -246,7 +222,6 @@ impl Pipeline {
                     // The broadcast stays up (keepalive, audio); video
                     // returns with the next encoder that builds.
                     v.rebuild_retry_at_us = Some(ts + ENCODER_RETRY_US);
-                    self.dropped_no_encoder.fetch_add(1, Ordering::Relaxed);
                 }
                 return;
             }
@@ -362,21 +337,8 @@ impl Pipeline {
 
     /// One audio buffer as captured (D11). Audio never fails a broadcast
     /// (R25 Decision 6): any failure silences the lane and says so.
-    pub fn push_audio(
-        &self,
-        asbd: &Asbd,
-        buffers: &[&[u8]],
-        frames: usize,
-        pts_100ns: Option<i64>,
-    ) {
-        let ts = pts_100ns.map_or_else(
-            || {
-                self.clock
-                    .now_us()
-                    .saturating_sub(frames as u64 * 1_000_000 / asbd.sample_rate.max(1.0) as u64)
-            },
-            |p| self.mapper.to_session_us(p),
-        );
+    pub fn push_audio(&self, asbd: &Asbd, buffers: &[&[u8]], frames: usize, pts_100ns: i64) {
+        let ts = self.mapper.to_session_us(pts_100ns);
         let mut a = self.audio.lock().unwrap();
         let a = &mut *a;
         if a.lane.is_none() {
@@ -495,22 +457,42 @@ impl Pipeline {
             dropped_no_content: v.admission.dropped_no_content,
             dropped_over_rate: v.admission.dropped_over_rate,
             dropped_backpressure: self.dropped_backpressure.load(Ordering::Relaxed),
-            dropped_no_encoder: self.dropped_no_encoder.load(Ordering::Relaxed),
             encoder_restarts: self.encoder_restarts.load(Ordering::Relaxed),
             encoded: self.encoded.load(Ordering::Relaxed),
             width,
             height,
         }
     }
-
-    /// The runtime the pump runs on.
-    pub fn runtime(&self) -> &tokio::runtime::Handle {
-        &self.rt
-    }
 }
 
 impl Drop for Pipeline {
     fn drop(&mut self) {
         self.send_task.abort();
+    }
+}
+
+/// The shared run loop's view of this pipeline (docs/99 D25): VideoToolbox
+/// fed the frames Swift pushes.
+impl gawk_client::broadcast::MediaPipeline for Pipeline {
+    fn counters(&self) -> PipelineCounters {
+        Pipeline::counters(self)
+    }
+    fn rung(&self) -> Option<Rung> {
+        Pipeline::rung(self)
+    }
+    fn audio_state(&self) -> &'static str {
+        Pipeline::audio_state(self)
+    }
+    fn force_idr(&self) {
+        Pipeline::force_idr(self)
+    }
+    fn take_failure(&self) -> Option<String> {
+        Pipeline::take_failure(self)
+    }
+    fn close(&self) {
+        Pipeline::close(self)
+    }
+    fn encoder_name(&self) -> String {
+        "VideoToolbox H.264".into()
     }
 }

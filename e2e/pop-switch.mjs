@@ -467,6 +467,11 @@ async function main() {
     headless: true,
     args: [
       '--no-sandbox',
+      // Evidence for a dial that goes unanswered (the 5 s freeze of
+      // 2026-12-09, where the PoP logged nothing for the first attempt): the
+      // browser's side of every QUIC handshake. The default capture mode
+      // leaves out credentials. Written when the browser closes.
+      `--log-net-log=${join(OUT, 'chrome-net-log.json')}`,
       `--ip-address-space-overrides=127.0.0.1:${PREVIEW_PORT}=public,127.0.0.1:${HOME_PORT}=public`,
     ],
   });

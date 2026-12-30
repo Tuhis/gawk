@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -419,163 +420,179 @@ func (h *harness) fetches(id string) int {
 // CF5/D12: in flag mode with flagRoute false nothing is sampled — and once
 // the route exists, sampling starts.
 func TestFlagModeWithoutRouteSamplesNothing(t *testing.T) {
-	h := newHarness(t, screening.ModeFlag, func(o *Options) {
-		o.TargetsRefresh = 20 * time.Millisecond
-		o.PausedLogEvery = time.Hour
-	})
-	h.adm.flagRoute = false
-	h.adm.targets = []screening.Target{target("ABC234", "e1")}
-	h.rel.script("ABC234", "e1", scores(0.1)...)
-	stop := h.run()
-	time.Sleep(300 * time.Millisecond)
-	if n := h.fetches("ABC234"); n != 0 {
-		stop()
-		t.Fatalf("%d fetches while paused", n)
-	}
-	if !strings.Contains(h.logs.String(), "sampling nothing") {
-		stop()
-		t.Fatalf("the pause was not logged:\n%s", h.logs.String())
-	}
-	h.adm.mu.Lock()
-	h.adm.flagRoute = true
-	h.adm.mu.Unlock()
-	time.Sleep(300 * time.Millisecond)
-	stop()
-	if n := h.fetches("ABC234"); n == 0 {
-		t.Fatal("no fetch after the route came back")
-	}
-	// D22: every poll names this pod's share.
-	for _, p := range h.adm.polls {
-		if p != [2]int{1, 2} {
-			t.Fatalf("poll %v, want shard 1 of 2", p)
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, screening.ModeFlag, func(o *Options) {
+			o.TargetsRefresh = 20 * time.Millisecond
+			o.PausedLogEvery = time.Hour
+		})
+		h.adm.flagRoute = false
+		h.adm.targets = []screening.Target{target("ABC234", "e1")}
+		h.rel.script("ABC234", "e1", scores(0.1)...)
+		stop := h.run()
+		time.Sleep(300 * time.Millisecond) // the bubble's fake clock
+		synctest.Wait()
+		if n := h.fetches("ABC234"); n != 0 {
+			stop()
+			t.Fatalf("%d fetches while paused", n)
 		}
-	}
+		if !strings.Contains(h.logs.String(), "sampling nothing") {
+			stop()
+			t.Fatalf("the pause was not logged:\n%s", h.logs.String())
+		}
+		h.adm.mu.Lock()
+		h.adm.flagRoute = true
+		h.adm.mu.Unlock()
+		time.Sleep(300 * time.Millisecond) // the bubble's fake clock
+		synctest.Wait()
+		stop()
+		if n := h.fetches("ABC234"); n == 0 {
+			t.Fatal("no fetch after the route came back")
+		}
+		// D22: every poll names this pod's share.
+		for _, p := range h.adm.polls {
+			if p != [2]int{1, 2} {
+				t.Fatalf("poll %v, want shard 1 of 2", p)
+			}
+		}
+	})
 }
 
 // D11: exempt broadcasts are listed and never sampled; muted ones are
 // sampled.
 func TestExemptNeverSampledMutedIs(t *testing.T) {
-	h := newHarness(t, screening.ModeFlag, nil)
-	ex := target("EXEMP2", "e1")
-	ex.Exempt = true
-	mu := target("MUTED2", "e2")
-	mu.Muted = true
-	h.adm.targets = []screening.Target{ex, mu}
-	h.rel.script("EXEMP2", "e1", scores(0.9)...)
-	h.rel.script("MUTED2", "e2", scores(0.1)...)
-	stop := h.run()
-	time.Sleep(300 * time.Millisecond)
-	stop()
-	if n := h.fetches("EXEMP2"); n != 0 {
-		t.Fatalf("an exempt broadcast was fetched %d times", n)
-	}
-	if n := h.fetches("MUTED2"); n == 0 {
-		t.Fatal("a muted broadcast was not sampled")
-	}
-	if got := testutil.ToFloat64(h.opts.Metrics.targets.WithLabelValues("exempt")); got != 1 {
-		t.Fatalf("exempt gauge %v", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, screening.ModeFlag, nil)
+		ex := target("EXEMP2", "e1")
+		ex.Exempt = true
+		mu := target("MUTED2", "e2")
+		mu.Muted = true
+		h.adm.targets = []screening.Target{ex, mu}
+		h.rel.script("EXEMP2", "e1", scores(0.9)...)
+		h.rel.script("MUTED2", "e2", scores(0.1)...)
+		stop := h.run()
+		time.Sleep(300 * time.Millisecond) // the bubble's fake clock
+		synctest.Wait()
+		stop()
+		if n := h.fetches("EXEMP2"); n != 0 {
+			t.Fatalf("an exempt broadcast was fetched %d times", n)
+		}
+		if n := h.fetches("MUTED2"); n == 0 {
+			t.Fatal("a muted broadcast was not sampled")
+		}
+		if got := testutil.ToFloat64(h.opts.Metrics.targets.WithLabelValues("exempt")); got != 1 {
+			t.Fatalf("exempt gauge %v", got)
+		}
+	})
 }
 
 // CF5: a broadcast whose frames never decode fails only its own samples; the
 // others keep being sampled and counted.
 func TestBadFramesFailOnlyTheirBroadcast(t *testing.T) {
-	h := newHarness(t, screening.ModeObserve, func(o *Options) { o.BatchInterval = 50 * time.Millisecond })
-	h.adm.targets = []screening.Target{target("BADBAD", "e1"), target("GDDD22", "e2"), target("GDDD33", "e3")}
-	h.rel.script("BADBAD", "e1", step{bad: true})
-	h.rel.script("GDDD22", "e2", scores(0.5)...)
-	h.rel.script("GDDD33", "e3", scores(0.5)...)
-	stop := h.run()
-	time.Sleep(400 * time.Millisecond)
-	stop()
-	taken := map[string]int{}
-	for _, b := range h.adm.batches {
-		for _, s := range b.Sessions {
-			taken[s.BroadcastID] += s.Taken
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, screening.ModeObserve, func(o *Options) { o.BatchInterval = 50 * time.Millisecond })
+		h.adm.targets = []screening.Target{target("BADBAD", "e1"), target("GDDD22", "e2"), target("GDDD33", "e3")}
+		h.rel.script("BADBAD", "e1", step{bad: true})
+		h.rel.script("GDDD22", "e2", scores(0.5)...)
+		h.rel.script("GDDD33", "e3", scores(0.5)...)
+		stop := h.run()
+		time.Sleep(400 * time.Millisecond) // the bubble's fake clock
+		synctest.Wait()
+		stop()
+		taken := map[string]int{}
+		for _, b := range h.adm.batches {
+			for _, s := range b.Sessions {
+				taken[s.BroadcastID] += s.Taken
+			}
 		}
-	}
-	if taken["BADBAD"] != 0 || taken["GDDD22"] < 2 || taken["GDDD33"] < 2 {
-		t.Fatalf("samples taken %v", taken)
-	}
-	if h.fetches("BADBAD") < 2 {
-		t.Fatalf("the bad broadcast left the rotation after %d fetches", h.fetches("BADBAD"))
-	}
+		if taken["BADBAD"] != 0 || taken["GDDD22"] < 2 || taken["GDDD33"] < 2 {
+			t.Fatalf("samples taken %v", taken)
+		}
+		if h.fetches("BADBAD") < 2 {
+			t.Fatalf("the bad broadcast left the rotation after %d fetches", h.fetches("BADBAD"))
+		}
+	})
 }
 
 // CF5/D6: at 3× overload every broadcast's interval stretches by the same
 // factor and none is left unsampled.
 func TestOverloadStretchesEvenly(t *testing.T) {
-	ids := []string{"AAAAA2", "BBBBB2", "CCCCC2", "DDDDD2", "EEEEE2", "FFFFF2"}
-	run := func(workers int) map[string]time.Duration {
-		h := newHarness(t, screening.ModeObserve, func(o *Options) {
-			o.Interval = 300 * time.Millisecond
-			o.Workers = workers
-		})
-		h.rel.delay = 150 * time.Millisecond
-		for _, id := range ids {
-			h.adm.targets = append(h.adm.targets, target(id, "e-"+id))
-			h.rel.script(id, "e-"+id, scores(0.1)...)
+	synctest.Test(t, func(t *testing.T) {
+		ids := []string{"AAAAA2", "BBBBB2", "CCCCC2", "DDDDD2", "EEEEE2", "FFFFF2"}
+		run := func(workers int) map[string]time.Duration {
+			h := newHarness(t, screening.ModeObserve, func(o *Options) {
+				o.Interval = 300 * time.Millisecond
+				o.Workers = workers
+			})
+			h.rel.delay = 150 * time.Millisecond
+			for _, id := range ids {
+				h.adm.targets = append(h.adm.targets, target(id, "e-"+id))
+				h.rel.script(id, "e-"+id, scores(0.1)...)
+			}
+			stop := h.run()
+			time.Sleep(3 * time.Second) // the bubble's fake clock
+			synctest.Wait()
+			got := h.e.EffectiveIntervals()
+			eff := testutil.ToFloat64(h.opts.Metrics.effective)
+			stop()
+			for _, id := range ids {
+				if h.fetches(id) < 2 {
+					t.Fatalf("workers=%d: %s sampled %d times", workers, id, h.fetches(id))
+				}
+			}
+			longest := time.Duration(0)
+			for _, d := range got {
+				longest = max(longest, d)
+			}
+			if diff := eff - longest.Seconds(); diff > 1e-9 || diff < -1e-9 {
+				t.Fatalf("gauge %v, longest interval %v", eff, longest)
+			}
+			return got
 		}
-		stop := h.run()
-		time.Sleep(3 * time.Second)
-		got := h.e.EffectiveIntervals()
-		eff := testutil.ToFloat64(h.opts.Metrics.effective)
-		stop()
-		for _, id := range ids {
-			if h.fetches(id) < 2 {
-				t.Fatalf("workers=%d: %s sampled %d times", workers, id, h.fetches(id))
+		// One worker, 150 ms a sample, six broadcasts every 300 ms: 3× the work
+		// one worker can do, so each interval stretches to ~900 ms.
+		for id, d := range run(1) {
+			if d < 750*time.Millisecond || d > 1150*time.Millisecond {
+				t.Errorf("overloaded: %s interval %s, want ~900ms", id, d)
 			}
 		}
-		longest := time.Duration(0)
-		for _, d := range got {
-			longest = max(longest, d)
+		// Enough workers: the target interval holds.
+		for id, d := range run(6) {
+			if d < 250*time.Millisecond || d > 450*time.Millisecond {
+				t.Errorf("unloaded: %s interval %s, want ~300ms", id, d)
+			}
 		}
-		if diff := eff - longest.Seconds(); diff > 1e-9 || diff < -1e-9 {
-			t.Fatalf("gauge %v, longest interval %v", eff, longest)
-		}
-		return got
-	}
-	// One worker, 150 ms a sample, six broadcasts every 300 ms: 3× the work
-	// one worker can do, so each interval stretches to ~900 ms.
-	for id, d := range run(1) {
-		if d < 750*time.Millisecond || d > 1150*time.Millisecond {
-			t.Errorf("overloaded: %s interval %s, want ~900ms", id, d)
-		}
-	}
-	// Enough workers: the target interval holds.
-	for id, d := range run(6) {
-		if d < 250*time.Millisecond || d > 450*time.Millisecond {
-			t.Errorf("unloaded: %s interval %s, want ~300ms", id, d)
-		}
-	}
+	})
 }
 
 // D8: no frame byte reaches a log line or a metric, whatever fails.
 func TestNoFrameBytesInLogsOrMetrics(t *testing.T) {
-	h := newHarness(t, screening.ModeFlag, func(o *Options) { o.BatchInterval = 50 * time.Millisecond })
-	h.adm.targets = []screening.Target{target("BADBAD", "e1"), target("GDDD22", "e2")}
-	h.rel.script("BADBAD", "e1", step{bad: true})
-	h.rel.script("GDDD22", "e2", scores(0.9, 0.9, 0.9, 0.9, 0.9, 0.1)...)
-	stop := h.run()
-	time.Sleep(500 * time.Millisecond)
-	stop()
-	var metrics bytes.Buffer
-	mfs, err := h.reg.Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, mf := range mfs {
-		metrics.WriteString(mf.String())
-	}
-	marker := []byte(frameMarker)
-	for name, text := range map[string]string{"logs": h.logs.String(), "metrics": metrics.String()} {
-		for _, form := range []string{frameMarker, hex.EncodeToString(marker), base64.StdEncoding.EncodeToString(marker), base64.StdEncoding.EncodeToString(marker[:12])} {
-			if strings.Contains(text, form) {
-				t.Fatalf("frame bytes in the %s:\n%s", name, text)
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, screening.ModeFlag, func(o *Options) { o.BatchInterval = 50 * time.Millisecond })
+		h.adm.targets = []screening.Target{target("BADBAD", "e1"), target("GDDD22", "e2")}
+		h.rel.script("BADBAD", "e1", step{bad: true})
+		h.rel.script("GDDD22", "e2", scores(0.9, 0.9, 0.9, 0.9, 0.9, 0.1)...)
+		stop := h.run()
+		time.Sleep(500 * time.Millisecond) // the bubble's fake clock
+		synctest.Wait()
+		stop()
+		var metrics bytes.Buffer
+		mfs, err := h.reg.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mf := range mfs {
+			metrics.WriteString(mf.String())
+		}
+		marker := []byte(frameMarker)
+		for name, text := range map[string]string{"logs": h.logs.String(), "metrics": metrics.String()} {
+			for _, form := range []string{frameMarker, hex.EncodeToString(marker), base64.StdEncoding.EncodeToString(marker), base64.StdEncoding.EncodeToString(marker[:12])} {
+				if strings.Contains(text, form) {
+					t.Fatalf("frame bytes in the %s:\n%s", name, text)
+				}
 			}
 		}
-	}
-	if !strings.Contains(h.logs.String(), "keyframe decode failed") {
-		t.Fatal("the failure path was not exercised")
-	}
+		if !strings.Contains(h.logs.String(), "keyframe decode failed") {
+			t.Fatal("the failure path was not exercised")
+		}
+	})
 }

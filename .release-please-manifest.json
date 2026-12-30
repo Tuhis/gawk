@@ -1,12 +1,13 @@
 {
-  "gawk-server": "0.46.0",
-  "gawk-app": "0.76.1",
-  "gawk-telemetry": "1.22.1",
-  "gawk-broadcast-desktop": "2.21.0",
-  "gawk-admin": "1.14.0",
-  "gawk-ios": "1.12.0",
-  "gawk-sampler": "1.2.0",
-  "gawk-mumble-bridge": "1.4.0",
-  "gawk-whip-gateway": "1.2.0",
-  "gawk-mmproxy": "1.0.0"
+  "gawk-server": "0.51.0",
+  "gawk-app": "0.82.1",
+  "gawk-telemetry": "1.25.0",
+  "gawk-broadcast-desktop": "2.26.0",
+  "gawk-admin": "1.16.1",
+  "gawk-ios": "1.17.1",
+  "gawk-sampler": "1.2.2",
+  "gawk-mumble-bridge": "1.5.1",
+  "gawk-whip-gateway": "1.2.2",
+  "gawk-mmproxy": "1.0.0",
+  "gawk-android": "1.1.1"
 }

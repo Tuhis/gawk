@@ -38,6 +38,8 @@ pub struct Params {
     pub peak_bps: u32,
     /// The `encoder` pin (OD12): the cascade reduced to it, still trialled.
     pub encoder_pin: String,
+    /// The Quality page's advanced settings for `vah264enc`.
+    pub tuning: gst_policy::VaTuning,
     pub last_good_encoder: String,
     pub audio: AudioPlan,
 }
@@ -237,7 +239,7 @@ impl Pipeline {
         let pinned = order.len() == 1 && !params.encoder_pin.trim().is_empty();
         let last_good = gst_policy::find(params.last_good_encoder.trim());
         log::info!(
-            "pipeline build: {:?} node {} → {}x{}@{} {} bps, encoder pin {:?}, last-good {:?}",
+            "pipeline build: {:?} node {} → {}x{}@{} {} bps, encoder pin {:?}, bitrate smoothing (cpb) {:?} ms, quality limit (min-qp) {:?}, last-good {:?}",
             params.grant.kind,
             params.grant.node_id,
             params.width,
@@ -245,6 +247,8 @@ impl Pipeline {
             params.fps,
             params.peak_bps,
             params.encoder_pin,
+            gst_policy::effective_cpb_ms(params.tuning.cpb_ms),
+            gst_policy::effective_min_qp(params.tuning.min_qp),
             last_good.map(Candidate::element)
         );
         let live = LiveParams {
@@ -254,10 +258,12 @@ impl Pipeline {
             height: params.height,
             fps: params.fps,
             peak_bps: params.peak_bps,
+            tuning: params.tuning,
         };
         let runner = GstTrialRunner {
             fps: params.fps,
             peak_bps: params.peak_bps,
+            tuning: params.tuning,
         };
         let share_mode = match params.grant.kind {
             gawk_capture::portal::SourceKind::Window => "window",
@@ -495,6 +501,10 @@ impl Media for Pipeline {
 
     fn switch_audio_to_system(&self) {
         self.audio.switch_to_system();
+    }
+
+    fn switch_sound(&self, choice: &gawk_ui::sound::Choice) {
+        self.audio.switch(choice);
     }
 
     /// Portal capture is damage-driven: a still screen delivers nothing,

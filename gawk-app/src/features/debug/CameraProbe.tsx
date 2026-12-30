@@ -13,12 +13,16 @@
 //     VideoFrame made from a 2D canvas drawn back (is it black on iOS?);
 //   - a centre-square crop with drawImage's nine arguments, from the frame
 //     and from a VP8 encode → decode round trip, with the decoded frame's
-//     numbers (does the crop squeeze?).
+//     numbers (does the crop squeeze?);
+//   - the same two frames cropped the way a room tile crops a face
+//     (FaceVideo.tsx: the canvas is the frame's own size, the frame is drawn
+//     whole, and CSS object-fit: cover crops it), for comparison.
 //
 // One screenshot of the page answers both reports.
 
 import { useRef, useState } from 'react';
 import { cameraConstraints } from '../../media/camera';
+import { framePixels } from '../room/camera/FaceVideo';
 import styles from './debug.module.css';
 
 type Lines = [string, string][];
@@ -46,6 +50,13 @@ function sized(canvas: HTMLCanvasElement, w: number, h: number): CanvasRendering
 function cropSquare(ctx: CanvasRenderingContext2D, src: CanvasImageSource, w: number, h: number, box: number): void {
   const side = Math.min(w, h);
   ctx.drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, box, box);
+}
+
+// A room tile's crop: the frame drawn whole at its own pixel size; the
+// canvas's object-fit: cover (pic's `cover`) does the cropping.
+function drawWhole(canvas: HTMLCanvasElement, frame: VideoFrame): void {
+  const { width, height } = framePixels(frame);
+  sized(canvas, width, height)?.drawImage(frame, 0, 0, width, height);
 }
 
 async function roundTrip(frame: VideoFrame): Promise<VideoFrame> {
@@ -82,6 +93,8 @@ export function CameraProbe() {
   const fromCanvasFrame = useRef<HTMLCanvasElement | null>(null);
   const cropFrame = useRef<HTMLCanvasElement | null>(null);
   const cropDecoded = useRef<HTMLCanvasElement | null>(null);
+  const coverFrame = useRef<HTMLCanvasElement | null>(null);
+  const coverDecoded = useRef<HTMLCanvasElement | null>(null);
   const [lines, setLines] = useState<Lines>([]);
   const [busy, setBusy] = useState(false);
 
@@ -129,12 +142,14 @@ export function CameraProbe() {
 
       const c = sized(cropFrame.current!, 160, 160);
       if (c) cropSquare(c, frame, frame.displayWidth, frame.displayHeight, 160);
+      drawWhole(coverFrame.current!, frame);
 
       try {
         const decoded = await roundTrip(frame);
         add(frameLines('decoded', decoded));
         const d = sized(cropDecoded.current!, 160, 160);
         if (d) cropSquare(d, decoded, decoded.displayWidth, decoded.displayHeight, 160);
+        drawWhole(coverDecoded.current!, decoded);
         decoded.close();
       } catch (e) {
         add([['round trip', String(e)]]);
@@ -148,9 +163,16 @@ export function CameraProbe() {
     }
   };
 
-  const pic = (label: string, ref: React.RefObject<HTMLCanvasElement | null>) => (
+  const pic = (label: string, ref: React.RefObject<HTMLCanvasElement | null>, cover = false) => (
     <figure style={{ margin: 0 }}>
-      <canvas ref={ref} style={{ width: 160, height: 'auto', maxHeight: 220, objectFit: 'contain', background: '#222', display: 'block' }} />
+      <canvas
+        ref={ref}
+        style={
+          cover
+            ? { width: 160, height: 160, objectFit: 'cover', background: '#222', display: 'block' }
+            : { width: 160, height: 'auto', maxHeight: 220, objectFit: 'contain', background: '#222', display: 'block' }
+        }
+      />
       <figcaption style={{ fontSize: 12 }}>{label}</figcaption>
     </figure>
   );
@@ -172,6 +194,8 @@ export function CameraProbe() {
         {pic('2D canvas → VideoFrame', fromCanvasFrame)}
         {pic('frame, square crop', cropFrame)}
         {pic('decoded, square crop', cropDecoded)}
+        {pic('frame, CSS crop (tile)', coverFrame, true)}
+        {pic('decoded, CSS crop (tile)', coverDecoded, true)}
       </div>
       <table style={{ marginTop: 12, fontSize: 12, borderCollapse: 'collapse' }}>
         <tbody>

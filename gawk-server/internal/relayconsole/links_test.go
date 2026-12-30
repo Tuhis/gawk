@@ -73,7 +73,7 @@ func TestJoinQRGoldens(t *testing.T) {
 }
 
 // The gawk://server form, restated from the R66 link vectors
-// (gawk-broadcast-desktop/crates/engine/tests/link-vectors.json,
+// (gawk-rust-core/crates/engine/tests/link-vectors.json,
 // "server/accept: a LAN relay with both hashes and a label" and the IPv6
 // vector), byte for byte in their canonical form.
 func TestServerLinkMatchesTheLinkVectors(t *testing.T) {

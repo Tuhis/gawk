@@ -231,6 +231,17 @@ export const CLOSE_CODE_PUBLISH_MINTED = 4017;
 // wire.CloseCodeRelayFull.
 export const CLOSE_CODE_BROADCAST_FULL = 4018;
 export const CLOSE_CODE_RELAY_FULL = 4019;
+// R97 (docs/100 D13): closes the room control session of a participant a
+// keeper removed, after a RoomEvent Removed record so a browser that never
+// reads the close code still knows. TERMINAL for the room session: the link
+// alone does not bring them back, they must ask to join again. Mirrored from
+// Go wire.CloseCodeRoomRemoved.
+export const CLOSE_CODE_ROOM_REMOVED = 4021;
+// R97 (docs/100 D20, D21): closes a desktop companion session whose share
+// ended for a reason it was told in a RoomEvent ShareEnded record. TERMINAL:
+// the companion must not reconnect, and ends its broadcast. Room control
+// sessions only. Mirrored from Go wire.CloseCodeRoomShareEnded.
+export const CLOSE_CODE_ROOM_SHARE_ENDED = 4022;
 
 // SessionClosing: relay→client on its own server-opened uni
 // stream, a settle interval BEFORE the relay closes the session with this
@@ -1161,6 +1172,29 @@ export const RELAY_IDENTITY_MAX_NAME_LEN = 64;
 // notices is an appended field, so an unknown bit from a newer relay must
 // still parse.
 export const RELAY_NOTICE_SCREENING = 0x01;
+// Notices bit 1: this relay takes reports (R100, docs/103 D2, -reports).
+// Report is offered only where it is set (D19).
+export const RELAY_NOTICE_REPORTS = 0x02;
+// The appended terms URL's bound (docs/103 D1).
+export const MAX_TERMS_URL_LEN = 200;
+
+/**
+ * Whether u is a terms URL the wire carries (docs/103 D21): "https://", then
+ * a host that does not start with '/', '?' or '#', all printable ASCII
+ * without spaces, at most MAX_TERMS_URL_LEN bytes. Byte-wise, as in Go and
+ * Rust, so the three copies agree.
+ */
+export function validTermsUrl(u: string): boolean {
+  const scheme = 'https://';
+  if (u.length <= scheme.length || u.length > MAX_TERMS_URL_LEN || !u.startsWith(scheme)) return false;
+  const first = u[scheme.length];
+  if (first === '/' || first === '?' || first === '#') return false;
+  for (let i = 0; i < u.length; i++) {
+    const c = u.charCodeAt(i);
+    if (c < 0x21 || c > 0x7e) return false;
+  }
+  return true;
+}
 
 export interface RelayIdentityMessage {
   serverVersion: string;
@@ -1168,9 +1202,13 @@ export interface RelayIdentityMessage {
   // host.
   name: string;
   // The appended notices byte; 0 when the relay sent none. The encoder
-  // writes it only when non-zero, so a notice-less identity stays
-  // byte-identical to the pre-R40 vectors.
+  // writes it when non-zero or when termsUrl follows it, so an identity
+  // with neither stays byte-identical to the pre-R40 vectors.
   notices?: number;
+  // The operator's terms (R100, docs/103 D2), "" or absent for none. A
+  // malformed one is dropped by the parser, keeping the rest (D21).
+  // Attacker-influenced like name.
+  termsUrl?: string;
 }
 
 export function encodeRelayIdentity(msg: RelayIdentityMessage): Uint8Array<ArrayBuffer> {
@@ -1186,7 +1224,13 @@ export function encodeRelayIdentity(msg: RelayIdentityMessage): Uint8Array<Array
   if (!Number.isInteger(notices) || notices < 0 || notices > 0xff) {
     throw new WireError(`relay identity notices ${notices} is not a byte`);
   }
-  const out = new Uint8Array(4 + version.length + 1 + name.length + (notices !== 0 ? 1 : 0));
+  const terms = msg.termsUrl ?? '';
+  if (terms !== '' && !validTermsUrl(terms)) {
+    throw new WireError('relay identity terms URL is not a valid https URL');
+  }
+  const withNotices = notices !== 0 || terms !== '';
+  const tail = (withNotices ? 1 : 0) + (terms !== '' ? 1 + terms.length : 0);
+  const out = new Uint8Array(4 + version.length + 1 + name.length + tail);
   out[0] = WIRE_VERSION;
   out[1] = TYPE_RELAY_IDENTITY;
   out[2] = 0;
@@ -1194,8 +1238,18 @@ export function encodeRelayIdentity(msg: RelayIdentityMessage): Uint8Array<Array
   out.set(version, 4);
   out[4 + version.length] = name.length;
   out.set(name, 4 + version.length + 1);
-  if (notices !== 0) out[4 + version.length + 1 + name.length] = notices;
+  let off = 4 + version.length + 1 + name.length;
+  if (withNotices) out[off++] = notices;
+  if (terms !== '') {
+    out[off++] = terms.length;
+    for (let i = 0; i < terms.length; i++) out[off++] = terms.charCodeAt(i);
+  }
   return out;
+}
+
+/** Whether a parsed identity says the relay takes reports (docs/103 D19). */
+export function relayTakesReports(identity: RelayIdentityMessage | null | undefined): boolean {
+  return ((identity?.notices ?? 0) & RELAY_NOTICE_REPORTS) !== 0;
 }
 
 /** Whether a parsed identity carries the screening notice (docs/71 D13). */
@@ -1242,10 +1296,22 @@ export function parseRelayIdentity(msg: Uint8Array): RelayIdentityMessage {
     throw new WireError('relay identity name is not valid UTF-8');
   }
   // The first byte past the name is the notices byte (docs/71 §9.3), absent
-  // = 0; every byte after it is the reserved extension space — ignored.
-  const nameEnd = nameStart + nameLen;
-  const notices = nameEnd < msg.length ? msg[nameEnd] : 0;
-  return { serverVersion: new TextDecoder().decode(versionBytes), name, notices };
+  // = 0; then R100's terms URL (docs/103 D2), dropped when malformed; every
+  // byte after that is the reserved extension space — ignored.
+  let off = nameStart + nameLen;
+  const notices = off < msg.length ? msg[off++] : 0;
+  let termsUrl = '';
+  if (off < msg.length) {
+    const n = msg[off];
+    if (off + 1 + n <= msg.length) {
+      let u = '';
+      for (const b of msg.subarray(off + 1, off + 1 + n)) u += String.fromCharCode(b);
+      if (validTermsUrl(u)) termsUrl = u;
+    }
+  }
+  const id: RelayIdentityMessage = { serverVersion: new TextDecoder().decode(versionBytes), name, notices };
+  if (termsUrl !== '') id.termsUrl = termsUrl;
+  return id;
 }
 
 // TelemetryEndpoint: version, type 0x12, strict-zero flags, uint16 urlLen
@@ -1334,7 +1400,7 @@ function validateTelemetryEndpointUrl(url: string): void {
 //   0x13 RoomHello (client → relay, once, first record on the stream):
 //     byte 2   uint8 protocol      ROOM_PROTOCOL_VERSION
 //     byte 3   uint8 clientKind    ROOM_CLIENT_*
-//     byte 4   uint8 wantCaps      ROOM_CAP_* bitmap; bits 3-7 reserved (0)
+//     byte 4   uint8 wantCaps      ROOM_CAP_* bitmap; bits 4-7 reserved (0)
 //     byte 5   uint8 nickLen       0..MAX_ROOM_NICKNAME_LEN
 //     bytes 6+ nickname            valid UTF-8
 //
@@ -1414,6 +1480,31 @@ function validateTelemetryEndpointUrl(url: string): void {
 //     ROOM_CAP_CAMERA, and each ticket only to the one that asked for it.
 //     Older clients skip all three as unknown kinds.
 //
+//     Admission (R97, docs/100 §5.4), all OUT OF SEQUENCE: the first three
+//     go only to participants that asked for ROOM_CAP_ASK, Pass and Removed
+//     to one participant each.
+//       KnockQueue:    uint8 count (0..MAX_ROOM_KNOCKS), then that many
+//                      RoomKnockEntry records, knockIds non-zero and
+//                      strictly ascending
+//       KnockAnswered: uint16 knockId (non-zero), uint8 outcome
+//                      (ROOM_KNOCK_OUTCOME_*), uint16 by (the participant
+//                      who answered; 0 for cancelled and expired)
+//       AskToJoin:     uint8 flags (ROOM_ASK_FLAG_*); bits 2-7 reserved (0)
+//       Pass:          uint8 passLen (ROOM_PASS_SIZE) + the pass
+//       Removed:       no payload
+//
+//     RoomKnockEntry record:
+//       uint16 knockId, uint8 flags (ROOM_KNOCK_ENTRY_FLAG_*), uint16
+//       seconds waited, uint8 nickLen (1..MAX_ROOM_NICKNAME_LEN) + nickname
+//
+//     The desktop share (R97, docs/100 §5.11), all OUT OF SEQUENCE and to
+//     one participant or companion each:
+//       ShareHandoff:  uint8 ticketLen (1..MAX_SHARE_TICKET_LEN) + the share
+//                      ticket (opaque here), the SHARE_CLAIM_KEY_SIZE-byte
+//                      claim key
+//       CompanionKey:  the COMPANION_KEY_SIZE-byte key
+//       ShareEnded:    uint8 reason (ROOM_SHARE_ENDED_*)
+//
 //   0x16 RoomCommand (client → relay):
 //     byte 2   uint8 kind          ROOM_COMMAND_* kind
 //     3+       payload by kind:
@@ -1427,6 +1518,12 @@ function validateTelemetryEndpointUrl(url: string): void {
 //       CameraAttach (R89): uint8 idLen + broadcast ID, uint8 tokenLen
 //                    (RESUME_TOKEN_SIZE) + resume token, uint8 nonceLen
 //                    (CAMERA_NONCE_SIZE) + the publish ticket's nonce
+//       Admit (R97):        uint16 knockId (0: everyone waiting)
+//       Decline (R97):      uint16 knockId (non-zero)
+//       SetAskToJoin (R97): uint8 flags (ROOM_ASK_FLAG_ON only; bits 1-7 0)
+//       Remove (R97):       uint16 participantId (non-zero)
+//       ShareHandoff (R97): no payload
+//       ClaimShare (R97):   the SHARE_CLAIM_KEY_SIZE-byte claim key
 //
 // Parsers never copy: a returned creatorToken / resumeToken is a subarray
 // view of the input record.
@@ -1477,6 +1574,18 @@ export const MAX_ROOM_CAMERAS = 255;
 // Bounds the stream owners in one CameraRosterUpdated event: the uint8
 // attachment count of RoomState.
 export const MAX_ROOM_STREAM_OWNERS = 255;
+// R97 (docs/100 D4): the byte length of an Ask to join pass — a uint32 pass
+// ID and a 12-byte truncated HMAC.
+export const ROOM_PASS_SIZE = 16;
+// Bounds the entries in one KnockQueue event, and so -room-max-knocks.
+export const MAX_ROOM_KNOCKS = 32;
+// Bounds a desktop share ticket (docs/100 D19): what a uint8 length can say.
+export const MAX_SHARE_TICKET_LEN = 255;
+// The byte length of the claim key a ShareHandoff event carries and a
+// ClaimShare command returns (docs/100 D23).
+export const SHARE_CLAIM_KEY_SIZE = 16;
+// The byte length of a companion's reconnect key (docs/100 D20).
+export const COMPANION_KEY_SIZE = 16;
 
 // Client kinds (RoomHello clientKind, Participant kind).
 export const ROOM_CLIENT_WEB_VIEWER = 0;
@@ -1499,10 +1608,16 @@ const ROOM_CLIENT_KIND_MAX = ROOM_CLIENT_NATIVE;
 //       client that cannot parse the bit never receives it;
 //   (b) a relay older than R89 closes the control session on a hello that
 //       carries the bit, so a client retries the hello once without it.
+//
+// ROOM_CAP_ASK (R97, docs/100 D11) follows the camera bit's two rules: no
+// parser before R97 accepts 0x08. It means "this client understands Ask to
+// join": its participant receives the admission events and may answer a
+// knock. Whether the room asks is the AskToJoin event, not this bit.
 export const ROOM_CAP_CHAT = 0x01;
 export const ROOM_CAP_VOICE = 0x02;
 export const ROOM_CAP_CAMERA = 0x04;
-const ROOM_CAP_MASK = ROOM_CAP_CHAT | ROOM_CAP_VOICE | ROOM_CAP_CAMERA;
+export const ROOM_CAP_ASK = 0x08;
+const ROOM_CAP_MASK = ROOM_CAP_CHAT | ROOM_CAP_VOICE | ROOM_CAP_CAMERA | ROOM_CAP_ASK;
 
 // RoomState flags.
 // Set for a dynamic room (clear: static).
@@ -1529,8 +1644,11 @@ export const ROOM_PARTICIPANT_FLAG_STREAMING = 0x02;
 const ROOM_PARTICIPANT_FLAG_MASK = ROOM_PARTICIPANT_FLAG_SPEAKING | ROOM_PARTICIPANT_FLAG_STREAMING;
 
 // RoomEvent kinds. 0x40–0x4F (chat) is reserved, 0x50–0x5F is voice (R79
-// allocates 0x50 and 0x51) and 0x60–0x6F is cameras (R89 allocates 0x60 to
-// 0x62); the parser throws RoomUnknownKindError for any kind it does not know.
+// allocates 0x50 and 0x51, R91 0x52 and 0x53), 0x60–0x6F is cameras (R89
+// allocates 0x60 to 0x62), 0x70–0x7F is telemetry (R93 allocates 0x70),
+// 0x80–0x8F is admission (R97 allocates 0x80 to 0x84) and 0x90–0x9F is the
+// desktop share (R97 allocates 0x90 to 0x92); the parser throws
+// RoomUnknownKindError for any kind it does not know.
 export const ROOM_EVENT_PARTICIPANT_JOINED = 0x01;
 export const ROOM_EVENT_PARTICIPANT_LEFT = 0x02;
 export const ROOM_EVENT_PARTICIPANT_UPDATED = 0x03;
@@ -1582,6 +1700,41 @@ export const ROOM_EVENT_CAMERA_VIEW_TICKET = 0x62;
 // room key — and the fleet's advertised ingest URL ("" for none). 0x70–0x7F
 // is the telemetry range. Out of sequence.
 export const ROOM_EVENT_TELEMETRY_HELLO = 0x70;
+// R97 (docs/100 D10): the room's whole waiting list. A snapshot, replace
+// never merge. Sent after every RoomState while not empty and on every
+// change, to participants that asked for ROOM_CAP_ASK. Out of sequence.
+export const ROOM_EVENT_KNOCK_QUEUE = 0x80;
+// R97 (docs/100 D5): one knock's outcome and who answered it. To
+// participants that asked for ROOM_CAP_ASK. Out of sequence.
+export const ROOM_EVENT_KNOCK_ANSWERED = 0x81;
+// R97 (docs/100 D10, D26): the room's setting and whether the recipient is a
+// keeper. Sent after every RoomState in a room with cameras and on a change,
+// to participants that asked for ROOM_CAP_ASK. Out of sequence.
+export const ROOM_EVENT_ASK_TO_JOIN = 0x82;
+// R97 (docs/100 §5.5): one participant's pass for the room, for a reload.
+// Out of sequence.
+export const ROOM_EVENT_PASS = 0x83;
+// R97 (docs/100 D13): the last record a removed participant's session
+// carries before 4021. Out of sequence.
+export const ROOM_EVENT_REMOVED = 0x84;
+// R97 (docs/100 D18): answers one participant's ShareHandoff — the share
+// ticket for the desktop app's link and the claim key the browser keeps. Out
+// of sequence.
+export const ROOM_EVENT_SHARE_HANDOFF = 0x90;
+// R97 (docs/100 D20): a companion session's reconnect key, its first record
+// after the RoomState. Out of sequence.
+export const ROOM_EVENT_COMPANION_KEY = 0x91;
+// R97 (docs/100 D21): tells a companion, or the owner whose browser share
+// moved to the desktop app, why the share ended. Out of sequence.
+export const ROOM_EVENT_SHARE_ENDED = 0x92;
+// 0xA0–0xAF is moderation (R100, docs/103 D4). ReportAck answers a Report,
+// out of sequence, to the reporter only.
+export const ROOM_EVENT_REPORT_ACK = 0xa0;
+// StreamOwners (R100, docs/103 D18): who attached each of the room's
+// streams, to every participant of every room, after a RoomState (when not
+// empty) and on every change. A snapshot, replace never merge; out of
+// sequence. The camera roster carries the same list in rooms with cameras.
+export const ROOM_EVENT_STREAM_OWNERS = 0xa1;
 
 // RoomCommand kinds. Same reserved sub-ranges as events.
 export const ROOM_COMMAND_ATTACH = 0x01;
@@ -1607,6 +1760,81 @@ export const ROOM_COMMAND_CAMERA_STOP = 0x62;
 // R89 (docs/93 D22): asks for a view ticket. Answered by a CameraViewTicket
 // event, or a CommandRejected.
 export const ROOM_COMMAND_CAMERA_WATCH = 0x63;
+// R97 (docs/100 D12): lets a knock in — a knock ID, or 0 for everyone
+// waiting. Any participant that asked for ROOM_CAP_ASK; a knock already
+// answered is Gone.
+export const ROOM_COMMAND_ADMIT = 0x80;
+// R97: declines one knock.
+export const ROOM_COMMAND_DECLINE = 0x81;
+// R97 (docs/100 D26): turns the room's setting on or off. A keeper only;
+// Forbidden otherwise.
+export const ROOM_COMMAND_SET_ASK_TO_JOIN = 0x82;
+// R97: removes a participant from an Ask to join room. A keeper only;
+// Unsupported in a room that does not ask.
+export const ROOM_COMMAND_REMOVE = 0x83;
+// R97 (docs/100 D18): asks for a desktop share ticket. Answered by a
+// ShareHandoff event; Unsupported without cameras.
+export const ROOM_COMMAND_SHARE_HANDOFF = 0x90;
+// R97 (docs/100 D23): rebinds a companion to the caller after a reload, with
+// the claim key its ShareHandoff carried.
+export const ROOM_COMMAND_CLAIM_SHARE = 0x91;
+// A participant's report about a stream, a person or a native Mumble user
+// (R100, docs/103 D4). Answered by ROOM_EVENT_REPORT_ACK, or by a
+// CommandRejected Unsupported on a relay without -reports.
+export const ROOM_COMMAND_REPORT = 0xa0;
+
+// Report categories (docs/103 §5.3). Any other value is malformed.
+export const REPORT_CATEGORY_SEXUAL = 1;
+export const REPORT_CATEGORY_VIOLENCE = 2;
+export const REPORT_CATEGORY_HARASSMENT = 3;
+export const REPORT_CATEGORY_SPAM = 4;
+export const REPORT_CATEGORY_ILLEGAL = 5;
+export const REPORT_CATEGORY_OTHER = 6;
+const REPORT_CATEGORY_MAX = REPORT_CATEGORY_OTHER;
+
+// Room report target kinds.
+export const REPORT_TARGET_STREAM = 1;
+export const REPORT_TARGET_PERSON = 2;
+export const REPORT_TARGET_VOICE_USER = 3;
+
+// A note's bounds: 280 characters (code points), 1 120 bytes of UTF-8.
+export const MAX_REPORT_NOTE_CHARS = 280;
+export const MAX_REPORT_NOTE_BYTES = 4 * MAX_REPORT_NOTE_CHARS;
+
+export type ReportTarget =
+  | { kind: typeof REPORT_TARGET_STREAM; broadcastId: string }
+  | { kind: typeof REPORT_TARGET_PERSON; participantId: number } // non-zero
+  | { kind: typeof REPORT_TARGET_VOICE_USER; session: number; name: string }; // name non-empty
+
+// AskToJoin flags (ROOM_EVENT_ASK_TO_JOIN; SetAskToJoin carries the first
+// only).
+// The room asks.
+export const ROOM_ASK_FLAG_ON = 0x01;
+// The recipient may switch the setting and remove people (docs/100 D26).
+// Never set in SetAskToJoin.
+export const ROOM_ASK_FLAG_KEEPER = 0x02;
+const ROOM_ASK_FLAG_MASK = ROOM_ASK_FLAG_ON | ROOM_ASK_FLAG_KEEPER;
+
+// RoomKnockEntry flags. AskedBefore: this knock's address was declined before
+// in this room (docs/100 D9). The address itself is never sent.
+export const ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE = 0x01;
+const ROOM_KNOCK_ENTRY_FLAG_MASK = ROOM_KNOCK_ENTRY_FLAG_ASKED_BEFORE;
+
+// RoomKnockOutcome values (ROOM_EVENT_KNOCK_ANSWERED).
+export const ROOM_KNOCK_OUTCOME_LET_IN = 1;
+export const ROOM_KNOCK_OUTCOME_DECLINED = 2;
+export const ROOM_KNOCK_OUTCOME_CANCELLED = 3;
+export const ROOM_KNOCK_OUTCOME_EXPIRED = 4;
+const ROOM_KNOCK_OUTCOME_MAX = ROOM_KNOCK_OUTCOME_EXPIRED;
+
+// RoomShareEnded reasons (ROOM_EVENT_SHARE_ENDED, docs/100 §5.11).
+export const ROOM_SHARE_ENDED_BROWSER = 1; // shared from the browser
+export const ROOM_SHARE_ENDED_STOPPED = 2; // stopped from the call
+export const ROOM_SHARE_ENDED_LEFT = 3; // you left the call
+export const ROOM_SHARE_ENDED_REMOVED = 4;
+export const ROOM_SHARE_ENDED_REPLACED = 5;
+export const ROOM_SHARE_ENDED_TO_DESKTOP = 6; // moved to the desktop app (to the owner)
+const ROOM_SHARE_ENDED_MAX = ROOM_SHARE_ENDED_TO_DESKTOP;
 
 // RoomCamera flags (R89). Live is set while the camera's publisher session is
 // up; clear means the camera is in its publisher grace.
@@ -1649,6 +1877,8 @@ export const ROOM_DETACH_REASON_PUBLISHER = 0;
 export const ROOM_DETACH_REASON_CREATOR = 1;
 export const ROOM_DETACH_REASON_EXPIRED = 2;
 export const ROOM_DETACH_REASON_ROOM_END = 3;
+// R97 (docs/100 §5.6): the attachment's owner was removed from the room.
+export const ROOM_DETACH_REASON_REMOVED = 4;
 
 // RoomRejectReason values (RoomEvent CommandRejected). Every distinct failure
 // a command can hit crosses the wire as its own reason, never a catch-all.
@@ -1670,6 +1900,9 @@ export const ROOM_REJECT_ALREADY_ATTACHED = 5;
 export const ROOM_REJECT_UNSUPPORTED = 6;
 // The command needs the API server and it is unreachable (fail closed).
 export const ROOM_REJECT_UNAVAILABLE = 7;
+// R97 (docs/100 D5): the knock was already answered, cancelled or expired, or
+// the participant to remove has left.
+export const ROOM_REJECT_GONE = 8;
 
 // Thrown by parseRoomEvent / parseRoomCommand (and refused by their encoders)
 // for a kind this implementation does not know — the reserved chat/voice
@@ -1807,7 +2040,48 @@ export type RoomEvent =
       // store or a log.
       telemetryHello: TelemetryHelloMessage;
       telemetryUrl: string; // "" when the fleet advertises none
-    };
+    }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_KNOCK_QUEUE;
+      knocks: RoomKnockEntry[]; // knockIds non-zero, strictly ascending
+    }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_KNOCK_ANSWERED;
+      knockId: number; // uint16, non-zero
+      knockOutcome: number; // ROOM_KNOCK_OUTCOME_*
+      knockBy: number; // uint16: who answered; 0 for cancelled and expired
+    }
+  | { seq: number; kind: typeof ROOM_EVENT_ASK_TO_JOIN; askFlags: number } // ROOM_ASK_FLAG_* bitmap
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_PASS;
+      pass: Uint8Array; // exactly ROOM_PASS_SIZE bytes; a view on parse
+    }
+  | { seq: number; kind: typeof ROOM_EVENT_REMOVED }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_SHARE_HANDOFF;
+      shareTicket: Uint8Array; // opaque, 1..MAX_SHARE_TICKET_LEN; a view on parse
+      shareClaimKey: Uint8Array; // exactly SHARE_CLAIM_KEY_SIZE bytes; a view on parse
+    }
+  | {
+      seq: number;
+      kind: typeof ROOM_EVENT_COMPANION_KEY;
+      companionKey: Uint8Array; // exactly COMPANION_KEY_SIZE bytes; a view on parse
+    }
+  | { seq: number; kind: typeof ROOM_EVENT_SHARE_ENDED; reason: number } // ROOM_SHARE_ENDED_*
+  | { seq: number; kind: typeof ROOM_EVENT_REPORT_ACK; reportId: number }
+  | { seq: number; kind: typeof ROOM_EVENT_STREAM_OWNERS; streamOwners: RoomStreamOwner[] };
+
+// One person waiting to be let in (KnockQueue, docs/100 §5.4).
+export interface RoomKnockEntry {
+  knockId: number; // uint16, non-zero
+  flags: number; // ROOM_KNOCK_ENTRY_FLAG_* bitmap
+  waited: number; // uint16: whole seconds waited
+  nickname: string; // 1..MAX_ROOM_NICKNAME_LEN bytes
+}
 
 // One camera on a room's camera roster (CameraRosterUpdated).
 export interface RoomCamera {
@@ -1852,7 +2126,23 @@ export type RoomCommand =
       cameraNonce: Uint8Array; // the publish ticket's nonce, exactly CAMERA_NONCE_SIZE bytes
     }
   | { kind: typeof ROOM_COMMAND_CAMERA_STOP }
-  | { kind: typeof ROOM_COMMAND_CAMERA_WATCH };
+  | { kind: typeof ROOM_COMMAND_CAMERA_WATCH }
+  | { kind: typeof ROOM_COMMAND_ADMIT; knockId: number } // 0: everyone waiting
+  | { kind: typeof ROOM_COMMAND_DECLINE; knockId: number } // non-zero
+  | { kind: typeof ROOM_COMMAND_SET_ASK_TO_JOIN; askFlags: number } // ROOM_ASK_FLAG_ON only
+  | { kind: typeof ROOM_COMMAND_REMOVE; participantId: number } // non-zero
+  | { kind: typeof ROOM_COMMAND_SHARE_HANDOFF }
+  | {
+      kind: typeof ROOM_COMMAND_CLAIM_SHARE;
+      claimKey: Uint8Array; // exactly SHARE_CLAIM_KEY_SIZE bytes; a view on parse
+    }
+  | {
+      kind: typeof ROOM_COMMAND_REPORT;
+      reportId: number; // the client's own number, echoed in the ack
+      category: number; // REPORT_CATEGORY_*
+      target: ReportTarget;
+      note: string;
+    };
 
 // --- record framing ---------------------------------------------------------
 
@@ -2416,6 +2706,77 @@ export function encodeRoomEvent(e: RoomEvent): Uint8Array<ArrayBuffer> {
       w.raw(url);
       break;
     }
+    case ROOM_EVENT_KNOCK_QUEUE:
+      if (e.knocks.length > MAX_ROOM_KNOCKS) w.fail(`${e.knocks.length} knocks, max ${MAX_ROOM_KNOCKS}`);
+      w.u8(e.knocks.length);
+      e.knocks.forEach((k, i) => {
+        if (k.knockId === 0 || (i > 0 && k.knockId <= e.knocks[i - 1].knockId)) {
+          w.fail(`knock ${k.knockId} out of order or zero`);
+        }
+        if ((k.flags & ~ROOM_KNOCK_ENTRY_FLAG_MASK) !== 0) {
+          w.fail(`reserved knock flag bits set (0x${k.flags.toString(16)})`);
+        }
+        if (k.nickname === '') w.fail(`knock ${k.knockId} has no name`);
+        w.u16(k.knockId);
+        w.u8(k.flags);
+        w.u16(k.waited);
+        w.str8(k.nickname, MAX_ROOM_NICKNAME_LEN, 'knock name');
+      });
+      break;
+    case ROOM_EVENT_KNOCK_ANSWERED:
+      if (e.knockId === 0) w.fail('knock id 0');
+      if (e.knockOutcome === 0 || e.knockOutcome > ROOM_KNOCK_OUTCOME_MAX) w.fail(`knock outcome ${e.knockOutcome}`);
+      w.u16(e.knockId);
+      w.u8(e.knockOutcome);
+      w.u16(e.knockBy);
+      break;
+    case ROOM_EVENT_ASK_TO_JOIN:
+      if ((e.askFlags & ~ROOM_ASK_FLAG_MASK) !== 0) {
+        w.fail(`reserved ask flag bits set (0x${e.askFlags.toString(16)})`);
+      }
+      w.u8(e.askFlags);
+      break;
+    case ROOM_EVENT_PASS:
+      if (e.pass.length !== ROOM_PASS_SIZE) w.fail(`pass ${e.pass.length} bytes, want ${ROOM_PASS_SIZE}`);
+      w.u8(e.pass.length);
+      w.raw(e.pass);
+      break;
+    case ROOM_EVENT_REMOVED:
+      break; // no payload
+    case ROOM_EVENT_SHARE_HANDOFF:
+      if (e.shareTicket.length === 0 || e.shareTicket.length > MAX_SHARE_TICKET_LEN) {
+        w.fail(`share ticket ${e.shareTicket.length} bytes, want 1-${MAX_SHARE_TICKET_LEN}`);
+      }
+      if (e.shareClaimKey.length !== SHARE_CLAIM_KEY_SIZE) {
+        w.fail(`claim key ${e.shareClaimKey.length} bytes, want ${SHARE_CLAIM_KEY_SIZE}`);
+      }
+      w.u8(e.shareTicket.length);
+      w.raw(e.shareTicket);
+      w.raw(e.shareClaimKey);
+      break;
+    case ROOM_EVENT_COMPANION_KEY:
+      if (e.companionKey.length !== COMPANION_KEY_SIZE) {
+        w.fail(`companion key ${e.companionKey.length} bytes, want ${COMPANION_KEY_SIZE}`);
+      }
+      w.raw(e.companionKey);
+      break;
+    case ROOM_EVENT_SHARE_ENDED:
+      if (e.reason === 0 || e.reason > ROOM_SHARE_ENDED_MAX) w.fail(`share ended reason ${e.reason}`);
+      w.u8(e.reason);
+      break;
+    case ROOM_EVENT_REPORT_ACK:
+      w.u16(e.reportId);
+      break;
+    case ROOM_EVENT_STREAM_OWNERS:
+      if (e.streamOwners.length > MAX_ROOM_STREAM_OWNERS) {
+        w.fail(`${e.streamOwners.length} stream owners, max ${MAX_ROOM_STREAM_OWNERS}`);
+      }
+      w.u8(e.streamOwners.length);
+      for (const o of e.streamOwners) {
+        w.broadcastId(o.broadcastId);
+        w.u16(o.participantId);
+      }
+      break;
     default:
       throw new RoomUnknownKindError('event', kind, seq);
   }
@@ -2579,6 +2940,86 @@ export function parseRoomEvent(msg: Uint8Array): RoomEvent {
       };
       break;
     }
+    case ROOM_EVENT_KNOCK_QUEUE: {
+      const n = r.u8();
+      if (n > MAX_ROOM_KNOCKS) throw new WireError(`invalid room event: ${n} knocks, max ${MAX_ROOM_KNOCKS}`);
+      const knocks: RoomKnockEntry[] = [];
+      for (let i = 0; i < n; i++) {
+        const knockId = r.u16();
+        if (knockId === 0 || (i > 0 && knockId <= knocks[i - 1].knockId)) {
+          throw new WireError(`invalid room event: knock ${knockId} out of order or zero`);
+        }
+        const flags = r.u8();
+        if ((flags & ~ROOM_KNOCK_ENTRY_FLAG_MASK) !== 0) {
+          throw new WireError(`invalid room event: reserved knock flag bits set (0x${flags.toString(16)})`);
+        }
+        const waited = r.u16();
+        const nickname = r.str8('knock name', MAX_ROOM_NICKNAME_LEN);
+        if (nickname === '') throw new WireError(`invalid room event: knock ${knockId} has no name`);
+        knocks.push({ knockId, flags, waited, nickname });
+      }
+      e = { seq, kind, knocks };
+      break;
+    }
+    case ROOM_EVENT_KNOCK_ANSWERED: {
+      const knockId = r.u16();
+      if (knockId === 0) throw new WireError('invalid room event: knock id 0');
+      const knockOutcome = r.u8();
+      if (knockOutcome === 0 || knockOutcome > ROOM_KNOCK_OUTCOME_MAX) {
+        throw new WireError(`invalid room event: knock outcome ${knockOutcome}`);
+      }
+      e = { seq, kind, knockId, knockOutcome, knockBy: r.u16() };
+      break;
+    }
+    case ROOM_EVENT_ASK_TO_JOIN: {
+      const askFlags = r.u8();
+      if ((askFlags & ~ROOM_ASK_FLAG_MASK) !== 0) {
+        throw new WireError(`invalid room event: reserved ask flag bits set (0x${askFlags.toString(16)})`);
+      }
+      e = { seq, kind, askFlags };
+      break;
+    }
+    case ROOM_EVENT_PASS: {
+      const pass = r.bytes8('pass', ROOM_PASS_SIZE);
+      if (pass.length !== ROOM_PASS_SIZE) {
+        throw new WireError(`invalid room event: pass ${pass.length} bytes, want ${ROOM_PASS_SIZE}`);
+      }
+      e = { seq, kind, pass };
+      break;
+    }
+    case ROOM_EVENT_REMOVED:
+      e = { seq, kind };
+      break;
+    case ROOM_EVENT_SHARE_HANDOFF: {
+      const shareTicket = r.bytes8('share ticket', MAX_SHARE_TICKET_LEN);
+      if (shareTicket.length === 0) throw new WireError('invalid room event: empty share ticket');
+      e = { seq, kind, shareTicket, shareClaimKey: r.raw(SHARE_CLAIM_KEY_SIZE, 'claim key') };
+      break;
+    }
+    case ROOM_EVENT_COMPANION_KEY:
+      e = { seq, kind, companionKey: r.raw(COMPANION_KEY_SIZE, 'companion key') };
+      break;
+    case ROOM_EVENT_SHARE_ENDED: {
+      const reason = r.u8();
+      if (reason === 0 || reason > ROOM_SHARE_ENDED_MAX) {
+        throw new WireError(`invalid room event: share ended reason ${reason}`);
+      }
+      e = { seq, kind, reason };
+      break;
+    }
+    case ROOM_EVENT_REPORT_ACK:
+      e = { seq, kind, reportId: r.u16() };
+      break;
+    case ROOM_EVENT_STREAM_OWNERS: {
+      const streamOwners: RoomStreamOwner[] = [];
+      const m = r.u8();
+      for (let i = 0; i < m; i++) {
+        const broadcastId = r.broadcastId();
+        streamOwners.push({ broadcastId, participantId: r.u16() });
+      }
+      e = { seq, kind, streamOwners };
+      break;
+    }
     default:
       throw new RoomUnknownKindError('event', kind, seq);
   }
@@ -2621,12 +3062,58 @@ export function encodeRoomCommand(c: RoomCommand): Uint8Array<ArrayBuffer> {
       w.u8(c.cameraNonce.length);
       w.raw(c.cameraNonce);
       break;
+    case ROOM_COMMAND_ADMIT:
+      w.u16(c.knockId);
+      break;
+    case ROOM_COMMAND_DECLINE:
+      if (c.knockId === 0) w.fail('decline knock id 0');
+      w.u16(c.knockId);
+      break;
+    case ROOM_COMMAND_SET_ASK_TO_JOIN:
+      if ((c.askFlags & ~ROOM_ASK_FLAG_ON) !== 0) w.fail(`reserved ask flag bits set (0x${c.askFlags.toString(16)})`);
+      w.u8(c.askFlags);
+      break;
+    case ROOM_COMMAND_REMOVE:
+      if (c.participantId === 0) w.fail('remove participant 0');
+      w.u16(c.participantId);
+      break;
+    case ROOM_COMMAND_CLAIM_SHARE:
+      if (c.claimKey.length !== SHARE_CLAIM_KEY_SIZE) {
+        w.fail(`claim key ${c.claimKey.length} bytes, want ${SHARE_CLAIM_KEY_SIZE}`);
+      }
+      w.raw(c.claimKey);
+      break;
+    case ROOM_COMMAND_REPORT: {
+      const note = reportNoteBytes(c.category, c.note);
+      w.u16(c.reportId);
+      w.u8(c.category, c.target.kind);
+      switch (c.target.kind) {
+        case REPORT_TARGET_STREAM:
+          w.broadcastId(c.target.broadcastId);
+          break;
+        case REPORT_TARGET_PERSON:
+          if (c.target.participantId === 0) w.fail('report participant 0');
+          w.u16(c.target.participantId);
+          break;
+        case REPORT_TARGET_VOICE_USER:
+          if (c.target.name === '') w.fail('report voice user without a name');
+          w.u32(c.target.session);
+          w.str8(c.target.name, MAX_VOICE_NAME_LEN, 'voice name');
+          break;
+        default:
+          w.fail(`report target kind ${(c.target as { kind: number }).kind}`);
+      }
+      w.u16(note.length);
+      w.raw(note);
+      break;
+    }
     case ROOM_COMMAND_END_ROOM:
     case ROOM_COMMAND_RESYNC:
     case ROOM_COMMAND_VOICE_JOIN:
     case ROOM_COMMAND_CAMERA_START:
     case ROOM_COMMAND_CAMERA_STOP:
     case ROOM_COMMAND_CAMERA_WATCH:
+    case ROOM_COMMAND_SHARE_HANDOFF:
       break; // no payload
     default:
       throw new RoomUnknownKindError('command', kind);
@@ -2671,12 +3158,70 @@ export function parseRoomCommand(msg: Uint8Array): RoomCommand {
       c = { kind, broadcastId, resumeToken, cameraNonce };
       break;
     }
+    case ROOM_COMMAND_ADMIT:
+      c = { kind, knockId: r.u16() };
+      break;
+    case ROOM_COMMAND_DECLINE: {
+      const knockId = r.u16();
+      if (knockId === 0) throw new WireError('invalid room command: decline knock id 0');
+      c = { kind, knockId };
+      break;
+    }
+    case ROOM_COMMAND_SET_ASK_TO_JOIN: {
+      const askFlags = r.u8();
+      if ((askFlags & ~ROOM_ASK_FLAG_ON) !== 0) {
+        throw new WireError(`invalid room command: reserved ask flag bits set (0x${askFlags.toString(16)})`);
+      }
+      c = { kind, askFlags };
+      break;
+    }
+    case ROOM_COMMAND_REMOVE: {
+      const participantId = r.u16();
+      if (participantId === 0) throw new WireError('invalid room command: remove participant 0');
+      c = { kind, participantId };
+      break;
+    }
+    case ROOM_COMMAND_CLAIM_SHARE:
+      c = { kind, claimKey: r.raw(SHARE_CLAIM_KEY_SIZE, 'claim key') };
+      break;
+    case ROOM_COMMAND_REPORT: {
+      const reportId = r.u16();
+      const category = r.u8();
+      if (category === 0 || category > REPORT_CATEGORY_MAX) {
+        throw new WireError(`invalid room command: report category ${category}`);
+      }
+      const targetKind = r.u8();
+      let target: ReportTarget;
+      switch (targetKind) {
+        case REPORT_TARGET_STREAM:
+          target = { kind: targetKind, broadcastId: r.broadcastId() };
+          break;
+        case REPORT_TARGET_PERSON: {
+          const participantId = r.u16();
+          if (participantId === 0) throw new WireError('invalid room command: report participant 0');
+          target = { kind: targetKind, participantId };
+          break;
+        }
+        case REPORT_TARGET_VOICE_USER: {
+          const session = r.u32();
+          const name = r.str8('voice name', MAX_VOICE_NAME_LEN);
+          if (name === '') throw new WireError('invalid room command: report voice user without a name');
+          target = { kind: targetKind, session, name };
+          break;
+        }
+        default:
+          throw new WireError(`invalid room command: report target kind ${targetKind}`);
+      }
+      c = { kind, reportId, category, target, note: decodeReportNote(r.bytes16('report note', MAX_REPORT_NOTE_BYTES)) };
+      break;
+    }
     case ROOM_COMMAND_END_ROOM:
     case ROOM_COMMAND_RESYNC:
     case ROOM_COMMAND_VOICE_JOIN:
     case ROOM_COMMAND_CAMERA_START:
     case ROOM_COMMAND_CAMERA_STOP:
     case ROOM_COMMAND_CAMERA_WATCH:
+    case ROOM_COMMAND_SHARE_HANDOFF:
       c = { kind };
       break;
     default:
@@ -2695,7 +3240,7 @@ export function parseRoomCommand(msg: Uint8Array): RoomCommand {
 // records on it (the room control stream's framing, RoomRecordReader), one
 // whole snapshot per record. The peeker sends nothing.
 //
-//   byte 2    uint8 flags       ROOM_PEEK_FLAG_* bitmap; bits 1-7 reserved (0)
+//   byte 2    uint8 flags       ROOM_PEEK_FLAG_* bitmap; bits 2-7 reserved (0)
 //   byte 3    uint8 caps        ROOM_CAP_VOICE and ROOM_CAP_CAMERA only
 //   bytes 4-5 uint16 count      participants in the room, all of them
 //   byte 6    uint8 nameCount   0..MAX_ROOM_PEEK_NAMES and never above count
@@ -2703,12 +3248,18 @@ export function parseRoomCommand(msg: Uint8Array): RoomCommand {
 //                               0..MAX_ROOM_NICKNAME_LEN bytes, in
 //                               participant ID order
 //
+// ROOM_PEEK_FLAG_ASKS (R97, docs/100 D14) says the room asks before people
+// join. A relay sets it only on a peek that asked (?ask=1), because every
+// parser before R97 rejects bit 1. A room that asks never sends names, to any
+// peek: nameCount is 0 and count is the true count.
+//
 // With ROOM_PEEK_FLAG_ENDED the room is over and the record is the last:
 // caps, count and nameCount are 0. A browser reads this record, never the
 // 4007 that follows it (docs/gotchas.md).
 export const TYPE_ROOM_PEEK = 0x20;
 export const ROOM_PEEK_FLAG_ENDED = 0x01;
-const ROOM_PEEK_FLAG_MASK = ROOM_PEEK_FLAG_ENDED;
+export const ROOM_PEEK_FLAG_ASKS = 0x02;
+const ROOM_PEEK_FLAG_MASK = ROOM_PEEK_FLAG_ENDED | ROOM_PEEK_FLAG_ASKS;
 const ROOM_PEEK_CAP_MASK = ROOM_CAP_VOICE | ROOM_CAP_CAMERA;
 export const MAX_ROOM_PEEK_NAMES = 24;
 const ROOM_PEEK_MIN_SIZE = 7;
@@ -2716,6 +3267,10 @@ const ROOM_PEEK_MIN_SIZE = 7;
 export interface RoomPeek {
   // The room is over; every other field is zero or empty.
   ended: boolean;
+  // R97: the room asks before people join; names is then empty. Optional so
+  // a pre-R97 literal still type-checks: the parser sets it only when the
+  // flag is, so an absent field and false mean the same.
+  asks?: boolean;
   caps: number; // ROOM_CAP_VOICE | ROOM_CAP_CAMERA as the room has them
   // How many participants the room has.
   count: number;
@@ -2731,7 +3286,11 @@ export function encodeRoomPeek(p: RoomPeek): Uint8Array<ArrayBuffer> {
   if (p.names.length > MAX_ROOM_PEEK_NAMES) w.fail(`${p.names.length} names, max ${MAX_ROOM_PEEK_NAMES}`);
   if (p.names.length > p.count) w.fail(`${p.names.length} names for ${p.count} participants`);
   if (p.ended && (p.caps !== 0 || p.count !== 0)) w.fail('an ended room says nothing else');
-  w.u8(WIRE_VERSION, TYPE_ROOM_PEEK, p.ended ? ROOM_PEEK_FLAG_ENDED : 0, p.caps);
+  if (p.asks === true && (p.ended || p.names.length !== 0)) {
+    w.fail('a room that asks sends no names and has not ended');
+  }
+  const flags = (p.ended ? ROOM_PEEK_FLAG_ENDED : 0) | (p.asks === true ? ROOM_PEEK_FLAG_ASKS : 0);
+  w.u8(WIRE_VERSION, TYPE_ROOM_PEEK, flags, p.caps);
   w.u16(p.count);
   w.u8(p.names.length);
   for (const n of p.names) w.str8(n, MAX_ROOM_NICKNAME_LEN, 'nickname');
@@ -2755,11 +3314,108 @@ export function parseRoomPeek(msg: Uint8Array): RoomPeek {
   const n = r.u8();
   if (n > MAX_ROOM_PEEK_NAMES) throw new WireError(`invalid room peek: ${n} names, max ${MAX_ROOM_PEEK_NAMES}`);
   if (n > count) throw new WireError(`invalid room peek: ${n} names for ${count} participants`);
-  if (ended && (caps !== 0 || count !== 0)) throw new WireError('invalid room peek: an ended room says nothing else');
+  const asks = (flags & ROOM_PEEK_FLAG_ASKS) !== 0;
+  if (ended && (caps !== 0 || count !== 0 || asks)) {
+    throw new WireError('invalid room peek: an ended room says nothing else');
+  }
+  if (asks && n !== 0) throw new WireError('invalid room peek: a room that asks sends no names');
   const names: string[] = [];
   for (let i = 0; i < n; i++) names.push(r.str8('nickname', MAX_ROOM_NICKNAME_LEN));
   r.done();
-  return { ended, caps, count, names };
+  return asks ? { ended, asks, caps, count, names } : { ended, caps, count, names };
+}
+
+// --- RoomKnock (0x21) -------------------------------------------------------
+// Mirrors gawk-server/wire/roomknock.go byte for byte (R97 AJ1, docs/100
+// §5.3).
+//
+// What someone asking to join a room that asks is told. It is the ONLY record
+// a knock session carries (`CONNECT /room/{code}/knock?name=…`): the relay
+// opens one unidirectional stream to the knocker and writes length-prefixed
+// RoomKnock records on it (the room control stream's framing,
+// RoomRecordReader), one whole snapshot per record. The knocker sends
+// nothing; closing the session is Cancel. A knocker is not a participant, and
+// nothing that names one (IDs, the room key, tickets) has a field here.
+//
+//   byte 2    uint8 state   ROOM_KNOCK_* state; any other value is malformed
+//   byte 3    uint8 flags   ROOM_KNOCK_FLAG_* bitmap; bits 1-7 reserved (0)
+//   then, admitted only:    uint8 passLen (ROOM_PASS_SIZE) + the pass
+//   then, declined only:    uint16 seconds until the address may ask again
+//                           (0: not in this room again)
+//
+// Waiting records go out whenever the flag changes; every other state is the
+// session's last record. Strict: exact length, reserved bits zero.
+export const TYPE_ROOM_KNOCK = 0x21;
+export const ROOM_KNOCK_WAITING = 0;
+export const ROOM_KNOCK_ADMITTED = 1;
+export const ROOM_KNOCK_DECLINED = 2;
+export const ROOM_KNOCK_EXPIRED = 3;
+export const ROOM_KNOCK_ENDED = 4;
+// This address was declined too often in this room (docs/100 D9).
+export const ROOM_KNOCK_REFUSED = 5;
+const ROOM_KNOCK_STATE_MAX = ROOM_KNOCK_REFUSED;
+// Someone in the room can answer (docs/100 D6).
+export const ROOM_KNOCK_FLAG_ANSWERABLE = 0x01;
+const ROOM_KNOCK_FLAG_MASK = ROOM_KNOCK_FLAG_ANSWERABLE;
+const ROOM_KNOCK_MIN_SIZE = 4;
+// The largest RoomKnock record: an admitted one.
+export const MAX_ROOM_KNOCK_SIZE = ROOM_KNOCK_MIN_SIZE + 1 + ROOM_PASS_SIZE;
+
+export interface RoomKnock {
+  state: number; // ROOM_KNOCK_*
+  // Someone in the room can answer.
+  answerable: boolean;
+  // An admitted knock's pass (ROOM_PASS_SIZE bytes), present only then; a
+  // view of the input record on parse.
+  pass?: Uint8Array;
+  // A declined knock's seconds until the address may ask again (0: not in
+  // this room again), present only then.
+  retryAfter?: number;
+}
+
+export function encodeRoomKnock(k: RoomKnock): Uint8Array<ArrayBuffer> {
+  const w = new RoomWriter('room knock');
+  if (!Number.isInteger(k.state) || k.state < 0 || k.state > ROOM_KNOCK_STATE_MAX) w.fail(`state ${k.state}`);
+  if ((k.state === ROOM_KNOCK_ADMITTED) !== (k.pass !== undefined)) {
+    w.fail('a pass goes with an admitted knock and nothing else');
+  }
+  if (k.pass !== undefined && k.pass.length !== ROOM_PASS_SIZE) {
+    w.fail(`pass ${k.pass.length} bytes, want ${ROOM_PASS_SIZE}`);
+  }
+  if (k.state !== ROOM_KNOCK_DECLINED && k.retryAfter !== undefined && k.retryAfter !== 0) {
+    w.fail('a retry time goes with a declined knock only');
+  }
+  w.u8(WIRE_VERSION, TYPE_ROOM_KNOCK, k.state, k.answerable ? ROOM_KNOCK_FLAG_ANSWERABLE : 0);
+  if (k.pass !== undefined) {
+    w.u8(k.pass.length);
+    w.raw(k.pass);
+  }
+  if (k.state === ROOM_KNOCK_DECLINED) w.u16(k.retryAfter ?? 0);
+  return w.finish();
+}
+
+// Strict: exact length, reserved bits zero. pass is a view of msg.
+export function parseRoomKnock(msg: Uint8Array): RoomKnock {
+  checkRoomPrefix(msg, TYPE_ROOM_KNOCK, ROOM_KNOCK_MIN_SIZE, 'room knock');
+  const r = new RoomReader(msg, 'room knock');
+  const state = r.u8();
+  if (state > ROOM_KNOCK_STATE_MAX) throw new WireError(`invalid room knock: state ${state}`);
+  const flags = r.u8();
+  if ((flags & ~ROOM_KNOCK_FLAG_MASK) !== 0) {
+    throw new WireError(`invalid room knock: reserved flag bits set (0x${flags.toString(16)})`);
+  }
+  const k: RoomKnock = { state, answerable: (flags & ROOM_KNOCK_FLAG_ANSWERABLE) !== 0 };
+  if (state === ROOM_KNOCK_ADMITTED) {
+    const pass = r.bytes8('pass', ROOM_PASS_SIZE);
+    if (pass.length !== ROOM_PASS_SIZE) {
+      throw new WireError(`invalid room knock: pass ${pass.length} bytes, want ${ROOM_PASS_SIZE}`);
+    }
+    k.pass = pass;
+  } else if (state === ROOM_KNOCK_DECLINED) {
+    k.retryAfter = r.u16();
+  }
+  r.done();
+  return k;
 }
 
 // --- R74 PoP relays: LocalRelayInfo (0x18) and LocalRelayOffer (0x19) --------
@@ -3256,4 +3912,94 @@ export function truncateVoiceName(s: string): string {
   const chars = Array.from(clean);
   while (chars.length > 0 && enc.encode(chars.join('')).length > MAX_VOICE_NAME_LEN) chars.pop();
   return chars.join('');
+}
+
+// --- Report (0x22) and ReportAck (0x23) -------------------------------------
+// Mirrors gawk-server/wire/report.go byte for byte (R100 RB1, docs/103 D4).
+//
+// A standalone viewer's report about the stream it watches, on a bidirectional
+// stream it opens on its /subscribe session: it writes one Report and closes
+// its side; the relay answers one ReportAck and closes. No length prefix —
+// the stream's end is the message's end. Layouts after Version ‖ Type:
+//
+//   0x22 Report:    uint8 flags (0), uint8 category, uint16 noteLen + note
+//   0x23 ReportAck: uint8 flags (0)
+//
+// The ack says only "received" (D5). Strict: exact length, flags zero.
+
+export const TYPE_REPORT = 0x22;
+export const TYPE_REPORT_ACK = 0x23;
+export const REPORT_ACK_SIZE = 3;
+export const MAX_REPORT_SIZE = 6 + MAX_REPORT_NOTE_BYTES;
+
+export interface ReportMessage {
+  category: number; // REPORT_CATEGORY_*
+  note: string;
+}
+
+/** Validates a category and note, and returns the note's UTF-8. */
+function reportNoteBytes(category: number, note: string): Uint8Array {
+  if (!Number.isInteger(category) || category < 1 || category > REPORT_CATEGORY_MAX) {
+    throw new WireError(`invalid report: category ${category}`);
+  }
+  if (/\p{Surrogate}/u.test(note)) throw new WireError('invalid report: note is not valid UTF-8');
+  const b = new TextEncoder().encode(note);
+  if (b.length > MAX_REPORT_NOTE_BYTES) throw new WireError(`invalid report: note ${b.length} bytes`);
+  if ([...note].length > MAX_REPORT_NOTE_CHARS) {
+    throw new WireError(`invalid report: note over ${MAX_REPORT_NOTE_CHARS} characters`);
+  }
+  return b;
+}
+
+function decodeReportNote(b: Uint8Array): string {
+  let note: string;
+  try {
+    note = utf8Strict.decode(b);
+  } catch {
+    throw new WireError('invalid report: note is not valid UTF-8');
+  }
+  if ([...note].length > MAX_REPORT_NOTE_CHARS) {
+    throw new WireError(`invalid report: note over ${MAX_REPORT_NOTE_CHARS} characters`);
+  }
+  return note;
+}
+
+/** The number of characters a note counts against MAX_REPORT_NOTE_CHARS. */
+export function reportNoteLength(note: string): number {
+  return [...note].length;
+}
+
+export function encodeReport(m: ReportMessage): Uint8Array<ArrayBuffer> {
+  const note = reportNoteBytes(m.category, m.note);
+  const out = new Uint8Array(6 + note.length);
+  out[0] = WIRE_VERSION;
+  out[1] = TYPE_REPORT;
+  out[2] = 0;
+  out[3] = m.category;
+  out[4] = note.length >>> 8;
+  out[5] = note.length & 0xff;
+  out.set(note, 6);
+  return out;
+}
+
+export function parseReport(msg: Uint8Array): ReportMessage {
+  checkRoomPrefix(msg, TYPE_REPORT, 6, 'report');
+  if (msg[2] !== 0) throw new WireError(`invalid report: reserved flag bits set (0x${msg[2].toString(16)})`);
+  const r = new RoomReader(msg, 'report');
+  r.u8(); // flags, checked above
+  const category = r.u8();
+  if (category === 0 || category > REPORT_CATEGORY_MAX) throw new WireError(`invalid report: category ${category}`);
+  const note = decodeReportNote(r.bytes16('report note', MAX_REPORT_NOTE_BYTES));
+  r.done();
+  return { category, note };
+}
+
+export function encodeReportAck(): Uint8Array<ArrayBuffer> {
+  return new Uint8Array([WIRE_VERSION, TYPE_REPORT_ACK, 0]);
+}
+
+export function parseReportAck(msg: Uint8Array): void {
+  checkRoomPrefix(msg, TYPE_REPORT_ACK, REPORT_ACK_SIZE, 'report ack');
+  if (msg[2] !== 0) throw new WireError(`invalid report ack: reserved flag bits set (0x${msg[2].toString(16)})`);
+  if (msg.length !== REPORT_ACK_SIZE) throw new WireError(`invalid report ack: ${msg.length - REPORT_ACK_SIZE} trailing bytes`);
 }

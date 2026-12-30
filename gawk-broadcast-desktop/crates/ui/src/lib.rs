@@ -24,6 +24,7 @@ pub mod localswitch;
 pub mod messages;
 pub mod preview;
 pub mod shell;
+pub mod sound;
 pub mod version;
 
 /// The Settings card's two "where does this go" captions and the terms link,

@@ -711,32 +711,6 @@ lane_acme() { # lane_acme [renew]
     say "  Then: docker compose up   and open https://$_host:8443"
 }
 
-# ── the withdrawn lane ────────────────────────────────────────────────────
-
-# An .env written by the mkcert lane before it was removed still says
-# CERT_MODE=mkcert, and someone will type `./dev/certs.sh mkcert` from an old
-# README or an old shell history. Both land here: say what happened and what
-# to run instead, rather than "unknown lane" — the whole failure this lane
-# produced was an error that named nothing.
-mkcert_withdrawn() {
-    warn ""
-    warn "The mkcert lane was removed (docs/41 §6). It could not work: neither Chrome"
-    warn "  nor Firefox will open a WebTransport session against a certificate from a"
-    warn "  locally-installed CA, so the page loaded over HTTPS and the relay never"
-    warn "  connected."
-    warn ""
-    warn "  Firefox needs nothing special — it works on the default lane:"
-    warn ""
-    warn "      ./dev/certs.sh devcert"
-    warn ""
-    warn "  For other devices joining with nothing installed, use the ACME lane:"
-    warn ""
-    warn "      ./dev/certs.sh acme"
-    warn ""
-    warn "  'mkcert -uninstall' removes the local CA if you installed one for this."
-    exit 1
-}
-
 # ── renew ─────────────────────────────────────────────────────────────────
 
 lane_renew() {
@@ -750,7 +724,6 @@ lane_renew() {
             say "  removed ./certs/cert.pem and ./certs/key.pem"
             say "  the relay writes a fresh pair on its next start:  docker compose up -d --force-recreate relay"
             ;;
-        mkcert) mkcert_withdrawn ;;
         acme)   lane_acme renew ;;
         *)      die "unknown CERT_MODE=$_mode in .env" ;;
     esac
@@ -768,7 +741,6 @@ choose_lane() {
     say ""
     case "$(ask "Pick" "1")" in
         2|acme)   say acme ;;
-        mkcert)   say mkcert ;;
         *)        say devcert ;;
     esac
 }
@@ -776,7 +748,6 @@ choose_lane() {
 main() {
     case "${1:-}" in
         devcert|acme) _lane=$1 ;;
-        mkcert) mkcert_withdrawn ;;
         renew) lane_renew; exit 0 ;;
         check) ensure_env; preflight; exit $? ;;
         -h|--help|help)
@@ -795,7 +766,6 @@ main() {
 
     case "$_lane" in
         devcert) lane_devcert ;;
-        mkcert)  mkcert_withdrawn ;;
         acme)    lane_acme ;;
         *)       die "unknown lane: $_lane" ;;
     esac

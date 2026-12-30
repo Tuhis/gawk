@@ -29,7 +29,7 @@ interface Sent {
 
 // A collector wired to fake time and a recording transport. Timers are driven
 // explicitly so nothing here waits on a wall clock.
-function harness(opts: { fail?: boolean; reportIntervalMs?: number; retryable?: boolean } = {}) {
+function harness(opts: { fail?: boolean; reportIntervalMs?: number; retryable?: boolean; media?: 'call' | 'camera' } = {}) {
   const sent: Sent[] = [];
   const timers: { fn: () => void; ms: number }[] = [];
   let clock = 0;
@@ -50,6 +50,7 @@ function harness(opts: { fail?: boolean; reportIntervalMs?: number; retryable?: 
     },
     clearTimer: () => {},
     app: { browser: 'Chrome 152', os: 'Windows' },
+    ...(opts.media === undefined ? {} : { media: opts.media }),
   });
 
   return {
@@ -622,14 +623,6 @@ describe('advertised telemetry endpoint (R37, revised per review R3-A/R3-C)', ()
     expect(h.sent[1].url).toBe('https://foreign.example/ingest');
   });
 
-  it('reportingToAdvertised backs the indicator disclosure (D16)', () => {
-    const h = harness();
-    h.begin();
-    expect(h.collector.reportingToAdvertised).toBe(false);
-    h.collector.setAdvertisedUrl('https://foreign.example/ingest');
-    expect(h.collector.reportingToAdvertised).toBe(true);
-  });
-
   // The 250 ms sampling floor is security-load-bearing: the hello's interval
   // is relay-chosen and the destination can be a hostile relay's choice, so
   // the clamp is what bounds the reflector rate. A relay asking for 0 ms must
@@ -771,19 +764,18 @@ describe('TelemetryCollector — calls (R93)', () => {
   };
 
   it('stamps media on every batch only when it is set: a stream batch has none', () => {
-    const h = harness();
-    h.begin();
-    h.collector.event('x');
-    h.collector.flush();
-    expect('media' in h.batches()[0]).toBe(false);
-    h.collector.setMedia('camera');
-    h.collector.event('y');
-    h.collector.flush();
-    expect(h.batches()[1].media).toBe('camera');
-    h.collector.setMedia(null);
-    h.collector.event('z');
-    h.collector.flush(true);
-    expect('media' in h.batches()[2]).toBe(false);
+    const stream = harness();
+    const camera = harness({ media: 'camera' });
+    for (const h of [stream, camera]) {
+      h.begin();
+      h.collector.event('x');
+      h.collector.flush();
+      h.collector.event('y');
+      h.collector.flush(true);
+      expect(h.batches()).toHaveLength(2);
+    }
+    expect(stream.batches().some((b) => 'media' in b)).toBe(false);
+    expect(camera.batches().map((b) => b.media)).toEqual(['camera', 'camera']);
   });
 
   it('takes media from its options, and keeps app.surface the role', () => {
@@ -823,6 +815,5 @@ describe('TelemetryCollector — calls (R93)', () => {
     expect(h.collector.sample({ a: 2 })).toBe(false); // decimated
     h.advance(1500);
     expect(h.collector.sample({ a: 3 })).toBe(true);
-    expect(h.collector.reportInterval).toBe(2000);
   });
 });

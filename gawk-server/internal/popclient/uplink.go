@@ -22,7 +22,7 @@ import (
 //
 //   - Reserve before announce. A local /publish mint on a linked PoP waits
 //     for home's reserved{id} before the broadcaster sees the ID
-//     (transport's MintGate): ok makes the broadcast forwardable; conflict
+//     (transport's HomeLink): ok makes the broadcast forwardable; conflict
 //     and limit leave it local-only ("party-only") until it ends. Unlinked,
 //     or with no answer in time, the mint is local and reserved on relink.
 //   - A want from home is admitted when the broadcast is live here and the
@@ -31,9 +31,9 @@ import (
 //     or under maxMbps (item 27). Admission dials /pop/publish/{id} — the
 //     leg — and a refusal is a refuse{budget} record.
 //   - The leg is open exactly while the broadcast is wanted, live and
-//     admitted (item 19): it closes when the broadcaster goes away and is
-//     redialled when they return, or when it dies; home's 4013 PopNoDemand
-//     ends the want.
+//     admitted (item 19): it closes when the broadcaster goes away, and
+//     their return is admitted against the budget again; it is redialled
+//     when it dies; home's 4013 PopNoDemand ends the want.
 //   - state records tell home each forwardable broadcast's live/away state;
 //     release records give up the reservation of one that ended.
 //
@@ -101,12 +101,22 @@ type uplink struct {
 	bytes atomic.Uint64
 	legs  atomic.Uint64
 
-	mu       sync.Mutex
-	ctx      context.Context
-	bcasts   map[string]*upBroadcast
-	waiters  map[string][]chan string
-	linked   bool
-	stopSubs func()
+	// reserveMu orders this uplink's reserve and held records on the link:
+	// a held record must not be sent after a reserve it does not list, or
+	// home would release what it had just reserved. Held around "track the
+	// broadcast, send its reserve" and around "snapshot, send held". Taken
+	// before mu, never under it.
+	reserveMu sync.Mutex
+	// started is when this uplink was built; heldTimer is the pending first
+	// held record of a relay still inside Options.HeldAfterStart (under mu).
+	started   time.Time
+	heldTimer *time.Timer
+
+	mu      sync.Mutex
+	ctx     context.Context
+	bcasts  map[string]*upBroadcast
+	waiters map[string][]chan string
+	linked  bool
 }
 
 type upBroadcast struct {
@@ -127,14 +137,10 @@ type upBroadcast struct {
 }
 
 func newUplink(c *Client) *uplink {
-	u := &uplink{c: c, bcasts: map[string]*upBroadcast{}, waiters: map[string][]chan string{}}
-	if c.opts.Server != nil {
-		c.opts.Server.SetMintGate(u)
-		c.opts.Server.AddPublishObserver(u)
-	}
+	u := &uplink{c: c, bcasts: map[string]*upBroadcast{}, waiters: map[string][]chan string{}, started: time.Now()}
 	c.OnRecord(poplink.TReserved, u.onReserved)
 	c.OnRecord(poplink.TWant, u.onWant)
-	u.stopSubs = c.Subscribe(u.onState)
+	c.Subscribe(u.onState)
 	return u
 }
 
@@ -157,10 +163,24 @@ func (u *uplink) run(ctx context.Context) {
 	}
 }
 
-// ReserveMint implements transport.MintGate.
+// ReserveMint implements transport.HomeLink.
+func (c *Client) ReserveMint(ctx context.Context, id string) (bool, error) {
+	return c.up.ReserveMint(ctx, id)
+}
+
+// PublisherLive implements transport.HomeLink: the uplink reserves a
+// broadcast it does not know, and the wall shows it.
+func (c *Client) PublisherLive(r *http.Request, id string) {
+	c.up.PublisherLive(r, id)
+	c.wall.PublisherLive(r, id)
+}
+
+// ReserveMint reserves a fresh mint at home, waiting for the answer.
 func (u *uplink) ReserveMint(ctx context.Context, id string) (bool, error) {
+	u.reserveMu.Lock()
 	u.track(id)
 	if !u.isLinked() {
+		u.reserveMu.Unlock()
 		// Unlinked: local now, reserved on relink. A relay that was never
 		// paired has no home to be local-only from.
 		return u.c.hasCredential(), nil
@@ -169,7 +189,9 @@ func (u *uplink) ReserveMint(ctx context.Context, id string) (bool, error) {
 	u.mu.Lock()
 	u.waiters[id] = append(u.waiters[id], ch)
 	u.mu.Unlock()
-	if err := u.c.Send(poplink.Reserve{IDs: []string{id}}); err != nil {
+	err := u.c.Send(poplink.Reserve{IDs: []string{id}})
+	u.reserveMu.Unlock()
+	if err != nil {
 		u.dropWaiter(id, ch)
 		return true, nil
 	}
@@ -186,7 +208,7 @@ func (u *uplink) ReserveMint(ctx context.Context, id string) (bool, error) {
 	return true, nil
 }
 
-// PublisherLive implements transport.PublishObserver: a reclaim (a
+// PublisherLive hears of every accepted publisher: a reclaim (a
 // broadcaster's resume, or a relay restart's unknown-ID create) of a
 // broadcast this uplink does not know yet is reserved like an unlinked
 // mint.
@@ -197,6 +219,8 @@ func (u *uplink) PublisherLive(_ *http.Request, id string) {
 	if known {
 		return
 	}
+	u.reserveMu.Lock()
+	defer u.reserveMu.Unlock()
 	u.track(id)
 	if u.isLinked() {
 		if err := u.c.Send(poplink.Reserve{IDs: []string{id}}); err != nil {
@@ -238,7 +262,9 @@ func (u *uplink) isLinked() bool {
 
 // onState follows the link: on every (re)link, reserve what is pending,
 // re-assert what is held (a single-pod home forgets reservations on a
-// restart), and repeat each broadcast's state.
+// restart), repeat each broadcast's state, and then tell home the whole
+// set, so it drops the reservations this relay no longer has: a release
+// that was lost while the link was down, or everything a restart forgot.
 func (u *uplink) onState(st LinkState) {
 	linked := st.Header == HeaderLinked
 	u.mu.Lock()
@@ -246,6 +272,9 @@ func (u *uplink) onState(st LinkState) {
 	u.linked = linked
 	var ids []string
 	if linked && !was {
+		// What this link re-reserves is decided here, on the link's own
+		// state change: a broadcast tracked a moment later sends its own
+		// reserve, and must not get a second one from the relink.
 		for id, b := range u.bcasts {
 			if b.res == resPending || b.res == resOK {
 				ids = append(ids, id)
@@ -254,19 +283,78 @@ func (u *uplink) onState(st LinkState) {
 		}
 	}
 	u.mu.Unlock()
-	if len(ids) == 0 {
+	if !linked || was {
 		return
 	}
 	slices.Sort(ids)
-	go func() {
-		if err := u.c.Send(poplink.Reserve{IDs: ids}); err != nil {
+	go u.assertHeld(ids)
+}
+
+// assertHeld sends the relink's reserve (relink: what onState found held or
+// pending when the link came up) and then the held record. The held set is
+// read under reserveMu, so every reserve this uplink sent before the held
+// record is for a broadcast the record lists.
+//
+// A relay that has just started holds the held record back for
+// Options.HeldAfterStart: its broadcasters are still reconnecting (each
+// reclaim is tracked and reserved as it lands, PublisherLive), and "nothing"
+// sent at once would have home release broadcasts about to resume.
+func (u *uplink) assertHeld(relink []string) {
+	u.reserveMu.Lock()
+	defer u.reserveMu.Unlock()
+	if len(relink) > 0 {
+		if err := u.c.Send(poplink.Reserve{IDs: relink}); err != nil {
 			u.c.log.Debug("relink reserve not sent", "err", err)
+			return
 		}
-	}()
+	}
+	if wait := u.c.opts.HeldAfterStart - time.Since(u.started); wait > 0 {
+		u.mu.Lock()
+		if u.heldTimer == nil {
+			u.heldTimer = time.AfterFunc(wait, u.sendHeld)
+		}
+		u.mu.Unlock()
+		return
+	}
+	// Taken now, under reserveMu: everything reserved up to this point,
+	// the relink's set and any mint or reclaim since.
+	u.sendHeldLocked(u.heldIDs())
+}
+
+// sendHeld is the held record a starting relay deferred.
+func (u *uplink) sendHeld() {
+	u.reserveMu.Lock()
+	defer u.reserveMu.Unlock()
+	if !u.isLinked() {
+		return // the next link sends its own
+	}
+	u.sendHeldLocked(u.heldIDs())
+}
+
+// sendHeldLocked sends one held record. Caller holds reserveMu.
+func (u *uplink) sendHeldLocked(ids []string) {
+	if err := u.c.Send(poplink.Held{IDs: ids}); err != nil {
+		u.c.log.Debug("held set not sent", "err", err)
+	}
+}
+
+// heldIDs is every broadcast this uplink holds a reservation for or is
+// waiting on one for, sorted.
+func (u *uplink) heldIDs() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var ids []string
+	for id, b := range u.bcasts {
+		if b.res == resPending || b.res == resOK {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // onReserved applies home's answer for one ID.
-func (u *uplink) onReserved(rec any) {
+func (u *uplink) onReserved(rec poplink.Record) {
 	r, ok := rec.(*poplink.Reserved)
 	if !ok {
 		return
@@ -298,7 +386,7 @@ func (u *uplink) onReserved(rec any) {
 }
 
 // onWant admits or refuses one want.
-func (u *uplink) onWant(rec any) {
+func (u *uplink) onWant(rec poplink.Record) {
 	w, ok := rec.(*poplink.Want)
 	if !ok {
 		return
@@ -323,8 +411,8 @@ func (u *uplink) onWant(rec any) {
 			return
 		}
 	}
-	// Admitted; or not live, in which case the want is kept and the leg
-	// dials when the broadcaster is back (item 19).
+	// Admitted; or not live, in which case the want is kept and tick admits
+	// it when the broadcaster is back (item 19).
 	b.wanted, b.refused = true, false
 	start := live && b.leg == nil
 	if start {
@@ -391,9 +479,9 @@ func (u *uplink) tick(now time.Time) {
 	if reg == nil {
 		return
 	}
-	stats := reg.Stats()
 	var states []poplink.State
-	var released []string
+	var released, refused []string
+	var returned []*upBroadcast // wanted, live, and without a leg
 	u.mu.Lock()
 	for id, b := range u.bcasts {
 		live, _, known := reg.BroadcastState(id)
@@ -405,8 +493,8 @@ func (u *uplink) tick(now time.Time) {
 			delete(u.bcasts, id)
 			continue
 		}
-		if st, ok := stats.Broadcasts[reg.ObfuscateID(id)]; ok {
-			b.rate.add(now, st.IngressDatagramBytes+st.KeyframeBytesIn)
+		if n, ok := reg.IngressBytes(id); ok {
+			b.rate.add(now, n)
 		}
 		if b.res == resOK && (live != b.live || !b.sent) && u.linked {
 			states = append(states, poplink.State{ID: id, Live: live})
@@ -418,14 +506,29 @@ func (u *uplink) tick(now time.Time) {
 			// The broadcaster went away: close the leg, keep the want.
 			u.stopLegLocked(b)
 		case b.leg == nil && live && b.wanted && b.res == resOK && u.linked:
-			u.startLegLocked(b)
+			returned = append(returned, b)
 		}
+	}
+	// A kept want passes the budget now, once every leg that ended this
+	// tick is out of the count: other broadcasts may have taken its place
+	// while the broadcaster was away (items 19 and 27). Refused, the want is
+	// dropped, so home hears it once and asks again if viewers still wait.
+	for _, b := range returned {
+		if u.admitLocked(b) == "" {
+			u.startLegLocked(b)
+			continue
+		}
+		b.wanted, b.refused = false, true
+		refused = append(refused, b.id)
 	}
 	u.mu.Unlock()
 	for _, st := range states {
 		if err := u.c.Send(st); err != nil {
 			u.c.log.Debug("state not sent", "err", err)
 		}
+	}
+	for _, id := range refused {
+		u.refuse(id, poplink.RefuseBudget)
 	}
 	if len(released) > 0 {
 		slices.Sort(released)

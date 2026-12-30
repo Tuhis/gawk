@@ -30,6 +30,7 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-server/internal/cluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
+	"github.com/Tuhis/gawk/gawk-server/internal/timesync"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
@@ -64,36 +65,20 @@ const (
 	edgeReservationPoll = 1 * time.Second
 )
 
-// timeSyncEstimator is the Go port of the client TimeSyncEstimator
-// (gawk-app/src/transport/time-sync.ts): NTP-style samples against the
-// upstream origin's clock, lowest-RTT-of-8 wins (the fastest exchange is the
-// most symmetric one; error ≈ that sample's rtt/2).
+// timeSyncEstimator measures an upstream's clock (an edge pull's origin, a
+// PoP leg's home) from TimeSync echoes: internal/timesync, behind a lock
+// because the session's read loop records while its senders read.
 type timeSyncEstimator struct {
-	mu      sync.Mutex
-	samples []tsSample
+	mu  sync.Mutex
+	est timesync.Estimator
 }
-
-type tsSample struct {
-	offsetUs int64
-	rttUs    uint64
-}
-
-const timeSyncSampleWindow = 8
 
 // record ingests one echoed exchange: t0 = local send time, serverTimeUs =
 // origin clock at reply, t1 = local receive time (all µs; t0/t1 on this
 // pod's monotonic clock). originUs ≈ localUs + offsetUs.
 func (e *timeSyncEstimator) record(t0, serverTimeUs, t1 uint64) {
-	if t1 < t0 {
-		return // impossible exchange (bogus/forged echo)
-	}
-	rtt := t1 - t0
-	offset := int64(serverTimeUs) - int64(t0+rtt/2)
 	e.mu.Lock()
-	e.samples = append(e.samples, tsSample{offsetUs: offset, rttUs: rtt})
-	if len(e.samples) > timeSyncSampleWindow {
-		e.samples = e.samples[1:]
-	}
+	e.est.Record(t0, serverTimeUs, t1)
 	e.mu.Unlock()
 }
 
@@ -102,16 +87,7 @@ func (e *timeSyncEstimator) record(t0, serverTimeUs, t1 uint64) {
 func (e *timeSyncEstimator) best() (offsetUs int64, rttUs uint64, ok bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if len(e.samples) == 0 {
-		return 0, 0, false
-	}
-	b := e.samples[0]
-	for _, s := range e.samples[1:] {
-		if s.rttUs < b.rttUs {
-			b = s
-		}
-	}
-	return b.offsetUs, b.rttUs, true
+	return e.est.Best()
 }
 
 // rewriteClockMapping translates a ClockMapping from origin-clock into
@@ -173,7 +149,7 @@ type EdgeManager struct {
 	// R74 PoP relay but not yet held (docs/76 item 17), after EnsureEdge has
 	// made the waiting edge hub: it sends the PoP the want. An error is the
 	// viewer's answer, and a waiting hub made for this miss is removed.
-	// SetCluster sets it (Server.onReservedMiss, a no-op until SetPopDemand
+	// SetCluster sets it (Server.onReservedMiss, a no-op until SetPopHome
 	// installs the uplink); nil in the unit harness, where the wait runs
 	// without it.
 	onReserved func(ctx context.Context, id string, o cluster.Origin) error
@@ -981,22 +957,8 @@ func (u *webtransportUpstream) AcceptUniStream(ctx context.Context) (io.Reader, 
 const closeErrorWait = 100 * time.Millisecond
 
 func (u *webtransportUpstream) CloseError() error {
-	t := time.NewTimer(closeErrorWait)
-	defer t.Stop()
-	select {
-	case <-u.sess.Context().Done():
-	case <-t.C:
-		return nil // still open: our own cancel ended the pump
-	}
-	// A closed session's stream map holds its close error; any streams
-	// still queued ahead of it are accepted and dropped.
-	ctx, cancel := context.WithTimeout(context.Background(), closeErrorWait)
-	defer cancel()
-	for {
-		if _, err := u.sess.AcceptUniStream(ctx); err != nil {
-			return err
-		}
-	}
+	// nil while still open: our own cancel ended the pump.
+	return sessionCloseError(u.sess, closeErrorWait)
 }
 
 func (u *webtransportUpstream) Close() error {

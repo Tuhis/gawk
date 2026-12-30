@@ -32,7 +32,6 @@ func pushAll(r *Reorder, pkts []Packet, at time.Time) ReorderResult {
 		res.Frames = append(res.Frames, x.Frames...)
 		res.NACK = append(res.NACK, x.NACK...)
 		res.Dropped += x.Dropped
-		res.Gap = res.Gap || x.Gap
 	}
 	return res
 }

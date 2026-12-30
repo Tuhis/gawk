@@ -111,16 +111,6 @@ func (t *Table) Put(h Hash, rec Record) Record {
 	return rec
 }
 
-// Delete forgets h.
-func (t *Table) Delete(h Hash) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if el, ok := t.m[h]; ok {
-		t.ll.Remove(el)
-		delete(t.m, h)
-	}
-}
-
 // DeleteIfVersion forgets h only if its record is still at version v and not
 // live: D10's acknowledged takeover drops exactly what the other pod adopted.
 func (t *Table) DeleteIfVersion(h Hash, v uint64) bool {

@@ -32,7 +32,6 @@ var Signature = []byte("\r\n\r\n\x00\r\nQUIT\n")
 const MaxBodyLen = 1024
 
 const (
-	cmdLocal = 0x0
 	cmdProxy = 0x1
 
 	famTCP4 = 0x11

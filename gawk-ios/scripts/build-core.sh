@@ -7,8 +7,11 @@
 #
 # Outputs, all under gawk-ios/app/Build/ (git-ignored):
 #   rust/<platform>/libgawk_core.a   linked into the app
-#   ffi/                             the C header + module map Swift imports
-# and app/Generated/gawk_core.swift, compiled into the app.
+#   ffi/                             the C headers + module map Swift imports
+# and app/Generated/{gawk_core,gawk_client}.swift, compiled into the app.
+# Two of each since R95 (docs/99 D3): UniFFI's library mode writes one set
+# per crate that exports, and the library links gawk-rust-core's
+# gawk-client beside the iOS core.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,8 +22,6 @@ out="$ios/app/Build"
 # Xcode runs build phases with a minimal PATH; rustup may live in either of
 # these (brew's rustup is keg-only).
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:$PATH"
-# The vendored libopus's CMakeLists predates CMake 4's floor (gawk-audio).
-export CMAKE_POLICY_VERSION_MINIMUM=3.5
 
 platform="${1:-${PLATFORM_NAME:-iphonesimulator}}"
 case "$platform" in
@@ -64,6 +65,10 @@ cargo run --quiet -p uniffi-bindgen -- \
 # make Xcode recompile every Swift file that imports it.
 sync() { cmp -s "$1" "$2" || cp -f "$1" "$2"; }
 sync "$lib" "$out/rust/$platform/libgawk_core.a"
-sync "$gen/gawk_core.swift" "$ios/app/Generated/gawk_core.swift"
-sync "$gen/gawk_coreFFI.h" "$out/ffi/gawk_coreFFI.h"
-sync "$gen/gawk_coreFFI.modulemap" "$out/ffi/module.modulemap"
+for crate in gawk_core gawk_client; do
+  sync "$gen/$crate.swift" "$ios/app/Generated/$crate.swift"
+  sync "$gen/${crate}FFI.h" "$out/ffi/${crate}FFI.h"
+done
+# One module map may declare several modules; Swift finds the one file.
+cat "$gen/gawk_coreFFI.modulemap" "$gen/gawk_clientFFI.modulemap" > "$gen/module.modulemap"
+sync "$gen/module.modulemap" "$out/ffi/module.modulemap"

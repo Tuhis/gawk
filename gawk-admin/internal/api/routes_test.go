@@ -16,6 +16,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-admin/internal/config"
 	"github.com/Tuhis/gawk/gawk-admin/internal/relayscan"
 	"github.com/Tuhis/gawk/gawk-admin/internal/store"
+	"github.com/Tuhis/gawk/gawk-admin/internal/testwait"
 	"github.com/Tuhis/gawk/gawk-server/moderation"
 )
 
@@ -1103,10 +1104,11 @@ func TestAClientAbortAfterTheRowCommitsStillProjectsRecordsAndPages(t *testing.T
 	// The webhook fan-out is the half with no retry path at all. The handler
 	// enqueues after the event row is written, so the row being visible does
 	// not mean the enqueue has happened yet: wait for it too.
-	evs := h.enq.all()
-	for deadline := time.Now().Add(10 * time.Second); len(evs) == 0 && time.Now().Before(deadline); evs = h.enq.all() {
-		time.Sleep(20 * time.Millisecond)
-	}
+	var evs []store.Event
+	testwait.Until(t, "the killed event to be offered to the dispatcher", func() bool {
+		evs = h.enq.all()
+		return len(evs) > 0
+	})
 	if len(evs) != 1 || evs[0].Type != store.EventBroadcastKilled {
 		t.Fatalf("enqueued = %+v, want one broadcast.killed", evs)
 	}
@@ -1119,20 +1121,21 @@ func TestAClientAbortAfterTheRowCommitsStillProjectsRecordsAndPages(t *testing.T
 // for the tests whose handler outlives the request that started it.
 func waitForEvent(t *testing.T, h *harness, typ string) store.Event {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	var found store.Event
+	testwait.Until(t, "a "+typ+" event (the enforcement happened and nothing recorded or paged it)", func() bool {
 		events, err := h.store.ListEvents(context.Background(), store.EventQuery{Limit: 50})
-		if err == nil {
-			for _, e := range events {
-				if e.Type == typ {
-					return e
-				}
+		if err != nil {
+			return false
+		}
+		for _, e := range events {
+			if e.Type == typ {
+				found = e
+				return true
 			}
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("no %s event was ever written: the enforcement happened and nothing recorded or paged it", typ)
-	return store.Event{}
+		return false
+	})
+	return found
 }
 
 // The "is there another page?" test must compare against the limit the STORE

@@ -8,9 +8,9 @@ import (
 // MediaConfig is the session's fixed rung (Decision 9: no ladder, no
 // auto-fallback, no mid-session changes in v1).
 //
-// The defaults are 1080p60 with a 500 ms GOP. 60 fps tracks R13's
-// framerate-first rule rather than build-order item 11's 30 fps fan-out
-// default: item 11 capped at 30 because a browser broadcaster might be
+// The defaults are 1080p60. 60 fps tracks R13's framerate-first rule rather
+// than build-order item 11's 30 fps fan-out default: item 11 capped at 30
+// because a browser broadcaster might be
 // software-encoding, and this engine is hardware-encode by construction
 // (Decision 4) — so 1080p60 is coherent here rather than aspirational.
 //
@@ -22,11 +22,6 @@ type MediaConfig struct {
 	Width, Height int
 	Fps           int
 	BitrateBps    int
-	// GOPMs is the keyframe interval in milliseconds (item 11's
-	// keyframeIntervalMs: 500 ms so a lost frame self-heals in ≤0.5 s).
-	GOPMs int
-	// Encoder, when set, forces one cascade candidate and skips probing.
-	Encoder string
 
 	// DisableAudio turns the system-audio lane off entirely (R25, docs/28
 	// Decision 11). The zero value means *on*, deliberately: a broadcaster who
@@ -35,12 +30,6 @@ type MediaConfig struct {
 	// flag is for the broadcaster who genuinely wants silence, not a
 	// workaround for breakage — breakage needs no user involvement.
 	DisableAudio bool
-	// AudioDevice pins one capture device by name (pulsesrc's device
-	// property). Empty probes the cascade; set, it is the only candidate
-	// tried — the same rule as Encoder, and for the same reason: silently
-	// capturing something other than what the user named would be worse than
-	// failing.
-	AudioDevice string
 }
 
 // DefaultMediaConfig is the shipped rung.
@@ -57,7 +46,6 @@ func DefaultMediaConfig() MediaConfig {
 		Height:     1080,
 		Fps:        60,
 		BitrateBps: 16_000_000,
-		GOPMs:      500,
 	}
 }
 
@@ -85,12 +73,6 @@ type AccessUnit struct {
 	// falls back to the pipe-arrival time only when the container carried no
 	// PTS. See docs/19 deviation 11.
 	TimestampUs uint64
-	// PTSUs is the raw PES presentation timestamp, if the container carried
-	// one. Carried for diagnostics only — the value actually shipped is the
-	// clock-anchored TimestampUs above (ptsAnchor consumes the PTS directly);
-	// nothing downstream reads this field.
-	PTSUs  uint64
-	HasPTS bool
 	// EncoderRestarted marks the first access unit produced by a rebuilt
 	// capture pipeline — a source that survived its encoder dying mid-session
 	// (internal/gst's mid-session restart) rather than ending the broadcast.
@@ -131,39 +113,4 @@ type MediaSource interface {
 	CapturePath() string
 	// Err returns the failure that ended capture, or nil for a clean stop.
 	Err() error
-}
-
-// GeometrySource is implemented by media sources whose encode dimensions are
-// not simply the configured ones (R35, docs/39 D2).
-//
-// Optional for the same reason AudioSource is: the fakes and internal/pubsim
-// have nothing to say about geometry, and widening MediaSource would make them
-// answer a question they cannot. A source that does not implement it reports
-// the configured rung, which is what every source did before R35.
-type GeometrySource interface {
-	// EncodeSize is the width and height actually asked of the encoder — the
-	// configured box fitted to the source's aspect. ok is false before the
-	// source knows (i.e. before the portal has answered).
-	EncodeSize() (width, height int, ok bool)
-}
-
-// ShareModeSource is implemented by media sources that know whether the
-// broadcaster shared a screen or a single window (R35, docs/39 D1). Stats-only,
-// like CapturePath: nothing in the engine branches on it.
-type ShareModeSource interface {
-	// ShareMode is "screen", "window", or "" before the picker has answered.
-	ShareMode() string
-}
-
-// RestartingSource is implemented by media sources that can lose their capture
-// backend mid-session and rebuild it without ending the broadcast.
-//
-// Stats-only, and it is the counter that makes the recovery honest: a rebuild
-// is deliberately quiet — no error, no OnEnded, a freeze the viewer reads as a
-// stall — so without this number a machine renegotiating its screencast every
-// few minutes is indistinguishable from one that never misses a beat. Same
-// reasoning as Stats.Resumes on the transport side.
-type RestartingSource interface {
-	// CaptureRestarts counts rebuilds completed during this session.
-	CaptureRestarts() uint64
 }

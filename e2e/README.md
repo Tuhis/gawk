@@ -152,8 +152,8 @@ cd e2e && node run.mjs --rooms
 
 Its own mode, like `--telemetry`: the relay starts with `-rooms`, and two
 `gawk-pubsim` publishers stand in for two broadcasters — the first with
-`-room-new -label alpha` (it prints `ROOM <CODE> <creatorTokenHex>` on stdout,
-which the harness scrapes), the second with `-room <CODE> -label bravo
+`-room-new -nick alpha` (it prints `ROOM <CODE> <creatorTokenHex>` on stdout,
+which the harness scrapes), the second with `-room <CODE> -nick bravo
 -fixture large` (16:9 beside A's 4:3, for Fit). A headless viewer then opens
 `#/room/<CODE>` with a seeded nickname and walks the modes:
 
@@ -216,6 +216,67 @@ refused; the camera is still on. "Removed" is the end of the viewer's control
 session, the only way a participant ever goes as far as the relay is
 concerned. An IP ban cannot stand in for it there: every client arrives from
 one address through the kind port mapping.
+
+## Ask to join (R97, docs/100 AJ9)
+
+```sh
+(cd gawk-server && go build -o ../e2e/bin/ ./cmd/gawk-server)
+node e2e/ask-to-join.mjs
+# pass 4 too: a relay built before R97
+GAWK_E2E_OLD_SERVER_BIN=/path/to/gawk-server-pre-r97 node e2e/ask-to-join.mjs
+```
+
+Its own script and stack: a relay on its own ports (4843, ops 2822, preview
+4203; the older relay 4844 / 2823) with `-rooms -room-cameras -room-calls`,
+a rooms file and `-room-empty-grace 2s`, and the app with `askToJoin: true`
+in `window.__GAWK_CONFIG__`. Two browsers, one context per person, so each
+person has their own session storage. Every assertion on a page uses the
+app's own words (`lobbyCopy.ts`, `roomCopy.ts`); every claim about who is
+in the room is read from the `rooms` home row on `/statusz`
+(`participants`, `knocks`, `askToJoin`). Each page counts its
+`getUserMedia` calls, so "joined listening" is "never asked for a
+microphone". About 60 seconds, 21 of them waiting out pass 5's open period.
+CI runs it in `e2e`'s `rooms-pop` group, with the relay of the
+`gawk-server/v0.47.1` tag (before R97) as the older relay.
+
+| Pass | Assertion |
+|---|---|
+| Let in | a call started with "Ask before people join" ticked: the invite card says "People with the link ask to join…" and `/statusz` has `askToJoin`. The lobby shows the count only ("1 person is here", no name), the ask line, and Ask to join, disabled with an empty name. A knock is `knocks: 1`, not a participant; the inside sees "bob wants to join"; Let in puts bob in the call (Leave, `participants: 2`, his row in alice's People) with no `getUserMedia`. His reload rejoins on the pass without the lobby |
+| Remove | the creator's row menu, Remove from call, Remove: bob sees "You were removed from the call", `/statusz` drops him and his row leaves People. His reload is the lobby of a call that asks, and his knock reaches the creator's prompt again |
+| Decline | carol knocks, the creator declines: "You weren't let in", in no roster or queue. Run after Remove: every browser is 127.0.0.1, and a decline holds the address off the room for 30 s (D9) |
+| An older relay | only with `GAWK_E2E_OLD_SERVER_BIN`: the box ticked, the invite card says "This server doesn't support Ask to join. Anyone with the link can join." |
+| A static room | a rooms-file room with cameras, an attach secret and `askToJoin`: the secret (`?rt=a:…`) walks in without the lobby; a code-only browser knocks and is let in and holds a `p:` grant; both leave; after grace + the 15 s lease the relay advances the pass epoch and refuses the stored pass, the reload is the lobby, and the knock is `knocks: 1` again |
+
+## Report and Block (R100, docs/103 RB9)
+
+```sh
+(cd gawk-server && go build -o ../e2e/bin/ ./cmd/gawk-server)
+(cd gawk-server && CGO_ENABLED=0 go build -o ../e2e/bin/gawk-pubsim ./cmd/gawk-pubsim)
+node e2e/reports.mjs
+```
+
+Its own script and stack: a relay with `-rooms -reports -admin-api-token`
+on its own ports (4845, ops 2824, preview 4204), a second relay without
+`-reports` (4846 / 2825), and a `gawk-pubsim -room-new` streamer on each.
+Every word clicked is the app's own (`reportCopy.ts`). The witnesses are
+the relay's: its report queue, read on `/internal/admin/reports` exactly as
+`gawk-admin` pulls it, and the broadcast's primary subscriber sessions on
+`/statusz` (stripe legs come and go on their own schedule, so the count is
+of primaries; the pass also requires the whole `subscribers` figure to
+fall). About 15 seconds. CI runs it in `e2e`'s `viewer` group.
+
+| Pass | Assertion |
+|---|---|
+| Report a stream | alice, in the room with bob, right-clicks the streamer's tile, Report stream…, a category and a note, Send: "Thanks. The operator of … will review this.", with Block streamer and Done |
+| Report a person | People, More for bob, Report…, Send: the thank-you, with Block bob |
+| The queue | two records: the stream (its broadcast, owned by the streamer) and bob, each with alice's nickname and address, the room's code, and the epoch `/internal/admin/rooms` gives the room; categories and notes as chosen |
+| Block a stream | bob's tile menu, Block stream…, Block: his tile goes, `/statusz` drops from two viewers to one, alice keeps hers, and bob stays in the room |
+| The player | carol reports the broadcast from `#/view/<id>`'s More options: a third record, a stream with no room, participant or nickname (the standalone `Report` on the `/subscribe` session) |
+| Reports off | on the relay without `-reports`, the tile, People and player menus offer Block and no Report |
+
+The operator side (`gawk-admin`'s incidents, the webhook, Remove and ban)
+is the compose lane's, `e2e/reports-assert.sh`, and the person on a
+non-home pod is `e2e-cluster`'s, `e2e/reports-cluster-assert.sh`.
 
 ## Gated static room (R42 D8)
 
@@ -281,6 +342,11 @@ the host (`GAWK_E2E_LAN_IP` picks one); without it they fail, or log SKIP
 with `--allow-skip`. `pop-switch.mjs` also needs UDP `:4433` free, because
 that is the port an offer names. Both grant or deny Local Network Access
 through CDP; what a person sees at the headful prompt is not their claim.
+`pop-switch.mjs` leaves the browser's `chrome-net-log.json` in its output
+directory (the netlog viewer linked from `chrome://net-export` opens it). A
+switch whose first dial goes unanswered freezes for the app's 5 s dial
+timeout, and the net-log shows what the browser sent and received for that
+handshake.
 Only `pop-pinned.mjs` runs in CI so far ([`docs/76`](../docs/76-pop-relays.md)
 §11.1).
 
@@ -341,6 +407,16 @@ exits 3 when a dial is refused with an HTTP status, which is what makes
 docs/42 D15's "451 so a native broadcaster can say *banned*" testable rather
 than merely intended. Both are diagnostics: without the flag loadgen behaves
 exactly as before, and pubsim's extra line only appears on a refused dial.
+
+`./reports-cluster-assert.sh gawk-e2e <admin-token>` (R100, the chart's
+`reports.enabled=true`) puts a static room's home on one pod and joins the
+reported person and the reporter through the other, retrying a join until
+the proxy's `/statusz` row counts it. It asserts that the report is in the
+home pod's queue only, at the epoch the home's `/internal/admin/rooms`
+gives the room, and that the relay's Remove route answers 404 on the proxy,
+409 to a stale epoch and 204 to the room's, closing the proxied session
+with 4021. It never bans: through the kind port mapping every client shares
+one address.
 
 ## Env knobs
 

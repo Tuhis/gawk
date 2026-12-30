@@ -270,10 +270,6 @@ export class TalkGate {
     this.vad.setThresholdRms(dbfsToRms(db));
   }
 
-  getMode(): TalkMode {
-    return this.mode;
-  }
-
   // The push-to-talk key or the hold button.
   setPttHeld(held: boolean): void {
     this.pttHeld = held;
@@ -355,11 +351,5 @@ export class TalkGate {
     this.speech.forgetLevel();
     this.gainLevelDb = null;
     this.learnedHere = false;
-  }
-
-  // The own speaking indicator (docs/80 D16): from this gate, never from the
-  // relay.
-  get transmitting(): boolean {
-    return this.sending;
   }
 }

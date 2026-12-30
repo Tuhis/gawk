@@ -118,9 +118,9 @@ func (s *Session) supervise(ctx context.Context, relay RelaySession) {
 		s.roomResumed()
 
 		// Nothing forces a keyframe here: the engine has no such control over
-		// the GStreamer child, and the 500 ms GOP (MediaConfig.GOPMs) means the
-		// relay's invalidated keyframe cache refills within half a second. A
-		// viewer sees at most one GOP of "awaiting keyframe".
+		// the GStreamer child, and the source's next keyframe refills the
+		// relay's invalidated keyframe cache. A viewer sees at most one GOP of
+		// "awaiting keyframe".
 		relay = next
 	}
 }

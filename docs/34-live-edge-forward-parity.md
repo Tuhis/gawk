@@ -568,7 +568,7 @@ FAIL: R29 parity — pod …-d9tj4 serves 7 subscriber(s) but forwarded no parit
 parity chunks are just more datagrams the relay forwards blindly". FP4 then
 made the fan-out stop forwarding blindly, and nothing exempted the one
 subscriber that is not a viewer. An edge session subscribes through
-`SubscribeInternal`, which leaves `parityK` at its zero value, so
+`SubscribeSpec.Internal`, which leaves `parityK` at its zero value, so
 `idx < s.parityK` was false for every symbol: **the origin suppressed 100 % of
 parity on the origin→edge leg**, and every viewer not served by the origin pod
 silently lost the feature. Single-pod deployments were unaffected, which is why

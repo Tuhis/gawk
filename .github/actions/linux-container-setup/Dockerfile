@@ -18,7 +18,12 @@
 # it into each pod's fresh, RAM-backed dind store — 29-62 s of "Initialize
 # containers" per job. Still the path for forks and hosted runners, and the
 # rollback.
-FROM ubuntu:26.04 AS ci
+#
+# 24.04 on purpose, and held there in renovate.json5: a base bump raises the
+# shipped binary's glibc floor (OD14). It sat on 26.04 from 2026-11-06 to
+# 2026-12-29 unnoticed, because our own runners use the other stage. The
+# tests run on 26.04 too, in broadcast-desktop.yml's `test-ubuntu-26`.
+FROM ubuntu:24.04 AS ci
 
 LABEL org.opencontainers.image.source="https://github.com/Tuhis/gawk"
 LABEL org.opencontainers.image.description="gawk-broadcast-desktop Linux CI: ubuntu:24.04 + GStreamer/PipeWire build and test deps + the pinned Rust toolchain"
@@ -35,7 +40,8 @@ RUN bash /tmp/install-deps.sh \
 ENV RUSTUP_HOME=/opt/rustup
 ENV PATH=/opt/cargo/bin:$PATH
 COPY .github/actions/linux-container-setup/install-toolchain.sh /tmp/install-toolchain.sh
-COPY gawk-broadcast-desktop/rust-toolchain.toml /tmp/toolchain/rust-toolchain.toml
+# The one pinned compiler (docs/99 D6); every workspace's channel equals it.
+COPY gawk-rust-core/rust-toolchain.toml /tmp/toolchain/rust-toolchain.toml
 RUN bash /tmp/install-toolchain.sh /tmp/toolchain \
     && rm -rf /tmp/toolchain /tmp/install-toolchain.sh
 
@@ -73,11 +79,20 @@ RUN bash /tmp/install-deps.sh \
 ENV RUSTUP_HOME=/opt/rustup
 ENV PATH=/opt/cargo/bin:$PATH
 COPY .github/actions/linux-container-setup/install-toolchain.sh /tmp/install-toolchain.sh
-COPY gawk-broadcast-desktop/rust-toolchain.toml /tmp/toolchain/rust-toolchain.toml
+# The one pinned compiler (docs/99 D6); every workspace's channel equals it.
+COPY gawk-rust-core/rust-toolchain.toml /tmp/toolchain/rust-toolchain.toml
 # Writable by `runner`: a PR that bumps rust-toolchain.toml installs the new
 # toolchain at job time (action.yml), into this same RUSTUP_HOME.
 RUN bash /tmp/install-toolchain.sh /tmp/toolchain \
     && rm -rf /tmp/toolchain /tmp/install-toolchain.sh \
     && chown -R runner:runner /opt/rustup /opt/cargo
+
+# Go: rust-core.yml's `test` builds the real relay with it. setup-go
+# downloaded it into the pod's RAM on every run; the job skips that step when
+# this copy is on PATH. A newer patch than go.mod names is fine, and for a
+# newer minor GOTOOLCHAIN=auto downloads what go.mod asks for.
+COPY --from=golang:1.27-trixie /usr/local/go /usr/local/go
+RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/ \
+    && go version
 
 USER runner

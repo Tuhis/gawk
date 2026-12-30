@@ -108,9 +108,18 @@ feature set exists).
 | R88 | [Real client addresses for bridged Mumble users](#r88--real-client-addresses-for-bridged-mumble-users) | 🔧 **implemented 2026-11-26** (PX1–PX5; designed the same day from the PX0 spike on real murmur 1.6.1001, owner decisions OD1–OD9 2026-11-25/26), the reference deployment's rollout a separate task (OD7) — murmur sees every bridged web user at its bridge pod's address, so a Mumble ban of one web user bans everyone on that pod and autoban counts a pod as one client. A new default-off `gawk-mmproxy` (eighth Go module, image only, no chart) runs in murmur's pod: the bridge sends it a standard PROXY v2 header with the browser's address, and it dials murmur over loopback from that address (`IP_TRANSPARENT` with only `CAP_NET_RAW`; the loopback policy routes from an init container with `CAP_NET_ADMIN`). Trust is a NetworkPolicy, and the bridge fails closed with 4016. Measured: murmur logs, bans and autobans the spoofed address; a native client on the same address works beside it, UDP included; IPv6 and a murmur restart work; about 0.06 ms added; murmur rejects a banned address with a TCP reset, so the proxy passes resets on and closes with a FIN when murmur is down, or the two would look alike ([docs/92](docs/92-mumble-real-client-addresses.md)) |
 | R89 | [Cameras in a room](#r89--cameras-in-a-room) | 🔧 designed 2026-11-27 (owner decisions OD1–OD22, on a design canvas; revised 2026-11-29: cameras are chosen per room at creation), CM1 to CM8 merged (#875) and deployed on the reference deployment 2026-11-30 (CM7 without its calibration on faces; CM8's e2e steps pass on one relay and on a two-pod kind cluster, and its first run found four defects, fixed: docs/93 §11.2); the post-build review's findings fixed on the branch, in the relay, the app and the sampler; **CM0 ran 2026-11-29 on the build host**, headless Chromium only (click → first face, the camera's encode settings and its encode → draw path, two encoders in one tab, WebTransport sessions per page, the receive cost of up to four faces): nothing it measured contradicts D5, D8 or D10, and lip sync against voice, phones, Firefox and Safari, picture quality, a mobile network, eight faces and echo are not measured (docs/93 §11.0); CM10 (faces sized to the screen, dragged freely without piling up, never faded) after the owner's first look; CM9, the owner pass, is next ([docs/93](docs/93-room-cameras.md)) |
 | R90 | [Room voice playout that conceals](#r90--room-voice-playout-that-conceals) | 🔧 **implemented 2026-11-28** (VO0–VO4; owner decision OD1 the same day), open: VO5, the owner's pass by ear — one speaker whose packets arrive in clumps (40–90 ms late, peaks of 160, no loss) broke up in the browser and not in the Mumble app. Voice now plays through an AudioWorklet that buffers Opus packets per speaker, decodes each with libopus (a second wasm built from pinned source, `gawk-app/opus/`) when its turn comes, conceals late and lost packets with Opus PLC, learns each speaker's recurring lateness and takes delay back out a pitch period at a time. The WebCodecs path stays as the fallback, with more headroom, pauses kept and declicked dropouts. Measured on the captured timings: 4 cuts in 99 s become none, with 4 concealments of 10–40 ms at about the same delay ([docs/94](docs/94-voice-playout.md)) |
-| R91 | [Calls: a room with cameras is a call](#r91--calls-a-room-with-cameras-is-a-call) | 🔧 **designed 2026-12-06** with the owner on a design canvas (owner decisions OD1–OD13, 2026-12-05/06); **CL0 ran 2026-12-06** on real murmur 1.5.939 and 1.6.1001: a tokenless Mumble client can enter and listen to a fresh temporary channel, the channel's creator holds Write on it and can lock it, and someone who got in or started listening first keeps hearing until the channel is removed. **CL1 to CL8 built 2026-12-06** and checked in headless Chromium against a real relay, bridge and murmur 1.6.1001; open: CL9 (the lobby), CL10 (the e2e script and the revision notes in docs/44 and docs/93) and the owner's pass — a "Start a call →" link on the start page mints a room with cameras and voice and no broadcast (`-room-calls`, default off), joining it joins voice listening and the browser asks for the microphone only at Unmute, the other people's faces fill the stage edge to edge with you as a circle in the corner, nothing resizes when someone speaks, the call bar gains Leave and a Share screen split, and the bridge locks a call's Mumble channel and reads the lock back before the app says only the call can hear you ([docs/95](docs/95-calls.md)) |
+| R91 | [Calls: a room with cameras is a call](#r91--calls-a-room-with-cameras-is-a-call) | 🔧 **designed 2026-12-06** with the owner on a design canvas (owner decisions OD1–OD13, 2026-12-05/06); **CL0 ran 2026-12-06** on real murmur 1.5.939 and 1.6.1001: a tokenless Mumble client can enter and listen to a fresh temporary channel, the channel's creator holds Write on it and can lock it, and someone who got in or started listening first keeps hearing until the channel is removed. **CL1 to CL8 built 2026-12-06** and checked in headless Chromium against a real relay, bridge and murmur 1.6.1001; open: CL9 (the lobby), CL10 (the e2e script and the revision notes in docs/44 and docs/93) and the owner's pass; **CL16 2026-12-07**: the stream room's create sheet drops its cameras checkbox (OD20, D18), so a dynamic room gets cameras only as a call — a "Start a call →" link on the start page mints a room with cameras and voice and no broadcast (`-room-calls`, default off), joining it joins voice listening and the browser asks for the microphone only at Unmute, the other people's faces fill the stage edge to edge with you as a circle in the corner, nothing resizes when someone speaks, the call bar gains Leave and a Share screen split, and the bridge locks a call's Mumble channel and reads the lock back before the app says only the call can hear you ([docs/95](docs/95-calls.md)) |
 | R92 | [Room chat](#r92--room-chat) | 🔧 designed 2026-12-06, not started (CH0–CH8; owner decisions OD-A to OD-G open, each with a recommendation) — plain text to everyone in a room, in the People panel's reserved chat slot: one room command and two out-of-sequence room events in the range R42 reserved (0x40, 0x41), behind a relay switch (`-room-chat`, default off) and sent only to clients that ask for the capability, so released web bundles and the native apps see nothing. Messages live in the home pod's memory only, with a short bounded history for late joiners that is dropped when the room empties; per-person and per-room rate limits; a participant that falls behind loses chat, not its place in the room. Not end-to-end encrypted, and no message text in logs, events, webhooks, `/statusz` or telemetry. Not bridged to Mumble text. CH0 measures the fan-out on a real relay before the limits are fixed ([docs/96](docs/96-room-chat.md)) |
 | R93 | [Calls in telemetry, asked first](#r93--calls-in-telemetry-asked-first) | 🔧 **designed and built 2026-12-07** (CT1–CT5; owner decisions OD1–OD5 recommended and built as recommended, open for the owner's pass), open: CT6's e2e step and the owner's pass — calls reported nothing: the relay already sent camera and face sessions a telemetry hello and the app dropped it, voice has no telemetry, and the week before held 217 viewer and 31 broadcaster sessions and no camera, face or voice one. Now a call asks first: the lobby and a new start card at `#/call` carry a quiet, ticked-by-default, remembered "Send anonymous diagnostics" box, and unticking it means no telemetry request from the page while in the call, stream tiles included; rooms without cameras keep always-on collection. Ticked, the camera and each face report (`media: camera`) and each participant gets a call session of its own (new role `participant`, keyed by the room key, its hello a new out-of-sequence room event 0x70) carrying voice concealment, stalls and delay from the voice playout. gawk-telemetry lists calls (`#/calls`, `/v1/history/calls`, MCP `list_calls`), shows a call by participant, and diagnoses voice concealment, camera codec swaps and slow faces ([docs/97](docs/97-call-telemetry.md)) |
+| R94 | [The iOS app joins the call](#r94--the-ios-app-joins-the-call) | 🔧 **implemented 2026-12-06** (IV1–IV8, and IV10–IV14 for R91's call; owner decisions OD1–OD4 the same day: parity with the web's call, Liquid Glass first, R91 in the same milestone), open: IV9, the owner's device pass — the room player shows who is in voice and everyone's camera, talks and listens through the room's bridge, turns your camera on and off and switches it; a room with cameras is a call as on the web: a lobby before joining, voice joined listening with Unmute, the others edge to edge and you in the corner, Share screen and Leave in the bar, an after-call screen, and Start a call on the Watch tab ([docs/98](docs/98-ios-calls.md)) |
+| R95 | [`gawk-rust-core`: one home for the shared Rust](#r95--gawk-rust-core-one-home-for-the-shared-rust) | 🔧 **implemented 2026-12-07** (CX0–CX4; owner decisions in docs/99 §2), CX0 found release-please can't attribute a second path, so a `core-coupling` workflow enforces the release coupling (docs/99 §12). every Rust crate more than one app uses moves into a new top-level Cargo workspace: `wire`, `engine`, `capture`, `encode`, `audio` and the vendored `wtransport`/`quinn-proto` from `gawk-broadcast-desktop`, and the viewer core and the platform-neutral half of the iOS core (`gawk-client`) from `gawk-ios`. A move with no behaviour or wire change, gated on test parity (every test and lint that ran on a moved crate runs after it), a new `rust-core.yml`, one pinned toolchain, and a CI check that a core change can't merge with a releasing title unless each app it reaches releases too. Ahead of the Android app, R96 ([docs/99](docs/99-android-app.md)) |
+| R96 | [Android app: native broadcaster and viewer](#r96--android-app-native-broadcaster-and-viewer) | 🔧 **phase E implemented 2026-12-12** (AN1–AN7; designed 2026-12-07, owner decisions OD1–OD16 the same day), checked on an API 34 emulator against a local relay: the synthetic broadcast through MediaCodec to the relay, rotations, a relay restart back on the same code (G6's CI half), End broadcast, the native player and room player decoding it, and the decode fixtures (H.264, VP8, VP9) through MediaCodec (G7's emulator half); open: AN1's release key (OD16), AN7's `gawk://android` origin on the reference deployment, and phase D (AN0, the device criteria, AN8), which waits for an acceptance device — a new `gawk-android` module, Jetpack Compose over the shared Rust core through UniFFI. Broadcasts the whole display through MediaProjection into a persistent encoder Surface, H.264 hardware encode through NDK `AMediaCodec` in Rust (`encode/mediacodec.rs`), and app audio through playback capture. A native viewer decodes H.264, VP9 and VP8 with MediaCodec (no libvpx) and presents against `CLOCK_MONOTONIC` with audio scheduled to AAudio's timestamps, with PiP and background audio. Rooms, the server picker and opt-in telemetry as on iOS; the broadcaster's run loop and the room records moved to `gawk-client` and are shared with iOS. Sideloaded APKs ([docs/99](docs/99-android-app.md)) |
+| R97 | [Ask to join a call](#r97--ask-to-join-a-call) | 🔧 implemented 2026-12-08 (AJ0–AJ12; AJ13 owner pass and AJ14 real-machine audio measurement left; static rooms with cameras included) — an optional setting on a call: with it on, the link gets you to the lobby, you ask with a name, everyone in the call sees who is asking and the first Let in puts you in, listening. A knock is its own session on its own route (`/room/{code}/knock`), never a participant; a join without a pass or the creator token is refused before the upgrade; being let in gives a stateless pass that survives reloads, drains and re-homing; the creator can switch it mid-call and remove someone. New room events and commands in a new admission range (0x80), a peek flag set only when asked, close codes 4021 and 4022; an older relay that ignores the setting makes the app say the call is open ([docs/100](docs/100-ask-to-join.md)) |
+| R98 | [Your microphone and camera in the lobby](#r98--your-microphone-and-camera-in-the-lobby) | 🔧 implemented 2026-12-09 (LP1–LP4; owner decisions OD1–OD3 the same day), open: LP5, the owner's pass — the call lobby and the start card get a microphone and a camera toggle on the preview, with a device picker, your camera's picture and the microphone's level. The browser is asked only from a tap; what was on in the last call comes back by itself where the browser already allows it. What is on at Join is on in the call (unmuted, camera started behind the terms), and the picked microphone becomes every room's microphone (`gawk:mic-device`). Revises docs/95 CL9 ([docs/101](docs/101-lobby-devices.md)) |
+| R99 | [An OBS stream in a room](#r99--an-obs-stream-in-a-room) | 🔧 implemented 2026-12-11 (OB1–OB6; owner decisions OD1–OD3 2026-12-09 and 2026-12-11), open: OB7, the owner's pass with a real OBS — Share from OBS in a call's Share arrow, and "…or from OBS" in other rooms: the room view attaches this browser's OBS key's broadcast as the person, every time the gateway reads live, so OBS's Stop and Start need no click; the OBS page gets Show it in a room (Join, or Create a new room, minted from the OBS broadcast once it is live). Closes docs/83 §12.4's missing Room row. Web app only: no relay, wire or gateway change ([docs/102](docs/102-obs-in-rooms.md)) |
+| R100 | [Report, block and contact in the apps](#r100--report-block-and-contact-in-the-apps) | 🔧 designed 2026-12-23 with the owner (OD1–OD28); **RB0–RB9 implemented 2026-12-24** — relay, `gawk-admin`, web and the native core tested, with browser, compose and kind e2e lanes; the iOS and Android app code first builds in CI; open: RB10 (owner pass and App Review) and BUGS.md's recreated-static-room epoch — what App Review guideline 1.2 asks of the iOS app, on iOS, Android and the web: Report a stream or a person (a category and an optional note) over the room or `/subscribe` session already open, behind a relay switch (`-reports`) advertised as a new `RelayIdentity` notice bit, hidden where the server doesn't advertise it; the relay rate-limits and queues reports, `gawk-admin` pulls them into incidents that page (`report.received`) and re-page hourly, with Remove and Remove and ban for a person in a room. Block is on the device and covers the IDs seen. A compiled-in contact, community rules agreed before the first watch or broadcast in the native apps, a relay-advertised terms URL (`-terms-url`), and the zero-tolerance clause in the web's bundled terms. No event carries an IP or the reporter ([docs/103](docs/103-report-and-block.md)) |
+| R101 | [A privacy policy](#r101--a-privacy-policy) | 🔧 designed 2026-12-23, not started (PY1–PY9; owner decisions OD1–OD18 2026-12-22 and 2026-12-23) — one privacy policy for every client, bundled in `gawk-app` at `#/privacy` and overridden like the terms (`privacyUrl`/`privacyHtml`). Written from data handling checked in the code and on the reference deployment: nicknames 72 h, relay-log IPs 30 days, IP bans kept indefinitely, diagnostics 30 days raw with summaries kept, no media stored. The relay names its operator's policy (`-privacy-url`, appended to `RelayIdentity` after R100's `termsUrl`), so the native apps link to the selected server's. States R100's report retention. Links in Settings and in the diagnostics setting on iOS, Android, desktop and web (Android gains its missing terms link). App Store labels and `PrivacyInfo.xcprivacy` (User ID, Performance Data, Other Diagnostic Data) held to one table. Terms §7 shrinks to point at it ([docs/104](docs/104-privacy-policy.md)) |
+| R102 | [Share part of a screen](#r102--share-part-of-a-screen) | 🔧 designed 2026-12-23, not started (PA0–PA7; questions OD1–OD6 open for the owner, each with a recommendation) — draw a rectangle and share only that, on the web and in the Windows, macOS and Linux broadcasters. A crop before the encoder, so the relay, the wire and viewers don't change, and before scaling, so half an ultrawide arrives twice as large at the same quality setting. Nothing outside the area is ever encoded: the stream holds its last picture while the area is edited or when the display changes, and never falls back to the whole screen ([docs/105](docs/105-part-of-a-screen.md)) |
 
 ---
 
@@ -6140,6 +6149,256 @@ rules.
 step and the owner's pass; OD1–OD5 were built as recommended. Not in this
 pass: a mid-call switch, screen shares started from a call, the native
 apps (docs/97 §6).
+
+---
+
+## R94 — The iOS app joins the call
+
+**Goal**: in a room with voice and cameras, someone on the iOS app is in
+the call: they see who is in voice and everyone's camera, talk and listen,
+and turn their own camera on — as on the web, drawn in Liquid Glass.
+
+**Why**: docs/80 OD11 and docs/93 §7 left the iOS app out of voice and
+cameras; an iPhone in a call room watched the streams in silence, and
+could not create a room with voice or cameras.
+
+**Design**: [docs/98](docs/98-ios-calls.md). The shared engine's room
+session asks for the capabilities and carries the call's requests (the
+desktop broadcasters still ask for none); a new `gawk-voice` crate holds
+the bridge client, the talk gate, the Opus sender and a concealing
+per-speaker playout; the core drives voice, keeps the faces' view ticket
+and publishes your camera on a second engine session at a Camera rung;
+Swift moves PCM through `AVAudioEngine` with voice processing and frames
+from `AVCaptureSession`, and draws the call bar, faces and join sheet in
+Liquid Glass. R91's call (docs/95) came to iOS in the same milestone
+(docs/98 §3.6, D18–D27): the engine reads R91's privacy and listening
+events, mints a call, peeks, and lets a viewer's room session attach a
+screen the phone shares; the app has R91's lobby, listening join and
+Unmute, self-arranging stage, bar, People and after-call screen, and
+Start a call.
+
+**Acceptance**: docs/98 §1 (milestone) and §7 (per chunk).
+
+**Status**: 🔧 implemented 2026-12-06 (IV1–IV8, IV10–IV14). Open: IV9,
+the owner's pass on a device (talking on the loudspeaker and a headset,
+the camera turned and switched, a web participant seeing and hearing the
+phone, Share screen and Start a call).
+
+---
+
+## R95 — `gawk-rust-core`: one home for the shared Rust
+
+**Goal**: every Rust crate that more than one app uses lives in one
+neutral workspace, so a third app (R96) depends on it rather than on
+another app's crates.
+
+**Why**: the engine and the wire mirror live in the desktop workspace,
+and the only Rust viewer lives in `gawk-ios`. docs/67 §3 deferred the
+extraction "if a third consumer appears", and Android is that consumer.
+
+**Design**: [docs/99](docs/99-android-app.md) §4. A new top-level
+`gawk-rust-core/` workspace holds `wire`, `engine`, `capture`, `encode`,
+`audio`, `viewer`, `client` and the vendored patches, moved with `git mv`
+and keeping their package names. Desktop, iOS and later Android stay
+separate workspaces that depend on it by path. A new `rust-core.yml`
+runs the moved crates' tests and lints. A CI check (or release-please,
+if it can attribute a second path) makes a core change release every
+app it reaches.
+
+**Acceptance**: docs/99 §1 (C1–C7) and §9.0.
+
+**Status**: 🔧 implemented 2026-12-07 (CX0–CX4). CX0: the pinned
+release-please (17.x, through release-please-action v5) attributes each
+file to one package path and has no second-path option, so D5's coupling
+check is the mechanism: a `core-coupling` workflow, with its logic and
+tests in `tools/rustcore/`. Deviations and the test-parity lists are in
+docs/99 §12.
+
+---
+
+## R96 — Android app: native broadcaster and viewer
+
+**Goal**: broadcast an Android phone's screen and app audio, and watch
+gawk natively with PiP and background audio, as the iOS app does.
+
+**Why**: no Android browser has `getDisplayMedia`, so Android can't
+broadcast at all today. Watching works in Chrome but has no PiP and stops
+in the background.
+
+**Design**: [docs/99](docs/99-android-app.md) §5. `gawk-android`
+(Compose over a UniFFI Kotlin binding, API 34+): MediaProjection of the
+whole display into a persistent `AMediaCodec` input surface; a Rust
+MediaCodec encode backend under docs/54 D7's invariants; playback-capture
+audio through the shared Opus encoder; the shared engine for transport
+and resume. The viewer is the shared viewer core, with MediaCodec decode
+for all three codecs, timed against an AAudio master clock at docs/17's
+adaptive offset. PiP, a `mediaPlayback` service, rooms, links, the server
+picker and opt-in telemetry. Sideloaded APKs, release-signed from AN1.
+
+**Acceptance**: docs/99 §1 (G1–G13), §9.1, and AN0's pre-registered
+verdict (§9.2).
+
+**Status**: 🔧 phase E implemented 2026-12-12 (AN1–AN7), checked on an
+API 34 emulator. Open: AN1's release key (OD16), AN7's `gawk://android`
+origin on the reference deployment, and phase D (AN0, the device
+criteria, AN8), which waits for the owner to name an acceptance device.
+Not in this pass: Play Store distribution, microphone, camera
+(docs/99 §6).
+
+---
+
+## R97 — Ask to join a call
+
+**Goal**: a call can be set so that its link gets you only to the door:
+you ask with a name, and someone already in the call lets you in or
+declines, as in Meet and Zoom.
+
+**Why**: a call's link is its only key (docs/95 §6). A forwarded message,
+a screenshot of the invite card or the QR code on a shared screen puts a
+stranger straight into the call.
+
+**Design**: [docs/100](docs/100-ask-to-join.md). A setting chosen on the
+start card (`?call=1&ask=1`, stored as `spec.askToJoin`), changed by the
+creator mid-call; the peek says the room asks and shows no names; a knock
+session on `CONNECT /room/{code}/knock` that is never a participant;
+participants with the new capability get the waiting list and answer
+with Admit or Decline, the first answer winning; being let in gives a
+stateless pass kept as a room grant; the creator can remove someone,
+which revokes the pass on the CR. A static room with cameras can ask
+too: the operator sets it and its attach secret walks in. "Share from the desktop app" becomes a
+companion of the person who clicked (a one-time ticket in the `gawk://`
+link): no second participant, their face on their screen, one screen per
+person (revises docs/95 D11). Design canvas:
+<https://claude.ai/artifact/21HwXLifqZFn7wDm5Qth1g>.
+
+**Acceptance**: docs/100 §1 (milestone) and §9 (per chunk).
+
+**Status**: 🔧 implemented 2026-12-08 in one PR (AJ0–AJ12): the AJ0 spike
+measured a knock held 9 minutes in a hidden tab delivered in 2 ms (docs/100
+§9.1); the wire in three copies, the relay, the cluster store and CRD, the
+web app, the shared engine, the desktop companion and its sound defaults
+(D25), the iOS app (verified by CI only) and `e2e/ask-to-join.mjs`. Left for
+the owner: AJ14, measuring "everything except the browser" on real
+Windows, macOS and Linux machines (macOS falls back to Everything with the
+warning until then, docs/100 D25), and AJ13, the owner's pass on the
+reference deployment.
+
+## R98 — Your microphone and camera in the lobby
+
+**Goal**: check your camera and microphone before the others see and hear
+you, and join with them on.
+
+**Why**: the lobby showed only your initial and said the devices were off
+until you turned them on in the call (docs/95 CL9). Every mainstream call
+app lets you check them first.
+
+**Design**: [docs/101](docs/101-lobby-devices.md). Toggles and device
+pickers on the lobby's and the start card's preview, a local-only preview
+(nothing is sent before Join), restore-on-arrival only where the browser
+already allows it, and a one-shot word to the call at Join, which re-opens
+the devices through the call's own Unmute and Camera paths.
+
+**Acceptance**: docs/101 §1 (milestone) and §8 (per chunk).
+
+**Status**: 🔧 implemented 2026-12-09 (LP1–LP4), checked in headless
+Chromium with fake devices. Left: LP5, the owner's pass.
+
+---
+
+## R99 — An OBS stream in a room
+
+**Goal**: someone who streams with OBS can be in a room or a call with
+their OBS stream as their screen, through OBS's own Stop and Start.
+
+**Why**: R33 left the OBS page without its Room row (docs/83 §12.4): a
+one-off attach would not survive OBS's Stop Streaming, which ends the
+broadcast (4014) and takes it out of the room (R78). Only the dev
+stack's `gawk-whipsim -room` could put an OBS stream in a room.
+
+**Design**: [docs/102](docs/102-obs-in-rooms.md). The room view holds it:
+armed, it polls the gateway for this browser's OBS key (also in a hidden
+tab) and attaches the key's broadcast through its own room session
+whenever OBS is live, so the stream is the person's own (their camera
+rides it in a call). The OBS page joins a room or creates one from the
+OBS broadcast. Web app only.
+
+**Acceptance**: docs/102 §1 (milestone) and §8 (per chunk).
+
+**Status**: 🔧 implemented 2026-12-11 (OB1–OB6). Left: OB7, the owner's
+pass with a real OBS.
+
+---
+
+## R100 — Report, block and contact in the apps
+
+**Goal**: the iOS app meets App Review guideline 1.2 (user-generated
+content), and every viewer, on iOS, Android and the web, can report
+abuse to the server's operator, block someone, and find a contact.
+
+**Why**: docs/67 §5 deferred 1.2's report and block to a distribution
+milestone. The sampler (R40) and the portal (R39) filter and act, but no
+app could report, block a person or show a contact, and the native apps
+asked no one to agree to anything.
+
+**Design**: [docs/103](docs/103-report-and-block.md). A report rides the
+session the viewer already has open and is queued on the relay;
+`gawk-admin` pulls it into an incident that pages and re-pages. Blocks
+stay on the device. Community rules carry the zero-tolerance line.
+
+**Acceptance**: docs/103 §1 (milestone) and §9 (per chunk).
+
+**Status**: 🔧 designed 2026-12-23, owner decisions OD1–OD28 taken;
+RB0–RB9 implemented 2026-12-24 (docs/103 §10). Open: RB10, the owner's
+pass on the three apps and the App Store submission, and the recreated
+static room's epoch (`BUGS.md`).
+
+---
+
+## R101 — A privacy policy
+
+**Goal**: gawk has a privacy policy that App Store review accepts, one URL
+for every client, true of the code and of the official deployment, and
+replaceable by any operator.
+
+**Why**: App Store review needs a privacy policy URL and an in-app link
+(guideline 5.1.1), and the privacy labels must match it. The only text
+today is terms §7, written for the web: it calls diagnostics automatic
+for every session (they're opt-in on iOS and Android) and gives a
+14-day retention the code doesn't have (30).
+
+**Design**: [docs/104](docs/104-privacy-policy.md). A bundled
+`#/privacy` page in `gawk-app` with the terms' override mechanism; a
+relay knob carried as an appended `RelayIdentity` field after R100's
+`termsUrl`, so native apps show the selected server's policy; links in Settings and beside
+diagnostics on every client; one labels table the plist is checked
+against; terms §7 pointing at the policy.
+
+**Acceptance**: docs/104 §1 (milestone) and §8 (per chunk).
+
+**Status**: 🔧 designed 2026-12-23, not started.
+
+---
+
+## R102 — Share part of a screen
+
+**Goal**: a broadcaster draws a rectangle on their screen and shares only
+that, in the web app and in the desktop broadcasters.
+
+**Why**: a whole ultrawide desktop reaches viewers as a thin strip, and a
+window share can't show two applications or leave out a game's chat. Zoom
+and Webex have it. Discord users ask for it and install virtual monitor
+drivers to get it.
+
+**Design**: [docs/105](docs/105-part-of-a-screen.md). A crop on the
+broadcaster's machine before scaling and encoding, a hold that sends
+nothing while the area is edited or no longer valid, a frame on the desktop
+drawn outside the area (Windows, macOS), and an editor in the page or the
+window where the desktop can't be drawn on. Web first is recommended (OD1).
+
+**Acceptance**: docs/105 §2 (milestone) and §7 (per chunk).
+
+**Status**: 🔧 designed 2026-12-23, not started. OD1–OD6 are open for the
+owner.
 
 ---
 

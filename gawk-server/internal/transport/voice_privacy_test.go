@@ -188,7 +188,7 @@ func TestVoicePrivacyReachesAProxiedParticipant(t *testing.T) {
 	}
 	obs.roster(t, voice.Message{Available: true})
 	waitFor(t, 5*time.Second, func() bool { return voiceStats(a.reg).VoiceObserver == "available" }, "observer available")
-	awaitRoomOn(t, code, "pod-a", 1, a, b)
+	awaitRoomOn(t, code, "pod-a", 0, a, b)
 
 	// Bea dials pod-b and is proxied home: not private yet, said after her
 	// RoomState.

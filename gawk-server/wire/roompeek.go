@@ -21,7 +21,7 @@ import (
 //
 // Layout, after the common Version ‖ Type prefix:
 //
-//	byte 2    uint8 flags       RoomPeekFlag* bitmap; bits 1-7 reserved (0)
+//	byte 2    uint8 flags       RoomPeekFlag* bitmap; bits 2-7 reserved (0)
 //	byte 3    uint8 caps        RoomCapVoice and RoomCapCamera only; every
 //	                            other bit is reserved here (0)
 //	bytes 4-5 uint16 count      participants in the room, all of them
@@ -29,6 +29,11 @@ import (
 //	then nameCount × (uint8 nickLen + nickname): valid UTF-8,
 //	                            0..MaxRoomNicknameLen bytes, in participant
 //	                            ID order
+//
+// RoomPeekFlagAsks (R97, docs/100 D14) says the room asks before people
+// join. A relay sets it only on a peek that asked (?ask=1), because every
+// parser before R97 rejects bit 1. A room that asks never sends names, to
+// any peek: nameCount is 0 and count is the true count.
 //
 // With RoomPeekFlagEnded the room is over and the record is the session's
 // last: caps, count and nameCount are 0. It exists because Chrome never
@@ -44,7 +49,9 @@ const TypeRoomPeek = 0x20
 const (
 	// RoomPeekFlagEnded: the room ended; nothing follows.
 	RoomPeekFlagEnded = 0x01
-	roomPeekFlagMask  = RoomPeekFlagEnded
+	// RoomPeekFlagAsks: the room asks before people join (R97).
+	RoomPeekFlagAsks = 0x02
+	roomPeekFlagMask = RoomPeekFlagEnded | RoomPeekFlagAsks
 	// roomPeekCapMask is what a peek may say about a room: enough to tell a
 	// call (cameras) and whether joining puts you in voice.
 	roomPeekCapMask = RoomCapVoice | RoomCapCamera
@@ -63,6 +70,8 @@ var ErrBadRoomPeek = errors.New("wire: invalid room peek")
 type RoomPeek struct {
 	// Ended: the room is over; every other field is zero.
 	Ended bool
+	// Asks: the room asks before people join (R97); Names is then empty.
+	Asks bool
 	// Caps is RoomCapVoice and RoomCapCamera as the room has them.
 	Caps uint8
 	// Count is how many participants the room has.
@@ -90,6 +99,12 @@ func AppendRoomPeek(dst []byte, p RoomPeek) ([]byte, error) {
 		}
 		flags |= RoomPeekFlagEnded
 	}
+	if p.Asks {
+		if p.Ended || len(p.Names) != 0 {
+			return nil, fmt.Errorf("%w: a room that asks sends no names and has not ended", ErrBadRoomPeek)
+		}
+		flags |= RoomPeekFlagAsks
+	}
 	dst = append(dst, Version, TypeRoomPeek, flags, p.Caps)
 	dst = binary.BigEndian.AppendUint16(dst, p.Count)
 	dst = append(dst, uint8(len(p.Names)))
@@ -114,6 +129,7 @@ func ParseRoomPeek(msg []byte) (RoomPeek, error) {
 		r.fail(ErrBadRoomPeek, "reserved flag bits set (0x%02x)", flags)
 	}
 	p.Ended = flags&RoomPeekFlagEnded != 0
+	p.Asks = flags&RoomPeekFlagAsks != 0
 	p.Caps = r.u8(ErrBadRoomPeek)
 	if r.err == nil && p.Caps&^roomPeekCapMask != 0 {
 		r.fail(ErrBadRoomPeek, "reserved capability bits set (0x%02x)", p.Caps)
@@ -126,8 +142,11 @@ func ParseRoomPeek(msg []byte) (RoomPeek, error) {
 	if r.err == nil && n > int(p.Count) {
 		r.fail(ErrBadRoomPeek, "%d names for %d participants", n, p.Count)
 	}
-	if r.err == nil && p.Ended && (p.Caps != 0 || p.Count != 0) {
+	if r.err == nil && p.Ended && (p.Caps != 0 || p.Count != 0 || p.Asks) {
 		r.fail(ErrBadRoomPeek, "an ended room says nothing else")
+	}
+	if r.err == nil && p.Asks && n != 0 {
+		r.fail(ErrBadRoomPeek, "a room that asks sends no names")
 	}
 	for i := 0; i < n && r.err == nil; i++ {
 		p.Names = append(p.Names, r.str8(ErrBadRoomPeek, "nickname", MaxRoomNicknameLen))

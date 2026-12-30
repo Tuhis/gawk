@@ -1,6 +1,6 @@
 module github.com/Tuhis/gawk/gawk-sampler
 
-go 1.26.0
+go 1.27.0
 
 // The screening contract (target list, content-flag body, sample batch, the
 // D7 window rule, Shard) and the wire parsers live in gawk-server's public
@@ -12,7 +12,7 @@ replace github.com/Tuhis/gawk/gawk-server => ../gawk-server
 require (
 	github.com/Tuhis/gawk/gawk-server v0.0.0-00010101000000-000000000000
 	github.com/prometheus/client_golang v1.25.0
-	github.com/yalue/onnxruntime_go v1.38.0
+	github.com/yalue/onnxruntime_go v1.38.1
 )
 
 require (
@@ -23,6 +23,6 @@ require (
 	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.72.0 // indirect
 	github.com/prometheus/procfs v0.22.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
