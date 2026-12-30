@@ -80,7 +80,7 @@ runs:
           python3 "$GITHUB_ACTION_PATH/crates.py" "$dir/crates" $CARGO_LOCKS
         fi
         if [ -f "$dir/trim.log" ]; then
-          echo "  last trim: $(tail -n 1 "$dir/trim.log")"
+          tail -n 2 "$dir/trim.log" | sed 's/^/  trim log: /'
         fi
 
         TRIM_DAYS=14
