@@ -58,6 +58,8 @@ export type Route =
   // decides. Broadcast-alphabet codes only: static room slugs are link-only.
   | ({ view: 'join'; code: string } & RouteQuery)
   | { view: 'terms' }
+  // R100 (docs/103 §5.6): the people and streams this browser blocked.
+  | { view: 'blocked' }
   | { view: 'debug-index' }
   | { view: 'debug-broadcast' }
   | { view: 'debug-view' }
@@ -123,12 +125,7 @@ export function isPinnableRelay(relay: string): boolean {
 function parseQuery(query: string): RouteQuery {
   const out: RouteQuery = { relay: null, certHashes: [], droppedParams: [] };
   if (query === '') return out;
-  let params: URLSearchParams;
-  try {
-    params = new URLSearchParams(query);
-  } catch {
-    return out;
-  }
+  const params = new URLSearchParams(query);
   const relay = params.get('relay');
   if (relay !== null) {
     const normalized = normalizeRelayOrigin(relay);
@@ -156,60 +153,40 @@ function parseQuery(query: string): RouteQuery {
 // module's business — features/room/grantHandoff.ts). Empty ⇒ absent.
 function parseGrant(query: string): string | null {
   if (query === '') return null;
-  try {
-    const v = new URLSearchParams(query).get('rt');
-    return v !== null && v !== '' ? v : null;
-  } catch {
-    return null;
-  }
+  const v = new URLSearchParams(query).get('rt');
+  return v !== null && v !== '' ? v : null;
 }
 
 // The broadcast route's `?room=` code, kept as typed like a room link's. A
 // malformed one is ignored: the link still opens the broadcast page.
 function parseRoomParam(query: string): string | null {
   if (query === '') return null;
-  try {
-    const v = new URLSearchParams(query).get('room');
-    return v !== null && isValidRoomCode(v) ? v : null;
-  } catch {
-    return null;
-  }
+  const v = new URLSearchParams(query).get('room');
+  return v !== null && isValidRoomCode(v) ? v : null;
 }
 
 // The OBS page's `?for=` room code (R99), checked like a room link's.
 function parseForParam(query: string): string | null {
   if (query === '') return null;
-  try {
-    const v = new URLSearchParams(query).get('for');
-    return v !== null && isValidRoomCode(v) ? v : null;
-  } catch {
-    return null;
-  }
+  const v = new URLSearchParams(query).get('for');
+  return v !== null && isValidRoomCode(v) ? v : null;
 }
 
 // The `?nick=` prefill, sanitized like a typed nickname (whitespace
 // collapsed, bounded to the wire limit). Blank ⇒ absent.
 function parseNickParam(query: string): string | null {
   if (query === '') return null;
-  try {
-    const v = new URLSearchParams(query).get('nick');
-    if (v === null) return null;
-    const clean = sanitizeNickname(v);
-    return clean === '' ? null : clean;
-  } catch {
-    return null;
-  }
+  const v = new URLSearchParams(query).get('nick');
+  if (v === null) return null;
+  const clean = sanitizeNickname(v);
+  return clean === '' ? null : clean;
 }
 
 // `?desktop=1` on the broadcast route. Exactly "1": anything else is an
 // unknown value and ignored, like any unusable parameter.
 function parseDesktopParam(query: string): boolean {
   if (query === '') return false;
-  try {
-    return new URLSearchParams(query).get('desktop') === '1';
-  } catch {
-    return false;
-  }
+  return new URLSearchParams(query).get('desktop') === '1';
 }
 
 // Strip a one-shot parameter from a hash, keeping the path and the other
@@ -257,6 +234,7 @@ export function parseRoute(hash: string): Route {
   if (path === 'broadcast/obs') return { view: 'broadcaster-obs', forRoom: parseForParam(query), ...parseQuery(query) };
   if (path === 'broadcast/obs/room') return { view: 'obs-room', ...parseQuery(query) };
   if (path === 'terms') return { view: 'terms' };
+  if (path === 'blocked') return { view: 'blocked' };
 
   if (path === 'view' || path.startsWith('view/')) {
     const id = path.slice('view/'.length).toUpperCase();

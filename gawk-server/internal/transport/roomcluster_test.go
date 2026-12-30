@@ -44,6 +44,7 @@ import (
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/metrics"
+	"github.com/Tuhis/gawk/gawk-server/internal/reports"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomcluster"
 	"github.com/Tuhis/gawk/gawk-server/internal/roomsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
@@ -60,6 +61,8 @@ type roomPod struct {
 	store *roomcluster.Store
 	coord *cluster.Coordinator
 	done  chan error
+	// reports is the pod's R100 queue when the fleet takes reports.
+	reports *reports.Queue
 }
 
 func (p *roomPod) url(path string) string { return fmt.Sprintf("https://127.0.0.1:%d%s", p.port, path) }
@@ -87,6 +90,9 @@ type roomFleet struct {
 	// maxBroadcasts is the cluster-wide cap for every pod started after
 	// (0 = none): it binds when a minted ID's origin Lease is created.
 	maxBroadcasts int
+	// reports turns R100 reports on for every pod started after (-reports
+	// and a queue each).
+	reports bool
 	// cameras turns R89 cameras on for every pod started after
 	// (camera_cluster_test.go); cameraOpts overrides the registry's ticket
 	// lifetimes and publisher grace.
@@ -184,6 +190,36 @@ func installRoomCAS(client *dynamicfake.FakeDynamicClient) {
 		obj.SetResourceVersion(strconv.Itoa(n + 1))
 		return false, nil, nil
 	})
+	// A patch is a write like any other: without the bump a renewal that read
+	// the CR just before it would still pass the check above and write the
+	// old spec back.
+	client.PrependReactor("patch", "rooms", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		cur, err := client.Tracker().Get(rooms.GroupVersionResource, action.GetNamespace(), action.(k8stesting.PatchAction).GetName())
+		if err != nil {
+			return false, nil, nil // the tracker answers it
+		}
+		obj := cur.(*unstructured.Unstructured).DeepCopy()
+		n, _ := strconv.Atoi(obj.GetResourceVersion())
+		obj.SetResourceVersion(strconv.Itoa(n + 1))
+		return false, nil, client.Tracker().Update(rooms.GroupVersionResource, obj, action.GetNamespace())
+	})
+}
+
+// A renewal that read a room before an operator's patch must not undo it.
+func TestRoomFleetRoomsRejectAWriteFromBeforeAPatch(t *testing.T) {
+	ctx := context.Background()
+	f := newRoomFleet(t, staticCameraRoomObject(t, "faces", false))
+	res := f.client.Resource(rooms.GroupVersionResource).Namespace("gawk")
+	read, err := res.Get(ctx, "faces", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.setRoomCameras(t, ctx, "faces", true)
+	if _, err := res.UpdateStatus(ctx, read, metav1.UpdateOptions{}); !apierrors.IsConflict(err) {
+		t.Fatalf("a write from before the patch = %v, want a conflict", err)
+	}
 }
 
 // The fleet's broadcast leases reject a stale write, as the API server
@@ -270,12 +306,8 @@ func installLeaseCAS(cs *fake.Clientset) {
 // lease sync, as main orders it).
 func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName string) *roomPod {
 	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := pc.LocalAddr().(*net.UDPAddr).Port
-	pc.Close()
+	udpConn := listenLoopback(t)
+	port := udpConn.LocalAddr().(*net.UDPAddr).Port
 
 	cfg := config.Config{
 		Addr:               fmt.Sprintf("127.0.0.1:%d", port),
@@ -294,14 +326,15 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 		Pops: true,
 		// R89: the camera routes and gates exist only with the flag.
 		RoomCameras: f.cameras, MaxRoomCameras: 8,
+		Reports: f.reports,
 	}
 	if b := f.voiceBridge; b != nil {
 		v := voiceConfig(b.addr)
 		cfg.VoiceBridgeAddr, cfg.VoiceBridgePublicURL, cfg.VoiceBridgePSK, cfg.VoiceTicketSecret = v.VoiceBridgeAddr, v.VoiceBridgePublicURL, v.VoiceBridgePSK, v.VoiceTicketSecret
 		cfg.VoiceMaxRooms, cfg.VoiceMaxUsersPerRoom = v.VoiceMaxRooms, v.VoiceMaxUsersPerRoom
 	}
-	// The hooks close over the late-bound coordinator and registry, as in
-	// main: cluster mode's lease stamp/delete first, then the room hook.
+	// The hooks do what serve's hubHooks do, over variables assigned below:
+	// cluster mode's lease stamp/delete first, then the room hook.
 	var (
 		coord *cluster.Coordinator
 		reg   *roomsrv.Registry
@@ -310,21 +343,24 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	r := hub.NewRegistry(discardLog, hub.Options{
 		MaxSubscribers: cfg.MaxSubscribers, BroadcastGrace: cfg.BroadcastGrace, StatsKey: cfg.StatsKey,
 		PublisherStallTimeout: f.publisherStall,
-		// Errors are dropped as main only logs them (and the hooks can fire
-		// during teardown, after the test has ended).
-		OnPublisherClosed: func(id string) {
-			_ = coord.EnterGrace(context.Background(), id)
-			reg.PublisherClosed(id)
+		Hooks: hub.Hooks{
+			// Errors are dropped as main only logs them (and the hooks can fire
+			// during teardown, after the test has ended).
+			OnPublisherClosed: func(id string) {
+				_ = coord.EnterGrace(context.Background(), id)
+				reg.PublisherClosed(id)
+			},
+			OnBroadcastExpired: func(id string) {
+				_ = coord.Delete(context.Background(), id)
+				reg.BroadcastExpired(id)
+			},
+			OnPublisherStalled: func(id string, stalled bool) {
+				_ = coord.SetStalled(context.Background(), id, stalled)
+			},
+			IDReserved: func(id string) bool { return reg.Has(id) },
 		},
-		OnBroadcastExpired: func(id string) {
-			_ = coord.Delete(context.Background(), id)
-			reg.BroadcastExpired(id)
-		},
-		OnPublisherStalled: func(id string, stalled bool) {
-			_ = coord.SetStalled(context.Background(), id, stalled)
-		},
-		IDReserved: func(id string) bool { return reg.Has(id) },
 	})
+	var err error
 	coord, err = cluster.New(cluster.Options{
 		Client: f.cs, Namespace: "gawk", PodName: podName, AdvertiseAddr: cfg.Addr,
 		BroadcastGrace: cfg.BroadcastGrace, Log: discardLog, MaxBroadcasts: f.maxBroadcasts,
@@ -342,15 +378,12 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	srv.SetCluster(coord, podName)
 	srv.edgeManager().dial = newEdgeDialer(cfg.InternalServerName, cfg.InternalPSK, f.pool, discardLog)
 
-	var store *roomcluster.Store
 	var voiceOpts roomsrv.VoiceOptions
-	var voiceEpoch func(string) (uint64, bool)
 	var onVoice func()
 	var onStaticVoice func(string)
 	if cfg.VoiceConfigured() {
 		voiceOpts = roomsrv.VoiceOptions{Enabled: true, PublicURL: cfg.VoiceBridgePublicURL, TicketSecret: []byte(cfg.VoiceTicketSecret),
 			MaxRooms: cfg.VoiceMaxRooms, MaxUsersPerRoom: cfg.VoiceMaxUsersPerRoom}
-		voiceEpoch = func(code string) (uint64, bool) { gen, held := store.Holding(code); return uint64(gen), held }
 		onVoice = srv.VoiceChanged
 		onStaticVoice = srv.StaticVoiceRoomSeen
 	}
@@ -359,25 +392,25 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	camHooks := roomsrv.Options{}
 	if f.cameras {
 		camOpts.Enabled, camOpts.MaxPerRoom = true, cfg.MaxRoomCameras
-		// As in serve: the epoch seam in cluster mode, the three camera
-		// hooks, and the store's dispatch of every Room CR.
-		voiceEpoch = func(code string) (uint64, bool) { gen, held := store.Holding(code); return uint64(gen), held }
+		// As in serve: the three camera hooks, and the store's dispatch of
+		// every Room CR.
 		wireCameraHooks(&camHooks, srv)
 		onRoomObserved = srv.HandleRoomObserved
 	}
+	var reportQ *reports.Queue
+	if f.reports {
+		reportQ = reports.New(reports.Options{})
+		srv.SetReports(reportQ)
+	}
 	reg = roomsrv.NewRegistry(roomsrv.Options{
+		Reports: reportQ,
 		Cameras: camOpts, CameraConfirm: camHooks.CameraConfirm, OnCameraEnd: camHooks.OnCameraEnd, OnCameraRevoked: camHooks.OnCameraRevoked,
-		Voice: voiceOpts, VoiceEpoch: voiceEpoch, OnVoiceChanged: onVoice,
-		Broadcasts: srv.RoomBroadcasts(), Obfuscate: r.ObfuscateID, Log: discardLog, EmptyGrace: time.Hour, PodName: podName,
-		RefreshInterval: 100 * time.Millisecond, UnknownIsExpired: true,
-		Reserve:              func(ctx context.Context, room *rooms.Room) error { return store.Reserve(ctx, room) },
-		OnRoomEnded:          func(code string, reason uint8) { store.RoomEnded(code, reason) },
-		OnRoomEmpty:          func(code string, empty bool) { store.RoomEmpty(code, empty) },
-		OnAttachmentsChanged: func(code string, list []rooms.Attachment) { store.AttachmentsChanged(code, list) },
-		// R97 (docs/100 D26): as serve wires it.
-		Ask: roomsrv.AskOptions{Store: lateAskStore{&store}, Coalesce: 20 * time.Millisecond},
+		Voice: voiceOpts, OnVoiceChanged: onVoice,
+		Broadcasts: srv.RoomBroadcasts(), Obfuscate: r.ObfuscateID, Log: discardLog, EmptyGrace: time.Hour,
+		RefreshInterval: 100 * time.Millisecond,
+		Ask:             roomsrv.AskOptions{Coalesce: 20 * time.Millisecond},
 	})
-	store, err = roomcluster.New(roomcluster.Options{
+	store, err := roomcluster.New(roomcluster.Options{
 		Client: f.client, Namespace: "gawk", PodName: podName, AdvertiseAddr: cfg.Addr,
 		Registry: reg, Obfuscate: r.ObfuscateID, Log: discardLog,
 		OnLeaseLost:       srv.HandleRoomLeaseLost,
@@ -389,6 +422,7 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	if err != nil {
 		t.Fatalf("roomcluster.New: %v", err)
 	}
+	reg.SetStore(store)
 	srv.SetRoomCluster(store, podName)
 	// The fleet's cert is self-signed: point the proxy dialer at its pool.
 	srv.roomClusterWiring().dial = newRoomProxyDialer(cfg.InternalServerName, cfg.InternalPSK, f.pool)
@@ -413,8 +447,8 @@ func (f *roomFleet) startRoomPod(t *testing.T, ctx context.Context, podName stri
 	go r.RunViewerCountPump(ctx) // also the stall sweep, as in main
 
 	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
-	return &roomPod{name: podName, port: port, srv: srv, hub: r, reg: reg, store: store, coord: coord, done: done}
+	go func() { done <- srv.Serve(ctx, udpConn) }()
+	return &roomPod{name: podName, port: port, srv: srv, hub: r, reg: reg, store: store, coord: coord, done: done, reports: reportQ}
 }
 
 func (f *roomFleet) roomCR(t *testing.T, name string) *rooms.Room {
@@ -484,16 +518,19 @@ func TestInternalRoomRouteVocabulary(t *testing.T) {
 	creator := openControl(t, ctx, a.url("/room/new?broadcast="+id+"&resume="+tokenHex+"&label=pc"), f.clientTLS, "tuhis")
 	st := creator.nextState(t)
 	code := strings.ToLower(st.Code)
-	if gen, held := a.store.Holding(code); !held || gen != 1 {
-		t.Fatalf("mint did not make pod-a the home: gen=%d held=%v", gen, held)
+	// The CR's first lease: its generation is the time of the mint.
+	first, held := a.store.Holding(code)
+	if !held || first == 0 {
+		t.Fatalf("mint did not make pod-a the home: gen=%d held=%v", first, held)
 	}
+	gens, next := strconv.FormatInt(first, 10), strconv.FormatInt(first+1, 10)
 
-	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=wrong&gen=1"), f.clientTLS, http.StatusUnauthorized)
-	expectStatus(t, ctx, a.url("/internal/room/zzzzzz?psk=fleet-psk&gen=1"), f.clientTLS, http.StatusNotFound)
-	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen=2"), f.clientTLS, http.StatusConflict)
-	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen=1&creator=00000000000000000000000000000000"), f.clientTLS, http.StatusForbidden)
+	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=wrong&gen="+gens), f.clientTLS, http.StatusUnauthorized)
+	expectStatus(t, ctx, a.url("/internal/room/zzzzzz?psk=fleet-psk&gen="+gens), f.clientTLS, http.StatusNotFound)
+	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen="+next), f.clientTLS, http.StatusConflict)
+	expectStatus(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen="+gens+"&creator=00000000000000000000000000000000"), f.clientTLS, http.StatusForbidden)
 	// The right fence joins like any local participant.
-	viewer := openControl(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen=1"), f.clientTLS, "viewer")
+	viewer := openControl(t, ctx, a.url("/internal/room/"+code+"?psk=fleet-psk&gen="+gens), f.clientTLS, "viewer")
 	if vst := viewer.nextState(t); len(vst.Participants) != 2 || vst.Code != st.Code {
 		t.Fatalf("internal join state = %+v", vst)
 	}
@@ -522,6 +559,7 @@ func TestRoomProxyPipesAndAdoptsAfterTheHomeDrains(t *testing.T) {
 		home, ok := b.store.Resolve(code)
 		return ok && home.Live && home.Holder == "pod-a"
 	}, "pod-b to resolve the home")
+	first, _ := a.store.Holding(code) // the CR's first lease
 
 	// Wrong attach/creator params are judged by the home and propagated.
 	expectStatus(t, ctx, b.url("/room/"+code+"?creator=00000000000000000000000000000000"), f.clientTLS, http.StatusForbidden)
@@ -577,8 +615,8 @@ func TestRoomProxyPipesAndAdoptsAfterTheHomeDrains(t *testing.T) {
 		t.Fatalf("proxied session close = %d, want a non-terminal application close", c)
 	}
 	cr = f.roomCR(t, code)
-	if cr.Status.Lease == nil || cr.Status.Lease.Holder != "" || cr.Status.Lease.Generation != 1 {
-		t.Fatalf("lease after drain = %+v, want released at gen 1", cr.Status.Lease)
+	if cr.Status.Lease == nil || cr.Status.Lease.Holder != "" || cr.Status.Lease.Generation != first {
+		t.Fatalf("lease after drain = %+v, want released at the first generation %d", cr.Status.Lease, first)
 	}
 	// The re-dial lands on B, which adopts without any staleness wait and
 	// rebuilds the attachment from the CR.
@@ -587,8 +625,8 @@ func TestRoomProxyPipesAndAdoptsAfterTheHomeDrains(t *testing.T) {
 	if rst.Code != st.Code || len(rst.Attachments) != 1 || rst.Attachments[0].BroadcastID != id || rst.Attachments[0].Label != "pc" {
 		t.Fatalf("adopted state = %+v, want the attachment list whole", rst)
 	}
-	if gen, held := b.store.Holding(code); !held || gen != 2 {
-		t.Fatalf("pod-b after adoption: gen=%d held=%v, want 2/true", gen, held)
+	if gen, held := b.store.Holding(code); !held || gen != first+1 {
+		t.Fatalf("pod-b after adoption: gen=%d held=%v, want %d/true", gen, held, first+1)
 	}
 	if row := roomStatszRows(t, ctx, b, f.clientTLS)[key]; row.Role != "home" || row.Participants != 1 {
 		t.Fatalf("pod-b statusz row after adoption = %+v", row)
@@ -747,7 +785,7 @@ func TestRoomBroadcastsAnswersLocalHubThenOriginLease(t *testing.T) {
 	if st, known := src.BroadcastState(id); !known || !st.Live || st.Viewers != 0 {
 		t.Fatalf("fresh publisher: %+v, known=%v", st, known)
 	}
-	if _, err := r.Subscribe(id, nopHubConn{}); err != nil {
+	if _, err := r.Subscribe(id, nopHubConn{}, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	if st, known := src.BroadcastState(id); !known || !st.Live || st.Viewers != 1 {

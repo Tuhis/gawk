@@ -508,6 +508,3 @@ func (k *Caller) Twoway(category, name, op string, params []byte) (uint8, []byte
 		return r.U8(), body[5:], nil
 	}
 }
-
-// Raw writes bytes as they are (malformed-message tests).
-func (k *Caller) Raw(b []byte) error { _, err := k.c.Write(b); return err }

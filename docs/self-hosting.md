@@ -173,6 +173,7 @@ config:
     - gawk-broadcast://macos       # the macOS native broadcaster
     - gawk-broadcast://native      # gawk-pubsim (and the removed Go Linux app)
     - gawk://ios                   # the iOS app, to watch as well as broadcast
+    - gawk://android               # the Android app, to watch as well as broadcast
 
   # Capacity. Defaults are conservative; raise them against your uplink.
   maxSubscribers: 15               # per broadcast
@@ -196,6 +197,7 @@ Three kinds of client, and only the first two go in the list:
 | `gawk-broadcast-windows` | `gawk-broadcast://windows` | **Add it** if anyone will broadcast from Windows |
 | `gawk-broadcast-macos` | `gawk-broadcast://macos` | **Add it** if anyone will broadcast from a Mac |
 | `gawk-ios` | `gawk://ios` | **Add it** if anyone will watch or broadcast from an iPhone or iPad: the check covers `/subscribe` and `/echo` too. Since R94 the app joins room voice, so add it to the **bridge's** `allowedOrigins` too ([§15](#15-room-voice-through-mumble-r79)) |
+| `gawk-android` | `gawk://android` | **Add it** if anyone will watch or broadcast from an Android phone. The app has no calls, so the bridge doesn't need it |
 | Relay pods, in cluster mode | `gawk-server://native-internal-edge` | **Do not add it.** Built in |
 
 The native broadcasters do not send an `https://` origin — they are not
@@ -1286,6 +1288,62 @@ Two properties to design around, both of them consequences of
 short-lived, so fetch a new one on `401` rather than caching one for a day; and
 revoking the bot means removing its service-account role or the client itself,
 which takes effect at its next token, not instantly.
+
+### 9.9 Reports from the apps (R100)
+
+The iOS, Android and web apps offer **Report** on a stream or a person only on
+a server that says it takes reports ([docs/103](103-report-and-block.md) D19).
+That is one relay switch, and **the relay cannot see whether anyone reads what
+it collects**, so turn it on only together with the rest:
+
+1. `gawk-admin` installed and scanning this fleet (§9.2), with a reporter
+   hash key. Its leader pulls every pod's report queue from
+   `GET /internal/admin/reports` on the ops listener every 15 s. Without the
+   key it refuses reports (they stay on the relay for 24 h) and the portal
+   says so in a banner:
+
+   ```sh
+   kubectl -n gawk create secret generic gawk-admin-report-hash \
+     --from-literal=key=$(openssl rand -hex 32)
+   ```
+
+   ```yaml
+   # gawk-admin values
+   reports:
+     hashKeyRef: {name: gawk-admin-report-hash, key: key}
+     repage: 1h            # how often an unacknowledged, live incident re-pages
+   ```
+2. A webhook that delivers `report.received` (§9.5) to someone who will
+   look. Unacknowledged incidents re-page every hour (`report.reminded`)
+   while their target is live.
+3. Then the relay:
+
+   ```yaml
+   reports:
+     enabled: true        # GAWK_REPORTS; needs metrics.enabled (the ops listener)
+     ratePerSession: 5    # reports a minute per session (default)
+     ratePerIP: 20        # reports an hour per address (default)
+   config:
+     termsUrl: "https://gawk.example.com/#/terms"   # optional; GAWK_TERMS_URL
+   ```
+
+With `reports.enabled` and no `gawk-admin`, reports are acknowledged to the
+reporter and dropped from the relay's memory after 24 hours, unread. Each pod
+keeps at most 1 000. `gawk_reports_queued_total` and
+`gawk_reports_dropped_total{reason}` say what the queue did.
+
+`config.termsUrl` is independent: it advertises your terms to the native
+apps, which link them from your server's page. Either knob makes the relay
+send its identity on every viewer and room session; with both off those
+sessions are unchanged.
+
+**What a report holds.** The reporter's room nickname and address reach
+`gawk-admin` over the ops listener. `gawk-admin` keeps a keyed hash of the
+address, never the address, and keeps the nickname, the category and the note
+with the incident. No event or webhook carries an address, the reporter's
+nickname or the hash. A report never carries frames or audio, and never the
+reported person's address: **Remove and ban** reads that from the relay at the
+moment you act and writes it into the ban alone (docs/103 D15).
 
 ## 10. Rooms (R42)
 

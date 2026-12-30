@@ -91,8 +91,6 @@ pub struct SheetRow {
     pub warn: bool,
 }
 
-pub const SHEET_TITLE: &str = "Whose audio?";
-pub const SHEET_SUBTITLE: &str = "You're sharing into a call. The browser plays the call, so it's left out unless you choose Everything.";
 /// Everything's warning: the call goes back out.
 pub const EVERYTHING_WARNING: &str = "Includes the call: people will hear themselves twice";
 

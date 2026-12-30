@@ -16,11 +16,39 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
+	"github.com/Tuhis/gawk/gawk-server/moderation"
 	"github.com/Tuhis/gawk/gawk-server/pops"
+	"github.com/Tuhis/gawk/gawk-server/wire"
 )
+
+// noPopHome is a PopHome that knows no PoP; fakes embed it and answer what
+// their test is about.
+type noPopHome struct{}
+
+func (noPopHome) Authenticate(*http.Request) (*pops.Pop, int, error) {
+	return nil, http.StatusUnauthorized, pops.ErrCredentialNotCurrent
+}
+func (noPopHome) CheckPairing(*http.Request) (*pops.Pop, int, error) {
+	return nil, http.StatusNotFound, pops.ErrPairingUnknown
+}
+func (noPopHome) RedeemPairing(context.Context, *pops.Pop) (*pops.Pop, string, int, error) {
+	return nil, "", http.StatusNotFound, pops.ErrPairingUnknown
+}
+func (noPopHome) ServeLink(context.Context, *pops.Pop, poplink.Session, string) error { return nil }
+func (noPopHome) RecordAddr(string, netip.Addr)                                       {}
+func (noPopHome) LinkHolder(string) (string, int64, bool)                             { return "", 0, false }
+func (noPopHome) HoldsLink(string) (int64, bool)                                      { return 0, false }
+func (noPopHome) ReservedFor(string) (string, bool)                                   { return "", false }
+func (noPopHome) Want(context.Context, string, string) (string, error)                { return "", nil }
+func (noPopHome) Offer(netip.Addr, bool) (wire.LocalRelayOffer, bool) {
+	return wire.LocalRelayOffer{}, false
+}
+func (noPopHome) Defer(netip.Addr, bool) time.Duration { return 0 }
+func (noPopHome) HandleBan(moderation.Record)          {}
 
 // fakePopHome is a PopHome that admits one credential and records calls.
 type fakePopHome struct {
+	noPopHome
 	mu       sync.Mutex
 	auths    int
 	addrs    []netip.Addr

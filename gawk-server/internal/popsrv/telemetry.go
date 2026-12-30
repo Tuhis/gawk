@@ -13,30 +13,35 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
-// TelemetryOptions configures StartTelemetry.
+// TelemetryOptions is home's telemetry as its own hellos carry it.
 type TelemetryOptions struct {
-	// Key is the fleet telemetry key (wire.TelemetryKeySize bytes).
+	// Key is the fleet telemetry key (wire.TelemetryKeySize bytes); with
+	// anything else home collects no telemetry.
 	Key []byte
-	// ReportIntervalMs and AdvertiseURL are what home's own hellos carry,
-	// told to the PoP in config so its hellos match.
+	// ReportIntervalMs and AdvertiseURL are told to the PoP in config so its
+	// hellos match.
 	ReportIntervalMs uint16
 	AdvertiseURL     string
-	// Reservations names the PoP a broadcast is reserved for.
-	Reservations Reservations
 	// ServesDownlink reports whether pop holds a downlink leg for id; nil
 	// refuses every viewer token for a home broadcast.
 	ServesDownlink func(pop, id string) bool
-	// Rate and Burst are the per-PoP token bucket (defaults 10/s, 100).
-	Rate  float64
-	Burst int
-	// ObsMaxAge drops a PoP observation not refreshed in this long
-	// (default 45 s: three of the PoP's 10 s reports, and some).
-	ObsMaxAge time.Duration
 }
+
+const (
+	// telemetryRate (tokens a second) and telemetryBurst are the per-PoP
+	// token bucket (docs/78 D4).
+	telemetryRate  = 10
+	telemetryBurst = 100
+	// telemetryObsMaxAge drops a PoP observation not refreshed in this long:
+	// three of the PoP's 10 s reports, and some.
+	telemetryObsMaxAge = 45 * time.Second
+)
 
 // Telemetry is the home side of D1–D7 on one pod.
 type Telemetry struct {
@@ -46,7 +51,7 @@ type Telemetry struct {
 	mu      sync.Mutex
 	buckets map[string]*tokenBucket
 	obs     map[string]map[string]*popObs // pop → raw ID → latest snapshot
-	refused map[string]uint64             // reason → count
+	refused *prometheus.CounterVec        // by reason
 }
 
 type popObs struct {
@@ -60,48 +65,36 @@ type tokenBucket struct {
 	last   time.Time
 }
 
-// StartTelemetry turns on minting for this pod's links and the PoP
-// observation store. With a key that is not wire.TelemetryKeySize bytes it
-// returns nil and nothing changes: home collects no telemetry, so neither
-// does a PoP.
-func (m *Manager) StartTelemetry(o TelemetryOptions) *Telemetry {
-	if len(o.Key) != wire.TelemetryKeySize {
+// newTelemetry mints for m's links and stores the PoPs' observations; nil when
+// home collects no telemetry.
+func newTelemetry(m *Manager) *Telemetry {
+	if len(m.opts.Telemetry.Key) != wire.TelemetryKeySize {
 		return nil
 	}
-	if o.Rate <= 0 {
-		o.Rate = 10
-	}
-	if o.Burst <= 0 {
-		o.Burst = 100
-	}
-	if o.ObsMaxAge <= 0 {
-		o.ObsMaxAge = 45 * time.Second
-	}
-	t := &Telemetry{
+	return &Telemetry{
 		m:       m,
-		opts:    o,
+		opts:    m.opts.Telemetry,
 		buckets: map[string]*tokenBucket{},
 		obs:     map[string]map[string]*popObs{},
-		refused: map[string]uint64{},
+		refused: newRefusedCounter(m.opts.Prom),
 	}
-	m.telemetry.Store(t)
-	m.OnLinkRecord(poplink.TTelemetryMint, func(pop string, rec any) {
-		if r, ok := rec.(*poplink.TelemetryMint); ok {
-			// Off the reader goroutine: minting reads the reservation cache
-			// and writes to the link, and handlers must not block.
-			go t.mint(pop, *r)
-		}
-	})
-	m.OnLinkRecord(poplink.TTelemetryObs, func(pop string, rec any) {
-		if r, ok := rec.(*poplink.TelemetryObs); ok {
-			t.observe(pop, r)
-		}
-	})
-	return t
+}
+
+// newRefusedCounter is the pod's refused mint requests (D4), one series per
+// reason home answers with. No PoP label, as for the offer counters.
+func newRefusedCounter(reg prometheus.Registerer) *prometheus.CounterVec {
+	c := registerCollector(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "gawk_pop_telemetry_refused_total",
+		Help: "PoP telemetry token requests this pod refused, by reason (R77).",
+	}, []string{"reason"}))
+	for _, reason := range []string{poplink.TelemetryRefusedScope, poplink.TelemetryRefusedRate, poplink.TelemetryRefusedError} {
+		c.WithLabelValues(reason)
+	}
+	return c
 }
 
 // Telemetry is the pod's PoP telemetry, or nil while home collects none.
-func (m *Manager) Telemetry() *Telemetry { return m.telemetry.Load() }
+func (m *Manager) Telemetry() *Telemetry { return m.telemetry }
 
 // config is the telemetry part of a PoP's config record.
 func (t *Telemetry) config() *poplink.TelemetryConfig {
@@ -114,9 +107,7 @@ func (t *Telemetry) config() *poplink.TelemetryConfig {
 // mint answers one TelemetryMint (D4).
 func (t *Telemetry) mint(pop string, r poplink.TelemetryMint) {
 	refuse := func(reason string) {
-		t.mu.Lock()
-		t.refused[reason]++
-		t.mu.Unlock()
+		t.refused.WithLabelValues(reason).Inc()
 		_ = t.m.SendToLink(pop, poplink.TelemetryRefused{ID: r.ID, Role: r.Role, Reason: reason})
 	}
 	l := t.m.local(pop)
@@ -167,10 +158,8 @@ func (t *Telemetry) mint(pop string, r poplink.TelemetryMint) {
 // inScope is D4: a broadcaster token only for the PoP's own reservation; a
 // viewer token for that or for a home broadcast the PoP pulls down.
 func (t *Telemetry) inScope(pop, id string, role wire.TelemetryRole) bool {
-	if t.opts.Reservations != nil {
-		if owner, ok := t.opts.Reservations.Owner(id); ok && owner == pop {
-			return true
-		}
+	if owner, ok := t.m.ReservedFor(id); ok && owner == pop {
+		return true
 	}
 	return role == wire.TelemetryRoleViewer && t.opts.ServesDownlink != nil && t.opts.ServesDownlink(pop, id)
 }
@@ -182,10 +171,10 @@ func (t *Telemetry) take(pop string, n int) int {
 	defer t.mu.Unlock()
 	b := t.buckets[pop]
 	if b == nil {
-		b = &tokenBucket{tokens: float64(t.opts.Burst), last: now}
+		b = &tokenBucket{tokens: telemetryBurst, last: now}
 		t.buckets[pop] = b
 	}
-	b.tokens = min(float64(t.opts.Burst), b.tokens+now.Sub(b.last).Seconds()*t.opts.Rate)
+	b.tokens = min(telemetryBurst, b.tokens+now.Sub(b.last).Seconds()*telemetryRate)
 	b.last = now
 	got := min(n, int(b.tokens))
 	b.tokens -= float64(got)
@@ -212,17 +201,6 @@ func (t *Telemetry) observe(pop string, r *poplink.TelemetryObs) {
 	}
 	o.at = now
 	o.subscribers = append(o.subscribers, r.Subscribers...)
-}
-
-// Refused is how many mint requests were refused, by reason.
-func (t *Telemetry) Refused() map[string]uint64 {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	out := make(map[string]uint64, len(t.refused))
-	for k, v := range t.refused {
-		out[k] = v
-	}
-	return out
 }
 
 // PopsDoc is GET /internal/telemetry/pops's body: the linked PoPs' latest
@@ -258,7 +236,7 @@ func (t *Telemetry) Doc() PopsDoc {
 		l.mu.Unlock()
 		po := PopObservations{DisplayName: name, Broadcasts: map[string]json.RawMessage{}}
 		for id, o := range byID {
-			if now.Sub(o.at) > t.opts.ObsMaxAge {
+			if now.Sub(o.at) > telemetryObsMaxAge {
 				delete(byID, id)
 				continue
 			}

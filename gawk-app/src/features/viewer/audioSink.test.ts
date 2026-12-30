@@ -944,7 +944,8 @@ describe('AudioSink owned-context cleanup', () => {
 
     expect(contexts).toHaveLength(1);
     expect(contexts[0].close).toHaveBeenCalledTimes(1);
-    expect(sink.contextState).toBeNull();
+    // Null only without a context: the sink let go of the failed one.
+    expect(sink.getStats().outputLatencyMs).toBeNull();
     // Unmount later must not close it a second time.
     sink.dispose();
     expect(contexts[0].close).toHaveBeenCalledTimes(1);

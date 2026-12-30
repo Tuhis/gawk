@@ -1,6 +1,6 @@
 module github.com/Tuhis/gawk/gawk-mumble-bridge
 
-go 1.26.0
+go 1.27.0
 
 // The voice wire (VoiceHello/Frame/State/Control, SessionClosing, the room
 // record framing) and the relay ↔ bridge contract (the ticket, the channel

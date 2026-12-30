@@ -12,9 +12,11 @@
   background: var(--bg);
 }
 
-/* The start page's own backdrop (landing.module.css). */
+/* The start page's own backdrop (landing.module.css). Fixed, not absolute:
+   .root scrolls, and an absolute backdrop's bleed (inset: -25%) would be
+   scrollable overflow, panning the page sideways on a phone. */
 .bg {
-  position: absolute;
+  position: fixed;
   inset: -25%;
   z-index: 0;
   pointer-events: none;
@@ -534,6 +536,59 @@
 
   .join {
     min-height: 3rem;
+  }
+}
+
+/* A phone on its side: too short to stack the preview over the form (the
+   button fell below the fold) and too narrow for the wide layout's wrap
+   point, so the two columns sit side by side at any width. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .root {
+    padding: 0.5rem 0.75rem;
+  }
+
+  .lobby {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 1.25rem;
+    padding: 1rem 1.25rem;
+  }
+
+  .phoneHead {
+    display: none;
+  }
+
+  .head .codeSlot {
+    display: inline;
+  }
+
+  .previewCol,
+  .side {
+    flex: 1 1 0;
+  }
+
+  .side,
+  .form {
+    gap: 0.75rem;
+  }
+
+  .preview {
+    aspect-ratio: 16 / 10;
+  }
+
+  .head {
+    gap: 0.5rem;
+  }
+
+  .title {
+    font-size: 1.4rem;
+  }
+
+  .nameInput,
+  .join {
+    height: 2.75rem;
+    min-height: 2.75rem;
   }
 }
 

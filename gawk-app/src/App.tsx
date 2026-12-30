@@ -6,6 +6,7 @@ import { ObsPage } from './features/obs/ObsPage';
 import { ObsRoomStarter } from './features/obs/ObsRoomStarter';
 import { ViewerScreen } from './features/viewer/ViewerScreen';
 import { TermsPage } from './features/terms/TermsPage';
+import { BlockedPage } from './features/report/BlockedPage';
 import { DebugShell } from './features/debug/DebugShell';
 import { DebugIndex } from './features/debug/DebugIndex';
 import { CameraProbe } from './features/debug/CameraProbe';
@@ -73,6 +74,8 @@ function renderRoute(route: Route): ReactElement | null {
       return <CallStarter />;
     case 'terms':
       return <TermsPage />;
+    case 'blocked':
+      return <BlockedPage />;
     case 'debug-index':
       return (
         <DebugShell>

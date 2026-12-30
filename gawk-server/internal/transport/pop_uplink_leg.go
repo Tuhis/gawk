@@ -18,7 +18,7 @@ import (
 
 // The PoP side of an R74 uplink leg (docs/76 item 18): a dialed
 // /pop/publish/{id} session fed from the local hub as one more subscriber —
-// hub.SubscribeLeg, so it starts from the hub's join-prime (the cached
+// hub.SubscribeSpec.Leg, so it starts from the hub's join-prime (the cached
 // keyframe with its config, and the clock mapping), forwards keyframe
 // streams byte-identical and, against a home advertising CapUplinkCarriers,
 // writes deltas and parity as R73 carrier records under R73's sender rules
@@ -102,7 +102,7 @@ func (s *Server) ServePopUplinkLeg(ctx context.Context, leg poplink.Session, id 
 	caps, _ := readLegCapabilities(ctx, ls)
 	carrier := o.Carrier && caps.Flags&wire.CapUplinkCarriers != 0
 	conn := &popLegConn{sess: ls, est: &timeSyncEstimator{}, bytes: o.Bytes}
-	sub, err := s.registry.SubscribeLeg(id, conn, hub.LegOptions{Carrier: carrier})
+	sub, err := s.registry.Subscribe(id, conn, hub.SubscribeSpec{Leg: &hub.LegOptions{Carrier: carrier}})
 	if err != nil {
 		return fmt.Errorf("transport: leg subscribe %s: %w", id, err)
 	}

@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ServerIndicator } from '../servers/ServerIndicator';
 import { useTransportStore } from '../../state/transportStore';
 import { usePopStore } from './popStore';
-import { LEGACY_OPT_OUT_KEY, resetSwitchForTest } from './switch';
+import { resetSwitchForTest } from './switch';
 
 beforeEach(() => {
   localStorage.clear();
@@ -34,7 +34,7 @@ describe('the local relay chip', () => {
     fireEvent.click(screen.getByRole('button', { name: /Assembly 2026 · local relay/ }));
     fireEvent.click(screen.getByRole('menuitem', { name: `Use ${window.location.host} instead` }));
     expect(useTransportStore.getState().resolvedSource).not.toBe('pop');
-    expect(localStorage.getItem(LEGACY_OPT_OUT_KEY)).toBe(null);
+    expect(localStorage.length).toBe(0);
     expect(usePopStore.getState().declined).toEqual({ handle: 'pop-uid-1', name: 'Assembly 2026' });
   });
 

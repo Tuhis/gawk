@@ -22,8 +22,6 @@ out="$ios/app/Build"
 # Xcode runs build phases with a minimal PATH; rustup may live in either of
 # these (brew's rustup is keg-only).
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:$PATH"
-# The vendored libopus's CMakeLists predates CMake 4's floor (gawk-audio).
-export CMAKE_POLICY_VERSION_MINIMUM=3.5
 
 platform="${1:-${PLATFORM_NAME:-iphonesimulator}}"
 case "$platform" in

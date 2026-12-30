@@ -349,7 +349,6 @@ struct PhoneScreensPage: View {
     let model: RoomPlayerModel
     let controls: ControlsVisibility
     let others: [CallPerson]
-    let you: CallPerson?
     let barClearance: CGFloat
     /// Below the chrome's top rows.
     let topInset: CGFloat

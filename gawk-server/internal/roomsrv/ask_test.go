@@ -360,8 +360,9 @@ func (c *fakeClock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// fakeAskStore is an AskStore whose writes can fail, recording them.
+// fakeAskStore is a shared store whose admission writes can fail, recording them.
 type fakeAskStore struct {
+	LocalStore
 	mu        sync.Mutex
 	fail      bool
 	epoch     uint32
@@ -372,6 +373,8 @@ type fakeAskStore struct {
 	occupied  int
 	lastOccup *time.Time
 }
+
+func (s *fakeAskStore) Shared() bool { return true }
 
 func (s *fakeAskStore) setFail(v bool) {
 	s.mu.Lock()
@@ -424,7 +427,7 @@ func (s *fakeAskStore) Occupied(string) {
 	s.mu.Unlock()
 }
 
-func staticAskFixture(t *testing.T, store AskStore, mutate ...func(*Options)) (*fixture, *fakeClock) {
+func staticAskFixture(t *testing.T, store Store, mutate ...func(*Options)) (*fixture, *fakeClock) {
 	t.Helper()
 	clk := &fakeClock{now: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
 	f := newFixture(t, func(o *Options) {
@@ -432,7 +435,7 @@ func staticAskFixture(t *testing.T, store AskStore, mutate ...func(*Options)) (*
 		o.Now = clk.Now
 		o.EmptyGrace = time.Minute
 		if store != nil {
-			o.Ask.Store = store
+			o.Store = store
 		}
 		for _, m := range mutate {
 			m(o)
@@ -736,7 +739,7 @@ func TestKnockCancel(t *testing.T) {
 // again.
 func TestRemove(t *testing.T) {
 	st := &fakeAskStore{}
-	f := newFixture(t, func(o *Options) { askOpts(o); o.Ask.Store = st })
+	f := newFixture(t, func(o *Options) { askOpts(o); o.Store = st })
 	res := f.mintAskCall(t)
 	creator, cc, _ := f.creatorJoin(t, res, askCaps)
 	_, pass := askAfterState(t, cc)

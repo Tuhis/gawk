@@ -2,7 +2,7 @@
 //! the median, the identity deadline and the one failed state, on a paused
 //! tokio clock so every delay is exact.
 
-use gawk_engine::probe::{PROBE_SAMPLES, ProbeResult, probe_session};
+use gawk_engine::probe::{PROBE_SAMPLES, ProbeResult, probe_session, probe_session_terms};
 use gawk_engine::relay::{
     BoxFuture, KeyframeWriter, RelaySession, SendDatagramError, ServerStream, SessionClose,
 };
@@ -108,6 +108,7 @@ fn identity_with(name: &str, notices: u8) -> Vec<u8> {
             server_version: "1.42.0",
             name,
             notices,
+            terms_url: "",
         },
     )
     .unwrap();
@@ -393,4 +394,34 @@ async fn an_offer_just_after_the_echoes_is_kept_and_none_costs_no_wait() {
         took < gawk_engine::probe::PROBE_IDENTITY_DEADLINE,
         "{took:?}: no wait for an offer that never comes"
     );
+}
+
+// R100 (docs/103 D21): the probe carries the relay's terms URL, which a
+// server's page links beside the host; an identity without one has none.
+#[tokio::test(start_paused = true)]
+async fn the_probe_carries_the_terms_url() {
+    let mut msg = Vec::new();
+    wire::append_relay_identity(
+        &mut msg,
+        &wire::RelayIdentity {
+            server_version: "1.42.0",
+            name: "Homelab",
+            notices: wire::RELAY_NOTICE_REPORTS,
+            terms_url: "https://gawk.example/#/terms",
+        },
+    )
+    .unwrap();
+    let relay = EchoRelay::new(
+        vec![ms(5); PROBE_SAMPLES],
+        Some((Duration::from_millis(1), msg)),
+    );
+    let (got, terms) = probe_session_terms(relay).await;
+    assert!(matches!(got, ProbeResult::Ok { rtt_ms: 5, .. }), "{got:?}");
+    assert_eq!(terms.as_deref(), Some("https://gawk.example/#/terms"));
+
+    let relay = EchoRelay::new(
+        vec![ms(5); PROBE_SAMPLES],
+        Some((Duration::from_millis(1), identity("Homelab"))),
+    );
+    assert_eq!(probe_session_terms(relay).await.1, None);
 }

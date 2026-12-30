@@ -10,6 +10,7 @@ import {
   AUDIO_TIP,
   DESKTOP_CARD_TEXT,
   NATIVE_TIP,
+  PHONE_AUDIO_TIP,
   PHONE_CARD_TEXT,
   PHONE_TIPS,
   audioReactiveNote,
@@ -44,6 +45,7 @@ export function PrestartCard({
   status,
   errorWhileLive,
   error,
+  slowHint,
   beginStart,
   capture,
   touch,
@@ -59,6 +61,8 @@ export function PrestartCard({
   status: Status;
   errorWhileLive: boolean;
   error: string | null;
+  // Nobody has answered the connect for a while (useSlowConnectHint).
+  slowHint: string | null;
   beginStart: () => void;
   capture: CaptureGuidance;
   touch: boolean;
@@ -81,6 +85,7 @@ export function PrestartCard({
         <>
           <h1 className={styles.title}>{errorWhileLive ? 'Your broadcast stopped' : 'Couldn’t start'}</h1>
           <p className={styles.errorText}>{error}</p>
+          {slowHint && <p className={styles.cardText}>{slowHint}</p>}
           <Button onClick={beginStart}>Try again</Button>
         </>
       ) : status === 'connecting' || status === 'stopping' ? (
@@ -89,6 +94,11 @@ export function PrestartCard({
           <p className={styles.cardText}>
             {status === 'connecting' ? 'Starting…' : 'Stopping…'}
           </p>
+          {slowHint && (
+            <p className={styles.cardText} role="status">
+              {slowHint}
+            </p>
+          )}
         </>
       ) : shareSupport === 'none' ? (
         <>
@@ -106,7 +116,7 @@ export function PrestartCard({
       ) : (
         <>
           <h1 className={styles.title}>Start a stream</h1>
-          <p className={styles.cardText}>{touch ? PHONE_CARD_TEXT : DESKTOP_CARD_TEXT}</p>
+          <p className={styles.cardText}>{touch ? PHONE_CARD_TEXT[guidance] : DESKTOP_CARD_TEXT}</p>
           <Button className={styles.startBtn} onClick={beginStart}>
             <PlayIcon /> Start a stream
           </Button>
@@ -137,7 +147,7 @@ export function PrestartCard({
                   clips the content during the transition. */}
               <div className={styles.tipsInner}>
                 {touch ? (
-                  PHONE_TIPS.map((tip) => (
+                  (guidance === 'unsupported' ? [...PHONE_TIPS, PHONE_AUDIO_TIP] : PHONE_TIPS).map((tip) => (
                     <p key={tip} className={styles.tipText}>
                       {tip}
                     </p>

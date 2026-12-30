@@ -14,6 +14,7 @@ import { deliveryFromStore, useBroadcastSettingsStore } from '../../state/broadc
 import { DELIVERY_LABELS } from '../../transport/carrier-sender';
 import { useTransportStore } from '../../state/transportStore';
 import { log } from '../../lib/logger';
+import { useFlash } from '../../lib/useFlash';
 import { sentQuality, uplinkNoticeSentence } from '../broadcaster/uplinkNotice';
 
 type Status = 'idle' | 'connecting' | 'broadcasting' | 'stopping' | 'error';
@@ -33,7 +34,7 @@ export function BroadcastPage() {
   const [error, setError] = useState<string | null>(null);
   const [broadcastId, setBroadcastId] = useState<string | null>(null);
   const [reclaimFailedNote, setReclaimFailedNote] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, flashCopied] = useFlash(2000);
   // The explicit rung the broadcaster picked, for the explicit-mode pressure
   // warning ("can't keep up at 1080p"). In auto mode the applied rung comes
   // from stats.autoRung instead.
@@ -148,10 +149,7 @@ export function BroadcastPage() {
   const handleCopy = () => {
     if (!broadcastId) return;
     const joinLink = `${window.location.origin}${window.location.pathname}#/view/${broadcastId}`;
-    navigator.clipboard.writeText(joinLink).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+    navigator.clipboard.writeText(joinLink).then(flashCopied);
   };
 
   useEffect(() => {

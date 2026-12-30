@@ -10,6 +10,9 @@
 #
 #   docker build -f dev/Dockerfile.pubsim -t gawk-pubsim:dev gawk-server
 #
+# The same image is published as ghcr.io/tuhis/gawk-pubsim with every
+# gawk-server release, for running demo streams (gawk-server/README.md).
+#
 # It lives under dev/ rather than in gawk-server/deploy/ deliberately: the
 # relay's image and chart are a deployed component, and pubsim is test
 # tooling that must not ride along in either.
@@ -30,4 +33,6 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/gawk-pubsim ./cmd/gawk-pubsim
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/gawk-pubsim /gawk-pubsim
+# Published, so the attribution obligations ride in the image.
+COPY --from=build /src/THIRD-PARTY-NOTICES.md /THIRD-PARTY-NOTICES.md
 ENTRYPOINT ["/gawk-pubsim"]

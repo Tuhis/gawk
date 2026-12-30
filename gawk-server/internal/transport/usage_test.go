@@ -24,6 +24,11 @@ func TestBroadcastsStartedCountsMintAsNewAndClaimAsResumed(t *testing.T) {
 
 	resumed := dialPublisherReclaim(t, ctx, port, id, token, clientTLS)
 	defer resumed.CloseWithError(0, "")
+	// The handshake reaches the publisher before its start is counted.
+	waitFor(t, 5*time.Second, func() bool {
+		return sm.BroadcastsStartedCount(metrics.BroadcastNew, "web", "windows", "chromium") >= 1 &&
+			sm.BroadcastsStartedCount(metrics.BroadcastResumed, "unknown", "unknown", "unknown") >= 1
+	}, "both starts counted")
 
 	if got := sm.BroadcastsStartedCount(metrics.BroadcastNew, "web", "windows", "chromium"); got != 1 {
 		t.Errorf("new{web,windows,chromium} = %v, want 1", got)

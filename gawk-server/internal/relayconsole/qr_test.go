@@ -2,6 +2,9 @@ package relayconsole
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -96,6 +99,22 @@ func TestEncodeShape(t *testing.T) {
 	}
 }
 
+// fingerprint pins a symbol: a hash of its modules, row by row.
+func fingerprint(q *QR) string {
+	h := sha256.New()
+	for y := 0; y < q.Size; y++ {
+		for x := 0; x < q.Size; x++ {
+			if q.Dark(x, y) {
+				h.Write([]byte{'1'})
+			} else {
+				h.Write([]byte{'0'})
+			}
+		}
+		h.Write([]byte{'\n'})
+	}
+	return fmt.Sprintf("v%d-%s", q.Version, hex.EncodeToString(h.Sum(nil))[:16])
+}
+
 // The symbols are pinned: the encoder is deterministic, and these were
 // checked by decoding them with an independent reader (ZXing's Go port,
 // github.com/makiuchi-d/gozxing) when the encoder was written. A change
@@ -110,7 +129,7 @@ func TestEncodeGolden(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := q.fingerprint(); got != c.want {
+		if got := fingerprint(q); got != c.want {
 			t.Errorf("%q: fingerprint %s, want %s", c.in, got, c.want)
 		}
 	}

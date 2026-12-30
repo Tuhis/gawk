@@ -101,6 +101,7 @@ import {
   type RoomState,
 } from '../../transport/wire';
 import { cameraRoster } from './stage/callTestKit';
+import { noteLocalRelay, resetSwitchForTest, setSwitchDepsForTest } from '../pop/switch';
 
 const { roomSessions } = h;
 const TOKEN = new Uint8Array(16).map((_, i) => 0xa0 + i);
@@ -614,5 +615,75 @@ describe('a call that does not start (D4)', () => {
     await waitFor(() => expect(useRoomStore.getState().status).toBe('error'));
     expect(screen.getByText('Room not found or refused')).toBeTruthy();
     expect(screen.queryByText(/start a call/i)).toBeNull();
+  });
+});
+
+// R74 (docs/76 item 43, §8 "a party machine is not part of the fleet"): a
+// followed LocalRelayOffer moves the tab to a party PoP, and the room view
+// re-dials there. The re-dial must not carry the home server's publish
+// secret: a PoP is run by the party's host, and home's -publish-secret is a
+// fleet-wide credential.
+describe('a call that follows a party PoP (docs/76 item 43)', () => {
+  const POP = 'https://192.168.1.20:4433';
+  const POP_HASH = 'ab'.repeat(32);
+
+  async function startThenFollowPop() {
+    useTransportStore.getState().setPublishSecret('home-secret');
+    const room = await startCall();
+    expect(room.opts.target).toEqual({ kind: 'call', publishSecret: 'home-secret' });
+    await answered(room);
+    act(() => useTransportStore.getState().setOfferOverride(POP, [POP_HASH], 'pop-uid-1', 'Assembly 2026'));
+    await waitFor(() => expect(roomSessions).toHaveLength(2));
+    expect(room.stopped).toBe(true);
+    const redial = roomSessions[1];
+    expect((redial.opts as unknown as { serverUrl: string }).serverUrl).toBe(POP);
+    return redial;
+  }
+
+  afterEach(() => useTransportStore.getState().clearOfferOverride());
+
+  it('never sends the home publish secret to the PoP', async () => {
+    const redial = await startThenFollowPop();
+    expect(JSON.stringify(redial.opts)).not.toContain('home-secret');
+  });
+
+  it('rejoins the call it minted, as its creator, rather than minting a second one there', async () => {
+    const redial = await startThenFollowPop();
+    expect(redial.opts.target).toEqual({ kind: 'join', code: '5UP4XW' });
+    expect(redial.opts.grant).toEqual({ kind: 'creator', tokenHex: TOKEN_HEX });
+    // A later state without the token, then the way home: still the creator.
+    act(() => redial.cbs.onState(minted({ seq: 2, creatorToken: new Uint8Array() })));
+    act(() => useTransportStore.getState().clearOfferOverride());
+    await waitFor(() => expect(roomSessions).toHaveLength(3));
+    expect(roomSessions[2].opts.target).toEqual({ kind: 'join', code: '5UP4XW' });
+    expect(roomSessions[2].opts.grant).toEqual({ kind: 'creator', tokenHex: TOKEN_HEX });
+  });
+
+  it('a server change before the call exists dials without the first server’s secret', async () => {
+    useTransportStore.getState().setPublishSecret('home-secret');
+    await startCall();
+    act(() => useTransportStore.getState().setOfferOverride(POP, [POP_HASH], 'pop-uid-1', 'Assembly 2026'));
+    await waitFor(() => expect(roomSessions).toHaveLength(2));
+    expect(roomSessions[1].opts.target).toEqual({ kind: 'call' });
+  });
+
+  it('acts on an offer only once the call exists', async () => {
+    const probe = vi.fn(async () => ({ state: 'ok' as const, rttMs: 1, identity: null }));
+    setSwitchDepsForTest({ probe, queryPermission: async () => 'granted' });
+    try {
+      const room = await startCall();
+      noteLocalRelay(
+        { kind: 'offer', offer: { handle: 'pop-uid-1', name: 'Assembly 2026', validity: 3600, candidates: [{ url: POP, hashes: [] }] } },
+        'room',
+      );
+      await flush();
+      expect(probe).not.toHaveBeenCalled();
+      expect(roomSessions).toHaveLength(1);
+      await answered(room);
+      await waitFor(() => expect(roomSessions).toHaveLength(2));
+      expect(roomSessions[1].opts.target).toEqual({ kind: 'join', code: '5UP4XW' });
+    } finally {
+      resetSwitchForTest();
+    }
   });
 });

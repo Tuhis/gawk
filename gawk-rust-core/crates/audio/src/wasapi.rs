@@ -28,7 +28,6 @@ use crate::registration::Registration;
 use crate::streamflags;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use windows::Win32::Foundation::WAIT_OBJECT_0;
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED,
     AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -64,6 +63,9 @@ pub struct CapturePacket {
     /// Device-buffered frames ahead of (and including) this packet at read
     /// time — the arrival-stamping fallback's subtraction term.
     pub buffered_ahead_samples: usize,
+    /// The first packet of a newly opened client: it does not follow the
+    /// packet before it (mode 2's device switch).
+    pub reopened: bool,
 }
 
 /// The requested capture format: 48 kHz stereo f32, R25's contract.
@@ -372,6 +374,7 @@ fn pump(
         unsafe {
             client.Start().map_err(|e| format!("capture start: {e}"))?;
         }
+        let mut reopened = true;
 
         loop {
             if stop.load(Ordering::SeqCst) {
@@ -416,6 +419,7 @@ fn pump(
                     interleaved,
                     qpc_100ns: qpc_ok.then_some(qpc as i64),
                     buffered_ahead_samples: buffered,
+                    reopened: std::mem::take(&mut reopened),
                 });
                 unsafe {
                     capture
@@ -552,7 +556,3 @@ pub fn browser_exclusion() -> Option<crate::browsers::Exclusion> {
     crate::browsers::choose_exclusion(&playing, &procs)
         .or_else(|| crate::browsers::any_running_browser(&procs))
 }
-
-// Silence "unused" for the wait constant pulled in for future event-driven
-// capture; polling is the shipped model.
-const _: u32 = WAIT_OBJECT_0.0;

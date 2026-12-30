@@ -363,7 +363,8 @@ func (e *engine) Query(q string) (*Result, error) {
 		return nil, err
 	}
 	types, _ := rows.ColumnTypes()
-	res := &Result{Columns: cols, Views: views}
+	// Rows starts non-nil: a nil slice encodes as null, and clients read an array.
+	res := &Result{Columns: cols, Rows: [][]any{}, Views: views}
 	for _, t := range types {
 		res.Types = append(res.Types, t.DatabaseTypeName())
 	}

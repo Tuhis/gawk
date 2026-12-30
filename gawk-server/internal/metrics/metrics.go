@@ -62,11 +62,27 @@ type counterSeries struct {
 }
 
 // sample is one series of a family: the label's value (when the family has
-// one) and where its number comes from in each snapshot.
+// one) and where its number comes from: a counter both snapshots embed, or,
+// for the ingress windows, whose totals are kept per leg, one reader each.
 type sample struct {
 	value     string
+	counter   func(*hub.Counters) uint64
 	broadcast func(*hub.Stats) uint64
 	relay     func(*hub.TotalStats) uint64
+}
+
+func (s *sample) inBroadcast(st *hub.Stats) uint64 {
+	if s.counter != nil {
+		return s.counter(&st.Counters)
+	}
+	return s.broadcast(st)
+}
+
+func (s *sample) inRelay(t *hub.TotalStats) uint64 {
+	if s.counter != nil {
+		return s.counter(&t.Counters)
+	}
+	return s.relay(t)
 }
 
 // Loss attribution by leg (R17 W6): an edge hub's ingress window is
@@ -84,15 +100,15 @@ var counterTable = []counterSeries{
 		help:  "Frames relayed; rate() approximates relay-side fps.",
 		label: "kind",
 		samples: []sample{
-			{value: "delta", broadcast: func(s *hub.Stats) uint64 { return s.FramesRelayed - s.KeyframeStreamsIn }, relay: func(t *hub.TotalStats) uint64 { return t.FramesRelayed - t.KeyframeStreamsIn }},
-			{value: "keyframe", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeStreamsIn }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeStreamsIn }},
+			{value: "delta", counter: func(c *hub.Counters) uint64 { return c.FramesRelayed - c.KeyframeStreamsIn }},
+			{value: "keyframe", counter: func(c *hub.Counters) uint64 { return c.KeyframeStreamsIn }},
 		},
 	},
 	{
 		name: "datagrams_relayed_total",
 		help: "Delta datagrams fanned out (before per-subscriber drops).",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.DatagramsRelayed }, relay: func(t *hub.TotalStats) uint64 { return t.DatagramsRelayed }},
+			{counter: func(c *hub.Counters) uint64 { return c.DatagramsRelayed }},
 		},
 	},
 	{
@@ -100,27 +116,25 @@ var counterTable = []counterSeries{
 		help:  "Per-subscriber datagram drops: queue_full = slow viewer, carrier_queue_full = R19 resilient viewer whose carrier drain fell behind (holes a reliable stream, viewer freezes to keyframe), bandwidth = configured egress cap.",
 		label: "reason",
 		samples: []sample{
-			{value: "queue_full", broadcast: func(s *hub.Stats) uint64 {
-				return queueFull(s.DatagramsDropped, s.BandwidthDroppedDatagrams, s.CarrierQueueOverflow)
-			}, relay: func(t *hub.TotalStats) uint64 {
-				return queueFull(t.DatagramsDropped, t.BandwidthDroppedDatagrams, t.CarrierQueueOverflow)
+			{value: "queue_full", counter: func(c *hub.Counters) uint64 {
+				return queueFull(c.DatagramsDropped, c.BandwidthDroppedDatagrams, c.CarrierQueueOverflow)
 			}},
-			{value: "carrier_queue_full", broadcast: func(s *hub.Stats) uint64 { return s.CarrierQueueOverflow }, relay: func(t *hub.TotalStats) uint64 { return t.CarrierQueueOverflow }},
-			{value: "bandwidth", broadcast: func(s *hub.Stats) uint64 { return s.BandwidthDroppedDatagrams }, relay: func(t *hub.TotalStats) uint64 { return t.BandwidthDroppedDatagrams }},
+			{value: "carrier_queue_full", counter: func(c *hub.Counters) uint64 { return c.CarrierQueueOverflow }},
+			{value: "bandwidth", counter: func(c *hub.Counters) uint64 { return c.BandwidthDroppedDatagrams }},
 		},
 	},
 	{
 		name: "bad_datagrams_total",
 		help: "Malformed publisher datagrams dropped.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.BadDatagrams }, relay: func(t *hub.TotalStats) uint64 { return t.BadDatagrams }},
+			{counter: func(c *hub.Counters) uint64 { return c.BadDatagrams }},
 		},
 	},
 	{
 		name: "send_errors_total",
 		help: "Datagram write failures to subscribers.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.SendErrors }, relay: func(t *hub.TotalStats) uint64 { return t.SendErrors }},
+			{counter: func(c *hub.Counters) uint64 { return c.SendErrors }},
 		},
 	},
 	{
@@ -248,8 +262,8 @@ var counterTable = []counterSeries{
 		help:  "Bytes received from the publisher.",
 		label: "kind",
 		samples: []sample{
-			{value: "delta", broadcast: func(s *hub.Stats) uint64 { return s.IngressDatagramBytes }, relay: func(t *hub.TotalStats) uint64 { return t.IngressDatagramBytes }},
-			{value: "keyframe", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeBytesIn }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeBytesIn }},
+			{value: "delta", counter: func(c *hub.Counters) uint64 { return c.IngressDatagramBytes }},
+			{value: "keyframe", counter: func(c *hub.Counters) uint64 { return c.KeyframeBytesIn }},
 		},
 	},
 	{
@@ -257,30 +271,30 @@ var counterTable = []counterSeries{
 		help:  "Bytes actually delivered to subscribers.",
 		label: "kind",
 		samples: []sample{
-			{value: "delta", broadcast: func(s *hub.Stats) uint64 { return s.EgressDatagramBytes }, relay: func(t *hub.TotalStats) uint64 { return t.EgressDatagramBytes }},
-			{value: "keyframe", broadcast: func(s *hub.Stats) uint64 { return s.EgressKeyframeBytes }, relay: func(t *hub.TotalStats) uint64 { return t.EgressKeyframeBytes }},
-			{value: "carrier", broadcast: func(s *hub.Stats) uint64 { return s.EgressCarrierBytes }, relay: func(t *hub.TotalStats) uint64 { return t.EgressCarrierBytes }},
+			{value: "delta", counter: func(c *hub.Counters) uint64 { return c.EgressDatagramBytes }},
+			{value: "keyframe", counter: func(c *hub.Counters) uint64 { return c.EgressKeyframeBytes }},
+			{value: "carrier", counter: func(c *hub.Counters) uint64 { return c.EgressCarrierBytes }},
 		},
 	},
 	{
 		name: "bandwidth_dropped_bytes_total",
 		help: "Bytes dropped by the configured egress bandwidth cap (datagrams and keyframes).",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.BandwidthDroppedBytes }, relay: func(t *hub.TotalStats) uint64 { return t.BandwidthDroppedBytes }},
+			{counter: func(c *hub.Counters) uint64 { return c.BandwidthDroppedBytes }},
 		},
 	},
 	{
 		name: "keyframe_streams_in_total",
 		help: "Keyframe streams ingested from the publisher; rate() is the GOP cadence.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.KeyframeStreamsIn }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeStreamsIn }},
+			{counter: func(c *hub.Counters) uint64 { return c.KeyframeStreamsIn }},
 		},
 	},
 	{
 		name: "keyframe_streams_sent_total",
 		help: "Keyframe streams fully delivered to subscribers.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.KeyframeStreamsSent }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeStreamsSent }},
+			{counter: func(c *hub.Counters) uint64 { return c.KeyframeStreamsSent }},
 		},
 	},
 	{
@@ -288,87 +302,87 @@ var counterTable = []counterSeries{
 		help:  "Keyframe streams dropped per subscriber; superseded is benign, slow is a stalling viewer.",
 		label: "reason",
 		samples: []sample{
-			{value: "superseded", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeDrops.Superseded }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeDrops.Superseded }},
-			{value: "slow", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeDrops.Slow }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeDrops.Slow }},
-			{value: "bandwidth", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeDrops.Bandwidth }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeDrops.Bandwidth }},
-			{value: "open_failed", broadcast: func(s *hub.Stats) uint64 { return s.KeyframeDrops.OpenFailed }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeDrops.OpenFailed }},
+			{value: "superseded", counter: func(c *hub.Counters) uint64 { return c.KeyframeDrops.Superseded }},
+			{value: "slow", counter: func(c *hub.Counters) uint64 { return c.KeyframeDrops.Slow }},
+			{value: "bandwidth", counter: func(c *hub.Counters) uint64 { return c.KeyframeDrops.Bandwidth }},
+			{value: "open_failed", counter: func(c *hub.Counters) uint64 { return c.KeyframeDrops.OpenFailed }},
 		},
 	},
 	{
 		name: "keyframe_streams_oversize_total",
 		help: "Publisher keyframe streams rejected over max-keyframe-bytes.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.KeyframeStreamsOversize }, relay: func(t *hub.TotalStats) uint64 { return t.KeyframeStreamsOversize }},
+			{counter: func(c *hub.Counters) uint64 { return c.KeyframeStreamsOversize }},
 		},
 	},
 	{
 		name: "carrier_streams_total",
 		help: "R19 reliable carrier streams opened to resilient subscribers (~2/GOP each).",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.CarrierStreams }, relay: func(t *hub.TotalStats) uint64 { return t.CarrierStreams }},
+			{counter: func(c *hub.Counters) uint64 { return c.CarrierStreams }},
 		},
 	},
 	{
 		name: "carrier_records_total",
 		help: "Delta datagrams delivered as reliable carrier records (R19).",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.CarrierRecords }, relay: func(t *hub.TotalStats) uint64 { return t.CarrierRecords }},
+			{counter: func(c *hub.Counters) uint64 { return c.CarrierRecords }},
 		},
 	},
 	{
 		name: "carrier_records_dropped_total",
 		help: "Carrier records dropped: dead carrier after a stall/cancel, or stream-open failure (R19). Bandwidth-cap drops count as datagram bandwidth drops instead.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.CarrierRecordsDropped }, relay: func(t *hub.TotalStats) uint64 { return t.CarrierRecordsDropped }},
+			{counter: func(c *hub.Counters) uint64 { return c.CarrierRecordsDropped }},
 		},
 	},
 	{
 		name: "dvr_resyncs_total",
 		help: "R21 DVR subscribers resynced after their cursor fell off the ring's tail — the mode's only frame loss. Rising means stalls are outliving -dvr-window.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.DVRResyncs }, relay: func(t *hub.TotalStats) uint64 { return t.DVRResyncs }},
+			{counter: func(c *hub.Counters) uint64 { return c.DVRResyncs }},
 		},
 	},
 	{
 		name: "parity_datagrams_total",
 		help: "R29 forward-parity symbols forwarded to subscribers. The relay computes none of these — it forwards a per-subscriber prefix of what the producer emitted.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.ParityDatagramsForwarded }, relay: func(t *hub.TotalStats) uint64 { return t.ParityDatagramsForwarded }},
+			{counter: func(c *hub.Counters) uint64 { return c.ParityDatagramsForwarded }},
 		},
 	},
 	{
 		name: "parity_suppressed_total",
 		help: "R29 parity symbols NOT forwarded because the subscriber's level was lower. Rising against parity_datagrams_total is the per-subscriber filter working, not a fault.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.ParitySuppressed }, relay: func(t *hub.TotalStats) uint64 { return t.ParitySuppressed }},
+			{counter: func(c *hub.Counters) uint64 { return c.ParitySuppressed }},
 		},
 	},
 	{
 		name: "egress_parity_bytes_total",
 		help: "Bytes of R29 parity actually written to subscribers. A SLICE of egress_bytes_total{kind=\"delta\"} and, for reliable and DVR viewers (R73 D11), of {kind=\"carrier\"} — not a sibling: adding them double-counts. This is what makes the fleet cost of -parity-default measurable rather than modelled.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.EgressParityBytes }, relay: func(t *hub.TotalStats) uint64 { return t.EgressParityBytes }},
+			{counter: func(c *hub.Counters) uint64 { return c.EgressParityBytes }},
 		},
 	},
 	{
 		name: "stripe_suppressed_datagrams_total",
 		help: "R30 delta datagrams withheld from striped primaries because their legs carry them (docs/35 §7). A leg's non-matching share is routing, not suppression, and is not counted.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.StripeSuppressedDatagrams }, relay: func(t *hub.TotalStats) uint64 { return t.StripeSuppressedDatagrams }},
+			{counter: func(c *hub.Counters) uint64 { return c.StripeSuppressedDatagrams }},
 		},
 	},
 	{
 		name: "stripe_transitions_total",
 		help: "R30 stripe suppression level flips observed (engage or release; the 1 Hz refresh does not count). Churning against a flat stripe_legs gauge is the flapping signature.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.StripeTransitions }, relay: func(t *hub.TotalStats) uint64 { return t.StripeTransitions }},
+			{counter: func(c *hub.Counters) uint64 { return c.StripeTransitions }},
 		},
 	},
 	{
 		name: "stripe_legs_reaped_total",
 		help: "R30 stripe-leg sessions the relay ended as orphaned (docs/35 \u00a714): owner-reaped when their primary session closed, or lease-reaped after inbound silence. Zero on a healthy fleet \u2014 rising means viewers are losing primaries without tearing their legs down.",
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.StripeLegsReaped }, relay: func(t *hub.TotalStats) uint64 { return t.StripeLegsReaped }},
+			{counter: func(c *hub.Counters) uint64 { return c.StripeLegsReaped }},
 		},
 	},
 	{
@@ -376,7 +390,7 @@ var counterTable = []counterSeries{
 		help:   "R73 reliable carrier streams accepted from the publisher (docs/75 D2): one per GOP while the broadcaster's Reliable delivery is engaged, 0 for a datagram broadcaster.",
 		uplink: true,
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.UplinkCarriers }, relay: func(t *hub.TotalStats) uint64 { return t.UplinkCarriers }},
+			{counter: func(c *hub.Counters) uint64 { return c.UplinkCarriers }},
 		},
 	},
 	{
@@ -384,7 +398,7 @@ var counterTable = []counterSeries{
 		help:   "Records ingested from R73 uplink carriers, each byte for byte the delta or parity datagram it replaces and counted in the datagram series too.",
 		uplink: true,
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.UplinkRecords }, relay: func(t *hub.TotalStats) uint64 { return t.UplinkRecords }},
+			{counter: func(c *hub.Counters) uint64 { return c.UplinkRecords }},
 		},
 	},
 	{
@@ -392,7 +406,7 @@ var counterTable = []counterSeries{
 		help:   "R73 uplink carrier records dropped because a newer keyframe had already been ingested: viewers jump to that keyframe and would discard them anyway.",
 		uplink: true,
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.UplinkRecordsStale }, relay: func(t *hub.TotalStats) uint64 { return t.UplinkRecordsStale }},
+			{counter: func(c *hub.Counters) uint64 { return c.UplinkRecordsStale }},
 		},
 	},
 	{
@@ -400,7 +414,7 @@ var counterTable = []counterSeries{
 		help:   "R73 uplink carriers refused over the per-publisher limit of two open. Zero from a well-behaved broadcaster.",
 		uplink: true,
 		samples: []sample{
-			{broadcast: func(s *hub.Stats) uint64 { return s.UplinkCarriersRejected }, relay: func(t *hub.TotalStats) uint64 { return t.UplinkCarriersRejected }},
+			{counter: func(c *hub.Counters) uint64 { return c.UplinkCarriersRejected }},
 		},
 	},
 }
@@ -599,9 +613,9 @@ func (c *RegistryCollector) Collect(ch chan<- prometheus.Metric) {
 			}
 			for _, sm := range cs.samples {
 				if cs.label != "" {
-					counter(c.counters[i].broadcast, sm.broadcast(&s), id, sm.value)
+					counter(c.counters[i].broadcast, sm.inBroadcast(&s), id, sm.value)
 				} else {
-					counter(c.counters[i].broadcast, sm.broadcast(&s), id)
+					counter(c.counters[i].broadcast, sm.inBroadcast(&s), id)
 				}
 			}
 		}
@@ -614,9 +628,9 @@ func (c *RegistryCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 		for _, sm := range cs.samples {
 			if cs.label != "" {
-				counter(c.counters[i].relay, sm.relay(&t), sm.value)
+				counter(c.counters[i].relay, sm.inRelay(&t), sm.value)
 			} else {
-				counter(c.counters[i].relay, sm.relay(&t))
+				counter(c.counters[i].relay, sm.inRelay(&t))
 			}
 		}
 	}

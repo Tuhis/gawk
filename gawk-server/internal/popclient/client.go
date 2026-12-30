@@ -23,13 +23,13 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/quic-go/webtransport-go"
 
-	"github.com/Tuhis/gawk/gawk-server/adminapi"
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/hub"
 	"github.com/Tuhis/gawk/gawk-server/internal/lanaddr"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
 	"github.com/Tuhis/gawk/gawk-server/internal/tlsutil"
 	"github.com/Tuhis/gawk/gawk-server/internal/transport"
+	"github.com/Tuhis/gawk/gawk-server/moderation"
 	"github.com/Tuhis/gawk/gawk-server/pops"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -70,12 +70,16 @@ type Options struct {
 	// a container that keeps GAWK_PAIR set restarts cleanly.
 	Pair     string
 	Registry *hub.Registry
-	Server   *transport.Server
-	Rolling  *tlsutil.Rolling
-	LAN      *lanaddr.Watcher
-	Relay    config.RelayConfig
-	Cfg      config.Config
-	Log      *slog.Logger
+	// Server is the relay; New installs the Client on it as its HomeLink.
+	Server *transport.Server
+	// Bans is the relay's own ban set, which home's forwarded bans go into
+	// (docs/76 §6.9); nil enforces none.
+	Bans    *moderation.Set
+	Rolling *tlsutil.Rolling
+	LAN     *lanaddr.Watcher
+	Relay   config.RelayConfig
+	Cfg     config.Config
+	Log     *slog.Logger
 	// Dial replaces the default dialer (tests); nil dials with RootCAs.
 	Dial DialFunc
 	// RootCAs verifies home's certificate (nil: the system roots).
@@ -144,7 +148,7 @@ type Client struct {
 	wmu sync.Mutex
 
 	hmu      sync.RWMutex
-	handlers map[string][]func(rec any)
+	handlers map[string][]func(rec poplink.Record)
 
 	// up is the uplink (uplink.go): reservations, wants and legs.
 	up *uplink
@@ -154,9 +158,15 @@ type Client struct {
 	named atomic.Pointer[Named]
 	// tel is the telemetry token pool (telemetry.go, docs/78).
 	tel *telemetry
+	// mod is the moderation reach (bans.go), nil without a ban set.
+	mod *Moderation
 }
 
-// New builds a Client from the state directory's stored credential.
+var _ transport.HomeLink = (*Client)(nil)
+
+// New builds a Client from the state directory's stored credential and makes
+// Options.Server a PoP with it, linked or not: every session then learns what
+// relay it is on. Call it before the relay serves, and Run to hold the link.
 func New(o Options) *Client {
 	if o.Log == nil {
 		o.Log = slog.Default()
@@ -181,7 +191,7 @@ func New(o Options) *Client {
 		log:      o.Log.With("component", "pop-link"),
 		kick:     make(chan struct{}, 1),
 		subs:     map[int]func(LinkState){},
-		handlers: map[string][]func(any){},
+		handlers: map[string][]func(poplink.Record){},
 	}
 	c.dial = o.Dial
 	if c.dial == nil {
@@ -198,6 +208,12 @@ func New(o Options) *Client {
 	c.up = newUplink(c)
 	c.wall = newWall(c)
 	c.tel = newTelemetry(c)
+	if o.Bans != nil {
+		c.mod = newModeration(c, o.Bans)
+	}
+	if o.Server != nil {
+		o.Server.SetHomeLink(c)
+	}
 	return c
 }
 
@@ -246,13 +262,13 @@ func (c *Client) setState(fn func(s *LinkState)) {
 // arriving from home. Handlers run on the link's reader goroutine, in
 // order, and must not block. The extension point every Wave 3 subsystem
 // uses on the PoP.
-func (c *Client) OnRecord(t string, fn func(rec any)) {
+func (c *Client) OnRecord(t string, fn func(rec poplink.Record)) {
 	c.hmu.Lock()
 	defer c.hmu.Unlock()
 	c.handlers[t] = append(c.handlers[t], fn)
 }
 
-func (c *Client) dispatch(t string, rec any) {
+func (c *Client) dispatch(t string, rec poplink.Record) {
 	c.hmu.RLock()
 	hs := c.handlers[t]
 	c.hmu.RUnlock()
@@ -262,7 +278,7 @@ func (c *Client) dispatch(t string, rec any) {
 }
 
 // Send writes rec on the link's control stream.
-func (c *Client) Send(rec any) error {
+func (c *Client) Send(rec poplink.Record) error {
 	c.mu.Lock()
 	st := c.stream
 	c.mu.Unlock()
@@ -295,7 +311,26 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 	go c.up.run(ctx)
 	go c.wall.run(ctx)
-	go c.watchHello(ctx)
+	if c.mod != nil {
+		go c.mod.reassertLoop(ctx)
+	}
+	// Subscribed here, before the first dial, not in watchHello's
+	// goroutine: a change made once the link is up must find the
+	// subscription whenever that goroutine gets scheduled.
+	kick := make(chan struct{}, 1)
+	poke := func() {
+		select {
+		case kick <- struct{}{}:
+		default:
+		}
+	}
+	if c.opts.Rolling != nil {
+		defer c.opts.Rolling.Subscribe(func(string, string) { poke() })()
+	}
+	if c.opts.LAN != nil {
+		defer c.opts.LAN.Subscribe(func(netip.Addr) { poke() })()
+	}
+	go c.watchHello(ctx, kick)
 	failures := 0
 	for {
 		if ctx.Err() != nil {
@@ -632,25 +667,20 @@ func lanAddrWithPort(a netip.Addr, addr string) string {
 	return netip.AddrPortFrom(a.WithZone(""), uint16(port)).String()
 }
 
+// testHookWatchHello, when set, runs as watchHello's goroutine starts; a
+// test holds it to schedule that goroutine after the link is up. Nil in
+// production.
+var testHookWatchHello func()
+
 // watchHello re-sends the hello while linked whenever what it carries
 // changes: the pinned hashes at each rotation and the LAN address (DHCP,
 // or the console's pick). Home builds offers, status.link and the named
 // DNS record from the last hello, so a PoP linked across a rotation would
 // otherwise keep offering a retired hash (docs/76 §6.1 items 3 and 4). A
-// relink sends a fresh one anyway.
-func (c *Client) watchHello(ctx context.Context) {
-	kick := make(chan struct{}, 1)
-	poke := func() {
-		select {
-		case kick <- struct{}{}:
-		default:
-		}
-	}
-	if c.opts.Rolling != nil {
-		defer c.opts.Rolling.Subscribe(func(string, string) { poke() })()
-	}
-	if c.opts.LAN != nil {
-		defer c.opts.LAN.Subscribe(func(netip.Addr) { poke() })()
+// relink sends a fresh one anyway. Run subscribes and hands it kick.
+func (c *Client) watchHello(ctx context.Context, kick <-chan struct{}) {
+	if testHookWatchHello != nil {
+		testHookWatchHello()
 	}
 	for {
 		select {
@@ -698,11 +728,6 @@ func (c *Client) stats() poplink.Stats {
 		DownlinkStreams: c.DownlinkUse().Streams,
 		// Health is reported on its own record.
 	}
-}
-
-// SendHealth reports the PoP's self-check (sent when it changes).
-func (c *Client) SendHealth(lines []adminapi.HealthLine) error {
-	return c.Send(poplink.Health{Lines: lines})
 }
 
 // recordOtherFamily dials /pop/addr over the address family the link did

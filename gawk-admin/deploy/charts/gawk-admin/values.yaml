@@ -263,6 +263,37 @@ screening:
   criticalScore: 0.7
   sustainedAfter: 3m
 
+# Viewers' reports (R100, docs/103 §5.5). Always on in the portal: the leader
+# pulls GET /internal/admin/reports from every relay pod on the scan's cadence,
+# and a relay without -reports answers 404, which reads as "no reports here".
+# Turn reports on at the RELAY (its chart's reports.enabled) and pair it with
+# three things, or reports are acknowledged to viewers and reach nobody:
+#   * this chart, so something pulls the relay's queue (it holds 24 h);
+#   * a webhook that delivers report.received — every webhook with no events
+#     filter does — or the portal shows a "No pager for reports" banner;
+#   * reports.hashKeyRef below.
+#
+# Nothing is automatic (D16): reports page a person, who acknowledges,
+# dismisses, ends or bans a broadcast, or removes (and bans) a person from a
+# room. Everything is kept: incidents, notes, reporters' nicknames and keyed
+# hashes (OD27); see docs/self-hosting.md for what that means for retention.
+reports:
+  # How often an unacknowledged incident whose target is still live re-pages
+  # (report.reminded). Acknowledging stops it.
+  repage: 1h
+  # The key of the reporter's hash: HMAC-SHA256 of the reporter's address,
+  # 16 hex characters, so the portal can tell thirty reports from two sources
+  # apart without keeping anyone's address (D10). At least 16 bytes. WITHOUT
+  # IT REPORTS ARE REFUSED: the portal warns at startup, counts them
+  # (gawk_admin_reports_total{outcome="refused"}) and shows a banner, and the
+  # relays keep them for 24 h. Rotating the key unlinks old hashes.
+  #   kubectl -n gawk create secret generic gawk-admin-report-hash \
+  #     --from-literal=key=$(openssl rand -hex 32)
+  # then set: hashKeyRef: {name: gawk-admin-report-hash, key: key}
+  hashKeyRef: {}
+  # A literal key, for a throwaway environment only. hashKeyRef wins.
+  hashKey: ""
+
 config:
   # A plain "kill" is an ID ban with this cooldown (docs/42 D5): the
   # broadcaster auto-reclaims with its resume token within seconds, so a kill

@@ -114,7 +114,7 @@ func TestRegistryCollectorScenario(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	if _, err := r.Subscribe(id, fakeConn{}); err != nil {
+	if _, err := r.Subscribe(id, fakeConn{}, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -224,8 +224,8 @@ func TestReliableQueueOverflowHasItsOwnDropReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	if _, err := r.SubscribeReliable(reliableID, &stalledConn{release: release}, 0); err != nil {
-		t.Fatalf("SubscribeReliable: %v", err)
+	if _, err := r.Subscribe(reliableID, &stalledConn{release: release}, hub.SubscribeSpec{Mode: wire.DeliveryReliable}); err != nil {
+		t.Fatalf("Subscribe: %v", err)
 	}
 
 	// Broadcast B: one normal subscriber whose datagram sends are wedged —
@@ -234,7 +234,7 @@ func TestReliableQueueOverflowHasItsOwnDropReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	if _, err := r.Subscribe(datagramID, &stalledConn{release: release}); err != nil {
+	if _, err := r.Subscribe(datagramID, &stalledConn{release: release}, hub.SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 

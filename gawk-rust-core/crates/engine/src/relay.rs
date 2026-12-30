@@ -146,6 +146,13 @@ pub trait RelaySession: Send + Sync + 'static {
     fn open_uplink_carrier(&self) -> BoxFuture<'_, Result<Box<dyn CarrierStream>, String>> {
         Box::pin(async { Err("this transport has no uplink carriers".to_owned()) })
     }
+    /// R100 (docs/103 D4): one request and its answer on a client-opened
+    /// bidirectional stream: writes `msg`, finishes the send side, and reads
+    /// the answer to its end, erroring past `limit` bytes. The caller bounds
+    /// the time. A transport without bidirectional streams errors.
+    fn request_bidi(&self, _msg: Vec<u8>, _limit: usize) -> BoxFuture<'_, Result<Vec<u8>, String>> {
+        Box::pin(async { Err("this transport has no bidirectional streams".to_owned()) })
+    }
 }
 
 /// Dials a reclaim of the running broadcast (`/publish/{id}?resume=…`): the
@@ -181,36 +188,23 @@ pub struct PathCounters {
     pub min_rtt_us: u64,
 }
 
-/// Which phase a start failure happened in. The shells' "Start a new
-/// broadcast instead" offer is gated on `Connect` — a capture-phase failure
-/// deliberately never offers a mint (R1's orphaned-viewers bug).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StartPhase {
-    Connect,
-    Capture,
-}
-
 /// A failed start, carrying the HTTP status of a refused CONNECT when there
 /// was one (401 wrong secret / 403 token refused / 404 unknown / 409 held /
 /// 429 relay full / 451 banned by the operator, R39 docs/42 D15; 0 = the dial
 /// never got an HTTP answer).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartError {
-    pub phase: StartPhase,
     pub status: u16,
     pub message: String,
 }
 
 impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.phase {
-            StartPhase::Connect => write!(
-                f,
-                "connect failed (status {}): {}",
-                self.status, self.message
-            ),
-            StartPhase::Capture => write!(f, "capture failed: {}", self.message),
-        }
+        write!(
+            f,
+            "connect failed (status {}): {}",
+            self.status, self.message
+        )
     }
 }
 

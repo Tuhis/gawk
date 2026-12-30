@@ -212,7 +212,6 @@ func (c *cameraRoom) slots() int {
 // place a client learns either. Losing them ends every camera, forgets every
 // publish ticket and revokes every view ticket (§5.2 step 0).
 func (r *Registry) applyCamerasLocked(rm *room, want bool) cameraEffects {
-	rm.cameras = want
 	on := r.opts.Cameras.Enabled && want
 	switch {
 	case rm.cam == nil && on:
@@ -342,12 +341,7 @@ func (r *Registry) cameraRosterEventLocked(rm *room, seq uint32) wire.RoomEvent 
 		e := rm.cam.entries[uint16(pid)]
 		ev.Cameras = append(ev.Cameras, wire.RoomCamera{ParticipantID: e.pid, BroadcastID: e.id, Live: e.live})
 	}
-	for _, a := range rm.attachments {
-		if a.ownerPID == 0 || rm.participants[a.ownerPID] == nil || len(ev.StreamOwners) == wire.MaxRoomStreamOwners {
-			continue
-		}
-		ev.StreamOwners = append(ev.StreamOwners, wire.RoomStreamOwner{BroadcastID: a.id, ParticipantID: a.ownerPID})
-	}
+	ev.StreamOwners = streamOwnersLocked(rm)
 	return ev
 }
 
@@ -419,7 +413,7 @@ func (r *Registry) cameraKeyLocked() []byte {
 func (p *Participant) cameraStart() {
 	r, rm := p.reg, p.room
 	const cmd = wire.RoomCommandCameraStart
-	epoch, haveEpoch := r.epochFor(rm.code)
+	epoch, haveEpoch := r.store.Epoch(rm.code)
 	nonce, nonceErr := voice.NewNonce()
 	var fx cameraEffects
 	defer func() { r.runCameraEffects(fx) }()
@@ -538,7 +532,7 @@ func (r *Registry) ConsumeCameraTicket(raw []byte, addr string) (CameraTicket, e
 	if err != nil {
 		return t, err
 	}
-	if epoch, ok := r.epochFor(t.Code); !ok || epoch != t.Epoch {
+	if epoch, ok := r.store.Epoch(t.Code); !ok || epoch != t.Epoch {
 		return t, ErrCameraEpoch
 	}
 	r.mu.Lock()
@@ -667,7 +661,7 @@ func (p *Participant) cameraStop() {
 func (p *Participant) cameraWatch() {
 	r, rm := p.reg, p.room
 	const cmd = wire.RoomCommandCameraWatch
-	epoch, haveEpoch := r.epochFor(rm.code)
+	epoch, haveEpoch := r.store.Epoch(rm.code)
 	r.mu.Lock()
 	if rm.ended {
 		r.mu.Unlock()
@@ -719,7 +713,7 @@ func (p *Participant) cameraWatch() {
 // names is still in the room and was sent a view ticket. The home needs no
 // deny-list: it knows who is in the room.
 func (r *Registry) CameraViewer(t CameraTicket) bool {
-	if epoch, ok := r.epochFor(t.Code); !ok || epoch != t.Epoch {
+	if epoch, ok := r.store.Epoch(t.Code); !ok || epoch != t.Epoch {
 		return false
 	}
 	r.mu.Lock()
@@ -737,7 +731,7 @@ func (r *Registry) CameraViewer(t CameraTicket) bool {
 // participant. False there means the refusal is the room's, not the
 // participant's (the transport's close code tells the two apart).
 func (r *Registry) CameraRoomOpen(code string, epoch uint64) bool {
-	if e, ok := r.epochFor(code); !ok || e != epoch {
+	if e, ok := r.store.Epoch(code); !ok || e != epoch {
 		return false
 	}
 	r.mu.Lock()

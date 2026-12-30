@@ -14,7 +14,7 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 /// One place audio can come from.
@@ -103,6 +103,8 @@ pub const TRIAL_BUFFERS: usize = 25;
 /// The whole audio pre-flight's budget, across every candidate — one budget
 /// keeps the worst case flat as candidates are added.
 pub const PROBE_BUDGET: Duration = Duration::from_secs(8);
+/// Past the deadline, for a trial that did start to report its own reason.
+const TRIAL_GRACE: Duration = Duration::from_millis(500);
 
 fn make(factory: &str, props: &[(&str, String)]) -> Result<gst::Element, String> {
     let el = gst::ElementFactory::make(factory)
@@ -157,7 +159,31 @@ fn first_error(pipeline: &gst::Pipeline) -> Option<String> {
 /// Trials one source: does it negotiate and produce samples? Loudness is
 /// not the test — a monitor of an idle sink clocks out silence, and what
 /// the trial proves is the capture path.
+///
+/// It runs on its own thread, because the state change alone can outlast any
+/// deadline: `pipewiresrc` waits up to 30 s, uninterruptibly, for a stream
+/// the session manager never links. At the deadline that thread is left
+/// behind; it tears its pipeline down once the wait ends.
 pub fn trial(source: &Source, deadline: Instant) -> Result<(), String> {
+    let (tx, rx) = mpsc::channel();
+    let source = source.clone();
+    std::thread::Builder::new()
+        .name("gst-audio-trial".into())
+        .spawn(move || {
+            let _ = tx.send(run_trial(&source, deadline));
+        })
+        .map_err(|e| format!("could not start the audio trial thread: {e}"))?;
+    let left = deadline.saturating_duration_since(Instant::now());
+    match rx.recv_timeout(left + TRIAL_GRACE) {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            Err("still starting when the audio probe budget ran out".into())
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err("the audio trial panicked".into()),
+    }
+}
+
+fn run_trial(source: &Source, deadline: Instant) -> Result<(), String> {
     let (pipeline, sink) = build(source)?;
     let got = Arc::new(Mutex::new(0usize));
     {

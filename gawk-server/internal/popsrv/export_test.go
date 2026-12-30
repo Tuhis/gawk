@@ -6,13 +6,13 @@ import "encoding/hex"
 // in popsrvtest) need from inside the package. Test-only: none of this is
 // in the binaries.
 
-// Owners is owners.
-func (f *BanForwarder) Owners(id string) []string { return f.owners(id) }
+// Owners is every PoP id belongs to, as the ban forwarder sees it.
+func (m *Manager) Owners(id string) []string { return m.bans.owners(id) }
 
 // DeliverStaleCSR runs one certificate delivery for pop as a named tier
 // whose last-asked CSR on the current link has the given hash.
 func DeliverStaleCSR(m *Manager, pop, sha string) {
-	n := &namedCerts{m: m, asked: map[string]linkSHA{}, sent: map[string]linkSHA{}}
+	n := newNamedCerts(m)
 	n.asked[pop] = linkSHA{m.local(pop), sha}
 	n.deliver(pop)
 }

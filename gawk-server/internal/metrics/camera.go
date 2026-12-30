@@ -12,15 +12,13 @@ import (
 // broadcast is labelled in the main collector (gawk_broadcast_kind); these
 // are the rooms' side.
 type CameraCollector struct {
-	src     RoomStatsSource
 	rooms   *prometheus.Desc
 	cameras *prometheus.Desc
 }
 
-// NewCameraCollector builds the collector over the rooms stats source.
-func NewCameraCollector(src RoomStatsSource) *CameraCollector {
+// NewCameraCollector builds the collector.
+func NewCameraCollector() *CameraCollector {
 	return &CameraCollector{
-		src: src,
 		rooms: prometheus.NewDesc("gawk_rooms_with_cameras",
 			"Rooms this pod homes that have cameras (R89).", nil, nil),
 		cameras: prometheus.NewDesc("gawk_room_cameras",
@@ -28,19 +26,10 @@ func NewCameraCollector(src RoomStatsSource) *CameraCollector {
 	}
 }
 
-// Describe implements prometheus.Collector.
+// Describe sends the family's descriptors.
 func (c *CameraCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.rooms
 	ch <- c.cameras
-}
-
-// Collect implements prometheus.Collector.
-func (c *CameraCollector) Collect(ch chan<- prometheus.Metric) {
-	if c.src == nil {
-		ch <- prometheus.MustNewConstMetric(c.rooms, prometheus.GaugeValue, 0)
-		return
-	}
-	c.collect(ch, c.src.Stats(), c.src.TotalStats())
 }
 
 func (c *CameraCollector) collect(ch chan<- prometheus.Metric, stats map[string]roomsrv.RoomStats, tot roomsrv.Totals) {

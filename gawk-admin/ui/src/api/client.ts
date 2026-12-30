@@ -42,6 +42,11 @@ import type {
   Webhook,
   WebhookTestResult,
   EventCategory,
+  RemoveAndBanRequest,
+  RemoveReportResult,
+  ReportDismissReason,
+  ReportIncident,
+  ReportsPage,
 } from './types.ts';
 
 /**
@@ -385,6 +390,48 @@ export class ApiClient {
     if (range.from) qs.set('from', range.from);
     if (range.to) qs.set('to', range.to);
     return this.json<Timeline>(`screening/timeline?${qs.toString()}`);
+  }
+
+  /**
+   * Report incidents (R100, docs/103 §5.5), open ones first, with the reports
+   * plane's health. A response missing the status reads as healthy.
+   */
+  async reports(state: 'unresolved' | 'resolved' | 'all' = 'unresolved', limit = 100): Promise<ReportsPage> {
+    const qs = new URLSearchParams({ state, limit: String(limit) });
+    const page = await this.json<Partial<ReportsPage>>(`reports?${qs.toString()}`);
+    return {
+      reports: page.reports ?? [],
+      status: {
+        route: page.status?.route ?? true,
+        incidents: page.status?.incidents ?? 0,
+        hashKey: page.status?.hashKey ?? true,
+        refused: page.status?.refused ?? 0,
+      },
+    };
+  }
+
+  /** One incident with every report: the one place a reporter shows. */
+  report(id: number): Promise<ReportIncident> {
+    return this.json<ReportIncident>(`reports/${id}`);
+  }
+
+  /** "I'm looking": re-paging stops (D14). `409` unless open. */
+  acknowledgeReport(id: number): Promise<ReportIncident> {
+    return this.post<ReportIncident>(`reports/${id}/acknowledge`, {});
+  }
+
+  dismissReport(id: number, reason: ReportDismissReason): Promise<ReportIncident> {
+    return this.post<ReportIncident>(`reports/${id}/dismiss`, { reason });
+  }
+
+  /** Remove the person from their room (D15). */
+  removeReported(id: number): Promise<RemoveReportResult> {
+    return this.post<RemoveReportResult>(`reports/${id}/remove`, {});
+  }
+
+  /** Ban the person's address, then remove them (D15). */
+  removeAndBanReported(id: number, req: RemoveAndBanRequest): Promise<RemoveReportResult> {
+    return this.post<RemoveReportResult>(`reports/${id}/remove-and-ban`, req);
   }
 
   /** "What would this setting have done?" over the stored samples (D21). */

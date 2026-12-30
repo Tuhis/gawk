@@ -45,6 +45,9 @@ func (r *Registry) setPublisherKindLocked(b *broadcastHub, kind string) {
 	r.foldIngressLocked(b)
 	b.ingressLoss = ingressTally{}
 	b.publisherKind = kind
+	if kind == PublisherKindPopLeg {
+		b.popFed = true // a leg that took over an older one, too
+	}
 }
 
 // addIngress adds one leg's ingress tally to the totals: an edge hub's window

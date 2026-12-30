@@ -73,9 +73,7 @@ func newResumeTokens(cfg config.Config) *resumeTokens {
 // randomKey is a fresh per-process 32-byte key.
 func randomKey() []byte {
 	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		panic("transport: crypto/rand unavailable: " + err.Error())
-	}
+	rand.Read(key)
 	return key
 }
 

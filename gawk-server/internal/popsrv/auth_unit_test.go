@@ -119,7 +119,7 @@ func TestCheckPairingBlockedSource(t *testing.T) {
 // RedeemPairing: no status writer is 404; a refused redeem maps its
 // error; a good one returns the Pop with the credential recorded.
 func TestRedeemPairing(t *testing.T) {
-	bare := New(Options{Log: harnessLog(t)})
+	bare := New(t.Context(), Options{Log: harnessLog(t)})
 	if _, _, status, err := bare.RedeemPairing(context.Background(), &pops.Pop{}); status != http.StatusNotFound || err == nil {
 		t.Fatalf("no status writer = %d %v", status, err)
 	}

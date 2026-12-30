@@ -278,7 +278,7 @@ func TestPeekDoesNotKeepARoomAlive(t *testing.T) {
 			mu.Unlock()
 			return time.NewTimer(time.Hour)
 		}
-		o.OnRoomEmpty = func(_ string, e bool) {
+		storeHooks(o).roomEmpty = func(_ string, e bool) {
 			mu.Lock()
 			empty = append(empty, e)
 			mu.Unlock()
@@ -313,7 +313,7 @@ func TestPeekDoesNotKeepARoomAlive(t *testing.T) {
 	fire := fns[1]
 	mu.Unlock()
 	if !reflect.DeepEqual(gotEmpty, []bool{false, true}) {
-		t.Fatalf("OnRoomEmpty calls = %v, want [false true]", gotEmpty)
+		t.Fatalf("RoomEmpty calls = %v, want [false true]", gotEmpty)
 	}
 	fire()
 	if f.reg.Has(res.Code) {

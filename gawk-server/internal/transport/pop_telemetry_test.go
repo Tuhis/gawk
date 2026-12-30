@@ -15,7 +15,6 @@ import (
 
 	"github.com/Tuhis/gawk/gawk-server/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/internal/poplink"
-	"github.com/Tuhis/gawk/gawk-server/internal/popsrv"
 	"github.com/Tuhis/gawk/gawk-server/internal/popsrv/popsrvtest"
 	"github.com/Tuhis/gawk/gawk-server/wire"
 )
@@ -75,15 +74,6 @@ func startTelemetryFleet(t *testing.T) *uplinkFleet {
 		c.TelemetryKey = popTelemetryKey
 		c.TelemetryAdvertiseURL = popTelemetryURL
 	}})
-	for _, pod := range u.f.Pods {
-		pod.Manager.StartTelemetry(popsrv.TelemetryOptions{
-			Key:              popTelemetryKey,
-			ReportIntervalMs: pod.Server.TelemetryReportIntervalMs(),
-			AdvertiseURL:     popTelemetryURL,
-			Reservations:     popsrv.NewClusterReservations(pod.Coord),
-			ServesDownlink:   pod.Server.PopServesDownlink,
-		})
-	}
 	u.pair(t)
 	return u
 }
@@ -212,7 +202,7 @@ func TestHomeMintsOnlyWithinScopeAndRate(t *testing.T) {
 	u := startTelemetryFleet(t)
 	var mu sync.Mutex
 	var refused []poplink.TelemetryRefused
-	u.pop.Client.OnRecord(poplink.TTelemetryRefused, func(rec any) {
+	u.pop.Client.OnRecord(poplink.TTelemetryRefused, func(rec poplink.Record) {
 		if r, ok := rec.(*poplink.TelemetryRefused); ok {
 			mu.Lock()
 			refused = append(refused, *r)

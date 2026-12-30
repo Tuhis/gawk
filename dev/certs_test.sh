@@ -256,29 +256,6 @@ want "a busy port names the port" "8080/tcp" "$T/out"
 want "…and the .env variable that changes it" "change APP_HTTP_ADDR in .env" "$T/out"
 teardown
 
-# ── the withdrawn mkcert lane (docs/41 §6) ────────────────────────────────
-# The lane was built and removed: no browser will run WebTransport over a
-# locally-installed CA. What is asserted here is the *migration* — an old
-# command or an old .env must land on an explanation, not on a stack that
-# comes up and then fails in the browser with an error naming nothing.
-
-echo
-echo "withdrawn mkcert lane (§6)"
-setup
-run_certs mkcert || true
-want "the mkcert subcommand says the lane was removed" "mkcert lane was removed" "$T/out"
-want "…and names the reason"        "locally-installed CA" "$T/out"
-want "…and points at the lane Firefox actually needs" "./dev/certs.sh devcert" "$T/out"
-want_not "…and issues nothing"      "cert.pem" "$T/docker.log"
-teardown
-
-setup
-run_certs devcert
-sed -i.bak 's/^CERT_MODE=.*/CERT_MODE=mkcert/' "$T/.env"
-run_certs renew || true
-want "a stale CERT_MODE=mkcert in .env is explained too" "mkcert lane was removed" "$T/out"
-teardown
-
 # ── §4.6: CAA, propagation, rate limits (the ACME lane) ───────────────────
 
 echo

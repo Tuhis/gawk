@@ -117,6 +117,9 @@ feature set exists).
 | R97 | [Ask to join a call](#r97--ask-to-join-a-call) | 🔧 implemented 2026-12-08 (AJ0–AJ12; AJ13 owner pass and AJ14 real-machine audio measurement left; static rooms with cameras included) — an optional setting on a call: with it on, the link gets you to the lobby, you ask with a name, everyone in the call sees who is asking and the first Let in puts you in, listening. A knock is its own session on its own route (`/room/{code}/knock`), never a participant; a join without a pass or the creator token is refused before the upgrade; being let in gives a stateless pass that survives reloads, drains and re-homing; the creator can switch it mid-call and remove someone. New room events and commands in a new admission range (0x80), a peek flag set only when asked, close codes 4021 and 4022; an older relay that ignores the setting makes the app say the call is open ([docs/100](docs/100-ask-to-join.md)) |
 | R98 | [Your microphone and camera in the lobby](#r98--your-microphone-and-camera-in-the-lobby) | 🔧 implemented 2026-12-09 (LP1–LP4; owner decisions OD1–OD3 the same day), open: LP5, the owner's pass — the call lobby and the start card get a microphone and a camera toggle on the preview, with a device picker, your camera's picture and the microphone's level. The browser is asked only from a tap; what was on in the last call comes back by itself where the browser already allows it. What is on at Join is on in the call (unmuted, camera started behind the terms), and the picked microphone becomes every room's microphone (`gawk:mic-device`). Revises docs/95 CL9 ([docs/101](docs/101-lobby-devices.md)) |
 | R99 | [An OBS stream in a room](#r99--an-obs-stream-in-a-room) | 🔧 implemented 2026-12-11 (OB1–OB6; owner decisions OD1–OD3 2026-12-09 and 2026-12-11), open: OB7, the owner's pass with a real OBS — Share from OBS in a call's Share arrow, and "…or from OBS" in other rooms: the room view attaches this browser's OBS key's broadcast as the person, every time the gateway reads live, so OBS's Stop and Start need no click; the OBS page gets Show it in a room (Join, or Create a new room, minted from the OBS broadcast once it is live). Closes docs/83 §12.4's missing Room row. Web app only: no relay, wire or gateway change ([docs/102](docs/102-obs-in-rooms.md)) |
+| R100 | [Report, block and contact in the apps](#r100--report-block-and-contact-in-the-apps) | 🔧 designed 2026-12-23 with the owner (OD1–OD28); **RB0–RB9 implemented 2026-12-24** — relay, `gawk-admin`, web and the native core tested, with browser, compose and kind e2e lanes; the iOS and Android app code first builds in CI; open: RB10 (owner pass and App Review) and BUGS.md's recreated-static-room epoch — what App Review guideline 1.2 asks of the iOS app, on iOS, Android and the web: Report a stream or a person (a category and an optional note) over the room or `/subscribe` session already open, behind a relay switch (`-reports`) advertised as a new `RelayIdentity` notice bit, hidden where the server doesn't advertise it; the relay rate-limits and queues reports, `gawk-admin` pulls them into incidents that page (`report.received`) and re-page hourly, with Remove and Remove and ban for a person in a room. Block is on the device and covers the IDs seen. A compiled-in contact, community rules agreed before the first watch or broadcast in the native apps, a relay-advertised terms URL (`-terms-url`), and the zero-tolerance clause in the web's bundled terms. No event carries an IP or the reporter ([docs/103](docs/103-report-and-block.md)) |
+| R101 | [A privacy policy](#r101--a-privacy-policy) | 🔧 designed 2026-12-23, not started (PY1–PY9; owner decisions OD1–OD18 2026-12-22 and 2026-12-23) — one privacy policy for every client, bundled in `gawk-app` at `#/privacy` and overridden like the terms (`privacyUrl`/`privacyHtml`). Written from data handling checked in the code and on the reference deployment: nicknames 72 h, relay-log IPs 30 days, IP bans kept indefinitely, diagnostics 30 days raw with summaries kept, no media stored. The relay names its operator's policy (`-privacy-url`, appended to `RelayIdentity` after R100's `termsUrl`), so the native apps link to the selected server's. States R100's report retention. Links in Settings and in the diagnostics setting on iOS, Android, desktop and web (Android gains its missing terms link). App Store labels and `PrivacyInfo.xcprivacy` (User ID, Performance Data, Other Diagnostic Data) held to one table. Terms §7 shrinks to point at it ([docs/104](docs/104-privacy-policy.md)) |
+| R102 | [Share part of a screen](#r102--share-part-of-a-screen) | 🔧 designed 2026-12-23, not started (PA0–PA7; questions OD1–OD6 open for the owner, each with a recommendation) — draw a rectangle and share only that, on the web and in the Windows, macOS and Linux broadcasters. A crop before the encoder, so the relay, the wire and viewers don't change, and before scaling, so half an ultrawide arrives twice as large at the same quality setting. Nothing outside the area is ever encoded: the stream holds its last picture while the area is edited or when the display changes, and never falls back to the whole screen ([docs/105](docs/105-part-of-a-screen.md)) |
 
 ---
 
@@ -6235,9 +6238,11 @@ picker and opt-in telemetry. Sideloaded APKs, release-signed from AN1.
 **Acceptance**: docs/99 §1 (G1–G13), §9.1, and AN0's pre-registered
 verdict (§9.2).
 
-**Status**: 🔧 designed 2026-12-07, not started; after R95. Emulator
-first (phase E). Phase D waits for the owner to name an acceptance
-device. Not in this pass: Play Store distribution, microphone, camera
+**Status**: 🔧 phase E implemented 2026-12-12 (AN1–AN7), checked on an
+API 34 emulator. Open: AN1's release key (OD16), AN7's `gawk://android`
+origin on the reference deployment, and phase D (AN0, the device
+criteria, AN8), which waits for the owner to name an acceptance device.
+Not in this pass: Play Store distribution, microphone, camera
 (docs/99 §6).
 
 ---
@@ -6321,6 +6326,79 @@ OBS broadcast. Web app only.
 
 **Status**: 🔧 implemented 2026-12-11 (OB1–OB6). Left: OB7, the owner's
 pass with a real OBS.
+
+---
+
+## R100 — Report, block and contact in the apps
+
+**Goal**: the iOS app meets App Review guideline 1.2 (user-generated
+content), and every viewer, on iOS, Android and the web, can report
+abuse to the server's operator, block someone, and find a contact.
+
+**Why**: docs/67 §5 deferred 1.2's report and block to a distribution
+milestone. The sampler (R40) and the portal (R39) filter and act, but no
+app could report, block a person or show a contact, and the native apps
+asked no one to agree to anything.
+
+**Design**: [docs/103](docs/103-report-and-block.md). A report rides the
+session the viewer already has open and is queued on the relay;
+`gawk-admin` pulls it into an incident that pages and re-pages. Blocks
+stay on the device. Community rules carry the zero-tolerance line.
+
+**Acceptance**: docs/103 §1 (milestone) and §9 (per chunk).
+
+**Status**: 🔧 designed 2026-12-23, owner decisions OD1–OD28 taken;
+RB0–RB9 implemented 2026-12-24 (docs/103 §10). Open: RB10, the owner's
+pass on the three apps and the App Store submission, and the recreated
+static room's epoch (`BUGS.md`).
+
+---
+
+## R101 — A privacy policy
+
+**Goal**: gawk has a privacy policy that App Store review accepts, one URL
+for every client, true of the code and of the official deployment, and
+replaceable by any operator.
+
+**Why**: App Store review needs a privacy policy URL and an in-app link
+(guideline 5.1.1), and the privacy labels must match it. The only text
+today is terms §7, written for the web: it calls diagnostics automatic
+for every session (they're opt-in on iOS and Android) and gives a
+14-day retention the code doesn't have (30).
+
+**Design**: [docs/104](docs/104-privacy-policy.md). A bundled
+`#/privacy` page in `gawk-app` with the terms' override mechanism; a
+relay knob carried as an appended `RelayIdentity` field after R100's
+`termsUrl`, so native apps show the selected server's policy; links in Settings and beside
+diagnostics on every client; one labels table the plist is checked
+against; terms §7 pointing at the policy.
+
+**Acceptance**: docs/104 §1 (milestone) and §8 (per chunk).
+
+**Status**: 🔧 designed 2026-12-23, not started.
+
+---
+
+## R102 — Share part of a screen
+
+**Goal**: a broadcaster draws a rectangle on their screen and shares only
+that, in the web app and in the desktop broadcasters.
+
+**Why**: a whole ultrawide desktop reaches viewers as a thin strip, and a
+window share can't show two applications or leave out a game's chat. Zoom
+and Webex have it. Discord users ask for it and install virtual monitor
+drivers to get it.
+
+**Design**: [docs/105](docs/105-part-of-a-screen.md). A crop on the
+broadcaster's machine before scaling and encoding, a hold that sends
+nothing while the area is edited or no longer valid, a frame on the desktop
+drawn outside the area (Windows, macOS), and an editor in the page or the
+window where the desktop can't be drawn on. Web first is recommended (OD1).
+
+**Acceptance**: docs/105 §2 (milestone) and §7 (per chunk).
+
+**Status**: 🔧 designed 2026-12-23, not started. OD1–OD6 are open for the
+owner.
 
 ---
 

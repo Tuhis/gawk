@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.51.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.50.0...gawk-server/v0.51.0) (2026-12-30)
+
+
+### Features
+
+* **server:** play a demo clip's own sound with gawk-pubsim -file ([#1182](https://github.com/Tuhis/gawk/issues/1182)) ([40ed664](https://github.com/Tuhis/gawk/commit/40ed66415afcfa3f363c1bef6aecd5a2c6a5b67b))
+
+
+### Bug Fixes
+
+* **relay:** give a room a new epoch whenever its participant IDs restart ([#1189](https://github.com/Tuhis/gawk/issues/1189)) ([1176322](https://github.com/Tuhis/gawk/commit/1176322a2a794a6814703c7d151af7620171749c))
+* **server:** a restarted demo stream keeps its name ([#1186](https://github.com/Tuhis/gawk/issues/1186)) ([0e628a2](https://github.com/Tuhis/gawk/commit/0e628a233ec95e68ee5ca4c46fd1c03a706e7a34))
+
+## [0.50.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.49.1...gawk-server/v0.50.0) (2026-12-29)
+
+
+### Features
+
+* **r100:** report, block and contact in the apps ([#1114](https://github.com/Tuhis/gawk/issues/1114)) ([001d462](https://github.com/Tuhis/gawk/commit/001d462371e698a67bf139471cab96c45949e4ef))
+* **server:** loop your own clip with gawk-pubsim for demo streams ([#1172](https://github.com/Tuhis/gawk/issues/1172)) ([69c5a70](https://github.com/Tuhis/gawk/commit/69c5a7021ea9e4d4d9929ee914e72134c1e31d09))
+
+
+### Bug Fixes
+
+* **relay:** popsrc reports Synced only once the first list is in its store ([#1166](https://github.com/Tuhis/gawk/issues/1166)) ([1a74f19](https://github.com/Tuhis/gawk/commit/1a74f19f08796c394dd3f9a2b08b9383166e2bfd)), refs [#1159](https://github.com/Tuhis/gawk/issues/1159)
+
+## [0.49.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.49.0...gawk-server/v0.49.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **relay:** admit a returning PoP broadcaster, and serve a single-pod home's PoPs fully ([#1085](https://github.com/Tuhis/gawk/issues/1085)) ([9aebb72](https://github.com/Tuhis/gawk/commit/9aebb722d2449c0624356b9cca3da1ddfadc591b))
+* **relay:** adopt a room once per pod, keep a re-homed room's CR, let a full room swap a share ([#1084](https://github.com/Tuhis/gawk/issues/1084)) ([2183674](https://github.com/Tuhis/gawk/commit/218367491a066987c7a9a3fcf33968ba09df8253))
+* **relay:** close a camera's publisher with 4000 when two callers end it at once ([#1108](https://github.com/Tuhis/gawk/issues/1108)) ([f98994e](https://github.com/Tuhis/gawk/commit/f98994eaa94cf8d49a59e6bb63a22802738fddfe))
+* **relay:** count only real broadcasts against -max-broadcasts, and six more hub bugs ([#1082](https://github.com/Tuhis/gawk/issues/1082)) ([6413c96](https://github.com/Tuhis/gawk/commit/6413c96021bab92e1e612d46f4893fd5676db126))
+* **relay:** keep a knocker's address out of the errors logged beside the room ([#1107](https://github.com/Tuhis/gawk/issues/1107)) ([a0ce43d](https://github.com/Tuhis/gawk/commit/a0ce43d6503ea7754fd7ea728d30e940c31c05ad))
+* **relay:** keep a lease's grace stamp and drain release when another write races them ([#1097](https://github.com/Tuhis/gawk/issues/1097)) ([ab2d172](https://github.com/Tuhis/gawk/commit/ab2d17235d7d899108e1c6cb7f3650276519b76c))
+* **relay:** keep a lifted ban from overtaking a newer one on a PoP's link ([#1111](https://github.com/Tuhis/gawk/issues/1111)) ([1a5e75d](https://github.com/Tuhis/gawk/commit/1a5e75d12108f78055e5398d6677394ae118a8b0))
+* **relay:** keep a room's status writes in order, a PoP guest's close code, and no adopted room without a lease ([#1095](https://github.com/Tuhis/gawk/issues/1095)) ([a972b70](https://github.com/Tuhis/gawk/commit/a972b7031de8fb85ce669d40e131f299428b7ebd))
+
+## [0.49.0](https://github.com/Tuhis/gawk/compare/gawk-server/v0.48.1...gawk-server/v0.49.0) (2026-12-17)
+
+
+### Features
+
+* **android:** Android app, emulator phase (R96 phase E) ([#1000](https://github.com/Tuhis/gawk/issues/1000)) ([b17a3da](https://github.com/Tuhis/gawk/commit/b17a3da5f31e3b830125eeb319f09d7778056023))
+
+
+### Bug Fixes
+
+* **admin:** move apiextensions-apiserver to v0.38.0 with client-go ([a19f2f3](https://github.com/Tuhis/gawk/commit/a19f2f3823d4f87df81838980ed1244648bfacc2))
+* **server:** claim the origin lease before deposing a publisher ([#1015](https://github.com/Tuhis/gawk/issues/1015)) ([30c6b9f](https://github.com/Tuhis/gawk/commit/30c6b9fb2b4826f9c94ea6288e8e6f558fb8e4c0))
+* **server:** replace relay test sleeps with event gates and fix the two races they hid ([#1016](https://github.com/Tuhis/gawk/issues/1016)) ([009f9aa](https://github.com/Tuhis/gawk/commit/009f9aadc542eb8ff0ad0f50e6128b83a2b4d700))
+* **server:** subscribe the PoP hello refresh before the link dials ([4587ea3](https://github.com/Tuhis/gawk/commit/4587ea381effb6bd2e4d289eb7ebebbd4fa012b3))
+
 ## [0.48.1](https://github.com/Tuhis/gawk/compare/gawk-server/v0.48.0...gawk-server/v0.48.1) (2026-12-10)
 
 

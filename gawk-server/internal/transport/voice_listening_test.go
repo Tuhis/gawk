@@ -53,7 +53,7 @@ func TestVoiceListeningOverTheLinksAndThroughAProxy(t *testing.T) {
 	obs := f.voiceBridge.nextLink(t)
 	obs.roster(t, voice.Message{Available: true})
 	waitFor(t, 5*time.Second, func() bool { return voiceStats(a.reg).VoiceObserver == "available" }, "observer available")
-	awaitRoomOn(t, code, "pod-a", 1, a, b)
+	awaitRoomOn(t, code, "pod-a", 0, a, b)
 
 	// Bea dials pod-b and is proxied home.
 	bea := helloCaps(t, ctx, dial(t, ctx, b.url("/room/"+st.Code), f.clientTLS), "bea", wire.RoomCapVoice)

@@ -12,8 +12,7 @@
 // RequireRole and /auth/config — is gawk-server's public oidcauth package,
 // shared with the relay's admin API and with gawk-telemetry. R39 shipped it
 // twice and kept the copies in step by review; this package now only maps
-// gawk-admin's configuration onto it and names the contract internal/api is
-// written against.
+// gawk-admin's configuration onto it.
 //
 // The parent (cmd/gawk-admin) wires the exported surface:
 //
@@ -43,24 +42,6 @@ import (
 	"github.com/Tuhis/gawk/gawk-admin/internal/config"
 	"github.com/Tuhis/gawk/gawk-server/oidcauth"
 )
-
-// Authenticator is the contract internal/api is written against (the package
-// contracts brief): authentication as injected behaviour, so the routes and
-// the mechanism guarding them stay independently buildable and testable.
-type Authenticator interface {
-	// Middleware runs next only for a request carrying a valid token, with
-	// that token's identity on the request context. Any invalid credential is
-	// answered 401 (or 429 once this client IP has spent its failure budget).
-	Middleware(next http.Handler) http.Handler
-	// RequireRole runs next only when the context identity carries role. It
-	// must be wrapped by Middleware; a valid token without the role is 403.
-	RequireRole(role string) func(http.Handler) http.Handler
-	// RequireAnyRole is RequireRole for a route more than one role may call
-	// (R49: the room reads admit operator OR rooms-reader, docs/50 D1).
-	RequireAnyRole(roles ...string) func(http.Handler) http.Handler
-}
-
-var _ Authenticator = (*Auth)(nil)
 
 // Auth validates tokens and authorizes roles: the shared verifier.
 type Auth = oidcauth.Verifier

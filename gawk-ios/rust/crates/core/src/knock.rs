@@ -222,7 +222,7 @@ pub(crate) async fn drive(
 mod tests {
     use super::*;
     use gawk_engine::peek::PeekConn;
-    use gawk_engine::relay::{BoxFuture, SessionClose, StartPhase};
+    use gawk_engine::relay::{BoxFuture, SessionClose};
     use gawk_wire as wire;
     use std::collections::VecDeque;
     use std::time::Duration;
@@ -283,7 +283,6 @@ mod tests {
                 match next {
                     Some(Ok(c)) => Ok(Box::new(c) as Box<dyn PeekConn>),
                     Some(Err(status)) => Err(StartError {
-                        phase: StartPhase::Connect,
                         status,
                         message: format!("status {status}"),
                     }),

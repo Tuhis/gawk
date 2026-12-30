@@ -338,7 +338,7 @@ func (r *Registry) expireKnock(rm *room, k *Knocker) {
 // endKnocksLocked is the room's end as its knockers see it: the ended
 // record and 4007, or the non-terminal 4002 at once on a re-home (the app
 // knocks again where the room lands). The queue is not carried over.
-func (r *Registry) endKnocksLocked(rm *room) []func() {
+func (r *Registry) endKnocksLocked(rm *room) {
 	if rm.ask.queueTimer != nil {
 		rm.ask.queueTimer.Stop()
 		rm.ask.queueTimer = nil
@@ -359,7 +359,6 @@ func (r *Registry) endKnocksLocked(rm *room) []func() {
 		k.endLocked(knockRecord(wire.RoomKnock{State: wire.RoomKnockEnded}), wire.CloseCodeRoomEnded, "room ended")
 	}
 	rm.ask.knocks = nil
-	return nil
 }
 
 // --- the people inside ------------------------------------------------------
@@ -448,7 +447,7 @@ func (p *Participant) admit(cmd wire.RoomCommand) {
 
 // admitLocked lets knock id in (0: everyone waiting), answered by by (0: the
 // setting was turned off). Each gets a pass in its last record.
-func (r *Registry) admitLocked(rm *room, id uint16, by uint16) []func() {
+func (r *Registry) admitLocked(rm *room, id uint16, by uint16) {
 	var targets []*Knocker
 	if id == 0 {
 		for _, k := range rm.ask.knocks {
@@ -466,7 +465,6 @@ func (r *Registry) admitLocked(rm *room, id uint16, by uint16) []func() {
 		r.finishKnockLocked(rm, k, wire.RoomKnockOutcomeLetIn, by, &r.knockOutcomes.LetIn)
 		k.endLocked(knockRecord(wire.RoomKnock{State: wire.RoomKnockAdmitted, Answerable: true, Pass: pass}), knockCloseAdmitted, "let in")
 	}
-	return nil
 }
 
 // decline is Decline (docs/100 D12, D9).

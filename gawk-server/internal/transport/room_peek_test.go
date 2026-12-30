@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -589,13 +590,16 @@ func TestRoomPeekInternalRouteAndNoAdoption(t *testing.T) {
 		home, ok := b.store.Resolve(code)
 		return ok && home.Live && home.Holder == "pod-a"
 	}, "pod-b to resolve the home")
+	// The CR's first lease: its generation is the time of the mint.
+	first, _ := a.store.Holding(code)
+	gens, next := strconv.FormatInt(first, 10), strconv.FormatInt(first+1, 10)
 
 	expectStatus(t, ctx, a.url("/internal/room/"+code+"/peek?psk=wrong&gen=1"), f.clientTLS, http.StatusUnauthorized)
 	expectStatus(t, ctx, a.url("/internal/room/"+code+"/peek?gen=1"), f.clientTLS, http.StatusUnauthorized)
 	expectStatus(t, ctx, a.url("/internal/room/zzzzzz/peek?psk=fleet-psk&gen=1"), f.clientTLS, http.StatusNotFound)
-	expectStatus(t, ctx, b.url("/internal/room/"+code+"/peek?psk=fleet-psk&gen=1"), f.clientTLS, http.StatusNotFound)
-	expectStatus(t, ctx, a.url("/internal/room/"+code+"/peek?psk=fleet-psk&gen=2"), f.clientTLS, http.StatusConflict)
-	direct := openPeek(t, ctx, a.url("/internal/room/"+code+"/peek?psk=fleet-psk&gen=1"), f.clientTLS)
+	expectStatus(t, ctx, b.url("/internal/room/"+code+"/peek?psk=fleet-psk&gen="+gens), f.clientTLS, http.StatusNotFound)
+	expectStatus(t, ctx, a.url("/internal/room/"+code+"/peek?psk=fleet-psk&gen="+next), f.clientTLS, http.StatusConflict)
+	direct := openPeek(t, ctx, a.url("/internal/room/"+code+"/peek?psk=fleet-psk&gen="+gens), f.clientTLS)
 	if got := direct.next(t); got.Count != 1 {
 		t.Fatalf("internal peek = %+v", got)
 	}
@@ -713,7 +717,7 @@ func TestRoomPeekOnALinkedPop(t *testing.T) {
 	defer cancel()
 	relay := peekRelay(t, ctx, nil, nil)
 	opened := 0
-	relay.srv.SetRoomForwarder(popPeekForwarder{open: func() { opened++ }})
+	relay.srv.SetHomeLink(popPeekForwarder{open: func() { opened++ }})
 	if err := relay.reg.UpsertStatic(roomsrv.StaticRoom{Code: "the-wall"}); err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +736,10 @@ func TestRoomPeekOnALinkedPop(t *testing.T) {
 	}
 }
 
-type popPeekForwarder struct{ open func() }
+type popPeekForwarder struct {
+	noHomeLink
+	open func()
+}
 
 func (popPeekForwarder) ForwardRoom(code string, local bool) bool {
 	return code == "the-wall" || !local
@@ -741,4 +748,3 @@ func (f popPeekForwarder) OpenRoom(context.Context, string, string) (io.ReadWrit
 	f.open()
 	return nil, errors.New("no link in this test")
 }
-func (popPeekForwarder) WallCommand(string, wire.RoomCommand) bool { return false }

@@ -377,8 +377,6 @@ impl Windows {
                         None => (slint::Image::default(), false),
                     };
                     WindowRow {
-                        hwnd: w.hwnd as i32,
-                        pid: w.pid as i32,
                         title: w.title.clone().into(),
                         app: w.app.clone().into(),
                         icon,
@@ -391,7 +389,6 @@ impl Windows {
                 .picked_monitors
                 .iter()
                 .map(|m| MonitorRow {
-                    hmonitor: m.hmonitor as i32,
                     label: m.label().into(),
                 })
                 .collect();

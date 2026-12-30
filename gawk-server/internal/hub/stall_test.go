@@ -149,7 +149,7 @@ func testStallSweepEndsTheBroadcastAfterGraceWhenOptedIn(t *testing.T) {
 		t.Fatal("BindConn = false on a fresh publisher")
 	}
 	f := &fakeSender{}
-	if _, err := r.Subscribe(id, f); err != nil {
+	if _, err := r.Subscribe(id, f, SubscribeSpec{}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
 
@@ -201,7 +201,7 @@ func testStallPastTheGraceWithoutTheKnobStaysAwayAndHeld(t *testing.T) {
 		t.Fatal("BindConn = false on a fresh publisher")
 	}
 	f := &fakeSender{}
-	sub, err := r.Subscribe(id, f)
+	sub, err := r.Subscribe(id, f, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
@@ -235,7 +235,7 @@ func testStallSweepReportsTransitionsOnce(t *testing.T) {
 	var mu sync.Mutex
 	var calls []bool
 	r := stallRegistry(20*time.Millisecond, time.Hour, func(o *Options) {
-		o.OnPublisherStalled = func(_ string, stalled bool) {
+		o.Hooks.OnPublisherStalled = func(_ string, stalled bool) {
 			mu.Lock()
 			calls = append(calls, stalled)
 			mu.Unlock()
@@ -297,5 +297,42 @@ func testEdgeHubNeverStalls(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 	if live, _, known := r.BroadcastState(id); !known || !live {
 		t.Fatalf("edge hub: live=%v known=%v, want live (the Lease is its liveness)", live, known)
+	}
+}
+
+// The sweep picks its victims under the lock and ends them after its hooks,
+// which do Kubernetes I/O. A broadcaster that came back meanwhile, by a new
+// session or by waking up, must not be ended for the old silence.
+func TestStallSweepSparesABroadcastThatCameBack(t *testing.T) {
+	for name, comeBack := range map[string]func(r *Registry, id string, p *Publisher){
+		"reclaimed": func(r *Registry, id string, _ *Publisher) {
+			if _, _, err := r.TakeOverPublish(id); err != nil {
+				t.Errorf("TakeOverPublish: %v", err)
+			}
+		},
+		"woke up": func(_ *Registry, _ string, p *Publisher) { p.NoteSeen() },
+	} {
+		t.Run(name, inBubble(func(t *testing.T) {
+			var r *Registry
+			var p *Publisher
+			r = stallRegistry(20*time.Millisecond, 40*time.Millisecond, func(o *Options) {
+				o.PublisherStallEnds = true
+				o.Hooks.OnPublisherStalled = func(id string, stalled bool) {
+					time.Sleep(10 * time.Millisecond) // the Lease update
+					comeBack(r, id, p)
+				}
+			})
+			endAllAtCleanup(t, r)
+			id, pub, err := r.StartPublish("")
+			if err != nil {
+				t.Fatalf("StartPublish: %v", err)
+			}
+			p = pub
+			time.Sleep(100 * time.Millisecond)
+			r.SweepStalledPublishers(time.Now())
+			if live, _, known := r.BroadcastState(id); !known || !live {
+				t.Fatalf("live=%v known=%v after coming back during the sweep, want live", live, known)
+			}
+		}))
 	}
 }

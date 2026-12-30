@@ -446,7 +446,17 @@ async function main() {
     await openPeople(alice);
     await wake(alice);
     await alice.page.getByRole('button', { name: personMenuLabel('bob'), exact: true }).click();
-    await alice.page.getByRole('menuitem', { name: new RegExp(`^${REMOVE_LABEL}`) }).click();
+    const removeItem = alice.page.getByRole('menuitem', { name: new RegExp(`^${REMOVE_LABEL}`) });
+    // On screen, not merely in the DOM: a menu left inside the panel's glass
+    // was placed off the window and clipped, and the click below then
+    // scrolled the panel to reach it, which closed the menu under it.
+    await visible(removeItem, 5_000, 'the Remove item');
+    const box = await removeItem.boundingBox();
+    const vp = alice.page.viewportSize();
+    if (!box || !vp || box.x < 0 || box.y < 0 || box.x + box.width > vp.width || box.y + box.height > vp.height) {
+      fail(`the Remove item is off screen: ${JSON.stringify(box)} in ${JSON.stringify(vp)}`);
+    }
+    await removeItem.click();
     const confirm = alice.page.getByTestId('remove-confirm');
     await visible(confirm, 5_000, 'the Remove confirm');
     await shot(alice, '2-alice-confirm');

@@ -99,6 +99,12 @@ but its probe query fails. The chart ships an opt-in ServiceMonitor and
 PrometheusRule (`metrics.serviceMonitor`, `metrics.prometheusRule`) that
 alert on it.
 
+It also counts the batches the session writer drops.
+`gawk_telemetry_late_batches_total` counts batches for a session that had
+already ended: more than a stray few means `-session-idle` is shorter than
+the clients' flush cadence. `gawk_telemetry_duplicate_batches_total` counts
+batches already stored; a steady trickle is normal, because clients retry.
+
 ```sh
 kubectl -n gawk port-forward svc/gawk-telemetry-read 8081:8081
 open http://localhost:8081          # the live dashboard
@@ -246,7 +252,6 @@ Every flag has a `GAWK_TELEMETRY_*` environment fallback
 | `-dashboard-base` | `GAWK_TELEMETRY_DASHBOARD_BASE` | (empty) |
 | `-mcp` | `GAWK_TELEMETRY_MCP` | `true` |
 | `-query-sql` | `GAWK_TELEMETRY_QUERY_SQL` | `true` (needs a `-tags duckdb` build to answer) |
-| `-repair-history` | `GAWK_TELEMETRY_REPAIR_HISTORY` | `true` (one-time 2026-11 history repair at startup, [docs/33 §4.17](../docs/33-telemetry-and-diagnostics.md); markers in `<data-dir>/repairs/` make it a single attempt; ingest answers 503 while it runs) |
 | `-sql-memory-limit` | `GAWK_TELEMETRY_SQL_MEMORY_LIMIT` | `auto` (a quarter of the container's memory limit, min 128MiB; applies to each query's worker process) |
 | `-sql-threads` | `GAWK_TELEMETRY_SQL_THREADS` | `2` (each holds a 32 MiB JSON read buffer) |
 | `-sql-spill-limit` | `GAWK_TELEMETRY_SQL_SPILL_LIMIT` | `512MiB` (in `<data-dir>/.sql-spill`; `0` disables) |
@@ -266,7 +271,6 @@ Every flag has a `GAWK_TELEMETRY_*` environment fallback
 | `-dev-oidc-proxy` | `GAWK_TELEMETRY_DEV_OIDC_PROXY` | (empty; dev only — serves `/idp/` from this URL, never in the chart) |
 | `-ingest-rate` / `-ingest-burst` | `GAWK_TELEMETRY_INGEST_RATE` / `_BURST` | `300` / `1200` (global) |
 | `-ingest-session-rate` / `-ingest-session-burst` | `GAWK_TELEMETRY_INGEST_SESSION_RATE` / `_SESSION_BURST` | `1` / `10` (per session) |
-| `-cors-origin` | `GAWK_TELEMETRY_CORS_ORIGIN` | (empty) |
 | `-log-level` | `GAWK_TELEMETRY_LOG_LEVEL` | `info` |
 | `-log-format` | `GAWK_TELEMETRY_LOG_FORMAT` | `json` |
 

@@ -347,26 +347,15 @@ func (c *RoomClient) RotateSecret(ctx context.Context, name string) (string, err
 	return secret, nil
 }
 
-// Delete removes a Room CR of either kind. For a dynamic room this IS "end
-// room" (docs/44 D20): every relay pod's informer sees the deletion and the
-// home pod closes the sessions with 4007. For a static room it also removes
-// the attach Secret, but only one the portal created (annotated) — an
-// operator's own Secret referenced from a `kubectl apply`'d room is theirs.
-//
-// A CR that is already gone is success, as with bans. ErrRoomNotFound is for
-// callers that need to distinguish "ended" from "was not there"; see
-// DeleteExisting.
-func (c *RoomClient) Delete(ctx context.Context, name string) error {
-	_, err := c.DeleteExisting(ctx, name, nil)
-	if errors.Is(err, ErrRoomNotFound) {
-		return nil
-	}
-	return err
-}
-
 // DeleteExisting deletes the named room and returns what it was, or
 // ErrRoomNotFound. The API uses it: a 404 for a room that was never there is
 // more honest than a 204, and the room's kind decides which event to record.
+//
+// For a dynamic room this IS "end room" (docs/44 D20): every relay pod's
+// informer sees the deletion and the home pod closes the sessions with 4007.
+// For a static room it also removes the attach Secret, but only one the portal
+// created (annotated) — an operator's own Secret referenced from a
+// `kubectl apply`'d room is theirs.
 //
 // check, when non-nil, decides on the room as read: a non-nil error refuses
 // the delete and is returned as is, with nothing touched. The delete is then

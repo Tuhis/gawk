@@ -113,6 +113,29 @@ final class BroadcastSessionTests: XCTestCase {
         XCTAssertTrue(ended, "capture outlived the stop")
     }
 
+    /// docs/67 D11: a broadcast that lost its sound goes on, so the live
+    /// screen has to say it. A pipeline that isn't up yet is no loss, and the
+    /// next broadcast starts clean.
+    func testLostSoundIsSaidUntilTheNextStart() {
+        let s = session()
+        for state in ["off", "active"] {
+            s.applyAudio(state)
+            XCTAssertFalse(s.soundLost, state)
+        }
+        for state in ["error", "unavailable"] {
+            s.applyAudio("active")
+            s.applyAudio(state)
+            XCTAssertTrue(s.soundLost, state)
+        }
+        s.start(
+            relayURL: relay, secret: "", quality: .standard,
+            nickname: "", telemetry: false, insecure: true
+        )
+        XCTAssertFalse(s.soundLost, "a new broadcast")
+        s.apply(.ended(error: nil, reclaimStatus: nil))
+        s.stop()
+    }
+
     /// Stop while the dial is still out: no relay answers at port 9.
     func testStopWhileConnectingEnds() async throws {
         initializeCore()

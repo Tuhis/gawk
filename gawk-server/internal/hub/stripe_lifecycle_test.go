@@ -40,7 +40,7 @@ func TestStripeLegsReapedWhenPrimaryEvicted(t *testing.T) {
 	// instead of feeding the open-failure streak) and pins that the reap is
 	// scoped to the dead primary's legs, not the broadcast's audience.
 	healthy := &fakeSender{}
-	sh, err := r.Subscribe(id, healthy)
+	sh, err := r.Subscribe(id, healthy, SubscribeSpec{})
 	if err != nil {
 		t.Fatalf("Subscribe(healthy): %v", err)
 	}
@@ -51,16 +51,16 @@ func TestStripeLegsReapedWhenPrimaryEvicted(t *testing.T) {
 	// full set of legs sharing its owner token, engaged via StripeState
 	// exactly as the transport applies it.
 	primaryConn := &fakeSender{kfOpenErr: errors.New("too many open streams")}
-	primary, err := r.SubscribeParity(id, primaryConn, 0, testOwner)
+	primary, err := r.subscribeParity(id, primaryConn, 0, testOwner)
 	if err != nil {
-		t.Fatalf("SubscribeParity(primary): %v", err)
+		t.Fatalf("subscribeParity(primary): %v", err)
 	}
 	const stripeN = wire.MaxStripeLegs
 	legConns := make([]*fakeSender, stripeN)
 	for j := range legConns {
 		legConns[j] = &fakeSender{}
-		if _, err := r.SubscribeStripeLeg(id, legConns[j], StripeLeg{N: stripeN, Member: j, Owner: testOwner}, 0); err != nil {
-			t.Fatalf("SubscribeStripeLeg(%d): %v", j, err)
+		if _, err := r.subscribeStripeLeg(id, legConns[j], StripeLeg{N: stripeN, Member: j, Owner: testOwner}, 0); err != nil {
+			t.Fatalf("subscribeStripeLeg(%d): %v", j, err)
 		}
 	}
 	primary.ApplyStripeState(wire.StripeState{Striped: true, StripeN: stripeN})
@@ -129,26 +129,26 @@ func TestStripeLegReapScopedToOwner(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 
-	primaryA, err := r.SubscribeParity(id, &fakeSender{}, 0, ownerA)
+	primaryA, err := r.subscribeParity(id, &fakeSender{}, 0, ownerA)
 	if err != nil {
-		t.Fatalf("SubscribeParity(A): %v", err)
+		t.Fatalf("subscribeParity(A): %v", err)
 	}
 	legsA := []*fakeSender{{}, {}}
 	for j, lc := range legsA {
-		if _, err := r.SubscribeStripeLeg(id, lc, StripeLeg{N: 2, Member: j, Owner: ownerA}, 0); err != nil {
-			t.Fatalf("SubscribeStripeLeg(A%d): %v", j, err)
+		if _, err := r.subscribeStripeLeg(id, lc, StripeLeg{N: 2, Member: j, Owner: ownerA}, 0); err != nil {
+			t.Fatalf("subscribeStripeLeg(A%d): %v", j, err)
 		}
 	}
 	primaryBConn := &fakeSender{}
-	primaryB, err := r.SubscribeParity(id, primaryBConn, 0, ownerB)
+	primaryB, err := r.subscribeParity(id, primaryBConn, 0, ownerB)
 	if err != nil {
-		t.Fatalf("SubscribeParity(B): %v", err)
+		t.Fatalf("subscribeParity(B): %v", err)
 	}
 	defer primaryB.Close()
 	legsB := []*fakeSender{{}, {}}
 	for j, lc := range legsB {
-		if _, err := r.SubscribeStripeLeg(id, lc, StripeLeg{N: 2, Member: j, Owner: ownerB}, 0); err != nil {
-			t.Fatalf("SubscribeStripeLeg(B%d): %v", j, err)
+		if _, err := r.subscribeStripeLeg(id, lc, StripeLeg{N: 2, Member: j, Owner: ownerB}, 0); err != nil {
+			t.Fatalf("subscribeStripeLeg(B%d): %v", j, err)
 		}
 	}
 
@@ -188,9 +188,9 @@ func TestUnownedPrimaryCannotStripe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	s, err := r.SubscribeParity(id, &fakeSender{}, 0, "")
+	s, err := r.subscribeParity(id, &fakeSender{}, 0, "")
 	if err != nil {
-		t.Fatalf("SubscribeParity: %v", err)
+		t.Fatalf("subscribeParity: %v", err)
 	}
 	defer s.Close()
 	s.ApplyStripeState(wire.StripeState{Striped: true, StripeN: 2})
@@ -216,7 +216,7 @@ func TestUnownedLegRejectedAtHub(t *testing.T) {
 		"short":     "aabbccdd",
 		"uppercase": "AABBCCDD00112233",
 	} {
-		if _, err := r.SubscribeStripeLeg(id, &fakeSender{}, StripeLeg{N: 2, Member: 0, Owner: owner}, 0); !errors.Is(err, ErrStripeRejected) {
+		if _, err := r.subscribeStripeLeg(id, &fakeSender{}, StripeLeg{N: 2, Member: 0, Owner: owner}, 0); !errors.Is(err, ErrStripeRejected) {
 			t.Errorf("%s owner: err = %v, want ErrStripeRejected", name, err)
 		}
 	}
@@ -232,13 +232,13 @@ func TestBroadcastExpiryClosesLegsTerminally(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPublish: %v", err)
 	}
-	if _, err := r.SubscribeParity(id, &fakeSender{}, 0, testOwner); err != nil {
-		t.Fatalf("SubscribeParity: %v", err)
+	if _, err := r.subscribeParity(id, &fakeSender{}, 0, testOwner); err != nil {
+		t.Fatalf("subscribeParity: %v", err)
 	}
 	legs := []*fakeSender{{}, {}}
 	for j, lc := range legs {
-		if _, err := r.SubscribeStripeLeg(id, lc, StripeLeg{N: 2, Member: j, Owner: testOwner}, 0); err != nil {
-			t.Fatalf("SubscribeStripeLeg(%d): %v", j, err)
+		if _, err := r.subscribeStripeLeg(id, lc, StripeLeg{N: 2, Member: j, Owner: testOwner}, 0); err != nil {
+			t.Fatalf("subscribeStripeLeg(%d): %v", j, err)
 		}
 	}
 
@@ -268,8 +268,8 @@ func TestStripeLegLeaseReapsSilentLeg(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	lc := &fakeSender{}
-	if _, err := r.SubscribeStripeLeg(id, lc, StripeLeg{N: 2, Member: 0, Owner: testOwner}, 0); err != nil {
-		t.Fatalf("SubscribeStripeLeg: %v", err)
+	if _, err := r.subscribeStripeLeg(id, lc, StripeLeg{N: 2, Member: 0, Owner: testOwner}, 0); err != nil {
+		t.Fatalf("subscribeStripeLeg: %v", err)
 	}
 
 	waitFor(t, 5*time.Second, func() bool {
@@ -292,9 +292,9 @@ func TestStripeLegLeaseRenewedByInbound(t *testing.T) {
 		t.Fatalf("StartPublish: %v", err)
 	}
 	lc := &fakeSender{}
-	leg, err := r.SubscribeStripeLeg(id, lc, StripeLeg{N: 2, Member: 0, Owner: testOwner}, 0)
+	leg, err := r.subscribeStripeLeg(id, lc, StripeLeg{N: 2, Member: 0, Owner: testOwner}, 0)
 	if err != nil {
-		t.Fatalf("SubscribeStripeLeg: %v", err)
+		t.Fatalf("subscribeStripeLeg: %v", err)
 	}
 
 	// Renew well inside the lease for several lease-lengths: the leg must

@@ -1,192 +1,134 @@
 package hub
 
-// hubCounters is every monotonic counter one broadcast keeps: what its
-// publisher sent in, what its subscribers were sent, and what was dropped on
-// the way. A broadcastHub embeds one (its own traffic plus what its closed
-// subscribers folded in), and the Registry holds one more, `folded`, for
-// everything whose owner is gone: an expired hub, or a subscriber that
-// closed after its hub did.
-//
-// It exists because the same list used to be written out in eleven places
-// (two stats structs, the registry's and the hub's fields, four spots in
-// the snapshot and three folds), and a fold that missed a counter made a
-// fleet total go backwards (docs/35 finding 3). A counter is now declared
-// here, added in add, and published in addTo and setOn; counters_test.go
-// fails if any of those three misses a field.
+// Counters is every monotonic counter one broadcast keeps: what its publisher
+// sent in, what its subscribers were sent, and what was dropped on the way. A
+// broadcastHub embeds one (its own traffic plus what its closed subscribers
+// folded in), and the Registry holds one more, `folded`, for everything whose
+// owner is gone: an expired hub, or a subscriber that closed after its hub did.
+// Stats and TotalStats embed it too, so what is counted is what /statusz and
+// the metrics collector publish: a counter is declared here and added in add,
+// and TestCountersAddCarriesEveryField fails if add misses it.
 //
 // Only counters, and structs of counters, belong here: gauges (subscriber
 // counts, ring sizes) are computed per snapshot, and the ingress-loss tally
 // is folded per leg (foldIngressLocked).
-type hubCounters struct {
-	framesRelayed             uint64
-	datagramsRelayed          uint64
-	datagramsDropped          uint64
-	badDatagrams              uint64
-	bandwidthDroppedDatagrams uint64
-	bandwidthDroppedBytes     uint64
-	keyframeStreamsIn         uint64
-	keyframeBytesIn           uint64
-	keyframeStreamsOversize   uint64
-	ingressDatagramBytes      uint64
-	keyframeStreamsSent       uint64
-	keyframeDrops             KeyframeDrops
-	sendErrors                uint64
-	egressDatagramBytes       uint64
-	egressKeyframeBytes       uint64
-	// Carrier delivery (docs/24).
-	carrierStreams        uint64
-	carrierRecords        uint64
-	carrierRecordsDropped uint64
-	carrierQueueOverflow  uint64
-	egressCarrierBytes    uint64
-	// DVR subscribers' resyncs (docs/26).
-	dvrResyncs uint64
-	// Parity symbols actually forwarded, their bytes (a slice of the egress
-	// counters, not a third kind), and symbols dropped because the
-	// subscriber's k was lower (docs/34).
-	parityDatagramsForwarded uint64
-	egressParityBytes        uint64
-	paritySuppressed         uint64
+type Counters struct {
+	FramesRelayed             uint64 `json:"framesRelayed"`    // deltas (datagram, chunk 0) + keyframes (stream)
+	DatagramsRelayed          uint64 `json:"datagramsRelayed"` // delta datagrams fanned out (before per-sub drops)
+	DatagramsDropped          uint64 `json:"datagramsDropped"` // per-subscriber datagram drops: queue overflows + bandwidth-limit drops
+	BadDatagrams              uint64 `json:"badDatagrams"`     // unparseable/unknown datagrams dropped
+	BandwidthDroppedDatagrams uint64 `json:"bandwidthDroppedDatagrams"`
+	BandwidthDroppedBytes     uint64 `json:"bandwidthDroppedBytes"`
+
+	// Ingress = publisher→relay, egress = relay→subscribers (docs/13).
+	KeyframeStreamsIn       uint64        `json:"keyframeStreamsIn"`       // keyframes ingested from the publisher
+	KeyframeBytesIn         uint64        `json:"keyframeBytesIn"`         // total bytes of ingested keyframes
+	KeyframeStreamsOversize uint64        `json:"keyframeStreamsOversize"` // publisher streams rejected over MaxKeyframeBytes
+	IngressDatagramBytes    uint64        `json:"ingressDatagramBytes"`    // valid delta/config datagram bytes from the publisher
+	KeyframeStreamsSent     uint64        `json:"keyframeStreamsSent"`     // keyframe streams fully delivered to subscribers
+	KeyframeDrops           KeyframeDrops `json:"keyframeDrops"`
+	SendErrors              uint64        `json:"sendErrors"`          // datagram write failures to subscribers
+	EgressDatagramBytes     uint64        `json:"egressDatagramBytes"` // datagram bytes actually written to subscribers
+	EgressKeyframeBytes     uint64        `json:"egressKeyframeBytes"` // keyframe stream bytes fully delivered
+
+	// Reliable delivery (docs/24).
+	CarrierStreams        uint64 `json:"carrierStreams"`        // carrier streams opened
+	CarrierRecords        uint64 `json:"carrierRecords"`        // records fully written to carriers
+	CarrierRecordsDropped uint64 `json:"carrierRecordsDropped"` // records dropped: dead carrier, open/write failure
+	// CarrierQueueOverflow counts deltas dropped at the queue because a
+	// reliable subscriber's drain fell behind — a slice of DatagramsDropped,
+	// not a separate budget.
+	CarrierQueueOverflow uint64 `json:"carrierQueueOverflow"`
+	EgressCarrierBytes   uint64 `json:"egressCarrierBytes"` // carrier bytes written (prologues + records)
+
+	// DVRResyncs counts viewers whose stall outlived the ring (docs/26).
+	// From here on every counter is omitted when zero.
+	DVRResyncs uint64 `json:"dvrResyncs,omitempty"`
+
+	// Forward parity (docs/34): symbols forwarded, and symbols withheld
+	// because the subscriber's k was lower.
+	ParityDatagramsForwarded uint64 `json:"parityDatagramsForwarded,omitempty"`
+	ParitySuppressed         uint64 `json:"paritySuppressed,omitempty"`
+	// EgressParityBytes is parity's share of EgressDatagramBytes and, for
+	// carrier delivery (docs/75 D11), of EgressCarrierBytes — a SLICE of those
+	// totals, not a sibling; summing them would double-count.
+	EgressParityBytes uint64 `json:"egressParityBytes,omitempty"`
+
 	// Delta datagrams withheld from striped primaries. A leg's non-matching
 	// share is routing, not suppression, and is deliberately not counted.
-	stripeSuppressedDatagrams uint64
-	stripeTransitions         uint64
-	// Leg sessions the relay reaped as orphaned.
-	stripeLegsReaped uint64
-	// Uplink carriers (R73): accepted, records ingested, records dropped as
-	// stale, carriers refused over MaxUplinkCarriers.
-	uplinkCarriers         uint64
-	uplinkRecords          uint64
-	uplinkRecordsStale     uint64
-	uplinkCarriersRejected uint64
+	StripeSuppressedDatagrams uint64 `json:"stripeSuppressedDatagrams,omitempty"`
+	StripeTransitions         uint64 `json:"stripeTransitions,omitempty"`
+	// StripeLegsReaped counts leg sessions the relay ended as orphaned (owner
+	// closed, or lease expired). Non-zero says viewers are losing primaries
+	// without tearing their legs down.
+	StripeLegsReaped uint64 `json:"stripeLegsReaped,omitempty"`
+
+	// Uplink carriers (R73, docs/75 D2/D8): publisher→relay reliable
+	// carriers. UplinkCarriers counts carriers accepted, UplinkRecords the
+	// records ingested from them, UplinkRecordsStale records dropped because
+	// a newer keyframe had already been ingested, UplinkCarriersRejected
+	// carriers refused over the per-publisher limit.
+	UplinkCarriers         uint64 `json:"uplinkCarriers,omitempty"`
+	UplinkRecords          uint64 `json:"uplinkRecords,omitempty"`
+	UplinkRecordsStale     uint64 `json:"uplinkRecordsStale,omitempty"`
+	UplinkCarriersRejected uint64 `json:"uplinkCarriersRejected,omitempty"`
 }
 
 // add folds o into c.
-func (c *hubCounters) add(o *hubCounters) {
-	c.framesRelayed += o.framesRelayed
-	c.datagramsRelayed += o.datagramsRelayed
-	c.datagramsDropped += o.datagramsDropped
-	c.badDatagrams += o.badDatagrams
-	c.bandwidthDroppedDatagrams += o.bandwidthDroppedDatagrams
-	c.bandwidthDroppedBytes += o.bandwidthDroppedBytes
-	c.keyframeStreamsIn += o.keyframeStreamsIn
-	c.keyframeBytesIn += o.keyframeBytesIn
-	c.keyframeStreamsOversize += o.keyframeStreamsOversize
-	c.ingressDatagramBytes += o.ingressDatagramBytes
-	c.keyframeStreamsSent += o.keyframeStreamsSent
-	c.keyframeDrops.add(o.keyframeDrops)
-	c.sendErrors += o.sendErrors
-	c.egressDatagramBytes += o.egressDatagramBytes
-	c.egressKeyframeBytes += o.egressKeyframeBytes
-	c.carrierStreams += o.carrierStreams
-	c.carrierRecords += o.carrierRecords
-	c.carrierRecordsDropped += o.carrierRecordsDropped
-	c.carrierQueueOverflow += o.carrierQueueOverflow
-	c.egressCarrierBytes += o.egressCarrierBytes
-	c.dvrResyncs += o.dvrResyncs
-	c.parityDatagramsForwarded += o.parityDatagramsForwarded
-	c.egressParityBytes += o.egressParityBytes
-	c.paritySuppressed += o.paritySuppressed
-	c.stripeSuppressedDatagrams += o.stripeSuppressedDatagrams
-	c.stripeTransitions += o.stripeTransitions
-	c.stripeLegsReaped += o.stripeLegsReaped
-	c.uplinkCarriers += o.uplinkCarriers
-	c.uplinkRecords += o.uplinkRecords
-	c.uplinkRecordsStale += o.uplinkRecordsStale
-	c.uplinkCarriersRejected += o.uplinkCarriersRejected
-}
-
-// addTo adds c to the fleet totals /statusz and the collector publish.
-func (c *hubCounters) addTo(t *TotalStats) {
-	t.FramesRelayed += c.framesRelayed
-	t.DatagramsRelayed += c.datagramsRelayed
-	t.DatagramsDropped += c.datagramsDropped
-	t.BadDatagrams += c.badDatagrams
-	t.BandwidthDroppedDatagrams += c.bandwidthDroppedDatagrams
-	t.BandwidthDroppedBytes += c.bandwidthDroppedBytes
-	t.KeyframeStreamsIn += c.keyframeStreamsIn
-	t.KeyframeBytesIn += c.keyframeBytesIn
-	t.KeyframeStreamsOversize += c.keyframeStreamsOversize
-	t.IngressDatagramBytes += c.ingressDatagramBytes
-	t.KeyframeStreamsSent += c.keyframeStreamsSent
-	t.KeyframeDrops.add(c.keyframeDrops)
-	t.SendErrors += c.sendErrors
-	t.EgressDatagramBytes += c.egressDatagramBytes
-	t.EgressKeyframeBytes += c.egressKeyframeBytes
-	t.CarrierStreams += c.carrierStreams
-	t.CarrierRecords += c.carrierRecords
-	t.CarrierRecordsDropped += c.carrierRecordsDropped
-	t.CarrierQueueOverflow += c.carrierQueueOverflow
-	t.EgressCarrierBytes += c.egressCarrierBytes
-	t.DVRResyncs += c.dvrResyncs
-	t.ParityDatagramsForwarded += c.parityDatagramsForwarded
-	t.EgressParityBytes += c.egressParityBytes
-	t.ParitySuppressed += c.paritySuppressed
-	t.StripeSuppressedDatagrams += c.stripeSuppressedDatagrams
-	t.StripeTransitions += c.stripeTransitions
-	t.StripeLegsReaped += c.stripeLegsReaped
-	t.UplinkCarriers += c.uplinkCarriers
-	t.UplinkRecords += c.uplinkRecords
-	t.UplinkRecordsStale += c.uplinkRecordsStale
-	t.UplinkCarriersRejected += c.uplinkCarriersRejected
-}
-
-// setOn writes c as one broadcast's counters.
-func (c *hubCounters) setOn(st *Stats) {
-	st.FramesRelayed = c.framesRelayed
-	st.DatagramsRelayed = c.datagramsRelayed
-	st.DatagramsDropped = c.datagramsDropped
-	st.BadDatagrams = c.badDatagrams
-	st.BandwidthDroppedDatagrams = c.bandwidthDroppedDatagrams
-	st.BandwidthDroppedBytes = c.bandwidthDroppedBytes
-	st.KeyframeStreamsIn = c.keyframeStreamsIn
-	st.KeyframeBytesIn = c.keyframeBytesIn
-	st.KeyframeStreamsOversize = c.keyframeStreamsOversize
-	st.IngressDatagramBytes = c.ingressDatagramBytes
-	st.KeyframeStreamsSent = c.keyframeStreamsSent
-	st.KeyframeDrops = c.keyframeDrops
-	st.KeyframeStreamsDropped = c.keyframeDrops.Total()
-	st.SendErrors = c.sendErrors
-	st.EgressDatagramBytes = c.egressDatagramBytes
-	st.EgressKeyframeBytes = c.egressKeyframeBytes
-	st.CarrierStreams = c.carrierStreams
-	st.CarrierRecords = c.carrierRecords
-	st.CarrierRecordsDropped = c.carrierRecordsDropped
-	st.CarrierQueueOverflow = c.carrierQueueOverflow
-	st.EgressCarrierBytes = c.egressCarrierBytes
-	st.DVRResyncs = c.dvrResyncs
-	st.ParityDatagramsForwarded = c.parityDatagramsForwarded
-	st.EgressParityBytes = c.egressParityBytes
-	st.ParitySuppressed = c.paritySuppressed
-	st.StripeSuppressedDatagrams = c.stripeSuppressedDatagrams
-	st.StripeTransitions = c.stripeTransitions
-	st.StripeLegsReaped = c.stripeLegsReaped
-	st.UplinkCarriers = c.uplinkCarriers
-	st.UplinkRecords = c.uplinkRecords
-	st.UplinkRecordsStale = c.uplinkRecordsStale
-	st.UplinkCarriersRejected = c.uplinkCarriersRejected
+func (c *Counters) add(o *Counters) {
+	c.FramesRelayed += o.FramesRelayed
+	c.DatagramsRelayed += o.DatagramsRelayed
+	c.DatagramsDropped += o.DatagramsDropped
+	c.BadDatagrams += o.BadDatagrams
+	c.BandwidthDroppedDatagrams += o.BandwidthDroppedDatagrams
+	c.BandwidthDroppedBytes += o.BandwidthDroppedBytes
+	c.KeyframeStreamsIn += o.KeyframeStreamsIn
+	c.KeyframeBytesIn += o.KeyframeBytesIn
+	c.KeyframeStreamsOversize += o.KeyframeStreamsOversize
+	c.IngressDatagramBytes += o.IngressDatagramBytes
+	c.KeyframeStreamsSent += o.KeyframeStreamsSent
+	c.KeyframeDrops.add(o.KeyframeDrops)
+	c.SendErrors += o.SendErrors
+	c.EgressDatagramBytes += o.EgressDatagramBytes
+	c.EgressKeyframeBytes += o.EgressKeyframeBytes
+	c.CarrierStreams += o.CarrierStreams
+	c.CarrierRecords += o.CarrierRecords
+	c.CarrierRecordsDropped += o.CarrierRecordsDropped
+	c.CarrierQueueOverflow += o.CarrierQueueOverflow
+	c.EgressCarrierBytes += o.EgressCarrierBytes
+	c.DVRResyncs += o.DVRResyncs
+	c.ParityDatagramsForwarded += o.ParityDatagramsForwarded
+	c.EgressParityBytes += o.EgressParityBytes
+	c.ParitySuppressed += o.ParitySuppressed
+	c.StripeSuppressedDatagrams += o.StripeSuppressedDatagrams
+	c.StripeTransitions += o.StripeTransitions
+	c.StripeLegsReaped += o.StripeLegsReaped
+	c.UplinkCarriers += o.UplinkCarriers
+	c.UplinkRecords += o.UplinkRecords
+	c.UplinkRecordsStale += o.UplinkRecordsStale
+	c.UplinkCarriersRejected += o.UplinkCarriersRejected
 }
 
 // counters is what this subscriber has counted so far, as the hub counters
 // it folds into. Its own fields are atomics because its drains count off
 // the registry lock; a live subscriber is summed per snapshot, and a closed
 // one is folded once its drains have finished (Subscriber.Close).
-func (s *Subscriber) counters() hubCounters {
-	return hubCounters{
-		datagramsDropped:      s.dropped.Load(),
-		keyframeStreamsSent:   s.keyframesSent.Load(),
-		keyframeDrops:         s.keyframeDrops(),
-		sendErrors:            s.sendErrors.Load(),
-		egressDatagramBytes:   s.egressDatagramBytes.Load(),
-		egressParityBytes:     s.egressParityBytes.Load(),
-		egressKeyframeBytes:   s.egressKeyframeBytes.Load(),
-		carrierStreams:        s.carrierStreams.Load(),
-		carrierRecords:        s.carrierRecords.Load(),
-		carrierRecordsDropped: s.carrierRecordsDropped.Load(),
-		carrierQueueOverflow:  s.carrierQueueOverflow.Load(),
-		egressCarrierBytes:    s.egressCarrierBytes.Load(),
-		dvrResyncs:            s.dvrResyncs.Load(),
-		stripeTransitions:     s.stripeTransitions.Load(),
+func (s *Subscriber) counters() Counters {
+	return Counters{
+		DatagramsDropped:      s.dropped.Load(),
+		KeyframeStreamsSent:   s.keyframesSent.Load(),
+		KeyframeDrops:         s.keyframeDrops(),
+		SendErrors:            s.sendErrors.Load(),
+		EgressDatagramBytes:   s.egressDatagramBytes.Load(),
+		EgressParityBytes:     s.egressParityBytes.Load(),
+		EgressKeyframeBytes:   s.egressKeyframeBytes.Load(),
+		CarrierStreams:        s.carrierStreams.Load(),
+		CarrierRecords:        s.carrierRecords.Load(),
+		CarrierRecordsDropped: s.carrierRecordsDropped.Load(),
+		CarrierQueueOverflow:  s.carrierQueueOverflow.Load(),
+		EgressCarrierBytes:    s.egressCarrierBytes.Load(),
+		DVRResyncs:            s.dvrResyncs.Load(),
+		StripeTransitions:     s.stripeTransitions.Load(),
 	}
 }
 
@@ -196,9 +138,9 @@ func (s *Subscriber) counters() hubCounters {
 // backlog, a publisher session whose read loop has not noticed the kill),
 // and a count left on the removed hub's struct is read by nothing again.
 // Caller holds Registry.mu.
-func (b *broadcastHub) sinkLocked() *hubCounters {
+func (b *broadcastHub) sinkLocked() *Counters {
 	if r := b.registry; r.hubs[b.id] != b {
 		return &r.folded
 	}
-	return &b.hubCounters
+	return &b.Counters
 }

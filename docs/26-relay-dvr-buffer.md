@@ -306,7 +306,10 @@ product intent.
 **11. The ring is allocated lazily and freed with the last DVR subscriber.**
 A fleet with no resilient viewers pays nothing — the R19 discipline that mode-off
 is byte-identical, carried forward. A broadcast with one DVR viewer pays one
-window regardless of how many more join.
+window regardless of how many more join. *(2026-12-23.)* A new publisher
+session keeps the ring, so a viewer already on it still gets the old session's
+last seconds, but a joiner never starts on an old session's GOP: it waits for
+the new session's first keyframe, as in the other delivery modes.
 
 **12. Today's drop machinery stays, for everything else. There are three
 delivery modes after R21, not two.**
@@ -667,8 +670,13 @@ Deviations worth knowing before touching this:
   discontinuity the jitter buffer already handles.
 - **The audio cursor is paced off an atomic, not off the video cursor.**
   `dvrCursor` is owned by the video drain goroutine; the audio drain reads a
-  published `dvrCursorAtMs` instead. Reading the cursor directly is a data race
-  and `-race` caught it — do not "simplify" it back.
+  published `dvrVideoAt` instead. Reading the cursor directly is a data race
+  and `-race` caught it — do not "simplify" it back. *(Revision 2026-12-23.)*
+  The position is the arrival time of the frame being sent, and open when no
+  video is waiting. It was the start time of the cursor's GOP, so at the live
+  edge everything more than `AudioSkewBudget` into a GOP waited for the next
+  keyframe: a 2 s GOP delivered its audio in one burst, and a static screen
+  none at all.
 
 ## Verification plan
 

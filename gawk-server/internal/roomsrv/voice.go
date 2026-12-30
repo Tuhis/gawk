@@ -72,7 +72,7 @@ type VoiceOptions struct {
 	// (-voice-ticket-secret); the bridge holds the same.
 	TicketSecret []byte
 	// MaxRooms caps voice-live DYNAMIC rooms (-voice-max-rooms): per pod,
-	// fleet-wide in cluster mode through Options.VoiceRoomsInUse.
+	// fleet-wide in cluster mode through Store.VoiceRooms.
 	MaxRooms int
 	// MaxUsersPerRoom caps voice sessions per room
 	// (-voice-max-users-per-room).
@@ -129,8 +129,6 @@ type voiceRoom struct {
 	// users are what it last reported.
 	linkUp    bool
 	available bool
-	reason    string
-	problems  []string
 	users     []voice.User
 	sessions  map[uint16]*VoiceSession
 	// lastRoster is the last pushed roster (encoded at seq 0), so a report
@@ -157,7 +155,6 @@ type VoiceSession struct {
 	remote netip.Addr
 	// mumble is the bridged user's Mumble session once Joined; 0 before.
 	mumble uint32
-	name   string
 	// joined is set by the link's Joined; private is what that message
 	// said of the channel's lock (docs/95 D13). Only joined sessions count
 	// toward the room's VoicePrivacy.
@@ -212,31 +209,26 @@ func runVoiceCloses(cs []voiceClose) {
 	}
 }
 
-// randomEpoch is a single pod's epoch (D7): random per process, so a
-// restarted relay refuses every ticket its previous run minted.
+// randomEpoch is a single-pod room's epoch (D7): random per room start, so
+// a restarted relay refuses every ticket its previous run minted. Never 0,
+// which the admin side reads as "no epoch" and does not compare.
 func randomEpoch() uint64 {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		// crypto/rand does not fail on any supported platform; a fixed
-		// fallback still separates nothing worse than a restart would.
-		return uint64(time.Now().UnixNano())
+	for {
+		var b [8]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			// crypto/rand does not fail on any supported platform; a fixed
+			// fallback still separates nothing worse than a restart would.
+			return uint64(time.Now().UnixNano()) | 1
+		}
+		if e := binary.BigEndian.Uint64(b[:]); e != 0 {
+			return e
+		}
 	}
-	return binary.BigEndian.Uint64(b[:])
 }
 
-// epochFor is the room's current epoch: the lease generation in cluster
-// mode (Options.VoiceEpoch), this process's random value otherwise. Called
-// WITHOUT r.mu: the cluster seam takes the store's lock.
-func (r *Registry) epochFor(code string) (uint64, bool) {
-	if r.opts.VoiceEpoch != nil {
-		return r.opts.VoiceEpoch(code)
-	}
-	return r.epoch, true
-}
-
-// VoiceEpoch exposes epochFor to the observer link, which carries it on
-// Observe for the bridge's logs.
-func (r *Registry) VoiceEpoch(code string) (uint64, bool) { return r.epochFor(code) }
+// Epoch is the room's current epoch (Store.Epoch), for the observer link,
+// which carries it on Observe for the bridge's logs.
+func (r *Registry) Epoch(code string) (uint64, bool) { return r.store.Epoch(code) }
 
 // validMumble applies rooms.ValidateMumble at the registry boundary: an
 // invalid mapping (a CR applied by hand, a typo in the rooms file) is a room
@@ -312,6 +304,7 @@ func (r *Registry) resendStatesLocked(rm *room) {
 		p.enqueueLocked(r.stateRecordLocked(rm, p))
 		r.sendVoiceRosterToLocked(rm, p)
 		r.sendCameraRosterToLocked(rm, p)
+		r.sendStreamOwnersToLocked(rm, p)
 		r.sendAskStateToLocked(rm, p)
 	}
 	for _, b := range rm.shares {
@@ -491,7 +484,7 @@ func (p *Participant) voiceJoin() {
 		p.reject(cmd, wire.RoomRejectUnsupported, "unsupported command")
 		return
 	}
-	epoch, haveEpoch := r.epochFor(rm.code)
+	epoch, haveEpoch := r.store.Epoch(rm.code)
 	nonce, err := voice.NewNonce()
 	if err != nil {
 		p.reject(cmd, wire.RoomRejectUnavailable, "voice is unavailable right now")
@@ -566,7 +559,7 @@ func (r *Registry) RegisterVoice(code string, raw []byte, remote netip.Addr, lin
 	if t.Code != norm {
 		return nil, VoiceAccepted{}, ErrVoiceWrongRoom
 	}
-	if epoch, ok := r.epochFor(norm); !ok || epoch != t.Epoch {
+	if epoch, ok := r.store.Epoch(norm); !ok || epoch != t.Epoch {
 		return nil, VoiceAccepted{}, ErrVoiceEpoch
 	}
 	r.mu.Lock()
@@ -630,14 +623,14 @@ func (vs *VoiceSession) Participant() uint16 { return vs.pid }
 // channel's lock back (docs/95 D13). listenOnly is the message's too: the
 // browser's hello said this session never sends voice (docs/95 OD15). A
 // bridge that does not know a field never sets it.
-func (vs *VoiceSession) Joined(session uint32, name string, private, listenOnly bool) {
+func (vs *VoiceSession) Joined(session uint32, private, listenOnly bool) {
 	r := vs.reg
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if vs.closed || vs.room.ended {
 		return
 	}
-	vs.mumble, vs.name = session, name
+	vs.mumble = session
 	vs.joined, vs.private, vs.listenOnly = true, private, listenOnly
 	r.pushVoiceRosterLocked(vs.room)
 }
@@ -798,8 +791,6 @@ func (r *Registry) ApplyVoiceRoster(code string, id uint64, m voice.Message) {
 	vr := rm.voice
 	vr.linkUp = true
 	vr.available = m.Available
-	vr.reason = m.Reason
-	vr.problems = append([]string(nil), m.Problems...)
 	if m.Available {
 		vr.users = append([]voice.User(nil), m.Users...)
 	} else {
@@ -810,7 +801,7 @@ func (r *Registry) ApplyVoiceRoster(code string, id uint64, m voice.Message) {
 
 // VoiceObserverDown marks voice state id unavailable: its observer link
 // dropped (or never came up). The roster empties and says so.
-func (r *Registry) VoiceObserverDown(code string, id uint64, reason string) {
+func (r *Registry) VoiceObserverDown(code string, id uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rm := r.voiceRoomLocked(code, id)
@@ -818,7 +809,7 @@ func (r *Registry) VoiceObserverDown(code string, id uint64, reason string) {
 		return
 	}
 	vr := rm.voice
-	vr.linkUp, vr.available, vr.users, vr.reason = false, false, nil, reason
+	vr.linkUp, vr.available, vr.users = false, false, nil
 	r.pushVoiceRosterLocked(rm)
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { normalizeRelayOrigin, relayHost, sameRelayOrigin } from './relayUrl';
+import { normalizeRelayOrigin, relayHost } from './relayUrl';
 
 // The value matrix for the shared relay-URL rule. The same function backs
 // every store write path and the `?relay=` grammar.
@@ -32,16 +32,6 @@ describe('normalizeRelayOrigin', () => {
     ['https://relay.example.com:4433/#frag'], // no fragment
   ])('rejects %s', (input) => {
     expect(normalizeRelayOrigin(input)).toBe(null);
-  });
-});
-
-describe('sameRelayOrigin', () => {
-  it('matches across case and trailing slash (F8)', () => {
-    expect(sameRelayOrigin('https://Relay.Example.com:4433/', 'https://relay.example.com:4433')).toBe(true);
-  });
-
-  it('never matches an unparseable value, even against itself', () => {
-    expect(sameRelayOrigin('nonsense', 'nonsense')).toBe(false);
   });
 });
 

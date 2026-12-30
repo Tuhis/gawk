@@ -97,10 +97,6 @@ func (s *Server) claimFresh(ctx context.Context, coord ClusterCoordinator, id, c
 		_, err := coord.Claim(ctx, id, false)
 		return err
 	}
-	cc, ok := coord.(cameraClaimer)
-	if !ok {
-		return errors.New("transport: the cluster coordinator cannot mark a camera's lease")
-	}
-	_, err := cc.ClaimCamera(ctx, id, cameraRoom)
+	_, err := coord.ClaimCamera(ctx, id, cameraRoom)
 	return err
 }

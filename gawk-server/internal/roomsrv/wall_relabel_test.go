@@ -8,7 +8,7 @@ import (
 )
 
 // A vouched re-attach that only renames a tile changes the list a re-homed
-// room is rebuilt from, so the cluster seam has to be told like any other
+// room is rebuilt from, so the store has to be told like any other
 // attachment change; it was not, and the old label came back with the move.
 func TestVouchedRelabelReachesTheClusterSeam(t *testing.T) {
 	var (
@@ -16,7 +16,7 @@ func TestVouchedRelabelReachesTheClusterSeam(t *testing.T) {
 		last []rooms.Attachment
 	)
 	f := newFixture(t, func(o *Options) {
-		o.OnAttachmentsChanged = func(_ string, list []rooms.Attachment) {
+		storeHooks(o).attachments = func(_ string, list []rooms.Attachment) {
 			mu.Lock()
 			last = list
 			mu.Unlock()

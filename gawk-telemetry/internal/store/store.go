@@ -124,8 +124,6 @@ var testHookSweepBeforeGzip func(path string)
 
 type openFile struct {
 	f        *os.File
-	w        *bufio.Writer
-	path     string
 	lastUsed time.Time
 }
 
@@ -136,15 +134,6 @@ type Options struct {
 	// Now is injectable so tests drive partitioning and idle timeouts without
 	// wall clocks.
 	Now func() time.Time
-	// OnOrphan is called for each orphaned session the sweep finalizes, with
-	// its stored lines, BEFORE it is compressed. It is how a session that was
-	// open when the process died still gets its permanent rollup row: this
-	// package cannot compute one (the rollup layer imports this one), so the
-	// recovery hook is injected from where both are in scope.
-	//
-	// Optional. With no hook the sweep is what it always was: a directory scan
-	// that gzips.
-	OnOrphan func(SessionRef, [][]byte)
 }
 
 // New opens (and creates) the data directory.
@@ -162,13 +151,19 @@ func New(opts Options) (*Store, error) {
 	}
 	return &Store{
 		root: opts.Root, open: map[string]*openFile{},
-		claimed: map[string]bool{}, nowFn: opts.Now, onOrphan: opts.OnOrphan,
+		claimed: map[string]bool{}, nowFn: opts.Now,
 	}, nil
 }
 
-// SetOrphanHook installs the recovery hook after construction. The hook needs
-// the rollup and read layers, which need the store — so the cycle is broken by
-// wiring it in run() once everything exists, before the first sweep.
+// SetOrphanHook installs the recovery hook, called for each orphaned session
+// the sweep finalizes, with its stored lines, BEFORE it is compressed. It is
+// how a session that was open when the process died still gets its permanent
+// rollup row. The hook needs the rollup and read layers, which need the store —
+// so the cycle is broken by wiring it in run() once everything exists, before
+// the first sweep.
+//
+// Optional. With no hook the sweep is what it always was: a directory scan
+// that gzips.
 func (s *Store) SetOrphanHook(fn func(SessionRef, [][]byte)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -264,22 +259,45 @@ func (s *Store) append(path string, lines [][]byte) error {
 		if err != nil {
 			return err
 		}
-		of = &openFile{f: f, w: bufio.NewWriterSize(f, 64<<10), path: path}
+		of = &openFile{f: f}
 		s.open[path] = of
 	}
 	of.lastUsed = s.nowFn()
+	size := len(lines)
 	for _, ln := range lines {
-		if _, err := of.w.Write(ln); err != nil {
-			return err
-		}
-		if err := of.w.WriteByte('\n'); err != nil {
-			return err
-		}
+		size += len(ln)
 	}
-	// Flush every append. A buffered line lost to a crash is a line that never
-	// existed as far as any reader is concerned, and the whole point of the
-	// store is being able to look at a session that ended badly.
-	return of.w.Flush()
+	buf := make([]byte, 0, size)
+	for _, ln := range lines {
+		buf = append(append(buf, ln...), '\n')
+	}
+	// One write per append, with nothing held back. A buffered line lost to a
+	// crash is a line that never existed as far as any reader is concerned,
+	// and the whole point of the store is being able to look at a session that
+	// ended badly.
+	n, err := of.f.Write(buf)
+	if err != nil {
+		// Leave nothing of the failed batch behind: the next append starts
+		// from a new handle and a file that ends on a whole line. A volume
+		// that was full for a moment costs this batch, not the rest of the
+		// session.
+		delete(s.open, path)
+		return errors.Join(err, dropTail(of.f, n), of.f.Close())
+	}
+	return nil
+}
+
+// dropTail removes the last n bytes of f: what a write that failed part way
+// managed to store. The store is the file's only writer, so they are its own.
+func dropTail(f *os.File, n int) error {
+	if n == 0 {
+		return nil
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	return f.Truncate(fi.Size() - int64(n))
 }
 
 // CloseIdle closes handles untouched for longer than d, bounding the open-file
@@ -293,7 +311,6 @@ func (s *Store) CloseIdle(d time.Duration) int {
 		if of.lastUsed.After(cutoff) {
 			continue
 		}
-		_ = of.w.Flush()
 		_ = of.f.Close()
 		delete(s.open, path)
 		n++
@@ -301,16 +318,13 @@ func (s *Store) CloseIdle(d time.Duration) int {
 	return n
 }
 
-// Close flushes and closes every open handle.
+// Close closes every open handle.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
 	var firstErr error
 	for path, of := range s.open {
-		if err := of.w.Flush(); err != nil && firstErr == nil {
-			firstErr = err
-		}
 		if err := of.f.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -331,7 +345,6 @@ func (s *Store) FinalizeSession(r SessionRef) error {
 
 	s.mu.Lock()
 	if of, ok := s.open[plain]; ok {
-		_ = of.w.Flush()
 		_ = of.f.Close()
 		delete(s.open, plain)
 	}
@@ -553,14 +566,6 @@ func (s *Store) ReadSession(r SessionRef) ([][]byte, error) {
 		return nil, err
 	}
 	s.sessionReads.Add(1)
-	// Flush anything buffered for this session so a read during a live session
-	// sees what has been appended.
-	s.mu.Lock()
-	if of, ok := s.open[s.sessionPath(r, false)]; ok {
-		_ = of.w.Flush()
-	}
-	s.mu.Unlock()
-
 	// BOTH parts, in order. A session can have a .gz and a plain file at once:
 	// one that goes quiet long enough to be finalized and then comes back — a
 	// phone out of a tunnel, R19's own target user — appends to a fresh plain
@@ -642,15 +647,6 @@ func (s *Store) ReadRollups(since time.Time) ([][]byte, error) {
 	}
 	sort.Strings(names)
 
-	// Flush live rollup handles so a just-finalized session is visible.
-	s.mu.Lock()
-	for _, of := range s.open {
-		if strings.Contains(of.path, string(os.PathSeparator)+rollupsDir+string(os.PathSeparator)) {
-			_ = of.w.Flush()
-		}
-	}
-	s.mu.Unlock()
-
 	var out [][]byte
 	for _, n := range names {
 		lines, err := readLines(filepath.Join(s.root, rollupsDir, n))
@@ -671,14 +667,6 @@ func (s *Store) ReadRelay(date string) ([][]byte, error) {
 		return nil, fmt.Errorf("%w: date %q", ErrBadIdentifier, date)
 	}
 	dir := filepath.Join(s.root, relayDir, "date="+date)
-
-	s.mu.Lock()
-	for _, of := range s.open {
-		if strings.HasPrefix(of.path, dir) {
-			_ = of.w.Flush()
-		}
-	}
-	s.mu.Unlock()
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -727,11 +715,6 @@ func (s *Store) RollupDates() ([]string, error) {
 	sort.Strings(out)
 	return out, nil
 }
-
-// SessionDates lists the date partitions that still hold RAW session files,
-// sorted oldest-first. The complement of RollupDates: what the prune loop has
-// not yet taken.
-func (s *Store) SessionDates() ([]string, error) { return s.dates(sessionsDir) }
 
 // dates lists the date partitions under one top-level directory, sorted.
 func (s *Store) dates(dir string) ([]string, error) {

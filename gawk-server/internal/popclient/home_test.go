@@ -42,7 +42,7 @@ type homeLink struct {
 }
 
 // send writes rec to the PoP.
-func (l *homeLink) send(rec any) {
+func (l *homeLink) send(rec poplink.Record) {
 	l.t.Helper()
 	if err := poplink.Write(l.ctrl, rec); err != nil {
 		l.t.Errorf("home: write %T: %v", rec, err)

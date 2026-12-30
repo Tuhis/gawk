@@ -180,8 +180,6 @@ type userStateUpdate struct {
 	// ListenAdd asks to listen to these channels without entering them
 	// (Mumble 1.4's channel listeners; needs Listen on each).
 	ListenAdd []uint32
-	// ListenRemove ends listening to these channels.
-	ListenRemove []uint32
 }
 
 func encodeUserState(u userStateUpdate) []byte {
@@ -203,9 +201,6 @@ func encodeUserState(u userStateUpdate) []byte {
 	}
 	for _, ch := range u.ListenAdd {
 		b = pbUint(b, 21, uint64(ch))
-	}
-	for _, ch := range u.ListenRemove {
-		b = pbUint(b, 22, uint64(ch))
 	}
 	return b
 }
@@ -413,7 +408,6 @@ func decodePermissionDenied(msg []byte) (PermissionDenied, error) {
 type serverSync struct {
 	session    uint32
 	hasSession bool
-	maxBW      uint32
 }
 
 func decodeServerSync(msg []byte) (serverSync, error) {
@@ -423,11 +417,8 @@ func decodeServerSync(msg []byte) (serverSync, error) {
 	}
 	var s serverSync
 	for _, f := range fs {
-		switch f.num {
-		case 1:
+		if f.num == 1 {
 			s.session, s.hasSession = uint32(f.u), true
-		case 2:
-			s.maxBW = uint32(f.u)
 		}
 	}
 	return s, nil

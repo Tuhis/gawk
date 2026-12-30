@@ -99,7 +99,6 @@ export interface KeyframeSenderOptions {
   // One GOP (keyframeIntervalMs): a keyframe not handed over within this of
   // its production is late.
   gopMs: number;
-  abortAgeMs?: number;
   events?: KeyframeSenderEvents;
 }
 
@@ -131,7 +130,6 @@ export class KeyframeSender {
 
   private readonly now: () => number;
   private readonly gopMs: number;
-  private readonly abortAgeMs: number;
   private readonly events: KeyframeSenderEvents;
 
   private open: OpenKeyframeStream | null = null;
@@ -146,7 +144,6 @@ export class KeyframeSender {
   constructor(opts: KeyframeSenderOptions) {
     this.now = opts.now;
     this.gopMs = opts.gopMs;
-    this.abortAgeMs = opts.abortAgeMs ?? KEYFRAME_ABORT_AGE_MS;
     this.events = opts.events ?? {};
   }
 
@@ -205,7 +202,7 @@ export class KeyframeSender {
     const now = this.now();
     let aborted = false;
     for (const kf of [...this.draining, ...(this.writing ? [this.writing] : [])]) {
-      if (now - kf.openedAt >= this.abortAgeMs) {
+      if (now - kf.openedAt >= KEYFRAME_ABORT_AGE_MS) {
         if (kf.carrier) this.counters.carriersAborted++;
         this.abort(kf);
         aborted = true;

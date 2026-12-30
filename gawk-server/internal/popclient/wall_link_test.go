@@ -334,3 +334,20 @@ func TestWallOpenRoomStreamFails(t *testing.T) {
 		t.Fatal("OpenRoom on a closed session succeeded")
 	}
 }
+
+// The Client is one HomeLink: an accepted publisher reaches both the uplink,
+// which reserves it, and the wall.
+func TestPublisherLiveReachesTheUplinkAndTheWall(t *testing.T) {
+	c := New(Options{Log: discard()})
+	r, err := http.NewRequest(http.MethodConnect, "https://relay/publish?name=Aino", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.PublisherLive(r, "ABC234")
+	if rows := c.UplinkBroadcasts(); len(rows) != 1 || rows[0].ID != "ABC234" {
+		t.Errorf("uplink rows %+v", rows)
+	}
+	if _, label := c.WallRow("ABC234"); label != "Aino" {
+		t.Errorf("wall label %q, want Aino", label)
+	}
+}

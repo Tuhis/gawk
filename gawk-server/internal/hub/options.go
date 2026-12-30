@@ -108,8 +108,22 @@ type Options struct {
 	// the subscriber recovers at the next keyframe. Defaults to 1s.
 	KeyframeWriteTimeout time.Duration
 
-	// Cluster-mode lifecycle hooks (docs/22), nil in single-pod mode, invoked
-	// OUTSIDE the registry lock (they do Kubernetes API I/O):
+	// Hooks is what the registry calls out to. A relay binds them after
+	// construction (Registry.Bind), once the subsystems behind them exist.
+	Hooks Hooks
+
+	// StatsKey keys ObfuscateID (docs/22): 32 bytes, shared across the fleet
+	// so one broadcast keeps ONE obfuscated identity in every pod's /statusz
+	// and gawk_broadcast_* series. Empty falls back to a fresh per-process key.
+	StatsKey []byte
+}
+
+// Hooks is the registry's view of the subsystems around it: the cluster
+// coordinator, the rooms, the PoP reservations, the event bus and the usage
+// metrics. Every field may be nil, which is that subsystem's off switch.
+type Hooks struct {
+	// The lifecycle hooks (docs/22) are invoked OUTSIDE the registry lock
+	// (in cluster mode they do Kubernetes API I/O):
 	// OnPublisherClosed when the grace timer starts (the Lease stops renewing);
 	// OnBroadcastExpired when grace-GC deletes the hub (the Lease is deleted).
 	OnPublisherClosed  func(broadcastID string)
@@ -141,11 +155,6 @@ type Options struct {
 	// (docs/76), for the event bus. Nil, or "", means none. It MUST NOT
 	// block: like OnEvent it is read under the registry lock.
 	PopOf func(id string) string
-
-	// StatsKey keys ObfuscateID (docs/22): 32 bytes, shared across the fleet
-	// so one broadcast keeps ONE obfuscated identity in every pod's /statusz
-	// and gawk_broadcast_* series. Empty falls back to a fresh per-process key.
-	StatsKey []byte
 }
 
 // carrierWriteTimeout is the deadline budget for placing ONE record on a

@@ -22,7 +22,7 @@ import (
 //
 //   - Reserve before announce. A local /publish mint on a linked PoP waits
 //     for home's reserved{id} before the broadcaster sees the ID
-//     (transport's MintGate): ok makes the broadcast forwardable; conflict
+//     (transport's HomeLink): ok makes the broadcast forwardable; conflict
 //     and limit leave it local-only ("party-only") until it ends. Unlinked,
 //     or with no answer in time, the mint is local and reserved on relink.
 //   - A want from home is admitted when the broadcast is live here and the
@@ -31,9 +31,9 @@ import (
 //     or under maxMbps (item 27). Admission dials /pop/publish/{id} — the
 //     leg — and a refusal is a refuse{budget} record.
 //   - The leg is open exactly while the broadcast is wanted, live and
-//     admitted (item 19): it closes when the broadcaster goes away and is
-//     redialled when they return, or when it dies; home's 4013 PopNoDemand
-//     ends the want.
+//     admitted (item 19): it closes when the broadcaster goes away, and
+//     their return is admitted against the budget again; it is redialled
+//     when it dies; home's 4013 PopNoDemand ends the want.
 //   - state records tell home each forwardable broadcast's live/away state;
 //     release records give up the reservation of one that ended.
 //
@@ -112,12 +112,11 @@ type uplink struct {
 	started   time.Time
 	heldTimer *time.Timer
 
-	mu       sync.Mutex
-	ctx      context.Context
-	bcasts   map[string]*upBroadcast
-	waiters  map[string][]chan string
-	linked   bool
-	stopSubs func()
+	mu      sync.Mutex
+	ctx     context.Context
+	bcasts  map[string]*upBroadcast
+	waiters map[string][]chan string
+	linked  bool
 }
 
 type upBroadcast struct {
@@ -139,13 +138,9 @@ type upBroadcast struct {
 
 func newUplink(c *Client) *uplink {
 	u := &uplink{c: c, bcasts: map[string]*upBroadcast{}, waiters: map[string][]chan string{}, started: time.Now()}
-	if c.opts.Server != nil {
-		c.opts.Server.SetMintGate(u)
-		c.opts.Server.AddPublishObserver(u)
-	}
 	c.OnRecord(poplink.TReserved, u.onReserved)
 	c.OnRecord(poplink.TWant, u.onWant)
-	u.stopSubs = c.Subscribe(u.onState)
+	c.Subscribe(u.onState)
 	return u
 }
 
@@ -168,7 +163,19 @@ func (u *uplink) run(ctx context.Context) {
 	}
 }
 
-// ReserveMint implements transport.MintGate.
+// ReserveMint implements transport.HomeLink.
+func (c *Client) ReserveMint(ctx context.Context, id string) (bool, error) {
+	return c.up.ReserveMint(ctx, id)
+}
+
+// PublisherLive implements transport.HomeLink: the uplink reserves a
+// broadcast it does not know, and the wall shows it.
+func (c *Client) PublisherLive(r *http.Request, id string) {
+	c.up.PublisherLive(r, id)
+	c.wall.PublisherLive(r, id)
+}
+
+// ReserveMint reserves a fresh mint at home, waiting for the answer.
 func (u *uplink) ReserveMint(ctx context.Context, id string) (bool, error) {
 	u.reserveMu.Lock()
 	u.track(id)
@@ -201,7 +208,7 @@ func (u *uplink) ReserveMint(ctx context.Context, id string) (bool, error) {
 	return true, nil
 }
 
-// PublisherLive implements transport.PublishObserver: a reclaim (a
+// PublisherLive hears of every accepted publisher: a reclaim (a
 // broadcaster's resume, or a relay restart's unknown-ID create) of a
 // broadcast this uplink does not know yet is reserved like an unlinked
 // mint.
@@ -347,7 +354,7 @@ func (u *uplink) heldIDs() []string {
 }
 
 // onReserved applies home's answer for one ID.
-func (u *uplink) onReserved(rec any) {
+func (u *uplink) onReserved(rec poplink.Record) {
 	r, ok := rec.(*poplink.Reserved)
 	if !ok {
 		return
@@ -379,7 +386,7 @@ func (u *uplink) onReserved(rec any) {
 }
 
 // onWant admits or refuses one want.
-func (u *uplink) onWant(rec any) {
+func (u *uplink) onWant(rec poplink.Record) {
 	w, ok := rec.(*poplink.Want)
 	if !ok {
 		return
@@ -404,8 +411,8 @@ func (u *uplink) onWant(rec any) {
 			return
 		}
 	}
-	// Admitted; or not live, in which case the want is kept and the leg
-	// dials when the broadcaster is back (item 19).
+	// Admitted; or not live, in which case the want is kept and tick admits
+	// it when the broadcaster is back (item 19).
 	b.wanted, b.refused = true, false
 	start := live && b.leg == nil
 	if start {
@@ -473,7 +480,8 @@ func (u *uplink) tick(now time.Time) {
 		return
 	}
 	var states []poplink.State
-	var released []string
+	var released, refused []string
+	var returned []*upBroadcast // wanted, live, and without a leg
 	u.mu.Lock()
 	for id, b := range u.bcasts {
 		live, _, known := reg.BroadcastState(id)
@@ -498,14 +506,29 @@ func (u *uplink) tick(now time.Time) {
 			// The broadcaster went away: close the leg, keep the want.
 			u.stopLegLocked(b)
 		case b.leg == nil && live && b.wanted && b.res == resOK && u.linked:
-			u.startLegLocked(b)
+			returned = append(returned, b)
 		}
+	}
+	// A kept want passes the budget now, once every leg that ended this
+	// tick is out of the count: other broadcasts may have taken its place
+	// while the broadcaster was away (items 19 and 27). Refused, the want is
+	// dropped, so home hears it once and asks again if viewers still wait.
+	for _, b := range returned {
+		if u.admitLocked(b) == "" {
+			u.startLegLocked(b)
+			continue
+		}
+		b.wanted, b.refused = false, true
+		refused = append(refused, b.id)
 	}
 	u.mu.Unlock()
 	for _, st := range states {
 		if err := u.c.Send(st); err != nil {
 			u.c.log.Debug("state not sent", "err", err)
 		}
+	}
+	for _, id := range refused {
+		u.refuse(id, poplink.RefuseBudget)
 	}
 	if len(released) > 0 {
 		slices.Sort(released)

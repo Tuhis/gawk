@@ -56,7 +56,18 @@ import {
   type RoomState,
 } from './wire';
 import { ABRUPT_DROP_RETRY_DELAY_MS } from './reconnect';
-import { encodeLocalRelayOffer } from './wire';
+import {
+  RELAY_NOTICE_REPORTS,
+  REPORT_CATEGORY_SPAM,
+  REPORT_TARGET_PERSON,
+  ROOM_COMMAND_REPORT,
+  ROOM_EVENT_REPORT_ACK,
+  ROOM_EVENT_STREAM_OWNERS,
+  encodeLocalRelayOffer,
+  encodeRelayIdentity,
+  relayTakesReports,
+  type RelayIdentityMessage,
+} from './wire';
 import type { LocalRelayEvent } from './local-relay';
 import { DIAL_ATTEMPT_TIMEOUT_MS, DIAL_TIMEOUT_MS } from './connection';
 
@@ -1219,5 +1230,84 @@ describe('RoomSession call mint', () => {
     expect(err).toBeInstanceOf(RoomConnectError);
     expect((err as RoomConnectError).kind).toBe('refused');
     expect(fakes).toHaveLength(1);
+  });
+});
+
+// ---- R100 (docs/103 D3, D4) -------------------------------------------------
+
+describe('R100 report and the relay identity', () => {
+  function session(extra: Partial<RoomSessionCallbacks> = {}) {
+    const { cb, events } = makeCallbacks();
+    const s = new RoomSession(
+      { serverUrl: 'https://relay.test:4433', target: { kind: 'join', code: 'TuhisRoom' }, nickname: 'me', clientKind: ROOM_CLIENT_WEB_VIEWER },
+      { ...cb, ...extra },
+    );
+    return { s, events };
+  }
+
+  it('hands the RelayIdentity on its own uni stream to onRelayIdentity, without onLocalRelay', async () => {
+    const seen: RelayIdentityMessage[] = [];
+    const { s } = session({ onRelayIdentity: (id) => seen.push(id) });
+    await s.start();
+    await flush();
+    fakes[0].pushUni(
+      encodeRelayIdentity({ serverVersion: '1.2.3', name: 'Tuhis', notices: RELAY_NOTICE_REPORTS, termsUrl: 'https://gawk.test/#/terms' }),
+    );
+    await flush();
+    expect(seen).toHaveLength(1);
+    expect(relayTakesReports(seen[0])).toBe(true);
+    expect(seen[0].termsUrl).toBe('https://gawk.test/#/terms');
+    s.stop();
+  });
+
+  // R100 (docs/103 D18): StreamOwners carries the current seq without
+  // advancing it, right behind the RoomState; it must reach onEvent, and
+  // leave the next delta in sequence.
+  it('hands on the out-of-sequence StreamOwners event at the current seq', async () => {
+    const { s, events } = session();
+    await s.start();
+    await flush();
+    fakes[0].push(encodeRoomState(baseState()));
+    await flush();
+    const owners = [{ broadcastId: 'ABCDEF', participantId: 5 }];
+    fakes[0].push(encodeRoomEvent({ seq: 10, kind: ROOM_EVENT_STREAM_OWNERS, streamOwners: owners }));
+    await flush();
+    expect(events).toContainEqual({ seq: 10, kind: ROOM_EVENT_STREAM_OWNERS, streamOwners: owners });
+    fakes[0].push(encodeRoomEvent(joined(11, 9)));
+    await flush();
+    expect(commandsOf(fakes[0]).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);
+    s.stop();
+  });
+
+  it('sends a Report command with its ID, and the out-of-sequence ack goes to onReportAck only', async () => {
+    const acks: number[] = [];
+    const { s, events } = session({ onReportAck: (id) => acks.push(id) });
+    await s.start();
+    await flush();
+    // Not joined yet: nothing to carry it.
+    expect(s.sendReport(7, REPORT_CATEGORY_SPAM, { kind: REPORT_TARGET_PERSON, participantId: 5 }, 'hi')).toBe(false);
+    fakes[0].push(encodeRoomState(baseState()));
+    await flush();
+    expect(s.sendReport(7, REPORT_CATEGORY_SPAM, { kind: REPORT_TARGET_PERSON, participantId: 5 }, 'hi')).toBe(true);
+    await flush();
+    const cmd = commandsOf(fakes[0]).find((c) => c.kind === ROOM_COMMAND_REPORT);
+    expect(cmd).toEqual({
+      kind: ROOM_COMMAND_REPORT,
+      reportId: 7,
+      category: REPORT_CATEGORY_SPAM,
+      target: { kind: REPORT_TARGET_PERSON, participantId: 5 },
+      note: 'hi',
+    });
+    const before = events.length;
+    // The ack carries the current seq without advancing it.
+    fakes[0].push(encodeRoomEvent({ seq: 10, kind: ROOM_EVENT_REPORT_ACK, reportId: 7 }));
+    await flush();
+    expect(acks).toEqual([7]);
+    expect(events.length).toBe(before);
+    // The next delta is still seq 11: no gap, no resync.
+    fakes[0].push(encodeRoomEvent(joined(11, 9)));
+    await flush();
+    expect(commandsOf(fakes[0]).some((c) => c.kind === ROOM_COMMAND_RESYNC)).toBe(false);
+    s.stop();
   });
 });

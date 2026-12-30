@@ -67,8 +67,8 @@ const (
 	WallOpDetach = "detach"
 )
 
-// RoomForwarder is a linked PoP's way home for room joins (popclient
-// installs it). It must not block for long: the join waits on it.
+// RoomForwarder is a linked PoP's way home for room joins, part of
+// its HomeLink. It must not block for long: the join waits on it.
 type RoomForwarder interface {
 	// ForwardRoom reports whether a /room/{code} join is served by the home
 	// fleet. local says this relay's own registry has the room (a dynamic
@@ -84,21 +84,9 @@ type RoomForwarder interface {
 	WallCommand(code string, cmd wire.RoomCommand) bool
 }
 
-type roomForwarderBox struct{ f RoomForwarder }
-
-// SetRoomForwarder installs the PoP's room forwarder; nil removes it. Safe
-// while serving.
-func (s *Server) SetRoomForwarder(f RoomForwarder) {
-	if f == nil {
-		s.roomForwarder.Store(nil)
-		return
-	}
-	s.roomForwarder.Store(&roomForwarderBox{f: f})
-}
-
 func (s *Server) roomForwarderOrNil() RoomForwarder {
-	if b := s.roomForwarder.Load(); b != nil {
-		return b.f
+	if l := s.homeLinkOrNil(); l != nil {
+		return l
 	}
 	return nil
 }
@@ -459,15 +447,12 @@ func (s *Server) ServeRoomStream(ctx context.Context, pop, path, rawQuery string
 // as the close record.
 func (s *Server) pipeRoomStreamHome(ctx context.Context, st linkStream, rc *roomClusterWiring, code, pop string,
 	home roomcluster.Home, q url.Values, log *slog.Logger) {
-	dialCtx, cancel := context.WithTimeout(ctx, edgeAttachTimeout)
-	path := roomProxyPath(code, home.Generation, q) + "&" + popVouchParam + "=" + url.QueryEscape(pop)
-	status, up, err := rc.dial(dialCtx, home.Addr, path)
-	cancel()
-	if err != nil {
-		if status == 0 {
-			status = http.StatusServiceUnavailable
-			log.Warn("pop room: home unreachable", "err", err)
-		}
+	p := homeProxy{
+		what: "pop room", peer: "participant",
+		path: roomProxyPath(code, home.Generation, q) + "&" + popVouchParam + "=" + url.QueryEscape(pop),
+	}
+	up, status := s.dialHome(ctx, rc, home, p, log)
+	if up == nil {
 		_ = writeRoomLinkStatus(st, status)
 		return
 	}
@@ -482,29 +467,10 @@ func (s *Server) pipeRoomStreamHome(ctx context.Context, st linkStream, rc *room
 		return
 	}
 	defer s.trackProxied(code, home.Kind)()
-	fromPop := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(upstream, st)
-		fromPop <- err
-	}()
-	fromHome := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(st, upstream)
-		fromHome <- err
-	}()
-	select {
-	case <-fromPop:
-		up.close(0, "participant left")
-	case upErr := <-fromHome:
-		code, reason := uint32(wire.CloseCodeServerDraining), "room home lost"
-		var se *webtransport.SessionError
-		if errors.As(upErr, &se) {
-			code, reason = uint32(se.ErrorCode), "room home closed"
-		}
+	pipeToHome(ctx, log, up, twoWay(st, upstream), p, func(code uint32, reason string) {
 		_ = st.SetWriteDeadline(time.Now().Add(roomWriteTimeout))
 		_, _ = st.Write(appendRoomLinkClose(nil, code, reason))
-		up.close(0, "")
-	}
+	})
 }
 
 // popVouchParam names, on /internal/room, the PoP whose link a piped room
@@ -520,15 +486,8 @@ const popVouchParam = "vouch"
 // still needs home's own token.
 func (s *Server) popVouch(pop string) func(id string) bool {
 	return func(id string) bool {
-		if coord := s.clusterCoord(); coord != nil {
-			o, _, _, ok := coord.Lookup(id)
-			return ok && o.Pop == pop
-		}
-		if h := s.popDemand(); h != nil {
-			owner, ok := h.ReservedFor(id)
-			return ok && owner == pop
-		}
-		return false
+		owner, known := s.popOwner(id)
+		return known && owner == pop
 	}
 }
 

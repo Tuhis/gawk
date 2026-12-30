@@ -33,15 +33,15 @@ func (e *endRecorder) all() []BroadcastEnd {
 // audience it reached. Stripe legs are one viewer's extra connections.
 func TestBroadcastEndObservesDurationAndPeak(t *testing.T) {
 	var rec endRecorder
-	r := NewRegistry(discardLog, Options{OnOriginEnded: rec.record})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnOriginEnded: rec.record}})
 	t0 := time.Now()
 	id, pub, err := r.StartPublish("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, _ := r.Subscribe(id, &fakeSender{})
-	b, _ := r.Subscribe(id, &fakeSender{})
-	leg, err := r.SubscribeStripeLeg(id, &fakeSender{}, StripeLeg{N: 2, Member: 0, Owner: "aabbccdd00112233"}, 0)
+	a, _ := r.Subscribe(id, &fakeSender{}, SubscribeSpec{})
+	b, _ := r.Subscribe(id, &fakeSender{}, SubscribeSpec{})
+	leg, err := r.subscribeStripeLeg(id, &fakeSender{}, StripeLeg{N: 2, Member: 0, Owner: "aabbccdd00112233"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestBroadcastEndObservesDurationAndPeak(t *testing.T) {
 // edge hub is derived state and reports nothing.
 func TestBroadcastEndForcedAndEdge(t *testing.T) {
 	var rec endRecorder
-	r := NewRegistry(discardLog, Options{OnOriginEnded: rec.record})
+	r := NewRegistry(discardLog, Options{Hooks: Hooks{OnOriginEnded: rec.record}})
 	id, _, err := r.StartPublish("")
 	if err != nil {
 		t.Fatal(err)

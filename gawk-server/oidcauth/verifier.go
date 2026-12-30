@@ -455,9 +455,6 @@ func (v *Verifier) resolve(ctx context.Context) (*keySource, error) {
 	if meta.JWKSURL == "" {
 		return nil, fmt.Errorf("provider %q advertises no jwks_uri", v.issuer)
 	}
-	if meta.Issuer == "" {
-		meta.Issuer = v.issuer
-	}
 	algs := v.algs
 	if algs == nil {
 		algs = signingAlgs(meta.Algorithms)

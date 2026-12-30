@@ -167,6 +167,16 @@ pub struct Config {
     /// (`vulkanh264enc`, `nvh264enc`, `vah264enc`), skipping the cascade but
     /// still trialling it (OD12).
     pub encoder: String,
+    /// The Quality page's "Bitrate smoothing" (Linux, `vah264enc` only): its
+    /// coded picture buffer in milliseconds of its maximum bitrate. 0 = the
+    /// encoder's default. The encode policy clamps it to what the element
+    /// takes.
+    pub encoder_cpb_ms: u32,
+    /// The Quality page's "Quality limit" (Linux, `vah264enc` only): the
+    /// lowest H.264 quantiser any frame may use, so a higher number means
+    /// smaller, softer frames. 0 = the encoder's default. The encode policy
+    /// caps it.
+    pub encoder_min_qp: u32,
     /// Pins a PulseAudio device name; skips the audio cascade AND the
     /// whose-audio step, with a visible note (docs/39 D3).
     pub audio_device: String,

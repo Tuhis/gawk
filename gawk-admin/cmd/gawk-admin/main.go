@@ -88,6 +88,11 @@ func run(args []string, getenv func(string) string) error {
 	}
 
 	log.Info("gawk-admin starting", append([]any{"version", version}, cfg.LogAttrs()...)...)
+	if len(cfg.ReportHashKey) == 0 {
+		// docs/103 D10: without the key a reporter cannot be hashed, and the
+		// address may not be kept instead, so reports are refused.
+		log.Warn("-report-hash-key is not set: viewers' reports from relays with -reports will be refused and counted until it is")
+	}
 
 	st, err := store.Open(ctx, cfg.PGDSN)
 	if err != nil {
@@ -233,7 +238,9 @@ func run(args []string, getenv func(string) string) error {
 		Projector:   reconciler,
 		Reconciler:  reconciler,
 		Fleet:       scanner,
-		Bus:         busHealth(bus),
+		Relay:       scanner,
+		OnReport:    om.Report,
+		Bus:         bus,
 		Config:      cfg,
 		Version:     version,
 		Authn:       authn.Middleware,
@@ -334,6 +341,9 @@ func run(args []string, getenv func(string) string) error {
 			// deadline kill and calibration-data pruning. A no-op with
 			// -screening off.
 			go a.RunScreening(ctx)
+			// R100 (docs/103 D9, D14): the report pull from every relay
+			// pod's queue, and the re-page sweep.
+			go a.RunReports(ctx)
 			// R74's named tier (docs/76 item 38): CertificateRequests and
 			// DNSEndpoints, leader-only, returning when leadership is lost.
 			if popReconciler != nil {
@@ -468,14 +478,4 @@ func pruneActivity(ctx context.Context, st *store.Store, retention time.Duration
 		case <-t.C:
 		}
 	}
-}
-
-// busHealth avoids handing the API a typed nil: a nil *eventbus.Consumer in an
-// interface field is a non-nil interface, and /relays would then render an
-// empty bus section on a deployment that has no bus.
-func busHealth(bus *eventbus.Consumer) api.BusHealth {
-	if bus == nil {
-		return nil
-	}
-	return bus
 }

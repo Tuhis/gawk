@@ -45,6 +45,8 @@ describe('parseRoute', () => {
     expect(parseRoute('#/terms')).toEqual({ view: 'terms' });
     // Trailing-slash normalization, same as the other routes.
     expect(parseRoute('#/terms/')).toEqual({ view: 'terms' });
+    // R100 (docs/103 §5.6).
+    expect(parseRoute('#/blocked')).toEqual({ view: 'blocked' });
   });
 
   it('maps #/view/<valid-id> to the viewer, uppercasing the id', () => {

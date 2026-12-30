@@ -210,7 +210,6 @@ pub async fn run_knock(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::relay::StartPhase;
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
@@ -368,7 +367,6 @@ mod tests {
                 match next {
                     Some(Ok(c)) => Ok(Box::new(c) as Box<dyn PeekConn>),
                     Some(Err(status)) => Err(StartError {
-                        phase: StartPhase::Connect,
                         status,
                         message: format!("status {status}"),
                     }),

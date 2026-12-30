@@ -222,13 +222,14 @@ func TestStartCapturePhaseTearsDownSession(t *testing.T) {
 // The media source itself failing to build (no hardware encoder) is also the
 // capture phase, and must also release the session.
 func TestNoHardwareEncoderIsCapturePhaseAndReleases(t *testing.T) {
+	errNoEncoder := errors.New("no encoder")
 	sess := newFakeSession()
 	s := New(Config{RelayURL: "https://relay.example"}, Callbacks{}, Options{
 		Dial: func(ctx context.Context, rawURL, origin string, insecure bool) (RelaySession, int, error) {
 			return sess, http.StatusOK, nil
 		},
 		MediaFactory: func(cfg MediaConfig, clock Clock, log *slog.Logger) (MediaSource, error) {
-			return nil, ErrNoHardwareEncoder
+			return nil, errNoEncoder
 		},
 		Log: testLog,
 	})
@@ -239,8 +240,8 @@ func TestNoHardwareEncoderIsCapturePhaseAndReleases(t *testing.T) {
 	if se.Phase != PhaseCapture {
 		t.Errorf("phase = %q, want %q", se.Phase, PhaseCapture)
 	}
-	if !errors.Is(se, ErrNoHardwareEncoder) {
-		t.Errorf("error does not unwrap to ErrNoHardwareEncoder: %v", se)
+	if !errors.Is(se, errNoEncoder) {
+		t.Errorf("error does not unwrap to the factory's error: %v", se)
 	}
 	if !sess.isClosed() {
 		t.Error("relay session leaked when the encoder cascade refused")

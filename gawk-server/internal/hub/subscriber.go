@@ -21,7 +21,7 @@ type Subscriber struct {
 	// subscriber's traffic missing from the counts.
 	folded chan struct{}
 	// The audio lane, so a parked video write can't freeze audio. Nil unless
-	// the subscriber gets an audio carrier (see subscribeOpts).
+	// the subscriber gets an audio carrier (see Subscribe).
 	audioQueue chan []byte
 	audioDone  chan struct{}
 	// audioCar is that lane's carrier (carrier.go): written by
@@ -150,7 +150,7 @@ type Subscriber struct {
 	carMu        sync.Mutex
 	carCurrent   KeyframeStream
 
-	// PoP leg (docs/76 item 18, leg.go). leg is set on every SubscribeLeg
+	// PoP leg (docs/76 item 18, leg.go). leg is set on every PoP leg
 	// subscriber; legCarrier selects the leg writer. Read-only after
 	// subscribe. Under carMu: legFinishing is the superseded carrier still
 	// finishing and legFinishStop its reset timer; legWriting says the drain
@@ -179,14 +179,17 @@ type Subscriber struct {
 	dvrLagMs      atomic.Int64
 	dvrProgressAt atomic.Int64
 	dvrCursorAtMs atomic.Int64
-	dvrPace       *dvrPacer
-	dvrAudio      *DVRAudioRing
-	dvrAudioCur   DVRAudioCursor
-	dvrAudioCar   audioCarrier
-	dvrGopSeq     atomic.Int64
+	// dvrVideoAt is the position the audio drain is held to (UnixNano, 0
+	// until the video drain has something to send): dvrNoteVideoAt.
+	dvrVideoAt  atomic.Int64
+	dvrPace     *dvrPacer
+	dvrAudio    *DVRAudioRing
+	dvrAudioCur DVRAudioCursor
+	dvrAudioCar audioCarrier
+	dvrGopSeq   atomic.Int64
 	// dvrFailing is set by a failed stream open or write and cleared by the
 	// next progress. Owned by the video drain. While set, skipping another
-	// connection's GOP is not counted as idleness (dvrSkipGop).
+	// connection's GOP is not counted as idleness (drainDVR).
 	dvrFailing bool
 	// dvrDrain is a draining DVR leg's drain point, nil while not draining.
 	// Set once by drainDVRLeg, whose winning CompareAndSwap alone closes
@@ -478,24 +481,13 @@ func (s *Subscriber) sendSidebandDatagram(dgram []byte) {
 // reconnect gets a fresh session (and fresh stream credit); a zombie simply
 // stops costing fan-out work. Fired at most once per subscriber (the
 // `evicting` latch) from its own goroutine.
-func (s *Subscriber) evict() {
-	s.hub.log.Warn("evicting unreachable subscriber: keyframe stream opens failing persistently",
-		"subscriber", s.statsKey, "consecutive_open_failures", KeyframeOpenFailEvictThreshold)
-	s.closeUnresponsive()
-}
-
-// evictStalled is the same eviction for a subscriber whose keyframe streams
-// open fine but never drain. Logged
-// separately from evict(): the two causes want different first questions of an
-// operator — exhausted stream credit vs. a wedged stream/flow-control path on a
-// session that is still happily taking datagrams.
-func (s *Subscriber) evictStalled() {
-	s.hub.log.Warn("evicting unreachable subscriber: keyframe stream writes stalling persistently",
-		"subscriber", s.statsKey, "consecutive_slow_keyframes", KeyframeSlowEvictThreshold)
-	s.closeUnresponsive()
-}
-
-func (s *Subscriber) closeUnresponsive() {
+//
+// cause and its attributes are the log line: exhausted stream credit and a
+// wedged flow-control path on a session still taking datagrams want different
+// first questions of an operator.
+func (s *Subscriber) evict(cause string, attrs ...any) {
+	s.hub.log.Warn("evicting unreachable subscriber: "+cause,
+		append([]any{"subscriber", s.statsKey}, attrs...)...)
 	_ = s.sender.CloseWithError(uint32(wire.CloseCodeSubscriberUnresponsive), "subscriber unresponsive")
 	s.Close()
 }
@@ -627,19 +619,10 @@ func (s *Subscriber) SetTelemetrySession(sessionID string) {
 // Dropped reports dropped datagrams count.
 func (s *Subscriber) Dropped() uint64 { return s.dropped.Load() }
 
-// KeyframesSent reports keyframe streams fully delivered to this subscriber.
-func (s *Subscriber) KeyframesSent() uint64 { return s.keyframesSent.Load() }
-
-// KeyframesDropped reports keyframe streams dropped for this subscriber
-// (superseded, slow, bandwidth-limited, or open failures).
-func (s *Subscriber) KeyframesDropped() uint64 { return s.keyframeDrops().Total() }
-
 // newSubscriberStatsKey mints the random per-session key naming a subscriber
 // in /statusz subscriberDetails.
 func newSubscriberStatsKey() string {
 	var buf [4]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "unknown"
-	}
+	rand.Read(buf[:])
 	return hex.EncodeToString(buf[:])
 }
