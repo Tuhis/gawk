@@ -651,7 +651,9 @@ func (s *Store) giveBack(ctx context.Context, code, what string, ended bool, our
 	// stopped whatever its UID: EndRoom works by code, so the room that
 	// ended may be one an adoption of the new CR had just inserted, and a
 	// lease renewing with no room behind it would answer every join with
-	// 404. Stopped, it goes stale and the next join adopts again.
+	// 404. Stopped, the next join on this pod adopts again at once (the
+	// lease still names this pod); other pods' joins wait for it to go
+	// stale, as on any stop.
 	s.mu.Lock()
 	var uid types.UID
 	if d := s.departing[norm]; ended && d != nil && d.uid != "" {

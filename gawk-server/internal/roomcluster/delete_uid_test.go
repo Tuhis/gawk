@@ -207,8 +207,9 @@ func TestOverlappingEndsKeepTheFenceOnTheRecreatedCR(t *testing.T) {
 // delete the new one (review of #1192, round 1). It still stops the lease
 // this pod holds: EndRoom works by code, so the room it ended may be the
 // new CR's, and a lease renewing with no room behind it answers every join
-// with 404 until it is taken (round 2). Stopped, the lease goes stale and
-// the next join adopts the room again.
+// with 404 until it is taken (round 2). Stopped, the next join on this pod
+// adopts the room again at once, at a new generation; other pods' joins
+// wait for the lease to go stale.
 func TestARoomEndDuringAnAdoptionOfTheNewCRKeepsTheCR(t *testing.T) {
 	client := newFakeDynamic(t, roomObject(t, withUID(dynamicCR("k7xq2m", nil, nil), "uid-second")))
 	a := newTestStore(t, client, "pod-a", newFakeClock(), func(o *Options) { o.RenewInterval = time.Hour })
@@ -225,8 +226,19 @@ func TestARoomEndDuringAnAdoptionOfTheNewCRKeepsTheCR(t *testing.T) {
 	if got := getRoom(t, client, "k7xq2m"); got.UID != "uid-second" {
 		t.Fatalf("the CR now is %q", got.UID)
 	}
-	if _, held := a.Holding("k7xq2m"); held {
+	_, held := a.Holding("k7xq2m")
+	if held {
 		t.Fatal("the lease is still renewing for a room EndRoom may have ended")
+	}
+
+	// The next join here adopts the kept CR again, without waiting for
+	// the stopped lease to go stale (review of #1192, round 3).
+	before := getRoom(t, client, "k7xq2m").Status.Lease.Generation
+	if err := a.Adopt(context.Background(), "k7xq2m"); err != nil {
+		t.Fatalf("re-Adopt: %v", err)
+	}
+	if gen, held := a.Holding("k7xq2m"); !held || gen <= before {
+		t.Fatalf("after re-adoption: held=%v generation=%d, want held above %d", held, gen, before)
 	}
 }
 
