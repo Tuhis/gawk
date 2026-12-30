@@ -149,8 +149,11 @@ pub(super) fn start_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, resum
     sh.resuming_from_pause = false;
     sh.pending_error = None;
     sh.reclaim_refused = None;
-    // A build still finishing for an earlier broadcast is not this one's.
+    // A build still finishing for an earlier broadcast is not this one's,
+    // nor is an earlier start.
     sh.build_gen += 1;
+    sh.start_gen += 1;
+    let start = sh.start_gen;
     show_sharing(ui, &prepared.source, prepared.source_is_window);
     ui.set_live_quality("".into());
     ui.set_live_quality_detail("".into());
@@ -264,7 +267,10 @@ pub(super) fn start_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, resum
             Ok(x) => x,
             Err(e) => {
                 log::error!("relay connect failed: {} (status {})", e.message, e.status);
-                let _ = msg_tx.send(ShellMsg::StartFailed(StartFailure::Relay(e)));
+                let _ = msg_tx.send(ShellMsg::StartFailed {
+                    start,
+                    failure: StartFailure::Relay(e),
+                });
                 return;
             }
         };
@@ -299,18 +305,25 @@ pub(super) fn start_broadcast(ui: &MainWindow, shell: &Rc<RefCell<Shell>>, resum
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (prepared.build)(env)));
         match built {
             Ok(Ok(media)) => {
-                let _ = msg_tx.send(ShellMsg::Started { session, media });
+                let _ = msg_tx.send(ShellMsg::Started {
+                    start,
+                    session,
+                    media,
+                });
             }
             Ok(Err(f)) => {
                 rt_handle.block_on(session.stop());
-                let _ = msg_tx.send(ShellMsg::StartFailed(f));
+                let _ = msg_tx.send(ShellMsg::StartFailed { start, failure: f });
             }
             Err(_) => {
                 rt_handle.block_on(session.stop());
-                let _ = msg_tx.send(ShellMsg::StartFailed(StartFailure::Capture(
-                    "the media pipeline crashed while starting (a bug — the details are in the debug log)"
-                        .into(),
-                )));
+                let _ = msg_tx.send(ShellMsg::StartFailed {
+                    start,
+                    failure: StartFailure::Capture(
+                        "the media pipeline crashed while starting (a bug — the details are in the debug log)"
+                            .into(),
+                    ),
+                });
             }
         }
     });
@@ -983,6 +996,89 @@ mod tests {
         }
     }
 
+    fn described() -> Box<Described> {
+        Box::new(Described(MediaInfo {
+            family: "VA-API",
+            encoder: "vah264enc".into(),
+            codec: "avc1.640028".into(),
+            capture_path: "zero-copy".into(),
+            width: 1920,
+            height: 1080,
+            show_thumbnail: false,
+        }))
+    }
+
+    // A session can end while its media is still building. Go live again
+    // before that build finishes, and it reports into the newer start.
+    #[test]
+    fn media_from_an_earlier_start_does_not_go_live_as_the_current_one() {
+        let (ui, shell) = live_on(Arc::new(ClosingRelay::default()));
+        let session = {
+            let mut sh = shell.borrow_mut();
+            sh.state = UiState::Starting;
+            sh.start_gen = 2;
+            sh.session.take().unwrap()
+        };
+        let started = |start| ShellMsg::Started {
+            start,
+            session: session.clone(),
+            media: described(),
+        };
+        handle_message(&ui, &shell, started(1));
+        assert_eq!(shell.borrow().state, UiState::Starting);
+        assert!(shell.borrow().session.is_none());
+        assert!(shell.borrow().media.is_none());
+
+        handle_message(&ui, &shell, started(2));
+        assert_eq!(shell.borrow().state, UiState::Live);
+        let mut sh = shell.borrow_mut();
+        sh.quality_timer.stop();
+        sh.session = None;
+    }
+
+    #[test]
+    fn a_failure_of_an_earlier_start_leaves_the_current_one_alone() {
+        let ui = window();
+        let (shell, _) = test_shell();
+        shell.borrow_mut().state = UiState::Starting;
+        shell.borrow_mut().start_gen = 2;
+        let failed = |start| ShellMsg::StartFailed {
+            start,
+            failure: StartFailure::Capture("no picture".into()),
+        };
+        handle_message(&ui, &shell, failed(1));
+        assert_eq!(shell.borrow().state, UiState::Starting);
+        assert_eq!(ui.get_error_text(), "");
+
+        handle_message(&ui, &shell, failed(2));
+        assert_eq!(shell.borrow().state, UiState::Idle);
+        assert!(ui.get_error_text().contains("no picture"));
+    }
+
+    // A failed start stops its session before it reports, so the session's
+    // clean Ended can be handled first.
+    #[test]
+    fn a_failed_start_says_why_even_after_its_session_ended() {
+        let ui = window();
+        let (shell, _) = test_shell();
+        shell.borrow_mut().state = UiState::Starting;
+        let start = shell.borrow().start_gen;
+        handle_message(
+            &ui,
+            &shell,
+            ShellMsg::Engine(EngineEvent::Ended { error: None }),
+        );
+        handle_message(
+            &ui,
+            &shell,
+            ShellMsg::StartFailed {
+                start,
+                failure: StartFailure::Capture("no picture".into()),
+            },
+        );
+        assert!(ui.get_error_text().contains("no picture"));
+    }
+
     /// A start that goes live, with `edit` made in Settings after the start
     /// took its settings: the tuning reported, and whether a restart follows.
     fn started_after(edit: impl FnOnce(&MainWindow)) -> (Option<(String, String)>, bool) {
@@ -992,16 +1088,17 @@ mod tests {
         shell.borrow_mut().state = UiState::Starting;
         let _ = prepare(&ui, &mut shell.borrow_mut());
         edit(&ui);
-        let media = Box::new(Described(MediaInfo {
-            family: "VA-API",
-            encoder: "vah264enc".into(),
-            codec: "avc1.640028".into(),
-            capture_path: "zero-copy".into(),
-            width: 1920,
-            height: 1080,
-            show_thumbnail: false,
-        }));
-        handle_message(&ui, &shell, ShellMsg::Started { session, media });
+        let media = described();
+        let start = shell.borrow().start_gen;
+        handle_message(
+            &ui,
+            &shell,
+            ShellMsg::Started {
+                start,
+                session,
+                media,
+            },
+        );
         let mut sh = shell.borrow_mut();
         let restarts = sh.quality_timer.running();
         sh.quality_timer.stop();
