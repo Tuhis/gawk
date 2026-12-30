@@ -801,7 +801,7 @@ func (r *Registry) CheckJoinWith(code string, c JoinCreds) (Grants, error) {
 	case expected == "" && !found:
 		g.AttachOK = true
 	case haveAttachSecret:
-		if expected == "" || subtle.ConstantTimeCompare([]byte(attachSecret), []byte(expected)) != 1 {
+		if !secretMatches(attachSecret, expected) {
 			return Grants{}, fmt.Errorf("%w: attach secret", ErrForbidden)
 		}
 		g.AttachOK = true
@@ -814,6 +814,11 @@ func (r *Registry) CheckJoinWith(code string, c JoinCreds) (Grants, error) {
 		return Grants{}, ErrFull
 	}
 	return g, nil
+}
+
+// secretMatches: the attach secret presented is the room's, in constant time.
+func secretMatches(presented, expected string) bool {
+	return expected != "" && subtle.ConstantTimeCompare([]byte(presented), []byte(expected)) == 1
 }
 
 // participantLimit is the room's own cap when it has one, else the
@@ -1114,6 +1119,9 @@ type Participant struct {
 	// share is set on a desktop companion's session (companion.go): it is
 	// not in rm.participants, and its id is its owner's.
 	share *shareBinding
+	// secretTries counts the wrong attach secrets this session presented
+	// (presentSecret). Under the registry lock.
+	secretTries int
 	// firstState carries the creator token into the very first RoomState
 	// after a mint (docs/44 §4.4); nil otherwise.
 	firstState []byte
@@ -1432,13 +1440,11 @@ func (p *Participant) HandleCommand(cmd wire.RoomCommand) {
 	case wire.RoomCommandResync:
 		r.mu.Lock()
 		if !rm.ended {
-			p.enqueueLocked(r.stateRecordLocked(rm, p))
-			r.sendVoiceRosterToLocked(rm, p)
-			r.sendCameraRosterToLocked(rm, p)
-			r.sendStreamOwnersToLocked(rm, p)
-			r.sendAskStateToLocked(rm, p)
+			r.resyncLocked(rm, p)
 		}
 		r.mu.Unlock()
+	case wire.RoomCommandPresentSecret:
+		p.presentSecret(cmd.Secret)
 	case wire.RoomCommandVoiceJoin:
 		p.voiceJoin()
 	case wire.RoomCommandCameraStart:
@@ -1466,6 +1472,91 @@ func (p *Participant) HandleCommand(cmd wire.RoomCommand) {
 	default:
 		p.reject(cmd.Kind, wire.RoomRejectUnsupported, "unsupported command")
 	}
+}
+
+// resyncLocked sends p the whole room again: its RoomState and everything
+// that follows one.
+func (r *Registry) resyncLocked(rm *room, p *Participant) {
+	p.enqueueLocked(r.stateRecordLocked(rm, p))
+	r.sendVoiceRosterToLocked(rm, p)
+	r.sendCameraRosterToLocked(rm, p)
+	r.sendStreamOwnersToLocked(rm, p)
+	r.sendAskStateToLocked(rm, p)
+}
+
+// maxSecretTries is how many wrong secrets one session may present. After
+// them the way in is a new join, which the transport's per-IP limiter rates:
+// a command must not be the cheaper way to guess.
+const maxSecretTries = 5
+
+// presentSecret is a join's attach secret check (CheckJoinWith) from inside
+// the room (docs/44 §4.8): the right one gives the participant the grants a
+// join with it would have, and a RoomState that says so. Their session, and a
+// call's voice and camera with it, goes on. The secret is never logged.
+func (p *Participant) presentSecret(secret string) {
+	const kind = wire.RoomCommandPresentSecret
+	r := p.reg
+	rm := p.room
+	r.mu.Lock()
+	switch {
+	case rm.ended:
+		r.mu.Unlock()
+		return
+	case rm.pop != "":
+		r.mu.Unlock()
+		p.reject(kind, wire.RoomRejectForbidden, "the party wall takes broadcasts from its PoP only")
+		return
+	case rm.kind == rooms.KindDynamic:
+		// It has no secret, and withholds nothing.
+		r.resyncLocked(rm, p)
+		r.mu.Unlock()
+		return
+	case p.secretTries >= maxSecretTries:
+		r.mu.Unlock()
+		p.reject(kind, wire.RoomRejectLimit, "too many wrong secrets")
+		return
+	}
+	code := rm.code
+	r.mu.Unlock()
+
+	// Resolved per try, outside the lock, as a join's is.
+	resolved, found, err := r.store.AttachSecret(code)
+	if err != nil {
+		r.log.Warn("room attach secret unavailable", "room_key", r.opts.Obfuscate(code), "participant", p.id, "err", err)
+		p.reject(kind, wire.RoomRejectUnavailable, "the secret could not be checked")
+		return
+	}
+
+	r.mu.Lock()
+	if rm.ended {
+		r.mu.Unlock()
+		return
+	}
+	expected := rm.attachSecret
+	if found {
+		expected = resolved
+	}
+	switch {
+	case expected == "" && !found:
+		// The room has no secret (any more): a join would attach freely.
+	case secretMatches(secret, expected):
+		p.grants.Keeper = true
+	default:
+		p.secretTries++
+		r.mu.Unlock()
+		p.reject(kind, wire.RoomRejectBadProof, "wrong secret")
+		return
+	}
+	p.grants.AttachOK = true
+	r.resyncLocked(rm, p)
+	// A desktop companion's grants are its owner's (docs/100 D20).
+	for _, b := range rm.shares {
+		if b.session != nil && b.owner == p.id {
+			r.sendCompanionStateLocked(rm, b.session)
+		}
+	}
+	r.mu.Unlock()
+	r.log.Info("room attach secret accepted", "room_key", r.opts.Obfuscate(code), "participant", p.id)
 }
 
 func (p *Participant) attach(cmd wire.RoomCommand) {

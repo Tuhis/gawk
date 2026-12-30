@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -110,6 +111,9 @@ const (
 	// RoomCommand EndRoom / Resync: no payload.
 	goldenRoomCommandEndHex    = "011604"
 	goldenRoomCommandResyncHex = "011605"
+
+	// RoomCommand PresentSecret "s3cret".
+	goldenRoomCommandSecretHex = "0116" + "06" + "06733363726574"
 )
 
 var (
@@ -255,6 +259,7 @@ func TestGoldenRoomCommands(t *testing.T) {
 		{"attach", goldenRoomCommandAttachHex, RoomCommand{Kind: RoomCommandAttach, BroadcastID: "ABCDEF", ResumeToken: goldenResumeToken, Label: "tuhis"}},
 		{"detach", goldenRoomCommandDetachHex, RoomCommand{Kind: RoomCommandDetach, BroadcastID: "ABCDEF"}},
 		{"nick", goldenRoomCommandNickHex, RoomCommand{Kind: RoomCommandSetNickname, Nickname: "tuhis"}},
+		{"secret", goldenRoomCommandSecretHex, RoomCommand{Kind: RoomCommandPresentSecret, Secret: "s3cret"}},
 		{"end", goldenRoomCommandEndHex, RoomCommand{Kind: RoomCommandEndRoom}},
 		{"resync", goldenRoomCommandResyncHex, RoomCommand{Kind: RoomCommandResync}},
 	} {
@@ -418,5 +423,27 @@ func TestRoomConstants(t *testing.T) {
 	}
 	if CloseCodeRoomEnded != 4007 {
 		t.Fatal("CloseCodeRoomEnded drifted from docs/44 D15")
+	}
+}
+
+// A PresentSecret carries 1..MaxRoomSecretLen bytes of UTF-8.
+func TestPresentSecretBounds(t *testing.T) {
+	for name, msg := range map[string][]byte{
+		"empty":    {0x01, 0x16, 0x06, 0x00},
+		"short":    {0x01, 0x16, 0x06, 0x02, 'a'},
+		"trailing": {0x01, 0x16, 0x06, 0x01, 'a', 'b'},
+		"not utf8": {0x01, 0x16, 0x06, 0x01, 0xff},
+	} {
+		if _, err := ParseRoomCommand(msg); !errors.Is(err, ErrBadRoomCommand) {
+			t.Errorf("%s: err = %v, want ErrBadRoomCommand", name, err)
+		}
+	}
+	for name, secret := range map[string]string{"empty": "", "long": strings.Repeat("a", MaxRoomSecretLen+1), "not utf8": "\xff"} {
+		if _, err := AppendRoomCommand(nil, RoomCommand{Kind: RoomCommandPresentSecret, Secret: secret}); !errors.Is(err, ErrBadRoomCommand) {
+			t.Errorf("encode %s: err = %v, want ErrBadRoomCommand", name, err)
+		}
+	}
+	if _, err := AppendRoomCommand(nil, RoomCommand{Kind: RoomCommandPresentSecret, Secret: strings.Repeat("a", MaxRoomSecretLen)}); err != nil {
+		t.Errorf("the longest secret: %v", err)
 	}
 }
