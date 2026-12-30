@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.84.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.83.0...gawk-app/v0.84.0) (2026-12-30)
+
+
+### Features
+
+* **app:** make the first visit explain itself, and open a room with each stream ([#1188](https://github.com/Tuhis/gawk/issues/1188)) ([60865b8](https://github.com/Tuhis/gawk/commit/60865b8d020c1711d88456cf91028070f3b9b64e))
+
 ## [0.83.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.82.2...gawk-app/v0.83.0) (2026-12-30)
 
 
