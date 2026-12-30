@@ -12,15 +12,17 @@ skipped. The question is asked per JOB: over the pushes since the last
 release (that release's own push included), did each job's newest run that
 wasn't skipped succeed?
 
-  * A run that hasn't finished: wait for it. It may re-decide any job.
-  * A run cancelled before it started a job: ios, broadcast-desktop and
-    rust-core keep one pending run on main, and a newer push replaces it.
-    The newer run runs every job on newer code, so it stands in for the
-    cancelled one. With no newer run, nothing was tested, and that is not
-    green. (ci.yml and android.yml skip jobs by path, so a newer run would
-    NOT stand in; they give every push a concurrency group of its own.)
-  * A run that ended with no jobs any other way is a workflow that did not
-    load: not green.
+  * macOS jobs are not asked: neither waited for nor judged. GitHub's macOS
+    runners are scarce enough that it cancels jobs it never started (eight in
+    one afternoon, 2026-12-30), and a release must not hang on that. All of
+    ios.yml runs there, so it is not in WORKFLOWS. Look at those jobs
+    yourself before a release that touches Apple code.
+  * A run that hasn't finished: wait for it, unless only macOS jobs are left.
+    It may re-decide any job.
+  * A run that ended without a job tested nothing: a workflow that did not
+    load, or one cancelled while it waited its turn. Not green, except that a
+    newer run stands in for a cancelled one. Every workflow here gives each
+    push to main its own concurrency group, so GitHub cancels none by itself.
 
 To clear a failure: push a fix, or re-run the failed job on main if it was a
 flake. release-gate.yml then re-runs this check.
@@ -40,7 +42,7 @@ import urllib.request
 from typing import Callable
 
 # The workflows that test a push to main.
-WORKFLOWS = ("ci.yml", "android.yml", "broadcast-desktop.yml", "ios.yml", "rust-core.yml")
+WORKFLOWS = ("ci.yml", "android.yml", "broadcast-desktop.yml", "rust-core.yml")
 # Not path-filtered, so a main commit without a run of it is one GitHub has
 # not started yet.
 EVERY_PUSH = "ci.yml"
@@ -62,9 +64,22 @@ def commits_since_release(commits: list[dict]) -> list[str]:
     return shas
 
 
+def on_mac(job: dict) -> bool:
+    return any(label.startswith(("macos", "xcode")) for label in job["labels"])
+
+
+def unfinished(run: dict, jobs_of: Callable[[dict], list[dict]]) -> bool:
+    """Is there anything left in this run to wait for?"""
+    if run["status"] == "completed":
+        return False
+    left = [j for j in jobs_of(run) if j["status"] != "completed"]
+    # None left in a run that goes on: the next jobs are about to appear.
+    return not left or not all(on_mac(j) for j in left)
+
+
 def judge(runs: list[dict], jobs_of: Callable[[dict], list[dict]]) -> tuple[list[str], list[str]]:
     """(waiting, failed) for one workflow's runs, newest first."""
-    waiting = [f"{r['name']} {r['status']}: {r['html_url']}" for r in runs if r["status"] != "completed"]
+    waiting = [f"{r['name']} {r['status']}: {r['html_url']}" for r in runs if unfinished(r, jobs_of)]
     if waiting:
         return waiting, []
     failed: list[str] = []
@@ -77,6 +92,8 @@ def judge(runs: list[dict], jobs_of: Callable[[dict], list[dict]]) -> tuple[list
                 failed.append(f"{run['name']} ended as {run['conclusion']} without running a job: {run['html_url']}")
             continue
         for job in jobs:
+            if on_mac(job):
+                continue
             name, verdict = job["name"], job["conclusion"]
             if verdict == "skipped" or name in decided or name in NOT_A_TEST:
                 continue
@@ -100,7 +117,7 @@ class Main:
     def jobs(self, run: dict) -> list[dict]:
         # A finished attempt's jobs don't change; a re-run is a new attempt.
         key = (run["id"], run["run_attempt"])
-        if key not in self._jobs:
+        if key not in self._jobs or run["status"] != "completed":
             found: list[dict] = []
             page = 1
             while True:

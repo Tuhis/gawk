@@ -14,7 +14,9 @@
 # `refresh` re-runs the check when its answer can have changed:
 #   * a push to main. release-please leaves its PR alone when a commit
 #     releases nothing (refactor, test, ci), so the PR's own events miss it.
-#   * a run on main turning green, for a check that had failed: a re-run flake.
+#   * a run on main finishing, for a check that had failed: a re-run flake.
+#     Whatever its conclusion, because a macOS job GitHub never started turns
+#     a run red, and main_green.py doesn't count those.
 #
 # Hosted runners on purpose: the check mostly waits, and must not hold one of
 # the self-hosted slots main's runs are waiting for.
@@ -26,7 +28,7 @@ on:
   push:
     branches: [main]
   workflow_run:
-    workflows: [CI, android, broadcast-desktop, ios, rust-core]
+    workflows: [CI, android, broadcast-desktop, rust-core]
     types: [completed]
     branches: [main]
 
@@ -64,8 +66,7 @@ jobs:
     if: >-
       github.event_name == 'push' ||
       (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.conclusion == 'success')
+       github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

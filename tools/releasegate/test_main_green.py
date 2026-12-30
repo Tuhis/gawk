@@ -8,8 +8,10 @@ import main_green as mg
 REL = "chore: release main (#1)"
 
 
-def job(name, conclusion="success"):
-    return {"name": name, "conclusion": conclusion, "html_url": f"job/{name}"}
+def job(name, conclusion="success", on="ioio-k8s"):
+    """A job; conclusion None is one that hasn't finished."""
+    status = "completed" if conclusion else "queued"
+    return {"name": name, "status": status, "conclusion": conclusion, "labels": [on], "html_url": f"job/{name}"}
 
 
 class Repo:
@@ -79,17 +81,39 @@ class State(unittest.TestCase):
     def test_the_last_releases_own_push_counts_and_nothing_older(self):
         r = Repo(("b", "docs: x"), ("a", REL), ("z", "fix: old"))
         r.run("ci.yml", "b", [job("changes")])
-        r.run("ios.yml", "z", [job("xcode", "failure")], conclusion="failure")
+        r.run("rust-core.yml", "z", [job("xcode", "failure")], conclusion="failure")
         self.assertGreen(r)
-        r.run("ios.yml", "a", [job("rust", "failure")], conclusion="failure")
+        r.run("rust-core.yml", "a", [job("rust", "failure")], conclusion="failure")
         self.assertFailed(r, "rust: failure")
 
     def test_an_unfinished_run_waits_even_over_an_older_failure(self):
         r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "b", [job("changes")])
-        r.run("ios.yml", "b", status="queued")
-        r.run("ios.yml", "a", [job("xcode", "failure")], conclusion="failure")
+        r.run("rust-core.yml", "b", status="queued")
+        r.run("rust-core.yml", "a", [job("xcode", "failure")], conclusion="failure")
         _, waiting, failed = r.state()
         self.assertEqual((len(waiting), failed), (1, []))
+
+    def test_macos_jobs_are_not_judged(self):
+        r = Repo(("a", REL)).run("ci.yml", "a", [
+            job("server"),
+            job("relay-macos", "cancelled", on="macos-latest"),
+            job("relay-darwin", "failure", on="macos-latest"),
+        ], conclusion="failure")
+        self.assertGreen(r)
+
+    def test_a_run_with_only_macos_jobs_left_is_judged_now(self):
+        r = Repo(("a", REL)).run("ci.yml", "a", [job("server"), job("mac", None, on="macos-latest")], status="in_progress")
+        self.assertGreen(r)
+        r = Repo(("a", REL)).run("ci.yml", "a", [job("server", "failure"), job("mac", None, on="xcode-27")], status="in_progress")
+        self.assertFailed(r, "server: failure")
+
+    def test_a_run_with_another_job_left_waits(self):
+        r = Repo(("a", REL)).run("ci.yml", "a", [job("server", None), job("mac", None, on="macos-latest")], status="in_progress")
+        self.assertEqual(len(r.state()[1]), 1)
+
+    def test_a_run_between_jobs_waits(self):
+        r = Repo(("a", REL)).run("ci.yml", "a", [job("changes")], status="in_progress")
+        self.assertEqual(len(r.state()[1]), 1)
 
     def test_ci_not_started_on_the_tip_waits(self):
         r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "a", [job("changes")])
@@ -97,13 +121,13 @@ class State(unittest.TestCase):
 
     def test_a_superseded_pending_run_is_answered_by_the_newer_one(self):
         r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "b", [job("changes")])
-        r.run("ios.yml", "b", [job("xcode")])
-        r.run("ios.yml", "a", [], conclusion="cancelled")
+        r.run("rust-core.yml", "b", [job("xcode")])
+        r.run("rust-core.yml", "a", [], conclusion="cancelled")
         self.assertGreen(r)
 
     def test_a_cancelled_run_with_nothing_newer_is_not_green(self):
         r = Repo(("b", "fix: x"), ("a", REL)).run("ci.yml", "b", [job("changes")])
-        r.run("ios.yml", "a", [], conclusion="cancelled")
+        r.run("rust-core.yml", "a", [], conclusion="cancelled")
         self.assertFailed(r, "without running a job")
 
     def test_a_workflow_that_did_not_load_is_not_green(self):

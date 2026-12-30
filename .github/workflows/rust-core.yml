@@ -74,8 +74,11 @@ on:
 permissions:
   contents: read
 
+# Every push to main gets a group of its own: in a shared one, a run waiting
+# for a macOS runner holds back the next push's Linux jobs, which a release
+# waits for (tools/releasegate).
 concurrency:
-  group: rust-core-${{ github.ref }}
+  group: rust-core-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

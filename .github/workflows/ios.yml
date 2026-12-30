@@ -79,8 +79,8 @@ env:
 jobs:
   rust:
     # Not on the release PR (nor is any other job with this `if`): main's push
-    # already ran them on the same code, and release-gate.yml holds the
-    # release until main is green.
+    # already runs them on the same code. release-gate.yml does not wait for
+    # macOS jobs, so look at main's run before an iOS release.
     if: ${{ !(startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: xcode-27
     defaults:

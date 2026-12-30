@@ -99,7 +99,9 @@ on the same code. It runs what `main` doesn't (the e2e tiers, the
 bump can break (charts, licences, lock files). Its `main-green` check
 (`release-gate.yml`, `tools/releasegate`) stays pending until `main`'s runs
 finish, and fails unless every job's newest run since the last release
-passed. Clear a failure with a fix, or by re-running a flaky job on `main`;
+passed. macOS jobs, the whole iOS workflow among them, don't count: GitHub's
+macOS runners are too scarce to hold a release on. Look at those yourself
+before a release that touches Apple code. Clear a failure with a fix, or by re-running a flaky job on `main`;
 the check re-runs by itself. To release anyway, put the
 `release-without-green-main` label on the release PR.
 
