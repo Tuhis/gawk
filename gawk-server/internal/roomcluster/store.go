@@ -141,6 +141,10 @@ type Store struct {
 	// departing is the rooms whose local copy is being dropped, a lease lost
 	// or a CR deleted (departLocked). An adoption waits for it.
 	departing map[string]*departure
+	// ending is the UID of the CR whose room the registry is ending right
+	// now, for RoomEnded: the code may already name a recreated CR, which
+	// is not this room's to delete (giveBack). Set only around EndRoom.
+	ending map[string]types.UID
 	// drained: ReleaseAll has run, and this pod adopts nothing any more.
 	drained bool
 }
@@ -231,7 +235,7 @@ func New(opts Options) (*Store, error) {
 		opts.Obfuscate = func(s string) string { return s }
 	}
 	s := &Store{opts: opts, held: make(map[string]*heldLease),
-		adopting: make(map[string]*adoption), departing: make(map[string]*departure)}
+		adopting: make(map[string]*adoption), departing: make(map[string]*departure), ending: make(map[string]types.UID)}
 	s.informer = cache.NewSharedIndexInformer(RoomListerWatcher(opts.Client, opts.Namespace),
 		&unstructured.Unstructured{}, 0, cache.Indexers{})
 	_, _ = s.informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
@@ -638,6 +642,17 @@ func (s *Store) giveBack(ctx context.Context, code, what string, ours func(*room
 	if err != nil {
 		return
 	}
+	// The CR this room is on: the held lease's, or, when its delete or a
+	// renew's NotFound is what ended it, the one endRoom names. A CR the
+	// code names now under another UID is a recreated room, not this one.
+	s.mu.Lock()
+	var uid types.UID
+	if h := s.held[norm]; h != nil {
+		uid = h.uid
+	} else {
+		uid = s.ending[norm]
+	}
+	s.mu.Unlock()
 	s.stopRenew(norm)
 	r, err := s.get(ctx, norm)
 	if err != nil {
@@ -646,7 +661,7 @@ func (s *Store) giveBack(ctx context.Context, code, what string, ours func(*room
 		}
 		return
 	}
-	if !ours(r) {
+	if anotherUID(uid, r.UID) || !ours(r) {
 		return
 	}
 	if _, err := s.deleteFenced(ctx, r); err != nil {
@@ -1224,15 +1239,19 @@ func (s *Store) renewOnce(ctx context.Context, code string, h *heldLease) error 
 	r, err := s.get(opCtx, code)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			// The CR is gone (ended elsewhere); the informer's delete
-			// handler ends the room locally. Nothing left to renew.
-			s.forgetHeld(code, h)
+			// The CR is gone (ended elsewhere): end the room here, as the
+			// informer's delete handler would. That handler may never act
+			// on it: it ignores a delete that is not about the CR this pod
+			// holds, and once the lease is forgotten and the code recreated
+			// it cannot tell, and a coalesced relist sends no delete at all.
+			// Ending twice is harmless.
+			s.endGone(code, h)
 			return errLost
 		}
 		return err
 	}
-	if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName || l.Generation != h.generation {
-		// Force-taken from under us: the stale home must never fight the
+	if l := r.Status.Lease; l == nil || l.Holder != s.opts.PodName || l.Generation != h.generation || anotherUID(h.uid, r.UID) {
+		// Force-taken from under us (or the CR replaced by another): the stale home must never fight the
 		// new one (docs/44 §4.5 "Fencing").
 		s.lose(code, h)
 		return errLost
@@ -1250,17 +1269,47 @@ func (s *Store) renewOnce(ctx context.Context, code string, h *heldLease) error 
 	return nil
 }
 
-// forgetHeld drops h if it is still the held record for code; reports
-// whether it was.
-func (s *Store) forgetHeld(code string, h *heldLease) bool {
+// endGone drops h, whose CR is gone, and ends the room it is for: a
+// renew's NotFound. A no-op when h is no longer the held record.
+func (s *Store) endGone(code string, h *heldLease) {
 	s.mu.Lock()
-	cur, ok := s.held[code]
-	if ok && cur == h {
-		delete(s.held, code)
+	if s.held[code] != h {
+		s.mu.Unlock()
+		h.cancel()
+		return
 	}
+	delete(s.held, code)
+	departed := s.departLocked(code)
 	s.mu.Unlock()
+	defer departed()
 	h.cancel()
-	return ok && cur == h
+	s.opts.Log.Info("room CR gone on renew: room ended", "room_key", s.opts.Obfuscate(code))
+	s.endRoom(code, h.uid)
+}
+
+// endRoom has the registry end the room of the CR with uid as an operator's
+// delete. The registry tells the store (RoomEnded) from inside EndRoom,
+// which is when giveBack reads ending.
+func (s *Store) endRoom(code string, uid types.UID) {
+	if uid != "" {
+		s.mu.Lock()
+		s.ending[code] = uid
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			if s.ending[code] == uid {
+				delete(s.ending, code)
+			}
+			s.mu.Unlock()
+		}()
+	}
+	s.opts.Registry.EndRoom(code, wire.RoomEndReasonOperator)
+}
+
+// anotherUID reports whether have and got are two known, different UIDs:
+// two incarnations of one code. An unknown UID never counts.
+func anotherUID(have, got types.UID) bool {
+	return have != "" && got != "" && have != got
 }
 
 // lose drops h, whose lease another pod took, and has the transport drop the
@@ -1518,7 +1567,7 @@ func (s *Store) observeDelete(obj any) {
 	if s.opts.OnRoomObserved != nil {
 		s.opts.OnRoomObserved(r, true)
 	}
-	s.opts.Registry.EndRoom(r.Name, wire.RoomEndReasonOperator)
+	s.endRoom(r.Name, r.UID)
 }
 
 // anotherIncarnationLocked reports whether deleted, a CR the informer says
@@ -1530,14 +1579,11 @@ func (s *Store) observeDelete(obj any) {
 // acting on it would end the new room by name. A UID that is not known
 // (empty) never counts as another. Called under s.mu.
 func (s *Store) anotherIncarnationLocked(deleted *rooms.Room, h *heldLease) bool {
-	if deleted.UID == "" {
-		return false
-	}
 	if h != nil && h.uid != "" {
-		return h.uid != deleted.UID
+		return anotherUID(h.uid, deleted.UID)
 	}
 	cur, ok := s.cached(deleted.Name)
-	return ok && cur.UID != "" && cur.UID != deleted.UID
+	return ok && anotherUID(cur.UID, deleted.UID)
 }
 
 // Run starts the informer and the janitor, blocking until ctx ends. Start

@@ -2,13 +2,17 @@ package roomcluster
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/Tuhis/gawk/gawk-server/rooms"
+	"github.com/Tuhis/gawk/gawk-server/wire"
 )
 
 // withUID gives cr the UID the API server would have given it.
@@ -101,5 +105,61 @@ func TestALateDeleteIsNotDispatchedOnceTheNewCRIsCached(t *testing.T) {
 	}
 	if _, _, ended := c.reg.snapshot(); len(ended) != 0 {
 		t.Fatalf("ended %v", ended)
+	}
+}
+
+// A renew that finds the CR gone ends this pod's copy of the room itself.
+// It used to forget the lease and leave the room to the informer's delete
+// handler, which skips a delete that is not about the CR it holds: with
+// the lease already forgotten and the code recreated (and cached), the old
+// room would run on, and an adoption here would carry its participants
+// into the new one (review of #1192).
+func TestARenewThatFindsTheCRGoneEndsTheRoom(t *testing.T) {
+	client := newFakeDynamic(t, roomObject(t, withUID(staticCR("tuhisroom", nil), "uid-first")))
+	a := newTestStore(t, client, "pod-a", newFakeClock(), func(o *Options) { o.RenewInterval = time.Hour })
+	ctx := context.Background()
+	if err := a.Adopt(ctx, "tuhisroom"); err != nil {
+		t.Fatalf("Adopt: %v", err)
+	}
+	if err := a.rooms().Delete(ctx, "tuhisroom", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.renewOnce(ctx, "tuhisroom", a.heldLease("tuhisroom")); !errors.Is(err, errLost) {
+		t.Fatalf("renewOnce = %v, want errLost", err)
+	}
+	if _, held := a.Holding("tuhisroom"); held {
+		t.Error("still held after the CR went")
+	}
+	if _, _, ended := a.reg.snapshot(); len(ended) != 1 || ended[0] != "tuhisroom/"+strconv.Itoa(int(wire.RoomEndReasonOperator)) {
+		t.Fatalf("ended = %v, want the room ended as the operator's delete", ended)
+	}
+}
+
+// When a room ends after its CR was deleted, the store deletes "its" CR by
+// name; a CR recreated under that code by then is another room, and a
+// dynamic one with no lease yet looked like this pod's to delete.
+func TestAnEndedRoomDoesNotDeleteTheCRThatReplacedIt(t *testing.T) {
+	client := newFakeDynamic(t, roomObject(t, withUID(dynamicCR("k7xq2m", nil, nil), "uid-first")))
+	a := newTestStore(t, client, "pod-a", newFakeClock(), func(o *Options) { o.RenewInterval = time.Hour })
+	ctx := context.Background()
+	if err := a.Adopt(ctx, "k7xq2m"); err != nil {
+		t.Fatalf("Adopt: %v", err)
+	}
+	if err := a.rooms().Delete(ctx, "k7xq2m", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.rooms().Create(ctx, roomObject(t, withUID(dynamicCR("k7xq2m", nil, nil), "uid-second")), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// The registry ends the room on the first CR's delete and tells the
+	// store, as the real one does from EndRoom.
+	a.reg.onEnd = func(code string) { a.RoomEnded(code) }
+	a.observeDelete(roomObject(t, withUID(dynamicCR("k7xq2m", nil, nil), "uid-first")))
+
+	if _, _, ended := a.reg.snapshot(); len(ended) != 1 {
+		t.Fatalf("ended = %v, want the first room ended", ended)
+	}
+	if got := getRoom(t, client, "k7xq2m"); got.UID != "uid-second" {
+		t.Fatalf("the CR now is %q", got.UID)
 	}
 }

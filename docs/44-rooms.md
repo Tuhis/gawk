@@ -250,7 +250,11 @@ tile.
   the first CR's delete to the handlers after a recreated CR was added and
   even taken, so the store ignores a delete whose UID is not the held
   lease's (or, when it holds none, the cached CR's). Matching by name ended
-  the new room. *(Added 2026-12-30.)*
+  the new room. So that skip never leaves an old room running, a renew that
+  finds its CR gone ends the room itself instead of waiting for the delete
+  event, and a room's end deletes a CR only if its UID is the one the room
+  was on (a recreated dynamic CR with no lease yet looked like this pod's).
+  *(Added 2026-12-30.)*
 - **Janitor**: deletes dynamic `Room` CRs whose lease is stale past a
   long window *and* whose `emptySince` is older than the empty grace, and
   nothing else. Static CRs are never janitored.

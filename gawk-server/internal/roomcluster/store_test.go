@@ -70,6 +70,9 @@ type recordingRegistry struct {
 	adopted  []*rooms.Room
 	ended    []string
 	adoptRet bool
+	// onEnd, when set, runs after EndRoom is recorded, outside the lock:
+	// the real registry tells the store (RoomEnded) from there.
+	onEnd func(code string)
 }
 
 func (r *recordingRegistry) UpsertStatic(def roomsrv.StaticRoom) error {
@@ -88,8 +91,12 @@ func (r *recordingRegistry) AdoptDynamic(cr *rooms.Room) bool {
 
 func (r *recordingRegistry) EndRoom(code string, reason uint8) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.ended = append(r.ended, code+"/"+strconv.Itoa(int(reason)))
+	onEnd := r.onEnd
+	r.mu.Unlock()
+	if onEnd != nil {
+		onEnd(code)
+	}
 }
 
 func (r *recordingRegistry) snapshot() (upserts []roomsrv.StaticRoom, adopted []*rooms.Room, ended []string) {
