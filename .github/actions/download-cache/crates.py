@@ -56,10 +56,14 @@ def from_store(entry: Path, checksum: str) -> bytes | None:
 
 
 def write(path: Path, data: bytes) -> None:
-    """Whole or not at all: another job may be reading or writing it."""
+    """Whole or not at all: another job may be reading or writing it. Root, in a
+    container job, gives it to the directory's owner (action.yml has the why)."""
     tmp = path.with_name(f".{path.name}.{os.uname().nodename}.{os.getpid()}")
     try:
         tmp.write_bytes(data)
+        if os.geteuid() == 0:
+            directory = path.parent.stat()
+            os.chown(tmp, directory.st_uid, directory.st_gid)
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)

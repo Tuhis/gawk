@@ -602,7 +602,10 @@ and icon match the window. This is verified in V-11. The desktop entry's
 ### D12 — Build and CI: an `ubuntu:24.04` container for everything that builds the shipped Linux app
 
 *Since 2026-12-29* `test-ubuntu-26` also runs the Linux tests on
-`ubuntu:26.04`; nothing it compiles ships (OD14).
+`ubuntu:26.04`; nothing it compiles ships (OD14). Its image is the
+`latest-26.04` tag of `gawk-desktop-ci`, the same Dockerfile stage on the newer
+base, when the `DESKTOP_CI_IMAGE_26_04` repository variable names it, and the
+stock image otherwise.
 
 - **In the container.** The Linux product build, plus the host clippy,
   tests and coverage for `cfg(target_os = "linux")` modules, run in an

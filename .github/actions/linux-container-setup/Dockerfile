@@ -1,6 +1,6 @@
 # ghcr.io/tuhis/gawk-desktop-ci: the Linux toolchain broadcast-desktop.yml's
 # `lint-host`, `test` and `linux` jobs build and test with (docs/58 D12),
-# in two forms, one per stage below. Both are ubuntu:24.04 with this
+# in two forms, one per stage below. Both are Ubuntu 24.04 with this
 # action's install-deps.sh and the toolchain rust-toolchain.toml pins already
 # applied — the 61-110 s each of those jobs spent on apt and rustup, every
 # run, on runners whose image store dies with the pod.
@@ -13,6 +13,11 @@
 # Built from the repository root by .github/workflows/desktop-ci-image.yml.
 # action.yml says why a stale copy is harmless.
 
+# Before the first FROM, because FROM lines read them. UBUNTU: `ci`'s base.
+# IMAGE: the stage `check` looks at.
+ARG UBUNTU=24.04
+ARG IMAGE=ci
+
 # `ci` (tags `latest`, `<sha>`): the CONTAINER image. A job names it in
 # `container:` and runs inside it on the ordinary ioio-k8s pool, which pulls
 # it into each pod's fresh, RAM-backed dind store — 29-62 s of "Initialize
@@ -21,12 +26,18 @@
 #
 # 24.04 on purpose, and held there in renovate.json5: a base bump raises the
 # shipped binary's glibc floor (OD14). It sat on 26.04 from 2026-11-06 to
-# 2026-12-29 unnoticed, because our own runners use the other stage. The
-# tests run on 26.04 too, in broadcast-desktop.yml's `test-ubuntu-26`.
-FROM ubuntu:24.04 AS ci
+# 2026-12-29 unnoticed, because our own runners use the other stage; the
+# `check` stage below is what notices now.
+#
+# UBUNTU=26.04 builds the same stage as the image of broadcast-desktop.yml's
+# `test-ubuntu-26` (tags `latest-26.04`, `<sha>-26.04`), which tests on that
+# release and ships nothing. An argument, not a second stage, so the two
+# cannot drift apart.
+FROM ubuntu:${UBUNTU} AS ci
 
+ARG UBUNTU
 LABEL org.opencontainers.image.source="https://github.com/Tuhis/gawk"
-LABEL org.opencontainers.image.description="gawk-broadcast-desktop Linux CI: ubuntu:24.04 + GStreamer/PipeWire build and test deps + the pinned Rust toolchain"
+LABEL org.opencontainers.image.description="gawk-broadcast-desktop Linux CI: ubuntu:${UBUNTU} + GStreamer/PipeWire build and test deps + the pinned Rust toolchain"
 
 # apt first, as its own layer: it is the large one, and docker pulls layers in
 # parallel. The lists are dropped afterwards; install-deps.sh runs its own
@@ -96,3 +107,11 @@ RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/ \
     && go version
 
 USER runner
+
+# Never published: fails unless the stage IMAGE names is Ubuntu EXPECT.
+# desktop-ci-image.yml builds it for each image before pushing that image, and
+# states EXPECT itself, so neither a changed UBUNTU default nor a new
+# actions-runner base can move an image to another release unnoticed.
+FROM ${IMAGE} AS check
+ARG EXPECT
+RUN . /etc/os-release; echo "Ubuntu $VERSION_ID, expected $EXPECT"; [ "$VERSION_ID" = "$EXPECT" ]
