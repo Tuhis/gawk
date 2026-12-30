@@ -5457,18 +5457,43 @@ jobs:
     needs: changes
     if: needs.changes.outputs.relay_portable == 'true'
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
-    container: ubuntu:26.04
+    env:
+      PACKAGES: internal/relaystate internal/lanaddr internal/tlsutil internal/relayconsole internal/poplink internal/popclient cmd/gawk-relay
     timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
     steps:
+      # Compiled on the runner, with its own Go and the shared Go cache like
+      # the other Go jobs, and run in a clean container that has only Wine.
+      # When the whole job was that container, setup-go took 107-174 s of it
+      # (2026-12-30), downloading the toolchain and a 390 MB Go cache. The
+      # container can't mount the shared cache instead: it runs as root, and
+      # root's files there would lock the other jobs out.
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        if: ${{ !vars.RUNNER_LABEL }}
+        with:
+          go-version-file: gawk-server/go.mod
+          cache-dependency-path: gawk-server/go.sum
+      - uses: ./.github/actions/go-shared-cache
+      - name: Compile the unit tests for windows/amd64
+        working-directory: gawk-server
+        run: |
+          set -euo pipefail
+          for pkg in $PACKAGES; do
+            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/$(tr / _ <<<"$pkg").test.exe" "./$pkg"
+          done
+      # The steps with `shell: docker exec` run in it. Same paths inside as
+      # outside, which is also how it finds each step's script.
+      - name: Start the Wine container
+        run: |
+          docker run -d --name wine -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$RUNNER_TEMP:$RUNNER_TEMP" \
+            -w "$GITHUB_WORKSPACE/gawk-server" -e RUNNER_TEMP -e PACKAGES \
+            -e WINEDEBUG=-all -e WINEPREFIX=/tmp/wine-prefix ubuntu:26.04 sleep infinity
       # Wine and what it needs is 331 MB from apt, the same files every run
       # (2026-12-30). On the self-hosted runners it comes through the
       # cluster's caching proxy, as in broadcast-desktop.yml's `linux-deb`,
-      # which explains the script. Inline because it runs before the checkout
-      # (the image has no git). To stop using the cache, delete this step.
+      # which explains the script. To stop using the cache, delete this step.
       - name: Use the cluster's apt cache if there is one
+        shell: docker exec wine bash -eo pipefail {0}
         run: |
           cat > /usr/local/bin/gawk-apt-proxy <<'EOF'
           #!/bin/bash
@@ -5491,9 +5516,10 @@ jobs:
             > /etc/apt/apt.conf.d/98-gawk-apt-cache
           echo "apt will use: $(/usr/local/bin/gawk-apt-proxy http://archive.ubuntu.com/)"
       - name: Install Wine
+        shell: docker exec wine bash -eo pipefail {0}
         run: |
           set -euo pipefail
-          packages=(ca-certificates git wine wine64)
+          packages=(ca-certificates wine wine64)
           # Download on its own first, so that a cache that breaks costs time
           # and not the job: through the cache, then with the cache told to
           # fetch again, then without it. apt checks what it gets either way.
@@ -5511,23 +5537,14 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
           wine --version
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: gawk-server/go.mod
-          cache-dependency-path: gawk-server/go.sum
       - name: Unit tests for windows/amd64, under Wine
-        working-directory: gawk-server
-        env:
-          WINEDEBUG: -all
-          WINEPREFIX: /tmp/wine-prefix
+        shell: docker exec wine bash -eo pipefail {0}
         run: |
           set -euo pipefail
           failed=()
           skip='^(TestRelayServesTheConsole|TestRelayRefusesANonLoopbackConsole|TestRelayStartsWithNoConfiguration|TestRelayRestartResumesABroadcast|TestRelayServesItsNamedAddress|TestStandaloneRelaySendsLocalRelayInfo|TestRelayIgnoresDevCert)$'
-          for pkg in internal/relaystate internal/lanaddr internal/tlsutil internal/relayconsole internal/poplink internal/popclient cmd/gawk-relay; do
+          for pkg in $PACKAGES; do
             exe="$RUNNER_TEMP/$(tr / _ <<<"$pkg").test.exe"
-            GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$exe" "./$pkg"
             echo "::group::$pkg"
             # Every package runs, so one failure cannot hide the next.
             if ! (cd "$pkg" && wine "$exe" -test.v -test.timeout=10m -test.skip "$skip"); then
