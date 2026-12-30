@@ -292,6 +292,8 @@ pub struct Shell {
     pending_error: Option<String>,
     /// Debounces a quality change while live into one restart (docs/64 D13).
     quality_timer: slint::Timer,
+    /// What the latest media build was prepared with.
+    prepared_settings: Option<MediaSettings>,
     /// The header's probe of the selected relay (docs/64 D1).
     probe: ProbeState,
     /// The room this broadcast just left, for Rejoin (docs/64 D6).
@@ -457,6 +459,7 @@ fn build_shell(
         last_sent: None,
         pending_error: None,
         quality_timer: slint::Timer::default(),
+        prepared_settings: None,
         probe: ProbeState::default(),
         left_room: None,
         edit_server: DEFAULT_SERVER_NAME.to_string(),

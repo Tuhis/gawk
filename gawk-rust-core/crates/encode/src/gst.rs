@@ -229,6 +229,8 @@ fn force_key_unit() -> gst::Event {
 pub struct GstTrialRunner {
     pub fps: u32,
     pub peak_bps: u32,
+    /// The advanced settings, so a trial runs what the live path will.
+    pub tuning: gst_policy::VaTuning,
 }
 
 /// How long a trial may take in all, before it is a failure.
@@ -241,7 +243,7 @@ impl cascade::TrialRunner for GstTrialRunner {
         let c = gst_policy::find(&candidate.id)
             .ok_or_else(|| format!("{} is not a cascade element", candidate.id))?;
         init()?;
-        let specs = gst_policy::trial_plan(c, self.fps, self.peak_bps);
+        let specs = gst_policy::trial_plan(c, self.fps, self.peak_bps, self.tuning);
         let missing = missing(&specs);
         if !missing.is_empty() {
             return Err(format!(
