@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.85.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.84.0...gawk-app/v0.85.0) (2026-12-30)
+
+
+### Features
+
+* **app:** show a room's streams together in iPhone native fullscreen ([#1209](https://github.com/Tuhis/gawk/issues/1209)) ([fecf9f5](https://github.com/Tuhis/gawk/commit/fecf9f5a1830d09fd6c496b80baeaaf928db9634))
+
 ## [0.84.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.83.0...gawk-app/v0.84.0) (2026-12-30)
 
 
