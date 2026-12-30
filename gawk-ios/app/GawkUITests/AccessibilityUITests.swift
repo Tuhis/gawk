@@ -152,6 +152,23 @@ final class AccessibilityUITests: XCTestCase {
         audit(app, "People", videoInView: true)
     }
 
+    /// Waits until `element` has stopped moving: the text size audit resizes
+    /// the screen and compares, so one still sliding in could fail it, the
+    /// likely cause of a one-off on Edit server (CI, 2026-12-30).
+    private func settle(_ element: XCUIElement) {
+        XCTAssertTrue(element.waitForExistence(timeout: UIWait.step), "\(element)")
+        let deadline = Date().addingTimeInterval(UIWait.step)
+        var last = element.frame
+        var still = 0
+        while still < 3, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            let now = element.frame
+            still = now == last ? still + 1 : 0
+            last = now
+        }
+        XCTAssertEqual(still, 3, "\(element) never came to rest")
+    }
+
     /// AX5: the lists grow and no label is cut off.
     func testTheListsAtTheLargestTextSize() {
         let app = XCUIApplication()
@@ -193,6 +210,10 @@ final class AccessibilityUITests: XCTestCase {
         check("Settings")
         shot("ax5-settings", app)
         app.buttons["server.info.gawk"].tap()
+        XCTAssertTrue(app.navigationBars["Edit server"].waitForExistence(timeout: UIWait.step))
+        settle(app.descendants(matching: .any)["server.name"].firstMatch)
+        shot("ax5-edit-server", app)
         check("Edit server")
+        shot("ax5-edit-server-after", app)
     }
 }
