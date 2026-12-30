@@ -186,7 +186,7 @@ anything durable they taught us into the relevant `docs/NN-*.md` gotchas).
     connect: a viewer joining an away broadcast has legitimately received
     nothing yet.
   - *Relay — the count keepalive no longer stops when the broadcaster does*
-    (`hub.go` `PumpViewerCounts`). This is what makes the watchdog sound rather
+    (`viewercount.go` `PumpViewerCounts`). This is what makes the watchdog sound rather
     than merely aggressive: the pump used to skip hubs with no active
     publisher, so "session dead" and "broadcaster stepped away" were
     indistinguishable on the wire, and any silence-based watchdog had to choose
