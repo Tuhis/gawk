@@ -2356,6 +2356,11 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
     await page.getByRole('button', { name: 'Stop streaming' }).waitFor({ state: 'visible', timeout: 10_000 });
     log('leave ok: the stream is out of the room, the broadcast is still live');
     writeFileSync(join(OUT, 'rooms-gated-left.png'), await page.screenshot());
+    // Ended here, not by the browser closing: a close the relay never hears
+    // leaves the broadcast up until the idle timeout, into the next pass.
+    await page.mouse.move(400, 300);
+    await page.getByRole('button', { name: 'Stop streaming' }).click();
+    await pollFor(async () => (await relayRooms(opsUrl)).active.length === 0, 10_000, 200, 'Stop to end the broadcast');
   } finally {
     await browser.close();
   }
@@ -2367,7 +2372,6 @@ async function roomsGatedPass({ relayUrl, certHash, opsUrl }) {
 // the witness that a wrong secret starts no broadcast and never drops the
 // participant, and the page's own dials that the secret cost no second one.
 async function roomsGatedStartPass({ relayUrl, certHash, opsUrl }) {
-  await pollFor(async () => (await relayRooms(opsUrl)).active.length === 0, 20_000, 500, 'the last pass’s broadcast to end');
   const browser = await launchBrowser([`--auto-select-tab-capture-source-by-title=${ANIM_TITLE}`]);
   try {
     const context = await newAppContext(browser, { relayUrl, certHash });
