@@ -1,9 +1,11 @@
 import type { RefObject } from 'react';
+import type { ViewerDeliveryMode } from '../../transport/resilient';
 import { useAutoHide } from '../../lib/useAutoHide';
 import { useFullscreen } from '../../lib/useFullscreen';
 import { useHotkey } from '../../lib/useHotkey';
 import { useStageGestures } from '../../lib/stageGestures';
 import { useWakeLock } from '../../lib/useWakeLock';
+import type { NativeSurface } from './RoomTile';
 
 // The viewer's idle period (ViewerScreen CONTROL_IDLE_MS): the dock fades
 // after the same 3 s.
@@ -17,6 +19,8 @@ export function useRoomChrome({
   previewOnly,
   overlayOpen,
   touch,
+  nativeSurface,
+  deliveryMode,
 }: {
   rootRef: RefObject<HTMLDivElement | null>;
   // The one picture on the stage's shape, or null: it decides a phone's
@@ -27,10 +31,21 @@ export function useRoomChrome({
   // Anything open over the stage holds the chrome up.
   overlayOpen: boolean;
   touch: boolean;
+  // iPhone only: the hidden video of the one stream on the stage, which
+  // native fullscreen presents. Null keeps the whole-room pseudo-fullscreen.
+  nativeSurface: NativeSurface | null;
+  deliveryMode: ViewerDeliveryMode;
 }) {
-  const { isFullscreen, tier, toggle: toggleFullscreen } = useFullscreen(rootRef, null, {
-    orientation: () => (stageAspect === null ? null : stageAspect >= 1 ? 'landscape' : 'portrait'),
-  });
+  const { isFullscreen, tier, toggle: toggleFullscreen } = useFullscreen(
+    rootRef,
+    nativeSurface?.video ?? null,
+    {
+      onNativeEnter: () => nativeSurface?.onEnter(),
+      onNativeExit: () => nativeSurface?.onExit(),
+      orientation: () => (stageAspect === null ? null : stageAspect >= 1 ? 'landscape' : 'portrait'),
+    },
+    deliveryMode,
+  );
   useHotkey({ key: 'f' }, () => toggleFullscreen());
   useWakeLock(tilesShown || previewOnly);
 

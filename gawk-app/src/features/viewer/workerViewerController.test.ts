@@ -146,6 +146,33 @@ describe('WorkerViewerController message shapes (R22 MF2)', () => {
     controller.armPresentation();
     expect(arms()).toEqual([{ type: 'arm' }, { type: 'arm', audio: 'opus' }]);
   });
+
+  // A room's tile that stops being fullscreen's stream, then is it again: the
+  // old muxer's segments still in flight must not reach the new presenter.
+  it('gated: disarm stops the muxer, and its late segments are dropped until the ack', () => {
+    const onEvent = vi.fn();
+    const controller = new WorkerViewerController(
+      makeCanvas(),
+      { onEvent, onUnsupported: () => {} },
+      { presentationMux: true },
+    );
+    controller.start(START);
+    workers[0].boot();
+    controller.disarmPresentation(); // nothing armed: nothing sent
+    controller.armPresentation();
+    controller.disarmPresentation();
+    controller.armPresentation();
+    const types = workers[0].posted.map((p) => (p.msg as { type: string }).type);
+    expect(types).toEqual(['init', 'start', 'arm', 'disarm', 'arm']);
+
+    const seg = { type: 'muxSegment', kind: 'init', track: 'video', mime: 'm', data: new ArrayBuffer(1) };
+    workers[0].onmessage?.({ data: seg });
+    expect(onEvent).not.toHaveBeenCalled();
+    workers[0].onmessage?.({ data: { type: 'muxDisarmed' } });
+    expect(onEvent).not.toHaveBeenCalled();
+    workers[0].onmessage?.({ data: seg });
+    expect(onEvent).toHaveBeenCalledTimes(1);
+  });
 });
 
 // A worker that never boots must not strand the viewer on "Connecting…": the

@@ -71,6 +71,7 @@ describe('parseRoute', () => {
     expect(parseRoute('#/debug/view')).toEqual({ view: 'debug-view' });
     expect(parseRoute('#/debug/loopback')).toEqual({ view: 'debug-loopback' });
     expect(parseRoute('#/debug/camera')).toEqual({ view: 'debug-camera' });
+    expect(parseRoute('#/debug/merge')).toEqual({ view: 'debug-merge' });
   });
 
   it('keeps the debug viewer on its own route when it appends an id', () => {

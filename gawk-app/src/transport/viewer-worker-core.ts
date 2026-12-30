@@ -65,6 +65,10 @@ export type ViewerWorkerCommand =
   // (what Chrome takes), 'aac' transcodes the decoded PCM because iOS refuses
   // Opus in MP4. Absent keeps the presentation video-only.
   | { type: 'arm'; audio?: AudioMuxCodec }
+  // Drop the muxer; answered by 'muxDisarmed'. The next 'arm' starts a fresh
+  // one, init segment included. A room sends it when another stream becomes
+  // the one fullscreen would present.
+  | { type: 'disarm' }
   // The audio sink's ~4 Hz playhead report, travelling the reverse direction
   // of the stats flow. The AudioContext is main-thread-only, so this is how
   // the worker's pipeline gets an audio clock. atEpochMs is absolute
@@ -145,7 +149,9 @@ export type { AudioTapEvent } from './fmp4-muxer';
 // before transferring the OffscreenCanvas, and falls back to the main-thread
 // pipeline otherwise (Firefox worker WebCodecs is the main risk).
 export type ViewerWorkerBoot = { type: 'boot'; supported: boolean };
-export type ViewerWorkerOutbound = ViewerWorkerEvent | ViewerWorkerBoot;
+// Shell-level answer to 'disarm': no segment of the dropped muxer follows it.
+export type ViewerWorkerMuxDisarmed = { type: 'muxDisarmed' };
+export type ViewerWorkerOutbound = ViewerWorkerEvent | ViewerWorkerBoot | ViewerWorkerMuxDisarmed;
 
 export interface WorkerHost {
   // The optional transfer list carries decoded audio buffers across

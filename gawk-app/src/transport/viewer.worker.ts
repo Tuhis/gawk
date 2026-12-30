@@ -125,6 +125,8 @@ const audioPcmTap = (chunk: DecodedAudioChunk): void => {
   const m = muxer;
   if (!m || muxAudio !== 'aac') return;
   transcoder ??= new AacTranscoder((out) => {
+    // An output already queued when a disarm dropped this muxer.
+    if (m !== muxer) return;
     if (out.description) {
       postSegments(
         m.setAudioConfig({
@@ -192,7 +194,7 @@ ctx.onmessage = (e: MessageEvent) => {
       break;
     }
     case 'arm': {
-      // Idempotent: one muxer per worker, ever — a repeat arm (or one after a
+      // Idempotent: one muxer until a disarm — a repeat arm (or one after a
       // reconnect) must not restart the segment timeline. `audio` is the main
       // thread's Opus-in-MP4 verdict; a later arm may only ever turn it on
       // (audio can start after the first arm — the config is a 1 Hz message).
@@ -201,6 +203,15 @@ ctx.onmessage = (e: MessageEvent) => {
       muxer = new Fmp4Muxer();
       break;
     }
+    case 'disarm':
+      // muxAudio stays: it is the device's verdict, not this muxer's. The
+      // transcoder goes too, so the next one sends its AudioSpecificConfig to
+      // the next muxer.
+      transcoder?.close();
+      transcoder = null;
+      muxer = null;
+      ctx.postMessage({ type: 'muxDisarmed' });
+      break;
     case 'start':
       core?.start(cmd);
       break;

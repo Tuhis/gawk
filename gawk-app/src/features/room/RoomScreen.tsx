@@ -75,6 +75,7 @@ import { useInviteAskLine } from './useInviteAskLine';
 import { presetMenuItems, roomMenuItems } from './roomMenuItems';
 import { useStageGeometry, useVoiceFooterFit } from './useStageGeometry';
 import { StageTiles } from './StageTiles';
+import type { NativeSurface } from './RoomTile';
 import { ObsStatusPill, RoomCards } from './RoomCards';
 import { RoomHeaderBar } from './RoomHeaderBar';
 import { RoomFooter } from './RoomFooter';
@@ -317,10 +318,14 @@ export function RoomView({
   // The one picture on the stage decides a phone's fullscreen orientation
   // (review round 1 on #924): Focus's stream, or a lone stream; a stage of
   // several keeps the phone as it is held.
-  const stageAspect = (() => {
-    const one = effectiveMode === 'focus' ? focused : shown.length === 1 ? shown[0].attachment : null;
-    return one ? (shapes[one.broadcastId] ?? null) : null;
-  })();
+  const stagePicture = effectiveMode === 'focus' ? focused : shown.length === 1 ? shown[0].attachment : null;
+  const stageAspect = stagePicture ? (shapes[stagePicture.broadcastId] ?? null) : null;
+  // iPhone: that one picture's hidden video, for native fullscreen. A tile
+  // clears only its own, since the next one may have reported first.
+  const [native, setNative] = useState<{ id: string; surface: NativeSurface } | null>(null);
+  const onNativeSurface = useCallback((id: string, surface: NativeSurface | null) => {
+    setNative((prev) => (surface ? { id, surface } : prev?.id === id ? null : prev));
+  }, []);
   // The creator guard keeps a help left open by a creator who lost the
   // flag (a reconnect without the token) from pinning the chrome forever.
   const anyOverlayOpen =
@@ -342,7 +347,13 @@ export function RoomView({
     previewOnly,
     overlayOpen: anyOverlayOpen,
     touch,
+    // A call's people page shows no stream, so fullscreen stays the room's.
+    nativeSurface: phoneCall.page === 'people' ? null : (native?.surface ?? null),
+    deliveryMode: mainConfig.delivery,
   });
+  // While the native player is up its stream stays the target: a second
+  // stream joining the room must not close it.
+  const nativeTarget = tier === 'video' && native ? native.id : (stagePicture?.broadcastId ?? null);
 
   const roomKey = snapshot && snapshot.key.length > 0 ? bytesToHex(snapshot.key) : null;
 
@@ -673,6 +684,10 @@ export function RoomView({
           statsHost={rootEl}
           onTileMenu={menus.openTileMenu}
           onCloseStats={menus.closeStats}
+          nativeTarget={nativeTarget}
+          onNativeSurface={onNativeSurface}
+          masterVolume={sound.masterVolume}
+          masterMuted={sound.masterMuted}
         />
       </div>
 

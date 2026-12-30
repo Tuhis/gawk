@@ -10,6 +10,7 @@ import { BlockedPage } from './features/report/BlockedPage';
 import { DebugShell } from './features/debug/DebugShell';
 import { DebugIndex } from './features/debug/DebugIndex';
 import { CameraProbe } from './features/debug/CameraProbe';
+import { MergeProbePage } from './features/debug/MergeProbePage';
 import { BroadcastPage } from './features/stream/BroadcastPage';
 import { ViewPage } from './features/stream/ViewPage';
 import { LoopbackPage } from './features/loopback/LoopbackPage';
@@ -104,6 +105,12 @@ function renderRoute(route: Route): ReactElement | null {
       return (
         <DebugShell active="#/debug/camera">
           <CameraProbe />
+        </DebugShell>
+      );
+    case 'debug-merge':
+      return (
+        <DebugShell active="#/debug/merge">
+          <MergeProbePage />
         </DebugShell>
       );
     case 'redirect':

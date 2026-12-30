@@ -4,7 +4,7 @@ import type { PlaybackConfig } from '../viewer/playbackPresets';
 import type { FitResult } from './fitLayout';
 import type { RoomMode } from './roomPrefs';
 import type { NumberedStream } from './roomVisibility';
-import { OwnPreviewTile, RoomTile, type TileEdges } from './RoomTile';
+import { OwnPreviewTile, RoomTile, type NativeSurface, type TileEdges } from './RoomTile';
 import type { PhoneScreens } from './stage/phoneScreens';
 import type { CallStage } from './stage/useCallStage';
 import type { OwnBroadcast } from './roomViewTypes';
@@ -39,6 +39,11 @@ interface Props {
   statsHost: HTMLDivElement | null;
   onTileMenu: (tile: string, x: number, y: number) => void;
   onCloseStats: () => void;
+  // The stream iPhone native fullscreen would present, or null.
+  nativeTarget: string | null;
+  onNativeSurface: (broadcastId: string, surface: NativeSurface | null) => void;
+  masterVolume: number;
+  masterMuted: boolean;
 }
 
 // The stage's tiles: one flat list keyed by broadcast ID, and the
@@ -72,6 +77,10 @@ export function StageTiles({
   statsHost,
   onTileMenu,
   onCloseStats,
+  nativeTarget,
+  onNativeSurface,
+  masterVolume,
+  masterMuted,
 }: Props) {
   let strip = 0;
   const tiles =
@@ -137,6 +146,10 @@ export function StageTiles({
               statsHost={statsHost}
               onTileMenu={onTileMenu}
               onCloseStats={onCloseStats}
+              nativeWanted={nativeTarget === a.broadcastId}
+              onNativeSurface={onNativeSurface}
+              masterVolume={masterVolume}
+              masterMuted={masterMuted}
               face={faceOn(a.broadcastId, variant === 'small')}
               speaking={call.streamSpeaking(a.broadcastId)}
               focusOnClick={capable}
