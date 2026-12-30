@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.17.0](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.16.1...gawk-admin/v1.17.0) (2026-12-30)
+
+
+### Features
+
+* **admin:** group the Broadcasts page by room ([#1210](https://github.com/Tuhis/gawk/issues/1210)) ([c93aca0](https://github.com/Tuhis/gawk/commit/c93aca0f7c631bccb9173c40a3e86206058effd3))
+
 ## [1.16.1](https://github.com/Tuhis/gawk/compare/gawk-admin/v1.16.0...gawk-admin/v1.16.1) (2026-12-30)
 
 
