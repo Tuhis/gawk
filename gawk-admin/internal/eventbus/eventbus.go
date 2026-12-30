@@ -28,6 +28,7 @@
 package eventbus
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -672,6 +673,10 @@ type Health struct {
 
 // decode parses a structured-mode CloudEvent.
 func decode(body []byte) (Event, error) {
+	body, err := withoutNULs(body)
+	if err != nil {
+		return Event{}, err
+	}
 	var env struct {
 		ID      string          `json:"id"`
 		Source  string          `json:"source"`
@@ -694,6 +699,43 @@ func decode(body []byte) (Event, error) {
 		}
 	}
 	return ev, nil
+}
+
+// withoutNULs drops NUL characters from every string in a JSON document. They
+// are valid UTF-8, so a nickname can carry one here, but Postgres refuses them
+// in text and in jsonb: the insert would fail on every redelivery until the
+// stream let the message go.
+func withoutNULs(body []byte) ([]byte, error) {
+	// JSON can only spell one this way. A match may still be an escaped
+	// backslash followed by "u0000", which the decoder tells apart.
+	if !bytes.Contains(body, []byte(`\u0000`)) {
+		return body, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber() // keep every digit
+	var doc any
+	if err := dec.Decode(&doc); err != nil {
+		return nil, err
+	}
+	return json.Marshal(stripNULs(doc))
+}
+
+func stripNULs(v any) any {
+	switch v := v.(type) {
+	case string:
+		return strings.ReplaceAll(v, "\x00", "")
+	case []any:
+		for i := range v {
+			v[i] = stripNULs(v[i])
+		}
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, e := range v {
+			out[strings.ReplaceAll(k, "\x00", "")] = stripNULs(e)
+		}
+		return out
+	}
+	return v
 }
 
 // isDelta names the two coalesced, high-rate types the relay publishes. They

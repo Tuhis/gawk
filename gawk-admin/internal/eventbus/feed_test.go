@@ -124,7 +124,8 @@ func TestFeedDoesNotCacheACancelledCaller(t *testing.T) {
 // while no event can be stored. The feed is behind all the same.
 func TestFeedIsBehindWhenOnlyStoringFails(t *testing.T) {
 	url := runNATS(t)
-	leader := leading(t, url, &fakeIngest{err: errors.New("disk full")})
+	ing := &fakeIngest{err: errors.New("disk full")}
+	leader := leading(t, url, ing)
 	clock := time.Now()
 	leader.opts.Now = func() time.Time { return clock }
 	ctx, cancel := context.WithCancel(t.Context())
@@ -152,5 +153,18 @@ func TestFeedIsBehindWhenOnlyStoringFails(t *testing.T) {
 	clock = clock.Add(2 * feedTTL)
 	if got := leader.Feed(ctx); got != FeedBehind {
 		t.Errorf("second look = %q, want behind", got)
+	}
+
+	// Storing works again: the waiting join goes in, and the warning goes.
+	ing.mu.Lock()
+	ing.err = nil
+	ing.mu.Unlock()
+	testwait.Until(t, "the join to be stored and acked", func() bool {
+		info, err := leader.consumerInfo(ctx)
+		return err == nil && info.AckFloor.Stream == 2
+	})
+	clock = clock.Add(2 * feedTTL)
+	if got := leader.Feed(ctx); got != FeedOK {
+		t.Errorf("after recovery = %q, want ok", got)
 	}
 }
