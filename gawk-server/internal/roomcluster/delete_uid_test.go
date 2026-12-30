@@ -163,3 +163,66 @@ func TestAnEndedRoomDoesNotDeleteTheCRThatReplacedIt(t *testing.T) {
 		t.Fatalf("the CR now is %q", got.UID)
 	}
 }
+
+// The renew's NotFound and the informer's delete can end the same room at
+// once. The one that finishes first must not unfence the other's delete of
+// "its" CR, or a recreated dynamic CR with no lease yet is deleted after
+// all (review of #1192, round 1).
+func TestOverlappingEndsKeepTheFenceOnTheRecreatedCR(t *testing.T) {
+	client := newFakeDynamic(t, roomObject(t, withUID(dynamicCR("k7xq2m", nil, nil), "uid-first")))
+	a := newTestStore(t, client, "pod-a", newFakeClock(), func(o *Options) { o.RenewInterval = time.Hour })
+	ctx := context.Background()
+	if err := a.Adopt(ctx, "k7xq2m"); err != nil {
+		t.Fatalf("Adopt: %v", err)
+	}
+	if err := a.rooms().Delete(ctx, "k7xq2m", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h := a.heldLease("k7xq2m")
+	if _, err := a.rooms().Create(ctx, roomObject(t, withUID(dynamicCR("k7xq2m", nil, nil), "uid-second")), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// The renew's end reaches the registry; meanwhile the first CR's delete
+	// is handled in full (its EndRoom finds the room already going, as the
+	// real registry's second EndRoom does, and tells the store nothing);
+	// then the first end tells the store the room ended.
+	nested := false // the hook runs again inside, for the delete's EndRoom
+	a.reg.onEnd = func(code string) {
+		if nested {
+			return
+		}
+		nested = true
+		a.observeDelete(roomObject(t, withUID(dynamicCR("k7xq2m", nil, nil), "uid-first")))
+		a.RoomEnded(code)
+	}
+	a.endGone("k7xq2m", h)
+
+	if got := getRoom(t, client, "k7xq2m"); got.UID != "uid-second" {
+		t.Fatalf("the CR now is %q", got.UID)
+	}
+}
+
+// An adoption can claim the recreated CR while the first CR's room is still
+// being ended here. The end's RoomEnded is about the first CR: it must
+// neither delete the new one nor stop the renewal of its lease (review of
+// #1192, round 1).
+func TestARoomEndDuringAnAdoptionOfTheNewCRLeavesItsLease(t *testing.T) {
+	client := newFakeDynamic(t, roomObject(t, withUID(dynamicCR("k7xq2m", nil, nil), "uid-second")))
+	a := newTestStore(t, client, "pod-a", newFakeClock(), func(o *Options) { o.RenewInterval = time.Hour })
+	if err := a.Adopt(context.Background(), "k7xq2m"); err != nil {
+		t.Fatalf("Adopt: %v", err)
+	}
+	// The first CR's room is departing (its delete is being handled).
+	a.mu.Lock()
+	departed := a.departLocked("k7xq2m", "uid-first")
+	a.mu.Unlock()
+	a.RoomEnded("k7xq2m")
+	departed()
+
+	if got := getRoom(t, client, "k7xq2m"); got.UID != "uid-second" {
+		t.Fatalf("the CR now is %q", got.UID)
+	}
+	if _, held := a.Holding("k7xq2m"); !held {
+		t.Fatal("the new CR's lease stopped renewing")
+	}
+}

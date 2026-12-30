@@ -141,10 +141,6 @@ type Store struct {
 	// departing is the rooms whose local copy is being dropped, a lease lost
 	// or a CR deleted (departLocked). An adoption waits for it.
 	departing map[string]*departure
-	// ending is the UID of the CR whose room the registry is ending right
-	// now, for RoomEnded: the code may already name a recreated CR, which
-	// is not this room's to delete (giveBack). Set only around EndRoom.
-	ending map[string]types.UID
 	// drained: ReleaseAll has run, and this pod adopts nothing any more.
 	drained bool
 }
@@ -162,6 +158,11 @@ type adoption struct {
 type departure struct {
 	n    int
 	done chan struct{}
+	// uid is the UID of the CR whose room is departing, the first known
+	// one, for RoomEnded: the code may already name a recreated CR, which
+	// is not this room's to delete (giveBack). Counted with n, so two
+	// overlapping ends of one room keep it until both are done.
+	uid types.UID
 }
 
 type heldLease struct {
@@ -235,7 +236,7 @@ func New(opts Options) (*Store, error) {
 		opts.Obfuscate = func(s string) string { return s }
 	}
 	s := &Store{opts: opts, held: make(map[string]*heldLease),
-		adopting: make(map[string]*adoption), departing: make(map[string]*departure), ending: make(map[string]types.UID)}
+		adopting: make(map[string]*adoption), departing: make(map[string]*departure)}
 	s.informer = cache.NewSharedIndexInformer(RoomListerWatcher(opts.Client, opts.Namespace),
 		&unstructured.Unstructured{}, 0, cache.Indexers{})
 	_, _ = s.informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
@@ -642,18 +643,24 @@ func (s *Store) giveBack(ctx context.Context, code, what string, ours func(*room
 	if err != nil {
 		return
 	}
-	// The CR this room is on: the held lease's, or, when its delete or a
-	// renew's NotFound is what ended it, the one endRoom names. A CR the
-	// code names now under another UID is a recreated room, not this one.
+	// The CR this room is on: the departing one's when its delete or a
+	// renew's NotFound is what is ending it, else the held lease's. A CR
+	// the code names now under another UID is a recreated room, not this
+	// one, and so is a lease held on it: an adoption that claimed the new
+	// CR while the old room was being ended keeps renewing it.
 	s.mu.Lock()
 	var uid types.UID
-	if h := s.held[norm]; h != nil {
+	h := s.held[norm]
+	if d := s.departing[norm]; d != nil && d.uid != "" {
+		uid = d.uid
+	} else if h != nil {
 		uid = h.uid
-	} else {
-		uid = s.ending[norm]
 	}
+	keepLease := h != nil && anotherUID(h.uid, uid)
 	s.mu.Unlock()
-	s.stopRenew(norm)
+	if !keepLease {
+		s.stopRenew(norm)
+	}
 	r, err := s.get(ctx, norm)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
@@ -1279,30 +1286,13 @@ func (s *Store) endGone(code string, h *heldLease) {
 		return
 	}
 	delete(s.held, code)
-	departed := s.departLocked(code)
+	departed := s.departLocked(code, h.uid)
 	s.mu.Unlock()
 	defer departed()
 	h.cancel()
 	s.opts.Log.Info("room CR gone on renew: room ended", "room_key", s.opts.Obfuscate(code))
-	s.endRoom(code, h.uid)
-}
-
-// endRoom has the registry end the room of the CR with uid as an operator's
-// delete. The registry tells the store (RoomEnded) from inside EndRoom,
-// which is when giveBack reads ending.
-func (s *Store) endRoom(code string, uid types.UID) {
-	if uid != "" {
-		s.mu.Lock()
-		s.ending[code] = uid
-		s.mu.Unlock()
-		defer func() {
-			s.mu.Lock()
-			if s.ending[code] == uid {
-				delete(s.ending, code)
-			}
-			s.mu.Unlock()
-		}()
-	}
+	// The registry tells the store (RoomEnded) from inside EndRoom, while
+	// the departure names the CR (giveBack).
 	s.opts.Registry.EndRoom(code, wire.RoomEndReasonOperator)
 }
 
@@ -1322,7 +1312,7 @@ func (s *Store) lose(code string, h *heldLease) {
 		return
 	}
 	delete(s.held, code)
-	departed := s.departLocked(code)
+	departed := s.departLocked(code, h.uid)
 	s.mu.Unlock()
 	defer departed()
 	h.cancel()
@@ -1337,11 +1327,14 @@ func (s *Store) lose(code string, h *heldLease) {
 // says it has been. An adoption that overtook the drop would find the old
 // copy, keep it, and then lose it, leaving this pod with a lease on a room
 // it does not have.
-func (s *Store) departLocked(code string) func() {
+func (s *Store) departLocked(code string, uid types.UID) func() {
 	d := s.departing[code]
 	if d == nil {
 		d = &departure{done: make(chan struct{})}
 		s.departing[code] = d
+	}
+	if d.uid == "" {
+		d.uid = uid
 	}
 	d.n++
 	return func() {
@@ -1558,7 +1551,7 @@ func (s *Store) observeDelete(obj any) {
 		return
 	}
 	delete(s.held, r.Name)
-	departed := s.departLocked(r.Name)
+	departed := s.departLocked(r.Name, r.UID)
 	s.mu.Unlock()
 	defer departed()
 	if h != nil {
@@ -1567,7 +1560,7 @@ func (s *Store) observeDelete(obj any) {
 	if s.opts.OnRoomObserved != nil {
 		s.opts.OnRoomObserved(r, true)
 	}
-	s.endRoom(r.Name, r.UID)
+	s.opts.Registry.EndRoom(r.Name, wire.RoomEndReasonOperator)
 }
 
 // anotherIncarnationLocked reports whether deleted, a CR the informer says
