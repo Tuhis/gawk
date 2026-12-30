@@ -5,7 +5,7 @@
 // someone talking over four noises at 10 and 5 dB SNR, pooled as §1 pools
 // them. The material is synthetic (voiceTestKit.ts), so these are a
 // regression gate on the rule and the pipeline, not NS0's numbers again.
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SpeechDetector, blockRms } from './talkGate';
 import {
   gateMetrics,
@@ -51,6 +51,17 @@ function pool(ms: GateMetrics[]): GateMetrics {
 }
 
 describe('the default gate over RNNoise, by NS0’s rules (docs/81 §1)', () => {
+  // The worklet's watchdog (D14) turns RNNoise off when Date.now() says the
+  // machine is too slow for it, which a busy CI runner can be. That is
+  // voiceFraming.test.ts's subject; here the clock stands still.
+  // Nothing here is judged by time, so the timeouts only catch a hang.
+  beforeEach(() => {
+    vi.spyOn(Date, 'now').mockReturnValue(0);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it.each([
     [-36, 0.01],
     [-26, 0.02],
@@ -60,7 +71,7 @@ describe('the default gate over RNNoise, by NS0’s rules (docs/81 §1)', () => 
     const m = gateMetrics(gate, new Uint8Array(gate.length));
     expect(m.noiseFrames).toBeGreaterThan(5900);
     expect(m.noiseSent / m.noiseFrames).toBeLessThanOrEqual(limit);
-  }, 30_000);
+  }, 90_000);
 
   it('speech over four noises at 10 and 5 dB: >= 99 % of speech sent, <= 2 % of onsets clipped, pooled', () => {
     const readings = [21, 22, 23].map((seed) => syntheticSpeech(12, seed));
@@ -81,5 +92,5 @@ describe('the default gate over RNNoise, by NS0’s rules (docs/81 §1)', () => 
     expect(p.onsets).toBeGreaterThan(100);
     expect(p.speechSent / p.speechFrames).toBeGreaterThanOrEqual(0.99);
     expect(p.onsetsClipped50ms / p.onsets).toBeLessThanOrEqual(0.02);
-  }, 60_000);
+  }, 180_000);
 });

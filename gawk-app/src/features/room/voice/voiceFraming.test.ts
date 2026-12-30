@@ -131,6 +131,8 @@ describe('the capture worklet: framing and resampling (D6)', () => {
 
 describe('the capture worklet: RNNoise (D3, D7, D13, D14)', () => {
   it('denoises with the real wasm at int16 scale: noise drops, speech stays, probability per block', () => {
+    // The clock stands still, or a busy machine trips the watchdog below.
+    vi.spyOn(Date, 'now').mockReturnValue(0);
     const noise = runWorklet(48000, true, rnnoiseModule());
     expect(noise.events[0]).toEqual({ t: 'ready' });
     const white = scaleTo(syntheticWhite(2, 1), -30);
