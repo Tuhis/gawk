@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.83.0](https://github.com/Tuhis/gawk/compare/gawk-app/v0.82.2...gawk-app/v0.83.0) (2026-12-30)
+
+
+### Features
+
+* **app:** open a room's stream in iPhone native fullscreen ([#1203](https://github.com/Tuhis/gawk/issues/1203)) ([f0b52ab](https://github.com/Tuhis/gawk/commit/f0b52abdbcb0fcfe686ea65b6dedfc51192cdf15))
+
 ## [0.82.2](https://github.com/Tuhis/gawk/compare/gawk-app/v0.82.1...gawk-app/v0.82.2) (2026-12-30)
 
 

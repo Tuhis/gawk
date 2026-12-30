@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.17.2](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.17.1...gawk-ios/v1.17.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **ios:** make the Report and Block sheets readable and their contact link tappable ([#1195](https://github.com/Tuhis/gawk/issues/1195)) ([75e3360](https://github.com/Tuhis/gawk/commit/75e33600756385b39913efdbe951d4951b58ff17))
+
 ## [1.17.1](https://github.com/Tuhis/gawk/compare/gawk-ios/v1.17.0...gawk-ios/v1.17.1) (2026-12-30)
 
 
