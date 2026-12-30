@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/Tuhis/gawk/compare/gawk-android/v1.1.1...gawk-android/v1.2.0) (2026-12-30)
+
+
+### Features
+
+* **app:** make the first visit explain itself, and open a room with each stream ([#1188](https://github.com/Tuhis/gawk/issues/1188)) ([60865b8](https://github.com/Tuhis/gawk/commit/60865b8d020c1711d88456cf91028070f3b9b64e))
+
 ## [1.1.1](https://github.com/Tuhis/gawk/compare/gawk-android/v1.1.0...gawk-android/v1.1.1) (2026-12-30)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.26.1](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.26.0...gawk-broadcast-desktop/v2.26.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **desktop:** keep app sound going when another program disconnects ([#1199](https://github.com/Tuhis/gawk/issues/1199)) ([ae18337](https://github.com/Tuhis/gawk/commit/ae1833768ba7f80722023e4503a0fd98c870c4f7))
+
 ## [2.26.0](https://github.com/Tuhis/gawk/compare/gawk-broadcast-desktop/v2.25.1...gawk-broadcast-desktop/v2.26.0) (2026-12-30)
 
 

@@ -730,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-broadcast"
-version = "1.17.2"
+version = "1.18.0"
 dependencies = [
  "gawk-audio",
  "gawk-capture",
@@ -785,7 +785,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-core"
-version = "1.17.2"
+version = "1.18.0"
 dependencies = [
  "gawk-broadcast",
  "gawk-capture",
@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-devpub"
-version = "1.17.2"
+version = "1.18.0"
 dependencies = [
  "gawk-encode",
  "gawk-engine",
@@ -862,7 +862,7 @@ dependencies = [
 
 [[package]]
 name = "gawk-voice"
-version = "1.17.2"
+version = "1.18.0"
 dependencies = [
  "gawk-engine",
  "gawk-wire",
@@ -2783,7 +2783,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "1.17.2"
+version = "1.18.0"
 dependencies = [
  "serde_json",
  "uniffi",
