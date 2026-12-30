@@ -50,10 +50,10 @@
     },
     "gawk-rust-core": {
       "component": "gawk-rust-core",
-      "covered": 25862,
+      "covered": 25846,
       "label": "rust-core",
       "pct": 92.3,
-      "total": 28013,
+      "total": 27996,
       "unit": "lines"
     },
     "gawk-server": {
