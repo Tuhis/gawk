@@ -106,6 +106,11 @@ export function reportHref(id: number): string {
   return `#/reports/${id}`;
 }
 
+/** The Rooms view filtered to one room, by its HMAC'd key or its code. */
+export function roomHref(key: string): string {
+  return `#/rooms?key=${encodeURIComponent(key)}`;
+}
+
 /** One PoP's detail page (R74, docs/76 §7.2), by its CR name. */
 export function popHref(name: string): string {
   return `#/pops/${encodeURIComponent(name)}`;

@@ -51,7 +51,7 @@ func New(version string) *Metrics {
 		}, []string{"route", "code"}),
 		events: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gawk_admin_events_ingested_total",
-			Help: "Relay event-bus messages by outcome: stored, live (a delta for the live view), redeliver (ingest failed, left for redelivery), undecodable.",
+			Help: "Relay event-bus messages by outcome: stored, live (a coalesced update, acked and not stored), redeliver (ingest failed, left for redelivery), undecodable.",
 		}, []string{"outcome"}),
 		deliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gawk_admin_webhook_deliveries_total",

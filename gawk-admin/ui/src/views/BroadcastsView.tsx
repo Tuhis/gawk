@@ -14,19 +14,25 @@ import { AuthRedirect } from '@gawk/oidc-session';
 import { BanDialog } from '../components/BanDialog.tsx';
 import { DismissFlagDialog } from '../components/DismissFlagDialog.tsx';
 import { ContentFlagStrip, FlaggedPinSlot } from '../components/FlaggedPin.tsx';
+import { JustNow } from '../components/JustNow.tsx';
 import { KindBadge } from '../components/KindBadge.tsx';
 import { KillDialog } from '../components/KillDialog.tsx';
 import type { KillRequestDraft } from '../components/KillDialog.tsx';
 import { ScreeningBanners } from '../components/ScreeningBanners.tsx';
+import { describePeople, groupByRoom, loadLayout, roomName, saveLayout } from '../lib/broadcastGroups.ts';
+import type { BroadcastGroup, BroadcastLayout } from '../lib/broadcastGroups.ts';
 import { comparePinned, isPinned } from '../lib/flags.ts';
 import { formatInstant, uptime } from '../lib/format.ts';
 import { killAndBan, pendingNotice as notice } from '../lib/moderate.ts';
 import type { BanRequestDraft } from '../lib/moderate.ts';
 import { useLoader } from '../lib/useLoader.ts';
-import { timelineHref } from '../router/router.ts';
+import { roomHref, timelineHref } from '../router/router.ts';
 import ui from '../styles/ui.module.css';
 
 const REFRESH_MS = 5_000;
+
+/** How long after its start a broadcast is marked new (docs/106 D8). */
+const NEW_MS = 10 * 60_000;
 
 /**
  * The fleet view, and the portal's landing page — `#/broadcasts` is also the
@@ -37,6 +43,10 @@ const REFRESH_MS = 5_000;
  * they are allowed to be (D8: the credential-gated relay admin API, this
  * OIDC-gated portal, and Postgres). They are joinable, so they never leave
  * through a webhook or a log.
+ *
+ * Since R103 (docs/106) the rows are grouped by room, with who is in each.
+ * The grouping comes with the rows from the one relay scan. Flagged rows stay
+ * above every group, and "One list" is the ungrouped table.
  */
 export function BroadcastsView({
   killCooldownSeconds,
@@ -50,11 +60,14 @@ export function BroadcastsView({
   // R40: whether the deployment serves content flags (`me.features.screening`).
   // Off, nothing here asks for them and the table is exactly R39's.
   screening = false,
+  // Whether the deployment has the Rooms view, which a group's heading links to.
+  rooms: roomsView = false,
 }: {
   killCooldownSeconds: number;
   initialFilter?: string;
   refreshMs?: number;
   screening?: boolean;
+  rooms?: boolean;
 }) {
   const api = useApi();
   const load = useCallback(() => api.broadcasts(), [api]);
@@ -88,6 +101,12 @@ export function BroadcastsView({
   useEffect(() => {
     if (initialFilter) setFilter(initialFilter);
   }, [initialFilter]);
+
+  const [layout, setLayout] = useState<BroadcastLayout>(loadLayout);
+  function chooseLayout(next: BroadcastLayout) {
+    setLayout(next);
+    saveLayout(next);
+  }
 
   const [killing, setKilling] = useState<Broadcast | null>(null);
   const [killReason, setKillReason] = useState('');
@@ -126,10 +145,8 @@ export function BroadcastsView({
     .filter((b) => isPinned(b.contentFlag))
     .sort((a, b) => comparePinned(a.contentFlag as ContentFlag, b.contentFlag as ContentFlag));
   const rest = all.filter((b) => !isPinned(b.contentFlag));
-  const broadcasts = [
-    ...pinned,
-    ...(needle
-      ? rest.filter(
+  const unpinned = needle
+    ? rest.filter(
           (b) =>
             b.id.toLowerCase().includes(needle) ||
             b.key.toLowerCase().includes(needle) ||
@@ -137,8 +154,15 @@ export function BroadcastsView({
             (b.pop?.name ?? '').toLowerCase().includes(needle) ||
             (b.pop?.publisherLanAddr ?? '').toLowerCase().includes(needle),
         )
-      : rest),
-  ];
+    : rest;
+  const broadcasts = [...pinned, ...unpinned];
+
+  const roomList = data?.rooms ?? [];
+  const roomsKnown = data?.roomsKnown ?? true;
+  // Without a room anywhere there is nothing to group: no control, one table.
+  const canGroup = roomList.length > 0 || !roomsKnown;
+  const grouped = canGroup && layout === 'rooms';
+  const roomNames = new Map(roomList.map((r) => [r.name, roomName(r)]));
 
   function reloadAll() {
     reload();
@@ -272,6 +296,133 @@ export function BroadcastsView({
       setBusy(false);
     }
   }
+  /** One broadcast's row, and its flag strip. inRoom names its room, for a row that is not under its room's heading. */
+  function row(b: Broadcast, inRoom: boolean) {
+    return (
+      <Fragment key={b.id}>
+        <tr
+          className={
+            [isPinned(b.contentFlag) ? ui.flagged : '', b.publisherActive ? '' : ui.recessed]
+              .filter(Boolean)
+              .join(' ') || undefined
+          }
+        >
+          <td>
+            <div className={ui.row}>
+              <FlaggedPinSlot broadcast={b} />
+              <KindBadge kind={b.kind} />
+              <code className={ui.mono}>{b.id}</code>
+              <CopyButton value={b.id} />
+              {now - Date.parse(b.startedAt) < NEW_MS ? (
+                <span className={ui.badge} title="Started in the last 10 minutes">
+                  new
+                </span>
+              ) : null}
+            </div>
+            {b.key ? (
+              <div className={ui.dim}>
+                key <code className={ui.mono}>{b.key}</code>
+              </div>
+            ) : (
+              <div className={ui.dim}>no home key: home does not carry it</div>
+            )}
+            {inRoom && b.room && !b.cameraRoom && roomNames.has(b.room) ? (
+              <div className={ui.dim}>in room {roomNames.get(b.room)}</div>
+            ) : null}
+            {b.cameraRoom ? (
+              <div className={ui.dim}>
+                in room <code className={ui.mono}>{b.cameraRoom}</code>
+              </div>
+            ) : null}
+            {b.pop ? <PopBadge pop={b.pop} /> : null}
+          </td>
+          <td>
+            {b.publisherActive ? (
+              <span className={ui.badgeOk}>live</span>
+            ) : (
+              <span className={ui.badge}>away</span>
+            )}
+            <div className={ui.mono}>{b.publisherRemoteIp ?? (b.pop ? '' : '—')}</div>
+            {b.pop?.publisherLanAddr ? (
+              <div className={ui.dim} title="The broadcaster's address on the party LAN">
+                LAN <span className={ui.mono}>{b.pop.publisherLanAddr}</span>
+              </div>
+            ) : null}
+          </td>
+          <td>{uptime(b.startedAt, now)}</td>
+          <td>{b.viewersGlobal}</td>
+          <td>
+            {b.pods.length === 0 ? (
+              <span className={ui.dim}>—</span>
+            ) : (
+              b.pods.map((p) => (
+                <div key={p.pod} className={`${ui.dim} ${ui.nowrap}`}>
+                  <span className={ui.mono}>{p.pod}</span> {p.role} · {p.viewersLocal}
+                </div>
+              ))
+            )}
+          </td>
+          <td>
+            <BanCell state={b.banState} publisherActive={b.publisherActive} now={now} />
+          </td>
+          <td>
+            <div className={ui.actions}>
+              {/* Omitted by the server when -app-base-url / -telemetry-base-url
+                  are unset (§4.12). A link to nowhere is worse than none. */}
+              {b.links?.watch ? (
+                <a href={b.links.watch} target="_blank" rel="noreferrer">
+                  Watch
+                </a>
+              ) : null}
+              {/* R89: a camera has no watch link. It plays only for
+                  the people in its room (docs/93 D22). */}
+              {b.kind === 'camera' ? (
+                <span className={ui.dim} title="A camera plays only inside its room: join the room to see it">
+                  watch from its room
+                </span>
+              ) : null}
+              {/* R70: the broadcast's moderation timeline, by key. */}
+              {screening && b.key ? <a href={timelineHref(b.key)}>Timeline</a> : null}
+              {b.links?.telemetry ? (
+                <a href={b.links.telemetry} target="_blank" rel="noreferrer">
+                  Telemetry
+                </a>
+              ) : null}
+            </div>
+          </td>
+          <td>
+            <div className={ui.actions}>
+              <button type="button" onClick={() => openKill(b, null)}>
+                Kill
+              </button>
+              <button type="button" className={ui.danger} onClick={() => setBanning(b)}>
+                Kill + ban
+              </button>
+            </div>
+          </td>
+        </tr>
+        {isPinned(b.contentFlag) ? (
+          <tr className={ui.flagStrip}>
+            <td colSpan={8}>
+              <ContentFlagStrip
+                flag={b.contentFlag}
+                now={now}
+                busy={busy}
+                watch={b.links?.watch ?? b.contentFlag.links?.watch}
+                onAcknowledge={() => void acknowledge(b.contentFlag as ContentFlag)}
+                onDismiss={() => {
+                  setActionError(null);
+                  setDismissing(b.contentFlag ?? null);
+                }}
+                onKill={() => openKill(b, b.contentFlag ?? null)}
+              />
+            </td>
+          </tr>
+        ) : null}
+      </Fragment>
+    );
+  }
+
   return (
     <section>
       <div className={ui.head}>
@@ -281,6 +432,7 @@ export function BroadcastsView({
           {refreshMs ? ` · refreshing every ${refreshMs / 1000}s` : ''}
         </span>
         <span className={ui.spacer} />
+        {canGroup ? <LayoutChoice layout={layout} onChange={chooseLayout} /> : null}
         <input
           type="search"
           aria-label="Filter broadcasts"
@@ -318,6 +470,8 @@ export function BroadcastsView({
           {flagError}
         </p>
       ) : null}
+
+      {data?.activity ? <JustNow state={data.activity.state} refreshMs={refreshMs} /> : null}
 
       <div className={ui.tableCard}>
         <table className={ui.table}>
@@ -360,122 +514,20 @@ export function BroadcastsView({
                 </td>
               </tr>
             ))}
-            {broadcasts.map((b) => (
-              <Fragment key={b.id}>
-                <tr
-                  className={
-                    [isPinned(b.contentFlag) ? ui.flagged : '', b.publisherActive ? '' : ui.recessed]
-                      .filter(Boolean)
-                      .join(' ') || undefined
-                  }
-                >
-                  <td>
-                    <div className={ui.row}>
-                      <FlaggedPinSlot broadcast={b} />
-                      <KindBadge kind={b.kind} />
-                      <code className={ui.mono}>{b.id}</code>
-                      <CopyButton value={b.id} />
-                    </div>
-                    {b.key ? (
-                      <div className={ui.dim}>
-                        key <code className={ui.mono}>{b.key}</code>
-                      </div>
-                    ) : (
-                      <div className={ui.dim}>no home key: home does not carry it</div>
-                    )}
-                    {b.cameraRoom ? (
-                      <div className={ui.dim}>
-                        in room <code className={ui.mono}>{b.cameraRoom}</code>
-                      </div>
-                    ) : null}
-                    {b.pop ? <PopBadge pop={b.pop} /> : null}
-                  </td>
-                  <td>
-                    {b.publisherActive ? (
-                      <span className={ui.badgeOk}>live</span>
-                    ) : (
-                      <span className={ui.badge}>away</span>
-                    )}
-                    <div className={ui.mono}>{b.publisherRemoteIp ?? (b.pop ? '' : '—')}</div>
-                    {b.pop?.publisherLanAddr ? (
-                      <div className={ui.dim} title="The broadcaster's address on the party LAN">
-                        LAN <span className={ui.mono}>{b.pop.publisherLanAddr}</span>
-                      </div>
-                    ) : null}
-                  </td>
-                  <td>{uptime(b.startedAt, now)}</td>
-                  <td>{b.viewersGlobal}</td>
-                  <td>
-                    {b.pods.length === 0 ? (
-                      <span className={ui.dim}>—</span>
-                    ) : (
-                      b.pods.map((p) => (
-                        <div key={p.pod} className={`${ui.dim} ${ui.nowrap}`}>
-                          <span className={ui.mono}>{p.pod}</span> {p.role} · {p.viewersLocal}
-                        </div>
-                      ))
-                    )}
-                  </td>
-                  <td>
-                    <BanCell state={b.banState} publisherActive={b.publisherActive} now={now} />
-                  </td>
-                  <td>
-                    <div className={ui.actions}>
-                      {/* Omitted by the server when -app-base-url / -telemetry-base-url
-                          are unset (§4.12). A link to nowhere is worse than none. */}
-                      {b.links?.watch ? (
-                        <a href={b.links.watch} target="_blank" rel="noreferrer">
-                          Watch
-                        </a>
-                      ) : null}
-                      {/* R89: a camera has no watch link. It plays only for
-                          the people in its room (docs/93 D22). */}
-                      {b.kind === 'camera' ? (
-                        <span className={ui.dim} title="A camera plays only inside its room: join the room to see it">
-                          watch from its room
-                        </span>
-                      ) : null}
-                      {/* R70: the broadcast's moderation timeline, by key. */}
-                      {screening && b.key ? <a href={timelineHref(b.key)}>Timeline</a> : null}
-                      {b.links?.telemetry ? (
-                        <a href={b.links.telemetry} target="_blank" rel="noreferrer">
-                          Telemetry
-                        </a>
-                      ) : null}
-                    </div>
-                  </td>
-                  <td>
-                    <div className={ui.actions}>
-                      <button type="button" onClick={() => openKill(b, null)}>
-                        Kill
-                      </button>
-                      <button type="button" className={ui.danger} onClick={() => setBanning(b)}>
-                        Kill + ban
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-                {isPinned(b.contentFlag) ? (
-                  <tr className={ui.flagStrip}>
-                    <td colSpan={8}>
-                      <ContentFlagStrip
-                        flag={b.contentFlag}
-                        now={now}
-                        busy={busy}
-                        watch={b.links?.watch ?? b.contentFlag.links?.watch}
-                        onAcknowledge={() => void acknowledge(b.contentFlag as ContentFlag)}
-                        onDismiss={() => {
-                          setActionError(null);
-                          setDismissing(b.contentFlag ?? null);
-                        }}
-                        onKill={() => openKill(b, b.contentFlag ?? null)}
-                      />
-                    </td>
-                  </tr>
-                ) : null}
-              </Fragment>
-            ))}
+            {(grouped ? pinned : broadcasts).map((b) => row(b, true))}
           </tbody>
+          {grouped
+            ? groupByRoom(unpinned, roomList, roomsKnown).map((g) => (
+                <tbody key={`${g.kind}-${g.id}`}>
+                  <tr className={ui.group}>
+                    <th scope="rowgroup" colSpan={8}>
+                      <GroupHead group={g} roomsView={roomsView} />
+                    </th>
+                  </tr>
+                  {g.rows.map((b) => row(b, false))}
+                </tbody>
+              ))
+            : null}
         </table>
       </div>
 
@@ -553,6 +605,75 @@ function flagActionError(flag: ContentFlag, err: unknown): string {
     return `Flag #${flag.id} on ${flag.broadcastId} changed before your action landed (${err.message}); the list has been refreshed.`;
   }
   return err instanceof Error ? err.message : String(err);
+}
+
+/** Two radios styled as a segmented control, as on the Bans view. */
+function LayoutChoice({
+  layout,
+  onChange,
+}: {
+  layout: BroadcastLayout;
+  onChange: (next: BroadcastLayout) => void;
+}) {
+  return (
+    <div className={ui.segmented} role="radiogroup" aria-label="Layout">
+      {(
+        [
+          ['rooms', 'By room'],
+          ['list', 'One list'],
+        ] as const
+      ).map(([value, label]) => (
+        <label key={value} className={ui.segment}>
+          <input
+            type="radio"
+            name="broadcasts-layout"
+            checked={layout === value}
+            onChange={() => onChange(value)}
+          />
+          {label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * A group's heading. What is not known is said: a room whose relay pod did not
+ * answer has unknown people, not none, and broadcasts whose room could not be
+ * told are not called outside (docs/106 D4).
+ */
+function GroupHead({ group, roomsView }: { group: BroadcastGroup; roomsView: boolean }) {
+  if (group.kind === 'outside') {
+    return (
+      <div className={ui.groupHead}>
+        <strong>Outside rooms</strong>
+      </div>
+    );
+  }
+  if (group.kind === 'unknown') {
+    return (
+      <div className={ui.groupHead}>
+        <strong>Room unknown</strong>
+        <span className={ui.dim}>a relay pod did not answer, so these may be in a room</span>
+      </div>
+    );
+  }
+  const { room } = group;
+  return (
+    <div className={ui.groupHead}>
+      <strong>{roomName(room)}</strong>
+      {room.kind ? <span className={room.kind === 'static' ? ui.badgeOk : ui.badge}>{room.kind}</span> : null}
+      {room.live ? (
+        <span className={ui.dim}>{describePeople(room)}</span>
+      ) : (
+        <>
+          <span className={ui.badgeWarn}>people unknown</span>
+          <span className={ui.dim}>its relay pod did not answer</span>
+        </>
+      )}
+      {roomsView ? <a href={roomHref(room.key || room.name)}>Room</a> : null}
+    </div>
+  );
 }
 
 /**

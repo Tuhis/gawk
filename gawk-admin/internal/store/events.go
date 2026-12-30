@@ -187,6 +187,29 @@ func (s *Store) ListEvents(ctx context.Context, q EventQuery) ([]Event, error) {
 	return out, rows.Err()
 }
 
+// LastStarted returns when each broadcast key's latest stored
+// broadcast.started occurred, for those that have one at or after since. A key
+// with none is absent (R103, docs/106 §5).
+func (s *Store) LastStarted(ctx context.Context, keys []string, since time.Time) (map[string]time.Time, error) {
+	rows, err := s.pool.Query(ctx, `SELECT broadcast_key, max(occurred_at) FROM moderation_events
+		WHERE broadcast_key = ANY($1) AND occurred_at >= $2 AND type = $3
+		GROUP BY broadcast_key`, keys, since.UTC(), EventBroadcastStarted)
+	if err != nil {
+		return nil, fmt.Errorf("store: last started: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var key string
+		var at time.Time
+		if err := rows.Scan(&key, &at); err != nil {
+			return nil, fmt.Errorf("store: last started: %w", err)
+		}
+		out[key] = at
+	}
+	return out, rows.Err()
+}
+
 // MaxBroadcastEvents bounds one broadcast's event log in the timeline.
 const MaxBroadcastEvents = 500
 

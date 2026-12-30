@@ -100,12 +100,14 @@ type Kicker interface {
 	Kick()
 }
 
-// BusHealth reports the R50 event bus's health for the relays view.
+// BusHealth reports the R50 event bus's health for the relays view, and
+// whether the stored activity is keeping up for the broadcasts view (R103).
 // Implemented by *eventbus.Consumer, whose Health is nil when no bus is
 // configured (a nil *Consumer included). A nil Health means off, which is how
 // /relays says "not configured" rather than "quiet".
 type BusHealth interface {
 	Health(ctx context.Context) *eventbus.Health
+	Feed(ctx context.Context) eventbus.FeedState
 }
 
 // Fleet is the relay enumeration this package reads. Implemented by
@@ -161,7 +163,7 @@ type Options struct {
 	Reconciler Kicker
 	// Fleet enumerates relay pods. Required for /broadcasts and /relays.
 	Fleet Fleet
-	// Bus reports event-bus health on /relays. nil when the bus is off.
+	// Bus reports event-bus health on /relays and /broadcasts. nil when the bus is off.
 	Bus BusHealth
 	// Relay calls the R100 relay routes: the report queue the leader pulls
 	// and the two room actions (docs/103 D8, D15). Implemented by

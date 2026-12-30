@@ -1,5 +1,5 @@
 // Package eventbus consumes the relay event bus (R50, docs/51) and turns it
-// into rows and live state.
+// into rows.
 //
 // It owns three things and nothing else:
 //
@@ -10,9 +10,14 @@
 //   - INGEST, exactly once. The bus promises at-least-once; the UNIQUE
 //     `source` column turns that into exactly-once at the table, and a
 //     duplicate is a no-op that still acks.
-//   - The LIVE VIEW: the last viewer count and attachment state per key, in
-//     memory, never stored. A write per five seconds per live thing, for data
-//     nobody audits, is not an audit trail.
+//   - The FEED'S HEALTH: whether what the bus carried has reached the table,
+//     answered by any replica from the durable consumer itself (R103,
+//     docs/106 D6).
+//
+// The two coalesced update types (viewer counts, attachment changes) are acked
+// and dropped: a write per five seconds per live thing, for data nobody
+// audits, is not an audit trail, and the portal reads both from the relay scan
+// (docs/106 D7).
 //
 // This is the only gawk-admin package that may import nats.go (docs/51 D8); a
 // source walk in eventbus_import_test.go fails on any other importer.
@@ -157,7 +162,7 @@ func reconnectWait(d time.Duration) time.Duration {
 	return d
 }
 
-// Consumer holds the connection, the stream and the live view.
+// Consumer holds the connection, the stream and per-pod liveness.
 type Consumer struct {
 	opts     Options
 	log      *slog.Logger
@@ -176,10 +181,12 @@ type Consumer struct {
 	closing atomic.Bool
 
 	mu   sync.Mutex
-	live map[string]LiveEntry
-	// liveSwept is when remember last dropped entries by age.
-	liveSwept time.Time
-	pods      map[string]PodState
+	pods map[string]PodState
+
+	// feedMu guards the feed check's cached answer and what it last saw
+	// (feed.go). Its own lock: the check waits on NATS while holding it.
+	feedMu sync.Mutex
+	feed   feedCheck
 }
 
 // conn is the current connection, or nil if there has never been one.
@@ -193,14 +200,6 @@ func (c *Consumer) currentStream() jetstream.Stream {
 	c.connMu.Lock()
 	defer c.connMu.Unlock()
 	return c.stream
-}
-
-// LiveEntry is the latest delta for one subject — the cleartext broadcast ID
-// or room code since docs/52 D9: the data nobody stores.
-type LiveEntry struct {
-	Type string
-	Data map[string]any
-	At   time.Time
 }
 
 // PodState is what /api/v1/relays reports per publishing pod, so an operator
@@ -251,7 +250,6 @@ func New(ctx context.Context, opts Options) (*Consumer, error) {
 	c := &Consumer{
 		opts: opts,
 		log:  opts.Log.With("component", "eventbus"),
-		live: map[string]LiveEntry{},
 		pods: map[string]PodState{},
 	}
 	c.connOpts = []nats.Option{
@@ -497,10 +495,7 @@ func (c *Consumer) runOnce(ctx context.Context) error {
 		// to consume from and nothing to report: the next leader picks this up.
 		return nil
 	}
-	name := c.opts.ConsumerName
-	if name == "" {
-		name = ConsumerName
-	}
+	name := c.durable()
 	var cons jetstream.Consumer
 	if c.opts.ManageStream {
 		cons, err = stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
@@ -562,13 +557,12 @@ func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) {
 	c.note(ev)
 
 	if isDelta(ev.Type) {
-		// Deltas are the live view and nothing else (docs/51 D5).
-		c.remember(ev)
+		// Deltas prove the pod is alive (note, above) and nothing else
+		// (docs/51 D5, docs/106 D7).
 		c.outcome("live")
 		ack(c.log, msg)
 		return
 	}
-	c.forgetEnded(ev)
 	if c.opts.Ingest == nil {
 		ack(c.log, msg)
 		return
@@ -585,6 +579,14 @@ func (c *Consumer) handle(ctx context.Context, msg jetstream.Msg) {
 		c.log.Warn("ingest failed, leaving the message for redelivery",
 			"type", ev.Type, "id", ev.ID, "err", err)
 	}
+}
+
+// durable is the name of the consumer this portal reads the stream through.
+func (c *Consumer) durable() string {
+	if c.opts.ConsumerName != "" {
+		return c.opts.ConsumerName
+	}
+	return ConsumerName
 }
 
 func (c *Consumer) outcome(o string) {
@@ -620,66 +622,6 @@ func (c *Consumer) note(ev Event) {
 	}
 	st.Pod, st.LastSeen = pod, c.opts.Now().UTC()
 	c.pods[pod] = st
-}
-
-func (c *Consumer) remember(ev Event) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.live[liveKey(ev.Type, ev.Subject)] = LiveEntry{Type: ev.Type, Data: ev.Data, At: ev.Time}
-
-	// forgetEnded cannot catch everything: an end can be dropped by the relay
-	// or expire unread, and a viewer count the relay held back, or an edge
-	// pod's, can arrive after it. So age bounds the rest, by the stream's own
-	// catch-up window; a scan once an hour is enough for that.
-	now := c.opts.Now()
-	if now.Sub(c.liveSwept) < time.Hour {
-		return
-	}
-	c.liveSwept = now
-	for k, e := range c.live {
-		if now.Sub(e.At) > MaxAge {
-			delete(c.live, k)
-		}
-	}
-}
-
-// forgetEnded drops the entries of a broadcast or room this event ends, so
-// the live view holds what is live rather than everything ever heard of.
-func (c *Consumer) forgetEnded(ev Event) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	switch ev.Type {
-	case events.TypeBroadcastEnded:
-		// "replaced" is a publisher takeover: the broadcast lives on, and the
-		// relay does not soon repeat a viewer count that did not change.
-		if ev.Data["reason"] != events.BroadcastEndedReplaced {
-			delete(c.live, liveKey(events.TypeBroadcastViewers, ev.Subject))
-		}
-	case events.TypeRoomClosed:
-		delete(c.live, liveKey(events.TypeRoomAttachmentUpdated, ev.Subject))
-	case events.TypeRoomDetached:
-		// A room's entry describes one of its streams; it goes with that one.
-		k := liveKey(events.TypeRoomAttachmentUpdated, ev.Subject)
-		if e, ok := c.live[k]; ok && e.Data["broadcastId"] == ev.Data["broadcastId"] {
-			delete(c.live, k)
-		}
-	}
-}
-
-func liveKey(typ, subject string) string { return typ + "|" + subject }
-
-// Live returns a copy of the live view: the last delta per key.
-func (c *Consumer) Live() map[string]LiveEntry {
-	if c == nil {
-		return nil
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	out := make(map[string]LiveEntry, len(c.live))
-	for k, v := range c.live {
-		out[k] = v
-	}
-	return out
 }
 
 // Health is what GET /api/v1/relays reports under `bus`. Nil when the bus is
@@ -755,7 +697,7 @@ func decode(body []byte) (Event, error) {
 }
 
 // isDelta names the two coalesced, high-rate types the relay publishes. They
-// update the live view and are never stored: a write every five seconds per
+// are never stored: a write every five seconds per
 // live thing, for data nobody audits, is not an audit trail (docs/51 D5).
 func isDelta(typ string) bool {
 	return typ == events.TypeBroadcastViewers || typ == events.TypeRoomAttachmentUpdated

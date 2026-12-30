@@ -407,6 +407,15 @@ export interface BroadcastBanState {
  */
 export interface BroadcastsPage {
   broadcasts: Broadcast[];
+  /** The rooms the rows are in, in the Rooms view's order (R103, docs/106). */
+  rooms: BroadcastRoom[];
+  /**
+   * False when a row without a `room` may still be in one: a relay pod did not
+   * answer and the rooms could not be read from Kubernetes either.
+   */
+  roomsKnown: boolean;
+  /** Whether the stored activity is current. Absent when there is no event bus. */
+  activity?: { state: 'ok' | 'behind' | 'unknown' };
   /** Relay pods the headless-Service lookup resolved. */
   podsResolved: number;
   /** Of those, how many answered the broadcasts scrape. */
@@ -445,6 +454,22 @@ export interface Broadcast {
   kind?: BroadcastKind;
   /** The code of the room a camera belongs to. Joinable, like `id`. */
   cameraRoom?: string;
+  /** The `name` of the room it is in, one of the page's `rooms` (R103). */
+  room?: string;
+}
+
+/** A room at least one listed broadcast is in (R103, docs/106 §4). */
+export interface BroadcastRoom {
+  /** The normalized code. Joinable. */
+  name: string;
+  code: string;
+  displayName?: string;
+  kind?: RoomKind;
+  key?: string;
+  /** False when its relay pod did not answer: who is in it is unknown. */
+  live: boolean;
+  /** Absent when `live` is false. */
+  participants?: RoomParticipant[];
 }
 
 /**

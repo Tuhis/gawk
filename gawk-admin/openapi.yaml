@@ -305,6 +305,9 @@ paths:
 
         `banState` is `null` when the moderation database was unreachable.
         Treat it as unknown, not as "not banned".
+
+        `rooms` lists the rooms the broadcasts are in, with the people in
+        each. A broadcast names its room in `room`.
       x-gawk-roles: [operator]
       responses:
         '200':
@@ -322,6 +325,7 @@ paths:
                     publisherRemoteIp: 203.0.113.7
                     startedAt: '2026-09-16T09:12:04Z'
                     viewersGlobal: 41
+                    room: friday
                     pods:
                       - pod: gawk-server-7c9f8b6d5-2xk4p
                         role: origin
@@ -334,6 +338,22 @@ paths:
                       telemetry: https://telemetry.gawk.example/#/broadcast/9f2c41ab77de
                     banState:
                       banned: false
+                rooms:
+                  - name: friday
+                    code: Friday
+                    displayName: Friday squad
+                    kind: static
+                    key: 1c5e90b7d2fa
+                    live: true
+                    participants:
+                      - id: 1
+                        nickname: Alice
+                        clientKind: native
+                        streaming: true
+                        speaking: false
+                roomsKnown: true
+                activity:
+                  state: ok
                 podsResolved: 3
                 podsAnswered: 3
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -3299,6 +3319,13 @@ components:
         cameraRoom:
           type: string
           description: The code of the room a camera belongs to. Absent for a stream. Joinable, like `id`.
+        room:
+          type: string
+          description: |
+            The room the broadcast is in (R103): the `name` of one of the
+            page's `rooms`. Absent when it is in none, or when `roomsKnown` is
+            false and it could not be told. A party broadcast that is on its
+            PoP's wall and in a room as well names the room.
 
     BroadcastPop:
       type: object
@@ -3317,13 +3344,66 @@ components:
         localViewers: { type: integer, format: int32 }
         outsideViewers: { type: integer, format: int32 }
 
+    BroadcastRoom:
+      type: object
+      description: A room that at least one listed broadcast is in (R103).
+      required: [name, code, live]
+      properties:
+        name:
+          type: string
+          description: The normalized room code, as in `GET /api/v1/rooms`. Joinable.
+        code:
+          type: string
+          description: The code as displayed.
+        displayName: { type: string }
+        kind:
+          type: string
+          enum: [static, dynamic]
+          description: Absent when only the room's code is known.
+        key:
+          type: string
+          description: The room's HMAC'd key.
+        live:
+          type: boolean
+          description: Whether the room's home pod answered. When false, who is in the room is unknown.
+        participants:
+          type: array
+          description: Who is in the room. Absent when `live` is false.
+          items: { $ref: '#/components/schemas/RoomParticipant' }
+
+    ActivityFeed:
+      type: object
+      description: |
+        Whether the `activity` events in `GET /api/v1/events` are current
+        (R103). Absent when no event bus is configured.
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [ok, behind, unknown]
+          description: |
+            `behind`: recent events may be missing. `unknown`: it could not be
+            checked. A relay that stops publishing while no stream starts is
+            not noticed.
+
     BroadcastsPage:
       type: object
-      required: [broadcasts, podsResolved, podsAnswered]
+      required: [broadcasts, rooms, roomsKnown, podsResolved, podsAnswered]
       properties:
         broadcasts:
           type: array
           items: { $ref: '#/components/schemas/Broadcast' }
+        rooms:
+          type: array
+          description: The rooms the broadcasts are in, static ones first, then the newest. A room with no broadcast is not listed.
+          items: { $ref: '#/components/schemas/BroadcastRoom' }
+        roomsKnown:
+          type: boolean
+          description: |
+            False when a relay pod did not answer about its rooms and they
+            could not be read from Kubernetes either. A broadcast without a
+            `room` may then be in one.
+        activity: { $ref: '#/components/schemas/ActivityFeed' }
         podsResolved:
           type: integer
           format: int32

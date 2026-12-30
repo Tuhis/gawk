@@ -400,3 +400,46 @@
   align-items: center;
   margin-bottom: var(--sp-2);
 }
+
+/* A heading row inside the broadcasts table (R103): one per room, so every
+   group shares the table's columns. The content sticks to the left edge, or a
+   phone scrolled to the Actions column would lose the room's name. */
+.group th {
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: normal;
+}
+
+.groupHead {
+  composes: row;
+  position: sticky;
+  left: var(--sp-2);
+  width: fit-content;
+  max-width: calc(100vw - 4rem);
+}
+
+.groupHead strong {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+/* Every group's rows end in a hairline, so the next heading is not glued on. */
+.table tbody:not(:last-child) tr:last-child td {
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.justNow {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-4);
+  overflow-wrap: anywhere;
+}
+
+.caution {
+  color: var(--warning);
+}

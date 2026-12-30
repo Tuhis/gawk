@@ -168,12 +168,16 @@ func (a *API) applyLive(row *roomJSON, l relayscan.RoomAggregate, detail bool) {
 	}
 	parts := make([]roomParticipantJSON, 0, len(l.Participants))
 	for _, p := range l.Participants {
-		parts = append(parts, roomParticipantJSON{
-			ID: p.ID, Nickname: p.Nickname, ClientKind: p.ClientKind,
-			Streaming: p.Streaming, Speaking: p.Speaking, Identity: p.Identity,
-		})
+		parts = append(parts, renderParticipant(p))
 	}
 	row.Attachments, row.Participants = &atts, &parts
+}
+
+func renderParticipant(p relayscan.RoomParticipant) roomParticipantJSON {
+	return roomParticipantJSON{
+		ID: p.ID, Nickname: p.Nickname, ClientKind: p.ClientKind,
+		Streaming: p.Streaming, Speaking: p.Speaking, Identity: p.Identity,
+	}
 }
 
 // applyCRAttachments fills a row nobody reachable is home for. The CR's

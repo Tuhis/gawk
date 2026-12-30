@@ -1,7 +1,7 @@
 # R103 — Broadcasts by room
 
-**Status**: designed 2026-12-30 with the owner (OD1–OD5), not started.
-Awaiting the owner's approval of this doc.
+**Status**: designed and approved 2026-12-30 with the owner (OD1–OD5);
+BG1–BG5 implemented the same day. BG6, the owner's pass, is open.
 
 **Scope**: `gawk-admin` only: `GET /api/v1/broadcasts`, the Broadcasts and
 Rooms views, and the event-bus consumer. No change to the relay, the wire,
@@ -62,7 +62,7 @@ So the page to improve is the one the operator already lands on.
 | D1 | **The relay scan stays the source of truth**, as docs/51 D7 has it. The room grouping comes from the same `relayscan` snapshot as the rows. | One snapshot already holds broadcasts and rooms with attachments and participants. Joining them in one response means a stream can't jump groups because two requests saw two moments. |
 | D2 | **The server does the join.** Each broadcast row gains `room` (a room's name) and the page gains `rooms`, one entry per room that has a row, plus `roomsKnown`. All additive (§4). | The precedence rules in D3 belong in one tested place, and any API client gets them. |
 | D3 | **Which room a stream is in**, in order: a camera's `cameraRoom`; the scan's room attachments; the `Room` CR's `status.attachments`. The CRs are listed **only** when some pod's rooms didn't answer, or a broadcast is attached to two rooms. A broadcast may be on its PoP's party wall *and* in one ordinary room (docs/76 OD17): the ordinary room wins, told apart by the CR's `spec.pop`. A stream only on its wall groups under the wall. | The CR still names the room when its home pod is down, so the group keeps its title and only its people are unknown. Listing CRs on every 5 s poll would cost a Kubernetes API call for a healthy fleet that doesn't need it. |
-| D4 | **Unknown is said, never guessed.** A room known only from its CR shows "people unknown". `roomsKnown` is false when a pod's rooms didn't answer (or the enumeration was partial) and the CRs couldn't be read, or the portal's rooms feature is off; then a stream without a room goes under **Room unknown**, not **Outside rooms**. | The view's standing rule: absence of knowledge must not read as knowledge of absence. A rooms-file room has no CR, so if its home pod is down its streams read as outside rooms while the "pods answered" warning shows. Accepted: rooms-file rooms are a relay without Kubernetes, which has no second pod. |
+| D4 | **Unknown is said, never guessed.** A room known only from its CR shows "people unknown". `roomsKnown` is false when a pod's rooms didn't answer (or the enumeration was partial) **and** the CRs can't be read either, because the list failed or the portal's rooms feature is off; then a stream without a room goes under **Room unknown**, not **Outside rooms**. | The view's standing rule: absence of knowledge must not read as knowledge of absence. A rooms-file room has no CR, so if its home pod is down its streams read as outside rooms while the "pods answered" warning shows. Accepted: rooms-file rooms are a relay without Kubernetes, which has no second pod. |
 | D5 | **"Just now" reads stored activity**, through the existing `GET /api/v1/events` with `category=activity` and `type` filters: broadcast started and ended, room opened, participant joined and left. The newest five from the last 15 minutes, with their stored `summary`. | The rows are in Postgres, so both replicas answer the same. Participant updates (a nickname, a microphone) are too frequent to be news. |
 | D6 | **Feed health is worked out per request, by any replica**, from two checks (§5): the durable consumer's backlog, and streams in the scan that have no stored start event. It never uses the leader's memory. | `Consumer.Health()` is only filled in on the leader, and the chart runs two replicas, so half of all requests would read "stream not created yet". |
 | D7 | **The live view is deleted** (OD3): `LiveEntry`, `Live()`, `remember`, `forgetEnded`, the sweep. The two update types are still acked, still count for `note()` (last seen, gaps) and still use the outcome label `live`. | Nothing reads it, and D1–D6 don't need it. Keeping the label keeps existing metrics continuous. |
@@ -111,7 +111,7 @@ The stream list never depends on events. Only "Just now" does.
 |---|---|---|
 | absent | `-eventbus-url` is empty | No line at all |
 | `ok` | Neither check below fires | The events, or "Nothing in the last 15 minutes." |
-| `behind` | The durable consumer has had messages waiting for over 60 s; or a stream whose origin answered the scan started 1–10 minutes ago and has no stored `broadcast.started` since its `startedAt` | "Recent events may be missing." and then the events it has |
+| `behind` | The durable consumer has messages waiting, has acknowledged none for over 60 s, and still hasn't when this replica looks again; or a stream whose origin answered the scan started 1–10 minutes ago and has no stored `broadcast.started` since its `startedAt` | "Recent events may be missing." and then the events it has |
 | `unknown` | This replica can't reach NATS or read the consumer, or Postgres is unreachable | The same line |
 
 - The backlog check catches a `gawk-admin` that isn't consuming. The
@@ -122,6 +122,10 @@ The stream list never depends on events. Only "Just now" does.
   BG4 proves this against a real relay before the check ships.
 - The result is cached for 5 s per replica, so open tabs don't multiply calls
   to NATS.
+- The backlog check needs two looks at the same acknowledgement position,
+  because after a quiet minute the first message of the next burst looks like
+  a stall. So the warning appears 5–10 s after the page is opened on a stalled
+  bus, and it can show briefly while a restarted leader catches up.
 - **What it can't see**: a relay that stops publishing while no stream starts.
   A join lost then is not noticed until the next stream. The bus has no
   heartbeat, and adding one is a relay change this milestone doesn't make.
@@ -143,7 +147,8 @@ From the top:
    The heading has the name (or the code), the kind, the people (eight names,
    then "and 4 more") and a link to the room on the Rooms page.
 
-Every table has today's columns. The filter keeps its meaning (ID, key, IP,
+It is one table, with a heading row per group, so the columns line up from
+group to group (the mockup drew a table per group). It has today's columns. The filter keeps its meaning (ID, key, IP,
 PoP) and hides groups with no match; `?key=` links land as they do now. "One
 list" is today's table with an "in room" line on streams that have one, as
 cameras have now. The shared-IP check in the ban dialog still gets the whole

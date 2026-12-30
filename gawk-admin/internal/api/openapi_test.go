@@ -873,7 +873,7 @@ func schemaFixtures() map[string]any {
 	bpop := broadcastPopJSON{Name: "assembly-2026", Forwarded: true, Label: "main pc", PublisherLanAddr: "192.168.1.41",
 		LocalViewers: 5, OutsideViewers: 4}
 	broadcast.Pop = &bpop
-	broadcast.Kind, broadcast.CameraRoom = screening.KindCamera, "team-standup"
+	broadcast.Kind, broadcast.CameraRoom, broadcast.Room = screening.KindCamera, "team-standup", "team-standup"
 	relay := relayJSON{
 		Pod: "gawk-server-7c9f8b6d5-2xk4p", Reachable: true, Version: "2.4.1",
 		Config: map[string]any{"maxIdleTimeout": "30s"}, Error: "the config endpoint did not answer",
@@ -887,6 +887,9 @@ func schemaFixtures() map[string]any {
 	attLinks := attachmentLinksJSON{Watch: "https://gawk.example/#/view/ABC234"}
 	attachment := roomAttachmentJSON{BroadcastID: "ABC234", Label: "main pc", Live: &live, Viewers: &viewers, AttachedAt: ts, Links: &attLinks}
 	participant := roomParticipantJSON{ID: 1, Nickname: "tuhis", ClientKind: "native", Streaming: true, Speaking: false, Identity: "reserved"}
+	broadcastRoom := broadcastRoomJSON{Name: "team-standup", Code: "team-standup", DisplayName: "Team standup", Kind: "static",
+		Key: "3c7d91fe20ab", Live: true, Participants: &[]roomParticipantJSON{participant}}
+	activity := activityFeedJSON{State: "ok"}
 	roomLinks := roomLinksJSON{Join: "https://gawk.example/#/room/team-standup"}
 	counts := roomCountsJSON{Participants: 1, Streaming: 1, Watching: 0, Attachments: 1}
 	// Fully populated for the shape check, not a valid mapping: a channel
@@ -960,7 +963,9 @@ func schemaFixtures() map[string]any {
 		"BanState":           banState,
 		"Broadcast":          broadcast,
 		"BroadcastPop":       bpop,
-		"BroadcastsPage":     broadcastsPageJSON{Broadcasts: []broadcastJSON{broadcast}, PodsResolved: 3, PodsAnswered: 3},
+		"BroadcastsPage":     broadcastsPageJSON{Broadcasts: []broadcastJSON{broadcast}, Rooms: []broadcastRoomJSON{broadcastRoom}, RoomsKnown: true, Activity: &activity, PodsResolved: 3, PodsAnswered: 3},
+		"BroadcastRoom":      broadcastRoom,
+		"ActivityFeed":       activity,
 		"Delivery":           delivery,
 		"Event":              event,
 		"EventsPage":         eventsPageJSON{Events: []eventJSON{event}, NextAfterID: &nextID},
