@@ -34,6 +34,10 @@
 # merged aggregate, so a main-push re-run would double the billable minutes
 # for near-zero information (docs/25 Decision 1). workflow_dispatch exists as
 # the on-demand escape hatch for the cluster tier.
+#
+# The release-please PR is the mirror image: it skips what the push to main
+# already ran and waits for that to be green (`release_keeps` below,
+# release-gate.yml).
 name: CI
 
 on:
@@ -141,6 +145,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           # A branch name is text someone else chose: env, never inlined.
           HEAD_REF: ${{ github.head_ref }}
+          RELEASE_PR: ${{ startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository }}
           # The SHAs ride env too: a `run:` holding any expression is one
           # expression to GitHub, capped at 21000 characters, and this
           # script outgrew it (R33). Keep expressions out of this script.
@@ -178,16 +183,31 @@ jobs:
             all=true
           fi
 
+          # THE RELEASE PR re-runs nothing that main's own push has run on the
+          # same code. It changes versions, changelogs and lock files, and
+          # release-gate.yml holds it until main is green. What it keeps is
+          # what main does not run (the e2e tiers, the gawk-relay images) and
+          # what a version bump can break (charts, licences, lock files).
+          # `emit` writes a job's output; `decide` still ANSWERS what moved,
+          # which is what picks the relay images below.
+          # The same-repository half matters: a fork can name its branch
+          # anything, and must not skip its own tests that way.
+          release_keeps=" e2e e2e_voice helm licenses notices common_ts "
+          emit() { # emit <output-name> <true|false>
+            local v=$2
+            if [ "$RELEASE_PR" = true ] && [[ "$release_keeps" != *" $1 "* ]]; then v=false; fi
+            echo "$1=$v" >> "$GITHUB_OUTPUT"
+            printf '  %-14s %s\n' "$1" "$v" >&2
+          }
+
           decide() { # decide <output-name> <ERE over changed paths>
             local name=$1 ere=$2 v=false
             if [ "$all" = true ] || grep -qE "$ere" "$changed"; then v=true; fi
-            echo "${name}=${v}" >> "$GITHUB_OUTPUT"
-            printf '  %-14s %s\n' "$name" "$v" >&2
+            emit "$name" "$v"
             echo "$v"
           }
 
-          # THE WIDE RUNS. A push to main and the release-please PR (which
-          # re-runs everything against the merged aggregate, docs/25 D1) take
+          # THE WIDE RUNS. A push to main and the release-please PR take
           # the coarse answer wherever a PR takes a narrow one below — the
           # downstream modules' gawk-server packages and the screening lane.
           # A PR's narrowing is a bet that the import graph tells the whole
@@ -340,8 +360,7 @@ jobs:
             || { [ "$wide" = true ] && [ "$dev_stack" = true ]; }; then
             screening=true
           fi
-          echo "screening=${screening}" >> "$GITHUB_OUTPUT"
-          printf '  %-14s %s\n' screening "$screening" >&2
+          emit screening "$screening"
           # R100's reports lane (docs/103 RB9) is its own job too,
           # `dev-stack-reports`, on the same terms: on a PR it runs when the
           # report path can have moved. That is the relay's report code (the
@@ -357,8 +376,7 @@ jobs:
             || { [ "$wide" = true ] && [ "$dev_stack" = true ]; }; then
             reports=true
           fi
-          echo "reports=${reports}" >> "$GITHUB_OUTPUT"
-          printf '  %-14s %s\n' reports "$reports" >&2
+          emit reports "$reports"
           # Not WHETHER dev-stack runs but HOW it builds its Go images: from
           # the real Dockerfiles (true) or from runner-compiled binaries
           # (false, the fast path; see the job). Only an edit to what those
@@ -383,7 +401,7 @@ jobs:
           # same reason: the file it writes is what the site's Download
           # buttons point at, and the attach job only runs it on a release
           # commit — a PR is the only place a broken writer can fail early.
-          release_tool=$(decide release_tool '^tools/releases/|^gawk-rust-core/crates/engine/src/update\.rs$')
+          release_tool=$(decide release_tool '^tools/(releases|releasegate)/|^gawk-rust-core/crates/engine/src/update\.rs$')
           rustcore_tool=$(decide rustcore_tool '^(tools/rustcore/|release-please-config\.json$|\.github/workflows/core-coupling\.yml$)|(^|/)Cargo\.toml$')
           # R74 PP4 (docs/76 §11): what `relay-macos` packages on a pull
           # request. That job runs on a hosted macOS runner, so it is held to
@@ -478,7 +496,12 @@ jobs:
           adm='{"context":".","dockerfile":"gawk-admin/deploy/Dockerfile","tag":"gawk-admin:ci","run_args":"-addr :8090 -pg-dsn postgres://127.0.0.1:1/none?sslmode=disable -external-url https://admin.invalid -oidc-issuer https://id.invalid -oidc-client-id ci -oidc-audience ci -relay-scan-target relays.invalid -relay-admin-token ci -namespace ci -log-level warn","expect_exit_message":"kubernetes:"}'
           images=""
           add() { images="${images:+$images,}$1"; }
-          if [ "$server" = true ]; then add "$relay"; fi
+          if [ "$RELEASE_PR" != true ]; then
+            if [ "$server" = true ]; then add "$relay"; fi
+            if [ "$app" = true ]; then add "$spa"; fi
+            if [ "$telemetry" = true ]; then add "$tel"; fi
+            if [ "$admin" = true ]; then add "$adm"; fi
+          fi
           # gawk-relay embeds the app, so an app change rebuilds it too — on
           # the release-please PR and a manual run, and on any change that
           # moves its packaging (relay_pack: the relay's command,
@@ -489,16 +512,13 @@ jobs:
           # the very binary the `relay` job already builds, embed-checks and
           # starts with zero flags on the same change.
           pop_images=$relay_pack
-          if [ "$EVENT_NAME" = workflow_dispatch ] || [[ "$HEAD_REF" == release-please--* ]]; then
+          if [ "$EVENT_NAME" = workflow_dispatch ] || [ "$RELEASE_PR" = true ]; then
             pop_images=true
           fi
           if { [ "$server" = true ] || [ "$app" = true ]; } \
             && [ "$pop_images" = true ]; then
             add "$pop_amd64"; add "$pop_arm64"
           fi
-          if [ "$app" = true ]; then add "$spa"; fi
-          if [ "$telemetry" = true ]; then add "$tel"; fi
-          if [ "$admin" = true ]; then add "$adm"; fi
 
           if [ -n "$images" ]; then
             echo "docker_any=true" >> "$GITHUB_OUTPUT"
@@ -2025,16 +2045,19 @@ jobs:
               "cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny"
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
           "${RUNNER_TEMP}/bin/cargo-deny" --version
+      # --locked: a Cargo.lock its manifests have outgrown fails here instead
+      # of being fixed up in passing. The release PR moves both, and this is
+      # the only job there that would notice.
       - name: Rust dependencies are on the license allowlist
         working-directory: gawk-broadcast-desktop
-        run: cargo-deny check licenses
+        run: cargo-deny --locked check licenses
       # R72 (docs/74 OL2): the iOS core is a workspace of its own, with what
       # only it links (uniffi, libvpx's bindings) and its own deny.toml.
       # Resolving for aarch64-apple-ios needs no Apple toolchain, only the
       # crate graph, the way `licenses-fresh` reads it.
       - name: iOS Rust dependencies are on the license allowlist
         working-directory: gawk-ios/rust
-        run: cargo-deny check licenses
+        run: cargo-deny --locked check licenses
       # R96 (docs/99 D22): the Android core, resolved for both shipped ABIs
       # from the crate graph alone, as for iOS. Its Maven dependencies are in
       # the `--check` above, from the committed Gradle report
@@ -2042,7 +2065,7 @@ jobs:
       # checks that report is current.
       - name: Android Rust dependencies are on the license allowlist
         working-directory: gawk-android/rust
-        run: cargo-deny check licenses
+        run: cargo-deny --locked check licenses
 
       # download-cache names Cargo's registry directory itself (crates.py).
       # A Cargo that renamed it would ignore those crates without a word.
@@ -5632,6 +5655,8 @@ jobs:
         with:
           python-version: "3.15"
       - run: python3 -m unittest discover -s tools/releases -v
+      # What the release PR waits for (release-gate.yml).
+      - run: python3 -m unittest discover -s tools/releasegate -v
 
   # R95 (docs/99 D5, D6, D7): tools/rustcore's own tests. Its coupling check
   # acts only on a PR that changes gawk-rust-core, so these are what
